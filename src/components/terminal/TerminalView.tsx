@@ -47,6 +47,7 @@ import { deliverDrop, insertIntoReader, pasteClipboardImage } from "../../lib/te
 import { isExternalFileDrag, parseDroppedFiles } from "../../lib/files/droppedFiles";
 import { clearPtyInput, writePtyInput } from "../../lib/terminal/terminalInput";
 import { registerScheduledAgentInput } from "../../lib/agents/scheduledAgentInput";
+import { watchTypedLanding } from "../../lib/agents/typedLanded";
 import { isOpenCodeTab, openCodeDialogCloseKeys } from "../../../mobile-web/src/terminal/openCodeMini";
 import { bufferRows } from "../../../mobile-web/src/terminal/subagentInput";
 import { asleepPty, killAsleepPty, parkPty, takeAsleepPty } from "../../lib/terminal/sleepingPtys";
@@ -1191,6 +1192,13 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
       if (!settledOnce && ((agentDeliveryTurn(id)?.startedAt ?? 0) >= lifecycleAt || scheduledInputReady())) settle();
       return settledOnce;
     };
+    // A Windows host's ssh or container tab still ends in a POSIX shell.
+    // A shell tab's default location is "remote", i.e. `remoteHostId`
+    // "primary" even in the root console or a local project, where the
+    // backend resolves it to the local shell: only a worker host or a
+    // project that really is remote makes this a POSIX shell.
+    const onRemoteHost = () => !localOnly && ((!!remoteHostId && remoteHostId !== "primary") ||
+      !!useProjectsStore.getState().projects.find((p) => p.id === projectId)?.remote);
     const unregisterScheduled = inputTargetId && takesPrompts
       ? registerScheduledAgentInput(inputTargetId, {
           ptyId: id,
@@ -1214,6 +1222,20 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
           // OpenCode's dialogs (a picker the Reader's model chip left up, say)
           // take typed words instead of the agent; read off the viewport.
           dialogCloseKeys: () => (term && isOpenCodeTab(cmd) ? openCodeDialogCloseKeys(bufferRows(term.buffer.active, term.rows)) : []),
+          // A local Windows pane's ConPTY feeds a paste to the CLI a key
+          // event at a time; Codex's submit keys wait until it shows, or it
+          // pastes them into the words and sends nothing. Codex only: its
+          // box is the one whose drawing `typedLanded` reads. The screen is
+          // readable only while this pane parses its output.
+          ...(IS_HOST_WINDOWS && !sandbox && isCodexCommand(cmd) && !onRemoteHost()
+            ? {
+                watchTyped: (message: string) =>
+                  watchTypedLanding(
+                    () => (term && openedRef.current && visibleRef.current ? bufferTail(term.buffer.active, term.rows) : null),
+                    message,
+                  ),
+              }
+            : {}),
         })
       : undefined;
 
@@ -1714,16 +1736,9 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
           // Typed on the user's behalf — they triggered the flow that
           // opened this tab with a command, so its work counts as asked-for.
           noteUserInput(id);
-          // A Windows host's ssh or container tab still ends in a POSIX shell.
-          // A shell tab's default location is "remote", i.e. `remoteHostId`
-          // "primary" even in the root console or a local project, where the
-          // backend resolves it to the local shell: only a worker host or a
-          // project that really is remote makes this a POSIX shell.
-          const onRemote = !localOnly && ((!!remoteHostId && remoteHostId !== "primary") ||
-            !!useProjectsStore.getState().projects.find((p) => p.id === projectId)?.remote);
           writePtyInput(
             id,
-            PTY_ENCODER.encode(initialInputForPty(initialInput, kind, IS_HOST_WINDOWS && !sandbox && !onRemote)),
+            PTY_ENCODER.encode(initialInputForPty(initialInput, kind, IS_HOST_WINDOWS && !sandbox && !onRemoteHost())),
           ).catch(console.error);
           initialEnterTimer.current = setTimeout(() => {
             initialInputPending.current = false;
