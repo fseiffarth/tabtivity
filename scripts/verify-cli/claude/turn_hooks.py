@@ -354,7 +354,9 @@ def main():
                     "STUB:CALL mcp__elic__ask {}", ["Escape"], settle=12)
             elif case == "tui_interrupt":
                 tui(binary, work, env, out, [*base_args, "--allowedTools", "Bash"],
-                    f"STUB:CALL Bash {BASH('python3 -c \'import time; time.sleep(30)\'')}", ["Escape"], settle=5)
+                    # Concatenated, not an f-string: a backslash inside one
+                    # needs Python 3.12, and Git Bash's python3 is often older.
+                    "STUB:CALL Bash " + BASH("python3 -c 'import time; time.sleep(30)'"), ["Escape"], settle=5)
             elif case == "tui_err":
                 tui(binary, work, env, out, base_args, "STUB:ERR 401 authentication_error", [])
             elif case == "tui_ask":
