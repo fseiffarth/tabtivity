@@ -79,10 +79,10 @@ fn the_keep_alive_drop_in_writes_a_choice_and_removes_the_default() {
 /// The service's value is read off `systemctl show -p Environment`.
 #[test]
 fn the_service_keep_alive_is_read_from_its_environment() {
-    assert_eq!(keep_alive_in_unit_env("PATH=/usr/bin OLLAMA_KEEP_ALIVE=30m OLLAMA_IGPU_ENABLE=1\n"), Some("30m".into()));
-    assert_eq!(keep_alive_in_unit_env("OLLAMA_IGPU_ENABLE=1"), None);
-    assert_eq!(keep_alive_in_unit_env("OLLAMA_KEEP_ALIVE_X=1"), None);
-    assert_eq!(keep_alive_in_unit_env(""), None);
+    assert_eq!(var_in_unit_env("PATH=/usr/bin OLLAMA_KEEP_ALIVE=30m OLLAMA_IGPU_ENABLE=1\n", KEEP_ALIVE_VAR), Some("30m".into()));
+    assert_eq!(var_in_unit_env("OLLAMA_IGPU_ENABLE=1", KEEP_ALIVE_VAR), None);
+    assert_eq!(var_in_unit_env("OLLAMA_KEEP_ALIVE_X=1", KEEP_ALIVE_VAR), None);
+    assert_eq!(var_in_unit_env("", KEEP_ALIVE_VAR), None);
 }
 
 /// An interrupted-pull list that does not parse keeps its entries: a new
@@ -1776,11 +1776,39 @@ fn trim_context_overlap_drops_echoed_prefix_tail() {
         trim_context_overlap("    return ", "\n\nprint(x)", "return a + b", false),
         "a + b",
     );
-    // Repeated trailing word.
+    // Repeated trailing word: BEFORE ends inside it, so the space is the
+    // insertion's own ("…fox jumps", not "…foxjumps").
     assert_eq!(
         trim_context_overlap("The quick brown fox", " over the dog", "fox jumps", false),
+        " jumps",
+    );
+    // With the space already typed, none is added.
+    assert_eq!(
+        trim_context_overlap("The quick brown fox ", " over the dog", "fox jumps", false),
         "jumps",
     );
+}
+
+/// The caret inside a half-typed word: a chat model answers with the whole
+/// word, which used to read "a cconvex set" / "a coconvex set" in the editor
+/// (echoes under MIN_SEAM_OVERLAP were kept).
+#[test]
+fn trim_context_overlap_drops_a_restarted_word() {
+    let before = "then this is a c";
+    assert_eq!(trim_context_overlap(before, "", "convex set that", false), "onvex set that");
+    assert_eq!(trim_context_overlap("then this is a co", "", "convex set", false), "nvex set");
+    // A continuation that does not restart the word is untouched.
+    assert_eq!(trim_context_overlap("then this is a co", "", "nvex set", false), "nvex set");
+    // Still streaming the fragment itself: nothing to show yet.
+    assert_eq!(trim_context_overlap("then this is a co", "", "c", false), "");
+    // Only the whole word counts, and only at the very start of the answer.
+    assert_eq!(trim_context_overlap("is a co", "", "o-op", false), "o-op");
+    assert_eq!(trim_context_overlap("is a co", "", " convex", false), " convex");
+    // After a space there is no fragment; a number is ambiguous.
+    assert_eq!(trim_context_overlap("is a ", "", "a set", false), "a set");
+    assert_eq!(trim_context_overlap("x = 1", "", "10", false), "10");
+    // Code: an identifier restarted after `(`.
+    assert_eq!(trim_context_overlap("foo(v", ")", "value", false), "alue");
 }
 
 #[test]
@@ -1799,10 +1827,11 @@ fn trim_context_overlap_keeps_unrelated_completion() {
         trim_context_overlap("I am writing to ", " Best regards", "express my thanks", false),
         "express my thanks",
     );
-    // A 1–2 char incidental match is below the threshold, so it is NOT trimmed.
+    // A 1–2 char incidental match is below the threshold, so it is NOT trimmed
+    // (a restarted word is: `trim_context_overlap_drops_a_restarted_word`).
     assert_eq!(
-        trim_context_overlap("foo a", "", "a list of items", false),
-        "a list of items"
+        trim_context_overlap("let v = (", "", "(a + b) * c", false),
+        "(a + b) * c"
     );
 }
 
@@ -2330,4 +2359,60 @@ async fn the_install_strategy_is_the_script_everywhere_but_windows() {
         assert!(s.command.contains("https://ollama.com/install.sh"), "{}", s.command);
     }
     assert_eq!(s.auto, cfg!(any(windows, target_os = "linux", target_os = "macos")));
+}
+
+/// Only the listed cache types reach an environment or the root shell.
+#[test]
+fn only_a_listed_kv_cache_type_is_configured() {
+    assert_eq!(configured_kv_cache_type(Some("q8_0")), Some("q8_0"));
+    assert_eq!(configured_kv_cache_type(Some(" q4_0 ")), Some("q4_0"));
+    assert_eq!(configured_kv_cache_type(Some("f16")), None);
+    assert_eq!(configured_kv_cache_type(Some("q8_0; reboot")), None);
+    assert_eq!(configured_kv_cache_type(None), None);
+}
+
+/// The cache type's drop-in carries flash attention with it, is its own file,
+/// and is taken back out for the default.
+#[test]
+fn the_kv_cache_drop_in_sets_flash_attention_and_removes_the_default() {
+    assert_eq!(kv_cache_service_command(Some("q8_0"), false), "");
+    let on = kv_cache_service_command(Some("q8_0"), true);
+    assert!(on.contains("Environment=\"OLLAMA_KV_CACHE_TYPE=q8_0\"\\nEnvironment=\"OLLAMA_FLASH_ATTENTION=1\"\\n"), "{on}");
+    assert!(on.contains(&format!("| sudo tee /etc/systemd/system/ollama.service.d/{KV_CACHE_DROPIN} && ")), "{on}");
+    assert!(on.ends_with("sudo systemctl daemon-reload && sudo systemctl restart ollama"));
+    let off = kv_cache_service_command(None, true);
+    assert!(off.starts_with(&format!("sudo rm -f /etc/systemd/system/ollama.service.d/{KV_CACHE_DROPIN} && ")), "{off}");
+    assert_eq!(kv_cache_service_command(Some("q8_0; reboot"), true), off);
+    assert!(KV_CACHE_DROPIN.ends_with("-kv-cache.conf"));
+    assert_ne!(KV_CACHE_DROPIN, KEEP_ALIVE_DROPIN);
+}
+
+/// Any variable is read off `systemctl show -p Environment`, whole names only.
+#[test]
+fn a_service_variable_is_read_by_its_whole_name() {
+    let env = "OLLAMA_IGPU_ENABLE=1 OLLAMA_KV_CACHE_TYPE=q8_0 OLLAMA_FLASH_ATTENTION=1\n";
+    assert_eq!(var_in_unit_env(env, KV_CACHE_TYPE_VAR), Some("q8_0".into()));
+    assert_eq!(var_in_unit_env("OLLAMA_KV_CACHE_TYPE_X=q4_0", KV_CACHE_TYPE_VAR), None);
+}
+
+/// A local-model Claude Code gets the long timeouts; a value already set wins,
+/// and only `ollama launch claude` is one.
+#[test]
+fn a_local_claude_gets_long_timeouts_unless_set() {
+    use crate::services::local_drivers::{add_local_claude_timeouts, is_local_claude_line};
+    let line = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert!(is_local_claude_line("ollama", &line(&["launch", "claude", "--model", "qwen3:8b"])));
+    assert!(is_local_claude_line("/usr/local/bin/ollama", &line(&["launch", "claude"])));
+    assert!(!is_local_claude_line("ollama", &line(&["launch", "codex", "--model", "qwen3:8b"])));
+    assert!(!is_local_claude_line("claude", &line(&["--model", "qwen3:8b"])));
+
+    let mut env = std::collections::HashMap::new();
+    add_local_claude_timeouts(&mut env, |_| false);
+    assert_eq!(env["CLAUDE_STREAM_IDLE_TIMEOUT_MS"], "1800000");
+    assert_eq!(env["API_TIMEOUT_MS"], "1800000");
+
+    let mut env = std::collections::HashMap::from([("API_TIMEOUT_MS".to_string(), "60000".to_string())]);
+    add_local_claude_timeouts(&mut env, |name| name == "CLAUDE_STREAM_IDLE_TIMEOUT_MS");
+    assert_eq!(env["API_TIMEOUT_MS"], "60000", "the tab's own value wins");
+    assert!(!env.contains_key("CLAUDE_STREAM_IDLE_TIMEOUT_MS"), "the app's environment wins");
 }

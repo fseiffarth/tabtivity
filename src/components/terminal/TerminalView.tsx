@@ -55,7 +55,7 @@ import type { LoginTarget } from "../../lib/remote/loginTarget";
 import { scrollbackRowsFor } from "../../lib/terminal/scrollback";
 import { PaneSleepHoldContext } from "../../lib/sleepWhenHidden";
 import { wakePhoneHolds } from "../../lib/agents/phoneHolds";
-import { confirmFreshSubmit, isClaude } from "../../lib/agents/freshSubmit";
+import { confirmFreshSubmit, dropsFreshEnter } from "../../lib/agents/freshSubmit";
 import { terminalYieldsChord } from "../../lib/shortcuts/terminalTabChord";
 import { terminalChordFor, zoomFor, type ShortcutMap } from "../../lib/shortcuts/shortcuts";
 import { copyableSelection, installMouseModeGuard, joinedSelectionText } from "../../lib/terminal/terminalSelection";
@@ -63,7 +63,7 @@ import { keySelectHighlight, keySelectRange, keySelectStep, scrollToShow, startK
 import { findSignInDone, findSignInRequest, findWrappedUrls, type SignInRequest } from "../../lib/terminal/terminalUrls";
 import { isAppLink, parseAppLink } from "../../lib/navigation/appLinks";
 import { openAppLink } from "../layout/openAppLink";
-import { openPathLink } from "../../lib/terminal/pathLinks";
+import { openPathLink, revealInSidePanel, sidePanelRevealOf } from "../../lib/terminal/pathLinks";
 import { registerPathLinkProvider } from "../../lib/terminal/pathLinkProvider";
 import { usePathLinkContext } from "../../lib/terminal/usePathLinkContext";
 import { relativePathWithin } from "../../lib/paths";
@@ -97,7 +97,7 @@ import { TerminalAgentsEmptyCard, agentsEmptyDismissed, dismissAgentsEmpty } fro
 import { buildScaffoldFillPrompt } from "../../lib/projects/scaffold";
 import { TerminalVersionCard } from "./TerminalVersionCard";
 import { UntestedTag } from "../common/UntestedTag";
-import { type ConfirmSpec, useDialogs } from "../common/PromptDialogs";
+import { useDialogs } from "../common/PromptDialogs";
 import { noteTypedClear, useAgentClearUndoStore } from "../../stores/agents/agentClearUndo";
 import { noteTypedLine, screenAtCursor } from "../../lib/agents/typedClear";
 import { isSessionCommand } from "../../lib/agents/prompt/chart";
@@ -107,6 +107,7 @@ import { MOBILE_HOST_KEY, envName, storageKey } from "../../lib/brand";
 import { noteCheckpointKey } from "../../lib/agents/checkpoints";
 import { useCheckpointsStore } from "../../stores/agents/checkpoints";
 import type { AssistantLaunch } from "../../lib/assistant";
+import { openExternalUrl, openShownUrl } from "../../lib/externalLinks";
 
 // Hoisted to module scope: keystroke input fires this on every key, so we reuse
 // one encoder rather than allocating a `new TextEncoder()` per keystroke. The
@@ -422,28 +423,9 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
   const aiOffWaitingTextRef = useRef<() => string>(() => "");
   aiOffWaitingTextRef.current = () => t("terminal.aiOff.waiting");
   // A clicked link never opens straight away: the user confirms the exact URL
-  // first, since anything a program prints can be a link. Refs, because the
-  // spawn effect below outlives renders.
+  // first (`openExternalUrl`, the app-wide ask), since anything a program
+  // prints can be a link.
   const { dialogs, confirmAction } = useDialogs();
-  const confirmLinkRef = useRef<(url: string) => Promise<boolean>>(() => Promise.resolve(false));
-  confirmLinkRef.current = (url) => {
-    const spec: ConfirmSpec = {
-      title: (
-        <>
-          {t("terminal.openLink.title")}
-          <UntestedTag id="terminal.openLink.title" />
-        </>
-      ),
-      body: (
-        <>
-          {t("terminal.openLink.body")}
-          <code className="file-delete-path" style={{ display: "block", marginTop: 8 }}>{url}</code>
-        </>
-      ),
-      confirmLabel: t("terminal.openLink.confirm"),
-    };
-    return confirmAction(spec);
-  };
 
   // Where this tab's program runs, from its explicit props and its project —
   // never from the cwd. A loopback link or server chip means the tab's own
@@ -523,7 +505,7 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
       await forwardServerRef.current(route.forward, true, true);
       return;
     }
-    if (await confirmLinkRef.current(url)) await invoke("open_external_url", { url });
+    await openExternalUrl(url, t("terminal.openLink.body"));
   };
 
   // The local servers the program printed (`watchServers`), and the ones whose
@@ -697,7 +679,7 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
     // activates a link on each release, so the double-click's second release
     // (`detail` 2) is ignored here. The hovered link is tracked because the
     // second press has to know it is on one before xterm sees it. Opening
-    // always asks first (`confirmLinkRef`).
+    // always asks first (`openExternalUrl`).
     let hoveredLink: string | null = null;
     let linkOpenTimer: ReturnType<typeof setTimeout> | null = null;
     const cancelLinkOpen = () => {
@@ -748,8 +730,9 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
       // A file path the program printed opens the file's tab, on the same click
       // (after the double-click window) — no question first, since it only ever
       // opens an in-app viewer of a file inside the tab's folder or project; a
-      // double-click copies it, like a URL. Ctrl (⌘) + click opens it in a new
-      // subwindow.
+      // double-click copies it, like a URL. Ctrl (⌘) + click shows it in the
+      // side panel's file tree — where that panel cannot (a popout, a path
+      // outside the project), in a new subwindow.
       termDisposables.push(registerPathLinkProvider(term, () => pathLinkContextRef.current, {
         activate: (event, entry, at) => {
           if (event.detail > 1) return;
@@ -760,8 +743,10 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
             linkOpenTimer = null;
             const ctx = pathLinkContextRef.current;
             const owner = splitPtyId(id);
+            const linkScope = owner?.scope ?? ROOT_SCOPE;
+            if (newSubwindow && revealInSidePanel(entry, { scope: linkScope, projectId, projectDir: ctx.projectDir })) return;
             openPathLink(entry, at, {
-              scope: owner?.scope ?? ROOT_SCOPE, projectId, projectDir: ctx.projectDir, cwd, disabled: ctx.disabled,
+              scope: linkScope, projectId, projectDir: ctx.projectDir, cwd, disabled: ctx.disabled,
               t: tRef.current, newSubwindow, fromTab: owner?.key,
             });
           }, LINK_OPEN_DELAY_MS);
@@ -770,7 +755,8 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
           hoveredLink = text;
           const ctx = pathLinkContextRef.current;
           const name = relativePathWithin(ctx.projectDir || cwd, entry.path) || entry.path;
-          setPathHover({ left: event.clientX, top: event.clientY - 4, name, line: at.line, isDir: entry.is_dir });
+          const sidePanel = sidePanelRevealOf(entry, { scope: splitPtyId(id)?.scope ?? ROOT_SCOPE, projectId, projectDir: ctx.projectDir }) !== null;
+          setPathHover({ left: event.clientX, top: event.clientY - 4, name, line: at.line, isDir: entry.is_dir, sidePanel });
         },
         leave: () => {
           hoveredLink = null;
@@ -1720,9 +1706,9 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
             initialInputPending.current = false;
             const enteredAt = Date.now();
             writePtyInput(id, new Uint8Array([0x0d])).catch(console.error);
-            // A Claude still starting can drop this Enter (`freshSubmit.ts`).
+            // A Claude or OpenCode still starting can drop this Enter (`freshSubmit.ts`).
             // A slash command (`/rename`) begins no turn for a hook to confirm.
-            if (kind === "agent" && isClaude(cmd) && !initialInput.trimStart().startsWith("/")) {
+            if (kind === "agent" && dropsFreshEnter(cmd) && !initialInput.trimStart().startsWith("/")) {
               void confirmFreshSubmit(
                 id,
                 enteredAt,
@@ -2701,13 +2687,9 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
     if (forward) {
       void forwardServerRef.current(forward, true);
     } else if (locality.kind === "local") {
-      // A server on this machine opens as printed: its host is the loopback, so
-      // no confirmation; a node name is another machine and asks like any link.
-      if (isLoopbackServerHost(server.host)) {
-        void invoke("open_external_url", { url: localPageUrl(server) }).catch(() => {});
-      } else {
-        void openLinkRef.current(localPageUrl(server)).catch(() => {});
-      }
+      // Asks like any link, loopback or not: the chip names host and port,
+      // the dialog the exact address (path and token included).
+      void openLinkRef.current(localPageUrl(server)).catch(() => {});
     } else {
       toast(t("terminal.remoteLoopback.unsupported"));
     }
@@ -2918,7 +2900,8 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
           if (routeLink(signIn.url, localityRef.current) !== "external") {
             void openLinkRef.current(signIn.url).catch(() => {});
           } else {
-            void invoke("open_external_url", { url: signIn.url }).catch(() => {});
+            // The card shows this exact address; its Open button is the ask.
+            void openShownUrl(signIn.url).catch(() => {});
           }
         }}
         onCopy={() => {
@@ -2940,7 +2923,10 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
         onDismiss={() => dismissSignIn(signIn.url)}
       />
     )}
-    {host && visible && !signIn && (
+    {/* No server chips in an agent tab: an agent prints addresses in its prose,
+        quoted code and tool output, so a `localhost:PORT` there is rarely a
+        server the tab started, and its kind is a guess from nearby words. */}
+    {host && visible && !signIn && !agentPane && (
       <TerminalServerChips
         host={host}
         servers={(locality.kind === "local" ? withoutOwnServers(servers, [phonePort]) : servers)
