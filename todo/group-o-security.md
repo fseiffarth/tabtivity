@@ -1991,6 +1991,71 @@ Tabtivity. None of these is started.
          reaches Tabtivity only under mirrored networking (`.wslconfig`
          `networkingMode=mirrored`, Win11 22H2+); NAT needs Tabtivity to also
          bind the WSL vEthernet address (token-protected as today).
+    - (d) **Candidate native fence: a dedicated low-privilege Windows user.**
+      Agent tabs run as a local standard account Tabtivity creates once
+      (one UAC prompt). `C:\Users\<you>` is readable only by you, SYSTEM and
+      Administrators, so that account cannot read it: the hidden reads
+      AppContainer was wanted for, with loopback intact (an ordinary user) and
+      native Windows toolchains and paths (no mapping, no reboot). The project
+      folder, the scope's agent home and Tabtivity's CLI installs get an
+      explicit permission entry for the account. Codex ships this shape as its
+      "elevated" Windows sandbox (dedicated sandbox users, permission
+      boundaries, firewall rules; its "unelevated" mode only restricts writes,
+      which is not enough here): <https://developers.openai.com/codex/windows>.
+      Costs: the permission entries are written onto the user's project
+      folders (slow on big trees, need an undo on project removal and
+      uninstall); what every user can read stays readable (`C:\ProgramData`,
+      often a whole second drive); one account does not separate scopes from
+      each other (one account per scope, or a per-scope restricted SID on
+      top); a CLI installed under the user's profile (`%APPDATA%\npm`) is out
+      of reach, only Tabtivity's installs work; the account's password has to
+      be kept (DPAPI, never on argv) and the account hidden from the sign-in
+      screen; a managed machine may forbid creating local accounts, which
+      falls back to (b). Not compiled or run anywhere. **Go/no-go checks, run
+      on a Windows machine before any code** (account from an elevated
+      prompt: `net user fenceprobe <password> /add`; each check in
+      `runas /user:fenceprobe cmd`; afterwards `net user fenceprobe /delete`
+      and `icacls <project> /remove fenceprobe /T`):
+      1. `dir C:\Users\<you>` and `type C:\Users\<you>\.gitconfig` — both must
+         say `Access is denied` (the profile is hidden without any setup).
+      2. As you, no elevation: `icacls C:\Users\<you>\<project> /grant "fenceprobe:(OI)(CI)M"`.
+         As the probe: `dir` of the project lists it and
+         `echo x > C:\Users\<you>\<project>\probe.txt` lands, while check 1
+         still fails and `dir C:\Users\<you>\Documents` is denied (the grant
+         does not open the parents). As you: `probe.txt` can be edited and
+         deleted (the inherited entries keep the agent's files yours).
+      3. `curl.exe -s http://127.0.0.1:<tabtivity-mcp-port>/mcp/help` — must
+         answer. The other direction too (an agent's sign-in callback): the
+         probe runs
+         `powershell -c "$l=[Net.Sockets.TcpListener]::new([ipaddress]::Loopback,8765);$l.Start();$l.AcceptTcpClient()"`
+         and `curl.exe http://127.0.0.1:8765` from your own prompt must
+         connect, with no firewall prompt.
+      4. Not a gate, the residual to write down: what `dir D:\`,
+         `dir C:\ProgramData` and a `dir` of a project outside the profile
+         print. Whatever lists is what this fence does not hide.
+      5. With `USERPROFILE` and `HOME` set to a folder granted as in check 2
+         and a CLI copied to a granted folder: the CLI starts, reads a
+         credential file from that home and finishes one turn.
+      6. The terminal, which needs a probe program rather than a command: a
+         process running as the account draws in and takes input from a
+         ConPTY Tabtivity owns, and `kill` reaps its whole subtree (job
+         object). `CreateProcessWithLogonW` is believed to take no
+         pseudoconsole attribute list and `CreateProcessAsUser` to need a
+         privilege a normal process lacks — confirm both; if so the design
+         needs a small relay helper that runs as the account and owns the
+         ConPTY (Codex's command runner is one), and that helper is the first
+         thing to prototype.
+      CI's Windows runner is an administrator, so checks 1–3 can become a
+      `CI-Only: windows` test once there is code.
+    - (e) **To watch, nothing to build: Windows 11's "agent workspace".**
+      Microsoft isolates its own agents the way (d) does: a separate account
+      per agent, a separate session, folder access the user grants. It is
+      experimental and off by default (Settings → "Experimental agentic
+      features"), and as of 2026-11-30 no API was found that lets a
+      third-party app run an arbitrary CLI in one. If Microsoft opens it, it
+      replaces hand-rolling (d): the OS would own the account, the grants and
+      the consent screen. Recheck before starting (d):
+      <https://learn.microsoft.com/en-us/windows/security/book/operating-system-agentic-security>.
 
 2328. **Warn about a planted `.git/commondir`.** Tabtivity's own git ignores it
     (#862), but the user's own terminal git follows it. Detect a `commondir`
