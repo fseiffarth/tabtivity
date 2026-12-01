@@ -621,7 +621,9 @@ state-dir permissions).
   -0369 ignores (`zip` 8.6 via `calamine`) were dropped from `security.yml` and a future
   8.x would show; RUSTSEC-2026-0387 (`crypto-bigint` 0.5.5 timing, via `p256` for phone
   pairing and `pgp` 0.20 for mail) is new and waits on the `pgp` 0.21 / `p256` 0.14
-  generation. New native crates: `whisper-rs` (pinned `=`, cmake + bindgen, no network at
+  generation. 2026-11-29: RUSTSEC-2026-0620 (`curve25519-dalek` 4.1.3 AVX-512 arithmetic,
+  via `pgp`) is ignored too: that backend compiles only under nightly Rust and the
+  toolchain is pinned stable; no `pgp` release reaches the fixed 5.1 yet. New native crates: `whisper-rs` (pinned `=`, cmake + bindgen, no network at
   build), `cpal`, `tts` (non-Linux); the package jobs download the LunarG Vulkan SDK and
   the Windows Vulkan runtime, each pinned by sha256 in `ci-cd.yml`, and the bundles link
   the system Vulkan loader. Dependabot runs weekly with a 7-day cooldown and Tauri/wry pinned out;
