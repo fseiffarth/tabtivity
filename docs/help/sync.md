@@ -19,8 +19,11 @@ split the files by git.
 | Reads `.gitignore` | yes | no |
 | Conflicts | fast-forward only; a divergence is reported, never auto-resolved | a file changed on both sides is skipped and shown orange (unless *Take the newer copy automatically* is on) |
 
-Both run only while the project is connected. Hosts tagged HPC get no
-background sync; manual actions still work.
+Both run only while the project is connected. On a host tagged HPC nothing runs
+on a timer: Git sync runs when you connect and after each commit you make here,
+file sync only when you ask for it. The Git view says **not synced yet** until a
+first sync has seen both sides, and on an HPC host **N commits not on the host**
+when commits made here have not crossed.
 A remote-only project (Keep a local copy off) and a VM project have no mirror,
 so neither engine runs and there is nothing to sync; see `remote-projects`.
 

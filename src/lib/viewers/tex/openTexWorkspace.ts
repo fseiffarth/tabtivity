@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { orderedTabKeys, useTabsStore, type TabEntry } from "../../../stores/tabs";
 import { tabsOnScreen } from "../../../stores/rootOverlay";
 import {
@@ -7,8 +8,10 @@ import {
   queueTexCompile,
   requestTexCenter,
   requestTexCompile,
+  type TexBuild,
 } from "../../../stores/viewers/texCenter";
 import { resolveTexRoot } from "./tex";
+import type { AgentFenceStatus } from "../../agents/agentFence";
 import { basename, dirname } from "../../paths";
 import { openTabInScope } from "../../tabs/tabScopeContext";
 import { isFileTab } from "../../tabs/fileTab";
@@ -225,23 +228,34 @@ export async function recompileTexSource(sourcePath: string): Promise<boolean> {
   return true;
 }
 
+/** Whether a build nobody pressed can run in `scope`'s fence for `path`. No
+ *  answer, no fence tool or a file outside the scope's folders: it cannot. */
+async function canBuildFenced(path: string, scope: string | null | undefined): Promise<boolean> {
+  if (!scope) return false;
+  const status = await invoke<AgentFenceStatus>("agent_fence_status", { projectId: scope }).catch(() => null);
+  return !!status?.bwrap_available && status.roots.some((root) => path.startsWith(`${root.replace(/\/+$/, "")}/`));
+}
+
 /**
  * Rebuild the document `sourcePath` belongs to for a PDF in Mark up whose
  * sources are newer than its pages: through a mounted editor when there is
  * one, else the workspace is focused — or opened (in `scope`) when this window
  * has none — on its main document and the build queued for its editor
- * (`queueTexCompile`), which runs it once the file has loaded.
+ * (`queueTexCompile`), which runs it once the file has loaded. False: a
+ * `"fenced"` build has no fence to run in, and nothing was started.
  */
-export async function rebuildTexSource(sourcePath: string, scope?: string | null): Promise<void> {
+export async function rebuildTexSource(sourcePath: string, scope: string | null | undefined, build: TexBuild): Promise<boolean> {
   const root = await resolveTexRoot(sourcePath).catch(() => sourcePath);
-  if (compileTexWorkspace(sourcePath) || compileTexWorkspace(root)) return;
+  if (build === "fenced" && !(await canBuildFenced(root, scope))) return false;
+  if (compileTexWorkspace(sourcePath, build) || compileTexWorkspace(root, build)) return true;
   if (await focusTexWorkspaceForSource(root, root)) {
-    if (compileTexWorkspace(root)) return;
+    if (compileTexWorkspace(root, build)) return true;
     // Mounts on the next render here, or renders in a popout.
-    queueTexCompile(root);
-    requestTexCompile(root, root);
-    return;
+    queueTexCompile(root, build);
+    requestTexCompile(root, root, build);
+    return true;
   }
-  queueTexCompile(root);
+  queueTexCompile(root, build);
   await openTexWorkspace(root, undefined, undefined, scope);
+  return true;
 }

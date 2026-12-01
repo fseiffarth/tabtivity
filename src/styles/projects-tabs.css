@@ -3789,6 +3789,12 @@ html:not(.show-untested-tags) .untested-tag {
   bottom: calc(100% + 2px);
 }
 
+/* Flipped to the trigger's right edge when it would run past the pane's. */
+.dropdown-menu.dropdown-menu-end {
+  left: auto;
+  right: 0;
+}
+
 /* Full-width variant: use when a Dropdown replaces a block form <select> so the
    trigger fills its field width (label above, value left, caret right). */
 .dropdown.dropdown-block {

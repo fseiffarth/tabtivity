@@ -1368,3 +1368,125 @@ fn the_lines_after_the_ready_marker_are_kept() {
         std::thread::sleep(Duration::from_millis(20));
     }
 }
+
+#[test]
+fn the_management_state_word_is_the_last_rows() {
+    assert_eq!(management_state_word("1796019519,CONNECTED,SUCCESS,,127.0.0.1,59998,,\r\nEND\r\n"), Some("CONNECTED"));
+    let both = ">INFO:OpenVPN Management Interface\r\n1,WAIT,,,,\r\n2,RECONNECTING,SIGUSR1,,,,,\r\nEND\r\n";
+    assert_eq!(management_state_word(both), Some("RECONNECTING"));
+    assert_eq!(management_state_word("SUCCESS: password is correct\r\nEND\r\n"), None);
+}
+
+/// Every end of a phone connect takes the secrets and the script with it: the
+/// connect that worked (before its log is followed) and the one that failed.
+#[cfg(unix)]
+#[test]
+fn a_phone_connect_script_leaves_no_secret_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, launch, code) in [
+        ("up", "printf '%s\\n' 'Initialization Sequence Completed' > \"$1\"", 0),
+        ("refused", "exit 7", 7),
+    ] {
+        let log = dir.path().join(format!("{name} it's.log"));
+        let secret = dir.path().join(format!("{name}.auth"));
+        let script = dir.path().join(format!("{name}.sh"));
+        std::fs::write(&log, "").unwrap();
+        std::fs::write(&secret, "u\np\n").unwrap();
+        let launch: Vec<String> =
+            ["/bin/sh", "-c", launch, "sh", &log.to_string_lossy()].map(str::to_string).to_vec();
+        std::fs::write(&script, phone_script(&launch, &[secret.clone(), script.clone()], &log)).unwrap();
+        let out = std::process::Command::new("/bin/sh").arg(&script).output().unwrap();
+        assert_eq!(out.status.code(), Some(code), "{name}: {out:?}");
+        assert!(!secret.exists() && !script.exists(), "{name} left a file");
+    }
+}
+
+#[test]
+fn the_sweep_takes_only_phone_connect_files() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["a.phone.auth", "a.phone.pass", "a.phone.sh", "a.phone.log", "a.pid", "a.mgmt.pw"] {
+        std::fs::write(dir.path().join(name), "x").unwrap();
+    }
+    sweep_phone_files(dir.path());
+    let mut left: Vec<String> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["a.mgmt.pw", "a.phone.log", "a.pid"]);
+}
+
+/// The phone's connect runs sudo, daemonized, on the claim's own pidfile and
+/// socket; a secret the keychain lacks is left for the terminal to ask.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_phone_connect_is_sudo_daemonized_and_claimed() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("work.ovpn");
+    std::fs::write(&file, "client\nauth-user-pass\n").unwrap();
+    let cfg = file.to_string_lossy().into_owned();
+    let arm = arm_interactive(&cfg).unwrap();
+    let write = |user: Option<&str>, pw: Option<&str>| {
+        write_phone_connect(&arm, Path::new("/usr/bin/sudo"), Path::new("/usr/sbin/openvpn"), user, pw, None).unwrap()
+    };
+    let script = runtime_dir().join(format!("{}.sh", phone_stem(&cfg)));
+    let auth = runtime_dir().join(format!("{}.auth", phone_stem(&cfg)));
+
+    assert_eq!(write(Some("u"), Some("s3cret")), format!("/bin/sh {}", shell_quote(&script.to_string_lossy())));
+    let text = std::fs::read_to_string(&script).unwrap();
+    assert!(text.contains("'/usr/bin/sudo' '--' '/usr/sbin/openvpn' '--config'"), "{text}");
+    assert!(text.contains("'--daemon' '--log'"), "{text}");
+    assert!(text.contains(&*interactive_pidfile(&cfg).to_string_lossy()), "{text}");
+    assert!(!text.contains("s3cret"), "a secret is never in the command line");
+    assert_eq!(std::fs::read_to_string(&auth).unwrap(), "u\ns3cret\n");
+
+    write(Some("u"), None);
+    assert!(!auth.exists(), "no saved password, no login file");
+    assert!(!std::fs::read_to_string(&script).unwrap().contains("--auth-user-pass"));
+
+    remove_phone_files(&cfg);
+    let _ = std::fs::remove_file(phone_logfile(&cfg));
+    forget_interactive(&cfg);
+}
+
+/// A restart signals a connected tunnel, and never one between connections:
+/// there the signal would end the daemon.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_restart_signals_only_a_connected_tunnel() {
+    use std::io::{BufRead, BufReader, Write};
+    let run = |cfg: &str, state: &'static str| {
+        forget_interactive(cfg);
+        let pidfile = interactive_pidfile(cfg);
+        std::fs::create_dir_all(runtime_dir()).unwrap();
+        std::fs::write(&pidfile, format!("{}\n", std::process::id())).unwrap();
+        interactive_registry().lock().unwrap().insert(cfg.to_string(), pidfile);
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        std::fs::write(management_portfile(cfg), format!("{}\n", listener.local_addr().unwrap().port())).unwrap();
+        std::fs::write(management_pwfile(cfg), "pw\n").unwrap();
+        let served = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut lines = BufReader::new(sock.try_clone().unwrap()).lines();
+            sock.write_all(b"ENTER PASSWORD:").unwrap(); // privacy-check: ok — test fixture, never sent
+            assert_eq!(lines.next().unwrap().unwrap(), "pw");
+            sock.write_all(b"SUCCESS: password is correct\r\n").unwrap();
+            let mut got = Vec::new();
+            for line in lines.map_while(Result::ok) {
+                if line == "state" {
+                    sock.write_all(format!("1,{state},,,,\r\nEND\r\n").as_bytes()).unwrap();
+                }
+                got.push(line);
+            }
+            got
+        });
+        let answer = restart(cfg);
+        let got = served.join().unwrap();
+        forget_interactive(cfg);
+        (answer, got)
+    };
+    let (answer, got) = run("/store/test-restart-up.ovpn", "CONNECTED");
+    assert_eq!((answer, got), (Ok(()), vec!["state".to_string(), "signal SIGUSR1".to_string()]));
+    let (answer, got) = run("/store/test-restart-wait.ovpn", "RECONNECTING");
+    assert_eq!((answer, got), (Err("reconnecting"), vec!["state".to_string()]));
+    assert_eq!(restart("/store/test-restart-none.ovpn"), Err("not_up"));
+}

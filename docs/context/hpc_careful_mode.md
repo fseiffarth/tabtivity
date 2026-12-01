@@ -141,7 +141,7 @@ Tagged, a machine gets:
 | giant-folder census (`du -ak`) | runs on connect | never runs against the host (`commands::sync`) |
 | disk-usage scan | runs | **refused until confirmed for that scan** (`commands::disk_usage` → `HPC_GUARD` → `lib/remote/hpc/hpcGuard.ts`) |
 | auto byte-sync loop (25 s) | starts on connect | never starts (`services::sync_auto`) — manual push/pull still works, and the tag is re-read **per tick**, so tagging a connected host stops the loop mid-session |
-| git lockstep poll (12 s) | starts when lockstep is on | never starts (`services::git_peer`), same per-tick re-read |
+| git lockstep poll (12 s) | runs while lockstep is on | never polls, tag re-read per tick (`git_peer::lockstep_loop`). A pass runs on connect and when a ref moved in the local copy (a commit, not an edit), only over the live pooled session; one that fails waits for the next of those or **Sync now** |
 | auto-connect at launch/VPN-up | as armed | never, project or global machine (`stores/projects`, `stores/remote/globalMachines`) |
 | silent reconnect of a dead pool (15 s) | re-dials | never (`stores/projects`' `silentReconnectDeadHost`) — a dropped session ends at a red lamp the user clicks |
 | Machines-menu reachability sweep | probes every machine on open | never swept; the row reads *not checked* until its **◎ Check** is pressed |
@@ -152,7 +152,15 @@ Tagged, a machine gets:
 | tmux persistence of a SLURM log tab | persists | not wrapped (`TabEntry.ephemeral`) — a `tail -F` must not outlive Tabtivity on a login node. A real run (`srun --pty`) still persists |
 | Python run / debug, script run | runs | **asks first** when it would land on the tagged host |
 
-Three design notes worth keeping:
+Four design notes worth keeping:
+
+- **Acts, not timers.** Git sync used to be off altogether on a tagged host, so a
+  new project started empty there and a commit never arrived, under a green pill.
+  What the rules object to is the standing poll; one exchange because the user
+  connected or committed is the user's own work. Between passes the pill counts the
+  commits made here since (`git_peer_local_pending`, local git only), and **Submit
+  job** asks when the host is behind (`lib/remote/hpc/slurmSubmit.ts`). The pairing
+  check lists only folders a tracked file lives in, never the rest of the host tree.
 
 - **Refuse-and-confirm, not refuse.** A scan of the cluster tree and a run on the
   login node are things people legitimately want; what the tag buys is that

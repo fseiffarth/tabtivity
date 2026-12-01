@@ -157,7 +157,7 @@ import { useOutboxPoll, useOutboxViewers } from "./terminal/useOutbox";
 import { useModelPicker, useModelPickerAnswers } from "./terminal/useModelPicker";
 import { useSignInPageWalk } from "./terminal/useSignInPageWalk";
 import { useLiveQuestion } from "./terminal/useLiveQuestion";
-import { type AsyncAsk, type AsyncAskSending, useAsyncAsk } from "./terminal/useAsyncAsk";
+import { type AsyncAnswer, type AsyncAsk, type AsyncAskSending, useAsyncAsk } from "./terminal/useAsyncAsk";
 import { useVoiceInput, type StartVoiceOptions } from "./terminal/useVoiceInput";
 import { useTabbyGate } from "./terminal/useTabbyGate";
 import { useTerminalSteering } from "./terminal/useTerminalSteering";
@@ -165,7 +165,7 @@ import { useHandsFree } from "./terminal/useHandsFree";
 import { useVoiceNav } from "./terminal/useVoiceNav";
 import { useVoiceLanding } from "./terminal/useVoiceLanding";
 import { type SendGuard } from "../../../shared/handsFree";
-import { queueFamily, queuedHintShown } from "../terminal/queuePull";
+import { codexSteering, queueFamily, queuedHintShown } from "../terminal/queuePull";
 import {
   type VoiceNote, TRANSCRIPT_STEP, UNDO_RELOADS, LINK_WAIT_MS, type InboxUpload, leafOfReference,
   liftedDraft, uploadInFlight, withAttachments, type ChatInbox,
@@ -470,7 +470,7 @@ const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel,
         </div>
       : turn.questions
       ? <AskedCard questions={turn.questions} label={t("mobile.transcript.asked")} notAnswered={t(turn.asking ? "mobile.transcript.asyncWaiting" : "mobile.transcript.notAnswered")} untested={(turn.asking ? isUntested("mobile.transcript.asyncAsk") : isUntested("mobile.focus.askedCard")) ? t("mobile.focus.untested") : ""} time={time} press={tap(turn.key, () => turn.text)}
-          answer={turn.asking && asyncAsk ? { sending: asyncAsk.sending?.key === turn.key ? asyncAsk.sending : null, label: t("mobile.transcript.answering"), pick: (question, row) => (turn.questions?.[question] && asyncAsk.pick(turn.key, turn.questions[question], question, row)) } : undefined} />
+          answer={turn.asking && asyncAsk ? { sending: asyncAsk.sending?.key === turn.key ? asyncAsk.sending : null, label: t("mobile.transcript.answering"), pick: (question, given) => (turn.questions?.[question] && asyncAsk.pick(turn.key, turn.questions[question], question, given)) } : undefined} />
       : turn.command
       ? !runs.folded.has(index) && <CommandDivider command={turn.command} text={[runs.lead.get(index), commandText(turn.command)].filter(Boolean).join(COMMAND_SEPARATOR)} label={promptLabel} press={tap(turn.key, () => turn.text)} inbox={inbox} links={links} />
       : turn.kind === "prompt"
@@ -645,8 +645,9 @@ function AskedCard({ questions, label, notAnswered, untested, time, press, answe
   press: TapHandlers;
   /** A question still waiting (Codex's async one): its rows are taps, and
    * the one on its way says so. */
-  answer?: { sending: AsyncAskSending | null; label: string; pick: (question: number, row: number) => void };
+  answer?: { sending: AsyncAskSending | null; label: string; pick: (question: number, given: AsyncAnswer) => void };
 }) {
+  const t = useT();
   return <div className="transcript-screen transcript-asked" role="group" aria-label={label} {...press}>
     <small>{label}{untested && <> · {untested}</>}</small>
     {questions.map((asked, index) => {
@@ -654,12 +655,21 @@ function AskedCard({ questions, label, notAnswered, untested, time, press, answe
       return <Fragment key={index}>
         {asked.header && <div className="question-tabs"><span>{asked.header}</span></div>}
         <div className="question-ask"><div className="readable-line">{asked.question}</div></div>
-        {answer && asked.answer === undefined && (asked.options?.length ?? 0) > 0 ? <QuestionRows
-          rows={(asked.options ?? []).map((option, row) => ({ key: row, label: option.label, description: option.description, pending: answer.sending?.question === index && answer.sending.row === row }))}
+        {answer && asked.answer === undefined ? <QuestionRows
+          // The last row takes typed words: the only one where the question
+          // came without options.
+          rows={[...(asked.options ?? []), null].map((option, row) => ({
+            key: row,
+            label: option?.label ?? t("mobile.question.typePlaceholder"),
+            description: option?.description,
+            freeText: option === null,
+            pending: answer.sending?.question === index && answer.sending.row === row,
+          }))}
           disabled={answer.sending !== null}
           sendingLabel={answer.label}
           onPick={(row) => answer.pick(index, Number(row.key))}
-          onType={() => {}}
+          onType={(_row, text) => answer.pick(index, text)}
+          typeNote={isUntested("mobile.transcript.asyncAskTyped") && <em>{t("mobile.focus.untested")}</em>}
         /> : <ul className="option-list question-list asked-list">
           {asked.options?.map((option, row) => {
             const recommended = RECOMMENDED.exec(option.label);
@@ -985,7 +995,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const queueCli = queueFamily(agentKey);
   /** Send now is offered where the desktop can tell the CLI's queue apart
    * (`queue_hint` in `pty_bridge.rs`). */
-  const sendNowOffered = sendNowReady && queueCli !== null;
+  const sendNowOffered = queueCli !== null && (sendNowReady || queueCli === "codex");
   /** OpenCode's full TUI shows no queue, only its mini footer counts one:
    * the queued bubbles' moves follow that count there. */
   const queueReadable = useMemo(
@@ -1556,7 +1566,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     readableHost, earlier, revealed, setRevealed, revealAnchor,
   });
   const {
-    type, press, clearPending, deliver, sendAgentText, forgetDictation, endDictation, subagentTarget, submitDraft,
+    type, press, clearPending, deliver, sayPrompt, sendAgentText, forgetDictation, endDictation, subagentTarget, submitDraft,
     submitDraftRef, submitSpokenRef, sendHold, sendHoldHandlers, sendMarkup, refreshOutboxFile, sendQueuedNow,
     pullQueued, stopTurn, startEdit, cancelEdit, resendPrompt, undoClearConversation, clearConversation,
   } = useComposerSend({
@@ -2405,7 +2415,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       : null),
     [agentKey, liveQuestion, questionTabs.length, transcript, questionAsk, questionContext],
   );
-  const asyncAsk = useAsyncAsk({ deliver, liveTail });
+  const asyncAsk = useAsyncAsk({ deliver, liveTail, say: sayPrompt });
   /** Steering's Send now / Cancel and edit for the queued bubbles, filled in once the buttons' conditions are known (`queueMoves`). */
   const queueSteer = useRef({ shown: false, send: () => {}, pull: () => {} });
   useTerminalSteering({ focusView: view === "focus", liveQuestion, answerQuestion, composer: composerInput, queue: queueSteer });
@@ -2812,6 +2822,10 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   // Where the bubbles carry the pair: the session chat on screen (not the
   // Terminal view, nor a subagent's chat), under a queued prompt.
   const queueMoves = sessionFocus && !openStep && queuedCount > 0 && agentAtWork && !editing && queueReadable && queuedShown;
+  /** Send now has put Codex's queue into the turn: it goes in at the next
+   * step, and nothing of it is left to send. */
+  const queueSteered = queueMoves && queueCli === "codex" && codexSteering(screenRows.current()) && !queuedHintShown(screenRows.current(), "codex");
+  const sendNowHeld = sendNowWaiting || queueSteered;
   const queueOptions: SheetOption[] = queueMoves ? [
     // No `sendNowTitle` here: that is the desktop's Esc, and the phone's Send
     // now waits for the queue hint instead (`useComposer`, `send_now`).
@@ -2820,12 +2834,12 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   ] : [];
   queueSteer.current = {
     shown: queueMoves && (sendNowOffered || queueCli !== null),
-    send: () => { if (connected && sendNowOffered && !sendNowWaiting) sendQueuedNow(); },
+    send: () => { if (connected && sendNowOffered && !sendNowHeld) sendQueuedNow(); },
     pull: () => { if (connected && !queuePulling) pullQueued(); },
   };
   const pickQueue = (key: string) => {
     if (!connected) return;
-    if (key === "send" && !sendNowWaiting) sendQueuedNow();
+    if (key === "send" && !sendNowHeld) sendQueuedNow();
     if (key === "pull" && !queuePulling) pullQueued();
     setQueueSheet(false);
   };
@@ -3109,8 +3123,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
                       carries the same pair. */}
                   {queuedShown && <SentFileHold.Provider value={fileMenu.hold}><TranscriptTurns entries={sessionEntries} part="queued" cutLabel={t("mobile.transcript.cut")} promptLabel={t("mobile.transcript.prompt")} onResend={resendPrompt} onEdit={startEdit} inbox={chatInbox}
                     queuedActions={agentAtWork && !editing && queueReadable && <div className="transcript-queued-actions">
-                      {sendNowOffered && <button type="button" disabled={!connected || sendNowWaiting} onClick={sendQueuedNow}>{t("terminal.reader.sendNow")}</button>}
-                      {sendNowWaiting && <em role="status">{t("mobile.chat.sendNowWaiting")}</em>}
+                      {sendNowOffered && <button type="button" disabled={!connected || sendNowHeld} onClick={sendQueuedNow}>{t("terminal.reader.sendNow")}</button>}
+                      {sendNowHeld && <em role="status">{t("mobile.chat.sendNowWaiting")}</em>}
                       <button type="button" disabled={!connected || queuePulling} onClick={pullQueued}>{t("terminal.reader.cancelEdit")}</button>
                       {isUntested("mobile.chat.queuedActions") && <em>{t("mobile.focus.untested")}</em>}
                       {queueCli !== "claude" && isUntested("mobile.chat.queuedActionsOther") && <em>{t("mobile.focus.untested")}</em>}
@@ -3379,7 +3393,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     </div>
     {queueSheet && <OptionSheet
       title={t("mobile.queue.title")}
-      note={sendNowWaiting ? { text: t("mobile.chat.sendNowWaiting") } : undefined}
+      note={sendNowHeld ? { text: t("mobile.chat.sendNowWaiting") } : undefined}
       options={queueOptions}
       waiting={t("mobile.queue.none")}
       busy={false}

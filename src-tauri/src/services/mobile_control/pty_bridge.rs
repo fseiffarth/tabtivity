@@ -202,9 +202,8 @@ const ESC_GAP: std::time::Duration = std::time::Duration::from_millis(300);
 /// running Bash command to the background instead of killing it, and never
 /// hands an unanswered prompt back into the box as Esc does
 /// (`scripts/verify-cli/claude/send_now.py`).
-/// Codex 0.166 lists what was queued with Tab (how a chat types it,
-/// `agentQueueWrites`) under a heading of its own; Esc drops that list back
-/// into its box, and the phone then presses Enter (`finishSendNow`). OpenCode
+/// Codex has none here: its Esc kills the running command, so the phone takes
+/// the queue back and types it into the turn itself (`steerCodexQueue`). OpenCode
 /// 2.4.2 counts what waits in the mini's footer and in the full TUI's box
 /// (`queue_hint_full`), needs Esc twice, and keeps the queue after the stop:
 /// the phone releases it through its panel (`finishSendNow`). Copilot marks
@@ -212,7 +211,6 @@ const ESC_GAP: std::time::Duration = std::time::Duration::from_millis(300);
 fn queue_hint(family: &str) -> Option<QueueHint> {
     match family {
         "claude" => Some(QueueHint { row_start: "❯", words: "Press up to edit queued messages", row_tail: "", keys: &["C-x", "C-s"], presses: 1 }),
-        "codex" => Some(QueueHint { row_start: "•", words: "Queued follow-up inputs", row_tail: "", keys: &["Escape"], presses: 1 }),
         // The footer's opening words change with the width: `esc interrupt`,
         // `esc stop`.
         "opencode" => Some(QueueHint { row_start: "", words: " · ctrl+x q ", row_tail: " pending", keys: &["Escape"], presses: 2 }),
@@ -1983,7 +1981,7 @@ mod tests {
     #[test]
     fn every_queue_hint_presses_its_keys_in_one_send_keys_call() {
         use crate::services::session_mux::{tmux::send_keys_argvs, Key};
-        for family in ["claude", "codex", "opencode"] {
+        for family in ["claude", "opencode"] {
             let hint = queue_hint(family).expect("a hint");
             assert!(!hint.keys.is_empty(), "{family}");
             let keys: Vec<Key> = hint.keys.iter().map(|key| Key::from_name(key)).collect();
@@ -2008,22 +2006,14 @@ mod tests {
         // The words in the conversation are not the box.
         assert!(!queue_hint_shown("  it said Press up to edit queued messages\n❯ ", &hint));
         // CLIs that mark no queue on screen, or were never probed.
-        for family in ["copilot", "gemini", "agent"] {
+        for family in ["codex", "copilot", "gemini", "agent"] {
             assert!(queue_hint(family).is_none(), "{family}");
         }
     }
 
-    /// Screens as Codex 0.166.0 and OpenCode mini 2.2.5 drew them.
+    /// Screens as OpenCode mini 2.2.5 drew them.
     #[test]
-    fn send_now_reads_codex_and_opencode_queues_off_their_own_rows() {
-        let codex = queue_hint("codex").expect("codex has a hint");
-        assert_eq!((codex.keys, codex.presses), (&["Escape"][..], 1));
-        assert!(queue_hint_shown("• Working (5s • esc to interrupt)\n\n• Queued follow-up inputs\n  ↳ second\n    shift+← edit last queued message\n\n› Ask Codex", &codex));
-        // Prompts sent with Enter: Tabtivity's chat never leaves them there.
-        assert!(!queue_hint_shown("• Messages to be submitted after next tool call\n  ↳ second\n\n› Ask Codex", &codex));
-        // The heading quoted in the agent's own answer.
-        assert!(!queue_hint_shown("  it said • Queued follow-up inputs\n› Ask Codex", &codex));
-
+    fn send_now_reads_the_opencode_queue_off_its_own_rows() {
         let opencode = queue_hint("opencode").expect("opencode has a hint");
         assert_eq!((opencode.keys, opencode.presses), (&["Escape"][..], 2));
         assert!(queue_hint_shown("› first\n┃\n🯦 esc interrupt · ctrl+x q 2 pending · Build · stub · Ollama · ctrl+p menu", &opencode));

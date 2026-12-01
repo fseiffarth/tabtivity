@@ -209,7 +209,7 @@ async fn open_any(
             // the one failure OpenSSH cannot explain itself: `BatchMode=yes` means
             // it never asked for the passphrase, so all the user sees is
             // "Permission denied (publickey)". Say what actually happened.
-            Err((err, _)) => Err(
+            Err((err, ..)) => Err(
                 match crate::services::ssh_common::locked_key_hint_async(user, host, port).await {
                     Some(hint) => format!("{err}\n\n{hint}"),
                     None => err,
@@ -238,7 +238,14 @@ async fn open_any(
         let (cmd, askpass) = secret_cmd(kind, pw, &args)?;
         match spawn_sftp(cmd, askpass, Some(kind), what).await {
             Ok(session) => return Ok(session),
-            Err((explained, rejected_locally)) => {
+            Err((explained, raw, rejected_locally)) => {
+                // A key-only host: the password argv offers no key, so a password
+                // saved before the lockdown would shut a working key out for good.
+                if kind == SecretKind::Password
+                    && crate::services::ssh_common::key_only_refusal(&raw)
+                {
+                    return Box::pin(open_any(user, host, port, None, master)).await;
+                }
                 error = explained;
                 // The secret is definitively a wrong passphrase — trying it
                 // against the server would disclose it for nothing.
@@ -317,17 +324,17 @@ fn ssh_command(bin: &str) -> Command {
 /// Takes ownership of the askpass guard so the shim outlives authentication —
 /// which happens during `Sftp::new`, not at spawn.
 ///
-/// On failure returns `(explained, raw stderr)`: the explained form is what the
-/// user reads, while the raw text is what [`open_any`] inspects to decide whether
-/// another auth method is worth trying.
+/// On failure returns `(explained, raw stderr, rejected locally)`: the explained form
+/// is what the user reads, while the raw text and the flag are what [`open_any`]
+/// inspects to decide whether another auth method is worth trying.
 async fn spawn_sftp(
     mut cmd: Command,
     askpass: Option<crate::services::ssh_common::Askpass>,
     kind: Option<crate::services::ssh_common::SecretKind>,
     what: &str,
-) -> Result<(Sftp, Child), (String, bool)> {
-    let launch = |e: std::io::Error| (format!("failed to launch ssh for sftp: {e}"), false);
-    let missing = |s: &str| (s.to_string(), false);
+) -> Result<(Sftp, Child), (String, String, bool)> {
+    let launch = |e: std::io::Error| (format!("failed to launch ssh for sftp: {e}"), String::new(), false);
+    let missing = |s: &str| (s.to_string(), String::new(), false);
 
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -366,6 +373,7 @@ async fn spawn_sftp(
                      SFTP handshake within {}s",
                     HANDSHAKE_TIMEOUT.as_secs()
                 ),
+                String::new(),
                 false,
             ));
         }
@@ -391,7 +399,7 @@ async fn spawn_sftp(
             } else {
                 err
             };
-            Err((err, rejected))
+            Err((err, raw, rejected))
         }
     }
 }
@@ -426,7 +434,7 @@ pub async fn open_mux_session(args: Vec<String>) -> Result<(Sftp, Child), String
     cmd.args(&args).kill_on_drop(true);
     spawn_sftp(cmd, None, None, "sftp over the desktop's connection failed")
         .await
-        .map_err(|(error, _)| error)
+        .map_err(|(error, ..)| error)
 }
 
 /// Wait for the ssh child to exit after the `Sftp` client has been dropped, so we
@@ -891,30 +899,48 @@ pub async fn upload_file_streaming_on(
     local_path: &std::path::Path,
     remote_path: &str,
 ) -> Result<(), String> {
-    use tokio::io::AsyncReadExt;
-    ensure_parent_dirs_on(sftp, remote_path).await?;
-    let mut local = tokio::fs::File::open(local_path)
+    let local = tokio::fs::File::open(local_path)
         .await
         .map_err(|e| format!("open local bundle failed: {e}"))?;
+    upload_open_file_on(sftp, local, remote_path, u64::MAX).await.map(|_| ())
+}
+
+/// [`upload_file_streaming_on`] for a file the caller already opened (the
+/// remote import opens its sources through `home_io`, never by path), writing
+/// at most `limit` bytes: a file that grew past it since it was measured fails
+/// rather than writing on. Returns the bytes written.
+pub async fn upload_open_file_on(
+    sftp: &Sftp,
+    mut local: tokio::fs::File,
+    remote_path: &str,
+    limit: u64,
+) -> Result<u64, String> {
+    use tokio::io::AsyncReadExt;
+    ensure_parent_dirs_on(sftp, remote_path).await?;
     let mut remote = sftp
         .create(remote_path)
         .await
         .map_err(|e| format!("sftp create failed: {e}"))?;
     let mut buf = vec![0u8; STREAM_CHUNK];
+    let mut written: u64 = 0;
     loop {
         let n = local
             .read(&mut buf)
             .await
-            .map_err(|e| format!("read local bundle failed: {e}"))?;
+            .map_err(|e| format!("read local file failed: {e}"))?;
         if n == 0 {
             break;
+        }
+        written = written.saturating_add(n as u64);
+        if written > limit {
+            return Err("too large to copy: the copy is larger than the limit".to_string());
         }
         remote
             .write_all(&buf[..n])
             .await
             .map_err(|e| format!("sftp streaming write failed: {e}"))?;
     }
-    Ok(())
+    Ok(written)
 }
 
 /// Download a host file to a local path in bounded chunks (never buffering the

@@ -50,7 +50,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 use crate::services::ssh_common::validate_arg;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(unix, test))]
 use crate::services::ssh_exec::shell_quote;
 use crate::storage;
 
@@ -550,6 +550,187 @@ fn interactive_launcher() -> Result<Vec<String>, String> {
     Ok(vec![sudo.to_string_lossy().into_owned(), exe])
 }
 
+// ── A connect typed on the phone ────────────────────────────────────────────
+//
+// A desktop connect elevates through a dialog on the desktop's screen, which
+// nobody answers when the user is away with their phone. There the connect is a
+// script the phone runs in a root-console shell tab: `sudo` asks for the
+// computer password on that terminal, so Tabtivity never sees it and nothing is
+// installed that could elevate later. OpenVPN runs with `--daemon`, so the
+// tunnel does not hang on the tab; it is claimed like a login terminal's
+// (`arm_interactive`), so it is as visible and killable as any other.
+
+/// How this machine can start a tunnel with nobody at its screen: `terminal`
+/// (`sudo`, typed on the phone's terminal), `direct` (Windows: the interactive
+/// service needs no password) or `unavailable`.
+pub fn unattended_way() -> &'static str {
+    #[cfg(unix)]
+    {
+        let sudo = crate::paths::system_executable("sudo").is_some();
+        if sudo && openvpn_exe().is_some() { "terminal" } else { "unavailable" }
+    }
+    #[cfg(not(unix))]
+    {
+        if openvpn_available() { "direct" } else { "unavailable" }
+    }
+}
+
+/// The `openvpn` an elevated connect runs: root-owned on Linux (as `pkexec`
+/// does), resolved as the other connects do on macOS.
+#[cfg(unix)]
+fn openvpn_exe() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        resolve_openvpn()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        crate::paths::system_executable("openvpn")
+    }
+}
+
+/// The stem of the files of a phone connect, apart from a headless connect's.
+#[cfg(unix)]
+fn phone_stem(config: &str) -> String {
+    format!("{}.phone", safe_stem(config))
+}
+
+/// Where a tunnel started from the phone logs.
+fn phone_logfile(config: &str) -> PathBuf {
+    runtime_dir().join(format!("{}.phone.log", safe_stem(config)))
+}
+
+/// The script of a phone connect. `launch` is the elevated argv; `secrets` are
+/// the files it removes as soon as that has ended (OpenVPN reads them before it
+/// daemonizes), and on every other way out. Then it shows OpenVPN's own log
+/// until the handshake is over.
+#[cfg(unix)]
+fn phone_script(launch: &[String], secrets: &[PathBuf], logfile: &Path) -> String {
+    let quote = |p: &Path| shell_quote(&p.to_string_lossy());
+    let launch = launch.iter().map(|a| shell_quote(a)).collect::<Vec<_>>().join(" ");
+    let secrets = secrets.iter().map(|p| quote(p)).collect::<Vec<_>>().join(" ");
+    let log = quote(logfile);
+    format!(
+        "#!/bin/sh\n\
+         clean() {{ rm -f -- {secrets}; }}\n\
+         trap clean EXIT\n\
+         trap 'exit 130' HUP INT TERM\n\
+         {launch} || exit $?\n\
+         clean\n\
+         tail -n +1 -f {log} & t=$!\n\
+         i=0\n\
+         while [ \"$i\" -lt {seconds} ]; do\n\
+         grep -qF {ready} {log} && break\n\
+         grep -qiF exiting {log} && break\n\
+         sleep 1\n\
+         i=$((i+1))\n\
+         done\n\
+         kill \"$t\" 2>/dev/null\n\
+         wait \"$t\" 2>/dev/null\n\
+         exit 0\n",
+        seconds = CONNECT_TIMEOUT.as_secs(),
+        ready = shell_quote(READY_MARKER),
+    )
+}
+
+/// Claim `config`'s tunnel and write the script a phone's terminal connects it
+/// with; returns the command line to type. Whatever secret is `None` OpenVPN
+/// asks for on that terminal itself. The script and the secrets are owner-only
+/// and gone once `sudo` has ended (or at the next start, [`sweep_phone_files`]).
+#[cfg(unix)]
+pub fn phone_connect_command(
+    config: &str,
+    username: Option<&str>,
+    password: Option<&str>,
+    key_passphrase: Option<&str>,
+) -> Result<String, String> {
+    let config = config.trim();
+    if !Path::new(config).is_file() {
+        return Err(format!("OpenVPN config not found: {config}"));
+    }
+    let sudo = crate::paths::system_executable("sudo").ok_or("no root-owned `sudo` in the system directories")?;
+    let exe = openvpn_exe().ok_or("openvpn not found")?;
+    let arm = arm_interactive(config)?;
+    let result = write_phone_connect(&arm, &sudo, &exe, username, password, key_passphrase);
+    if result.is_err() {
+        remove_phone_files(config);
+        release_interactive_claim(config);
+    }
+    result
+}
+
+#[cfg(unix)]
+fn write_phone_connect(
+    arm: &InteractiveArm,
+    sudo: &Path,
+    exe: &Path,
+    username: Option<&str>,
+    password: Option<&str>,
+    key_passphrase: Option<&str>,
+) -> Result<String, String> {
+    fn given(secret: Option<&str>) -> Option<&str> {
+        secret.filter(|s| !s.is_empty())
+    }
+    let (username, password, key_passphrase) = (given(username), given(password), given(key_passphrase));
+    let config = arm.config.as_str();
+    let stem = phone_stem(config);
+    remove_phone_files(config);
+    // Which channel each secret lands in: as `write_credfiles`, except that one
+    // the keychain does not have is left for the terminal.
+    let userpass = config_requires_userpass(config);
+    let userpass_file = match (userpass, username, password) {
+        (true, Some(user), Some(pw)) => Some(write_userpass(&stem, user, pw)?),
+        _ => None,
+    };
+    let askpass_file = match if userpass { key_passphrase } else { key_passphrase.or(password) } {
+        Some(secret) => Some(write_askpass(&stem, secret)?),
+        None => None,
+    };
+    let logfile = phone_logfile(config);
+    // Ours before root opens it: OpenVPN creates a log owner-only, as root.
+    crate::storage::write_private_atomic(&logfile, b"").map_err(|e| format!("create VPN log: {e}"))?;
+    let mut launch = vec![sudo.to_string_lossy().into_owned(), "--".to_string(), exe.to_string_lossy().into_owned()];
+    launch.extend(connect_args(config, userpass_file.as_deref(), askpass_file.as_deref(), &arm.pidfile)?);
+    launch.extend(arm.management.iter().cloned());
+    launch.extend(["--daemon".to_string(), "--log".to_string(), logfile.to_string_lossy().into_owned()]);
+    let script = runtime_dir().join(format!("{stem}.sh"));
+    let secrets: Vec<PathBuf> = [userpass_file, askpass_file, Some(script.clone())].into_iter().flatten().collect();
+    crate::storage::write_private_atomic(&script, phone_script(&launch, &secrets, &logfile).as_bytes())
+        .map_err(|e| format!("write VPN connect script: {e}"))?;
+    Ok(format!("/bin/sh {}", shell_quote(&script.to_string_lossy())))
+}
+
+#[cfg(not(unix))]
+pub fn phone_connect_command(
+    _config: &str,
+    _username: Option<&str>,
+    _password: Option<&str>,
+    _key_passphrase: Option<&str>,
+) -> Result<String, String> {
+    Err("no terminal connect on this platform".to_string())
+}
+
+/// Remove a phone connect's script and secrets (not its log).
+#[cfg(unix)]
+fn remove_phone_files(config: &str) {
+    let stem = phone_stem(config);
+    for ext in ["auth", "pass", "sh"] {
+        let _ = std::fs::remove_file(runtime_dir().join(format!("{stem}.{ext}")));
+    }
+}
+
+/// Remove every phone connect's script and secrets: ones left by a script that
+/// was killed outright, or a login nobody finished before the app quit.
+fn sweep_phone_files(runtime: &Path) {
+    for entry in std::fs::read_dir(runtime).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if [".phone.auth", ".phone.pass", ".phone.sh"].iter().any(|end| name.ends_with(end)) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Any other OS has no interactive tunnel.
 #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 fn interactive_launcher() -> Result<Vec<String>, String> {
@@ -583,6 +764,7 @@ fn arm_interactive(config: &str) -> Result<InteractiveArm, String> {
     let _ = std::fs::remove_file(&pidfile);
     // Its output goes to the terminal tab: an older tunnel's kept lines are not its.
     forget_tail(config);
+    let _ = std::fs::remove_file(phone_logfile(config));
     interactive_registry()
         .lock_ok()
         .insert(config.to_string(), pidfile.clone());
@@ -965,13 +1147,17 @@ pub fn classify_tunnel_end<S: AsRef<str>>(lines: &[S]) -> TunnelEnd {
 /// Why `config`'s tunnel is gone: `None` while it is up or when it never ran
 /// under this window (nothing to say), else what its last lines tell. A tunnel
 /// typed into a terminal tab keeps its output there, so it reads
-/// [`TunnelEndKind::Unknown`] with no line.
+/// [`TunnelEndKind::Unknown`] with no line; one started from the phone has a log.
 pub fn tunnel_end(config: &str) -> Option<TunnelEnd> {
     let config = config.trim();
     if tunnel_up(config) {
         return None;
     }
-    let tail = tails().lock_ok().get(config).cloned()?;
+    let Some(tail) = tails().lock_ok().get(config).cloned() else {
+        let log = std::fs::read_to_string(phone_logfile(config)).ok()?;
+        let lines: Vec<&str> = log.lines().collect();
+        return Some(classify_tunnel_end(&lines[lines.len().saturating_sub(TAIL_LINES)..]));
+    };
     let lines: Vec<String> = tail.lock_ok().iter().cloned().collect();
     Some(classify_tunnel_end(&lines))
 }
@@ -1458,20 +1644,17 @@ fn tunnel_pid(config: &str) -> Option<i32> {
         .or_else(|| pidfile_pid(&interactive_pidfile(config)))
 }
 
-/// Authenticate against the management socket on `port` and send `signal SIGTERM`.
-/// Reports only whether the command was *delivered*; whether the daemon actually
-/// died is [`management_shutdown`]'s job to confirm.
+/// Open the management socket on `port` and authenticate. `None` when nothing
+/// answers there or the password is refused.
 ///
 /// The greeting has to be read as bytes rather than lines: with a password file set,
 /// OpenVPN's first write is the bare prompt `ENTER PASSWORD:` with **no newline**, so
 /// a line-oriented read would block on it forever.
 #[cfg(unix)]
-fn management_send_sigterm(port: u16, password: &str) -> bool {
+fn management_open(port: u16, password: &str) -> Option<std::net::TcpStream> {
     use std::io::Read;
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(mut sock) = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(2)) else {
-        return false;
-    };
+    let mut sock = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
     let _ = sock.set_read_timeout(Some(Duration::from_millis(250)));
     let _ = sock.set_write_timeout(Some(Duration::from_secs(2)));
 
@@ -1482,15 +1665,13 @@ fn management_send_sigterm(port: u16, password: &str) -> bool {
     let mut authed = password.is_empty();
     while Instant::now() < deadline {
         match sock.read(&mut buf) {
-            Ok(0) => return false, // peer closed before we got anywhere
+            Ok(0) => return None, // peer closed before we got anywhere
             Ok(n) => seen.push_str(&String::from_utf8_lossy(&buf[..n])),
             // A read timeout is just "nothing yet" — keep waiting out the deadline.
             Err(_) => {}
         }
         if !authed && seen.contains("ENTER PASSWORD:") {
-            if writeln!(sock, "{password}").is_err() {
-                return false;
-            }
+            writeln!(sock, "{password}").ok()?;
             let _ = sock.flush();
             authed = true;
             seen.clear();
@@ -1499,7 +1680,7 @@ fn management_send_sigterm(port: u16, password: &str) -> bool {
         // A rejected password is `ERROR: bad password` (OpenVPN then closes, which
         // the `Ok(0)` above also catches). Neither token appears in a success flow.
         if seen.contains("FAILED") || seen.contains("ERROR:") {
-            return false;
+            return None;
         }
         // `SUCCESS: password is correct` (password set) or the unsolicited
         // `>INFO:OpenVPN Management Interface Version …` banner (no password).
@@ -1507,10 +1688,108 @@ fn management_send_sigterm(port: u16, password: &str) -> bool {
             break;
         }
     }
-    if !authed {
-        return false;
+    authed.then_some(sock)
+}
+
+/// Authenticate against the management socket on `port` and send `signal SIGTERM`.
+/// Reports only whether the command was *delivered*; whether the daemon actually
+/// died is [`management_shutdown`]'s job to confirm.
+#[cfg(unix)]
+fn management_send_sigterm(port: u16, password: &str) -> bool {
+    management_open(port, password).is_some_and(|mut sock| send_command(&mut sock, "signal SIGTERM"))
+}
+
+#[cfg(unix)]
+fn send_command(sock: &mut std::net::TcpStream, command: &str) -> bool {
+    writeln!(sock, "{command}").is_ok() && sock.flush().is_ok()
+}
+
+/// The state word of a management `state` answer (`CONNECTED`, `RECONNECTING`,
+/// `WAIT`, …): the second field of its last `<time>,<state>,…` row.
+#[cfg(any(unix, test))]
+fn management_state_word(answer: &str) -> Option<&str> {
+    answer
+        .lines()
+        .filter_map(|line| {
+            let (time, rest) = line.split_once(',')?;
+            (!time.is_empty() && time.bytes().all(|b| b.is_ascii_digit())).then(|| rest.split(',').next())?
+        })
+        .next_back()
+}
+
+/// Ask an open management socket whether the tunnel is connected. `None`: no
+/// answer in time.
+#[cfg(unix)]
+fn management_connected(sock: &mut std::net::TcpStream) -> Option<bool> {
+    use std::io::Read;
+    if !send_command(sock, "state") {
+        return None;
     }
-    writeln!(sock, "signal SIGTERM").is_ok() && sock.flush().is_ok()
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut seen = String::new();
+    let mut buf = [0u8; 512];
+    while Instant::now() < deadline {
+        match sock.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => seen.push_str(&String::from_utf8_lossy(&buf[..n])),
+            Err(_) => {}
+        }
+        if seen.lines().any(|line| line.trim() == "END") {
+            break;
+        }
+    }
+    management_state_word(&seen).map(|word| word == "CONNECTED")
+}
+
+/// What the daemon for `config` says about its link: `true` while it is
+/// connected, `false` while it re-handshakes (a lamp alone says up for both),
+/// `None` when it is not up or has no management socket to ask.
+pub fn link_connected(config: &str) -> Option<bool> {
+    #[cfg(unix)]
+    {
+        let config = config.trim();
+        if !tunnel_up(config) {
+            return None;
+        }
+        let (port, password) = management_endpoint(config)?;
+        management_connected(&mut management_open(port, &password)?)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = config;
+        None
+    }
+}
+
+/// Make a tunnel that is up but stuck reconnect, without elevating: the daemon
+/// signals itself `SIGUSR1` over its management socket (a soft restart that
+/// keeps the tun device and the login it holds in memory).
+///
+/// Only from the **connected** state. While OpenVPN is between connections the
+/// same signal becomes a `SIGHUP`, which re-reads the options — and the
+/// credential files named there were deleted after the connect, so the daemon
+/// would exit. A tunnel in that state is reconnecting already: `reconnecting`.
+/// The other codes: `not_up`, `restart_unavailable` (no management socket).
+pub fn restart(config: &str) -> Result<(), &'static str> {
+    #[cfg(unix)]
+    {
+        let config = config.trim();
+        if !tunnel_up(config) {
+            return Err("not_up");
+        }
+        let (port, password) = management_endpoint(config).ok_or("restart_unavailable")?;
+        let mut sock = management_open(port, &password).ok_or("restart_unavailable")?;
+        match management_connected(&mut sock) {
+            Some(true) if send_command(&mut sock, "signal SIGUSR1") => Ok(()),
+            Some(false) => Err("reconnecting"),
+            _ => Err("restart_unavailable"),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = config;
+        Err("restart_unavailable")
+    }
 }
 
 /// Ask the tunnel for `config` to stop over its own management socket, and report
@@ -1674,6 +1953,7 @@ pub fn active_configs() -> Vec<String> {
 /// Tabtivity-owned pidfile to map back to a config, so it is out of scope here.
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 pub fn adopt_orphans() {
+    sweep_phone_files(&runtime_dir());
     for cfg in list_configs() {
         adopt_config(&cfg.path);
     }
@@ -2151,6 +2431,7 @@ fn kill_pidfile(pidfile: &Path) -> bool {
 /// which is worse than just leaving a tunnel the user already chose to keep up.
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub fn disconnect_all() {
+    sweep_phone_files(&runtime_dir());
     // Interactive tunnels included: they are the ones that used to survive the app
     // and leave the machine's routing rewritten with nothing left to undo it.
     let keys: Vec<String> = {
@@ -3068,6 +3349,7 @@ pub fn disconnect(config: &str) -> Result<(), String> {
 /// never blocks (mirrors the Linux/Windows `disconnect_all`).
 #[cfg(target_os = "macos")]
 pub fn disconnect_all() {
+    sweep_phone_files(&runtime_dir());
     // Interactive tunnels included — see the Linux/Windows twin.
     let keys: Vec<String> = {
         let reg = mac_registry().lock_ok();

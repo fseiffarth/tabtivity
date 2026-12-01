@@ -17,6 +17,7 @@ import {
   logOutputPattern,
   freeSpaceLabel,
   findProjectWorkspace,
+  sameWorkspace,
   shouldWarnExpiry,
   wsTargetForHost,
   wsTargetForProject,
@@ -133,6 +134,18 @@ describe("findProjectWorkspace", () => {
       findProjectWorkspace(list, undefined, "/lustre/scratch/data/alice-demo2/p"),
     ).toBeUndefined();
     expect(findProjectWorkspace(list, undefined, undefined)).toBeUndefined();
+  });
+
+  it("tells two workspaces of one name apart", () => {
+    const fast: HpcWorkspace = { ...WS, path: "/lustre/fast/data/alice-demo", filesystem: "fast" };
+    const both = [WS, fast];
+    expect(sameWorkspace(WS, fast)).toBe(false);
+    expect(sameWorkspace(WS, { ...WS, path: `${WS.path}/` })).toBe(true);
+    const id = { workspace_id: "demo" };
+    expect(findProjectWorkspace(both, { ...id, workspace_path: fast.path }, undefined)).toBe(fast);
+    expect(findProjectWorkspace(both, id, `${fast.path}/p`)).toBe(fast);
+    expect(findProjectWorkspace(both, { ...id, filesystem: "fast" }, undefined)).toBe(fast);
+    expect(findProjectWorkspace(both, id, undefined)).toBe(WS);
   });
 
   it("survives a recorded id the host no longer lists (a released workspace)", () => {

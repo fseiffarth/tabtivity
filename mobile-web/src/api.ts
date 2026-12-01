@@ -22,7 +22,9 @@ export type ProjectHost = "local" | "remote" | "container" | "vm";
  * agents alone (a remote project's shell would run on the remote host), or
  * nothing. Absent from an older desktop is `all`. */
 export type CreateVerdict = "all" | "agents" | "none";
-export interface ProjectRow { id: string; label: string; status: string; kind?: ScopeKind; host?: ProjectHost; /** A `remote` project that keeps no copy on the desktop: its tabs run and its files live on its machines alone. Absent otherwise. */ remote_only?: boolean; /** The project is set to Local models only: the ＋ sheet offers the local model's agents and shells, no cloud rows. Absent otherwise (and from an older host). */ local_models_only?: boolean; /** With `local_models_only`: Cut network is on. Absent otherwise. */ cut_network?: boolean; live_sessions: number; /** How many of its agent tabs are working, waiting on a decision, or done; absent when none is. */ agents?: AgentCounts; last_activity?: number; /** Root only: staged root-agent proposals awaiting a decision — which is made at the desk, never here. */ pending_reviews?: number; git?: GitDot; /** A box row only: the row ids of its member projects this phone may list, in the box's order (Home's box layout); absent from an older host. */ members?: string[] }
+export interface ProjectRow { id: string; label: string; status: string; kind?: ScopeKind; host?: ProjectHost; /** A `remote` project that keeps no copy on the desktop: its tabs run and its files live on its machines alone. Absent otherwise. */ remote_only?: boolean; /** The project is set to Local models only: the ＋ sheet offers the local model's agents and shells, no cloud rows. Absent otherwise (and from an older host). */ local_models_only?: boolean; /** With `local_models_only`: Cut network is on. Absent otherwise. */ cut_network?: boolean; live_sessions: number; /** How many of its agent tabs are working, waiting on a decision, or done; absent when none is. */ agents?: AgentCounts; last_activity?: number; /** Root only: staged root-agent proposals awaiting a decision — which is made at the desk, never here. */ pending_reviews?: number; git?: GitDot; /** A box row only: the row ids of its member projects this phone may list, in the box's order (Home's box layout); absent from an older host. */ members?: string[]; /** A box's detail only: the members a tab can start in (`places` — the opaque id a create names back as `place`, the member's name, `copy` for a local copy of a remote project), and how many other members are no place. Absent from the list, from a box with none and from an older host. */ places?: PlaceRow[]; places_hidden?: number }
+/** One member of a box a tab can start in (`ProjectRow.places`). */
+export interface PlaceRow { id: string; name: string; copy?: true }
 export type AgentStatus = "working" | "question" | "interrupted" | "done";
 /** The desktop's own one-line summary of a tab's scheduled prompts: what the
  * Agents view prints under an agent tab, so the project overview says the same
@@ -44,7 +46,7 @@ export interface TabSchedules { total: number; enabled: number; next?: string; u
  * formats in its own zone; a record that carried none arrives without one, and
  * so does the one line a transcript-less agent leaves on its own screen. */
 export interface TabPrompt { text: string; at?: string }
-export interface TabRow { id: string; label: string; kind: "shell" | "agent"; agent_label?: string; agent_status?: AgentStatus; agent_model?: string; /** The session is in plan mode / running a `/goal`, as the desktop's PLAN and GOAL tab pills read its status line; absent while off or unknown. */ agent_plan?: boolean; agent_goal?: boolean; /** How many subagents the session has at work right now, as the desktop reads its transcript; absent at zero. */ agent_subagents?: number; working_at?: number; done_at?: number; /** Desktop wall clock (ms) of when the current or last turn began; with `working_at`/`done_at` it says how long the tab has been, or was, at work. */ turn_started_at?: number; schedules?: TabSchedules; prompts?: TabPrompt[]; available: boolean; viewer_busy: boolean; last_activity?: number; /** The tab's colour as a palette id (see `tabColors.ts`); absent when it has none. */ color?: string; /** A sign-in tab (`src/lib/agents/signInLaunch.ts`): it opens on its sign-in sheet. */ sign_in?: boolean; /** A vendor cloud session (`src/lib/agents/cloudSessions.ts`): Focus shows its screen and the session's link, never a wait for a local session. */ cloud?: boolean; /** The tab drives a local Ollama model: its model is shown, never picked from the driver's list. */ local_model?: boolean; /** The linked worktree an agent tab's agent works in now — its folder's leaf name and branch; absent in the project folder's own checkout. */ worktree?: TabWorktree; /** The other linked worktrees its subagents at work run in, with how many of them each. */ subagent_worktrees?: SubagentWorktree[]; /** A chat of the assistant scope: the opaque id of the launch it runs — one of `launch-options`' `assistant.launches` ids. */ assistant_launch?: string; /** The facts row's ⎇ chip can move this agent to another worktree of its project (`getTabWorktrees`, `moveTabWorktree`), as the desktop Reader's can. */ worktree_movable?: boolean; /** The facts row's locality chip can move this agent of a remote project between the desktop's copy and the project's machines (`getTabLocations`, `moveTabLocation`), as the desktop tab's ⌂/☁ badge can. */ location_movable?: boolean; /** An agent tab whose CLI has no chat view (not one of the verified chat CLIs): it opens in, and stays in, Terminal, and its view list offers no Chat. Absent on an older desktop, whose `unsupported` transcript answer still hands Chat over to Terminal. */ no_chat?: boolean; /** The tab runs on its remote project's host (or a worker), reached over the desktop's SSH connection: `available` only while that connection is up; files, Mark up, sign-in and (with no window) schedules cannot reach it. Absent on an older host. */ on_host?: boolean; /** The machine an `on_host` tab runs on: its display name, else its host name. Absent on an older host, which leaves the chip's generic word. */ host_label?: string; /** An `on_host` tab whose host the desktop holds no connection to: it reads "connect on the desktop". Without it, an unavailable `on_host` tab is a session that ended on the host. */ host_down?: boolean }
+export interface TabRow { id: string; label: string; kind: "shell" | "agent"; agent_label?: string; agent_status?: AgentStatus; agent_model?: string; /** The session is in plan mode / running a `/goal`, as the desktop's PLAN and GOAL tab pills read its status line; absent while off or unknown. */ agent_plan?: boolean; agent_goal?: boolean; /** How many subagents the session has at work right now, as the desktop reads its transcript; absent at zero. */ agent_subagents?: number; working_at?: number; done_at?: number; /** Desktop wall clock (ms) of when the current or last turn began; with `working_at`/`done_at` it says how long the tab has been, or was, at work. */ turn_started_at?: number; schedules?: TabSchedules; prompts?: TabPrompt[]; available: boolean; viewer_busy: boolean; last_activity?: number; /** The tab's colour as a palette id (see `tabColors.ts`); absent when it has none. */ color?: string; /** A sign-in tab (`src/lib/agents/signInLaunch.ts`): it opens on its sign-in sheet. */ sign_in?: boolean; /** A vendor cloud session (`src/lib/agents/cloudSessions.ts`): Focus shows its screen and the session's link, never a wait for a local session. */ cloud?: boolean; /** The tab drives a local Ollama model: its model is shown, never picked from the driver's list. */ local_model?: boolean; /** The linked worktree an agent tab's agent works in now — its folder's leaf name and branch; absent in the project folder's own checkout. */ worktree?: TabWorktree; /** The other linked worktrees its subagents at work run in, with how many of them each. */ subagent_worktrees?: SubagentWorktree[]; /** A chat of the assistant scope: the opaque id of the launch it runs — one of `launch-options`' `assistant.launches` ids. */ assistant_launch?: string; /** The facts row's ⎇ chip can move this agent to another worktree of its project (`getTabWorktrees`, `moveTabWorktree`), as the desktop Reader's can. */ worktree_movable?: boolean; /** The facts row's locality chip can move this agent of a remote project between the desktop's copy and the project's machines (`getTabLocations`, `moveTabLocation`), as the desktop tab's ⌂/☁ badge can. */ location_movable?: boolean; /** An agent tab whose CLI has no chat view (not one of the verified chat CLIs): it opens in, and stays in, Terminal, and its view list offers no Chat. Absent on an older desktop, whose `unsupported` transcript answer still hands Chat over to Terminal. */ no_chat?: boolean; /** The tab runs on its remote project's host (or a worker), reached over the desktop's SSH connection: `available` only while that connection is up; files, Mark up, sign-in and (with no window) schedules cannot reach it. Absent on an older host. */ on_host?: boolean; /** The machine an `on_host` tab runs on: its display name, else its host name. Absent on an older host, which leaves the chip's generic word. */ host_label?: string; /** An `on_host` tab whose host the desktop holds no connection to: it reads "connect on the desktop". Without it, an unavailable `on_host` tab is a session that ended on the host. */ host_down?: boolean; /** A box tab running in one of the box's members: that member's name. Absent for a tab in the box folder and in every project. */ member?: string }
 export interface TabWorktree { label: string; branch?: string }
 export interface SubagentWorktree extends TabWorktree { count: number }
 /** `default`: the desktop's default agent (`default_agent_cmd`), the one
@@ -2231,6 +2233,68 @@ export function normalizeLocalModels(body: unknown): LocalModelList | null {
  * `response_timeout`, so the phone holds out past the sidecar's own answer
  * (`MobileApiDeadlines.test.ts`) and reads its `503` rather than guessing. */
 export const LOCAL_MODELS_TIMEOUT = 15_000;
+
+/** One OpenVPN config of the desktop's, as `GET /api/v1/vpn` lists it. */
+export interface VpnRow {
+  id: string;
+  name: string;
+  state: "off" | "connecting" | "connected" | "reconnecting";
+  can_restart: boolean;
+  /** Why the tunnel ended on its own, as one of the desktop's reason words. */
+  ended: "inactive" | "ping_exit" | "session_timeout" | "auth" | "server_halt" | "unknown" | null;
+}
+/** `connect`: how a connect would run. `terminal` opens a tab for the computer
+ * password; `shells_off` is that with this phone's shells off. */
+export interface VpnList {
+  connect: "direct" | "terminal" | "shells_off" | "unavailable";
+  configs: VpnRow[];
+}
+
+const VPN_STATES: readonly unknown[] = ["off", "connecting", "connected", "reconnecting"];
+const VPN_ENDS: readonly unknown[] = ["inactive", "ping_exit", "session_timeout", "auth", "server_halt", "unknown"];
+const VPN_WAYS: readonly unknown[] = ["direct", "terminal", "shells_off", "unavailable"];
+
+/** The list as the phone draws it, or null for a body that is not one. */
+export function normalizeVpn(body: unknown): VpnList | null {
+  if (!body || typeof body !== "object") return null;
+  const raw = body as Record<string, unknown>;
+  if (!Array.isArray(raw.configs)) return null;
+  const configs = raw.configs.flatMap((entry): VpnRow[] => {
+    const row = (entry ?? {}) as Record<string, unknown>;
+    if (typeof row.id !== "string" || !row.id || typeof row.name !== "string") return [];
+    return [{
+      id: row.id,
+      name: row.name,
+      state: (VPN_STATES.includes(row.state) ? row.state : "off") as VpnRow["state"],
+      can_restart: row.can_restart === true,
+      ended: (VPN_ENDS.includes(row.ended) ? row.ended : null) as VpnRow["ended"],
+    }];
+  });
+  return { connect: (VPN_WAYS.includes(raw.connect) ? raw.connect : "unavailable") as VpnList["connect"], configs };
+}
+
+/** The sidecar asks the window for the list and then for the action (2 s
+ * connect + 10 s `response_timeout` each), and a connect that opened a tab
+ * polls the catalog for up to 5 s more (`vpn_mutate` in `host.rs`). */
+export const VPN_TIMEOUT = 35_000;
+
+/** `GET /api/v1/vpn` — the desktop's OpenVPN configs. `403 vpn_disabled` for a
+ * phone without the root console, `503 desktop_unavailable` with no window. */
+export async function getVpn(signal?: AbortSignal): Promise<VpnList> {
+  const list = normalizeVpn(await api("/api/v1/vpn", { signal }, VPN_TIMEOUT));
+  if (!list) throw new ApiError(200, "malformed_response");
+  return list;
+}
+
+/** `POST /api/v1/vpn` — connect or restart one tunnel. Answers the fresh list,
+ * or the root-console tab a connect asks for the computer password in. */
+export async function vpnAction(action: "connect" | "restart", id: string, idempotencyKey: string): Promise<VpnList | { tab: TabRow }> {
+  const body = await api<{ tab?: TabRow }>("/api/v1/vpn", { method: "POST", body: JSON.stringify({ action, id, idempotency_key: idempotencyKey }) }, VPN_TIMEOUT);
+  if (body?.tab?.id) return { tab: body.tab };
+  const list = normalizeVpn(body);
+  if (!list) throw new ApiError(200, "malformed_response");
+  return list;
+}
 
 async function localModelsBody(write: Promise<unknown>): Promise<LocalModelList> {
   const list = normalizeLocalModels(await write);

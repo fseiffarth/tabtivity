@@ -2046,9 +2046,14 @@ fn parse_entries(
                 unrecorded_turn = value["payload"]["turn_id"].as_str().map(str::to_owned);
             }
             for (call, index, answer) in codex_async_replies(&value) {
-                async_open.retain(|open| *open != call);
+                // One call may ask several; each is answered on its own.
+                let mut answered = true;
                 if let Some(entry) = async_asks.get(&call).and_then(|&at| entries.get_mut(at)) {
                     answer_async_question(entry, index, answer);
+                    answered = entry.questions.iter().all(|question| question.answer.is_some());
+                }
+                if answered {
+                    async_open.retain(|open| *open != call);
                 }
             }
             if codex_turn_ended(&value) {
@@ -2088,6 +2093,11 @@ fn parse_entries(
                 Record::Turn(role, raw) => {
                     if role == "prompt" {
                         unrecorded_turn = None;
+                    }
+                    // Codex takes an open async question out of its queue at any
+                    // other prompt, one steered into the turn included.
+                    if kind == TranscriptKind::Codex && role == "prompt" {
+                        async_open.clear();
                     }
                     if typed && role == "prompt" {
                         shells.clear();

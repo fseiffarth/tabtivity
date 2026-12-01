@@ -25,7 +25,12 @@ export type ToFrame =
    * from the view's own pages (`snapshot`). */
   | { type: "snapshot"; id: number; n: number; width: number }
   /** Page `page`'s text runs, for the words each mark is on (`anchors.ts`). */
-  | { type: "text"; id: number; page: number };
+  | { type: "text"; id: number; page: number }
+  /** **Black out**: a copy of the document without what lies under `rects`
+   * (page points from the top left) on each of `pages` (`pdfFrame/redact.ts`). */
+  | { type: "redact"; id: number; pages: RedactPage[] };
+
+export type RedactPage = { n: number; rects: { x: number; y: number; w: number; h: number }[] };
 
 /** Frame → PWA. */
 export type FromFrame =
@@ -42,7 +47,13 @@ export type FromFrame =
   /** A `text` request's runs, page points from the top left; empty when the
    * page's text could not be read. */
   | { type: "text"; id: number; page: number; runs: TextRun[] }
+  /** A `redact`'s copy, or why there is none. */
+  | { type: "redacted"; id: number; bytes: ArrayBuffer }
+  | { type: "redacted"; id: number; failed: RedactFailure }
   | { type: "failed"; code: FrameFailure; n?: number };
+
+export const REDACT_FAILURES = ["encrypted", "failed"] as const;
+export type RedactFailure = typeof REDACT_FAILURES[number];
 
 export const FRAME_FAILURES = ["unreadable", "encrypted", "render", "unsupported"] as const;
 export type FrameFailure = typeof FRAME_FAILURES[number];
@@ -62,6 +73,11 @@ export const MAX_FIND_ID = 1_000_000_000;
 export const MAX_TEXT_RUNS = 20_000;
 export const MAX_RUN_CHARS = 2_000;
 export const MAX_PAGE_CHARS = 400_000;
+/** The most pages one `redact` may mark, the most areas on one of them, and
+ * the largest copy taken back. */
+export const MAX_REDACT_PAGES = 500;
+export const MAX_REDACT_RECTS = 2_000;
+export const MAX_REDACTED_BYTES = 256 * 1024 * 1024;
 
 const isCount = (value: unknown, max: number): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= max;
@@ -143,6 +159,16 @@ export function acceptFrameMessage(event: MessageEvent, frame: Window | null | u
       }
       return { type: "text", id: message.id, page: message.page, runs };
     }
+    case "redacted": {
+      if (!isFindId(message.id)) return null;
+      if (message.failed !== undefined) {
+        return REDACT_FAILURES.includes(message.failed as RedactFailure) ? { type: "redacted", id: message.id, failed: message.failed as RedactFailure } : null;
+      }
+      const bytes = message.bytes;
+      if (!(bytes instanceof ArrayBuffer) || bytes.byteLength < 5 || bytes.byteLength > MAX_REDACTED_BYTES) return null;
+      if (String.fromCharCode(...new Uint8Array(bytes, 0, 5)) !== "%PDF-") return null;
+      return { type: "redacted", id: message.id, bytes };
+    }
     case "failed": {
       if (!FRAME_FAILURES.includes(message.code as FrameFailure)) return null;
       const n = message.n;
@@ -171,6 +197,20 @@ export function acceptToFrame(data: unknown): ToFrame | null {
   }
   if (message.type === "text" && isFindId(message.id) && isCount(message.page, MAX_FRAME_PAGES)) {
     return { type: "text", id: message.id, page: message.page };
+  }
+  if (message.type === "redact" && isFindId(message.id) && Array.isArray(message.pages)
+    && message.pages.length >= 1 && message.pages.length <= MAX_REDACT_PAGES) {
+    const pages: RedactPage[] = [];
+    for (const entry of message.pages as unknown[]) {
+      const { n, rects } = (entry ?? {}) as { n?: unknown; rects?: unknown };
+      if (!isCount(n, MAX_FRAME_PAGES) || !Array.isArray(rects) || rects.length < 1 || rects.length > MAX_REDACT_RECTS) return null;
+      for (const rect of rects as unknown[]) {
+        const { x, y, w, h } = (rect ?? {}) as Record<string, unknown>;
+        if (!isCoordinate(x) || !isCoordinate(y) || !isExtent(w) || !isExtent(h)) return null;
+      }
+      pages.push({ n, rects: rects as RedactPage["rects"] });
+    }
+    return { type: "redact", id: message.id, pages };
   }
   return null;
 }

@@ -756,18 +756,22 @@ fn disable_canvas_acceleration<R: tauri::Runtime>(webview: &tauri::Webview<R>) {
 #[cfg(feature = "desktop")]
 pub(crate) fn app_new_window<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
+    label: &str,
 ) -> impl Fn(tauri::Url, tauri::webview::NewWindowFeatures) -> tauri::webview::NewWindowResponse<R> + Send + 'static
 {
+    let label = label.to_string();
     move |url, _features| {
         if let services::nav_gate::NewWindow::External(target) =
             services::nav_gate::new_window(&url, &app_origins(&app))
         {
-            // Off the UI thread: `opener` may wait on the desktop's handler.
-            std::thread::spawn(move || {
-                if let Err(e) = commands::ssh::open_external_url(target) {
-                    eprintln!("nav-gate: {e}");
-                }
-            });
+            // Never opened from here: the window that asked shows the exact
+            // address and opens it only on the user's yes (`LinkOpenHost`,
+            // `src/lib/externalLinks.ts`). A window with no host to ask opens
+            // nothing.
+            use tauri::Emitter;
+            if let Err(e) = app.emit_to(label.as_str(), services::nav_gate::OPEN_REQUEST_EVENT, target) {
+                eprintln!("nav-gate: {e}");
+            }
         }
         tauri::webview::NewWindowResponse::Deny
     }
@@ -788,7 +792,7 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
         .cloned()
         .unwrap_or_else(|| tauri::utils::config::WindowConfig { label: label.to_string(), ..Default::default() });
     tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
-        .on_new_window(app_new_window(app.handle().clone()))
+        .on_new_window(app_new_window(app.handle().clone(), label))
         .build()?;
     Ok(())
 }
@@ -2086,6 +2090,8 @@ pub fn run() {
             commands::projects::list_archived_projects,
             commands::projects::restore_archived_project,
             commands::projects::delete_archived_project,
+            commands::projects::delete_due_archived_project,
+            commands::projects::keep_archived_project,
             commands::projects::archived_mirror_unsynced,
             commands::projects::clear_archive,
             // Full project export / import (docs/context/project_transfer.md)
@@ -2375,6 +2381,10 @@ pub fn run() {
             commands::openvpn::openvpn_status,
             commands::openvpn::openvpn_active,
             commands::openvpn::openvpn_exit_reason,
+            commands::openvpn::openvpn_link_connected,
+            commands::openvpn::openvpn_restart,
+            commands::openvpn::openvpn_unattended_way,
+            commands::openvpn::openvpn_phone_connect_command,
             commands::openvpn::openvpn_store_config,
             commands::openvpn::openvpn_list_configs,
             commands::openvpn::openvpn_remove_config,
@@ -2480,6 +2490,7 @@ pub fn run() {
             // LaTeX view / compile (gated on a TeX engine being on PATH)
             commands::tex::tex_capability,
             commands::tex::compile_tex,
+            commands::tex::compile_tex_fenced,
             commands::tex::compile_tex_host,
             commands::tex::tex_preview_snippet,
             commands::synctex::synctex_edit,
@@ -2611,6 +2622,7 @@ pub fn run() {
             commands::git::git_checkout,
             commands::git::git_commit_message,
             commands::git::git_reword_head,
+            commands::git_peer::git_peer_local_pending,
             commands::git_peer::git_peer_status,
             commands::git_peer::git_peer_set_enabled,
             commands::git_peer::git_peer_set_local_authoritative,

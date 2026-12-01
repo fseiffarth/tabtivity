@@ -54,6 +54,16 @@ const BG_SUFFIX: &str = ".bg";
 /// hook records `decision` for `working`. Removed with the turn record.
 pub const ASK_SUFFIX: &str = ".ask";
 
+/// The third word of a turn record (`decision <secs> async`) whose question is
+/// only Codex's async one: it waits in Codex's queue, not on the pane, so a
+/// prompt typed meanwhile answers nothing.
+pub const ASYNC_WORD: &str = "async";
+
+/// Whether a turn record's question is only Codex's async one ([`ASYNC_WORD`]).
+pub fn record_asks_async(text: &str) -> bool {
+    parse_turn_record(text) == Some(TurnState::Decision) && text.split_whitespace().nth(2) == Some(ASYNC_WORD)
+}
+
 /// Suffix of the per-tab record of where the user last typed into the tab
 /// (`<uid>.from`): `phone` or `desktop`, written by [`note_input_from`] and
 /// read by `tabtivity-send`, which sends a file to that screen.
@@ -480,6 +490,10 @@ struct TurnPayload {
     /// input already retired (an answered `decision`, an interrupted
     /// `working`) — the record still says it, since no hook has overwritten it.
     replay: bool,
+    /// A `decision` that is only Codex's async question ([`ASYNC_WORD`]);
+    /// meaningless on a replay, where the window keeps what it had.
+    #[serde(rename = "asyncAsk")]
+    async_ask: bool,
 }
 
 /// How often the tool-shell scan runs while agent tabs are bound. What it
@@ -1357,8 +1371,8 @@ pub fn start(ctx: CoreCtx) {
             eprintln!("agent_turn: watch {}: {e}", root.display());
             return;
         }
-        let emit = |id: String, state: TurnState, job: bool, replay: bool| {
-            ctx.emit(TURN_EVENT, TurnPayload { id, state: state.as_str(), job, replay });
+        let emit = |id: String, state: TurnState, job: bool, replay: bool, async_ask: bool| {
+            ctx.emit(TURN_EVENT, TurnPayload { id, state: state.as_str(), job, replay, async_ask });
         };
         // Keep the watcher alive for as long as events flow; the loop ends only
         // when the sender side is dropped, i.e. never before the app exits. The
@@ -1397,9 +1411,10 @@ pub fn start(ctx: CoreCtx) {
                         // agent's last tool finished, and a job that ended with
                         // it must not be reported as still running.
                         for (pty, st, job) in refresh_jobs(Some(&uid)) {
-                            emit(pty, st, job, true);
+                            emit(pty, st, job, true, false);
                         }
-                        emit(id, state, job_flag(&uid), false);
+                        let async_ask = state == TurnState::Decision && home_io::read_record(&path).is_some_and(|text| record_asks_async(&text));
+                        emit(id, state, job_flag(&uid), false, async_ask);
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {
@@ -1409,7 +1424,7 @@ pub fn start(ctx: CoreCtx) {
                     // A record this writes comes back through the watcher.
                     settle_codex_turns();
                     for (pty, st, job) in refresh_jobs(None) {
-                        emit(pty, st, job, true);
+                        emit(pty, st, job, true, false);
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => break,

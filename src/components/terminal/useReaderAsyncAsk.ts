@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { AskedQuestion } from "../../../mobile-web/src/api";
-import { OPEN_QUEUED_QUESTION, queuedPickerFooter, queuedPickerKeys, readQueuedPicker } from "../../../mobile-web/src/screens/terminal/useAsyncAsk";
+import { OPEN_QUEUED_QUESTION, type AsyncAnswer, queuedAnswerWrites, queuedPickerFooter, queuedPickerText, queuedQuestionHint, readQueuedPicker, replyPrompt } from "../../../mobile-web/src/screens/terminal/useAsyncAsk";
 import { readableScreen } from "../../../mobile-web/src/terminal/readableScreen";
 import { useT } from "../../lib/i18n";
 import { isAiOffRefusal } from "../../lib/aiSwitch";
@@ -11,9 +11,12 @@ import { useProjectsStore } from "../../stores/projects";
 
 const PICKER_WAIT_MS = 3_000;
 const SCREEN_POLL_MS = 60;
-const QUEUE_HINT = /^shift\+←\s+to answer$/u;
+/** Queued questions shift+← is walked past to reach the one answered. */
+const MAX_STEPS = 8;
 
-export function useReaderAsyncAsk(ptyId: string, sessionId: string | undefined, enabled: boolean) {
+/** `say` sends an ordinary prompt: the answer to a question Codex has taken
+ * out of its queue, which any other prompt makes it do. */
+export function useReaderAsyncAsk(ptyId: string, sessionId: string | undefined, enabled: boolean, say: (text: string) => Promise<void>) {
   const t = useT();
   const operation = useRef<object | null>(null);
   const [sending, setSending] = useState<string | null>(null);
@@ -22,8 +25,8 @@ export function useReaderAsyncAsk(ptyId: string, sessionId: string | undefined, 
     return () => { operation.current = null; };
   }, [ptyId, sessionId, enabled]);
 
-  const pick = useCallback(async (key: string, asked: AskedQuestion, row: number) => {
-    if (!enabled || operation.current || !asked.options?.[row]) return;
+  const pick = useCallback(async (key: string, asked: AskedQuestion, answer: AsyncAnswer) => {
+    if (!enabled || operation.current || replyPrompt(asked, answer) === null) return;
     const term = terminalFor(ptyId);
     if (!term) return;
 
@@ -33,12 +36,9 @@ export function useReaderAsyncAsk(ptyId: string, sessionId: string | undefined, 
     const isCurrent = () => operation.current === attempt && terminalFor(ptyId) === term;
     const read = () => {
       const { lines } = readableScreen(term.buffer.active, term.rows);
-      const bottom = lines.map((line) => line.text.trim()).filter(Boolean).slice(-10);
       const picker = readQueuedPicker(lines, asked);
-      const queued = !!queuedPickerFooter(lines);
-      const canOpen = !queued && bottom.some((text, index) => QUEUE_HINT.test(text)
-        && /^\? \d+ questions?$/u.test(bottom[index - 1] ?? ""));
-      return { picker, queued, canOpen };
+      const footer = queuedPickerFooter(lines);
+      return { picker, queued: !!footer, next: !!footer?.next, canOpen: !footer && queuedQuestionHint(lines), screenText: queuedPickerText(lines) };
     };
     const waitFor = async (ready: (screen: ReturnType<typeof read>) => boolean) => {
       const deadline = Date.now() + PICKER_WAIT_MS;
@@ -56,18 +56,36 @@ export function useReaderAsyncAsk(ptyId: string, sessionId: string | undefined, 
         await typePaneKeys(ptyId, [OPEN_QUEUED_QUESTION]);
         screen = await waitFor((next) => next.queued && !!next.picker);
       }
+      // Shift+Left opens the oldest question, then the next one.
+      for (let step = 0; step < MAX_STEPS && isCurrent() && screen.next && !screen.picker; step += 1) {
+        const shown = screen.screenText;
+        await typePaneKeys(ptyId, [OPEN_QUEUED_QUESTION]);
+        screen = await waitFor((next) => next.queued && next.screenText !== shown);
+        if (screen.screenText === shown) break;
+      }
       if (!isCurrent()) return;
-      // Shift+Left opens the oldest question. If it is a different one, leave
-      // its live card available so the user can decide what to do with it.
+      // Still a different one: leave its live card available so the user can
+      // decide what to do with it.
       if (screen.queued && !screen.picker) return;
+      // Neither a picker nor the hint, and no other dialog: out of the queue.
+      const reply = replyPrompt(asked, answer);
+      if (!screen.picker && !screen.canOpen && reply && dialogOnScreen(ptyId, "Codex") === false) {
+        await say(reply);
+        return;
+      }
       if (!screen.picker) throw new Error("The queued question did not open");
 
       // The list may be taller than the area (Codex scrolls it with the
       // highlight): the walk goes by the printed numbers, not by rows seen.
-      await typePaneKeys(ptyId, queuedPickerKeys(screen.picker, row), () => dialogOnScreen(ptyId, "Codex"), (key) => {
+      const writes = queuedAnswerWrites(screen.picker, asked, answer);
+      if (writes.length === 0) throw new Error("The question already holds an answer");
+      const row = typeof answer === "number" ? answer : asked.options?.length ?? 0;
+      await typePaneKeys(ptyId, writes, () => dialogOnScreen(ptyId, "Codex"), (key) => {
         if (!isCurrent()) return false;
-        const current = read();
-        return !!current.picker && (key !== "\r" || current.picker.current === row + 1);
+        const { picker } = read();
+        if (!picker) return false;
+        if (key !== "\r") return true;
+        return picker.current === (asked.options?.length ? row + 1 : 0) && (typeof answer === "number" || picker.typed !== undefined);
       });
       await waitFor((next) => !next.picker);
     } catch (error) {
@@ -78,7 +96,7 @@ export function useReaderAsyncAsk(ptyId: string, sessionId: string | undefined, 
         setSending(null);
       }
     }
-  }, [enabled, ptyId, t]);
+  }, [enabled, ptyId, say, t]);
 
   return { sending, pick };
 }

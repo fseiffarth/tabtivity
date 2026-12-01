@@ -1016,9 +1016,11 @@ pub async fn agent_warmup(agent: String, message: String) -> Result<AgentWarmupL
         return Err("warm-up message must be one short line".into());
     }
     let spec = find_spec_by_id_or_bin(&agent).ok_or_else(|| format!("unknown agent: {agent}"))?;
-    let argv = warmup_argv(spec, &message)
+    let mut argv = warmup_argv(spec, &message)
         .ok_or_else(|| format!("{} has no known non-interactive mode", spec.label))?;
     let path = resolve_spec_path(spec).ok_or_else(|| format!("{} is not installed", spec.label))?;
+    // A warm-up answers one message; it never updates somebody else's CLI.
+    crate::services::agent_install::apply_fence_args(spec.bin, Some(&path), &mut argv);
     let cwd = warmup_dir()?;
 
     let mut cmd = crate::paths::command_no_window(&path);

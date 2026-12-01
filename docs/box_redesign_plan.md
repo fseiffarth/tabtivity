@@ -1,6 +1,6 @@
 # Project boxes redesign — merged plan
 
-> **Status (screened against code 2026-11-22):** PARTIAL (steps 1–13 landed; 2dff17a2). In code: `commands/boxes.rs` (`clean_box_name`, `create_box(member_ids, color)`, `BoxPatch` with `order`), `src/stores/boxSlice.ts`, `components/projects/{BoxMemberChecklist,BoxEditorDialog (the box sheet),useQuickCreateBox,BoxEmptyLine}`, `components/tabs/{TabMemberChip,startIn}.ts(x)`, `components/files/{useBoxAccordion,BoxMemberMenu}`. Open: step 14 (phone member chip and selector, 31av/31aw, see `docs/mobile_box_parity_plan.md`) and step 15 ("Open beside" split); no `PublicTab` member field exists. Per-step notes and review in `docs/box_redesign_handoff.md`. Nothing live-verified (todo `group-a-boxes.md`).
+> **Status (screened against code 2026-11-22):** PARTIAL (steps 1–13 landed; 2dff17a2). In code: `commands/boxes.rs` (`clean_box_name`, `create_box(member_ids, color)`, `BoxPatch` with `order`), `src/stores/boxSlice.ts`, `components/projects/{BoxMemberChecklist,BoxEditorDialog (the box sheet),useQuickCreateBox,BoxEmptyLine}`, `components/tabs/{TabMemberChip,startIn}.ts(x)`, `components/files/{useBoxAccordion,BoxMemberMenu}`. Step 14 (phone member chip and "Start in", 31av/31aw) is built in the working tree, see `docs/mobile_box_parity_plan.md` (2026-12-01; never live). Open: step 15 ("Open beside" split); no `PublicTab` member field exists. Per-step notes and review in `docs/box_redesign_handoff.md`. Nothing live-verified (todo `group-a-boxes.md`).
 
 Merges three design
 lenses written the same day; each holds the detail (today's flow with
@@ -192,7 +192,7 @@ follows the member's repository.
 | 11 | "+" menu "Start in…" fly-out, delete Box-members group, drop the label suffix, `newTabTarget` for every path in "Decision 3 in code", popout parity | W3, W4 + decision 3 | M-L |
 | 12 | Side panel accordion: rich headers, dirty dot, persisted collapse (12a); `⋯` menu, Open as tab, one search (12b) | W5, W6 | L (split) |
 | 13 | Polish: popout titlebar box mark, box pill counts member agents, feature hint, lesson + help doc + `DOCUMENTATION.md` + `todo/group-a-boxes.md` rows | A8, A9, M6 | M |
-| 14 | Phone: `PublicTab.member` chip (31av), member selector (31aw) | W7 | M each |
+| 14 | Phone: `PublicTab.member` chip (31av), member selector (31aw) — built 2026-12-01 per `docs/mobile_box_parity_plan.md` | W7 | M each |
 | 15 | Optional: "Open beside" split | W8 | M |
 
 Steps 1-2b are invisible groundwork. Steps 3-5 are the first user-visible win:

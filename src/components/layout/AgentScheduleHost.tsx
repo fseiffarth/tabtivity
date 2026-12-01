@@ -20,13 +20,16 @@ import {
 } from "../../lib/agents/scheduledAgentInput";
 import { confirmFreshSubmit, freshStart } from "../../lib/agents/freshSubmit";
 import { forgetPhoneHold, onPhoneHoldDue, phoneHoldDue } from "../../lib/agents/phoneHolds";
-import { agentDeliveryReady, agentDeliveryTurn, lastPtyOutputAt, noteScheduleProposal, useActivityStore } from "../../stores/activity";
+import { agentDeliveryReady, agentDeliveryTurn, asksOnlyAsync, lastPtyOutputAt, noteScheduleProposal, useActivityStore } from "../../stores/activity";
 import { recordScheduledDelivery, sendCollectedPrompt, useAgentPromptsStore } from "../../stores/agents/agentPrompts";
 import { persistScopeLayout, useAgentSchedulesStore } from "../../stores/agents/agentSchedules";
 import { wakeAgentTab } from "../../stores/agents/agentTabStop";
 import { useTabsStore, type TabEntry } from "../../stores/tabs";
 import { holdsTimerLease } from "../../stores/timerLease";
 import { aiIsOff } from "../../lib/aiSwitch";
+import { terminalFor } from "../../lib/terminal/terminalRegistry";
+import { queuedPickerFooter } from "../../../mobile-web/src/screens/terminal/useAsyncAsk";
+import { readableScreen } from "../../../mobile-web/src/terminal/readableScreen";
 
 const TICK_MS = 15_000;
 const OUTPUT_SETTLE_MS = 1_200;
@@ -298,10 +301,14 @@ function confirmScheduledSubmit(scheduleTargetId: string, input: ScheduledAgentI
 }
 
 /** The pane takes keystrokes and is not on a question, whose choices a typed
- * line would answer. */
+ * line would answer. Codex's async one waits in its queue, off the pane, until
+ * its picker is opened. */
 function queueableWhileBusy(input: ScheduledAgentInput): boolean {
-  return (input.started ?? input.ready)()
-    && useActivityStore.getState().attentionByTab[input.ptyId] !== "decision";
+  if (!(input.started ?? input.ready)()) return false;
+  if (useActivityStore.getState().attentionByTab[input.ptyId] !== "decision") return true;
+  if (!asksOnlyAsync(input.ptyId)) return false;
+  const term = terminalFor(input.ptyId);
+  return !term || !queuedPickerFooter(readableScreen(term.buffer.active, term.rows).lines);
 }
 
 /**

@@ -551,6 +551,88 @@ fn extract_archive_ignores_zip_slip_entries() {
 }
 
 #[test]
+fn extract_archive_in_a_subfolder_answers_its_project_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_string_lossy().to_string();
+    std::fs::create_dir(tmp.path().join("data")).unwrap();
+    write_test_zip(&tmp.path().join("data").join("set.zip"), &[("x/y/z.txt", b"deep"), ("x/y/", b"")]);
+
+    assert_eq!(extract_archive_blocking(dir, "data/set.zip".into()).unwrap(), "data/set");
+    let z = tmp.path().join("data").join("set").join("x").join("y").join("z.txt");
+    assert_eq!(std::fs::read_to_string(z).unwrap(), "deep");
+}
+
+/// Gap 125: what an agent swaps in while the archive unpacks is never followed.
+#[cfg(unix)]
+#[test]
+fn unpack_zip_follows_no_link_planted_below_or_in_place_of_the_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let outside = tmp.path().join("outside");
+    let project = tmp.path().join("project");
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("rc"), "mine").unwrap();
+    std::fs::create_dir(&project).unwrap();
+    let path = tmp.path().join("a.zip");
+    write_test_zip(&path, &[("top.txt", b"t"), ("sub/rc", b"theirs")]);
+    let open = || zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+
+    // A folder of the archive is a link.
+    let dest = project.join("one");
+    std::fs::create_dir(&dest).unwrap();
+    std::os::unix::fs::symlink(&outside, dest.join("sub")).unwrap();
+    let err = unpack_zip(&mut open(), ProjectDir::open_root(&dest).unwrap()).unwrap_err();
+    assert!(err.contains("not a plain folder"), "{err}");
+
+    // A file of the archive is a link.
+    let dest = project.join("two");
+    std::fs::create_dir_all(dest.join("sub")).unwrap();
+    std::os::unix::fs::symlink(outside.join("rc"), dest.join("sub").join("rc")).unwrap();
+    std::os::unix::fs::symlink(outside.join("new"), dest.join("top.txt")).unwrap();
+    assert_eq!(unpack_zip(&mut open(), ProjectDir::open_root(&dest).unwrap()).unwrap(), 2);
+
+    // The whole folder is swapped for a link after it was opened.
+    let dest = project.join("three");
+    std::fs::create_dir(&dest).unwrap();
+    let held = ProjectDir::open_root(&dest).unwrap();
+    std::fs::rename(&dest, project.join("moved")).unwrap();
+    std::os::unix::fs::symlink(&outside, &dest).unwrap();
+    assert_eq!(unpack_zip(&mut open(), held).unwrap(), 0);
+    assert!(project.join("moved").join("sub").join("rc").is_file());
+
+    assert_eq!(std::fs::read_to_string(outside.join("rc")).unwrap(), "mine");
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 1, "nothing landed outside");
+}
+
+#[test]
+fn zip_budget_refuses_what_the_disk_cannot_hold() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("a.zip");
+    write_test_zip(&path, &[("a.txt", b"0123456789")]);
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+    assert!(zip_budget(&mut zip, None).is_ok());
+    assert!(zip_budget(&mut zip, Some(ZIP_KEEP_FREE + 10)).is_ok());
+    assert!(zip_budget(&mut zip, Some(ZIP_KEEP_FREE + 9)).is_err());
+}
+
+/// An entry that inflates past its declared size ends the extraction there.
+#[test]
+fn unpack_zip_holds_an_entry_to_its_declared_size() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("a.zip");
+    write_test_zip(&path, &[("a.txt", b"0123456789")]);
+    // The stored entry's uncompressed size, in both headers: 10 → 4.
+    let mut bytes = std::fs::read(&path).unwrap();
+    let central = bytes.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+    bytes[22..26].copy_from_slice(&4u32.to_le_bytes());
+    bytes[central + 24..central + 28].copy_from_slice(&4u32.to_le_bytes());
+    let dest = tmp.path().join("out");
+    std::fs::create_dir(&dest).unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    assert!(unpack_zip(&mut zip, ProjectDir::open_root(&dest).unwrap()).is_err());
+    assert!(std::fs::metadata(dest.join("a.txt")).map_or(0, |m| m.len()) <= 4);
+}
+
+#[test]
 fn copy_path_refuses_directory_into_itself() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().to_string_lossy().to_string();

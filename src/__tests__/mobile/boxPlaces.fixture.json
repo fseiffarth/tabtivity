@@ -1,0 +1,21 @@
+{
+  "comment": "Read by both the window (boxMembersOfScope, MobileBoxAccess.test.tsx) and the sidecar (discovery/tests.rs): a box's members and the roots they give must be the same list. {state} is the test's own state folder.",
+  "projects": [
+    { "id": "p-lib", "name": "Lib", "status": "inactive", "directory": "{state}/dirs/p-lib" },
+    { "id": "p-nest", "name": "Nest", "status": "inactive", "directory": "{state}/dirs/p-lib/nested" },
+    { "id": "p-cont", "name": "Cont", "status": "inactive", "directory": "{state}/dirs/p-cont", "sandbox": { "enabled": true } },
+    { "id": "p-copy", "name": "Copy", "status": "inactive", "directory": "{state}/remote-projects/p-copy", "remote": { "host": "h", "remote_path": "/srv/copy" } },
+    { "id": "p-mirror", "name": "Mirror", "status": "inactive", "directory": "{state}/remote-projects/p-mirror", "remote": { "host": "h", "remote_path": "/srv/mirror" }, "mirror": "{state}/mirrors/p-mirror" },
+    { "id": "p-vm", "name": "Vm", "status": "inactive", "directory": "{state}/remote-projects/p-vm", "remote": { "host": "h", "remote_path": "/srv/vm" }, "vm": { "enabled": true }, "mirror": "{state}/mirrors/p-vm" },
+    { "id": "p-locked", "name": "Locked", "status": "inactive", "directory": "{state}/dirs/p-locked", "agent_privacy": { "local_models_only": true } },
+    { "id": "p-pinned", "name": "Pinned", "status": "inactive", "directory": "{state}/remote-projects/p-pinned", "remote": { "host": "h", "remote_path": "/srv/pinned", "remote_only": true } }
+  ],
+  "box": { "id": "b1", "name": "Paper", "member_ids": ["p-lib", "p-nest", "p-cont", "p-copy", "p-mirror", "p-vm", "p-locked", "p-pinned"], "folder": "{state}/boxes/paper" },
+  "members": [
+    { "id": "p-lib", "dir": "{state}/dirs/p-lib", "startable": true },
+    { "id": "p-nest", "dir": "{state}/dirs/p-lib/nested", "startable": true },
+    { "id": "p-cont", "dir": "{state}/dirs/p-cont", "startable": false },
+    { "id": "p-copy", "dir": "{state}/remote-projects/p-copy/mirror", "startable": true },
+    { "id": "p-mirror", "dir": "{state}/mirrors/p-mirror", "startable": true }
+  ]
+}

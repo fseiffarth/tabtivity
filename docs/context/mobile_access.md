@@ -78,9 +78,13 @@ keys, sessions, Lock down) lives in `services/mobile_control/auth.rs`.
 3. **The scope's switch** — `tabtivity_mobile_access` (`MOBILE_ACCESS_KEY`) on
    the project entry in `projects.json` or the box in `boxes.json`. Absent or
    false = off. A box's switch is the one consent for the box's `box:<id>`
-   scope: its tabs (box folder or a local member's folder) are listed by the
+   scope: its tabs (box folder or a member's folder) are listed by the
    box's switch, never a member's; a member's switch stays about the member's
-   own tabs. Root has no record, so its switch is the host setting
+   own tabs. The same switch and list publish the **names** of the members a
+   tab can start in (`PublicProject.places`, the box's detail only) and a box
+   tab's `member`; a Local-models-only, VM, remote-only or container member is
+   no place and is only counted, except that a container member's name is also
+   the chip of a tab running in it (`docs/context/project_boxes.md`, "On the phone"). Root has no record, so its switch is the host setting
    `root_access` behind the review gate (`root_console.md`).
 4. **The per-phone list** — `tabtivity_mobile_devices` (`MOBILE_DEVICES_KEY`)
    beside the switch: device ids (`auth::Device.id`, 27 chars of base64url).

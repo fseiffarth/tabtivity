@@ -197,6 +197,12 @@ Referenced from `AGENTS.md`.
   would trade a narrow disclosure for a command injection. Windows therefore rests on
   the argv restrictions — which is exactly why `make_askpass`'s refusal is not
   defence in depth there but *the* defence — plus the gate below.
+  A **key-only host** is the one case that argv cannot serve: it offers no key, so a
+  password saved before the host was locked down would shut a working key out on every
+  connect. `key_only_refusal` (ssh's own `Permission denied (…)` list has `publickey`
+  and no `password`/`keyboard-interactive`) makes `run_ssh_auth_by` and `sftp::open_any`
+  run the plain key attempt next, which releases nothing. A login done that way never
+  saves the password it did not use.
   That gate is the other half, and it is the one thing `accept-new` does **not**
   cover: it silently trusts a *first* key. That is the ordinary TOFU bargain for key
   auth, but for a password it means the secret goes to whoever answered, with nobody

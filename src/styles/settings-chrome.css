@@ -1378,6 +1378,21 @@ label.settings-toggle-card-row {
   min-width: 0;
 }
 
+/* The due popup's rows (`ArchiveDueDialog`): a checkbox row, not the dialog's
+   stacked text field. */
+.project-dialog label.archived-project-info {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  cursor: var(--cur-pointer, pointer);
+}
+
+.project-dialog label.archived-project-info input[type="checkbox"] {
+  width: auto;
+  height: auto;
+  margin: 0;
+}
+
 .archived-project-name {
   font-weight: 600;
   overflow: hidden;
@@ -1669,6 +1684,18 @@ label.settings-toggle-card-row {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+}
+
+/* The connect section's option rows (save password, HPC tag, terminal sign-in):
+   the switch sits beside its text, not centred above it as a stacked field. The
+   hint takes the rest of the row, and drops below it when little is left. */
+.project-dialog label.remote-connect-remember {
+  flex-flow: row wrap;
+  align-items: center;
+}
+.project-dialog label.remote-connect-remember > .ssh-optional-hint {
+  flex: 1 1 240px;
+  min-width: 0;
 }
 
 /* The container-scope radio group (#38): which tabs the container applies to.
@@ -2001,7 +2028,8 @@ label.settings-toggle-card-row {
   min-height: 16px;
   color: var(--text-muted);
   font-size: var(--text-md);
-  word-break: break-all;
+  /* Long paths still wrap; prose no longer splits mid-word ("U/se"). */
+  overflow-wrap: anywhere;
 }
 
 /* A running create/import's steps (ProjectDialog footer). */
@@ -3707,9 +3735,10 @@ label.settings-toggle-card-row {
   font-style: italic;
 }
 
+/* No `flex: 1` here: the address input sits in a label's COLUMN, where a zero
+   basis is its height and squeezed the field to its text line. */
 .ssh-address-input,
 .ssh-password-input {
-  flex: 1;
   min-width: 0;
   width: 100%;
 }

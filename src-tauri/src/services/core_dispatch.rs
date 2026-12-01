@@ -285,6 +285,8 @@ const USER_CONFINED: &[(&str, &str, Kind)] = &[
     ("calendar_write_ics", "path", UserPath),
     ("compile_tex", "path", UserPath),
     ("compile_tex", "outDir", OutDirOf("path")),
+    ("compile_tex_fenced", "path", UserPath),
+    ("compile_tex_fenced", "outDir", OutDirOf("path")),
     ("disk_usage_scan", "root", LocalUnlessRemote("projectId")),
     ("exec_trust_approve", "dir", UserPath),
     ("export_project", "req.destPath", UserPath),

@@ -111,6 +111,28 @@ Referenced from `AGENTS.md`.
   (`/proc/<pid>/comm`): a tunnel that dies on its own leaves its pidfile behind,
   and after a reboot that pid is another program's. Like the desktop lamp it
   means *the daemon runs*: a tunnel that is re-handshaking still reads up.
+- **The phone can reconnect it** (2026-11-30; `mobile_control::vpn`,
+  `lib/mobileVpn.ts`): Connect a tunnel that is down, Restart one that is stuck;
+  never disconnect. For phones with **root console access** only, since a tunnel
+  reroutes the whole computer; rows carry an opaque id and the config's file name.
+  - *Connect, Linux and macOS*: no dialog on the desktop's screen (nobody may be
+    there). It opens a root-console **shell tab** (so the phone needs shells too)
+    running `{stem}.phone.sh`, which runs `sudo openvpn … --daemon`: `sudo` asks on
+    that terminal, Tabtivity never sees the password, and nothing that elevates later
+    is installed. A passwordless helper was rejected: Homebrew's `openvpn` is
+    writable by the user, so it would be root for any unfenced program. It is not a
+    login PTY: those are never in tmux, which is how the phone reaches a tab.
+    `--daemon` so the tunnel does not hang on the tab; OpenVPN reads the credential
+    files before it daemonizes (checked on 2.7.0), so the script removes them when
+    `sudo` ends, and start and quit sweep leftovers. The claim, pidfile and
+    management socket are a login terminal's.
+  - *Connect, Windows*: the interactive service needs no password, so it connects
+    directly, and only with the login saved.
+  - *Restart*: `signal SIGUSR1` over the management socket, **only while `state` says
+    CONNECTED**. Sent between connections it becomes a SIGHUP, which re-reads options
+    naming the deleted credential files and ends the daemon (both checked on 2.7.0).
+    Such a tunnel is reconnecting already, and the phone says so. Windows' service
+    tunnels have no socket: disconnect, then connect on the saved login.
 - **Keep connected is a per-config switch, off by default** (`settings.vpn_keep_connected`,
   the VPN menu; 2026-11-25). A tunnel "gone after a long idle" is OpenVPN's
   `inactive` timer: the client exits *itself* after N seconds without real traffic

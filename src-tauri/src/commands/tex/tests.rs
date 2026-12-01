@@ -194,6 +194,57 @@ fn a_hover_preview_never_runs_luatex() {
     assert_eq!(engine_for_hint(Some(EngineHint::Lua), &all).as_deref(), Some("lualatex"));
 }
 
+/// Gap 124: an automatic build takes only a document its scope's fence binds.
+#[test]
+fn a_fenced_build_refuses_a_document_outside_its_scope() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (inside, outside) = (tmp.path().join("p"), tmp.path().join("pq"));
+    for dir in [&inside, &outside] {
+        fs::create_dir(dir).unwrap();
+        fs::write(dir.join("a.tex"), "x").unwrap();
+    }
+    let doc = |dir: &Path| canonical(dir.join("a.tex")).unwrap();
+    assert!(in_fence_roots(&doc(&inside), Some(vec![inside.clone()])));
+    assert!(!in_fence_roots(&doc(&outside), Some(vec![inside.clone()])), "a name prefix is not a folder");
+    assert!(!in_fence_roots(&doc(&inside), Some(Vec::new())));
+    assert!(!in_fence_roots(&doc(&inside), None), "an unknown scope has no folders");
+    for scope in ["no-such-project", "assistant", ""] {
+        let path = outside.join("a.tex").to_string_lossy().into_owned();
+        let err = compile_tex_blocking(path, None, Some("out".into()), None, Some(scope)).unwrap_err();
+        assert!(err.contains("sandbox"), "{scope}: {err}");
+        assert!(!outside.join("out").exists(), "nothing is made for a refused build");
+    }
+}
+
+/// Gap 124 end to end, where bubblewrap and latexmk work: a document that
+/// inputs a file of the user's home builds without its content.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_fenced_build_cannot_read_the_users_home() {
+    if !crate::services::agent_fence::bwrap_available() || !detect_capability().latexmk {
+        // Not `skip_or_fail`: CI promises TeX, not a working bubblewrap.
+        eprintln!("no working bubblewrap or no latexmk: skipped");
+        return;
+    }
+    let root = crate::storage::root_work_dir();
+    fs::create_dir_all(&root).unwrap();
+    let work = tempfile::tempdir_in(&root).unwrap();
+    let home = tempfile::Builder::new().prefix(".fenced-build-").tempdir_in(crate::paths::home_dir()).unwrap();
+    let secret = home.path().join("secret.tex");
+    fs::write(&secret, "TOPSECRET").unwrap();
+    let cat = run_in_fence("root", work.path(), "cat", &[secret.to_string_lossy().into_owned()], PREVIEW_TIMEOUT);
+    assert!(cat.is_ok_and(|out| !out.ok && !out.text.contains("TOPSECRET")));
+
+    let tex = work.path().join("a.tex");
+    fs::write(&tex, format!("\\documentclass{{article}}\\begin{{document}}\\input{{{}}}\\end{{document}}\n", secret.display())).unwrap();
+    let build = |path: &Path| compile_tex_blocking(path.to_string_lossy().into_owned(), None, None, None, Some("root")).expect("the build runs");
+    let refused = build(&tex);
+    assert!(refused.log.contains("not found"), "the home file must not be there: {}", refused.log);
+    fs::write(&tex, "\\documentclass{article}\\begin{document}x\\end{document}\n").unwrap();
+    let built = build(&tex);
+    assert!(built.success, "a plain document builds in the fence: {}", built.log);
+}
+
 /// #867 end to end, where a TeX engine is installed: `shell_escape=t` in the
 /// environment stands in for a distribution that enables it in `texmf.cnf`.
 /// A preamble's `\write18` must not run on hover, nor its `\openout` escape
@@ -870,7 +921,7 @@ fn compile_tex_rejects_non_tex() {
     // The blocking body, not the async command wrapper: the rejection is the
     // body's, and testing it here keeps this a plain synchronous test.
     let err =
-        compile_tex_blocking(txt.to_string_lossy().into_owned(), None, None, None).unwrap_err();
+        compile_tex_blocking(txt.to_string_lossy().into_owned(), None, None, None, None).unwrap_err();
     assert!(err.contains("not a .tex file"), "got: {err}");
     let _ = fs::remove_dir_all(&dir);
 }

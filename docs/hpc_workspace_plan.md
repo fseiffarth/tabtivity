@@ -95,6 +95,20 @@ the project root, so no walker, manifest or census ever touches it.
   because it is what decides the remote root. The integration is one assignment:
   `remoteChosenPath = <workspace path>`.
 - The Jobs view lists the project's workspaces with days-left (toned) and Extend.
+- The same step is in **New project → Remote** (and a clone onto the host):
+  `useHpcWorkspace` + `HpcWorkspaceFields`, shown where the host has
+  `ws_allocate`. There the workspace replaces the browsed folder in the spec
+  only, so the browsed folder is what is remembered. Scratch candidates and the
+  anchor without a workspace stay wizard-only: a plain SSH host is not a cluster.
+- Optional `data/` + `results/` in the project root (off by default; not in the
+  link layout, whose link is itself `data`, nor for a clone, which needs the
+  folder empty). No `logs/`: the anchor has it.
+- `job.slurm` is written to the local copy as well. Committed unchanged it reaches
+  the host over its identical untracked twin (`retry_ff_clearing_identical`); edited
+  before its first commit it blocks that fast-forward, named, until the host's copy
+  is removed.
+- A workspace name is unique only per filesystem: the list looks a repeated name
+  up with `ws_find -F` on each, and rows are told apart by name + path.
 
 ### Phase 1 — the home anchor (implemented)
 

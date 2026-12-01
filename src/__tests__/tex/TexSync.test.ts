@@ -689,24 +689,25 @@ describe("editedAboveLine (does an unsaved edit move forward search's line?)", (
 
 describe("queued compiles (Mark up rebuilding a PDF whose editor is not mounted yet)", () => {
   it("hands a queued build to the editor once, and not after it lapsed", () => {
-    queueTexCompile("/p/main.tex", 1_000);
-    expect(takeQueuedTexCompile("/p/other.tex", 1_000)).toBe(false);
-    expect(takeQueuedTexCompile("/p/main.tex", 1_000 + QUEUED_COMPILE_MS)).toBe(true);
-    expect(takeQueuedTexCompile("/p/main.tex", 1_000)).toBe(false);
-    queueTexCompile("/p/main.tex", 1_000);
-    expect(takeQueuedTexCompile("/p/main.tex", 1_001 + QUEUED_COMPILE_MS)).toBe(false);
-    expect(takeQueuedTexCompile("/p/main.tex", 1_000)).toBe(false);
+    queueTexCompile("/p/main.tex", "fenced", 1_000);
+    expect(takeQueuedTexCompile("/p/other.tex", 1_000)).toBeNull();
+    expect(takeQueuedTexCompile("/p/main.tex", 1_000 + QUEUED_COMPILE_MS)).toBe("fenced");
+    expect(takeQueuedTexCompile("/p/main.tex", 1_000)).toBeNull();
+    queueTexCompile("/p/main.tex", "fenced", 1_000);
+    expect(takeQueuedTexCompile("/p/main.tex", 1_001 + QUEUED_COMPILE_MS)).toBeNull();
+    expect(takeQueuedTexCompile("/p/main.tex", 1_000)).toBeNull();
   });
 });
 
 describe("mounted-compiler registry (the PDF tab's Recompile button)", () => {
   it("runs the compile registered for a path and reports an unknown one", () => {
     const runs: string[] = [];
-    const run = () => runs.push("main");
+    const run = (build: string) => runs.push(build);
     registerTexCompile("/p/main.tex", run);
     expect(hasTexCompiler("/p/main.tex")).toBe(true);
     expect(compileTexWorkspace("/p/main.tex")).toBe(true);
-    expect(runs).toEqual(["main"]);
+    expect(compileTexWorkspace("/p/main.tex", "fenced")).toBe(true);
+    expect(runs).toEqual(["asked", "fenced"]);
     expect(compileTexWorkspace("/p/other.tex")).toBe(false);
     expect(hasTexCompiler("/p/other.tex")).toBe(false);
     unregisterTexCompile("/p/main.tex", run);

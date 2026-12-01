@@ -9,7 +9,7 @@ use app_lib::commands::project_transfer::{
 };
 use app_lib::commands::projects::{
     add_compute_host, archive_project_blocking, clear_archive, create_project_blocking, delete_archived_project_blocking, get_projects,
-    import_project_blocking, list_archived_projects, load_project_blocking,
+    delete_due_archived_project_blocking, import_project_blocking, keep_archived_project_blocking, list_archived_projects, load_project_blocking,
     restore_archived_project_blocking, save_projects,
     set_project_auto_connect, set_project_description, set_project_git_push_mcp, set_project_remote_control,
     set_project_schedule_mcp,
@@ -1879,6 +1879,52 @@ fn permanent_delete_removes_archived_project() {
         );
         // Restoring a permanently-deleted project is an error (nothing to read).
         assert!(restore_archived_project_blocking(id).is_err());
+    });
+}
+
+/// The popup's delete: only a project past the keep period goes, "keep" starts
+/// the period over, and a restored project is left alone.
+#[test]
+fn only_a_due_archived_project_is_deleted_by_the_popup() {
+    with_isolated_home("archive-due-home", |_| {
+        let target = tempdir_in_test_projects("archive-due-target");
+        let id = new_local_project("due-project", target.path()).id;
+        let due = |id: &str| list_archived_projects().unwrap().iter().any(|p| p.id == id && p.due);
+
+        // Archived now: not due, and the popup's delete refuses it.
+        archive_project_blocking(id.clone(), chrono::Utc::now().to_rfc3339()).expect("archive");
+        assert!(!due(&id));
+        assert!(!delete_due_archived_project_blocking(id.clone()).expect("not due"));
+        assert_eq!(list_archived_projects().unwrap().len(), 1);
+
+        // Archived long ago: due, until kept.
+        restore_archived_project_blocking(id.clone()).expect("restore");
+        assert!(!delete_due_archived_project_blocking(id.clone()).expect("restored"));
+        archive_project_blocking(id.clone(), "2026-01-01T00:00:00.000Z".to_string()).expect("archive");
+        assert!(due(&id));
+        keep_archived_project_blocking(id.clone()).expect("keep");
+        assert!(!due(&id));
+        assert!(!delete_due_archived_project_blocking(id.clone()).expect("kept"));
+
+        // Archived anew, the old answer gone with the old manifest: due again.
+        restore_archived_project_blocking(id.clone()).expect("restore");
+        archive_project_blocking(id.clone(), "2026-01-01T00:00:00.000Z".to_string()).expect("archive");
+        assert!(delete_due_archived_project_blocking(id.clone()).expect("due"));
+        assert!(list_archived_projects().unwrap().is_empty());
+        assert!(!delete_due_archived_project_blocking(id).expect("already gone"));
+    });
+}
+
+/// An unreadable archive date never makes a project due.
+#[test]
+fn an_archived_project_with_a_bad_date_is_never_due() {
+    with_isolated_home("archive-bad-date-home", |_| {
+        let target = tempdir_in_test_projects("archive-bad-date-target");
+        let id = new_local_project("bad-date-project", target.path()).id;
+        archive_project_blocking(id.clone(), "long ago".to_string()).expect("archive");
+        assert!(!list_archived_projects().unwrap()[0].due);
+        assert!(!delete_due_archived_project_blocking(id).expect("refused"));
+        assert_eq!(list_archived_projects().unwrap().len(), 1);
     });
 }
 

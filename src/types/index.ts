@@ -1592,6 +1592,8 @@ export interface ArchivedProject {
   archived_at: string;
   /** True for remote (SSH) projects — their host tree was never touched. */
   remote: boolean;
+  /** Past the backend's keep period (30 days): `ArchiveDueDialog` asks about it. */
+  due: boolean;
 }
 
 /** One local mirror branch carrying commits the host baseline lacks. */

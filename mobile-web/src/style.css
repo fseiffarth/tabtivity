@@ -1928,6 +1928,7 @@ span.files-close { background:transparent; }
 .sign-in-open a { --rim:#8c7df4; display:grid; flex:1; gap:2px; min-width:0; padding:12px 14px; border:1px solid #8c7df4; color:#fff; text-align:center; text-decoration:none; }
 .sign-in-open small { color:#dcd6ff; font-weight:400; font-size:.78rem; overflow-wrap:anywhere; }
 .sign-in-open button { flex:0 0 auto; }
+.sign-in-url { display:block; margin-top:6px; max-height:6.5em; overflow-y:auto; padding:6px 8px; border-radius:8px; background:rgba(255,255,255,.06); color:#c9c4e8; font-size:.74rem; line-height:1.3; overflow-wrap:anywhere; user-select:text; -webkit-user-select:text; }
 .readable-cloud-link { margin-bottom:10px; }
 .sign-in-code { display:flex; gap:8px; align-items:center; padding:10px 12px; border:1px solid var(--edge); background-color:#0b0d13; }
 .sign-in-code code { flex:1; font:700 1.45rem ui-monospace,SFMono-Regular,Menlo,monospace; letter-spacing:.14em; text-align:center; -webkit-user-select:all; user-select:all; }
@@ -2164,6 +2165,8 @@ span.files-close { background:transparent; }
 .markup-page-picture, .markup-page-layer { position:absolute; inset:0; width:100%; height:100%; }
 .markup-page-layer { touch-action:inherit; }
 .markup-page-note { position:absolute; inset:0; display:grid; place-items:center; color:#5d6478; font-size:.8rem; }
+/* Black out: an area as the copy will have it. The layer above takes the pointers. */
+.markup-redact { position:absolute; background:#000; pointer-events:none; }
 /* In the viewport and one pixel big, but invisible: a browser throttles the
    timers and animation frames of a frame that is hidden or has no size. */
 .markup-frame { position:fixed; left:0; top:0; width:1px; height:1px; border:0; opacity:0; pointer-events:none; }

@@ -51,6 +51,10 @@ pub struct HpcWsFilesystem {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct HpcWsInfo {
     pub available: bool,
+    /// SLURM is on the login shell's `PATH`: what the wizard suggests the HPC tag on.
+    /// Nothing is ever tagged by it.
+    #[serde(default)]
+    pub slurm: bool,
     pub filesystems: Vec<HpcWsFilesystem>,
 }
 
@@ -326,7 +330,7 @@ fn apply_detail(ws: &mut HpcWorkspace, key: &str, value: &str) {
 
 /// Parse the two-part `ws_list` script output: the tooling's detail blocks
 /// (`Id: <name>` followed by indented `key : value` lines), then a
-/// [`PATHS_MARKER`]-separated `id\tpath` map from `ws_find`.
+/// [`PATHS_MARKER`]-separated `id\tpath[\tfilesystem]` map from `ws_find`.
 ///
 /// The map is what makes this robust: the *path* is the one field everything
 /// downstream depends on, and `ws_find` states it unambiguously whatever the
@@ -369,23 +373,40 @@ pub fn parse_ws_list(stdout: &str) -> Vec<HpcWorkspace> {
         }
     }
 
-    // `id<TAB>path` from `ws_find` — authoritative for the path, and the source
-    // of any workspace the block parse missed entirely.
+    // `id<TAB>path[<TAB>filesystem]` from `ws_find` — authoritative for the path,
+    // and the source of any workspace the block parse missed entirely. The third
+    // column is there for a name that exists on several filesystems: such a line
+    // only ever touches the workspace on its own filesystem.
     for line in paths.lines() {
-        let Some((id, path)) = line.trim_end().split_once('\t') else {
+        let mut cols = line.trim_end().split('\t').map(str::trim);
+        let (Some(id), Some(path)) = (cols.next(), cols.next()) else {
             continue;
         };
-        let (id, path) = (id.trim(), path.trim());
+        let fs = cols.next().filter(|f| !f.is_empty());
         if id.is_empty() || !path.starts_with('/') {
             continue;
         }
-        match out.iter_mut().find(|w| w.id == id) {
-            Some(ws) => ws.path = path.to_string(),
-            None => out.push(HpcWorkspace {
+        if let Some(ws) = out.iter_mut().find(|w| w.id == id && w.path == path) {
+            if ws.filesystem.is_none() {
+                ws.filesystem = fs.map(str::to_string);
+            }
+            continue;
+        }
+        let mut same: Vec<&mut HpcWorkspace> = out
+            .iter_mut()
+            .filter(|w| w.id == id && (fs.is_none() || w.filesystem.as_deref() == fs))
+            .collect();
+        match same.as_mut_slice() {
+            [ws] => ws.path = path.to_string(),
+            [] => out.push(HpcWorkspace {
                 id: id.to_string(),
                 path: path.to_string(),
+                filesystem: fs.map(str::to_string),
                 ..Default::default()
             }),
+            // Several workspaces of this name and nothing says which one the path
+            // is: each keeps the directory its own block stated.
+            _ => {}
         }
     }
     out.retain(|w| !w.path.is_empty());
@@ -443,41 +464,66 @@ pub fn parse_ws_allocate(id: &str, stdout: &str) -> Option<HpcWorkspace> {
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn hpc_ws_available(target: HpcWsTarget) -> Result<HpcWsInfo, String> {
     app_core::rt::try_blocking("workspace", move || {
-        let script = concat!("command -v ws_allocate >/dev/null 2>&1 || exit 0\n\
+        let script = concat!("command -v sbatch >/dev/null 2>&1 && printf '", crate::app_upper!(), "-SLURM-OK\\n'\n\
+                      command -v ws_allocate >/dev/null 2>&1 || exit 0\n\
                       printf '", crate::app_upper!(), "-WS-OK\\n'\n\
                       ws_list -l 2>/dev/null || true");
-        let stdout = run_ws_script(&target, script).unwrap_or_default();
-        if !stdout.contains(concat!(crate::app_upper!(), "-WS-OK")) {
-            return Ok(HpcWsInfo::default());
-        }
-        let rest = stdout
-            .split_once(concat!(crate::app_upper!(), "-WS-OK"))
-            .map(|(_, b)| b)
-            .unwrap_or("");
-        Ok(HpcWsInfo {
-            available: true,
-            filesystems: parse_ws_locations(rest),
-        })
+        Ok(parse_ws_info(&run_ws_script(&target, script).unwrap_or_default()))
     })
     .await
 }
 
-/// The caller's existing workspaces. Constant script: `ws_list` for the detail,
-/// then `ws_find` per id for an authoritative path — one round trip.
+/// [`hpc_ws_available`]'s answer, from its script's output. Pure.
+fn parse_ws_info(stdout: &str) -> HpcWsInfo {
+    const SLURM: &str = concat!(crate::app_upper!(), "-SLURM-OK");
+    const WS: &str = concat!(crate::app_upper!(), "-WS-OK");
+    let (head, locations) = match stdout.split_once(WS) {
+        Some((head, rest)) => (head, Some(rest)),
+        None => (stdout, None),
+    };
+    HpcWsInfo {
+        available: locations.is_some(),
+        slurm: head.contains(SLURM),
+        filesystems: locations.map(parse_ws_locations).unwrap_or_default(),
+    }
+}
+
+/// The caller's existing workspaces, as one round trip: `ws_list` for the detail,
+/// then `ws_find` per name for an authoritative path. A name is unique only within
+/// a filesystem, so one listed twice is looked up on each of them (`-F`).
+/// Constant script, also run by the tests against a stub of the tooling.
+fn ws_list_script() -> String {
+    format!(
+        "command -v ws_list >/dev/null 2>&1 || exit 0\n\
+         ws_list 2>/dev/null || true\n\
+         printf '%s\\n' '{PATHS_MARKER}'\n\
+         set -f\n\
+         ids=$(ws_list -s 2>/dev/null)\n\
+         dups=$(printf '%s\\n' \"$ids\" | sort | uniq -d)\n\
+         fss=\n\
+         [ -z \"$dups\" ] || fss=$(ws_list -l 2>/dev/null | awk '{{print $1}}')\n\
+         printf '%s\\n' \"$ids\" | sort -u | while IFS= read -r wsid; do\n\
+         \x20 [ -n \"$wsid\" ] || continue\n\
+         \x20 case \"$wsid\" in *:*|*' '*) continue;; esac\n\
+         \x20 if printf '%s\\n' \"$dups\" | grep -Fqx -e \"$wsid\"; then\n\
+         \x20   for fs in $fss; do\n\
+         \x20     case \"$fs\" in -*|*[!A-Za-z0-9._-]*) continue;; esac\n\
+         \x20     wspath=$(ws_find -F \"$fs\" \"$wsid\" 2>/dev/null | tail -n 1)\n\
+         \x20     case \"$wspath\" in /*) printf '%s\\t%s\\t%s\\n' \"$wsid\" \"$wspath\" \"$fs\";; esac\n\
+         \x20   done\n\
+         \x20 else\n\
+         \x20   wspath=$(ws_find \"$wsid\" 2>/dev/null | tail -n 1)\n\
+         \x20   case \"$wspath\" in /*) printf '%s\\t%s\\n' \"$wsid\" \"$wspath\";; esac\n\
+         \x20 fi\n\
+         done"
+    )
+}
+
+/// The caller's existing workspaces ([`ws_list_script`]).
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn hpc_ws_list(target: HpcWsTarget) -> Result<Vec<HpcWorkspace>, String> {
     app_core::rt::try_blocking("workspace", move || {
-        let script = format!(
-            "command -v ws_list >/dev/null 2>&1 || exit 0\n\
-             ws_list 2>/dev/null || true\n\
-             printf '%s\\n' '{PATHS_MARKER}'\n\
-             ws_list -s 2>/dev/null | while IFS= read -r wsid; do\n\
-             \x20 [ -n \"$wsid\" ] || continue\n\
-             \x20 case \"$wsid\" in *:*|*' '*) continue;; esac\n\
-             \x20 wspath=$(ws_find \"$wsid\" 2>/dev/null | tail -n 1)\n\
-             \x20 case \"$wspath\" in /*) printf '%s\\t%s\\n' \"$wsid\" \"$wspath\";; esac\n\
-             done"
-        );
+        let script = ws_list_script();
         let stdout = run_ws_script(&target, &script)?;
         Ok(parse_ws_list(&stdout))
     })
@@ -525,12 +571,19 @@ pub async fn hpc_ws_allocate(
              ws_find{fs} {q_id} 2>/dev/null | tail -n 1"
         );
         let stdout = run_ws_script(&target, &script)?;
-        parse_ws_allocate(&id, &stdout).ok_or_else(|| {
+        let mut ws = parse_ws_allocate(&id, &stdout).ok_or_else(|| {
             format!(
                 "ws_allocate did not report a workspace path:\n{}",
                 stdout.trim()
             )
-        })
+        })?;
+        // The tooling does not repeat it, and a name alone does not say which
+        // filesystem's workspace this is.
+        ws.filesystem = ws.filesystem.or_else(|| {
+            let fs = req.filesystem.as_deref().map(str::trim).filter(|f| !f.is_empty());
+            fs.map(str::to_string)
+        });
+        Ok(ws)
     })
     .await
 }
@@ -969,6 +1022,11 @@ pub async fn hpc_ws_move_root(
             return Err("the project is already there".to_string());
         }
 
+        // The user pressed Move here, and the caller has just dropped the connection
+        // that would have vouched for it: a tagged host refuses the `mkdir` otherwise.
+        let spec = &target.spec;
+        let _dial = crate::services::ssh_common::user_dial(&spec.user, &spec.host, spec.port);
+
         // Create the destination before anything is rewritten: a failure here must
         // leave the project pointing at a root that still exists.
         crate::services::ssh_exec::run_remote_shell(
@@ -1183,6 +1241,111 @@ mod tests {
         // Without a path there is nothing the UI could do with the row.
         assert!(parse_ws_list("Id: demo\n    remaining time : 3 days\n").is_empty());
         assert!(parse_ws_list("").is_empty());
+    }
+
+    #[test]
+    fn the_tooling_probe_tells_slurm_and_workspaces_apart() {
+        let slurm = concat!(crate::app_upper!(), "-SLURM-OK\n");
+        let ws = concat!(crate::app_upper!(), "-WS-OK\nscratch (default)\nmlnvme\n");
+        let info = |out: &str| {
+            let i = parse_ws_info(out);
+            (i.slurm, i.available, i.filesystems.len())
+        };
+        assert_eq!(info(""), (false, false, 0));
+        assert_eq!(info(slurm), (true, false, 0));
+        assert_eq!(info(ws), (false, true, 2));
+        assert_eq!(info(&format!("motd\n{slurm}{ws}")), (true, true, 2));
+    }
+
+    #[test]
+    fn a_name_on_two_filesystems_keeps_each_ones_own_path() {
+        let blocks = "Id: demo\n    workspace directory : /lustre/scratch/data/alice-demo\n    \
+                      filesystem name : scratch\n\
+                      Id: demo\n    workspace directory : /lustre/mlnvme/data/alice-demo\n    \
+                      filesystem name : mlnvme\n";
+        let paths = |out: &str| -> Vec<(String, Option<String>)> {
+            parse_ws_list(out).into_iter().map(|w| (w.path, w.filesystem)).collect()
+        };
+        let both = vec![
+            ("/lustre/scratch/data/alice-demo".to_string(), Some("scratch".to_string())),
+            ("/lustre/mlnvme/data/alice-demo".to_string(), Some("mlnvme".to_string())),
+        ];
+        // An unqualified answer names one of the two and must not overwrite the other.
+        let unqualified = format!("{blocks}{PATHS_MARKER}\ndemo\t/lustre/mlnvme/data/alice-demo\n");
+        assert_eq!(paths(&unqualified), both);
+        let unknown = format!("{blocks}{PATHS_MARKER}\ndemo\t/lustre/other/alice-demo\n");
+        assert_eq!(paths(&unknown), both);
+        // A qualified one corrects only its own filesystem's workspace.
+        let qualified = format!("{blocks}{PATHS_MARKER}\ndemo\t/lustre/mlnvme2/alice-demo\tmlnvme\n");
+        assert_eq!(
+            paths(&qualified),
+            vec![both[0].clone(), ("/lustre/mlnvme2/alice-demo".to_string(), Some("mlnvme".to_string()))]
+        );
+        // Blocks that state no directory: the qualified map is the only source.
+        let bare = format!(
+            "Id: demo\nId: demo\n{PATHS_MARKER}\n\
+             demo\t/lustre/scratch/data/alice-demo\tscratch\n\
+             demo\t/lustre/mlnvme/data/alice-demo\tmlnvme\n"
+        );
+        assert_eq!(paths(&bare), both);
+    }
+
+    /// The list script against a stub of the tooling: a name held on two
+    /// filesystems is asked for on each, a unique one without `-F`.
+    #[cfg(unix)]
+    #[test]
+    fn the_list_script_qualifies_only_a_repeated_name() {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = tempfile::tempdir().unwrap();
+        let stub = |name: &str, body: &str| {
+            let path = bin.path().join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        stub(
+            "ws_list",
+            "case \"$1\" in\n\
+             -s) printf 'demo\\nsolo\\ndemo\\n';;\n\
+             -l) printf 'available filesystems:\\nscratch (default)\\nmlnvme\\n';;\n\
+             esac",
+        );
+        stub(
+            "ws_find",
+            "case \"$*\" in\n\
+             '-F scratch demo') echo /lustre/scratch/demo;;\n\
+             '-F mlnvme demo') echo /lustre/mlnvme/demo;;\n\
+             solo) echo /lustre/scratch/solo;;\n\
+             *) echo unexpected >&2; exit 1;;\n\
+             esac",
+        );
+        let path = std::env::join_paths(
+            std::iter::once(bin.path().to_path_buf())
+                .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())),
+        )
+        .unwrap();
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(ws_list_script())
+            .env("PATH", path)
+            .output()
+            .unwrap();
+        let mut found: Vec<(String, String, Option<String>)> =
+            parse_ws_list(&String::from_utf8_lossy(&out.stdout))
+                .into_iter()
+                .map(|w| (w.id, w.path, w.filesystem))
+                .collect();
+        found.sort();
+        let row = |id: &str, path: &str, fs: Option<&str>| {
+            (id.to_string(), path.to_string(), fs.map(str::to_string))
+        };
+        assert_eq!(
+            found,
+            vec![
+                row("demo", "/lustre/mlnvme/demo", Some("mlnvme")),
+                row("demo", "/lustre/scratch/demo", Some("scratch")),
+                row("solo", "/lustre/scratch/solo", None),
+            ]
+        );
     }
 
     #[test]

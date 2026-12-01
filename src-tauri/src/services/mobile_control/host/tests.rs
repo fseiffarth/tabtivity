@@ -658,6 +658,57 @@ async fn a_box_row_lists_only_the_members_the_phone_may_see() {
     let (status, _, body) = host.send(get_as(&format!("/api/v1/projects/{box_id}"), &cookie)).await;
     assert_eq!(status, StatusCode::OK, "answered: {body}");
     assert!(json(&body)["project"].get("members").is_none(), "the detail sends none: {body}");
+    // The places are the detail's: the list row has none, the detail names the
+    // member by its name and an opaque id, and no raw id or path rides along.
+    assert!(box_row_has_no_places(&box_row(&body_of_list(&host, &cookie).await)), "the list sends none");
+    let detail = json(&body);
+    assert_eq!(detail["project"]["places"].as_array().map(Vec::len), Some(1), "{body}");
+    assert_eq!(detail["project"]["places"][0]["name"], "Aurora", "{body}");
+    assert_ne!(detail["project"]["places"][0]["id"], json!(RAW_PROJECT), "{body}");
+    assert!(detail["project"].get("places_hidden").is_none(), "nothing hidden: {body}");
+    assert!(!body.contains(RAW_PROJECT) && !body.contains(RAW_BOX), "{body}");
+    // The Box folder's tab has no member; the tab in the member's tree names it.
+    let members: Vec<(String, Option<String>)> = detail["tabs"]
+        .as_array()
+        .expect("tabs")
+        .iter()
+        .map(|tab| (tab["label"].as_str().unwrap().to_string(), tab["member"].as_str().map(str::to_string)))
+        .collect();
+    assert!(members.contains(&("Box shell".into(), None)), "{members:?}");
+    assert!(members.contains(&("Aurora shell".into(), Some("Aurora".into()))), "{members:?}");
+}
+
+async fn body_of_list(host: &Fixture, cookie: &str) -> String {
+    host.send(get_as("/api/v1/projects", cookie)).await.2
+}
+
+fn box_row_has_no_places(row: &Value) -> bool {
+    row.get("places").is_none() && row.get("places_hidden").is_none()
+}
+
+/// A box open to one phone only shows its places to that phone: to the other
+/// the box is an unknown id, so neither the places nor the member names reach
+/// it (the box's own list decides; a member's is not consulted).
+#[tokio::test]
+async fn a_phone_outside_the_boxs_list_sees_no_places() {
+    let host = Fixture::with_box();
+    let (listed, listed_id) = host.pair_device(&signing_key(64)).await;
+    let (other, _) = host.pair_device(&signing_key(65)).await;
+    limit_to(&host, "boxes.json", &[&listed_id]);
+    let box_id = |body: &str| {
+        json(body)["projects"].as_array().expect("rows").iter().find(|row| row["kind"] == "box").map(|row| row["id"].as_str().unwrap().to_string())
+    };
+    let (_, _, list) = host.send(get_as("/api/v1/projects", &listed)).await;
+    let id = box_id(&list).expect("the listed phone sees the box");
+    let (status, _, body) = host.send(get_as(&format!("/api/v1/projects/{id}"), &listed)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("Aurora"), "{body}");
+    let (_, _, list) = host.send(get_as("/api/v1/projects", &other)).await;
+    assert_eq!(box_id(&list), None, "{list}");
+    assert!(!list.contains("Aurora"), "{list}");
+    let (status, _, body) = host.send(get_as(&format!("/api/v1/projects/{id}"), &other)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(!body.contains("Aurora"), "{body}");
 }
 
 #[tokio::test]
@@ -2852,6 +2903,175 @@ async fn a_host_create_names_a_listed_machine_the_desktop_is_connected_to() {
     assert_eq!((status, json(&body)["error"].as_str()), (StatusCode::BAD_REQUEST, Some("host_not_found")), "{body}");
     assert_eq!(*creates.lock().unwrap(), 0, "the window was never asked");
     desktop.abort();
+}
+
+// ── A box tab in one of the box's members (mobile box parity plan, step 4) ───
+
+/// `with_box`, with a recording spawn seam and a container member and a second
+/// box holding the same member, so the place ids can be told apart. Returns the
+/// host, the cookie, the box's opaque id, its place id for Aurora, the second
+/// box's place id for the same member, and what the owner was asked to start.
+async fn box_places_host() -> (Fixture, String, String, String, String, Arc<Mutex<Vec<PtyOptions>>>) {
+    let recorded: Arc<Mutex<Vec<PtyOptions>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = recorded.clone();
+    let mut host = Fixture::with_box();
+    host.state.spawner = HeadlessSpawner {
+        launch: Arc::new(move |opts: PtyOptions| {
+            sink.lock().unwrap().push(opts);
+            Box::pin(async { Ok(()) })
+        }),
+        installed: Arc::new(|_| true),
+        ..HeadlessSpawner::default()
+    };
+    let state_dir = host.state.config.state_dir.clone();
+    let container = state_dir.join("container-member");
+    std::fs::create_dir_all(&container).expect("container dir");
+    let second = state_dir.join("boxes").join("second");
+    std::fs::create_dir_all(&second).expect("second folder");
+    let mut projects: Value = serde_json::from_slice(&std::fs::read(state_dir.join("projects.json")).expect("read")).expect("json");
+    projects.as_array_mut().unwrap().push(json!({
+        "id": "p-container", "name": "Boxed", "status": "inactive",
+        "directory": container.to_string_lossy(), "sandbox": { "enabled": true },
+    }));
+    std::fs::write(state_dir.join("projects.json"), serde_json::to_vec(&projects).unwrap()).expect("write");
+    let access = concat!(crate::app_slug!(), "_mobile_access");
+    let mut boxes: Value = serde_json::from_slice(&std::fs::read(state_dir.join("boxes.json")).expect("read")).expect("json");
+    boxes[0]["member_ids"] = json!([RAW_PROJECT, "p-container"]);
+    boxes.as_array_mut().unwrap().push(json!({
+        "id": "b-second", "name": "Second", "member_ids": [RAW_PROJECT], "folder": second.to_string_lossy(), access: true,
+    }));
+    std::fs::write(state_dir.join("boxes.json"), serde_json::to_vec(&boxes).unwrap()).expect("write");
+    catalog_stale(&host.state);
+    let cookie = host.pair_device(&signing_key(67)).await.0;
+    let (_, _, list) = host.send(get_as("/api/v1/projects", &cookie)).await;
+    let box_row = |name: &str| json(&list)["projects"].as_array().unwrap().iter().find(|row| row["label"] == name).unwrap()["id"].as_str().unwrap().to_string();
+    let (paper, other) = (box_row("Paper"), box_row("Second"));
+    let place_of = |detail: &str| json(detail)["project"]["places"][0]["id"].as_str().unwrap().to_string();
+    let (_, _, detail) = host.send(get_as(&format!("/api/v1/projects/{paper}"), &cookie)).await;
+    let aurora = place_of(&detail);
+    let (_, _, detail) = host.send(get_as(&format!("/api/v1/projects/{other}"), &cookie)).await;
+    let other_aurora = place_of(&detail);
+    assert_ne!(aurora, other_aurora, "a place id is bound to its box");
+    (host, cookie, paper, aurora, other_aurora, recorded)
+}
+
+/// The create route for a box tab in a place, with no window: the owner starts
+/// it in the member's canonical root and the catalog lists it under the
+/// member's name; without a place it starts in the box folder. An unknown id,
+/// another box's id, a container member's id and a create on a scope that is no
+/// box are refused, never turned into the box folder; neither a raw id nor a
+/// path is in an answer.
+#[tokio::test]
+async fn a_box_create_in_a_place_starts_in_that_member_with_no_window() {
+    let (host, cookie, paper, aurora, second_place, recorded) = box_places_host().await;
+    let body = |place: Option<&str>, n: u32| {
+        let mut request = json!({ "project_id": paper, "kind": "shell", "idempotency_key": format!("place-create-{n}-0123456789abcdef") });
+        if let Some(place) = place {
+            request["place"] = json!(place);
+        }
+        request
+    };
+    let (status, _, answer) = host.send(create_request(&paper, &cookie, body(Some(&aurora), 1))).await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+    assert_eq!(json(&answer)["tab"]["member"], "Aurora", "{answer}");
+    let canonical = host.root.canonicalize().unwrap();
+    assert_eq!(std::path::Path::new(&recorded.lock().unwrap()[0].cwd), canonical);
+    let canonical_text = canonical.to_string_lossy();
+    for raw in [RAW_PROJECT, RAW_BOX, &*canonical_text, "p-container"] {
+        assert!(!answer.contains(raw), "{raw} leaked: {answer}");
+    }
+    // No place: the box folder, no member.
+    let (status, _, answer) = host.send(create_request(&paper, &cookie, body(None, 2))).await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+    assert!(json(&answer)["tab"].get("member").is_none(), "{answer}");
+    let box_folder = host.state.config.state_dir.join("boxes").join("paper").canonicalize().unwrap();
+    assert_eq!(std::path::Path::new(&recorded.lock().unwrap()[1].cwd), box_folder);
+
+    // Refused, and nothing more was started.
+    let container_place = crate::services::mobile_control::discovery::key_id(&host_key(&host.state), "member", &[&format!("box:{RAW_BOX}"), "p-container"]);
+    for (place, label) in [("no-such-place", "unknown"), (second_place.as_str(), "another box's"), (container_place.as_str(), "a container member's")] {
+        let (status, _, answer) = host.send(create_request(&paper, &cookie, body(Some(place), 3))).await;
+        assert_eq!((status, json(&answer)["error"].as_str()), (StatusCode::NOT_FOUND, Some("place_not_found")), "{label}: {answer}");
+        assert!(!answer.contains(place) || place == "no-such-place", "{label}: {answer}");
+    }
+    assert_eq!(recorded.lock().unwrap().len(), 2, "a refused place started nothing");
+    // Shapes that never combine with a place.
+    for (extra, value) in [("host", json!("x")), ("sign_in", json!("default")), ("worktree", json!("w")), ("cloud", json!("new"))] {
+        let mut request = body(Some(&aurora), 4);
+        request["kind"] = json!("agent");
+        request["agent_id"] = json!("claude");
+        request[extra] = value;
+        let (status, _, answer) = host.send(create_request(&paper, &cookie, request)).await;
+        assert_eq!((status, json(&answer)["error"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_request")), "{extra}: {answer}");
+    }
+    assert_eq!(recorded.lock().unwrap().len(), 2);
+}
+
+/// A `place` on a scope that is no box is a malformed request.
+#[tokio::test]
+async fn a_place_on_a_project_scope_is_refused() {
+    let host = headless_host(Arc::new(|_: PtyOptions| Box::pin(async { Ok(()) })));
+    let cookie = host.pair_device(&signing_key(68)).await.0;
+    let (project_id, _) = project_and_tab(&host, &cookie).await;
+    let request = json!({ "project_id": project_id, "kind": "shell", "place": "anything", "idempotency_key": "place-project-0123456789abcdef" });
+    let (status, _, answer) = host.send(create_request(&project_id, &cookie, request)).await;
+    assert_eq!((status, json(&answer)["error"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_request")), "{answer}");
+}
+
+/// With a window, the sidecar forwards the member's raw project id — not the
+/// phone's opaque one — and a refusal the window gives comes back as its code.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_box_create_forwards_the_members_raw_id_to_the_window() {
+    let (host, cookie, paper, aurora, _, recorded) = box_places_host().await;
+    let socket = host.state.config.control_dir.join("desktop-control.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).expect("bind");
+    let asked: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
+    let seen = asked.clone();
+    let desktop = tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let Ok(request) = admin::read_frame::<DesktopRequest>(&mut stream).await else { continue };
+            let answer = match request {
+                DesktopRequest::Create { request, .. } => {
+                    seen.lock().unwrap().push(request.place.clone());
+                    DesktopResponse::Error { code: "place_not_found".into(), message: "gone".into() }
+                }
+                _ => DesktopResponse::Seen,
+            };
+            admin::write_frame(&mut stream, &answer).await.expect("answer");
+        }
+    });
+    let request = json!({ "project_id": paper, "kind": "shell", "place": aurora, "idempotency_key": "place-window-0123456789abcdef" });
+    let (status, _, answer) = host.send(create_request(&paper, &cookie, request)).await;
+    assert_eq!((status, json(&answer)["error"].as_str()), (StatusCode::NOT_FOUND, Some("place_not_found")), "{answer}");
+    assert_eq!(asked.lock().unwrap().as_slice(), [Some(RAW_PROJECT.to_string())]);
+    assert!(recorded.lock().unwrap().is_empty(), "the owner started nothing while a window answered");
+    desktop.abort();
+}
+
+/// The wrong-place check compares canonical paths: the place's own folder, even
+/// by a link, is the place; the box folder is not.
+#[test]
+fn a_new_tabs_cwd_is_the_place_by_canonical_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let member = dir.path().join("member");
+    let boxed = dir.path().join("box");
+    std::fs::create_dir_all(&member).unwrap();
+    std::fs::create_dir_all(&boxed).unwrap();
+    let root = member.canonicalize().unwrap();
+    assert!(cwd_is_place(&member.to_string_lossy(), &root));
+    assert!(!cwd_is_place(&boxed.to_string_lossy(), &root));
+    assert!(!cwd_is_place(&dir.path().join("gone").to_string_lossy(), &root));
+    #[cfg(unix)]
+    {
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&member, &link).unwrap();
+        assert!(cwd_is_place(&link.to_string_lossy(), &root), "a link to the place is the place");
+        let other = dir.path().join("other-link");
+        std::os::unix::fs::symlink(&boxed, &other).unwrap();
+        assert!(!cwd_is_place(&other.to_string_lossy(), &root));
+    }
 }
 
 /// The plan's pinned close: with no window, closing a host tab removes its
@@ -7192,6 +7412,45 @@ async fn a_phone_file_lands_in_the_project_inbox_and_only_a_relative_reference_r
     assert_eq!(std::fs::read(host.root.join(reference)).unwrap(), bytes);
 }
 
+/// A box tab's inbox is the root its own cwd sits in: the member's for a tab
+/// the desktop started there, the box folder's for one in the box folder, so
+/// the project-relative reference the phone gets back resolves from the agent's
+/// cwd. The read-back finds each, and nothing raw rides in an answer.
+#[tokio::test]
+async fn a_box_tabs_inbox_is_the_root_its_own_cwd_sits_in() {
+    let host = Fixture::with_box();
+    let cookie = host.pair_device(&signing_key(66)).await.0;
+    let (_, _, list) = host.send(get_as("/api/v1/projects", &cookie)).await;
+    let box_id = json(&list)["projects"].as_array().unwrap().iter().find(|row| row["kind"] == "box").unwrap()["id"].as_str().unwrap().to_string();
+    let (_, _, detail) = host.send(get_as(&format!("/api/v1/projects/{box_id}"), &cookie)).await;
+    let tab_of = |label: &str| {
+        json(&detail)["tabs"].as_array().unwrap().iter().find(|tab| tab["label"] == label).unwrap()["id"].as_str().unwrap().to_string()
+    };
+    let box_folder = host.state.config.state_dir.join("boxes").join("paper");
+    for (label, root, bytes, name) in [
+        ("Aurora shell", &host.root, b"member".to_vec(), "member.txt"),
+        ("Box shell", &box_folder, b"box".to_vec(), "box.txt"),
+    ] {
+        let tab_id = tab_of(label);
+        let (status, _, body) = host.send(inbox_request(&tab_id, name, &cookie, bytes.clone())).await;
+        assert_eq!(status, StatusCode::CREATED, "{label}: {body}");
+        let reference = json(&body)["attachment"]["reference"].as_str().unwrap().to_string();
+        assert!(reference.starts_with(concat!(".", crate::app_slug!(), "/inbox/")), "relative: {reference}");
+        assert_eq!(std::fs::read(root.join(&reference)).unwrap(), bytes, "{label} landed in {root:?}");
+        let other = if root == &host.root { &box_folder } else { &host.root };
+        assert!(!other.join(&reference).exists(), "{label} must not also land in {other:?}");
+        let leaf = reference.rsplit('/').next().unwrap();
+        let (status, _, body) = host.send(get_as(&format!("/api/v1/tabs/{tab_id}/inbox?names={leaf}"), &cookie)).await;
+        assert_eq!(status, StatusCode::OK, "{label}: {body}");
+        assert_eq!(json(&body)["files"].as_array().map(Vec::len), Some(1), "{label} reads it back: {body}");
+        let (status, _, got) = host.send(get_as(&format!("/api/v1/tabs/{tab_id}/inbox/{leaf}"), &cookie)).await;
+        assert_eq!((status, got.as_bytes()), (StatusCode::OK, bytes.as_slice()));
+        for raw in [host.root.to_string_lossy().into_owned(), box_folder.to_string_lossy().into_owned(), RAW_PROJECT.to_string(), RAW_BOX.to_string()] {
+            assert!(!body.contains(&raw), "{raw} leaked: {body}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn an_inbox_upload_is_bounded_and_scoped_to_a_known_tab() {
     let host = Fixture::with_project();
@@ -8258,4 +8517,89 @@ async fn an_agent_starts_in_a_worktree_with_no_window() {
     let (status, _, body) = host.send(create(&json!("no-such-worktree"), "wt-gone-0123456789abcdef")).await;
     assert_eq!((status, json(&body)["error"].as_str()), (StatusCode::NOT_FOUND, Some("worktree_not_found")), "{body}");
     assert_eq!(recorded.lock().unwrap().len(), 2, "nothing started for a stale id");
+}
+
+/// The VPN routes are for a phone that may open the root console; a connect
+/// that runs in a terminal also needs the phone's shells; and the window is
+/// only ever handed a path from its own list, never one of the phone's.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_vpn_is_a_root_console_phones_and_a_path_never_crosses() {
+    let host = Fixture::with_project();
+    let (cookie, device_id) = host.pair_device(&signing_key(66)).await;
+    let uri = "/api/v1/vpn";
+    let settings = |root: bool, shells: bool| {
+        let mut mobile = json!({ "enabled": true, "shell_tabs": shells });
+        if root {
+            mobile["root_access"] = json!(true);
+            mobile["root_devices"] = json!([device_id]);
+        }
+        std::fs::write(
+            host.state.config.state_dir.join("settings.json"),
+            json!({ "assistant": false, "root_mcp": false, crate::brand::MOBILE_HOST_KEY: mobile }).to_string(),
+        )
+        .unwrap();
+        catalog_stale(&host.state);
+    };
+    let post = |action: &str, id: &str| {
+        request_as("POST", uri, &cookie, Some(json!({ "action": action, "id": id, "idempotency_key": "0123456789abcdef" })))
+    };
+
+    let socket = host.state.config.control_dir.join("desktop-control.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).expect("bind");
+    let seen: Arc<Mutex<Vec<DesktopRequest>>> = Arc::default();
+    let log = seen.clone();
+    let desktop = tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let Ok(request) = admin::read_frame::<DesktopRequest>(&mut stream).await else { continue };
+            let response = match &request {
+                DesktopRequest::VpnMutate { .. } => {
+                    DesktopResponse::Error { code: "reconnecting".into(), message: "/home/u/secret".into() }
+                }
+                _ => serde_json::from_value(json!({
+                    "status": "vpn", "connect": "terminal",
+                    "configs": [{ "path": "/home/u/openvpn/configs/a__work.ovpn", "name": "work.ovpn", "state": "connected", "can_restart": true }],
+                }))
+                .expect("list"),
+            };
+            log.lock().unwrap().push(request);
+            admin::write_frame(&mut stream, &response).await.expect("answer");
+        }
+    });
+
+    settings(false, true);
+    for request in [get_as(uri, &cookie), post("connect", "x")] {
+        let (status, _, body) = host.send(request).await;
+        assert_eq!((status, &json(&body)["error"]), (StatusCode::FORBIDDEN, &json!("vpn_disabled")), "{body}");
+    }
+    assert!(seen.lock().unwrap().is_empty(), "refused before the window is asked");
+
+    settings(true, false);
+    let (status, _, body) = host.send(get_as(uri, &cookie)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains("/home/u"), "{body}");
+    assert_eq!(json(&body)["connect"], "shells_off");
+    let id = json(&body)["configs"][0]["id"].as_str().expect("id").to_string();
+    let (status, _, body) = host.send(post("connect", &id)).await;
+    assert_eq!((status, &json(&body)["error"]), (StatusCode::FORBIDDEN, &json!("shells_off")), "{body}");
+
+    let (status, _, body) = host.send(post("disconnect", &id)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, _, body) = host.send(post("restart", "/etc/evil.ovpn")).await;
+    assert_eq!((status, &json(&body)["error"]), (StatusCode::NOT_FOUND, &json!("vpn_not_found")), "{body}");
+    let sent = |seen: &Mutex<Vec<DesktopRequest>>| {
+        seen.lock().unwrap().iter().filter(|r| matches!(r, DesktopRequest::VpnMutate { .. })).count()
+    };
+    assert_eq!(sent(&seen), 0);
+
+    // A restart needs no shell; its refusal crosses as a code alone.
+    let (status, _, body) = host.send(post("restart", &id)).await;
+    assert_eq!((status, &json(&body)["error"]), (StatusCode::CONFLICT, &json!("reconnecting")), "{body}");
+    assert!(!body.contains("secret"), "{body}");
+    assert!(matches!(
+        seen.lock().unwrap().last(),
+        Some(DesktopRequest::VpnMutate { config, .. }) if config == "/home/u/openvpn/configs/a__work.ovpn"
+    ));
+    desktop.abort();
 }

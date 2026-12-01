@@ -26,7 +26,9 @@ import { useSettingsStore } from "../../stores/settings";
 import { useTabsStore } from "../../stores/tabs";
 import type { TabEntry } from "../../stores/tabs";
 import type { ProjectBox, ProjectEntry, Settings } from "../../types";
-import { BRAND, MOBILE_ACCESS_KEY, MOBILE_DEVICES_KEY, NAMES } from "../../lib/brand";
+import { boxMembersOfScope } from "../../stores/boxes";
+import fixture from "./boxPlaces.fixture.json";
+import { BRAND, MOBILE_ACCESS_KEY, MOBILE_DEVICES_KEY, MOBILE_HOST_KEY, NAMES } from "../../lib/brand";
 
 /** The member keeps its own switch OFF: the box's switch is the consent. */
 const member: ProjectEntry = {
@@ -285,5 +287,231 @@ describe("Mobile settings — which phones a row reaches", () => {
       expect(vi.mocked(invoke)).toHaveBeenCalledWith("set_project_mobile_access", { projectId: "p-shared", enabled: true, devices: null });
     });
     await waitFor(() => expect(useProjectsStore.getState().projects[1][MOBILE_DEVICES_KEY]).toBeUndefined());
+  });
+});
+
+/**
+ * A box the desktop has not entered since it started: its tabs live only in
+ * the saved session file. A request that names the box reads that file the way
+ * the box's own restore does (member roots kept, remote moves applied); nothing
+ * reads it in the background, because hydrating a scope spawns its saved tabs.
+ */
+describe("Mobile bridge — a box the desktop has not entered", () => {
+  const SAVED_TMUX = `${BRAND.slug}-box_b1--agent-saved1234`;
+  const memberDir = "/projects/lib";
+  const unhydrated = { ...member, directory: memberDir };
+  const savedLayout = {
+    tabLayout: [
+      {
+        key: "a1", label: "Claude — Lib", cmd: "claude", cwd: memberDir, kind: "agent",
+        sessionId: "11111111-1111-1111-1111-111111111111", tmuxSession: SAVED_TMUX,
+      },
+    ],
+  };
+  let readFails = false;
+  let snapshotReads = 0;
+
+  beforeEach(async () => {
+    readFails = false;
+    snapshotReads = 0;
+    vi.mocked(invoke).mockImplementation((command: string, args?: unknown) => {
+      if (command === "list_agents") return Promise.resolve([]);
+      if (command === "agent_schedules_list") return Promise.resolve([]);
+      if (command === "ensure_box_folder") return Promise.resolve(paper.folder);
+      if (command === "mobile_opaque_id") return Promise.resolve("hash-1");
+      if (command === "workspace_snapshot") {
+        // Only the box's own file; a member's scope is read by `openBox` too.
+        if ((args as { projectId: string }).projectId !== "box:b1") return Promise.resolve({});
+        snapshotReads += 1;
+        return readFails ? Promise.reject(new Error("disk unavailable")) : Promise.resolve(savedLayout);
+      }
+      return Promise.resolve(undefined);
+    });
+    vi.mocked(listen).mockResolvedValue(() => {});
+    useProjectsStore.setState({ projects: [unhydrated], activeId: null, loaded: true });
+    useBoxesStore.setState({ boxes: [paper, privateBox], loaded: true });
+    useSettingsStore.setState({
+      settings: { assistant: false, [MOBILE_HOST_KEY]: { shell_tabs: true } } as unknown as Settings,
+      loaded: true,
+    });
+    useTabsStore.setState({
+      scope: "root", tabsByScope: {}, layoutByScope: {}, focusedGroupByScope: {}, tabs: [], layout: null,
+      focusedGroupId: null, activeKey: null,
+    });
+    render(<MobileBridgeHost />);
+    await vi.waitFor(() => expect(vi.mocked(listen).mock.calls.length).toBeGreaterThan(0));
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.mocked(invoke).mockReset();
+    vi.mocked(listen).mockReset();
+    useBoxesStore.setState({ boxes: [], loaded: false });
+    useTabsStore.setState({ scope: "root", tabsByScope: {}, layoutByScope: {} });
+  });
+
+  /** What was written to the box's own session file, per sync. */
+  const syncedTabs = () => vi.mocked(invoke).mock.calls
+    .filter(([command, args]) => command === "workspace_sync" && (args as { projectId: string }).projectId === "box:b1")
+    .map(([, args]) => (args as { tabs: { cwd?: string; label?: string }[] }).tabs);
+
+  it("reads nothing until a request names the box", async () => {
+    await ask({ type: "catalog", request_id: "r0", project_id: "box:b1" });
+    await ask({ type: "activity", request_id: "r0b" });
+    expect(snapshotReads).toBe(0);
+    expect("box:b1" in useTabsStore.getState().tabsByScope).toBe(false);
+  });
+
+  it("keeps a saved member-rooted agent tab where it was when a create reaches the box first", async () => {
+    const response = await ask({
+      type: "create", request_id: "r1",
+      request: { project_id: "box:b1", kind: "shell", idempotency_key: "k1" },
+    });
+    expect(response.status).toBe("created");
+    const tabs = useTabsStore.getState().tabsByScope["box:b1"];
+    expect(tabs.find((tab) => tab.tmuxSession === SAVED_TMUX)?.cwd).toBe(memberDir);
+    // The layout written back holds the member-rooted tab, not a box-folder one.
+    const written = syncedTabs().slice(-1)[0];
+    expect(written.some((tab) => tab.cwd === memberDir)).toBe(true);
+  });
+
+  it("never writes over the saved session when its read fails", async () => {
+    readFails = true;
+    const response = await ask({
+      type: "create", request_id: "r2",
+      request: { project_id: "box:b1", kind: "shell", idempotency_key: "k2" },
+    });
+    expect(response).toMatchObject({ status: "error", code: "persist_failed" });
+    expect(syncedTabs()).toEqual([]);
+    expect("box:b1" in useTabsStore.getState().tabsByScope).toBe(false);
+  });
+
+  it("finds a saved tab of an unentered box for close and colour", async () => {
+    const colour = await ask({
+      type: "color_tab", request_id: "r3", project_id: "box:b1", tmux_session: SAVED_TMUX, color: "blue",
+    });
+    expect(colour).toMatchObject({ status: "colored", color: "blue" });
+    expect(syncedTabs().slice(-1)[0].some((tab) => tab.cwd === memberDir)).toBe(true);
+    const closed = await ask({ type: "close_tab", request_id: "r4", project_id: "box:b1", tmux_session: SAVED_TMUX });
+    expect(closed).toMatchObject({ status: "closed" });
+    expect(syncedTabs().slice(-1)[0]).toEqual([]);
+  });
+});
+
+/**
+ * A box tab started in one of the box's members: the sidecar rewrites the
+ * phone's opaque place id to the member's project id, and the bridge resolves
+ * that against the live stores again (`boxMembersOfScope`) — refusing anything
+ * that is not a member of this box, a Local-models-only or host-only member, a
+ * container, and any `place` outside a box — and never falls back to the box
+ * folder.
+ */
+describe("Mobile bridge — a box place", () => {
+  const STATE = "/state";
+  const put = (text: string) => text.replace(/\{state\}/g, STATE);
+  const projects = fixture.projects.map((entry) => JSON.parse(put(JSON.stringify(entry))) as ProjectEntry);
+  const boxRecord: ProjectBox = {
+    ...JSON.parse(put(JSON.stringify(fixture.box))),
+    position: 10,
+    [MOBILE_ACCESS_KEY]: true,
+  };
+  const dirOf = (id: string) => put(fixture.members.find((entry) => entry.id === id)!.dir);
+
+  beforeEach(async () => {
+    vi.mocked(invoke).mockImplementation((command: string, args?: unknown) => {
+      if (command === "list_agents") return Promise.resolve([]);
+      if (command === "agent_schedules_list") return Promise.resolve([]);
+      if (command === "ensure_box_folder") return Promise.resolve(boxRecord.folder);
+      // A request's hash is its own key: a repeat is the same tab, a new key a new one.
+      if (command === "mobile_opaque_id") return Promise.resolve(`hash-${(args as { value: string }).value}`);
+      return Promise.resolve(undefined);
+    });
+    vi.mocked(listen).mockResolvedValue(() => {});
+    useProjectsStore.setState({ projects, activeId: null, loaded: true });
+    useBoxesStore.setState({ boxes: [boxRecord], loaded: true });
+    useSettingsStore.setState({
+      settings: { assistant: false, [MOBILE_HOST_KEY]: { shell_tabs: true } } as unknown as Settings,
+      loaded: true,
+    });
+    useTabsStore.setState({
+      scope: "root", tabsByScope: { "box:b1": [] }, layoutByScope: {}, focusedGroupByScope: {}, tabs: [], layout: null,
+      focusedGroupId: null, activeKey: null,
+    });
+    render(<MobileBridgeHost />);
+    await vi.waitFor(() => expect(vi.mocked(listen).mock.calls.length).toBeGreaterThan(0));
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.mocked(invoke).mockReset();
+    vi.mocked(listen).mockReset();
+    useBoxesStore.setState({ boxes: [], loaded: false });
+    useTabsStore.setState({ scope: "root", tabsByScope: {}, layoutByScope: {} });
+  });
+
+  const create = (extra: Record<string, unknown>, key: string) => ask({
+    type: "create",
+    request_id: key,
+    request: { project_id: "box:b1", kind: "shell", idempotency_key: key, ...extra },
+  });
+
+  it("lists the same startable members and roots as the sidecar's fixture (parity)", () => {
+    const members = boxMembersOfScope("box:b1", [boxRecord], projects);
+    // The window offers a container (with its desktop warning); the phone does
+    // not, so `startable` is the bridge's own rule on top of this list.
+    expect(members.map(({ id, dir }) => ({ id, dir }))).toEqual(fixture.members.map((entry) => ({ id: entry.id, dir: dirOf(entry.id) })));
+  });
+
+  it("starts the tab in the member's folder", async () => {
+    const response = await create({ place: "p-lib" }, "k1");
+    expect(response.status).toBe("created");
+    const tab = useTabsStore.getState().tabsByScope["box:b1"].find((entry) => entry.kind === "shell");
+    expect(tab?.cwd).toBe(dirOf("p-lib"));
+    const copy = await create({ place: "p-copy" }, "k2");
+    expect(copy.status).toBe("created");
+    expect(useTabsStore.getState().tabsByScope["box:b1"].map((entry) => entry.cwd)).toContain(dirOf("p-copy"));
+  });
+
+  it("starts in the box folder only when no place is named", async () => {
+    const response = await create({}, "k3");
+    expect(response.status).toBe("created");
+    expect(useTabsStore.getState().tabsByScope["box:b1"][0].cwd).toBe(boxRecord.folder);
+  });
+
+  it("refuses a Local-models-only, host-only, container, unknown and non-member place", async () => {
+    for (const place of ["p-locked", "p-pinned", "p-vm", "p-cont", "p-gone", "not-in-this-box"]) {
+      const response = await create({ place }, `k-${place}`);
+      expect(response, place).toMatchObject({ status: "error", code: "place_not_found" });
+    }
+    expect(useTabsStore.getState().tabsByScope["box:b1"]).toEqual([]);
+  });
+
+  it("refuses a place beside a launch that names another place to run, and outside a box", async () => {
+    for (const extra of [{ worktree: "w" }, { cloud: "new" }, { sign_in: "default" }, { host: "remote" }]) {
+      const response = await create({ place: "p-lib", ...extra }, `k-${Object.keys(extra)[0]}`);
+      expect(response, JSON.stringify(extra)).toMatchObject({ status: "error", code: "invalid_request" });
+    }
+    useProjectsStore.setState({ projects: [{ ...projects[0], [MOBILE_ACCESS_KEY]: true }, ...projects.slice(1)] });
+    const response = await ask({
+      type: "create", request_id: "kp",
+      request: { project_id: "p-lib", kind: "shell", place: "p-lib", idempotency_key: "kp" },
+    });
+    expect(response).toMatchObject({ status: "error", code: "invalid_request" });
+    expect(useTabsStore.getState().tabsByScope["box:b1"]).toEqual([]);
+  });
+
+  it("puts a desktop picture for a member's tab in that member's folder, and refuses a stranger", async () => {
+    const attach = (member: string | undefined) => ask({
+      type: "attach_desktop_image", request_id: `a-${member}`, project_id: "box:b1", member, image_id: "clipboard",
+    });
+    vi.mocked(invoke).mockImplementation((command: string, args?: unknown) => {
+      if (command === "mobile_attach_desktop_image") return Promise.resolve({ name: "x.png", reference: "r", size: 1, dir: (args as { projectDir: string }).projectDir });
+      return Promise.resolve(undefined);
+    });
+    const member = await attach("p-nest");
+    expect(member).toMatchObject({ status: "attached", attachment: { dir: dirOf("p-nest") } });
+    const whole = await attach(undefined);
+    expect(whole).toMatchObject({ status: "attached", attachment: { dir: boxRecord.folder } });
+    expect(await attach("not-in-this-box")).toMatchObject({ status: "error", code: "project_ineligible" });
   });
 });

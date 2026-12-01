@@ -131,6 +131,7 @@ export function RemoteProjectSection({
     startVpnTerm,
     stopVpnTerm,
     sshTerm,
+    sshTermEnded,
     startSshTerm,
     stopSshTerm,
     browseVpnConfig,
@@ -665,14 +666,14 @@ export function RemoteProjectSection({
                   <button
                     type="button"
                     className="dialog-connect-btn"
-                    disabled={!sshAddress.trim() || !!sshTerm}
+                    disabled={!sshAddress.trim() || (!!sshTerm && !sshTermEnded)}
                     title={t("remoteProjectSection.sshTermBtnTitle")}
                     onClick={() => void startSshTerm()}
                   >
                     <span className="dialog-connect-btn-icon" aria-hidden="true"><TerminalIcon /></span>
-                    {sshTerm ? t("remoteConnect.sshTermOpenBelow") : t("remoteConnect.sshTermOpenBtn")}
+                    {sshTerm && !sshTermEnded ? t("remoteConnect.sshTermOpenBelow") : t("remoteConnect.sshTermOpenBtn")}
                   </button>
-                  {!winManual && sshTerm && sshStatus !== "connected" && (
+                  {!winManual && sshTerm && !sshTermEnded && sshStatus !== "connected" && (
                     <button
                       type="button"
                       className="dialog-connect-btn"
@@ -692,19 +693,22 @@ export function RemoteProjectSection({
                     <div className="dialog-connect-terminal">
                       <div className="dialog-connect-terminal-bar">
                         <span className="ssh-optional-hint">
-                          {t("remoteProjectSection.sshTermHintOpen")}
+                          {t(sshTermEnded
+                            ? "remoteProjectSection.sshTermHintEnded"
+                            : "remoteProjectSection.sshTermHintOpen")}
                         </span>
                         <button
                           type="button"
                           className="vpn-disconnect-btn"
                           onClick={() => stopSshTerm()}
                         >
-                          {t("remoteConnect.disconnect")}
+                          {sshTermEnded ? t("common.close") : t("remoteConnect.disconnect")}
                         </button>
                       </div>
-                      <CredentialPasteBar ptyId={sshTerm.id} entries={sshPaste} />
+                      {!sshTermEnded && <CredentialPasteBar ptyId={sshTerm.id} entries={sshPaste} />}
                       <div className="dialog-connect-terminal-host">
                         <TerminalView
+                          key={sshTerm.id}
                           id={sshTerm.id}
                           cmd=""
                           cwd=""

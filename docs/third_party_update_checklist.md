@@ -836,6 +836,27 @@ Claude's `/fast` — different thing.
   versions opens a startup dialog), and a footer for model changes triggered
   by flagged messages. [Claude Code release notes](https://github.com/anthropics/claude-code/releases/tag/v2.1.332)
 
+- **2.1.333 (2026-12-01, Linux), outside Tabtivity, beside 2.1.332** — no reader
+  fix. `--help` differs only in `doctor`'s text. `hooks.sh` 19 events with the
+  same keys (`cmp.py`), `sedcheck.py` 0 mismatches over 23 payloads, `meta.py`
+  the same record types and permission modes. `turn_hooks.py` all 23 cases the
+  same events and keys; `otel.py`'s span names the same. Frame replay: 190 read
+  the same; the rest are sign-in link nonces, the session id on exit, the
+  model's command summary, timers, and prompt suggestions (drawn now and then by
+  both; forced through the stub, both draw them the same). `chat_send.py` all
+  five submitted; `send_now.py` early/typed/tool/stream and `esc_early.py queued`
+  as on 2.1.332, except Esc on a running tool (`send_now.py tool esc`): the
+  tool result and `[Request interrupted …]` now come before the queued prompt
+  and it hangs from them. Changelog item checked: `--tools`/`--allowedTools`
+  may now stop the launch on some lists given as several values. The refused form was
+  not found (a rule split across values, `Bash(git` `status)`, only warned under
+  `-p` on both); every Tabby form, `--allowedTools mcp__web mcp__help` included,
+  launches, in `-p` and up to the TUI's first dialog. Items near what Tabtivity reads, not exercised: the tab
+  title's busy mark is a built-in plugin the user can turn off (the title is
+  shown, never read for a state); `/compact`'s output reaches mods by another
+  door; compaction no longer re-attaches uploads. Not exercised: a live tab,
+  the phone, a real sign-in. [Claude Code release notes](https://github.com/anthropics/claude-code/releases/tag/v2.1.333)
+
 **Verify**
 
 ```sh
@@ -1877,9 +1898,42 @@ and how to re-check it:
   and never read; a blob that is not JSON is stepped over), the Resume menu
   click, a restore after a restart in a real tab, Windows and macOS.
 
+**2026.12.01-2cce722 (2026-12-01, Linux), beside 2026.11.22-e9042b2.** The same
+assumptions, each re-checked on a copy of the agent install's build:
+`hooks.py` 9/9 (two billed prompts); `tui_round.py` free screens on both
+(32 of 40 frames the same, the rest version string and login nonces) and the
+four billed `--paid` scenarios on the new one (shell and write approvals at 120,
+60 and 42 columns, the busy row, follow-ups, Ctrl+C, the tell-instead field,
+the two-line send), all read as the 2026.11.22 captures do;
+`reads_a_real_cursor_store` over both stores (prompts, answers, an added
+file's diff; the write outside the workspace). `--help` adds
+`GROK_BUILD_API_KEY` beside `CURSOR_API_KEY`. Findings:
+
+- **Cursor is being renamed Grok Build** (vendor docs redirect to docs.grok.com).
+  The installer, download URL, binary names, `~/.cursor` and
+  `~/.config/cursor/auth.json` are unchanged. `cursor-agent update` and a new
+  background switch (`agent-host-switch/background-switch.ts`, gated by an
+  account flag) can relink `cursor-agent` to the Grok CLI. The background one
+  runs inside the auto-update the `--disable-auto-update` flag skips, so a
+  fenced session does not do it; `-p` (headless) and a proxy skip it as well.
+  A typed `/update` or an unflagged launch on a remote host can. Each start may
+  draw `Tip: Cursor CLI is now Grok Build! Run cursor-agent update to switch.`
+  **Re-check on every build:** the flag still guards `backgroundUpdateCheckFailed`'s
+  block and `install.sh` still links `cursor-agent`.
+- **The Chat's line reset was text** (both builds): Ctrl+A Ctrl+K in one write went in
+  front of the prompt and cleared nothing. `agentInputWrites` sends Cursor the
+  two keys as two writes and the headless scheduler sends them apart
+  (`MobileTerminalComposer.test.ts`, `cursor/reset.py`); a store's old prompts
+  lose the two bytes in the Resume menu (`cursor_session` test). A draft of
+  several lines still loses only the cursor's line.
+- **Warm-ups** now pass the flag too (`agent_warmup` → `apply_fence_args`).
+- A Free account refuses any model but Auto and Grok (`Error: Model unavailable on
+  Free`, drawn under the box, with a stray `hideIcon: true`): not read.
+- Not run: a real tab, the Update click, a write inside the workspace, Windows, macOS.
+
 ### TUI screens
 
-Cursor (`cursor-agent`), verified 2026.11.22-e9042b2.
+Cursor (`cursor-agent`), verified 2026.12.01-2cce722 (first 2026.11.22-e9042b2).
 **Verify**: `python3 scripts/verify-cli/cursor/tui_round.py <label> <bin> [--paid]`, then
 `VERIFY_CLI=cursor VERIFY_AGENT=cursor-agent VERIFY_NEW=<label> node_modules/.bin/vitest run --config scripts/verify-cli/parsers/vitest.config.mts`
 and `npx vitest run src/__tests__/mobile/CursorAgentLive.test.ts`.
@@ -1903,8 +1957,8 @@ and `npx vitest run src/__tests__/mobile/CursorAgentLive.test.ts`.
   `Tell the agent what to do instead`; a write inside the workspace asks nothing.
 - Shift+Tab (legacy backtab `ESC [ Z`) cycles agent, Plan, Debug, Ask, agent;
   the agent mode draws no row. **Where**: `agentModes.ts` CURSOR family.
-- The pane has bracketed paste on (`?2004h`): the Chat's writes (Ctrl+A
-  Ctrl+K, one paste, Enter) submit a multi-line prompt whole; Ctrl+J adds a
+- The pane has bracketed paste on (`?2004h`): the Chat's writes (Ctrl+A,
+  Ctrl+K, one paste, Enter, a write each) submit a multi-line prompt whole; Ctrl+J adds a
   line. **Where**: `shared/agentComposer.ts` `agentInputWrites`. Known gap: the
   reset clears only the cursor's line.
 - `/` menu command names the catalog uses. **Where**: `slashCommands.ts`
@@ -2077,6 +2131,24 @@ folder-trust "Yes" no longer waits for MCP reconnects; sub-agent events gain
 `occurredAt` (not read); plan approval drops its fleet choice (not read); an
 `env` setting for every process Copilot starts (Tabtivity sets none).
 Real sign-in, model pickers and a model's own output were not exercised.
+
+Re-checked **1.0.117** (2026-11-27, `npm pack @github/copilot-linux-x64`,
+beside 1.0.116, offline against the stub, `scripts/verify-cli/copilot/round.sh`):
+all 13 `copilot-events-probe.py` checks pass on both; `screens.sh`,
+`chat_send.py` (all five arrived word for word), `hooks.py events` and `turn`
+(12 checks; only the leading leftover `done` comes and goes with timing) and
+`remote_store.py` (every case, the two versions run one after the other) print
+the same lines with ids and times masked. `--help` only rewords
+`--disable-mcp-server` (now case-insensitive; not used). The frame replay
+reads the same options, asks and decision lamp; the trust box only moved rows.
+The runtime still holds `authTokens`, `lastLoggedInUser` and
+`storeTokenPlaintext`. Changelog items near what Tabtivity reads: answering a
+permission prompt keeps the composer draft; `/exit` and Ctrl+D drop queued
+prompts; extra Enters on the folder-trust prompt reload plugins once; the
+`/model` picker shows service notices and retiring models (not read);
+permission prompts say which approvals last across a resume (the captured
+option labels did not change). Real sign-in, model pickers and a model's own
+output were not exercised.
 
 The `tabtivity-send` hint (`services/agent_hint.rs`, 2026-10-01) leans on each
 CLI's session-start context channel; re-check it on update. Gemini, Qwen,
@@ -2565,6 +2637,23 @@ allow", Plan mode's rules moving into the system prompt, automations, the
 picker's large-catalog speed-up, and narrow-width picker frames (120 columns
 only this round). [OpenCode release notes](https://opencode.ai/changelog/v2.4.2)
 
+**2.4.3** (2026-11-30, Linux, local stub, npm binary sha256-equal to the
+install's, beside 2.4.2). `round.sh` prints the same lines with ids and pids
+masked (the subagent, every turn word, the nested run, 12 snapshots); one
+startup `models-dev.refreshed` event is gone (the plugin reads none). The store
+reader reads 18 entries, the subagent and two changes; help is unchanged;
+frame replay: 74 the same, two differ in the binary's own path inside a
+permission prompt. `chat_send.py`, `queue.py`
+and `takeback.py` (full and mini) read the same, apart from timing flakes both
+versions show under load. One was an old bug, on both: with a paste, the Chat's
+`@file`-ending prompt sent its picker-closing space as its own key, and OpenCode
+inserted the paste after it on a busy machine, so the prompt stayed in the box
+(7 of 8 sends under CPU load). `agentInputWrites` now puts that space inside the
+paste (0 of 8, `VERIFY_OC_MENTION=typed` shows the old writes). Not exercised: the `session-find` experiment,
+MCP OAuth, `session.update`'s `archived`, narrow-width picker frames (120
+columns only), a real provider.
+[OpenCode release notes](https://github.com/anomalyco/opencode/releases/tag/v2.4.3)
+
 Since 2026-10-22 (the user's call) install, Update and the remote bootstrap
 run `opencode.ai/v2/install` (Windows: `npm uninstall -g opencode-ai && npm
 install -g @opencode/cli`, as both link `opencode`), and the update check
@@ -2961,6 +3050,50 @@ frames differ only in the PKCE challenge. Upstream fixed image attachments,
 `file:///` paths under permission rules and the Remote Control browser view,
 none of which Tabtivity reads.
 [Antigravity release notes](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.18)
+
+**1.5.20 (2026-11-30, Linux; 1.5.19 not run on its own).** Read-only copies
+beside 1.5.18 (sha512 unchanged after every probe) through
+`antigravity/round.sh` and `antigravity/rewind.py`, both new. Two changes
+reached Tabtivity. **`/model`:** the session's row now carries the context
+window, `(current · 512K)`, which left the note in the picker's label and no
+current row (`antigravity.ts` `CURRENT`, fixed and tested). `/model`'s echo
+gains `with a 512K context window`; nothing reads it. **Esc Esc:** one Esc on
+an idle, empty box draws `press esc again to rewind` (full screen: `… to
+browse or rewind`); a second opens the rewind picker (inline) or transcript
+mode (full screen). Inline, the picker drops the Chat's paste and takes its
+Enter for `(current)`, so the message is lost, nothing rewound; full screen the
+send goes through. Stop (`stopWouldRewind`) holds its Esc back while that hint
+is drawn, on both screens; an Esc pressed by hand in the terminal still opens
+the picker, and a send into it is lost. A stop on a working turn interrupts as
+before. `--help` adds `conversations` (list, clean, compact): `compact` keeps
+`<id>.db` at its path and the newest `gen_metadata` row whole, writes backups
+to the sibling folder `conversations_precompact`, so the store reader,
+`agy_model` and the conversations export are untouched (it skips one modified
+in the last 10 minutes). `-p --conversation <unknown>` now exits 1 (1.5.18
+started a new one, exit 0); Tabtivity passes `--conversation` only to the TUI.
+Read the same on both: `main.py` (80, 42), `second.py`, `hooks.py
+events|turns|tabs|format`, `queued.py`, `steps.py`, `remote.py` (run alone:
+run at once, the two see each other's fixed tab id) and the store schemas. A
+nested `agy -p` can also fire `PreInvocation`/`Stop` under the parent's
+conversation id; a race on both versions, kept off the record by
+`ANTIGRAVITY_AGENT`. Frame replay: the model rows above, a wording-only
+`effort` screen and the sign-in PKCE fields. Not reached: a Google sign-in,
+other wordings of the window (`1M`: made-up rows only), `/rename` before a
+first message, a real plan's link, the window, the phone.
+[Antigravity release notes](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.20)
+
+**1.5.21 (2026-12-01, Linux).** A read-only copy beside 1.5.20 (sha512 unchanged
+after every probe), `round.sh` and `rewind.py` on both, one after the other.
+`--help` identical. Same on both: `main.py` (80, 42), `second.py`, `hooks.py
+events|turns|tabs|format` (but for the nested `agy -p` race noted at 1.5.20),
+`queued.py`, `steps.py`, `remote.py` (ids and fds masked), `store.py`'s schemas
+and prompt/answer pairs, and the rewind, compact and undo steps. Frame replay:
+114 frames the same; the rest are sign-in nonces and the version string.
+Changelog items near what Tabtivity reads, not exercised: hooks may return
+`overwriteResult` (Tabtivity's hook returns only its hint), `conversation://`
+links drawn as plain text, skill folders loading one version.
+Not reached: a Google sign-in, the window, the phone.
+[Antigravity release notes](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.21)
 
 `--version` alone updated nothing, which the daily probe relies on: a writable
 1.4.5 stayed 1.4.5 for 90 s after one, in an empty home and a configured one

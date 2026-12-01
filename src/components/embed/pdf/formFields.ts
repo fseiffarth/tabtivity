@@ -15,7 +15,7 @@
  * carries — so a field that formats its value in Acrobat keeps what was typed.
  * Push buttons (they are only actions) and signature fields are not offered.
  */
-import type { PDFDocumentProxy } from "pdfjs-dist";
+import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import type { SyncRect } from "../../../lib/viewers/tex/tex";
 import { rectFromAnnotation, type RectViewport } from "./links";
 
@@ -90,6 +90,10 @@ export interface RawWidget {
   defaultAppearanceData?: { fontSize?: number };
   alternativeText?: string;
   required?: boolean;
+  /** Does the widget carry an appearance stream at all? */
+  hasAppearance?: boolean;
+  /** The text a text field's appearance stream draws; absent when it draws none. */
+  textContent?: string[];
 }
 
 /** One widget as `getFieldObjects()` lists it, which is the only view of a field's
@@ -302,6 +306,66 @@ export function stepIndex(at: number, dir: 1 | -1, len: number): number {
   if (len <= 0) return -1;
   if (at < 0) return dir > 0 ? 0 : len - 1;
   return (((at + dir) % len) + len) % len;
+}
+
+/**
+ * Does this widget hold a value its own appearance does not draw? A program that fills
+ * a form may set `/V` alone and leave the empty form's appearance (`q Q`) in place, or
+ * write none; pdf.js paints the appearance as it finds it, so the sheet stays blank
+ * over a value the field's editor then shows (2026-11-30). A text field says what its
+ * appearance draws (`textContent`); a choice only whether it has one. A value drawn
+ * differently from how it is stored (a formatted amount) is left to its appearance. Pure.
+ */
+export function isUnpaintedValue(raw: RawWidget): boolean {
+  if (raw.subtype !== "Widget" || !raw.id || raw.password || raw.hidden) return false;
+  if (raw.fieldType === "Tx") {
+    if (typeof raw.fieldValue !== "string" || !raw.fieldValue.trim()) return false;
+    return !raw.hasAppearance || !raw.textContent?.some((line) => line.trim());
+  }
+  if (raw.fieldType === "Ch") {
+    const value = initialValue("choice", raw);
+    return !raw.hasAppearance && Array.isArray(value) && value.length > 0;
+  }
+  return false;
+}
+
+const unpainted = new WeakMap<PDFDocumentProxy, Map<number, Promise<string>>>();
+
+/**
+ * Give pdf.js the values of a page's {@link isUnpaintedValue} fields through the
+ * annotation storage, from which it draws them (a render in `ENABLE_STORAGE`). Call
+ * before painting the page; read once per document and page. The stored value is the
+ * file's own, so a save (which skips those) writes nothing for it.
+ *
+ * Resolves to a summary of the values given, for a repaint check: the page's operator
+ * list without the storage (`fingerprintPage`) does not show them. A failed read is "".
+ */
+export function paintStoredValues(doc: PDFDocumentProxy, page: PDFPageProxy): Promise<string> {
+  let pages = unpainted.get(doc);
+  if (!pages) unpainted.set(doc, (pages = new Map()));
+  let read = pages.get(page.pageNumber);
+  if (!read) pages.set(page.pageNumber, (read = seedUnpainted(doc, page)));
+  return read;
+}
+
+async function seedUnpainted(doc: PDFDocumentProxy, page: PDFPageProxy): Promise<string> {
+  try {
+    // Cached by pdf.js, and null for a document without a form: nothing more to read.
+    if (!(await doc.getFieldObjects())) return "";
+    const raws = (await page.getAnnotations({ intent: "display" })) as RawWidget[];
+    const given: [string, FormValue][] = [];
+    for (const raw of raws) {
+      if (!raw.id || !isUnpaintedValue(raw)) continue;
+      const value = initialValue(raw.fieldType === "Ch" ? "choice" : "text", raw);
+      given.push([raw.id, value]);
+      // What the reader typed, even before this sheet was painted, wins.
+      const stored = doc.annotationStorage.getRawValue(raw.id) as { value?: unknown } | undefined;
+      if (stored?.value === undefined) doc.annotationStorage.setValue(raw.id, { value });
+    }
+    return given.length > 0 ? JSON.stringify(given) : "";
+  } catch {
+    return "";
+  }
 }
 
 /** pdf.js's annotation type number for a widget. */

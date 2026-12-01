@@ -1244,6 +1244,39 @@ container) — as opposed to the git **push** axis (#21/#22).*
       - [ ] ❌ Doesn't work on Windows
       - [ ] ✅ Works on macOS
       - [ ] ❌ Doesn't work on macOS
+    - [ ] 🖐️ Manual test (cluster tagged HPC, Git sync and Submit) — a new project's
+      starter files are on the host right after connect; a commit here arrives without
+      **Sync now**, an edit or an idle hour contacts nothing (host `last`/sshd log);
+      untagging while connected brings the poll back, tagging stops it; the Git view
+      reads **not synced yet** before the first sync and **N commits not on the host**
+      when a pass could not run; **Keep a local copy…** and **Move here** fill the new
+      side. **Submit job** with a commit not on the host offers Sync and submit /
+      Submit anyway / Cancel, a failed sync submits nothing, uncommitted files are
+      named, a script open from the local side submits its host twin. The wizard
+      suggests the tag on a SLURM host without setting it, and `job.slurm` is in the
+      local copy; committing it unchanged syncs.
+      - [ ] ✅ Works on Linux (X11)
+      - [ ] ❌ Doesn't work on Linux (X11)
+      - [ ] ✅ Works on Linux (Wayland)
+      - [ ] ❌ Doesn't work on Linux (Wayland)
+      - [ ] ✅ Works on Windows
+      - [ ] ❌ Doesn't work on Windows
+      - [ ] ✅ Works on macOS
+      - [ ] ❌ Doesn't work on macOS
+    - [ ] 🖐️ Manual test (cluster, New project → Remote) — on a host with
+      `ws_allocate` the Details step shows **Cluster workspace**; a picked one puts
+      the project at `<workspace>/<folder>` (the destination line says so) and the
+      Jobs view marks it as this project's; "Browsed folder" undoes the pick; the
+      `data/` + `results/` box makes both on the host; a remote-only project shows
+      the expiry warning; a host without `ws_allocate` shows no section.
+      - [ ] ✅ Works on Linux (X11)
+      - [ ] ❌ Doesn't work on Linux (X11)
+      - [ ] ✅ Works on Linux (Wayland)
+      - [ ] ❌ Doesn't work on Linux (Wayland)
+      - [ ] ✅ Works on Windows
+      - [ ] ❌ Doesn't work on Windows
+      - [ ] ✅ Works on macOS
+      - [ ] ❌ Doesn't work on macOS
     - [ ] 🖐️ Manual test (cluster, Phase C) — **+ → HPC pipeline…** → after login
       the Workspace step lists the site's filesystems and your existing workspaces
       with days left; **Allocate workspace** creates one (`ws_list` on the host

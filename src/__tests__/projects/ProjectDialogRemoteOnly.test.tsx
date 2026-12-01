@@ -35,6 +35,7 @@ const session = {
   sshViaTerminal: false,
   vpnEnabled: false,
   vpnConfig: "",
+  step: "details",
 };
 vi.mock("../../components/projects/useRemoteSession", async () => {
   const { joinRemotePath } = await import("../../lib/projects/scaffold");
@@ -46,7 +47,6 @@ vi.mock("../../components/projects/useRemoteSession", async () => {
       isRemote: true,
       remoteConn: { user: "ada", host: "box.example", port: null },
       winManual: false,
-      step: "details",
       setStep: () => {},
       remoteReady: true,
       remoteBrowsePath: "/srv",
@@ -169,6 +169,7 @@ describe("ProjectDialog · remote-only", () => {
       sshViaTerminal: false,
       vpnEnabled: false,
       vpnConfig: "",
+      step: "details",
     });
     useSettingsStore.setState({ settings: { git_token: "", git_profile_url: "" } } as never);
     useProjectsStore.setState({ projects: [], activeId: null, loaded: true });
@@ -184,6 +185,16 @@ describe("ProjectDialog · remote-only", () => {
     await keepLocalCopy(false);
     expect(screen.queryByText("Local location")).toBeNull();
     expect(screen.getByText(/^No local copy: the file panel/)).toBeTruthy();
+  });
+
+  it.each(["connect", "browse"])("the %s step asks no project fields; they wait for Details", async (step) => {
+    session.step = step;
+    await renderDialog("new");
+    expect(card("Keep a local copy")).toBeTruthy();
+    expect(screen.queryByPlaceholderText("my-project")).toBeNull();
+    expect(screen.queryByText("Local location")).toBeNull();
+    expect(screen.queryByLabelText(/Folder name on the host/)).toBeNull();
+    expect(screen.queryByText("Project description")).toBeNull();
   });
 
   it("a New sends remoteOnly without mirrorParent, awaits the connect, inits the host, then opens the agent tab", async () => {

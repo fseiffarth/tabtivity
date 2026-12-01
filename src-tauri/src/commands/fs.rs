@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::services::mobile_control::files::ProjectDir;
 use crate::services::tree_copy::{copy_tree, CopyReport};
 use crate::tauri_host::Ctx;
 use app_core::CoreCtx;
@@ -1244,6 +1245,10 @@ pub fn move_path_blocking(
 /// (`parseDroppedFiles`: WebKitGTK leaks only the first path of a multi-file
 /// drop): it is imported only if it is a regular file of the dropped `File`'s
 /// size, so a same-named file in the wrong folder is never copied.
+///
+/// A **remote** project (detected first, as [`list_dir`] does) gets the copy on
+/// its host over SFTP (`services::remote_import`): same naming, same bounds,
+/// links inside a copied folder left out.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn import_external_file(
     project_dir: String,
@@ -1252,7 +1257,13 @@ pub async fn import_external_file(
     replace: bool,
     dest_name: Option<String>,
     expected_size: Option<u64>,
+    ctx: Ctx,
 ) -> Result<String, String> {
+    if let Some(target) = crate::services::remote::remote_target_for_dir(&project_dir) {
+        let pool = ctx.get::<RemotePoolState>();
+        let source = ImportSource { source_path, dest_name, expected_size };
+        return import_external_remote(pool, &target, source, dest_rel, replace).await;
+    }
     app_core::rt::try_blocking("fs", move || {
         if let Some(size) = expected_size {
             check_inferred_drop(&source_path, size)?;
@@ -1260,6 +1271,64 @@ pub async fn import_external_file(
         import_external_file_blocking(project_dir, source_path, dest_rel, replace, dest_name)
     })
     .await
+}
+
+/// The local half of a remote import: where the bytes come from and what the
+/// copy is called.
+struct ImportSource {
+    source_path: String,
+    dest_name: Option<String>,
+    expected_size: Option<u64>,
+}
+
+/// [`import_external_file`] onto a remote project's host: resolve and walk the
+/// local source (blocking), confine the destination folder under the project
+/// root, then upload on the pooled session, or a one-shot one when the pool is
+/// cold. Returns the project-relative path of the copy.
+async fn import_external_remote(
+    pool: &RemotePoolState,
+    target: &RemoteTarget,
+    source: ImportSource,
+    dest_rel: String,
+    replace: bool,
+) -> Result<String, String> {
+    use crate::services::remote_import;
+    let rel_dir = normalize_project_rel_path(&dest_rel)?;
+    let dest_dir = remote_join_confined(&target.spec.remote_path, &rel_dir)?;
+    let (src, file_name, plan) = app_core::rt::try_blocking("fs", move || {
+        if let Some(size) = source.expected_size {
+            check_inferred_drop(&source.source_path, size)?;
+        }
+        let src = canonical(&source.source_path)?;
+        let file_name = import_file_name(&src, source.dest_name.as_deref())?;
+        let plan = remote_import::plan_source(&src)?;
+        Ok((src, file_name, plan))
+    })
+    .await?;
+    let landed = match pooled(pool, target).await {
+        Some(sftp) => remote_import::upload_on(&sftp, src, &plan, &dest_dir, &file_name, replace).await?,
+        None => {
+            let s = &target.spec;
+            crate::services::sftp::with_oneshot(&s.user, &s.host, s.port, None, |sftp| async move {
+                let r = remote_import::upload_on(&sftp, src, &plan, &dest_dir, &file_name, replace).await;
+                (sftp, r)
+            })
+            .await?
+        }
+    };
+    Ok(if rel_dir.is_empty() { landed } else { format!("{rel_dir}/{landed}") })
+}
+
+/// The name an import lands under: the typed `dest_name` (a name, never a path)
+/// or the source's own.
+fn import_file_name(src: &Path, dest_name: Option<&str>) -> Result<String, String> {
+    match dest_name.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) => validate_import_name(n),
+        None => src
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .ok_or_else(|| "source has no file name".to_string()),
+    }
 }
 
 fn check_inferred_drop(source_path: &str, size: u64) -> Result<(), String> {
@@ -1292,14 +1361,7 @@ pub fn import_external_file_blocking(
         return Err("cannot copy a folder into itself".to_string());
     }
 
-    let source_name = src
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .ok_or_else(|| "source has no file name".to_string())?;
-    let file_name = match dest_name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
-        Some(n) => validate_import_name(n)?,
-        None => source_name,
-    };
+    let file_name = import_file_name(&src, dest_name.as_deref())?;
     let dest = if replace {
         dest_dir_c.join(&file_name)
     } else {
@@ -1330,9 +1392,25 @@ pub fn import_external_file_blocking(
 
 /// Whether a project-relative path currently exists. The drag-drop importer
 /// calls this before copying so it can prompt rename-vs-replace on a collision.
-/// It canonicalizes inside the project tree, so on a worker.
+/// It canonicalizes inside the project tree, so on a worker. A remote project
+/// is asked on its host, as [`import_external_file`] writes there.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn project_path_exists(project_dir: String, rel_path: String) -> Result<bool, String> {
+pub async fn project_path_exists(project_dir: String, rel_path: String, ctx: Ctx) -> Result<bool, String> {
+    if let Some(target) = crate::services::remote::remote_target_for_dir(&project_dir) {
+        let pool = ctx.get::<RemotePoolState>();
+        let path = remote_join_confined(&target.spec.remote_path, &rel_path)?;
+        let s = &target.spec;
+        return match pooled(pool, &target).await {
+            Some(sftp) => crate::services::remote_import::exists_on(&sftp, &path).await,
+            None => {
+                crate::services::sftp::with_oneshot(&s.user, &s.host, s.port, None, |sftp| async move {
+                    let r = crate::services::remote_import::exists_on(&sftp, &path).await;
+                    (sftp, r)
+                })
+                .await
+            }
+        };
+    }
     app_core::rt::try_blocking("fs", move || project_path_exists_blocking(project_dir, rel_path)).await
 }
 
@@ -1355,9 +1433,12 @@ pub fn project_path_exists_blocking(project_dir: String, rel_path: String) -> Re
 /// dumps loose files over the current folder. Returns the project-relative path
 /// of the created folder.
 ///
-/// Security: guards against Zip-Slip. Every entry's path goes through
-/// `enclosed_name` (which rejects `..`/absolute components), and the resolved
-/// output is additionally confined to the destination folder before any write.
+/// Security: an agent may have written the archive and be changing the folder
+/// while this runs (gap 125), so nothing is resolved by path after the first
+/// look: the folder the archive is in, the new folder and every folder below it
+/// are handles (`ProjectDir`, no link followed), and each file is an exclusive
+/// create on one ([`unpack_zip`]). `enclosed_name` drops entries that name a
+/// place outside, and [`zip_budget`] refuses an archive too large to unpack.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn extract_archive(project_dir: String, rel_path: String) -> Result<String, String> {
     app_core::rt::try_blocking("fs", move || extract_archive_blocking(project_dir, rel_path)).await
@@ -1367,55 +1448,139 @@ pub fn extract_archive_blocking(project_dir: String, rel_path: String) -> Result
     let root = canonical(&project_dir)?;
     let archive = canonical(root.join(&rel_path).to_string_lossy().as_ref())?;
     enforce_confinement(&root, &archive)?;
-    if !archive.is_file() {
-        return Err("not a file".to_string());
-    }
-
-    let parent = archive
-        .parent()
-        .ok_or("archive has no parent directory")?
-        .to_path_buf();
+    let parent = archive.parent().ok_or("archive has no parent directory")?;
+    let name = archive.file_name().and_then(|n| n.to_str()).ok_or("archive has no name")?;
     let stem = archive
         .file_stem()
-        .map(|s| s.to_string_lossy().to_string())
+        .and_then(|s| s.to_str())
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| "archive has no name".to_string())?;
-    // Reuse the " (n)" collision suffixing — `stem` has no extension, so the
-    // suffix simply lands at the end of the folder name.
-    let dest_dir = unique_dest(&parent, &stem);
-    enforce_confinement(&root, &canonical_or_new(&dest_dir)?)?;
+        .ok_or("archive has no name")?;
+    let rel_parent = parent.strip_prefix(&root).map_err(|e| e.to_string())?;
 
-    let file = fs::File::open(&archive).map_err(|e| e.to_string())?;
+    // The archive's own folder, walked from the root through handles.
+    let mut dir = ProjectDir::open_root(&root).map_err(|_| "the project folder is not available".to_string())?;
+    for part in rel_parent.components() {
+        let part = part.as_os_str().to_str().ok_or("a folder name here is not valid text")?;
+        dir = plain_child(&dir, part)?;
+    }
+    let file = match dir.lookup_file(name) {
+        Ok(Some((file, _))) => file,
+        _ => return Err("not a file".to_string()),
+    };
     let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("read zip: {e}"))?;
-    fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
+    zip_budget(&mut zip, crate::duscan::capacity_of(parent).map(|(_, free)| free))?;
 
+    // A fresh folder: made here or not used. `stem` has no extension to keep,
+    // so the " (n)" suffix lands at its end.
+    let (dest, dest_name) = {
+        let mut tries = 0;
+        loop {
+            let free = crate::services::remote_import::unique_name(stem, |n| !matches!(dir.lookup_dir(n), Ok(None)));
+            match dir.create_new_dir(&free) {
+                Ok(()) => break (plain_child(&dir, &free)?, free),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 16 => tries += 1,
+                Err(e) => return Err(format!("{free}: {e}")),
+            }
+        }
+    };
+    let skipped = unpack_zip(&mut zip, dest)?;
+    if skipped > 0 {
+        eprintln!("extract: {skipped} entries of {name} were not written (unsafe or duplicate names)");
+    }
+    Ok(rel_parent.join(dest_name).to_string_lossy().replace('\\', "/"))
+}
+
+/// The folder `name` in `dir`, or why it is not one; a link is never followed.
+fn plain_child(dir: &ProjectDir, name: &str) -> Result<ProjectDir, String> {
+    match dir.lookup_dir(name) {
+        Ok(Some(child)) => Ok(child),
+        Ok(None) => Err(format!("{name} is gone")),
+        Err(()) => Err(format!("{name} is not a plain folder")),
+    }
+}
+
+/// Entries one archive may hold, and what they may unpack to in all.
+const ZIP_MAX_ENTRIES: usize = 500_000;
+const ZIP_MAX_BYTES: u64 = 100 * 1024 * 1024 * 1024;
+/// What an extraction leaves free on the disk.
+const ZIP_KEEP_FREE: u64 = 512 * 1024 * 1024;
+
+/// Refuse an archive with too many entries, or whose declared sizes do not fit
+/// the limit or the `free` bytes of the disk, before anything is written.
+/// [`unpack_zip`] holds every entry to its declared size.
+fn zip_budget<R: std::io::Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, free: Option<u64>) -> Result<(), String> {
+    if zip.len() > ZIP_MAX_ENTRIES {
+        return Err(format!("the archive has {} entries; at most {ZIP_MAX_ENTRIES} are unpacked", zip.len()));
+    }
+    let mut total = 0u64;
+    for i in 0..zip.len() {
+        total = total.saturating_add(zip.by_index_raw(i).map_err(|e| e.to_string())?.size());
+    }
+    if total > ZIP_MAX_BYTES {
+        return Err(format!("the archive unpacks to {total} bytes; the limit is {ZIP_MAX_BYTES}"));
+    }
+    match free {
+        Some(free) if total.saturating_add(ZIP_KEEP_FREE) > free => {
+            Err(format!("the archive unpacks to {total} bytes and the disk has {free} free"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Write every entry of `zip` below the held folder `dest`, and answer how many
+/// were left out: a name that leads outside or cannot be one here, or one that
+/// already stands there (a case twin on a case-blind disk). A link or a file
+/// where a folder belongs ends the extraction.
+fn unpack_zip<R: std::io::Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, dest: ProjectDir) -> Result<usize, String> {
+    use std::io::Read;
+    let mut skipped = 0;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
-        // `enclosed_name` returns None for any path that would escape the
-        // destination (`..`, absolute, drive prefix) — skip those rather than
-        // trusting the archive.
-        let rel = match entry.enclosed_name() {
-            Some(p) => p,
-            None => continue,
+        let Some(rel) = entry.enclosed_name() else {
+            skipped += 1;
+            continue;
         };
-        let out = dest_dir.join(&rel);
-        // Defense in depth: confine the resolved output to the dest folder.
-        enforce_confinement(&dest_dir, &canonical_or_new(&out)?)?;
+        // Names Windows would open as something else; the handle calls take
+        // them as they are.
+        let odd = |n: &str| cfg!(windows) && n.ends_with(['.', ' ']);
+        let parts: Option<Vec<&str>> = rel
+            .components()
+            .filter(|c| !matches!(c, std::path::Component::CurDir))
+            .map(|c| match c {
+                std::path::Component::Normal(n) => n.to_str().filter(|n| !odd(n)),
+                _ => None,
+            })
+            .collect();
+        let Some(parts) = parts.filter(|p| !p.is_empty()) else {
+            skipped += 1;
+            continue;
+        };
+        let folders = if entry.is_dir() { parts.len() } else { parts.len() - 1 };
+        let mut held: Option<ProjectDir> = None;
+        for part in &parts[..folders] {
+            let at = held.as_ref().unwrap_or(&dest);
+            at.create_dir(part).map_err(|e| format!("{part}: {e}"))?;
+            held = Some(plain_child(at, part)?);
+        }
         if entry.is_dir() {
-            fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-        } else {
-            if let Some(p) = out.parent() {
-                fs::create_dir_all(p).map_err(|e| e.to_string())?;
+            continue;
+        }
+        let leaf = parts[folders];
+        let mut out = match held.as_ref().unwrap_or(&dest).create_file(leaf) {
+            Ok(out) => out,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                skipped += 1;
+                continue;
             }
-            let mut outfile = fs::File::create(&out).map_err(|e| e.to_string())?;
-            std::io::copy(&mut entry, &mut outfile).map_err(|e| e.to_string())?;
+            Err(e) => return Err(format!("{leaf}: {e}")),
+        };
+        let declared = entry.size();
+        let written = std::io::copy(&mut entry.by_ref().take(declared), &mut out).map_err(|e| format!("{leaf}: {e}"))?;
+        if written < declared || entry.read(&mut [0u8; 1]).map_err(|e| format!("{leaf}: {e}"))? > 0 {
+            return Err(format!("{leaf}: not the size the archive says"));
         }
     }
-
-    Ok(dest_dir
-        .strip_prefix(&root)
-        .map(|p| p.to_string_lossy().replace('\\', "/"))
-        .unwrap_or(stem))
+    Ok(skipped)
 }
 
 /// Pick a non-colliding destination path in `dir` for `file_name`, appending
@@ -1433,28 +1598,7 @@ fn validate_import_name(name: &str) -> Result<String, String> {
 }
 
 fn unique_dest(dir: &Path, file_name: &str) -> PathBuf {
-    let direct = dir.join(file_name);
-    if !direct.exists() {
-        return direct;
-    }
-    // A leading-dot name with no other dot (".gitignore") has no extension, so
-    // `stem` keeps the whole name and the suffix lands at the end.
-    let ext = Path::new(file_name).extension().and_then(|e| e.to_str());
-    let stem = match ext {
-        Some(e) => &file_name[..file_name.len() - e.len() - 1],
-        None => file_name,
-    };
-    for n in 1..10_000 {
-        let candidate = match ext {
-            Some(e) => format!("{stem} ({n}).{e}"),
-            None => format!("{stem} ({n})"),
-        };
-        let p = dir.join(candidate);
-        if !p.exists() {
-            return p;
-        }
-    }
-    direct
+    dir.join(crate::services::remote_import::unique_name(file_name, |n| dir.join(n).exists()))
 }
 
 /// Validate and resolve a copy/move: confine both ends, refuse an existing

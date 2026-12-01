@@ -408,6 +408,8 @@ export function usePdfMarkup({
    *  out of date, so Submit waits and the document is rebuilt. Null: current,
    *  or no TeX build to tell by. With the path it was read for. */
   const [texNewer, setTexNewer] = useState<{ path: string; files: string[] } | null>(null);
+  /** The rebuild was not started (no fence to run it in): Rebuild is asked for. */
+  const [texWaits, setTexWaits] = useState(false);
   /** The load an automatic rebuild was started for: once per load, and again
    *  only on Submit or the strip's Rebuild. */
   const rebuiltFor = useRef<number | null>(null);
@@ -1096,9 +1098,10 @@ export function usePdfMarkup({
 
   // ── Out of date: sources newer than the PDF ──────────────────────────────
   /** Reads the PDF's SyncTeX status and, when a source is newer than the
-   *  build, rebuilds it — `always`, or once per load. True: out of date. */
+   *  build, rebuilds it — `always`, or once per load. True: out of date. Only
+   *  `asked` (the Rebuild button) builds outside the project's fence. */
   const checkTex = useCallback(
-    async (rebuild: "auto" | "always"): Promise<boolean> => {
+    async (rebuild: "auto" | "always" | "asked"): Promise<boolean> => {
       if (picture || isPicture) return false;
       const ask = ++texCheck.current;
       const status = await synctexStatus(path, scope);
@@ -1106,15 +1109,17 @@ export function usePdfMarkup({
       const files = status && status.has_map && !status.pdf_newer_than_map ? status.newer_sources : [];
       setTexNewer(files.length ? { path, files } : null);
       if (!files.length) return false;
-      if (rebuild === "always" || rebuiltFor.current !== docVersion) {
+      if (rebuild !== "auto" || rebuiltFor.current !== docVersion) {
         rebuiltFor.current = docVersion;
-        void rebuildTexSource(files[0], scope).catch(() => {});
+        const started = rebuildTexSource(files[0], scope, rebuild === "asked" ? "asked" : "fenced");
+        void started.catch(() => false).then((running) => setTexWaits(!running));
       }
       return true;
     },
     [picture, isPicture, path, scope, docVersion],
   );
   const outdated = texNewer && texNewer.path === path ? texNewer.files : null;
+  const outdatedWaits = outdated !== null && texWaits;
   // Read when marking starts or the pane comes back, and after every load —
   // a rebuild's new pages read current and let Submit go.
   useEffect(() => {
@@ -1500,7 +1505,8 @@ export function usePdfMarkup({
     /** Sources newer than the PDF's build (absolute paths), or null. */
     outdated,
     /** The strip's Rebuild: reads the status again and rebuilds. */
-    rebuild: () => void checkTex("always"),
+    outdatedWaits,
+    rebuild: () => void checkTex("asked"),
     markStale: () => setPdfStale(true),
     clearStale: () => setPdfStale(false),
     beforeReload,

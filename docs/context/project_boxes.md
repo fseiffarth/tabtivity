@@ -241,6 +241,58 @@ above, so the earlier text is read with these:
    Local-models-only member is named as not reachable, never linked
    (`member_projects_in`, the same rules as the box's roots).
 
+## On the phone (2026-12, `docs/mobile_box_parity_plan.md`)
+
+A box is one phone scope, `box:<id>`, behind its own `tabtivity_mobile_access`
+switch and its own per-phone list; no member switch is consulted. Decisions the
+user made: **member names follow the box's switch and list** (the chip and the
+"Start in" picker publish them; the box's switch already discloses that member's
+tabs and transcripts, so the name adds little, but it ignores the member's own
+phone list: `mobile.boxAccessHelp` and `docs/help/mobile.md` say so); **a
+container member is not a place** (a box tab runs on this computer, outside the
+container; the desktop warns in the box sheet, the phone has no such moment) and
+is only counted; **files in a box are a follow-up** after phone QA (each place
+its own files root, a files scope in place of `is_git_project`).
+
+One member table, the same in the sidecar (`discovery::box_member_source`) and
+the bridge (`boxMembersOfScope`, pinned by `boxPlaces.fixture.json`):
+
+| Member | Root for listing tabs | Place to start in |
+|---|---|---|
+| local | its directory | yes |
+| remote with a local copy | the mirror, if it exists | yes, marked a copy |
+| remote-only, VM | none (a VM's opted-in mirror is no box root) | no |
+| container | its directory | no, counted |
+| Local models only | none | no, counted |
+
+A place id is `key_id(host_key, "member", [box scope, member])`: bound to the
+box and to the host, useless elsewhere, and the phone never names a path. The
+sidecar resolves it for that scope and that phone, rewrites it to the member's
+project id, and the bridge re-checks it against the live stores
+(`boxMembersOfScope`); an unknown, cross-box or unstartable id is
+`place_not_found` and never becomes the box folder. After a create the sidecar
+compares the new tab's canonical cwd with the place's canonical root
+(`502 wrong_place`). A tab's chip names the member whose **canonical** root
+holds its canonical cwd (the deepest wins); the desktop's chip reads the raw cwd,
+so a tab started under `<box folder>/<member link>/…` says "whole box" there and
+the member's name on the phone.
+
+Bugs the work found in the first phone half (31aa), all fixed: **B1** the phone's
+create hydrated an un-entered box with the generic restore, which lacks the
+member roots and remote moves, so it reset every saved member-rooted agent tab to
+the box folder and saved that back — a request that names a box now reads it
+through the box's own restore (`hydrateBoxScopeFromDisk`), and a failed read
+refuses the create instead of writing a one-tab layout over the file; **B2** an
+un-entered box had no tabs in the store, so close, archive, colour and reorder
+answered `tab_not_found` — those requests read it too (never in the background:
+hydrating a scope spawns its saved terminals; agent states and push edges of a box
+nobody touched since the desktop started stay missing until it is entered); **B3**
+a file sent to a tab started in a member's root went to the box folder, where the
+agent's `@.tabtivity/inbox/…` does not resolve — the tab's inbox is the root its
+cwd sits in (`ResolvedTab::home`; the outbox stays the box folder's); **B4** the
+sidecar's roots admitted a Local-models-only member and a VM's mirror and took the
+box folder raw, unlike `box_store`.
+
 ## What stays out of scope (v1)
 
 - A disconnected remote member's section in the box file view shows a connect

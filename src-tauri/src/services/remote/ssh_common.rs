@@ -794,14 +794,38 @@ pub fn explain_ssh_error(stderr: &str) -> Option<String> {
         return Some(if offers_password {
             "Authentication failed — check the username and password.".to_string()
         } else {
-            "Authentication failed — this server does not accept password logins. It wants \
-             a key (the methods it offers are listed in the ssh error). Set up an SSH key, \
-             or ask the host's admin to enable password auth."
+            "Authentication failed — this server does not accept password logins, and it \
+             accepted none of this computer's SSH keys. Add this computer's public key to \
+             ~/.ssh/authorized_keys on the host, or ask the host's admin to enable password \
+             auth."
                 .to_string()
         });
     }
 
     None
+}
+
+/// Whether ssh's raw stderr says the server takes keys and no typed secret at all:
+/// a `Permission denied (…)` whose method list has `publickey` but neither
+/// `password` nor `keyboard-interactive`.
+///
+/// The password argv sets `PubkeyAuthentication=no`, so against such a server it
+/// fails before anything is asked, whatever this machine's keys are. A password
+/// saved before the host was locked down to keys would then shut the key out on
+/// every connect. The callers answer this by running the plain key attempt, which
+/// releases no secret — so a banner spelling the line costs one key login.
+///
+/// Only the last such line counts: it is ssh's own verdict, after any server text.
+pub fn key_only_refusal(stderr: &str) -> bool {
+    let denied = stderr.lines().rev().find_map(|line| {
+        let line = line.to_ascii_lowercase();
+        let (_, rest) = line.split_once("permission denied (")?;
+        rest.split_once(')').map(|(methods, _)| methods.to_string())
+    });
+    denied.is_some_and(|methods| {
+        let offers = |m: &str| methods.split(',').any(|x| x.trim() == m);
+        offers("publickey") && !offers("password") && !offers("keyboard-interactive")
+    })
 }
 
 /// The one prompt Tabtivity is willing to answer automatically. OpenSSH builds its
@@ -2140,6 +2164,27 @@ mod tests {
         let msg = explain_ssh_error("git@github.com: Permission denied (publickey).").unwrap();
         assert!(msg.contains("does not accept password logins"), "{msg}");
         assert!(!msg.contains("check the username and password"), "{msg}");
+    }
+
+    #[test]
+    fn a_key_only_server_is_recognised_whatever_secret_was_tried() {
+        assert!(key_only_refusal("me@pi: Permission denied (publickey)."));
+        assert!(key_only_refusal(
+            "me@h: Permission denied (publickey,gssapi-keyex,gssapi-with-mic).\n\u{1e}marker"
+        ));
+        // A server that took the secret and judged it: the key must not be tried,
+        // the user has to hear that the password was wrong.
+        assert!(!key_only_refusal("me@h: Permission denied (publickey,password)."));
+        assert!(!key_only_refusal("me@h: Permission denied (publickey,keyboard-interactive)."));
+        // Nothing a key could help with.
+        assert!(!key_only_refusal("me@h: Permission denied (gssapi-with-mic)."));
+        assert!(!key_only_refusal("ssh: connect to host h port 22: Connection refused"));
+        assert!(!key_only_refusal("Host key verification failed."));
+        assert!(!key_only_refusal(""));
+        // A banner cannot outrank ssh's own verdict, which comes last.
+        assert!(!key_only_refusal(
+            "Permission denied (publickey).\nme@h: Permission denied (publickey,password)."
+        ));
     }
 
     #[test]

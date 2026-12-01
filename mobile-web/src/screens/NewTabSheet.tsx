@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDownIcon, CloseIcon } from "../glyphs";
-import { getLaunchOptions, type AgentRow, type ApiKeyLaunchRow, type CloudLaunchRow, type HostMachineRow, type LaunchOptions, type LocalLaunchRow, type SignInRow } from "../api";
+import { getLaunchOptions, type AgentRow, type ApiKeyLaunchRow, type CloudLaunchRow, type HostMachineRow, type LaunchOptions, type LocalLaunchRow, type PlaceRow, type SignInRow } from "../api";
 import { isUntested } from "../../../src/lib/untested";
 import { isOnServer } from "../hostKind";
 import { unverifiedCliTagByLabel } from "../../../src/lib/agents/unverifiedClis";
@@ -25,6 +25,9 @@ export interface NewTabLaunch {
   /** On one of a remote project's machines: the opaque id `launch-options`
    *  listed under `hosts`; absent → this computer's copy of the project. */
   host?: string;
+  /** A box tab in one of the box's members: the opaque place id the box's
+   *  detail listed under `places`; absent → the box folder. */
+  place?: string;
 }
 
 /**
@@ -55,6 +58,13 @@ export interface NewTabLaunch {
  * machines alone, the primary picked, and with none connected no agent can
  * start (the line under the picker says to connect it on the desktop).
  *
+ * A box with members a tab can start in adds a "Start in" row: the whole box
+ * (the box folder) or one member, whose folder the shell and the plain, API-key
+ * and local-model agents then start in. The members that are no place (a
+ * container, a Local-models-only, VM or remote-only one) are only counted, in a
+ * line under the row. A pick is kept for the box and the ＋ starts there too;
+ * a member is never started in with a worktree, a cloud session or a sign-in.
+ *
  * A desktop with a local (Ollama) model set for tabs adds the desktop "+"'s
  * local-model group under the agents: the same agents, driving that model.
  * One with a provider API key saved adds its API section the same way: the
@@ -68,8 +78,15 @@ export interface NewTabLaunch {
  * new session, and the sheet closes on the tap rather than waiting for the
  * desktop, so a slow create is a screen the reader can still read.
  */
-export function NewTabSheet({ projectId, agents: allAgents, localOnly = false, shells, busy, headless = false, creates = true, agentsOnly = false, remoteOnly = false, sendsFile = true, defaultTarget, defaultLabel, onDefault, onPick, onSendFile, onClose }: {
+export function NewTabSheet({ projectId, agents: allAgents, localOnly = false, shells, busy, headless = false, creates = true, agentsOnly = false, remoteOnly = false, sendsFile = true, places = [], placesHidden = 0, initialPlace = "", defaultTarget, defaultLabel, onDefault, onPick, onSendFile, onClose }: {
   projectId: string;
+  /** A box's members a tab can start in (`detail.project.places`); empty for
+   *  every other scope. */
+  places?: PlaceRow[];
+  /** How many more members are left to the desktop (`places_hidden`). */
+  placesHidden?: number;
+  /** The place picked last for this box (`rememberedPlace`); "" is the box folder. */
+  initialPlace?: string;
   agents: AgentRow[];
   /** The project is Local models only (the row's `local_models_only`): the sheet lists the
    *  local model's agents and shells, never the cloud rows, as the desktop's ＋ menu does
@@ -121,6 +138,10 @@ export function NewTabSheet({ projectId, agents: allAgents, localOnly = false, s
   const [where, setWhere] = useState("");
   /** The picked machine's id; "" is this computer. */
   const [machine, setMachine] = useState("");
+  /** The picked place's id; "" is the box folder. */
+  const [picked, setPlace] = useState(initialPlace);
+  const place = places.some((row) => row.id === picked) ? picked : "";
+  const startIn = place ? { place } : undefined;
   /** The ☁ New waiting on its task. */
   const [asking, setAsking] = useState<{ agent: AgentRow; launch: CloudLaunchRow } | null>(null);
   const [task, setTask] = useState("");
@@ -143,13 +164,13 @@ export function NewTabSheet({ projectId, agents: allAgents, localOnly = false, s
   const here = !pinned && !onMachine;
   /** Nothing can start: a remote-only project with no machine to start on. */
   const stuck = pinned && !onMachine;
-  const linked = here ? options.worktrees.filter((row) => !row.main) : [];
+  const linked = here && !place ? options.worktrees.filter((row) => !row.main) : [];
   /** The "Agents start in" field: only with a linked worktree to pick. With
    *  no window the host lists only the worktrees it can start an agent in
    *  itself (a local project's), so the field stands then too. */
   const showWhere = linked.length > 0 && agents.length > 0;
   const pickAgent = (agent: AgentRow, mode?: string) =>
-    onPick("agent", agent, mode, onMachine ? { host: onMachine } : where ? { worktree: where } : undefined);
+    onPick("agent", agent, mode, onMachine ? { host: onMachine } : place ? startIn : where ? { worktree: where } : undefined);
   const pickCloud = (agent: AgentRow, launch: CloudLaunchRow) => {
     if (launch.task) { setTask(""); setAsking({ agent, launch }); return; }
     onPick("agent", agent, undefined, { cloud: launch.action });
@@ -170,8 +191,15 @@ export function NewTabSheet({ projectId, agents: allAgents, localOnly = false, s
           <button className="primary" disabled={busy || !task.trim() || task.trim().startsWith("-")} onClick={() => onPick("agent", asking.agent, undefined, { cloud: asking.launch.action, task: task.trim() })}>{t("mobile.newTab.cloudTaskStart")}</button>
         </div>
       </div> : <>
-      {creates && (machines.length > 0 || showWhere) && <div className="sheet-fields">
+      {creates && (machines.length > 0 || showWhere || places.length > 0) && <div className="sheet-fields">
         {machines.length > 0 && <MachinePicker machines={machines} value={onMachine} here={!pinned} onChange={setMachine} />}
+        {places.length > 0 && <SheetSelect
+          label={t("mobile.newTab.startIn")}
+          untested={isUntested("mobile.box.startIn")}
+          rows={[{ id: "", label: t("mobile.newTab.startInBox") }, ...places.map((row) => ({ id: row.id, label: row.name, sub: row.copy ? t("mobile.newTab.startInCopy") : undefined }))]}
+          value={place}
+          onChange={setPlace}
+        />}
         {showWhere && <SheetSelect
           label={t("mobile.newTab.where")}
           untested={headless ? isUntested("mobile.headless.worktreeLaunch") : isUntested("mobile.newTab.worktree")}
@@ -180,6 +208,7 @@ export function NewTabSheet({ projectId, agents: allAgents, localOnly = false, s
           onChange={setWhere}
         />}
       </div>}
+      {creates && placesHidden > 0 && <p className="sheet-note">{placesHidden === 1 ? t("mobile.newTab.placesHiddenOne") : t("mobile.newTab.placesHidden", { count: placesHidden })}</p>}
       {creates && machines.length > 0 && (onMachine && !pinned ? <p className="sheet-note">{t("mobile.newTab.machineNote")}</p>
         : machines.some((row) => !row.connected) ? <p className="sheet-note">{t("mobile.newTab.machineConnectHint")}</p> : null)}
       {creates && <p className="sheet-note">{t("mobile.newTab.note")}</p>}
@@ -190,7 +219,7 @@ export function NewTabSheet({ projectId, agents: allAgents, localOnly = false, s
         {/* Every row that opens a tab is behind `creates`; the file row at the
             foot is not — on a host with no tmux it is the whole sheet. */}
         {creates && <>
-        {shells && here && <button className="primary" disabled={busy} onClick={() => onPick("shell")}>{t("mobile.newTab.shell")}</button>}
+        {shells && here && <button className="primary" disabled={busy} onClick={() => onPick("shell", undefined, undefined, startIn)}>{t("mobile.newTab.shell")}</button>}
         <div className="new-tab-agents">{agents.map((agent) => <div className="agent-create" key={agent.id}>
           <button disabled={busy || stuck} onClick={() => pickAgent(agent)}>{agent.label}{isUntested(unverifiedCliTagByLabel(agent.label)) && <span className="untested">{t("mobile.newTab.untested")}</span>}</button>
           {!headless && agent.modes.map((mode) => <button className="mode" disabled={busy || stuck} key={mode} onClick={() => pickAgent(agent, mode)}>{mode}</button>)}
@@ -201,10 +230,10 @@ export function NewTabSheet({ projectId, agents: allAgents, localOnly = false, s
         {/* A desktop that reports no agents still opens shells — say so, rather
             than leaving the sheet looking half-loaded. */}
         {agents.length === 0 && <p className="sheet-note">{t(showCloud ? "mobile.newTab.noAgents" : "mobile.newTab.localOnly")}</p>}
-        {options.local && !headless && here && <LocalModelGroup local={options.local} busy={busy} defaultTarget={onDefault ? defaultTarget : undefined} onDefault={onDefault} onPick={(id) => onPick("agent", undefined, undefined, { local: id })} />}
-        {showCloud && options.api_key && !headless && here && <ApiKeyGroup agents={agents} rows={options.api_key} busy={busy} defaultTarget={onDefault ? defaultTarget : undefined} onDefault={onDefault} onPick={(agent) => onPick("agent", agent, undefined, { ...(where ? { worktree: where } : {}), api_key: true })} />}
-        {here && <CloudGroup agents={agents} cloud={options.cloud} busy={busy} onPick={pickCloud} />}
-        {showCloud && options.sign_in.length > 0 && !headless && !pinned && <SignInEntry rows={options.sign_in} onOpen={() => setSigningIn(true)} />}
+        {options.local && !headless && here && <LocalModelGroup local={options.local} busy={busy} defaultTarget={onDefault ? defaultTarget : undefined} onDefault={onDefault} onPick={(id) => onPick("agent", undefined, undefined, { local: id, ...startIn })} />}
+        {showCloud && options.api_key && !headless && here && <ApiKeyGroup agents={agents} rows={options.api_key} busy={busy} defaultTarget={onDefault ? defaultTarget : undefined} onDefault={onDefault} onPick={(agent) => onPick("agent", agent, undefined, { ...(where && !place ? { worktree: where } : {}), ...startIn, api_key: true })} />}
+        {here && !place && <CloudGroup agents={agents} cloud={options.cloud} busy={busy} onPick={pickCloud} />}
+        {showCloud && options.sign_in.length > 0 && !headless && !pinned && !place && <SignInEntry rows={options.sign_in} onOpen={() => setSigningIn(true)} />}
         {headless && !pinned && <NeedsWindow agents={agents} options={options} />}
         </>}
         {/* At the sheet's foot, under everything that opens a tab. No desktop

@@ -308,6 +308,11 @@ fn describe_mirror_guard(
     }
     match status {
         SyncStatus::Synchronized => None,
+        SyncStatus::NeverSynced => Some(
+            "Lockstep has not synced this project yet, so the local mirror may not hold the \
+             host's commits. Connect the project and let it sync, then publish."
+                .to_string(),
+        ),
         SyncStatus::Syncing => {
             Some("Lockstep is still syncing — wait for it to finish, then publish.".to_string())
         }
@@ -1304,6 +1309,7 @@ mod tests {
         // Cold pool: we cannot claim anything about the host, so we don't.
         assert!(describe_mirror_guard(true, SyncStatus::Disconnected, None).is_some());
         assert!(describe_mirror_guard(true, SyncStatus::Syncing, None).is_some());
+        assert!(describe_mirror_guard(true, SyncStatus::NeverSynced, None).is_some());
 
         // Green is the one state that publishes.
         assert!(describe_mirror_guard(true, SyncStatus::Synchronized, None).is_none());

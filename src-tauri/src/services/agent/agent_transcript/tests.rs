@@ -561,6 +561,10 @@ fn a_codex_async_question_shows_while_it_waits_and_takes_its_reply() {
     assert!(read.entries[7].asking);
     assert_eq!(serde_json::to_value(&read.entries[7]).unwrap()["asking"], serde_json::json!(true));
     assert!(serde_json::to_value(&read.entries[1]).unwrap().get("asking").is_none());
+    // A prompt steered into the turn takes the question out of Codex's queue.
+    std::fs::write(&path, text + &user("also the edge")).unwrap();
+    let read = read_transcript(&path, TranscriptKind::Codex, None, DEFAULT_LIMIT).unwrap();
+    assert!(read.entries.iter().all(|e| !e.asking));
 }
 
 #[test]

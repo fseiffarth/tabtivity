@@ -116,10 +116,10 @@ export function useSealedPdfFrame({ isPdf, url, size, generation, frame, setReop
     post({ type: "open", bytes: data }, [data]);
   }, [post]);
 
-  /** One question to the frame for Submit; `null` when it does not answer in
+  /** One question to the frame, for Submit, Print or Black out; `null` when it does not answer in
    * time or the frame is remounted meanwhile. */
-  const askFrame = useCallback((message: ToFrame & { id: number }): Promise<FromFrame | null> => new Promise((resolve) => {
-    const timer = window.setTimeout(() => settle(null), RENDER_TIMEOUT);
+  const askFrame = useCallback((message: ToFrame & { id: number }, timeout = RENDER_TIMEOUT): Promise<FromFrame | null> => new Promise((resolve) => {
+    const timer = window.setTimeout(() => settle(null), timeout);
     const settle = (answer: FromFrame | null) => {
       window.clearTimeout(timer);
       frameCalls.current.delete(message.id);
@@ -238,7 +238,7 @@ export function useSealedPdfFrame({ isPdf, url, size, generation, frame, setReop
           return { ...known, [message.n]: { bitmap: message.bitmap, width: message.width } };
         });
         setRenderTick((tick) => tick + 1);
-      } else if (message.type === "snapshot" || message.type === "text") {
+      } else if (message.type === "snapshot" || message.type === "text" || message.type === "redacted") {
         const answer = frameCalls.current.get(message.id);
         if (answer) answer(message);
         else if (message.type === "snapshot") message.bitmap?.close();

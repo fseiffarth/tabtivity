@@ -2949,6 +2949,7 @@ fn posix_hook_script_body_with(live_dir: &str, proc_root: &str) -> String {
     let notice = crate::services::tabs_mcp::NOTICE;
     let mail_suffix = crate::services::agent_turn::MAIL_SUFFIX;
     let ask_suffix = crate::services::agent_turn::ASK_SUFFIX;
+    let async_word = crate::services::agent_turn::ASYNC_WORD;
     format!(
         "#!/bin/sh\n\
          # {DISPLAY} agent hook (SessionStart, Stop, StopFailure, UserPromptSubmit, PostToolUse,\n\
@@ -3104,6 +3105,7 @@ fn posix_hook_script_body_with(live_dir: &str, proc_root: &str) -> String {
          # and a failed tool with PostToolUseFailure, never Stop / PostToolUse;\n\
          # an interrupted tool is not work going on.\n\
          turn=\n\
+         waits=\n\
          case \"$event\" in\n\
          \x20 UserPromptSubmit|PostToolUse|ElicitationResult) turn=working ;;\n\
          \x20 PostToolUseFailure) [ \"$intr\" = true ] || turn=working ;;\n\
@@ -3127,9 +3129,12 @@ fn posix_hook_script_body_with(live_dir: &str, proc_root: &str) -> String {
          # turn running: asked, its PostToolUse comes at once, and the question\n\
          # waits in Codex's queue (shift+← opens it) until the user's reply — a\n\
          # prompt naming the call in `<send_user_message_question_reply>` — or\n\
-         # the turn's end, which drops it; a skip (^]) fires nothing. The open\n\
-         # calls are kept one per line, and while any is open the turn reads as\n\
-         # a question even as the agent works on.\n\
+         # the turn's end, which drops it; a skip (^]) fires nothing. Any other\n\
+         # prompt drops it too: Codex 0.172.0 takes the question out of its queue\n\
+         # (so a turn cut off with Esc, which fires no Stop, leaves none behind).\n\
+         # The open calls are kept one per line, and while any is open the turn\n\
+         # reads as a question even as the agent works on; the record's third\n\
+         # word says it is that kind, which blocks nothing.\n\
          if [ \"${UPPER}_TAB_AGENT\" = codex ]; then\n\
          \x20 ask=\"$dir/${UPPER}_TAB_UID{ask_suffix}\"\n\
          \x20 case \"$event\" in\n\
@@ -3142,10 +3147,11 @@ fn posix_hook_script_body_with(live_dir: &str, proc_root: &str) -> String {
          \x20       open=$(while IFS= read -r c; do [ -z \"$c\" ] || printf '%s' \"$input\" | grep -qF -- \"$c\" || printf '%s\\n' \"$c\"; done < \"$ask\")\n\
          \x20       if [ -n \"$open\" ]; then printf '%s\\n' \"$open\" > \"$ask\"; else rm -f \"$ask\"; fi\n\
          \x20     fi ;;\n\
+         \x20   *) rm -f \"$ask\" ;;\n\
          \x20   esac ;;\n\
          \x20   SessionStart|SessionEnd|Stop|StopFailure) rm -f \"$ask\" ;;\n\
          \x20 esac\n\
-         \x20 [ -s \"$ask\" ] && [ \"$turn\" = working ] && turn=decision\n\
+         \x20 [ -s \"$ask\" ] && [ \"$turn\" = working ] && {{ turn=decision; waits={async_word}; }}\n\
          fi\n\
          # A Bash call put in the background (`run_in_background`, or moved there\n\
          # while it ran) comes back with its task id, and its shell writes to\n\
@@ -3157,7 +3163,7 @@ fn posix_hook_script_body_with(live_dir: &str, proc_root: &str) -> String {
          \x20 [ -n \"$bg\" ] && {{ tail -n 15 \"$dir/${UPPER}_TAB_UID.bg\" 2>/dev/null; printf '%s\\n' \"$bg\"; }} > \"$dir/${UPPER}_TAB_UID.bg.$$\" &&\n\
          \x20   mv -f \"$dir/${UPPER}_TAB_UID.bg.$$\" \"$dir/${UPPER}_TAB_UID.bg\"\n\
          fi\n\
-         [ -n \"$turn\" ] && printf '%s %s' \"$turn\" \"$(date +%s)\" > \"$dir/${UPPER}_TAB_UID.turn\"\n\
+         [ -n \"$turn\" ] && printf '%s %s%s' \"$turn\" \"$(date +%s)\" \"${{waits:+ $waits}}\" > \"$dir/${UPPER}_TAB_UID.turn\"\n\
          # A prompt in the conversation a /clear started ends that clear's undo:\n\
          # resuming the one it ended would leave the prompt behind. Not a session\n\
          # command, which a CLI may report as a prompt too.\n\
@@ -3231,6 +3237,7 @@ fn powershell_hook_script_body(live_dir: &str, host_exe: &str) -> String {
     let notice = crate::services::tabs_mcp::NOTICE;
     let mail_suffix = crate::services::agent_turn::MAIL_SUFFIX;
     let ask_suffix = crate::services::agent_turn::ASK_SUFFIX;
+    let async_word = crate::services::agent_turn::ASYNC_WORD;
     format!(
         "# {DISPLAY} agent hook (SessionStart, Stop, StopFailure, UserPromptSubmit, PostToolUse,\r\n\
          # PostToolUseFailure, PermissionRequest, Elicitation, ElicitationResult, Notification,\r\n\
@@ -3384,6 +3391,7 @@ fn powershell_hook_script_body(live_dir: &str, host_exe: &str) -> String {
          \x20 'SessionEnd' {{ if (-not ($mr.Success -and ($mr.Groups[1].Value -eq 'clear'))) {{ $turn = 'idle' }} }}\r\n\
          }}\r\n\
          # Codex's open async questions (see the POSIX twin).\r\n\
+         $waits = ''\r\n\
          if ($env:{UPPER}_TAB_AGENT -eq 'codex') {{\r\n\
          \x20 $ask = $rec + '{ask_suffix}'\r\n\
          \x20 if (($event -eq 'PostToolUse') -and ($payload -match '\"tool_name\"\\s*:\\s*\"request_user_input_async\"')) {{\r\n\
@@ -3392,10 +3400,10 @@ fn powershell_hook_script_body(live_dir: &str, host_exe: &str) -> String {
          \x20 }} elseif (($event -eq 'UserPromptSubmit') -and $payload.Contains('send_user_message_question_reply') -and (Test-Path -LiteralPath $ask)) {{\r\n\
          \x20   $open = @(Get-Content -LiteralPath $ask | Where-Object {{ ($_ -ne '') -and -not $payload.Contains($_) }})\r\n\
          \x20   if ($open.Count -gt 0) {{ [IO.File]::WriteAllText($ask, (($open -join \"`n\") + \"`n\")) }} else {{ Remove-Item -LiteralPath $ask -Force -ErrorAction SilentlyContinue }}\r\n\
-         \x20 }} elseif (@('SessionStart', 'SessionEnd', 'Stop', 'StopFailure') -contains $event) {{\r\n\
+         \x20 }} elseif (@('UserPromptSubmit', 'SessionStart', 'SessionEnd', 'Stop', 'StopFailure') -contains $event) {{\r\n\
          \x20   Remove-Item -LiteralPath $ask -Force -ErrorAction SilentlyContinue\r\n\
          \x20 }}\r\n\
-         \x20 if (($turn -eq 'working') -and (Test-Path -LiteralPath $ask) -and ((Get-Item -LiteralPath $ask).Length -gt 0)) {{ $turn = 'decision' }}\r\n\
+         \x20 if (($turn -eq 'working') -and (Test-Path -LiteralPath $ask) -and ((Get-Item -LiteralPath $ask).Length -gt 0)) {{ $turn = 'decision'; $waits = ' {async_word}' }}\r\n\
          }}\r\n\
          # A call put in the background leaves its task id for the job scan, the\r\n\
          # last few kept, before the turn record (see the POSIX twin). A field\r\n\
@@ -3411,7 +3419,7 @@ fn powershell_hook_script_body(live_dir: &str, host_exe: &str) -> String {
          \x20   Move-Item -LiteralPath $tmp -Destination $bgf -Force\r\n\
          \x20 }}\r\n\
          }}\r\n\
-         if ($turn -ne '') {{ [IO.File]::WriteAllText(($rec + '.turn'), ($turn + ' ' + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds())) }}\r\n\
+         if ($turn -ne '') {{ [IO.File]::WriteAllText(($rec + '.turn'), ($turn + ' ' + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + $waits)) }}\r\n\
          # A prompt in the conversation a /clear started ends that clear's undo\r\n\
          # (see the POSIX twin).\r\n\
          if (($event -eq 'UserPromptSubmit') -and ($payload -notmatch '\"prompt\"\\s*:\\s*\"\\s*/(clear|new|resume)')) {{ Remove-Item -LiteralPath ($rec + '.prev') -Force -ErrorAction SilentlyContinue }}\r\n\

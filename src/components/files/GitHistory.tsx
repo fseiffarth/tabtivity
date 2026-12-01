@@ -10,6 +10,8 @@ import { Dropdown } from "../common/Dropdown";
 import { UntestedTag } from "../common/UntestedTag";
 import { useDialogs } from "../common/PromptDialogs";
 import { useTabsStore } from "../../stores/tabs";
+import { useProjectsStore } from "../../stores/projects";
+import { useSettingsStore } from "../../stores/settings";
 import { useGitWorktreeSelectionStore } from "../../stores/gitWorktreeSelection";
 import { useT, type TranslationKey } from "../../lib/i18n";
 import { GitMergeBar, GitPullPanel, type FetchReceipt, type MergeState } from "./GitPullPanel";
@@ -18,6 +20,8 @@ import { ArrowDownIcon, BranchIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon
 import { gitWorktreeArgs, type GitWorktreeSelection } from "../../lib/gitWorktree";
 import { ErrorNote } from "../common/ErrorNote";
 import { basename } from "../../lib/paths";
+import { localPending, lockstepPill, type LockstepStatus } from "../../lib/gitLockstep";
+import { isHpcHost, targetOfSpec } from "../../lib/remote/hpc/hpcHost";
 import { NAMES, storageKey } from "../../lib/brand";
 
 interface GitCommit {
@@ -74,14 +78,6 @@ type HeadRef =
   | { kind: "branch"; name: string; sha: string }
   | { kind: "detached"; sha: string }
   | { kind: "unborn" };
-
-type LockstepStatus =
-  | "synchronized"
-  | "syncing"
-  | "desynchronized"
-  /** #28p D4: the SSH pool is cold, so nothing is known about the host — and, crucially,
-   *  nothing is claimed. This used to render as a green "synchronized". */
-  | "disconnected";
 
 /** The files an initial pairing refused to overwrite (#28p D3). */
 interface PairingConflict {
@@ -406,13 +402,6 @@ const COMMIT_PAGE = 20;
 /** Most matches one commit search returns. */
 const SEARCH_LIMIT = 200;
 
-const LOCKSTEP_STATUS_KEY: Record<LockstepStatus, TranslationKey> = {
-  synchronized: "gitHistory.statusSynchronized",
-  syncing: "gitHistory.statusSyncing",
-  desynchronized: "gitHistory.statusDesynchronized",
-  disconnected: "gitHistory.statusDisconnected",
-};
-
 export function GitHistory(props: Props) {
   return <GitHistoryView key={props.projectDir} {...props} />;
 }
@@ -466,6 +455,11 @@ function GitHistoryView({ projectDir, projectId, remote, hostPinned = false, sit
   const lockstepEligible = !!(remote && projectId) && !hostPinned;
   const [lockstep, setLockstep] = useState<GitPeerState | null>(null);
   const [lockstepBusy, setLockstepBusy] = useState(false);
+  // A host tagged HPC is never polled, so the last pass's green cannot speak for a
+  // commit made since: there, the pill counts them from this side.
+  const remoteSpec = useProjectsStore((s) => s.projects.find((p) => p.id === projectId)?.remote);
+  const unpolledHost = useSettingsStore((s) => isHpcHost(s.settings, targetOfSpec(remoteSpec)));
+  const [lockstepAhead, setLockstepAhead] = useState<number | null>(null);
   // #28p D6: null = the Backups list is closed.
   const [backups, setBackups] = useState<BackupRef[] | null>(null);
   const [wtForm, setWtForm] = useState<WorktreeForm | null>(null);
@@ -726,6 +720,23 @@ function GitHistoryView({ projectDir, projectId, remote, hostPinned = false, sit
       un();
     };
   }, [lockstepEligible, projectId, connected]);
+
+  // Re-read with every status and every history load (a commit made here reloads it).
+  const pill = lockstep ? lockstepPill(lockstep.status, lockstepAhead) : null;
+  const countAhead = unpolledHost && connected && !!lockstep?.enabled;
+  useEffect(() => {
+    if (!projectId || !countAhead) {
+      setLockstepAhead(null);
+      return;
+    }
+    let alive = true;
+    localPending(projectId)
+      .then((p) => alive && setLockstepAhead(p?.ahead ?? null))
+      .catch(() => alive && setLockstepAhead(null));
+    return () => {
+      alive = false;
+    };
+  }, [projectId, countAhead, lockstep, commits]);
 
   const toggleLockstep = useCallback(async () => {
     if (!projectId) return;
@@ -1259,7 +1270,7 @@ function GitHistoryView({ projectDir, projectId, remote, hostPinned = false, sit
           >
             {t("gitHistory.lockstepLabel")} {t(lockstep?.enabled ? "gitHistory.on" : "gitHistory.off")}
           </button>
-          {lockstep?.enabled && (
+          {lockstep?.enabled && pill && (
             <>
               <button
                 className={`toolbar-btn${lockstep.localAuthoritative ? " active" : ""}`}
@@ -1275,23 +1286,23 @@ function GitHistoryView({ projectDir, projectId, remote, hostPinned = false, sit
                 {t("gitHistory.localAuthLabel")} <UntestedTag id="gitHistory.localAuthoritative" />
               </button>
               <span
-                title={lockstep.detail ?? undefined}
+                title={
+                  lockstep.status === "neverSynced"
+                    ? t("gitHistory.neverSyncedTitle")
+                    : pill.count !== undefined
+                      ? t("gitHistory.aheadTitle")
+                      : (lockstep.detail ?? undefined)
+                }
                 style={{
                   padding: "1px 6px",
                   borderRadius: "var(--radius)",
                   color: "var(--accent-contrast)",
-                  background:
-                    lockstep.status === "synchronized"
-                      ? "var(--success)"
-                      : lockstep.status === "syncing"
-                        ? "var(--warning)"
-                        : lockstep.status === "disconnected"
-                          ? "var(--text-muted)"
-                          : "var(--danger)",
+                  background: pill.color,
                 }}
               >
-                {t(LOCKSTEP_STATUS_KEY[lockstep.status])}
+                {t(pill.key, pill.count === undefined ? undefined : { count: pill.count })}
               </span>
+              <UntestedTag id="gitHistory.honestStatus" />
               <button
                 className="toolbar-btn"
                 onClick={lockstepSyncNow}

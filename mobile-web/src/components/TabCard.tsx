@@ -174,6 +174,11 @@ export function TabCard({ tab, draft, statusShown, drag, canReorder, schedulesOf
             {tab.agent_model && !tab.local_model && <button className="tab-card-model" disabled={!tab.available} onClick={onModel} aria-haspopup="dialog" aria-label={t("mobile.project.changeModelOf", { label: tab.label })} title={t("mobile.project.changeModel")}>{tab.agent_model}</button>}
             {tab.agent_model && !tab.local_model && isUntested("mobile.project.modelTap") && <span className="untested">{t("mobile.newTab.untested")}</span>}
             {scheduled && <button className="tab-card-icon accent tab-card-schedule" onClick={onSchedule} aria-haspopup="dialog" aria-expanded={scheduleOpen} aria-label={t("mobile.project.scheduledFor", { label: tab.label })} title={t("agentPrompts.scheduledHeading")}><ClockIcon size="1em" /></button>}
+            {/* A box tab running in one of the box's members: its name, as plain
+                text beside the title (no colour: the desktop's hue comes from
+                an id the phone never has). */}
+            {tab.member && <span className="tab-card-model" title={t("mobile.project.inMember", { name: tab.member })} aria-label={t("mobile.project.inMember", { name: tab.member })}>{tab.member}</span>}
+            {tab.member && isUntested("mobile.box.memberChip") && <span className="untested">{t("mobile.newTab.untested")}</span>}
             {agent && isUntested("mobile.project.scheduledInPrompts") && <span className="untested">{t("mobile.newTab.untested")}</span>}
           </span>
           {/* What the session is doing, under its name: how long the turn has

@@ -1199,6 +1199,253 @@ fn a_mobile_enabled_box_is_a_scope_with_the_folder_and_member_roots() {
     assert_eq!(b.public.members.as_deref(), Some(ids.as_slice()));
 }
 
+/// A box holding one member of each kind, for the tests of which member a tab
+/// runs in and which are places: `p-lib` (local), `p-nest` (local, a folder
+/// below `p-lib`), `p-cont` (container), `p-copy` (remote, default mirror that
+/// exists), `p-nomirror` (remote, mirror not on disk), `p-vm` (VM with an
+/// opted-in mirror), `p-locked` (Local models only), `p-pinned` (remote-only).
+/// Returns the state dir's box folder and the member directories by id.
+struct BoxFixture {
+    folder: PathBuf,
+    dirs: std::collections::HashMap<&'static str, PathBuf>,
+}
+
+fn write_box_fixture(state: &Path, folder_value: Option<&str>) -> BoxFixture {
+    let folder = state.join("boxes").join("paper");
+    let mut dirs = std::collections::HashMap::new();
+    for id in ["p-lib", "p-cont", "p-locked", "p-vm-mirror"] {
+        dirs.insert(id, state.join("dirs").join(id));
+    }
+    dirs.insert("p-nest", state.join("dirs").join("p-lib").join("nested"));
+    dirs.insert("p-copy", crate::services::remote_sync::default_mirror_dir_in(state, "p-copy"));
+    for dir in dirs.values().chain([&folder]) {
+        fs::create_dir_all(dir).expect("dir");
+    }
+    let record = |id: &str, extra: serde_json::Value| {
+        let mut record = serde_json::json!({
+            "id": id, "name": format!("N-{}", id.trim_start_matches("p-")), "status": "inactive",
+            "directory": state.join("dirs").join(id).to_string_lossy(),
+        });
+        for (key, value) in extra.as_object().expect("object") {
+            record[key] = value.clone();
+        }
+        record
+    };
+    fs::write(
+        state.join("projects.json"),
+        serde_json::to_vec(&serde_json::json!([
+            record("p-lib", serde_json::json!({})),
+            record("p-nest", serde_json::json!({ "directory": dirs["p-nest"].to_string_lossy() })),
+            record("p-cont", serde_json::json!({ "sandbox": { "enabled": true } })),
+            record("p-copy", serde_json::json!({ "remote": { "host": "h", "remote_path": "/srv/a" } })),
+            record("p-nomirror", serde_json::json!({ "remote": { "host": "h", "remote_path": "/srv/b" } })),
+            record("p-vm", serde_json::json!({
+                "remote": { "host": "h", "remote_path": "/srv/c" }, "vm": { "enabled": true },
+                "mirror": dirs["p-vm-mirror"].to_string_lossy(),
+            })),
+            record("p-locked", serde_json::json!({ "agent_privacy": { "local_models_only": true } })),
+            record("p-pinned", serde_json::json!({ "remote": { "host": "h", "remote_path": "/srv/d", "remote_only": true } })),
+        ]))
+        .expect("projects"),
+    )
+    .expect("write projects");
+    let folder_value = folder_value.map(str::to_string).unwrap_or_else(|| folder.to_string_lossy().into_owned());
+    write_boxes(state, "b1", &["p-lib", "p-nest", "p-cont", "p-copy", "p-nomirror", "p-vm", "p-locked", "p-pinned"], &folder_value);
+    BoxFixture { folder, dirs }
+}
+
+fn write_boxes(state: &Path, id: &str, members: &[&str], folder: &str) {
+    fs::write(
+        state.join("boxes.json"),
+        serde_json::to_vec(&serde_json::json!([
+            { "id": id, "name": "Paper", "member_ids": members, "folder": folder,
+              concat!(crate::app_slug!(), "_mobile_access"): true },
+        ]))
+        .expect("boxes"),
+    )
+    .expect("write boxes");
+}
+
+fn write_box_tabs(state: &Path, box_id: &str, tabs: &[(&str, &Path)]) {
+    let sessions = state.join("sessions").join(format!("box_{box_id}"));
+    fs::create_dir_all(&sessions).expect("session dir");
+    let layout: Vec<serde_json::Value> = tabs
+        .iter()
+        .enumerate()
+        .map(|(n, (label, cwd))| {
+            serde_json::json!({
+                "label": label, "cmd": "bash", "kind": "shell", "cwd": cwd.to_string_lossy(),
+                "tmuxSession": format!("{}-box_{box_id}--shell-{n}23456789", crate::app_slug!()),
+            })
+        })
+        .collect();
+    fs::write(sessions.join("terminals.json"), serde_json::to_vec(&serde_json::json!({ "tabLayout": layout })).expect("session"))
+        .expect("write session");
+}
+
+/// The roots a box lists tabs under follow the desktop's (`compute_box_allowed_roots`):
+/// a Local-models-only member, a VM's opted-in mirror and a remote-only member
+/// contribute none, a container its directory, a remote member its mirror when
+/// that is on disk; and a folder that is relative or climbs through `..` makes
+/// the box list nothing at all.
+#[test]
+fn a_box_lists_roots_by_the_desktops_table_and_refuses_an_unusable_folder() {
+    let dir = tempfile::tempdir().expect("state dir");
+    let state = dir.path();
+    allow_shells(state);
+    let fixture = write_box_fixture(state, None);
+    let catalog = Catalog::load(state, &[7; 32]).expect("catalog");
+    let b = &catalog.projects[0];
+    let canon = |p: &Path| p.canonicalize().expect("canonical");
+    let want: Vec<PathBuf> = [&fixture.folder, &fixture.dirs["p-lib"], &fixture.dirs["p-nest"], &fixture.dirs["p-cont"], &fixture.dirs["p-copy"]]
+        .into_iter()
+        .map(|p| canon(p))
+        .collect();
+    assert_eq!(b.roots, want);
+    // A tab sitting in a locked member's or the VM mirror's folder is not listed.
+    write_box_tabs(
+        state,
+        "b1",
+        &[("Locked", &fixture.dirs["p-locked"]), ("VM", &fixture.dirs["p-vm-mirror"]), ("Lib", &fixture.dirs["p-lib"])],
+    );
+    let catalog = Catalog::load(state, &[7; 32]).expect("catalog");
+    let labels: Vec<&str> = catalog.projects[0].tabs.iter().map(|t| t.public.label.as_str()).collect();
+    assert_eq!(labels, vec!["Lib"]);
+    let root_env = state.join("rootdir");
+
+    for bad in ["", "   ", "relative/box", "../escape", "/a/../b"] {
+        write_boxes(state, "b1", &["p-lib"], bad);
+        let catalog = Catalog::load(state, &[7; 32]).expect("catalog");
+        assert!(catalog.projects.is_empty(), "folder {bad:?} must list nothing");
+        // The folder a drop sweep walks follows the same rule.
+        let sweep = drop_box_roots(state, &root_env);
+        assert!(sweep.iter().all(|root| root.has_root() && !root.as_os_str().is_empty()), "{bad:?}: {sweep:?}");
+    }
+}
+
+/// A box tab's member is the one whose root holds its canonical cwd (the
+/// deepest wins, the box folder wins a tie); only the member's name crosses;
+/// places are the startable members (not the container, not a copy whose
+/// mirror is missing), the rest only counted.
+#[test]
+fn a_box_tab_names_its_member_and_the_box_lists_its_places() {
+    let dir = tempfile::tempdir().expect("state dir");
+    let state = dir.path();
+    allow_shells(state);
+    let fixture = write_box_fixture(state, None);
+    let nested = fixture.dirs["p-nest"].join("src");
+    fs::create_dir_all(&nested).expect("nested");
+    write_box_tabs(
+        state,
+        "b1",
+        &[
+            ("In box", &fixture.folder),
+            ("In lib", &fixture.dirs["p-lib"]),
+            ("In nested", &nested),
+            ("In container", &fixture.dirs["p-cont"]),
+            ("In copy", &fixture.dirs["p-copy"]),
+        ],
+    );
+    let catalog = Catalog::load(state, &[7; 32]).expect("catalog");
+    let b = &catalog.projects[0];
+    let named: Vec<(&str, Option<&str>)> = b.tabs.iter().map(|t| (t.public.label.as_str(), t.public.member.as_deref())).collect();
+    assert_eq!(
+        named,
+        vec![
+            ("In box", None),
+            ("In lib", Some("N-lib")),
+            ("In nested", Some("N-nest")),
+            ("In container", Some("N-cont")),
+            ("In copy", Some("N-copy")),
+        ]
+    );
+    let canon = |p: &Path| p.canonicalize().expect("canonical");
+    assert_eq!(b.tabs[0].home, canon(&fixture.folder));
+    assert_eq!(b.tabs[2].home, canon(&fixture.dirs["p-nest"]), "the deepest root holds it");
+    assert_eq!(b.tabs[1].home, canon(&fixture.dirs["p-lib"]));
+    // Places: the local members and the copy; the container is listed for its
+    // tabs but not offered, the other four members only counted.
+    let places: Vec<(&str, bool)> = b.public.places.iter().map(|p| (p.name.as_str(), p.copy)).collect();
+    assert_eq!(places, vec![("N-lib", false), ("N-nest", false), ("N-copy", true)]);
+    assert_eq!(b.public.places_hidden, 5, "container, no-mirror copy, VM, locked, remote-only");
+    let startable: Vec<&str> = b.members.iter().filter(|m| m.startable).map(|m| m.raw_id.as_str()).collect();
+    assert_eq!(startable, vec!["p-lib", "p-nest", "p-copy"]);
+    // The wire: names and opaque ids, no raw id or path.
+    let wire = serde_json::to_string(&(&b.public, b.tabs.iter().map(|t| &t.public).collect::<Vec<_>>())).expect("wire");
+    for raw in ["p-lib", "p-nest", "p-cont", "p-copy", "p-vm", "p-locked", "p-pinned", "\"b1\"", "box:b1"] {
+        assert!(!wire.contains(raw), "{raw} leaked: {wire}");
+    }
+    assert!(!wire.contains(&state.to_string_lossy().into_owned()), "a path leaked: {wire}");
+    // A project scope never carries either.
+    let project_wire = serde_json::to_value(&b.tabs[0].public).expect("tab");
+    assert_eq!(project_wire.get("member"), None);
+}
+
+/// The members of a box and the roots they give are the window's list
+/// (`boxMembersOfScope`), pinned to it by one fixture both sides read
+/// (`src/__tests__/mobile/boxPlaces.fixture.json`): local, a remote member with
+/// and without its own `mirror`, a container, a VM, a Local-models-only and a
+/// remote-only one. The window lists a container (with a warning); the sidecar
+/// lists its tabs too but does not offer it as a place (`startable`).
+#[test]
+fn a_boxs_members_and_roots_match_the_windows_table() {
+    let dir = tempfile::tempdir().expect("state dir");
+    let state = dir.path();
+    let text = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../src/__tests__/mobile/boxPlaces.fixture.json"));
+    let fixture: serde_json::Value = serde_json::from_str(&text.replace("{state}", &state.to_string_lossy().replace('\\', "/"))).expect("fixture");
+    let members = fixture["members"].as_array().expect("members");
+    for member in members {
+        fs::create_dir_all(member["dir"].as_str().unwrap()).expect("member dir");
+    }
+    fs::create_dir_all(fixture["box"]["folder"].as_str().unwrap()).expect("box folder");
+    // The VM's opted-in mirror exists too: it must still not be a root.
+    fs::create_dir_all(state.join("mirrors").join("p-vm")).expect("vm mirror");
+    fs::write(state.join("projects.json"), serde_json::to_vec(&fixture["projects"]).unwrap()).expect("projects");
+    let mut record = fixture["box"].clone();
+    record[concat!(crate::app_slug!(), "_mobile_access")] = serde_json::json!(true);
+    fs::write(state.join("boxes.json"), serde_json::to_vec(&serde_json::json!([record])).unwrap()).expect("boxes");
+
+    let catalog = Catalog::load(state, &[7; 32]).expect("catalog");
+    let b = &catalog.projects[0];
+    let canon = |path: &str| Path::new(path).canonicalize().expect("canonical");
+    let got: Vec<(String, PathBuf, bool)> = b.members.iter().map(|m| (m.raw_id.clone(), m.root.clone(), m.startable)).collect();
+    let want: Vec<(String, PathBuf, bool)> = members
+        .iter()
+        .map(|m| (m["id"].as_str().unwrap().to_string(), canon(m["dir"].as_str().unwrap()), m["startable"].as_bool().unwrap()))
+        .collect();
+    assert_eq!(got, want);
+    let mut roots = vec![canon(fixture["box"]["folder"].as_str().unwrap())];
+    roots.extend(want.iter().map(|(_, root, _)| root.clone()));
+    assert_eq!(b.roots, roots);
+}
+
+/// Two boxes holding one member mint different place ids for it, and the id is
+/// a keyed hash of the host key: another host's differs.
+#[test]
+fn a_place_id_is_bound_to_its_box_and_host() {
+    let dir = tempfile::tempdir().expect("state dir");
+    let state = dir.path();
+    let _ = write_box_fixture(state, None);
+    let other = state.join("boxes").join("other");
+    fs::create_dir_all(&other).expect("folder");
+    let access = concat!(crate::app_slug!(), "_mobile_access");
+    fs::write(
+        state.join("boxes.json"),
+        serde_json::to_vec(&serde_json::json!([
+            { "id": "b1", "name": "One", "member_ids": ["p-lib"], "folder": state.join("boxes").join("paper").to_string_lossy(), access: true },
+            { "id": "b2", "name": "Two", "member_ids": ["p-lib"], "folder": other.to_string_lossy(), access: true },
+        ]))
+        .expect("boxes"),
+    )
+    .expect("write boxes");
+    let a = Catalog::load(state, &[7; 32]).expect("catalog");
+    let place = |c: &Catalog, raw: &str| c.projects.iter().find(|p| p.raw_id == raw).expect("box").public.places[0].id.clone();
+    assert_ne!(place(&a, "box:b1"), place(&a, "box:b2"));
+    let b = Catalog::load(state, &[8; 32]).expect("catalog");
+    assert_ne!(place(&a, "box:b1"), place(&b, "box:b1"));
+    assert_eq!(place(&a, "box:b1"), key_id(&[7; 32], "member", &["box:b1", "p-lib"]));
+}
+
 /// One project record per host type, each with Mobile on.
 fn typed_projects(state: &Path) -> Vec<serde_json::Value> {
     let access = crate::brand::MOBILE_ACCESS_KEY;

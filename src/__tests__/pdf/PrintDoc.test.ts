@@ -377,6 +377,11 @@ describe("loadPrintOptions", () => {
     expect(sanitizePrintOptions({ copies: 500 }).copies).toBe(99);
   });
 
+  it("never opens on the booklet a past job was set to, nor its two-sided setting", () => {
+    savePrintOptions({ ...PAGED_PRINT_OPTIONS, booklet: true, duplex: "short" }, "page");
+    expect(loadPrintOptions("page")).toMatchObject({ booklet: false, duplex: "none" });
+  });
+
   it("remembers sheets and flowing text apart", () => {
     savePrintOptions(withOpts({ margin: "wide" }), "flow");
     // A margin chosen for a memo must not follow the next PDF onto paper.

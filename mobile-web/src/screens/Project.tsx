@@ -12,7 +12,7 @@ import { useRowDrag } from "../rowDrag";
 import { applyServerOrder, placeBeside } from "../tabReorder";
 import { ColorSheet } from "./ColorSheet";
 import { NewTabSheet, type NewTabLaunch } from "./NewTabSheet";
-import { newTabTarget, readNewTabAgent, readNewTabLabel, useTapHold, writeNewTabAgent } from "../newTabDefault";
+import { newTabTarget, readNewTabAgent, readNewTabLabel, rememberedPlace, useTapHold, writeNewTabAgent, writeNewTabPlace } from "../newTabDefault";
 import { isAssistantScope, rememberScopeKind } from "../scopeKind";
 import { useProjectInbox } from "../components/ProjectInbox";
 import { PromptsSheet } from "./PromptsSheet";
@@ -528,7 +528,12 @@ export function Project({ id, back, splitList, terminal }: {
   );
   const create = async (kind: "shell" | "agent", agent?: AgentRow, mode?: string, launch?: NewTabLaunch) => {
     setCreating(true); setError("");
-    const action = `${kind}:${agent?.id ?? ""}:${mode ?? ""}:${launch?.worktree ?? ""}:${launch?.cloud ?? ""}:${launch?.task ?? ""}:${launch?.sign_in ?? ""}:${launch?.local ?? ""}:${launch?.api_key ? "api" : ""}:${launch?.host ?? ""}`;
+    const action = `${kind}:${agent?.id ?? ""}:${mode ?? ""}:${launch?.worktree ?? ""}:${launch?.cloud ?? ""}:${launch?.task ?? ""}:${launch?.sign_in ?? ""}:${launch?.local ?? ""}:${launch?.api_key ? "api" : ""}:${launch?.host ?? ""}:${launch?.place ?? ""}`;
+    // A box remembers where the phone last started a tab (the ＋ then starts
+    // there too); a launch that is about somewhere else leaves it be.
+    if (detail?.project.places?.length && !launch?.sign_in && !launch?.cloud && !launch?.worktree && !launch?.host) {
+      writeNewTabPlace(id, launch?.place ?? "");
+    }
     const idempotencyKey = pendingKeys.current.get(action) ?? crypto.randomUUID();
     pendingKeys.current.set(action, idempotencyKey);
     try {
@@ -545,8 +550,14 @@ export function Project({ id, back, splitList, terminal }: {
   // there is no one-tap default.
   const quickTarget = creates && !remoteOnly ? newTabTarget(detail?.agents ?? [], starredAgent, starredLabel) : undefined;
   const quickLabel = quickTarget?.kind === "api" ? t("newTabMenu.apiKeyEntry", { label: quickTarget.label }) : quickTarget?.label;
+  /** The member the ＋ starts in, while the box still lists it. */
+  const quickPlaceId = rememberedPlace(id, detail?.project.places);
+  const quickPlace = detail?.project.places?.find((row) => row.id === quickPlaceId);
+  const quickTitle = quickTarget
+    ? quickPlace ? t("mobile.project.fabQuickIn", { agent: quickLabel ?? "", place: quickPlace.name }) : t("mobile.project.fabQuick", { agent: quickLabel ?? "" })
+    : t(creates ? "mobile.project.newTabTitle" : "mobile.projectInbox.send");
   const fabPress = useTapHold(
-    () => { if (!quickTarget) setNewTabOpen(true); else if (!creating) void create("agent", quickTarget.agent, undefined, quickTarget.launch); },
+    () => { if (!quickTarget) setNewTabOpen(true); else if (!creating) void create("agent", quickTarget.agent, undefined, quickPlace ? { ...quickTarget.launch, place: quickPlace.id } : quickTarget.launch); },
     () => { dropHint("hold"); setNewTabOpen(true); },
   );
   /** The tab being started, by tab id: an agent tab the desktop is
@@ -882,7 +893,7 @@ export function Project({ id, back, splitList, terminal }: {
             aria-expanded={newTabOpen}
             aria-busy={creating}
             aria-label={t(creates ? "mobile.newTab.title" : "mobile.projectInbox.send")}
-            title={quickTarget ? t("mobile.project.fabQuick", { agent: quickLabel ?? "" }) : t(creates ? "mobile.project.newTabTitle" : "mobile.projectInbox.send")}
+            title={quickTitle}
           ><PlusIcon size="1em" /><span>{t(creates ? "mobile.newTab.title" : "mobile.projectInbox.send")}</span></button>}
         </>}
         {/* What this project has besides its tabs — the agent's files (the
@@ -1052,7 +1063,7 @@ export function Project({ id, back, splitList, terminal }: {
       aria-expanded={newTabOpen}
       aria-busy={creating}
       aria-label={t(creates ? "mobile.newTab.title" : "mobile.projectInbox.send")}
-      title={quickTarget ? t("mobile.project.fabQuick", { agent: quickLabel ?? "" }) : t(creates ? "mobile.project.newTabTitle" : "mobile.projectInbox.send")}
+      title={quickTitle}
     ><span aria-hidden="true" className="fab-plus"><PlusIcon size="1em" /></span>{(isUntested("mobile.project.fab") || (quickTarget && isUntested("mobile.project.fabQuick"))) && <span className="untested" aria-hidden="true">{t("mobile.newTab.untested")}</span>}</button>}
     {moreTab && <OptionSheet
       title={moreTab.label}
@@ -1074,6 +1085,9 @@ export function Project({ id, back, splitList, terminal }: {
       agentsOnly={createVerdict === "agents"}
       remoteOnly={remoteOnly}
       sendsFile={!folderless}
+      places={detail.project.places}
+      placesHidden={detail.project.places_hidden}
+      initialPlace={quickPlace?.id}
       defaultTarget={quickTarget?.key}
       defaultLabel={quickLabel}
       onDefault={remoteOnly ? undefined : (key, label) => { writeNewTabAgent(key, label); setStarredAgent(key); setStarredLabel(label); }}

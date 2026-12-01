@@ -643,10 +643,25 @@ pub fn submit_with_undo(
     send_back: bool,
     undo: Result<UndoTarget, NoUndo>,
 ) -> Result<Submitted, MarkupError> {
+    submit_in(root, root, source, request, send_back, undo)
+}
+
+/// [`submit_with_undo`] where the drop box is not `root`: a box tab started in a
+/// member's root has its inbox there (`host::drop_box`), while the source (an
+/// outbox leaf) is the box folder's `root`. The layers the phone uploaded are
+/// looked for in `inbox_root`, and the marked copy is written to it.
+pub fn submit_in(
+    root: &Path,
+    inbox_root: &Path,
+    source: &ResolvedSource,
+    request: &MarkupRequest,
+    send_back: bool,
+    undo: Result<UndoTarget, NoUndo>,
+) -> Result<Submitted, MarkupError> {
     speakable(source)?;
-    layers_present(root, request)?;
+    layers_present(inbox_root, request)?;
     let (bytes, kind) = read_source(root, source)?;
-    bake_and_prompt(root, source, request, send_back, bytes, kind, undo)
+    bake_and_prompt(root, inbox_root, source, request, send_back, bytes, kind, undo)
 }
 
 /// The path goes into a prompt sent as the user's own words: a project file
@@ -692,6 +707,7 @@ fn read_source(root: &Path, source: &ResolvedSource) -> Result<(Vec<u8>, &'stati
 /// PDF's marked copy into the inbox, the prompt.
 fn bake_and_prompt(
     root: &Path,
+    inbox_root: &Path,
     source: &ResolvedSource,
     request: &MarkupRequest,
     send_back: bool,
@@ -717,7 +733,7 @@ fn bake_and_prompt(
         let baked = std::panic::catch_unwind(move || markup_pdf::bake(&source_bytes, &pages))
             .unwrap_or(Err(markup_pdf::BakeError::Unreadable));
         match baked {
-            Ok(copy) => match inbox::store(root, &format!("{}-marked.pdf", source.stem()), &copy) {
+            Ok(copy) => match inbox::store(inbox_root, &format!("{}-marked.pdf", source.stem()), &copy) {
                 Ok(stored) => (Some(stored.reference), None),
                 Err(inbox::InboxError::TooLarge) => (None, Some("the marked copy is larger than 24 MB")),
                 Err(inbox::InboxError::Full) => (None, Some("the project's inbox is full")),
@@ -993,7 +1009,7 @@ pub fn submit_local_with_undo(
         request.picture = Some(inbox::store(root, &format!("{stem}-marked.png"), png).map_err(MarkupError::Inbox)?.reference);
     }
     layers_present(root, &request)?;
-    bake_and_prompt(root, &source, &request, false, bytes, kind, undo.target)
+    bake_and_prompt(root, root, &source, &request, false, bytes, kind, undo.target)
 }
 
 /// What the prompt is built from.
@@ -2031,6 +2047,27 @@ mod tests {
             }
             assert!(git.args(args).current_dir(root).output().unwrap().status.success(), "git {args:?}");
         }
+    }
+
+    /// A box tab started in a member's root: the source is the box folder's
+    /// outbox, the layers the phone uploaded and the marked copy are the tab's
+    /// own drop box (`submit_in`), never the box folder's inbox.
+    #[test]
+    fn a_submit_in_a_members_drop_box_reads_the_outbox_of_the_box_and_writes_the_members_inbox() {
+        let boxed = project();
+        let member = project();
+        let (boxed, member) = (boxed.path().canonicalize().unwrap(), member.path().canonicalize().unwrap());
+        fs::create_dir_all(boxed.join(outbox::OUTBOX_DIR)).unwrap();
+        fs::write(boxed.join(outbox::OUTBOX_DIR).join("paper.pdf"), markup_pdf::tests::classic_pdf(&[0], false)).unwrap();
+        let p1 = layer(&member, "a-p1-layer.png");
+        let req = request(MarkupSource::Outbox("paper.pdf".into()), vec![page(1, &p1)]);
+        let source = ResolvedSource::Outbox("paper.pdf".into());
+        // Looked for in the box folder's inbox, the layer is missing.
+        assert_eq!(submit(&boxed, &source, &req, true).unwrap_err(), MarkupError::LayerMissing);
+        let done = submit_in(&boxed, &member, &source, &req, true, Err(NoUndo::Failed)).unwrap();
+        let marked = done.marked.expect("a marked copy");
+        assert!(member.join(&marked).is_file(), "the marked copy is in the member's inbox");
+        assert!(!boxed.join(&marked).exists(), "and not in the box folder's");
     }
 
     #[test]

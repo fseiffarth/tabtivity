@@ -449,7 +449,12 @@ describe("the agent pane's Reader", () => {
       act(() => noteSentPrompt("st-1", "queued follow-up"));
       await act(async () => fireEvent.click(within(host).getByRole("button", { name: action })));
       await waitFor(() => expect(queue).toEqual([]));
-      if (action === "Send now") await waitFor(() => expect(written).toContain("\r"));
+      if (action === "Send now") {
+        // Typed into the running turn: an Esc would kill its command.
+        await waitFor(() => expect(written).toContain("\r"));
+        expect(written).toContain("queued follow-up");
+        expect(written).not.toContain("\u001b");
+      }
       else await waitFor(() => expect((host.querySelector("textarea") as HTMLTextAreaElement).value).toBe("queued follow-up"));
       expect(box).toBe("");
     } finally {
