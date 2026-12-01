@@ -440,6 +440,10 @@ They are appended, so the file before stays as it was; a PDF that changed since
 you opened it is refused, and you reload it first. The phone shows saved notes
 as icons only; their words show on the desktop.
 
+**Black out.** Any PDF in the reader offers **Black out**, with no switch: mark
+words or boxes, then **Make copy** makes a new PDF without them, to share, save
+or add to the project's folder (`pdf-and-markup`). The PDF itself is unchanged.
+
 ### Upload here
 
 Switch on **Phone may add files to projects** under **Project files on the

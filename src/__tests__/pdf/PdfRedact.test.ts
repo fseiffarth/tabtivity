@@ -10,7 +10,7 @@
  * what these assert is the document surgery, not the pixels.
  */
 import { describe, it, expect } from "vitest";
-import { PDFDocument, PDFArray, PDFRawStream, StandardFonts, decodePDFRawStream } from "pdf-lib";
+import { PDFDocument, PDFArray, PDFName, PDFRawStream, StandardFonts, decodePDFRawStream } from "pdf-lib";
 import { buildPdf, type PdfSources, type PageRasterizer } from "../../components/embed/pdf/pdfDoc";
 import {
   SELF,
@@ -234,6 +234,18 @@ async function pageContentText(bytes: Uint8Array): Promise<string[]> {
 const documentContains = async (bytes: Uint8Array, needle: string) =>
   (await pageContentText(bytes)).some((text) => text.includes(needle));
 
+/** Is the string in ANY stream of the file, whether or not a page still shows it? */
+async function anyStreamContains(bytes: Uint8Array, needle: string): Promise<boolean> {
+  const doc = await PDFDocument.load(bytes);
+  const hex = [...needle].map((c) => c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")).join("");
+  return doc.context.enumerateIndirectObjects().some(([, object]) => {
+    if (!(object instanceof PDFRawStream)) return false;
+    if (object.dict.get(PDFName.of("Subtype")) === PDFName.of("Image")) return false;
+    const text = new TextDecoder("latin1").decode(decodePDFRawStream(object).decode());
+    return text.includes(needle) || text.toUpperCase().includes(hex);
+  });
+}
+
 const sourcesOf = (bytes: Uint8Array): PdfSources =>
   new Map([[SELF, { bytes, doc: undefined as never }]]);
 
@@ -261,6 +273,47 @@ describe("burning blackouts into the saved file", () => {
     const [flattened] = await pageContentText(out);
     expect(flattened).toContain("Do");
     expect(flattened).not.toContain("Tj");
+  });
+
+  it("leaves no copy of a marked page behind a link from another page", async () => {
+    // pdf-lib copies whatever a copied page reaches, and an explicit destination
+    // names its page object: a contents page brought the whole blacked-out page in
+    // with it, outside the page tree but in the bytes.
+    const doc = await PDFDocument.load(await makeTextPdf(["CONTENTS", "SECRETWORD"]));
+    const [contents, secret] = doc.getPages();
+    const link = doc.context.register(
+      doc.context.obj({ Type: "Annot", Subtype: "Link", Rect: [0, 0, 50, 20], Dest: [secret.ref, "Fit"] }),
+    );
+    contents.node.set(PDFName.of("Annots"), doc.context.obj([link]));
+    const bytes = await doc.save();
+    const pages = initialPages(2);
+    expect(await anyStreamContains(await buildPdf(pages, sourcesOf(bytes)), "SECRETWORD")).toBe(true);
+
+    const marked = addMark(pages, pages[1].id, { x: 10, y: 180, w: 180, h: 40 });
+    const out = await buildPdf(marked, sourcesOf(bytes), { rasterize: stubRasterizer() });
+    expect(await anyStreamContains(out, "SECRETWORD")).toBe(false);
+    expect(await documentContains(out, "CONTENTS")).toBe(true);
+  });
+
+  it("leaves out what only a marked page drew from resources the pages share", async () => {
+    const doc = await PDFDocument.load(await makeTextPdf(["FIRST", "SECOND"]));
+    const form = (word: string) =>
+      doc.context.register(
+        doc.context.stream(`BT (${word}) Tj ET`, { Type: "XObject", Subtype: "Form", BBox: [0, 0, 10, 10] }),
+      );
+    const shared = doc.context.register(
+      doc.context.obj({ XObject: { FmA: form("OPENFORM"), FmB: form("SECRETFORM") } }),
+    );
+    doc.getPages().forEach((page, i) => {
+      page.node.set(PDFName.of("Resources"), shared);
+      page.node.set(PDFName.of("Contents"), doc.context.register(doc.context.stream(i === 0 ? "/FmA Do" : "/FmB Do")));
+    });
+    const bytes = await doc.save();
+    const pages = initialPages(2);
+    const marked = addMark(pages, pages[1].id, { x: 0, y: 0, w: 50, h: 50 });
+    const out = await buildPdf(marked, sourcesOf(bytes), { rasterize: stubRasterizer() });
+    expect(await anyStreamContains(out, "SECRETFORM")).toBe(false);
+    expect(await anyStreamContains(out, "OPENFORM")).toBe(true);
   });
 
   it("flattens only the pages that carry a mark", async () => {

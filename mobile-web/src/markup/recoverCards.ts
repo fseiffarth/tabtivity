@@ -10,7 +10,7 @@
  */
 import { listOutbox, lookUpFileRow, lookUpProjectFile, sentName } from "../api";
 import { findFileTab, isMarkupTab, keepMarkupTab, MARKED_TABS_CAP, readFileTabs, restoreMarkupTabs, type FileTab } from "../filesPlace";
-import { layerKeys, REMARKS_KEY } from "./store";
+import { layerKeys, REDACT_KEY, REMARKS_KEY } from "./store";
 
 /** A layer key's file: a project file's folders and name, or an outbox leaf. */
 type KeyedFile = { from: "files"; folders: string[]; name: string } | { from: "outbox"; name: string };
@@ -19,10 +19,10 @@ type KeyedFile = { from: "files"; folders: string[]; name: string } | { from: "o
  * asked about again on every visit to the project. */
 const missing = new Set<string>();
 
-/** The file `key` (`layerKey`) is the layer of, `null` for Annotate's layer
- * or a key of another shape. */
+/** The file `key` (`layerKey`) is the layer of, `null` for Annotate's or
+ * Black out's layer or a key of another shape. */
 export function keyedFile(projectId: string, key: string): KeyedFile | null {
-  if (key.endsWith(REMARKS_KEY)) return null;
+  if (key.endsWith(REMARKS_KEY) || key.endsWith(REDACT_KEY)) return null;
   const rest = key.startsWith(`${projectId}:`) ? key.slice(projectId.length + 1) : null;
   if (rest?.startsWith("outbox:")) {
     const name = rest.slice("outbox:".length);

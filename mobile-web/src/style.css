@@ -2165,6 +2165,8 @@ span.files-close { background:transparent; }
 .markup-page-picture, .markup-page-layer { position:absolute; inset:0; width:100%; height:100%; }
 .markup-page-layer { touch-action:inherit; }
 .markup-page-note { position:absolute; inset:0; display:grid; place-items:center; color:#5d6478; font-size:.8rem; }
+/* Black out: an area as the copy will have it. The layer above takes the pointers. */
+.markup-redact { position:absolute; background:#000; pointer-events:none; }
 /* In the viewport and one pixel big, but invisible: a browser throttles the
    timers and animation frames of a frame that is hidden or has no size. */
 .markup-frame { position:fixed; left:0; top:0; width:1px; height:1px; border:0; opacity:0; pointer-events:none; }

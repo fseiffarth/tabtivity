@@ -1116,6 +1116,20 @@ default-app resolution), `src/types/index.ts`, `README.md`.*
       them onto the rasters it prints, and a page dragged into another viewer or
       window is exported *burned in* — a mark that travelled as an editable
       overlay would arrive as a page whose text is still there under a box.
+    - **A page reached through another leaves too** (2026-12-01): a link to a
+      blacked-out page, or a resource dict all pages share, used to carry its text
+      into the saved file (`lib/viewers/pdfScrub.ts`).
+    - **On the phone** (2026-12-01, `mobile.redact`): **Black out** in the PDF
+      reader makes a copy without the marked parts (`docs/context/phone_markup.md`).
+      Run in headless Firefox under the frame's policy, never on a phone.
+      - [ ] 🖐️ Manual test — phone, a project PDF: **Black out**, drag across words
+        and draw a box, erase one, close and reopen (the areas are still there),
+        **Make copy**, then Share, Save and **Add to folder**; on the desktop the
+        copy's marked page has no selectable text and the original is unchanged.
+        - [ ] ✅ Works on iPad / iPhone (Home Screen)
+        - [ ] ❌ Doesn't work on iPad / iPhone (Home Screen)
+        - [ ] ✅ Works on Android Chrome
+        - [ ] ❌ Doesn't work on Android Chrome
     - Tested in `src/__tests__/pdf/PdfRedact.test.ts` — including end to end through
       pdf-lib: a real PDF with real text is marked, saved, and its decoded content
       streams are searched for the word that was supposed to be destroyed.

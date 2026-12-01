@@ -39,6 +39,12 @@ all other text on those pages — is gone from the file. Pages you did not
 mark keep their text. Marks follow their page if you reorder it and can be
 undone until you confirm **Black out and save**.
 
+On the phone, **Black out** in a PDF's reader works the same way, but never
+changes the PDF: drag across words or draw boxes, then **Make copy** gives
+`<name>-redacted.pdf`, with the marked pages as images and no metadata. Share
+or save it, or use **Add to folder** where the desktop lets the phone add files
+to the project. An encrypted PDF cannot be blacked out on the phone.
+
 ## Printing
 
 **Print** (or Ctrl+P) opens a preview with the copy count and the document's
