@@ -2150,6 +2150,26 @@ permission prompts say which approvals last across a resume (the captured
 option labels did not change). Real sign-in, model pickers and a model's own
 output were not exercised.
 
+Re-checked **1.0.118** (2026-12-01, `npm pack @github/copilot-linux-x64`,
+beside 1.0.117, offline against the stub, `scripts/verify-cli/copilot/round.sh`,
+one version after the other): all 13 `copilot-events-probe.py` checks pass on
+both; `chat_send.py` (all five word for word), `hooks.py events` and `turn` (12
+checks) and `remote_store.py` (every case) print the same with ids and times
+masked. `turn` misses `working` in most steps on both when the machine is idle
+(the 0.3 s sampling), so its nested-run check, which began at `working`, tested
+nothing there; it now begins at `working` or the approval's `decision` and
+fails when neither showed. `--help` is unchanged. The frame replay reads the
+same options and decision lamp. The transcript now folds tool calls into one
+row by default (`timelineExpansion`, Ctrl+O): a running shell call shows its
+description (`◉ nested`) where 1.0.117 drew the command under it, so the
+context above a dialog loses that line; the approval box still holds the whole
+command. The runtime names `authTokens`, `lastLoggedInUser` and
+`storeTokenPlaintext` in as many files. Changelog items near what Tabtivity
+reads, not exercised: startup prompts are no longer submitted twice; a history
+repair of a session another process holds open loses less; parallel tool calls
+no longer hang on resume. Real sign-in, model pickers and a model's own output
+were not exercised.
+
 The `tabtivity-send` hint (`services/agent_hint.rs`, 2026-10-01) leans on each
 CLI's session-start context channel; re-check it on update. Gemini, Qwen,
 Auggie, CodeBuddy: `settings.json` `hooks.SessionStart[].hooks[]`, stdout JSON
@@ -3203,6 +3223,29 @@ a cross-folder Sessions browser, `/cd` to
 move a conversation, and editable scheduled loops. Bare `--resume` opens
 the browser. Tabtivity's per-tab restore supplies the explicit ID.
 [Vibe release notes](https://github.com/mistralai/mistral-vibe/releases/tag/v3.1.5)
+
+**Vibe 3.2.0 (2026-12-01, Linux, offline beside 3.1.5 in two venvs).**
+`resume.py` 11/11 on both; `turn_hooks.py` and `apierr` fire the same hooks per
+step (`pre_agent` gains `input_kind`, unread). `--help` is unchanged. The frame
+replay reads the same; the footer adds `← sessions ·` before the folder on an
+empty box, where `←` opens the Sessions page. `unified/<id>/CURRENT` stays; the
+store gains `meta.json`, `listing-summary.json` and `.vibe-meta-*.lock` beside
+it, and `VIBE_HOME` gains `auth_mechanism.json` (API key or OIDC; a home without
+it infers API key from `.env`) and `plugin-data/`. A start writes nothing into
+`config.toml` or `hooks.toml`, and no Vibe process outlives the window. The
+shared OIDC path is still behind `VIBE_CLI_OIDC_ENABLED`.
+One old bug fixed: a Vibe whose `cache.toml` knows a newer release opens on "A
+new Vibe release is available", "Update now" selected, ahead of `--resume` too,
+so a restored tab's first prompt landed in that dialog (3.1.5 failed 8 of
+`resume.py`'s 11 checks on it). A fenced Vibe now gets
+`VIBE_ENABLE_UPDATE_CHECKS=false` (`agent_install::autoupdate_off`). The dialog
+reads `enableUpdateChecks` from the last session's `ui_startup_config.json`, so
+the variable holds from the second start with it on: an already outdated home
+shows it until one start gets past it. `VIBE_ENABLE_AUTO_UPDATE=false` and
+`enable_update_checks = false` in `config.toml` did not stop it on 3.1.5. Not
+covered: an unfenced Vibe (Windows, the Host session), a remote or container
+one. Not exercised: a real sign-in, Mistral's own models, plugins.
+[Vibe release notes](https://github.com/mistralai/mistral-vibe/releases/tag/v3.2.0)
 
 Cursor's checks are in its own section above (2026.11.22: `--continue`,
 `--resume <id>`, the chat store, the hook). Aider 0.86.2 (latest) needs

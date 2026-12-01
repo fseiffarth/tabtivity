@@ -74,10 +74,10 @@ const FRONTEND_VERIFIED: Readonly<Record<string, string>> = {
   codex: "0.172.0",
   opencode: "2.4.3",
   antigravity: "1.5.21",
-  copilot: "1.0.117",
+  copilot: "1.0.118",
   muse: "1.4.25",
   "cursor-agent": "2026.12.01-2cce722",
-  vibe: "3.1.5",
+  vibe: "3.2.0",
 };
 
 interface AgentVersionNoticeStore {

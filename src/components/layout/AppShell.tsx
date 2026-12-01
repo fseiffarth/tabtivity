@@ -1580,8 +1580,8 @@ export function AppShell() {
       <RootOverlayHost />
       {/* The dialogs a gesture in the console window's Machines view raises —
           the host-key prompt, the HPC guard, the Remote machines manager, the
-          machine monitor, the HPC pipeline wizard (the connect dialog portals
-          to <body> and is on top anyway). All `.modal-backdrop`s at one z-index
+          machine monitor, the HPC pipeline wizard (the connect dialog and the
+          host-key prompt portal to <body>, elevated, and are on top anyway). All `.modal-backdrop`s at one z-index
           with DOM order the tie-break, so they sit AFTER the window: the
           Machines, Models and Agents views are the window's now, and a prompt
           raised from one has to land on top of it. They are here and not at

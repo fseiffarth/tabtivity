@@ -1192,6 +1192,7 @@ export const UNTESTED = {
   // --- monitoring — System monitor ----------------------------------
   "systemMonitorPane.1": { area: "monitoring", what: "SystemMonitorPane · Logged in" },
   "systemMonitorPane.2": { area: "monitoring", what: "SystemMonitorPane · By user" },
+  "systemMonitorPane.connect": { area: "monitoring", what: "SystemMonitorPane · Connect button while the machine is off (a machine from the Machines menu logs in here, with the password or Log in in terminal after a failed login; a project's host opens Remote machines)" },
 
   // --- printing — Print manager -------------------------------------
   "printing.title": { area: "printing", what: "PrintManagerPane · Print Manager" },

@@ -163,7 +163,7 @@ const VERIFIED: &[Verified] = &[
     },
     Verified {
         agent: "copilot",
-        version: "1.0.117",
+        version: "1.0.118",
         surface: "§1.5 — -p/--session-id/--continue, session-state store, authTokens login layout",
     },
     Verified {
@@ -178,7 +178,7 @@ const VERIFIED: &[Verified] = &[
     },
     Verified {
         agent: "vibe",
-        version: "3.1.5",
+        version: "3.2.0",
         surface: "§1.5 — hooks.toml session hooks, --resume <id> and the unified store, VIBE_ACTIVE_MODEL, .vibe/AGENTS.md",
     },
 ];

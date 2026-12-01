@@ -71,7 +71,7 @@ def main():
     with open(os.path.join(vibe, "hooks.toml"), "w") as f:
         for t in hook_types(binp, home):
             f.write(f'[[hooks]]\nname = "dump-{t}"\ntype = "{t}"\ncommand = "{hook}"\ntimeout = 10.0\n\n')
-    env = common.scratch_env(home, {"VIBE_HOME": vibe, "PATH": os.environ.get("PATH", "/usr/bin:/bin")})
+    env = common.scratch_env(home, {"VIBE_HOME": vibe, "VIBE_ENABLE_UPDATE_CHECKS": "false", "PATH": os.environ.get("PATH", "/usr/bin:/bin")})
     stub = common.start_stub("stub_openai.py", port, os.path.join(out, "stub.jsonl"))
     t = common.Tui(out, [binp], work, env, size=(110, 36))
 
