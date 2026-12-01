@@ -499,7 +499,9 @@ function storageKey(kind: PrintKind): string {
  * The page *selection* is deliberately not restored: a range like "2-3" belongs
  * to the document it was typed for, and silently re-applying it to the next file
  * would drop pages the user never chose to drop. Nor is the copy count — ten
- * handouts of one agenda must not become ten copies of the next PDF. Printer
+ * handouts of one agenda must not become ten copies of the next PDF. Nor is a
+ * booklet, with the two-sided setting it forced: it reorders and shrinks the
+ * pages, so it is asked for per job. Printer
  * settings (paper, margins, scale…) do carry over, which is what a printer
  * dialog does.
  */
@@ -513,7 +515,14 @@ export function loadPrintOptions(kind: PrintKind = "flow"): PrintOptions {
       return { ...defaults };
     }
   })();
-  return { ...stored, pages: defaults.pages, range: defaults.range, copies: defaults.copies };
+  return {
+    ...stored,
+    pages: defaults.pages,
+    range: defaults.range,
+    copies: defaults.copies,
+    booklet: false,
+    duplex: stored.booklet ? defaults.duplex : stored.duplex,
+  };
 }
 
 export function savePrintOptions(opts: PrintOptions, kind: PrintKind = "flow"): void {
@@ -928,7 +937,13 @@ export function printDocument(
       // Imposition is page arithmetic: a flowing document has no pages to impose.
       if (!paged && (opts.booklet || opts.nup !== 1)) opts = { ...opts, booklet: false, nup: 1 };
       // An agent's request presets its own options: never the user's defaults.
-      if (!approval) savePrintOptions(opts, kind);
+      // Nor is a booklet's forced two-sided setting: the one it displaced is kept.
+      if (!approval) {
+        savePrintOptions(
+          opts.booklet ? { ...opts, booklet: false, duplex: duplexBeforeBooklet ?? "none" } : opts,
+          kind,
+        );
+      }
       // Two-sided printing is handed to the native dialog, so it exists where
       // that dialog can be preset to it (Linux; `nativePresets`); the preview's
       // own print dialog takes no such request, nor do Windows' and macOS's.

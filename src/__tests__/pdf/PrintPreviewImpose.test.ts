@@ -90,6 +90,20 @@ describe("printDocument under imposition", () => {
     expect(select("Two-sided").querySelector("select")!.value).toBe("none");
   });
 
+  it("opens the next job without the booklet, on the two-sided setting it displaced", async () => {
+    await open(5, async () => "sent");
+    choose("Two-sided", "long");
+    const bookletBox = select("Booklet").querySelector("input")!;
+    bookletBox.checked = true;
+    bookletBox.dispatchEvent(new Event("change"));
+    expect(select("Two-sided").querySelector("select")!.value).toBe("short");
+    document.querySelectorAll(".print-preview-backdrop").forEach((el) => el.remove());
+    const { doc } = await open(5, async () => "sent");
+    expect(sheets(doc)).toEqual([]);
+    expect(select("Booklet").querySelector("input")!.checked).toBe(false);
+    expect(select("Two-sided").querySelector("select")!.value).toBe("long");
+  });
+
   it("repeats the imposed sheets per copy", async () => {
     const { doc } = await open(3);
     choose("Pages per sheet", "2");
