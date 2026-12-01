@@ -242,6 +242,61 @@ fn parse_refs_reads_sha_and_short_name() {
     assert_eq!(refs[1].name, "feature/x");
 }
 
+/// Gap 123: what a host prints where a sha belongs is an object name or the line is
+/// dropped — it would be an option of local `rev-list` and `bundle create`.
+#[test]
+fn a_ref_line_whose_sha_is_an_option_yields_no_entry() {
+    for sha in ["--output=x", "--not", "--reflog", "--pretty=format:--not%n--reflog", "HEAD", "main", "ab..cd", "^ab", "-a"] {
+        assert!(parse_refs(&format!("{sha} y\n")).is_empty(), "{sha}");
+        let block = format!("repo{RS}main\n{RS}{sha}\n{RS}{sha} y\n{RS}{sha} v1\n{RS}{RS}{RS}");
+        let snap = parse_probe_block(&block).expect("parses");
+        assert!(snap.branches.is_empty() && snap.tags.is_empty(), "{sha}");
+        assert_eq!(snap.head, Some(HeadRef::Unborn), "{sha}");
+        assert!(!bundle_create_args("/b", &["--branches"], &[sha.to_string()]).iter().any(|a| a == sha || a == "--not"), "{sha}");
+    }
+    assert_eq!(parse_refs("--output=x y\nabc123 main\n").len(), 1);
+}
+
+/// Gap 123 against real git: `known_shas` neither writes the file an option names
+/// nor echoes an option back for the bundle.
+#[test]
+fn known_shas_never_hands_git_an_option() {
+    if !git_available() {
+        eprintln!("git not on PATH — skipping known_shas_never_hands_git_an_option");
+        return;
+    }
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let dir = tmp.path().join("repo");
+    std::fs::create_dir(&dir).unwrap();
+    let peer = Peer::Local(dir.clone());
+    for args in [&["init", "-q", "."][..], &["config", "user.email", "t@example.invalid"], &["config", "user.name", "t"]] {
+        assert!(peer.run(args).expect("git").status.success(), "{args:?}");
+    }
+    std::fs::write(dir.join("a.txt"), b"a").unwrap();
+    assert!(peer.run(&["add", "a.txt"]).expect("git").status.success());
+    assert!(peer.run(&["commit", "-qm", "init"]).expect("git").status.success());
+    let head = peer.answer(&["rev-parse", "HEAD"]).expect("head");
+
+    let kept = tmp.path().join("kept.txt");
+    let missing = tmp.path().join("missing.txt");
+    std::fs::write(&kept, b"mine").unwrap();
+    let hostile: Vec<String> = vec![
+        format!("--output={}", kept.display()),
+        format!("--output={}", missing.display()),
+        "--pretty=format:--not%n--reflog".into(),
+        "--not".into(),
+        "--reflog".into(),
+        head.clone(),
+    ];
+    assert_eq!(known_shas(&peer, &hostile), vec![head]);
+    assert_eq!(std::fs::read(&kept).unwrap(), b"mine");
+    assert!(!missing.exists());
+    // Nothing but options: no git run at all.
+    assert!(known_shas(&peer, &hostile[..5]).is_empty());
+    // `known_shas` is guarded by itself, not only by `parse_refs`.
+    assert_eq!(std::fs::read(&kept).unwrap(), b"mine");
+}
+
 #[test]
 fn parse_head_branch_detached_unborn() {
     assert_eq!(
@@ -284,7 +339,7 @@ fn decide_truth_table() {
 
 #[test]
 fn bundle_create_args_shape_never_all() {
-    let excl = vec!["r1".to_string(), "r2".to_string()];
+    let excl = vec!["a1".to_string(), "--reflog".to_string(), "b2".to_string()];
     let args = bundle_create_args("/tmp/b.bundle", &["--branches", "--tags"], &excl);
     assert_eq!(&args[..3], &["bundle", "create", "/tmp/b.bundle"]);
     assert!(args.iter().any(|a| a == "--branches"));
@@ -292,8 +347,9 @@ fn bundle_create_args_shape_never_all() {
     assert!(args.iter().any(|a| a == "--not"));
     assert!(
         args.iter().position(|a| a == "--not").unwrap()
-            < args.iter().position(|a| a == "r1").unwrap()
+            < args.iter().position(|a| a == "a1").unwrap()
     );
+    assert!(!args.iter().any(|a| a == "--reflog"), "an exclude is an object name or nothing");
     // Guardrail: never `--all` (could pull odd refs), and no config/hook words.
     assert!(!args.iter().any(|a| a == "--all"));
     assert!(!args
@@ -1111,7 +1167,7 @@ fn disconnected_state_keeps_heads_and_drops_the_early_out() {
 #[test]
 fn parse_probe_block_round_trips_a_synthesized_block() {
     let block = format!(
-        "repo{RS}main\n{RS}abc123\n{RS}abc123 main\ndef456 feat\n{RS}t1t1 v1.0\n{RS} M src/a.rs\n?? new\n{RS}Fix the thing\n"
+        "repo{RS}main\n{RS}abc123\n{RS}abc123 main\ndef456 feat\n{RS}e1e1 v1.0\n{RS} M src/a.rs\n?? new\n{RS}Fix the thing\n"
     );
     let s = parse_probe_block(&block).expect("parses");
     assert!(s.is_repo && !s.probe_error);
@@ -1128,7 +1184,7 @@ fn parse_probe_block_round_trips_a_synthesized_block() {
         s.tags,
         vec![RefEntry {
             name: "v1.0".into(),
-            sha: "t1t1".into()
+            sha: "e1e1".into()
         }]
     );
     assert!(

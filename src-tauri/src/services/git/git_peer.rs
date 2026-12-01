@@ -348,12 +348,16 @@ pub(crate) fn hardened_remote_script(script: &str) -> String {
 /// An annotated tag's object sha resolves to the commit it points at rather than being
 /// echoed verbatim, so it drops out of the result. That only forfeits a delta hint (a
 /// bigger bundle), never correctness — which is the safe direction for the caller.
+///
+/// Only object names are asked about: a host printed these, and `rev-list` would
+/// read anything else as an option (`--output=<path>` truncates a file here).
 pub(crate) fn known_shas(peer: &Peer, shas: &[String]) -> Vec<String> {
-    if shas.is_empty() {
+    let mut args = vec!["rev-list", "--no-walk", "--ignore-missing"];
+    let verb = args.len();
+    args.extend(shas.iter().map(String::as_str).filter(|s| is_hex_sha(s)));
+    if args.len() == verb {
         return Vec::new();
     }
-    let mut args = vec!["rev-list", "--no-walk", "--ignore-missing"];
-    args.extend(shas.iter().map(String::as_str));
     let Ok(out) = peer.run(&args) else {
         return Vec::new();
     };
@@ -365,20 +369,23 @@ pub(crate) fn known_shas(peer: &Peer, shas: &[String]) -> Vec<String> {
         .map(|l| l.trim().to_string())
         .filter(|l| !l.is_empty())
         .collect();
-    shas.iter().filter(|s| have.contains(*s)).cloned().collect()
+    shas.iter().filter(|s| is_hex_sha(s) && have.contains(*s)).cloned().collect()
 }
 
 // ── Pure parsers (unit-tested; zero I/O) ────────────────────────────────────
 
 /// Parse `git for-each-ref --format='%(objectname) %(refname:short)'` output into
-/// `(short-name, sha)` entries. Blank/short lines are skipped.
+/// `(short-name, sha)` entries. Blank/short lines are skipped, and so is a line whose
+/// first word is not an object name: the host prints it, and a sha becomes an argument
+/// of local git (gap 123). Names are not screened: they only ever follow a `refs/…/`
+/// prefix, and one dropped here would go missing from the unpair preview's tips.
 pub fn parse_refs(stdout: &str) -> Vec<RefEntry> {
     stdout
         .lines()
         .filter_map(|line| {
             let (sha, name) = line.split_once(' ')?;
             let name = name.trim();
-            if sha.is_empty() || name.is_empty() {
+            if !is_hex_sha(sha) || name.is_empty() {
                 return None;
             }
             Some(RefEntry {
@@ -461,13 +468,15 @@ pub fn decide(
 /// `excludes` are shas the receiver already has, making a thin delta bundle. We
 /// **never** pass `--all` (which could rope in odd refs); the shape is asserted in
 /// tests, and a bundle inherently carries only objects + the named refs — so
-/// `config`/hooks/reflogs/remotes/stashes never travel.
+/// `config`/hooks/reflogs/remotes/stashes never travel. An exclude that is not an
+/// object name is dropped: `--not --reflog` would put them back in.
 pub fn bundle_create_args(path: &str, positives: &[&str], excludes: &[String]) -> Vec<String> {
     let mut v = vec!["bundle".to_string(), "create".to_string(), path.to_string()];
     v.extend(positives.iter().map(|s| s.to_string()));
+    let excludes: Vec<String> = excludes.iter().filter(|s| is_hex_sha(s)).cloned().collect();
     if !excludes.is_empty() {
         v.push("--not".to_string());
-        v.extend(excludes.iter().cloned());
+        v.extend(excludes);
     }
     v
 }
@@ -1010,8 +1019,8 @@ pub fn checked_out_branches(porcelain: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether a string is a plain hex object name — the guard that lets [`ancestry_script`]
-/// interpolate shas into a shell script at all.
+/// Whether a string is a plain hex object name — the guard in front of every sha a host
+/// printed, before it is an argument of local git or part of [`ancestry_script`].
 fn is_hex_sha(s: &str) -> bool {
     !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_hexdigit())
 }
