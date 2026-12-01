@@ -37,7 +37,7 @@ import {
   type SourceId,
 } from "../../../lib/viewers/pageModel";
 import { isHighlight } from "../../../lib/viewers/pdfNotes";
-import { fieldIndexOf, type FieldObjects, type FormValue } from "./formFields";
+import { fieldIndexOf, paintStoredValues, type FieldObjects, type FormValue } from "./formFields";
 import {
   HIGHLIGHT_DEFAULT_COLOR,
   highlightRectInPdfSpace,
@@ -336,6 +336,7 @@ export async function rasterizeRedactedPage(
   dpi = REDACT_DEFAULT_DPI,
 ): Promise<PageRaster> {
   const page = await src.doc.getPage(ref.page);
+  await paintStoredValues(src.doc, page);
   const rotation = (((page.rotate + ref.rot) % 360) + 360) % 360;
   const base = page.getViewport({ scale: 1, rotation });
   const wanted = dpi / 72;

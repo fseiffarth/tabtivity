@@ -4,6 +4,7 @@ import type { PDFDocumentProxy } from "pdfjs-dist";
 import { usePaneVisible } from "../../../lib/files/fileAccess";
 import type { RedactRect } from "../../../lib/viewers/pageModel";
 import { ANNOT_MODE } from "./PdfPageCanvas";
+import { paintStoredValues } from "./formFields";
 
 /** Height in CSS px of a page rail thumbnail. The width follows the page's aspect. */
 const RAIL_THUMB_H = 96;
@@ -63,6 +64,8 @@ export function PdfThumb({
         // the finished file, and an unpainted thumbnail is the right face for now.
         return;
       }
+      if (cancelled) return;
+      await paintStoredValues(doc, p);
       if (cancelled) return;
       const rotation = (((p.rotate + rot) % 360) + 360) % 360;
       const base = p.getViewport({ scale: 1, rotation });

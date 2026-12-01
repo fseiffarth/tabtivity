@@ -22,6 +22,7 @@ import { destTopInBigPoints, loadPageLinks } from "../../components/embed/pdf/li
 import { loadPageNotes } from "../../components/embed/pdf/notes";
 import { pageTextItemBoxes, pageTextItemBoxesUnturned } from "../../components/embed/pdf/pageText";
 import { fingerprintPage, samePage } from "../../components/embed/pdf/pageFingerprint";
+import { paintStoredValues } from "../../components/embed/pdf/formFields";
 import { syncRectToViewport, viewportToSyncPoint, type SyncRect } from "../../lib/viewers/tex/tex";
 
 /**
@@ -457,6 +458,81 @@ describe("a form value in a non-embedded standard font", () => {
         const font = page.commonObjs.get(name) as { missingFile: boolean; data?: Uint8Array };
         expect(font.missingFile).toBe(false);
       }
+    } finally {
+      await doc.loadingTask.destroy();
+    }
+  });
+});
+
+/**
+ * A form filled by a program that set `/V` and left the empty form's appearance (or
+ * none): the sheet showed a blank field whose value appeared only in its editor
+ * (2026-11-30). `paintStoredValues` hands pdf.js the value so it draws it.
+ */
+describe("a form value its appearance does not draw", () => {
+  const formPdf = (ap: string, appearance = "q Q") =>
+    assemblePdf([
+      /* 1 */ "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R]" +
+        " /DR << /Font << /Helvetica 6 0 R >> >> >> >>",
+      /* 2 */ "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      /* 3 */ "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>",
+      /* 4 */ "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Name) /V (Alice) /F 4" +
+        ` /Rect [72 700 272 720] /DA (/Helvetica 10 Tf 0 g) ${ap} >>`,
+      /* 5 */ stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 200 20] /Resources << /Font << /Helvetica 6 0 R >> >>",
+        appearance,
+      ),
+      /* 6 */ "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    ]);
+
+  /** The page's shown text before and after, and what was put in the storage. */
+  const run = async (bytes: Uint8Array, typed?: string) => {
+    const doc = await loadPdf(bytes);
+    try {
+      const page = await doc.getPage(1);
+      const shown = async () => {
+        const ops = await page.getOperatorList({ annotationMode: pdfjs.AnnotationMode.ENABLE_STORAGE });
+        return ops.argsArray
+          .filter((_, i) => ops.fnArray[i] === pdfjs.OPS.showText)
+          .map((a) => (a[0] as { unicode?: string }[]).map((g) => g?.unicode ?? "").join(""))
+          .join("");
+      };
+      const before = await shown();
+      if (typed !== undefined) doc.annotationStorage.setValue("4R", { value: typed });
+      const summary = await paintStoredValues(doc, page);
+      return { before, after: await shown(), summary, size: doc.annotationStorage.size };
+    } finally {
+      await doc.loadingTask.destroy();
+    }
+  };
+
+  it.each([
+    ["an empty appearance", "/AP << /N 5 0 R >>"],
+    ["no appearance", ""],
+  ])("is drawn for %s", async (_, ap) => {
+    const r = await run(formPdf(ap));
+    expect(r.before).toBe("");
+    expect(r.after).toBe("Alice");
+    expect(r.summary).toContain("Alice");
+  });
+
+  it("leaves an appearance that draws text alone", async () => {
+    const r = await run(formPdf("/AP << /N 5 0 R >>", "/Tx BMC q BT /Helvetica 10 Tf 2 6 Td (A. B.) Tj ET Q EMC"));
+    expect(r.after).toBe("A. B.");
+    expect(r.summary).toBe("");
+    expect(r.size).toBe(0);
+  });
+
+  it("keeps what was typed before the sheet was read", async () => {
+    expect((await run(formPdf(""), "Bob")).after).toBe("Bob");
+  });
+
+  it("adds nothing to a save", async () => {
+    const bytes = formPdf("/AP << /N 5 0 R >>");
+    const doc = await loadPdf(bytes.slice());
+    try {
+      await paintStoredValues(doc, await doc.getPage(1));
+      expect((await doc.saveDocument()).length).toBe(bytes.length);
     } finally {
       await doc.loadingTask.destroy();
     }

@@ -3094,6 +3094,12 @@ default-app resolution), `src/types/index.ts`, `README.md`.*
   the bytes the document was opened from (a later save could drop earlier
   autosaved remarks). A rearranged save of a form PDF flattens the fields after a
   banner asks. Pills `pdfViewer.forms`, `pdfViewer.formFlatten`.
+  - [x] A value whose appearance is empty or missing (a script set `/V` only) is drawn
+    on the page, not just in the editor (2026-11-30, uncommitted; never live).
+    - [x] 🤖 Automated test (`src/__tests__/pdf/PdfjsContract.test.ts`)
+    - [ ] Still blank there: printing, the phone's PDF view, Present, the mail preview
+      and a rearranged save that flattens the fields (they use the file's appearance);
+      a drop-down with an empty (not missing) appearance.
   - [x] 🤖 Automated test (`src/__tests__/pdf/PdfForms.test.ts`)
   - [ ] 🖐️ Manual test — open a fillable PDF (a tax or visa form): fields are
     tinted, Fields toggles the tint. Type into a text field, Tab through a few,
