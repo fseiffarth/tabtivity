@@ -29,11 +29,17 @@ const FALLBACK_PX: Record<FileTreeColumn, number> = { name: 240, git: 110, mod: 
 export const MIN_COLUMN_PX = 48;
 export const MAX_COLUMN_PX = 800;
 
+/** Share of folder's minimum track in `file-tree.css`. */
+export const SHARE_MIN_PX = 120;
+
 /** Name never squeezes below this when the list is narrower than the widths
  *  ask for: the other columns are fixed, Share keeps its own minimum. */
 const NAME_FLOOR_PX = 120;
 
 const COLUMNS: FileTreeColumn[] = ["name", "git", "mod", "size"];
+
+/** Share of folder's track, the last one. */
+const SHARE_TRACK = 6;
 
 function clampWidth(px: number): number {
   return Math.round(Math.max(MIN_COLUMN_PX, Math.min(MAX_COLUMN_PX, px)));
@@ -104,15 +110,45 @@ export function columnWidthStyle(w: FileTreeColumnWidths): CSSProperties | undef
   return Object.keys(style).length ? (style as CSSProperties) : undefined;
 }
 
-/** The track's rendered width, read off the header grid's computed columns. */
-function measureTrack(grip: HTMLElement, col: FileTreeColumn): number {
+interface MeasuredTracks {
+  widths: Record<FileTreeColumn, number>;
+  /** What Share can still give before it is at its minimum; negative when the
+   *  columns already ask for more than the list has. */
+  room: number;
+}
+
+/** The rendered widths, read off the header grid's computed columns. */
+function measureTracks(grip: HTMLElement): MeasuredTracks | null {
   const header = grip.closest<HTMLElement>(".file-cols");
-  if (header) {
-    const tracks = getComputedStyle(header).gridTemplateColumns.split(/\s+/);
-    const px = parseFloat(tracks[TRACK_INDEX[col]] ?? "");
-    if (Number.isFinite(px) && px > 0) return px;
+  if (!header) return null;
+  const cs = getComputedStyle(header);
+  const tracks = cs.gridTemplateColumns.split(/\s+/).map((v) => parseFloat(v));
+  if (tracks.length !== SHARE_TRACK + 1 || !tracks.every((px) => Number.isFinite(px))) return null;
+  const px = (v: string) => parseFloat(v) || 0;
+  const fixed = tracks.slice(0, SHARE_TRACK).reduce((a, b) => a + b, 0);
+  const avail =
+    header.clientWidth - px(cs.paddingLeft) - px(cs.paddingRight) - SHARE_TRACK * px(cs.columnGap);
+  const measured = {} as Record<FileTreeColumn, number>;
+  for (const col of COLUMNS) measured[col] = clampWidth(tracks[TRACK_INDEX[col]]);
+  return { widths: measured, room: Math.floor(avail - fixed - SHARE_MIN_PX) };
+}
+
+/** The widths a drag by `delta` gives. Growth comes out of Share, then out of
+ *  the columns right of the grip (nearest first), so a full list still lets a
+ *  column grow. Every column is pinned at its rendered width: a track left
+ *  flexible would take the space back and the grip would not follow. */
+function draggedWidths(start: MeasuredTracks, col: FileTreeColumn, delta: number): FileTreeColumnWidths {
+  const right = COLUMNS.slice(COLUMNS.indexOf(col) + 1);
+  const spare = right.reduce((sum, c) => sum + start.widths[c] - MIN_COLUMN_PX, 0);
+  const next = { ...start.widths };
+  next[col] = clampWidth(start.widths[col] + Math.min(delta, start.room + spare));
+  let take = Math.max(0, next[col] - start.widths[col] - start.room);
+  for (const c of right) {
+    const given = Math.min(take, start.widths[c] - MIN_COLUMN_PX);
+    next[c] = start.widths[c] - given;
+    take -= given;
   }
-  return widths[col] ?? FALLBACK_PX[col];
+  return next;
 }
 
 export function useFileTreeColumns() {
@@ -124,13 +160,18 @@ export function useFileTreeColumns() {
     e.stopPropagation();
     const grip = e.currentTarget;
     const startX = e.clientX;
-    const startW = measureTrack(grip, col);
+    const start = measureTracks(grip);
+    const base = widths;
+    const startW = base[col] ?? FALLBACK_PX[col];
     try { grip.setPointerCapture(e.pointerId); } catch { /* jsdom / lost pointer */ }
     grip.classList.add("dragging");
     let moved = false;
     const onMove = (ev: PointerEvent) => {
+      const delta = Math.round(ev.clientX - startX);
+      // A press that has not travelled yet pins nothing.
+      if (!moved && delta === 0) return;
       moved = true;
-      setWidths({ ...widths, [col]: clampWidth(startW + ev.clientX - startX) }, false);
+      setWidths(start ? draggedWidths(start, col, delta) : { ...base, [col]: clampWidth(startW + delta) }, false);
     };
     const onUp = () => {
       grip.removeEventListener("pointermove", onMove);

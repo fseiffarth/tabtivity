@@ -623,10 +623,12 @@
 
 /* The wide layout's tracks, shared by the header and every row. A column the
    user sized by hand (useFileTreeColumns) sets its --fc-* on the list root;
-   an unset one keeps its default. Share of folder always takes the rest. */
+   an unset one keeps its default, which gives a little near the 720 px switch
+   so the list never overflows. Share of folder always takes the rest (its
+   minimum is SHARE_MIN_PX there). */
 .file-tree {
   --file-cols-template: 16px 22px var(--fc-name, minmax(200px, 1.4fr))
-    var(--fc-git, 110px) var(--fc-mod, 150px) var(--fc-size, 76px) minmax(120px, 1fr);
+    var(--fc-git, minmax(80px, 110px)) var(--fc-mod, minmax(100px, 150px)) var(--fc-size, 76px) minmax(120px, 1fr);
 }
 
 @container file-list (min-width: 720px) {
