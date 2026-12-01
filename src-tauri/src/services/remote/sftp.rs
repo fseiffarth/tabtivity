@@ -209,7 +209,7 @@ async fn open_any(
             // the one failure OpenSSH cannot explain itself: `BatchMode=yes` means
             // it never asked for the passphrase, so all the user sees is
             // "Permission denied (publickey)". Say what actually happened.
-            Err((err, _)) => Err(
+            Err((err, ..)) => Err(
                 match crate::services::ssh_common::locked_key_hint_async(user, host, port).await {
                     Some(hint) => format!("{err}\n\n{hint}"),
                     None => err,
@@ -238,7 +238,14 @@ async fn open_any(
         let (cmd, askpass) = secret_cmd(kind, pw, &args)?;
         match spawn_sftp(cmd, askpass, Some(kind), what).await {
             Ok(session) => return Ok(session),
-            Err((explained, rejected_locally)) => {
+            Err((explained, raw, rejected_locally)) => {
+                // A key-only host: the password argv offers no key, so a password
+                // saved before the lockdown would shut a working key out for good.
+                if kind == SecretKind::Password
+                    && crate::services::ssh_common::key_only_refusal(&raw)
+                {
+                    return Box::pin(open_any(user, host, port, None, master)).await;
+                }
                 error = explained;
                 // The secret is definitively a wrong passphrase — trying it
                 // against the server would disclose it for nothing.
@@ -317,17 +324,17 @@ fn ssh_command(bin: &str) -> Command {
 /// Takes ownership of the askpass guard so the shim outlives authentication —
 /// which happens during `Sftp::new`, not at spawn.
 ///
-/// On failure returns `(explained, raw stderr)`: the explained form is what the
-/// user reads, while the raw text is what [`open_any`] inspects to decide whether
-/// another auth method is worth trying.
+/// On failure returns `(explained, raw stderr, rejected locally)`: the explained form
+/// is what the user reads, while the raw text and the flag are what [`open_any`]
+/// inspects to decide whether another auth method is worth trying.
 async fn spawn_sftp(
     mut cmd: Command,
     askpass: Option<crate::services::ssh_common::Askpass>,
     kind: Option<crate::services::ssh_common::SecretKind>,
     what: &str,
-) -> Result<(Sftp, Child), (String, bool)> {
-    let launch = |e: std::io::Error| (format!("failed to launch ssh for sftp: {e}"), false);
-    let missing = |s: &str| (s.to_string(), false);
+) -> Result<(Sftp, Child), (String, String, bool)> {
+    let launch = |e: std::io::Error| (format!("failed to launch ssh for sftp: {e}"), String::new(), false);
+    let missing = |s: &str| (s.to_string(), String::new(), false);
 
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -366,6 +373,7 @@ async fn spawn_sftp(
                      SFTP handshake within {}s",
                     HANDSHAKE_TIMEOUT.as_secs()
                 ),
+                String::new(),
                 false,
             ));
         }
@@ -391,7 +399,7 @@ async fn spawn_sftp(
             } else {
                 err
             };
-            Err((err, rejected))
+            Err((err, raw, rejected))
         }
     }
 }
@@ -426,7 +434,7 @@ pub async fn open_mux_session(args: Vec<String>) -> Result<(Sftp, Child), String
     cmd.args(&args).kill_on_drop(true);
     spawn_sftp(cmd, None, None, "sftp over the desktop's connection failed")
         .await
-        .map_err(|(error, _)| error)
+        .map_err(|(error, ..)| error)
 }
 
 /// Wait for the ssh child to exit after the `Sftp` client has been dropped, so we
