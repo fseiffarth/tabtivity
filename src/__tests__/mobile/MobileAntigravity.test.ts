@@ -150,6 +150,13 @@ describe(`${BRAND.display} Mobile — Antigravity's model and effort`, () => {
     expect(picker?.options[2]).toMatchObject({ label: "Gemini 3.6 Flash", description: "(current)" });
   });
 
+  it("keeps 1.5.20's context window out of the current model's name", () => {
+    for (const note of ["512K", "1M", "838.9K"]) {
+      const picker = readAntigravityPicker(lines(...PICKER.map((row) => row.replace("(current)", `(current · ${note})`))));
+      expect(picker?.options[2]).toMatchObject({ label: "Gemini 3.6 Flash", description: "(current)" });
+    }
+  });
+
   it("reads nothing where the heading is a line of output", () => {
     expect(readAntigravityPicker(lines(
       "Switch Model",

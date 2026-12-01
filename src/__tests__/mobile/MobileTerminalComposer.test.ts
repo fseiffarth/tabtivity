@@ -61,7 +61,7 @@ describe(`${BRAND.display} Mobile agent composer writes`, () => {
   it("closes OpenCode's @ picker with a space before the Enter", () => {
     // The picker takes the Enter, so the words stayed in the box (2.4.2).
     const words = "what is this @inbox/shot.png";
-    expect(agentInputWrites(words, true, "OpenCode")).toEqual([openCodeBoxReset(), `${PASTE_START}${words}${PASTE_END}`, " ", "\r"]);
+    expect(agentInputWrites(words, true, "OpenCode")).toEqual([openCodeBoxReset(), `${PASTE_START}${words} ${PASTE_END}`, "\r"]);
     expect(agentInputWrites("see @a.png", false, "opencode")).toEqual([openCodeBoxReset(), "see @a.png", " ", "\r"]);
     expect(agentInputWrites("@a.png then more", true, "opencode").slice(-1)).toEqual(["\r"]);
     expect(agentInputWrites("mail me@example.org", true, "opencode").slice(-2)).toEqual([`${PASTE_START}mail me@example.org${PASTE_END}`, "\r"]);

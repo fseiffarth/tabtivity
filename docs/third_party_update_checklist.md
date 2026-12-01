@@ -2583,6 +2583,23 @@ allow", Plan mode's rules moving into the system prompt, automations, the
 picker's large-catalog speed-up, and narrow-width picker frames (120 columns
 only this round). [OpenCode release notes](https://opencode.ai/changelog/v2.4.2)
 
+**2.4.3** (2026-11-30, Linux, local stub, npm binary sha256-equal to the
+install's, beside 2.4.2). `round.sh` prints the same lines with ids and pids
+masked (the subagent, every turn word, the nested run, 12 snapshots); one
+startup `models-dev.refreshed` event is gone (the plugin reads none). The store
+reader reads 18 entries, the subagent and two changes; help is unchanged;
+frame replay: 74 the same, two differ in the binary's own path inside a
+permission prompt. `chat_send.py`, `queue.py`
+and `takeback.py` (full and mini) read the same, apart from timing flakes both
+versions show under load. One was an old bug, on both: with a paste, the Chat's
+`@file`-ending prompt sent its picker-closing space as its own key, and OpenCode
+inserted the paste after it on a busy machine, so the prompt stayed in the box
+(7 of 8 sends under CPU load). `agentInputWrites` now puts that space inside the
+paste (0 of 8, `VERIFY_OC_MENTION=typed` shows the old writes). Not exercised: the `session-find` experiment,
+MCP OAuth, `session.update`'s `archived`, narrow-width picker frames (120
+columns only), a real provider.
+[OpenCode release notes](https://github.com/anomalyco/opencode/releases/tag/v2.4.3)
+
 Since 2026-10-22 (the user's call) install, Update and the remote bootstrap
 run `opencode.ai/v2/install` (Windows: `npm uninstall -g opencode-ai && npm
 install -g @opencode/cli`, as both link `opencode`), and the update check
@@ -2979,6 +2996,37 @@ frames differ only in the PKCE challenge. Upstream fixed image attachments,
 `file:///` paths under permission rules and the Remote Control browser view,
 none of which Tabtivity reads.
 [Antigravity release notes](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.18)
+
+**1.5.20 (2026-11-30, Linux; 1.5.19 not run on its own).** Read-only copies
+beside 1.5.18 (sha512 unchanged after every probe) through
+`antigravity/round.sh` and `antigravity/rewind.py`, both new. Two changes
+reached Tabtivity. **`/model`:** the session's row now carries the context
+window, `(current · 512K)`, which left the note in the picker's label and no
+current row (`antigravity.ts` `CURRENT`, fixed and tested). `/model`'s echo
+gains `with a 512K context window`; nothing reads it. **Esc Esc:** one Esc on
+an idle, empty box draws `press esc again to rewind` (full screen: `… to
+browse or rewind`); a second opens the rewind picker (inline) or transcript
+mode (full screen). Inline, the picker drops the Chat's paste and takes its
+Enter for `(current)`, so the message is lost, nothing rewound; full screen the
+send goes through. Stop (`stopWouldRewind`) holds its Esc back while that hint
+is drawn, on both screens; an Esc pressed by hand in the terminal still opens
+the picker, and a send into it is lost. A stop on a working turn interrupts as
+before. `--help` adds `conversations` (list, clean, compact): `compact` keeps
+`<id>.db` at its path and the newest `gen_metadata` row whole, writes backups
+to the sibling folder `conversations_precompact`, so the store reader,
+`agy_model` and the conversations export are untouched (it skips one modified
+in the last 10 minutes). `-p --conversation <unknown>` now exits 1 (1.5.18
+started a new one, exit 0); Tabtivity passes `--conversation` only to the TUI.
+Read the same on both: `main.py` (80, 42), `second.py`, `hooks.py
+events|turns|tabs|format`, `queued.py`, `steps.py`, `remote.py` (run alone:
+run at once, the two see each other's fixed tab id) and the store schemas. A
+nested `agy -p` can also fire `PreInvocation`/`Stop` under the parent's
+conversation id; a race on both versions, kept off the record by
+`ANTIGRAVITY_AGENT`. Frame replay: the model rows above, a wording-only
+`effort` screen and the sign-in PKCE fields. Not reached: a Google sign-in,
+other wordings of the window (`1M`: made-up rows only), `/rename` before a
+first message, a real plan's link, the window, the phone.
+[Antigravity release notes](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.20)
 
 `--version` alone updated nothing, which the daily probe relies on: a writable
 1.4.5 stayed 1.4.5 for 90 s after one, in an empty home and a configured one

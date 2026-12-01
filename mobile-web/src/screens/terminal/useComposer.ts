@@ -17,7 +17,7 @@ import {
 } from "../../api";
 import { DRAFT_SAVE_DELAY, readDraft, writeDraft } from "../../drafts";
 import { type ReadableLine } from "../../terminal/readableScreen";
-import { stopKey } from "../../terminal/agentBusy";
+import { stopKey, stopWouldRewind } from "../../terminal/agentBusy";
 import { type TerminalControl } from "../../terminal/protocol";
 import { isOpenCodeTab, openCodeDialogCloseKeys } from "../../terminal/openCodeMini";
 import { agentFamily, agentInputWrites, bracketsAgentMessage, newConversationCommand } from "../../terminal/composer";
@@ -560,7 +560,7 @@ export function useComposerSend({
   const interruptWith = (text: string, id?: number) => {
     clearPending();
     const release = codexQueueShown();
-    if (!type(stopKey(agentKey))) return false;
+    if (!stopWouldRewind(agentKey, screenRows.current()) && !type(stopKey(agentKey))) return false;
     const send = () => later(AGENT_INTERRUPT_GAP, () => {
       if (sendAgentText(text, id) || id === undefined) return;
       setPending((current) => current.map((entry) => entry.id === id ? { ...entry, failed: true, retrying: false } : entry));
@@ -660,7 +660,7 @@ export function useComposerSend({
    * queue, Codex's goes on too. */
   const stopTurn = () => {
     const release = codexQueueShown();
-    if (!type(stopKey(agentKey))) return;
+    if (stopWouldRewind(agentKey, screenRows.current()) || !type(stopKey(agentKey))) return;
     if (release) void releaseCodexQueue();
     else void finishStop(screenDriver, queueCli);
   };

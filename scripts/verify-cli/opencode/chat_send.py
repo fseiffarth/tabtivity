@@ -51,7 +51,11 @@ def writes(text, bracketed, mention_fix=True):
     close = mention_fix and re.search(r"(?:^|\s)@\S*$", text)
     submit = [" ", "\r"] if close else ["\r"]
     if bracketed and len(text) > 1:
-        return [RESET, PASTE[0] + text + PASTE[1], *submit]
+        # The space rides in the paste: OpenCode inserts a paste after the key
+        # that follows it when busy, so a typed one lands in front of it.
+        # VERIFY_OC_MENTION=typed sends it as its own key (the bug).
+        inside = close and os.environ.get("VERIFY_OC_MENTION") != "typed"
+        return [RESET, PASTE[0] + text + (" " if inside else "") + PASTE[1], *(["\r"] if inside else submit)]
     out = [RESET]
     for i, line in enumerate(text.split("\n")):
         if i:

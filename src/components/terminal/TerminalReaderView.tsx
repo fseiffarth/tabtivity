@@ -69,7 +69,7 @@ import { startFilePointerDrag } from "../files/fileTreeDrag";
 import { FileDropContext } from "../files/fileDropContext";
 import { setLinkDragData } from "../../lib/terminal/linkDrag";
 import { inboxLeaves } from "../../../mobile-web/src/terminal/inboxRefs";
-import { stopKey } from "../../../mobile-web/src/terminal/agentBusy";
+import { stopKey, stopWouldRewind } from "../../../mobile-web/src/terminal/agentBusy";
 import { useEditorJumpStore } from "../../stores/viewers/editorJump";
 import { chatWhen, resumeChatWithToast } from "./TerminalReaderChats";
 import { chatPosition, stepChat, useReaderChatsStore } from "../../lib/agents/agentChats";
@@ -1989,6 +1989,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
    * turn at all (`finishStop`). */
   const pressEscape = useCallback(() => {
     const driver = paneDriver();
+    if (stopWouldRewind(agentFamily(tab?.cmd ?? ""), driver.rows())) return;
     if (tabFamily && tabFamily !== "claude" && queuedHintShown(driver.rows(), tabFamily)) {
       void sendQueuedNow(driver, tabFamily);
       return;
@@ -2009,7 +2010,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       else setTakenBack(item.text);
       takeBackRef.current?.(item.text, back.cleared);
     }).catch(() => {});
-  }, [paneDriver, tabFamily, stopWith, typeIntoPane]);
+  }, [paneDriver, tab?.cmd, tabFamily, stopWith, typeIntoPane]);
   /** The reasoning effort last seen: Claude Code prints it only on its busy
    * row, so the facts row also takes the one its transcript records (every
    * answer, and a `/effort`'s confirmation) and the one just picked there —

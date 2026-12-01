@@ -108,7 +108,10 @@ export function agentInputWrites(draft: string, bracketedPaste = false, agent?: 
   // OpenCode's `@` picker takes the Enter (a pick, or nothing when no file
   // matches), so the words stay in the box. A space closes the picker first;
   // OpenCode keeps it at the stored prompt's end (probed 2.4.2, full TUI and
-  // mini, 2026-11-26, `scripts/verify-cli/opencode/chat_send.py`).
+  // mini, 2026-11-26, `scripts/verify-cli/opencode/chat_send.py`). In a paste
+  // it rides inside: OpenCode on a busy machine inserts a paste after the key
+  // that follows it, so a typed space landed in front of the words, the
+  // picker stayed and took the Enter (7 of 8 sends on 2.4.3, 2026-11-30).
   const openCode = agent !== undefined && agentFamily(agent) === "opencode";
   const closeMention = openCode && OPENCODE_MENTION_OPEN.test(text);
   const submit = closeMention ? [" ", "\r"] : ["\r"];
@@ -116,7 +119,9 @@ export function agentInputWrites(draft: string, bracketedPaste = false, agent?: 
   // A lone character is a key press, never a paste: a TUI screen that reads
   // keys — Codex's pager ("q close"), an approval's "y" — ignores pasted text,
   // and one character cannot form the burst the markers guard against.
-  if (bracketedPaste && Array.from(text).length > 1) return [reset, `${PASTE_START}${text}${PASTE_END}`, ...submit];
+  if (bracketedPaste && Array.from(text).length > 1) {
+    return [reset, `${PASTE_START}${text}${closeMention ? " " : ""}${PASTE_END}`, "\r"];
+  }
   const writes = [reset];
   text.split("\n").forEach((line, index) => {
     if (index) writes.push("\n");
