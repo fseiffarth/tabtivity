@@ -212,8 +212,10 @@ try:
     print("session record after the nested run:", rec_after_nested)
     if mode == "turn":
         words = results["nested"]["words"]
-        cut = words.index("working") if "working" in words else len(words)
-        ok = rec_after_nested in (None, UID) and "done" not in words[cut:-1]
+        # Past a leftover `done`: the sampling can miss a short `working`, and
+        # then the approval's `decision` is the turn's first word.
+        cut = next((i for i, w in enumerate(words) if w in ("working", "decision")), len(words))
+        ok = rec_after_nested in (None, UID) and cut < len(words) and "done" not in words[cut:-1]
         checks.append(("nested", ok))
         print(f"{'PASS' if ok else 'FAIL'}  the nested run moves neither record ({rec_after_nested}, {words})")
     step("compact", "/compact", until="preCompact", secs=30)
