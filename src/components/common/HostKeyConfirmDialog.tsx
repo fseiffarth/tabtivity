@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { useHostKeyPromptStore } from "../../stores/remote/hostKeyPrompt";
 import { UntestedTag } from "./UntestedTag";
@@ -30,10 +31,11 @@ export function HostKeyConfirmDialog() {
   if (!pending) return null;
   const canAccept = status === "ready" && keys.length > 0;
 
-  return (
+  return createPortal(
     // No backdrop dismiss: the answer decides whether a password leaves this
-    // machine, so it must be given, not clicked past.
-    <div className="modal-backdrop">
+    // machine, so it must be given, not clicked past. Elevated and portaled on
+    // open, so it sits above the dialog whose connect raised it.
+    <div className="modal-backdrop modal-backdrop-elevated">
       <div ref={modalRef} tabIndex={-1} role="dialog" aria-modal="true" className="project-dialog host-key-dialog">
         <h2 className="host-key-title">
           {t("hostKey.title")} <UntestedTag id="hostKey.title" />
@@ -84,6 +86,7 @@ export function HostKeyConfirmDialog() {
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
