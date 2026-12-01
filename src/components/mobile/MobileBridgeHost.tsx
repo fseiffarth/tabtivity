@@ -108,6 +108,9 @@ import {
   type ScheduledAgentPrompt,
 } from "../../lib/agents/agentSchedule";
 import { BRAND, MOBILE_ACCESS_KEY, MOBILE_HOST_KEY, NAMES } from "../../lib/brand";
+import { vpnConnectDirect, vpnConnectRefusal, vpnConnectWay, vpnList, vpnRefusal, vpnRestart, type MobileVpnAction, type MobileVpnResponse } from "../../lib/mobileVpn";
+import { fileOf, pollVpnUp, vpnUsernameFor } from "../../lib/remote/vpn/vpnAutoConnect";
+import { useVpnStatusStore } from "../../stores/remote/vpn/vpnStatus";
 import { localModelMutate, localModelsList, type LocalModelAction, type MobileLocalModelList } from "../../lib/mobileLocalModels";
 
 const MOBILE_DESKTOP_EVENT = NAMES.mobileDesktopEvent;
@@ -335,6 +338,8 @@ type DesktopRequest =
   | { type: "refresh"; request_id: string; project_id?: string | null; slices: string[] }
   | { type: "local_models"; request_id: string }
   | { type: "local_model_mutate"; request_id: string; action: LocalModelAction }
+  | { type: "vpn"; request_id: string }
+  | { type: "vpn_mutate"; request_id: string; action: MobileVpnAction; config: string; idempotency_key: string }
   | { type: "cli_overview"; request_id: string; refresh?: boolean }
   | { type: "sync_diverged"; request_id: string; project_id: string }
   | { type: "sync_preview"; request_id: string; project_id: string; op: MobilePreviewOp; paths: string[] }
@@ -376,6 +381,7 @@ type DesktopResponse =
   | { status: "attached"; attachment: InboxAttachment }
   | { status: "markup_questions"; asks: MobileMarkupAsk[]; ticks: MarkupTick[] }
   | ({ status: "local_models" } & MobileLocalModelList)
+  | Extract<MobileVpnResponse, { status: "vpn" }>
   | { status: "cli_overview"; clis: CliOverviewRow[] }
   | { status: "error"; code: string; message: string };
 
@@ -1020,6 +1026,79 @@ async function create(request: CreateRequest, t: ReturnType<typeof useT>): Promi
     return { status: "error", code: "launch_failed", message: "Persistent terminal session was not created" };
   }
   if (scope.id === ROOT_SCOPE) useTabsStore.getState().revealTabInScope(ROOT_SCOPE, created.key);
+  return { status: "created", tmux_session: created.tmuxSession };
+}
+
+/** The desktop's OpenVPN configs and their tunnels, while the root console is
+ * the phone's: a tunnel reroutes the whole computer. The sidecar checks which
+ * phone is asking. */
+async function vpnFor(): Promise<DesktopResponse> {
+  if (!mobileScope(ROOT_SCOPE)) return { status: "error", code: "project_ineligible", message: "The root console is off for the phone" };
+  return vpnList();
+}
+
+/** Connect or restart one tunnel from the phone (`lib/mobileVpn`). */
+async function vpnMutate(
+  request: { action: MobileVpnAction; config: string; idempotency_key: string },
+  t: ReturnType<typeof useT>,
+): Promise<DesktopResponse> {
+  const scope = mobileScope(ROOT_SCOPE);
+  if (!scope) return { status: "error", code: "project_ineligible", message: "The root console is off for the phone" };
+  if (request.action === "restart") return vpnRestart(request.config);
+  const way = await vpnConnectWay();
+  if (way === "terminal") return connectVpnInTerminal(scope, request.config, request.idempotency_key, t);
+  const refused = await vpnConnectRefusal(request.config);
+  if (refused) return vpnRefusal(refused);
+  return way === "direct" ? vpnConnectDirect(request.config) : vpnRefusal("connect_unavailable");
+}
+
+/** A connect that asks for the computer password: a root-console shell tab
+ * running the backend's connect script, for the phone to type it in. A resend
+ * of the same request finds the tab it made rather than claiming the tunnel a
+ * second time. */
+async function connectVpnInTerminal(
+  scope: MobileScope,
+  config: string,
+  idempotencyKey: string,
+  t: ReturnType<typeof useT>,
+): Promise<DesktopResponse> {
+  if (useSettingsStore.getState().settings?.[MOBILE_HOST_KEY]?.shell_tabs !== true) {
+    return { status: "error", code: "shells_off", message: "Shells are off for the phone" };
+  }
+  const cwd = scope.cwd;
+  if (!cwd) return { status: "error", code: "project_ineligible", message: "Root folder is unavailable" };
+  await enterScope(scope);
+  const requestHash = await invoke<string>("mobile_opaque_id", { domain: "request", value: idempotencyKey });
+  const made = useTabsStore.getState().tabsByScope[ROOT_SCOPE]?.find((tab) => tab.mobileRequestHash === requestHash);
+  if (made?.tmuxSession) return { status: "created", tmux_session: made.tmuxSession };
+  const refused = await vpnConnectRefusal(config);
+  if (refused) return vpnRefusal(refused);
+  let command: string;
+  try {
+    command = await invoke<string>("openvpn_phone_connect_command", { config, username: vpnUsernameFor(config) ?? null });
+  } catch (error) {
+    console.warn("VPN connect from the phone could not be prepared", error);
+    return vpnRefusal("connect_unavailable");
+  }
+  const name = fileOf(config);
+  let created: TabEntry;
+  try {
+    created = await useTabsStore.getState().hydrateThenCreateInScope({
+      scope: scope.id,
+      cwd,
+      localFile: scope.localFile,
+      requestHash,
+      spec: { ...buildStaticTabSpec(SHELL_ITEMS[0], cwd, scope.name, t), label: "OpenVPN", initialInput: command },
+    });
+  } catch (error) {
+    return { status: "error", code: "persist_failed", message: String(error) };
+  }
+  if (!created.tmuxSession) {
+    return { status: "error", code: "launch_failed", message: "Persistent terminal session was not created" };
+  }
+  useTabsStore.getState().revealTabInScope(ROOT_SCOPE, created.key);
+  useVpnStatusStore.getState().setState(config, "connecting");
+  pollVpnUp(config, { name });
   return { status: "created", tmux_session: created.tmuxSession };
 }
 
@@ -3246,6 +3325,8 @@ async function handleRequest(
     // Both check the host-wide switch first (`lib/mobileLocalModels`).
     case "local_models": return localModelsList();
     case "local_model_mutate": return localModelMutate(request.action);
+    case "vpn": return vpnFor();
+    case "vpn_mutate": return vpnMutate(request, t);
     // The phone's Diverged list. The sidecar has checked its switches and
     // sealed the preview token; the preview and the resolve repeat
     // `project_sync`, refuse a delete on an HPC host, and a resolve
@@ -3295,6 +3376,7 @@ export function mutationDomain(type: DesktopRequest["type"]): string | null {
     case "schedule_mutate": case "prompt_mutate": case "hold_prompt": case "edit_held_prompt": case "markup_answer": case "markup_dismiss": return "schedules";
     // Phone loads, unloads and starts run one at a time, in arrival order.
     case "local_model_mutate": return "local_models";
+    case "vpn_mutate": return "vpn";
     // Long transfers wait on each other, not on anything else.
     case "sync_resolve": return "sync";
     default: return null;

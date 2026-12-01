@@ -984,6 +984,11 @@ pub struct RootEnv {
 impl RootEnv {
     fn live() -> Self {
         Self {
+            // A folder that exists: a test host (CI, a fence) need not have the
+            // user's root workspace, and a scope without its folder is dropped.
+            #[cfg(test)]
+            dir: std::env::temp_dir(),
+            #[cfg(not(test))]
             dir: crate::paths::root_work_dir(),
             fenced: crate::services::agent_fence::enforced_here,
         }

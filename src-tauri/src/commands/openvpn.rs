@@ -304,6 +304,46 @@ pub async fn openvpn_exit_reason(config: String) -> Result<Option<openvpn::Tunne
     Ok(openvpn::tunnel_end(&config))
 }
 
+/// Whether the daemon for `config` is connected, as opposed to running and
+/// re-handshaking (`services::openvpn::link_connected`). `None`: not up, or it
+/// cannot be asked.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn openvpn_link_connected(config: String) -> Result<Option<bool>, String> {
+    app_core::rt::try_blocking("openvpn state", move || Ok(openvpn::link_connected(&config))).await
+}
+
+/// Make a connected tunnel reconnect without elevating
+/// (`services::openvpn::restart`); fails with one of its codes.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn openvpn_restart(config: String) -> Result<(), String> {
+    app_core::rt::try_blocking("openvpn restart", move || openvpn::restart(&config).map_err(str::to_string)).await
+}
+
+/// How a tunnel can be started with nobody at the screen:
+/// `services::openvpn::unattended_way`.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn openvpn_unattended_way() -> Result<String, String> {
+    Ok(openvpn::unattended_way().to_string())
+}
+
+/// The command line a phone's terminal connects `config` with
+/// (`services::openvpn::phone_connect_command`), the saved login filled in;
+/// `username` is the one a project's spec knows. Only `sudo`'s password — and
+/// whatever the keychain does not have — is asked for, on that terminal.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn openvpn_phone_connect_command(config: String, username: Option<String>) -> Result<String, String> {
+    app_core::rt::try_blocking("openvpn phone connect", move || {
+        use crate::services::remote_credentials as creds;
+        let username = username
+            .filter(|u| !u.is_empty())
+            .or_else(|| creds::get(&creds::openvpn_user_account(&config)));
+        let password = creds::get(&creds::openvpn_account(&config));
+        let key_passphrase = creds::get(&creds::openvpn_key_account(&config));
+        openvpn::phone_connect_command(&config, username.as_deref(), password.as_deref(), key_passphrase.as_deref())
+    })
+    .await
+}
+
 /// Every config whose tunnel is up right now, regardless of which project asked
 /// for it. A tunnel reroutes the whole machine, so the frontend tracks it as a
 /// machine-level object (`stores/remote/vpn/vpnStatus.ts`) rather than a per-project one; this

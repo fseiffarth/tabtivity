@@ -136,6 +136,14 @@ The phone's start page shows a **VPN** pill beside the connection lamp while the
 desktop has a VPN config: green while the tunnel is up, dim and struck through
 while it is down.
 
+A phone that may open the root console can also reconnect it: under **Desktop**
+on its start page tap **VPN**. **Connect** brings up a tunnel that is down. On
+Linux and macOS it opens a terminal that asks for the computer's password (the
+saved VPN login is filled in), so it also needs shells switched on for that
+phone; on Windows it connects at once when the VPN login is saved. **Restart**
+makes a tunnel that is up but stuck reconnect, without a password. The app must
+be open on the desktop, and disconnecting stays there.
+
 ## Compute machines (workers)
 
 A remote project can reach more than one host.

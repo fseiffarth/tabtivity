@@ -52,7 +52,7 @@ use super::{
     protocol::{
         clean_tab_color, git_dot, CalendarAction, CreateTabKind, CreateTabRequest, DesktopRequest, DesktopResponse,
         LocalModelAction, MailMarkAction, MobileCollectedPrompt, MobileMarkupFile, MobileMarkupTick, MobilePromptInput, MobileSchedule,
-        MobileScheduleInput, PromptMutation, ScheduleMutation, SyncDirection, SyncOp,
+        MobileScheduleInput, MobileVpnAction, PromptMutation, ScheduleMutation, SyncDirection, SyncOp,
         TabPlace, TodoAction, MAX_CONTROL_MESSAGE, MAX_INPUT_FRAME, MAX_MAIL_COMPLETE_BYTES, MAX_MAIL_REPLY_BYTES,
         MAX_TAB_LABEL,
     },
@@ -67,6 +67,7 @@ use super::{
     uploads,
     push::{AgentTabRef, PushPrefs},
     sign_in,
+    vpn,
     web_client, MOBILE_ASSETS,
 };
 
@@ -3692,6 +3693,109 @@ async fn local_models_list(State(state): State<HostState>, headers: HeaderMap) -
     }
     let request_id = new_request_id();
     local_models_response(local_models_call(&state, DesktopRequest::LocalModels { request_id }).await, StatusCode::OK)
+}
+
+/// The root console as this phone's scope, which the VPN routes need: a tunnel
+/// reroutes the whole computer. `403 vpn_disabled` without it, and on a server
+/// daemon, whose machine is nobody's to reroute from a phone.
+fn vpn_root(state: &HostState, phone: &Phone) -> Result<ResolvedProject, (StatusCode, Json<serde_json::Value>)> {
+    if state.web.on_server() {
+        return Err(api_error(StatusCode::FORBIDDEN, "vpn_disabled"));
+    }
+    let Ok(snapshot) = catalog(state, phone) else {
+        return Err(api_error(StatusCode::SERVICE_UNAVAILABLE, "catalog_unavailable"));
+    };
+    snapshot
+        .projects
+        .iter()
+        .find(|project| project.public.kind == ScopeKind::Root)
+        .cloned()
+        .ok_or_else(|| api_error(StatusCode::FORBIDDEN, "vpn_disabled"))
+}
+
+async fn vpn_call(state: &HostState, request: &DesktopRequest) -> Result<DesktopResponse, String> {
+    admin::desktop_call(&state.config.control_dir.join("desktop-control.sock"), request).await
+}
+
+/// The window's answer to a VPN request, as the phone gets it
+/// (`vpn::sanitize`, `vpn::refusal`).
+fn vpn_response(state: &HostState, phone: &Phone, response: Result<DesktopResponse, String>) -> (StatusCode, Json<serde_json::Value>) {
+    match response {
+        Ok(DesktopResponse::Vpn { connect, configs }) => (
+            StatusCode::OK,
+            Json(vpn::sanitize(&host_key(state), &connect, &configs, phone_shells(state, phone))),
+        ),
+        Ok(DesktopResponse::Error { code, .. }) => {
+            let (status, code) = vpn::refusal(&code);
+            api_error(status, code)
+        }
+        _ => api_error(StatusCode::SERVICE_UNAVAILABLE, "desktop_unavailable"),
+    }
+}
+
+/// `GET /api/v1/vpn` — the desktop's OpenVPN configs and their tunnels' states
+/// (`mobile_control::vpn`), for a phone that may open the root console.
+async fn vpn_list(State(state): State<HostState>, headers: HeaderMap) -> impl IntoResponse {
+    let phone = match authenticate(&headers, &state) {
+        Ok(phone) => phone,
+        Err(error) => return error,
+    };
+    if let Err(error) = vpn_root(&state, &phone) {
+        return error;
+    }
+    let response = vpn_call(&state, &DesktopRequest::Vpn { request_id: new_request_id() }).await;
+    vpn_response(&state, &phone, response)
+}
+
+/// `POST /api/v1/vpn` `{ action: connect | restart, id, idempotency_key }`.
+/// Answers the fresh list, or — a connect that asks for the computer password —
+/// the root-console tab it runs in (`201`, as a tab create).
+async fn vpn_mutate(State(state): State<HostState>, headers: HeaderMap, body: Bytes) -> impl IntoResponse {
+    let phone = match mutation_guard(&headers, &state) {
+        Ok(phone) => phone,
+        Err(error) => return error,
+    };
+    let Ok(body) = request_body::parse_json::<vpn::VpnBody>(&body) else {
+        return api_error(StatusCode::BAD_REQUEST, "invalid_request");
+    };
+    if body.idempotency_key.len() < 16 || body.idempotency_key.len() > 128 {
+        return api_error(StatusCode::BAD_REQUEST, "invalid_request");
+    }
+    let root = match vpn_root(&state, &phone) {
+        Ok(root) => root,
+        Err(error) => return error,
+    };
+    // The id is resolved against the window's own list, so a phone can never
+    // name a file of its choosing.
+    let (connect, configs) = match vpn_call(&state, &DesktopRequest::Vpn { request_id: new_request_id() }).await {
+        Ok(DesktopResponse::Vpn { connect, configs }) => (connect, configs),
+        other => return vpn_response(&state, &phone, other),
+    };
+    let Some(config) = vpn::find(&host_key(&state), &configs, &body.id) else {
+        return api_error(StatusCode::NOT_FOUND, "vpn_not_found");
+    };
+    if body.action == MobileVpnAction::Connect && connect == "terminal" {
+        if !phone_shells(&state, &phone) {
+            return api_error(StatusCode::FORBIDDEN, "shells_off");
+        }
+        if let Err(error) = creatable(&root, &CreateTabKind::Shell, false) {
+            return error;
+        }
+    }
+    let response = vpn_call(
+        &state,
+        &DesktopRequest::VpnMutate {
+            request_id: new_request_id(),
+            action: body.action,
+            config: config.path.clone(),
+            idempotency_key: body.idempotency_key,
+        },
+    )
+    .await;
+    if matches!(response, Ok(DesktopResponse::Created { .. })) {
+        return answer_created(&state, &phone, &root.public.id, response).await;
+    }
+    vpn_response(&state, &phone, response)
 }
 
 /// `GET /api/v1/clis[?refresh=1]` — the CLI overview (`services::cli_overview`):
@@ -9299,6 +9403,8 @@ fn router(state: HostState) -> Router {
             "/api/v1/local-models",
             get(local_models_list).merge(post(local_models_mutate).layer(DefaultBodyLimit::max(1024))),
         )
+        // Machine-wide; a phone that may open the root console only.
+        .route("/api/v1/vpn", get(vpn_list).merge(post(vpn_mutate).layer(DefaultBodyLimit::max(1024))))
         .route("/api/v1/mail/folders/{folder_id}", get(mail_folder))
         .route(
             "/api/v1/mail/folders/{folder_id}/messages/{message_id}",

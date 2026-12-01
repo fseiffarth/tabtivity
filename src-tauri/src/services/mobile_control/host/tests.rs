@@ -8127,3 +8127,88 @@ fn a_rejoin_only_headless_launch_never_creates_a_session() {
     let (rejoin, spawn) = (spawner.find("if attach_only").unwrap(), spawner.find("mux.spawn_detached(&opts)").unwrap());
     assert!(rejoin < spawn && spawner[rejoin..spawn].contains("return headless_rejoin("), "attach-only returns before the create-or-attach spawn");
 }
+
+/// The VPN routes are for a phone that may open the root console; a connect
+/// that runs in a terminal also needs the phone's shells; and the window is
+/// only ever handed a path from its own list, never one of the phone's.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_vpn_is_a_root_console_phones_and_a_path_never_crosses() {
+    let host = Fixture::with_project();
+    let (cookie, device_id) = host.pair_device(&signing_key(66)).await;
+    let uri = "/api/v1/vpn";
+    let settings = |root: bool, shells: bool| {
+        let mut mobile = json!({ "enabled": true, "shell_tabs": shells });
+        if root {
+            mobile["root_access"] = json!(true);
+            mobile["root_devices"] = json!([device_id]);
+        }
+        std::fs::write(
+            host.state.config.state_dir.join("settings.json"),
+            json!({ "assistant": false, "root_mcp": false, crate::brand::MOBILE_HOST_KEY: mobile }).to_string(),
+        )
+        .unwrap();
+        catalog_stale(&host.state);
+    };
+    let post = |action: &str, id: &str| {
+        request_as("POST", uri, &cookie, Some(json!({ "action": action, "id": id, "idempotency_key": "0123456789abcdef" })))
+    };
+
+    let socket = host.state.config.control_dir.join("desktop-control.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).expect("bind");
+    let seen: Arc<Mutex<Vec<DesktopRequest>>> = Arc::default();
+    let log = seen.clone();
+    let desktop = tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let Ok(request) = admin::read_frame::<DesktopRequest>(&mut stream).await else { continue };
+            let response = match &request {
+                DesktopRequest::VpnMutate { .. } => {
+                    DesktopResponse::Error { code: "reconnecting".into(), message: "/home/u/secret".into() }
+                }
+                _ => serde_json::from_value(json!({
+                    "status": "vpn", "connect": "terminal",
+                    "configs": [{ "path": "/home/u/openvpn/configs/a__work.ovpn", "name": "work.ovpn", "state": "connected", "can_restart": true }],
+                }))
+                .expect("list"),
+            };
+            log.lock().unwrap().push(request);
+            admin::write_frame(&mut stream, &response).await.expect("answer");
+        }
+    });
+
+    settings(false, true);
+    for request in [get_as(uri, &cookie), post("connect", "x")] {
+        let (status, _, body) = host.send(request).await;
+        assert_eq!((status, &json(&body)["error"]), (StatusCode::FORBIDDEN, &json!("vpn_disabled")), "{body}");
+    }
+    assert!(seen.lock().unwrap().is_empty(), "refused before the window is asked");
+
+    settings(true, false);
+    let (status, _, body) = host.send(get_as(uri, &cookie)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains("/home/u"), "{body}");
+    assert_eq!(json(&body)["connect"], "shells_off");
+    let id = json(&body)["configs"][0]["id"].as_str().expect("id").to_string();
+    let (status, _, body) = host.send(post("connect", &id)).await;
+    assert_eq!((status, &json(&body)["error"]), (StatusCode::FORBIDDEN, &json!("shells_off")), "{body}");
+
+    let (status, _, body) = host.send(post("disconnect", &id)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, _, body) = host.send(post("restart", "/etc/evil.ovpn")).await;
+    assert_eq!((status, &json(&body)["error"]), (StatusCode::NOT_FOUND, &json!("vpn_not_found")), "{body}");
+    let sent = |seen: &Mutex<Vec<DesktopRequest>>| {
+        seen.lock().unwrap().iter().filter(|r| matches!(r, DesktopRequest::VpnMutate { .. })).count()
+    };
+    assert_eq!(sent(&seen), 0);
+
+    // A restart needs no shell; its refusal crosses as a code alone.
+    let (status, _, body) = host.send(post("restart", &id)).await;
+    assert_eq!((status, &json(&body)["error"]), (StatusCode::CONFLICT, &json!("reconnecting")), "{body}");
+    assert!(!body.contains("secret"), "{body}");
+    assert!(matches!(
+        seen.lock().unwrap().last(),
+        Some(DesktopRequest::VpnMutate { config, .. }) if config == "/home/u/openvpn/configs/a__work.ovpn"
+    ));
+    desktop.abort();
+}

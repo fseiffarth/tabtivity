@@ -2230,6 +2230,68 @@ export function normalizeLocalModels(body: unknown): LocalModelList | null {
  * (`MobileApiDeadlines.test.ts`) and reads its `503` rather than guessing. */
 export const LOCAL_MODELS_TIMEOUT = 15_000;
 
+/** One OpenVPN config of the desktop's, as `GET /api/v1/vpn` lists it. */
+export interface VpnRow {
+  id: string;
+  name: string;
+  state: "off" | "connecting" | "connected" | "reconnecting";
+  can_restart: boolean;
+  /** Why the tunnel ended on its own, as one of the desktop's reason words. */
+  ended: "inactive" | "ping_exit" | "session_timeout" | "auth" | "server_halt" | "unknown" | null;
+}
+/** `connect`: how a connect would run. `terminal` opens a tab for the computer
+ * password; `shells_off` is that with this phone's shells off. */
+export interface VpnList {
+  connect: "direct" | "terminal" | "shells_off" | "unavailable";
+  configs: VpnRow[];
+}
+
+const VPN_STATES: readonly unknown[] = ["off", "connecting", "connected", "reconnecting"];
+const VPN_ENDS: readonly unknown[] = ["inactive", "ping_exit", "session_timeout", "auth", "server_halt", "unknown"];
+const VPN_WAYS: readonly unknown[] = ["direct", "terminal", "shells_off", "unavailable"];
+
+/** The list as the phone draws it, or null for a body that is not one. */
+export function normalizeVpn(body: unknown): VpnList | null {
+  if (!body || typeof body !== "object") return null;
+  const raw = body as Record<string, unknown>;
+  if (!Array.isArray(raw.configs)) return null;
+  const configs = raw.configs.flatMap((entry): VpnRow[] => {
+    const row = (entry ?? {}) as Record<string, unknown>;
+    if (typeof row.id !== "string" || !row.id || typeof row.name !== "string") return [];
+    return [{
+      id: row.id,
+      name: row.name,
+      state: (VPN_STATES.includes(row.state) ? row.state : "off") as VpnRow["state"],
+      can_restart: row.can_restart === true,
+      ended: (VPN_ENDS.includes(row.ended) ? row.ended : null) as VpnRow["ended"],
+    }];
+  });
+  return { connect: (VPN_WAYS.includes(raw.connect) ? raw.connect : "unavailable") as VpnList["connect"], configs };
+}
+
+/** The sidecar asks the window for the list and then for the action (2 s
+ * connect + 10 s `response_timeout` each), and a connect that opened a tab
+ * polls the catalog for up to 5 s more (`vpn_mutate` in `host.rs`). */
+export const VPN_TIMEOUT = 35_000;
+
+/** `GET /api/v1/vpn` — the desktop's OpenVPN configs. `403 vpn_disabled` for a
+ * phone without the root console, `503 desktop_unavailable` with no window. */
+export async function getVpn(signal?: AbortSignal): Promise<VpnList> {
+  const list = normalizeVpn(await api("/api/v1/vpn", { signal }, VPN_TIMEOUT));
+  if (!list) throw new ApiError(200, "malformed_response");
+  return list;
+}
+
+/** `POST /api/v1/vpn` — connect or restart one tunnel. Answers the fresh list,
+ * or the root-console tab a connect asks for the computer password in. */
+export async function vpnAction(action: "connect" | "restart", id: string, idempotencyKey: string): Promise<VpnList | { tab: TabRow }> {
+  const body = await api<{ tab?: TabRow }>("/api/v1/vpn", { method: "POST", body: JSON.stringify({ action, id, idempotency_key: idempotencyKey }) }, VPN_TIMEOUT);
+  if (body?.tab?.id) return { tab: body.tab };
+  const list = normalizeVpn(body);
+  if (!list) throw new ApiError(200, "malformed_response");
+  return list;
+}
+
 async function localModelsBody(write: Promise<unknown>): Promise<LocalModelList> {
   const list = normalizeLocalModels(await write);
   if (!list) throw new ApiError(200, "malformed_response");

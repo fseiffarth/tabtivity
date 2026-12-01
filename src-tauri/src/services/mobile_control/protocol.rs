@@ -373,6 +373,31 @@ pub struct MobileLocalModel {
     pub remote: bool,
 }
 
+/// What a phone may do to the desktop's OpenVPN tunnel (`mobile_control::vpn`).
+/// No disconnect, import or removal: those stay desktop-only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MobileVpnAction {
+    Connect,
+    Restart,
+}
+
+/// One stored OpenVPN config, between the window and the sidecar. `path` never
+/// crosses to the phone (`vpn::sanitize` swaps it for an opaque id); `state`
+/// is `off`, `connecting`, `connected` or `reconnecting`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MobileVpnConfig {
+    pub path: String,
+    pub name: String,
+    pub state: String,
+    /// A restart can be asked for: up, connected and reachable.
+    #[serde(default)]
+    pub can_restart: bool,
+    /// Why the tunnel ended on its own, as one of the desktop's reason words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MobileLocalAgent {
     pub id: String,
@@ -1511,6 +1536,22 @@ pub enum DesktopRequest {
         #[serde(default)]
         refresh: bool,
     },
+    /// The desktop's OpenVPN configs and their tunnels (`lib/mobileVpn.ts`).
+    /// Machine-wide, no project. Answered `Vpn`; there is no headless answer.
+    Vpn {
+        request_id: String,
+    },
+    /// Connect or restart one config's tunnel. A restart (and a connect that
+    /// needs nothing typed) answers a fresh `Vpn`; a connect that asks for the
+    /// computer password opens a root-console shell tab and answers `Created`.
+    /// `config` is the stored file's path, which the sidecar resolves from its
+    /// opaque id; `idempotency_key` keeps a resent connect on its one tab.
+    VpnMutate {
+        request_id: String,
+        action: MobileVpnAction,
+        config: String,
+        idempotency_key: String,
+    },
     /// Load, unload or start (`LocalModelAction`). Load and start answer as
     /// soon as the request checks out and run on in the window, so the
     /// default deadlines hold; the answer is a fresh `LocalModels`.
@@ -1717,6 +1758,8 @@ impl DesktopRequest {
             | Self::MarkupAnswer { request_id, .. }
             | Self::MarkupDismiss { request_id, .. }
             | Self::LocalModels { request_id }
+            | Self::Vpn { request_id }
+            | Self::VpnMutate { request_id, .. }
             | Self::CliOverview { request_id, .. }
             | Self::LocalModelMutate { request_id, .. }
             | Self::Refresh { request_id, .. }
@@ -1826,6 +1869,7 @@ impl DesktopRequest {
             | Self::MoveLocation { .. }
             | Self::SwitchAssistantModel { .. }
             | Self::LocalModelMutate { .. }
+            | Self::VpnMutate { .. }
             | Self::SyncResolve { .. } => true,
             Self::SyncDiverged { .. }
             | Self::SyncPreview { .. }
@@ -1856,6 +1900,7 @@ impl DesktopRequest {
             | Self::AttachDesktopImage { .. }
             | Self::MarkupQuestions { .. }
             | Self::LocalModels { .. }
+            | Self::Vpn { .. }
             | Self::CliOverview { .. }
             | Self::Refresh { .. } => false,
         }
@@ -2327,6 +2372,15 @@ pub enum DesktopResponse {
         asks: Vec<MobileMarkupAsk>,
         #[serde(default)]
         ticks: Vec<MobileMarkupTick>,
+    },
+    /// Answers [`DesktopRequest::Vpn`] and a [`DesktopRequest::VpnMutate`]
+    /// that opened no tab. `connect` is how a connect would run: `direct`,
+    /// `terminal` or `unavailable`.
+    Vpn {
+        #[serde(default)]
+        connect: String,
+        #[serde(default)]
+        configs: Vec<MobileVpnConfig>,
     },
     /// Answers [`DesktopRequest::LocalModels`] and a successful
     /// [`DesktopRequest::LocalModelMutate`]. `server` is `running`,

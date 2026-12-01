@@ -4735,6 +4735,30 @@ Open gaps that are *not* decided: item 2442 (audit of 2026-11-12).
     - [ ] ✅ Works on iOS
     - [ ] ❌ Doesn't work on iOS
 
+- [~] **31cv — VPN reconnect from the phone** (2026-11-30;
+  `docs/context/openvpn.md`, "The phone can reconnect it"). Home → Desktop → VPN:
+  Connect a tunnel that is down, Restart a stuck one. Code-complete, tests
+  `MobileVpn.test.ts`, `MobileVpnSheet.test.tsx`, `openvpn` / `vpn` / `host` Rust
+  tests; untested id `mobile.vpn`. ⚠️ never run on a phone or against a real VPN,
+  and never on Windows or macOS.
+  - [ ] 🖐️ Connect a down tunnel from the phone
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
+  - [ ] 🖐️ Restart a connected tunnel from the phone
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
 - [ ] **31cq — Root off the phone's project list: logo door, per-phone opt-in** (2026-11-04;
   ✅ code-complete, `the_root_scope_is_off_for_every_phone_until_the_list_names_it`,
   `MobileHome`, `MobilePairedDeviceAccess`, `MobileRootPhonePicker` tests; ⚠️ never seen

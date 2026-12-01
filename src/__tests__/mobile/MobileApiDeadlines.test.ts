@@ -19,6 +19,7 @@ import {
   SIGN_IN_CALLBACK_TIMEOUT,
   TAB_CREATE_TIMEOUT,
   LOCAL_MODELS_TIMEOUT,
+  VPN_TIMEOUT,
   completeMailReply,
   finishSignIn,
   HOST_SEARCH_TIMEOUT,
@@ -150,6 +151,11 @@ describe(`${BRAND.display} Mobile request deadlines`, () => {
     await call();
     expect(armed.mock.calls).toEqual([[LOCAL_MODELS_TIMEOUT]]);
     armed.mockRestore();
+  });
+
+  it("outwaits the VPN routes: two desktop answers and the new tab's catalog poll", () => {
+    expect(PROTOCOL).not.toMatch(/Self::Vpn(Mutate)? \{ \.\. \}[^=]*=> \d+,/);
+    expect(VPN_TIMEOUT / 1000).toBeGreaterThan(2 * (connectTimeout() + responseTimeout()) + 40 * 0.125);
   });
 
   it("waits longer for a sign-in callback than the sidecar waits for the CLI", () => {
