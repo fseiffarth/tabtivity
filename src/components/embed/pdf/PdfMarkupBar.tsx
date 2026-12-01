@@ -11,7 +11,7 @@
  * Also here, shared by the dock, the layer and both viewers: the ⋯ menu, the
  * colour names, and the markup keys (`markupStripKey`).
  */
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useT, type TranslationKey } from "../../../lib/i18n";
 import { type Layer, type MarkColor } from "../../../../mobile-web/src/markup/layer";
 import { colorsFor, type PressureCurve, type TextMarkMode } from "../../../../mobile-web/src/markup/pen";
@@ -98,8 +98,32 @@ export function PdfMarkupMore({ markup, page, busy }: { markup: PdfMarkup; page:
   const t = useT();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
+  const [flip, setFlip] = useState({ up: false, end: false });
   const close = useCallback(() => setOpen(false), []);
   useDismiss(open, close, ref);
+  // The dock floats at any edge of the pages: open the menu toward the room
+  // there is, within the pane that clips it (not the window), so a dock at the
+  // bottom or right edge never cuts the menu off.
+  useLayoutEffect(() => {
+    if (!open) {
+      setFlip({ up: false, end: false });
+      return;
+    }
+    const menu = ref.current?.querySelector<HTMLElement>(".dropdown-menu");
+    const trigger = ref.current?.querySelector<HTMLElement>("button");
+    if (!menu || !trigger) return;
+    const pane = ref.current?.closest<HTMLElement>(".context-menu")?.offsetParent?.getBoundingClientRect();
+    const box = trigger.getBoundingClientRect();
+    const bottom = Math.min(window.innerHeight, pane?.bottom ?? Infinity);
+    const right = Math.min(window.innerWidth, pane?.right ?? Infinity);
+    const top = Math.max(0, pane?.top ?? 0);
+    const below = bottom - box.bottom;
+    const above = box.top - top;
+    setFlip({
+      up: menu.offsetHeight + 4 > below && above > below,
+      end: box.left + menu.offsetWidth > right && box.right - menu.offsetWidth >= (pane?.left ?? 0),
+    });
+  }, [open]);
   const pick = (run: () => void) => () => {
     run();
     setOpen(false);
@@ -119,7 +143,7 @@ export function PdfMarkupMore({ markup, page, busy }: { markup: PdfMarkup; page:
         ⋯
       </button>
       {open && (
-        <div className="context-menu dropdown-menu" role="menu">
+        <div className={`context-menu dropdown-menu${flip.up ? " dropdown-menu-up" : ""}${flip.end ? " dropdown-menu-end" : ""}`} role="menu">
           {/* A picture is its one page: Clear all marks says it. */}
           {!markup.picture && (
             <button type="button" role="menuitem" onClick={pick(() => markup.clearPage(page))} disabled={!pageMarked || busy}>
