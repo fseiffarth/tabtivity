@@ -185,3 +185,21 @@
       GNOME/Wayland: the app's window is not moved to a wrong place.
       - [ ] ✅ Works on Linux (Wayland)
       - [ ] ❌ Doesn't work on Linux (Wayland)
+- [~] **Archived projects: ask to delete after 30 days** (2026-11-30; untested
+  id `archiveDue.ask`; ✅ automated: `ArchiveDueDialog.test.tsx`,
+  `only_a_due_archived_project_is_deleted_by_the_popup`; ⚠️ never live).
+  - [x] 🤖 Automated test
+  - [ ] 🖐️ With a throwaway project in the archive, set `archived_at` in
+    `~/tabtivity/archive/<id>/entry.json` to a date over 30 days ago and start
+    the app: the popup lists it. Not now → it is still in Settings → Archived
+    Projects; start again → asked again. Ask again in 30 days → not asked at
+    the next start. Set the dates back (remove `kept_at`), start, Delete → it
+    is gone from the list and from the archive folder; an unticked one stays.
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS

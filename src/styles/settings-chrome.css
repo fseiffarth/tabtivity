@@ -1378,6 +1378,21 @@ label.settings-toggle-card-row {
   min-width: 0;
 }
 
+/* The due popup's rows (`ArchiveDueDialog`): a checkbox row, not the dialog's
+   stacked text field. */
+.project-dialog label.archived-project-info {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  cursor: var(--cur-pointer, pointer);
+}
+
+.project-dialog label.archived-project-info input[type="checkbox"] {
+  width: auto;
+  height: auto;
+  margin: 0;
+}
+
 .archived-project-name {
   font-weight: 600;
   overflow: hidden;

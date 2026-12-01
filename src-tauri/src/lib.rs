@@ -2093,6 +2093,8 @@ pub fn run() {
             commands::projects::list_archived_projects,
             commands::projects::restore_archived_project,
             commands::projects::delete_archived_project,
+            commands::projects::delete_due_archived_project,
+            commands::projects::keep_archived_project,
             commands::projects::archived_mirror_unsynced,
             commands::projects::clear_archive,
             // Full project export / import (docs/context/project_transfer.md)

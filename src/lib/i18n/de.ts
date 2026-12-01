@@ -3099,7 +3099,7 @@ export const dict: Dict = {
   "vpn.waitsInRootTerminal": "(wartet im Root-Terminal)",
 
   "archive.help":
-    "Gelöschte Projekte werden hier zum Wiederherstellen aufbewahrt. Endgültiges Löschen entfernt die Kopie und ihre Zeiterfassung; die Dateien eines Remote-Projekts auf seinem Host bleiben unberührt.",
+    "Gelöschte Projekte werden hier zum Wiederherstellen aufbewahrt. Endgültiges Löschen entfernt die Kopie und ihre Zeiterfassung; die Dateien eines Remote-Projekts auf seinem Host bleiben unberührt. Nach 30 Tagen fragt {app}, ob sie gelöscht werden sollen.",
   "archive.empty": "Keine archivierten Projekte.",
   "archive.remoteTag": "remote",
   "archive.unsyncedVerifiedOne":
@@ -3120,6 +3120,12 @@ export const dict: Dict = {
   "archive.clearArchive": "Archiv leeren",
   "archive.clearing": "Wird geleert…",
   "archive.clearArchiveEllipsis": "Archiv leeren…",
+  "archiveDue.title": "Alte archivierte Projekte löschen?",
+  "archiveDue.body": "Diese Projekte liegen seit mehr als 30 Tagen im Archiv. Angehakte werden endgültig gelöscht: die archivierte Kopie, ihre Agenten-Unterhaltungen und ihre Zeiterfassung. Nicht angehakte bleiben weitere 30 Tage. Die Dateien eines Remote-Projekts auf seinem Host werden nie angetastet.",
+  "archiveDue.later": "Nicht jetzt",
+  "archiveDue.keepAll": "In 30 Tagen erneut fragen",
+  "archiveDue.deleteOne": "{count} Projekt löschen",
+  "archiveDue.deleteMany": "{count} Projekte löschen",
 
   "scaffoldRepair.help": "Ergänzt jede fehlende Standard-Projektdatei (AGENTS.md, README.md) oder Standardzeile der .gitignore eines Projekts. Vorhandene Dateien werden nie überschrieben, außer AGENTS.md, solange es noch einen unveränderten früheren Standardtext enthält. Läuft über alle verwalteten Projekte.",
   "scaffoldRepair.runNow": "Alle Projekte jetzt reparieren",

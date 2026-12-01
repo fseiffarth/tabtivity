@@ -543,6 +543,7 @@ export const UNTESTED = {
   "settings.terminalWebgl": { area: "layout", what: "SettingsPanel · WebGL terminal renderer" },
   "settings.gpuCompositing": { area: "layout", what: "SettingsPanel · GPU compositing (Linux, after a restart: DMA-BUF renderer on, 2D canvas acceleration off on every webview; PDFs complete, smooth scroll, no flicker or renderer crash)" },
   "gpuFallback.ask": { area: "layout", what: "GpuFallbackHost · after a renderer crash on the GPU path the backend turns GPU compositing off (crash.log: GPU COMPOSITING TURNED OFF, TERMINATED … paint=gpu); the reloaded main window asks once: Keep it off / Turn GPU compositing back on" },
+  "archiveDue.ask": { area: "projects", what: "ArchiveDueDialog · projects archived more than 30 days ago are listed in a popup at start (and every 6 h): Delete removes the ticked ones, unticked ones stay 30 more days, Ask again in 30 days keeps them all, Not now asks again at the next start or after a day" },
   "settings.themeVars": { area: "layout", what: "SettingsPanel · Theme colors" },
   "settings.todoBoard": { area: "layout", what: "SettingsPanel · To-do board button in the header" },
   "settings.workspaceNoParking": { area: "layout", what: "SettingsPanel · This desktop can't hide other apps' windows, so switching projects leaves them on screen.…" },

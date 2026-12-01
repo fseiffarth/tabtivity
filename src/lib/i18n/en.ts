@@ -3114,7 +3114,7 @@ export const enSource = {
 
   // Settings — archived projects panel.
   "archive.help":
-    "Deleted projects are kept here to restore. Deleting permanently removes the copy and its time tracking; a remote project's files on its host are never touched.",
+    "Deleted projects are kept here to restore. Deleting permanently removes the copy and its time tracking; a remote project's files on its host are never touched. After 30 days {app} asks whether to delete them.",
   "archive.empty": "No archived projects.",
   "archive.remoteTag": "remote",
   "archive.unsyncedVerifiedOne":
@@ -3135,6 +3135,12 @@ export const enSource = {
   "archive.clearArchive": "Clear archive",
   "archive.clearing": "Clearing…",
   "archive.clearArchiveEllipsis": "Clear archive…",
+  "archiveDue.title": "Delete old archived projects?",
+  "archiveDue.body": "These projects have been in the archive for more than 30 days. Ticked ones are deleted for good: the archived copy, its agent conversations and its time tracking. Unticked ones stay for another 30 days. A remote project's files on its host are never touched.",
+  "archiveDue.later": "Not now",
+  "archiveDue.keepAll": "Ask again in 30 days",
+  "archiveDue.deleteOne": "Delete {count} project",
+  "archiveDue.deleteMany": "Delete {count} projects",
 
   // Settings — scaffold repair panel.
   "scaffoldRepair.help": "Adds any default project file (AGENTS.md, README.md) or default .gitignore line a project is missing. Existing files are never overwritten, except AGENTS.md while it still holds an untouched earlier default text. Runs on every managed project.",

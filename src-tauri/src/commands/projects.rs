@@ -672,9 +672,10 @@ pub fn save_projects(projects: ProjectsList) -> Result<(), String> {
 //
 // Deleting a project moves its LOCAL folders into `~/tabtivity/archive/<id>/` and
 // drops it from `projects.json`. A remote project's tree on its host is never
-// touched — only its local state dir + mirror move. The archive is only cleared
-// manually from Settings; restore moves the folders back and re-registers the
-// project as `inactive`.
+// touched — only its local state dir + mirror move. Nothing leaves the archive
+// without the user: Settings deletes by hand, and the window's popup asks about
+// projects past `ARCHIVE_KEEP_DAYS` (`delete_due_archived_project`). Restore
+// moves the folders back and re-registers the project as `inactive`.
 
 /// Restore manifest written into `archive/<id>/entry.json`. Holds the full
 /// original `projects.json` entry (the source of truth for restore) plus the
@@ -684,6 +685,23 @@ struct ArchiveManifest {
     entry: ProjectEntry,
     archived_at: String,
     remote: bool,
+    /// When the user last answered "keep" in the popup: the keep period starts
+    /// over from here. Absent until then (and in older manifests).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kept_at: Option<String>,
+}
+
+/// How long a project stays in the archive before the popup asks to delete it.
+pub const ARCHIVE_KEEP_DAYS: i64 = 30;
+
+impl ArchiveManifest {
+    /// Past its keep period at `now`. A stamp that does not parse is never due:
+    /// an unreadable date must not lead to a delete.
+    fn is_due(&self, now: chrono::DateTime<chrono::Utc>) -> bool {
+        let since = self.kept_at.as_deref().unwrap_or(&self.archived_at);
+        chrono::DateTime::parse_from_rfc3339(since)
+            .is_ok_and(|t| now.signed_duration_since(t) >= chrono::Duration::days(ARCHIVE_KEEP_DAYS))
+    }
 }
 
 /// A summary row for the Settings "Archived projects" list.
@@ -693,6 +711,8 @@ pub struct ArchivedProject {
     pub name: String,
     pub archived_at: String,
     pub remote: bool,
+    /// Past the keep period: the popup asks whether to delete it.
+    pub due: bool,
 }
 
 /// Reject ids that could escape the archive root (path traversal). Project ids
@@ -1155,6 +1175,7 @@ pub fn archive_project_blocking(project_id: String, archived_at: String) -> Resu
         entry,
         archived_at,
         remote,
+        kept_at: None,
     };
     storage::write_json(&dest.join("entry.json"), &manifest).map_err(|e| e.to_string())?;
 
@@ -1273,6 +1294,7 @@ pub fn list_archived_projects() -> Result<Vec<ArchivedProject>, String> {
             out.push(ArchivedProject {
                 id: m.entry.id.clone(),
                 name: m.entry.name.clone(),
+                due: m.is_due(chrono::Utc::now()),
                 archived_at: m.archived_at,
                 remote: m.remote,
             });
@@ -1520,6 +1542,51 @@ pub fn delete_archived_project_blocking(project_id: String) -> Result<(), String
     crate::services::agent_home::delete_scope_home(&project_id).map_err(|e| e.to_string())?;
     purge_project_time(&project_id)?;
     Ok(())
+}
+
+/// Delete an archived project the popup listed, if it is still due. `false`
+/// (nothing deleted) when it was restored, kept or archived anew since the list
+/// was read, or is registered again: the answer was about what the popup showed.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn delete_due_archived_project(project_id: String) -> Result<bool, String> {
+    app_core::rt::try_blocking("project", move || delete_due_archived_project_blocking(project_id)).await
+}
+
+pub fn delete_due_archived_project_blocking(project_id: String) -> Result<bool, String> {
+    validate_project_id(&project_id)?;
+    let path = paths::archive_root().join(&project_id).join("entry.json");
+    if !path.exists() {
+        return Ok(false);
+    }
+    let manifest: ArchiveManifest = storage::read_json(&path).map_err(|e| e.to_string())?;
+    if manifest.entry.id != project_id || !manifest.is_due(chrono::Utc::now()) {
+        return Ok(false);
+    }
+    if read_projects_list()?.iter().any(|p| p.id == project_id) {
+        return Ok(false);
+    }
+    delete_archived_project_blocking(project_id)?;
+    Ok(true)
+}
+
+/// Keep an archived project for another [`ARCHIVE_KEEP_DAYS`] days.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn keep_archived_project(project_id: String) -> Result<(), String> {
+    app_core::rt::try_blocking("project", move || keep_archived_project_blocking(project_id)).await
+}
+
+pub fn keep_archived_project_blocking(project_id: String) -> Result<(), String> {
+    validate_project_id(&project_id)?;
+    let path = paths::archive_root().join(&project_id).join("entry.json");
+    if !path.exists() {
+        return Ok(());
+    }
+    let current: ArchiveManifest = storage::read_json(&path).map_err(|e| e.to_string())?;
+    // Owner-only, as `write_json` wrote it: the entry names hosts and logins.
+    storage::patch_private_json(&path, current, |m| {
+        m.kept_at = Some(storage::iso_now());
+        Ok(())
+    })
 }
 
 /// Permanently delete every archived project (Settings "Clear archive").

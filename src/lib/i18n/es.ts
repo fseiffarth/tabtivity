@@ -3096,7 +3096,7 @@ export const dict: Dict = {
   "vpn.waitsInRootTerminal": "(espera en la terminal raíz)",
 
   "archive.help":
-    "Los proyectos eliminados se guardan aquí para restaurarlos. Borrar definitivamente elimina la copia y su registro de tiempo; los archivos de un proyecto remoto en su host nunca se tocan.",
+    "Los proyectos eliminados se guardan aquí para restaurarlos. Borrar definitivamente elimina la copia y su registro de tiempo; los archivos de un proyecto remoto en su host nunca se tocan. Tras 30 días, {app} pregunta si eliminarlos.",
   "archive.empty": "No hay proyectos archivados.",
   "archive.remoteTag": "remoto",
   "archive.unsyncedVerifiedOne":
@@ -3117,6 +3117,12 @@ export const dict: Dict = {
   "archive.clearArchive": "Vaciar archivo",
   "archive.clearing": "Vaciando…",
   "archive.clearArchiveEllipsis": "Vaciar archivo…",
+  "archiveDue.title": "¿Eliminar proyectos archivados antiguos?",
+  "archiveDue.body": "Estos proyectos llevan más de 30 días en el archivo. Los marcados se eliminan definitivamente: la copia archivada, sus conversaciones de agentes y su registro de tiempo. Los no marcados se quedan otros 30 días. Los archivos de un proyecto remoto en su host no se tocan nunca.",
+  "archiveDue.later": "Ahora no",
+  "archiveDue.keepAll": "Preguntar de nuevo en 30 días",
+  "archiveDue.deleteOne": "Eliminar {count} proyecto",
+  "archiveDue.deleteMany": "Eliminar {count} proyectos",
 
   "scaffoldRepair.help": "Añade cualquier archivo predeterminado del proyecto (AGENTS.md, README.md) o línea predeterminada de .gitignore que le falte a un proyecto. Los archivos existentes nunca se sobrescriben, salvo AGENTS.md mientras conserve un texto predeterminado anterior sin tocar. Se ejecuta en todos los proyectos gestionados.",
   "scaffoldRepair.runNow": "Reparar todos los proyectos ahora",

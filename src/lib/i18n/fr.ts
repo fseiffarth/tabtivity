@@ -3098,7 +3098,7 @@ export const dict: Dict = {
   "vpn.waitsInRootTerminal": "(attend dans le terminal racine)",
 
   "archive.help":
-    "Les projets supprimés sont conservés ici pour être restaurés. La suppression définitive retire la copie et son suivi du temps ; les fichiers d'un projet distant sur son hôte ne sont jamais touchés.",
+    "Les projets supprimés sont conservés ici pour être restaurés. La suppression définitive retire la copie et son suivi du temps ; les fichiers d'un projet distant sur son hôte ne sont jamais touchés. Après 30 jours, {app} demande s'il faut les supprimer.",
   "archive.empty": "Aucun projet archivé.",
   "archive.remoteTag": "distant",
   "archive.unsyncedVerifiedOne":
@@ -3119,6 +3119,12 @@ export const dict: Dict = {
   "archive.clearArchive": "Vider l'archive",
   "archive.clearing": "Vidage…",
   "archive.clearArchiveEllipsis": "Vider l'archive…",
+  "archiveDue.title": "Supprimer les anciens projets archivés ?",
+  "archiveDue.body": "Ces projets sont dans l'archive depuis plus de 30 jours. Ceux qui sont cochés sont supprimés définitivement : la copie archivée, ses conversations d'agents et son suivi du temps. Les autres restent 30 jours de plus. Les fichiers d'un projet distant sur son hôte ne sont jamais touchés.",
+  "archiveDue.later": "Pas maintenant",
+  "archiveDue.keepAll": "Redemander dans 30 jours",
+  "archiveDue.deleteOne": "Supprimer {count} projet",
+  "archiveDue.deleteMany": "Supprimer {count} projets",
 
   "scaffoldRepair.help": "Ajoute tout fichier de projet par défaut (AGENTS.md, README.md) ou ligne .gitignore par défaut qui manque à un projet. Les fichiers existants ne sont jamais écrasés, sauf AGENTS.md tant qu’il contient encore un ancien texte par défaut intact. S’exécute sur tous les projets gérés.",
   "scaffoldRepair.runNow": "Réparer tous les projets maintenant",

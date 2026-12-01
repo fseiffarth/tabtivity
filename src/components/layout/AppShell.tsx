@@ -55,6 +55,7 @@ import { BrowserDownloadHost } from "../browser/BrowserDownloadHost";
 import { ExecTrustHost } from "../common/ExecTrustHost";
 import { OpenExternalHost } from "../common/OpenExternalHost";
 import { GpuFallbackHost } from "../common/GpuFallbackHost";
+import { ArchiveDueDialog } from "../projects/ArchiveDueDialog";
 import { CalDavSyncHost } from "../calendar/CalDavSyncHost";
 import { PrinterNetworkDefaultsHost } from "../printing/PrinterNetworkDefaultsHost";
 import { PrintRequestsHost } from "../printing/PrintRequests";
@@ -1536,6 +1537,8 @@ export function AppShell() {
       {/* The one ask after a GPU-path renderer crash turned GPU compositing
           off (services::webkit_gpu); main window only. */}
       <GpuFallbackHost />
+      {/* Projects archived more than 30 days ago: deleted only after this asks. */}
+      <ArchiveDueDialog />
       {/* CalDAV's scheduled sync (docs/caldav_plan.md Phase 2). Renders nothing,
           and starts no timer at all until an account exists — at the shell for
           the alarm ticker's reason: the surfaces that read a synced calendar

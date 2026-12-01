@@ -3096,7 +3096,7 @@ export const dict: Dict = {
   "vpn.waitsInRootTerminal": "(attende nel terminale root)",
 
   "archive.help":
-    "I progetti eliminati restano qui per essere ripristinati. L'eliminazione definitiva rimuove la copia e il suo tracciamento del tempo; i file di un progetto remoto sul suo host non vengono mai toccati.",
+    "I progetti eliminati restano qui per essere ripristinati. L'eliminazione definitiva rimuove la copia e il suo tracciamento del tempo; i file di un progetto remoto sul suo host non vengono mai toccati. Dopo 30 giorni {app} chiede se eliminarli.",
   "archive.empty": "Nessun progetto archiviato.",
   "archive.remoteTag": "remoto",
   "archive.unsyncedVerifiedOne":
@@ -3117,6 +3117,12 @@ export const dict: Dict = {
   "archive.clearArchive": "Svuota archivio",
   "archive.clearing": "Svuotamento…",
   "archive.clearArchiveEllipsis": "Svuota archivio…",
+  "archiveDue.title": "Eliminare i vecchi progetti archiviati?",
+  "archiveDue.body": "Questi progetti sono nell'archivio da più di 30 giorni. Quelli selezionati vengono eliminati definitivamente: la copia archiviata, le conversazioni degli agenti e il tracciamento del tempo. Gli altri restano per altri 30 giorni. I file di un progetto remoto sul suo host non vengono mai toccati.",
+  "archiveDue.later": "Non ora",
+  "archiveDue.keepAll": "Chiedi di nuovo tra 30 giorni",
+  "archiveDue.deleteOne": "Elimina {count} progetto",
+  "archiveDue.deleteMany": "Elimina {count} progetti",
 
   "scaffoldRepair.help": "Aggiunge qualsiasi file predefinito del progetto (AGENTS.md, README.md) o riga predefinita di .gitignore che manca a un progetto. I file esistenti non vengono mai sovrascritti, tranne AGENTS.md finché contiene ancora un precedente testo predefinito intatto. Viene eseguito su tutti i progetti gestiti.",
   "scaffoldRepair.runNow": "Ripara tutti i progetti ora",
