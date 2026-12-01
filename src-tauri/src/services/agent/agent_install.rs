@@ -321,6 +321,13 @@ fn autoupdate_off(bin: &str) -> &'static [(&'static str, &'static str)] {
         // Windows copy marked read-only still replaced itself with the newest
         // release on its first run (2026-11-20).
         "agy" => &[("AGY_CLI_DISABLE_AUTO_UPDATE", "1")],
+        // A start that finds a newer release in its cache opens on "A new Vibe
+        // release is available" with "Update now" selected, ahead of `--resume`
+        // too: a prompt sent into the tab lands in that dialog (3.1.5, 3.2.0).
+        // Its `enable_update_checks` setting; the dialog reads the copy the last
+        // session left in `ui_startup_config.json`, so it holds from the second
+        // start with the variable on.
+        "vibe" => &[("VIBE_ENABLE_UPDATE_CHECKS", "false")],
         _ => &[],
     }
 }
@@ -620,6 +627,9 @@ mod tests {
         let mut env = std::collections::HashMap::new();
         apply_fence_env("/s/agents/install/.local/bin/muse", &mut env);
         assert_eq!(env.get("MUSE_NO_AUTO_UPDATE").map(String::as_str), Some("1"));
+        let mut env = std::collections::HashMap::new();
+        apply_fence_env("/s/agents/install/.local/bin/vibe", &mut env);
+        assert_eq!(env.get("VIBE_ENABLE_UPDATE_CHECKS").map(String::as_str), Some("false"));
         let mut env = std::collections::HashMap::new();
         apply_fence_env("codex", &mut env);
         assert!(env.is_empty());
