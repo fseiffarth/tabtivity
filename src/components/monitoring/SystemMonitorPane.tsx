@@ -24,9 +24,11 @@ import {
 import { isHpcHost } from "../../lib/remote/hpc/hpcHost";
 import { hpcGuardRefusal } from "../../lib/remote/hpc/hpcGuard";
 import { useGlobalMachinesStore } from "../../stores/remote/globalMachines";
+import { useRemoteMachinesStore } from "../../stores/remote/remoteMachines";
 import { sameTarget } from "../../lib/remote/machineSync";
 import { ConnLamp } from "../common/ConnLamp";
 import { UntestedTag } from "../common/UntestedTag";
+import { MachineConnectPrompt } from "./MachineConnectPrompt";
 import { hostsForProject } from "../../lib/remote/remoteHosts";
 import { PRIMARY_HOST, sshOf, useRemoteStatusStore } from "../../stores/remote/remoteStatus";
 import { useT, type TranslationKey } from "../../lib/i18n";
@@ -547,9 +549,8 @@ export function SystemMonitorPane({ projectId, visible, globalMachine }: Props) 
   // because this pane is handed a `{user, host, port}` and nothing else.
   const machines = useGlobalMachinesStore((s) => s.machines);
   const machineStatus = useGlobalMachinesStore((s) => s.status);
-  const globalMachineConnected =
-    !!globalMachine &&
-    machineStatus[machines.find((m) => sameTarget(m, globalMachine))?.id ?? ""] === "connected";
+  const machineRow = globalMachine ? machines.find((m) => sameTarget(m, globalMachine)) : undefined;
+  const globalMachineConnected = !!machineRow && machineStatus[machineRow.id] === "connected";
   const hostConnected = globalMachine
     ? globalMachineConnected
     : onHost && selectedHostId != null && connState(selectedHostId) === "connected";
@@ -918,14 +919,33 @@ export function SystemMonitorPane({ projectId, visible, globalMachine }: Props) 
 
       {onHost && !hostConnected ? (
         <div className="sysmon-placeholder">
-          {/* A global machine has no project to connect — it is connected from the
-              Machines menu the pane was opened out of, so the placeholder points
-              there rather than at a project that doesn't exist. */}
-          {globalMachine
-            ? t("sysmon.connectGlobalMachine", {
-                machine: carefulMachineName || t("sysmon.thisMachineLower"),
-              })
-            : t("sysmon.connectProject", { host: remoteHost })}
+          <div>
+            {globalMachine
+              ? t("sysmon.connectGlobalMachine", {
+                  machine: carefulMachineName || t("sysmon.thisMachineLower"),
+                })
+              : t("sysmon.connectProject", { host: remoteHost })}
+          </div>
+          {/* A global machine has no project to connect: it logs in right here. A
+              project's host connects in the Remote machines window, like every
+              other held pane. */}
+          {machineRow ? (
+            <MachineConnectPrompt machine={machineRow} />
+          ) : (
+            !globalMachine &&
+            projectId && (
+              <div className="sysmon-connect-actions">
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => useRemoteMachinesStore.getState().open(projectId)}
+                >
+                  {t("common.connect")}
+                </button>
+                <UntestedTag id="systemMonitorPane.connect" />
+              </div>
+            )
+          )}
         </div>
       ) : snap && !snap.supported ? (
         <div className="sysmon-placeholder">{t("sysmon.unavailable")}</div>
@@ -1335,6 +1355,26 @@ const SYSMON_CSS = `
   color: var(--text-muted);
   padding: 24px;
   text-align: center;
+}
+.sysmon-connect {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(340px, 100%);
+  margin: 0 auto;
+}
+.sysmon-connect-error {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+  margin-top: 10px;
+}
+.sysmon-connect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 12px;
 }
 .sysmon-source {
   display: flex;
