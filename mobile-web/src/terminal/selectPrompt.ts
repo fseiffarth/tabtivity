@@ -43,8 +43,9 @@ export interface SelectOption {
    * (`readCodexHooksPage`). Without them a row is answered by walking there
    * (`answerRowKeys`). */
   keys?: string[];
-  /** OpenCode opens an editor before a custom answer can be typed. */
-  input?: "opencode";
+  /** A row answered with words: OpenCode opens an editor for them first, the
+   * `Other` of Codex's queue picker takes them as they are typed. */
+  input?: "opencode" | "queued";
   /** The sample the agent put beside this answer (Claude's `preview`), from
    * the transcript's waiting entry (`askedQuestion`). Preformatted text, never
    * markdown or HTML. */
@@ -716,6 +717,8 @@ export function readSelectPrompt(
     if (candidate.options.length >= MIN_OPTIONS && marks === 1) {
       const options = chat
         ? [...candidate.options, { index: candidate.options.length, number: chat.number, label: "Chat about this" }]
+        : lines.some((line, at) => at > candidate.start && QUEUE_FOOTER.test(line.text))
+        ? candidate.options.map((option) => option.label === "Other" ? { ...option, input: "queued" as const } : option)
         : candidate.options;
       return {
         options,
@@ -732,6 +735,9 @@ export function readSelectPrompt(
   return readUnnumberedPrompt(lines, first, columns);
 }
 
+/** The footer of Codex's queue picker (an async question): Enter on its empty
+ * `Other` answers nothing, words typed there do (0.172.0). */
+const QUEUE_FOOTER = /^\s*enter submit\s+\^\] skip\b/u;
 /** The key hints a select dialog prints under its rows: Claude Code's
  * `Enter to select · ↑/↓ to navigate`, its `Enter to confirm`, Codex's
  * `Press enter to confirm`. The input box's own hints name none of these. */
@@ -1178,7 +1184,7 @@ const FREE_TEXT = /^(?:\[[^\]]\]\s+)?Type something\.?$/u;
 
 /** Whether `option` is the question's free-text row (`FREE_TEXT`). */
 export function freeTextRow(option: SelectOption): boolean {
-  return option.input === "opencode" || FREE_TEXT.test(option.label);
+  return option.input !== undefined || FREE_TEXT.test(option.label);
 }
 
 /** The row a digit answers on a question: the option the dialog printed with

@@ -252,10 +252,12 @@ pub fn ready(record: Option<(TurnState, Option<u64>)>, probe: SessionProbe, now:
 /// (`queueableWhileBusy`): the CLI is up and the pane is not on a question,
 /// whose choices a typed line would answer. A hook record after the session
 /// started says the CLI is up; with none, the hookless quiet stands in.
-pub fn queueable_while_busy(record: Option<(TurnState, Option<u64>)>, probe: SessionProbe, now: u64) -> bool {
+/// `async_ask`: the record's question waits in Codex's queue, not on the pane.
+pub fn queueable_while_busy(record: Option<(TurnState, Option<u64>)>, async_ask: bool, probe: SessionProbe, now: u64) -> bool {
     let record = record.filter(|(_, at)| at.is_none_or(|at| at >= probe.created));
     match record {
         Some((TurnState::Working, _)) | Some((TurnState::Done, Some(_))) => true,
+        Some((TurnState::Decision, _)) if async_ask => true,
         // A question, or a `SessionEnd` that left a shell behind.
         Some((TurnState::Decision, _)) | Some((TurnState::Idle, _)) => false,
         Some((TurnState::Done, None)) | None => ready(None, probe, now),
@@ -606,7 +608,8 @@ pub async fn tick(ctx: &Context, now: DateTime<Local>) -> Vec<Event> {
             let record = target.uid().and_then(|uid| headless::turn_record(&ctx.state_dir, &target.project_id, uid));
             if !ready(record, probe, secs) {
                 // Only a phone prompt goes in meanwhile.
-                if queueable_while_busy(record, probe, secs) {
+                let async_ask = target.uid().is_some_and(|uid| headless::turn_asks_async(&ctx.state_dir, &target.project_id, uid));
+                if queueable_while_busy(record, async_ask, probe, secs) {
                     let held = schedules.iter().find_map(|schedule| match verdict(schedule, now) {
                         Verdict::Wait { key } if ctx.holds.due(&schedule.id) => Some((schedule, key)),
                         _ => None,
@@ -767,6 +770,16 @@ mod tests {
             ..rule_once("x")
         };
         assert_eq!(verdict(&weekdays, now), Verdict::Missed { key: "2026-09-28T09:30".into() });
+    }
+
+    #[test]
+    fn a_phone_prompt_waits_out_a_question_but_not_codexs_async_one() {
+        let asked = Some((TurnState::Decision, Some(200)));
+        assert!(!queueable_while_busy(asked, false, probe(100, 200), 210));
+        assert!(queueable_while_busy(asked, true, probe(100, 200), 210));
+        assert!(queueable_while_busy(Some((TurnState::Working, Some(200))), false, probe(100, 200), 210));
+        // A record from before the session started says nothing about it.
+        assert!(!queueable_while_busy(Some((TurnState::Decision, Some(50))), true, probe(100, 209), 210));
     }
 
     fn probe(created: u64, activity: u64) -> SessionProbe {

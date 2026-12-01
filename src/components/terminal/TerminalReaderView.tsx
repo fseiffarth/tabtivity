@@ -26,7 +26,7 @@ import { useShortcutOverrides } from "../../lib/shortcuts/shortcutHint";
 import { clearAgentTab, ledDraft, sendSteeringPrompt, type SteeringAgentCommand } from "../../lib/shortcuts/steeringAgent";
 import { isNewConversationCommand } from "../../lib/agents/typedClear";
 import { SessionPickerOpenError, submitScheduledAgentMessage } from "../../lib/agents/scheduledAgentInput";
-import { agentFamily, agentInputWrites } from "../../../shared/agentComposer";
+import { agentFamily, agentInputWrites, bracketsAgentMessage } from "../../../shared/agentComposer";
 import { writePtyInput } from "../../lib/terminal/terminalInput";
 import { copyText } from "../../lib/terminal/copyText";
 import { isClaudeCommand } from "../../lib/terminal/terminalControl";
@@ -90,7 +90,7 @@ import { parseAppLink } from "../../lib/navigation/appLinks";
 import { ReaderArtifactDialog } from "./ReaderArtifactDialog";
 import { chatDayLabel, chatMoment, chatTime, dayOpeners } from "../../../mobile-web/src/terminal/chatTimes";
 import { bufferRows, isViewedSubagent, sendToSubagent, viewedSubagent, viewSession, viewSubagent, type SubagentSendFailure } from "../../../mobile-web/src/terminal/subagentInput";
-import { finishStop, pullQueuedPrompts, queueFamily, queuedHintShown, sendQueuedNow, stopBoxWords, takeBackStopped, takenPrompts, takesBackStopped, type QueuePullDriver } from "../../../mobile-web/src/terminal/queuePull";
+import { finishStop, pullQueuedPrompts, queueFamily, queuedHintShown, sendQueuedNow, steerCodexQueue, stopBoxWords, takeBackStopped, takenPrompts, takesBackStopped, type QueuePullDriver } from "../../../mobile-web/src/terminal/queuePull";
 import { completedSlashCommand, draftPrefix, draftPrefixes, forgetSlashCommand, leadDraft, readSlashCommands, rememberSlashCommand, slashSuggestions, toggleDraftPrefix, type SlashSuggestion } from "../../../mobile-web/src/slashCommands";
 import { COMMIT_PROMPTS, type CommitChoice } from "../../../mobile-web/src/terminal/commitPrompts";
 import { ReaderSlashMenu, slashMenuKey } from "./ReaderSlashMenu";
@@ -119,6 +119,7 @@ import { afterClear, clearMark } from "../../../mobile-web/src/terminal/clearedS
 import { recordedRun, recordsPrompt } from "../../../mobile-web/src/terminal/pendingPrompts";
 import { limitWarnings } from "../../../mobile-web/src/terminal/sessionUsage";
 import type { AskedQuestion, RunningShell, TranscriptEntry } from "../../../mobile-web/src/api";
+import type { AsyncAnswer } from "../../../mobile-web/src/screens/terminal/useAsyncAsk";
 import type { UntestedId } from "../../lib/untested";
 import { projectIdOfScope } from "../../lib/terminal/ptyId";
 
@@ -432,6 +433,37 @@ function LiveQuestion({ ptyId, live, subject, answered, failure, busy, onAnswer,
   );
 }
 
+/** The typed answer to a pending async question: the only way to answer one
+ * that came without options. */
+function AsyncAnswerBox({ busy, onSend }: { busy?: boolean; onSend: (text: string) => void }) {
+  const t = useT();
+  const [typed, setTyped] = useState("");
+  return (
+    <form
+      className="terminal-reader-question-type"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (busy || !typed.trim()) return;
+        onSend(typed);
+        setTyped("");
+      }}
+    >
+      <input
+        type="text"
+        value={typed}
+        disabled={busy}
+        placeholder={t("mobile.question.typePlaceholder")}
+        aria-label={t("mobile.question.typePlaceholder")}
+        onChange={(event) => setTyped(event.target.value)}
+      />
+      <button type="submit" className="file-viewer-zoom-btn file-viewer-zoom-text active" disabled={busy || !typed.trim()}>
+        {t("mobile.question.typeSend")}
+      </button>
+      <UntestedTag id="terminal.reader.asyncAskTyped" />
+    </form>
+  );
+}
+
 /** The transcript's question card. Codex's pending questions can be answered
  * here while it works. A recorded answer keeps the chosen rows ticked. */
 function AskedQuestions({ questions, time, asking, busy, sending, pick }: {
@@ -440,7 +472,7 @@ function AskedQuestions({ questions, time, asking, busy, sending, pick }: {
   asking?: boolean;
   busy?: boolean;
   sending?: boolean;
-  pick?: (question: AskedQuestion, row: number) => void;
+  pick?: (question: AskedQuestion, answer: AsyncAnswer) => void;
 }) {
   const t = useT();
   return (
@@ -480,6 +512,7 @@ function AskedQuestions({ questions, time, asking, busy, sending, pick }: {
                 </div>
               )}
             </div>
+            {pending && pick && <AsyncAnswerBox busy={busy} onSend={(text) => pick(asked, text)} />}
             {asked.answer === undefined && !sending && <small className="terminal-reader-question-more">{t(pending ? "mobile.transcript.asyncWaiting" : "mobile.transcript.notAnswered")}</small>}
           </Fragment>
         );
@@ -1965,6 +1998,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       return term ? bufferRows(term.buffer.active, term.rows) : [];
     },
     key: (key) => typeIntoPane([key]).then(() => true, () => false),
+    bracketed: () => bracketsAgentMessage("codex", !!terminalFor(ptyId)?.modes?.bracketedPasteMode),
   }), [ptyId, typeIntoPane]);
   const tabFamily = queueFamily(agentFamily(tab?.cmd ?? ""));
   /** The key that stops this CLI's turn: Ctrl+C for Copilot, Esc elsewhere. */
@@ -2085,7 +2119,11 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   const held = (!!answered && answered === live.signature) || (!!heldSignature && heldSignature === live.signature);
   const canAnswerAsync = visible && shown && !changesOpen && !filesOpen && !browsed && !openStep
     && !picking && agentFamily(agentLabel) === "codex";
-  const asyncAsk = useReaderAsyncAsk(ptyId, tab?.sessionId, canAnswerAsync);
+  const sayAnswer = useCallback(async (text: string) => {
+    if (!tab) throw new Error("no agent tab");
+    await sendSteeringPrompt(tab, text);
+  }, [tab]);
+  const asyncAsk = useReaderAsyncAsk(ptyId, tab?.sessionId, canAnswerAsync, sayAnswer);
 
   const answerFailed = (error: unknown) => {
     setAnswered("");
@@ -2765,8 +2803,20 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   const queuedPrompts = useMemo(() => (queueCli ? pending : []), [queueCli, pending]);
   /** A queued bubble's Send now: Claude's Ctrl+X Ctrl+S, which keeps the
    * turn's running command and never hands the prompt back; the others' stop. */
+  const steeringQueue = useRef(false);
   const sendQueued = () => {
-    if (queueCli) void sendQueuedNow(paneDriver(), queueCli);
+    if (!queueCli || steeringQueue.current) return;
+    if (queueCli !== "codex") {
+      void sendQueuedNow(paneDriver(), queueCli);
+      return;
+    }
+    steeringQueue.current = true;
+    const queued = [...pending];
+    void steerCodexQueue(paneDriver(), queued.map((item) => item.text)).then((result) => {
+      if (!result.unsent) return;
+      dropPending(takenPrompts(queued, result).map((item) => item.id));
+      takeBackRef.current?.(result.unsent, result.cleared);
+    }).finally(() => { steeringQueue.current = false; });
   };
   stoppableRef.current = () => [
     ...entries.filter((entry) => entry.kind === "prompt").slice(-3).map((entry) => ({ text: entry.text })),
@@ -3413,7 +3463,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
               )}
               {queueCli && (
                 <div className="terminal-reader-queued-actions">
-                  <button type="button" className="terminal-reader-stop" onClick={sendQueued} title={t(queueCli === "claude" ? "terminal.reader.sendNowTitleClaude" : "terminal.reader.sendNowTitle")}>
+                  <button type="button" className="terminal-reader-stop" onClick={sendQueued} title={t(queueCli === "claude" ? "terminal.reader.sendNowTitleClaude" : queueCli === "codex" ? "terminal.reader.sendNowTitleCodex" : "terminal.reader.sendNowTitle")}>
                     {t("terminal.reader.sendNow")}
                   </button>
                   <button type="button" className="terminal-reader-stop" onClick={() => pullQueued.current?.()} title={t("terminal.reader.cancelEditTitle")}>

@@ -22,6 +22,7 @@
  * taken up by the turn.
  */
 
+import { agentInputWrites } from "../../../shared/agentComposer";
 import { openCodeBoxReset } from "./composer";
 import { isOpenCodePlaceholder, openCodeComposer } from "./openCodeMini";
 
@@ -42,6 +43,8 @@ export interface QueuePullDriver {
   rows(): readonly string[];
   /** One key press; false when it did not go. */
   key(key: string): Promise<boolean>;
+  /** The pane takes a paste between its markers (`bracketsAgentMessage`). */
+  bracketed?(): boolean;
 }
 
 export interface QueuePullTiming {
@@ -74,6 +77,12 @@ const RULE = /^\s*─{3,}/u;
  * hint names: `shift+←` under tmux, `alt+↑` or `⌥ + ↑` elsewhere. */
 const CODEX_QUEUED = /^\s*• Queued follow-up inputs\s*$/u;
 const CODEX_BOX = /^›(?:[\s\u2800]|$)/u;
+/** A prompt in that list; the list also holds an async question, which nothing
+ * sends (`? 1 question`). */
+const CODEX_QUEUED_ROW = /^\s*↳\s/u;
+/** Codex's other list: what Enter put into the running turn, taken in at its
+ * next tool call or its end. Nothing takes these back. */
+const CODEX_STEERING = /^\s*• Messages to be submitted\b/u;
 /** Codex paints single-dot braille sparkles over otherwise blank cells,
  * including the input marker and blank rows delimiting the box. Keep the
  * same normalization as readableScreen, which the live Chat already uses. */
@@ -152,7 +161,11 @@ export function inputBoxLines(rows: readonly string[]): string[] | null {
 /** The screen says messages wait in `family`'s queue: on Claude the empty
  * box, where ↑ would take them back. */
 export function queuedHintShown(rows: readonly string[], family: QueueFamily = "claude"): boolean {
-  if (family === "codex") return rows.some((row) => CODEX_QUEUED.test(codexRow(row)));
+  if (family === "codex") {
+    const plain = rows.map(codexRow);
+    const heading = plain.findIndex((row) => CODEX_QUEUED.test(row));
+    return heading >= 0 && plain.slice(heading + 1).some((row) => CODEX_QUEUED_ROW.test(row));
+  }
   if (family === "opencode") {
     // The mini draws inline, so blank rows may follow its footer.
     const drawn = rows.filter((row) => row.trim());
@@ -160,6 +173,11 @@ export function queuedHintShown(rows: readonly string[], family: QueueFamily = "
   }
   const box = inputBoxLines(rows);
   return !!box && QUEUED_HINT.test(box[0]);
+}
+
+/** Prompts wait to go into Codex's running turn ({@link steerCodexQueue}). */
+export function codexSteering(rows: readonly string[]): boolean {
+  return rows.some((row) => CODEX_STEERING.test(codexRow(row)));
 }
 
 /** The lines in Codex's input box — its last `›` row and the rows under it up
@@ -247,7 +265,7 @@ async function pollUntil<T>(read: () => T, done: (value: T) => boolean, timing: 
 /** Codex hands queued messages back one at a time, newest first, and each
  * replaces what its box held: every one is read and the box emptied before
  * the next. */
-async function pullCodex(driver: QueuePullDriver, sent: readonly string[], timing: QueuePullTiming): Promise<QueuePullResult> {
+async function takeCodex(driver: QueuePullDriver, sent: readonly string[], timing: QueuePullTiming): Promise<{ texts: string[]; pulled: number; cleared: boolean } | null> {
   const taken: string[] = [];
   let cleared = true;
   for (let round = 0; round < MAX_QUEUED && cleared && queuedHintShown(driver.rows(), "codex"); round += 1) {
@@ -264,9 +282,55 @@ async function pullCodex(driver: QueuePullDriver, sent: readonly string[], timin
     }
     cleared = emptied(await pollUntil(() => codexBoxLines(driver.rows()), emptied, timing));
   }
-  if (taken.length === 0) return { ok: false, reason: "not_pulled" };
-  const { texts, pulled } = matchSent(taken, sent);
-  return { ok: true, text: texts.join("\n"), pulled, cleared };
+  return taken.length === 0 ? null : { ...matchSent(taken, sent), cleared };
+}
+
+async function pullCodex(driver: QueuePullDriver, sent: readonly string[], timing: QueuePullTiming): Promise<QueuePullResult> {
+  const taken = await takeCodex(driver, sent, timing);
+  if (!taken) return { ok: false, reason: "not_pulled" };
+  return { ok: true, text: taken.texts.join("\n"), pulled: taken.pulled, cleared: taken.cleared };
+}
+
+/** Between the writes of a prompt typed by a walk, and before its Enter: a
+ * closer Enter is taken as part of a paste. */
+const TYPE_GAP_MS = 80;
+const ENTER_GAP_MS = 200;
+
+/**
+ * Send now on Codex, its turn running on (probed 0.172.0,
+ * `scripts/verify-cli/codex/queue.py`): what Tab queued waits for the turn's
+ * end, what Enter sends goes in at its next tool call, and Esc kills the
+ * command at work. Nothing moves a prompt from one list to the other, and
+ * taken back and entered one by one they would go newest first, so all are
+ * taken back and then typed again, oldest first, with Enter. `unsent` is what
+ * came out of the queue and did not go in, for the caller's composer, and
+ * `pulled` how many of the newest of `sent` it holds.
+ */
+export async function steerCodexQueue(
+  driver: QueuePullDriver,
+  sent: readonly string[],
+  timing: QueuePullTiming = TIMING,
+): Promise<{ ok: boolean; unsent: string; pulled: number; cleared: boolean }> {
+  const none = { ok: false, unsent: "", pulled: 0, cleared: true };
+  if (!queuedHintShown(driver.rows(), "codex")) return none;
+  const taken = await takeCodex(driver, sent, timing);
+  if (!taken) return none;
+  const left = (from: number, cleared: boolean) => ({
+    ok: false, unsent: taken.texts.slice(from).join("\n"), pulled: Math.min(taken.pulled, taken.texts.length - from), cleared,
+  });
+  if (!taken.cleared) return left(0, false);
+  const empty = words((codexBoxLines(driver.rows()) ?? []).join(" "));
+  for (const [index, text] of taken.texts.entries()) {
+    const writes = agentInputWrites(text, driver.bracketed?.() ?? false, "codex");
+    for (const [at, write] of writes.entries()) {
+      if (at > 0) await sleep(at === writes.length - 1 ? ENTER_GAP_MS : TYPE_GAP_MS);
+      if (!(await driver.key(write))) return left(index, at === 0);
+    }
+    const emptied = (box: string[] | null) => !!box && words(box.join(" ")) === empty;
+    // Still in the box: what follows would be typed onto it.
+    if (!emptied(await pollUntil(() => codexBoxLines(driver.rows()), emptied, timing))) return left(index + 1, false);
+  }
+  return { ok: true, unsent: "", pulled: 0, cleared: true };
 }
 
 /** OpenCode's panel deletes from its top row. Each row must be one of the
@@ -335,8 +399,9 @@ export async function finishSendNow(driver: QueuePullDriver, family: QueueFamily
 
 /** Send now off the desktop's own copy of the pane, while the screen still
  * shows the queue: Claude's own send-now chord, Esc as the other CLIs' stop
- * takes it. Also any plain stop of a Codex turn with a queue, which would
- * otherwise leave it in a box the chat does not show. */
+ * takes it. On Codex that is its plain stop, with a queue that would otherwise
+ * be left in a box the chat does not show; its Send now is
+ * {@link steerCodexQueue}. */
 export async function sendQueuedNow(driver: QueuePullDriver, family: QueueFamily): Promise<boolean> {
   if (!queuedHintShown(driver.rows(), family)) return false;
   if (family === "claude") return driver.key(CLAUDE_SEND_NOW);

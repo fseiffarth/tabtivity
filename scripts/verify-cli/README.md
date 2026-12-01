@@ -230,6 +230,13 @@ gives its usage.
   options at 60x16), resizes the pane after asking, and answers the last real
   option by the app's walk, by digits and by paging (PageDown/PageUp); frames
   and `answers.txt` (what Codex got back) land in `async_question_long/`.
+  `async_question.py <label> <bin> <port> [model] free [case...]` answers with
+  typed words: a question without options, the `Other` row, two in one call, a
+  prompt queued or drafted beside it (`async_question_free/`).
+  `queue.py <label> <bin> <port> [model] [case...]` queues prompts behind a
+  turn held by a command: where Tab and Enter put them, what takes them back,
+  what Esc costs and what an async question does beside them (`queue/`,
+  `turns.txt` is when the model got what).
 
 - **Copilot** (`copilot/`): `round.sh <label> <bin> <port>` runs every probe
   below for one binary into `probe-<label>.log` (five ports from `<port>`);

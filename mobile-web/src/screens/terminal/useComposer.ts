@@ -23,7 +23,7 @@ import { isOpenCodeTab, openCodeDialogCloseKeys } from "../../terminal/openCodeM
 import { agentFamily, agentInputWrites, bracketsAgentMessage, newConversationCommand } from "../../terminal/composer";
 import { COMMIT_CHOICES, COMMIT_PROMPTS, type CommitChoice } from "../../terminal/commitPrompts";
 import { sendToSubagent, subagentViewed, viewSession, type SubagentSendFailure } from "../../terminal/subagentInput";
-import { finishSendNow, finishStop, pullQueuedPrompts, queueFamily, queuedHintShown, takenPrompts } from "../../terminal/queuePull";
+import { finishSendNow, finishStop, pullQueuedPrompts, queueFamily, queuedHintShown, steerCodexQueue, takenPrompts } from "../../terminal/queuePull";
 import { inWorkflow, type SubagentStep } from "../../terminal/subagents";
 import {
   MAX_PENDING, arrivedPending, pendingPrompt, reworded, type PendingPrompt,
@@ -653,7 +653,11 @@ export function useComposerSend({
    * box, which a chat does not show, unsent. */
   const codexQueueShown = () => queueCli === "codex" && queuedHintShown(screenRows.current(), "codex");
   /** The pane's screen and keys, as the queue moves drive them. */
-  const screenDriver = { rows: () => screenRows.current(), key: async (key: string) => type(key) };
+  const screenDriver = {
+    rows: () => screenRows.current(),
+    key: async (key: string) => type(key),
+    bracketed: () => bracketsAgentMessage(tab.agent_label ?? tab.label, bracketedPaste.current()),
+  };
   /** What sends that box on (`finishSendNow`). */
   const releaseCodexQueue = () => finishSendNow(screenDriver, "codex", SUBAGENT_WALK);
   /** The working row's Stop: the stop key (Ctrl+C for Copilot and Cursor, else Esc), and what Claude does on its own for a
@@ -664,6 +668,11 @@ export function useComposerSend({
     if (release) void releaseCodexQueue();
     else void finishStop(screenDriver, queueCli);
   };
+  /** The prompts behind the queued bubbles, oldest first. */
+  const waitingInQueue = () => {
+    const arrived = arrivedPending(storedEntries, pending);
+    return pending.filter((entry) => entry.held !== undefined && !arrived.has(entry.id));
+  };
   /** The queued bubbles' Send now (the desktop chat's): Claude's own
    * Ctrl+X Ctrl+S sends what waits in its queue into the turn at once; the
    * other CLIs' Esc stops the turn and then sends it. But Claude takes a
@@ -673,7 +682,9 @@ export function useComposerSend({
    * does, beside the pane (`send_now`): it presses only while the queue hint
    * shows. Until then — the desktop has not typed the prompt in yet, or the
    * hint the phone saw was gone by the time it asked — Send now waits, and it
-   * gives up once the turn ends or takes the prompt up. */
+   * gives up once the turn ends or takes the prompt up. Codex's Esc would kill
+   * the command at work: its queue is typed into the turn instead
+   * (`steerCodexQueue`), every step of which is read back off the screen. */
   const sendQueuedNow = () => {
     setQueueNote("");
     setSendNowWaiting(true);
@@ -687,6 +698,25 @@ export function useComposerSend({
     }
     // The phone's own read only says when to ask; the desktop reads again.
     if (sendNowAsking.current || !queueCli || !queuedHintShown(screenRows.current(), queueCli)) return;
+    if (queueCli === "codex") {
+      if (queuePulling) return;
+      const queued = waitingInQueue();
+      sendNowAsking.current = true;
+      setQueuePulling(true);
+      void steerCodexQueue(screenDriver, queued.map((entry) => entry.text), SUBAGENT_WALK).then((result) => {
+        if (!result.ok && !result.unsent) setQueueNote("terminal.reader.pullFailed");
+        if (!result.cleared) setQueueNote("terminal.reader.pullLeftover");
+        if (!result.unsent) return;
+        const back = new Set(takenPrompts(queued, result).map((entry) => entry.id));
+        if (back.size > 0) setPending((current) => current.filter((entry) => !back.has(entry.id)));
+        setDraft((current) => (current ? `${current}\n${result.unsent}` : result.unsent));
+      }).finally(() => {
+        sendNowAsking.current = false;
+        setQueuePulling(false);
+        setSendNowWaiting(false);
+      });
+      return;
+    }
     sendNowAsking.current = sendControl.current({ type: "send_now", family: agentKey });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sendNowWaiting, liveBusy, queuedShown, liveScreen, agentKey]);
@@ -694,8 +724,7 @@ export function useComposerSend({
     sendNowAsking.current = false;
     if (!sent) return;
     setSendNowWaiting(false);
-    if (queueCli === "codex") void releaseCodexQueue();
-    else if (queueCli === "opencode") void finishSendNow(screenDriver, "opencode", SUBAGENT_WALK);
+    if (queueCli === "opencode") void finishSendNow(screenDriver, "opencode", SUBAGENT_WALK);
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => setSendNowWaiting(false), [tab.id]);
@@ -705,8 +734,7 @@ export function useComposerSend({
    * (`queuePull`); the bubbles of those it held go. */
   const pullQueued = () => {
     if (queuePulling || !queueCli) return;
-    const arrived = arrivedPending(storedEntries, pending);
-    const queued = pending.filter((entry) => entry.held !== undefined && !arrived.has(entry.id));
+    const queued = waitingInQueue();
     if (queued.length === 0) return;
     setQueueNote("");
     setQueuePulling(true);
@@ -932,9 +960,11 @@ export function useComposerSend({
   // keep one identity and call through to the newest closure.
   const turnActions = useRef({ startEdit, resendPrompt });
   turnActions.current = { startEdit, resendPrompt };
+  /** A prompt of the chat's own (an answer to a question): the draft stays. */
+  const sayPrompt = useCallback((text: string) => submitDraftRef.current(text, false), []);
   const editTurn = useCallback((id: number) => turnActions.current.startEdit(id), []);
   const resendTurn = useCallback((id: number) => turnActions.current.resendPrompt(id), []);
-  return { type, press, clearPending, deliver, sendAgentText, forgetDictation, endDictation, subagentTarget, submitDraft, submitDraftRef, submitSpokenRef, sendHold, sendHoldHandlers, sendMarkup, refreshOutboxFile, sendQueuedNow, pullQueued, stopTurn, startEdit: editTurn, cancelEdit, resendPrompt: resendTurn, undoClearConversation, clearConversation };
+  return { type, press, clearPending, deliver, sayPrompt, sendAgentText, forgetDictation, endDictation, subagentTarget, submitDraft, submitDraftRef, submitSpokenRef, sendHold, sendHoldHandlers, sendMarkup, refreshOutboxFile, sendQueuedNow, pullQueued, stopTurn, startEdit: editTurn, cancelEdit, resendPrompt: resendTurn, undoClearConversation, clearConversation };
 }
 
 /** The composer's chips and menus (Commit, the `/` menu, the Plan/Goal

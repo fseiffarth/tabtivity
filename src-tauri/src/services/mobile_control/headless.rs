@@ -37,7 +37,7 @@ use crate::schema::calendar::{Calendar, CalendarData};
 use crate::schema::project::TabEntry;
 use crate::services::agent_session;
 use crate::services::agent_transcript::{self, AgentTranscript, DEFAULT_LIMIT};
-use crate::services::agent_turn::{parse_turn_record, TurnState, TURN_SUFFIX};
+use crate::services::agent_turn::{parse_turn_record, record_asks_async, TurnState, TURN_SUFFIX};
 use crate::terminal::PtyOptions;
 use crate::services::calendar_recurrence::{expand_events, month_window};
 use crate::services::todo_board::{board_columns, column_of, fallback_column_id};
@@ -462,6 +462,15 @@ fn reading_tabs(tabs: &[ResolvedTab]) -> Vec<ReadingTab> {
 /// tab, the project's own slice (where a fenced agent's hook writes) — the
 /// one with the later stamp wins. The record is `<state> <epoch seconds>`.
 pub(super) fn turn_record(state_dir: &Path, project_id: &str, uid: &str) -> Option<(TurnState, Option<u64>)> {
+    newest_turn(state_dir, project_id, uid).map(|(state, at, _)| (state, at))
+}
+
+/// Whether that record's question is only Codex's async one.
+pub(super) fn turn_asks_async(state_dir: &Path, project_id: &str, uid: &str) -> bool {
+    newest_turn(state_dir, project_id, uid).is_some_and(|(_, _, async_ask)| async_ask)
+}
+
+fn newest_turn(state_dir: &Path, project_id: &str, uid: &str) -> Option<(TurnState, Option<u64>, bool)> {
     if uid.is_empty() || uid.chars().any(|c| !(c.is_ascii_alphanumeric() || c == '-')) {
         return None;
     }
@@ -473,9 +482,9 @@ pub(super) fn turn_record(state_dir: &Path, project_id: &str, uid: &str) -> Opti
             let text = crate::services::home_io::read_record(path)?;
             let state = parse_turn_record(&text)?;
             let at = text.split_whitespace().nth(1).and_then(|s| s.parse::<u64>().ok());
-            Some((state, at))
+            Some((state, at, record_asks_async(&text)))
         })
-        .max_by_key(|(_, at)| at.unwrap_or(0))
+        .max_by_key(|(_, at, _)| at.unwrap_or(0))
 }
 
 /// `Catalog`'s per-tab agent readings for `tabs` with no window: a turn in

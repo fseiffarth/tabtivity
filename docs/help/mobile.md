@@ -196,9 +196,14 @@ is refused. Works with the desktop window closed.
   prompts back into the text box. **Send now** on Claude Code presses Claude's
   own send-now keys (Ctrl+X Ctrl+S): the queue joins the running turn at once, a
   command still running moves to the background instead of being killed, and a
-  turn that has not answered yet keeps its prompt. On Codex and OpenCode it
-  stops the turn so the queue goes at once. It does nothing once the agent has
-  already taken the queue up.
+  turn that has not answered yet keeps its prompt. On Codex the queue joins the
+  running turn and is taken in at the agent's next step, nothing is stopped. On
+  OpenCode it stops the turn so the queue goes at once. It does nothing once the
+  agent has already taken the queue up.
+- A question Codex asks while it works on is a card you can answer at any time:
+  tap an option, or **Your answer…** to type one. A prompt you send meanwhile
+  makes Codex take the question out of its own list; the card's answer then goes
+  as a prompt that names the question.
 - Over the chat, **Files (n)** lists every file this conversation carried, in
   groups: **Sent by the agent**, **Changed by the agent** and **Mentioned in
   its answers** (with Project files on the phone on), then **Sent by you** —

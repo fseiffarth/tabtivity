@@ -930,8 +930,8 @@ export function AppShell() {
     // script writes. The authority for the tab's marks wherever it speaks; the
     // byte classifier above stays for agents that fire no hooks.
     const unlistenTurn = subscribeTauri(() =>
-      listen<{ id: string; state: AgentTurnState; job?: boolean; replay?: boolean }>("agent-turn", (ev) => {
-        noteAgentTurn(ev.payload.id, ev.payload.state, !!ev.payload.job, !!ev.payload.replay);
+      listen<{ id: string; state: AgentTurnState; job?: boolean; replay?: boolean; asyncAsk?: boolean }>("agent-turn", (ev) => {
+        noteAgentTurn(ev.payload.id, ev.payload.state, !!ev.payload.job, !!ev.payload.replay, !!ev.payload.asyncAsk);
         // A prompt went into the new conversation: the clear is no longer undone
         // by resuming — that would leave the prompt behind.
         if (ev.payload.state === "working") useAgentClearUndoStore.getState().dismiss(ev.payload.id);

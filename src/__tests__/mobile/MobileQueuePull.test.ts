@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { finishSendNow, claudeBoxWords, codexBoxLines, finishStop, inputBoxLines, openCodeBoxLines, openCodePanelRows, pullQueuedPrompts, queueFamily, queuedHintShown, sendQueuedNow, stopBoxWords, takeBackStopped, takenPrompts, takesBackStopped } from "../../../mobile-web/src/terminal/queuePull";
+import { finishSendNow, claudeBoxWords, codexBoxLines, finishStop, inputBoxLines, openCodeBoxLines, openCodePanelRows, pullQueuedPrompts, queueFamily, queuedHintShown, steerCodexQueue, sendQueuedNow, stopBoxWords, takeBackStopped, takenPrompts, takesBackStopped } from "../../../mobile-web/src/terminal/queuePull";
 import { openCodeBoxReset } from "../../../mobile-web/src/terminal/composer";
 
 const FAST = { waitMs: 30, pollMs: 2 };
@@ -149,7 +149,8 @@ function fakeCodex(queue: string[], options: { editKey?: string } = {}) {
     } else if (pressed === "\r" && state.box) {
       state.sent.push(state.box);
       state.box = "";
-    }
+    } else if (pressed === "\u0001\u000b") state.box = "";
+    else if (!/[\u0000-\u001f]/u.test(pressed)) state.box += pressed;
     return true;
   };
   return { state, driver: { rows, key } };
@@ -171,7 +172,9 @@ describe("queuePull on Codex", () => {
       `›⠁${body[0]}`, ...body.slice(1).map((line) => `⠂ ${line}`),
       "⠄ ⠈", "  GPT default · ~/work", "  ? for shortcuts",
     ])).toEqual(body);
-    expect(queuedHintShown(["• Queued follow-up inputs⠁"], "codex")).toBe(true);
+    expect(queuedHintShown(["• Queued follow-up inputs⠁", "⠂ ↳ one"], "codex")).toBe(true);
+    // The same heading over an async question alone: nothing to send (0.172.0).
+    expect(queuedHintShown(["• Queued follow-up inputs", "  ? 1 question", "    shift+← to answer"], "codex")).toBe(false);
   });
 
   it("takes back a prompt even when the empty box's sparkles repaint", async () => {
@@ -220,6 +223,27 @@ describe("queuePull on Codex", () => {
     expect(await sendQueuedNow(driver, "codex")).toBe(true);
     expect(state.sent).toEqual(["one\ntwo"]);
     expect(state.keys).toEqual(["\u001b", "\r"]);
+  });
+
+  it("steers the queue into the running turn, oldest first, without an Esc", async () => {
+    const { state, driver } = fakeCodex(["one", "two"]);
+    expect(await steerCodexQueue(driver, ["one", "two"], FAST)).toMatchObject({ ok: true, unsent: "" });
+    expect(state).toMatchObject({ queue: [], box: "", sent: ["one", "two"] });
+    expect(state.keys).not.toContain("\u001b");
+  });
+
+  it("hands back what did not go in", async () => {
+    const { state, driver } = fakeCodex(["one", "two"]);
+    const press = driver.key;
+    driver.key = async (key: string) => state.sent.length > 0 && key === "two" ? false : press(key);
+    expect(await steerCodexQueue(driver, ["one", "two"], FAST)).toMatchObject({ ok: false, unsent: "two", pulled: 1 });
+    expect(state.sent).toEqual(["one"]);
+  });
+
+  it("steers nothing when no queue shows", async () => {
+    const { state, driver } = fakeCodex([]);
+    expect(await steerCodexQueue(driver, ["gone"], FAST)).toMatchObject({ ok: false, unsent: "" });
+    expect(state.keys).toEqual([]);
   });
 
   it("does not press Esc on a turn that took the queue", async () => {

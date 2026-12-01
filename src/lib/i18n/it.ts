@@ -6391,6 +6391,7 @@ export const dict: Dict = {
   "terminal.reader.sendNow": "Invia ora",
   "terminal.reader.sendNowTitle": "Ferma il turno dell'agente (Esc): i prompt in coda partono subito",
   "terminal.reader.sendNowTitleClaude": "Invia ora nel turno i prompt in coda (Ctrl+X Ctrl+S): un comando ancora in corso passa in background",
+  "terminal.reader.sendNowTitleCodex": "Invia ora nel turno i prompt in coda: l'agente li prende al passo successivo, nulla viene fermato",
   "terminal.reader.cancelEdit": "Annulla e modifica",
   "terminal.reader.cancelEditTitle": "Riprendi i prompt dalla coda dell'agente nella casella di testo (↑)",
   "terminal.reader.pullFailed": "Non ripreso — l'agente non ha restituito il messaggio in coda. Guarda nel terminale dell'agente.",
