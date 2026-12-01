@@ -38,6 +38,13 @@ state="${CI_FAILED_DIR:-.ci-failed}"
 manifest="src-tauri/Cargo.toml"
 mkdir -p "$state"
 
+# vitest without npx: on Windows npx runs it through cmd.exe, whose command
+# line ends at 8191 characters, fewer than a long list of files takes
+# (node itself takes 32k; ci-vitest-select.mjs keeps its list below that).
+run_vitest() {
+  node node_modules/vitest/vitest.mjs "$@"
+}
+
 # The crate compiles twice for `cargo test`, as the library and as its test
 # harness, and cargo runs the two side by side: about 7 GB and 10 GB of
 # compiler memory at once (2026-11-16), on a macOS runner that has 7 GB. Built
@@ -75,7 +82,7 @@ previous() {
     echo "::group::Frontend files that failed last run (${#files[@]})"
     printf '  %s\n' "${files[@]}"
     echo "::endgroup::"
-    npx vitest run --passWithNoTests "${files[@]}" || rc=1
+    run_vitest run --passWithNoTests "${files[@]}" || rc=1
   fi
   if [ "${#tests[@]}" -gt 0 ]; then
     echo "::group::Backend tests that failed last run (${#tests[@]})"
@@ -125,11 +132,11 @@ frontend() {
     echo "::group::Tests related to the ${#files[@]} files below (the suite passed at ${base:0:9})"
     printf '  %s\n' "${files[@]}"
     echo "::endgroup::"
-    npx vitest related --run --passWithNoTests --reporter=default --reporter=json \
+    run_vitest related --run --passWithNoTests --reporter=default --reporter=json \
       --outputFile="$state/vitest.json" "${files[@]}" || rc=$?
   else
     [ -z "$base" ] || echo "The whole suite: ${selection#FULL }"
-    npx vitest run --reporter=default --reporter=json --outputFile="$state/vitest.json" || rc=$?
+    run_vitest run --reporter=default --reporter=json --outputFile="$state/vitest.json" || rc=$?
   fi
   [ "$rc" -ne 0 ] || git rev-parse HEAD > "$state/frontend-passed.txt"
   # Paths relative to the checkout, forward slashes on every OS. No report
