@@ -86,6 +86,16 @@ describe(`${BRAND.display} Mobile agent composer writes`, () => {
     }
   });
 
+  it("resets Cursor's line with one key a write", () => {
+    // Cursor reads two control bytes in one chunk as text: the prompt went in
+    // behind them and a draft stayed in the box (2026.11.22, 2026.12.01).
+    for (const agent of ["cursor-agent", "Cursor"]) {
+      expect(agentInputWrites("two\nlines", true, agent)).toEqual(["\u0001", "\u000b", `${PASTE_START}two\nlines${PASTE_END}`, "\r"]);
+      expect(agentInputWrites("a\nb", false, agent)).toEqual(["\u0001", "\u000b", "a", "\n", "b", "\r"]);
+      expect(agentInputWrites("q", true, agent)).toEqual(["\u0001", "\u000b", "q", "\r"]);
+    }
+  });
+
   it("clears an OpenCode conversation with /new, whose mini has no /clear", () => {
     expect(newConversationCommand("opencode")).toBe("/new");
     expect(newConversationCommand("OpenCode (API)")).toBe("/new");

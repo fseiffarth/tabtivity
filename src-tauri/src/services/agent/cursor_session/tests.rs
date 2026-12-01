@@ -304,6 +304,14 @@ fn the_resume_menu_lists_chats_with_a_conversation_newest_used_first() {
     assert_eq!((page.len(), next), (1, Some(1)));
 }
 
+#[test]
+fn a_prompt_sent_with_the_line_reset_as_text_is_listed_without_it() {
+    let w = work();
+    chat(w.home.path(), &w.dir, A, 10, 50, &[Turn { prompt: "\u{1}\u{b}fix it", steps: vec![say("a")], at: 1 }]);
+    let (chats, _) = folder_chats(w.home.path(), &w.dir, 0, 10, 100).unwrap();
+    assert_eq!(chats[0].title, "fix it");
+}
+
 // ── the diffs ───────────────────────────────────────────────────────────────
 
 #[test]

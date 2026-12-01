@@ -115,14 +115,18 @@ export function agentInputWrites(draft: string, bracketedPaste = false, agent?: 
   const openCode = agent !== undefined && agentFamily(agent) === "opencode";
   const closeMention = openCode && OPENCODE_MENTION_OPEN.test(text);
   const submit = closeMention ? [" ", "\r"] : ["\r"];
-  const reset = openCode ? openCodeBoxReset() : AGENT_LINE_RESET;
+  // Cursor reads a chunk of more than one byte as text, so the reset's two keys
+  // in one write went in front of the prompt and cleared nothing (probed
+  // 2026.11.22 and 2026.12.01, `scripts/verify-cli/cursor/reset.py`).
+  const cursor = agent !== undefined && agentFamily(agent) === "cursor";
+  const reset = cursor ? Array.from(AGENT_LINE_RESET) : [openCode ? openCodeBoxReset() : AGENT_LINE_RESET];
   // A lone character is a key press, never a paste: a TUI screen that reads
   // keys — Codex's pager ("q close"), an approval's "y" — ignores pasted text,
   // and one character cannot form the burst the markers guard against.
   if (bracketedPaste && Array.from(text).length > 1) {
-    return [reset, `${PASTE_START}${text}${closeMention ? " " : ""}${PASTE_END}`, "\r"];
+    return [...reset, `${PASTE_START}${text}${closeMention ? " " : ""}${PASTE_END}`, "\r"];
   }
-  const writes = [reset];
+  const writes = [...reset];
   text.split("\n").forEach((line, index) => {
     if (index) writes.push("\n");
     writes.push(...typedPieces(line));

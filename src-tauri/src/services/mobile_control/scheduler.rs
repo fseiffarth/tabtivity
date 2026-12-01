@@ -386,7 +386,11 @@ impl Runner for TmuxRunner {
     fn deliver(&self, tmux: &str, submissions: &[Submission]) -> Result<(), String> {
         for (index, submission) in submissions.iter().enumerate() {
             // `AGENT_LINE_RESET`: to the start of the composer, drop its draft.
-            self.mux.send_keys(tmux, &[Key::Ctrl('a'), Key::Ctrl('k')]).map_err(|e| e.to_string())?;
+            // A key each: Cursor reads the two in one write as text.
+            self.mux.send_keys(tmux, &[Key::Ctrl('a')]).map_err(|e| e.to_string())?;
+            std::thread::sleep(TYPED_PIECE_GAP);
+            self.mux.send_keys(tmux, &[Key::Ctrl('k')]).map_err(|e| e.to_string())?;
+            std::thread::sleep(TYPED_PIECE_GAP);
             if submission.text.chars().count() == 1 {
                 // A lone character is a key press, never a paste.
                 self.mux.send_keys(tmux, &[Key::Literal(submission.text.clone())]).map_err(|e| e.to_string())?;

@@ -326,7 +326,8 @@ gives its usage.
   modes, `/model`, the resume list and, with `--paid`, the approvals, busy
   row, follow-ups box, Ctrl+C and the Chat's two-line send) in a scratch home
   on the real login (only `XDG_CONFIG_HOME` points at it, nothing is copied,
-  `~/.cursor` is never read); `tui_screens.py` runs one scripted launch.
+  `~/.cursor` is never read); `tui_screens.py` runs one scripted launch. `reset.py <label> <bin>` (free) checks
+  which key writes clear the input box.
 
 ## Traps
 
