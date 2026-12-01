@@ -104,7 +104,7 @@ export function PdfMarkupAgentPanel({
         {markup.outdated && (
           <div className="file-viewer-pdf-markup-panel-row">
             <p>
-              {t("pdfMarkup.outdated", { files: markup.outdated.map((file) => basename(file)).join(", ") })}{" "}
+              {t(markup.outdatedWaits ? "pdfMarkup.outdatedWaits" : "pdfMarkup.outdated", { files: markup.outdated.map((file) => basename(file)).join(", ") })}{" "}
               <UntestedTag id="desktop.markup.texRebuild" />
             </p>
             <button

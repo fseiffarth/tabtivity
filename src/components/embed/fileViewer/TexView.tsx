@@ -73,7 +73,7 @@ import {
 import { chordMatches, modifierLabel, resolveChord } from "../../../lib/shortcuts/shortcuts";
 import { useChordHint, useShortcutOverrides } from "../../../lib/shortcuts/shortcutHint";
 import { renderTexPreview, cachedTexPreview } from "../../../lib/viewers/tex/texPreview";
-import { registerTexCompile, takeQueuedTexCompile, unregisterTexCompile } from "../../../stores/viewers/texCenter";
+import { registerTexCompile, takeQueuedTexCompile, unregisterTexCompile, type TexBuild } from "../../../stores/viewers/texCenter";
 import { useT } from "../../../lib/i18n";
 import { ArrowUpRightIcon, CloseIcon, GearIcon, WarningIcon } from "../../common/icons/Icon";
 import { ErrorNote } from "../../common/ErrorNote";
@@ -733,8 +733,12 @@ export function TexView({
     [followLink, forwardSync, disconnected],
   );
 
-  const compile = useCallback(async () => {
+  const compile = useCallback(async (build: TexBuild = "asked") => {
     if (compiling) return;
+    // A build nobody pressed runs in the project's fence (gap 124); a host
+    // file's builds on the host, so it waits for the user.
+    const fenced = build === "fenced";
+    if (fenced && (hostBuild || !scope)) return;
     setCompiling(true);
     // The PDF this build rewrites (known from the last one) holds its mtime
     // poll until the build is over and asks for the one reload itself below.
@@ -779,14 +783,17 @@ export function TexView({
         const ok = await guardLoginNodeRun({ projectId: scope, location: "remote", kind: "login-node-run" });
         if (!ok) return;
       }
+      const run = {
+        path: target,
+        engine: engine || null,
+        outDir: outDir.trim() || null,
+        extraFlags: flags.length > 0 ? flags : null,
+      };
       const res = hostBuild
         ? await invoke<TexCompileResult>("compile_tex_host", { projectId: scope, path: target, engine: engine || null })
-        : await invokeTrusted<TexCompileResult>("compile_tex", {
-            path: target,
-            engine: engine || null,
-            outDir: outDir.trim() || null,
-            extraFlags: flags.length > 0 ? flags : null,
-          });
+        : fenced
+          ? await invoke<TexCompileResult>("compile_tex_fenced", { scope, ...run })
+          : await invokeTrusted<TexCompileResult>("compile_tex", run);
       setLog(res.log);
       // The warnings are read whether or not the build succeeded: a document that
       // failed usually has both, and one that succeeded still has these.
@@ -868,7 +875,7 @@ export function TexView({
   const compileRef = useRef(compile);
   compileRef.current = compile;
   useEffect(() => {
-    const run = () => void compileRef.current();
+    const run = (build: TexBuild) => void compileRef.current(build);
     registerTexCompile(path, run);
     return () => unregisterTexCompile(path, run);
   }, [path]);
@@ -876,7 +883,9 @@ export function TexView({
   // Mark up older than its sources) runs once the file has loaded, so the save
   // that starts every build writes the text read from disk.
   useEffect(() => {
-    if (loaded && takeQueuedTexCompile(path)) void compileRef.current();
+    if (!loaded) return;
+    const queued = takeQueuedTexCompile(path);
+    if (queued) void compileRef.current(queued);
   }, [loaded, path]);
 
   // Ctrl+Shift+B (rebindable) builds the document. Bound on this pane's root

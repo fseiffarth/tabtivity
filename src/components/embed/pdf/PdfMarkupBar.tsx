@@ -337,7 +337,7 @@ export function PdfMarkupBar({
             markup.stale
               ? t(markup.picture ? "pdfMarkup.picture.stale" : "pdfMarkup.stale")
               : markup.outdated
-                ? t("pdfMarkup.outdated", { files: markup.outdated.map((file) => basename(file)).join(", ") })
+                ? t(markup.outdatedWaits ? "pdfMarkup.outdatedWaits" : "pdfMarkup.outdated", { files: markup.outdated.map((file) => basename(file)).join(", ") })
                 : target
                 ? t("pdfMarkup.submitTitle", { tab: target.label })
                 : t("pdfMarkup.noAgent")

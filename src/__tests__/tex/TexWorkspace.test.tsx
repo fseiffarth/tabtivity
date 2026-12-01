@@ -144,6 +144,49 @@ async function resetStores() {
 
 warmFileViewer();
 
+describe("rebuildTexSource — a build nobody pressed needs a fence", () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    setupInvoke();
+    await resetStores();
+  });
+
+  const withFence = (status: unknown) => {
+    const base = mockInvoke.getMockImplementation()!;
+    mockInvoke.mockImplementation((cmd: string, ...rest: unknown[]) =>
+      cmd === "agent_fence_status" ? Promise.resolve(status) : base(cmd, ...rest),
+    );
+  };
+
+  it("starts nothing without a fence, a scope or a file inside its folders", async () => {
+    const { rebuildTexSource } = await import("../../lib/viewers/tex/openTexWorkspace");
+    const { takeQueuedTexCompile } = await import("../../stores/viewers/texCenter");
+    const { useTabsStore } = await import("../../stores/tabs");
+    useTabsStore.getState().setScope("p");
+    withFence({ bwrap_available: false, roots: ["/p"] });
+    expect(await rebuildTexSource(MAIN, "p", "fenced")).toBe(false);
+    withFence({ bwrap_available: true, roots: ["/pq", "/other"] });
+    expect(await rebuildTexSource(MAIN, "p", "fenced")).toBe(false);
+    withFence({ bwrap_available: true, roots: ["/p"] });
+    expect(await rebuildTexSource(MAIN, null, "fenced")).toBe(false);
+    expect(useTabsStore.getState().tabs).toHaveLength(0);
+    expect(takeQueuedTexCompile(MAIN)).toBeNull();
+  });
+
+  it("queues a fenced build with one, and the button's build needs none", async () => {
+    const { rebuildTexSource } = await import("../../lib/viewers/tex/openTexWorkspace");
+    const { takeQueuedTexCompile } = await import("../../stores/viewers/texCenter");
+    const { useTabsStore } = await import("../../stores/tabs");
+    useTabsStore.getState().setScope("p");
+    withFence({ bwrap_available: true, roots: ["/p"] });
+    expect(await rebuildTexSource(MAIN, "p", "fenced")).toBe(true);
+    expect(takeQueuedTexCompile(MAIN)).toBe("fenced");
+    withFence(null);
+    expect(await rebuildTexSource(MAIN, "p", "asked")).toBe(true);
+    expect(takeQueuedTexCompile(MAIN)).toBe("asked");
+  });
+});
+
 describe("openTexWorkspace — one tab per document", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -789,6 +832,19 @@ describe("TeX workspace — center switching + SyncTeX", () => {
         expect.objectContaining({ path: MAIN, engine: "xelatex" }),
       ),
     );
+  });
+  it("a build nobody pressed runs in the fence and never through compile_tex", async () => {
+    setupInvoke();
+    await renderWorkspace();
+    await screen.findByRole("textbox");
+    const { compileTexWorkspace } = await import("../../stores/viewers/texCenter");
+    // Retried: an editor still loading or building answers nothing.
+    await waitFor(() => {
+      act(() => void compileTexWorkspace(MAIN, "fenced"));
+      const call = mockInvoke.mock.calls.find((c) => c[0] === "compile_tex_fenced");
+      expect(call?.[1]).toMatchObject({ scope: expect.any(String), path: MAIN });
+    });
+    expect(mockInvoke.mock.calls.some((c) => c[0] === "compile_tex")).toBe(false);
   });
   it("(j) Compile pressed in a child pane first writes the main pane's unsaved draft", async () => {
     setupInvoke();

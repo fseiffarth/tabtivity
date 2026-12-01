@@ -10293,6 +10293,7 @@ export const enSource = {
   "pdfMarkup.round.question": "The agent is asking something — answer in its tab",
   "pdfMarkup.stale": "The PDF changed on disk — Reload to see it under your marks.",
   "pdfMarkup.outdated": "The PDF is older than {files} — rebuilding it; Submit waits for the new pages.",
+  "pdfMarkup.outdatedWaits": "The PDF is older than {files} — press Rebuild; Submit waits for the new pages.",
   "pdfMarkup.rebuild": "Rebuild",
   "pdfMarkup.rebuildTitle": "Build the PDF again from its sources",
   "pdfMarkup.autoReloaded": "The PDF changed on disk and was reloaded under your marks.",

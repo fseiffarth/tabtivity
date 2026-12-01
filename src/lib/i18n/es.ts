@@ -9880,6 +9880,7 @@ export const dict: Dict = {
   "pdfMarkup.round.question": "El agente pregunta algo — responde en su pestaña",
   "pdfMarkup.stale": "El PDF cambió en el disco — Recargar lo muestra bajo tus marcas.",
   "pdfMarkup.outdated": "El PDF es más antiguo que {files} — se está recompilando; el envío espera las páginas nuevas.",
+  "pdfMarkup.outdatedWaits": "El PDF es más antiguo que {files} — pulsa Recompilar; el envío espera las páginas nuevas.",
   "pdfMarkup.rebuild": "Recompilar",
   "pdfMarkup.rebuildTitle": "Volver a compilar el PDF desde sus fuentes",
   "pdfMarkup.autoReloaded": "El PDF cambió en el disco y se recargó bajo tus marcas.",
