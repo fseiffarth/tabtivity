@@ -4503,6 +4503,14 @@ struct CreationPlan {
     check_local_git: bool,
 }
 
+/// Run `act` against a host the user named in the dialog they just submitted. No
+/// project is connected there yet to vouch for it, so a host tagged HPC would refuse
+/// the ssh as Tabtivity dialling by itself.
+fn asked_of_host<T>(spec: &RemoteSpec, act: impl FnOnce(&RemoteSpec) -> T) -> T {
+    let _dial = crate::services::ssh_common::user_dial(&spec.user, &spec.host, spec.port);
+    act(spec)
+}
+
 /// [`CreationPlan`] for a request whose posture was already applied
 /// ([`apply_requested_posture`], or the VM's synthesized spec). A VM project
 /// and a remote-only one keep nothing local but `project.json`: no mirror, no
@@ -4635,7 +4643,7 @@ fn create_claimed_project(
             // created by cloud-init at first boot, so there is nothing to
             // mkdir over SSH here.
             if plan.mkdir_host {
-                if let Err(e) = crate::services::ssh_exec::remote_mkdir_p(remote) {
+                if let Err(e) = asked_of_host(remote, crate::services::ssh_exec::remote_mkdir_p) {
                     eprintln!(
                         "create_project: remote mkdir '{}' failed (create it on the host if needed): {e}",
                         remote.remote_path
@@ -5053,7 +5061,7 @@ fn finish_import(
     // downgrade to `none` so the label is honest.
     if let Some(remote) = &remote {
         if git_type != "none" {
-            if let Err(e) = crate::services::ssh_exec::remote_git_init(remote) {
+            if let Err(e) = asked_of_host(remote, crate::services::ssh_exec::remote_git_init) {
                 eprintln!(
                     "finish_import: remote git init '{}' failed; recording git_type=none so the \
                      project is not labeled git without a repo on the host: {e}",
@@ -5379,7 +5387,7 @@ fn extend_prepare_blocking(mut req: ExtendProjectRemoteRequest) -> Result<Extend
     // Best-effort create the empty remote root — same as create_project. Failure
     // is non-fatal (key/agent-auth hosts may need it to pre-exist; a password-auth
     // host connects and creates it at activation).
-    if let Err(e) = crate::services::ssh_exec::remote_mkdir_p(&req.remote) {
+    if let Err(e) = asked_of_host(&req.remote, crate::services::ssh_exec::remote_mkdir_p) {
         eprintln!(
             "extend_project_to_remote: remote mkdir '{}' failed (create it on the host if needed): {e}",
             req.remote.remote_path

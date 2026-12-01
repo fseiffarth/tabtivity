@@ -142,6 +142,11 @@ pub enum SyncStatus {
     /// computed to `Synchronized`. Green pill, nothing done, and the same misread
     /// would route a misprobing host into a doomed pairing.
     Disconnected,
+    /// No pass has seen both sides on a commit yet: a fresh project, a moved root, or
+    /// one side still without a repo. Green used to be what a state nothing had
+    /// computed read as. Derived ([`GitPeerState::honest`]), never stored: on disk it
+    /// is the `synchronized` every build knows.
+    NeverSynced,
 }
 
 /// The files initial pairing refused to overwrite (#28p D3): paths that exist on the
@@ -201,7 +206,7 @@ impl Default for GitPeerState {
         GitPeerState {
             enabled: false,
             local_authoritative: false,
-            status: SyncStatus::Synchronized,
+            status: SyncStatus::NeverSynced,
             detail: None,
             local_head: None,
             remote_head: None,
@@ -212,6 +217,21 @@ impl Default for GitPeerState {
             local_sig: None,
             remote_sig: None,
         }
+    }
+}
+
+impl GitPeerState {
+    /// The state as it may be shown: green needs a finished pass that saw a commit
+    /// checked out on both sides. Anything less claims nothing. Pure.
+    fn honest(mut self) -> Self {
+        let born = |h: &Option<HeadRef>| {
+            matches!(h, Some(HeadRef::Branch { .. } | HeadRef::Detached { .. }))
+        };
+        if matches!(self.status, SyncStatus::Synchronized | SyncStatus::NeverSynced) {
+            let seen = self.last_sync_ts.is_some() && born(&self.local_head) && born(&self.remote_head);
+            self.status = if seen { SyncStatus::Synchronized } else { SyncStatus::NeverSynced };
+        }
+        self
     }
 }
 
@@ -1355,7 +1375,7 @@ pub fn state_path_in(state_dir: &Path, project_id: &str) -> PathBuf {
 
 /// Load a project's persisted lockstep state (default/disabled if absent).
 pub fn load_state(project_id: &str) -> GitPeerState {
-    crate::storage::read_json(&state_path(project_id)).unwrap_or_default()
+    crate::storage::read_json::<GitPeerState>(&state_path(project_id)).unwrap_or_default().honest()
 }
 
 /// Persist a project's lockstep state. A file that does not parse (corrupt, or a
@@ -1369,6 +1389,11 @@ pub fn save_state(project_id: &str, state: &GitPeerState) -> Result<(), String> 
 fn save_state_at(path: &Path, state: &GitPeerState) -> Result<(), String> {
     crate::storage::patch_private_json(path, GitPeerState::default(), |stored| {
         *stored = state.clone();
+        // A build from before `NeverSynced` could not read the file back, and would
+        // run on as if lockstep were off.
+        if stored.status == SyncStatus::NeverSynced {
+            stored.status = SyncStatus::Synchronized;
+        }
         Ok(())
     })
 }
@@ -2937,7 +2962,7 @@ async fn init_pairing(
     let src_url = origin_url(&source_peer);
     let dst_url = origin_url(&dest_peer);
     if let Some(url) = should_propagate_origin(src_url.as_deref(), dst_url.as_deref()) {
-        let _ = dest_peer.run(&["remote", "add", "origin", &url]);
+        let _ = dest_peer.run(&["remote", "add", "--", "origin", &url]);
     }
     Ok(left_behind)
 }
@@ -2965,12 +2990,15 @@ fn pairing_left_behind(result: TransferResult) -> Option<String> {
 /// The common case is deliberately allowed: when file-sync already mirrored the tree,
 /// every collision is byte-identical and this returns empty — that is the intended
 /// "adopt the mirrored files as the tracked tree" path.
+///
+/// `Err`: the check could not be made. That is not "no conflicts" — the caller must
+/// not pair on it.
 async fn pairing_conflicts(
     pool: &RemotePoolState,
     project_id: &str,
     spec: &RemoteSpec,
     source_is_local: bool,
-) -> Vec<String> {
+) -> Result<Vec<String>, String> {
     let (source_peer, dest_peer) = if source_is_local {
         (
             Peer::Local(mirror_dir(project_id)),
@@ -2984,50 +3012,29 @@ async fn pairing_conflicts(
     };
 
     // What the source would write: every tracked blob at HEAD, with its size + sha.
-    let source: HashMap<String, Fingerprint> = source_peer
+    let source = source_peer
         .stdout(&["ls-tree", "-r", "-l", "-z", "HEAD"])
         .map(|out| parse_ls_tree_long(&out))
-        .unwrap_or_default();
-    if source.is_empty() {
-        return Vec::new(); // unborn source → nothing to overwrite with
-    }
+        .ok_or("git could not list the files it would write")?;
 
     // What is already on the dest, restricted to paths the source would touch.
-    let mut dest: HashMap<String, Fingerprint> = HashMap::new();
-    if source_is_local {
-        let Some(sftp) = crate::services::remote::pooled_sftp(pool, project_id).await else {
-            return Vec::new(); // no pool → reconcile's connectivity gate handles it
-        };
-        match remote_sync::walk_host_files(&sftp, &spec.remote_path, "").await {
-            Ok(files) => {
-                for f in files {
-                    if source.contains_key(&f.rel) {
-                        dest.insert(
-                            f.rel,
-                            Fingerprint {
-                                size: f.size,
-                                hash: None,
-                            },
-                        );
-                    }
-                }
-            }
-            Err(_) => return Vec::new(),
+    let mut dest = if source_is_local {
+        let sftp = crate::services::remote::pooled_sftp(pool, project_id)
+            .await
+            .ok_or("not connected to the remote host")?;
+        // A root that is not there yet holds nothing; pairing makes it. `NoSuchFile`
+        // alone says so.
+        if sftp::is_dir_opt_on(&sftp, &spec.remote_path).await?.is_none() {
+            return Ok(Vec::new());
         }
+        let (sftp, root) = (&sftp, spec.remote_path.as_str());
+        host_pairing_dest(&source, move |dir| async move {
+            sftp::list_dir_raw_on(sftp, &remote_sync::join_remote(root, &dir)).await
+        })
+        .await?
     } else {
-        let Ok(files) = remote_sync::walk_mirror_files(project_id, "") else {
-            return Vec::new();
-        };
-        for rel in files {
-            if !source.contains_key(&rel) {
-                continue;
-            }
-            let (size, _) = remote_sync::local_size_mtime(
-                std::fs::metadata(mirror_local_path(project_id, &rel)).ok(),
-            );
-            dest.insert(rel, Fingerprint { size, hash: None });
-        }
-    }
+        mirror_pairing_dest(&source, &mirror_dir(project_id))?
+    };
 
     // Only same-size collisions can possibly be identical, so only those are hashed.
     let to_hash: Vec<String> = dest
@@ -3041,7 +3048,63 @@ async fn pairing_conflicts(
         }
     }
 
-    pairing_collisions(&source, &dest)
+    Ok(pairing_collisions(&source, &dest))
+}
+
+/// The host's files at paths `source` would write, `list` naming a folder's entries.
+/// Only folders a tracked file lives in are listed: the pass may run by itself on
+/// connect, and whatever else the host folder holds (a dataset) is not its business.
+async fn host_pairing_dest<L, Fut>(
+    source: &HashMap<String, Fingerprint>,
+    list: L,
+) -> Result<HashMap<String, Fingerprint>, String>
+where
+    L: Fn(String) -> Fut,
+    Fut: std::future::Future<Output = Result<Vec<sftp::RawEntry>, String>>,
+{
+    use crate::services::remote::sync_pool;
+    let wanted = parent_dirs(source.keys());
+    let skip = |dir: &str| !wanted.contains(dir);
+    let (files, _) = sync_pool::walk_listed(list, "", &skip, usize::MAX, sync_pool::LIST_CONCURRENCY).await?;
+    Ok(files
+        .into_iter()
+        .filter(|f| source.contains_key(&f.rel))
+        .map(|f| (f.rel, Fingerprint { size: f.size, hash: None }))
+        .collect())
+}
+
+/// [`host_pairing_dest`] for the mirror: each path asked for by name.
+fn mirror_pairing_dest(
+    source: &HashMap<String, Fingerprint>,
+    mirror: &Path,
+) -> Result<HashMap<String, Fingerprint>, String> {
+    let mut dest = HashMap::new();
+    for rel in source.keys() {
+        match std::fs::symlink_metadata(mirror.join(remote_sync::lexically_confined_rel(rel))) {
+            Ok(m) if m.is_file() => {
+                dest.insert(rel.clone(), Fingerprint { size: m.len(), hash: None });
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("'{rel}': {e}")),
+        }
+    }
+    Ok(dest)
+}
+
+/// Every folder (project-relative) on the way to one of `paths`. Pure.
+fn parent_dirs<'a>(paths: impl Iterator<Item = &'a String>) -> HashSet<&'a str> {
+    let mut out = HashSet::new();
+    for path in paths {
+        let mut dir = path.as_str();
+        while let Some((parent, _)) = dir.rsplit_once('/') {
+            if !out.insert(parent) {
+                break;
+            }
+            dir = parent;
+        }
+    }
+    out
 }
 
 /// Git blob names of files on a peer, batched (`git hash-object` works outside a repo,
@@ -3102,22 +3165,21 @@ fn hash_objects_with(peer: &Peer, paths: &[String], raw: bool) -> HashMap<String
 /// `refs/tabtivity/backup/*` safety net (that only saves refs), so without this check it
 /// is destroyed with no way back. Conservative like `pairing_collisions`: an
 /// unprovable hash counts as a difference. Reuses `hash_objects`, so it costs no new
-/// primitive.
-fn reset_collisions(source_peer: &Peer, dest_peer: &Peer, target_sha: &str) -> Vec<String> {
-    let target: HashMap<String, Fingerprint> = source_peer
+/// primitive. `Err`: git could not list one of the two, so nothing is known to be safe.
+fn reset_collisions(source_peer: &Peer, dest_peer: &Peer, target_sha: &str) -> Result<Vec<String>, String> {
+    let unlisted = "Refusing: git could not list which untracked files the reset would overwrite. Nothing was changed; retry.";
+    let target = source_peer
         .stdout(&["ls-tree", "-r", "-l", "-z", target_sha])
         .map(|out| parse_ls_tree_long(&out))
-        .unwrap_or_default();
+        .ok_or(unlisted)?;
     if target.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
-    let Some(listed) = dest_peer.stdout(&["ls-files", "--others", "-z"]) else {
-        return Vec::new();
-    };
+    let listed = dest_peer.stdout(&["ls-files", "--others", "-z"]).ok_or(unlisted)?;
     let candidates: Vec<String> = nul_paths(&listed).filter(|p| target.contains_key(p)).collect();
     if candidates.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
     let hashes = hash_objects(dest_peer, &candidates);
@@ -3131,7 +3193,7 @@ fn reset_collisions(source_peer: &Peer, dest_peer: &Peer, target_sha: &str) -> V
         )
         .collect();
     out.sort();
-    out
+    Ok(out)
 }
 
 // ── Off the async workers ───────────────────────────────────────────────────
@@ -3380,48 +3442,60 @@ async fn reconcile_probed(
                 // destroy, and when the dest is the mirror they are the user's LOCAL
                 // files. Compute it anyway, purely to record what went (#28q), then
                 // proceed. Only runs on the explicit confirm, never on the hot path.
-                if !source_is_local {
-                    local_loss::record_paths(
-                        project_id,
-                        local_loss::LossSource::Git,
-                        local_loss::LossKind::Overwritten,
-                        "initial pairing with the host (you confirmed the overwrite)",
-                        pairing_conflicts(pool, project_id, spec, source_is_local).await,
-                        None, // never a git object on this side — nothing to restore from
-                    );
+                if source_is_local {
+                    Ok(Vec::new())
+                } else {
+                    pairing_conflicts(pool, project_id, spec, source_is_local).await.map(|paths| {
+                        local_loss::record_paths(
+                            project_id,
+                            local_loss::LossSource::Git,
+                            local_loss::LossKind::Overwritten,
+                            "initial pairing with the host (you confirmed the overwrite)",
+                            paths,
+                            None, // never a git object on this side — nothing to restore from
+                        );
+                        Vec::new()
+                    })
                 }
-                Vec::new()
             } else {
                 pairing_conflicts(pool, project_id, spec, source_is_local).await
             };
-            if !conflicts.is_empty() {
+            match conflicts {
+                // Unchecked files are not unharmed ones: `reset --hard` has no backup
+                // to offer for what nobody listed.
+                Err(e) => {
+                    let side = if source_is_local { "host" } else { "local copy" };
+                    pairing_blocked = Some(format!(
+                        "Could not check which files on the {side} pairing would overwrite, so \
+                         nothing was changed: {e}"
+                    ));
+                }
                 // #28p D3: the empty side holds files that differ from what pairing
                 // would write over them. Name them and stop — `reset --hard` would
                 // destroy them with no backup and no prompt.
-                pairing_conflict = Some(PairingConflict {
-                    source_is_local,
-                    paths: conflicts,
-                });
-            } else {
-                let source = if source_is_local { &local } else { &remote };
-                match init_pairing(pool, manifest, project_id, spec, source_is_local, source).await
-                {
-                    Ok(left_behind) => {
-                        // A ref the fresh dest refused is said, not settled as green.
-                        blocked = blocked.or(left_behind);
-                        // Pairing just materialized both sides to the same HEAD, so every
-                        // tracked file is byte-identical across host and mirror. Seed the
-                        // selective-sync manifest for them so the file tree shows them green
-                        // (in sync) rather than red (untracked by SFTP sync) — there is
-                        // nothing to transfer. This branch only fires at the pairing moment
-                        // (exactly one side seeded), so it runs once and never re-selects a
-                        // file the user later deselects.
-                        seed_manifest_after_pairing(pool, manifest, project_id, spec).await;
+                Ok(paths) if !paths.is_empty() => {
+                    pairing_conflict = Some(PairingConflict { source_is_local, paths });
+                }
+                Ok(_) => {
+                    let source = if source_is_local { &local } else { &remote };
+                    match init_pairing(pool, manifest, project_id, spec, source_is_local, source).await {
+                        Ok(left_behind) => {
+                            // A ref the fresh dest refused is said, not settled as green.
+                            blocked = blocked.or(left_behind);
+                            // Pairing just materialized both sides to the same HEAD, so every
+                            // tracked file is byte-identical across host and mirror. Seed the
+                            // selective-sync manifest for them so the file tree shows them green
+                            // (in sync) rather than red (untracked by SFTP sync) — there is
+                            // nothing to transfer. This branch only fires at the pairing moment
+                            // (exactly one side seeded), so it runs once and never re-selects a
+                            // file the user later deselects.
+                            seed_manifest_after_pairing(pool, manifest, project_id, spec).await;
+                        }
+                        // A seed that failed part-way leaves the dest a bare, unseeded repo.
+                        // Say so: it used to report `Ok` and settle into a permanent, baffling
+                        // head mismatch. The dest stays unseeded, so the next pass retries.
+                        Err(e) => pairing_blocked = Some(format!("Initial pairing failed: {e}")),
                     }
-                    // A seed that failed part-way leaves the dest a bare, unseeded repo.
-                    // Say so: it used to report `Ok` and settle into a permanent, baffling
-                    // head mismatch. The dest stays unseeded, so the next pass retries.
-                    Err(e) => pairing_blocked = Some(format!("Initial pairing failed: {e}")),
                 }
             }
         }
@@ -3446,8 +3520,8 @@ async fn reconcile_probed(
         )
     } else if !final_local.is_repo || !final_remote.is_repo {
         // Still one side without a repo (source was unborn, or init failed) — nothing
-        // to lock-step yet.
-        (SyncStatus::Synchronized, None)
+        // to lock-step yet, and nothing to call in step either.
+        (SyncStatus::NeverSynced, None)
     } else if !diverged.is_empty() {
         // A leg that failed outright is said too: hidden behind "Diverged", a broken
         // transfer looked like a divergence that Use local should end — and didn't.
@@ -3532,8 +3606,66 @@ pub fn pairing_dest_probe_error(
 
 /// Persist and return a state (every reconcile path ends here).
 fn persist(project_id: &str, state: GitPeerState) -> GitPeerState {
+    let state = state.honest();
     let _ = save_state(project_id, &state);
     state
+}
+
+/// What this machine's copy holds that the host's last seen checkout does not
+/// ([`local_pending`]).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalPending {
+    pub enabled: bool,
+    pub status: SyncStatus,
+    pub detail: Option<String>,
+    /// Commits of the mirror's HEAD the host's last seen HEAD lacks. `None`: not
+    /// known (nothing seen yet, or the host's commit is not here).
+    pub ahead: Option<u32>,
+    /// Tracked files changed here and not committed. `None`: git would not say.
+    pub uncommitted: Option<u32>,
+    /// Whether git tracks the file that was asked about. `None`: none was, or git
+    /// would not say.
+    pub tracked: Option<bool>,
+}
+
+/// [`LocalPending`] of a project, for `rel` (project-relative) when given. Blocking;
+/// local git only: "the host" is what the last pass recorded, never a call to it.
+pub fn local_pending(project_id: &str, rel: Option<&str>) -> LocalPending {
+    let state = load_state(project_id);
+    pending_of(&Peer::Local(mirror_dir(project_id)), state, rel)
+}
+
+fn pending_of(mirror: &Peer, state: GitPeerState, rel: Option<&str>) -> LocalPending {
+    let host_sha = match &state.remote_head {
+        Some(HeadRef::Branch { sha, .. } | HeadRef::Detached { sha }) if is_hex_sha(sha) => Some(sha),
+        _ => None,
+    };
+    let ahead = host_sha.and_then(|sha| {
+        mirror.answer(&["rev-list", "--count", &format!("{sha}..HEAD"), "--"])?.parse().ok()
+    });
+    let uncommitted = mirror
+        .stdout(&["status", "--porcelain", "--untracked-files=no", "--ignore-submodules", "-z"])
+        .map(|out| porcelain_z_entries(&out));
+    let tracked = rel.and_then(|rel| {
+        let spec = format!(":(literal){rel}");
+        mirror.stdout(&["ls-files", "-z", "--", &spec]).map(|out| !out.is_empty())
+    });
+    LocalPending { enabled: state.enabled, status: state.status, detail: state.detail, ahead, uncommitted, tracked }
+}
+
+/// How many entries `git status --porcelain -z` printed; a rename's second path is
+/// part of its entry. Pure.
+fn porcelain_z_entries(out: &[u8]) -> u32 {
+    let mut fields = out.split(|&b| b == 0).filter(|f| !f.is_empty());
+    let mut count = 0;
+    while let Some(field) = fields.next() {
+        count += 1;
+        if field.iter().take(2).any(|c| matches!(c, b'R' | b'C')) {
+            fields.next();
+        }
+    }
+    count
 }
 
 /// The head sha of a peer, if any (branch or detached).
@@ -3974,7 +4106,7 @@ async fn force_apply(
                         ));
                     }
                 }
-                let collisions = reset_collisions(&source_peer, &dest_peer, &target.sha);
+                let collisions = reset_collisions(&source_peer, &dest_peer, &target.sha)?;
                 if !collisions.is_empty() {
                     return Err(format!(
                         "Refusing: {} untracked file(s) on the {where_} differ from '{name}' \
@@ -4129,7 +4261,7 @@ async fn restore_backup_on(
     // #28p D9: same clobber risk as `resolve` — check before `force_reset_branch`'s
     // `reset --hard` on the checked-out branch.
     if is_head {
-        let collisions = reset_collisions(&peer, &peer, &sha);
+        let collisions = reset_collisions(&peer, &peer, &sha)?;
         if !collisions.is_empty() {
             let names = name_list(&collisions, 5, "");
             return Err(format!(
@@ -4323,15 +4455,8 @@ async fn start_now(
     if lockstep_refusal(&target.spec).is_some() || !load_state(project_id).enabled {
         return;
     }
-    // A host tagged HPC gets no background poll loop: every tick runs `git` in the
-    // host tree, which on a cluster sits on the parallel filesystem, and a repo
-    // probe every 12 s for as long as the project is open is exactly the standing
-    // load a login node's rules ask you not to put there. Lockstep's manual
-    // reconcile (and the local `.git` watcher's push) still work — what stops is
-    // Tabtivity asking the cluster, unprompted, forever.
-    if crate::services::hpc_mode::is_hpc_spec(&target.spec) {
-        return;
-    }
+    // A host tagged HPC gets the same task without its timer (`lockstep_loop`): a
+    // pass on connect and one per commit here, both the user's own act.
     // One lockstep loop per mirror across the window and its desktop sidecar.
     let key = crate::services::process_lease::git_peer_key(project_id);
     let busy = format!("git_peer: {project_id}: another process of this app runs its lockstep");
@@ -4389,41 +4514,72 @@ async fn poll_loop(
     // remain the byte-sync watcher's concern. The watcher lives with this future.
     let gitdir = mirror_dir(&project_id).join(".git");
     let mut watcher: Option<notify::RecommendedWatcher> = None;
-    ensure_git_watcher(&mut watcher, &gitdir, &tx);
-    // Initial reconcile so both sides start in step. Forced: there is no prior pass in
-    // this session to early-out against, and a stale green signature from the last run
-    // must not skip it.
-    match crate::services::sync_op::acquire(&project_id).await {
-        Ok(op) => {
-            // Stopped while it waited for the lock (a disconnect behind a long
-            // transfer, lockstep turned off), or the project stopped keeping a
-            // local copy (the spec above predates it): never start a pass after that.
-            if stopping.load(std::sync::atomic::Ordering::SeqCst)
-                || crate::services::remote::is_remote_only_now(&project_id)
-            {
-                return;
-            }
-            let s = detect_and_sync(
-                op,
-                &pool,
-                &manifest,
-                &auto,
-                &project_id,
-                &spec,
-                ReconcileOpts {
-                    forced: true,
-                    ..Default::default()
-                },
-            )
-            .await;
-            emit_status(&ctx, &project_id, &s);
-        }
-        Err(e) => eprintln!("git_peer: {project_id}: {e}"),
+    lockstep_loop(
+        LoopTimes { poll: GIT_POLL_INTERVAL, debounce: GIT_DEBOUNCE },
+        &mut rx,
+        &cancel,
+        // Re-read every time rather than trusting what `start()` saw: tagging a login
+        // node is normally a reaction to noticing this very poll.
+        || crate::services::hpc_mode::is_hpc_spec(&spec),
+        || ensure_git_watcher(&mut watcher, &gitdir, &tx),
+        || local_signature_off_worker(&project_id),
+        // The first pass is forced: there is no prior pass in this session to
+        // early-out against, and a stale green signature from the last run must not
+        // skip it.
+        |forced| {
+            let (ctx, pool, manifest, auto) = (&ctx, &pool, &manifest, &auto);
+            let (project_id, spec, stopping) = (&project_id, &spec, &stopping);
+            let opts = ReconcileOpts { forced, ..Default::default() };
+            async move { guarded_pass(ctx, pool, manifest, auto, project_id, spec, stopping, opts).await }
+        },
+        // The primary now holds the current committed code; push it to any connected
+        // worker (multi-host, `docs/multi_host_remote_plan.md` §2). Cheap when they are
+        // already at HEAD (a mirror-head read, no network).
+        || crate::services::worker_sync::fan_out(&ctx, &pool, &worker_sync, &project_id, false),
+    )
+    .await;
+}
+
+struct LoopTimes {
+    poll: Duration,
+    debounce: Duration,
+}
+
+/// The lockstep task: one pass on start, one per `.git` change of the mirror (`rx`),
+/// and one per poll. Effects come in as closures so the schedule is testable alone.
+///
+/// While `tagged` (the host is HPC) the poll does nothing but keep the watcher
+/// attached: every pass runs `git` in the host tree, which on a cluster sits on the
+/// parallel filesystem, and asking it every 12 s for as long as the project is open
+/// is the standing load a login node's rules ask you not to put there. What is left
+/// are the user's own acts, so a pass that fails waits for the next one. Tagging and
+/// untagging mid-session both take effect at the next event.
+///
+/// `sig` is the mirror's [`refs_signature`]; `pass(forced)` is `false` when the task
+/// has to end.
+#[allow(clippy::too_many_arguments)]
+async fn lockstep_loop<SF, PF, FF>(
+    times: LoopTimes,
+    rx: &mut mpsc::UnboundedReceiver<()>,
+    cancel: &Notify,
+    tagged: impl Fn() -> bool,
+    mut attach: impl FnMut(),
+    sig: impl Fn() -> SF,
+    pass: impl Fn(bool) -> PF,
+    fan_out: impl Fn() -> FF,
+) where
+    SF: std::future::Future<Output = String>,
+    PF: std::future::Future<Output = bool>,
+    FF: std::future::Future<Output = ()>,
+{
+    attach();
+    // Initial reconcile so both sides start in step.
+    if !pass(true).await {
+        return;
     }
-    // The primary now holds the current committed code; push it to any already-
-    // connected workers (multi-host, `docs/multi_host_remote_plan.md` §2). Cheap
-    // when they are already at HEAD (a mirror-head read, no network).
-    crate::services::worker_sync::fan_out(&ctx, &pool, &worker_sync, &project_id, false).await;
+    // Pairing may just have made the mirror's `.git`.
+    attach();
+    fan_out().await;
 
     // The mirror's signature as this task last left it — what tells a watcher burst
     // caused by *our own* `.git` writes apart from one caused by the user. Every pass
@@ -4434,63 +4590,53 @@ async fn poll_loop(
     // re-ran the full SSH pass every debounce window for as long as the state stayed
     // red. The signature covers everything a pass *acts* on (heads, tags, HEAD, the
     // tracked-dirty bit), so a burst that leaves it unchanged is either ours or a
-    // no-op write, and the 12 s poll still covers anything that slips through.
-    let mut own_sig = local_signature_off_worker(&project_id).await;
+    // no-op write, and the poll still covers anything that slips through.
+    let mut own_sig = sig().await;
     // Events our pass just caused are already queued by the time it returns; drop
     // them rather than debounce into a pass that would only re-derive the same state.
-    drain_events(&mut rx);
+    drain_events(rx);
 
-    let mut interval = tokio::time::interval(GIT_POLL_INTERVAL);
+    let mut interval = tokio::time::interval(times.poll);
     interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         tokio::select! {
             _ = cancel.notified() => break,
             _ = interval.tick() => {
-                // Re-read the HPC tag rather than trusting the one `start()` saw.
-                // Tagging a login node is normally a reaction to noticing this very
-                // poll; a gate evaluated only at start would leave it running until
-                // the project is closed. Breaking ends the task — `stop()` then
-                // finds it already finished, which is what a cancel leaves too.
-                if crate::services::hpc_mode::is_hpc_spec(&spec) { break; }
-                ensure_git_watcher(&mut watcher, &gitdir, &tx);
-                if !guarded_pass(&ctx, &pool, &manifest, &auto, &project_id, &spec, &stopping).await { break; }
-                own_sig = local_signature_off_worker(&project_id).await;
-                drain_events(&mut rx);
+                attach();
+                if tagged() { continue; }
+                if !pass(false).await { break; }
+                own_sig = sig().await;
+                drain_events(rx);
             }
             res = rx.recv() => {
                 if res.is_none() { break; }
-                // A `.git` change reconciles against the host exactly as a tick
-                // does, so it takes the same re-check.
-                if crate::services::hpc_mode::is_hpc_spec(&spec) { break; }
-                if !crate::services::sync_auto::absorb_burst(&mut rx, &cancel, GIT_DEBOUNCE, GIT_POLL_INTERVAL).await {
+                if !crate::services::sync_auto::absorb_burst(rx, cancel, times.debounce, times.poll).await {
                     return;
                 }
                 // Nothing a pass acts on changed since we last left the mirror: this
                 // burst is our own tail (or a stat-cache refresh). Skip the pass; the
                 // interval still re-checks the host on its own schedule.
-                let now_sig = local_signature_off_worker(&project_id).await;
-                if watcher_burst_is_own(&own_sig, &now_sig) {
+                if watcher_burst_is_own(&own_sig, &sig().await, tagged()) {
                     continue;
                 }
-                if !guarded_pass(&ctx, &pool, &manifest, &auto, &project_id, &spec, &stopping).await { break; }
-                own_sig = local_signature_off_worker(&project_id).await;
-                drain_events(&mut rx);
+                if !pass(false).await { break; }
+                own_sig = sig().await;
+                drain_events(rx);
                 // A `.git` change on the mirror = a new commit/ref move; fan the
                 // committed code out to every connected worker (plan §2 trigger).
-                crate::services::worker_sync::fan_out(
-                    &ctx, &pool, &worker_sync, &project_id, false,
-                )
-                .await;
+                fan_out().await;
             }
         }
     }
 }
 
 /// One background lockstep pass under the project's mutation lock
-/// (`services::sync_op`); a lock that could not be taken skips the pass. `false`
+/// (`services::sync_op`) and, on the host, only over the session the user connected
+/// ([`connected`]); a lock that could not be taken skips the pass. `false`
 /// when the loop was stopped while it waited for the lock, or the project
 /// turned remote-only meanwhile (`remote::is_remote_only_now`, read under the
 /// lock the conversion writes under): no pass ran, and the loop ends.
+#[allow(clippy::too_many_arguments)]
 async fn guarded_pass(
     ctx: &CoreCtx,
     pool: &RemotePoolState,
@@ -4499,6 +4645,7 @@ async fn guarded_pass(
     project_id: &str,
     spec: &RemoteSpec,
     stopping: &std::sync::atomic::AtomicBool,
+    opts: ReconcileOpts,
 ) -> bool {
     match crate::services::sync_op::acquire(project_id).await {
         Ok(op) => {
@@ -4507,7 +4654,7 @@ async fn guarded_pass(
             {
                 return false;
             }
-            let s = detect_and_sync(op, pool, manifest, auto, project_id, spec, ReconcileOpts::default()).await;
+            let s = detect_and_sync(op, pool, manifest, auto, project_id, spec, opts).await;
             emit_status(ctx, project_id, &s);
         }
         Err(e) => eprintln!("git_peer: {project_id}: {e}"),
@@ -4530,9 +4677,18 @@ fn drain_events(rx: &mut mpsc::UnboundedReceiver<()>) {
 /// mirror's signature (heads, tags, HEAD, tracked-dirty) still reads exactly as the
 /// previous pass left it. True for the tail of our own writes and for git's
 /// stat-cache refreshes; false for a commit, a checkout, a `git add`, a branch
-/// create — anything the loop exists to notice. Pure.
-pub fn watcher_burst_is_own(sig_after_last_pass: &str, sig_now: &str) -> bool {
-    sig_after_last_pass == sig_now
+/// create — anything the loop exists to notice.
+///
+/// `refs_only` (a host tagged HPC) leaves the tracked-dirty bit out: it flips with
+/// every edit and every `git status` that notices one, and only a ref that moved is
+/// worth a login node's while. Pure.
+pub fn watcher_burst_is_own(sig_after_last_pass: &str, sig_now: &str, refs_only: bool) -> bool {
+    let refs = |sig: &str| sig.rsplit_once('|').map(|(refs, _dirty)| refs.to_string()).unwrap_or_default();
+    if refs_only {
+        refs(sig_after_last_pass) == refs(sig_now)
+    } else {
+        sig_after_last_pass == sig_now
+    }
 }
 
 /// Whether a peer's checkout *target* changed between two observations — a different

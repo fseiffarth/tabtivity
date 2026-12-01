@@ -7,7 +7,9 @@
 //! unit-testable.
 
 
-use crate::services::git_peer::{self, BackupRef, GitPeerRegistry, GitPeerState, ReconcileOpts};
+use crate::services::git_peer::{
+    self, BackupRef, GitPeerRegistry, GitPeerState, LocalPending, ReconcileOpts,
+};
 use crate::services::remote::{remote_target_for, RemotePoolState, RemoteTarget};
 use crate::services::remote_sync::SyncManifestState;
 use crate::services::sync_auto::AutoSyncState;
@@ -25,10 +27,22 @@ fn lockstep_target(project_id: &str) -> Result<RemoteTarget, String> {
     }
 }
 
-/// Read a project's persisted lockstep state (disabled/synchronized default).
+/// Read a project's persisted lockstep state (disabled/never-synced default).
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn git_peer_status(project_id: String) -> Result<GitPeerState, String> {
     Ok(git_peer::load_state(&project_id))
+}
+
+/// What the local copy holds that the host's last seen checkout does not, read from
+/// local git alone (`git_peer::local_pending`). `rel` names a project file to say
+/// whether git tracks it.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn git_peer_local_pending(
+    project_id: String,
+    rel: Option<String>,
+) -> Result<LocalPending, String> {
+    lockstep_target(&project_id)?;
+    app_core::rt::blocking("lockstep pending", move || git_peer::local_pending(&project_id, rel.as_deref())).await
 }
 
 /// Toggle the per-project opt-in. Enabling persists the flag, launches the detection

@@ -186,4 +186,10 @@ allocate a workspace, upload inputs, submit a batch job, and watch it. On any
 remote project with `sbatch`, a file containing `#SBATCH` lines shows a SLURM
 bar (Submit job, directive form, interactive session), and the file panel's
 Jobs view tracks what you launched. Hosts you tag as HPC get no background
-sync loops; manual actions still work.
+file sync and no polling; Git sync runs when you connect and after each commit
+here. On a host with SLURM the wizard suggests the tag; you set it.
+
+A job runs the host's copy. **Submit job** asks first when commits here are not
+on the host (**Sync and submit**, **Submit anyway**) and says when changed files
+are not committed. A script open from the local side submits its copy on the
+host. The wizard writes `job.slurm` to the local copy too; commit it yourself.

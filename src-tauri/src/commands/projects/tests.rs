@@ -2611,6 +2611,26 @@ fn create_req(remote: Option<RemoteSpec>, skip_scaffold: bool) -> CreateProjectR
     }
 }
 
+/// The ssh a creation, import or extend makes is the user's own act, so the dial
+/// policy of a tagged host lets it through, and no longer than it lasts.
+#[test]
+fn what_a_dialog_asks_of_its_host_is_not_a_background_dial() {
+    use crate::services::ssh_common::{ambient_intent, DialIntent};
+    let spec: RemoteSpec = serde_json::from_value(serde_json::json!({
+        "user": "ada", "host": "asked-of-host.example", "remote_path": "/home/ada/p"
+    }))
+    .unwrap();
+    let intent = |s: &RemoteSpec| ambient_intent(&s.user, &s.host, s.port);
+    assert_eq!(intent(&spec), DialIntent::Background);
+    assert_eq!(asked_of_host(&spec, intent), DialIntent::UserInitiated);
+    assert_eq!(intent(&spec), DialIntent::Background);
+    // Every bare ssh of this module goes through it.
+    let src = include_str!("../projects.rs");
+    for call in ["remote_mkdir_p", "remote_git_init"] {
+        assert!(!src.contains(&format!("ssh_exec::{call}(")), "{call} called without asked_of_host");
+    }
+}
+
 /// One row per kind: a local project scaffolds its folder; a plain Remote
 /// mkdirs the host, scaffolds its mirror and may arm lockstep; a remote-only
 /// project only mkdirs the host (no mirror, no local scaffold, no lockstep, no

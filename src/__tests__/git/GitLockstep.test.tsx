@@ -12,7 +12,7 @@
  * (D8).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, act, within } from "@testing-library/react";
+import { render, screen, act, cleanup, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 /**
@@ -36,6 +36,8 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 
 import { GitHistory } from "../../components/files/GitHistory";
+import { useProjectsStore } from "../../stores/projects";
+import { useSettingsStore } from "../../stores/settings";
 import { useTabsStore } from "../../stores/tabs";
 import { NAMES } from "../../lib/brand";
 
@@ -102,6 +104,39 @@ describe("#28n git lockstep UI", () => {
       initiatingSide: "remote",
     });
     expect(mockInvoke).not.toHaveBeenCalledWith("git_checkout", expect.anything());
+  });
+
+  it("a project no pass has synced is not called synchronized", async () => {
+    setup({ ...ENABLED, status: "neverSynced", lastSyncTs: null, remoteHead: null });
+    await renderRemote(ENABLED);
+    expect(await screen.findByText("not synced yet")).toBeTruthy();
+    expect(screen.queryByText("synchronized")).toBeNull();
+    // Syncing is exactly what it needs.
+    expect((screen.getByRole("button", { name: "Sync now" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("on an HPC host the pill counts the commits made here since; elsewhere it asks nothing", async () => {
+    const remote = { user: "ada", host: "login.example", remote_path: "/srv/p" };
+    useProjectsStore.setState({ projects: [{ id: "proj1", name: "p", remote } as never] });
+    const show = async (hpc: boolean) => {
+      setup(ENABLED);
+      const base = mockInvoke.getMockImplementation()!;
+      mockInvoke.mockImplementation((cmd: string, ...rest: unknown[]) =>
+        cmd === "git_peer_local_pending" ? Promise.resolve({ ...ENABLED, ahead: 2 }) : base(cmd, ...rest),
+      );
+      useSettingsStore.setState({ settings: { hpc_hosts: hpc ? { "ada@login.example:22": true } : {} } as never });
+      await renderRemote(ENABLED);
+    };
+    await show(false);
+    expect(await screen.findByText("synchronized")).toBeTruthy();
+    expect(mockInvoke).not.toHaveBeenCalledWith("git_peer_local_pending", expect.anything());
+    cleanup();
+
+    await show(true);
+    expect(await screen.findByText("2 commits not on the host")).toBeTruthy();
+    expect(screen.queryByText("synchronized")).toBeNull();
+    useProjectsStore.setState({ projects: [] });
+    useSettingsStore.setState({ settings: null });
   });
 
   it("falls back to git_checkout when lockstep is disabled", async () => {

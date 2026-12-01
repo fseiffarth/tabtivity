@@ -2623,6 +2623,7 @@ pub fn run() {
             commands::git::git_checkout,
             commands::git::git_commit_message,
             commands::git::git_reword_head,
+            commands::git_peer::git_peer_local_pending,
             commands::git_peer::git_peer_status,
             commands::git_peer::git_peer_set_enabled,
             commands::git_peer::git_peer_set_local_authoritative,
