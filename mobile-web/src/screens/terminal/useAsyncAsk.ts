@@ -37,7 +37,7 @@ const words = (text: string) => text.replace(/\s+/gu, " ").trim();
 /** The footer Codex draws under the queue's picker. Once the rows are taller
  * than the area it also says `option N/M` (the highlight, of the rows with
  * `Other`), and a narrow pane wraps it over two lines. */
-const PICKER_FOOTER = /^enter submit \^\] skip (?:option (\d+)\/(\d+) )?shift\+→ main prompt( shift\+← next question)?$/u;
+const PICKER_FOOTER = /^enter submit \^\] skip (?:option (\d+)\/(\d+) )?shift\+→ main prompt\b( shift\+← next question)?$/u;
 const PICKER_ROW = /^\s*([›>])?\s*(\d{1,2})\.\s+(\S.*)$/u;
 /** The empty field of a question without options. */
 const PICKER_FIELD = "Type your answer";
