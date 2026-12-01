@@ -721,6 +721,9 @@ pub enum CreateRefusal {
     /// category (`assistant::Refusal::code`, or `assistant_off`), never text a
     /// client sent.
     Assistant(&'static str),
+    /// A box create named a place the scope does not hold (or one that is no
+    /// place: a container, a missing root). Never turned into the box folder.
+    PlaceNotFound,
     /// The tab was minted and then taken back out: the spawn failed.
     LaunchFailed(String),
     Persist(String),
@@ -732,6 +735,7 @@ impl CreateRefusal {
             Self::DesktopUnavailable => "desktop_unavailable",
             Self::UnknownAgent => "unknown_agent",
             Self::NotAttachable => "not_attachable",
+            Self::PlaceNotFound => "place_not_found",
             Self::Assistant(code) | Self::Cloud(code) => code,
             Self::LaunchFailed(_) => "launch_failed",
             Self::Persist(_) => "persist_failed",
@@ -1154,8 +1158,22 @@ pub async fn create_tab(
         ),
     };
     let request_hash = key_id(host_key, "request", &[&request.idempotency_key]);
+    // A box create in a member starts in that member's canonical root, as the
+    // sidecar resolved it; one the scope does not hold as a place is refused,
+    // never started in the box folder. (The host route has rewritten the
+    // phone's opaque id to the member's project id.)
+    let cwd: &Path = match request.place.as_deref() {
+        None => &project.root,
+        Some(member) if project.public.kind == ScopeKind::Box => project
+            .members
+            .iter()
+            .find(|entry| entry.startable && entry.raw_id == member)
+            .map(|entry| entry.root.as_path())
+            .ok_or(CreateRefusal::PlaceNotFound)?,
+        Some(_) => return Err(CreateRefusal::PlaceNotFound),
+    };
     let mut record = match (request.cloud.as_deref(), agent) {
-        (None, _) => tab_record(&request.kind, agent, &project.root, &request_hash),
+        (None, _) => tab_record(&request.kind, agent, cwd, &request_hash),
         // A cloud session clones the project's repository: a project's
         // only, as the desktop's `launchOptions` lists it.
         (Some(action), Some(agent)) if project.public.kind == ScopeKind::Project => {
@@ -2253,6 +2271,7 @@ mod tests {
                 on_host: false,
                 host_label: None,
                 host_down: false,
+                member: None,
             },
             tmux_name: concat!(crate::app_slug!(), "-x").into(),
             session_id: session_id.map(str::to_string),
@@ -2264,6 +2283,8 @@ mod tests {
             local_model: false,
             place: super::super::discovery::TabPlace::Here,
             location: "local".into(),
+            home: std::path::PathBuf::from(if cfg!(windows) { r"C:\nowhere" } else { "/nowhere" }),
+            member: None,
         }
     }
 
@@ -2487,6 +2508,8 @@ mod tests {
                 git: None,
                 agents: None,
                 members: None,
+                places: Vec::new(),
+                places_hidden: 0,
             },
             raw_id: "assistant".into(),
             root: state.path().to_path_buf(),
@@ -2499,6 +2522,8 @@ mod tests {
             primary_host: None,
             machines: Vec::new(),
             pinned: false,
+            members: Vec::new(),
+            places_hidden: 0,
         };
         let seen: Arc<std::sync::Mutex<Vec<PtyOptions>>> = Arc::default();
         let sink = seen.clone();
@@ -2716,6 +2741,8 @@ mod tests {
                 git: None,
                 agents: None,
                 members: None,
+                places: Vec::new(),
+                places_hidden: 0,
             },
             raw_id: raw_id.into(),
             root: root.to_path_buf(),
@@ -2728,6 +2755,8 @@ mod tests {
             primary_host: None,
             machines: Vec::new(),
             pinned: false,
+            members: Vec::new(),
+            places_hidden: 0,
         }
     }
 

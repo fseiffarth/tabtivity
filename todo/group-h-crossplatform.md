@@ -1686,19 +1686,31 @@ Open gaps that are *not* decided: item 2442 (audit of 2026-11-12).
   record in `boxes.json`, a **Box access** list under Project access in Mobile
   settings (`set_box_mobile_access`, which also resolves the box folder). The
   sidecar lists an enabled box as a `kind: "box"` row (always "active"; the
-  phone prints "▣ box" where a project row prints its status) and takes the
-  tabs whose cwd is the box folder or a *local* member's root; a container, VM
-  or remote member contributes no root, and a member's own switch is not
-  consulted — nor does the box's switch list its members. The bridge resolves
+  phone draws its `⬡` tile) and takes the tabs whose cwd is the box folder or a
+  member's root: a local member's directory, a container's directory, a remote
+  member's local copy (its mirror); a VM, remote-only or Local-models-only
+  member gives none (corrected 2026-12-01: this text said a container, VM or
+  remote member contributes no root). A member's own switch is not consulted. The bridge resolves
   a `box:<id>` id through `mobileScope` beside project ids (catalog, activity,
   create, activate → `openBox`, rename, status, seen, inbox), and CenterPanel
   lets the box's switch stand in for the project's in the agent-tab tmux wrap,
   so a resumable agent opened in a box becomes attachable like a project's.
   Locked by `MobileBoxAccess.test.tsx`, the `MobileHome` badge case, and the
   `discovery.rs` / `host.rs` box tests.
+  - [~] Four bugs in this path, found and fixed 2026-12-01 (`docs/mobile_box_parity_plan.md`,
+    step 1 and 3; code-complete, automated tests, never live): **B1** a create
+    into an un-entered box hydrated it without the member roots and reset saved
+    member-rooted agent tabs to the box folder; **B2** an un-entered box's tabs
+    were invisible to close, archive, colour and reorder (`tab_not_found`);
+    **B3** a file sent to a tab started in a member's root went to the box
+    folder (the agent's `@` reference did not resolve); **B4** the sidecar's
+    roots admitted a Local-models-only member and a VM's mirror and took the box
+    folder raw. Agent states and pushes of a box nobody has touched since the
+    desktop started stay missing until it is entered (not fixed: reading it
+    spawns its saved terminals).
   - [ ] 🖐️ Manual phone QA — Settings → Tabtivity Mobile → Box access: switch a
     box on (a never-opened box gets its folder); the phone's Projects list
-    shows it with "▣ box"; open it: the box's shell tabs and a Claude tab
+    shows it with the `⬡` tile; open it: the box's shell tabs and a Claude tab
     opened in the box after the switch are listed and attach; a member with
     its own switch off is *not* in the list; switch the box off: it vanishes
     from the phone within a poll.
@@ -3392,60 +3404,48 @@ Open gaps that are *not* decided: item 2442 (audit of 2026-11-12).
     - [ ] ✅ Works on macOS
     - [ ] ❌ Doesn't work on macOS
 
-- [ ] **31av — A box tab says which member it runs in** (planned 2026-09-20,
-  not built; plan: `docs/mobile_box_parity_plan.md`). A box's tabs run in
-  several roots — the box folder and each *local* member's tree — and the
-  phone shows no hint of which, so two `claude` tabs in a four-member box are
-  indistinguishable unless their labels differ. The desktop never has this
-  problem: its `+` menu names the member outright.
-  - `PublicTab` gains `member: Option<String>` (the member project's display
-    name; absent in the box folder and on every project scope), and the box's
-    Home row gains its local-member count. `resolve_scope` already
-    canonicalizes `roots` and tests each tab with `canonical_below_any`; the
-    only new input is a name per root, so `ScopeSource.roots` carries
-    `(PathBuf, Option<String>)` and `ResolvedProject` a parallel label vec —
-    `roots` itself keeps its shape so no existing check moves.
-  - The phone prints it as a chip beside the tab name, the same treatment the
-    model tag got in 99db99c — the working sibling, not a new one.
-  - **Decide before merging:** a member project's name currently never reaches
-    the phone unless that project has its own Mobile switch on. This publishes
-    it on the box's switch alone. Defensible (the switch already discloses
-    that member's tabs, labels and transcripts), but it widens what the switch
-    means — say so in `docs/context/project_boxes.md`. No path, project id or
-    member id leaves the desktop in this item.
-  - Tests: the `discovery.rs` box case gains a member-root tab, a box-folder
-    tab and the "raw ids never appear" assertion; a PWA render test beside
-    `MobileTabModel.test.tsx`.
-  - Blocked on 31aa's manual phone QA — that path has never run on a phone,
-    and this would put new UI on top of it.
-  - Needs a rebuild of the embedded PWA and a desktop restart to serve it.
-
-- [ ] **31aw — Open a tab in a box member's root from the phone** (planned
-  2026-09-20, not built; plan: `docs/mobile_box_parity_plan.md`). The phone's
-  `create` uses `scope.cwd`, which for a box is always the box folder, so the
-  more useful half of a box — start an agent *in that repo* — is unreachable
-  from the phone. The desktop offers **Files / Shell / ⟨agent⟩ — ⟨member⟩**
-  rows (`NewTabMenu.tsx`, `TabBar.tsx`, via `boxMembersOfScope`).
-  - A box row publishes `members: [{ id, name }]` with `id` opaque
-    (`key_id(host_key, "member", [scope, member project])`, which adds
-    `"member"` to `valid_opaque_control_domain` and its test), and the create
-    request gains an optional `member_id`. The sidecar resolves it to the
-    member's canonical root the same way it already rewrites `project_id` to
-    `raw_id`, checked against that scope's own `roots` so a member id from
-    another box cannot cross scopes; the bridge then takes `cwd` from it.
-    Unknown, cross-scope, or on a project scope → `invalid_request`.
-  - Phone side: a member selector on the create row, box scopes only, box
-    folder still the default so the one-tap flow is unchanged. Shell and agent
-    only — the phone has no files surface, so the desktop's "Files — ⟨member⟩"
-    row has no counterpart here.
-  - Supersedes 31av's plain member count (`members.len()`), and wants 31av
-    first: that item settles the name-disclosure question with fewer moving
-    parts.
-  - Tests: `host.rs` — a create naming a member lands in that member's root,
-    a member id from another box is refused, one on a project scope is
-    refused; `MobileBoxAccess.test.tsx` — the bridge builds the spec with the
-    member's cwd under the box's scope key.
-  - Needs a rebuild of the embedded PWA and a desktop restart to serve it.
+- [~] **31av — A box tab says which member it runs in** and **31aw — Open a
+  tab in a box member's root from the phone** (planned 2026-09-20, rebuilt as
+  one plan and built 2026-12-01: `docs/mobile_box_parity_plan.md`;
+  ✅ code-complete and automated tests passing, ⚠️ never run on a phone, and a
+  rebuild + restart first: the sidecar's catalog, the bridge protocol and the
+  embedded PWA changed). A box tab wears its member's name beside its title
+  (`PublicTab.member`, the model tag's class); the ＋ sheet of a box has a
+  **Start in** row (`PublicProject.places`, opaque scope-bound ids, detail
+  only; a create's `place`, checked by the sidecar, the bridge and the spawn
+  gate; never falling back to the box folder); the one-tap ＋ remembers the
+  last place per box and names it. Members that are no place (a container, a
+  Local-models-only, VM or remote-only member) are counted, never named. A
+  member's name follows the box's switch and phone list alone (user decision,
+  `docs/context/project_boxes.md`).
+  - [ ] 🖐️ Manual phone QA — a box with a local member, a remote member with a
+    local copy, a container member and a Local-models-only member: the tab
+    chip names the member; **Start in** lists the first two and says "2 more
+    members cannot be picked here"; a shell and a Claude started in a
+    member open in that member's folder and wear its chip; a file sent from
+    the phone to such a tab is found by the agent (`.tabtivity/inbox/` of the
+    member); restart the desktop and close or colour a box tab *before*
+    entering the box on the desktop.
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
+  - [ ] **Mark up of an outbox file from a member-rooted box tab** (found in the
+    2026-12-01 review, older than that work): the prompt names the source as
+    `.tabtivity/outbox/<file>`, which is the box folder's, so an agent whose cwd
+    is a member's root cannot resolve it. The marked copy and the layers do
+    resolve (they are in the tab's own inbox).
+  - [ ] **A box whose saved tabs cannot be read seeds a shell on entry**
+    (`restoreBoxScope`'s catch, found in the same review): the box then counts
+    as hydrated, so a later create or save may write over the unread session.
+  - [ ] **Follow-up, after that QA: files in a box** (the 📁 drawer, chat file
+    links and Mark up from a member's PDF in a box phone tab). Each place its
+    own files root, a files scope in place of `is_git_project`; sketch in
+    `docs/mobile_box_parity_plan.md`.
 
 - [~] **31ax — The model chip works on a plain `opencode` tab** (2026-09-20; ✅
   code-complete, automated tests passing, ⚠️ not verified on a phone). 31aj

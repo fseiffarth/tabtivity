@@ -136,6 +136,21 @@ member folders too; a member's list is about the member's own tabs.
 At least one phone stays ticked; to reach no phone, turn the project's access
 off.
 
+### Boxes
+
+A box is one entry on the phone, with every terminal opened in it. A tab that
+runs in one of the box's members wears that member's name beside its title; a
+tab in the box folder wears none. The ＋ sheet of a box has a **Start in** row:
+the whole box, or one member, whose folder the new shell or agent then starts
+in; ＋ remembers the last pick for that box on this phone and names it. The
+box's own switch and phone list decide what the phone sees, member names
+included, also of a container a box tab runs in; a member's own switch is not
+asked. Some members cannot be picked and are only counted in the sheet: one on
+a remote host only, a VM, a project set to Local models only, and a container
+(a box tab runs on this computer, not inside the container). A remote project's
+local copy is a place. Files sent from the phone to a tab in a member go to
+that member's inbox, which is where the tab's agent looks.
+
 ### A new project from the phone
 
 Tap **＋** beside **Projects** on the start page and give the project a name.

@@ -9,6 +9,8 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { AgentRow } from "./api";
 import { HOLD_MS } from "./components/MessageMenu";
+import { storageKey } from "../../src/lib/brand";
+import { readJson, writeJson, cappedMap } from "../../src/lib/persist";
 import { readChoice, writeChoice } from "./prefs";
 import type { NewTabLaunch } from "./screens/NewTabSheet";
 
@@ -28,6 +30,45 @@ export function readNewTabLabel(): string {
 export function writeNewTabAgent(id: string, label = ""): void {
   writeChoice("newTabAgent", id);
   writeChoice("newTabLabel", label);
+}
+
+/** Where a tab on ＋ starts in a box, per box: the opaque place id last picked
+ * in the sheet's "Start in", "" for the whole box. This phone's own, kept
+ * beside the starred agent and never sent anywhere but as the create's
+ * `place`; a place that is no longer listed reads as the whole box
+ * ([`rememberedPlace`]). */
+const PLACES_KEY = storageKey("mobile.newTabPlace");
+const PLACES_CAP = 50;
+
+function readPlaces(): Record<string, string> {
+  return readJson(PLACES_KEY, (parsed) => {
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+  }, {});
+}
+
+/** The place last picked for the box `projectId`, or "" (the whole box). */
+export function readNewTabPlace(projectId: string): string {
+  return readPlaces()[projectId] ?? "";
+}
+
+/** Remember the pick for the box (re-inserted, so the cap drops the stalest). */
+export function writeNewTabPlace(projectId: string, place: string): void {
+  const places = readPlaces();
+  delete places[projectId];
+  if (place) places[projectId] = place;
+  writeJson(PLACES_KEY, Object.keys(places).length ? cappedMap(places, PLACES_CAP) : undefined);
+}
+
+/** Part of `forgetDeviceData`. */
+export function forgetNewTabPlaces(): void {
+  writeJson(PLACES_KEY, undefined);
+}
+
+/** The remembered place if the box still lists it, else "" — the whole box. */
+export function rememberedPlace(projectId: string, places: readonly { id: string }[] | undefined): string {
+  const place = readNewTabPlace(projectId);
+  return place && places?.some((row) => row.id === place) ? place : "";
 }
 
 /** The stored value of the ★ on an agent's API row / a local-model row. */

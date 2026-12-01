@@ -1221,6 +1221,9 @@ async fn projects(
             if let Some(members) = public.members.as_mut() {
                 members.retain(|id| listable.contains(id.as_str()));
             }
+            // The places a box tab can start in are the detail's alone.
+            public.places.clear();
+            public.places_hidden = 0;
             if is_git_project(p) {
                 public.git = git.get(&p.raw_id).copied();
             }
@@ -1792,6 +1795,23 @@ async fn create_tab(
         }
         request.host = Some(machine.location.clone());
     }
+    // A box tab in one of the box's members: the opaque place id is looked up
+    // among this scope's startable members (the catalog is already this
+    // phone's), so another box's id, a container, a member with no folder here
+    // and an unknown id are all the same `place_not_found`, and none falls back
+    // to the box folder. The window and the owner are then told the member's
+    // raw project id, which they resolve against their own live state.
+    let mut place_root: Option<PathBuf> = None;
+    if let Some(asked) = request.place.take() {
+        if project.public.kind != ScopeKind::Box {
+            return api_error(StatusCode::BAD_REQUEST, "invalid_request");
+        }
+        let Some(member) = project.members.iter().find(|member| member.startable && member.id == asked) else {
+            return api_error(StatusCode::NOT_FOUND, "place_not_found");
+        };
+        request.place = Some(member.raw_id.clone());
+        place_root = Some(member.root.clone());
+    }
     request.project_id = project.raw_id.clone();
     let request_id = new_request_id();
     let desktop_socket = state.config.control_dir.join("desktop-control.sock");
@@ -1809,7 +1829,7 @@ async fn create_tab(
     if on_host {
         return answer_created_on_host(&state, &phone, &project_id, response).await;
     }
-    answer_created(&state, &phone, &project_id, response).await
+    answer_created_at(&state, &phone, &project_id, response, place_root.as_deref()).await
 }
 
 /// The phone's opaque id for one of `raw_id`'s machines
@@ -1937,6 +1957,7 @@ fn headless_create_error(refusal: headless::CreateRefusal) -> (StatusCode, Json<
             headless::CreateRefusal::LaunchFailed(_) | headless::CreateRefusal::Persist(_) => StatusCode::BAD_GATEWAY,
             headless::CreateRefusal::UnknownAgent | headless::CreateRefusal::Assistant(_) | headless::CreateRefusal::Cloud(_) => StatusCode::BAD_REQUEST,
             headless::CreateRefusal::NotAttachable => StatusCode::CONFLICT,
+            headless::CreateRefusal::PlaceNotFound => StatusCode::NOT_FOUND,
         },
         refusal.code(),
     )
@@ -1969,12 +1990,31 @@ async fn created_through_desktop(
     answer_created(state, phone, project_id, response).await
 }
 
+/// Whether a new tab's saved cwd is the place it was asked for, by canonical
+/// paths on both sides (`root` is the place's canonical root). A cwd that does
+/// not resolve is not.
+fn cwd_is_place(cwd: &str, root: &std::path::Path) -> bool {
+    std::path::Path::new(cwd).canonicalize().is_ok_and(|cwd| cwd == root)
+}
+
 /// The phone's answer to a desktop `Created` (or the desktop's refusal).
 async fn answer_created(
     state: &HostState,
     phone: &Phone,
     project_id: &str,
     response: Result<DesktopResponse, String>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    answer_created_at(state, phone, project_id, response, None).await
+}
+
+/// [`answer_created`] for a create that named a box place: `place_root` is the
+/// place's canonical root, which the new tab's own cwd must be.
+async fn answer_created_at(
+    state: &HostState,
+    phone: &Phone,
+    project_id: &str,
+    response: Result<DesktopResponse, String>,
+    place_root: Option<&std::path::Path>,
 ) -> (StatusCode, Json<serde_json::Value>) {
     match response {
         Ok(DesktopResponse::Created { tmux_session }) => {
@@ -1985,6 +2025,15 @@ async fn answer_created(
                             .iter()
                             .find(|t| t.tmux_name == tmux_session && t.public.available)
                     }) {
+                        // A window that ignored `place` would have started the
+                        // tab in the box folder: say so rather than present it
+                        // as the place the phone asked for. The tab stays,
+                        // listed under the member it really runs in. Canonical
+                        // cwd against the place's canonical root — the path,
+                        // not a member index (two members can share roots).
+                        if place_root.is_some_and(|root| !cwd_is_place(&tab.cwd, root)) {
+                            return api_error(StatusCode::BAD_GATEWAY, "wrong_place");
+                        }
                         return (StatusCode::CREATED, Json(json!({ "tab": tab.public })));
                     }
                 }
@@ -1996,6 +2045,7 @@ async fn answer_created(
             match code.as_str() {
                 "desktop_unavailable" => StatusCode::SERVICE_UNAVAILABLE,
                 "nothing_to_reopen" | "not_attachable" => StatusCode::CONFLICT,
+                "place_not_found" => StatusCode::NOT_FOUND,
                 _ => StatusCode::BAD_REQUEST,
             },
             &code,
@@ -4666,6 +4716,7 @@ async fn sign_in_tab(
         assistant: None,
         api_key: false,
         host: None,
+        place: None,
         idempotency_key: body.idempotency_key,
     };
     let project_id = project.public.id.clone();
@@ -4736,6 +4787,7 @@ async fn teleport_tab(
         assistant: None,
         api_key: false,
         host: None,
+        place: None,
         idempotency_key: body.idempotency_key,
     };
     let project_id = project.public.id.clone();
@@ -5075,6 +5127,13 @@ fn has_folder(project: &super::discovery::ResolvedProject) -> Result<(), (Status
 /// assistant, whose scope has none. A chat folder is the one place its CLI
 /// can read an `@` reference from; a missing one, or a link in its place, is
 /// `not_a_project`, like any scope without a folder.
+///
+/// A box tab's is the root its own cwd sits in (`ResolvedTab::home`: the box
+/// folder, or the member's root for a tab the desktop started there), because
+/// the reference the phone gets back is relative and the agent resolves it from
+/// its cwd; the desktop's own drop goes to the tab's cwd too. It is one of the
+/// box's own canonical roots, re-checked here, and every writer opens it with
+/// the guarded `ProjectDir::open_root`.
 fn drop_box(
     state_dir: &std::path::Path,
     project: &super::discovery::ResolvedProject,
@@ -5088,7 +5147,21 @@ fn drop_box(
         };
     }
     has_folder(project)?;
+    if project.public.kind == ScopeKind::Box {
+        if !project.roots.contains(&tab.home) {
+            return Err(api_error(StatusCode::NOT_FOUND, "not_a_project"));
+        }
+        return Ok(tab.home.clone());
+    }
     Ok(project.root.clone())
+}
+
+/// The raw project id of the box member whose root `tab` sits in, for the
+/// window to resolve the same root from its live stores
+/// (`MobileBridgeHost.attachDesktopImage`); `None` for the box folder and any
+/// other scope.
+fn tab_member_id<'a>(project: &'a super::discovery::ResolvedProject, tab: &ResolvedTab) -> Option<&'a str> {
+    project.members.get(tab.member?).map(|member| member.raw_id.as_str())
 }
 
 /// A file is about to land in a Tabby chat's drop box: the chat has had an
@@ -7170,6 +7243,17 @@ async fn global_inbox_upload(
     }
 }
 
+/// What the window needs of the tab an inbox-bound request names ([`inbox_project`]).
+struct InboxProject {
+    /// The scope's raw id.
+    raw_id: String,
+    /// A Tabby chat's uid.
+    chat: Option<String>,
+    /// The raw project id of the box member whose root the tab sits in
+    /// ([`tab_member_id`]).
+    member: Option<String>,
+}
+
 /// The project an inbox-bound request is for, by its tab — the tab names the
 /// project and nothing else, exactly as `inbox_upload` reads it — and, for a
 /// Tabby chat, the chat's uid, which names its drop box to the window
@@ -7178,7 +7262,7 @@ fn inbox_project(
     state: &HostState,
     phone: &Phone,
     tab_id: &str,
-) -> Result<(String, Option<String>), (StatusCode, Json<serde_json::Value>)> {
+) -> Result<InboxProject, (StatusCode, Json<serde_json::Value>)> {
     let catalog = catalog(state, phone)?;
     let Some((project, tab)) = catalog.tab(tab_id) else {
         return Err(api_error(StatusCode::NOT_FOUND, "tab_not_found"));
@@ -7186,7 +7270,7 @@ fn inbox_project(
     not_on_host(tab)?;
     drop_box(&state.config.state_dir, project, tab)?;
     let chat = (project.public.kind == ScopeKind::Assistant).then(|| tab.session_id.clone()).flatten();
-    Ok((project.raw_id.clone(), chat))
+    Ok(InboxProject { raw_id: project.raw_id.clone(), chat, member: tab_member_id(project, tab).map(str::to_string) })
 }
 
 /// The desktop's refusal of a desktop-image request, as the phone's status.
@@ -7224,8 +7308,8 @@ async fn desktop_images(
     if !desktop_images_open(&state.config.state_dir) {
         return desktop_image_error("desktop_images_off");
     }
-    let (project_id, _) = match inbox_project(&state, &phone, &tab_id) {
-        Ok(target) => target,
+    let project_id = match inbox_project(&state, &phone, &tab_id) {
+        Ok(target) => target.raw_id,
         Err(error) => return error,
     };
     let request_id = new_request_id();
@@ -7281,7 +7365,7 @@ async fn attach_desktop_image(
     if !desktop_images::valid_id(&request.image_id) {
         return api_error(StatusCode::BAD_REQUEST, "invalid_request");
     }
-    let (project_id, chat) = match inbox_project(&state, &phone, &tab_id) {
+    let InboxProject { raw_id: project_id, chat, member } = match inbox_project(&state, &phone, &tab_id) {
         Ok(target) => target,
         Err(error) => return error,
     };
@@ -7297,6 +7381,7 @@ async fn attach_desktop_image(
             request_id,
             project_id,
             chat,
+            member,
             image_id: request.image_id.clone(),
         },
     )
@@ -7847,7 +7932,7 @@ async fn markup_submit(
     if let Err(error) = markup::validate(&request) {
         return api_error(StatusCode::BAD_REQUEST, error.code());
     }
-    let (root, raw_id, kind, send_back) = {
+    let (root, inbox_root, raw_id, kind, send_back) = {
         let catalog = match catalog(&state, &phone) {
             Ok(catalog) => catalog,
             Err(error) => return error,
@@ -7862,8 +7947,14 @@ async fn markup_submit(
         if let Err(error) = has_folder(project) {
             return error;
         }
+        // The layers the phone uploaded and the marked copy are in the tab's
+        // own drop box; a box tab's source (an outbox leaf) is the box folder's.
+        let inbox_root = match drop_box(&state.config.state_dir, project, tab) {
+            Ok(root) => root,
+            Err(error) => return error,
+        };
         // A tab with a session id is one `tabtivity-send` can answer into.
-        (project.root.clone(), project.raw_id.clone(), project.public.kind, tab.session_id.is_some())
+        (project.root.clone(), inbox_root, project.raw_id.clone(), project.public.kind, tab.session_id.is_some())
     };
     let source = match &request.source {
         markup::MarkupSource::Files(token) => {
@@ -7892,7 +7983,7 @@ async fn markup_submit(
             Ok(markup::UndoTarget { state_dir: &state_dir, owner })
         };
         markup::not_foreign(&state_dir, &root, &source)?;
-        markup::submit_with_undo(&root, &source, &request, send_back, undo)
+        markup::submit_in(&root, &inbox_root, &source, &request, send_back, undo)
     })
     .await;
     match submitted {

@@ -221,6 +221,9 @@ const FAILURE_TEXT: Record<string, TranslationKey> = {
   // A project type whose tabs the phone cannot attach to yet (`create` in the
   // detail payload: `agents` or `none`).
   not_attachable: "mobile.failure.notAttachable",
+  // A box create that named a member (`place`).
+  place_not_found: "mobile.failure.placeNotFound",
+  wrong_place: "mobile.failure.wrongPlace",
   // Something that acts on this machine (inbox, Mark up, sign-in, and with no
   // window schedules and held prompts) aimed at a tab on the remote host.
   tab_on_host: "mobile.failure.tabOnHost",

@@ -143,6 +143,16 @@ pub struct CreateTabRequest {
     /// sign-in, local model, chat or API key, which all run on this machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
+    /// A box tab started in one of the box's members instead of the box
+    /// folder. From the phone: the opaque place id the box's detail listed
+    /// under `places` (scope-bound, minted by the sidecar). The sidecar looks
+    /// it up for this scope and this phone and **rewrites it to the member's
+    /// raw project id** before the window sees it, which resolves the folder
+    /// from its live stores (`boxMembersOfScope`) and answers `place_not_found`
+    /// for one it does not hold. Only on a box scope, and only with a shell or a
+    /// plain agent (`local` and `api_key` included).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
     pub idempotency_key: String,
 }
 
@@ -262,6 +272,21 @@ impl CreateTabRequest {
                 || self.local.is_some()
                 || self.assistant.is_some()
                 || self.api_key
+            {
+                return false;
+            }
+        }
+        if let Some(id) = &self.place {
+            if id.is_empty()
+                || id.len() > 128
+                || self.worktree.is_some()
+                || self.cloud.is_some()
+                || self.task.is_some()
+                || self.sign_in.is_some()
+                || self.like_tab.is_some()
+                || self.teleport.is_some()
+                || self.host.is_some()
+                || self.assistant.is_some()
             {
                 return false;
             }
@@ -1480,6 +1505,12 @@ pub enum DesktopRequest {
         project_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         chat: Option<String>,
+        /// A box tab started in a member's root: that member's project id,
+        /// raw, so the window resolves the same root from its live stores
+        /// (the tab's own drop box, `host::drop_box`). Absent for the box
+        /// folder and every other scope.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        member: Option<String>,
         image_id: String,
     },
     /// The agent tab's open markup question (`services::markup_mcp`), for the
