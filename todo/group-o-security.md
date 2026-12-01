@@ -1749,28 +1749,40 @@ with two synthetic checks; nothing was run live and nothing is fixed.
 From the review of the week's code (`4cf65018d..367e24e9a`) and of every
 viewer as it stands, in `docs/threat_model.md` ("Gaps found 2026-11-26", gaps
 123–155) and its evidence file `docs/threat_recheck_2026_11_26_handoff.md`.
-Read from the code with synthetic checks; nothing was run live and nothing is
-fixed. Order: the two high gaps, then by severity.
+Read from the code with synthetic checks; nothing was run live. 2453–2455
+are fixed (2026-11-30). Order: the two high gaps, then by severity.
 
-2453. **Validate every ref a host prints before it reaches local git.** A
-    ref's "sha" is any text; it becomes an option of `rev-list` and `bundle
-    create`: truncates any file, uploads reflog and stashes (gap 123, high).
-    Hex-only shas and `valid_rev` names in `parse_refs`/`parse_head`, the
-    same filter on `known_shas`'s result and the bundle excludes,
-    `--end-of-options` as a second layer.
-    - [ ] 🤖 Automated test — a ref line `--output=x y` yields no entry; no
-      host string reaches a local argv unvalidated.
-2454. **No TeX build without a click, and confined reads for every build.**
-    Mark up rebuilds agent-edited sources on the host with reads open (gap
-    124, high). Keep the Rebuild button and hold Submit until it is pressed;
-    `openin_any=p` for pdfLaTeX/XeLaTeX builds.
-    - [ ] Decide: run Build inside the folder's fence (LuaLaTeX cannot run
-      under `openin_any=p`).
-    - [ ] 🤖 Automated test
+2453. **Validate every ref a host prints before it reaches local git.**
+    Fixed 2026-11-30 (gap 123, high): hex-only shas in `parse_refs`,
+    `known_shas` and the bundle excludes. Names are not screened and
+    `--end-of-options` is not passed (`docs/threat_model.md` row 123).
+    - [x] 🤖 Automated test — a ref line `--output=x y` yields no entry;
+      `known_shas` against real git writes and echoes nothing.
+2454. **No unfenced TeX build without a click.** Fixed 2026-11-30 (gap 124,
+    high), the user's choice: Mark up's automatic rebuild stays, inside the
+    project's fence (`compile_tex_fenced`); with no fence it waits for Rebuild.
+    - [x] 🤖 Automated test — scope check, and the automatic path never calls
+      `compile_tex`.
+    - [ ] 🤖 `a_fenced_build_cannot_read_the_users_home` on a box with a
+      working bubblewrap and latexmk (it skips inside an agent's sandbox).
+    - [ ] 🖐️ Edit a `.tex` of a PDF in Mark up: it rebuilds by itself.
+      - [ ] ✅ Works on Linux (X11)
+      - [ ] ❌ Doesn't work on Linux (X11)
+      - [ ] ✅ Works on Linux (Wayland)
+      - [ ] ❌ Doesn't work on Linux (Wayland)
+      - [ ] ✅ Works on macOS
+      - [ ] ❌ Doesn't work on macOS
+    - [ ] 🖐️ The same on Windows: nothing builds, the strip says to press
+      Rebuild, and Rebuild builds.
+      - [ ] ✅ Works on Windows
+      - [ ] ❌ Doesn't work on Windows
+    - [ ] Decide: pressed Builds inside the fence too, or `openin_any=p` for
+      them (refuses `../`; LuaLaTeX cannot run under it).
 2455. **Extract archives through held directory handles, with a budget.**
-    Check-then-create by path lets a racing agent write outside the project
-    (gap 125, medium to high; #869's residual).
-    - [ ] 🤖 Automated test
+    Fixed 2026-11-30 (gap 125, medium to high; #869's residual).
+    - [x] 🤖 Automated test — planted links at a folder, a file and the
+      destination; the budget; an entry past its declared size.
+    - [ ] The listing is parsed whole before the entry limit is checked.
 2456. **Lockstep must not write through links in `.git/`.** The bundle moves
     to the state directory (as `worker_sync` has it); every fetch in a tree
     an agent can write gets `--no-write-fetch-head`, `git_pull.rs` and
