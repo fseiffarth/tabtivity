@@ -1686,6 +1686,18 @@ label.settings-toggle-card-row {
   gap: 10px;
 }
 
+/* The connect section's option rows (save password, HPC tag, terminal sign-in):
+   the switch sits beside its text, not centred above it as a stacked field. The
+   hint takes the rest of the row, and drops below it when little is left. */
+.project-dialog label.remote-connect-remember {
+  flex-flow: row wrap;
+  align-items: center;
+}
+.project-dialog label.remote-connect-remember > .ssh-optional-hint {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
 /* The container-scope radio group (#38): which tabs the container applies to.
    A bordered fieldset rather than two loose labels — the two options are one
    decision, and the dialog's other rows are independent knobs. */
@@ -3723,9 +3735,10 @@ label.settings-toggle-card-row {
   font-style: italic;
 }
 
+/* No `flex: 1` here: the address input sits in a label's COLUMN, where a zero
+   basis is its height and squeezed the field to its text line. */
 .ssh-address-input,
 .ssh-password-input {
-  flex: 1;
   min-width: 0;
   width: 100%;
 }

@@ -12,19 +12,20 @@ no sshfs, no FUSE mount, nothing to install on the host.
 
 1. Click `+` beside the project pills → **New Project** or **Import Project**.
 2. Tick **Remote (SSH) project** at the top of the dialog.
-3. Pick a **Local location** — where the synced local working copy (the
-   mirror) will live. The default is under `~/tabtivity/projects-ssh/`. To
-   keep no copy here at all, turn **Keep a local copy** off instead (see
+3. To keep no copy on this computer, turn **Keep a local copy** off (see
    "Remote-only projects").
 4. Enter the SSH address as `user@host` or `host:2222`. Leave the password
    blank to use your SSH key or agent; fill it in for password login.
 5. Click **Connect**. A remote file browser appears.
 6. Step into the folder you want and click **Use this folder**. New creates a
-   subfolder there, named like the project by default; edit **Folder name on the
-   host** to use another spelling (capitals and spaces are fine, but it must be
-   a single name: no `/` or `\`, not `.` or `..`, not starting with `-`). Import
-   registers the folder in place.
-7. Name the project, pick a Git hosting option, and click Create/Import.
+   subfolder there; Import registers the folder in place.
+7. Under **Details**, pick a **Local location**: where the synced local working
+   copy (the mirror) will live. The default is under
+   `~/tabtivity/projects-ssh/`. A project without a local copy has none.
+8. Name the project. New names the host folder after it; edit **Folder name on
+   the host** to use another spelling (capitals and spaces are fine, but it must
+   be a single name: no `/` or `\`, not `.` or `..`, not starting with `-`).
+9. Pick a Git hosting option and click Create/Import.
 
 Passwords are not saved unless you opt in; a saved password goes to the OS
 keychain, keyed by host.
@@ -182,7 +183,11 @@ home. Shell tabs are not affected.
 ## HPC clusters (SLURM)
 
 `+` → **HPC pipeline…** is a 6-step wizard: log in, name the project,
-allocate a workspace, upload inputs, submit a batch job, and watch it. On any
+allocate a workspace, upload inputs, submit a batch job, and watch it. On a
+cluster with `ws_allocate`, the Details step of New project → Remote offers the
+same workspace choice: pick one and the project is made in it instead of your
+home folder, optionally with `data/` and `results/`. A workspace is deleted
+when it expires. On any
 remote project with `sbatch`, a file containing `#SBATCH` lines shows a SLURM
 bar (Submit job, directive form, interactive session), and the file panel's
 Jobs view tracks what you launched. Hosts you tag as HPC get no background

@@ -1263,6 +1263,17 @@ container) — as opposed to the git **push** axis (#21/#22).*
       - [ ] ❌ Doesn't work on Windows
       - [ ] ✅ Works on macOS
       - [ ] ❌ Doesn't work on macOS
+    - [ ] 🖐️ Manual test (cluster, New project → Remote) — on a host with
+      `ws_allocate` the Details step shows **Cluster workspace**; a picked one puts
+      the project at `<workspace>/<folder>` (the destination line says so) and the
+      Jobs view marks it as this project's; "Browsed folder" undoes the pick; the
+      `data/` + `results/` box makes both on the host; a remote-only project shows
+      the expiry warning; a host without `ws_allocate` shows no section.
+      - [ ] ✅ Works on Linux (X11)
+      - [ ] ❌ Doesn't work on Linux (X11)
+      - [ ] ✅ Works on Linux (Wayland)
+      - [ ] ❌ Doesn't work on Linux (Wayland)
+      - [ ] ✅ Works on Windows
       - [ ] ❌ Doesn't work on Windows
       - [ ] ✅ Works on macOS
       - [ ] ❌ Doesn't work on macOS

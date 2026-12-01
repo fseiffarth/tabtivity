@@ -34,6 +34,8 @@ import {
 } from "../../lib/projects/scaffold";
 import { useRemoteSession, type RemoteStep } from "./useRemoteSession";
 import { RemoteProjectSection } from "./RemoteProjectSection";
+import { HpcWorkspaceExtras, HpcWorkspaceFields } from "./HpcWorkspaceFields";
+import { useHpcWorkspace } from "./useHpcWorkspace";
 import { useProjectsStore } from "../../stores/projects";
 import { Dropdown } from "../common/Dropdown";
 import { runInstallInTab, containerBuildShell, PROVIDER_CLI_INSTALL, MAC_GIT_INSTALL } from "../../lib/installCommand";
@@ -61,7 +63,7 @@ const GIT_INSTALL_CMD = IS_HOST_WINDOWS
     : "sudo apt-get install -y git";
 
 /** One step of a create/import submit, as the footer's progress list names it. */
-type SubmitStep = "clone" | "register" | "privacy" | "container" | "hostSetup" | "agents" | "publish";
+type SubmitStep = "clone" | "register" | "privacy" | "container" | "workspace" | "hostSetup" | "agents" | "publish";
 
 /** Where an import's files come from: a folder already on this machine, a
  *  repository cloned from GitHub/GitLab (any git URL), or a *fork* of one —
@@ -368,7 +370,25 @@ export function ProjectDialog({
   const hostFolderName = hostFolder === null ? safeName : hostFolder.trim();
   const hostFolderProblem =
     isRemoteProject && remoteJoinsName && hostFolder !== null ? hostFolderNameProblem(hostFolder) : "";
-  const checkedRemote = isRemoteProject ? buildRemoteSpec(hostFolderName, remoteJoinsName) : undefined;
+  // A cluster's workspace as the project's home on the host. Offered where this
+  // dialog makes the host folder; an import's folder is already where it is. A
+  // clone needs that folder empty.
+  const ws = useHpcWorkspace({
+    enabled: isRemoteProject && isRemote && remoteJoinsName && showDetails,
+    conn: remoteJoinsName ? remote.remoteConn : null,
+    password: remote.remotePassword,
+    safeName,
+    emptyFolder: hostClone,
+  });
+  // The folder the project's own is made in: the workspace, else the browsed one.
+  const remoteParent = (remoteJoinsName && ws.root) || remoteChosenPath;
+  const projectRemoteSpec = () => {
+    const spec = buildRemoteSpec(hostFolderName, remoteJoinsName);
+    return spec && remoteParent !== remoteChosenPath
+      ? { ...spec, remote_path: joinRemotePath(remoteParent, hostFolderName) }
+      : spec;
+  };
+  const checkedRemote = isRemoteProject ? projectRemoteSpec() : undefined;
   const checkedDir = isRemoteProject
     ? ""
     : kind === "new" || isCloneImport || mode === "copy"
@@ -1048,7 +1068,7 @@ export function ProjectDialog({
           ? selectedScaffoldAgentFills()
           : new Map<string, string[]>();
       const descriptionAgent = selectedDescriptionAgent();
-      const builtSpec = buildRemoteSpec(hostFolderName, remoteJoinsName);
+      const builtSpec = projectRemoteSpec();
       // D14: the remote-only auto-connect card rides the spec as `auto_connect`.
       const remoteSpec = builtSpec && autoConnect ? { ...builtSpec, auto_connect: true } : builtSpec;
       const willOpenAgentTabs =
@@ -1058,6 +1078,7 @@ export function ProjectDialog({
         "register",
         ...(localOnly ? (["privacy"] as const) : []),
         ...(runInContainer ? (["container"] as const) : []),
+        ...(ws.workspace ? (["workspace"] as const) : []),
         ...(remoteOnly && kind === "new" ? (["hostSetup"] as const) : []),
         ...(willOpenAgentTabs ? (["agents"] as const) : []),
         ...(publishesAtCreation && !hostClone && !(remoteOnly && kind === "new")
@@ -1214,6 +1235,15 @@ export function ProjectDialog({
           // failing a project creation that otherwise succeeded.
         }
       }
+      // Before the project reaches the store, so the entry carries its workspace
+      // (the expiry banner). Advisory like the container: said below.
+      let workspaceErrors: string[] = [];
+      if (ws.workspace) {
+        enterStep("workspace");
+        const set = await ws.finish(created);
+        workspaceErrors = set.errors;
+        if (set.hpc) created = { ...created, hpc: set.hpc };
+      }
       if (isRemoteProject) {
         rememberChosenPath();
       }
@@ -1223,6 +1253,13 @@ export function ProjectDialog({
         await showMessage({
           title: t("projectDialog.localOnlyFailedTitle"),
           body: t("projectDialog.localOnlyFailed", { name: created.name, error: privacyError }),
+          error: true,
+        });
+      }
+      if (workspaceErrors.length > 0) {
+        await showMessage({
+          title: t("hpcWorkspace.setupFailedTitle"),
+          body: t("hpcWorkspace.setupFailed", { name: created.name, error: workspaceErrors.join("\n") }),
           error: true,
         });
       }
@@ -1269,6 +1306,8 @@ export function ProjectDialog({
     // downloads a repository the backend is going to refuse; the backend's own
     // check stays the gate, since this one can be answering a stale list.
     !conflict &&
+    // Created now, the project would land outside the workspace being made for it.
+    !ws.allocating &&
     // A new project's folder already exists; the backend would refuse it.
     !(folderExists && newFolderToCheck !== "") &&
     // "Push to GitHub/GitLab" requires a Tabtivity connection first — block submit
@@ -1367,6 +1406,8 @@ export function ProjectDialog({
         return t("projectDialog.stepPrivacy");
       case "container":
         return t("projectDialog.stepContainer");
+      case "workspace":
+        return t("projectDialog.stepWorkspace");
       case "hostSetup":
         return t("projectDialog.stepHostSetup");
       case "agents":
@@ -1417,10 +1458,8 @@ export function ProjectDialog({
       : t("projectDialog.stepElapsedSeconds", { s: String(s) });
   };
 
-  // The shared project name + description fields. They live in the always-visible
-  // remote-basics block for a remote project (so name/description are editable
-  // from the moment SSH is toggled on), and inside the details section for a local
-  // project. Extracted so the markup isn't duplicated between the two placements.
+  // The shared project name + description fields, placed first in a remote
+  // project's Details step and after the location in a local project's form.
   const nameError = pendingPublish || pendingInit ? "" : !name.trim() ? t("projectDialog.nameRequired")
     : !safeName && (isVmProject || kind === "new" || isCloneImport || (!isRemoteProject && mode !== "keep"))
       ? t("projectDialog.nameInvalid") : "";
@@ -1558,11 +1597,20 @@ export function ProjectDialog({
           </label>
         )}
 
-        {/* Remote basics: a remote (SSH) project also needs a LOCAL location (its
-            synced mirror). Show it plus the shared name/description up front — from
-            the moment SSH is toggled on — while the remote location is chosen later
-            in the connect → browse flow below. The project name is shared: it's the
-            leaf of both `<local location>/<name>` and `<remote path>/<name>`. */}
+        <RemoteProjectSection
+          kind={kind}
+          hostFolder={remoteJoinsName ? hostFolderName : null}
+          onClose={onClose}
+          onUseThisFolder={useThisRemoteFolder}
+          remote={remote}
+        />
+
+        {showDetails && (
+        <>
+        {/* A remote project's name fields live in the Details step, so Connect and
+            Browse show only what they ask. One with a local copy also needs a LOCAL
+            location (its synced mirror). The project name is shared: it's the leaf
+            of both `<local location>/<name>` and `<remote path>/<name>`. */}
         {isRemoteProject && (
           <>
             {remoteOnly ? (
@@ -1590,19 +1638,23 @@ export function ProjectDialog({
             {nameField}
             {remoteJoinsName && hostFolderField}
             {descriptionField}
+            {ws.available && !pendingInit && !pendingPublish && (
+              <>
+                <h3 className="project-form-heading">
+                  {t("hpcWorkspace.sectionTitle")} <UntestedTag id="projectDialog.hpcWorkspace" />
+                </h3>
+                <HpcWorkspaceFields
+                  ws={ws}
+                  browsedPath={remoteChosenPath}
+                  remoteOnly={remoteOnly}
+                  disabled={busy}
+                />
+                {ws.workspace && <HpcWorkspaceExtras ws={ws} disabled={busy} />}
+              </>
+            )}
           </>
         )}
 
-        <RemoteProjectSection
-          kind={kind}
-          hostFolder={remoteJoinsName ? hostFolderName : null}
-          onClose={onClose}
-          onUseThisFolder={useThisRemoteFolder}
-          remote={remote}
-        />
-
-        {showDetails && (
-        <>
         {kind === "import" && (!isRemoteProject || remoteOnly) && (
           <label>
             {t("projectDialog.importFromLabel")}
@@ -1738,8 +1790,7 @@ export function ProjectDialog({
           </label>
         )}
 
-        {/* For a remote project these live in the always-visible remote-basics
-            block above; here they render only for a local project. */}
+        {/* A remote project has these at the top of this step. */}
         {!isRemoteProject && nameField}
         {!isRemoteProject && descriptionField}
 
@@ -2159,7 +2210,7 @@ export function ProjectDialog({
               <span className="remote-chosen-summary">
                 <span className="remote-chosen-text">
                   {remoteJoinsName
-                    ? t("projectDialog.remoteDestinationLabel", { path: joinRemotePath(remoteChosenPath, hostFolderName || "<name>") })
+                    ? t("projectDialog.remoteDestinationLabel", { path: joinRemotePath(remoteParent, hostFolderName || "<name>") })
                     : t("projectDialog.remoteLocationLabel", { path: remoteChosenPath })}
                 </span>
                 {/* Wrong folder committed at the browse step? Jump straight back
