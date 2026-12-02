@@ -3855,11 +3855,14 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
   right: 64px;
   transform: translateY(-50%);
 }
-/* The chat's place and its own element (`TerminalReaderView` streamHost):
-   neither draws a box, so the stream is the Reader's flex item wherever the
-   host sits — here, or in the side panel's slot. */
+/* The chat's place and its own element (`TerminalReaderView` streamHost),
+   and the composer dock's (dockHost): none draws a box, so the stream and
+   the dock are the Reader's flex items wherever their hosts sit — here, or
+   in the side panel's slot, the dock under the chat. */
 .terminal-reader-stream-anchor,
-.terminal-reader-stream-host { display: contents; }
+.terminal-reader-stream-host,
+.terminal-reader-dock-anchor,
+.terminal-reader-dock-host { display: contents; }
 /* The side panel's cover holding the chat (`ReaderSideChat`): over the
    panel's view, under its resize sash (z-index 30); the Reader's ground and
    ink, a narrower column of bubbles. */
@@ -4626,14 +4629,14 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
    at the chip row's right end, and the Commit menu opens up from there. */
 .terminal-reader-chip-actions { display: inline-flex; align-items: center; gap: 6px; position: relative; margin-left: auto; }
 .terminal-reader-chip-actions .terminal-reader-commit-menu { left: auto; right: 0; }
-.terminal-reader.card-composer .terminal-reader-composer { border-top: none; padding: var(--space-2) 18px 18px; }
-.terminal-reader.card-composer .terminal-reader-input textarea { padding: var(--space-3) 72px 42px 14px; min-height: 108px; }
+:is(.terminal-reader.card-composer, .reader-side-chat-body) .terminal-reader-composer { border-top: none; padding: var(--space-2) 18px 18px; }
+:is(.terminal-reader.card-composer, .reader-side-chat-body) .terminal-reader-input textarea { padding: var(--space-3) 72px 42px 14px; min-height: 108px; }
 /* `right` leaves the mic and Send their corner; Clear/Commit end beside them. */
-.terminal-reader.card-composer .terminal-reader-chips { position: absolute; bottom: 30px; left: 32px; right: 104px; z-index: 1; width: auto; }
+:is(.terminal-reader.card-composer, .reader-side-chat-body) .terminal-reader-chips { position: absolute; bottom: 30px; left: 32px; right: 104px; z-index: 1; width: auto; }
 /* The chips sit over the box's bottom padding; a long draft scrolls its lines
    through that padding, so a strip in the box's own colour hides them there
    (before the textarea in the DOM, so Send and the mic stay above it). */
-.terminal-reader.card-composer .terminal-reader-input::before {
+:is(.terminal-reader.card-composer, .reader-side-chat-body) .terminal-reader-input::before {
   content: "";
   position: absolute;
   left: 1px;
@@ -4644,8 +4647,8 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
   border-bottom-left-radius: 14px;
   pointer-events: none;
 }
-.terminal-reader.card-composer .terminal-reader-send { right: 10px; bottom: 10px; }
-.terminal-reader.card-composer .terminal-reader-mic { right: 42px; bottom: 12px; }
+:is(.terminal-reader.card-composer, .reader-side-chat-body) .terminal-reader-send { right: 10px; bottom: 10px; }
+:is(.terminal-reader.card-composer, .reader-side-chat-body) .terminal-reader-mic { right: 42px; bottom: 12px; }
 .terminal-reader-error {
   flex: none;
   padding: 4px 12px;

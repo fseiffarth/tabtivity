@@ -98,6 +98,32 @@ describe("the chat in the side panel under Diffs and Data", () => {
     expect(panel().querySelector(".reader-side-chat")).toBeNull();
   });
 
+  it("moves the composer under the chat in the panel on Data, its draft kept, and back on ‹ Chat", async () => {
+    settings({ reader_side_chat: true });
+    render(<Pane host={host} start="files" />);
+    await waitFor(() => expect(panel().textContent).toContain("fix the parser"));
+    const box = document.querySelector<HTMLTextAreaElement>(".terminal-reader-composer textarea")!;
+    await waitFor(() => expect(panel().contains(box)).toBe(true));
+    expect(host.contains(box)).toBe(false);
+    // Under the chat, Chat's whole box: never the resting line.
+    expect(stream().compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(host.querySelector(".terminal-reader")!.classList.contains("dock-open")).toBe(false);
+    expect(box.rows).toBe(3);
+    fireEvent.change(box, { target: { value: "and the lexer" } });
+    fireEvent.click(within(panel()).getByRole("button", { name: /Chat/ }));
+    await waitFor(() => expect(host.contains(box)).toBe(true));
+    expect(document.querySelector<HTMLTextAreaElement>(".terminal-reader-composer textarea")).toBe(box);
+    expect(box.value).toBe("and the lexer");
+  });
+
+  it("keeps the composer in the tab on Terminal, where the chat alone goes beside it", async () => {
+    settings({ reader_side_chat: true });
+    render(<Pane host={host} start="terminal" />);
+    await waitFor(() => expect(panel().textContent).toContain("fix the parser"));
+    expect(host.contains(document.querySelector(".terminal-reader-composer"))).toBe(true);
+    expect(panel().querySelector(".terminal-reader-composer")).toBeNull();
+  });
+
   it("keeps the chat in the tab with the switch off, and the top bar's switch turns it on", async () => {
     settings({});
     render(<Pane host={host} start="changes" />);

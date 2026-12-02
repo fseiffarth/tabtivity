@@ -194,12 +194,13 @@ function RunningShellLine({ shell }: { shell: RunningShell }) {
 const RECOMMENDED = /\s+\(Recommended\)$/u;
 
 /** The reader's answer rows that can be picked right now. */
+const OPTION_BUTTONS_ROOT = ".terminal-reader, .reader-side-chat-body";
 const OPTION_BUTTONS = "button.terminal-reader-option:not(:disabled)";
 
 /** Moves the keyboard from the composer onto the open question's rows: the
  * row the CLI has highlighted, else the first. False when none can be picked. */
 function focusQuestionOption(from: Element): boolean {
-  const root = from.closest(".terminal-reader");
+  const root = from.closest(OPTION_BUTTONS_ROOT);
   const rows = root ? Array.from(root.querySelectorAll<HTMLButtonElement>(OPTION_BUTTONS)) : [];
   const row = rows.find((candidate) => candidate.classList.contains("current")) ?? rows[0];
   row?.focus();
@@ -221,7 +222,7 @@ function walkQuestionOptions(event: KeyboardEvent<HTMLElement>) {
     : event.key === "End" ? rows.length - 1
     : at + (event.key === "ArrowUp" ? -1 : 1);
   if (next < 0) {
-    event.currentTarget.closest(".terminal-reader")?.querySelector<HTMLTextAreaElement>(".terminal-reader-composer textarea")?.focus();
+    event.currentTarget.closest(OPTION_BUTTONS_ROOT)?.querySelector<HTMLTextAreaElement>(".terminal-reader-composer textarea")?.focus();
     return;
   }
   rows[Math.min(next, rows.length - 1)]?.focus();
@@ -793,7 +794,7 @@ function withoutTakenBack(entries: TranscriptEntry[], text: string | null): Tran
   return [...entries.slice(0, at), ...entries.slice(at + 1)];
 }
 
-function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, subagent, history, queued, focused, visible, docked, resting, onBusy, steering, questionOpen, inputBlocked, suggestion, suggestionLocal = false, suggestionModel = "", onDraftEmpty, chipSlot, actionSlot, voiceLoop, onEscape, onStatus, onPulled, pullRef, takeBackRef }: {
+function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, subagent, history, queued, focused, visible, docked, beside = false, resting, onBusy, steering, questionOpen, inputBlocked, suggestion, suggestionLocal = false, suggestionModel = "", onDraftEmpty, chipSlot, actionSlot, voiceLoop, onEscape, onStatus, onPulled, pullRef, takeBackRef }: {
   scope: string;
   tabKey: string;
   tabRef: RefObject<TabEntry | undefined>;
@@ -815,6 +816,8 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
   visible: boolean;
   /** Docked under Diffs or Data rather than under the chat. */
   docked: boolean;
+  /** Under the chat in the side panel, Diffs or Data in the tab. */
+  beside?: boolean;
   /** Docked and at rest: one line, no chips (`dockOpen` in the Reader). */
   resting: boolean;
   /** Told when the box starts or stops holding something that keeps the
@@ -1076,7 +1079,7 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
       const active = document.activeElement;
       const fromNowhere = !active || active === document.body;
       // The Reader holds Diffs/Data too, but `focused` is false under them.
-      const fromThisPane = !!box.closest(".terminal-reader")?.contains(active)
+      const fromThisPane = !!box.closest(OPTION_BUTTONS_ROOT)?.contains(active)
         || !!terminalFor(ptyId)?.element?.contains(active);
       if (!fromNowhere && !fromThisPane) return;
     }
@@ -1495,7 +1498,7 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
       return true;
     }
     clearArmed.current = false;
-    const button = box.closest(".terminal-reader")?.querySelector<HTMLButtonElement>(`[data-reader-fact="${fact}"]`);
+    const button = box.closest(OPTION_BUTTONS_ROOT)?.querySelector<HTMLButtonElement>(`[data-reader-fact="${fact}"]`);
     if (button && !button.disabled) button.click();
     return true;
   };
@@ -1632,6 +1635,7 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
       {subagent && <UntestedTag id="terminal.reader.subagentInput" />}
       {assistantChat && <UntestedTag id="assistant.clear" />}
       {steerOpen !== null && <UntestedTag id="steering.promptComposer" />}
+      {beside && <UntestedTag id="terminal.reader.sideChatComposer" />}
     </div>
     {sendError && actionSlot && !visible
       && createPortal(<span className="reader-toolbar-error" role="alert">{sendError}</span>, actionSlot)}
@@ -1871,6 +1875,34 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     if (list) list.scrollTop = stuck.current || top === null ? list.scrollHeight : top;
   }, [sideSlot, streamAnchor, streamHost]);
   useEffect(() => () => streamHost.remove(), [streamHost]);
+  /** Under Diffs or Data with the chat beside them, the composer goes with
+   * it: the dock (and its status line) has a detached host element of its
+   * own too, moved under the stream in the panel's slot and back to its
+   * anchor here, so the draft, undo and voice are the one composer's. There it
+   * is Chat's whole dock, never the resting line. */
+  const dockSide = sideSent && panelShown;
+  const [dockHost] = useState(() => {
+    const el = document.createElement("div");
+    el.className = "terminal-reader-dock-host";
+    return el;
+  });
+  const [dockAnchor, setDockAnchor] = useState<HTMLDivElement | null>(null);
+  const attachDockAnchor = useCallback((el: HTMLDivElement | null) => {
+    if (el && !dockHost.parentNode) el.appendChild(dockHost);
+    setDockAnchor(el);
+  }, [dockHost]);
+  useLayoutEffect(() => {
+    const target = dockSide ? sideSlot : dockAnchor;
+    if (!target) return;
+    // In the slot, under the stream: the stream may have moved in after it.
+    if (dockHost.parentNode === target && (!dockSide || dockHost.previousSibling === streamHost)) return;
+    target.appendChild(dockHost);
+    const list = listRef.current;
+    if (list && stuck.current) list.scrollTop = list.scrollHeight;
+  }, [dockSide, sideSlot, dockAnchor, dockHost, streamHost]);
+  useEffect(() => () => dockHost.remove(), [dockHost]);
+  /** The composer docked under a panel, the one-line dock: not beside it. */
+  const dockUnder = panelShown && !dockSide;
   const [composerBusy, setComposerBusy] = useState(false);
   const [dockEngaged, setDockEngaged] = useState(false);
   /** The press or focus that engaged the dock, which its own document
@@ -1880,7 +1912,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
    * to nowhere then is WebKit's press on a button, not the dock left. */
   const dockPressed = useRef(false);
   const engageDock = (event: SyntheticEvent) => {
-    if (!panelShown) return;
+    if (!dockUnder) return;
     dockEvent.current = event.nativeEvent;
     if (event.type === "pointerdown") {
       dockPressed.current = true;
@@ -1902,17 +1934,17 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
    * box locked or hidden) with no press in the dock: nothing holds it open.
    * Not the window losing focus: the field still has it, and gets it back. */
   const leaveDock = (event: ReactFocusEvent) => {
-    if (!panelShown || event.relatedTarget !== null || dockPressed.current) return;
+    if (!dockUnder || event.relatedTarget !== null || dockPressed.current) return;
     if (document.activeElement === event.target) return;
     setDockEngaged(false);
   };
   useEffect(() => {
-    if (!panelShown) setDockEngaged(false);
-  }, [panelShown]);
+    if (!dockUnder) setDockEngaged(false);
+  }, [dockUnder]);
   // Bubble phase: React's own listener, nearer the target, records the dock's
   // event first; a menu portaled out of the dock still bubbles through it.
   useEffect(() => {
-    if (!panelShown || !dockEngaged) return;
+    if (!dockUnder || !dockEngaged) return;
     const away = (event: Event) => {
       if (event !== dockEvent.current) setDockEngaged(false);
     };
@@ -1922,7 +1954,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       document.removeEventListener("pointerdown", away);
       document.removeEventListener("focusin", away);
     };
-  }, [panelShown, dockEngaged]);
+  }, [dockUnder, dockEngaged]);
   const closeStatus = () => setStatusOpen(null);
   /** Steering holds the keyboard (or its prompt box does): a composer on show
    * would take typing that goes to steering, so it stands aside — steering's
@@ -2179,7 +2211,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   const inputBlocked = questionOpen || (!!terminalFor(ptyId) && !shownLive.status && !shownLive.working);
   /** The docked composer opens to Chat's whole dock (`dock-open`). Never
    * while a question locks it: it rests, a draft kept. */
-  const dockOpen = panelShown && !browsed && !inputBlocked && (dockEngaged || composerBusy || statusOpen !== null || picking);
+  const dockOpen = dockUnder && !browsed && !inputBlocked && (dockEngaged || composerBusy || statusOpen !== null || picking);
   /** The call a permission dialog on screen waits on, named in full from the
    * stored session — only while the lamp says the agent asks: a running,
    * approved `Bash` call has no result either. */
@@ -3132,7 +3164,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     // so is one in a dialog they portal out (React still bubbles it here).
     const target = event.target as Element;
     if (target.closest?.(".terminal-changes")) return;
-    if (panelShown && !regionRef.current?.contains(target)) return;
+    if (panelShown && !regionRef.current?.contains(target) && !streamHost.contains(target) && !dockHost.contains(target)) return;
     event.preventDefault();
     if (openStep) subagentUp();
     else chatBack();
@@ -3543,9 +3575,6 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
           </button>
         )}
       </div>
-      {/* In the side panel, the working line goes with the chat; a question
-          is answered there, in the chat itself. */}
-      {sideSent && !questionOpen && dockStatus}
       </>, streamHost)}
       {/* Pinned under the chat, outside its scroller: the working row and the
           subagents at work (`ReaderSubagentDock`). Over Chat only: under
@@ -3632,10 +3661,14 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
           onClose={() => onShowChat?.()}
         />
       )}
+      {/* The dock's place; the dock itself is in `dockHost`, here or under
+          the chat in the side panel (`dockSide`). */}
+      <div ref={attachDockAnchor} className="terminal-reader-dock-anchor" />
+      {createPortal(<>
       {/* Under a panel only, one line on what the chat would show: the agent
           at work (Chat's working row) or asking. A question outranks work.
-          With the chat in the side panel, that line is drawn there. */}
-      {!sideSent && dockStatus}
+          With the chat in the side panel the question is answered in it. */}
+      {!(sideSent && questionOpen) && dockStatus}
       {/* The dock: no box of its own (`display: contents`), only where a press
           or focus inside it engages it (`engageDock`). */}
       <div className="terminal-reader-dock" onPointerDown={engageDock} onClick={engageDock} onFocus={engageDock} onBlur={leaveDock}>
@@ -3684,8 +3717,9 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
         queued={queuedPrompts}
         focused={focused}
         visible={visible && shown}
-        docked={panelShown}
-        resting={panelShown && !dockOpen}
+        docked={dockUnder}
+        beside={dockSide}
+        resting={dockUnder && !dockOpen}
         onBusy={setComposerBusy}
         steering={steering}
         questionOpen={questionOpen}
@@ -3704,6 +3738,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
         takeBackRef={takeBackRef}
       />}
       </div>
+      </>, dockHost)}
     </div>
     {/* The conversation's menus only over Diffs or Data (`toolbarMenus`):
         over Chat the dock stands for them, and in Terminal the transcript and
