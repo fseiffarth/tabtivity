@@ -14,7 +14,7 @@ import { UntestedTag } from "../common/UntestedTag";
 import { registerReaderInside, useSteeringInside } from "../../lib/agents/readerSteering";
 import { largestScroller, scrollBox } from "../../lib/shortcuts/documentScroll";
 import { decide, effectiveCursor, rowsOf } from "../../lib/terminal/readerFilesSteer";
-import { ArrowUpRightIcon, ChevronRightIcon, CloseIcon, LinkIcon } from "../common/icons/Icon";
+import { ArrowUpRightIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, LinkIcon } from "../common/icons/Icon";
 import { copyText } from "../../lib/terminal/copyText";
 import { startFilePointerDrag, warmDragIcon } from "../files/fileTreeDrag";
 import { PLATFORM } from "../../lib/window/dragPlatform";
@@ -245,6 +245,9 @@ export function TerminalReaderFiles({ tabKey, files, links = NO_LINKS, shells = 
   // Grouped here so the drawn order and the steering walk are one order.
   const grouped = groupReaderFiles(files);
   const rows = rowsOf(grouped, linkRows, visibleShellKeys(shellGroups, openGroups));
+  // The shown file's place in the list, for the header's ‹ n / N › steps
+  // (-1: a file another chat's list lacks, or a command shown).
+  const fileAt = file ? grouped.findIndex((row) => row.entry.path === file.path) : -1;
   // The cursor is a key (path / URL), so rows arriving above it do not move it;
   // one whose row vanished snaps back to the start (the shown file's row).
   const [cursorSet, setCursorSet] = useState<string | null>(null);
@@ -471,6 +474,26 @@ export function TerminalReaderFiles({ tabKey, files, links = NO_LINKS, shells = 
           </div>
         )}
         <div className="terminal-files-viewer" ref={viewerRef}>
+          {fileAt >= 0 && grouped.length > 1 && <>
+            {fileAt > 0 && (
+              <button type="button" className="terminal-files-step terminal-files-step-prev"
+                onClick={() => pick(grouped[fileAt - 1].entry)}
+                title={t("terminal.readerFiles.prevFile")} aria-label={t("terminal.readerFiles.prevFile")}>
+                <ChevronLeftIcon />
+              </button>
+            )}
+            {fileAt < grouped.length - 1 && (
+              <button type="button" className="terminal-files-step terminal-files-step-next"
+                onClick={() => pick(grouped[fileAt + 1].entry)}
+                title={t("terminal.readerFiles.nextFile")} aria-label={t("terminal.readerFiles.nextFile")}>
+                <ChevronRightIcon />
+              </button>
+            )}
+            <small className="terminal-files-step-count">
+              {t("terminal.readerFiles.fileStep", { at: fileAt + 1, count: grouped.length })}
+              <UntestedTag id="terminal.reader.fileStep" />
+            </small>
+          </>}
           {shownShell ? (
             <ShellCommand shell={shownShell} use24h={use24h} />
           ) : !file ? (
