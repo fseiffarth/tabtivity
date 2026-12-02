@@ -71,17 +71,28 @@ impl Repointed {
     }
 }
 
-/// Re-point the conversations in project `project_id`'s agent homes (its own
-/// and its local-model one) from the folder `old` to `new`, which the project
-/// folder was just renamed to. The project's linked worktrees
-/// (`<new>/.tabtivity/worktrees/<name>`) get their own pair: a CLI that hashes
-/// its folder (Cursor) files a worktree's chats under that worktree's hash.
-pub fn repoint_project(project_id: &str, old: &str, new: &str) -> Repointed {
-    let state_dir = crate::storage::state_dir();
-    let homes = [
-        crate::services::agent_home::scope_home_in(&state_dir, project_id),
-        crate::services::agent_home::local_model_home_in(&state_dir, project_id),
-    ];
+/// Re-point the conversations in the agent homes of `scopes` (each scope's
+/// own and its local-model one) from the folder `old` to `new`, which a
+/// project folder was just renamed to: the project's own scope, and the
+/// `box:<id>` scopes of its boxes, whose tabs may work in that folder too. The
+/// project's linked worktrees (`<new>/.tabtivity/worktrees/<name>`) get their
+/// own pair: a CLI that hashes its folder (Cursor) files a worktree's chats
+/// under that worktree's hash.
+pub fn repoint_project(scopes: &[&str], old: &str, new: &str) -> Repointed {
+    repoint_scopes_in(&crate::storage::state_dir(), scopes, old, new)
+}
+
+/// [`repoint_project`] under `state_dir`.
+fn repoint_scopes_in(state_dir: &Path, scopes: &[&str], old: &str, new: &str) -> Repointed {
+    let homes: Vec<PathBuf> = scopes
+        .iter()
+        .flat_map(|scope| {
+            [
+                crate::services::agent_home::scope_home_in(state_dir, scope),
+                crate::services::agent_home::local_model_home_in(state_dir, scope),
+            ]
+        })
+        .collect();
     let rewrites = folder_pairs(old, new);
     let mut out = Repointed::default();
     for home in homes.iter().filter(|home| home.is_dir()) {
@@ -426,6 +437,34 @@ mod tests {
     fn age(path: &Path) {
         let then = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
         std::fs::File::options().write(true).open(path).unwrap().set_modified(then).unwrap();
+    }
+
+    #[test]
+    fn a_box_scopes_home_is_re_pointed_with_the_projects() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path();
+        let (old, new) = (abs(&["home", "me", "trips"]), abs(&["home", "me", "trips-moved"]));
+        let session_in = |scope: &str, folder: &str| {
+            crate::services::agent_home::scope_home_in(state, scope)
+                .join(".claude")
+                .join("projects")
+                .join(claude_folder_name(folder))
+                .join(format!("{ID}.jsonl"))
+        };
+        for scope in ["p1", "box:b1", "box:b2"] {
+            write(&session_in(scope, &old), &format!("{{\"cwd\":{}}}\n", json_str(&old)));
+        }
+
+        let done = repoint_scopes_in(state, &["p1", "box:b1"], &old, &new);
+        assert!(done.failed.is_empty(), "{:?}", done.failed);
+
+        for scope in ["p1", "box:b1"] {
+            let moved = std::fs::read_to_string(session_in(scope, &new)).unwrap();
+            assert!(moved.contains(&json_str(&new)), "{scope}: {moved}");
+            assert!(!session_in(scope, &old).exists(), "{scope}");
+        }
+        // A box that does not hold the project is not touched.
+        assert!(session_in("box:b2", &old).is_file());
     }
 
     #[test]

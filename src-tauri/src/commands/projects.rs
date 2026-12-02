@@ -1657,14 +1657,16 @@ pub fn set_project_name(project_id: String, name: String) -> Result<String, Stri
 
 // ── Project folder rename ─────────────────────────────────────────────────
 
-/// What renaming a local project's folder to a new leaf name would do, checked
-/// without touching anything. The rename dialog shows it live; the rename
-/// itself re-plans and refuses anything but `ok`.
+/// What renaming a local project's folder to a new leaf name — or moving it to
+/// another parent folder ("Move project…") — would do, checked without
+/// touching anything. The rename dialog shows it live; the move asks it before
+/// confirming; the rename itself re-plans and refuses anything but `ok`.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectDirRenamePlan {
     pub current_dir: String,
-    /// `<parent of current_dir>/<leaf>`; empty when the leaf is invalid.
+    /// `<parent>/<leaf>`, the parent being the one asked for or else
+    /// `current_dir`'s own; empty when the leaf or the parent is unusable.
     pub target_dir: String,
     pub leaf: String,
     /// Machine token the frontend words: `ok`, `same` (already that name),
@@ -1672,7 +1674,9 @@ pub struct ProjectDirRenamePlan {
     /// `registered` (another project claims that path), `nested` (another
     /// project lives inside this folder and would lose its path), `invalid`
     /// (not a usable folder name), `missing` (the folder is not on disk, or is a
-    /// link), `unsupported` (remote or VM — no local folder to own).
+    /// link), `unsupported` (remote or VM — no local folder to own),
+    /// `noParent` (the destination is not an existing absolute folder),
+    /// `inside` (the destination lies inside the project's own folder).
     pub status: String,
 }
 
@@ -1710,14 +1714,16 @@ fn is_same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// Plan renaming `project_id`'s folder to `leaf` (trimmed) within its current
-/// parent. Pure over the registry snapshot plus `stat`s; `is_remote` comes from
+/// Plan renaming `project_id`'s folder to `leaf` (trimmed) within `parent_dir`
+/// — its current parent when `None` or blank, so a rename and a move are one
+/// verb. Pure over the registry snapshot plus `stat`s; `is_remote` comes from
 /// `services::remote` so remoteness is never inferred here.
 fn plan_dir_rename(
     list: &ProjectsList,
     project_id: &str,
     is_remote: bool,
     leaf: &str,
+    parent_dir: Option<&str>,
 ) -> Result<ProjectDirRenamePlan, String> {
     let entry = list
         .iter()
@@ -1743,7 +1749,7 @@ fn plan_dir_rename(
         return Ok(plan(String::new(), "unsupported"));
     }
     let old = PathBuf::from(&current);
-    let Some(parent) = old.parent().filter(|p| !p.as_os_str().is_empty()) else {
+    let Some(own_parent) = old.parent().filter(|p| !p.as_os_str().is_empty()) else {
         return Ok(plan(String::new(), "unsupported"));
     };
     // A link is renamed as the link, leaving the real folder where it was —
@@ -1754,9 +1760,23 @@ fn plan_dir_rename(
     if !is_valid_folder_leaf(&leaf) {
         return Ok(plan(String::new(), "invalid"));
     }
+    let asked_parent = parent_dir.map(str::trim).filter(|p| !p.is_empty()).map(PathBuf::from);
+    let parent = asked_parent.as_deref().unwrap_or(own_parent);
+    // The destination is the user's pick and may be a link to a folder: it is
+    // followed, but must already be a folder (nothing is created on the way).
+    if !parent.is_absolute() || !fs::metadata(parent).is_ok_and(|m| m.is_dir()) {
+        return Ok(plan(String::new(), "noParent"));
+    }
+    let real = |p: &Path| fs::canonicalize(p).ok();
+    let (old_real, parent_real) = (real(&old), real(parent));
+    // Into its own tree: `rename(2)` refuses it and a copy would never end.
+    if parent_real.as_ref().zip(old_real.as_ref()).is_some_and(|(p, o)| p.starts_with(o)) {
+        return Ok(plan(String::new(), "inside"));
+    }
     let target = parent.join(&leaf);
     let target_str = target.to_string_lossy().to_string();
-    if old.file_name().is_some_and(|n| n == leaf.as_str()) {
+    let same_parent = asked_parent.is_none() || (parent_real.is_some() && parent_real == real(own_parent));
+    if same_parent && old.file_name().is_some_and(|n| n == leaf.as_str()) {
         return Ok(plan(target_str, "same"));
     }
     // `symlink_metadata`, so a dangling link or a stray file counts as taken.
@@ -1791,17 +1811,22 @@ fn plan_dir_rename(
 pub async fn plan_project_dir_rename(
     project_id: String,
     leaf: String,
+    parent_dir: Option<String>,
 ) -> Result<ProjectDirRenamePlan, String> {
-    app_core::rt::try_blocking("project", move || plan_project_dir_rename_blocking(project_id, leaf)).await
+    app_core::rt::try_blocking("project", move || {
+        plan_project_dir_rename_blocking(project_id, leaf, parent_dir)
+    })
+    .await
 }
 
 fn plan_project_dir_rename_blocking(
     project_id: String,
     leaf: String,
+    parent_dir: Option<String>,
 ) -> Result<ProjectDirRenamePlan, String> {
     let list = read_projects_list()?;
     let is_remote = crate::services::remote::remote_target_for(&project_id).is_some();
-    plan_dir_rename(&list, &project_id, is_remote, &leaf)
+    plan_dir_rename(&list, &project_id, is_remote, &leaf, parent_dir.as_deref())
 }
 
 /// Rename `old` to `new` without ever replacing or merging into something at
@@ -1810,51 +1835,89 @@ fn plan_project_dir_rename_blocking(
 /// so a folder that appears at `new` between the check and the move makes
 /// `mkdir` fail instead of being overwritten (plain `rename` would silently
 /// replace an empty directory). Windows' move never replaces a directory.
+///
+/// A move to another drive or filesystem cannot be a rename: the tree is
+/// copied into the claimed name (`.git` and links kept, as every move here
+/// does) and the old folder removed only once the copy is whole. A failed copy
+/// removes the half-made tree and leaves the old folder as it was. A failure
+/// to remove the old folder after a whole copy is logged, not undone — the new
+/// folder is the project from then on, and nothing is lost.
 fn rename_dir_no_replace(old: &Path, new: &Path) -> Result<(), String> {
+    rename_dir_no_replace_with(old, new, |a, b| fs::rename(a, b))
+}
+
+fn rename_dir_no_replace_with(
+    old: &Path,
+    new: &Path,
+    rename: impl Fn(&Path, &Path) -> std::io::Result<()>,
+) -> Result<(), String> {
     if is_same_file(old, new) {
         // Case-only change on a case-insensitive filesystem: same entry.
-        return fs::rename(old, new).map_err(|e| e.to_string());
+        return rename(old, new).map_err(|e| e.to_string());
     }
     #[cfg(unix)]
-    {
-        fs::create_dir(new).map_err(|e| match e.kind() {
-            std::io::ErrorKind::AlreadyExists => {
-                format!("{} already exists; nothing was renamed", new.display())
-            }
-            _ => e.to_string(),
-        })?;
-        if let Err(e) = fs::rename(old, new) {
-            // Only ever removes the placeholder while it is still empty.
-            let _ = fs::remove_dir(new);
-            return Err(e.to_string());
+    fs::create_dir(new).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => {
+            format!("{} already exists; nothing was renamed", new.display())
         }
-        Ok(())
-    }
+        _ => e.to_string(),
+    })?;
     #[cfg(not(unix))]
-    {
-        if fs::symlink_metadata(new).is_ok() {
-            return Err(format!("{} already exists; nothing was renamed", new.display()));
+    if fs::symlink_metadata(new).is_ok() {
+        return Err(format!("{} already exists; nothing was renamed", new.display()));
+    }
+    match rename(old, new) {
+        Ok(()) => Ok(()),
+        Err(e) if crate::paths::is_cross_device(&e) => {
+            // `new` is ours (the placeholder, or a name that was free).
+            if let Err(error) = copy_tree_core(old, new, true) {
+                let _ = fs::remove_dir_all(new);
+                return Err(error);
+            }
+            if let Err(e) = fs::remove_dir_all(old) {
+                eprintln!("project folder moved, but {} was not fully removed: {e}", old.display());
+            }
+            Ok(())
         }
-        fs::rename(old, new).map_err(|e| e.to_string())
+        Err(e) => {
+            // Only ever removes the placeholder while it is still empty.
+            #[cfg(unix)]
+            let _ = fs::remove_dir(new);
+            Err(e.to_string())
+        }
     }
 }
 
-/// Rename a **closed** local project's folder to `<same parent>/<leaf>`, then
+/// Rename a **closed** local project's folder to `<parent>/<leaf>` — the same
+/// parent unless `parent_dir` names another (the pill's "Move project…"), then
 /// re-point everything Tabtivity stores under the old path: the registry entry
 /// (`directory`, `local_file`, a pinned venv interpreter…), the moved
-/// `project.json`, and the saved tab layout. Refuses anything the plan does not
+/// `project.json`, the saved tab layouts and agent homes of the project and of
+/// each box holding it (whose tabs the frontend closed first), and the boxes'
+/// member links. Refuses anything the plan does not
 /// call `ok`, and refuses an open project — its shells and agents hold the old
 /// path and would write back into a folder that no longer exists. Linked git
 /// worktrees are re-pointed with `git worktree repair`. Returns the new entry.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn rename_project_dir(project_id: String, leaf: String) -> Result<ProjectEntry, String> {
-    app_core::rt::try_blocking("project", move || rename_project_dir_blocking(&project_id, &leaf)).await
+pub async fn rename_project_dir(
+    project_id: String,
+    leaf: String,
+    parent_dir: Option<String>,
+) -> Result<ProjectEntry, String> {
+    app_core::rt::try_blocking("project", move || {
+        rename_project_dir_blocking(&project_id, &leaf, parent_dir.as_deref())
+    })
+    .await
 }
 
-fn rename_project_dir_blocking(project_id: &str, leaf: &str) -> Result<ProjectEntry, String> {
+fn rename_project_dir_blocking(
+    project_id: &str,
+    leaf: &str,
+    parent_dir: Option<&str>,
+) -> Result<ProjectEntry, String> {
     let list = read_projects_list()?;
     let is_remote = crate::services::remote::remote_target_for(project_id).is_some();
-    let plan = plan_dir_rename(&list, project_id, is_remote, leaf)?;
+    let plan = plan_dir_rename(&list, project_id, is_remote, leaf, parent_dir)?;
     if plan.status != "ok" {
         return Err(format!("The project folder can't be renamed ({}).", plan.status));
     }
@@ -1879,8 +1942,9 @@ fn rename_project_dir_blocking(project_id: &str, leaf: &str) -> Result<ProjectEn
     let updated = match patched {
         Ok(entry) => entry,
         Err(e) => {
-            // Nothing points at the new name yet: put the folder back.
-            return match fs::rename(&new, &old) {
+            // Nothing points at the new name yet: put the folder back (a
+            // copy back, when it crossed drives).
+            return match rename_dir_no_replace(&new, &old) {
                 Ok(()) => Err(e),
                 Err(back) => Err(format!(
                     "{e} — and the folder could not be moved back from {} ({back})",
@@ -1906,17 +1970,22 @@ fn rename_project_dir_blocking(project_id: &str, leaf: &str) -> Result<ProjectEn
             eprintln!("rename_project_dir: project.json not updated: {e}");
         }
     }
-    if let Err(e) =
-        crate::services::terminal_service::rewrite_session_paths(project_id, old_s, new_s)
-    {
-        eprintln!("rename_project_dir: saved tab layout not updated: {e}");
-    }
-    if let Err(e) = crate::services::tab_archive::rewrite_paths(project_id, old_s, new_s) {
-        eprintln!("rename_project_dir: tab archive not updated: {e}");
+    // The project's own tabs, and those of each box holding it: a box tab may
+    // work in the project's folder (the frontend closed those boxes first).
+    let box_scopes = crate::commands::boxes::box_scopes_with_member(project_id);
+    let scopes: Vec<&str> =
+        std::iter::once(project_id).chain(box_scopes.iter().map(String::as_str)).collect();
+    for scope in &scopes {
+        if let Err(e) = crate::services::terminal_service::rewrite_session_paths(scope, old_s, new_s) {
+            eprintln!("rename_project_dir: saved tab layout of {scope} not updated: {e}");
+        }
+        if let Err(e) = crate::services::tab_archive::rewrite_paths(scope, old_s, new_s) {
+            eprintln!("rename_project_dir: tab archive of {scope} not updated: {e}");
+        }
     }
     // Every CLI files or names its conversations by the folder: re-pointed in
-    // the project's agent homes, so they resume from the new one.
-    let carried = crate::services::agent_history::repoint_project(project_id, old_s, new_s);
+    // the project's and its boxes' agent homes, so they resume from the new one.
+    let carried = crate::services::agent_history::repoint_project(&scopes, old_s, new_s);
     for problem in &carried.failed {
         eprintln!("rename_project_dir: agent conversation not carried: {problem}");
     }
@@ -1925,6 +1994,8 @@ fn rename_project_dir_blocking(project_id: &str, leaf: &str) -> Result<ProjectEn
             eprintln!("rename_project_dir: git worktree repair: {e}");
         }
     }
+    // A box's folder links to its members by path.
+    crate::commands::boxes::refresh_boxes_with_member(project_id);
     Ok(updated)
 }
 

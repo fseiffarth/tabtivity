@@ -1236,6 +1236,7 @@ export const UNTESTED = {
   "hpcWizard.title": { area: "projects", what: "HpcPipelineWizard · HPC pipeline" },
   "migrate.title": { area: "projects", what: "ProjectMigrationDialog · Migrate project" },
   "pill.alsoRenameFolder": { area: "projects", what: "ProjectPill · Also rename the project folder" },
+  "pill.moveProjectFolder": { area: "projects", what: "ProjectPill · Move project… on a local project: pick a folder (the same name kept), confirm from → to; an open project closes and reopens there with its tabs, agent conversations resume, box links follow; a move onto another drive copies, then removes the old folder" },
   "pill.folderRenameCarriesAgents": { area: "projects", what: "Rename project · Also rename the project folder: afterwards each agent tab of the project (Claude, Codex, Copilot, OpenCode, Antigravity, Muse, Cursor) reopens on its conversation, and its Resume menu lists the chats started before the rename; Claude keeps the folder's trust (no trust prompt), Codex resumes without a different-folder prompt and its earlier threads still open whole" },
   "pill.containerScopeLegend": { area: "projects", what: "ProjectPill · What runs in the container" },
   "pill.forgetProjectEllipsis": { area: "projects", what: "ProjectPill · Remove from Tabtivity…" },

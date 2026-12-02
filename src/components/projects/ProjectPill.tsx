@@ -51,6 +51,7 @@ import { useRemoteStatusStore } from "../../stores/remote/remoteStatus";
 import { KeepLocalCopyDialog, StopLocalCopyDialog } from "./LocalCopyDialogs";
 import { Dropdown } from "../common/Dropdown";
 import { FolderPickerDialog } from "../common/FolderPickerDialog";
+import { basename, dirname } from "../../lib/paths";
 import { AsyncConfirmDialog, useDialogs } from "../common/PromptDialogs";
 import { RemoteConnMenu } from "../header/RemoteConnMenu";
 import { VmSettingsDialog } from "./VmSettingsDialog";
@@ -58,7 +59,7 @@ import { categoryColor, primaryCategoryColor, projectCategories } from "../../li
 import { usePillDragStore } from "../../stores/drag/pillDrag";
 import { usePillSelectionStore } from "../../stores/drag/pillSelection";
 import { useBoxSliceStore } from "../../stores/boxSlice";
-import { useBoxesStore } from "../../stores/boxes";
+import { boxScopesWorkingIn, useBoxesStore } from "../../stores/boxes";
 import { BoxMemberChecklist } from "./BoxMemberChecklist";
 import { useQuickCreateBox } from "./useQuickCreateBox";
 import { bindDragRelease, dragPlatform } from "../../lib/window/dragPlatform";
@@ -235,7 +236,17 @@ interface DirRenamePlan {
   currentDir: string;
   targetDir: string;
   leaf: string;
-  status: "ok" | "same" | "exists" | "registered" | "nested" | "invalid" | "missing" | "unsupported";
+  status:
+    | "ok"
+    | "same"
+    | "exists"
+    | "registered"
+    | "nested"
+    | "invalid"
+    | "missing"
+    | "unsupported"
+    | "noParent"
+    | "inside";
 }
 
 const FOLDER_STATUS_KEY = {
@@ -246,6 +257,8 @@ const FOLDER_STATUS_KEY = {
   invalid: "pill.folderStatus.invalid",
   missing: "pill.folderStatus.missing",
   unsupported: "pill.folderStatus.unsupported",
+  noParent: "pill.folderStatus.noParent",
+  inside: "pill.folderStatus.inside",
 } as const satisfies Record<Exclude<DirRenamePlan["status"], "ok">, string>;
 
 function folderLeaf(dir: string) {
@@ -1209,6 +1222,51 @@ export function ProjectPill({
     [project.id, project.name, moveRemoteMirror],
   );
 
+  // Confirm handler for a local project's "Move project…": the same folder
+  // browser, then the rename plan with the chosen parent — refused with its
+  // reason, or confirmed with the exact from → to before anything moves. The
+  // store closes an open project around the move and reopens it.
+  const confirmFolderMove = useCallback(
+    async (parent: string, name?: string) => {
+      setMovePickerInitial(null);
+      const title = t("pill.moveFolderTitle", { name: project.name });
+      const leaf = name?.trim() || basename(dir);
+      let plan: DirRenamePlan;
+      try {
+        plan = await invoke<DirRenamePlan>("plan_project_dir_rename", {
+          projectId: project.id,
+          leaf,
+          parentDir: parent,
+        });
+      } catch (e) {
+        void showMessage({ title, body: t("pill.folderMoveFailed", { error: String(e) }), error: true });
+        return;
+      }
+      if (plan.status === "same") return;
+      if (plan.status !== "ok") {
+        void showMessage({ title, body: t(FOLDER_STATUS_KEY[plan.status]), error: true });
+        return;
+      }
+      const boxes = boxScopesWorkingIn(project.id, dir).map((box) => box.name);
+      const body = t(
+        project.status !== "inactive" ? "pill.moveFolderConfirmOpen" : "pill.moveFolderConfirm",
+        { from: plan.currentDir, to: plan.targetDir },
+      );
+      const ok = await confirmAction({
+        title,
+        body: boxes.length > 0 ? `${body}\n\n${t("pill.moveFolderBoxesNote", { boxes: boxes.join(", ") })}` : body,
+        confirmLabel: t("pill.moveHere"),
+      });
+      if (!ok) return;
+      try {
+        await renameProjectFolder(project.id, plan.leaf, parent);
+      } catch (e) {
+        void showMessage({ title, body: t("pill.folderMoveFailed", { error: String(e) }), error: true });
+      }
+    },
+    [project.id, project.name, project.status, dir, renameProjectFolder, confirmAction, showMessage, t],
+  );
+
   // The Remote machines manager can open without a pointer press on this menu
   // (a lamp, a header machine drop, the keyboard): the menu would then stay
   // above the dialog's backdrop with its hover hint, so any open closes it.
@@ -1600,6 +1658,19 @@ export function ProjectPill({
               >
                 {t("pill.moveProjectEllipsis")}
                 <UntestedTag id="projectPill.1" />
+              </button>
+            )}
+            {!project.remote && !isVmProject && !!dir && (
+              <button
+                className="untested"
+                onClick={() => {
+                  setContextMenu(null);
+                  setMovePickerInitial(dirname(dir));
+                }}
+                title={t("pill.moveFolderPillTitle")}
+              >
+                {t("pill.moveProjectEllipsis")}
+                <UntestedTag id="pill.moveProjectFolder" />
               </button>
             )}
             {converts && !hostPinned && (
@@ -2454,7 +2525,7 @@ export function ProjectPill({
       )}
 
       {/* In-app folder browser for "Move project…" (replaces the OS chooser) */}
-      {movePickerInitial !== null && (
+      {movePickerInitial !== null && (project.remote ? (
         <FolderPickerDialog
           initialPath={movePickerInitial}
           title={t("pill.moveMirrorPickerTitle", { name: project.name })}
@@ -2464,7 +2535,19 @@ export function ProjectPill({
           onConfirm={confirmMove}
           onClose={() => setMovePickerInitial(null)}
         />
-      )}
+      ) : (
+        <FolderPickerDialog
+          initialPath={movePickerInitial}
+          title={t("pill.moveFolderPickerTitle", { name: project.name })}
+          confirmLabel={t("pill.moveHere")}
+          nameLabel={t("pill.folderNameLabel")}
+          nameInitial={basename(dir)}
+          nameAsTyped
+          allowCreateFolder
+          onConfirm={(parent, name) => void confirmFolderMove(parent, name)}
+          onClose={() => setMovePickerInitial(null)}
+        />
+      ))}
 
       {/* Destructive: delete .git + history (typed-confirm) */}
       {showDisableGit && (

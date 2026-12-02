@@ -1,7 +1,7 @@
 ---
 id: project-transfer
 title: Move, export, archive and repair projects
-keywords: [export, import, move, several projects, multiple projects, export projects, project set, another computer, transfer, bundle, tabtivityproj, backup, archive, delete, restore, archived projects, close project, rename folder, repair scaffold, scaffold, remove git, migrate]
+keywords: [export, import, move, several projects, multiple projects, export projects, project set, another computer, transfer, bundle, tabtivityproj, backup, archive, delete, restore, archived projects, close project, rename folder, move folder, move project, relocate, another drive, repair scaffold, scaffold, remove git, migrate]
 related: [projects, remote-projects, containers-boxes]
 ---
 
@@ -68,11 +68,26 @@ or move it), or clone from GitHub or GitLab, use `+` → **Import Project** or
   keep it another 30 days, press **Ask again in 30 days** to keep them all that
   long, or **Not now** to be asked again at the next start or after a day.
 
-## Rename a project's folder
+## Move or rename a project's folder
 
-Renaming the folder from the pill menu closes the project for the rename
-(running terminals and agents stop) and reopens it. Agent conversations
-started in the old folder can't be resumed from the new one.
+To move a project to another place on this computer, right-click its pill
+and choose **Move project…**. Browse to the folder it should go into (**New
+folder** makes one there), keep or change the folder's name, press **Move
+here**, and confirm the old and new paths. To rename the folder where it is,
+use **Rename…** and turn on **Also rename the project folder**.
+
+Either way, an open project is closed for the move (running terminals and
+agents stop) and reopened from the new folder with its tabs. A box holding the
+project whose tabs work in its folder is closed and reopened the same way.
+Settings, the saved tab layouts, git worktrees and box folders follow, and
+agent conversations resume from the new folder, those started in a box too. A move onto another drive copies the
+folder and removes the old one only once the copy is complete. Nothing is ever
+overwritten: a destination that already holds a file or folder of that name is
+refused, and so is a folder inside the project itself.
+
+On a remote project, **Move project…** moves its local copy instead; the files
+on the host stay where they are. To take a project to another computer, use
+**Export project…** (above).
 
 ## Repair the scaffold
 

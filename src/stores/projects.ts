@@ -61,7 +61,7 @@ import { useConnectDialogStore } from "./remote/connectDialog";
 // startup chunk anyway, so an `await import()` here split nothing and only drew
 // a Rollup warning. `boxes` imports this module back; the cycle is safe because
 // neither side touches the other at module scope, only inside actions.
-import { useBoxesStore } from "./boxes";
+import { closeBoxScopesWorkingIn, reopenBoxScopes, useBoxesStore } from "./boxes";
 import { useStopProjectStore } from "./stopProjectPrompt";
 import { connectionStillOpen, openConnectionInRoot } from "../lib/remote/remoteConnect";
 import { loginDedupeKey, sshLogin, vpnLogin } from "../lib/remote/loginTarget";
@@ -1133,7 +1133,9 @@ interface ProjectsStore {
   /** Rename a local project's folder to `<same parent>/<leaf>`. The backend
    * refuses an existing target and an open project, so an open one is closed
    * first (its stop prompt may be cancelled → throws) and reopened after. */
-  renameProjectFolder: (id: string, leaf: string) => Promise<void>;
+  /** Rename a local project's folder to `leaf`, inside `parentDir` when given
+   *  (a move: "Move project…"), else in its own parent. */
+  renameProjectFolder: (id: string, leaf: string, parentDir?: string) => Promise<void>;
   /** Relocate a remote (SSH) project's local mirror folder into `parentDir`
    * (the folder is moved to `<parentDir>/<name>`). Returns the new mirror path. */
   moveRemoteMirror: (id: string, name: string, parentDir: string) => Promise<string>;
@@ -1987,7 +1989,7 @@ export const useProjectsStore = create<ProjectsStore>((set, get) => ({
     patchProject(id, (project) => ({ ...project, name: cleaned }));
   },
 
-  renameProjectFolder: async (id, leaf) => {
+  renameProjectFolder: async (id, leaf, parentDir) => {
     const before = get().projects.find((project) => project.id === id);
     if (!before) return;
     const wasOpen = before.status !== "inactive";
@@ -2002,16 +2004,27 @@ export const useProjectsStore = create<ProjectsStore>((set, get) => ({
         );
       }
     }
+    // A box holding the project may have tabs working in its folder: those
+    // boxes close too (each asks), and reopen with the project.
+    const currentScope = useTabsStore.getState().scope;
+    let closedBoxes: string[] = [];
     try {
-      // The backend re-points `directory`/`local_file` and the saved layout, so
-      // the reopen below restores the tabs under the new folder.
-      const updated = await invoke<ProjectEntry>("rename_project_dir", { projectId: id, leaf });
+      closedBoxes = await closeBoxScopesWorkingIn(id, resolveProjectDirectory(before));
+      // The backend re-points `directory`/`local_file` and the saved layouts
+      // (the project's and its boxes'), so the reopen below restores the tabs
+      // under the new folder.
+      const updated = await invoke<ProjectEntry>("rename_project_dir", {
+        projectId: id,
+        leaf,
+        ...(parentDir ? { parentDir } : {}),
+      });
       patchProject(id, (project) => ({ ...project, ...updated }));
     } finally {
       if (wasOpen) {
         await get().activateProject(id);
         if (wasCurrent) await get().setActive(id);
       }
+      await reopenBoxScopes(closedBoxes, currentScope);
     }
   },
 

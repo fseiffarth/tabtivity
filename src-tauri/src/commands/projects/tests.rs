@@ -620,7 +620,7 @@ fn local_entry(id: &str, name: &str, dir: &str) -> ProjectEntry {
 // ── Project folder rename ──────────────────────────────────────────────
 
 fn dir_rename_status(list: &ProjectsList, id: &str, leaf: &str) -> String {
-    plan_dir_rename(list, id, false, leaf).unwrap().status
+    plan_dir_rename(list, id, false, leaf, None).unwrap().status
 }
 
 #[test]
@@ -637,7 +637,7 @@ fn dir_rename_plan_refuses_anything_already_at_the_target() {
     assert_eq!(dir_rename_status(&list, "a", "alpha"), "same");
     assert_eq!(dir_rename_status(&list, "a", "taken"), "exists");
     assert_eq!(dir_rename_status(&list, "a", "afile"), "exists");
-    let plan = plan_dir_rename(&list, "a", false, "beta").unwrap();
+    let plan = plan_dir_rename(&list, "a", false, "beta", None).unwrap();
     assert_eq!(plan.target_dir, tmp.path().join("beta").to_string_lossy());
 }
 
@@ -658,10 +658,10 @@ fn dir_rename_plan_rejects_bad_leaves_and_unsupported_projects() {
     for bad in ["", "..", "a/b", "a\\b", "x:", "trail.", "a\tb"] {
         assert_eq!(dir_rename_status(&list, "a", bad), "invalid", "{bad:?}");
     }
-    assert_eq!(plan_dir_rename(&list, "a", true, "b").unwrap().status, "unsupported");
+    assert_eq!(plan_dir_rename(&list, "a", true, "b", None).unwrap().status, "unsupported");
     assert_eq!(dir_rename_status(&list, "v", "b"), "unsupported");
     assert_eq!(dir_rename_status(&list, "gone", "b"), "missing");
-    assert!(plan_dir_rename(&list, "nobody", false, "b").is_err());
+    assert!(plan_dir_rename(&list, "nobody", false, "b", None).is_err());
 }
 
 #[test]
@@ -683,6 +683,86 @@ fn dir_rename_plan_guards_other_projects_paths() {
     let sibling = local_entry("s", "S", &format!("{dir}x"));
     let list = vec![local_entry("a", "Alpha", &dir), sibling];
     assert_eq!(dir_rename_status(&list, "a", "gamma"), "ok");
+}
+
+#[test]
+fn dir_move_plan_takes_another_parent_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let old = tmp.path().join("alpha");
+    fs::create_dir(&old).unwrap();
+    let elsewhere = tmp.path().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    fs::create_dir(elsewhere.join("taken")).unwrap();
+    let list = vec![local_entry("a", "Alpha", &old.to_string_lossy())];
+    let plan = |leaf: &str, parent: &Path| {
+        plan_dir_rename(&list, "a", false, leaf, Some(&*parent.to_string_lossy())).unwrap()
+    };
+
+    // The same name in another folder is a move, not "same".
+    let moved = plan("alpha", &elsewhere);
+    assert_eq!(moved.status, "ok");
+    assert_eq!(moved.target_dir, elsewhere.join("alpha").to_string_lossy());
+    assert_eq!(plan("beta", &elsewhere).status, "ok");
+    assert_eq!(plan("taken", &elsewhere).status, "exists");
+    // Its own parent, asked for by name, is still the plain rename.
+    assert_eq!(plan("alpha", tmp.path()).status, "same");
+    assert_eq!(plan("beta", tmp.path()).target_dir, tmp.path().join("beta").to_string_lossy());
+    // A blank parent is the folder's own.
+    let blank = plan_dir_rename(&list, "a", false, "beta", Some("  ")).unwrap();
+    assert_eq!(blank.target_dir, tmp.path().join("beta").to_string_lossy());
+}
+
+#[test]
+fn dir_move_plan_refuses_a_missing_parent_or_its_own_tree() {
+    let tmp = tempfile::tempdir().unwrap();
+    let old = tmp.path().join("alpha");
+    fs::create_dir_all(old.join("sub")).unwrap();
+    fs::write(tmp.path().join("afile"), "x").unwrap();
+    let list = vec![local_entry("a", "Alpha", &old.to_string_lossy())];
+    let status = |parent: &Path| {
+        plan_dir_rename(&list, "a", false, "alpha", Some(&*parent.to_string_lossy()))
+            .unwrap()
+            .status
+    };
+    assert_eq!(status(&tmp.path().join("nope")), "noParent");
+    assert_eq!(status(&tmp.path().join("afile")), "noParent");
+    assert_eq!(status(Path::new("relative")), "noParent");
+    assert_eq!(status(&old), "inside");
+    assert_eq!(status(&old.join("sub")), "inside");
+    #[cfg(unix)]
+    {
+        // A link that leads back into the project is its own tree too.
+        let link = tmp.path().join("link");
+        std::os::unix::fs::symlink(old.join("sub"), &link).unwrap();
+        assert_eq!(status(&link), "inside");
+    }
+}
+
+#[test]
+fn a_cross_device_folder_move_copies_then_removes_the_old_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let old = tmp.path().join("alpha");
+    fs::create_dir_all(old.join(".git")).unwrap();
+    fs::write(old.join(".git").join("HEAD"), "ref").unwrap();
+    fs::write(old.join("keep.txt"), "mine").unwrap();
+    let new = tmp.path().join("other").join("alpha");
+    fs::create_dir(tmp.path().join("other")).unwrap();
+    let cross = |_: &Path, _: &Path| -> std::io::Result<()> {
+        Err(std::io::Error::new(std::io::ErrorKind::CrossesDevices, "cross-device"))
+    };
+    rename_dir_no_replace_with(&old, &new, cross).unwrap();
+    assert!(!old.exists());
+    assert_eq!(fs::read_to_string(new.join("keep.txt")).unwrap(), "mine");
+    assert_eq!(fs::read_to_string(new.join(".git").join("HEAD")).unwrap(), "ref");
+
+    // Any other refusal moves nothing and leaves no placeholder behind.
+    let back = tmp.path().join("back");
+    let denied = |_: &Path, _: &Path| -> std::io::Result<()> {
+        Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+    };
+    assert!(rename_dir_no_replace_with(&new, &back, denied).is_err());
+    assert!(new.join("keep.txt").exists());
+    assert!(!back.exists());
 }
 
 #[test]
