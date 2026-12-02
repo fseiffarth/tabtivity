@@ -554,6 +554,7 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("git_peer_checkout", Core),
     ("git_peer_mirror_dir", Core),
     ("git_peer_pair_confirm", Core),
+    ("git_peer_replace_untracked", Core),
     ("git_peer_resolve", Core),
     ("git_peer_restore_backup", Core),
     ("git_peer_set_enabled", Core),

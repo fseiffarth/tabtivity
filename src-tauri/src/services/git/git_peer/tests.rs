@@ -859,6 +859,54 @@ fn ff_retry_refuses_when_any_colliding_file_differs() {
 }
 
 #[test]
+fn back_up_and_replace_stashes_the_blockers_and_lets_the_ff_land() {
+    if !git_available() {
+        eprintln!("git not on PATH — skipping back_up_and_replace_stashes_the_blockers");
+        return;
+    }
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let dir = tmp.path();
+    let sha = repo_behind_by_one(dir);
+    let peer = Peer::Local(dir.to_path_buf());
+
+    // An early draft byte-synced before the commit, never committed anywhere: the
+    // ff retry cannot prove it disposable and refuses.
+    std::fs::write(dir.join("keep.txt"), b"OLD DRAFT\n").unwrap();
+    std::fs::write(dir.join("unrelated.txt"), b"left alone\n").unwrap();
+    let (ok, stderr) = try_ff(&peer, &sha);
+    assert!(!ok);
+    assert!(matches!(
+        retry_ff_clearing_identical(&peer, &sha, &stderr, &HashSet::new()),
+        FfRetry::Refused
+    ));
+    let blockers = parse_untracked_overwrite_paths(&stderr);
+    assert_eq!(blockers, vec!["keep.txt".to_string()]);
+
+    // A path that is no longer there is skipped, not an error.
+    let mut asked = blockers.clone();
+    asked.push("gone.txt".into());
+    let (stash, moved) = stash_untracked_blockers(&peer, "main", &asked)
+        .expect("stash")
+        .expect("something to stash");
+    assert_eq!(moved, vec!["keep.txt".to_string()]);
+    assert!(!dir.join("keep.txt").exists());
+    // Only the named file moved.
+    assert_eq!(std::fs::read(dir.join("unrelated.txt")).unwrap(), b"left alone\n");
+    // Nothing lost: the draft is in the stash's untracked-files commit.
+    let kept = git_output(dir, &["show", &format!("{stash}^3:keep.txt")]);
+    assert!(kept.status.success());
+    assert_eq!(kept.stdout, b"OLD DRAFT\n");
+
+    // The fast-forward now lands.
+    let (ok, stderr) = try_ff(&peer, &sha);
+    assert!(ok, "{stderr}");
+    assert_eq!(checked_out(&dir.join("keep.txt")), b"also incoming\n");
+
+    // Nothing left to move: Ok(None), no second stash entry.
+    assert!(stash_untracked_blockers(&peer, "main", &blockers).unwrap().is_none());
+}
+
+#[test]
 fn ff_retry_clears_a_differing_file_when_named_as_stale_residue() {
     // Case #12: `keep.txt` differs from the incoming commit, but the caller has
     // already proven (via the sync manifest) that it is byte-sync's own old copy —
@@ -2401,6 +2449,11 @@ fn state_roundtrips_camelcase() {
         pairing_conflict: Some(PairingConflict {
             source_is_local: true,
             paths: vec!["README.md".into()],
+        }),
+        untracked_block: Some(UntrackedBlock {
+            on_host: true,
+            branch: "main".into(),
+            paths: vec!["bench/main.cpp".into()],
         }),
         local_sig: None,
         remote_sig: None,

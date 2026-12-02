@@ -20,7 +20,13 @@ import { ArrowDownIcon, BranchIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon
 import { gitWorktreeArgs, type GitWorktreeSelection } from "../../lib/gitWorktree";
 import { ErrorNote } from "../common/ErrorNote";
 import { basename } from "../../lib/paths";
-import { localPending, lockstepPill, type LockstepStatus } from "../../lib/gitLockstep";
+import {
+  confirmReplaceUntracked,
+  localPending,
+  lockstepPill,
+  type LockstepStatus,
+  type UntrackedBlock,
+} from "../../lib/gitLockstep";
 import { isHpcHost, targetOfSpec } from "../../lib/remote/hpc/hpcHost";
 import { NAMES, storageKey } from "../../lib/brand";
 
@@ -109,6 +115,8 @@ interface GitPeerState {
   localSubject: string | null;
   remoteSubject: string | null;
   pairingConflict: PairingConflict | null;
+  /** Untracked files on one side blocking a fast-forward (Back up and replace). */
+  untrackedBlock?: UntrackedBlock | null;
 }
 
 /** `<short sha> subject` for a peer's HEAD — shown so a Use-local/Use-remote choice is
@@ -879,6 +887,27 @@ function GitHistoryView({ projectDir, projectId, remote, hostPinned = false, sit
     }
   }, [projectId, lockstep?.pairingConflict, load, onChanged, t, confirmAction]);
 
+  // Untracked files on one side blocked a fast-forward and were not provably
+  // disposable (an early byte-synced draft, say). Use local would refuse over the
+  // same files, so this is the one action that clears them: stashed, never deleted.
+  const lockstepReplaceUntracked = useCallback(async () => {
+    const block = lockstep?.untrackedBlock;
+    if (!projectId || !block) return;
+    setLockstepBusy(true);
+    setError(null);
+    try {
+      const s = await confirmReplaceUntracked<GitPeerState>(projectId, block, confirmAction, t);
+      if (!s) return;
+      setLockstep(s);
+      await load();
+      onChanged?.();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setLockstepBusy(false);
+    }
+  }, [projectId, lockstep?.untrackedBlock, load, onChanged, t, confirmAction]);
+
   // #28p D6: the backup refs every resolve/restore creates were write-only — they
   // pinned objects forever and nothing could list or restore them, which also hollowed
   // out the "it's recoverable" promise of Use-local/Use-remote.
@@ -1334,6 +1363,23 @@ function GitHistoryView({ projectDir, projectId, remote, hostPinned = false, sit
               ) : (
                 lockstep.status === "desynchronized" && (
                   <>
+                    {lockstep.untrackedBlock && (
+                      <button
+                        className="toolbar-btn"
+                        onClick={lockstepReplaceUntracked}
+                        disabled={lockstepBusy}
+                        title={t("gitHistory.replaceUntrackedTitle", {
+                          side: t(
+                            lockstep.untrackedBlock.onHost
+                              ? "gitHistory.authorityRemoteHost"
+                              : "gitHistory.authorityLocalMirror",
+                          ),
+                        })}
+                      >
+                        {t("gitHistory.replaceUntracked", { count: lockstep.untrackedBlock.paths.length })}{" "}
+                        <UntestedTag id="gitHistory.replaceUntracked" />
+                      </button>
+                    )}
                     <button
                       className="toolbar-btn"
                       onClick={() => lockstepResolve("local")}

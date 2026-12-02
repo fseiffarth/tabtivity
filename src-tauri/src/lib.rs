@@ -2631,6 +2631,7 @@ pub fn run() {
             commands::git_peer::git_peer_checkout,
             commands::git_peer::git_peer_resolve,
             commands::git_peer::git_peer_pair_confirm,
+            commands::git_peer::git_peer_replace_untracked,
             commands::git_peer::git_peer_backups,
             commands::git_peer::git_peer_restore_backup,
             commands::git_peer::git_peer_mirror_dir,

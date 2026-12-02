@@ -34,6 +34,8 @@ import { useT } from "../../lib/i18n";
 import { isHostPinned } from "../../lib/projectTabHost";
 import { UntestedTag } from "../common/UntestedTag";
 import { useLockstepState } from "../../hooks/useLockstepState";
+import { confirmReplaceUntracked } from "../../lib/gitLockstep";
+import { useDialogs } from "../common/PromptDialogs";
 import { BoxEmptyLine } from "../projects/BoxEmptyLine";
 import { CloseIcon, FolderIcon, GripIcon, HexagonIcon, MoreIcon, RefreshIcon } from "../common/icons/Icon";
 
@@ -951,6 +953,26 @@ export function ProjectFilesPane({
   const lockstep = useLockstepState(projectId, isRemoteProject && !remoteBlocked && !compact);
   const lockstepOn = !!lockstep?.enabled;
   const lockstepStuck = lockstepOn && lockstep?.status === "desynchronized";
+  // Untracked copies on one side blocking the fast-forward: the one case this line
+  // can clear itself (Back up and replace), so it offers the button here rather
+  // than sending the user to a Git view that lists nothing to fix.
+  const untrackedBlock = lockstepStuck ? (lockstep?.untrackedBlock ?? null) : null;
+  const { confirmAction, dialogs } = useDialogs();
+  const [replaceBusy, setReplaceBusy] = useState(false);
+  const [replaceError, setReplaceError] = useState<string | null>(null);
+  const replaceUntracked = async () => {
+    if (!projectId || !untrackedBlock) return;
+    setReplaceBusy(true);
+    setReplaceError(null);
+    try {
+      // The new state arrives through `git-peer-status`, which `useLockstepState` follows.
+      await confirmReplaceUntracked(projectId, untrackedBlock, confirmAction, t);
+    } catch (e) {
+      setReplaceError(String(e));
+    } finally {
+      setReplaceBusy(false);
+    }
+  };
 
   /**
    * Run one whole-tree transfer with the confirm dialog in front of it, and
@@ -1012,6 +1034,7 @@ export function ProjectFilesPane({
 
   return (
     <>
+      {dialogs}
       {/* The whole-tree sync action for the active source: Remote → pull the host
           tree into the mirror; Local → push the mirror back to the host (skipping
           host-diverged/orange files). Both need a live connection, so the row is
@@ -1107,9 +1130,30 @@ export function ProjectFilesPane({
       {!compact && !activeBox && isRemoteProject && projectId && !remoteBlocked && lockstepStuck && (
         <div className="project-files-sync-result project-files-sync-result--bad" role="status">
           <span>
-            {t("projectFilesPane.lockstepStuck", { detail: lockstep?.detail ?? "—" })}{" "}
+            {untrackedBlock
+              ? t("projectFilesPane.lockstepStuckUntracked", {
+                  detail: lockstep?.detail ?? "—",
+                  side: t(
+                    untrackedBlock.onHost
+                      ? "gitHistory.authorityRemoteHost"
+                      : "gitHistory.authorityLocalMirror",
+                  ),
+                })
+              : t("projectFilesPane.lockstepStuck", { detail: lockstep?.detail ?? "—" })}{" "}
             <UntestedTag id="projectFilesPane.lockstepNotes" />
+            {replaceError && (
+              <>
+                {" "}
+                {replaceError}
+              </>
+            )}
           </span>
+          {untrackedBlock && (
+            <button className="toolbar-btn" onClick={() => void replaceUntracked()} disabled={replaceBusy}>
+              {t("gitHistory.replaceUntracked", { count: untrackedBlock.paths.length })}{" "}
+              <UntestedTag id="gitHistory.replaceUntracked" />
+            </button>
+          )}
         </div>
       )}
       {/* The outcome of the last whole-tree transfer. Dismissible, and it stays

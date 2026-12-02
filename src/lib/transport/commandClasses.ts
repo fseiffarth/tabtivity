@@ -342,6 +342,7 @@ export const COMMAND_CLASS_ROWS: readonly (readonly [string, CommandClass])[] = 
   ["git_peer_checkout", "core"],
   ["git_peer_mirror_dir", "core"],
   ["git_peer_pair_confirm", "core"],
+  ["git_peer_replace_untracked", "core"],
   ["git_peer_resolve", "core"],
   ["git_peer_restore_backup", "core"],
   ["git_peer_set_enabled", "core"],
