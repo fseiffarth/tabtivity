@@ -6474,6 +6474,8 @@ export const dict: Dict = {
   "terminal.reader.question": "In attesa della tua risposta",
   "terminal.reader.moreChoices": "Altre scelte sono elencate nel terminale.",
   "terminal.reader.modelListing": "Lettura del resto dell’elenco…",
+  "terminal.reader.modelSearch": "Cerca modelli",
+  "terminal.reader.modelSearchNone": "Nessun modello corrisponde a «{query}».",
   "terminal.reader.recommended": "Consigliata",
   "terminal.reader.questionSteps": "Domande",
   "terminal.reader.questionPrevious": "Domanda precedente",

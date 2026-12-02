@@ -24,6 +24,7 @@ import { formatTokens } from "../../lib/tokenStats";
 import { coldPromptCache, formatCacheWriteUsd, formatIdleTime, useAgentResumeCostStore } from "../../stores/agents/agentResumeCost";
 import { isOpenCodeTab } from "../../../mobile-web/src/terminal/openCodeMini";
 import { groupOpenCodeModels, isOpenCodeModelList, openCodeModelGroupTitle } from "../../../mobile-web/src/terminal/openCodeModelGroups";
+import { filterModelOptions } from "../../../mobile-web/src/terminal/modelRows";
 import type { TabEntry } from "../../stores/tabs";
 import type { SessionUsage } from "../../../mobile-web/src/api";
 import { resetCountdown, resetText } from "../../../mobile-web/src/terminal/limitResets";
@@ -54,6 +55,8 @@ function readLimitBars(): boolean {
   }
 }
 const CLOCK_MS = 30_000;
+/** More rows than this and the model sheet gets its search field. */
+const MODEL_SEARCH_FROM = 8;
 /** The phone's mode walk (`mobile-web` `Terminal.tsx` `applyMode`): how long a
  * Shift+Tab is given to redraw the mode line, and how many presses a lap may
  * take before the walk gives up. */
@@ -164,8 +167,14 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
   const codex = isCodexCommand(tab.cmd);
   const modelPickable = modelPickOffered(tab);
   const groupModels = modelPicking && isOpenCodeModelList(agentLabel, shownStep?.title);
+  /** The search field over a long model list (OpenCode's runs past a hundred
+   * rows): shown from this many rows, emptied with each opening. */
+  const [modelQuery, setModelQuery] = useState("");
+  useEffect(() => { if (!picking) setModelQuery(""); }, [picking]);
+  const searchable = modelPicking && (shownStep?.options.length ?? 0) > MODEL_SEARCH_FROM;
+  const foundOptions = shownStep ? (searchable ? filterModelOptions(shownStep.options, modelQuery) : shownStep.options) : [];
   const modelGroups = shownStep
-    ? groupModels ? groupOpenCodeModels(shownStep.options) : [{ key: "all", options: shownStep.options }]
+    ? groupModels ? groupOpenCodeModels(foundOptions) : [{ key: "all", options: foundOptions }]
     : [];
   useEffect(() => { onPicking(picking); }, [picking, onPicking]);
 
@@ -430,10 +439,32 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
           <div className="terminal-reader-picker-head">
             <strong>{shownStep?.title ?? t(permissionPicking ? "terminal.reader.modeTitle" : "terminal.reader.modelTitle")}</strong>
             {isOpenCodeTab(agentLabel) && <UntestedTag id="agents.opencode.modelList" />}
+            {searchable && <UntestedTag id="agents.modelSearch" />}
             <button type="button" className="terminal-reader-picker-close" onClick={close} aria-label={t(permissionPicking ? "terminal.reader.modeClose" : "terminal.reader.modelClose")} title={t(permissionPicking ? "terminal.reader.modeClose" : "terminal.reader.modelClose")}><CloseIcon /></button>
           </div>
+          {searchable && (
+            <input
+              type="search"
+              className="reader-chats-filter terminal-reader-picker-search"
+              value={modelQuery}
+              autoFocus
+              placeholder={t("terminal.reader.modelSearch")}
+              aria-label={t("terminal.reader.modelSearch")}
+              onChange={(e) => setModelQuery(e.target.value)}
+              onKeyDown={(e) => {
+                // Enter picks the first row found, as the list shows it.
+                const first = modelGroups[0]?.options[0];
+                if (e.key !== "Enter" || !modelQuery.trim() || !first || busy) return;
+                e.preventDefault();
+                choose(first.index);
+              }}
+            />
+          )}
           {shownStep ? (
             <div className="terminal-reader-options">
+              {searchable && foundOptions.length === 0 && (
+                <small className="terminal-reader-question-more">{t("terminal.reader.modelSearchNone", { query: modelQuery.trim() })}</small>
+              )}
               {modelGroups.map((group) => <div className="terminal-reader-option-group" key={group.key}>
                 {groupModels && <div className="terminal-reader-option-group-title">{openCodeModelGroupTitle(group, t)}</div>}
                 {group.options.map((option) => (

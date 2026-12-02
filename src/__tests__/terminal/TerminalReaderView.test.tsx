@@ -1877,6 +1877,33 @@ describe("the Reader's live rows", () => {
     expect(screen.getByRole("button", { name: "Haiku 4.5" })).toBeTruthy();
   });
 
+  it("searches a long model list and picks the first row found with Enter", async () => {
+    submitCommand.mockClear();
+    useTabsStore.setState((state) => ({ ...state, tabsByScope: { p: [{ ...tab, scheduleTargetId: "st-1" }] } }));
+    const rows = [">", "~/p (develop) · Opus 4.1 · 85% context left"];
+    term = fakeTerminal(rows);
+    registerTerminal("p:agent-1", term);
+    reader(host);
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Opus 4.1" })); });
+    const names = ["Default (recommended)", "Sonnet", "Haiku", "Opus 4.1", "Opus 4.5", "Sonnet 4.5", "Haiku 4.5", "Opus Plan", "Sonnet 1M", "Haiku Fast"];
+    rows.splice(0, rows.length,
+      "> /model", "", "Select model", "Switch between Claude models.", "",
+      ...names.map((name, at) => `${at === 0 ? "❯" : " "} ${at + 1}. ${name.padEnd(24)}Note ${at + 1}`),
+      "", "Enter to confirm · Esc to exit");
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    const list = screen.getByRole("dialog", { name: "Select model" });
+    const search = within(list).getByRole("searchbox", { name: "Search models" });
+    fireEvent.change(search, { target: { value: "haiku 4" } });
+    expect(within(list).getAllByRole("button", { name: /Haiku|Opus|Sonnet|Default/ }).map((b) => b.textContent)).toEqual(["7Haiku 4.5Note 7"]);
+    fireEvent.change(search, { target: { value: "gemini" } });
+    expect(within(list).getByText("No model matches “gemini”.")).toBeTruthy();
+    fireEvent.change(search, { target: { value: "haiku" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    // Haiku is row 3: two steps down from the highlighted first row.
+    expect(written).toEqual(["\u001b[B", "\u001b[B", "\r"]);
+  });
+
   it("visualizes Codex /status with remaining meters and the CLI's details", async () => {
     submitCommand.mockClear();
     useTabsStore.setState((state) => ({ ...state, tabsByScope: { p: [{ ...tab, cmd: "codex", label: "Codex", scheduleTargetId: "st-1" }] } }));

@@ -112,3 +112,15 @@ export function catalogEffortStep(catalog: ModelCatalog | null | undefined, mode
     options: levels.map((level, index) => ({ index, number: index + 1, label: level.label, ...(level.description ? { description: level.description } : {}) })),
   };
 }
+
+/** The options a model sheet's search field keeps: every word of `query`
+ * found in the option's label or note, case and punctuation aside (`sonnet 4.5`
+ * finds `claude-sonnet-4-5` and `Claude Sonnet 4.5`). A blank query keeps all. */
+export function filterModelOptions<T extends { label: string; description?: string }>(options: readonly T[], query: string): T[] {
+  const words = matchKey(query).split(" ").filter(Boolean);
+  if (words.length === 0) return [...options];
+  return options.filter((option) => {
+    const text = ` ${matchKey(`${option.label} ${option.description ?? ""}`)} `;
+    return words.every((word) => text.includes(word));
+  });
+}

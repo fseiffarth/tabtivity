@@ -4,7 +4,7 @@
  * row found again in the live list by its label alone.
  */
 import { describe, expect, it } from "vitest";
-import { catalogEffortStep, liveModelPick, modelRowsOf, modelRowsStep, sameModelRows } from "../../../mobile-web/src/terminal/modelRows";
+import { catalogEffortStep, filterModelOptions, liveModelPick, modelRowsOf, modelRowsStep, sameModelRows } from "../../../mobile-web/src/terminal/modelRows";
 
 const live = {
   title: "Select model",
@@ -79,6 +79,18 @@ describe("remembered model rows", () => {
     expect(liveModelPick(openCode, { label: "claude-sonnet-4-5", description: "openrouter" })).toBeNull();
     // Codex marks the current model; the kept row does not.
     expect(liveModelPick(openCode, { label: "GPT-5.6-Sol" })).toBe(3);
+  });
+
+  it("search by every word, in the label or the note", () => {
+    const options = [
+      { label: "claude-sonnet-4-5", description: "anthropic" },
+      { label: "Claude Sonnet 4.5", description: "GitHub Copilot" },
+      { label: "gpt-6-sol", description: "openai" },
+    ];
+    expect(filterModelOptions(options, "sonnet 4.5").map((o) => o.description)).toEqual(["anthropic", "GitHub Copilot"]);
+    expect(filterModelOptions(options, "sonnet copilot").map((o) => o.description)).toEqual(["GitHub Copilot"]);
+    expect(filterModelOptions(options, "  ")).toHaveLength(3);
+    expect(filterModelOptions(options, "llama")).toEqual([]);
   });
 
   it("list a model's kept reasoning levels by its slug or its name", () => {

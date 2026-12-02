@@ -6698,6 +6698,8 @@ export const enSource = {
   "terminal.reader.question": "Waiting for your answer",
   "terminal.reader.moreChoices": "More choices are listed in the terminal.",
   "terminal.reader.modelListing": "Reading the rest of the list…",
+  "terminal.reader.modelSearch": "Search models",
+  "terminal.reader.modelSearchNone": "No model matches “{query}”.",
   "terminal.reader.recommended": "Recommended",
   "terminal.reader.questionSteps": "Questions",
   "terminal.reader.questionPrevious": "Previous question",
