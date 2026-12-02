@@ -75,6 +75,11 @@ gives its usage.
   columns for the frame replay's `signIn` (2.1.330 shortened the link);
   `login.sh <label> <bin> console` draws `--console`'s (shortened in 2.1.331).
   Binaries come from the agent install's `.local/share/claude/versions/<v>`.
+  `stubbed.py <port> <script.py> <label> <bin> [args]` runs `prompt.py`, `chat_send.py` or
+  `model.py` against `stub_anthropic.py` in a scratch HOME (no login, no paid turn); label it
+  `<version>-stub`. `STUB_MODELS=<n>` makes the stub list n models; `VERIFY_CLAUDE_PROMPT` swaps
+  `prompt.py`'s prompt for a `STUB:CALL` line. An npm tarball also carries the binary:
+  `npm pack @anthropic-ai/claude-code-linux-x64@<v>`, `package/claude`.
   `turn_hooks.py <label> <bin> <port> [case…]` needs no login: a scratch
   HOME, `stub_anthropic.py`, a dumping hook on every turn-relevant event. It
   answers which event ends or opens a turn — an API error (`StopFailure`, no
@@ -237,6 +242,11 @@ gives its usage.
   turn held by a command: where Tab and Enter put them, what takes them back,
   what Esc costs and what an async question does beside them (`queue/`,
   `turns.txt` is when the model got what).
+  `title.py <label> <bin> <port>` polls the pane title (tmux `#{pane_title}`)
+  at idle, at a stub-forced approval dialog and after the answer: the
+  decision lamp relies on a blocked tab painting only `[ ! ]`/`[ . ] Action
+  Required | <thread> | <dir>` repaints (`titles.txt`, plus how often the
+  screen text changed meanwhile).
 
 - **Copilot** (`copilot/`): `round.sh <label> <bin> <port>` runs every probe
   below for one binary into `probe-<label>.log` (five ports from `<port>`);

@@ -94,8 +94,16 @@ def dumped(event):
 
 def launch(tab, args, steps, name):
     t = common.Tui(base, [binp, "--disable-auto-update", "--trust", *args], proj, {UID_VAR: TABS[tab], AGENT_VAR: "cursor-agent"})
+    before = len(dumped("sessionStart"))
     try:
         time.sleep(8)
+        # A fresh launch's sessionStart lands 4-6 s in (more on a loaded host):
+        # wait for it rather than close the tab first.
+        if not args:
+            for _ in range(20):
+                if len(dumped("sessionStart")) > before:
+                    break
+                time.sleep(1)
         for step in steps:
             op, _, arg = step.partition(":")
             if op == "enter":

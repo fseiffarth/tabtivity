@@ -3,7 +3,8 @@
     python3 scripts/verify-cli/claude/prompt.py <label> <claude-bin> [cols ...]
     → tmp/verify-cli/claude/<label>/prompt/{*.esc,dump/*.json}
 
-Real HOME (needs the login), `--model haiku`, one small paid turn. Frames:
+Real HOME (needs the login), `--model haiku`, one small paid turn (`stubbed.py`
+runs it offline, `VERIFY_CLAUDE_PROMPT` then holds the stub's `STUB:CALL Bash {…}`). Frames:
 the prompt at 120 cols (just shown, then 9 s later), at 60 and 42 cols, after
 Escape, the `/model` slash menu, and the exit. Replay them with
 parsers/frames.probe.ts; the hook payloads feed claude/sedcheck.py.
@@ -31,7 +32,7 @@ events = ["SessionStart", "Stop", "UserPromptSubmit", "PostToolUse", "Notificati
 common.write_json(f"{out}/settings.json",
                   {"hooks": {e: [{"hooks": [{"type": "command", "command": hook}]}] for e in events}})
 argv = [binp, "--name", "probe-tui", "--settings", f"{out}/settings.json", "--permission-mode", "default",
-        "--model", "haiku", 'Run exactly this Bash command and nothing else: python3 -c "print(1)"']
+        "--model", "haiku", os.environ.get("VERIFY_CLAUDE_PROMPT") or 'Run exactly this Bash command and nothing else: python3 -c "print(1)"']
 t = common.Tui(out, argv, work, size=(120, 40))
 try:
     t0 = time.time()
