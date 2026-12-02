@@ -3,6 +3,8 @@ import { wrapStep } from "../../lib/wrapStep";
 import { DialogShell } from "../common/PromptDialogs";
 import { UntestedTag } from "../common/UntestedTag";
 import { BoxSwatch } from "../common/icons/Icon";
+import { BoxStatusBars } from "../projects/BoxScopeChip";
+import { ScopeSetStatusBars } from "../projects/PillStatusBars";
 import { useT } from "../../lib/i18n";
 import { PROJECT_JUMP_EVENT, type ProjectJumpDetail } from "../../lib/projects/projectJumpEvent";
 import { jumpStartRows, projectSearchRows, rowSwitches, searchPaths, searchRowId, searchRowName, type SearchRow } from "../../lib/projects/projectSearchRows";
@@ -58,6 +60,8 @@ function ringSpot(index: number, count: number): CSSProperties {
  * highlight, Enter opens it: an open project is switched to, an inactive one
  * activated, a box sliced. A digit with no slot behind it types into the field,
  * so a name with digits stays searchable once its slot numbers run out.
+ * Beside each name, on the ring and in the list, the project pill's status
+ * strip says which of its tabs are working, waiting or done.
  *
  * A pick that switched lands steering on the new project's tabs; Escape, or
  * picking the current project, returns to the level the key was pressed on.
@@ -97,6 +101,21 @@ function focusFirstGroup() {
   const tabs = useTabsStore.getState();
   const first = allGroups(tabs.layout)[0]?.id;
   if (!tabs.focusedGroupId && first) tabs.focusGroup(first);
+}
+
+/** A result's tabs at work, waiting or done: the project pill's own status
+ *  strip, inert (the slot or row is the button), laid out beside the name. A
+ *  box stands for its own scope and its members', as its chip does; the
+ *  "All projects" row has none. */
+function RowStatus({ row }: { row: SearchRow }) {
+  if (row.kind === "box") return <BoxStatusBars box={row.box} interactive={false} className="inline" />;
+  if (row.kind !== "project") return null;
+  return <ProjectStatus id={row.project.id} />;
+}
+
+function ProjectStatus({ id }: { id: string }) {
+  const scopes = useMemo(() => [id], [id]);
+  return <ScopeSetStatusBars scopes={scopes} interactive={false} className="inline" />;
 }
 
 function JumpBox({ onClose }: { onClose: (switched: boolean, landed?: Promise<unknown>) => void }) {
@@ -231,7 +250,8 @@ function JumpBox({ onClose }: { onClose: (switched: boolean, landed?: Promise<un
                   <kbd>{ringDigit(index)}</kbd>
                   <span className="steering-jump-slot-name" title={rowName(row)}>
                     {row.kind === "box" && <BoxSwatch className="project-search-box-swatch" color={boxColor(row.box)} />}
-                    {rowName(row)}
+                    <span className="steering-jump-slot-text">{rowName(row)}</span>
+                    <RowStatus row={row} />
                   </span>
                 </button>
               ))
@@ -246,6 +266,7 @@ function JumpBox({ onClose }: { onClose: (switched: boolean, landed?: Promise<un
                         {row.kind === "project" && row.project.status !== "inactive" && (
                           <span className="project-search-path-label">{t("projectSearch.openTag")}</span>
                         )}
+                        <RowStatus row={row} />
                       </span>
                       {where && <small title={where.path}>{where.path}</small>}
                     </span>

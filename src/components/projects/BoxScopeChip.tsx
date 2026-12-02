@@ -35,7 +35,7 @@ const SCOPE_MENU_ID = "box-scope-chip";
  * and a pill that read idle while a member worked would say "nothing is
  * running there". Each bar still opens its own tab.
  */
-function BoxStatusBars({
+export function BoxStatusBars({
   box,
   interactive,
   className,

@@ -27,6 +27,7 @@ import { useProjectsStore } from "../../stores/projects";
 import { useBoxesStore } from "../../stores/boxes";
 import { useBoxSliceStore } from "../../stores/boxSlice";
 import { allGroups, useTabsStore } from "../../stores/tabs";
+import { useActivityStore } from "../../stores/activity";
 import { noteProjectUsed } from "../../lib/projects/projectRecency";
 import { jumpStartRows } from "../../lib/projects/projectSearchRows";
 import type { ProjectBox, ProjectEntry } from "../../types";
@@ -97,6 +98,7 @@ const ORIGINAL = {
   boxes: useBoxesStore.getState(),
   slice: useBoxSliceStore.getState(),
   tabs: useTabsStore.getState(),
+  activity: useActivityStore.getState(),
 };
 
 beforeEach(() => {
@@ -111,6 +113,7 @@ afterEach(() => {
   useBoxesStore.setState(ORIGINAL.boxes, true);
   useBoxSliceStore.setState(ORIGINAL.slice, true);
   useTabsStore.setState(ORIGINAL.tabs, true);
+  useActivityStore.setState(ORIGINAL.activity, true);
   vi.restoreAllMocks();
 });
 
@@ -195,6 +198,34 @@ describe("steering project jump", () => {
     typeQuery("alpha");
     key("Enter");
     expect(setActive).toHaveBeenCalledWith("alpha");
+  });
+
+  it("shows each result's working and done tabs as the pill's status bars", () => {
+    renderJump(PROJECTS, BOXES);
+    act(() =>
+      useActivityStore.setState({
+        statusTabsByScope: {
+          beta: [
+            { key: "t1", state: "working" },
+            { key: "t2", state: "finished" },
+          ],
+          alpha: [{ key: "t3", state: "needs-decision" }],
+        },
+      }),
+    );
+    openJump();
+    const bars = (el: Element | undefined) =>
+      Array.from(el?.querySelectorAll(".pill-status-bar") ?? []).map((b) => b.classList[1]);
+    const ringSlots = Array.from(document.querySelectorAll(".steering-jump-slot"));
+    expect(ringSlots.map((el) => el.textContent)).toEqual(["1Beta"]);
+    expect(bars(ringSlots[0])).toEqual(["working", "finished"]);
+
+    // A box stands for its members' tabs too, as its chip does.
+    typeQuery("beta");
+    const box = Array.from(document.querySelectorAll(".steering-jump-slot")).find((el) =>
+      el.textContent?.includes("Beta Box"),
+    );
+    expect(bars(box)).toEqual(["needs-decision"]);
   });
 
   it("numbers the ring 1–9 then 0, and 0 opens the tenth", () => {

@@ -1242,7 +1242,12 @@ html:not([data-theme^="fancy_"]) .steering-cap.tok-tag {
   position: absolute;
   left: calc(50% + 24px * var(--jump-sin));
   top: calc(50% - 24px * var(--jump-cos));
-  max-width: 132px;
+  /* The name, then its tabs' status bars (`.pill-status-bars.inline`, at most
+     34px): the text ellipsises, the bars keep their width. */
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 172px;
   padding: 2px 4px;
   font-size: var(--text-md);
   font-weight: 500;
@@ -1250,12 +1255,14 @@ html:not([data-theme^="fancy_"]) .steering-cap.tok-tag {
   transform: translate(calc(-50% + 50% * var(--jump-sin)), calc(-50% - 50% * var(--jump-cos)));
 }
 .steering-jump-slot[data-inactive] .steering-jump-slot-name { color: var(--text-muted); }
-.steering-jump-slot-name .project-search-box-swatch { margin-right: 5px; vertical-align: -1px; }
+.steering-jump-slot-name .project-search-box-swatch { flex: none; }
+/* The name keeps the width it had before the bars came beside it. */
+.steering-jump-slot-text { max-width: 124px; }
 .steering-jump-slot.on .steering-jump-slot-name {
   font-weight: 600;
   color: var(--accent);
 }
-.steering-jump-slot-name,
+.steering-jump-slot-text,
 .steering-jump-row-name {
   min-width: 0;
   overflow: hidden;
@@ -1267,6 +1274,7 @@ html:not([data-theme^="fancy_"]) .steering-cap.tok-tag {
   align-items: baseline;
   gap: 6px;
 }
+.steering-jump-row-name > .pill-status-bars.inline { align-self: center; }
 .steering-prompt-list.steering-jump-list { flex: 1 1 auto; height: auto; min-height: 0; }
 .steering-jump-list .terminal-reader-option[aria-selected="true"] {
   outline: 2px solid var(--accent);
