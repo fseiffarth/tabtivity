@@ -12891,6 +12891,8 @@ export const dict: Dict = {
   "machinesView.moreProjectsTitle": "Mostra tutti: {names}",
   "machinesView.rowMenuAria": "Altre azioni per {name}",
   "machinesView.monitorAria": "Monitor di sistema di {name}",
+  "machinesView.shellAria": "Apri una shell su {name}",
+  "machinesView.shellTitle": "Apri una nuova shell su questa macchina (una scheda ssh nella console root)",
   "machinesView.toolsAria": "Importa, esporta e tutte le macchine",
   "machinesView.state.connected": "Connessa",
   "machinesView.state.stale": "Non risponde",

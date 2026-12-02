@@ -12988,6 +12988,8 @@ export const enSource = {
   "machinesView.moreProjectsTitle": "Show all: {names}",
   "machinesView.rowMenuAria": "More actions for {name}",
   "machinesView.monitorAria": "System monitor for {name}",
+  "machinesView.shellAria": "Open a shell on {name}",
+  "machinesView.shellTitle": "Open a new shell on this machine (an ssh tab in the root console)",
   "machinesView.toolsAria": "Import, export and all machines",
   "machinesView.state.connected": "Connected",
   "machinesView.state.stale": "Not answering",
