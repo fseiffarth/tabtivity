@@ -3992,6 +3992,8 @@ export const dict: Dict = {
   "ollama.contextLabel": "Taille de la fenêtre de contexte",
   "ollama.contextAuto": "Automatique ({size} jetons)",
   "ollama.contextAutoDefault": "Automatique (valeur par défaut d'Ollama)",
+  "ollama.contextByService": "Défini par le service Ollama",
+  "ollama.contextByEnv": "Défini par OLLAMA_CONTEXT_LENGTH ({value})",
   "ollama.contextTokens": "{size} jetons",
   "ollama.contextHelp": "La part d'une conversation qu'un modèle voit à la fois ; tout ce qui dépasse est coupé sans prévenir. Les agents de code ont besoin d'au moins 16 384 jetons. S'applique quand {app} démarre le serveur Ollama : redémarrez Ollama pour l'appliquer. Une fenêtre plus grande prend plus de mémoire et peut faire passer un modèle du GPU au CPU.",
   "ollama.contextLoaded": "{model} est chargé avec {size} jetons.",

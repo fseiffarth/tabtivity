@@ -3995,6 +3995,8 @@ export const dict: Dict = {
   "ollama.contextLabel": "Größe des Kontextfensters",
   "ollama.contextAuto": "Automatisch ({size} Tokens)",
   "ollama.contextAutoDefault": "Automatisch (Ollamas Standard)",
+  "ollama.contextByService": "Vom Ollama-Dienst festgelegt",
+  "ollama.contextByEnv": "Von OLLAMA_CONTEXT_LENGTH festgelegt ({value})",
   "ollama.contextTokens": "{size} Tokens",
   "ollama.contextHelp": "Wie viel einer Unterhaltung ein Modell auf einmal sieht; alles darüber hinaus wird stillschweigend abgeschnitten. Coding-Agenten brauchen mindestens 16.384 Tokens. Gilt, wenn {app} den Ollama-Server startet – starte Ollama also neu, um es anzuwenden. Ein größeres Fenster braucht mehr Speicher und kann ein Modell von der GPU auf die CPU verdrängen.",
   "ollama.contextLoaded": "{model} ist mit {size} Tokens geladen.",

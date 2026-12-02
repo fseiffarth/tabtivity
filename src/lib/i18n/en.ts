@@ -4028,6 +4028,8 @@ export const enSource = {
   "ollama.contextLabel": "Context window size",
   "ollama.contextAuto": "Automatic ({size} tokens)",
   "ollama.contextAutoDefault": "Automatic (Ollama's default)",
+  "ollama.contextByService": "Set by the Ollama service",
+  "ollama.contextByEnv": "Set by OLLAMA_CONTEXT_LENGTH ({value})",
   "ollama.contextTokens": "{size} tokens",
   "ollama.contextHelp": "How much of a conversation a model sees at once; anything beyond it is cut silently. Coding agents need at least 16,384 tokens. Used when {app} starts the Ollama server, so restart Ollama to apply it. A larger window takes more memory and can push a model from the GPU onto the CPU.",
   "ollama.contextLoaded": "{model} is loaded with {size} tokens.",
