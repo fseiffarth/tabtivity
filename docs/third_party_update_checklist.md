@@ -2257,6 +2257,34 @@ repair of a session another process holds open loses less; parallel tool calls
 no longer hang on resume. Real sign-in, model pickers and a model's own output
 were not exercised.
 
+Re-checked **1.0.119** (2026-12-02, `npm pack @github/copilot-linux-x64`,
+beside 1.0.118, offline against the stub, `round.sh`, one version after the
+other, at load average 60–160 from other sessions): all 13
+`copilot-events-probe.py` checks pass on both; `chat_send.py` (all five word
+for word), `hooks.py events` and `turn` (12 checks) print the same with ids,
+times and the 0.3 s `working` samples masked; `remote_store.py` reads the same
+store, locks and append-only log on both once rerun (its first runs missed
+the turn in `resume` on 1.0.118 and in `homeonly` on 1.0.119: the prompt went
+in before the CLI was ready). `screens.sh` failed on both versions under that
+load for the same reason, the Esc then answering the trust question; it now
+waits for each screen instead of sleeping. `--help` is unchanged; `help
+environment` adds `OSC7577_TOKEN` (Program Resume Protocol: a terminal that
+sets it gets `copilot --resume=<id>` run after it restarts; nothing here sets
+it, and Copilot strips it from tools and hooks), `help config` adds
+`sessionDirectoryTool` (off by default: `change_session_directory` moves the
+tools' directory mid-session; the session folder stays where it is). The frame
+replay reads the same ask, options, decision lamp and trust box; the row above
+a pending approval is now `! Create a.txt · awaiting approval` where 1.0.118
+drew `◉ Creating a.txt` (no reader keys on it). The runtime names `authTokens`,
+`lastLoggedInUser` and `storeTokenPlaintext` as often; a fake
+`COPILOT_GITHUB_TOKEN` is read and refused the same way by both, with no stored
+login. Changelog items near what Tabtivity reads, not exercised: prompts no
+longer appear twice while history loads; a resumed session no longer
+duplicates messages after a full disk; `/clear` during a prompt hook puts the
+prompt back; plugin hooks run in an untrusted folder (folder trust still gates
+repository hooks); a permission prompt behind `/tasks` now says it is waiting.
+Real sign-in, model pickers and a model's own output were not exercised.
+
 The `tabtivity-send` hint (`services/agent_hint.rs`, 2026-10-01) leans on each
 CLI's session-start context channel; re-check it on update. Gemini, Qwen,
 Auggie, CodeBuddy: `settings.json` `hooks.SessionStart[].hooks[]`, stdout JSON

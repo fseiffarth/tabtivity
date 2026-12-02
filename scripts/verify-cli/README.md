@@ -254,7 +254,8 @@ gives its usage.
   fixed tab id makes two runs see each other's processes), and diff the logs.
   `screens.sh <label> <bin> [port]` walks the folder
   trust question, idle, a stub-forced `create` approval at 110 and 60 columns
-  and the Esc after it, BYOK against `stub_openai.py`, for `frames.probe.ts`.
+  and the Esc after it, BYOK against `stub_openai.py`, for `frames.probe.ts`;
+  it waits for each screen (up to 60 s), so a loaded machine only slows it.
   `chat_send.py <label> <bin> [port] [case…]` sends prompts with the Chat's and
   the phone's exact writes (one bracketed paste, Enter 200 ms later) — fresh,
   idle, two-line, long, while a shell call runs — and reads the stub's request
