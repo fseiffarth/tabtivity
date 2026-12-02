@@ -118,3 +118,5 @@ pub mod assistant_attach;
 pub mod assistant_model_probe;
 // The rows each CLI's own model picker last drew, per installed build.
 pub mod model_rows;
+// Each CLI's model list as it prints it outside a session, refreshed as tabs open.
+pub mod model_catalog;

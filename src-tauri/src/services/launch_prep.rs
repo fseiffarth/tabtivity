@@ -1162,6 +1162,11 @@ pub async fn prepare(
         None
     };
     let agent_spawn = crate::services::agent_fence::is_agent(&opts);
+    // A local tab of a CLI that prints its model list on its own: its model
+    // sheets' kept list is refreshed in the background (`model_catalog`).
+    if agent_spawn && !remote_agent_run && !assistant && !opts.sandbox && !opts.local_model && opts.remote_host_id.is_none() {
+        crate::services::model_catalog::refresh(crate::services::root_mcp::basename(&opts.cmd), opts.project_id.as_deref());
+    }
     let fence_roots = if assistant {
         // A chat has no project, box or root folder: the fence binds only its
         // home and its work folder (a support mount, `agent_fence`).

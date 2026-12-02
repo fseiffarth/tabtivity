@@ -2285,6 +2285,22 @@ pub async fn remember_model_rows(agent: String, scope: String, rows: crate::serv
     .map_err(|e| e.to_string())?
 }
 
+/// `model_catalog({ agent })` → `{ fetched, title?, rows, efforts }`, the model
+/// list `agent` printed on its own in Tabtivity's probe home
+/// (`services::model_catalog`), for a model sheet to list while the session
+/// draws its picker; `null` when none is kept or the CLI has no listing.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn model_catalog(agent: String) -> Option<crate::services::model_catalog::Catalog> {
+    use crate::services::model_catalog;
+    app_core::rt::spawn_blocking(move || {
+        let spec = crate::services::agent_registry::find_spec_by_id_or_bin(&agent)?;
+        model_catalog::catalog_in(&model_catalog::store_path(), spec.id)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 /// Whether Claude already trusts `cwd`, i.e. it will NOT open its "Is this a
 /// project you created or one you trust?" dialog there.
 ///

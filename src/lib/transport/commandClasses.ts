@@ -123,6 +123,7 @@ export const COMMAND_CLASS_ROWS: readonly (readonly [string, CommandClass])[] = 
   ["install_agent_project_command", "admin"],
   ["remember_model_rows", "core"],
   ["remembered_model_rows", "core"],
+  ["model_catalog", "core"],
   ["uninstall_agent", "admin"],
   ["update_agent", "admin"],
   ["agent_schedule_claim", "core"],

@@ -169,7 +169,7 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
     : [];
   useEffect(() => { onPicking(picking); }, [picking, onPicking]);
 
-  const openPicker = (command: "/model" | "/permissions" = "/model", options?: { effortOnly?: boolean }) => {
+  const openPicker = (command: "/model" | "/permissions" = "/model", options?: { effortOnly?: boolean; model?: string }) => {
     if (picking) return;
     onStatusClose();
     closeModes();
@@ -268,7 +268,8 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
   const openEffort = () => {
     if (!claude) {
       // OpenCode's effort is a list of its own, not the model list's next step.
-      openPicker("/model", { effortOnly: codex || isOpenCodeTab(agentLabel) });
+      // Codex lists the current model's kept levels while it passes its model list.
+      openPicker("/model", { effortOnly: codex || isOpenCodeTab(agentLabel), model: status?.model ?? modelTag });
       return;
     }
     onStatusClose();
@@ -458,7 +459,9 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
           {listing
             ? <small className="terminal-reader-question-more">{t("terminal.reader.modelListing")}</small>
             : step?.hidden ? <small className="terminal-reader-question-more">{t("terminal.reader.moreChoices")}</small> : null}
-          {session.remembered && <small className="terminal-reader-question-more">{t("terminal.reader.modelRemembered")} <UntestedTag id="agents.modelRows.remembered" /></small>}
+          {session.remembered && (session.fromCatalog
+            ? <small className="terminal-reader-question-more">{t("terminal.reader.modelCatalog")} <UntestedTag id="agents.modelCatalog" /></small>
+            : <small className="terminal-reader-question-more">{t("terminal.reader.modelRemembered")} <UntestedTag id="agents.modelRows.remembered" /></small>)}
           {modelPicking && tab.cmd && <ReaderLaunchDefaults key={tab.cmd} cmd={tab.cmd} onSaved={close} />}
         </div>
       )}

@@ -6504,6 +6504,7 @@ export const dict: Dict = {
   "terminal.reader.assistantModelFailed": "No se pudo cambiar el chat a ese modelo",
   "terminal.reader.modelWaiting": "Esperando el selector de modelo de la sesión…",
   "terminal.reader.modelRemembered": "Última lista de esta versión de la CLI. La elección se aplica en cuanto la sesión muestra la suya.",
+  "terminal.reader.modelCatalog": "La lista que la CLI imprimió por sí misma. La elección se aplica en cuanto la sesión muestra su lista.",
   "terminal.reader.modelGroup.free": "Gratis",
   "terminal.reader.modelGroup.claude": "Claude",
   "terminal.reader.modelGroup.openai": "OpenAI",

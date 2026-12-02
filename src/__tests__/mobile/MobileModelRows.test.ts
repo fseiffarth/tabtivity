@@ -4,7 +4,7 @@
  * row found again in the live list by its label alone.
  */
 import { describe, expect, it } from "vitest";
-import { liveModelPick, modelRowsOf, modelRowsStep, sameModelRows } from "../../../mobile-web/src/terminal/modelRows";
+import { catalogEffortStep, liveModelPick, modelRowsOf, modelRowsStep, sameModelRows } from "../../../mobile-web/src/terminal/modelRows";
 
 const live = {
   title: "Select model",
@@ -60,5 +60,39 @@ describe("remembered model rows", () => {
     expect(liveModelPick(live, { label: "Sonnet 5.5" })).toBe(0);
     expect(liveModelPick(live, { label: "Haiku 5.5 ✔" })).toBe(1);
     expect(liveModelPick(live, { label: "Opus 4.1" })).toBeNull();
+  });
+
+  it("find a row the CLI printed by id in the live list by its words, its provider telling twins apart", () => {
+    const openCode = {
+      options: [
+        { index: 0, number: 1, label: "Claude Sonnet 4.5", description: "Anthropic" },
+        { index: 1, number: 2, label: "Claude Sonnet 4.5", description: "GitHub Copilot" },
+        { index: 2, number: 3, label: "Seaglass Alpha Free", description: "OpenCode Zen · Free" },
+        { index: 3, number: 4, label: "GPT-5.6-Sol (current)" },
+      ],
+    };
+    expect(liveModelPick(openCode, { label: "seaglass-alpha-free", description: "opencode" })).toBe(2);
+    expect(liveModelPick(openCode, { label: "claude-sonnet-4-5", description: "github-copilot" })).toBe(1);
+    expect(liveModelPick(openCode, { label: "claude-sonnet-4-5", description: "anthropic" })).toBe(0);
+    // Twins and nothing to tell them apart: no guess.
+    expect(liveModelPick(openCode, { label: "claude-sonnet-4-5" })).toBeNull();
+    expect(liveModelPick(openCode, { label: "claude-sonnet-4-5", description: "openrouter" })).toBeNull();
+    // Codex marks the current model; the kept row does not.
+    expect(liveModelPick(openCode, { label: "GPT-5.6-Sol" })).toBe(3);
+  });
+
+  it("list a model's kept reasoning levels by its slug or its name", () => {
+    const catalog = {
+      fetched: 1,
+      rows: [{ label: "GPT-6-Sol" }],
+      efforts: [{ id: "gpt-6-sol", label: "GPT-6-Sol", levels: [{ label: "Low", description: "Fast" }, { label: "Extra high" }] }],
+    };
+    const step = catalogEffortStep(catalog, "gpt-6-sol");
+    expect(step?.title).toBe("Select Reasoning Level for GPT-6-Sol");
+    expect(step?.options.map((o) => [o.number, o.label, o.description])).toEqual([[1, "Low", "Fast"], [2, "Extra high", undefined]]);
+    expect(catalogEffortStep(catalog, "GPT-6-Sol")?.options).toHaveLength(2);
+    expect(catalogEffortStep(catalog, "gpt-5.5")).toBeNull();
+    expect(catalogEffortStep(null, "gpt-6-sol")).toBeNull();
+    expect(catalogEffortStep(catalog, undefined)).toBeNull();
   });
 });

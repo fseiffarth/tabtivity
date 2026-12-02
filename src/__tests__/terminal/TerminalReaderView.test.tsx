@@ -1686,6 +1686,54 @@ describe("the Reader's live rows", () => {
     }
   });
 
+  it("lists Codex's kept reasoning levels at once and answers a tapped one once Codex draws its own", async () => {
+    submitCommand.mockClear();
+    invoke.mockImplementation((command: string) => Promise.resolve(command === "model_catalog"
+      ? { fetched: 1, rows: [{ label: "GPT-5.6-Sol" }], efforts: [{ id: "gpt-5.6-sol", label: "GPT-5.6-Sol", levels: [{ label: "Low" }, { label: "Medium" }, { label: "High" }] }] }
+      : command === "agent_tab_transcript" ? transcript : []));
+    useTabsStore.setState((state) => ({ ...state, tabsByScope: { p: [{ ...tab, cmd: "codex", label: "Codex", scheduleTargetId: "st-1" }] } }));
+    const idle = ["›", "gpt-5.6-sol medium · ~/p"];
+    const models = (highlightCurrent: boolean) => [
+      "  Select Model and Effort", "", "",
+      `${highlightCurrent ? " " : "›"} 1. GPT-6-Astra   Frontier intelligence for demanding work`,
+      `${highlightCurrent ? "›" : " "} 2. GPT-5.6-Sol (current)   Reliable agentic workhorse`,
+      "", "  enter select · esc back",
+    ];
+    const levels = [
+      "  Select Reasoning Level for GPT-5.6-Sol", "", "",
+      "  1. Low   Lightweight reasoning", "› 2. Medium (current)   Balanced reasoning", "  3. High   Deeper reasoning",
+      "", "  enter default · s session · esc back",
+    ];
+    const rows = [...idle];
+    term = fakeTerminal(rows);
+    registerTerminal("p:agent-1", term);
+    reader(host);
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: /medium effort/ })); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    // Listed before Codex has drawn anything.
+    const kept = screen.getByRole("dialog", { name: "Select Reasoning Level for GPT-5.6-Sol" });
+    expect(written).toEqual([]);
+
+    let enters = 0;
+    const redraw = (key: string) => {
+      if (key === "\u001b[B") rows.splice(0, rows.length, ...(rows[0] === levels[0] ? levels : models(true)));
+      if (key === "\r") rows.splice(0, rows.length, ...(++enters === 1 ? levels : idle));
+    };
+    onWritten.add(redraw);
+    try {
+      await act(async () => { fireEvent.click(within(kept).getByRole("button", { name: /High/ })); });
+      expect(written).toEqual([]);
+      rows.splice(0, rows.length, ...models(false));
+      for (let step = 0; step < 6; step += 1) await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+      // Codex's model list went by to its levels, where High was answered.
+      expect(written.slice(0, 2)).toEqual(["\u001b[B", "\r"]);
+      expect(written[written.length - 1]).toBe("\r");
+      expect(enters).toBe(2);
+    } finally {
+      onWritten.delete(redraw);
+    }
+  });
+
   it("switches the mode from its list by walking Shift+Tab until the session shows it", async () => {
     const rows = [">", "⏵⏵ accept edits on (shift+tab to cycle)"];
     term = fakeTerminal(rows);

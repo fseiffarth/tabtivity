@@ -2778,6 +2778,7 @@ pub fn run() {
             commands::agents::dismiss_agent_version,
             commands::agents::remembered_model_rows,
             commands::agents::remember_model_rows,
+            commands::agents::model_catalog,
             commands::agents::check_agent_updates,
             commands::agents::update_agent,
             commands::agents::agent_tab_model,

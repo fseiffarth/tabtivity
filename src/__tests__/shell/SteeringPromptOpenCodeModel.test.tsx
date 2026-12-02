@@ -32,6 +32,7 @@ vi.mock("../../hooks/useSessionPicker", async (importOriginal) => ({
     step: picker,
     shownStep: picker,
     remembered: false,
+    fromCatalog: false,
     busy: false,
     listing: false,
     open: vi.fn(),

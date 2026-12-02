@@ -301,6 +301,7 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("install_agent_project_command", Admin),
     ("remember_model_rows", Core),
     ("remembered_model_rows", Core),
+    ("model_catalog", Core),
     ("uninstall_agent", Admin),
     ("update_agent", Admin),
     // commands/agent_tasks.rs
