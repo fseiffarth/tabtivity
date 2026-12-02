@@ -3,7 +3,26 @@ import { stripAnsi } from "./prompt/prompt";
 import { stripFormatControls } from "../textSafety";
 import { resolveResetAt } from "../../../shared/usageReport";
 
-const LIMIT_LINE = /^(?:[\s✻●⎿!■]*)(?:you(?:'|’)?ve hit your (?:(?:usage|5-hour|weekly|session) )?limit|you have hit your (?:(?:usage|5-hour|weekly|session) )?limit|you(?:'|’)?re out of (?:extra )?usage|usage limit (?:reached|exceeded)|rate limit (?:reached|exceeded)|quota exceeded|limit reached)(?:\b|[.!])/iu;
+/** Claude's limit names (`5-hour`, `weekly`, `session`, a model's own `Opus`/`Sonnet`/`Fable`
+ *  window, the `monthly spend` cap, `usage credit`), read from its 2.1.333 bundle. */
+const HIT_WINDOW = "(?:(?:usage credit|usage|5-hour|weekly|session|monthly spend|opus|sonnet|fable) )?";
+/** OpenCode's notice titles: `Free usage limit reached`, `Workspace usage limit reached`,
+ *  `ChatGPT usage limit reached`, `OpenCode Go [5-hour] usage limit reached`, the free panel's
+ *  `Free limit reached` (2.4.3 bundle). */
+const USAGE_LIMIT_TITLE = "(?:(?:free|workspace|chatgpt|opencode go(?: [\\w-]+)?) )?usage limit (?:reached|exceeded)";
+const LIMIT_LINE = new RegExp(
+  "^(?:[\\s✻●⎿!■]*)(?:"
+  + `you(?:'|’)?ve hit your ${HIT_WINDOW}limit`
+  + `|you have hit your ${HIT_WINDOW}limit`
+  + "|you(?:'|’)?re out of (?:extra )?usage"
+  + `|${USAGE_LIMIT_TITLE}`
+  + "|free limit reached"
+  // Antigravity (agy 1.5.22) and Gemini's own transcript error.
+  + "|you have exhausted your (?:capacity|quota)"
+  + "|rate limit (?:reached|exceeded)|quota exceeded|limit reached"
+  + ")(?:\\b|[.!])",
+  "iu",
+);
 
 /** The longest screen line the hand-off dialog quotes. */
 export const LIMIT_LINE_MAX = 160;
@@ -78,23 +97,29 @@ export function limitNoticeReset(screen: string, now: Date): LimitNoticeReset | 
   }
   if (index < 0) return null;
   const line = quotableLine(tail[index]);
-  const text = tail.slice(index, index + 3).map(quotableLine).join(" ")
-    // Codex writes ordinals (`Nov 20th, 2026`), which the panel reader does not.
-    .replace(/\b(\d{1,2})(?:st|nd|rd|th)\b/giu, "$1");
-
-  const within = RESET_IN.exec(text);
-  if (within) {
-    let ms = 0;
-    for (const part of within[1].matchAll(DURATION_PART)) ms += Number(part[1]) * unitMs(part[2]);
-    if (ms > 0) return { line, resets: within[0].trim(), at: new Date(now.getTime() + ms) };
-  }
-  const at = RESET_AT.exec(text);
-  if (at) {
-    const phrase = at[1].trim();
-    const placed = phrase ? resolveResetAt(phrase, now) : null;
-    if (placed && placed.getTime() > now.getTime()) return { line, resets: phrase, at: placed };
-  }
-  return { line };
+  // The notice's own line first: what follows it is the composer, and a phrase
+  // that runs on into that would lose its trailing `(Europe/Berlin)` zone and
+  // show box-drawing characters as the CLI's words. Only a notice that wraps its
+  // time onto the next lines (Codex does) is read across them.
+  const read = (text: string): LimitNoticeReset | null => {
+    const within = RESET_IN.exec(text);
+    if (within) {
+      let ms = 0;
+      for (const part of within[1].matchAll(DURATION_PART)) ms += Number(part[1]) * unitMs(part[2]);
+      if (ms > 0) return { line, resets: within[0].trim(), at: new Date(now.getTime() + ms) };
+    }
+    const at = RESET_AT.exec(text);
+    if (at) {
+      const phrase = at[1].trim();
+      const placed = phrase ? resolveResetAt(phrase, now) : null;
+      if (placed && placed.getTime() > now.getTime()) return { line, resets: phrase, at: placed };
+    }
+    return null;
+  };
+  // Codex writes ordinals (`Nov 20th, 2026`), which the panel reader does not.
+  const plain = (text: string) => text.replace(/\b(\d{1,2})(?:st|nd|rd|th)\b/giu, "$1");
+  const wrapped = tail.slice(index, index + 3).map(quotableLine).join(" ");
+  return read(plain(line)) ?? read(plain(wrapped)) ?? { line };
 }
 
 export interface HandoffCli { bin: string; label: string; installed: boolean }

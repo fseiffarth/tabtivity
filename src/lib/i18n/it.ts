@@ -3521,6 +3521,7 @@ export const dict: Dict = {
   "agentSchedule.inMinutes": "Minuti da adesso",
   "agentSchedule.inMinutesUnit": "min",
   "agentSchedule.inAt": "Invio {value}, contato dal salvataggio",
+  "agentSchedule.inAfterReset": "Invio {value}, {minutes} min dopo il ripristino del limite di utilizzo ({resets})",
   "agentSchedule.daily": "Ogni giorno",
   "agentSchedule.weekdays": "Giorni selezionati",
   "agentSchedule.dateTime": "Data e ora locali",

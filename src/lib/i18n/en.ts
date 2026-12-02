@@ -3547,6 +3547,7 @@ export const enSource = {
   "agentSchedule.inMinutes": "Minutes from now",
   "agentSchedule.inMinutesUnit": "min",
   "agentSchedule.inAt": "Sends {value} — counted from when you save",
+  "agentSchedule.inAfterReset": "Sends {value} — {minutes} min after the usage limit resets ({resets})",
   "agentSchedule.daily": "Daily",
   "agentSchedule.weekdays": "Selected weekdays",
   "agentSchedule.dateTime": "Local date and time",

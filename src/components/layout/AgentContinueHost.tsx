@@ -11,6 +11,7 @@ import { scheduleCacheKey, useAgentSchedulesStore } from "../../stores/agents/ag
 import { holdsTimerLease } from "../../stores/timerLease";
 import { aiIsOff } from "../../lib/aiSwitch";
 import { limitNoticeReset } from "../../lib/agents/limitHandoff";
+import { CONTINUE_DELAY_MS } from "../../lib/agents/limitResetDefault";
 import { terminalFor } from "../../lib/terminal/terminalRegistry";
 import { readableScreen } from "../../../mobile-web/src/terminal/readableScreen";
 
@@ -57,7 +58,7 @@ const TICK_MS = 30_000;
 
 /** How long after the window rolls over the continue goes in. The user's minute:
  *  a CLI that has just reset can still refuse a request racing the boundary. */
-export const CONTINUE_DELAY_MS = 60_000;
+export { CONTINUE_DELAY_MS };
 
 /** After a send, the panel is left alone this long before being read again. It
  *  is asked with `refresh`, but a CLI polled the instant it was written to still

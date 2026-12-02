@@ -65,3 +65,78 @@ describe("limitNoticeReset", () => {
     expect(limitNoticeReset("Explain why you've hit your usage limit at 4:30 PM", NOW)).toBeNull();
   });
 });
+
+describe("limitNoticeReset across the wrapped CLIs", () => {
+  /** Tuesday 14:00 local, like the block above. */
+  const NOW = new Date(2026, 8, 1, 14, 0, 0, 0);
+  const COMPOSER = ["", "╭────╮", "│ >  │", "╰────╯", "  ? for shortcuts"];
+  const today = (hour: number, minute: number) => new Date(2026, 8, 1, hour, minute);
+  const sixPmUtc = new Date(Date.UTC(2026, 8, 1, 18, 0)) > NOW ? new Date(Date.UTC(2026, 8, 1, 18, 0)) : new Date(Date.UTC(2026, 8, 2, 18, 0));
+
+  /**
+   * One row per notice a CLI is known to print. `at` is `null` where the notice
+   * names no time (the reader must say so, not guess).
+   */
+  const NOTICES: Array<{ cli: string; screen: string[]; resets?: string; at: Date | null }> = [
+    // Claude Code 2.1.333 bundle: `You've hit your ${limit}${" · resets " + time}`, with the limit
+    // named `5-hour limit` / `weekly limit` / `Opus limit` / `Sonnet limit` / `Fable limit`
+    // (`session limit` from the copy note); `You're out of usage credits` and
+    // `You've hit your monthly spend limit · /usage-credits to raise it` name no time.
+    { cli: "claude 5-hour", screen: ["  ⎿  You've hit your 5-hour limit · resets 6pm (UTC)"], resets: "6pm (UTC)", at: sixPmUtc },
+    { cli: "claude session", screen: ["You've hit your session limit · resets 6:20pm"], resets: "6:20pm", at: today(18, 20) },
+    { cli: "claude weekly", screen: ["You've hit your weekly limit · resets Sep 5, 9am (UTC)"], resets: "Sep 5, 9am (UTC)", at: new Date(Date.UTC(2026, 8, 5, 9, 0)) },
+    { cli: "claude Opus", screen: ["You've hit your Opus limit · resets 6:20pm"], resets: "6:20pm", at: today(18, 20) },
+    { cli: "claude Sonnet", screen: ["You've hit your Sonnet limit · resets 6:20pm"], resets: "6:20pm", at: today(18, 20) },
+    { cli: "claude Fable", screen: ["You've hit your Fable limit · resets 6:20pm"], resets: "6:20pm", at: today(18, 20) },
+    { cli: "claude monthly spend", screen: ["You've hit your monthly spend limit · /usage-credits to raise it"], at: null },
+    { cli: "claude credits", screen: ["You're out of usage credits · /usage-credits to buy more"], at: null },
+    // Codex 0.173.0 binary: `You’ve hit your usage limit. Upgrade to Pro (…), visit … to purchase
+    // more credits or try again at <time>.`; AgentContinueHost.test.tsx wraps it over two lines.
+    { cli: "codex", screen: ["■ You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit", "https://chatgpt.com/settings/usage to purchase more credits or try again at 6:20 PM."], resets: "6:20 PM", at: today(18, 20) },
+    // Codex 0.173.0: `You’ve hit your usage limit for <model>. Switch to another model now, or try again at <time>.`
+    { cli: "codex per-model", screen: ["■ You’ve hit your usage limit for GPT-6 Sol. Switch to another model now, or try again at 6:20 PM."], resets: "6:20 PM", at: today(18, 20) },
+    // Codex 0.173.0: `Usage limit reached. You've reached your usage limit. Increase your limits to continue using codex.`
+    { cli: "codex workspace cap", screen: ["Usage limit reached. You've reached your usage limit. Increase your limits to continue using codex."], at: null },
+    // OpenCode 2.4.3 bundle: `Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.`
+    { cli: "opencode free", screen: ["Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."], at: null },
+    // OpenCode 2.4.3 bundle: `Workspace usage limit reached. Model use is paused until the limit resets.`
+    { cli: "opencode workspace", screen: ["Workspace usage limit reached. Model use is paused until the limit resets."], at: null },
+    // OpenCode 2.4.3 bundle (provider.go-limit): title `OpenCode Go <window> usage limit reached`, body
+    // `Resets <time>. Switch to a free model with /models`; how it renders the time was not seen, a clock time is assumed.
+    { cli: "opencode go", screen: ["OpenCode Go 5-hour usage limit reached", "Resets 6:20 PM. Switch to a free model with /models"], resets: "6:20 PM", at: today(18, 20) },
+    // OpenCode 2.4.3 bundle: free panel title `Free limit reached`, body `You've used today's free messages. Resets at <time>.`
+    { cli: "opencode free panel", screen: ["Free limit reached", "You've used today's free messages. Resets at 6:20 PM."], resets: "6:20 PM", at: today(18, 20) },
+    // OpenCode 2.4.3 bundle: `ChatGPT usage limit reached. Check ChatGPT Settings → Usage for details.`
+    { cli: "opencode chatgpt", screen: ["ChatGPT usage limit reached. Check ChatGPT Settings → Usage for details."], at: null },
+    // Antigravity 1.5.22 binary and changelog: `You have exhausted your quota on this model.`
+    { cli: "antigravity", screen: ["You have exhausted your quota on this model."], at: null },
+    // Gemini CLI transcript (src-tauri google_chat.rs test): `You have exhausted your capacity on this model.`
+    { cli: "gemini", screen: ["You have exhausted your capacity on this model."], at: null },
+  ];
+
+  it.each(NOTICES)("finds the $cli notice and places its reset", ({ screen, resets, at }) => {
+    const found = limitNoticeReset([...screen, ...COMPOSER].join("\n"), NOW);
+    expect(found).not.toBeNull();
+    if (at === null) {
+      expect(found?.at).toBeUndefined();
+      expect(found?.resets).toBeUndefined();
+    } else {
+      expect(found?.at).toEqual(at);
+      expect(found?.resets).toBe(resets);
+    }
+  });
+
+  it("does not take other CLIs' low-quota, session-cap or transient lines for an exhaustion", () => {
+    for (const text of [
+      "Running low on Opus 4.1",                                         // OpenCode toast, 2.4.3 bundle
+      "Session limit reached",                                           // Copilot 1.0.118: the user's own AI-credit cap, no reset
+      "Session limit almost reached",                                    // Copilot 1.0.118
+      "Autopilot credit limit reached",                                  // Copilot 1.0.118
+      "Rate limits exceeded. Please wait a moment before trying again.", // Vibe 3.2.0: transient, names no time
+      "You've hit your fast limit · resets in 5m",                       // Claude fast mode: the turn goes on with the normal model
+      "Your usage will reset after 15:55",                               // not a notice at all
+    ]) {
+      expect(limitNoticeReset(text, NOW)).toBeNull();
+    }
+  });
+});
