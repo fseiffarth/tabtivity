@@ -4,6 +4,7 @@ import { useMemo, useState, useRef, useEffect, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ViewerHeader } from "./fileViewer/ViewerHeader";
 import { useEditableFile, ExternalChangeBanner } from "./fileViewer/editableFile";
+import { FloatingBanners } from "../common/FloatingBanners";
 import { SaveButton, UndoRedoButtons } from "./fileViewer/toolbar";
 import { useViewerState } from "./fileViewer/viewerState";
 import { Dropdown } from "../common/Dropdown";
@@ -1021,10 +1022,12 @@ export function TableView({
         )}
         {editable && <SaveButton isDirty={isDirty} saving={saving} save={() => void save()} />}
       </ViewerHeader>
-      {!isSheet && externalChange && (
-        <ExternalChangeBanner onReload={reloadFromDisk} onKeep={keepMine} />
-      )}
-      {!isSheet && saveError && <div className="file-viewer-error">{saveError}</div>}
+      <FloatingBanners>
+        {!isSheet && externalChange && (
+          <ExternalChangeBanner key="external" onReload={reloadFromDisk} onKeep={keepMine} />
+        )}
+        {!isSheet && saveError && <div key="save" className="file-viewer-error">{saveError}</div>}
+      </FloatingBanners>
       {error != null ? (
         <div className="file-viewer-error">{error}</div>
       ) : !loaded ? (

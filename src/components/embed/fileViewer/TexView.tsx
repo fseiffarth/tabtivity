@@ -83,6 +83,7 @@ import { alignFileTabSide, jumpToSource } from "./sourceJump";
 import { useTexPdfHost } from "./texPdfHost";
 import { localMirrorRootFor, ViewerHeader } from "./ViewerHeader";
 import { type EditorApi, useEditableFile, ExternalChangeBanner } from "./editableFile";
+import { FloatingBanners } from "../../common/FloatingBanners";
 import { type HoverPreviewConfig, CodeEditor } from "./CodeEditor";
 import { SaveButton, PrintButton, UndoRedoButtons, CompareButton } from "./toolbar";
 import { useTabAiPrefs, EditorAiControls } from "./editorPrefs";
@@ -954,18 +955,21 @@ export function TexView({
           <SaveButton isDirty={isDirty} saving={saving} save={() => void save()} />
           <PrintButton onPrint={handlePrint} disabled={!loaded} />
         </ViewerHeader>
-        {externalChange && <ExternalChangeBanner onReload={reloadFromDisk} onKeep={keepMine} />}
-        {saveError && <ErrorNote className="file-viewer-error" error={saveError} />}
-        {createRef && (
-          <TexCreateRefBanner
-            creation={createRef.creation}
-            newFolder={createRef.newFolder}
-            busy={creatingRef}
-            error={createRefError}
-            onCreate={() => void createMissingRef()}
-            onDismiss={() => setCreateRef(null)}
-          />
-        )}
+        <FloatingBanners>
+          {externalChange && <ExternalChangeBanner key="external" onReload={reloadFromDisk} onKeep={keepMine} />}
+          {saveError && <ErrorNote key="save" className="file-viewer-error" error={saveError} />}
+          {createRef && (
+            <TexCreateRefBanner
+              key="createRef"
+              creation={createRef.creation}
+              newFolder={createRef.newFolder}
+              busy={creatingRef}
+              error={createRefError}
+              onCreate={() => void createMissingRef()}
+              onDismiss={() => setCreateRef(null)}
+            />
+          )}
+        </FloatingBanners>
         {cap && !cap.available && (
           <div className="tex-install-banner" role="note">
             <span className="tex-install-banner-text">
@@ -1059,11 +1063,18 @@ export function TexView({
             "texCompile",
           )}
         >
-          {compiling
-            ? t("fileViewer.compiling")
-            : isChild
-              ? t("fileViewer.compileNamed", { name: rootName })
-              : t("fileViewer.compileBtn")}
+          {/* Both labels share one cell, so the button keeps one width: a build
+              starting must not rewrap the toolbar and push the text down. */}
+          <span className="file-viewer-tex-compile-label">
+            <span className={compiling ? "is-off" : undefined} aria-hidden={compiling || undefined}>
+              {isChild
+                ? t("fileViewer.compileNamed", { name: rootName })
+                : t("fileViewer.compileBtn")}
+            </span>
+            <span className={compiling ? undefined : "is-off"} aria-hidden={!compiling || undefined}>
+              {t("fileViewer.compiling")}
+            </span>
+          </span>
         </button>
         {hostPinned && <UntestedTag id="tex.compileOnHost" />}
         {hostBuild && !hostPinned && <UntestedTag id="tex.compileRemoteFileOnHost" />}
@@ -1088,7 +1099,9 @@ export function TexView({
           />
         )}
         {showEngineMenu && !engine && <UntestedTag id="fileViewer.engineAuto" />}
-        {compiling && <span className="file-viewer-tex-spinner" aria-hidden="true" />}
+        {/* Always there, shown only while building: its room is the
+            toolbar's either way, so the row never rewraps mid-typing. */}
+        <span className={`file-viewer-tex-spinner${compiling ? "" : " is-idle"}`} aria-hidden="true" />
         {/* The out-dir picker and extra flags shape `compile_tex`'s run; a host
             build runs a fixed latexmk line, and the hover preview
             typesets locally — neither is offered on a host build. */}
@@ -1201,9 +1214,13 @@ export function TexView({
           onClose={() => setOutDirPickerOpen(false)}
         />
       )}
-      {externalChange && <ExternalChangeBanner onReload={reloadFromDisk} onKeep={keepMine} />}
+      {/* Every notice a build, a save or a search leaves floats over the
+          editor's top edge: none of them may push the text being typed. */}
+      <FloatingBanners>
+      {externalChange && <ExternalChangeBanner key="external" onReload={reloadFromDisk} onKeep={keepMine} />}
       {createRef && (
         <TexCreateRefBanner
+          key="createRef"
           creation={createRef.creation}
           newFolder={createRef.newFolder}
           busy={creatingRef}
@@ -1213,7 +1230,7 @@ export function TexView({
         />
       )}
       {compileNote === "unchanged" && (
-        <div className="file-viewer-tex-sync-miss" role="status">
+        <div key="unchanged" className="file-viewer-tex-sync-miss" role="status">
           {t("fileViewer.compileUnchangedMsg")} <UntestedTag id="fileViewer.compileUnchangedMsg" />
         </div>
       )}
@@ -1221,7 +1238,7 @@ export function TexView({
           text as the error card's reason, and saying it twice reads as two
           problems. */}
       {driverNote && !compileError && (
-        <div className="file-viewer-tex-sync-miss" role="status">
+        <div key="driver" className="file-viewer-tex-sync-miss" role="status">
           {t("fileViewer.compileDriverNote")} <code>{driverNote}</code>{" "}
           <TexCopyButton label={t("fileViewer.copyError")} text={driverNote} />
           <UntestedTag id="fileViewerPane.7" />
@@ -1230,7 +1247,7 @@ export function TexView({
       {syncNote && (
         // One set of notices for both directions: the map-status ones are the
         // PDF viewer's own (`pdfViewer.sync*`), worded for either.
-        <div className="file-viewer-tex-sync-miss" role="status">
+        <div key="sync" className="file-viewer-tex-sync-miss" role="status">
           {t(
             syncNote.kind === "noPdf"
               ? "fileViewer.syncNoPdfMsg"
@@ -1249,152 +1266,14 @@ export function TexView({
         </div>
       )}
       {shellEscape && (
-        <div className="file-viewer-tex-shell-warning" role="alert">
+        <div key="shell" className="file-viewer-tex-shell-warning" role="alert">
           <WarningIcon /> {t("fileViewer.shellEscapeWarnPre")}<code>\write18</code>{t("fileViewer.shellEscapeWarnMid")}{" "}
           <code>texmf.cnf</code> {t("fileViewer.shellEscapeWarnOr")} <code>latexmkrc</code>{" "}
           {t("fileViewer.shellEscapeWarnPost")} <code>.tex</code> {t("fileViewer.shellEscapeWarnEnd")}
         </div>
       )}
-      {saveError && <ErrorNote className="file-viewer-error" error={saveError} />}
-      {compileError && (
-        <div className="file-viewer-tex-error-card" role="alert">
-          <div className="file-viewer-tex-error-head">
-            <span className="file-viewer-tex-error-icon" aria-hidden="true"><WarningIcon /></span>
-            <span className="file-viewer-tex-error-title">
-              {t("fileViewer.compileErrorTitle")}
-            </span>
-            {errors.length > 0 && (
-              <span className="file-viewer-tex-error-count">{errors.length}</span>
-            )}
-            {/* Copies every row, not the ones the card's 40%-max-height shows. */}
-            <TexCopyButton
-              className="file-viewer-tex-copy file-viewer-tex-copy-head"
-              label={t("fileViewer.copyAllErrors")}
-              text={
-                errors.length > 0
-                  ? errors
-                      .map((err) => texDiagnosticText(err.message, err.file, err.line))
-                      .join("\n")
-                  : compileError
-              }
-            />
-          </div>
-          {/* The terse summary line only when no structured errors were parsed —
-              otherwise it just repeats the first list row below. */}
-          {errors.length > 0 ? (
-            <ul className="file-viewer-tex-errors">
-              {errors.map((err, i) => (
-                <li key={`${err.file}:${err.line}:${i}`}>
-                  <button
-                    className="file-viewer-tex-error-jump"
-                    title={t("fileViewer.jumpToLocation", { location: `${err.file}:${err.line}` })}
-                    onClick={() =>
-                      jumpToError(
-                        resolveTexErrorPath(rootDir, err.file),
-                        err.line,
-                        1,
-                      )
-                    }
-                  >
-                    <span className="file-viewer-tex-error-loc">
-                      {basename(err.file)}:{err.line}
-                    </span>
-                    <span className="file-viewer-tex-error-msg">{err.message}</span>
-                  </button>
-                  <TexCopyButton
-                    label={t("fileViewer.copyError")}
-                    text={texDiagnosticText(err.message, err.file, err.line)}
-                  />
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <div className="file-viewer-tex-log-line">{compileError}</div>
-          )}
-          {log && (
-            <div className="file-viewer-tex-log-actions">
-              <button
-                className="file-viewer-tex-log-toggle"
-                onClick={() => setShowLog((s) => !s)}
-              >
-                {showLog ? t("fileViewer.hideLog") : t("fileViewer.showFullLog")}
-              </button>
-              {/* The whole log, expanded or not: the point of copying it is to
-                  hand it to someone who will read it elsewhere. */}
-              <TexCopyButton label={t("fileViewer.copyLog")} text={log} />
-              {/* One pill for the whole copy affordance — the row buttons are
-                  the same control and would only repeat it. */}
-              <UntestedTag id="fileViewerPane.8" />
-            </div>
-          )}
-          {showLog && log && <pre className="file-viewer-tex-log">{log}</pre>}
-        </div>
-      )}
-      {warnings.length > 0 && (
-        <div className="file-viewer-tex-warn-card" role="status">
-          {/* The copy sits BESIDE the fold toggle, not inside it: the head is
-              itself a button, and it copies every warning even while the card
-              is folded shut. */}
-          <div className="file-viewer-tex-warn-headrow">
-            <button
-              className="file-viewer-tex-warn-head"
-              onClick={() => setShowWarnings((v) => !v)}
-              aria-expanded={showWarnings}
-            >
-              <span className="file-viewer-tex-warn-icon" aria-hidden="true">⚑</span>
-              <span className="file-viewer-tex-warn-title">{t("fileViewer.warningsTitle")}</span>
-              <span className="file-viewer-tex-warn-count">{warnings.length}</span>
-              <span className="file-viewer-tex-warn-caret" aria-hidden="true">
-                {showWarnings ? "▾" : "▸"}
-              </span>
-            </button>
-            <TexCopyButton
-              className="file-viewer-tex-copy file-viewer-tex-copy-head"
-              label={t("fileViewer.copyAllWarnings")}
-              text={warnings
-                .map((w) => texDiagnosticText(w.message, w.file ?? rootName, w.line))
-                .join("\n")}
-            />
-          </div>
-          {showWarnings && (
-            <ul className="file-viewer-tex-warns">
-              {warnings.map((w, i) => (
-                <li key={`${w.file ?? ""}:${w.line ?? ""}:${i}`} className={`is-${w.kind}`}>
-                  {/* A warning carries a line but often no file: only TeX's own
-                      `(file … )` nesting names one, so a warning it could not
-                      place falls back to the built root rather than guessing. */}
-                  <button
-                    className="file-viewer-tex-warn-jump"
-                    disabled={!w.line}
-                    title={
-                      w.line
-                        ? t("fileViewer.jumpToLocation", {
-                            location: `${w.file ?? rootName}:${w.line}`,
-                          })
-                        : undefined
-                    }
-                    onClick={() =>
-                      w.line &&
-                      jumpToError(resolveTexErrorPath(rootDir, w.file ?? root), w.line, 1)
-                    }
-                  >
-                    <span className="file-viewer-tex-warn-loc">
-                      {w.line
-                        ? `${basename(w.file ?? rootName)}:${w.line}`
-                        : t("fileViewer.warningNoLocation")}
-                    </span>
-                    <span className="file-viewer-tex-warn-msg">{w.message}</span>
-                  </button>
-                  <TexCopyButton
-                    label={t("fileViewer.copyWarning")}
-                    text={texDiagnosticText(w.message, w.file ?? rootName, w.line)}
-                  />
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
+      {saveError && <ErrorNote key="save" className="file-viewer-error" error={saveError} />}
+      </FloatingBanners>
       {wordCount && (
         <div className="file-viewer-tex-wordcount" role="status">
           <span className="file-viewer-tex-wordcount-main">
@@ -1472,6 +1351,148 @@ export function TexView({
           />
         )}
       </div>
+      {/* The build's result cards sit under the editor, not over it: the
+          editor gives up room at its bottom, so a compile never moves the
+          text on screen, and no line ends up hidden under a card. */}
+      {compileError && (
+        <div key="errors" className="file-viewer-tex-error-card" role="alert">
+          <div className="file-viewer-tex-error-head">
+            <span className="file-viewer-tex-error-icon" aria-hidden="true"><WarningIcon /></span>
+            <span className="file-viewer-tex-error-title">
+              {t("fileViewer.compileErrorTitle")}
+            </span>
+            {errors.length > 0 && (
+              <span className="file-viewer-tex-error-count">{errors.length}</span>
+            )}
+            {/* Copies every row, not the ones the card's 40%-max-height shows. */}
+            <TexCopyButton
+              className="file-viewer-tex-copy file-viewer-tex-copy-head"
+              label={t("fileViewer.copyAllErrors")}
+              text={
+                errors.length > 0
+                  ? errors
+                      .map((err) => texDiagnosticText(err.message, err.file, err.line))
+                      .join("\n")
+                  : compileError
+              }
+            />
+          </div>
+          {/* The terse summary line only when no structured errors were parsed —
+              otherwise it just repeats the first list row below. */}
+          {errors.length > 0 ? (
+            <ul className="file-viewer-tex-errors">
+              {errors.map((err, i) => (
+                <li key={`${err.file}:${err.line}:${i}`}>
+                  <button
+                    className="file-viewer-tex-error-jump"
+                    title={t("fileViewer.jumpToLocation", { location: `${err.file}:${err.line}` })}
+                    onClick={() =>
+                      jumpToError(
+                        resolveTexErrorPath(rootDir, err.file),
+                        err.line,
+                        1,
+                      )
+                    }
+                  >
+                    <span className="file-viewer-tex-error-loc">
+                      {basename(err.file)}:{err.line}
+                    </span>
+                    <span className="file-viewer-tex-error-msg">{err.message}</span>
+                  </button>
+                  <TexCopyButton
+                    label={t("fileViewer.copyError")}
+                    text={texDiagnosticText(err.message, err.file, err.line)}
+                  />
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="file-viewer-tex-log-line">{compileError}</div>
+          )}
+          {log && (
+            <div className="file-viewer-tex-log-actions">
+              <button
+                className="file-viewer-tex-log-toggle"
+                onClick={() => setShowLog((s) => !s)}
+              >
+                {showLog ? t("fileViewer.hideLog") : t("fileViewer.showFullLog")}
+              </button>
+              {/* The whole log, expanded or not: the point of copying it is to
+                  hand it to someone who will read it elsewhere. */}
+              <TexCopyButton label={t("fileViewer.copyLog")} text={log} />
+              {/* One pill for the whole copy affordance — the row buttons are
+                  the same control and would only repeat it. */}
+              <UntestedTag id="fileViewerPane.8" />
+            </div>
+          )}
+          {showLog && log && <pre className="file-viewer-tex-log">{log}</pre>}
+        </div>
+      )}
+      {warnings.length > 0 && (
+        <div key="warnings" className="file-viewer-tex-warn-card" role="status">
+          {/* The copy sits BESIDE the fold toggle, not inside it: the head is
+              itself a button, and it copies every warning even while the card
+              is folded shut. */}
+          <div className="file-viewer-tex-warn-headrow">
+            <button
+              className="file-viewer-tex-warn-head"
+              onClick={() => setShowWarnings((v) => !v)}
+              aria-expanded={showWarnings}
+            >
+              <span className="file-viewer-tex-warn-icon" aria-hidden="true">⚑</span>
+              <span className="file-viewer-tex-warn-title">{t("fileViewer.warningsTitle")}</span>
+              <span className="file-viewer-tex-warn-count">{warnings.length}</span>
+              <span className="file-viewer-tex-warn-caret" aria-hidden="true">
+                {showWarnings ? "▾" : "▸"}
+              </span>
+            </button>
+            <TexCopyButton
+              className="file-viewer-tex-copy file-viewer-tex-copy-head"
+              label={t("fileViewer.copyAllWarnings")}
+              text={warnings
+                .map((w) => texDiagnosticText(w.message, w.file ?? rootName, w.line))
+                .join("\n")}
+            />
+          </div>
+          {showWarnings && (
+            <ul className="file-viewer-tex-warns">
+              {warnings.map((w, i) => (
+                <li key={`${w.file ?? ""}:${w.line ?? ""}:${i}`} className={`is-${w.kind}`}>
+                  {/* A warning carries a line but often no file: only TeX's own
+                      `(file … )` nesting names one, so a warning it could not
+                      place falls back to the built root rather than guessing. */}
+                  <button
+                    className="file-viewer-tex-warn-jump"
+                    disabled={!w.line}
+                    title={
+                      w.line
+                        ? t("fileViewer.jumpToLocation", {
+                            location: `${w.file ?? rootName}:${w.line}`,
+                          })
+                        : undefined
+                    }
+                    onClick={() =>
+                      w.line &&
+                      jumpToError(resolveTexErrorPath(rootDir, w.file ?? root), w.line, 1)
+                    }
+                  >
+                    <span className="file-viewer-tex-warn-loc">
+                      {w.line
+                        ? `${basename(w.file ?? rootName)}:${w.line}`
+                        : t("fileViewer.warningNoLocation")}
+                    </span>
+                    <span className="file-viewer-tex-warn-msg">{w.message}</span>
+                  </button>
+                  <TexCopyButton
+                    label={t("fileViewer.copyWarning")}
+                    text={texDiagnosticText(w.message, w.file ?? rootName, w.line)}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
     </div>
   );
 }

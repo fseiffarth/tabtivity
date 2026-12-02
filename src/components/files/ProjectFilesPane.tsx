@@ -960,6 +960,12 @@ export function ProjectFilesPane({
   const { confirmAction, dialogs } = useDialogs();
   const [replaceBusy, setReplaceBusy] = useState(false);
   const [replaceError, setReplaceError] = useState<string | null>(null);
+  // The stuck strip floats over the tree's top rows, so it can be put away;
+  // it comes back when what it says changes.
+  const stuckSignature = lockstepStuck
+    ? `${lockstep?.detail ?? ""}\n${(untrackedBlock?.paths ?? []).join("\n")}\n${replaceError ?? ""}`
+    : "";
+  const [stuckDismissed, setStuckDismissed] = useState("");
   const replaceUntracked = async () => {
     if (!projectId || !untrackedBlock) return;
     setReplaceBusy(true);
@@ -1032,6 +1038,70 @@ export function ProjectFilesPane({
     }
   }
 
+  // The lockstep and whole-tree transfer notices come and go on their own (a
+  // poll, a transfer ending): over a mounted tree they float over its rows.
+  const treeShown =
+    mountTree && !activeBox && !(isRemoteProject && (source === "remote" || pinned) && remoteBlocked);
+  const paneNotices = [
+    !compact && !activeBox && isRemoteProject && projectId && !remoteBlocked && lockstepStuck
+      && stuckDismissed !== stuckSignature && (
+      <div key="stuck" className="project-files-sync-result project-files-sync-result--bad" role="status">
+        <span>
+          {untrackedBlock
+            ? t("projectFilesPane.lockstepStuckUntracked", {
+                detail: lockstep?.detail ?? "—",
+                side: t(
+                  untrackedBlock.onHost
+                    ? "gitHistory.authorityRemoteHost"
+                    : "gitHistory.authorityLocalMirror",
+                ),
+              })
+            : t("projectFilesPane.lockstepStuck", { detail: lockstep?.detail ?? "—" })}{" "}
+          <UntestedTag id="projectFilesPane.lockstepNotes" />
+          {replaceError && (
+            <>
+              {" "}
+              {replaceError}
+            </>
+          )}
+        </span>
+        {untrackedBlock && (
+          <button className="toolbar-btn" onClick={() => void replaceUntracked()} disabled={replaceBusy}>
+            {t("gitHistory.replaceUntracked", { count: untrackedBlock.paths.length })}{" "}
+            <UntestedTag id="gitHistory.replaceUntracked" />
+          </button>
+        )}
+        <button
+          className="file-tree-up"
+          onClick={() => setStuckDismissed(stuckSignature)}
+          title={t("common.close")}
+          aria-label={t("common.close")}
+        >
+          <CloseIcon />
+        </button>
+      </div>
+    ),
+    // The outcome of the last whole-tree transfer. Dismissible, and it stays
+    // until dismissed or superseded: a push that ends in one second must not
+    // report itself in a toast the user is not looking at yet.
+    !compact && !activeBox && isRemoteProject && projectId && syncResult && (
+      <div
+        key="result"
+        className={`project-files-sync-result${syncResult.bad ? " project-files-sync-result--bad" : ""}`}
+        role="status"
+      >
+        <span>{syncResult.text}</span>
+        <button
+          className="file-tree-up"
+          onClick={() => setSyncResult(null)}
+          title={t("common.close")}
+          aria-label={t("common.close")}
+        >
+          <CloseIcon />
+        </button>
+      </div>
+    ),
+  ];
   return (
     <>
       {dialogs}
@@ -1127,54 +1197,9 @@ export function ProjectFilesPane({
       {/* Lockstep is the transport for every git-tracked file here, and it is not
           in step: until that is resolved (Git view), committed files reach the
           other side by no route at all — Sync all and Auto-sync never carry them. */}
-      {!compact && !activeBox && isRemoteProject && projectId && !remoteBlocked && lockstepStuck && (
-        <div className="project-files-sync-result project-files-sync-result--bad" role="status">
-          <span>
-            {untrackedBlock
-              ? t("projectFilesPane.lockstepStuckUntracked", {
-                  detail: lockstep?.detail ?? "—",
-                  side: t(
-                    untrackedBlock.onHost
-                      ? "gitHistory.authorityRemoteHost"
-                      : "gitHistory.authorityLocalMirror",
-                  ),
-                })
-              : t("projectFilesPane.lockstepStuck", { detail: lockstep?.detail ?? "—" })}{" "}
-            <UntestedTag id="projectFilesPane.lockstepNotes" />
-            {replaceError && (
-              <>
-                {" "}
-                {replaceError}
-              </>
-            )}
-          </span>
-          {untrackedBlock && (
-            <button className="toolbar-btn" onClick={() => void replaceUntracked()} disabled={replaceBusy}>
-              {t("gitHistory.replaceUntracked", { count: untrackedBlock.paths.length })}{" "}
-              <UntestedTag id="gitHistory.replaceUntracked" />
-            </button>
-          )}
-        </div>
-      )}
-      {/* The outcome of the last whole-tree transfer. Dismissible, and it stays
-          until dismissed or superseded: a push that ends in one second must not
-          report itself in a toast the user is not looking at yet. */}
-      {!compact && !activeBox && isRemoteProject && projectId && syncResult && (
-        <div
-          className={`project-files-sync-result${syncResult.bad ? " project-files-sync-result--bad" : ""}`}
-          role="status"
-        >
-          <span>{syncResult.text}</span>
-          <button
-            className="file-tree-up"
-            onClick={() => setSyncResult(null)}
-            title={t("common.close")}
-            aria-label={t("common.close")}
-          >
-            <CloseIcon />
-          </button>
-        </div>
-      )}
+      {/* With the tree on screen the notices float over its rows (FileTree's
+          `notices`); without one there is nothing under them to move. */}
+      {!treeShown && paneNotices}
       {/* The actions' own row, where no single tree carries them in its
           toolbar: a box (one row of actions over all its sections) and a
           remote source whose tree is not mounted while disconnected. */}
@@ -1404,6 +1429,7 @@ export function ProjectFilesPane({
                 refreshNonce={refreshNonce}
                 toolbarEnd={toolbarActions}
                 takeReveals={takeReveals}
+                notices={paneNotices}
               />
             );
           })()

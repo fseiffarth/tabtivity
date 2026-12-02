@@ -64,6 +64,7 @@ import { ProjectHoverCard, useProjectHoverCard } from "../projects/ProjectHoverC
 import { IdeHeaderButton } from "../projects/IdeMenuItems";
 import { useRemoteMachinesStore } from "../../stores/remote/remoteMachines";
 import { UntestedTag } from "../common/UntestedTag";
+import { FloatingBanners } from "../common/FloatingBanners";
 import { SyncHostOnlyFiles } from "./SyncHostOnlyFiles";
 import { AgentSchedulesView } from "../agents/AgentSchedulesView";
 import { CliOverviewView } from "../agents/CliOverviewView";
@@ -2241,8 +2242,11 @@ export function ProjectFilesView({
           repo included. So the warning is raised wherever the user is (every
           view, not just Jobs), states the two actions that answer it, and is
           dismissible only until the number changes. */}
+      {/* It floats over the view's top edge: a poll's new number must not move
+          the rows (or the text) of whichever view is open. */}
+      <FloatingBanners align="stretch">
       {warnExpiry && projectWs && (
-        <div className={`hpc-expiry-banner tone-${expiryTone(projectWs)}`}>
+        <div key="expiry" className={`hpc-expiry-banner tone-${expiryTone(projectWs)}`}>
           <span>
             {t("projectFilesView.expiryPre")} <strong>{projectWs.id}</strong> — {remainingLabel(projectWs)}.{" "}
             {t("projectFilesView.expiryPost")}
@@ -2264,6 +2268,7 @@ export function ProjectFilesView({
           </div>
         </div>
       )}
+      </FloatingBanners>
 
       {view === "git" && (
         <>

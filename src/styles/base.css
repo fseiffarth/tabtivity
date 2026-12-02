@@ -534,3 +534,44 @@ body {
 
 /* ── Activity calendar color levels (shared across themes) ──────────── */
 /* Override per-theme below where contrast requires it. */
+
+/* ── Floating banners (common/FloatingBanners.tsx) ─────────────────────
+   A notice that comes and goes while the user works floats over the edge of
+   the content from a zero-height anchor, so it never moves the text, list or
+   page under the cursor. The item is opaque (a banner's own tint may be
+   translucent; the text under it must not show through). The doubled class
+   outranks a banner's own border-bottom/margin wherever its file loads. */
+.float-banners {
+  position: relative;
+  flex: 0 0 0;
+  height: 0;
+  min-height: 0;
+  z-index: 7;
+}
+.float-banners-stack {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  pointer-events: none;
+}
+.float-banners--top > .float-banners-stack { top: 6px; }
+.float-banners--bottom > .float-banners-stack { bottom: 6px; }
+.float-banners--stretch > .float-banners-stack { align-items: stretch; }
+.float-banners .float-banners-item {
+  pointer-events: auto;
+  max-width: 100%;
+  overflow: hidden;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-2);
+}
+.float-banners .float-banners-item:empty { display: none; }
+.float-banners .float-banners-item > * {
+  margin: 0;
+  border-bottom: 0;
+}

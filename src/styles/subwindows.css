@@ -3589,6 +3589,26 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
   padding: 6px 18px;
 }
 .terminal-reader-agent-dock:empty { display: none; }
+/* The dock floats over the chat's bottom edge from this zero-height anchor, so
+   it coming and going with every turn never resizes the chat's scroller; the
+   turns keep its height free at their end, so the newest line is never under
+   it once scrolled to the bottom. The fill is the Reader's own. */
+.terminal-reader-agent-dock-anchor {
+  position: relative;
+  flex: none;
+  height: 0;
+  z-index: 3;
+}
+.terminal-reader-agent-dock-anchor > .terminal-reader-agent-dock {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: color-mix(in srgb, var(--text-primary) 4%, var(--bg-main));
+}
+.terminal-reader:has(> .terminal-reader-agent-dock-anchor) .terminal-reader-turns {
+  padding-bottom: 54px;
+}
 /* The stream's working row, minus its stream-only layout. It keeps its width
    while there is room; in a narrow pane its words ellipsise (the facts first)
    so the pills keep at least the share `.terminal-reader-agents` asks for,
@@ -4628,7 +4648,7 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
 .terminal-reader.card-composer .terminal-reader-mic { right: 42px; bottom: 12px; }
 .terminal-reader-error {
   flex: none;
-  padding: 0 14px var(--space-2);
+  padding: 4px 12px;
   font-size: var(--text-sm);
   color: var(--danger);
   background: var(--bg-panel);
@@ -4636,7 +4656,7 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
 /* A message held in the composer while the agent's question is open. */
 .terminal-reader-waiting {
   flex: none;
-  padding: 0 14px var(--space-2);
+  padding: 4px 12px;
   font-size: var(--text-sm);
   color: var(--text-muted);
   background: var(--bg-panel);

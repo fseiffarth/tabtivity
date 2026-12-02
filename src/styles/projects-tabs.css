@@ -4603,6 +4603,7 @@ html:not(.show-untested-tags) .untested-tag {
 /* The chart's error line and its Dismiss: `.mail-error-strip`'s row layout. */
 .agent-prompt-chart-error { display: flex; align-items: center; gap: 10px; }
 .agent-prompt-chart-error > span { flex: 1; word-break: break-word; }
+.float-banners-item > .agent-prompt-chart-error { padding: 5px 10px; }
 
 .agent-prompt-card {
   position: relative;

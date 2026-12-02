@@ -59,6 +59,7 @@ import { ReaderSelectionMenu } from "./ReaderSelectionMenu";
 import { TerminalReaderFacts } from "./TerminalReaderFacts";
 import { ReaderDockStatus } from "./ReaderDockStatus";
 import { ReaderSubagentDock } from "./ReaderSubagentDock";
+import { FloatingBanners } from "../common/FloatingBanners";
 import type { DockAgent } from "../../lib/agents/subagentDock";
 import { STATUS_AGENTS, type ReaderPanel } from "./TerminalReaderStatus";
 import { CONTEXT_AGENTS } from "./TerminalReaderContext";
@@ -1551,6 +1552,21 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
     extra={voice.button ? voiceLoop.chips : null}
   />;
   return <>
+    {/* Float over the composer's top edge: a question arriving or a send
+        failing must not move the field the user is typing in. */}
+    <FloatingBanners placement="bottom">
+      {holding && !sendError && (
+        <div key="waiting" className="terminal-reader-waiting" role="status">
+          {t("terminal.reader.waitsForQuestion")} <UntestedTag id="terminal.reader.waitsForQuestion" />
+        </div>
+      )}
+      {sendError && !(actionSlot && !visible) && (
+        <div key="error" className="terminal-reader-error" role="alert">
+          {sendError}
+          {sendError === t("terminal.reader.takenBack") && <UntestedTag id="terminal.reader.takenBack" />}
+        </div>
+      )}
+    </FloatingBanners>
     <div className="terminal-reader-composer">
       {slashMenu.length > 0 && <ReaderSlashMenu suggestions={slashMenu} at={slashAt} onPick={pickSlash} onForget={forgetSlash} />}
       {chipSlot ? createPortal(chips, chipSlot) : chips}
@@ -1617,17 +1633,8 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
       {assistantChat && <UntestedTag id="assistant.clear" />}
       {steerOpen !== null && <UntestedTag id="steering.promptComposer" />}
     </div>
-    {holding && !sendError && (
-      <div className="terminal-reader-waiting" role="status">
-        {t("terminal.reader.waitsForQuestion")} <UntestedTag id="terminal.reader.waitsForQuestion" />
-      </div>
-    )}
-    {sendError && (actionSlot && !visible
-      ? createPortal(<span className="reader-toolbar-error" role="alert">{sendError}</span>, actionSlot)
-      : <div className="terminal-reader-error" role="alert">
-        {sendError}
-        {sendError === t("terminal.reader.takenBack") && <UntestedTag id="terminal.reader.takenBack" />}
-      </div>)}
+    {sendError && actionSlot && !visible
+      && createPortal(<span className="reader-toolbar-error" role="alert">{sendError}</span>, actionSlot)}
   </>;
 }
 
@@ -3543,8 +3550,10 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       {/* Pinned under the chat, outside its scroller: the working row and the
           subagents at work (`ReaderSubagentDock`). Over Chat only: under
           Diffs or Data the dock status line and the top bar's menus stand
-          for it. */}
-      {!panelShown && <ReaderSubagentDock
+          for it. It floats over the chat's bottom edge from a zero-height
+          anchor (the turns keep room for it at their end), so a turn starting
+          or ending never shrinks the chat and moves what the user reads. */}
+      {!panelShown && <div className="terminal-reader-agent-dock-anchor"><ReaderSubagentDock
         working={openStep ? !browsed && subagentWorking && (
           <div className="terminal-reader-working terminal-reader-agent-dock-working" role="status">
             <span className="terminal-reader-working-dots" aria-hidden="true"><i /><i /><i /></span>
@@ -3581,7 +3590,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
         onPick={pickDocked}
         onEarlier={showEarlier}
         main={openStep ? { label: upName, title: backLabel, onUp: subagentUp } : undefined}
-      />}
+      /></div>}
       {/* Diffs or Data in place of the chat, which `.panel-open` hides without
           unmounting it: inside the Reader, so the composer under them is the
           same one. Beside the stream, never in it: none of the chat's

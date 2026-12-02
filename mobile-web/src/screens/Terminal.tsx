@@ -728,6 +728,19 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const project = bare ? undefined : projectOfTab;
   const host = useRef<HTMLDivElement>(null);
   const wideHint = useRef<HTMLDivElement>(null);
+  // The floating notices' height, published on the view as
+  // `--float-notices-h`: the chat keeps that much room at its end and the
+  // jump button rides above them, so a notice never hides the newest line.
+  const floatObserver = useRef<ResizeObserver | null>(null);
+  const floatNotices = useCallback((el: HTMLDivElement | null) => {
+    floatObserver.current?.disconnect();
+    floatObserver.current = null;
+    const body = el?.parentElement;
+    if (!el || !body || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => body.style.setProperty("--float-notices-h", `${el.offsetHeight}px`));
+    observer.observe(el);
+    floatObserver.current = observer;
+  }, []);
   const readableHost = useRef<HTMLElement>(null);
   /** The latest `back`, for the swipe listener that outlives a render. */
   const backRef = useRef(back);
@@ -3151,15 +3164,70 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
         </div>}
         {!atBottom && <button className="readable-jump" onClick={jumpToLatest}>{t("mobile.focus.jumpLatest")}</button>}
       </>}
+      {/* What arrives on its own (the link ending, a refused send, a sign-in
+          the agent asks for, a markup question) floats over the view's bottom
+          edge instead of taking rows from it, so the chat under the reader's
+          eyes never moves; the chat keeps that much room at its end
+          (`--float-notices-h`), so its newest line can still be scrolled clear. */}
+      <div ref={floatNotices} className="float-notices">
+        {stoppedReason && <div className="voice-feedback error" role="alert">{stoppedReason}{isUntested("mobile.link.failureText") && <em> · {t("mobile.focus.untested")}</em>}</div>}
+        {sendFailed && !stoppedReason && <div className="voice-feedback error" role="alert">{t("mobile.composer.notDelivered")}</div>}
+        {(aiOff || aiOffAt > 0) && <div className="voice-feedback error" role="alert">{t("mobile.aiOff")}{isUntested("mobile.aiOff") && <em> · {t("mobile.focus.untested")}</em>}</div>}
+        {uploads.map((upload) => upload.failure && <div key={upload.id} className="inbox-upload error" role="alert"><strong>{upload.name}</strong><span>{t(upload.failure)}</span><button onClick={() => dismissUpload(upload.id)} aria-label={t("mobile.sendToDesktop.dismiss", { name: upload.name })}><CloseIcon size="1em" /></button></div>)}
+        {signIn && !signInSheet && signIn.url !== hiddenSignIn && <div className="sign-in-notice" role="status">
+          <span>{t("mobile.signIn.banner", { agent: agentLabel })}</span>
+          <button className="primary" onClick={() => setSignInSheet(true)} aria-haspopup="dialog">{t("mobile.signIn.open")}</button>
+          <button className="sign-in-hide" onClick={() => setHiddenSignIn(signIn.url)} aria-label={t("mobile.signIn.hide")} title={t("mobile.signIn.hide")}><CloseIcon size="1em" /></button>
+        </div>}
+        {hiddenLink && !signIn && !signInSheet && hiddenSignIn !== HIDDEN_LINK && <div className="sign-in-notice" role="status">
+          <span>
+            {linkMissing ? t("mobile.signIn.noLink", { agent: agentLabel }) : t("mobile.signIn.onDesktop", { agent: agentLabel })}
+            {isUntested("mobile.signIn.hiddenLink") && <> · <em>{t("mobile.focus.untested")}</em></>}
+          </span>
+          <button className="primary" onClick={askForLink} disabled={!connected || linkAsking}>{linkAsking ? t("mobile.signIn.gettingLink") : t("mobile.signIn.getLink")}</button>
+          <button className="sign-in-hide" onClick={() => setHiddenSignIn(HIDDEN_LINK)} aria-label={t("mobile.signIn.hide")} title={t("mobile.signIn.hide")}><CloseIcon size="1em" /></button>
+        </div>}
+        {signedOut && signInWay && !signInSheet && !signedOutHidden && <div className="sign-in-notice" role="status">
+          <span>
+            {t("mobile.signIn.signedOutBanner", { agent: agentLabel })}
+            {isUntested("mobile.signIn.tab") && <> · <em>{t("mobile.focus.untested")}</em></>}
+          </span>
+          <button className="primary" onClick={signInWay.start} disabled={openingSignIn}>{openingSignIn ? t("mobile.signIn.opening") : t("mobile.signIn.open")}</button>
+          <button className="sign-in-hide" onClick={() => setSignedOutHidden(true)} aria-label={t("mobile.signIn.hide")} title={t("mobile.signIn.hide")}><CloseIcon size="1em" /></button>
+        </div>}
+        {view === "focus" && markupAsk && <div className="sign-in-notice markup-ask-notice" role="status">
+          <span>
+            {!markupAsk.file_name ? t("mobile.markup.questions.bannerAny")
+              : markupAskFile || markupAskRow ? t("mobile.markup.questions.banner", { file: markupAsk.file_name })
+                : t("mobile.markup.questions.bannerElsewhere", { file: markupAsk.file_name })}
+            {isUntested("mobile.markup.questions") && <> · <em>{t("mobile.focus.untested")}</em></>}
+          </span>
+          {markupAskFile && <button className="primary" onClick={() => setOutboxOpen(markupAskFile)}>{t("mobile.markup.questions.bannerOpen")}</button>}
+          {markupAskRow && <button className="primary" onClick={() => openAskedRow(markupAskRow)}>{t("mobile.markup.questions.bannerOpen")}</button>}
+        </div>}
+        {markupAway !== null && <div className="sign-in-notice markup-away-notice" role="status">
+          <span>
+            {t("mobile.markup.awayBanner", { file: markupAway })}
+            {isUntested("mobile.markup.chatLink") && <> · <em>{t("mobile.focus.untested")}</em></>}
+          </span>
+          <button className="primary" onClick={() => setMarkupAway(null)}>{t("mobile.markup.awayBack")}</button>
+        </div>}
+        {signInError && !signInSheet && <div className="inbox-upload error" role="alert"><strong>{t("mobile.signIn.open")}</strong><span>{signInError}</span><button onClick={() => setSignInError("")} aria-label={t("mobile.signIn.hide")}><CloseIcon size="1em" /></button></div>}
+        {/* How the local model thinks the draft goes on: a tap appends it.
+            Pointer-down is held back so the keyboard stays up. It floats with
+            the notices, nearest the composer: it comes and goes as the reader
+            types, and must not take rows from the chat each time. */}
+        {completionShown && <button className="composer-complete" onPointerDown={(event) => event.preventDefault()} onClick={() => setDraft(draft + completion.text)} aria-label={t("mobile.composer.completeTake", { text: completionShown })} title={completion.model ? t("terminal.reader.suggestionByModel", { model: completion.model }) : undefined}>
+          <span className="composer-complete-text">… {completionShown}</span>
+          {isUntested("agents.promptAutocomplete") && <em>{t("mobile.focus.untested")}</em>}
+        </button>}
+      </div>
     </div>
     <div className="terminal-controls">
       {tab.kind === "agent" && navLine && voiceStrip(navLine, navUntested, navUntested)}
       {/* The hands-free status line carries no untested mark; its button does. */}
       {tab.kind === "agent" && !navLine && handsFreeLine && voiceStrip(handsFreeLine, isUntested("mobile.voice.handsFree"), false)}
       {tab.kind === "agent" && !navLine && !handsFreeLine && voiceLine && <div className={voiceProblem ? "voice-feedback error" : "voice-feedback"} role={voiceProblem ? "alert" : "status"} aria-live="polite">{voiceLine}{listening && !voiceProblem && !voicePreview && (isUntested("mobile.voice.keepListening") || isUntested("mobile.voice.spokenSend") || isUntested("mobile.voice.draftEdits") || (tabbyLine !== "" && isUntested("mobile.voice.tabbyStart"))) && <em>{t("mobile.focus.untested")}</em>}</div>}
-      {stoppedReason && <div className="voice-feedback error" role="alert">{stoppedReason}{isUntested("mobile.link.failureText") && <em> · {t("mobile.focus.untested")}</em>}</div>}
-      {sendFailed && !stoppedReason && <div className="voice-feedback error" role="alert">{t("mobile.composer.notDelivered")}</div>}
-      {(aiOff || aiOffAt > 0) && <div className="voice-feedback error" role="alert">{t("mobile.aiOff")}{isUntested("mobile.aiOff") && <em> · {t("mobile.focus.untested")}</em>}</div>}
       {undoNote && <div className="voice-feedback" role="status">{t(undoNote)}</div>}
       {(subagentNote || (subagentTarget && subagentSending)) && <div className={subagentNote ? "voice-feedback error" : "voice-feedback"} role={subagentNote ? "alert" : "status"}>{t(subagentNote || "mobile.subagent.sending")}{isUntested("mobile.subagent.input") && <em> · {t("mobile.focus.untested")}</em>}</div>}
       {queueNote && <div className="voice-feedback error" role="alert">{t(queueNote)}</div>}
@@ -3171,7 +3239,6 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       {clearQueued && <div className="voice-feedback" role="status">{t("mobile.composer.clearQueued")}{isUntested("mobile.composer.clearQueued") && <> · <em>{t("mobile.focus.untested")}</em></>}</div>}
       {clearRefused && liveBusy && <div className="voice-feedback" role="status">{t("mobile.composer.clearBusy")}{isUntested("mobile.composer.clearBusy") && <> · <em>{t("mobile.focus.untested")}</em></>}</div>}
       {lastSent && !sessionFocus && <div className="last-sent"><span>{t("mobile.composer.lastSent")}</span><p>{lastSent}</p></div>}
-      {uploads.map((upload) => upload.failure && <div key={upload.id} className="inbox-upload error" role="alert"><strong>{upload.name}</strong><span>{t(upload.failure)}</span><button onClick={() => dismissUpload(upload.id)} aria-label={t("mobile.sendToDesktop.dismiss", { name: upload.name })}><CloseIcon size="1em" /></button></div>)}
       {/* What goes with the next message, as pictures beside the draft —
           never as `@` text in it (`withAttachments` adds the references on
           Send). */}
@@ -3191,45 +3258,6 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
           {(isUntested("mobile.composer.attachHeld") || isUntested("mobile.composer.thumbnails") || isUntested("mobile.composer.holdToView")) && <> · <em>{t("mobile.focus.untested")}</em></>}
         </small>
       </div>}
-      {signIn && !signInSheet && signIn.url !== hiddenSignIn && <div className="sign-in-notice" role="status">
-        <span>{t("mobile.signIn.banner", { agent: agentLabel })}</span>
-        <button className="primary" onClick={() => setSignInSheet(true)} aria-haspopup="dialog">{t("mobile.signIn.open")}</button>
-        <button className="sign-in-hide" onClick={() => setHiddenSignIn(signIn.url)} aria-label={t("mobile.signIn.hide")} title={t("mobile.signIn.hide")}><CloseIcon size="1em" /></button>
-      </div>}
-      {hiddenLink && !signIn && !signInSheet && hiddenSignIn !== HIDDEN_LINK && <div className="sign-in-notice" role="status">
-        <span>
-          {linkMissing ? t("mobile.signIn.noLink", { agent: agentLabel }) : t("mobile.signIn.onDesktop", { agent: agentLabel })}
-          {isUntested("mobile.signIn.hiddenLink") && <> · <em>{t("mobile.focus.untested")}</em></>}
-        </span>
-        <button className="primary" onClick={askForLink} disabled={!connected || linkAsking}>{linkAsking ? t("mobile.signIn.gettingLink") : t("mobile.signIn.getLink")}</button>
-        <button className="sign-in-hide" onClick={() => setHiddenSignIn(HIDDEN_LINK)} aria-label={t("mobile.signIn.hide")} title={t("mobile.signIn.hide")}><CloseIcon size="1em" /></button>
-      </div>}
-      {signedOut && signInWay && !signInSheet && !signedOutHidden && <div className="sign-in-notice" role="status">
-        <span>
-          {t("mobile.signIn.signedOutBanner", { agent: agentLabel })}
-          {isUntested("mobile.signIn.tab") && <> · <em>{t("mobile.focus.untested")}</em></>}
-        </span>
-        <button className="primary" onClick={signInWay.start} disabled={openingSignIn}>{openingSignIn ? t("mobile.signIn.opening") : t("mobile.signIn.open")}</button>
-        <button className="sign-in-hide" onClick={() => setSignedOutHidden(true)} aria-label={t("mobile.signIn.hide")} title={t("mobile.signIn.hide")}><CloseIcon size="1em" /></button>
-      </div>}
-      {view === "focus" && markupAsk && <div className="sign-in-notice markup-ask-notice" role="status">
-        <span>
-          {!markupAsk.file_name ? t("mobile.markup.questions.bannerAny")
-            : markupAskFile || markupAskRow ? t("mobile.markup.questions.banner", { file: markupAsk.file_name })
-              : t("mobile.markup.questions.bannerElsewhere", { file: markupAsk.file_name })}
-          {isUntested("mobile.markup.questions") && <> · <em>{t("mobile.focus.untested")}</em></>}
-        </span>
-        {markupAskFile && <button className="primary" onClick={() => setOutboxOpen(markupAskFile)}>{t("mobile.markup.questions.bannerOpen")}</button>}
-        {markupAskRow && <button className="primary" onClick={() => openAskedRow(markupAskRow)}>{t("mobile.markup.questions.bannerOpen")}</button>}
-      </div>}
-      {markupAway !== null && <div className="sign-in-notice markup-away-notice" role="status">
-        <span>
-          {t("mobile.markup.awayBanner", { file: markupAway })}
-          {isUntested("mobile.markup.chatLink") && <> · <em>{t("mobile.focus.untested")}</em></>}
-        </span>
-        <button className="primary" onClick={() => setMarkupAway(null)}>{t("mobile.markup.awayBack")}</button>
-      </div>}
-      {signInError && !signInSheet && <div className="inbox-upload error" role="alert"><strong>{t("mobile.signIn.open")}</strong><span>{signInError}</span><button onClick={() => setSignInError("")} aria-label={t("mobile.signIn.hide")}><CloseIcon size="1em" /></button></div>}
       {/* No facts row in a Tabby chat: its head's model dropdown says enough
           (the desktop's Tabby view draws none either). */}
       {!bare && (tab.kind === "agent" || status?.branch || contextLeft || shownLimits.session || shownLimits.week) && <div className="session-facts">
@@ -3285,12 +3313,6 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
             {suggestion.used && <button className="slash-forget" onPointerDown={(event) => event.preventDefault()} onClick={() => forgetSlash(suggestion.line)} aria-label={t("mobile.slash.forget", { command: suggestion.line })} title={t("mobile.slash.forget", { command: suggestion.line })}><CloseIcon size="1em" /></button>}
           </div>)}
         </div>}
-        {/* How the local model thinks the draft goes on: a tap appends it.
-            Pointer-down is held back so the keyboard stays up. */}
-        {completionShown && <button className="composer-complete" onPointerDown={(event) => event.preventDefault()} onClick={() => setDraft(draft + completion.text)} aria-label={t("mobile.composer.completeTake", { text: completionShown })} title={completion.model ? t("terminal.reader.suggestionByModel", { model: completion.model }) : undefined}>
-          <span className="composer-complete-text">… {completionShown}</span>
-          {isUntested("agents.promptAutocomplete") && <em>{t("mobile.focus.untested")}</em>}
-        </button>}
         {/* An untouched suggestion reads greyed in the field itself, as the
             CLI dims it; the first edit makes it the reader's own text. */}
         <div className="composer-field">

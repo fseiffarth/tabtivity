@@ -80,6 +80,7 @@ import {
 } from "../../../lib/viewers/pdfMarkup";
 import { isDetachedWindow } from "../../../stores/detachedContext";
 import { useSettingsStore } from "../../../stores/settings";
+import { FloatingBanners } from "../../common/FloatingBanners";
 import { PageStrip } from "../../common/PageStrip";
 import { PrinterIcon } from "../../common/PrinterIcon";
 import { UntestedTag } from "../../common/UntestedTag";
@@ -2463,11 +2464,15 @@ function PdfCanvas({
           <button onClick={() => setConfirmFlatten(false)}>{t("common.cancel")}</button>
         </div>
       )}
+      {/* A disk poll, a reverse search or a failed action leaves these while
+          the reader reads: they float over the page's top edge instead of
+          moving the page. */}
+      <FloatingBanners>
       {staleOnDisk && (
         // The file changed underneath our unsaved edits. Reloading would throw them
         // away and saving would overwrite the newer file, so neither happens on its
         // own — the reader picks.
-        <div className="file-viewer-banner" role="alert">
+        <div key="stale" className="file-viewer-banner" role="alert">
           <span>{t("pdfViewer.staleOnDiskMessage")}</span>
           <button
             onClick={() => {
@@ -2485,7 +2490,7 @@ function PdfCanvas({
         // from a build the source has since moved past. Names the edited files
         // on a stale map so the reader can tell "I forgot to recompile" from
         // "someone else's build".
-        <div className="file-viewer-banner" role="status">
+        <div key="sync" className="file-viewer-banner" role="status">
           <span>
             {t(
               syncNotice.opened
@@ -2517,11 +2522,12 @@ function PdfCanvas({
         </div>
       )}
       {editError && (
-        <div className="file-viewer-banner is-error" role="alert">
+        <div key="error" className="file-viewer-banner is-error" role="alert">
           <span>{editError}</span>
           <button onClick={() => setEditError(null)}>{t("pdfViewer.dismiss")}</button>
         </div>
       )}
+      </FloatingBanners>
       <div className="file-viewer-pdf-scroll-wrap">
         {outlineOpen && doc && (
           <OutlinePane

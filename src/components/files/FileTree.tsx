@@ -55,6 +55,7 @@ import { useProjectRemarksStore } from "../../stores/projectRemarks";
 import { FileTreeSearch } from "./FileTreeSearch";
 import { ContextMenuPortal } from "../common/ContextMenuPortal";
 import { UntestedTag } from "../common/UntestedTag";
+import { FloatingBanners } from "../common/FloatingBanners";
 import { SyncMirrorSkips } from "./SyncMirrorSkips";
 import { MenuShortcut } from "../common/MenuShortcut";
 import type { ChordDescriptor } from "../../lib/shortcuts/shortcuts";
@@ -217,6 +218,9 @@ interface Props {
    *  total on the left, actions on the right. Omitted by hosts that draw their
    *  actions elsewhere (a box's member roots, a bare tree). */
   toolbarEnd?: React.ReactNode;
+  /** The host's own notices (the Files pane's lockstep and transfer lines),
+   *  floated over the rows with the tree's own, under the toolbar. */
+  notices?: React.ReactNode;
   /** The side panel's tree: takes this project's pending reveal (an agent
    *  tab's Ctrl+click on a path link, `stores/sidePanelReveal`). */
   takeReveals?: boolean;
@@ -742,6 +746,7 @@ export function FileTree({
   sharedSearch,
   refreshNonce,
   toolbarEnd,
+  notices,
   takeReveals = false,
 }: Props) {
   const t = useT();
@@ -3177,14 +3182,20 @@ export function FileTree({
       )}
       </div>
       {loading && <SkeletonRows count={6} className="file-tree-skeleton" />}
-      {error && <ErrorNote className="file-tree-error" error={error} />}
+      {/* A failed poll, a transfer's result or a background push's skips float
+          over the rows' top edge: they come and go on their own, and must not
+          move the row the user is about to click. */}
+      <FloatingBanners align="stretch">
+      {notices}
+      {error && <ErrorNote key="error" className="file-tree-error" error={error} />}
       {!error && expectsRepo && gitStatusError && (
-        <ErrorNote className="file-tree-error" error={t("fileTree.gitStatusFailed", { error: gitStatusError })} />
+        <ErrorNote key="gitStatus" className="file-tree-error" error={t("fileTree.gitStatusFailed", { error: gitStatusError })} />
       )}
       {/* What the last transfer did — the success half, which nothing reported
           before. Same chrome as the whole-project row's result line. */}
       {syncNotice && (
         <div
+          key="notice"
           className={`project-files-sync-result${syncNotice.bad ? " project-files-sync-result--bad" : ""}`}
           role="status"
         >
@@ -3199,7 +3210,8 @@ export function FileTree({
           </button>
         </div>
       )}
-      {!hostPinned && <SyncMirrorSkips projectId={projectId ?? undefined} />}
+      {!hostPinned && <SyncMirrorSkips key="skips" projectId={projectId ?? undefined} />}
+      </FloatingBanners>
       {searching && (
         <FileTreeSearch
           projectDir={projectDir}

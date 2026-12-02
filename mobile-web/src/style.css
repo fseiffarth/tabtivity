@@ -994,7 +994,7 @@ body.terminal-open { min-height:0; overflow:hidden; }
 .alt-screen-notice strong { color:#e7e9f2; font-size:1rem; }
 .alt-screen-notice span { max-width:30ch; color:#9298aa; font-size:.85rem; line-height:1.5; }
 .alt-screen-notice button { margin-top:5px; }
-.readable-output { position:absolute; inset:0; overflow:auto; padding:12px 14px 46px; background:#0b0d13; overscroll-behavior:contain; scrollbar-color:#454b62 #0b0d13; scrollbar-width:thin; -webkit-overflow-scrolling:touch; }
+.readable-output { position:absolute; inset:0; overflow:auto; padding:12px 14px calc(46px + var(--float-notices-h, 0px)); background:#0b0d13; overscroll-behavior:contain; scrollbar-color:#454b62 #0b0d13; scrollbar-width:thin; -webkit-overflow-scrolling:touch; }
 .readable-output::-webkit-scrollbar { width:7px; }
 .readable-output::-webkit-scrollbar-track { background:#0b0d13; }
 .readable-output::-webkit-scrollbar-thumb { border-radius:0; background:#454b62; }
@@ -1302,8 +1302,16 @@ body.terminal-open { min-height:0; overflow:hidden; }
 .readable-pinned-prompt-text { display:-webkit-box; min-width:0; overflow:hidden; -webkit-box-orient:vertical; -webkit-line-clamp:2; white-space:pre-wrap; overflow-wrap:anywhere; }
 .readable-pinned-prompt .transcript-time { flex:0 0 auto; margin:0; align-self:flex-end; color:#a69fd4; }
 .readable-pinned-prompt em { flex:0 0 auto; color:#a99cf0; font-size:.68rem; font-style:normal; }
-.readable-jump { position:absolute; left:50%; bottom:12px; transform:translateX(-50%); padding:8px 14px; border:1px solid #4c5165; border-radius:999px; background:rgba(23,26,36,.94); color:#e7e9f2; font-size:.78rem; box-shadow:0 6px 18px rgba(0,0,0,.35); }
+.readable-jump { position:absolute; left:50%; bottom:calc(12px + var(--float-notices-h, 0px)); transform:translateX(-50%); padding:8px 14px; border:1px solid #4c5165; border-radius:999px; background:rgba(23,26,36,.94); color:#e7e9f2; font-size:.78rem; box-shadow:0 6px 18px rgba(0,0,0,.35); }
 .terminal-controls { min-height:0; overflow:auto; }
+/* Notices that arrive on their own float over the view's bottom edge (above
+   the composer) instead of taking rows from the chat: the chat never moves
+   under the reader. Terminal.tsx publishes their height as --float-notices-h,
+   which the chat keeps free at its end and the jump button rides above. */
+.float-notices { position:absolute; left:0; right:0; bottom:0; z-index:6; display:flex; flex-direction:column; padding-bottom:6px; pointer-events:none; }
+.float-notices:empty { display:none; }
+.float-notices > * { pointer-events:auto; box-shadow:0 6px 18px rgba(0,0,0,.35); }
+.float-notices > .composer-complete { width:auto; margin:6px 8px 0; }
 .last-sent { display:grid; grid-template-columns:auto minmax(0,1fr); gap:8px; align-items:start; margin:6px 8px 0; padding:8px 10px; background:#211d35; color:#dcd6ff; font-size:.78rem; }
 .last-sent span { color:#9e91e9; font-weight:750; text-transform:uppercase; letter-spacing:.06em; }
 .last-sent p { margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; unicode-bidi:plaintext; }

@@ -4842,3 +4842,7 @@ handle — it swallows the pointer before the card ever sees it. */
 .mail-agent-banner div {
   margin-top: 4px;
 }
+/* A line that does not apply right now, its room kept (see the composer). */
+.mail-agent-banner .mail-agent-banner-off {
+  visibility: hidden;
+}
