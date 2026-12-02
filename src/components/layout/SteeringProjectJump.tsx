@@ -8,9 +8,9 @@ import { PROJECT_JUMP_EVENT, type ProjectJumpDetail } from "../../lib/projects/p
 import { jumpStartRows, projectSearchRows, rowSwitches, searchPaths, searchRowId, searchRowName, type SearchRow } from "../../lib/projects/projectSearchRows";
 import { recentProjectIds, trackProjectRecency } from "../../lib/projects/projectRecency";
 import { boxColor } from "../../lib/theme/boxColor";
-import { useBoxesStore } from "../../stores/boxes";
+import { BOX_SCOPE_PREFIX, useBoxesStore } from "../../stores/boxes";
 import { useBoxSliceStore } from "../../stores/boxSlice";
-import { useKeyboardSteeringStore, type SteeringBaseLevel } from "../../stores/keyboardSteering";
+import { leaveSliceOnLanding, useKeyboardSteeringStore, type SteeringBaseLevel } from "../../stores/keyboardSteering";
 import { useProjectsStore } from "../../stores/projects";
 import { allGroups, useTabsStore } from "../../stores/tabs";
 
@@ -129,11 +129,20 @@ function JumpBox({ onClose }: { onClose: (switched: boolean, landed?: Promise<un
   }, [current, ring]);
 
   const pick = (row: SearchRow) => {
-    const switched = rowSwitches(row);
+    // Inside a box's own tab the "current" project is only the one the box
+    // was entered from: it is not on screen, and picking it must bring it up
+    // (as the strip's search does).
+    const inBox = useTabsStore.getState().scope.startsWith(BOX_SCOPE_PREFIX);
+    const switched = rowSwitches(row) || (row.kind === "project" && inBox);
     let landed: Promise<unknown> | undefined;
     if (row.kind === "all") landed = useBoxSliceStore.getState().leaveBox();
     else if (row.kind === "box") landed = useBoxSliceStore.getState().selectBox(row.box.id);
-    else if (switched) landed = useProjectsStore.getState().setActive(row.project.id);
+    else if (switched) {
+      // A project outside the box the strip shows leaves the box, rather
+      // than joining its strip as a guest.
+      leaveSliceOnLanding(row.project.id);
+      landed = useProjectsStore.getState().setActive(row.project.id);
+    }
     onClose(switched, landed);
   };
 

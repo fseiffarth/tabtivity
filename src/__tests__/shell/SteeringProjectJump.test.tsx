@@ -162,6 +162,41 @@ describe("steering project jump", () => {
     expect(steering()).toMatchObject({ active: true, level: "tabs" });
   });
 
+  it("a project outside the selected box leaves the box once it lands, a member keeps it", () => {
+    const boxes = [{ id: "lab", name: "Lab", position: 0, member_ids: ["alpha", "beta"] }] as unknown as ProjectBox[];
+    const projects = [
+      ...PROJECTS,
+      { id: "gamma", name: "Gamma", status: "active", position: 3, local_file: "/gamma/project.json" },
+    ] as unknown as ProjectEntry[];
+    const { setActive } = renderJump(projects, boxes);
+    setActive.mockImplementation(async (id: string) => useTabsStore.setState({ scope: id }));
+    act(() => {
+      useTabsStore.setState({ scope: "alpha" });
+      useBoxSliceStore.setState({ sliceBoxId: "lab" });
+    });
+
+    openJump();
+    typeQuery("beta");
+    key("Enter");
+    expect(useBoxSliceStore.getState().sliceBoxId).toBe("lab");
+
+    openJump();
+    typeQuery("gamma");
+    key("Enter");
+    expect(setActive).toHaveBeenLastCalledWith("gamma");
+    // Not a guest pill in the box's strip: the box is left.
+    expect(useBoxSliceStore.getState().sliceBoxId).toBeNull();
+  });
+
+  it("inside a box's own tab, picking the project it was entered from brings it up", () => {
+    const { setActive } = renderJump();
+    act(() => useTabsStore.setState({ scope: "box:lab" }));
+    openJump();
+    typeQuery("alpha");
+    key("Enter");
+    expect(setActive).toHaveBeenCalledWith("alpha");
+  });
+
   it("numbers the ring 1–9 then 0, and 0 opens the tenth", () => {
     const { setActive } = renderJump(MANY.slice(0, 10));
     openJump();

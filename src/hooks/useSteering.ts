@@ -34,6 +34,7 @@ import { reopenClosedAgentTab } from "../stores/agents/closedAgentTabs";
 import { useProjectsStore } from "../stores/projects";
 import { useSettingsStore } from "../stores/settings";
 import {
+  leaveSliceOnLanding,
   projectStations,
   useKeyboardSteeringStore,
   type SteeringHandoff,
@@ -997,6 +998,7 @@ export function useSteering({ surface, onTogglePanels, onSidePanel }: SteeringOp
     // for the jump — a tab here then brings this window forward too.
     const goToTab = (target: StatusTab, asker?: string) => {
       if (target.scope !== ROOT_SCOPE && steeringInRoot()) useRootOverlayStore.getState().close();
+      leaveSliceOnLanding(target.scope);
       const home = jumpToTab(target.scope, target.key);
       if (home && home !== MAIN_TAB_HOME) {
         sendSteer(detachedSteerEvent(home), { act: { kind: "tab", key: target.key } } satisfies DetachedSteerRequest);
