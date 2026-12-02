@@ -2243,7 +2243,9 @@ fn an_identical_untracked_script_on_the_host_never_blocks_its_commit() {
     std::fs::write(here.join("README.md"), b"r").unwrap();
     assert!(git(&here, &["add", "."]).0);
     assert!(git(&here, &["commit", "-qm", "scaffold"]).0);
-    assert!(git(tmp.path(), &["clone", "-q", "here", "host"]).0);
+    // Git for Windows turns `core.autocrlf` on, which would check the script out
+    // with CRLF: the clone pins it off, as the host's Linux git has it.
+    assert!(git(tmp.path(), &["clone", "-q", "--config", "core.autocrlf=false", "here", "host"]).0);
 
     let script = b"#!/bin/bash\n#SBATCH --time=1\n";
     std::fs::write(here.join("job.slurm"), script).unwrap();
