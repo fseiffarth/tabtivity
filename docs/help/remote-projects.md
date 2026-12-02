@@ -66,7 +66,7 @@ Where things run:
 - Every shell, agent, run and build tab runs on the host. The tab badge lists
   the project's machines with no Local row; the `+` menu has no local-model,
   API-key or cloud-session rows. Agents use the host login's own CLI config.
-- Search, Ctrl+P quick open and the context-file picker search the host
+- Search, quick open (Ctrl+Shift+P) and the context-file picker search the host
   while connected (an HPC host asks first).
 - Git (commit, push, branches, worktrees, Publish…) runs on the host.
 - TeX **Compile** saves, then runs `latexmk` on the host in the background

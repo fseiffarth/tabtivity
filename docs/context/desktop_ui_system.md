@@ -124,5 +124,6 @@ surface: dialogs through `useModalFocus`, portal menus themselves, hover menus
 through `useEscapeToClose`.
 
 The palette's Ctrl+K fires only outside a field or terminal, where the key is
-kill-line or make-link. Ctrl+P, its `#` door, works from anywhere except a
-focused PDF, which prints with it.
+kill-line or make-link; `#` in it is quick open, also on Ctrl+Shift+P
+(`quickOpen`, from a terminal too). Ctrl+P prints the focused
+viewer (`hooks/usePrintChord`); a terminal or field outside a viewer keeps it.

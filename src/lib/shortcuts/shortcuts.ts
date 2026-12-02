@@ -78,6 +78,7 @@ export type ShortcutAction =
   | "shortcutHelp"
   | "commandPalette"
   | "searchTabs"
+  | "quickOpen"
   | "rootConsole"
   | "projectShell"
   | "newShellTab"
@@ -354,6 +355,16 @@ export const SHORTCUT_DEFS: ShortcutDef[] = [
     group: "navigation",
     default: { key: "a", ctrl: true, shift: true },
     untested: "palette.tabSearch",
+  },
+  // Quick open: the palette on its `#` file filter. Taken where the tab search
+  // is (`useSteering`), from a focused terminal and in a popout too. Plain
+  // Ctrl+P prints (`hooks/usePrintChord`); Shift is the old chord's neighbour.
+  {
+    action: "quickOpen",
+    labelKey: "shortcut.quickOpen",
+    group: "navigation",
+    default: { key: "p", ctrl: true, shift: true },
+    untested: "palette.quickOpenChord",
   },
   // The root console (`layout/RootOverlay`): the cross-project management
   // overlay that replaced switching to the root scope. Handled in the same

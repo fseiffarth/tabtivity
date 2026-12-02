@@ -1,7 +1,7 @@
 /**
  * The command palette: what it lists, in what order, and what a pick does. The
- * doors are the chord, Quick open's chord on the `#` filter, and the window
- * event the menus fire. It must leave Ctrl+K to a focused field or terminal.
+ * doors are the chord and the window event the menus fire (Quick open is the
+ * palette on the `#` filter). It must leave Ctrl+K to a focused field or terminal.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -65,11 +65,9 @@ describe("CommandPalette", () => {
     expect(groups()).toContain("Settings");
   });
 
-  it("opens on the file filter from Quick open's chord and lists files alone", async () => {
+  it("opens on the file filter as Quick open and lists files alone", async () => {
     render(<QuickOpen />);
-    await act(async () => {
-      fireEvent.keyDown(window, { key: "p", ctrlKey: true });
-    });
+    await openPalette({ filter: "#" });
     expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("#");
     expect(groups()).toEqual(["Files in Alpha"]);
     expect(rows().map((row) => row.textContent)).toEqual(["src/main.rs"]);

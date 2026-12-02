@@ -129,7 +129,7 @@ import { terminalFor } from "../lib/terminal/terminalRegistry";
 import { releaseTerminalScroll, scrollTerminal, scrollTerminalToLive } from "../lib/terminal/terminalScroll";
 import { documentScroller, focusDocumentEditor, focusDocumentEditorWhenReady, scrollDocument, scrollDocumentToEnd } from "../lib/shortcuts/documentScroll";
 import { chordMatches, isLoneModifier, resolveChord, type ShortcutMap } from "../lib/shortcuts/shortcuts";
-import { openTabSearch } from "../lib/shortcuts/paletteEvent";
+import { openQuickOpen, openTabSearch } from "../lib/shortcuts/paletteEvent";
 
 export type SteeringSurface = "main" | "popout";
 
@@ -1710,6 +1710,12 @@ export function useSteering({ surface, onTogglePanels, onSidePanel }: SteeringOp
       if (!modalUp && chordMatches(resolveChord("searchTabs", overrides), e)) {
         swallow();
         openTabSearch();
+        return;
+      }
+      // Quick open (the palette on `#`), the same way.
+      if (!modalUp && chordMatches(resolveChord("quickOpen", overrides), e)) {
+        swallow();
+        openQuickOpen();
         return;
       }
       // A new tab in the focused pane, keyboard focus and all — from a focused

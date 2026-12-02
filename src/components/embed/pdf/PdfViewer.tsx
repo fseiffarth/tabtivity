@@ -1202,8 +1202,8 @@ function PdfCanvas({
         // Print what is in front of the reader. `preventDefault` unconditionally,
         // even while a print is already being prepared: the chord otherwise reaches
         // the webview, whose own Ctrl+P prints the WHOLE Tabtivity window — the app's
-        // chrome, tabs and all — which is never what was meant here. (The palette's
-        // global Ctrl+P yields to a focused PDF; see QuickOpen.)
+        // chrome, tabs and all — which is never what was meant here. (The window's
+        // print chord yields to a focused PDF; see hooks/usePrintChord.)
         e.preventDefault();
         void handlePrint();
       } else if (mod && key === "z" && !e.shiftKey) {

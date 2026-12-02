@@ -32,6 +32,8 @@ place of Ctrl. **F1** opens the cheat sheet with every effective binding.
 | Ctrl+Shift+R | Open / close the root console |
 | Ctrl+Shift+S | The root console with a shell at the project's root — from a focused terminal too |
 | Ctrl+Shift+A | Search tabs: every project's tabs in one list (the command palette on `@`) — from a focused terminal too |
+| Ctrl+Shift+P | Quick open: the project's files by name (the command palette on `#`) — from a focused terminal too |
+| Ctrl+P | Print the viewer you are in (Markdown, text, TeX source, image, PDF); a terminal keeps the key |
 | Shift+Space | Enter Tabtivity navigation |
 | F1 | Shortcut help |
 
