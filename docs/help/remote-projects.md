@@ -12,19 +12,20 @@ no sshfs, no FUSE mount, nothing to install on the host.
 
 1. Click `+` beside the project pills → **New Project** or **Import Project**.
 2. Tick **Remote (SSH) project** at the top of the dialog.
-3. Pick a **Local location** — where the synced local working copy (the
-   mirror) will live. The default is under `~/tabtivity/projects-ssh/`. To
-   keep no copy here at all, turn **Keep a local copy** off instead (see
+3. To keep no copy on this computer, turn **Keep a local copy** off (see
    "Remote-only projects").
 4. Enter the SSH address as `user@host` or `host:2222`. Leave the password
    blank to use your SSH key or agent; fill it in for password login.
 5. Click **Connect**. A remote file browser appears.
 6. Step into the folder you want and click **Use this folder**. New creates a
-   subfolder there, named like the project by default; edit **Folder name on the
-   host** to use another spelling (capitals and spaces are fine, but it must be
-   a single name: no `/` or `\`, not `.` or `..`, not starting with `-`). Import
-   registers the folder in place.
-7. Name the project, pick a Git hosting option, and click Create/Import.
+   subfolder there; Import registers the folder in place.
+7. Under **Details**, pick a **Local location**: where the synced local working
+   copy (the mirror) will live. The default is under
+   `~/tabtivity/projects-ssh/`. A project without a local copy has none.
+8. Name the project. New names the host folder after it; edit **Folder name on
+   the host** to use another spelling (capitals and spaces are fine, but it must
+   be a single name: no `/` or `\`, not `.` or `..`, not starting with `-`).
+9. Pick a Git hosting option and click Create/Import.
 
 Passwords are not saved unless you opt in; a saved password goes to the OS
 keychain, keyed by host.
@@ -136,6 +137,14 @@ The phone's start page shows a **VPN** pill beside the connection lamp while the
 desktop has a VPN config: green while the tunnel is up, dim and struck through
 while it is down.
 
+A phone that may open the root console can also reconnect it: under **Desktop**
+on its start page tap **VPN**. **Connect** brings up a tunnel that is down. On
+Linux and macOS it opens a terminal that asks for the computer's password (the
+saved VPN login is filled in), so it also needs shells switched on for that
+phone; on Windows it connects at once when the VPN login is saved. **Restart**
+makes a tunnel that is up but stuck reconnect, without a password. The app must
+be open on the desktop, and disconnecting stays there.
+
 ## Compute machines (workers)
 
 A remote project can reach more than one host.
@@ -174,8 +183,18 @@ home. Shell tabs are not affected.
 ## HPC clusters (SLURM)
 
 `+` → **HPC pipeline…** is a 6-step wizard: log in, name the project,
-allocate a workspace, upload inputs, submit a batch job, and watch it. On any
+allocate a workspace, upload inputs, submit a batch job, and watch it. On a
+cluster with `ws_allocate`, the Details step of New project → Remote offers the
+same workspace choice: pick one and the project is made in it instead of your
+home folder, optionally with `data/` and `results/`. A workspace is deleted
+when it expires. On any
 remote project with `sbatch`, a file containing `#SBATCH` lines shows a SLURM
 bar (Submit job, directive form, interactive session), and the file panel's
 Jobs view tracks what you launched. Hosts you tag as HPC get no background
-sync loops; manual actions still work.
+file sync and no polling; Git sync runs when you connect and after each commit
+here. On a host with SLURM the wizard suggests the tag; you set it.
+
+A job runs the host's copy. **Submit job** asks first when commits here are not
+on the host (**Sync and submit**, **Submit anyway**) and says when changed files
+are not committed. A script open from the local side submits its copy on the
+host. The wizard writes `job.slurm` to the local copy too; commit it yourself.

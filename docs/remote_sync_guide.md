@@ -48,7 +48,11 @@ notice:
 
 Both engines run only while the project's pooled SSH session is up
 (`remote_connect` starts them, `remote_disconnect` stops them). A host tagged
-**HPC** gets neither background loop; the manual actions still work.
+**HPC** gets no background byte-sync and no lockstep poll: lockstep passes run on
+connect and after each commit in the mirror, and the manual actions still work.
+
+A state no pass has computed yet reads **not synced yet** (`NeverSynced`, derived:
+`GitPeerState::honest`), never green; on disk it stays the older `synchronized`.
 
 ## 2. Byte-sync, step by step
 
@@ -273,7 +277,9 @@ and names the files; the *Overwrite* button (`git_peer_pair_confirm`) is the
 explicit consent. Identical files pair cleanly — that is the normal case when
 byte-sync mirrored the tree first.
 
-A side whose git probe could not run is never treated as empty.
+A side whose git probe could not run is never treated as empty, and a check that
+could not list the files a reset would overwrite (a failed host listing, a failed
+`git ls-tree`) refuses the pairing, the resolve or the restore instead of passing it.
 
 ### 3.2 A normal pass (`reconcile_with`)
 

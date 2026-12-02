@@ -40,7 +40,15 @@ interface TexCenterPayload {
    *  rather than a center switch — the PDF tab's recompile notice, which has
    *  no compile of its own (see `registerTexCompile`). */
   compile?: boolean;
+  /** Like `compile`, for a build nobody pressed ({@link TexBuild} `"fenced"`).
+   *  Its own field: a window that predates it must not run it unfenced. */
+  fencedCompile?: boolean;
 }
+
+/** Who asked for a build. `"asked"`: the user pressed something. `"fenced"`:
+ *  nobody did (Mark up found sources newer than the PDF, which an agent may
+ *  have written), so it runs inside the project's fence or not at all. */
+export type TexBuild = "asked" | "fenced";
 
 // The workspaces mounted in THIS window, keyed by main document path. At most
 // one per root by construction (`openTexWorkspace` dedupes the tab on it).
@@ -79,19 +87,19 @@ export function requestTexCenter(root: string, source: string): void {
 // source path: every mounted TeX editor (a workspace pane or a standalone tab)
 // advertises its `compile`, which saves the whole workspace and builds the main
 // document whichever file it is registered under.
-const mountedCompilers = new Map<string, () => void>();
+const mountedCompilers = new Map<string, (build: TexBuild) => void>();
 
 /** Advertise a mounted TeX editor's compile for `path` (call on mount). The
  *  PDF viewer's "recompile" notice reaches the build through this rather than
  *  owning a compile of its own — the editor holds the unsaved draft, the engine
  *  choice and the out-dir, and a second compile path would drift from it. */
-export function registerTexCompile(path: string, compile: () => void): void {
+export function registerTexCompile(path: string, compile: (build: TexBuild) => void): void {
   mountedCompilers.set(path, compile);
 }
 
 /** Drop a compile registration (call on unmount). Identity-checked, like
  *  {@link unregisterTexWorkspace}. */
-export function unregisterTexCompile(path: string, compile: () => void): void {
+export function unregisterTexCompile(path: string, compile: (build: TexBuild) => void): void {
   if (mountedCompilers.get(path) === compile) mountedCompilers.delete(path);
 }
 
@@ -103,10 +111,10 @@ export function hasTexCompiler(path: string): boolean {
 /** Run the compile of the editor mounted for `path` in THIS window. Returns
  *  false — and touches nothing — when none is mounted here, so the caller can
  *  escalate cross-window. */
-export function compileTexWorkspace(path: string): boolean {
+export function compileTexWorkspace(path: string, build: TexBuild = "asked"): boolean {
   const compile = mountedCompilers.get(path);
   if (!compile) return false;
-  compile();
+  compile(build);
   return true;
 }
 
@@ -114,28 +122,29 @@ export function compileTexWorkspace(path: string): boolean {
 // (Mark up found its PDF older than the sources and opened or focused the
 // workspace), by path, with the time each lapses: an editor mounted later than
 // that does not build by itself.
-const queuedCompiles = new Map<string, number>();
+const queuedCompiles = new Map<string, { until: number; build: TexBuild }>();
 export const QUEUED_COMPILE_MS = 30_000;
 
 /** Queue a build for the editor of `path` that mounts next in this window
  *  ({@link takeQueuedTexCompile}); the editor runs it once its file loaded. */
-export function queueTexCompile(path: string, now = Date.now()): void {
-  queuedCompiles.set(path, now + QUEUED_COMPILE_MS);
+export function queueTexCompile(path: string, build: TexBuild, now = Date.now()): void {
+  queuedCompiles.set(path, { until: now + QUEUED_COMPILE_MS, build });
 }
 
-/** Take the queued build for `path`: true when one was queued and is still due. */
-export function takeQueuedTexCompile(path: string, now = Date.now()): boolean {
-  const until = queuedCompiles.get(path);
-  if (until === undefined) return false;
+/** Take the queued build for `path`: which kind, when one is still due. */
+export function takeQueuedTexCompile(path: string, now = Date.now()): TexBuild | null {
+  const queued = queuedCompiles.get(path);
+  if (!queued) return null;
   queuedCompiles.delete(path);
-  return now <= until;
+  return now <= queued.until ? queued.build : null;
 }
 
 /** Broadcast a recompile request to the other window(s) — the workspace tab
  *  exists but renders in a popout this heap cannot reach. Best effort, like
  *  {@link requestTexCenter}. */
-export function requestTexCompile(root: string, source: string): void {
-  broadcast(TEX_CENTER_EVENT, { root, source, compile: true } satisfies TexCenterPayload);
+export function requestTexCompile(root: string, source: string, build: TexBuild = "asked"): void {
+  const which = build === "fenced" ? { fencedCompile: true } : { compile: true };
+  broadcast(TEX_CENTER_EVENT, { root, source, ...which } satisfies TexCenterPayload);
 }
 
 /**
@@ -146,9 +155,10 @@ export function requestTexCompile(root: string, source: string): void {
  * Returns an unlisten. No-ops outside a Tauri context.
  */
 export function listenTexCenter(): Promise<() => void> {
-  return listenOtherWindows<TexCenterPayload>(TEX_CENTER_EVENT, ({ root, source, compile }) => {
+  return listenOtherWindows<TexCenterPayload>(TEX_CENTER_EVENT, ({ root, source, compile, fencedCompile }) => {
+    const build: TexBuild = fencedCompile ? "fenced" : "asked";
     // A recompile: the clicked source's editor if it is mounted here, else the main's.
-    if (!compile) centerTexWorkspace(root, source);
-    else if (!compileTexWorkspace(source)) compileTexWorkspace(root);
+    if (!compile && !fencedCompile) centerTexWorkspace(root, source);
+    else if (!compileTexWorkspace(source, build)) compileTexWorkspace(root, build);
   });
 }

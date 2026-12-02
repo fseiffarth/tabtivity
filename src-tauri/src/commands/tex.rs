@@ -442,17 +442,43 @@ fn run_in_within_env<S: AsRef<std::ffi::OsStr>>(
     envs: &[(String, String)],
 ) -> Result<RunOut, String> {
     let mut cmd = crate::paths::command_no_window(bin);
-    cmd.args(args)
-        .current_dir(dir)
-        // TeX hard-wraps its log at 79 columns, which breaks a path across two
-        // lines and makes the `(file … )` nesting unreadable — and that nesting is
-        // the ONLY thing that says which source a *warning* came from
-        // (`-file-line-error` covers errors and nothing else). These three are the
-        // engine's own knobs for that wrapping, and raising them is what lets
-        // `parseTexWarnings` (#245) name a file at all in a multi-file document.
-        // Harmless where they are not understood: an unknown TeX environment
-        // variable is ignored.
-        .env("max_print_line", "1000")
+    cmd.args(args).current_dir(dir);
+    run_tex(cmd, bin, timeout, envs)
+}
+
+/// [`run_in_within_env`] inside the fence of `scope` (`agent_fence::one_shot_command`):
+/// the build reads and writes what an agent of that scope could, and nothing else.
+/// Fails closed where there is no fence. Tabtivity's own variables never enter.
+fn run_in_fence(scope: &str, dir: &Path, bin: &str, args: &[String], timeout: std::time::Duration) -> Result<RunOut, String> {
+    let mut cmd = crate::services::agent_fence::one_shot_command(scope, bin, args, dir)?;
+    for (key, _) in std::env::vars_os() {
+        if key.to_str().is_some_and(crate::services::launch_prep::is_control_env) {
+            cmd.env_remove(&key);
+        }
+    }
+    for key in crate::services::root_mcp::LANE_TOKEN_ENVS.iter().chain(crate::services::git_hosting::GIT_TOKEN_ENVS.iter()) {
+        cmd.env_remove(key);
+    }
+    cmd.env(crate::app_env!("AGENT_FENCE"), "1");
+    run_tex(cmd, bin, timeout, &[])
+}
+
+/// Run a prepared TeX command under the environment every engine run gets.
+fn run_tex(
+    mut cmd: std::process::Command,
+    bin: &str,
+    timeout: std::time::Duration,
+    envs: &[(String, String)],
+) -> Result<RunOut, String> {
+    // TeX hard-wraps its log at 79 columns, which breaks a path across two
+    // lines and makes the `(file … )` nesting unreadable — and that nesting is
+    // the ONLY thing that says which source a *warning* came from
+    // (`-file-line-error` covers errors and nothing else). These three are the
+    // engine's own knobs for that wrapping, and raising them is what lets
+    // `parseTexWarnings` (#245) name a file at all in a multi-file document.
+    // Harmless where they are not understood: an unknown TeX environment
+    // variable is ignored.
+    cmd.env("max_print_line", "1000")
         .env("error_line", "254")
         .env("half_error_line", "238")
         .env(OPENOUT_PARANOID.0, OPENOUT_PARANOID.1);
@@ -1152,9 +1178,34 @@ pub async fn compile_tex(
         if own_folder_unlinked.unwrap_or(false) {
             own_folder_unlinked_check(Path::new(&path))?;
         }
-        compile_tex_blocking(path, engine, out_dir, extra_flags)
+        compile_tex_blocking(path, engine, out_dir, extra_flags, None)
     })
     .await
+}
+
+/// A build nobody pressed a button for: Mark up found sources newer than the
+/// PDF, and an agent may have written them (gap 124). The whole run is inside
+/// `scope`'s fence, so the document reads what that scope's agents read, and no
+/// `latexmkrc` runs on the host. Refused where there is no fence, where the
+/// source lies outside the scope's folders, or without latexmk; the Rebuild
+/// button then asks for [`compile_tex`].
+///
+/// A command of its own, not a flag on `compile_tex`: a backend that predates
+/// it refuses the call, where it would have ignored the flag and built unfenced.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn compile_tex_fenced(
+    scope: String,
+    path: String,
+    engine: Option<String>,
+    out_dir: Option<String>,
+    extra_flags: Option<Vec<String>>,
+) -> Result<TexCompileResult, String> {
+    app_core::rt::try_blocking("compile", move || compile_tex_blocking(path, engine, out_dir, extra_flags, Some(&scope))).await
+}
+
+/// Whether `src` (canonical) lies in a folder the fence of `scope` binds.
+fn in_fence_roots(src: &Path, roots: Option<Vec<std::path::PathBuf>>) -> bool {
+    roots.is_some_and(|roots| roots.iter().any(|r| canonical(r).is_ok_and(|r| src.starts_with(r))))
 }
 
 /// Compile a remote project's `.tex` on its host: `path` is the HOST path (a
@@ -1250,6 +1301,8 @@ fn compile_tex_blocking(
     engine: Option<String>,
     out_dir: Option<String>,
     extra_flags: Option<Vec<String>>,
+    // The scope whose fence the build runs in ([`compile_tex_fenced`]).
+    fence: Option<&str>,
 ) -> Result<TexCompileResult, String> {
     let src = canonical(&path).map_err(|e| format!("canonicalize {path}: {e}"))?;
     if !src.extension().is_some_and(|e| e.eq_ignore_ascii_case("tex")) {
@@ -1268,9 +1321,19 @@ fn compile_tex_blocking(
         .ok_or_else(|| "invalid file name".to_string())?
         .to_string();
 
+    if let Some(scope) = fence {
+        let root_scope = scope == crate::services::agent_fence::ROOT_SCOPE;
+        if !in_fence_roots(&src, crate::services::agent_fence::roots_for_scope((!root_scope).then_some(scope), false)) {
+            return Err("the document is outside the project's sandbox; build it with Rebuild".to_string());
+        }
+    }
+
     let cap = detect_capability();
     if !cap.available {
         return Err("no TeX engine found on PATH".to_string());
+    }
+    if fence.is_some() && !cap.latexmk {
+        return Err("no latexmk for an automatic build; build it with Rebuild".to_string());
     }
 
     // Resolve the optional output directory: a relative path is taken against the
@@ -1281,8 +1344,10 @@ fn compile_tex_blocking(
         Some(d) => {
             // `join` keeps an absolute `d` as it is.
             let abs = dir.join(d);
-            fs::create_dir_all(&abs)
-                .map_err(|e| format!("create output dir {}: {e}", abs.display()))?;
+            // A fenced build leaves it to latexmk, inside the fence.
+            if fence.is_none() {
+                fs::create_dir_all(&abs).map_err(|e| format!("create output dir {}: {e}", abs.display()))?;
+            }
             Some(abs)
         }
         None => None,
@@ -1314,7 +1379,8 @@ fn compile_tex_blocking(
     let wants_pdflatex = matches!(engine.as_deref(), None | Some("pdflatex"))
         && cap.engines.iter().any(|e| e == "pdflatex");
     let mut fmt_key: Option<String> = None;
-    if wants_pdflatex {
+    // Never for a fenced build: the dump runs the preamble on the host.
+    if wants_pdflatex && fence.is_none() {
         if let Ok(text) = fs::read_to_string(&src) {
             if let Some(head) = doc_preamble_head(&text) {
                 fmt_key = ensure_doc_fmt(dir, &src, head);
@@ -1325,13 +1391,19 @@ fn compile_tex_blocking(
     if cap.latexmk {
         // latexmk executes a `latexmkrc`/`.latexmkrc` in its working directory
         // as Perl — project content, so ask once (`services::exec_trust`).
-        crate::services::exec_trust::require(crate::services::exec_trust::TrustKind::Latexmkrc, dir)?;
+        // Inside the fence it is the agent's own authority and asks nothing.
+        if fence.is_none() {
+            crate::services::exec_trust::require(crate::services::exec_trust::TrustKind::Latexmkrc, dir)?;
+        }
         let flag = latexmk_flag(engine.as_deref());
         // Taken before the build so a PDF this run wrote can be told from one an
         // earlier run left behind (see {@link pdf_stamp}).
         let pdf_before = pdf_stamp(&pdf);
         let run_latexmk = |fmt: Option<&str>| -> Result<RunOut, String> {
             let args = latexmk_args(engine.as_deref(), file_name, out_arg.as_deref(), &extra, fmt);
+            if let Some(scope) = fence {
+                return run_in_fence(scope, dir, "latexmk", &args, RUN_TIMEOUT);
+            }
             let envs: Vec<(String, String)> = match fmt {
                 // The key resolves in the cache dir via TEXFORMATS; latexmk
                 // passes its environment through to the engine.
@@ -1367,7 +1439,7 @@ fn compile_tex_blocking(
         // `driver_note` carries latexmk's reason whichever way this lands, so a
         // forgiven build still says what latexmk was unhappy about.
         let success = build_succeeded(out.ok, pdf.exists(), pdf_is_fresh(&pdf, pdf_before), doc_errors);
-        if success {
+        if success && fence.is_none() {
             // Record this file as the build root for every .tex it pulls in, so
             // pressing Compile in a child later redirects here (resolve_tex_root).
             record_root_mappings(&src);

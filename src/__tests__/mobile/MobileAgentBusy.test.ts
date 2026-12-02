@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentWork, agentWorking } from "../../../mobile-web/src/terminal/agentBusy";
+import { agentWork, agentWorking, stopWouldRewind } from "../../../mobile-web/src/terminal/agentBusy";
 import { BRAND } from "../../lib/brand";
 
 const rows = (...text: string[]) => text.map((line) => ({ text: line }));
@@ -58,5 +58,21 @@ describe(`${BRAND.display} Mobile agent busy reader`, () => {
     expect(agentWork(rows("✻ Pondering… (esc to interrupt)", "> "))).toEqual({ elapsed: undefined, tokens: undefined });
     expect(agentWork(rows(" BUILD  223.0K (21%) · ctrl+p cmd  ⬝⬝■■  esc interrupt"))).toEqual({ elapsed: undefined, tokens: undefined });
     expect(agentWork(rows("⏺ Done.", "> ", "  ? for shortcuts"))).toBeNull();
+  });
+
+  it("knows Antigravity's armed rewind hint, the next Esc's picker", () => {
+    // 1.5.20 at 100x32: one Esc on an idle box, inline and full screen.
+    const armed = (hint: string) => [
+      "> probe turn 1", "  stub answer done", "", "─".repeat(100), ">", "─".repeat(100), `  ${hint}`,
+      `? for shortcuts${" ".repeat(65)}Gemini 3.1 Pro · low`, "",
+    ];
+    expect(stopWouldRewind("antigravity", armed("press esc again to rewind"))).toBe(true);
+    expect(stopWouldRewind("antigravity", armed("press esc again to browse or rewind"))).toBe(true);
+    expect(stopWouldRewind("antigravity", armed(""))).toBe(false);
+    // Claude prints the words of its own: only Antigravity's Stop is held back.
+    expect(stopWouldRewind("claude", armed("press esc again to rewind"))).toBe(false);
+    // The same words in an answer, above the box.
+    expect(stopWouldRewind("antigravity", ["press esc again to rewind", ...armed("")])).toBe(false);
+    expect(stopWouldRewind("antigravity", [])).toBe(false);
   });
 });

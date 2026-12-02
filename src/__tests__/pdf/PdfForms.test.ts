@@ -9,12 +9,11 @@
 import { describe, it, expect } from "vitest";
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRef } from "pdf-lib";
 import {
-  appearanceToRect,
   buildPdf,
-  flattenFormFields,
   type FormApplier,
   type PdfSources,
 } from "../../components/embed/pdf/pdfDoc";
+import { appearanceToRect, flattenFormFields } from "../../lib/viewers/pdfScrub";
 import {
   fieldFromAnnotation,
   fieldIndexOf,

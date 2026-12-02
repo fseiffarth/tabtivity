@@ -40,10 +40,13 @@ import { useRemoteSession } from "./useRemoteSession";
 import { useHpcPipelineStore } from "../../stores/remote/hpc/hpcPipeline";
 import { useProjectsStore } from "../../stores/projects";
 import { useGlobalMachinesStore } from "../../stores/remote/globalMachines";
-import { resolveProjectDirectory, resolveLocalMirror, type ProjectEntry } from "../../types";
-import { basename } from "../../lib/paths";
+import { resolveLocalMirror, resolveProjectDirectory, type ProjectEntry } from "../../types";
+import { basename, resolvePath } from "../../lib/paths";
 import { connectCreatedRemoteProject } from "../../lib/remote/remoteConnect";
-import { writeFileText } from "../../lib/files/fileAccess";
+import { writeFileBytes, writeFileText } from "../../lib/files/fileAccess";
+import { isHpcHost, type Target } from "../../lib/remote/hpc/hpcHost";
+import { useSettingsStore } from "../../stores/settings";
+import { HpcHostToggle } from "./HpcHostToggle";
 import { UntestedTag } from "../common/UntestedTag";
 import {
   parseSbatchDirectives,
@@ -52,39 +55,14 @@ import {
   submitSlurmJob,
   COMMON_SBATCH_KEYS,
 } from "../../lib/remote/hpc/slurm";
-import {
-  wsAvailable,
-  wsList,
-  wsAllocate,
-  wsLink,
-  wsAnchor,
-  setProjectHpc,
-  wsTargetForHost,
-  defaultFilesystem,
-  defaultAnchorRel,
-  logOutputPattern,
-  scratchCandidates,
-  freeSpaceLabel,
-  remainingLabel,
-  expiryTone,
-  linkedWorkspaceCaveat,
-  type HpcWorkspace,
-  type HpcWsInfo,
-  type HpcAnchor,
-  type ScratchCandidate,
-} from "../../lib/remote/hpc/hpcWorkspace";
+import { logOutputPattern, type HpcWorkspace, type HpcAnchor } from "../../lib/remote/hpc/hpcWorkspace";
+import { HpcScratchFields, HpcWorkspaceExtras, HpcWorkspaceFields } from "./HpcWorkspaceFields";
+import { useHpcWorkspace, type HpcWorkspaceState, type WsLayout } from "./useHpcWorkspace";
 import { useT, type TranslationKey } from "../../lib/i18n";
 import { CheckIcon, CloseIcon, GearIcon, UploadIcon } from "../common/icons/Icon";
 import { ErrorNote } from "../common/ErrorNote";
 
 type Step = "login" | "project" | "workspace" | "data" | "run" | "watch";
-
-/** Where the project's tree lives on the host once a workspace is chosen.
- *  `in-workspace` (the default) makes the workspace the project's remote root, so
- *  everything Tabtivity already syncs lands on the parallel filesystem; `link` keeps
- *  the project in the browsed folder (usually `$HOME`) and symlinks the workspace
- *  in for the host's own tools — see `linkedWorkspaceCaveat`. */
-type WsLayout = "in-workspace" | "link";
 
 /** Human labels for the `#SBATCH` keys the run step surfaces, keyed to translation keys. */
 const SBATCH_LABEL_KEYS: Record<string, TranslationKey> = {
@@ -178,19 +156,8 @@ function HpcPipelineWizard({ onClose }: { onClose: () => void }) {
   // $HOME and link the workspace in" layout can put it back as the remote root
   // after the workspace layout has pointed it elsewhere.
   const [browsedPath, setBrowsedPath] = useState("");
-  const [wsInfo, setWsInfo] = useState<HpcWsInfo | null>(null);
-  const [workspace, setWorkspace] = useState<HpcWorkspace | null>(null);
-  const [layout, setLayout] = useState<WsLayout>("in-workspace");
-  const [linkName, setLinkName] = useState("data");
   const [linkedAt, setLinkedAt] = useState("");
-  // The home anchor: the small folder in the cluster `$HOME` that outlives the
-  // workspace (logs + a `cd`-able link + the record naming it).
-  const [anchorOn, setAnchorOn] = useState(true);
-  const [anchorRel, setAnchorRel] = useState("");
   const [anchor, setAnchor] = useState<HpcAnchor | null>(null);
-  // A cluster with no workspace tooling still has a big filesystem; this is the
-  // one the host nominated and the user picked (null = the browsed folder).
-  const [scratchRoot, setScratchRoot] = useState<ScratchCandidate | null>(null);
 
   // Force remote on for the whole wizard — an HPC project is remote by definition.
   useEffect(() => {
@@ -211,6 +178,18 @@ function HpcPipelineWizard({ onClose }: { onClose: () => void }) {
     [name],
   );
 
+  // The host is asked as soon as the login is live: the Workspace step needs to
+  // know whether it has anything to offer *before* the user gets there.
+  const ws = useHpcWorkspace({
+    enabled: isRemote,
+    conn: remoteConn,
+    password: remotePassword,
+    safeName,
+    scratch: true,
+    anchorWithoutWorkspace: true,
+  });
+  const { workspace, layout, linkName } = ws;
+
   // Commit the browsed remote folder and advance — mirrors ProjectDialog's
   // `useThisRemoteFolder`.
   const useThisFolder = () => {
@@ -226,31 +205,10 @@ function HpcPipelineWizard({ onClose }: { onClose: () => void }) {
   // host path from `remoteChosenPath` and every transport follows it from there.
   useEffect(() => {
     if (created) return; // the spec is already fixed once the project exists
-    const root =
-      layout === "in-workspace" && workspace
-        ? workspace.path.replace(/\/+$/, "")
-        : (scratchRoot?.path.replace(/\/+$/, "") ?? browsedPath);
+    const root = ws.root ?? browsedPath;
     if (root) setRemoteChosenPath(root);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [layout, workspace, scratchRoot, browsedPath, created]);
-
-  // Probe the host for workspace tooling as soon as the login is live: the
-  // Workspace step needs to know whether it has anything to offer *before* the
-  // user gets there, and a cluster-less host skips it entirely.
-  useEffect(() => {
-    if (!isRemote || !remoteConn) return;
-    let cancelled = false;
-    void wsAvailable(wsTargetForHost(remoteConn, remotePassword))
-      .then((info) => {
-        if (!cancelled) setWsInfo(info);
-      })
-      .catch(() => {
-        if (!cancelled) setWsInfo({ available: false, filesystems: [] });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [isRemote, remoteConn, remotePassword]);
+  }, [ws.root, browsedPath, created]);
 
   const chooseMirror = async () => {
     const picked = await open({ directory: true, multiple: false, defaultPath: mirrorParent || undefined });
@@ -282,57 +240,13 @@ function HpcPipelineWizard({ onClose }: { onClose: () => void }) {
       // Its first pooled connect, with the password typed here or, with none,
       // `viaLogin` (it rides the login terminal's master) — see the helper.
       void connectCreatedRemoteProject(project.id, remotePassword);
-      // The "keep it in $HOME" layout still wants the workspace reachable from
-      // the project — a symlink the host's own tools (job scripts, `cd`) follow.
-      // Best-effort: a failed link must not undo a created project, so it only
-      // reports.
-      if (layout === "link" && workspace) {
-        try {
-          const at = await wsLink(resolveProjectDirectory(project), workspace.path, linkName);
-          setLinkedAt(at);
-        } catch (err) {
-          setError(`Project created, but linking the workspace failed: ${String(err)}`);
-        }
-      }
-
-      // The home anchor + the project's own record of its workspace. Both are
-      // best-effort — neither can undo a created project — but the *record* is
-      // what makes an expiry survivable at all (`ws_restore` is keyed by the
-      // workspace name), so it is written even when the anchor is off.
-      let made: HpcAnchor | null = null;
-      const rel = anchorRel || defaultAnchorRel(safeName);
-      if (anchorOn && remoteConn) {
-        try {
-          made = await wsAnchor(wsTargetForHost(remoteConn, remotePassword), {
-            anchorRel: rel,
-            // At a site with no workspace tooling the link points at the big
-            // filesystem the host nominated instead — same purpose: a short,
-            // memorable way back to where the data actually is.
-            workspacePath: workspace?.path ?? scratchRoot?.path,
-            workspaceId: workspace?.id,
-            projectName: name.trim(),
-            // The record names the machine+folder holding the durable copy, so
-            // ask the created project rather than re-deriving the mirror path.
-            mirrorPath: resolveLocalMirror(project) ?? undefined,
-            makeLogs: true,
-          });
-          setAnchor(made);
-        } catch (err) {
-          setError(`Project created, but the home folder could not be set up: ${String(err)}`);
-        }
-      }
-      if (workspace || scratchRoot || made) {
-        const hpc = {
-          // A site filesystem has no workspace *id* — recording one would send
-          // Extend/expiry looking for an allocation that does not exist.
-          workspace_id: workspace?.id,
-          workspace_path: workspace?.path ?? scratchRoot?.path,
-          filesystem: workspace?.filesystem,
-          anchor_dir: made?.dir,
-          anchor_rel: made ? rel : undefined,
-          logs_dir: made?.logs_dir,
-        };
-        await setProjectHpc(project.id, hpc).catch(() => {});
+      // The link, the folders, the home anchor and the project's own record of its
+      // workspace: none of it can undo a created project, so a failure only reports.
+      const set = await ws.finish(project);
+      setLinkedAt(set.linkedAt);
+      setAnchor(set.anchor);
+      const hpc = set.hpc;
+      if (hpc) {
         // Mirror it into the live entry too: the store was populated by
         // `addProject` before this record existed, and without this the expiry
         // banner and the log-dir fallback would only start working after a
@@ -341,6 +255,7 @@ function HpcPipelineWizard({ onClose }: { onClose: () => void }) {
           projects: s.projects.map((p) => (p.id === project.id ? { ...p, hpc } : p)),
         }));
       }
+      if (set.errors.length > 0) setError(set.errors.join("\n"));
       setStep("data");
     } catch (err) {
       setError(String(err));
@@ -379,6 +294,11 @@ function HpcPipelineWizard({ onClose }: { onClose: () => void }) {
 
         {step === "project" && (
           <>
+            {ws.info?.slurm && remoteConn && (
+              <HpcTagSuggestion
+                target={{ user: remoteConn.user ?? undefined, host: remoteConn.host, port: remoteConn.port ?? undefined }}
+              />
+            )}
             <label>
               {t("hpcWizard.projectNameLabel")}
               <input
@@ -413,23 +333,9 @@ function HpcPipelineWizard({ onClose }: { onClose: () => void }) {
 
         {step === "workspace" && (
           <WorkspaceStep
-            info={wsInfo}
-            conn={remoteConn}
-            password={remotePassword}
+            ws={ws}
             safeName={safeName}
             browsedPath={browsedPath}
-            workspace={workspace}
-            setWorkspace={setWorkspace}
-            layout={layout}
-            setLayout={setLayout}
-            linkName={linkName}
-            setLinkName={setLinkName}
-            anchorOn={anchorOn}
-            setAnchorOn={setAnchorOn}
-            anchorRel={anchorRel}
-            setAnchorRel={setAnchorRel}
-            scratchRoot={scratchRoot}
-            setScratchRoot={setScratchRoot}
             busy={busy}
             canCreate={canCreate}
             onBack={() => setStep("project")}
@@ -462,6 +368,7 @@ function HpcPipelineWizard({ onClose }: { onClose: () => void }) {
             }
             onBack={() => setStep("data")}
             onSubmitted={() => setStep("watch")}
+            onMirrorError={setError}
           />
         )}
 
@@ -479,6 +386,23 @@ function HpcPipelineWizard({ onClose }: { onClose: () => void }) {
         )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** SLURM was found: offer the HPC tag. The switch is the tag's own; the user's click
+ *  sets it, finding a scheduler never does (it says nothing about who minds). */
+function HpcTagSuggestion({ target }: { target: Target }) {
+  const t = useT();
+  const tagged = useSettingsStore((s) => isHpcHost(s.settings, target));
+  return (
+    <div>
+      {!tagged && (
+        <span className="ssh-optional-hint">
+          {t("hpcHost.suggest")} <UntestedTag id="hpcHost.suggest" />
+        </span>
+      )}
+      <HpcHostToggle target={target} />
     </div>
   );
 }
@@ -510,424 +434,52 @@ function StepTrail({ step }: { step: Step }) {
 }
 
 /**
- * Step 3 (Phase C): get a **workspace** before anything is created or uploaded.
- *
- * `$HOME` on a cluster is a small, quota'd, backed-up filesystem for code; the
- * data of a computation belongs on the parallel filesystem, which is handed out as
- * a time-limited workspace (`ws_allocate <name> <days>`). This step allocates one
- * (or adopts an existing one) and then decides where the project's tree goes:
- *
- *  - **in the workspace** (default) — the workspace path becomes the project's
- *    remote root, so uploads, byte-sync, git lockstep and every run tab already
- *    land on the parallel filesystem. Nothing else in Tabtivity changes.
- *  - **linked** — the project stays in the browsed folder and the workspace is
- *    symlinked in as `./<name>` for the host's own tools, with the caveat that
- *    Tabtivity's sync does not follow a symlink.
- *
- * The project is created *here*, at the end, because its remote root is what this
- * step decides. A host without the tooling shows a one-line note and the same
- * Create button, so there is exactly one creation path.
+ * Step 3 (Phase C): get a **workspace** before anything is created or uploaded
+ * (`HpcWorkspaceFields`). The project is created *here*, at the end, because its
+ * remote root is what this step decides. A host without the tooling offers the big
+ * filesystems it nominates instead, above the same extras and the same Create
+ * button, so there is exactly one creation path.
  */
 function WorkspaceStep({
-  info,
-  conn,
-  password,
+  ws,
   safeName,
   browsedPath,
-  workspace,
-  setWorkspace,
-  layout,
-  setLayout,
-  linkName,
-  setLinkName,
-  anchorOn,
-  setAnchorOn,
-  anchorRel,
-  setAnchorRel,
-  scratchRoot,
-  setScratchRoot,
   busy,
   canCreate,
   onBack,
   onCreate,
 }: {
-  info: HpcWsInfo | null;
-  conn: { user?: string | null; host: string; port?: number | null } | null;
-  password: string;
+  ws: HpcWorkspaceState;
   safeName: string;
   browsedPath: string;
-  workspace: HpcWorkspace | null;
-  setWorkspace: (ws: HpcWorkspace | null) => void;
-  layout: WsLayout;
-  setLayout: (l: WsLayout) => void;
-  linkName: string;
-  setLinkName: (n: string) => void;
-  anchorOn: boolean;
-  setAnchorOn: (on: boolean) => void;
-  anchorRel: string;
-  setAnchorRel: (rel: string) => void;
-  scratchRoot: ScratchCandidate | null;
-  setScratchRoot: (c: ScratchCandidate | null) => void;
   busy: boolean;
   canCreate: boolean;
   onBack: () => void;
   onCreate: () => void;
 }) {
   const t = useT();
-  const [existing, setExisting] = useState<HpcWorkspace[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [wsError, setWsError] = useState("");
-  const [allocating, setAllocating] = useState(false);
-  const [wsName, setWsName] = useState(safeName);
-  const [days, setDays] = useState("30");
-  const [filesystem, setFilesystem] = useState("");
-  const [mail, setMail] = useState("");
-  const [reminder, setReminder] = useState("7");
-  const [scratch, setScratch] = useState<ScratchCandidate[]>([]);
-
-  const target = useMemo(
-    () => (conn ? wsTargetForHost(conn, password) : null),
-    [conn, password],
-  );
-
-  // A cluster with no workspace tooling still has a big filesystem — ask it where
-  // (only then: at a workspace site the workspace *is* the answer).
-  useEffect(() => {
-    if (!target || info?.available !== false) return;
-    let cancelled = false;
-    void scratchCandidates(target)
-      .then((list) => {
-        if (!cancelled) setScratch(list);
-      })
-      .catch(() => {
-        if (!cancelled) setScratch([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [target, info?.available]);
-
-  // Where the project's tree will end up, in every branch below: the workspace
-  // (when one is chosen and hosts the project), a site filesystem the host
-  // nominated, or the browsed folder.
-  const rootPath = workspace && layout === "in-workspace" ? workspace.path : scratchRoot?.path ?? browsedPath;
-  const projectPath = `${rootPath.replace(/\/+$/, "")}/${safeName || "<name>"}`;
-
-  // Default the workspace name to the project name, and the filesystem to
-  // whichever one the site itself marked default (so the field states what
-  // leaving `-F` out would do, rather than pretending there is no choice).
-  useEffect(() => {
-    setWsName((n) => n || safeName);
-  }, [safeName]);
-  useEffect(() => {
-    setFilesystem((f) => f || defaultFilesystem(info) || "");
-  }, [info]);
-
-  // The user's existing workspaces — one may already be the right home for this
-  // project (allocating a second one for the same data is the common mistake).
-  useEffect(() => {
-    if (!info?.available || !target) return;
-    let cancelled = false;
-    setLoading(true);
-    void wsList(target)
-      .then((list) => {
-        if (!cancelled) setExisting(list);
-      })
-      .catch((err) => {
-        if (!cancelled) setWsError(String(err));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [info, target]);
-
-  const allocate = async () => {
-    if (!target) return;
-    setWsError("");
-    setAllocating(true);
-    try {
-      const ws = await wsAllocate(target, {
-        id: wsName.trim(),
-        days: Number(days) || 0,
-        filesystem: filesystem.trim() || undefined,
-        mail: mail.trim() || undefined,
-        reminderDays: Number(reminder) || undefined,
-      });
-      setWorkspace(ws);
-      setExisting((list) => [ws, ...list.filter((w) => w.id !== ws.id)]);
-    } catch (err) {
-      setWsError(String(err));
-    } finally {
-      setAllocating(false);
-    }
-  };
-
-  // No workspace tooling on this host — which is the ordinary answer at any host
-  // that isn't a cluster, AND at a cluster that simply uses a different
-  // convention. The step still has to be answered in the second case: dropping
-  // the project into the browsed folder means `$HOME`, the exact thing this step
-  // exists to prevent. So ask the site where its big filesystem is
-  // (`$SCRATCH`/`$WORK`/… as its own profile exports them) and offer those.
-  if (info && !info.available) {
-    return (
-      <>
-        <p className="ssh-optional-hint">
-          {t("hpcWizard.noToolingPre")}<code>ws_allocate</code>{t("hpcWizard.noToolingPost")}
-          {scratch.length > 0 ? (
-            <>
-              {" "}
-              {t("hpcWizard.noToolingScratchHint")}
-            </>
-          ) : (
-            <>
-              {" "}
-              {t("hpcWizard.noToolingNoScratchPre")}{" "}
-              <code>
-                {browsedPath}/{safeName || "<name>"}
-              </code>
-              .
-            </>
-          )}
-        </p>
-        {scratch.length > 0 && (
-          <div className="hpc-ws-list">
-            <label className="hpc-ws-row">
-              <input
-                type="radio"
-                name="hpc-scratch"
-                checked={!scratchRoot}
-                onChange={() => setScratchRoot(null)}
-              />
-              <span className="hpc-ws-id">{t("hpcWizard.homeRadioLabel")}</span>
-              <span className="hpc-ws-path" title={browsedPath}>{browsedPath}</span>
-            </label>
-            {scratch.map((c) => (
-              <label key={c.path} className="hpc-ws-row">
-                <input
-                  type="radio"
-                  name="hpc-scratch"
-                  disabled={!c.writable}
-                  checked={scratchRoot?.path === c.path}
-                  onChange={() => setScratchRoot(c)}
-                />
-                <span className="hpc-ws-id">{c.label}</span>
-                <span className="hpc-ws-path" title={c.path}>{c.path}</span>
-                <span className="hpc-ws-remaining tone-ok">
-                  {[c.writable ? "" : t("hpcWizard.readOnly"), freeSpaceLabel(c.free_kb)]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </span>
-              </label>
-            ))}
-          </div>
-        )}
-        <span className="ssh-optional-hint">
-          {t("hpcWizard.projectOnHostLabel")} <code>{projectPath}</code>
-        </span>
-        <div className="project-dialog-actions">
-          <button type="button" onClick={onBack}>{t("common.back")}</button>
-          <button type="button" disabled={!canCreate || busy} onClick={onCreate}>
-            {busy ? t("hpcWizard.creating") : t("hpcWizard.createProject")}
-          </button>
-        </div>
-      </>
-    );
-  }
+  const projectPath = `${(ws.root ?? browsedPath).replace(/\/+$/, "")}/${safeName || "<name>"}`;
 
   return (
     <>
-      <p className="ssh-optional-hint">
-        {t("hpcWizard.introPre")} <strong>{t("hpcWizard.introStrongWorkspace")}</strong>{" "}
-        {t("hpcWizard.introMid")}{" "}
-        <strong>{t("hpcWizard.introStrongDeleted")}</strong>
-        {t("hpcWizard.introPost")}
-      </p>
-      {!info && <p className="ssh-optional-hint">{t("hpcWizard.checkingTooling")}</p>}
-      {wsError && <ErrorNote className="project-dialog-error" error={wsError} />}
-
-      {info?.available && (
-        <>
-          <div className="hpc-ws-form">
-            <label className="slurm-directive-field">
-              <span className="slurm-directive-key">{t("hpcWizard.workspaceNameLabel")}</span>
-              <input
-                className="file-viewer-run-args-input"
-                value={wsName}
-                spellCheck={false}
-                onChange={(e) => setWsName(e.target.value)}
-              />
-            </label>
-            <label className="slurm-directive-field">
-              <span className="slurm-directive-key">{t("hpcWizard.daysLabel")}</span>
-              <input
-                className="file-viewer-run-args-input"
-                value={days}
-                inputMode="numeric"
-                onChange={(e) => setDays(e.target.value.replace(/[^0-9]/g, ""))}
-              />
-            </label>
-            <label className="slurm-directive-field">
-              <span className="slurm-directive-key">{t("hpcWizard.filesystemLabel")}</span>
-              {info.filesystems.length > 0 ? (
-                <select value={filesystem} onChange={(e) => setFilesystem(e.target.value)}>
-                  <option value="">{t("hpcWizard.siteDefault")}</option>
-                  {info.filesystems.map((f) => (
-                    <option key={f.name} value={f.name}>
-                      {f.name}
-                      {f.default ? t("hpcWizard.defaultSuffix") : ""}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  className="file-viewer-run-args-input"
-                  value={filesystem}
-                  spellCheck={false}
-                  placeholder={t("hpcWizard.siteDefault")}
-                  onChange={(e) => setFilesystem(e.target.value)}
-                />
-              )}
-            </label>
-            <label className="slurm-directive-field">
-              <span className="slurm-directive-key">{t("hpcWizard.reminderEmailLabel")}</span>
-              <input
-                className="file-viewer-run-args-input"
-                value={mail}
-                spellCheck={false}
-                placeholder={t("hpcWizard.optionalPlaceholder")}
-                onChange={(e) => setMail(e.target.value)}
-              />
-            </label>
-            <label className="slurm-directive-field">
-              <span className="slurm-directive-key">{t("hpcWizard.remindDaysLabel")}</span>
-              <input
-                className="file-viewer-run-args-input"
-                value={reminder}
-                inputMode="numeric"
-                onChange={(e) => setReminder(e.target.value.replace(/[^0-9]/g, ""))}
-              />
-            </label>
-          </div>
-          <span className="ssh-optional-hint">
-            {t("hpcWizard.reminderHint")}
-          </span>
-          <div className="folder-picker-row">
-            <button
-              type="button"
-              disabled={allocating || !wsName.trim() || !days}
-              onClick={() => void allocate()}
-            >
-              {allocating ? t("hpcWizard.allocating") : t("hpcWizard.allocateWorkspace")}
-            </button>
-          </div>
-
-          {loading && <p className="ssh-optional-hint">{t("hpcWizard.readingWorkspaces")}</p>}
-          {existing.length > 0 && (
-            <div className="hpc-ws-list">
-              <div className="slurm-directive-key">{t("hpcWizard.yourWorkspaces")}</div>
-              {existing.map((ws) => {
-                const tone = expiryTone(ws);
-                return (
-                  <label key={`${ws.filesystem ?? ""}/${ws.id}`} className="hpc-ws-row">
-                    <input
-                      type="radio"
-                      name="hpc-ws-pick"
-                      checked={workspace?.id === ws.id && workspace?.path === ws.path}
-                      onChange={() => setWorkspace(ws)}
-                    />
-                    <span className="hpc-ws-id">{ws.id}</span>
-                    <span className="hpc-ws-path" title={ws.path}>{ws.path}</span>
-                    {remainingLabel(ws) && (
-                      <span className={`hpc-ws-remaining tone-${tone}`}>{remainingLabel(ws)}</span>
-                    )}
-                  </label>
-                );
-              })}
-            </div>
-          )}
-
-          {workspace && (
-            <div className="hpc-ws-layout">
-              <div className="slurm-directive-key">{t("hpcWizard.whereProjectGoes")}</div>
-              <label className="hpc-ws-row">
-                <input
-                  type="radio"
-                  name="hpc-ws-layout"
-                  checked={layout === "in-workspace"}
-                  onChange={() => setLayout("in-workspace")}
-                />
-                <span>
-                  <strong>{t("hpcWizard.inWorkspaceStrong")}</strong> {t("hpcWizard.inWorkspaceDesc")}
-                </span>
-              </label>
-              <label className="hpc-ws-row">
-                <input
-                  type="radio"
-                  name="hpc-ws-layout"
-                  checked={layout === "link"}
-                  onChange={() => setLayout("link")}
-                />
-                <span>
-                  <strong>{t("hpcWizard.inBrowsedStrong")}</strong>{t("hpcWizard.inBrowsedDesc")}{" "}
-                  <code>./{linkName || "data"}</code>. {t(linkedWorkspaceCaveat)}
-                </span>
-              </label>
-              {layout === "link" && (
-                <label className="slurm-directive-field">
-                  <span className="slurm-directive-key">{t("hpcWizard.linkNameLabel")}</span>
-                  <input
-                    className="file-viewer-run-args-input"
-                    value={linkName}
-                    spellCheck={false}
-                    onChange={(e) => setLinkName(e.target.value.replace(/[^A-Za-z0-9._-]/g, ""))}
-                  />
-                </label>
-              )}
-            </div>
-          )}
-        </>
+      {!ws.info && <p className="ssh-optional-hint">{t("hpcWizard.checkingTooling")}</p>}
+      {ws.info && !ws.available && (
+        <HpcScratchFields ws={ws} browsedPath={browsedPath} projectPath={projectPath} />
       )}
-
-      {/* The home anchor. Offered whether or not a workspace was chosen, because
-          the *record* it appends is what makes an expiry recoverable — the
-          tooling's restore path is keyed by the workspace name, and by then the
-          directory that carried it is gone. */}
-      <div className="hpc-ws-layout">
-        <label className="hpc-ws-row">
-          <input
-            type="checkbox"
-            checked={anchorOn}
-            onChange={(e) => setAnchorOn(e.target.checked)}
-          />
-          <span>
-            {t("hpcWizard.anchorPre")}{" "}
-            <code>logs/</code>{t("hpcWizard.anchorMid")} <code>workspace</code>{" "}
-            {t("hpcWizard.anchorPost")}
-          </span>
-        </label>
-        {anchorOn && (
-          <label className="slurm-directive-field">
-            <span className="slurm-directive-key">{t("hpcWizard.anchorFolderLabel")}</span>
-            <input
-              className="file-viewer-run-args-input"
-              value={anchorRel || defaultAnchorRel(safeName)}
-              spellCheck={false}
-              onChange={(e) => setAnchorRel(e.target.value.replace(/[^A-Za-z0-9._/-]/g, ""))}
-            />
-          </label>
-        )}
-      </div>
+      <HpcWorkspaceFields ws={ws} browsedPath={browsedPath} disabled={busy} />
+      <HpcWorkspaceExtras ws={ws} disabled={busy} />
 
       <span className="ssh-optional-hint">
         {t("hpcWizard.projectOnHostLabel")} <code>{projectPath}</code>
       </span>
       <div className="project-dialog-actions">
         <button type="button" onClick={onBack}>{t("common.back")}</button>
-        <button type="button" disabled={!canCreate || busy} onClick={onCreate}>
-          {busy ? t("hpcWizard.creating") : workspace ? t("hpcWizard.createProject") : t("hpcWizard.createWithoutWorkspace")}
+        <button type="button" disabled={!canCreate || busy || ws.allocating} onClick={onCreate}>
+          {busy
+            ? t("hpcWizard.creating")
+            : ws.workspace || !ws.available
+              ? t("hpcWizard.createProject")
+              : t("hpcWizard.createWithoutWorkspace")}
         </button>
       </div>
     </>
@@ -1032,10 +584,13 @@ function RunStep({
   dataHint,
   onBack,
   onSubmitted,
+  onMirrorError,
 }: {
   project: ProjectEntry;
   logsDir: string;
   dataHint: string;
+  /** The job ran, but its script did not reach the local copy. */
+  onMirrorError: (message: string) => void;
   onBack: () => void;
   onSubmitted: () => void;
 }) {
@@ -1074,6 +629,17 @@ function RunStep({
     try {
       // Write the (possibly edited) script to the host, then submit it.
       await writeFileText(scriptPath, script, project.id);
+      // The same bytes in the local copy, for the user to commit: an identical
+      // untracked twin on the host never blocks the sync of that commit.
+      const mirror = resolveLocalMirror(project);
+      if (mirror) {
+        await writeFileBytes(resolvePath(mirror, STARTER_NAME), new TextEncoder().encode(script), project.id).catch(
+          (err) => {
+            console.warn("job script not written to the local copy", err);
+            onMirrorError(t("hpcWizard.mirrorScriptFailed", { error: String(err) }));
+          },
+        );
+      }
       await submitSlurmJob({
         file: scriptPath,
         projectDir,

@@ -121,12 +121,12 @@ pub struct Verified {
 const VERIFIED: &[Verified] = &[
     Verified {
         agent: "opencode",
-        version: "2.4.2",
+        version: "2.4.3",
         surface: "§1.5 — launch flags, session plugin, stored messages and tools, TUI screens, Tabby's tool pin",
     },
     Verified {
         agent: "claude",
-        version: "2.1.332",
+        version: "2.1.333",
         surface: "§1.1 — SessionStart/Stop hook payload, --resume, /usage envelope",
     },
     Verified {
@@ -151,12 +151,12 @@ const VERIFIED: &[Verified] = &[
     },
     Verified {
         agent: "antigravity",
-        version: "1.5.18",
+        version: "1.5.21",
         surface: "§1.5 — footer model/effort and the /model dialog (antigravity.ts)",
     },
     Verified {
         agent: "copilot",
-        version: "1.0.117",
+        version: "1.0.118",
         surface: "§1.5 — -p/--session-id/--continue, session-state store, authTokens login layout",
     },
     Verified {
@@ -166,12 +166,12 @@ const VERIFIED: &[Verified] = &[
     },
     Verified {
         agent: "cursor-agent",
-        version: "2026.11.22-e9042b2",
+        version: "2026.12.01-2cce722",
         surface: "§1.5 — --disable-auto-update, --continue/--resume <id>, chat store (store.db), beforeSubmitPrompt hook, Write/StrReplace diffs",
     },
     Verified {
         agent: "vibe",
-        version: "3.1.5",
+        version: "3.2.0",
         surface: "§1.5 — hooks.toml session hooks, --resume <id> and the unified store, VIBE_ACTIVE_MODEL, .vibe/AGENTS.md",
     },
 ];
@@ -839,7 +839,7 @@ mod tests {
 
     #[test]
     fn matching_every_note_is_a_match_and_no_notes_is_unverified() {
-        assert_eq!(drift("claude", Some("2.1.332")).0, DriftState::Match);
+        assert_eq!(drift("claude", Some("2.1.333")).0, DriftState::Match);
         // A recipe with no recorded check — the honest answer is "nobody has
         // verified this", not a tick.
         assert_eq!(drift_in(&[], "muse", Some("1.3.0")).0, DriftState::Unverified);
@@ -849,7 +849,7 @@ mod tests {
         assert!(stale.iter().all(|note| note.direction == Direction::Older));
         assert_eq!(drift("claude", None).0, DriftState::Unknown);
         // Cursor's first check: its dated builds, `<year>.<month>.<day>-<hash>`.
-        assert_eq!(drift("cursor-agent", Some("2026.11.22-e9042b2")).0, DriftState::Match);
+        assert_eq!(drift("cursor-agent", Some("2026.12.01-2cce722")).0, DriftState::Match);
         let (state, stale) = drift("cursor-agent", Some("2026.09.28-64d2043"));
         assert_eq!(state, DriftState::Moved);
         assert!(stale.iter().all(|note| note.direction == Direction::Older));

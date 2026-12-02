@@ -17,6 +17,10 @@ Also: `VIBE_ACTIVE_MODEL` picks the model the request names (how a tab's model
 choice reaches Vibe), and the user-level `.vibe/AGENTS.md` (`agent_hint`'s
 instructions file) reaches the model. Prints PASS/FAIL per check.
 
+`VIBE_ENABLE_UPDATE_CHECKS=false` is set as the fence sets it: without it an
+older Vibe's second start opens on its "new release" dialog, and the prompt
+lands there.
+
 The tab variables are set to made-up keys for these launches (every other
 probe unsets them): the hook writes only into the scratch home's record
 folder, never the app's.
@@ -99,7 +103,7 @@ def requests():
 
 def launch(tab, args, steps, name=None, extra=None):
     """One launch of `tab`: `steps` are prompts, `key:K` or `sleep:N`. Returns the last screen."""
-    env = common.scratch_env(home, {"VIBE_HOME": vibe, UID_VAR: TABS[tab], AGENT_VAR: "vibe",
+    env = common.scratch_env(home, {"VIBE_HOME": vibe, "VIBE_ENABLE_UPDATE_CHECKS": "false", UID_VAR: TABS[tab], AGENT_VAR: "vibe",
                                     common.ENV_PREFIX + "PROJECT_DIR": work,
                                     "PATH": os.environ.get("PATH", "/usr/bin:/bin"), **(extra or {})})
     t = common.Tui(common.out_dir("vibe", label, "resume", name or tab), [binp, *args], work, env,

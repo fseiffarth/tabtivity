@@ -15,16 +15,18 @@
  * the polyfills the newest language features pdf.js leans on need on an
  * older phone browser. Canvas only: no text layer, no annotation layer, no
  * links, no forms — PDF content never becomes DOM. The page's text is read
- * for two things only: where an agent's markup question quotes it
+ * for two things: where an agent's markup question quotes it
  * (`findText`), answered as boxes in page points, and the runs a Submit reads
- * the words under each mark from (`text`).
+ * the words under each mark from (`text`). **Black out** (`redact`) is the one
+ * request that answers a file: the blacked-out copy, written here by pdf-lib.
  */
 
 import * as worker from "pdfjs-dist/legacy/build/pdf.worker.mjs";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy } from "pdfjs-dist";
-import { acceptToFrame, MAX_FRAME_PAGES, MAX_PAGE_CHARS, MAX_RENDER_WIDTH, MAX_RUN_CHARS, MAX_TEXT_RUNS, type FromFrame } from "../markup/frameProtocol";
+import { acceptToFrame, MAX_FRAME_PAGES, MAX_PAGE_CHARS, MAX_RENDER_WIDTH, MAX_RUN_CHARS, MAX_TEXT_RUNS, type FromFrame, type RedactPage } from "../markup/frameProtocol";
 import { findQuote, type TextRun } from "../markup/findText";
+import { redactedCopy, type PageRaster } from "./redact";
 import { visibleRuns, type PagePixels } from "../markup/visibleText";
 
 (globalThis as { pdfjsWorker?: unknown }).pdfjsWorker = worker;
@@ -41,6 +43,13 @@ let task: PDFDocumentLoadingTask | null = null;
 let doc: PDFDocumentProxy | null = null;
 /** One thing at a time: a page renders on the UI thread the PWA shares. */
 let queue: Promise<void> = Promise.resolve();
+
+/** `work` in its turn, its result handed back. */
+function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  const done = queue.then(work);
+  queue = done.then(() => {}, () => {});
+  return done;
+}
 
 function post(message: FromFrame, transfer: Transferable[] = []): void {
   // The parent is the PWA; an opaque origin has no name to address it by.
@@ -199,10 +208,57 @@ async function findText(id: number, n: number, quote: string): Promise<void> {
   post({ type: "found", id, page: n, rects });
 }
 
+/** How sharp a blacked-out page's picture is — the desktop's standard. */
+const REDACT_DPI = 200;
+const REDACT_QUALITY = 0.92;
+
+/** Page `n` as a JPEG with `rects` painted out of its pixels, each grown to
+ * whole pixels: no covered glyph keeps a blended edge. */
+async function blackedOut(n: number, rects: RedactPage["rects"]): Promise<PageRaster> {
+  const page = await doc!.getPage(n);
+  const { width, height } = page.getViewport({ scale: 1 });
+  const canvas = document.createElement("canvas");
+  try {
+    const { ctx, scale } = await paint(canvas, n, width * REDACT_DPI / 72);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "source-over";
+    ctx.fillStyle = "#000";
+    for (const { x, y, w, h } of rects) {
+      const left = Math.floor(x * scale);
+      const top = Math.floor(y * scale);
+      ctx.fillRect(left, top, Math.ceil((x + w) * scale) - left, Math.ceil((y + h) * scale) - top);
+    }
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", REDACT_QUALITY));
+    if (blob?.type !== "image/jpeg") throw new Error("no jpeg");
+    return { jpeg: new Uint8Array(await blob.arrayBuffer()), w: width, h: height };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
+/** **Black out**: the copy. It stands beside the queue, its pages taking
+ * their turns in it, so the view still draws while a long one is made. */
+async function redact(id: number, pages: RedactPage[]): Promise<void> {
+  try {
+    if (!doc) throw new Error("not open");
+    const areas = new Map(pages.map(({ n, rects }) => [n, rects]));
+    const made = await redactedCopy(await doc.getData(), doc.numPages, new Set(areas.keys()), (n) => inTurn(() => blackedOut(n, areas.get(n)!)));
+    if (made === "encrypted") { post({ type: "redacted", id, failed: "encrypted" }); return; }
+    // Its own buffer: pdf-lib's may be a view of a larger one.
+    const bytes = made.slice().buffer as ArrayBuffer;
+    post({ type: "redacted", id, bytes }, [bytes]);
+  } catch {
+    post({ type: "redacted", id, failed: "failed" });
+  }
+}
+
 window.addEventListener("message", (event) => {
   if (event.source !== window.parent) return;
   const message = acceptToFrame(event.data);
   if (!message) return;
+  if (message.type === "redact") { void redact(message.id, message.pages); return; }
   queue = queue.then(() => (message.type === "open" ? open(message.bytes)
     : message.type === "render" ? render(message.n, message.width)
       : message.type === "snapshot" ? snapshot(message.id, message.n, message.width)

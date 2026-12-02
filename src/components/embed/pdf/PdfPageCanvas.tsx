@@ -16,7 +16,7 @@ import { loadPageLinks, type PdfLink } from "./links";
 import { pageTextItemBoxesUnturned } from "./pageText";
 import { PdfNoteLayer, type NoteMenuState, type NoteEditState } from "./PdfNoteLayer";
 import { PdfFormLayer } from "./PdfFormLayer";
-import { loadPageFields, type FormValue, type PdfFormField } from "./formFields";
+import { loadPageFields, paintStoredValues, type FormValue, type PdfFormField } from "./formFields";
 import type { FieldFocus } from "./usePdfForm";
 import type { PdfWordPhrase } from "../../../lib/viewers/tex/reverseWord";
 import { clickedPdfWord } from "./clickedWord";
@@ -372,6 +372,8 @@ export function PdfPageCanvas({
   // pixels it already has and the effect does nothing at all.
   const painted = useRef<{
     fp: PageFingerprint | null;
+    /** `paintStoredValues`' summary: what the fingerprint cannot see. */
+    stored: string;
     scale: number;
     rot: number;
     dpr: number;
@@ -481,11 +483,13 @@ export function PdfPageCanvas({
         prev.dpr === dpr &&
         prev.hidden === hiddenHighlights &&
         prev.formRev === formRev;
+      const stored = await paintStoredValues(doc, page);
+      if (cancelled) return;
       // Only ask what the page draws when the pixels could actually be reused —
       // a zoom or a turn has to repaint whatever the answer would be.
       const fp = sameGeometry ? await fingerprintPage(page, rot) : null;
       if (cancelled) return;
-      if (sameGeometry && samePage(fp, prev.fp)) {
+      if (sameGeometry && prev.stored === stored && samePage(fp, prev.fp)) {
         // Already on screen, at this size, drawing this. Nothing to do — which is
         // the whole point: no clear, no repaint, no flash.
         //
@@ -558,7 +562,7 @@ export function PdfPageCanvas({
       // reader is actually looking at.
       const finalFp = fp ?? (await fingerprintPage(page, rot));
       if (cancelled) return;
-      painted.current = { fp: finalFp, scale, rot, dpr, hidden: hiddenHighlights, formRev };
+      painted.current = { fp: finalFp, stored, scale, rot, dpr, hidden: hiddenHighlights, formRev };
       onPaintedRef.current?.();
       if (countPaints.current) setPaints((n) => n + 1);
     })();

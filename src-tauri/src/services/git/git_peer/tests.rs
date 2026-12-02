@@ -242,6 +242,61 @@ fn parse_refs_reads_sha_and_short_name() {
     assert_eq!(refs[1].name, "feature/x");
 }
 
+/// Gap 123: what a host prints where a sha belongs is an object name or the line is
+/// dropped — it would be an option of local `rev-list` and `bundle create`.
+#[test]
+fn a_ref_line_whose_sha_is_an_option_yields_no_entry() {
+    for sha in ["--output=x", "--not", "--reflog", "--pretty=format:--not%n--reflog", "HEAD", "main", "ab..cd", "^ab", "-a"] {
+        assert!(parse_refs(&format!("{sha} y\n")).is_empty(), "{sha}");
+        let block = format!("repo{RS}main\n{RS}{sha}\n{RS}{sha} y\n{RS}{sha} v1\n{RS}{RS}{RS}");
+        let snap = parse_probe_block(&block).expect("parses");
+        assert!(snap.branches.is_empty() && snap.tags.is_empty(), "{sha}");
+        assert_eq!(snap.head, Some(HeadRef::Unborn), "{sha}");
+        assert!(!bundle_create_args("/b", &["--branches"], &[sha.to_string()]).iter().any(|a| a == sha || a == "--not"), "{sha}");
+    }
+    assert_eq!(parse_refs("--output=x y\nabc123 main\n").len(), 1);
+}
+
+/// Gap 123 against real git: `known_shas` neither writes the file an option names
+/// nor echoes an option back for the bundle.
+#[test]
+fn known_shas_never_hands_git_an_option() {
+    if !git_available() {
+        eprintln!("git not on PATH — skipping known_shas_never_hands_git_an_option");
+        return;
+    }
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let dir = tmp.path().join("repo");
+    std::fs::create_dir(&dir).unwrap();
+    let peer = Peer::Local(dir.clone());
+    for args in [&["init", "-q", "."][..], &["config", "user.email", "t@example.invalid"], &["config", "user.name", "t"]] {
+        assert!(peer.run(args).expect("git").status.success(), "{args:?}");
+    }
+    std::fs::write(dir.join("a.txt"), b"a").unwrap();
+    assert!(peer.run(&["add", "a.txt"]).expect("git").status.success());
+    assert!(peer.run(&["commit", "-qm", "init"]).expect("git").status.success());
+    let head = peer.answer(&["rev-parse", "HEAD"]).expect("head");
+
+    let kept = tmp.path().join("kept.txt");
+    let missing = tmp.path().join("missing.txt");
+    std::fs::write(&kept, b"mine").unwrap();
+    let hostile: Vec<String> = vec![
+        format!("--output={}", kept.display()),
+        format!("--output={}", missing.display()),
+        "--pretty=format:--not%n--reflog".into(),
+        "--not".into(),
+        "--reflog".into(),
+        head.clone(),
+    ];
+    assert_eq!(known_shas(&peer, &hostile), vec![head]);
+    assert_eq!(std::fs::read(&kept).unwrap(), b"mine");
+    assert!(!missing.exists());
+    // Nothing but options: no git run at all.
+    assert!(known_shas(&peer, &hostile[..5]).is_empty());
+    // `known_shas` is guarded by itself, not only by `parse_refs`.
+    assert_eq!(std::fs::read(&kept).unwrap(), b"mine");
+}
+
 #[test]
 fn parse_head_branch_detached_unborn() {
     assert_eq!(
@@ -284,7 +339,7 @@ fn decide_truth_table() {
 
 #[test]
 fn bundle_create_args_shape_never_all() {
-    let excl = vec!["r1".to_string(), "r2".to_string()];
+    let excl = vec!["a1".to_string(), "--reflog".to_string(), "b2".to_string()];
     let args = bundle_create_args("/tmp/b.bundle", &["--branches", "--tags"], &excl);
     assert_eq!(&args[..3], &["bundle", "create", "/tmp/b.bundle"]);
     assert!(args.iter().any(|a| a == "--branches"));
@@ -292,8 +347,9 @@ fn bundle_create_args_shape_never_all() {
     assert!(args.iter().any(|a| a == "--not"));
     assert!(
         args.iter().position(|a| a == "--not").unwrap()
-            < args.iter().position(|a| a == "r1").unwrap()
+            < args.iter().position(|a| a == "a1").unwrap()
     );
+    assert!(!args.iter().any(|a| a == "--reflog"), "an exclude is an object name or nothing");
     // Guardrail: never `--all` (could pull odd refs), and no config/hook words.
     assert!(!args.iter().any(|a| a == "--all"));
     assert!(!args
@@ -463,20 +519,23 @@ fn a_commit_is_not_a_checkout() {
 fn a_watcher_burst_that_moved_nothing_is_our_own() {
     let quiet = on_branch("main", "a");
     let sig = refs_signature(&quiet);
-    assert!(watcher_burst_is_own(&sig, &refs_signature(&quiet)));
+    assert!(watcher_burst_is_own(&sig, &refs_signature(&quiet), false));
     // A commit, a checkout, a `git add` (dirty bit) and a new branch all change
     // the signature and must wake the loop.
-    assert!(!watcher_burst_is_own(&sig, &refs_signature(&on_branch("main", "b"))));
-    assert!(!watcher_burst_is_own(&sig, &refs_signature(&on_branch("feat", "a"))));
+    assert!(!watcher_burst_is_own(&sig, &refs_signature(&on_branch("main", "b")), false));
+    assert!(!watcher_burst_is_own(&sig, &refs_signature(&on_branch("feat", "a")), false));
     let mut dirty = on_branch("main", "a");
     dirty.dirty_tracked = true;
-    assert!(!watcher_burst_is_own(&sig, &refs_signature(&dirty)));
+    assert!(!watcher_burst_is_own(&sig, &refs_signature(&dirty), false));
+    // On a tagged host only a ref counts: an edit noticed is not a commit made.
+    assert!(watcher_burst_is_own(&sig, &refs_signature(&dirty), true));
+    assert!(!watcher_burst_is_own(&sig, &refs_signature(&on_branch("main", "b")), true));
     let mut branched = on_branch("main", "a");
     branched.branches.push(RefEntry {
         name: "feat".into(),
         sha: "c".into(),
     });
-    assert!(!watcher_burst_is_own(&sig, &refs_signature(&branched)));
+    assert!(!watcher_burst_is_own(&sig, &refs_signature(&branched), false));
 }
 
 #[test]
@@ -1111,7 +1170,7 @@ fn disconnected_state_keeps_heads_and_drops_the_early_out() {
 #[test]
 fn parse_probe_block_round_trips_a_synthesized_block() {
     let block = format!(
-        "repo{RS}main\n{RS}abc123\n{RS}abc123 main\ndef456 feat\n{RS}t1t1 v1.0\n{RS} M src/a.rs\n?? new\n{RS}Fix the thing\n"
+        "repo{RS}main\n{RS}abc123\n{RS}abc123 main\ndef456 feat\n{RS}e1e1 v1.0\n{RS} M src/a.rs\n?? new\n{RS}Fix the thing\n"
     );
     let s = parse_probe_block(&block).expect("parses");
     assert!(s.is_repo && !s.probe_error);
@@ -1128,7 +1187,7 @@ fn parse_probe_block_round_trips_a_synthesized_block() {
         s.tags,
         vec![RefEntry {
             name: "v1.0".into(),
-            sha: "t1t1".into()
+            sha: "e1e1".into()
         }]
     );
     assert!(
@@ -1935,7 +1994,11 @@ fn reset_collisions_flags_only_the_differing_source_tracked_path() {
     std::fs::write(dst.join("other.txt"), b"unrelated\n").unwrap();
     let dest = Peer::Local(dst.to_path_buf());
 
-    assert_eq!(reset_collisions(&source, &dest, &sha), vec!["keep.txt"]);
+    assert_eq!(reset_collisions(&source, &dest, &sha).unwrap(), vec!["keep.txt"]);
+    // A side git cannot list is not a side without collisions.
+    let gone = Peer::Local(std::env::temp_dir().join("no-such-repo-for-reset-collisions"));
+    assert!(reset_collisions(&gone, &dest, &sha).is_err());
+    assert!(reset_collisions(&source, &gone, &sha).is_err());
 }
 
 #[test]
@@ -1961,7 +2024,7 @@ fn reset_collisions_allows_byte_identical_untracked_files() {
     let dest = Peer::Local(dst.to_path_buf());
 
     assert!(
-        reset_collisions(&source, &dest, &sha).is_empty(),
+        reset_collisions(&source, &dest, &sha).unwrap().is_empty(),
         "byte-identical untracked content is a no-op for reset --hard, not a collision"
     );
 }
@@ -1993,16 +2056,331 @@ fn reset_collisions_within_a_single_peer_detects_the_restore_backup_case() {
 
     let peer = Peer::Local(dir.to_path_buf());
     assert_eq!(
-        reset_collisions(&peer, &peer, &backup_sha),
+        reset_collisions(&peer, &peer, &backup_sha).unwrap(),
         vec!["secret.env"]
     );
 }
 
 #[test]
-fn state_default_is_disabled_and_synchronized() {
+fn state_default_is_disabled_and_never_synced() {
     let s = GitPeerState::default();
     assert!(!s.enabled);
-    assert_eq!(s.status, SyncStatus::Synchronized);
+    assert_eq!(s.status, SyncStatus::NeverSynced);
+}
+
+/// Green needs a finished pass that saw a commit on both sides; a red or a
+/// disconnected state is left as it is.
+#[test]
+fn a_green_nothing_computed_reads_as_never_synced() {
+    let head = |sha: &str| Some(HeadRef::Branch { name: "main".into(), sha: sha.into() });
+    let green = GitPeerState {
+        status: SyncStatus::Synchronized,
+        last_sync_ts: Some(7),
+        local_head: head("a"),
+        remote_head: head("a"),
+        ..Default::default()
+    };
+    assert_eq!(green.clone().honest().status, SyncStatus::Synchronized);
+    for never in [
+        GitPeerState { last_sync_ts: None, ..green.clone() },
+        GitPeerState { remote_head: None, ..green.clone() },
+        GitPeerState { remote_head: Some(HeadRef::Unborn), ..green.clone() },
+        GitPeerState { local_head: Some(HeadRef::Unborn), ..green.clone() },
+    ] {
+        assert_eq!(never.honest().status, SyncStatus::NeverSynced);
+    }
+    for status in [SyncStatus::Desynchronized, SyncStatus::Disconnected, SyncStatus::Syncing] {
+        assert_eq!(GitPeerState { status, ..Default::default() }.honest().status, status);
+    }
+}
+
+/// On disk a never-synced state is the `synchronized` an older build can read.
+#[test]
+fn a_never_synced_state_is_stored_in_words_every_build_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("git_peer.json");
+    save_state_at(&path, &GitPeerState { enabled: true, ..Default::default() }).unwrap();
+    let json = std::fs::read_to_string(&path).unwrap();
+    assert!(json.contains("\"synchronized\"") && !json.contains("neverSynced"), "{json}");
+    let back: GitPeerState = crate::storage::read_json(&path).unwrap();
+    assert!(back.enabled);
+    assert_eq!(back.honest().status, SyncStatus::NeverSynced);
+}
+
+/// `local_pending` from local git alone: commits past the host's last seen HEAD,
+/// uncommitted tracked files, whether a file is tracked.
+#[test]
+fn pending_counts_what_only_the_mirror_holds() {
+    if !git_available() {
+        eprintln!("git not on PATH — skipping pending_counts_what_only_the_mirror_holds");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("mirror");
+    std::fs::create_dir(&dir).unwrap();
+    let peer = Peer::Local(dir.clone());
+    let git = |args: &[&str]| assert!(peer.run(args).expect("git").status.success(), "{args:?}");
+    git(&["init", "-q", "."]);
+    git(&["config", "user.email", "t@example.invalid"]);
+    git(&["config", "user.name", "t"]);
+    std::fs::write(dir.join("a.txt"), b"a").unwrap();
+    std::fs::write(dir.join("b.txt"), b"b").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "one"]);
+    let first = peer.answer(&["rev-parse", "HEAD"]).unwrap();
+    let state = |sha: &str| GitPeerState {
+        enabled: true,
+        status: SyncStatus::Synchronized,
+        remote_head: Some(HeadRef::Branch { name: "main".into(), sha: sha.into() }),
+        ..Default::default()
+    };
+    let p = pending_of(&peer, state(&first), Some("a.txt"));
+    assert_eq!((p.ahead, p.uncommitted, p.tracked), (Some(0), Some(0), Some(true)));
+
+    std::fs::write(dir.join("a.txt"), b"a2").unwrap();
+    git(&["commit", "-qam", "two"]);
+    std::fs::write(dir.join("a.txt"), b"a3").unwrap();
+    git(&["mv", "b.txt", "c.txt"]);
+    std::fs::write(dir.join("new.slurm"), b"#SBATCH").unwrap();
+    let p = pending_of(&peer, state(&first), Some("new.slurm"));
+    assert_eq!((p.ahead, p.uncommitted, p.tracked), (Some(1), Some(2), Some(false)));
+
+    // Nothing seen on the host, a commit of its own this side lacks, or a value that
+    // is no object name at all: unknown, never zero.
+    assert_eq!(pending_of(&peer, GitPeerState::default(), None).ahead, None);
+    assert_eq!(pending_of(&peer, state("0123456789012345678901234567890123456789"), None).ahead, None);
+    assert_eq!(pending_of(&peer, state("--output=x"), None).ahead, None);
+    assert!(!dir.join("x..HEAD").exists());
+}
+
+/// The folders the pairing check lists: those of tracked files and their parents,
+/// never a dataset beside them.
+/// A host folder that cannot be listed fails the check instead of reading as empty:
+/// pairing would `reset --hard` over the files nobody saw. Folders no tracked file
+/// lives in are never listed, so theirs cannot fail it.
+#[tokio::test]
+async fn a_host_folder_that_cannot_be_listed_is_not_an_empty_one() {
+    use sftp::SyncKind;
+    let raw = |name: &str, kind, size| sftp::RawEntry {
+        name: name.into(),
+        kind,
+        size,
+        modified_secs: None,
+        mode: None,
+    };
+    let source: HashMap<String, Fingerprint> =
+        [("top.txt".to_string(), fp(3, Some("aaa"))), ("src/a.txt".to_string(), fp(5, Some("bbb")))].into();
+    let list = |broken: &'static str| {
+        move |dir: String| async move {
+            if dir == broken {
+                return Err(format!("no permission on '{dir}'"));
+            }
+            match dir.as_str() {
+                "" => Ok(vec![
+                    raw("top.txt", SyncKind::File, 4),
+                    raw("host-only.txt", SyncKind::File, 1),
+                    raw("src", SyncKind::Dir, 0),
+                    raw("dataset", SyncKind::Dir, 0),
+                ]),
+                "src" => Ok(vec![raw("a.txt", SyncKind::File, 5)]),
+                other => Err(format!("'{other}' must not be listed")),
+            }
+        }
+    };
+    let found = host_pairing_dest(&source, list("dataset")).await.unwrap();
+    let mut names: Vec<&str> = found.keys().map(String::as_str).collect();
+    names.sort();
+    assert_eq!(names, ["src/a.txt", "top.txt"]);
+    assert_eq!(found["top.txt"].size, 4);
+    for broken in ["", "src"] {
+        assert!(host_pairing_dest(&source, list(broken)).await.is_err(), "{broken:?}");
+    }
+}
+
+#[test]
+fn the_mirror_check_tells_a_missing_file_from_an_unreadable_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("top.txt"), b"1234").unwrap();
+    let source: HashMap<String, Fingerprint> =
+        [("top.txt".to_string(), fp(3, None)), ("src/gone.txt".to_string(), fp(5, None))].into();
+    let found = mirror_pairing_dest(&source, tmp.path()).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found["top.txt"].size, 4);
+    assert!(mirror_pairing_dest(&source, &tmp.path().join("no-mirror")).unwrap().is_empty());
+    // A file where a tracked folder goes: pairing would replace it, so it is no "missing".
+    if cfg!(unix) {
+        std::fs::write(tmp.path().join("src"), b"a file").unwrap();
+        assert!(mirror_pairing_dest(&source, tmp.path()).is_err());
+    }
+}
+
+#[test]
+fn parent_dirs_names_only_the_way_to_tracked_files() {
+    let paths: Vec<String> = ["README.md", "src/a/b.py", "src/a/c.py", "docs/x.md"].map(String::from).into();
+    let mut dirs: Vec<&str> = parent_dirs(paths.iter()).into_iter().collect();
+    dirs.sort();
+    assert_eq!(dirs, ["docs", "src", "src/a"]);
+}
+
+/// A script the window wrote to both sides and the user then commits here unchanged:
+/// the host's untracked twin does not hold the fast-forward up.
+#[test]
+fn an_identical_untracked_script_on_the_host_never_blocks_its_commit() {
+    if !git_available() {
+        eprintln!("git not on PATH — skipping an_identical_untracked_script_on_the_host_never_blocks_its_commit");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let (here, host) = (tmp.path().join("here"), tmp.path().join("host"));
+    std::fs::create_dir(&here).unwrap();
+    let git = |dir: &Path, args: &[&str]| {
+        let out = Peer::Local(dir.to_path_buf()).run(args).expect("git");
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).to_string())
+    };
+    for args in [&["init", "-q", "."][..], &["config", "user.email", "t@example.invalid"], &["config", "user.name", "t"]] {
+        assert!(git(&here, args).0, "{args:?}");
+    }
+    std::fs::write(here.join("README.md"), b"r").unwrap();
+    assert!(git(&here, &["add", "."]).0);
+    assert!(git(&here, &["commit", "-qm", "scaffold"]).0);
+    // Git for Windows turns `core.autocrlf` on, which would check the script out
+    // with CRLF: the clone pins it off, as the host's Linux git has it.
+    assert!(git(tmp.path(), &["clone", "-q", "--config", "core.autocrlf=false", "here", "host"]).0);
+
+    let script = b"#!/bin/bash\n#SBATCH --time=1\n";
+    std::fs::write(here.join("job.slurm"), script).unwrap();
+    std::fs::write(host.join("job.slurm"), script).unwrap();
+    assert!(git(&here, &["add", "."]).0);
+    assert!(git(&here, &["commit", "-qm", "job"]).0);
+    let sha = Peer::Local(here.clone()).answer(&["rev-parse", "HEAD"]).unwrap();
+    assert!(git(&host, &["fetch", "-q", "origin"]).0);
+    let (ok, stderr) = git(&host, &["merge", "--ff-only", &sha]);
+    assert!(!ok, "git refuses even an identical file");
+    let cleared = retry_ff_clearing_identical(&Peer::Local(host.clone()), &sha, &stderr, &HashSet::new());
+    assert!(matches!(cleared, FfRetry::Cleared(ref p) if p == &["job.slurm"]));
+    assert_eq!(Peer::Local(host.clone()).answer(&["rev-parse", "HEAD"]).unwrap(), sha);
+    assert_eq!(std::fs::read(host.join("job.slurm")).unwrap(), script);
+}
+
+/// The lockstep task's schedule, driven with counters for effects.
+struct LoopProbe {
+    tagged: std::sync::atomic::AtomicBool,
+    /// Every pass, `true` = the forced first one.
+    passes: std::sync::Mutex<Vec<bool>>,
+    sig: std::sync::Mutex<String>,
+    fan_outs: std::sync::atomic::AtomicUsize,
+    attached: std::sync::atomic::AtomicUsize,
+    tx: mpsc::UnboundedSender<()>,
+    cancel: Arc<Notify>,
+}
+
+impl LoopProbe {
+    const POLL: Duration = Duration::from_millis(40);
+
+    fn start(tagged: bool) -> (Arc<Self>, tokio::task::JoinHandle<()>) {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let probe = Arc::new(LoopProbe {
+            tagged: tagged.into(),
+            passes: Default::default(),
+            sig: std::sync::Mutex::new("hmain=a|b:main:a|0".into()),
+            fan_outs: Default::default(),
+            attached: Default::default(),
+            tx,
+            cancel: Arc::new(Notify::new()),
+        });
+        let p = probe.clone();
+        let join = tokio::spawn(async move {
+            lockstep_loop(
+                LoopTimes { poll: Self::POLL, debounce: Duration::from_millis(5) },
+                &mut rx,
+                &p.cancel,
+                || p.tagged.load(SeqCst),
+                || {
+                    p.attached.fetch_add(1, SeqCst);
+                },
+                || async { p.sig.lock().unwrap().clone() },
+                |forced| {
+                    p.passes.lock().unwrap().push(forced);
+                    async { true }
+                },
+                || async {
+                    p.fan_outs.fetch_add(1, SeqCst);
+                },
+            )
+            .await;
+        });
+        (probe, join)
+    }
+
+    fn git_event(&self, sig: &str) {
+        *self.sig.lock().unwrap() = sig.into();
+        self.tx.send(()).unwrap();
+    }
+
+    fn passes(&self) -> Vec<bool> {
+        self.passes.lock().unwrap().clone()
+    }
+
+    async fn polls(n: u32) {
+        tokio::time::sleep(Self::POLL * n).await;
+    }
+
+    async fn until(&self, what: &str, done: impl Fn(&Self) -> bool) {
+        for _ in 0..200 {
+            if done(self) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("never: {what} ({:?})", self.passes());
+    }
+}
+
+/// A host tagged HPC: one pass on connect, one per commit here, none on a timer.
+#[tokio::test]
+async fn a_tagged_host_syncs_on_connect_and_commit_but_never_on_the_poll() {
+    let (p, task) = LoopProbe::start(true);
+    p.until("the first pass", |p| p.passes() == [true]).await;
+    p.until("its fan-out", |p| p.fan_outs.load(std::sync::atomic::Ordering::SeqCst) == 1).await;
+    LoopProbe::polls(6).await;
+    assert_eq!(p.passes(), [true], "a tick contacted the host");
+    // The ticks still keep the local watcher attached.
+    assert!(p.attached.load(std::sync::atomic::Ordering::SeqCst) > 2);
+
+    // An edit git noticed is not a commit.
+    p.git_event("hmain=a|b:main:a|1");
+    LoopProbe::polls(4).await;
+    assert_eq!(p.passes(), [true]);
+
+    p.git_event("hmain=b|b:main:b|0");
+    p.until("the commit's pass", |p| p.passes() == [true, false]).await;
+    // Whatever that pass came to, nothing retries it.
+    LoopProbe::polls(6).await;
+    assert_eq!(p.passes(), [true, false]);
+    p.cancel.notify_one();
+    task.await.unwrap();
+}
+
+/// The tag is read live, both ways: tagging stops the poll without ending the task,
+/// untagging starts it.
+#[tokio::test]
+async fn tagging_and_untagging_take_effect_mid_session() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (p, task) = LoopProbe::start(false);
+    p.until("a poll", |p| p.passes().len() >= 4).await;
+    p.tagged.store(true, SeqCst);
+    LoopProbe::polls(2).await;
+    let at_tag = p.passes().len();
+    LoopProbe::polls(5).await;
+    assert_eq!(p.passes().len(), at_tag, "the poll ran on after the tag");
+    p.git_event("hmain=b|b:main:b|0");
+    p.until("a commit still syncs", |p| p.passes().len() == at_tag + 1).await;
+    p.tagged.store(false, SeqCst);
+    p.until("the poll is back", |p| p.passes().len() > at_tag + 2).await;
+    assert!(!task.is_finished());
+    p.cancel.notify_one();
+    task.await.unwrap();
 }
 
 #[test]

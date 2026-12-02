@@ -577,6 +577,10 @@ select.file-viewer-run-args-input {
 /* Workspace step (Phase C): the allocate form, the existing-workspace picker and
    the project-layout choice. A workspace is DELETED at expiry, so its remaining
    time is toned rather than being one more grey line. */
+.hpc-ws-fields {
+  min-width: 0;
+  border: 0;
+}
 .hpc-ws-form {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

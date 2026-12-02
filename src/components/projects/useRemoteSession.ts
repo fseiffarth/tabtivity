@@ -22,6 +22,8 @@ import {
   vpnLogin,
   type LoginTarget,
 } from "../../lib/remote/loginTarget";
+import { onTerminalExit } from "../../lib/terminal/terminalBus";
+import { onTerminalSpawnFailed } from "../../lib/terminal/terminalSpawnFailed";
 import { useSettingsStore } from "../../stores/settings";
 import { useT, type TranslationKey } from "../../lib/i18n";
 import {
@@ -39,6 +41,11 @@ type ConnStatus = "idle" | "connecting" | "connected" | "error";
 // sentence is produced, rather than in `RemoteProjectSection`, which renders these
 // alongside raw backend errors it has no key for.
 const POLL_GAVE_UP: TranslationKey = "remoteSession.pollGaveUp";
+// The login terminal's own program ended (refused, or logged out) and no session
+// was left behind.
+const LOGIN_ENDED: TranslationKey = "remoteSession.loginEnded";
+// Readiness poll bound: ~2 min at a 3 s cadence.
+const POLL_ATTEMPTS = 40;
 
 /** Steps of the remote-project flow: connect (SSH + VPN) → browse a remote
  *  folder → fill in name/details. Local projects bypass these entirely. */
@@ -170,6 +177,9 @@ export function useRemoteSession({ kind }: { kind: "new" | "import" }) {
     null,
   );
 
+  // The SSH login's program has exited; its terminal stays up for the reason.
+  const [sshTermEnded, setSshTermEnded] = useState(false);
+
   // Per-connect "sign in in a terminal" (see `TerminalSignInToggle`): in headless
   // mode these swap the password fields for the same embedded login terminal the
   // non-headless mode uses, for this one connect. Default off — headless is the mode;
@@ -193,7 +203,11 @@ export function useRemoteSession({ kind }: { kind: "new" | "import" }) {
   // and an otherwise-credential-less ssh_connect starts succeeding, at which point
   // we flip to the same connected/browse state headless reaches via connectSsh.
   const sshPollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Bumped by every `clearSshPoll`, so an attempt still in flight when the poll is
+  // stopped neither connects nor schedules the next one.
+  const sshPollGen = useRef(0);
   const clearSshPoll = () => {
+    sshPollGen.current += 1;
     if (sshPollTimer.current) {
       clearTimeout(sshPollTimer.current);
       sshPollTimer.current = null;
@@ -555,8 +569,12 @@ export function useRemoteSession({ kind }: { kind: "new" | "import" }) {
   // is deliberately out of scope for this pass; what has been fixed is the part
   // that differed: all of them now *state* their give-up instead of two of them
   // going quiet and leaving an amber lamp with no way out.
-  const pollSshReady = (parsed: ParsedSshAddress, attempt = 0) => {
-    const maxAttempts = 40; // ~2 min at 3s cadence
+  const pollSshReady = (
+    parsed: ParsedSshAddress,
+    attempt = 0,
+    gaveUp: TranslationKey = POLL_GAVE_UP,
+  ) => {
+    const gen = sshPollGen.current;
     void invoke<void>("ssh_connect", {
       user: parsed.user,
       host: parsed.host,
@@ -569,24 +587,27 @@ export function useRemoteSession({ kind }: { kind: "new" | "import" }) {
       background: false,
     })
       .then(async () => {
-        clearSshPoll();
+        if (gen !== sshPollGen.current) return;
         const startDir = await resolveRemoteStartDir(parsed.user, parsed.host, parsed.port, null);
+        if (gen !== sshPollGen.current) return;
+        clearSshPoll();
         // Freeze the session the login terminal already authenticated — empty
         // password → null → rides its ControlMaster in the listing effect.
         browse.openSession(parsed, "", startDir);
         setSshStatus("connected");
       })
       .catch(() => {
-        if (attempt + 1 >= maxAttempts) {
+        if (gen !== sshPollGen.current) return;
+        if (attempt + 1 >= POLL_ATTEMPTS) {
           clearSshPoll();
           // Say so. Giving up silently left the lamp amber forever with nothing on
           // screen to act on — the user is watching a terminal that looks fine and
           // a dialog that will never advance. `tryBrowseNow` re-arms it.
           setSshStatus("error");
-          setSshError(t(POLL_GAVE_UP));
+          setSshError(t(gaveUp));
           return;
         }
-        sshPollTimer.current = setTimeout(() => pollSshReady(parsed, attempt + 1), 3000);
+        sshPollTimer.current = setTimeout(() => pollSshReady(parsed, attempt + 1, gaveUp), 3000);
       });
   };
 
@@ -602,8 +623,35 @@ export function useRemoteSession({ kind }: { kind: "new" | "import" }) {
     pollSshReady(parsed);
   };
 
+  // The login program ended: refused by the server, or logged out. Nothing can be
+  // typed there any more, so stop dialling on its behalf, release the dedupe mark
+  // (a dead login must not suppress activation's) and let it be opened again. One
+  // last probe first: a login that did go through can leave its master behind.
+  const onSshTermExit = useRef<() => void>(() => {});
+  onSshTermExit.current = () => {
+    if (!sshTerm) return;
+    setSshTermEnded(true);
+    forgetConnection(sshTerm.key);
+    if (winManual || sshStatus === "connected") return;
+    const parsed = parseSshAddress(sshAddress);
+    clearSshPoll();
+    if (parsed) pollSshReady(parsed, POLL_ATTEMPTS - 1, LOGIN_ENDED);
+  };
+  const sshTermId = sshTerm?.id;
+  useEffect(() => {
+    if (!sshTermId) return;
+    const ended = () => onSshTermExit.current();
+    const offExit = onTerminalExit(sshTermId, ended);
+    // A login that never started sends no exit.
+    const offSpawnFailed = onTerminalSpawnFailed(sshTermId, ended);
+    return () => {
+      offExit();
+      offSpawnFailed();
+    };
+  }, [sshTermId]);
+
   const startSshTerm = async () => {
-    if (sshTerm) return;
+    if (sshTerm && !sshTermEnded) return;
     const parsed = parseSshAddress(sshAddress);
     if (!parsed) {
       setSshStatus("error");
@@ -615,6 +663,7 @@ export function useRemoteSession({ kind }: { kind: "new" | "import" }) {
       const key = loginDedupeKey(login);
       markConnectionOpened(key);
       setSshTerm({ id: nextDialogTermId("ssh"), login, key });
+      setSshTermEnded(false);
       setSshError("");
       // The user committed to this host by opening its login — remember it so it
       // shows up in the recents dropdown next time (covers non-headless + winManual).
@@ -622,6 +671,7 @@ export function useRemoteSession({ kind }: { kind: "new" | "import" }) {
       // Outside Windows, ride the login's ControlMaster to SFTP-browse — no stored
       // password. (Windows has no control socket, so it keeps the manual path input.)
       if (!winManual) {
+        clearSshPoll();
         setSshStatus("connecting");
         pollSshReady(parsed);
       }
@@ -639,6 +689,8 @@ export function useRemoteSession({ kind }: { kind: "new" | "import" }) {
     // ensureRootSshLoginIfNeeded silently skips the real login.
     forgetConnection(sshTerm.key);
     setSshTerm(null);
+    setSshTermEnded(false);
+    setSshError("");
     // Killing the login drops the ControlMaster the browse rode, so stop the
     // readiness poll and return to the disconnected state.
     clearSshPoll();
@@ -830,6 +882,7 @@ export function useRemoteSession({ kind }: { kind: "new" | "import" }) {
     startVpnTerm,
     stopVpnTerm,
     sshTerm,
+    sshTermEnded,
     startSshTerm,
     stopSshTerm,
     toggleRemoteProject,

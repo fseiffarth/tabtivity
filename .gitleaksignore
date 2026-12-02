@@ -107,3 +107,7 @@ affbc76427b7fda3c833f2ebc159daa5116a32c9:src-tauri/src/services/mobile_control/h
 f859698df4da7a9c56f4774c067ba166cfedc3b1:src-tauri/src/services/token_stats.rs:generic-api-key:2639
 # a fixed 16-hex idempotency_key in a mobile host test request, not a secret
 f82c2c20d29b99573d2dca695693a29d4b12f807:src-tauri/src/services/mobile_control/host/tests.rs:generic-api-key:1670
+# a fixed 16-hex idempotency_key in a mobile protocol test request, not a secret
+8906213cdf6854026e8ddbb89613931b336e24d6:src-tauri/src/services/mobile_control/protocol/tests.rs:generic-api-key:1001
+# a fixed 16-hex idempotency_key in a mobile host test request, not a secret
+b1da77e24dd72abd84c533d592c40c0436dbb90d:src-tauri/src/services/mobile_control/host/tests.rs:generic-api-key:8154

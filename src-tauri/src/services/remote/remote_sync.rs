@@ -250,7 +250,7 @@ pub fn mirror_local_path(project_id: &str, rel: &str) -> PathBuf {
 }
 
 /// `rel` with every non-name component (`..`, `.`, root, drive prefix) dropped.
-fn lexically_confined_rel(rel: &str) -> PathBuf {
+pub(crate) fn lexically_confined_rel(rel: &str) -> PathBuf {
     Path::new(rel)
         .components()
         .filter_map(|c| match c {

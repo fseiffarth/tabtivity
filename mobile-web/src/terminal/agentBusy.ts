@@ -25,6 +25,19 @@ export function stopKey(family: string): string {
   return family === "copilot" || family === "cursor" ? "\u0003" : "\u001b";
 }
 
+/** Antigravity 1.5.19+ answers an Esc on an idle, empty box with `press esc
+ * again to rewind` (`… to browse or rewind` full screen) under the box. A second
+ * Esc opens its rewind picker, which swallows the next message's paste and takes
+ * its Enter for `(current)` (probed 1.5.20, 2026-11-30,
+ * `scripts/verify-cli/antigravity/rewind.py`). */
+const REWIND_ARMED = /^\s*press esc again to (?:browse or )?rewind\s*$/iu;
+
+/** Whether the stop key would open `family`'s rewind picker instead of stopping
+ * anything: no turn runs and an earlier Esc armed it. `rows` is the screen. */
+export function stopWouldRewind(family: string, rows: readonly string[]): boolean {
+  return family === "antigravity" && rows.filter((row) => row.trim()).slice(-4).some((row) => REWIND_ARMED.test(row));
+}
+
 /** Rows read from the bottom. The hint sits above the input box, with at most
  * Claude Code's to-do list, the box itself and the footer rows below it. */
 const BUSY_WINDOW = 24;

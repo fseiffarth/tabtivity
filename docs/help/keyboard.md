@@ -93,7 +93,7 @@ current project's tabs; **E S D F** work like **↑ ← ↓ →** throughout.
 | E / ↑ | Up a level: tabs → subwindows → projects → the top bar (the subwindow level only exists with two or more subwindows; with one, ↑/↓ skip it) |
 | D / ↓ | Back down a level |
 | 1–9 | Tabs: new agent tab — or, on a tab that is asking, pick that option of its question at once (the free-text option opens the Chat view's field, or on the Terminal view moves the highlight there and hands you the terminal). Projects: jump to a station (1 = root, 2 = first pill) |
-| K / L | On an agent tab whose Chat shows prompts still queued behind a busy turn: **K** Send now (a Claude tab sends the queue into the turn with Claude's own Ctrl+X Ctrl+S, so a running command moves to the background; the other CLIs stop the turn so the queue goes at once; steering stays on), **L** Cancel and edit (takes the queued prompts back into the text box and hands you the keyboard). Shown only while the bubbles' buttons are |
+| K / L | On an agent tab whose Chat shows prompts still queued behind a busy turn: **K** Send now (a Claude tab sends the queue into the turn with Claude's own Ctrl+X Ctrl+S, so a running command moves to the background; a Codex tab takes the queue in at its next step, nothing stopped; OpenCode stops the turn so the queue goes at once; steering stays on), **L** Cancel and edit (takes the queued prompts back into the text box and hands you the keyboard). Shown only while the bubbles' buttons are |
 | N / O | New shell / System Monitor tab (on the projects level N is a new project) |
 | M / C / T / U | Mail / calendar / to-do board / the cockpit's Now view, from the projects or any tab bar |
 | + | The new-tab menu, walked with E/D; **/** types into its search |

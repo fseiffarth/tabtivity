@@ -41,6 +41,8 @@ export interface HpcWsFilesystem {
 
 export interface HpcWsInfo {
   available: boolean;
+  /** SLURM is on the host's `PATH`. Absent from an older backend. */
+  slurm?: boolean;
   filesystems: HpcWsFilesystem[];
 }
 
@@ -279,23 +281,40 @@ export function logOutputPattern(logsDir: string): string {
   return `${logsDir.replace(/\/+$/, "")}/slurm-%j.out`;
 }
 
+/** Whether two rows are the same workspace. A name is unique only within a
+ *  filesystem, so the id alone does not say. */
+export function sameWorkspace(a: HpcWorkspace, b: HpcWorkspace): boolean {
+  return a.id === b.id && trimSlash(a.path) === trimSlash(b.path);
+}
+
+function trimSlash(path: string): string {
+  return path.replace(/\/+$/, "");
+}
+
 /** Find the project's own workspace in a listing, by the path its root sits in
  *  (the recorded id is checked first — a site can move a workspace's path, but
- *  the name is the handle). `undefined` when the project isn't in one. */
+ *  the name is the handle; of several with that name, the recorded path, then the
+ *  recorded filesystem decide). `undefined` when the project isn't in one. */
 export function findProjectWorkspace(
   list: HpcWorkspace[],
   hpc: HpcInfo | undefined,
   remotePath: string | undefined,
 ): HpcWorkspace | undefined {
+  const holdsProject = (w: HpcWorkspace) => {
+    const root = trimSlash(w.path);
+    return remotePath === root || remotePath?.startsWith(`${root}/`) === true;
+  };
   if (hpc?.workspace_id) {
-    const byId = list.find((w) => w.id === hpc.workspace_id);
+    const named = list.filter((w) => w.id === hpc.workspace_id);
+    const recorded = hpc.workspace_path;
+    const byId =
+      named.find((w) => recorded !== undefined && trimSlash(w.path) === trimSlash(recorded)) ??
+      named.find(holdsProject) ??
+      named.find((w) => hpc.filesystem !== undefined && w.filesystem === hpc.filesystem) ??
+      named[0];
     if (byId) return byId;
   }
-  if (!remotePath) return undefined;
-  return list.find((w) => {
-    const root = w.path.replace(/\/+$/, "");
-    return remotePath === root || remotePath.startsWith(`${root}/`);
-  });
+  return list.find(holdsProject);
 }
 
 /** Whether an expiry warning is warranted, and how loud. Mirrors `expiryTone`,

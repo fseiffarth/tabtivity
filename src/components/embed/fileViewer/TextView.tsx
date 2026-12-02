@@ -34,6 +34,8 @@ import {
   type SlurmInfo,
   type InteractiveResources,
 } from "../../../lib/remote/hpc/slurm";
+import { prepareSlurmSubmit } from "../../../lib/remote/hpc/slurmSubmit";
+import { useDialogs } from "../../common/PromptDialogs";
 import { FileDropContext } from "../../files/fileDropContext";
 import { UntestedTag } from "../../common/UntestedTag";
 import { AddRemarkDialog } from "../../files/AddRemarkDialog";
@@ -230,6 +232,7 @@ export function TextView({
   groupId?: string | null;
 }) {
   const t = useT();
+  const { chooseOption, confirmAction, showMessage, dialogs } = useDialogs();
   const {
     error, draft, setDraft, loaded, isDirty, saving, saveError, save,
     undo, redo, canUndo, canRedo, externalChange, reloadFromDisk, keepMine,
@@ -396,17 +399,23 @@ export function TextView({
     () =>
       void launch(async () => {
         if (!projectId) return;
-        await submitSlurmJob({
-          file: path,
-          projectDir,
-          cwd,
-          projectId,
-          scope,
-          isRemote: isRemoteProject,
-          place: placeForFocused(fileDrop),
-        });
+        try {
+          const file = await prepareSlurmSubmit({ file: path, project, t, dialogs: { chooseOption, confirmAction, showMessage } });
+          if (file === null) return;
+          await submitSlurmJob({
+            file,
+            projectDir,
+            cwd,
+            projectId,
+            scope,
+            isRemote: isRemoteProject,
+            place: placeForFocused(fileDrop),
+          });
+        } catch (e) {
+          await showMessage({ title: t("slurmSubmit.failedTitle"), body: String(e), error: true });
+        }
       }),
-    [launch, path, projectDir, cwd, projectId, scope, isRemoteProject, fileDrop],
+    [launch, path, project, projectDir, cwd, projectId, scope, isRemoteProject, fileDrop, t, chooseOption, confirmAction, showMessage],
   );
   const onSlurmInteractive = useCallback(
     (res: InteractiveResources) => {
@@ -777,6 +786,7 @@ export function TextView({
           />
         )}
       </div>
+      {dialogs}
       {remarkLine != null && projectId && remarkRel != null && (
         <AddRemarkDialog projectId={projectId} projectDir={projectDir} file={remarkRel}
           line={remarkLine} onClose={() => setRemarkLine(null)} />

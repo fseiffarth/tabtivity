@@ -1750,6 +1750,19 @@ fn hook_script_records_the_turn_state_for_the_tabs_own_session_only() {
     run_hook(&script, &live, codex_uid, Some("codex"), false, &ev(codex_id, "UserPromptSubmit", &reply("call_q2")));
     assert_eq!(cturn().as_deref(), Some("working"));
     assert_eq!(asks(), None);
+    // Only the async question waiting: the record says so, so a prompt may be
+    // typed meanwhile; an approval dialog over it takes the word away.
+    let record = || std::fs::read_to_string(live.join(format!("{codex_uid}.turn"))).unwrap();
+    run_hook(&script, &live, codex_uid, Some("codex"), false, &ev(codex_id, "PostToolUse", &ask("call_q4")));
+    assert!(crate::services::agent_turn::record_asks_async(&record()), "{}", record());
+    run_hook(&script, &live, codex_uid, Some("codex"), false, &ev(codex_id, "PermissionRequest", approval));
+    assert_eq!(cturn().as_deref(), Some("decision"));
+    assert!(!crate::services::agent_turn::record_asks_async(&record()), "{}", record());
+    // Any other prompt takes the question out of Codex's queue (0.172.0), so
+    // one left by a turn cut off with Esc (no Stop) does not outlive it.
+    run_hook(&script, &live, codex_uid, Some("codex"), false, &ev(codex_id, "UserPromptSubmit", r#","prompt":"also the edge""#));
+    assert_eq!(cturn().as_deref(), Some("working"));
+    assert_eq!(asks(), None);
     // The turn's end drops a question still waiting (Codex does too).
     run_hook(&script, &live, codex_uid, Some("codex"), false, &ev(codex_id, "PostToolUse", &ask("call_q3")));
     assert_eq!(cturn().as_deref(), Some("decision"));

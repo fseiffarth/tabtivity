@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   holdPhonePrompt: vi.fn(),
   loadLayer: vi.fn(),
   saveLayer: vi.fn(async () => true),
-  rebuildTexSource: vi.fn(async () => {}),
+  rebuildTexSource: vi.fn(async (_source: string, _scope: string | null | undefined, _build: string) => true),
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("../../stores/agents/agentPrompts", () => ({ queuePromptForTab: mocks.queuePromptForTab }));
@@ -327,7 +327,7 @@ describe("desktop markup Submit", () => {
     });
     let markup: ReturnType<typeof usePdfMarkup> | null = null;
     render(<Harness onMarkup={(m) => (markup = m)} />);
-    await waitFor(() => expect(mocks.rebuildTexSource).toHaveBeenCalledWith("/home/u/paper/main.tex", "p1"));
+    await waitFor(() => expect(mocks.rebuildTexSource).toHaveBeenCalledWith("/home/u/paper/main.tex", "p1", "fenced"));
     await waitFor(() => expect(submitButton().title).toBe("The PDF is older than main.tex — rebuilding it; Submit waits for the new pages."));
     expect(submitButton().disabled).toBe(true);
     // Rebuild retries; the build wrote a current map.
@@ -335,6 +335,22 @@ describe("desktop markup Submit", () => {
     act(() => markup!.rebuild());
     await waitFor(() => expect(submitButton().disabled).toBe(false));
     expect(mocks.rebuildTexSource).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks for Rebuild where an automatic build has no fence, and only the button builds outside it", async () => {
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === "file_mtime") return 1_790_000_000;
+      if (command === "synctex_status") return { has_map: true, pdf_newer_than_map: false, newer_sources: ["/home/u/paper/main.tex"] };
+      return null;
+    });
+    mocks.rebuildTexSource.mockResolvedValueOnce(false);
+    let markup: ReturnType<typeof usePdfMarkup> | null = null;
+    render(<Harness onMarkup={(m) => (markup = m)} />);
+    await waitFor(() => expect(submitButton().title).toBe("The PDF is older than main.tex — press Rebuild; Submit waits for the new pages."));
+    expect(mocks.rebuildTexSource.mock.calls).toEqual([["/home/u/paper/main.tex", "p1", "fenced"]]);
+    act(() => markup!.rebuild());
+    await waitFor(() => expect(mocks.rebuildTexSource).toHaveBeenLastCalledWith("/home/u/paper/main.tex", "p1", "asked"));
+    await waitFor(() => expect(submitButton().title).toContain("rebuilding it"));
   });
 
   it("checks again on Submit: a source saved since rebuilds first and sends nothing", async () => {
@@ -348,7 +364,7 @@ describe("desktop markup Submit", () => {
     await waitFor(() => expect(submitButton().disabled).toBe(false));
     newer = ["/home/u/paper/ch1.tex"];
     fireEvent.click(submitButton());
-    await waitFor(() => expect(mocks.rebuildTexSource).toHaveBeenCalledWith("/home/u/paper/ch1.tex", "p1"));
+    await waitFor(() => expect(mocks.rebuildTexSource).toHaveBeenCalledWith("/home/u/paper/ch1.tex", "p1", "fenced"));
     expect(mocks.invoke.mock.calls.some(([command]) => command === "pdf_markup_submit")).toBe(false);
     await waitFor(() => expect(submitButton().disabled).toBe(true));
   });

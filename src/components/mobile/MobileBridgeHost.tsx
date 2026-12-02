@@ -4,7 +4,7 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { subscribeTauri } from "../../hooks/useTauriListener";
 import { restoreProjectScope, useProjectsStore } from "../../stores/projects";
 import { localChoiceRows } from "./localChoiceRows";
-import { BOX_SCOPE_PREFIX, boxScopeId, useBoxesStore } from "../../stores/boxes";
+import { BOX_SCOPE_PREFIX, boxMembersOfScope, boxScopeId, hydrateBoxScopeFromDisk, useBoxesStore } from "../../stores/boxes";
 import { RESUMABLE_AGENTS } from "../../lib/agents/agentClis";
 import { switchTabLocation } from "../../stores/agents/agentLocationSwitch";
 import {
@@ -108,6 +108,9 @@ import {
   type ScheduledAgentPrompt,
 } from "../../lib/agents/agentSchedule";
 import { BRAND, MOBILE_ACCESS_KEY, MOBILE_HOST_KEY, NAMES } from "../../lib/brand";
+import { vpnConnectDirect, vpnConnectRefusal, vpnConnectWay, vpnList, vpnRefusal, vpnRestart, type MobileVpnAction, type MobileVpnResponse } from "../../lib/mobileVpn";
+import { fileOf, pollVpnUp, vpnUsernameFor } from "../../lib/remote/vpn/vpnAutoConnect";
+import { useVpnStatusStore } from "../../stores/remote/vpn/vpnStatus";
 import { localModelMutate, localModelsList, type LocalModelAction, type MobileLocalModelList } from "../../lib/mobileLocalModels";
 
 const MOBILE_DESKTOP_EVENT = NAMES.mobileDesktopEvent;
@@ -157,6 +160,11 @@ interface CreateRequest {
    *  (`"remote"` or `"host:<id>"`) the sidecar resolved the phone's opaque
    *  machine id to, after checking this desktop holds that host's master. */
   host?: string;
+  /** A box tab started in one of the box's members: the member's project id,
+   *  which the sidecar put in place of the phone's opaque place id after
+   *  checking it for this box and this phone. Resolved again here, from the
+   *  live stores, to the folder the tab starts in (`boxPlaceDir`). */
+  place?: string;
   idempotency_key: string;
 }
 interface MobileWorktree { id: string; label: string; branch?: string; main: boolean }
@@ -328,13 +336,15 @@ type DesktopRequest =
   | { type: "assistant_models"; request_id: string; project_id: string; tmux_session: string }
   | { type: "switch_assistant_model"; request_id: string; project_id: string; tmux_session: string; model: string }
   | { type: "desktop_images"; request_id: string; project_id: string }
-  | { type: "attach_desktop_image"; request_id: string; project_id: string; chat?: string; image_id: string }
+  | { type: "attach_desktop_image"; request_id: string; project_id: string; chat?: string; member?: string; image_id: string }
   | { type: "markup_questions"; request_id: string; project_id: string; tmux_session: string; path?: string | null }
   | { type: "markup_answer"; request_id: string; project_id: string; tmux_session: string; ask_id: string; answers: MobileMarkupAnswer[]; device_id?: string }
   | { type: "markup_dismiss"; request_id: string; project_id: string; tmux_session: string; ask_id: string }
   | { type: "refresh"; request_id: string; project_id?: string | null; slices: string[] }
   | { type: "local_models"; request_id: string }
   | { type: "local_model_mutate"; request_id: string; action: LocalModelAction }
+  | { type: "vpn"; request_id: string }
+  | { type: "vpn_mutate"; request_id: string; action: MobileVpnAction; config: string; idempotency_key: string }
   | { type: "cli_overview"; request_id: string; refresh?: boolean }
   | { type: "sync_diverged"; request_id: string; project_id: string }
   | { type: "sync_preview"; request_id: string; project_id: string; op: MobilePreviewOp; paths: string[] }
@@ -376,6 +386,7 @@ type DesktopResponse =
   | { status: "attached"; attachment: InboxAttachment }
   | { status: "markup_questions"; asks: MobileMarkupAsk[]; ticks: MarkupTick[] }
   | ({ status: "local_models" } & MobileLocalModelList)
+  | Extract<MobileVpnResponse, { status: "vpn" }>
   | { status: "cli_overview"; clis: CliOverviewRow[] }
   | { status: "error"; code: string; message: string };
 
@@ -571,11 +582,17 @@ function allMobileScopes(): MobileScope[] {
 }
 
 /** Load a scope's saved tabs when the desktop has not opened it this session.
- * A box needs none here: its tabs restore when it is opened. */
+ * A box is read here only because a request names it (close, colour, reorder,
+ * a create), never in the background: hydrating a scope mounts its tabs and
+ * spawns every saved terminal. The box's own restore reads (member roots kept),
+ * so the phone's read cannot beat it with a plainer one. A failed read leaves
+ * the scope unhydrated; a caller that must not go on without it hydrates the
+ * box itself (`create`). */
 async function restoreScope(scope: MobileScope): Promise<void> {
   if (scope.project) await restoreProjectScope(scope.project).catch(() => {});
   else if (scope.id === ROOT_SCOPE) await ensureRootScopeHydrated();
   else if (scope.id === ASSISTANT_SCOPE) await ensureAssistantScopeHydrated();
+  else if (scope.id.startsWith(BOX_SCOPE_PREFIX)) await hydrateBoxScopeFromDisk(scope.id).catch(() => false);
 }
 
 /** The phone receives these already-derived activity facts only. The desktop
@@ -861,10 +878,31 @@ function phoneMayCreate(scope: MobileScope, kind: CreateRequest["kind"]): boolea
   return verdict === "all" || (verdict === "agents" && kind === "agent");
 }
 
+/** The folder a box tab named by `place` starts in, from the live stores — the
+ * bridge's own check beside the sidecar's: the member must be one of this box's
+ * (`boxMembersOfScope`, which leaves out a Local-models-only member and a
+ * host-only one) and not a container, whose tabs run on this computer rather
+ * than in it. `undefined` for anything else, which the caller refuses; it never
+ * falls back to the box folder. */
+function boxPlaceDir(scopeId: string, place: string): string | undefined {
+  if (!scopeId.startsWith(BOX_SCOPE_PREFIX)) return undefined;
+  const projects = useProjectsStore.getState().projects;
+  const member = boxMembersOfScope(scopeId, useBoxesStore.getState().boxes, projects).find((entry) => entry.id === place);
+  if (!member || projectHostKind(projects.find((entry) => entry.id === place)) === "container") return undefined;
+  return member.dir;
+}
+
 async function create(request: CreateRequest, t: ReturnType<typeof useT>): Promise<DesktopResponse> {
   const scope = mobileScope(request.project_id);
   if (!scope) {
     return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
+  }
+  // A place is a box's member and rides with a shell or a plain agent only.
+  if (request.place !== undefined && (
+    !scope.id.startsWith(BOX_SCOPE_PREFIX) || request.assistant || request.host !== undefined || request.worktree
+    || request.cloud || request.sign_in || request.like_tab || request.teleport
+  )) {
+    return { status: "error", code: "invalid_request", message: "A place names a box member and nothing else" };
   }
   // A chat of the assistant scope is its own thing: the phone names a launch,
   // never an agent, a folder or a mode.
@@ -877,7 +915,10 @@ async function create(request: CreateRequest, t: ReturnType<typeof useT>): Promi
     return { status: "error", code: "not_attachable", message: "A new tab here would run where the phone cannot attach" };
   }
   if (request.host !== undefined) return createOnHost(scope, request, t);
-  const cwd = scope.cwd;
+  const cwd = request.place === undefined ? scope.cwd : boxPlaceDir(scope.id, request.place);
+  if (request.place !== undefined && !cwd) {
+    return { status: "error", code: "place_not_found", message: "That place is not one of the box's members" };
+  }
   if (!cwd) return { status: "error", code: "project_ineligible", message: "Project folder is unavailable" };
   // The new tab must be in the *shown* scope to get a terminal at all, so the
   // desktop goes there first — the project's activation, or the box's open.
@@ -1006,6 +1047,11 @@ async function create(request: CreateRequest, t: ReturnType<typeof useT>): Promi
   if (projectHostKind(scope.project) === "remote") spec = { ...spec, location: "local" };
   let created: TabEntry;
   try {
+    // A box the desktop has not entered is read through the box's own restore
+    // first: the generic hydration below has no member roots and would reset
+    // every saved member-rooted agent tab to the box folder, and the save that
+    // follows would write that back. A failed read refuses the create.
+    if (scope.id.startsWith(BOX_SCOPE_PREFIX)) await hydrateBoxScopeFromDisk(scope.id);
     created = await useTabsStore.getState().hydrateThenCreateInScope({
       scope: scope.id,
       cwd,
@@ -1020,6 +1066,79 @@ async function create(request: CreateRequest, t: ReturnType<typeof useT>): Promi
     return { status: "error", code: "launch_failed", message: "Persistent terminal session was not created" };
   }
   if (scope.id === ROOT_SCOPE) useTabsStore.getState().revealTabInScope(ROOT_SCOPE, created.key);
+  return { status: "created", tmux_session: created.tmuxSession };
+}
+
+/** The desktop's OpenVPN configs and their tunnels, while the root console is
+ * the phone's: a tunnel reroutes the whole computer. The sidecar checks which
+ * phone is asking. */
+async function vpnFor(): Promise<DesktopResponse> {
+  if (!mobileScope(ROOT_SCOPE)) return { status: "error", code: "project_ineligible", message: "The root console is off for the phone" };
+  return vpnList();
+}
+
+/** Connect or restart one tunnel from the phone (`lib/mobileVpn`). */
+async function vpnMutate(
+  request: { action: MobileVpnAction; config: string; idempotency_key: string },
+  t: ReturnType<typeof useT>,
+): Promise<DesktopResponse> {
+  const scope = mobileScope(ROOT_SCOPE);
+  if (!scope) return { status: "error", code: "project_ineligible", message: "The root console is off for the phone" };
+  if (request.action === "restart") return vpnRestart(request.config);
+  const way = await vpnConnectWay();
+  if (way === "terminal") return connectVpnInTerminal(scope, request.config, request.idempotency_key, t);
+  const refused = await vpnConnectRefusal(request.config);
+  if (refused) return vpnRefusal(refused);
+  return way === "direct" ? vpnConnectDirect(request.config) : vpnRefusal("connect_unavailable");
+}
+
+/** A connect that asks for the computer password: a root-console shell tab
+ * running the backend's connect script, for the phone to type it in. A resend
+ * of the same request finds the tab it made rather than claiming the tunnel a
+ * second time. */
+async function connectVpnInTerminal(
+  scope: MobileScope,
+  config: string,
+  idempotencyKey: string,
+  t: ReturnType<typeof useT>,
+): Promise<DesktopResponse> {
+  if (useSettingsStore.getState().settings?.[MOBILE_HOST_KEY]?.shell_tabs !== true) {
+    return { status: "error", code: "shells_off", message: "Shells are off for the phone" };
+  }
+  const cwd = scope.cwd;
+  if (!cwd) return { status: "error", code: "project_ineligible", message: "Root folder is unavailable" };
+  await enterScope(scope);
+  const requestHash = await invoke<string>("mobile_opaque_id", { domain: "request", value: idempotencyKey });
+  const made = useTabsStore.getState().tabsByScope[ROOT_SCOPE]?.find((tab) => tab.mobileRequestHash === requestHash);
+  if (made?.tmuxSession) return { status: "created", tmux_session: made.tmuxSession };
+  const refused = await vpnConnectRefusal(config);
+  if (refused) return vpnRefusal(refused);
+  let command: string;
+  try {
+    command = await invoke<string>("openvpn_phone_connect_command", { config, username: vpnUsernameFor(config) ?? null });
+  } catch (error) {
+    console.warn("VPN connect from the phone could not be prepared", error);
+    return vpnRefusal("connect_unavailable");
+  }
+  const name = fileOf(config);
+  let created: TabEntry;
+  try {
+    created = await useTabsStore.getState().hydrateThenCreateInScope({
+      scope: scope.id,
+      cwd,
+      localFile: scope.localFile,
+      requestHash,
+      spec: { ...buildStaticTabSpec(SHELL_ITEMS[0], cwd, scope.name, t), label: "OpenVPN", initialInput: command },
+    });
+  } catch (error) {
+    return { status: "error", code: "persist_failed", message: String(error) };
+  }
+  if (!created.tmuxSession) {
+    return { status: "error", code: "launch_failed", message: "Persistent terminal session was not created" };
+  }
+  useTabsStore.getState().revealTabInScope(ROOT_SCOPE, created.key);
+  useVpnStatusStore.getState().setState(config, "connecting");
+  pollVpnUp(config, { name });
   return { status: "created", tmux_session: created.tmuxSession };
 }
 
@@ -3004,7 +3123,7 @@ async function desktopImagesFor(projectId: string): Promise<DesktopResponse> {
   return { status: "desktop_images", images: await invoke<DesktopImage[]>("mobile_desktop_images") };
 }
 
-async function attachDesktopImage(projectId: string, imageId: string, chat?: string): Promise<DesktopResponse> {
+async function attachDesktopImage(projectId: string, imageId: string, chat?: string, member?: string): Promise<DesktopResponse> {
   const scope = mobileScope(projectId);
   if (!scope) {
     return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
@@ -3015,9 +3134,21 @@ async function attachDesktopImage(projectId: string, imageId: string, chat?: str
   // relative to the app's own working directory.
   const chatUid = scope.id === ASSISTANT_SCOPE ? chat : undefined;
   if (!scope.cwd && !chatUid) return { status: "error", code: "project_ineligible", message: "Project folder is unavailable" };
+  // A box tab the desktop started in a member's root has its drop box there
+  // (the sidecar's `drop_box`): the member is named by its project id and
+  // resolved here from the live stores, so a root that is no member of this
+  // box is refused rather than written to.
+  let projectDir = scope.cwd;
+  if (member !== undefined) {
+    const place = scope.id.startsWith(BOX_SCOPE_PREFIX)
+      ? boxMembersOfScope(scope.id, useBoxesStore.getState().boxes, useProjectsStore.getState().projects).find((entry) => entry.id === member)
+      : undefined;
+    if (!place) return { status: "error", code: "project_ineligible", message: "Project folder is unavailable" };
+    projectDir = place.dir;
+  }
   try {
     const attachment = await invoke<InboxAttachment>("mobile_attach_desktop_image", {
-      projectDir: scope.cwd,
+      projectDir,
       chatUid,
       imageId,
     });
@@ -3238,7 +3369,7 @@ async function handleRequest(
     case "assistant_models": return tabAssistantModels(request.project_id, request.tmux_session);
     case "switch_assistant_model": return switchTabAssistantModel(request.project_id, request.tmux_session, request.model);
     case "desktop_images": return desktopImagesFor(request.project_id);
-    case "attach_desktop_image": return attachDesktopImage(request.project_id, request.image_id, request.chat);
+    case "attach_desktop_image": return attachDesktopImage(request.project_id, request.image_id, request.chat, request.member);
     case "markup_questions": return markupQuestionsFor(request.project_id, request.tmux_session, request.path ?? undefined);
     case "markup_answer": return answerMarkupFromPhone(request.project_id, request.tmux_session, request.ask_id, request.answers, request.device_id);
     case "markup_dismiss": return dismissMarkupFromPhone(request.project_id, request.tmux_session, request.ask_id);
@@ -3246,6 +3377,8 @@ async function handleRequest(
     // Both check the host-wide switch first (`lib/mobileLocalModels`).
     case "local_models": return localModelsList();
     case "local_model_mutate": return localModelMutate(request.action);
+    case "vpn": return vpnFor();
+    case "vpn_mutate": return vpnMutate(request, t);
     // The phone's Diverged list. The sidecar has checked its switches and
     // sealed the preview token; the preview and the resolve repeat
     // `project_sync`, refuse a delete on an HPC host, and a resolve
@@ -3295,6 +3428,7 @@ export function mutationDomain(type: DesktopRequest["type"]): string | null {
     case "schedule_mutate": case "prompt_mutate": case "hold_prompt": case "edit_held_prompt": case "markup_answer": case "markup_dismiss": return "schedules";
     // Phone loads, unloads and starts run one at a time, in arrival order.
     case "local_model_mutate": return "local_models";
+    case "vpn_mutate": return "vpn";
     // Long transfers wait on each other, not on anything else.
     case "sync_resolve": return "sync";
     default: return null;

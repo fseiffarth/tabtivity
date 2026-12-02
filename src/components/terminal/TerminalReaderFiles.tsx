@@ -163,7 +163,7 @@ function middle(text: string, max: number): string {
  * fetched, previewed or drawn as an `<a href>`, so nothing leaves the machine
  * before the user confirms.
  *
- * Under the links, every shell command the conversation ran (`shells`, newest
+ * At the bottom of the column, every shell command the conversation ran (`shells`, newest
  * first: the transcript's `shellsRun`), running or done. A click shows the
  * whole command in the viewer half, with the agent's description and a Copy
  * button; nothing runs it.
@@ -415,7 +415,7 @@ export function TerminalReaderFiles({ tabKey, files, links = NO_LINKS, shells = 
               </div>
             </>}
             {shellRows.length > 0 && <>
-              <div className="terminal-files-heading">
+              <div className="terminal-files-heading terminal-files-shells-heading">
                 {t("terminal.readerFiles.shellsHeading", { count: shellRows.length })}
                 <UntestedTag id="terminal.reader.shellsRun" />
                 <UntestedTag id="terminal.reader.shellGroups" />

@@ -456,6 +456,21 @@ fn run_ssh_auth_raw(
     quiet: bool,
     limit: Option<std::time::Duration>,
 ) -> Result<String, (String, String)> {
+    run_ssh_auth_by(user, host, port, password, remote, quiet, limit).map(|(out, _)| out)
+}
+
+/// [`run_ssh_auth_raw`] also saying whether a supplied secret did the login:
+/// `false` with a secret given means a key-only host was signed in to by key, and
+/// the secret was never judged — so it must not be saved as if it had worked.
+fn run_ssh_auth_by(
+    user: &Option<String>,
+    host: &str,
+    port: Option<u16>,
+    password: Option<&str>,
+    remote: &[&str],
+    quiet: bool,
+    limit: Option<std::time::Duration>,
+) -> Result<(String, bool), (String, String)> {
     use crate::services::ssh_common::SecretKind;
 
     let never_ran = |e: String| (e, String::new());
@@ -464,7 +479,7 @@ fn run_ssh_auth_raw(
         let mut cmd = crate::paths::command_no_window("ssh");
         cmd.args(&base);
         cmd.args(remote);
-        return capture_raw_within(cmd, "ssh", limit).map_err(|(err, raw)| {
+        return capture_raw_within(cmd, "ssh", limit).map(|out| (out, false)).map_err(|(err, raw)| {
             // A host that never answered judged no key, and the hint costs two
             // more subprocesses per dead host on every sweep.
             if ssh_unreachable(&raw) {
@@ -499,8 +514,15 @@ fn run_ssh_auth_raw(
         .map_err(never_ran)?;
         let base = quiet_ssh(base, quiet);
         match run_one_secret_attempt(kind, pw, &base, remote, limit) {
-            Ok(out) => return Ok(out),
+            Ok(out) => return Ok((out, true)),
             Err((explained, raw, rejected_locally)) => {
+                // A key-only host: the password argv offers no key, so a password
+                // saved before the lockdown would shut a working key out for good.
+                if kind == SecretKind::Password
+                    && crate::services::ssh_common::key_only_refusal(&raw)
+                {
+                    return run_ssh_auth_by(user, host, port, None, remote, quiet, limit);
+                }
                 // Definitively a wrong passphrase: retrying it as a login password
                 // would disclose a local secret to the host. A host that never
                 // answered judged no secret, so the next kind would only wait
@@ -661,8 +683,21 @@ pub async fn ssh_connect(
         let effective = password
             .filter(|p| !p.is_empty())
             .or_else(|| creds::get(&account));
-        run_ssh_auth_raw(&user, &host, port, effective.as_deref(), &["true"], false, Some(CONNECT_LIMIT))
-            .map_err(|(explained, _)| explained)?;
+        let (_, by_secret) =
+            run_ssh_auth_by(&user, &host, port, effective.as_deref(), &["true"], false, Some(CONNECT_LIMIT))
+                .map_err(|(explained, _)| explained)?;
+        // The host took a key and never judged the password, so there is nothing
+        // proven to save. An untick still clears.
+        if remember == Some(true) && effective.is_some() && !by_secret {
+            return Ok(SshConnectOutcome {
+                saved: false,
+                save_error: Some(
+                    "this host signed you in with your SSH key and does not accept \
+                     passwords, so the password was not saved"
+                        .to_string(),
+                ),
+            });
+        }
         let outcome = creds::remember_secret(&account, remember, effective.as_deref());
         Ok(SshConnectOutcome {
             saved: outcome.saved,

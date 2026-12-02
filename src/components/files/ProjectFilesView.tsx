@@ -97,6 +97,7 @@ import {
   wsAvailable,
   wsList,
   wsExtend,
+  sameWorkspace,
   wsAnchor,
   wsTargetForProject,
   setProjectHpc,
@@ -1174,7 +1175,7 @@ export function ProjectFilesView({
           Number(answer),
           ws.filesystem,
         );
-        setWsRows((rs) => rs.map((r) => (r.id === ws.id ? { ...r, ...next } : r)));
+        setWsRows((rs) => rs.map((r) => (sameWorkspace(r, ws) ? { ...r, ...next } : r)));
       },
     );
   };
@@ -3321,10 +3322,10 @@ export function ProjectFilesView({
                 <span>{t("projectFilesView.workspacesNote")}</span>
               </div>
               {wsRows.map((ws) => {
-                const here = projectWs?.id === ws.id && projectWs?.path === ws.path;
+                const here = projectWs !== undefined && sameWorkspace(projectWs, ws);
                 const sub = [here ? t("projectFilesView.thisProject") : "", ws.filesystem ?? ""].filter(Boolean).join(" · ");
                 return (
-                  <div key={`${ws.filesystem ?? ""}/${ws.id}`} className={`sp-row${sub ? " sp-row--two" : ""} orange-file-row`} title={ws.path}>
+                  <div key={`${ws.filesystem ?? ""}/${ws.id}/${ws.path}`} className={`sp-row${sub ? " sp-row--two" : ""} orange-file-row`} title={ws.path}>
                     <span className="sp-row-state jobs-ws-here" aria-hidden="true">{here ? <DotIcon /> : <RingIcon />}</span>
                     <span className="sp-row-act" />
                     <span className="sp-row-main">

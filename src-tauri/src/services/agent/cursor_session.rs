@@ -358,7 +358,8 @@ fn turn_prompt(store: &mut Store, turn: &str) -> Option<(String, Option<i64>)> {
             _ => {}
         }
     }
-    Some((text?, at))
+    // Chats sent before 2026-12-01 carry the line reset's two keys as text.
+    Some((text?.trim_start_matches(['\u{1}', '\u{b}']).to_string(), at))
 }
 
 // ── the conversation ────────────────────────────────────────────────────────

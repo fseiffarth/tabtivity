@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::services::mobile_control::files::ProjectDir;
 use crate::services::tree_copy::{copy_tree, CopyReport};
 use crate::tauri_host::Ctx;
 use app_core::CoreCtx;
@@ -1432,9 +1433,12 @@ pub fn project_path_exists_blocking(project_dir: String, rel_path: String) -> Re
 /// dumps loose files over the current folder. Returns the project-relative path
 /// of the created folder.
 ///
-/// Security: guards against Zip-Slip. Every entry's path goes through
-/// `enclosed_name` (which rejects `..`/absolute components), and the resolved
-/// output is additionally confined to the destination folder before any write.
+/// Security: an agent may have written the archive and be changing the folder
+/// while this runs (gap 125), so nothing is resolved by path after the first
+/// look: the folder the archive is in, the new folder and every folder below it
+/// are handles (`ProjectDir`, no link followed), and each file is an exclusive
+/// create on one ([`unpack_zip`]). `enclosed_name` drops entries that name a
+/// place outside, and [`zip_budget`] refuses an archive too large to unpack.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn extract_archive(project_dir: String, rel_path: String) -> Result<String, String> {
     app_core::rt::try_blocking("fs", move || extract_archive_blocking(project_dir, rel_path)).await
@@ -1444,55 +1448,139 @@ pub fn extract_archive_blocking(project_dir: String, rel_path: String) -> Result
     let root = canonical(&project_dir)?;
     let archive = canonical(root.join(&rel_path).to_string_lossy().as_ref())?;
     enforce_confinement(&root, &archive)?;
-    if !archive.is_file() {
-        return Err("not a file".to_string());
-    }
-
-    let parent = archive
-        .parent()
-        .ok_or("archive has no parent directory")?
-        .to_path_buf();
+    let parent = archive.parent().ok_or("archive has no parent directory")?;
+    let name = archive.file_name().and_then(|n| n.to_str()).ok_or("archive has no name")?;
     let stem = archive
         .file_stem()
-        .map(|s| s.to_string_lossy().to_string())
+        .and_then(|s| s.to_str())
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| "archive has no name".to_string())?;
-    // Reuse the " (n)" collision suffixing — `stem` has no extension, so the
-    // suffix simply lands at the end of the folder name.
-    let dest_dir = unique_dest(&parent, &stem);
-    enforce_confinement(&root, &canonical_or_new(&dest_dir)?)?;
+        .ok_or("archive has no name")?;
+    let rel_parent = parent.strip_prefix(&root).map_err(|e| e.to_string())?;
 
-    let file = fs::File::open(&archive).map_err(|e| e.to_string())?;
+    // The archive's own folder, walked from the root through handles.
+    let mut dir = ProjectDir::open_root(&root).map_err(|_| "the project folder is not available".to_string())?;
+    for part in rel_parent.components() {
+        let part = part.as_os_str().to_str().ok_or("a folder name here is not valid text")?;
+        dir = plain_child(&dir, part)?;
+    }
+    let file = match dir.lookup_file(name) {
+        Ok(Some((file, _))) => file,
+        _ => return Err("not a file".to_string()),
+    };
     let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("read zip: {e}"))?;
-    fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
+    zip_budget(&mut zip, crate::duscan::capacity_of(parent).map(|(_, free)| free))?;
 
+    // A fresh folder: made here or not used. `stem` has no extension to keep,
+    // so the " (n)" suffix lands at its end.
+    let (dest, dest_name) = {
+        let mut tries = 0;
+        loop {
+            let free = crate::services::remote_import::unique_name(stem, |n| !matches!(dir.lookup_dir(n), Ok(None)));
+            match dir.create_new_dir(&free) {
+                Ok(()) => break (plain_child(&dir, &free)?, free),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 16 => tries += 1,
+                Err(e) => return Err(format!("{free}: {e}")),
+            }
+        }
+    };
+    let skipped = unpack_zip(&mut zip, dest)?;
+    if skipped > 0 {
+        eprintln!("extract: {skipped} entries of {name} were not written (unsafe or duplicate names)");
+    }
+    Ok(rel_parent.join(dest_name).to_string_lossy().replace('\\', "/"))
+}
+
+/// The folder `name` in `dir`, or why it is not one; a link is never followed.
+fn plain_child(dir: &ProjectDir, name: &str) -> Result<ProjectDir, String> {
+    match dir.lookup_dir(name) {
+        Ok(Some(child)) => Ok(child),
+        Ok(None) => Err(format!("{name} is gone")),
+        Err(()) => Err(format!("{name} is not a plain folder")),
+    }
+}
+
+/// Entries one archive may hold, and what they may unpack to in all.
+const ZIP_MAX_ENTRIES: usize = 500_000;
+const ZIP_MAX_BYTES: u64 = 100 * 1024 * 1024 * 1024;
+/// What an extraction leaves free on the disk.
+const ZIP_KEEP_FREE: u64 = 512 * 1024 * 1024;
+
+/// Refuse an archive with too many entries, or whose declared sizes do not fit
+/// the limit or the `free` bytes of the disk, before anything is written.
+/// [`unpack_zip`] holds every entry to its declared size.
+fn zip_budget<R: std::io::Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, free: Option<u64>) -> Result<(), String> {
+    if zip.len() > ZIP_MAX_ENTRIES {
+        return Err(format!("the archive has {} entries; at most {ZIP_MAX_ENTRIES} are unpacked", zip.len()));
+    }
+    let mut total = 0u64;
+    for i in 0..zip.len() {
+        total = total.saturating_add(zip.by_index_raw(i).map_err(|e| e.to_string())?.size());
+    }
+    if total > ZIP_MAX_BYTES {
+        return Err(format!("the archive unpacks to {total} bytes; the limit is {ZIP_MAX_BYTES}"));
+    }
+    match free {
+        Some(free) if total.saturating_add(ZIP_KEEP_FREE) > free => {
+            Err(format!("the archive unpacks to {total} bytes and the disk has {free} free"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Write every entry of `zip` below the held folder `dest`, and answer how many
+/// were left out: a name that leads outside or cannot be one here, or one that
+/// already stands there (a case twin on a case-blind disk). A link or a file
+/// where a folder belongs ends the extraction.
+fn unpack_zip<R: std::io::Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, dest: ProjectDir) -> Result<usize, String> {
+    use std::io::Read;
+    let mut skipped = 0;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
-        // `enclosed_name` returns None for any path that would escape the
-        // destination (`..`, absolute, drive prefix) — skip those rather than
-        // trusting the archive.
-        let rel = match entry.enclosed_name() {
-            Some(p) => p,
-            None => continue,
+        let Some(rel) = entry.enclosed_name() else {
+            skipped += 1;
+            continue;
         };
-        let out = dest_dir.join(&rel);
-        // Defense in depth: confine the resolved output to the dest folder.
-        enforce_confinement(&dest_dir, &canonical_or_new(&out)?)?;
+        // Names Windows would open as something else; the handle calls take
+        // them as they are.
+        let odd = |n: &str| cfg!(windows) && n.ends_with(['.', ' ']);
+        let parts: Option<Vec<&str>> = rel
+            .components()
+            .filter(|c| !matches!(c, std::path::Component::CurDir))
+            .map(|c| match c {
+                std::path::Component::Normal(n) => n.to_str().filter(|n| !odd(n)),
+                _ => None,
+            })
+            .collect();
+        let Some(parts) = parts.filter(|p| !p.is_empty()) else {
+            skipped += 1;
+            continue;
+        };
+        let folders = if entry.is_dir() { parts.len() } else { parts.len() - 1 };
+        let mut held: Option<ProjectDir> = None;
+        for part in &parts[..folders] {
+            let at = held.as_ref().unwrap_or(&dest);
+            at.create_dir(part).map_err(|e| format!("{part}: {e}"))?;
+            held = Some(plain_child(at, part)?);
+        }
         if entry.is_dir() {
-            fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-        } else {
-            if let Some(p) = out.parent() {
-                fs::create_dir_all(p).map_err(|e| e.to_string())?;
+            continue;
+        }
+        let leaf = parts[folders];
+        let mut out = match held.as_ref().unwrap_or(&dest).create_file(leaf) {
+            Ok(out) => out,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                skipped += 1;
+                continue;
             }
-            let mut outfile = fs::File::create(&out).map_err(|e| e.to_string())?;
-            std::io::copy(&mut entry, &mut outfile).map_err(|e| e.to_string())?;
+            Err(e) => return Err(format!("{leaf}: {e}")),
+        };
+        let declared = entry.size();
+        let written = std::io::copy(&mut entry.by_ref().take(declared), &mut out).map_err(|e| format!("{leaf}: {e}"))?;
+        if written < declared || entry.read(&mut [0u8; 1]).map_err(|e| format!("{leaf}: {e}"))? > 0 {
+            return Err(format!("{leaf}: not the size the archive says"));
         }
     }
-
-    Ok(dest_dir
-        .strip_prefix(&root)
-        .map(|p| p.to_string_lossy().replace('\\', "/"))
-        .unwrap_or(stem))
+    Ok(skipped)
 }
 
 /// Pick a non-colliding destination path in `dir` for `file_name`, appending

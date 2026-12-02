@@ -157,20 +157,36 @@ export async function restoreBoxScope(scope: string): Promise<void> {
     );
   };
   try {
-    // The shared hydration path (also the fix for saved custom-agent tabs,
-    // which the hand-rolled copy here dropped by omitting `resumeArgs` from
-    // the restorable probe). False → nothing restorable was saved → seed.
-    // Member roots are places a restored agent tab may keep as its cwd: the
-    // per-member Claude tab starts there on purpose, and resetting it to the
-    // box folder put the agent in the wrong directory on every relaunch.
-    const projects = useProjectsStore.getState().projects;
-    const agentRoots = boxMembersOfScope(scope, useBoxesStore.getState().boxes, projects).map((m) => m.dir);
-    if (!(await hydrateScopeFromDisk(scope, folder, { agentRoots, cwdMoves: remoteMemberCwdMoves(box, projects) }))) {
-      seedShell();
-    }
+    if (!(await hydrateBoxScopeFromDisk(scope))) seedShell();
   } catch {
     seedShell();
   }
+}
+
+/**
+ * The box's saved tabs read into its scope the way the box's own restore reads
+ * them (`restoreBoxScope`), without the default-shell seed and without
+ * swallowing a failed read. The Mobile bridge hydrates through this when a
+ * request names a box the desktop has not entered: any other hydration of a
+ * box scope (the generic one a phone create used) lacks the member roots and
+ * remote moves below, so it resets every saved member-rooted agent tab to the
+ * box folder and the next save writes that back. A failed read propagates, so
+ * the caller can refuse instead of writing a one-tab layout over the file.
+ *
+ * Member roots are places a restored agent tab may keep as its cwd: the
+ * per-member Claude tab starts there on purpose, and resetting it to the box
+ * folder put the agent in the wrong directory on every relaunch. The shared
+ * hydration path also restores saved custom-agent tabs (the hand-rolled copy
+ * dropped `resumeArgs` from the restorable probe). False → nothing restorable
+ * was saved (the scope key is not created).
+ */
+export async function hydrateBoxScopeFromDisk(scope: string): Promise<boolean> {
+  if (!scope.startsWith(BOX_SCOPE_PREFIX)) return false;
+  const boxId = scope.slice(BOX_SCOPE_PREFIX.length);
+  const box = useBoxesStore.getState().boxes.find((b) => b.id === boxId);
+  const projects = useProjectsStore.getState().projects;
+  const agentRoots = boxMembersOfScope(scope, useBoxesStore.getState().boxes, projects).map((m) => m.dir);
+  return hydrateScopeFromDisk(scope, box?.folder ?? "", { agentRoots, cwdMoves: remoteMemberCwdMoves(box, projects) });
 }
 
 /** Best-effort regeneration of the agent docs (member link blocks + symlinks)

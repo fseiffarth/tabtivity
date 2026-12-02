@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState, useSyncExternalStore, type ComponentType } from "react";
-import { api, type ActivityTab, type MobileAlerts, type ProjectRow, type TabPlace, type AgentCounts as AgentCountsRow } from "../api";
+import { api, type ActivityTab, type MobileAlerts, type TabRow, type ProjectRow, type TabPlace, type AgentCounts as AgentCountsRow } from "../api";
 import { classifyUnavailable, describeUnavailable, type UnavailableReason } from "../connection";
 import { readFlag, readOrder, writeFlag, writeOrder } from "../prefs";
 import { arrangeProjects, mergeProjectOrder, scopeCaption, sortProjectsByAgents } from "../projectOrder";
@@ -21,6 +21,7 @@ import { readPhoneTheme, type PhoneTheme } from "../theme";
 import { SendToDesktop } from "../components/SendToDesktop";
 import { NewProjectSheet } from "./NewProjectSheet";
 import { LocalModelsSection } from "./LocalModelsSheet";
+import { VpnSection } from "./VpnSheet";
 import { shortModelName } from "../localModels";
 import { CliOverviewSection } from "./CliOverviewSheet";
 import { AGENT_STATUS_GLYPH } from "../components/AgentStatusPill";
@@ -108,7 +109,7 @@ export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
   selectedId?: string;
   /** Opens Tabby's one chat (the FAB): the assistant scope is no row here. */
   tabby: (id: string) => void;
-  openTab: (projectId: string, tab: ActivityTab) => void;
+  openTab: (projectId: string, tab: TabRow) => void;
   todo: (card?: string) => void;
   mail: () => void;
 }) {
@@ -607,6 +608,7 @@ export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
       <SendToDesktop />
       <LocalModelsSection onLoaded={setLoadedModels} onOffered={setModelsOffered} openRequest={modelsOpen} />
       <CliOverviewSection />
+      {vpnShown && rootRow && <VpnSection vpn={vpn} onTab={(tab) => openTab(rootRow.id, tab)} />}
     </div>
     {/* What this phone does, as against what the desktop is doing, behind
         the header's gear. A row's own sheet replaces it while open, and

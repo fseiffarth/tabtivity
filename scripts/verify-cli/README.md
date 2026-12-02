@@ -129,7 +129,9 @@ gives its usage.
   exact writes (`agentInputWrites`, its pacing) — a plain, two-line, long and
   one-character prompt, one ending or holding an `@file`, a dialog closed
   first, one sent mid-turn, the Stop's Esc pair, `/new` and `/clear` — and
-  reads the stub's log for whether each Enter submitted. Run it from a tab
+  reads the stub's log for whether each Enter submitted. `VERIFY_OC_MENTION=typed` sends
+  the space that closes the `@` picker as its own key (the old, racy writes).
+  Run it from a tab
   that is not OpenCode, or with `OPENCODE*` and `TABTIVITY_OPENCODE_SESSION`
   unset: inside an OpenCode tab the session plugin takes the probe for a
   nested run and records nothing (`turns.py`'s `live record None`).
@@ -181,6 +183,13 @@ gives its usage.
   processes carrying the tab's launch id, the `presence/<id>.lock` they hold,
   the database and WAL across turns, a copy taken while a turn writes, the WAL
   salts across a checkpoint, a subagent and `/clear`.
+  `rewind.py <label> <bin> <port> [cols]` presses Esc once and twice on an idle
+  box and on a held turn, then the Chat's send, for 1.5.19's rewind picker, and
+  runs `agy conversations compact`/`--undo` on the store it leaves.
+  `round.sh <label> <bin> <port>` runs every probe but `rewind.py` for one
+  binary into `round-<label>.log` (fourteen ports from `<port>`), with the
+  binary's sha512 before and after. Run old and new one after the other where
+  `remote.py` matters: its fixed tab id makes two runs see each other.
   A pinned build: the updater manifest (`agent_latest::Source::Manifest`)
   names the tarball and its sha512.
 - **Codex** (`codex/`): `writer_lock.py <label> <bin> [model]` opens a
@@ -221,6 +230,13 @@ gives its usage.
   options at 60x16), resizes the pane after asking, and answers the last real
   option by the app's walk, by digits and by paging (PageDown/PageUp); frames
   and `answers.txt` (what Codex got back) land in `async_question_long/`.
+  `async_question.py <label> <bin> <port> [model] free [case...]` answers with
+  typed words: a question without options, the `Other` row, two in one call, a
+  prompt queued or drafted beside it (`async_question_free/`).
+  `queue.py <label> <bin> <port> [model] [case...]` queues prompts behind a
+  turn held by a command: where Tab and Enter put them, what takes them back,
+  what Esc costs and what an async question does beside them (`queue/`,
+  `turns.txt` is when the model got what).
 
 - **Copilot** (`copilot/`): `round.sh <label> <bin> <port>` runs every probe
   below for one binary into `probe-<label>.log` (five ports from `<port>`);
@@ -310,7 +326,8 @@ gives its usage.
   modes, `/model`, the resume list and, with `--paid`, the approvals, busy
   row, follow-ups box, Ctrl+C and the Chat's two-line send) in a scratch home
   on the real login (only `XDG_CONFIG_HOME` points at it, nothing is copied,
-  `~/.cursor` is never read); `tui_screens.py` runs one scripted launch.
+  `~/.cursor` is never read); `tui_screens.py` runs one scripted launch. `reset.py <label> <bin>` (free) checks
+  which key writes clear the input box.
 
 ## Traps
 

@@ -77,7 +77,9 @@ def free():
         "force": ("shared", ["--force"], [*ready, "cap:footer"], "main"),
         "autoreview": ("shared", ["--auto-review"], [*ready, "cap:footer"], "main"),
         "plan": ("shared", ["--plan"], [*ready, "cap:footer"], "main"),
-        "model-flag": ("shared", ["--model", "claude-sonnet-5-5"], [*ready, *at_sizes("footer")], "main"),
+        # Its own home: the CLI keeps the picked model as the home's default, and the
+        # paid turns below must stay on Auto (a Free account refuses the rest).
+        "model-flag": ("shared", ["--trust", "--model", "claude-sonnet-5-5"], [*ready, *at_sizes("footer")], "model-flag"),
     }
 
 
@@ -96,7 +98,7 @@ def paid():
         # Turn 3: Esc on the shell approval opens the field to tell the agent what to do.
         "tell": ("shared", [], [*ready, f"enter:{SHELL}", "wait:Run this command?:40", "key:Escape", "sleep:1.5", "cap:tell-field", "key:C-c", "sleep:2", "cap:tell-ctrlc"], "main"),
         # Turn 4: the Chat's own writes for a two-line prompt.
-        "send": ("shared", [], [*ready, "type:\x01\x0b", f"type:{bracketed(TWO_LINES)}", "sleep:0.4", "cap:sent-pre", "key:Enter", "sleep:1", "cap:sent-busy",
+        "send": ("shared", [], [*ready, "type:\x01", "sleep:0.05", "type:\x0b", f"type:{bracketed(TWO_LINES)}", "sleep:0.4", "cap:sent-pre", "key:Enter", "sleep:1", "cap:sent-busy",
                                  "wait:Add a follow-up:60", "sleep:2", *at_sizes("sent-done")], "main"),
     }
 

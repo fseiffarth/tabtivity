@@ -992,6 +992,39 @@ fn create(body: serde_json::Value) -> super::CreateTabRequest {
     serde_json::from_value(body).expect("create request")
 }
 
+/// A box place (`place`): a bounded id with a shell or a plain agent (a local
+/// model and an API key included); never with a worktree, cloud session,
+/// sign-in, teleport, host, chat, `like_tab` or a task. Absent it changes
+/// nothing, and it is not echoed when unset.
+#[test]
+fn create_request_place_shape() {
+    let key = "0123456789abcdef";
+    let ok = |body: serde_json::Value| create(body).launch_shape_ok();
+    assert!(ok(json!({"project_id": "b", "kind": "shell", "place": "p1", "idempotency_key": key})));
+    assert!(ok(json!({"project_id": "b", "kind": "agent", "agent_id": "a", "place": "p1", "idempotency_key": key})));
+    assert!(ok(json!({"project_id": "b", "kind": "agent", "agent_id": "a", "mode": "plan", "place": "p1", "idempotency_key": key})));
+    assert!(ok(json!({"project_id": "b", "kind": "agent", "agent_id": "a", "api_key": true, "place": "p1", "idempotency_key": key})));
+    assert!(ok(json!({"project_id": "b", "kind": "agent", "local": "l1", "place": "p1", "idempotency_key": key})));
+    assert!(!ok(json!({"project_id": "b", "kind": "shell", "place": "", "idempotency_key": key})));
+    assert!(!ok(json!({"project_id": "b", "kind": "shell", "place": "x".repeat(129), "idempotency_key": key})));
+    for extra in [
+        json!({"worktree": "w1"}),
+        json!({"cloud": "open"}),
+        json!({"sign_in": "default"}),
+        json!({"like_tab": "t", "sign_in": "default"}),
+        json!({"like_tab": "t", "teleport": "session_1"}),
+        json!({"host": "h1"}),
+        json!({"assistant": "c1"}),
+        json!({"cloud": "new", "task": "go"}),
+    ] {
+        let mut body = json!({"project_id": "b", "kind": "agent", "agent_id": "a", "place": "p1", "idempotency_key": key});
+        body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        assert!(!ok(body), "{extra}");
+    }
+    let unset = create(json!({"project_id": "b", "kind": "shell", "idempotency_key": key}));
+    assert!(serde_json::to_value(&unset).unwrap().get("place").is_none());
+}
+
 #[test]
 fn create_request_launch_shape() {
     let key = "0123456789abcdef";

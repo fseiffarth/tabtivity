@@ -61,7 +61,7 @@ describe(`${BRAND.display} Mobile agent composer writes`, () => {
   it("closes OpenCode's @ picker with a space before the Enter", () => {
     // The picker takes the Enter, so the words stayed in the box (2.4.2).
     const words = "what is this @inbox/shot.png";
-    expect(agentInputWrites(words, true, "OpenCode")).toEqual([openCodeBoxReset(), `${PASTE_START}${words}${PASTE_END}`, " ", "\r"]);
+    expect(agentInputWrites(words, true, "OpenCode")).toEqual([openCodeBoxReset(), `${PASTE_START}${words} ${PASTE_END}`, "\r"]);
     expect(agentInputWrites("see @a.png", false, "opencode")).toEqual([openCodeBoxReset(), "see @a.png", " ", "\r"]);
     expect(agentInputWrites("@a.png then more", true, "opencode").slice(-1)).toEqual(["\r"]);
     expect(agentInputWrites("mail me@example.org", true, "opencode").slice(-2)).toEqual([`${PASTE_START}mail me@example.org${PASTE_END}`, "\r"]);
@@ -83,6 +83,16 @@ describe(`${BRAND.display} Mobile agent composer writes`, () => {
     expect(agentInputWrites("two\nlines", true, "opencode --standalone")[0]).toBe(reset);
     for (const agent of ["claude", "codex", "copilot", undefined]) {
       expect(agentInputWrites("two\nlines", true, agent)[0]).toBe(AGENT_LINE_RESET);
+    }
+  });
+
+  it("resets Cursor's line with one key a write", () => {
+    // Cursor reads two control bytes in one chunk as text: the prompt went in
+    // behind them and a draft stayed in the box (2026.11.22, 2026.12.01).
+    for (const agent of ["cursor-agent", "Cursor"]) {
+      expect(agentInputWrites("two\nlines", true, agent)).toEqual(["\u0001", "\u000b", `${PASTE_START}two\nlines${PASTE_END}`, "\r"]);
+      expect(agentInputWrites("a\nb", false, agent)).toEqual(["\u0001", "\u000b", "a", "\n", "b", "\r"]);
+      expect(agentInputWrites("q", true, agent)).toEqual(["\u0001", "\u000b", "q", "\r"]);
     }
   });
 

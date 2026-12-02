@@ -734,9 +734,11 @@ Composition is explicit:
   and every Tabtivity MCP endpoint (`root_mcp`, git push, schedule, help), the
   local-model endpoint and the agents' own OAuth callbacks are `127.0.0.1`.
   It also blocks Credential Manager and `%TEMP%`. Low integrity / restricted
-  tokens block writes but not reads, and hidden reads are the point. The
-  candidate for a real Windows fence is the Linux fence unchanged inside
-  WSL2 — see todo #2327 (c) for what must be verified first.
+  tokens block writes but not reads, and hidden reads are the point. Two
+  candidates for a real Windows fence: the Linux fence unchanged inside
+  WSL2, and a dedicated low-privilege Windows user whose account cannot read
+  the user's profile — see todo #2327 (c) and (d) for what must be verified
+  first.
 - Shell/script tabs are the user's terminals and are never fenced; a
   registry CLI typed into one runs through the shim, fenced (above).
 - A persistent (tmux) agent tab keeps an **unfenced** login shell after the

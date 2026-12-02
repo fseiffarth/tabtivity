@@ -106,6 +106,8 @@ export const indexedDbBackend: LayerBackend = {
 /** What **Annotate**'s layer key adds to the file's own: its remarks are
  * kept apart from the agent's marks, and never make a card. */
 export const REMARKS_KEY = "#remarks";
+/** The same for **Black out**'s areas. */
+export const REDACT_KEY = "#redact";
 
 /** The record key: the project and the file, as the phone names them. A file
  * browser token is sealed afresh with every listing, so a project file is

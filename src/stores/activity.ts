@@ -249,7 +249,7 @@ const onsetByPty: Record<string, number> = {};
 const tailByPty: Record<string, string> = {};
 /// The tab's own hook verdict (see the header comment), stamped at receipt.
 /// Absent for a tab whose agent fires no hooks, or once a verdict was retired.
-const turnByPty: Record<string, { state: AgentTurnState; at: number; job: boolean }> = {};
+const turnByPty: Record<string, { state: AgentTurnState; at: number; job: boolean; asyncAsk?: boolean }> = {};
 // Automation must not inherit the UI's silence fallback or unread state.
 const deliveryTurns: Record<string, { state: AgentTurnState; at: number; startedAt?: number; stoppedAt?: number; job: boolean }> = {};
 const seenAtByPty: Record<string, number> = {};
@@ -531,8 +531,11 @@ export type AgentTurnState = "working" | "decision" | "done" | "idle";
  *  one; that is what "working" already says. It is independent of the turn, and
  *  both halves are read here: a `done` with a job still running is not a
  *  finished tab (the turn ended, the work did not), and a `working` with one is
- *  an agent and a command of its own going at once. */
-export function noteAgentTurn(ptyId: string, state: AgentTurnState, job = false, replay = false) {
+ *  an agent and a command of its own going at once.
+ *
+ *  `asyncAsk`: a `decision` that is only Codex's async question, which waits in
+ *  Codex's queue and not on the pane ({@link asksOnlyAsync}). */
+export function noteAgentTurn(ptyId: string, state: AgentTurnState, job = false, replay = false, asyncAsk = false) {
   if (isDetachedWindow()) return;
   if (!splitPtyId(ptyId)) return;
   const at = Date.now();
@@ -571,7 +574,10 @@ export function noteAgentTurn(ptyId: string, state: AgentTurnState, job = false,
   // idle notice a minute later, which says nothing about the turn that was cut.
   if (state !== "done") delete interruptedByPty[ptyId];
   if (state === "idle") delete turnByPty[ptyId];
-  else turnByPty[ptyId] = { state, at, job };
+  else {
+    const async = state === "decision" && (replay ? turnByPty[ptyId]?.asyncAsk === true : asyncAsk);
+    turnByPty[ptyId] = { state, at, job, ...(async ? { asyncAsk: true } : {}) };
+  }
   useActivityStore.getState().recompute();
 }
 
@@ -639,6 +645,13 @@ function turnVerdict(ptyId: string, now: number): { state: AgentTurnState; at: n
     }
   }
   return turn;
+}
+
+/** Whether the question the tab's hooks report is only Codex's async one: a
+ *  prompt typed meanwhile goes to the composer and answers nothing. */
+export function asksOnlyAsync(ptyId: string): boolean {
+  const turn = turnByPty[ptyId];
+  return turn?.state === "decision" && turn.asyncAsk === true;
 }
 
 /** True when the bytes alone say the tab is working right now: commanded this

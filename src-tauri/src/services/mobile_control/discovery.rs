@@ -285,6 +285,36 @@ pub struct PublicProject {
     /// without its own Mobile switch never crosses, not even as an id.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub members: Option<Vec<String>>,
+    /// A box's members a tab may be started in, named: the opaque id the phone
+    /// sends back as `place`, the member's display name and whether it is a
+    /// local copy of a remote project. Shaped from the box's own record (its
+    /// switch and phone list), never from a member's. **Detail response only**
+    /// (`host::project_detail`); the list strips it. Absent for any scope that
+    /// is not a box and for a box with no place.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub places: Vec<PublicPlace>,
+    /// How many of the box's members are not places (a container, a
+    /// Local-models-only, remote-only or VM member, one with no folder here):
+    /// a count, never a name. Detail response only; omitted at zero.
+    #[serde(skip_serializing_if = "is_zero_usize")]
+    pub places_hidden: usize,
+}
+
+fn is_zero_usize(value: &usize) -> bool {
+    *value == 0
+}
+
+/// One place a box tab can start in ([`PublicProject::places`]).
+#[derive(Debug, Clone, Serialize)]
+pub struct PublicPlace {
+    /// Keyed hash of this box scope and the member ([`ResolvedMember::id`]):
+    /// useless in another box or on another host.
+    pub id: String,
+    pub name: String,
+    /// A local copy of a remote project (its mirror): the tab runs on this
+    /// computer, as every box tab does.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub copy: bool,
 }
 
 /// A project row's agent tabs by state, for the phone's project list.
@@ -465,6 +495,11 @@ pub struct PublicTab {
     /// is one whose session ended on the host. A flag only; nothing raw.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub host_down: bool,
+    /// A box tab running in a member's root: the member's display name (at most
+    /// 120 characters). Absent for a tab in the box folder and on every project
+    /// scope. Only the name crosses, never the member's id or path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member: Option<String>,
 }
 
 /// Where a listed tab's tmux session is: on this machine, or on its remote
@@ -523,6 +558,33 @@ pub struct ResolvedTab {
     /// here, `"remote"` or `"host:<id>"` for a host tab. Never crosses the
     /// browser API (the phone gets [`ResolvedProject::machines`]' opaque ids).
     pub location: String,
+    /// The canonical root its canonical cwd sits in: the scope's root, or for a
+    /// box tab the deepest of the box folder and the member roots that holds it
+    /// (the box folder wins a tie). Where the tab's own `.tabtivity` inbox is.
+    /// Raw; never crosses the browser API.
+    pub home: PathBuf,
+    /// The index into [`ResolvedProject::members`] of the member whose root
+    /// [`Self::home`] is, `None` for the box folder and every project scope.
+    pub member: Option<usize>,
+}
+
+/// One member of a box as the sidecar resolved it ([`ResolvedProject::members`]).
+#[derive(Debug, Clone)]
+pub struct ResolvedMember {
+    /// The member's project id. Raw; never crosses the browser API.
+    pub raw_id: String,
+    /// Display name, at most 120 characters.
+    pub name: String,
+    /// Canonical root: the member's directory, or a remote member's local copy.
+    pub root: PathBuf,
+    /// `key_id(host_key, "member", [box scope id, member id])`: the id a phone
+    /// names a place by. Scope-bound by construction.
+    pub id: String,
+    /// A tab may be started here: not a container, and the root exists. The
+    /// phone offers (and the sidecar accepts) only these.
+    pub startable: bool,
+    /// A local copy of a remote project.
+    pub copy: bool,
 }
 
 /// Where a project's tabs run, a type word and nothing more (it crosses the
@@ -592,6 +654,13 @@ pub struct ResolvedProject {
     /// nothing of it runs here, so a tab the phone starts in it must name one
     /// of [`Self::machines`] (`host::creatable`).
     pub pinned: bool,
+    /// A box's members whose root exists here, in the box's order: the ones a
+    /// tab can be listed under and, if `startable`, started in. Empty for every
+    /// other scope.
+    pub members: Vec<ResolvedMember>,
+    /// How many of the box's members are no place (see
+    /// [`PublicProject::places_hidden`]).
+    pub places_hidden: usize,
 }
 
 /// What the phone calls a machine: the record's display name, else the host
@@ -663,8 +732,28 @@ struct ScopeSource {
     pinned: bool,
     /// A box's member project ids, raw, in the box's order; empty otherwise.
     member_ids: Vec<String>,
+    /// A box's members that have a root a tab can be listed under, in the box's
+    /// order, deduplicated; empty otherwise. Their roots are in `roots` too.
+    members: Vec<MemberSource>,
+    /// A box's members that have none (Local models only, remote-only, VM, no
+    /// folder on the record): counted, never named.
+    members_hidden: usize,
     /// The project's Local models only / Cut network setting; off for every other scope.
     privacy: crate::services::agent_privacy::Privacy,
+}
+
+/// One member of a box before its root is resolved ([`ResolvedMember`]).
+#[derive(Debug, Clone)]
+struct MemberSource {
+    raw_id: String,
+    name: String,
+    /// Uncanonicalized.
+    root: PathBuf,
+    /// A container project: its tabs list, but a box tab runs on this computer,
+    /// not in the container, so it is no place to start one.
+    container: bool,
+    /// A remote project's local copy.
+    copy: bool,
 }
 
 /// A remote project's hosts as its `projects.json` record names them — never
@@ -984,6 +1073,11 @@ pub struct RootEnv {
 impl RootEnv {
     fn live() -> Self {
         Self {
+            // A folder that exists: a test host (CI, a fence) need not have the
+            // user's root workspace, and a scope without its folder is dropped.
+            #[cfg(test)]
+            dir: std::env::temp_dir(),
+            #[cfg(not(test))]
             dir: crate::paths::root_work_dir(),
             fenced: crate::services::agent_fence::enforced_here,
         }
@@ -1692,6 +1786,52 @@ pub fn host_probe_targets(state_dir: &Path) -> Vec<RemoteSpec> {
     targets
 }
 
+/// A box's folder as a root its tabs may live in, by the rule of
+/// `box_store::box_folder_root` (copied: the sidecar reads files, not the
+/// global state dir): `None` for one that is empty, relative or climbs through
+/// `..` — every path "starts with" the empty path, and a relative one names
+/// whatever the sidecar's working folder is.
+fn box_folder_root(folder: &str) -> Option<PathBuf> {
+    let folder = folder.trim();
+    let path = Path::new(folder);
+    let climbs = path.components().any(|c| matches!(c, std::path::Component::ParentDir));
+    (!folder.is_empty() && path.has_root() && !climbs).then(|| path.to_path_buf())
+}
+
+/// A box member as the phone sees it, by the desktop's table (`boxMembersOfScope`
+/// and `box_store::compute_box_allowed_roots`), or `None` for a member with no
+/// root a box tab could be in:
+///
+/// | member | root | place |
+/// |---|---|---|
+/// | local | its directory | yes |
+/// | remote with a local copy | its mirror (own, else the default), `copy` | yes |
+/// | container | its directory | no: a box tab runs on this computer |
+/// | Local models only | none | no |
+/// | remote-only, VM | none | no |
+///
+/// Whether the root exists on disk is decided when the scope is resolved.
+fn box_member_source(state_dir: &Path, project: &ProjectRecord) -> Option<MemberSource> {
+    // A Local-models-only member's folder is never a box root: a box tab would
+    // be a cloud agent in it, and the spawn gate refuses it.
+    if crate::services::agent_privacy::privacy_of_value(project.agent_privacy.as_ref()).local_models_only {
+        return None;
+    }
+    // A VM is pinned too: it has no root of its own and the desktop never roots
+    // its opted-in mirror in a box.
+    if host_pinned(project) {
+        return None;
+    }
+    let host = project_host(project);
+    Some(MemberSource {
+        raw_id: project.id.clone(),
+        name: project.name.chars().take(120).collect(),
+        root: mobile_root(state_dir, project)?,
+        container: host == ProjectHost::Container,
+        copy: host == ProjectHost::Remote,
+    })
+}
+
 /// Every scope a phone may be shown and the per-phone list of each, read
 /// from the state dir as the catalog reads it — before any session file or
 /// tmux row. The one place the opt-in rule lives: `Catalog::load_with` and
@@ -1725,6 +1865,8 @@ fn scope_sources(state_dir: &Path, root: &RootEnv) -> Result<Vec<ScopeSource>, S
             hosts: None,
             pinned: false,
             member_ids: Vec::new(),
+            members: Vec::new(),
+            members_hidden: 0,
             privacy: Default::default(),
         });
     }
@@ -1747,6 +1889,8 @@ fn scope_sources(state_dir: &Path, root: &RootEnv) -> Result<Vec<ScopeSource>, S
             hosts: None,
             pinned: false,
             member_ids: Vec::new(),
+            members: Vec::new(),
+            members_hidden: 0,
             privacy: Default::default(),
         });
     }
@@ -1786,6 +1930,8 @@ fn scope_sources(state_dir: &Path, root: &RootEnv) -> Result<Vec<ScopeSource>, S
             hosts: ProjectHosts::of(project),
             pinned: host_pinned(project),
             member_ids: Vec::new(),
+            members: Vec::new(),
+            members_hidden: 0,
             privacy: crate::services::agent_privacy::privacy_of_value(project.agent_privacy.as_ref()),
         });
     }
@@ -1796,21 +1942,31 @@ fn scope_sources(state_dir: &Path, root: &RootEnv) -> Result<Vec<ScopeSource>, S
         if !b.app_mobile_access {
             continue;
         }
-        let Some(folder) = b.folder.as_deref() else {
+        // The folder through the desktop's rule (`box_store::box_folder_root`):
+        // a record naming no usable place lists nothing.
+        let Some(folder) = b.folder.as_deref().and_then(box_folder_root) else {
             continue;
         };
-        let mut roots = vec![PathBuf::from(folder)];
+        let mut roots = vec![folder];
+        // A member's own Mobile switch is not consulted: the box's switch is
+        // the consent, and what it covers is the box's tabs — which run
+        // locally, in the folder or a member's root. Which members have a root
+        // at all, and which of those are places, is `box_member_source`'s table.
+        let mut members: Vec<MemberSource> = Vec::new();
+        let mut members_hidden = 0;
         for id in &b.member_ids {
             let Some(member) = projects.iter().find(|p| &p.id == id) else {
                 continue;
             };
-            // A member's own Mobile switch is not consulted: the box's
-            // switch is the consent, and what it covers is the box's tabs
-            // — which run locally, in the folder or a member's phone folder
-            // (a remote member's mirror). A VM member without a mirror
-            // contributes no root, as a missing member root does.
-            if let Some(dir) = mobile_root(state_dir, member) {
-                roots.push(dir);
+            if members.iter().any(|seen| seen.raw_id == member.id) {
+                continue;
+            }
+            match box_member_source(state_dir, member) {
+                Some(source) => {
+                    roots.push(source.root.clone());
+                    members.push(source);
+                }
+                None => members_hidden += 1,
             }
         }
         sources.push(ScopeSource {
@@ -1831,6 +1987,8 @@ fn scope_sources(state_dir: &Path, root: &RootEnv) -> Result<Vec<ScopeSource>, S
             hosts: None,
             pinned: false,
             member_ids: b.member_ids.clone(),
+            members,
+            members_hidden,
             privacy: Default::default(),
         });
     }
@@ -1856,7 +2014,7 @@ pub(super) fn drop_box_roots(state_dir: &Path, root_dir: &Path) -> Vec<PathBuf> 
             .filter(|p| !is_root_scope_id(&p.id) && !is_assistant_scope_id(&p.id) && !crate::storage::is_reserved_scope(&p.id))
             .filter_map(|p| mobile_root(state_dir, p)),
     );
-    roots.extend(boxes.iter().filter_map(|b| b.folder.as_deref()).map(PathBuf::from));
+    roots.extend(boxes.iter().filter_map(|b| b.folder.as_deref()).filter_map(box_folder_root));
     roots.extend(chat_folders(state_dir));
     let mut seen = std::collections::HashSet::new();
     roots.retain(|root| seen.insert(root.clone()));
@@ -2022,6 +2180,7 @@ pub(super) fn fixture_scope(tab_id: &str, tmux_name: &str, devices: Option<Vec<S
         on_host: false,
         host_label: None,
         host_down: false,
+        member: None,
     };
     ResolvedProject {
         public: PublicProject {
@@ -2039,6 +2198,8 @@ pub(super) fn fixture_scope(tab_id: &str, tmux_name: &str, devices: Option<Vec<S
             git: None,
             agents: None,
             members: None,
+            places: Vec::new(),
+            places_hidden: 0,
         },
         raw_id: "raw-p".into(),
         root: PathBuf::from("/"),
@@ -2054,6 +2215,8 @@ pub(super) fn fixture_scope(tab_id: &str, tmux_name: &str, devices: Option<Vec<S
             local_model: false,
             place: TabPlace::Here,
             location: "local".into(),
+            home: PathBuf::from("/"),
+            member: None,
         }],
         devices,
         host: ProjectHost::Local,
@@ -2062,6 +2225,8 @@ pub(super) fn fixture_scope(tab_id: &str, tmux_name: &str, devices: Option<Vec<S
         primary_host: None,
         machines: Vec::new(),
         pinned: false,
+        members: Vec::new(),
+        places_hidden: 0,
     }
 }
 
@@ -2129,6 +2294,24 @@ fn resolve_scope(
             Err(_) => {}
         }
     }
+    // A box's members whose root is here; one without is no place and is only
+    // counted ([`PublicProject::places_hidden`]).
+    let mut members: Vec<ResolvedMember> = Vec::new();
+    let mut places_hidden = source.members_hidden;
+    for member in &source.members {
+        match member.root.canonicalize() {
+            Ok(root) => members.push(ResolvedMember {
+                raw_id: member.raw_id.clone(),
+                name: member.name.clone(),
+                root,
+                id: key_id(host_key, "member", &[&source.raw_id, &member.raw_id]),
+                startable: !member.container,
+                copy: member.copy,
+            }),
+            Err(_) => places_hidden += 1,
+        }
+    }
+    places_hidden += members.iter().filter(|member| !member.startable).count();
     let folder = !assistant && !roots.is_empty();
     let root = match roots.first() {
         Some(root) => root.clone(),
@@ -2234,6 +2417,12 @@ fn resolve_scope(
             Some(_) => host_reach.is_some_and(|reach| reach.has_session(tmux)),
             None => live_row.is_some(),
         };
+        // The root the tab sits in, and in a box the member that owns it.
+        let (home, member) = if on_host.is_some() {
+            (root.clone(), None)
+        } else {
+            tab_home(&root, &members, Path::new(&cwd))
+        };
         let public = PublicTab {
             id: key_id(host_key, "tab", &[&source.raw_id, tmux]),
             label: public_label_of(&tab),
@@ -2288,6 +2477,7 @@ fn resolve_scope(
             on_host: on_host.is_some(),
             host_label: on_host.as_ref().map(machine_label),
             host_down: on_host.is_some() && host_reach.is_none(),
+            member: member.map(|index| members[index].name.clone()),
         };
         let location = if on_host.is_some() { host_location_word(saved_host_location(&source, &tab)) } else { "local".to_string() };
         tabs.push(ResolvedTab {
@@ -2304,6 +2494,8 @@ fn resolve_scope(
                 None => TabPlace::Here,
             },
             location,
+            home,
+            member,
         });
     }
     let last_activity = tabs.iter().filter_map(|t| t.public.last_activity).max();
@@ -2324,6 +2516,12 @@ fn resolve_scope(
         agents: None,
         members: (source.kind == ScopeKind::Box)
             .then(|| source.member_ids.iter().map(|id| key_id(host_key, "project", &[id])).collect()),
+        places: members
+            .iter()
+            .filter(|member| member.startable)
+            .map(|member| PublicPlace { id: member.id.clone(), name: member.name.clone(), copy: member.copy })
+            .collect(),
+        places_hidden,
     };
     Some(ResolvedProject {
         public,
@@ -2338,7 +2536,28 @@ fn resolve_scope(
         machines,
         primary_host: source.hosts.and_then(|hosts| hosts.primary),
         pinned: source.pinned,
+        members,
+        places_hidden,
     })
+}
+
+/// The root a tab's cwd sits in, and the member that owns it. `root` is the
+/// scope's home (a box's folder); `members` are a box's (none elsewhere). The
+/// cwd is canonicalized first, as every tab here was checked; the **deepest**
+/// root that holds it wins and the home wins a tie, as the window's
+/// `memberOfCwd` does. A cwd that no longer resolves belongs to the home.
+fn tab_home(root: &Path, members: &[ResolvedMember], cwd: &Path) -> (PathBuf, Option<usize>) {
+    let Ok(cwd) = cwd.canonicalize() else {
+        return (root.to_path_buf(), None);
+    };
+    let depth = |path: &Path| path.components().count();
+    let mut best: Option<(PathBuf, Option<usize>, usize)> = cwd.starts_with(root).then(|| (root.to_path_buf(), None, depth(root)));
+    for (index, member) in members.iter().enumerate() {
+        if cwd.starts_with(&member.root) && best.as_ref().is_none_or(|(_, _, deepest)| depth(&member.root) > *deepest) {
+            best = Some((member.root.clone(), Some(index), depth(&member.root)));
+        }
+    }
+    best.map_or_else(|| (root.to_path_buf(), None), |(home, member, _)| (home, member))
 }
 
 #[cfg(test)]

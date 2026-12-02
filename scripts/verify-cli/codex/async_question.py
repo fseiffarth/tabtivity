@@ -3,6 +3,7 @@ the rollout and the hooks show while it waits and once it is answered.
 
     python3 scripts/verify-cli/codex/async_question.py <label> <bin> <port> [model]
     python3 scripts/verify-cli/codex/async_question.py <label> <bin> <port> [model] long [case...]
+    python3 scripts/verify-cli/codex/async_question.py <label> <bin> <port> [model] free [case...]
 
 Offline, as `turn_hooks.py`: a private `CODEX_HOME`, the stub provider, every
 hook a dumper (`--dangerously-bypass-hook-trust`). `model` (default
@@ -21,6 +22,13 @@ walk (Down per row, Enter: `selectKeys`), the row's digits, and after paging
 PageDown/PageUp. It picks the last real option, which starts off-screen. Frames
 land in `async_question_long/<case>-<way>-<step>@CxR.esc`, what Codex got back
 in `answers.txt`.
+
+`free` is the typed answer: a question without options (`none`, and `narrow` at
+50x30, `paste` with a two-line bracketed paste), and the picker's `Other` row
+(`other`, `othernarrow`), the words and Enter 200 ms apart (`quick`, what the app
+sends), and with a prompt queued (`queued`) or drafted (`draft`) in the main
+composer, and two questions in one call (`two`), each on a fresh Codex. Frames land in
+`async_question_free/<case>-<step>@CxR.esc`, the replies in `answers.txt`.
 """
 import glob
 import json
@@ -158,9 +166,110 @@ def long_main(label, binp, port, model, cases):
     print("\n".join(answers))
 
 
+FREE_QUESTION = {"questions": [{"title": "If you have it handy, what is your hand length (wrist crease to middle fingertip) "
+                                         "and palm width across the knuckles, in mm? I can use those for the fit check."}]}
+FREE_CASES = ["none", "narrow", "paste", "other", "othernarrow", "quick", "queued", "draft", "two"]
+
+
+def free_main(label, binp, port, model, cases):
+    """A typed answer: frames before, while and after it is typed, and the reply."""
+    base = common.out_dir("codex", label, "async_question_free")
+    log = os.path.join(base, "stub.jsonl")
+    if os.path.exists(log):
+        os.remove(log)
+    stub = common.start_stub("stub_openai.py", port, log)
+    answers = []
+    try:
+        for case in cases:
+            question = QUESTION if case.startswith("other") else FREE_QUESTION
+            if case == "two":
+                question = {"questions": FREE_QUESTION["questions"] + QUESTION["questions"]}
+            home = Home(base, port)
+            home.write(os.path.join(base, "dump"), CURRENT + EXTRA + ["PermissionRequest"], [])
+            with open(home.config) as f:
+                cfg = f.read().replace('model = "stub"', f'model = "{model}"', 1)
+            with open(home.config, "w") as f:
+                f.write(cfg)
+            t = common.Tui(base, [binp, "--no-daemon", "--dangerously-bypass-hook-trust"], home.work, home.env(), size=(110, 36))
+            try:
+                settle(t)
+                t.type("hello")
+                t.keys("Enter")
+                name = None
+                for _ in range(20):
+                    time.sleep(1)
+                    name = next((x for x in sorted(offered(log)) if x.endswith("request_user_input_async")), None)
+                    if name:
+                        break
+                t.wait("stub answer done", 20)
+                time.sleep(1)
+                if not name:
+                    answers.append(f"{case}: not offered to {model}")
+                    continue
+                t.type(f"STUB:SEQ {name} {json.dumps(question)} ;; clock.sleep {json.dumps({'duration_ms': 40000})}")
+                t.keys("Enter")
+                for _ in range(3):
+                    if t.wait("Queued follow-up inputs", 8) or t.wait("to answer", 1):
+                        break
+                    t.keys("Enter")
+                time.sleep(1)
+                if "narrow" in case:
+                    t.size(50, 30)
+                if case in ("queued", "draft"):
+                    t.type("also round the thumb edge")
+                    if case == "queued":
+                        t.keys("Tab")
+                    time.sleep(1)
+                t.cap(f"{case}-waiting")
+                t.keys("S-Left")
+                time.sleep(2)
+                t.cap(f"{case}-opened")
+                if case.startswith("other"):
+                    for _ in QUESTION["questions"][0]["options"]:
+                        t.keys("Down", pause=0.1)
+                    time.sleep(1)
+                    t.cap(f"{case}-highlighted")
+                    t.keys("Enter")
+                    time.sleep(2)
+                    t.cap(f"{case}-entered")
+                if case == "paste":
+                    t.type("\x1b[200~190 and 85 mm\nmeasured twice\x1b[201~")
+                else:
+                    t.type("190 and 85 mm")
+                if case != "quick":
+                    time.sleep(1)
+                    t.cap(f"{case}-typed")
+                t.keys("Enter")
+                time.sleep(5)
+                t.cap(f"{case}-answered")
+                t.keys("C-c")
+                time.sleep(0.5)
+                t.keys("C-c")
+                time.sleep(2)
+            finally:
+                t.close()
+            reply = None
+            for path in glob.glob(os.path.join(home.codex, "sessions", "**", "*.jsonl"), recursive=True):
+                with open(path) as src:
+                    for line in src:
+                        if "send_user_message_question_reply" in line and '"role":"user"' in line:
+                            reply = line
+            m = re.search(r'"answer\\":\\"(.*?)\\",\\"question', reply or "")
+            answers.append(f"{case}: {m.group(1) if m else (reply or 'no reply')[:300]}")
+    finally:
+        stub.terminate()
+    with open(os.path.join(base, "answers.txt"), "w") as f:
+        f.write("\n".join(answers) + "\n")
+    print("\n".join(answers))
+
+
 def main():
     if len(sys.argv) < 4:
         sys.exit(__doc__)
+    if "free" in sys.argv[4:]:
+        rest = sys.argv[4:]
+        model = rest[0] if rest[0] != "free" else "gpt-6.1-sol"
+        return free_main(sys.argv[1], common.binary(sys.argv[2]), int(sys.argv[3]), model, rest[rest.index("free") + 1:] or FREE_CASES)
     if "long" in sys.argv[4:]:
         rest = sys.argv[4:]
         model = rest[0] if rest[0] != "long" else "gpt-6.1-sol"

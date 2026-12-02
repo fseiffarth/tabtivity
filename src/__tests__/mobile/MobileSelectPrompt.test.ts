@@ -4,7 +4,7 @@ import { currentMode, modeChoices } from "../../../mobile-web/src/terminal/agent
 import { inputFrameStart, sessionStatus } from "../../../mobile-web/src/terminal/statusLine";
 import { readableScreen } from "../../../mobile-web/src/terminal/readableScreen";
 import { BRAND } from "../../lib/brand";
-import { queuedPickerKeys, readQueuedPicker } from "../../../mobile-web/src/screens/terminal/useAsyncAsk";
+import { queuedAnswerWrites, queuedPickerFooter, queuedPickerKeys, queuedQuestionHint, readQueuedPicker, replyPrompt } from "../../../mobile-web/src/screens/terminal/useAsyncAsk";
 
 const lines = (...texts: string[]) => texts.map((text) => ({ text }));
 const ESC = String.fromCharCode(27);
@@ -581,6 +581,40 @@ describe(`${BRAND.display} Mobile select dialog`, () => {
     expect(readQueuedPicker(blocking, { question: asked.question, options: [{ label: "Main window" }, { label: "Phone" }] })).toBeNull();
     // Still queued, only the hint on screen: nothing to answer there yet.
     expect(readSelectPrompt(lines("• Queued follow-up inputs", "  ? 1 question", "    shift+← to answer", "› Ask Codex to do anything"), "Codex")).toBeNull();
+  });
+
+  it("answers Codex's queued question with typed words", () => {
+    // Codex 0.172.0 (`async_question.py … free`): a question without options
+    // opens a bare field; with options the words go onto `Other`.
+    const open = lines(
+      "• Queued follow-up inputs",
+      "  If you have it handy, what is your hand length (wrist crease to middle fingertip) and palm width across",
+      "  the knuckles, in mm? I can use those for the fit check.",
+      "  Type your answer",
+      "  enter submit   ^] skip   shift+→ main prompt",
+    );
+    const free = { question: "If you have it handy, what is your hand length (wrist crease to middle fingertip) and palm width across the knuckles, in mm? I can use those for the fit check." };
+    expect(readQueuedPicker(open, free)).toEqual({ current: 0 });
+    expect(queuedAnswerWrites({ current: 0 }, free, "190 and\n85 mm")).toEqual(["190 and 85 mm", "\r"]);
+    expect(readQueuedPicker(open, { question: "Another?" })).toBeNull();
+    // Words already in the field are the user's own: nothing is typed onto them.
+    const typed = readQueuedPicker([...open.slice(0, 3), ...lines("  190"), ...open.slice(4)], free);
+    expect(typed).toEqual({ current: 0, typed: "190" });
+    expect(queuedAnswerWrites(typed!, free, "85")).toEqual([]);
+    const asked = { question: "Which window?", options: [{ label: "Main" }, { label: "Phone" }] };
+    const picker = lines("  Which window?", "  › 1. Main", "    2. Phone", "    3. Other", "  enter submit   ^] skip   shift+→ main prompt");
+    expect(queuedAnswerWrites(readQueuedPicker(picker, asked)!, asked, "Tablet")).toEqual(["\u001b[B", "\u001b[B", "Tablet", "\r"]);
+    expect(readQueuedPicker(lines("  Which window?", "    1. Main", "    2. Phone", "  › 3. Tablet", "  enter submit   ^] skip   shift+→ main prompt"), asked)).toEqual({ current: 3, typed: "Tablet" });
+    // Opened in the pane, the live card's `Other` row takes words too.
+    const other = readSelectPrompt(picker, "Codex")!.options[2];
+    expect(freeTextRow(other)).toBe(true);
+    // Several questions: the older one is up, and how many wait.
+    expect(queuedPickerFooter(lines("  enter submit   ^] skip   shift+→ main prompt   shift+← next question"))).toEqual({ start: 0, next: true });
+    expect(queuedQuestionHint(lines("• Queued follow-up inputs", "  ? 2 questions", "    shift+← to answer", "› Ask Codex"))).toBe(true);
+    // Once a prompt is queued the key edits that, and the question is gone.
+    expect(queuedQuestionHint(lines("• Queued follow-up inputs", "  ↳ words", "    shift+← edit last queued message", "› Ask Codex"))).toBe(false);
+    expect(replyPrompt(free, " 190 ")).toBe(`Re: ${free.question}\n190`);
+    expect(replyPrompt(asked, 1)).toBe("Re: Which window?\nPhone");
   });
 
   it("reads Codex's queued picker taller than its area, whatever page is showing", () => {

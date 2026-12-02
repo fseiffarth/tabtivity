@@ -63,6 +63,10 @@ or move it), or clone from GitHub or GitLab, use `+` → **Import Project** or
 - **Settings → Workspace & apps → Archived Projects** lists archived projects:
   **Restore**, or **Delete permanently…** (type the name to confirm). **Clear
   archive…** deletes them all after you type "delete".
+- After 30 days in the archive, a popup lists the project and asks whether to
+  delete it. Nothing is deleted before you press **Delete**; untick a project to
+  keep it another 30 days, press **Ask again in 30 days** to keep them all that
+  long, or **Not now** to be asked again at the next start or after a day.
 
 ## Rename a project's folder
 
