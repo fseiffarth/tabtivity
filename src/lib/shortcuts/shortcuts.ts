@@ -74,6 +74,7 @@ export type ShortcutAction =
   | "cycleProjectBack"
   | "cycleBox"
   | "cycleBoxBack"
+  | "leaveBox"
   | "shortcutHelp"
   | "commandPalette"
   | "searchTabs"
@@ -312,6 +313,19 @@ export const SHORTCUT_DEFS: ShortcutDef[] = [
     group: "navigation",
     default: { key: "PageUp", ctrl: true, shift: true },
     untested: "boxCycle.returnStop",
+  },
+  // Back out of a box to All projects, the way a file manager or browser goes
+  // back (`boxSlice.leaveBox`). Alt+← is the platform Back key on Linux and
+  // Windows; the mouse's Back button and the BrowserBack key do the same
+  // (`useKeyboard`). Only inside a box, and never from a text field or a
+  // terminal (readline's word-back) or a view that took it first (the PDF
+  // viewer's link back).
+  {
+    action: "leaveBox",
+    labelKey: "shortcut.leaveBox",
+    group: "navigation",
+    default: { key: "ArrowLeft", alt: true },
+    untested: "boxChip.backGesture",
   },
   {
     action: "shortcutHelp",
@@ -743,7 +757,8 @@ export function resolveChord(
  * Every chord an action answers to: its resolved chord, plus the aliases a
  * default has always carried — F9 beside the panel toggle's lone-Super default
  * (F9 works on every desktop, the lone Super only on some), Ctrl+Shift+Z
- * beside redo's Ctrl+Y. A rebind replaces the lot.
+ * beside redo's Ctrl+Y, the BrowserBack key beside leaveBox's Alt+←. A rebind
+ * replaces the lot.
  */
 export function actionChords(
   action: ShortcutAction,
@@ -754,6 +769,7 @@ export function actionChords(
   if (action === "togglePanels" && isLoneSuper(chord)) return [chord, { key: "F9" }];
   if (action === "toggleSidePanel" && !IS_MAC) return [chord, { key: "1", alt: true }];
   if (action === "editorRedo") return [chord, { key: "z", ctrl: true, shift: true }];
+  if (action === "leaveBox") return [chord, { key: "BrowserBack" }];
   if (action === "cycleProject" && chord.altGr) return [chord, PROJECT_CYCLE_ARROWS.next];
   if (action === "cycleProjectBack" && chord.altGr) return [chord, PROJECT_CYCLE_ARROWS.back];
   return [chord];

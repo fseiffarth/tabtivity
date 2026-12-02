@@ -7,11 +7,11 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue(null) }));
 
-import { cycleBox } from "../../hooks/useKeyboard";
+import { backFromBox, cycleBox } from "../../hooks/useKeyboard";
 import { useBoxesStore } from "../../stores/boxes";
 import { resetBoxSlice, useBoxSliceStore } from "../../stores/boxSlice";
 import { useTabsStore } from "../../stores/tabs";
-import { SHORTCUT_DEFS, findConflicts } from "../../lib/shortcuts/shortcuts";
+import { SHORTCUT_DEFS, actionMatches, findConflicts } from "../../lib/shortcuts/shortcuts";
 import type { ProjectBox } from "../../types";
 
 function box(id: string, position: number): ProjectBox {
@@ -120,5 +120,36 @@ describe("cycleBox", () => {
     expect(actions).toContain("cycleBox");
     expect(actions).toContain("cycleBoxBack");
     expect(findConflicts({}).size).toBe(0);
+  });
+});
+
+describe("backFromBox (mouse Back, Alt+←, BrowserBack)", () => {
+  const leaveBox = vi.fn().mockResolvedValue(undefined);
+  beforeEach(() => {
+    leaveBox.mockReset().mockResolvedValue(undefined);
+    resetBoxSlice();
+    useBoxSliceStore.setState({ leaveBox });
+  });
+
+  it("leaves the box for All projects", () => {
+    useBoxSliceStore.setState({ sliceBoxId: "a" });
+    expect(backFromBox()).toBe(true);
+    expect(leaveBox).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes on outside a box, so the key keeps its other meanings", () => {
+    expect(backFromBox()).toBe(false);
+    expect(leaveBox).not.toHaveBeenCalled();
+  });
+
+  it("answers Alt+← and BrowserBack, not Alt+Shift+← or a bare ←", () => {
+    const key = (k: string, mods: { alt?: boolean; shift?: boolean } = {}) =>
+      ({ key: k, altKey: !!mods.alt, shiftKey: !!mods.shift, ctrlKey: false, metaKey: false }) as KeyboardEvent;
+    expect(actionMatches("leaveBox", {}, key("ArrowLeft", { alt: true }))).toBe(true);
+    expect(actionMatches("leaveBox", {}, key("BrowserBack"))).toBe(true);
+    expect(actionMatches("leaveBox", {}, key("ArrowLeft", { alt: true, shift: true }))).toBe(false);
+    expect(actionMatches("leaveBox", {}, key("ArrowLeft"))).toBe(false);
+    // A rebind replaces the alias too.
+    expect(actionMatches("leaveBox", { leaveBox: { key: "F2" } }, key("BrowserBack"))).toBe(false);
   });
 });

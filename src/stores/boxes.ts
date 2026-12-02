@@ -590,16 +590,7 @@ export const useBoxesStore = create<BoxesStore>((set, get) => ({
     // `restoreProjectScope` is idempotent (existing scope key and in-flight
     // claims both no-op), sequential and fire-and-forget: nothing about
     // entering the box waits on a member's pty_spawns.
-    {
-      const closed = useProjectsStore
-        .getState()
-        .projects.filter((p) => p.status === "inactive" && box.member_ids.includes(p.id));
-      if (closed.length > 0) {
-        void (async () => {
-          for (const p of closed) await restoreProjectScope(p).catch(() => {});
-        })();
-      }
-    }
+    reopenClosedMembers(box);
     // Flush the OUTGOING scope's layout before the switch: entering a box
     // cancels CenterPanel's 300 ms persist debounce (its cleanup clears the
     // timer and re-schedules for the box scope), so a tab opened/closed/moved
@@ -719,6 +710,22 @@ export async function reopenBoxScopes(scopes: string[], current: string | null):
       await hydrateBoxScopeFromDisk(scope).catch(() => false);
     }
   }
+}
+
+/**
+ * Restore the tabs of a box's members that are closed in the general strip,
+ * box-locally (their persisted status stays closed): what entering a box does
+ * for them, by its own tab (`openBox`) or straight onto a member
+ * (`boxSlice.enterBox`). Fire-and-forget; `restoreProjectScope` is idempotent.
+ */
+export function reopenClosedMembers(box: ProjectBox): void {
+  const closed = useProjectsStore
+    .getState()
+    .projects.filter((p) => p.status === "inactive" && box.member_ids.includes(p.id));
+  if (closed.length === 0) return;
+  void (async () => {
+    for (const p of closed) await restoreProjectScope(p).catch(() => {});
+  })();
 }
 
 /**
