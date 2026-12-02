@@ -652,6 +652,13 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* The Git column says the state here, so the chip would say it twice. Its
+     track stays (column indexes in useFileTreeColumns count it); only the
+     letter goes. */
+  .file-grid > .file-state > * {
+    display: none;
+  }
+
   .file-grid > .file-size {
     font-size: var(--text-md);
     color: var(--text-secondary);
