@@ -2714,10 +2714,27 @@ fn build_command(opts: &PtyOptions) -> CommandBuilder {
     cmd.cwd(&opts.cwd);
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
-    if let Some(path) = crate::paths::effective_path() {
+    // A shell tab gets the host PATH, which never carries Tabtivity's CLI
+    // installs. An agent gets the agent PATH (`paths::agent_launch_path`): a
+    // fenced one also carries it in `opts.env`, set by the fence wrapper and
+    // applied below; this covers an unfenced one (Windows, the Host session).
+    // Not a tmux client: a tmux server it starts keeps that PATH for every
+    // later pane, shell tabs included.
+    let path = if crate::services::agent_fence::is_agent(opts) && !opts.mux_wrapped {
+        crate::paths::agent_launch_path()
+    } else {
+        crate::paths::effective_path()
+    };
+    if let Some(path) = path {
         cmd.env("PATH", path);
     }
     for (k, v) in &opts.env {
+        // A tmux client keeps the host PATH: the pane gets the tab's PATH on
+        // its own `new-session` line, and a server this client starts would
+        // hand the agent PATH to every later pane.
+        if opts.mux_wrapped && k == "PATH" {
+            continue;
+        }
         cmd.env(k, v);
     }
     // A tab `services::agent_privacy` verified for a local-models-only project

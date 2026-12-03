@@ -1000,6 +1000,11 @@ pub fn spawn_detached_with(opts: &PtyOptions, socket: Option<&str>) -> Result<()
         cmd.env("PATH", path);
     }
     for (k, v) in &opts.env {
+        // The client keeps the host PATH, as `terminal::build_command`'s does:
+        // the session gets the tab's on its `new-session` line.
+        if k == "PATH" {
+            continue;
+        }
         cmd.env(k, v);
     }
     cmd.stdin(std::process::Stdio::null());

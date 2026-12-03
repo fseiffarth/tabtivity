@@ -491,7 +491,7 @@ fn installer_uv(spec: &AgentSpec) -> Option<Option<String>> {
 /// on a copy in Tabtivity's install home ([`update_target_in`]): a copy
 /// somewhere else belongs to whoever installed it, and Tabtivity never edits
 /// another app's paths. For that one the installer runs instead and puts a
-/// fresh copy into the install home, whose launcher dirs lead PATH: its
+/// fresh copy into the install home, whose launcher dirs lead an agent's PATH: its
 /// "already installed" check looks only at its own target under the install
 /// home's `HOME`/`LOCALAPPDATA` (Antigravity's `install.sh`/`install.ps1`).
 /// On Windows every Antigravity install used to land in the user's
@@ -588,7 +588,7 @@ pub async fn install_agent(ctx: Ctx, id: String) -> Result<String, String> {
 
 /// Update an installed agent CLI: its official installer run again, which
 /// fetches the newest release — into Tabtivity's install home, whose launcher
-/// dirs come ahead of any host copy on PATH (`services::agent_install`) — or
+/// dirs come ahead of any host copy on an agent's PATH (`services::agent_install`) — or
 /// its own update verb where the installer cannot ([`update_command`]). Same
 /// `agent-install-progress` stream as [`install_agent`].
 #[cfg_attr(feature = "desktop", tauri::command)]

@@ -560,6 +560,13 @@ pub fn agent_bins() -> Vec<&'static str> {
     AGENTS.iter().map(|a| a.bin).collect()
 }
 
+/// Whether `bin` is a registry CLI's binary name: the one test
+/// `paths::resolve_executable` applies before it searches the install tree's
+/// launcher dirs (`agent_install::bin_dirs`), which no other name resolves to.
+pub fn is_agent_bin(bin: &str) -> bool {
+    AGENTS.iter().any(|a| a.bin == bin)
+}
+
 /// The launch args that bring a resumable built-in agent tab's conversation
 /// back (`Resume`), or `None` for a CLI with no per-session resume or a
 /// command the registry does not list.

@@ -8,7 +8,10 @@
 //! binary it runs as; updates run outside the fence (Manage CLIs → install
 //! again). A CLI the user installed on the host keeps being detected, is just
 //! as read-only in the fence, and is shadowed once reinstalled through
-//! Tabtivity: this tree's launcher dirs come first on PATH.
+//! Tabtivity: this tree's launcher dirs come first on an agent's PATH
+//! (`paths::agent_launch_path`) and in the lookup of an agent CLI's own name.
+//! They are never on the host's PATH: no app spawn and no shell tab resolves
+//! anything else here (`docs/install_fence_plan.md`, Phase 0).
 //!
 //! Verified per installer only where noted in `commands::agents`; an
 //! installer that ignores these variables lands in the user's home as before.
@@ -109,7 +112,8 @@ pub fn bin_dirs_for(windows: bool, state_dir: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-/// The launcher dirs that exist, for PATH and detection.
+/// The launcher dirs that exist, for an agent's PATH and an agent CLI's lookup
+/// (`paths::agent_launch_path`), never the host's.
 pub fn bin_dirs() -> Vec<PathBuf> {
     bin_dirs_in(&storage::state_dir())
         .into_iter()

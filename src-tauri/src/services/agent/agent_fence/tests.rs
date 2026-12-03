@@ -1589,3 +1589,35 @@ fn a_live_windows_tab_moves_the_profile_set_and_keeps_user_python() {
     assert_eq!(get(&unix, "HOME"), Some(scope));
 }
 
+
+// ── the agent PATH (install fence plan, Phase 0) ────────────────────────
+
+/// A fenced agent carries the agent PATH in its own environment: the host's
+/// PATH no longer holds Tabtivity's CLI installs, and the tab's environment is
+/// what reaches a tmux pane and the shim's lookup inside the fence. A PATH the
+/// tab set itself is kept.
+#[test]
+fn a_fenced_agent_gets_the_agent_path_unless_it_set_one() {
+    let mut fenced = opts("claude");
+    set_agent_path(&mut fenced);
+    let want = paths::agent_launch_path().unwrap().to_string_lossy().into_owned();
+    assert_eq!(fenced.env.get("PATH"), Some(&want));
+    let mut own = opts("claude");
+    own.env.insert("PATH".into(), "/own".into());
+    set_agent_path(&mut own);
+    assert_eq!(own.env.get("PATH").map(String::as_str), Some("/own"));
+}
+
+/// Both fence wrappers set it before they look the CLI up on that PATH.
+#[test]
+fn both_fence_wrappers_set_the_agent_path_first() {
+    let src = include_str!("../agent_fence.rs");
+    for (wrapper, lookup) in [
+        ("pub fn wrap_pty_options_bwrap(", "command_search_dirs(opts)"),
+        ("pub fn wrap_pty_options_sandbox_exec(", "sandbox_exec_inputs(opts"),
+    ] {
+        let body = &src[src.find(wrapper).unwrap()..];
+        let set = body.find("set_agent_path(opts)").unwrap_or_else(|| panic!("{wrapper} sets no agent PATH"));
+        assert!(set < body.find(lookup).unwrap(), "{wrapper}: the PATH comes before {lookup}");
+    }
+}

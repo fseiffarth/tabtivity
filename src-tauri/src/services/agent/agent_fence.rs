@@ -798,15 +798,30 @@ fn normalize_lexically(path: &Path) -> PathBuf {
     out
 }
 
+/// Give a fenced agent the agent PATH (`paths::agent_launch_path`: the shims,
+/// then Tabtivity's own CLI installs) unless the tab set one. It goes into the
+/// tab's environment, not just the spawn's, so a tmux pane (`new-session -e`)
+/// and the shim's lookup past itself inside the fence see it too: the host's
+/// own PATH no longer carries the install tree.
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+pub(crate) fn set_agent_path(opts: &mut PtyOptions) {
+    if opts.env.contains_key("PATH") {
+        return;
+    }
+    if let Some(path) = paths::agent_launch_path() {
+        opts.env.insert("PATH".to_string(), path.to_string_lossy().into_owned());
+    }
+}
+
 /// PATH as the fenced command will see it: an explicit per-tab override wins,
-/// otherwise the launcher-augmented PATH the PTY is spawned with.
+/// otherwise the agent PATH [`set_agent_path`] gives it.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn command_search_dirs(opts: &PtyOptions) -> Vec<PathBuf> {
     let path = opts
         .env
         .get("PATH")
         .map(std::ffi::OsString::from)
-        .or_else(paths::effective_path)
+        .or_else(paths::agent_launch_path)
         .unwrap_or_default();
     // The shell-tab shims are not the CLI; the real install is what gets bound.
     let shims = crate::services::agent_bin::bin_dir();
@@ -1797,6 +1812,7 @@ pub fn wrap_pty_options_bwrap(
     // (it left its stamp) runs in, or from, its folder — and then without any
     // key. The shell-tab shim never passed the gate and is refused here.
     let locked_project = crate::services::agent_privacy::fence_gate(opts, scope_id)?;
+    set_agent_path(opts);
     // Before `opts.cmd` and `opts.args` become bwrap's below.
     let agent_cmd = opts.cmd.clone();
     let copilot = basename(&agent_cmd) == "copilot";
@@ -2700,6 +2716,7 @@ pub fn wrap_pty_options_sandbox_exec(
             return Err(format!("{}: {}", crate::services::agent_privacy::REFUSAL, crate::services::agent_privacy::CUT_NETWORK_UNAVAILABLE));
         }
     }
+    set_agent_path(opts);
     let (mut inputs, control_pins) = sandbox_exec_inputs(opts, roots, scope_id, scope_home)?;
     if locked_project.is_some() {
         // As on Linux: the folder's own CLI config is denied (Seatbelt has no

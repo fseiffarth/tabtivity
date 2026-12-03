@@ -312,8 +312,12 @@ pub fn command(cli: &str, args: &[String]) -> Result<std::process::Command, Stri
     for (k, v) in &opts.env {
         command.env(k, v);
     }
-    if let Some(path) = crate::paths::effective_path() {
-        command.env("PATH", path);
+    // The fence wrapper set the agent PATH (`agent_fence::set_agent_path`);
+    // the host's own PATH would drop Tabtivity's CLI installs from it.
+    if !opts.env.contains_key("PATH") {
+        if let Some(path) = crate::paths::agent_launch_path() {
+            command.env("PATH", path);
+        }
     }
     Ok(command)
 }
