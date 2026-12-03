@@ -2638,6 +2638,13 @@ pub fn run() {
             // Local-loss warnings (#28q): what lockstep/sync destroyed in the mirror.
             commands::local_loss::local_loss_list,
             commands::local_loss::local_loss_ack,
+            // Local-model runtimes besides Ollama (docs/local_runtimes_plan.md).
+            commands::local_runtime::list_local_runtimes,
+            commands::local_runtime::add_local_runtime,
+            commands::local_runtime::remove_local_runtime,
+            commands::local_runtime::probe_local_runtime,
+            commands::local_runtime::probe_local_runtime_url,
+            commands::local_runtime::list_runtime_models,
             commands::checkpoints::checkpoint_list,
             commands::checkpoints::checkpoint_diff,
             commands::checkpoints::checkpoint_restore,

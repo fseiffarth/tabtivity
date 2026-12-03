@@ -99,6 +99,61 @@ export interface CustomEndpoint {
   models: string[];
 }
 
+/** A saved local-model runtime as `settings.json` holds it
+ *  (`Settings::local_runtimes`, backend `schema::settings::LocalRuntimeSetting`).
+ *  Unvalidated: the UI reads `list_local_runtimes` instead. */
+export interface LocalRuntimeSetting {
+  id: string;
+  kind: string;
+  base_url: string;
+  listener_uid?: number;
+  label?: string;
+}
+
+/** The runtime kinds (`services::local_runtime::RuntimeKind`). */
+export type LocalRuntimeKind = "llama_server" | "lmstudio" | "lemonade" | "openai_compat";
+
+/** One answer of the runtime seam: known, or a reason code (`WHY_*` in
+ *  `services::local_runtime`) the UI words. */
+export type RuntimeAnswer<T> = { state: "known"; value: T } | { state: "unsupported"; value: string };
+
+/** `list_local_runtimes` / `add_local_runtime` row. `kind` is as saved (a
+ *  kind this build does not know arrives as written, status `unsupported_kind`). */
+export interface LocalRuntimeInfo {
+  id: string;
+  kind: string;
+  label: string | null;
+  /** Canonical `http://host:port[/prefix]`; null unless status is `ok`. */
+  baseUrl: string | null;
+  listenerUid: number | null;
+  remote: boolean;
+  status: "ok" | "unsupported_kind" | "invalid";
+  /** The error string (`local_runtime_*` code, `: ` detail) unless `ok`. */
+  problem: string | null;
+}
+
+export type RuntimeEndpointState = "present" | "absent" | "unknown";
+
+/** `probe_local_runtime` / `probe_local_runtime_url`. */
+export interface LocalRuntimeProbe {
+  engine: RuntimeAnswer<{ engine: string; version: string | null }>;
+  endpoints: RuntimeAnswer<{ chat: RuntimeEndpointState; responses: RuntimeEndpointState; messages: RuntimeEndpointState; infill: RuntimeEndpointState }>;
+  modelCount: RuntimeAnswer<number>;
+}
+
+/** One model of a runtime (`services::local_runtime::RuntimeModel`). */
+export interface RuntimeModel {
+  id: string;
+  size: number | null;
+  contextLength: number | null;
+}
+
+/** `list_runtime_models`. */
+export interface RuntimeModelList {
+  models: RuntimeAnswer<RuntimeModel[]>;
+  resident: RuntimeAnswer<string[]>;
+}
+
 /**
  * A user-defined "custom agent" — an arbitrary CLI the user wants offered in the
  * add-tab menu's Agents group alongside the built-in agents (Claude, Codex, …).
@@ -597,6 +652,11 @@ export interface Settings {
    *  commands (`agent_api_custom_endpoint_*`): a settings patch cannot change
    *  them. Never a key. */
   agent_api_custom_endpoints?: CustomEndpoint[];
+  /** Local-model runtimes besides Ollama (Ollama is implicit, never listed).
+   *  Written by `add_local_runtime`/`remove_local_runtime`; read through
+   *  `list_local_runtimes`, which validates every entry. An entry may be of a
+   *  kind or shape this build does not know: never read it from here. */
+  local_runtimes?: LocalRuntimeSetting[];
   /** The order of the Agents group's rows, which is the order Ctrl+1–9 number
    *  them: row keys (a built-in's command, `"claude"`; a custom agent's
    *  `"custom:<id>"`). Set by Manage CLIs' ↑/↓. Unset = the default agent

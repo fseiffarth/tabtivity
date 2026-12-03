@@ -284,8 +284,9 @@ pub async fn list_ollama_models_detailed() -> Result<Vec<OllamaModelInfo>, Strin
 }
 
 /// The blocking body of [`list_ollama_models_detailed`]: two status reads plus
-/// one `/api/show` per model on a cold capability cache.
-fn models_detailed() -> Result<Vec<OllamaModelInfo>, String> {
+/// one `/api/show` per model on a cold capability cache. Also Ollama's
+/// `list_models` in the runtime seam (`services::local_runtime::ollama`).
+pub(crate) fn models_detailed() -> Result<Vec<OllamaModelInfo>, String> {
     let tags_body = ollama_status_read("/api/tags")?;
     let tags: serde_json::Value =
         serde_json::from_str(&tags_body).map_err(|e| format!("tags json: {e}"))?;
@@ -338,7 +339,7 @@ fn models_detailed() -> Result<Vec<OllamaModelInfo>, String> {
 
 /// One resident model as `/api/ps` reports it.
 #[derive(Debug, Clone, Default, PartialEq)]
-struct PsEntry {
+pub(crate) struct PsEntry {
     /// `size_vram`: the bytes of it on the GPU.
     vram: u64,
     /// `size`: the bytes it holds in memory overall.
@@ -351,7 +352,7 @@ struct PsEntry {
 
 /// The resident models in an `/api/ps` body, keyed by name. A body that is not
 /// one reads as "nothing resident". Pure + tested.
-fn ps_entries(ps_body: &str) -> std::collections::HashMap<String, PsEntry> {
+pub(crate) fn ps_entries(ps_body: &str) ->std::collections::HashMap<String, PsEntry> {
     serde_json::from_str::<serde_json::Value>(ps_body)
         .ok()
         .and_then(|v| v["models"].as_array().cloned())
@@ -402,14 +403,17 @@ fn keep_alive_of(
 /// completions no longer load it back ([`hold_unloaded`]) until a Load.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn stop_ollama_model(model: String) -> Result<(), String> {
+    app_core::rt::try_blocking("unload", move || unload_blocking(&model)).await
+}
+
+/// The blocking body of [`stop_ollama_model`]; also Ollama's `unload` in the
+/// runtime seam (`services::local_runtime::ollama`).
+pub(crate) fn unload_blocking(model: &str) -> Result<(), String> {
     let body = serde_json::json!({"model": model, "keep_alive": 0}).to_string();
-    app_core::rt::try_blocking("unload", move || {
-        // Held before the request: a warm-up checking in between must not
-        // reload what is being unloaded.
-        hold_unloaded(&model);
-        ollama_http("POST", "/api/generate", Some(&body)).map(drop)
-    })
-    .await
+    // Held before the request: a warm-up checking in between must not
+    // reload what is being unloaded.
+    hold_unloaded(model);
+    ollama_http("POST", "/api/generate", Some(&body)).map(drop)
 }
 
 // ── Interrupted-pull tracking ─────────────────────────────────────────────
@@ -1495,8 +1499,14 @@ pub async fn daily_release_check() -> bool {
 /// Permanently delete a locally installed model.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn delete_ollama_model(model: String) -> Result<(), String> {
+    app_core::rt::try_blocking("delete", move || delete_blocking(&model)).await
+}
+
+/// The blocking body of [`delete_ollama_model`]; also Ollama's `delete` in the
+/// runtime seam (`services::local_runtime::ollama`).
+pub(crate) fn delete_blocking(model: &str) -> Result<(), String> {
     let body = serde_json::json!({"model": model}).to_string();
-    app_core::rt::try_blocking("delete", move || ollama_http("DELETE", "/api/delete", Some(&body)).map(drop)).await
+    ollama_http("DELETE", "/api/delete", Some(&body)).map(drop)
 }
 
 /// Ollama's own registry, where every model ref without a host lives.

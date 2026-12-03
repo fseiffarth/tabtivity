@@ -317,12 +317,14 @@ pub enum Refusal {
 }
 
 impl Refusal {
-    /// A sentence for the user, naming `endpoint` (`host:port`).
+    /// A sentence for the user, naming `endpoint` (`host:port`). It names no
+    /// server or setting: Ollama's gate and every other local runtime's word it
+    /// alike, and a caller adds the name of its own uid setting.
     pub fn describe(&self, endpoint: &str) -> String {
         match self {
             Refusal::Other { uid } => format!(
                 "another account (uid {uid}) is listening on {endpoint}, not this account, root or a system service, so nothing is sent to it. \
-                 If that is your server, name its uid in the settings (ollama_listener_uid)."
+                 If that is your server, name its uid as the server's listener uid in the settings."
             ),
             Refusal::Fenced => format!(
                 "a sandboxed process (an agent's, not a service you started) is listening on {endpoint}, so nothing is sent to it. \
@@ -725,6 +727,18 @@ mod tests {
         let shared = format!("{squat}   1: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1001        0 7003 1 0000000000000000 100 0 0 10 0\n");
         let one_fenced = |inode: u64| if inode == 7003 { Placement::Elsewhere } else { Placement::Here };
         assert_eq!(pick_in(&[shared], &[v4], 8080, &p, &one_fenced), Pick::Refused(Refusal::Fenced));
+    }
+
+    /// The wording names the endpoint and no particular server or setting:
+    /// Ollama and every other local runtime share it.
+    #[test]
+    fn a_refusal_is_worded_for_any_server() {
+        for refusal in [Refusal::Other { uid: 1002 }, Refusal::Fenced, Refusal::Unknown] {
+            let text = refusal.describe("127.0.0.1:1234");
+            assert!(text.contains("127.0.0.1:1234"), "{text}");
+            assert!(!text.to_ascii_lowercase().contains("ollama"), "{text}");
+        }
+        assert!(Refusal::Other { uid: 1002 }.describe("127.0.0.1:1234").contains("uid 1002"));
     }
 
     #[cfg(target_os = "linux")]

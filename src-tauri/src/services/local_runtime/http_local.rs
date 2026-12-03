@@ -1,0 +1,301 @@
+//! The bounded plaintext HTTP client every local-model runtime talks through
+//! (`docs/local_runtimes_plan.md`, decision 3), factored out of
+//! `services::ollama_client`.
+//!
+//! Two layers:
+//!
+//! * the transport Ollama already had — [`connect`] (bounded handshake, the
+//!   `not_running` sentinel) and [`send_raw`] (one HTTP/1.0 request, the whole
+//!   answer read until the server closes). `ollama_client` calls both and
+//!   keeps its own parsing, error wording and `#[cfg(test)]` hooks, so
+//!   Ollama's behaviour is byte-for-byte what it was;
+//! * [`request`], the one the other runtimes use: the same exchange behind the
+//!   listener owner gate (`ollama_client::owner_gate_for`, with the runtime's
+//!   own `listener_uid`), a response-size cap ([`MAX_RESPONSE_BYTES`]), a
+//!   parsed status line (no "assume 200"), and chunked bodies decoded. Its test
+//!   hook is [`test_http`], never Ollama's.
+//!
+//! The answer is another process's text: nothing here interprets it beyond
+//! the status code and the framing.
+
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::time::Duration;
+
+/// How long to wait for the TCP handshake (decision 3: 4 s). A loopback port
+/// nothing listens on refuses at once; the bound is for an address on another
+/// machine (`ollama_allow_remote_host`) that is off or firewalled, which would
+/// otherwise block for the OS TCP timeout inside a command.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// How long a status read (a model listing, a probe) waits once connected.
+pub const STATUS_READ_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The most bytes one answer to [`request`] may hold, headers included. A model
+/// listing of hundreds of entries is tens of kilobytes; anything near this is
+/// not an answer this client wants to hold in memory.
+pub const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+
+/// Nothing answered: the connect failed, timed out or the name did not
+/// resolve. The same sentinel Ollama's transport uses.
+pub const NOT_RUNNING: &str = "not_running";
+
+/// The error prefix of a loopback listener the owner gate refused
+/// (another account's, a fenced agent's, or one nobody could identify).
+pub const LISTENER_REFUSED: &str = "local_runtime_listener_refused";
+
+/// The error prefix of an answer that is not one: too large, no status line,
+/// broken framing, not UTF-8.
+pub const BAD_RESPONSE: &str = "local_runtime_bad_response";
+
+/// Open a connection to a resolved `host:port` within `timeout`. Every failure,
+/// resolution included, is [`NOT_RUNNING`].
+pub fn connect(addr: &str, timeout: Duration) -> Result<TcpStream, String> {
+    use std::net::ToSocketAddrs;
+    addr.to_socket_addrs()
+        .ok()
+        .and_then(|mut it| it.find_map(|sa| TcpStream::connect_timeout(&sa, timeout).ok()))
+        .ok_or_else(|| NOT_RUNNING.to_string())
+}
+
+/// Write one HTTP/1.0 request. Bodies are always JSON.
+fn write_request(stream: &mut TcpStream, addr: &str, method: &str, path: &str, json_body: Option<&str>) -> Result<(), String> {
+    let req = match json_body {
+        Some(body) => format!(
+            "{method} {path} HTTP/1.0\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        ),
+        None => format!("{method} {path} HTTP/1.0\r\nHost: {addr}\r\n\r\n"),
+    };
+    stream.write_all(req.as_bytes()).map_err(|e| format!("write: {e}"))
+}
+
+/// Ollama's exchange: write the request, read the whole answer as text. No
+/// cap and no parsing — `ollama_client` does its own.
+pub(crate) fn send_raw(stream: &mut TcpStream, addr: &str, method: &str, path: &str, json_body: Option<&str>) -> Result<String, String> {
+    write_request(stream, addr, method, path, json_body)?;
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).map_err(|e| format!("read: {e}"))?;
+    Ok(raw)
+}
+
+/// Write the request and read at most `cap` bytes of answer.
+fn send_bounded(stream: &mut TcpStream, addr: &str, method: &str, path: &str, json_body: Option<&str>, cap: usize) -> Result<Vec<u8>, String> {
+    write_request(stream, addr, method, path, json_body)?;
+    let mut raw = Vec::new();
+    stream.take(cap as u64 + 1).read_to_end(&mut raw).map_err(|e| format!("read: {e}"))?;
+    if raw.len() > cap {
+        return Err(format!("{BAD_RESPONSE}: the answer is larger than {cap} bytes"));
+    }
+    Ok(raw)
+}
+
+/// Who a request goes to: the dialled `host:port`, the uid the user named as
+/// running the server (`listener_uid`), and the processes this app started
+/// itself, whose listener passes the owner gate's namespace test.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    pub addr: String,
+    pub listener_uid: Option<u32>,
+    pub trusted_pids: Vec<u32>,
+}
+
+/// One answer: its status code and its body (chunked framing removed).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Response {
+    pub status: u16,
+    pub body: String,
+}
+
+impl Response {
+    pub fn is_success(&self) -> bool {
+        (200..300).contains(&self.status)
+    }
+}
+
+/// One request to a runtime: bounded connect, the owner gate before a byte is
+/// sent, `read_timeout` per read, at most [`MAX_RESPONSE_BYTES`] of answer.
+/// Any status is an `Ok` — the caller judges it.
+pub fn request(target: &Target, method: &str, path: &str, json_body: Option<&str>, read_timeout: Duration) -> Result<Response, String> {
+    #[cfg(test)]
+    if let Some(answer) = test_http::answer(&target.addr, method, path, json_body) {
+        return answer;
+    }
+    let mut stream = connect(&target.addr, CONNECT_TIMEOUT)?;
+    owner_gate(target)?;
+    stream.set_read_timeout(Some(read_timeout)).map_err(|e| format!("set timeout: {e}"))?;
+    let raw = send_bounded(&mut stream, &target.addr, method, path, json_body, MAX_RESPONSE_BYTES)?;
+    parse_response(&raw)
+}
+
+/// The owner gate for `target`, its refusal worded for any runtime.
+pub fn owner_gate(target: &Target) -> Result<(), String> {
+    crate::services::ollama_client::owner_gate_for(&target.addr, target.listener_uid, &target.trusted_pids)
+        .map_err(|refusal| format!("{LISTENER_REFUSED}: {}", refusal.describe(&target.addr)))
+}
+
+/// Split a raw answer into status and body. The status line must be there
+/// (an answer without one is not HTTP); a `Transfer-Encoding: chunked` body is
+/// decoded. Pure + tested.
+pub fn parse_response(raw: &[u8]) -> Result<Response, String> {
+    let bad = |why: &str| format!("{BAD_RESPONSE}: {why}");
+    let split = raw.windows(4).position(|w| w == b"\r\n\r\n").ok_or_else(|| bad("no header end"))?;
+    let head = std::str::from_utf8(&raw[..split]).map_err(|_| bad("headers are not text"))?;
+    let body = &raw[split + 4..];
+    let mut lines = head.split("\r\n");
+    let status_line = lines.next().unwrap_or("");
+    let mut words = status_line.split_whitespace();
+    let status = match (words.next(), words.next()) {
+        (Some(proto), Some(code)) if proto.starts_with("HTTP/") => code.parse::<u16>().ok().filter(|c| (100..600).contains(c)),
+        _ => None,
+    }
+    .ok_or_else(|| bad("no status line"))?;
+    let chunked = lines.any(|line| {
+        line.split_once(':').is_some_and(|(name, value)| {
+            name.trim().eq_ignore_ascii_case("transfer-encoding") && value.to_ascii_lowercase().contains("chunked")
+        })
+    });
+    let body = if chunked { dechunk(body).ok_or_else(|| bad("broken chunked body"))? } else { body.to_vec() };
+    let body = String::from_utf8(body).map_err(|_| bad("the body is not UTF-8"))?;
+    Ok(Response { status, body })
+}
+
+/// Undo chunked framing; `None` when it is broken. Trailers are ignored.
+fn dechunk(mut rest: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    loop {
+        let line_end = rest.windows(2).position(|w| w == b"\r\n")?;
+        let line = std::str::from_utf8(&rest[..line_end]).ok()?;
+        let size = usize::from_str_radix(line.split(';').next()?.trim(), 16).ok()?;
+        rest = &rest[line_end + 2..];
+        if size == 0 {
+            return Some(out);
+        }
+        if rest.len() < size + 2 || &rest[size..size + 2] != b"\r\n" {
+            return None;
+        }
+        out.extend_from_slice(&rest[..size]);
+        rest = &rest[size + 2..];
+    }
+}
+
+/// A stand-in for [`request`] inside a test: while a handler is set on the
+/// thread, [`request`] asks it instead of dialling, and records every request
+/// with the address and body it was sent with. Unset: the transport behaves as
+/// it always does. Ollama's transport has its own (`ollama_client::test_http`).
+#[cfg(test)]
+pub(crate) mod test_http {
+    use super::Response;
+    use std::cell::RefCell;
+    type Handler = Box<dyn Fn(&str, &str, &str, Option<&str>) -> Result<Response, String>>;
+    /// One request seen: `(addr, method, path, body)`.
+    pub(crate) type Seen = (String, String, String, Option<String>);
+    thread_local! {
+        static HANDLER: RefCell<Option<Handler>> = const { RefCell::new(None) };
+        static SEEN: RefCell<Vec<Seen>> = const { RefCell::new(Vec::new()) };
+    }
+    /// Answer `(addr, method, path, body)` with `handler` on this thread (`None`: stop).
+    pub(crate) fn set(handler: Option<Handler>) {
+        HANDLER.with(|h| *h.borrow_mut() = handler);
+        SEEN.with(|s| s.borrow_mut().clear());
+    }
+    pub(crate) fn answer(addr: &str, method: &str, path: &str, body: Option<&str>) -> Option<Result<Response, String>> {
+        HANDLER.with(|h| {
+            let handler = h.borrow();
+            let handler = handler.as_ref()?;
+            SEEN.with(|s| s.borrow_mut().push((addr.to_owned(), method.to_owned(), path.to_owned(), body.map(str::to_owned))));
+            Some(handler(addr, method, path, body))
+        })
+    }
+    /// The requests answered so far.
+    pub(crate) fn seen() -> Vec<Seen> {
+        SEEN.with(|s| s.borrow().clone())
+    }
+    /// A `200` answer with `body`.
+    pub(crate) fn ok(body: &str) -> Result<Response, String> {
+        Ok(Response { status: 200, body: body.to_owned() })
+    }
+    /// An answer with `status` and an empty body.
+    pub(crate) fn status(status: u16) -> Result<Response, String> {
+        Ok(Response { status, body: String::new() })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_status_and_body() {
+        let r = parse_response(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"a\":1}\r\n\r\nmore").unwrap();
+        assert_eq!(r.status, 200);
+        assert_eq!(r.body, "{\"a\":1}\r\n\r\nmore", "the whole body, not up to the next blank line");
+        assert!(r.is_success());
+        assert_eq!(parse_response(b"HTTP/1.0 404 Not Found\r\n\r\n").unwrap().status, 404);
+    }
+
+    #[test]
+    fn refuses_what_is_not_an_answer() {
+        for raw in [&b""[..], b"garbage", b"{\"a\":1}\r\n\r\n", b"HTTP/1.1 abc\r\n\r\n", b"HTTP/1.1 999 x\r\n\r\n", b"HTTP/1.1 200 OK\r\n"] {
+            let err = parse_response(raw).unwrap_err();
+            assert!(err.starts_with(BAD_RESPONSE), "{err}");
+        }
+        let err = parse_response(b"HTTP/1.1 200 OK\r\n\r\n\xff\xfe").unwrap_err();
+        assert!(err.starts_with(BAD_RESPONSE), "{err}");
+    }
+
+    #[test]
+    fn decodes_a_chunked_body() {
+        let raw = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: Chunked\r\n\r\n4\r\n{\"a\"\r\n3;ext=1\r\n:1}\r\n0\r\n\r\n";
+        assert_eq!(parse_response(raw).unwrap().body, "{\"a\":1}");
+        let broken = b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\nff\r\nshort\r\n0\r\n\r\n";
+        assert!(parse_response(broken).unwrap_err().starts_with(BAD_RESPONSE));
+        // A multi-byte character split across chunks survives.
+        let split = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\n\u{00e9}".as_bytes();
+        let mut raw = split[..split.len() - 1].to_vec();
+        raw.extend_from_slice(b"\r\n1\r\n");
+        raw.push(split[split.len() - 1]);
+        raw.extend_from_slice(b"\r\n0\r\n\r\n");
+        assert_eq!(parse_response(&raw).unwrap().body, "\u{00e9}");
+    }
+
+    /// A real exchange against a loopback listener of this process: the
+    /// request is the one Ollama's transport writes, and an answer over the
+    /// cap is refused.
+    #[test]
+    fn a_real_round_trip_is_bounded() {
+        use std::io::{BufRead, BufReader};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let serve = |answer: Vec<u8>| {
+            let listener = listener.try_clone().unwrap();
+            std::thread::spawn(move || {
+                let (mut sock, _) = listener.accept().unwrap();
+                let mut first = String::new();
+                BufReader::new(sock.try_clone().unwrap()).read_line(&mut first).unwrap();
+                let _ = sock.write_all(&answer);
+                first
+            })
+        };
+        let server = serve(b"HTTP/1.0 200 OK\r\n\r\n{\"data\":[]}".to_vec());
+        let mut stream = connect(&addr, CONNECT_TIMEOUT).unwrap();
+        let raw = send_bounded(&mut stream, &addr, "GET", "/v1/models", None, 1024).unwrap();
+        assert_eq!(server.join().unwrap(), "GET /v1/models HTTP/1.0\r\n");
+        assert_eq!(parse_response(&raw).unwrap().body, "{\"data\":[]}");
+
+        let mut big = b"HTTP/1.0 200 OK\r\n\r\n".to_vec();
+        big.extend(std::iter::repeat_n(b'x', 2048));
+        let server = serve(big);
+        let mut stream = connect(&addr, CONNECT_TIMEOUT).unwrap();
+        let err = send_bounded(&mut stream, &addr, "GET", "/v1/models", None, 1024).unwrap_err();
+        server.join().unwrap();
+        assert!(err.starts_with(BAD_RESPONSE), "{err}");
+    }
+
+    #[test]
+    fn nothing_listening_is_not_running() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        assert_eq!(connect(&format!("127.0.0.1:{port}"), CONNECT_TIMEOUT).unwrap_err(), NOT_RUNNING);
+        assert_eq!(connect("not an address", CONNECT_TIMEOUT).unwrap_err(), NOT_RUNNING);
+    }
+}

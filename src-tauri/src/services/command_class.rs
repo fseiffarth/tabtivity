@@ -622,6 +622,18 @@ static TABLE: &[(&str, CommandClass)] = &[
     // commands/local_loss.rs
     ("local_loss_ack", Core),
     ("local_loss_list", Core),
+    // commands/local_runtime.rs — decision 12 of docs/local_runtimes_plan.md:
+    // the saved runtimes, their models and a probe of a saved id are the
+    // user's; a probe of a typed address (the daemon would dial a port the
+    // caller chose), add and remove are the server's. Every one also refuses
+    // on a server itself. No `MODEL_ARG` rows: none forwards to the shared
+    // Ollama.
+    ("add_local_runtime", Admin),
+    ("list_local_runtimes", Core),
+    ("list_runtime_models", Core),
+    ("probe_local_runtime", Core),
+    ("probe_local_runtime_url", Admin),
+    ("remove_local_runtime", Admin),
     // commands/mail.rs
     ("mail_account_delete", Core),
     ("mail_account_set_ai", Core),

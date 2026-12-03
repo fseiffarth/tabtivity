@@ -121,6 +121,9 @@ pub mod ollama_client;
 pub mod ollama_local;
 // The local-model coding agents and the launch lines a local-model tab runs.
 pub mod local_drivers;
+// Local-model runtimes besides Ollama: the seam, the saved runtimes and the
+// bounded transport they share with Ollama (`docs/local_runtimes_plan.md`).
+pub mod local_runtime;
 pub mod openvpn;
 pub mod process_lease;
 pub mod project_runtime;
