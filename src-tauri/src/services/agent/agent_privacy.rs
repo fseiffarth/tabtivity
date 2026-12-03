@@ -470,6 +470,22 @@ pub struct Probe<'a> {
     /// only whether a Mistral tab keeps Vibe's own tools
     /// ([`crate::services::local_drivers::vibe_local_config`]).
     pub tools: &'a dyn Fn(&str, &str) -> bool,
+    /// What the user calls the saved runtime with this id (`local_runtime`),
+    /// for the refusal of a runtime tab; `None` when it is not saved. Never
+    /// asked anything else: a runtime's address is not judged here.
+    pub runtime_name: &'a dyn Fn(&str) -> Option<String>,
+}
+
+/// Why a tab on a local runtime other than Ollama (`PtyOptions::local_runtime`)
+/// does not start in a Local models only project (plan decision 6): only
+/// Ollama's models are checked to run on this machine, and a runtime would need
+/// its own lane routes, locality attestation and cut verification first.
+fn runtime_not_allowed(name: Option<String>) -> String {
+    let named = name.map(|n| format!("the runtime \"{}\"", n.chars().filter(|c| !c.is_control()).take(48).collect::<String>()));
+    format!(
+        "{} is not Ollama, and only an agent on a local Ollama model may start here: other local runtimes are not offered in such a project yet.",
+        named.as_deref().unwrap_or("this tab's runtime")
+    )
 }
 
 /// Why a verified Claude Code tab is refused where its settings cannot be pinned.
@@ -543,7 +559,7 @@ pub fn agents_that_can_run_locked(pins_claude: bool, cut: bool, can_cut: bool) -
 
 /// The args of a local `vibe` tab Tabtivity starts: none, `--continue`, or
 /// `--resume <session id>`.
-fn vibe_args_ok(args: &[String]) -> bool {
+pub(crate) fn vibe_args_ok(args: &[String]) -> bool {
     match args {
         [] => true,
         [flag] => flag == "--continue",
@@ -721,6 +737,12 @@ const VIBE_ENV_KEPT: &[&str] = &["VIBE_HOME", "VIBE_ACTIVE_MODEL", "VIBE_MCP_SER
 /// hand-edited config or a label with none of it is not local. The label, when
 /// present, must name the same model. `share_dir` is `storage::home_share_dir()`.
 pub fn local_vibe_launch(opts: &PtyOptions, share_dir: &Path) -> Option<VibeLaunch> {
+    // A tab on another runtime is never one (plan decision 5): its home is
+    // `vibe_local/<runtime id>.<alias>` and its provider is named after the
+    // runtime, so the checks below refuse it too; this says it first.
+    if opts.local_runtime.is_some() {
+        return None;
+    }
     if program(&opts.cmd) != "vibe" || !vibe_args_ok(&opts.args) {
         return None;
     }
@@ -769,13 +791,19 @@ pub fn gate_with(
     probe: &Probe<'_>,
     share_dir: &Path,
 ) -> Result<PtyOptions, String> {
-    if !crate::services::agent_fence::is_agent(&opts) {
+    if !crate::services::agent_fence::is_agent(&opts) && opts.local_runtime.is_none() {
         return Ok(opts);
     }
     let locked = locked_projects(projects);
     let hit = subjects(&locked, opts.project_id.as_deref(), &opts.cwd);
     forget(&opts.id);
     let Some(subject) = hit.first().copied() else { return Ok(opts) };
+    // A tab on another runtime, before `vet` (which would refuse its line as
+    // one it cannot identify): named, and nothing about it is asked — not the
+    // Ollama gate, not the runtime (decisions 5 and 6).
+    if let Some(runtime) = opts.local_runtime.as_deref() {
+        return Err(refuse(subject, &runtime_not_allowed((probe.runtime_name)(runtime))));
+    }
     if hit.len() > 1 {
         return Err(refuse(subject, "this agent would work in more than one local-models-only project."));
     }
@@ -791,7 +819,7 @@ pub fn gate_with(
 /// local Ollama). An agent outside every local-models-only project is returned
 /// untouched; one inside is returned as a verified local launch or refused.
 pub fn gate(opts: PtyOptions) -> Result<PtyOptions, String> {
-    if !crate::services::agent_fence::is_agent(&opts) {
+    if !crate::services::agent_fence::is_agent(&opts) && opts.local_runtime.is_none() {
         return Ok(opts);
     }
     let projects = crate::services::remote::projects()
@@ -801,10 +829,12 @@ pub fn gate(opts: PtyOptions) -> Result<PtyOptions, String> {
     let endpoint = move || crate::services::mail_ai::resolve_endpoint(host.as_deref());
     let local = |addr: &str, model: &str| crate::services::ollama_client::tab_model_is_local_at(addr, model);
     let tools = |addr: &str, model: &str| crate::services::ollama_client::capabilities_of_at(addr, model).iter().any(|c| c == "tools");
+    let runtime_name = |id: &str| crate::services::local_runtime::runtime_for(id).ok().map(|r| r.display_name());
     let probe = Probe {
         endpoint: &endpoint,
         local: &local,
         tools: &tools,
+        runtime_name: &runtime_name,
         ambient_host: std::env::var("OLLAMA_HOST").ok().filter(|h| !h.trim().is_empty()),
         pins_claude: claude_pinned_platform(),
         can_cut: cut_platform(),

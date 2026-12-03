@@ -37,6 +37,7 @@ fn opts(cmd: &str, args: &[&str], project: Option<&str>, cwd: &Path) -> PtyOptio
         tmux_attach: None,
         host_bound_uid: None,
         local_model: false,
+        local_runtime: None,
         schedule_target_id: None,
         host_session: false,
         api_key: None,
@@ -79,7 +80,8 @@ impl World {
         let endpoint = || self.endpoint.clone();
         let local = |_: &str, _: &str| self.local;
         let tools = |_: &str, _: &str| self.tools;
-        let probe = Probe { endpoint: &endpoint, local: &local, ambient_host: self.ambient.clone(), pins_claude: self.pins_claude, can_cut: self.can_cut, tools: &tools };
+        let runtime_name = |id: &str| (id == "rt-abcd1234").then(|| "My LM".to_string());
+        let probe = Probe { endpoint: &endpoint, local: &local, ambient_host: self.ambient.clone(), pins_claude: self.pins_claude, can_cut: self.can_cut, tools: &tools, runtime_name: &runtime_name };
         gate_with(opts, projects, &probe, share)
     }
 }
@@ -1902,4 +1904,58 @@ fn a_swept_session_leaves_the_stamp_cache() {
     tmux::seed_marks_for_test(SessionMarks::from_rows([(name.to_string(), Some("n:-:1".to_string()))]));
     forget_sessions(&Sweep { ended: vec![name.to_string()], unconfirmed: Vec::new(), errors: Vec::new() });
     assert!(!tmux::marks_cached_for_test(name), "the listing is read again");
+}
+
+/// A tab on a local runtime other than Ollama never starts in a Local models
+/// only project (plan decision 6): refused before `vet`, naming the runtime,
+/// and without asking the Ollama gate (or anything else) about it (decision
+/// 5). Its own line would be refused by `vet` anyway: `identify_local_launch`
+/// names no runtime line.
+#[test]
+fn a_runtime_tab_is_refused_in_a_locked_project_naming_the_runtime() {
+    let tmp = tempfile::tempdir().unwrap();
+    let projects = locked_registry(tmp.path());
+    let secret = tmp.path().join("secret");
+    let asked = std::cell::Cell::new(0);
+    let endpoint = || {
+        asked.set(asked.get() + 1);
+        Ok("127.0.0.1:11434".to_string())
+    };
+    let local = |_: &str, _: &str| {
+        asked.set(asked.get() + 1);
+        Ok(())
+    };
+    let tools = |_: &str, _: &str| {
+        asked.set(asked.get() + 1);
+        true
+    };
+    let runtime_name = |id: &str| (id == "rt-abcd1234").then(|| "My LM".to_string());
+    let probe = Probe { endpoint: &endpoint, local: &local, ambient_host: None, pins_claude: true, can_cut: true, tools: &tools, runtime_name: &runtime_name };
+    let runtime_tab = |cmd: &str, args: &[&str], runtime: &str| {
+        let mut o = opts(cmd, args, Some("lock"), &secret);
+        o.local_runtime = Some(runtime.to_string());
+        o.env.insert(crate::app_env!("LOCAL_MODEL").into(), "qwen3:8b".into());
+        o
+    };
+    let err = gate_with(runtime_tab("opencode", &["--model", "rt-abcd1234/qwen3:8b"], "rt-abcd1234"), &projects, &probe, tmp.path()).unwrap_err();
+    assert!(err.starts_with(REFUSAL), "{err}");
+    assert!(err.contains("\"My LM\"") && err.contains("Secret"), "{err}");
+    let err = gate_with(runtime_tab("vibe", &[], "rt-gone0001"), &projects, &probe, tmp.path()).unwrap_err();
+    assert!(err.contains("this tab's runtime"), "{err}");
+    // Even a line that would pass for Ollama's, and one that says it is no agent.
+    assert!(gate_with(runtime_tab("opencode", &["--model", "ollama/qwen3:8b"], "rt-abcd1234"), &projects, &probe, tmp.path()).is_err());
+    let mut quiet = runtime_tab("bash", &[], "rt-abcd1234");
+    quiet.agent = false;
+    assert!(gate_with(quiet, &projects, &probe, tmp.path()).is_err());
+    assert_eq!(asked.get(), 0, "the Ollama gate is never asked about a runtime tab");
+    // The same tab outside every locked project is the spawn step's business.
+    let mut open = runtime_tab("opencode", &["--model", "rt-abcd1234/qwen3:8b"], "rt-abcd1234");
+    open.project_id = Some("open".into());
+    open.cwd = s(&tmp.path().join("open"));
+    let out = gate_with(open, &projects, &probe, tmp.path()).unwrap();
+    assert!(!stamped(&out), "never verified");
+    // Without its runtime id the line is no local launch either: `vet` refuses it.
+    let unlabelled = opts("opencode", &["--model", "rt-abcd1234/qwen3:8b"], Some("lock"), &secret);
+    let err = gate_with(unlabelled, &projects, &probe, tmp.path()).unwrap_err();
+    assert!(err.contains("not one of the launch lines"), "{err}");
 }

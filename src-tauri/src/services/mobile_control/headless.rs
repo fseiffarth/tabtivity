@@ -1046,6 +1046,7 @@ fn options_for(state_dir: &Path, project_id: &str, tab: &TabEntry, restart: bool
         // looks up in the state dir, so a record cannot invent one.
         host_bound_uid: tab.extra.get("hostBoundUid").and_then(serde_json::Value::as_str).map(str::to_string),
         local_model: kind == Some("local_agent"),
+        local_runtime: None,
         host_session: false,
         // The ＋ menu's login-or-key pick, as the window would pass it.
         api_key: tab.extra.get(crate::services::terminal_service::API_KEY_KEY).and_then(serde_json::Value::as_bool),
@@ -1094,6 +1095,7 @@ fn assistant_launch_options(tab: &TabEntry) -> PtyOptions {
         tmux_attach: None,
         host_bound_uid: None,
         local_model: false,
+        local_runtime: None,
         host_session: false,
         api_key: None,
         assistant: launch,

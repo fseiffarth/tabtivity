@@ -12,6 +12,39 @@ runtime's section before changing its adapter. The raw response bodies were
 recorded outside the repository; the ones the tests replay are in
 `src-tauri/src/services/local_runtime/fixtures/`.
 
+## Agent tabs on a runtime (step C1)
+
+What a later reader would get wrong (code: `local_runtime/launch.rs`,
+`local_drivers.rs`):
+
+- **The id is the only thing that travels.** `PtyOptions.local_runtime`
+  (JSON `local_runtime`), the persisted `localLaunch.runtimeId`, and the
+  `runtimeId` argument of `list_local_drivers` / `prepare_local_launch` /
+  `prepare_local_agent`. The address is read from `settings.json` at spawn
+  (`launch::prepare_spawn`, right after the Local models only gate in
+  `launch_prep::prepare`) and reaches the CLI through config only: OpenCode's
+  inline provider (`OPENCODE_CONFIG_CONTENT`, provider id = runtime id, built
+  instead of the loaded-Ollama-models one) or vibe's home. A URL anywhere in a
+  runtime tab's argv refuses it.
+- **A runtime line is never a verified local launch.** `identify_local_launch`
+  and `local_launch_line_ok` stay Ollama's; only `runtime_launch_line_ok`,
+  keyed by the recorded runtime id, accepts a runtime line (restore, phone).
+  A Local models only project refuses any spawn with a runtime id in
+  `agent_privacy::gate_with`, before `vet` and before anything is asked.
+- **vibe homes are `vibe_local/<runtime id>.<alias>`, one folder.** A `/` in the
+  alias is written `~` there: the fence mounts a `VIBE_HOME` only when it is a
+  direct child of `vibe_local` (`agent_fence::local_model_home`), and a nested
+  home would sit inside another model's. The config's provider is named after
+  the runtime, so it is never byte-identical to `vibe_local_config` and
+  `local_vibe_launch` never vouches for it: such a tab gets no root-lane token
+  and no runtime address becomes a `LocalModel` endpoint (decision 5). The
+  spawn rewrites the config from the record of that moment and drops the
+  renderer's `VIBE_*` variables.
+- **Tools and windows come from the seam, never a guess.** vibe keeps its tools
+  unless the runtime says the model has none (a generic server cannot say);
+  OpenCode's `limit.context` is the runtime's reported window, omitted when it
+  reports none.
+
 # Phase 0 measurements
 
 Run: 2026-12-03. Plan: `docs/local_runtimes_plan.md`, Steps -> Phase 0. No application code was written. Everything here was observed on one machine unless it says "from docs, not observed" or "not measured". `<scratch>` stands for the scratch folder `tmp/local-runtimes-phase0/`, `<home>` for the user's home.

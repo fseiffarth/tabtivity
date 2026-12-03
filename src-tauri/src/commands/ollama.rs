@@ -4051,10 +4051,26 @@ pub struct LocalAgentPrep {
 ///
 /// Each Ollama tab gets its own VIBE_HOME subdirectory so there is no shared
 /// mutable config state and `active_model` is always unambiguous.
+///
+/// `runtime_id` (`runtimeId`) names a saved runtime other than Ollama
+/// (`services::local_runtime`): the home is then `vibe_local/<id>.<alias>`
+/// with a provider named after the runtime (`local_runtime::launch::
+/// prepare_vibe`), after checking the runtime lists the model and serves chat
+/// completions. Refused on a hosted server; absent, everything is as before.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn prepare_local_agent(model: String) -> Result<LocalAgentPrep, String> {
+pub async fn prepare_local_agent(model: String, runtime_id: Option<String>) -> Result<LocalAgentPrep, String> {
+    if runtime_id.is_some() && crate::services::server::is_server() {
+        return Err(crate::services::local_runtime::SERVER_REFUSED.to_string());
+    }
     // The capability read is HTTP: off the runtime.
-    app_core::rt::blocking("prepare_local_agent", move || prepare_local_agent_blocking(model)).await?
+    app_core::rt::blocking("prepare_local_agent", move || match runtime_id {
+        None => prepare_local_agent_blocking(model),
+        Some(id) => {
+            let (home, alias) = crate::services::local_runtime::launch::prepare_vibe(&model, &id, &crate::storage::home_share_dir())?;
+            Ok(LocalAgentPrep { vibe_home: home.to_string_lossy().into_owned(), alias })
+        }
+    })
+    .await?
 }
 
 /// The blocking body of [`prepare_local_agent`].
@@ -4244,6 +4260,13 @@ pub struct LocalDriverInfo {
     /// that this agent's prompt was built for a frontier model. Never a reason
     /// to hide the row — `available` is the only field that withholds one.
     pub heavy_harness: bool,
+    /// Why the row is not available, as a stable code the menu words — set
+    /// only on a runtime other than Ollama (`runtime_id`): `not_offered_on_runtime`,
+    /// `not_wired_yet`, `not_installed`, `needs_chat_api`/`needs_responses_api`/
+    /// `needs_messages_api`, `model_lacks_tools`, or the runtime's own error or
+    /// unsupported code (`not_running`, `local_runtime_unknown`, …).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// List the local-model coding agents ([`LOCAL_DRIVERS`]) with
@@ -4277,10 +4300,67 @@ pub struct LocalDriverInfo {
 /// stays offered — an agent that errors is a worse outcome than a menu that is
 /// briefly wrong, but an agent that silently vanishes because a probe timed out
 /// is worse than both.
+///
+/// `runtime_id` (`runtimeId`) asks the same for a saved runtime other than
+/// Ollama ([`runtime_drivers`]); refused on a hosted server (every row
+/// unavailable with `local_runtime_server_refused`).
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn list_local_drivers(model: Option<String>) -> Vec<LocalDriverInfo> {
+pub async fn list_local_drivers(model: Option<String>, runtime_id: Option<String>) -> Vec<LocalDriverInfo> {
     // `ollama launch --help`, PATH lookups and a capability read: off the runtime.
-    app_core::rt::blocking("drivers", move || local_drivers(model)).await.unwrap_or_default()
+    app_core::rt::blocking("drivers", move || match runtime_id {
+        None => local_drivers(model),
+        Some(id) => runtime_drivers(model, &id),
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// The driver rows for the saved runtime `runtime_id`
+/// (`docs/local_runtimes_plan.md`, decision 7): every [`LOCAL_DRIVERS`] row and
+/// Mistral (`vibe`, id `vibe`) last, each available only where it has runtime
+/// wiring, its CLI is installed, the runtime's endpoint probe found the API it
+/// needs and (for a tool-calling agent) the model is not known to lack tools;
+/// else `reason` says why. An unknown runtime, a server or a runtime that does
+/// not answer leaves every row unavailable with that code.
+fn runtime_drivers(model: Option<String>, runtime_id: &str) -> Vec<LocalDriverInfo> {
+    use crate::services::local_drivers::RuntimeApi;
+    use crate::services::local_runtime::launch;
+    let looked_up = if crate::services::server::is_server() {
+        Err(crate::services::local_runtime::SERVER_REFUSED.to_string())
+    } else {
+        crate::services::local_runtime::runtime_for(runtime_id)
+    };
+    let (endpoints, lacks_tools) = match &looked_up {
+        Ok(record) => {
+            let runtime = record.runtime();
+            let endpoints = launch::endpoints_of(&*runtime);
+            let tools = model
+                .as_deref()
+                .filter(|m| endpoints.is_ok() && crate::services::local_drivers::model_name_ok(m))
+                .and_then(|m| match runtime.capabilities(m) {
+                    Ok(crate::services::local_runtime::Answer::Known(caps)) => caps.tools,
+                    _ => None,
+                });
+            (endpoints, tools == Some(false))
+        }
+        Err(e) => (Err(launch::code_of(e).to_string()), false),
+    };
+    let row = |id: &str, label: &str, bin: &str, needs: Result<RuntimeApi, &'static str>, needs_tools: bool, heavy_harness: bool| {
+        let (available, needs_tools_unsupported, reason) = launch::row_verdict(
+            needs,
+            crate::commands::agents::binary_is_installed(bin),
+            endpoints.as_ref().map_err(String::as_str),
+            needs_tools,
+            lacks_tools,
+        );
+        LocalDriverInfo { id: id.to_string(), label: label.to_string(), available, needs_tools_unsupported, heavy_harness, reason }
+    };
+    LOCAL_DRIVERS
+        .iter()
+        .map(|d| row(d.id, d.label, d.bin, launch::wiring_needs(d.runtime), d.needs_tools, d.heavy_harness))
+        // vibe turns its tools off on a model without them (`vibe_runtime_config`).
+        .chain(std::iter::once(row("vibe", "Mistral (vibe)", "vibe", Ok(crate::services::local_drivers::VIBE_RUNTIME_NEEDS), false, false)))
+        .collect()
 }
 
 /// The blocking body of [`list_local_drivers`].
@@ -4309,6 +4389,7 @@ fn local_drivers(model: Option<String>) -> Vec<LocalDriverInfo> {
                 available,
                 needs_tools_unsupported,
                 heavy_harness: d.heavy_harness,
+                reason: None,
             }
         })
         .collect()
@@ -4331,9 +4412,20 @@ fn driver_verdict(needs_tools: bool, wireable: bool, model_lacks_tools: bool) ->
 /// back to a direct invocation when launch is unavailable. Errors when the agent
 /// is unknown, or it is launch-only and `ollama launch` is missing. The model is
 /// validated and passed as a discrete arg (no shell), so it can't inject.
+///
+/// `runtime_id` (`runtimeId`) names a saved runtime other than Ollama: the
+/// driver's direct line there (`local_runtime::launch::launch_line`, never
+/// `ollama launch` and never a URL). Refused on a hosted server.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn prepare_local_launch(agent: String, model: String) -> Result<LocalLaunchSpec, String> {
-    app_core::rt::try_blocking("launch", move || local_launch(agent, model)).await
+pub async fn prepare_local_launch(agent: String, model: String, runtime_id: Option<String>) -> Result<LocalLaunchSpec, String> {
+    if runtime_id.is_some() && crate::services::server::is_server() {
+        return Err(crate::services::local_runtime::SERVER_REFUSED.to_string());
+    }
+    app_core::rt::try_blocking("launch", move || match runtime_id {
+        None => local_launch(agent, model),
+        Some(id) => crate::services::local_runtime::launch::launch_line(&agent, &model, &id),
+    })
+    .await
 }
 
 /// The blocking body of [`prepare_local_launch`]: capability reads against the

@@ -984,6 +984,73 @@ fn local_model_tabs_are_listed_as_agent_tabs() {
     assert_eq!(no_chat, vec![false, true]);
 }
 
+/// A local-model tab on a runtime other than Ollama (`localLaunch.runtimeId`)
+/// reaches the phone only with that runtime's own direct line and only while
+/// the runtime is still saved in `settings.json`, read raw here as the sidecar
+/// reads it (`docs/local_runtimes_plan.md`, decision 8).
+#[test]
+fn a_runtime_tab_is_listed_only_while_its_runtime_is_saved() {
+    let dir = tempfile::tempdir().expect("state dir");
+    let state = dir.path();
+    let root = state.join("p");
+    fs::create_dir_all(&root).expect("root dir");
+    fs::write(
+        state.join("projects.json"),
+        serde_json::to_vec(&serde_json::json!([{
+            "id": "p-1",
+            "name": "P",
+            "status": "active",
+            "directory": root.to_string_lossy(),
+            concat!(crate::app_slug!(), "_mobile_access"): true,
+        }]))
+        .expect("projects"),
+    )
+    .expect("write projects");
+    let sessions = state.join("sessions").join("p-1");
+    fs::create_dir_all(&sessions).expect("session dir");
+    let tab = |n: &str, launch: serde_json::Value| {
+        serde_json::json!({
+            "label": format!("Local {n}"),
+            "cmd": "opencode",
+            "cwd": root.to_string_lossy(),
+            "kind": "local_agent",
+            "tmuxSession": format!("{SLUG}-p-1--agent-10000000{n}"),
+            "localLaunch": launch,
+        })
+    };
+    let line = serde_json::json!(["--model", "rt-abcd1234/qwen3:8b"]);
+    fs::write(
+        sessions.join("terminals.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "tabLayout": [
+                tab("1", serde_json::json!({ "driver": "opencode", "model": "qwen3:8b", "args": line, "runtimeId": "rt-abcd1234" })),
+                // Its runtime was removed.
+                tab("2", serde_json::json!({ "driver": "opencode", "model": "qwen3:8b", "args": ["--model", "rt-gone0001/qwen3:8b"], "runtimeId": "rt-gone0001" })),
+                // A runtime line with no runtime is no line Tabtivity builds.
+                tab("3", serde_json::json!({ "driver": "opencode", "model": "qwen3:8b", "args": line })),
+                // An address on the argv.
+                tab("4", serde_json::json!({ "driver": "opencode", "model": "qwen3:8b", "args": ["--model", "rt-abcd1234/qwen3:8b", "http://127.0.0.1:1/v1"], "runtimeId": "rt-abcd1234" })),
+                // A runtime id that is not a string.
+                tab("5", serde_json::json!({ "driver": "opencode", "model": "qwen3:8b", "args": line, "runtimeId": 7 })),
+            ]
+        }))
+        .expect("session"),
+    )
+    .expect("write session");
+    let listed = |settings: serde_json::Value| {
+        fs::write(state.join("settings.json"), settings.to_string()).expect("settings");
+        let catalog = Catalog::load(state, &[7; 32]).expect("catalog");
+        // (A settings file opens the root console and the assistant too.)
+        let project = catalog.projects.iter().find(|p| p.raw_id == "p-1").expect("project");
+        project.tabs.iter().map(|t| t.public.label.clone()).collect::<Vec<_>>()
+    };
+    let saved = serde_json::json!({ "local_runtimes": [{ "id": "rt-abcd1234", "kind": "lmstudio", "base_url": "http://127.0.0.1:1234" }] });
+    assert_eq!(listed(saved), vec!["Local 1".to_string()]);
+    assert!(listed(serde_json::json!({})).is_empty(), "removed: not listed");
+    let remote = serde_json::json!({ "local_runtimes": [{ "id": "rt-abcd1234", "kind": "lmstudio", "base_url": "http://gpu-box.example:1234" }] });
+    assert!(listed(remote).is_empty(), "a record that no longer validates");
+}
+
 /// Chat is offered only for the verified chat CLIs: any other agent — Gemini,
 /// whose store is read for other uses, among them — is flagged for the
 /// phone to keep in Terminal.

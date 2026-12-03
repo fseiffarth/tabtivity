@@ -1113,6 +1113,26 @@ pub async fn prepare(
         privacy_check = crate::services::agent_privacy::SpawnCheck::of(&opts);
     }
 
+    // A local-model tab on a runtime other than Ollama (`PtyOptions::
+    // local_runtime`, `docs/local_runtimes_plan.md` decision 8): the id is
+    // looked up in `settings.json` now (an unknown one, a server, a CLI not
+    // wired for runtimes refuses), and the runtime's config is written from
+    // the saved record — the vibe home here, OpenCode's provider below in
+    // place of the loaded-Ollama-models one. Reads settings and asks the
+    // runtime, hence off the async runtime. Absent: nothing changes.
+    let runtime_spawn = if opts.local_runtime.is_some() {
+        let spawning = opts.clone();
+        let (spawned, plan) = app_core::rt::try_blocking("Local runtime", move || {
+            let mut spawning = spawning;
+            crate::services::local_runtime::launch::prepare_spawn(&mut spawning).map(|plan| (spawning, plan))
+        })
+        .await?;
+        opts = spawned;
+        plan
+    } else {
+        None
+    };
+
     // The tab's scope, for the agent shims a shell tab may run
     // (`services::agent_shim`): its project or box, else the root console.
     let scope = crate::services::agent_home::scope_of(opts.project_id.as_deref());
@@ -1309,8 +1329,18 @@ pub async fn prepare(
     const OPENCODE_INLINE: &str = crate::services::agent_api_keys::OPENCODE_INLINE_ENV;
     // (A chat's profile builds its own config, tools off, and the user's
     // environment's never wins: `assistant::launch_line` sets it.)
-    if !remote_agent_run
+    // A runtime tab's OpenCode gets the runtime's provider instead, whatever
+    // the app's environment holds (the tab cannot work without it), and
+    // Ollama is never asked for its loaded models.
+    if let Some(cfg) = runtime_spawn.as_ref().and_then(|spawn| spawn.opencode_config.clone()) {
+        let cfg = match opts.env.get(OPENCODE_INLINE) {
+            Some(lanes) => crate::services::root_mcp::merge_opencode_mcp(&cfg, lanes),
+            None => cfg,
+        };
+        opts.env.insert(OPENCODE_INLINE.into(), cfg);
+    } else if !remote_agent_run
         && !assistant
+        && runtime_spawn.is_none()
         && !opencode_inline_before_lanes
         && std::env::var_os(OPENCODE_INLINE).is_none()
     {
@@ -2325,7 +2355,7 @@ mod tests {
             id: "p:t".into(), cmd: cmd.into(), args: args.iter().map(|a| a.to_string()).collect(),
             env: HashMap::new(), cwd: "/p".into(), cols: 80, rows: 24, local_only: false, sandbox: false,
             agent: true, project_id: None, remote_host_id: None, tmux_session: None, tmux_attach: None,
-            host_bound_uid: None, local_model: false, schedule_target_id: None, host_session: false, api_key: None,
+            host_bound_uid: None, local_model: false, local_runtime: None, schedule_target_id: None, host_session: false, api_key: None,
             mux_wrapped: false,
             mcp_mark: None,
         };
@@ -2369,7 +2399,7 @@ mod tests {
             id: tab.into(), cmd: "claude".into(), args: Vec::new(), env: HashMap::new(), cwd: "/p".into(),
             cols: 80, rows: 24, local_only: false, sandbox: false, agent: true, project_id: None,
             remote_host_id: None, tmux_session: None, tmux_attach: None, host_bound_uid: None,
-            local_model: false, schedule_target_id: None, host_session: false, api_key: None,
+            local_model: false, local_runtime: None, schedule_target_id: None, host_session: false, api_key: None,
             mux_wrapped: false,
             mcp_mark: None,
         };
@@ -2973,6 +3003,7 @@ mod tests {
             tmux_attach: None,
             host_bound_uid: Some("h".into()),
             local_model: false,
+            local_runtime: None,
             schedule_target_id: Some("sched".into()),
             host_session: false,
             api_key: None,

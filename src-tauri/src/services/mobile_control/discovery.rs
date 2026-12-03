@@ -2381,7 +2381,9 @@ fn resolve_scope(
             || (agent && (resumable(&tab) || tab.sign_in || tab.cloud))
             || (local_agent
                 && tab.local_launch.as_ref().is_some_and(|launch| {
-                    crate::services::terminal_service::local_launch_ok(launch, &tab.cmd)
+                    crate::services::terminal_service::local_launch_ok(launch, &tab.cmd, &|runtime| {
+                        crate::services::local_runtime::saved_in(state_dir, runtime)
+                    })
                 }));
         // A remote project's tab is saved with the project's state-dir
         // `directory` as its cwd, though the agent runs in the mirror (the

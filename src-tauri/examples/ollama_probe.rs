@@ -46,7 +46,7 @@ async fn main() {
 
     println!("\n── drivers offered per model ─────────────────────");
     for model in ["deepcoder:latest", "qwen3-coder:latest"] {
-        let drivers = ollama::list_local_drivers(Some(model.to_string())).await;
+        let drivers = ollama::list_local_drivers(Some(model.to_string()), None).await;
         let offered: Vec<&str> = drivers
             .iter()
             .filter(|d| d.available)
@@ -63,7 +63,7 @@ async fn main() {
     }
 
     println!("\n── prepare_local_launch(codex, deepcoder) ────────");
-    match ollama::prepare_local_launch("codex".into(), "deepcoder:latest".into()).await {
+    match ollama::prepare_local_launch("codex".into(), "deepcoder:latest".into(), None).await {
         Ok(spec) => println!("  ALLOWED (unexpected): {} {:?}", spec.cmd, spec.args),
         Err(e) => println!("  refused: {e}"),
     }
@@ -73,7 +73,7 @@ async fn main() {
     // reasoning off and carry its own model catalog.
     println!("\n── prepare_local_launch per driver (qwen3-coder) ─");
     for agent in ["codex", "claude", "opencode", "droid", "openclaw"] {
-        match ollama::prepare_local_launch(agent.into(), "qwen3-coder:latest".into()).await {
+        match ollama::prepare_local_launch(agent.into(), "qwen3-coder:latest".into(), None).await {
             Ok(spec) => println!("  {agent:<9} {} {:?}", spec.cmd, spec.args),
             Err(e) => println!("  {agent:<9} refused: {e}"),
         }

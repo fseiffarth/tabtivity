@@ -10,6 +10,8 @@
 //! * [`openai_compat`] is the generic OpenAI-compatible server; until the native
 //!   adapters land (step B) the three native kinds answer through it too.
 //! * [`http_local`] is the bounded plaintext transport they share with Ollama.
+//! * [`launch`] starts agent tabs on a runtime: the driver rows, the launch
+//!   lines and the spawn step for `PtyOptions.local_runtime`.
 //!
 //! The renderer can write `settings.json`, so a saved record is trusted for
 //! nothing: [`runtime_for`] reads the file per call and validates every field
@@ -19,6 +21,7 @@
 //! refuses. AppHandle-free and unit-testable.
 
 pub mod http_local;
+pub mod launch;
 pub mod ollama;
 pub mod openai_compat;
 
@@ -491,15 +494,69 @@ pub fn runtime_for_in(server: bool, settings: Option<&crate::schema::Settings>, 
         return Err(UNKNOWN_RUNTIME.to_string());
     }
     let Some(settings) = settings else { return Err(UNKNOWN_RUNTIME.to_string()) };
-    let entries = settings.local_runtimes.as_deref().unwrap_or_default();
+    runtime_in_entries(settings.local_runtimes.as_deref().unwrap_or_default(), allow_remote(settings), id)
+}
+
+/// The saved runtime `id` among `entries`, validated against `allow_remote`.
+/// Pure.
+fn runtime_in_entries(entries: &[LocalRuntimeEntry], allow_remote: bool, id: &str) -> Result<RuntimeRecord, String> {
+    if !id_ok(id) {
+        return Err(UNKNOWN_RUNTIME.to_string());
+    }
     let mut matching = entries.iter().filter(|e| e.id() == Some(id));
     let Some(entry) = matching.next() else { return Err(UNKNOWN_RUNTIME.to_string()) };
     if matching.next().is_some() {
         return Err(format!("{INVALID_RECORD}: two saved runtimes share this id"));
     }
     match entry {
-        LocalRuntimeEntry::Record(record) => validate_record(record, allow_remote(settings)).map_err(|(_, e)| e),
+        LocalRuntimeEntry::Record(record) => validate_record(record, allow_remote).map_err(|(_, e)| e),
         LocalRuntimeEntry::Unreadable(_) => Err(format!("{INVALID_RECORD}: the saved entry is not a runtime record")),
+    }
+}
+
+/// [`runtime_for_in`] over `settings.json` read raw (a JSON value), for the
+/// phone's sidecar, which reads that file without the typed schema
+/// (`mobile_control::discovery`): only `local_runtimes` and
+/// `ollama_allow_remote_host` are looked at, and a `local_runtimes` that is
+/// not a list holds no runtime. Pure.
+pub fn runtime_in_raw(server: bool, settings: &serde_json::Value, id: &str) -> Result<RuntimeRecord, String> {
+    if server {
+        return Err(SERVER_REFUSED.to_string());
+    }
+    let entries: Vec<LocalRuntimeEntry> = settings
+        .get("local_runtimes")
+        .and_then(|list| serde_json::from_value(list.clone()).ok())
+        .unwrap_or_default();
+    let allow_remote = settings.get("ollama_allow_remote_host").and_then(serde_json::Value::as_bool).unwrap_or(false);
+    runtime_in_entries(&entries, allow_remote, id)
+}
+
+/// Whether the runtime `id` is saved and usable in `<state_dir>/settings.json`,
+/// read raw ([`runtime_in_raw`]): the phone sidecar's check that a runtime
+/// tab's runtime still exists. Unreadable settings and a hosted server answer
+/// no.
+pub fn saved_in(state_dir: &std::path::Path, id: &str) -> bool {
+    std::fs::read(state_dir.join("settings.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .is_some_and(|settings| runtime_in_raw(crate::services::server::is_server(), &settings, id).is_ok())
+}
+
+/// The English name of a kind, for a runtime with no name of its own in a
+/// backend message or an agent's provider label.
+pub fn kind_name(kind: RuntimeKind) -> &'static str {
+    match kind {
+        RuntimeKind::LlamaServer => "llama.cpp",
+        RuntimeKind::LmStudio => "LM Studio",
+        RuntimeKind::Lemonade => "Lemonade",
+        RuntimeKind::OpenAiCompat => "OpenAI-compatible server",
+    }
+}
+
+impl RuntimeRecord {
+    /// What the user calls the runtime: its name, else its kind's.
+    pub fn display_name(&self) -> String {
+        self.label.clone().unwrap_or_else(|| kind_name(self.kind).to_string())
     }
 }
 
