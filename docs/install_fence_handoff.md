@@ -160,3 +160,132 @@ behind the tree, as expected: nothing was restarted.
 
 `docs/install_fence_plan.md` Phase 2 (probes in a fence). The fence builder to
 reuse is `install_fence::wrap` / `bwrap_argv` and `agent_fence::mask_state`.
+
+## Phase 2: probes in a fence
+
+Branch `worktree-agent-a341b24985c6bae8f` (worktree
+`.claude/worktrees/agent-a341b24985c6bae8f`), on `develop` at `b09a24940`.
+Nothing is pushed.
+
+### Commits
+
+- `273ee51a4` Install fence: every agent probe runs in a probe fence (steps 1 to 5
+  of Phase 2, all of it).
+- The commit that adds this section follows it.
+
+### Built, file by file
+
+- `services/agent/install_fence/probe.rs` (+ `probe/tests.rs`): the second mode.
+  `ProbeRun { home, work, root, state_dir, user_home }` and
+  `wrap_probe(cmd, &ProbeRun)`. Linux: `agent_fence::bwrap_args` with an empty
+  tmpfs home, then `mask_state` with three mounts bound back after the mask
+  (probe home rw, the warm-up folder rw unless the home holds it, install root
+  ro), cargo credentials and local-models-only folders hidden, the toolchain
+  hops of the CLI's own launcher (shebang interpreter, venv) ro, and the
+  installer's seccomp/Landlock `launcher`. macOS: `sandbox_exec_profile` with
+  state hidden and the three paths restored after it. Windows: passthrough.
+  `carry_over` copies the original command's environment changes (sets and
+  removals, which keeps `PROBE_UNSET` and `probe_env_for` working) and its
+  directory onto the wrapped command. No fence on Linux/macOS: an error that
+  starts with `PROBE_REFUSAL` ("Probe sandbox:"), checked by `is_refusal`.
+- `install_fence.rs`: `toolchain_read_only` is now generic (home, shown dir,
+  PATH, programs) with `installer_read_only` for the installer's use;
+  `split_command` is `pub(crate)`; re-exports the probe items.
+- `agent_fence.rs`: `SeatbeltInputs` gets `restored_ro` and `restored_rw`
+  (allowed again after the hidden denials; rendered last, counted in the
+  canonical-spelling, stat-only-dir and unix-socket rules). `agent_fence/tests.rs`:
+  one struct literal got the two fields.
+- `agent_registry.rs`: `into_probe_home` is replaced by `into_probe_fence(cmd,
+  spec, cwd)` (async; `spawn_blocking` over the home preparation, the probe
+  env and the wrap). `spec` is now `&'static AgentSpec`. A refusal is not
+  stored in the version cache (`host_agent_version_says`).
+- `commands/agents.rs`: `agent_warmup`, `agent_usage` and `agent_versions`
+  use it; a refused version probe is shown on the row (`VersionReport::unread`)
+  and not cached. The source scan now covers all five probes
+  (`usage_version_warmup_models_and_doctor_spawns_use_the_probe_fence`).
+- `model_catalog::list`, `claude_doctor::check`: same shape.
+- `docs/filemap_backend.md`: rows for `install_fence`, `model_catalog`,
+  `claude_doctor`.
+- Phase 1 fix found on the way: `install_fence/tests.rs` spelled the app name in
+  a path literal (brand-check failed on develop); now `/app/helper`.
+
+### Choices
+
+- Callers set program, arguments, environment and directory first, then call
+  `into_probe_fence`, then set pipes and `process_group` on what comes back:
+  wrapping builds a new `Command`, so anything set before is lost except what
+  `carry_over` copies. (The old `into_probe_home(&mut cmd, ...)` order did not
+  survive.)
+- The environment is the process's, not an allowlist: decision 11 keeps the
+  probe's own handling, and a probe needs its API keys and proxy settings.
+  Only the filesystem view changed.
+- `warmup_dir()` (`<state>/agent-cron`) is not under the probe home, so it is a
+  second rw mount, as the plan said.
+- The refusal text avoids "is not installed" and "unknown agent", which
+  `classifyWarmupError` and the usage code read as "CLI missing". No new i18n:
+  the text is the backend's English, shown raw where probe errors already are
+  (version card note, usage sheet, claude API check, scheduler log). The phone
+  still gets `cli_failed` for usage. No `UntestedTag` row, as there is no new UI.
+- macOS: `/tmp` stays writable (as in the agent fence), the user's `$TMPDIR` is
+  hidden and the probe gets `TMPDIR=<probe home>/.tmp`, created at wrap time.
+- Reap with `bwrap` as the leader: `--unshare-pid` and `--die-with-parent` are in
+  the argv (asserted), the seccomp launcher `exec`s, so the child pid is bwrap's
+  and `kill_on_drop`, `child.kill()` and `reap_child_subtree(pid)` all hit it;
+  its sandbox subtree is a host-visible descendant. Unit test:
+  `reaping_from_the_leader_pid_takes_the_whole_subtree_below_it` (a plain `sh`
+  leader, not a real bwrap).
+
+### Gotchas
+
+- Wrapping drops stdio and process-group settings, so set them after.
+- `install_root` may not exist yet (a host-installed CLI); `create_dirs` makes
+  it before the ro bind, which would fail on a missing source.
+- The probe home's `HOME` env points inside the masked state dir; the bind
+  recreates the path inside the tmpfs, so it works only because the mounts are
+  re-bound after `mask_state`.
+
+### Gates
+
+`scripts/gates-job.sh` on the tree before the commit: brand-check, `git diff --check`,
+clippy for the workspace, the daemon library and `app-serverd` (zero warnings), and
+`cargo test -p tabtivity -p app-serverd` (6747 lib tests, 0 failed; 144 + 41 + 1
+in the other binaries) all passed. The first run failed brand-check on the Phase 1
+test file (fixed above). The daemon-build test run timed out at 1800 s inside the
+job (load average ~45, a cold target dir compiling dependencies, no test had
+started); rerun by hand on the same tree: `cargo test -p tabtivity
+--no-default-features --lib --test server_secrets` 6538 passed, 0 failed, plus
+the 1 `server_secrets` test. No frontend change, so lint, build and vitest were
+skipped. New tests: 8 in `install_fence/probe/tests.rs` (6 pure, 1 reap, 1
+bubblewrap integration that skipped here), and the extended source scan.
+
+### Not verified live
+
+- The bwrap and Seatbelt argv were never run for real from here (nested bwrap
+  cannot start in an agent fence): the Linux integration test
+  `a_fenced_probe_writes_its_home_and_work_reads_the_install_root_and_sees_nothing_else`
+  skipped with a printed reason. Run
+  `cargo test -p tabtivity --lib -- install_fence --nocapture` outside a fence
+  and check that no "skipped" line is printed.
+- No real CLI was probed fenced. Whether each CLI's `--version`, usage, warm-up,
+  model list and `claude doctor` work with the home hidden and the state dir
+  masked is untested: a CLI that reads a file outside the probe home, the
+  toolchain hops and `/` shows a probe error on the version card.
+- The refusal display (version card, usage sheet, API check) was not seen.
+
+### Flagged for user
+
+- With no usable bubblewrap or `sandbox-exec`, every probe now fails: version
+  chips show the "Probe sandbox: ..." note, usage and the API check show it,
+  warm-ups and model lists fail quietly. A refused version probe is not cached.
+- A probe that needs a path outside `/`, the probe home, the warm-up folder, the
+  install root and the toolchain allowlist (a CLI that reads `~/.config/x`) no
+  longer sees it; the probe home was already the CLI's whole config, so this
+  should not change answers, but it is the first thing to check.
+- macOS probes get `TMPDIR` pointed at `<probe home>/.tmp` (never cleaned).
+
+### Where Phase 3 starts
+
+`docs/install_fence_plan.md` "Phase 3: docs": `docs/threat_model.md` rows
+554/555/557 and the Ollama row, a short section in
+`docs/context/agent_authority.md`, one AGENTS.md invariant line (use the
+`writing-for-agents` skill), and the file-map rows (the probe rows are done).
