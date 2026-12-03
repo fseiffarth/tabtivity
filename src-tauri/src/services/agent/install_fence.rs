@@ -82,6 +82,14 @@ pub struct RunTmp {
 impl RunTmp {
     pub fn create(root: &Path) -> Result<Self, String> {
         let parent = root.join(TMP_DIR);
+        // An installer wrote the root: `.tmp` may be a link it left to
+        // somewhere else (the user's home), which the sweep below must never
+        // walk. A link or file is unlinked, never followed.
+        if std::fs::symlink_metadata(&parent).is_ok_and(|m| !m.file_type().is_dir()) {
+            std::fs::remove_file(&parent)
+                .or_else(|_| std::fs::remove_dir(&parent))
+                .map_err(|e| format!("replace {}: {e}", parent.display()))?;
+        }
         std::fs::create_dir_all(&parent).map_err(|e| format!("create {}: {e}", parent.display()))?;
         sweep_stale(&parent, STALE_AFTER);
         let dir = tempfile::Builder::new()
@@ -96,11 +104,19 @@ impl RunTmp {
     }
 }
 
-/// Remove the dirs in `parent` untouched for `older_than`: the leftovers of a
-/// run whose app was killed. Best effort; a live run's dir is never that old.
+/// Remove the run dirs (`run-*`) in `parent` untouched for `older_than`: the
+/// leftovers of a run whose app was killed. Best effort; a live run's dir is
+/// never that old. `parent` is in the installer-writable root, so it must be a
+/// real directory (never a link an installer left) and only `run-*` entries go.
 fn sweep_stale(parent: &Path, older_than: std::time::Duration) {
+    if !std::fs::symlink_metadata(parent).is_ok_and(|m| m.file_type().is_dir()) {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(parent) else { return };
     for entry in entries.flatten() {
+        if !entry.file_name().to_string_lossy().starts_with("run-") {
+            continue;
+        }
         let old = entry
             .metadata()
             .and_then(|m| m.modified())
@@ -146,6 +162,13 @@ pub fn command_env(run: &InstallRun, host: impl Fn(&str) -> Option<OsString>) ->
     env.push(("PATH".into(), run.path.clone()));
     env.push(("TMPDIR".into(), run.tmp.clone().into_os_string()));
     env
+}
+
+/// `text`, an installer's own output, with [`INSTALL_FENCE_UNAVAILABLE`] taken
+/// out. The window offers an unfenced terminal run for an error that carries
+/// the marker, so a release that prints it must not be able to ask for one.
+pub fn defang(text: &str) -> String {
+    text.replace(INSTALL_FENCE_UNAVAILABLE, "[install sandbox marker]")
 }
 
 /// The refusal when there is no fence, as a pure function of what is known.
@@ -279,8 +302,16 @@ fn toolchain_read_only(home: &Path, shown: &Path, path: &std::ffi::OsStr, progra
 /// [`toolchain_read_only`] for an installer run of `program`.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn installer_read_only(run: &InstallRun, program: &str) -> Vec<String> {
-    let programs: Vec<&str> = INSTALL_PROGRAMS.iter().copied().chain(std::iter::once(program)).collect();
-    toolchain_read_only(&run.home, &run.root, &run.path, &programs)
+    // What an earlier installer left in the install root is its own data: a
+    // link or `#!` line in it must not choose which of the user's folders the
+    // next run is shown. The hops come from the host's copies of the programs
+    // (the root's own tree is mounted anyway), and an update verb's own file
+    // in the root is not followed.
+    let host_path: Vec<PathBuf> = std::env::split_paths(&run.path).filter(|dir| !dir.starts_with(&run.root)).collect();
+    let host_path = std::env::join_paths(host_path).unwrap_or_default();
+    let own = (!Path::new(program).starts_with(&run.root)).then_some(program);
+    let programs: Vec<&str> = INSTALL_PROGRAMS.iter().copied().chain(own).collect();
+    toolchain_read_only(&run.home, &run.root, &host_path, &programs)
 }
 
 #[cfg(target_os = "linux")]

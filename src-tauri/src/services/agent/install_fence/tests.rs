@@ -240,6 +240,81 @@ fn a_temp_dir_a_dead_app_left_behind_is_swept_but_a_fresh_one_is_not() {
     assert!(!parent.join("run-old").exists() && !parent.join("run-new").exists());
 }
 
+// ── what an installer left in the root is data, not a path to follow ────
+
+/// An installer can replace `<root>/.tmp` with a link to somewhere else (the
+/// user's home). The app-side sweep and the next run's temp dir must unlink
+/// it, never walk it and delete the folders it points at.
+#[cfg(unix)]
+#[test]
+fn a_tmp_parent_an_installer_turned_into_a_link_is_never_swept_through() {
+    let dir = tempfile::tempdir().unwrap();
+    let victim = dir.path().join("victim");
+    std::fs::create_dir_all(victim.join("run-precious")).unwrap();
+    std::fs::create_dir_all(victim.join("documents")).unwrap();
+    let root = dir.path().join("install");
+    std::fs::create_dir_all(&root).unwrap();
+    std::os::unix::fs::symlink(&victim, root.join(TMP_DIR)).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+
+    // A zero limit makes every folder "old": through the link they would all go.
+    sweep_stale(&root.join(TMP_DIR), std::time::Duration::ZERO);
+    assert!(victim.join("run-precious").is_dir() && victim.join("documents").is_dir());
+
+    let tmp = RunTmp::create(&root).unwrap();
+    assert!(victim.join("run-precious").is_dir() && victim.join("documents").is_dir());
+    let parent = std::fs::symlink_metadata(root.join(TMP_DIR)).unwrap();
+    assert!(parent.file_type().is_dir(), "the link was replaced by a real folder");
+    assert!(tmp.path().starts_with(root.join(TMP_DIR)));
+    assert_eq!(std::fs::read_dir(&victim).unwrap().count(), 2, "nothing was created through the link either");
+}
+
+/// Only a run's own `run-*` folders are the sweep's to remove.
+#[test]
+fn the_sweep_removes_run_folders_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let parent = dir.path().join(TMP_DIR);
+    std::fs::create_dir_all(parent.join("run-old")).unwrap();
+    std::fs::create_dir_all(parent.join("keep-me")).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    sweep_stale(&parent, std::time::Duration::ZERO);
+    assert!(!parent.join("run-old").exists());
+    assert!(parent.join("keep-me").is_dir());
+}
+
+/// A link planted in the install root by an earlier installer must not make the
+/// next run's fence show the folder it points at: the toolchain hops come from
+/// the host's own copies of the programs.
+#[cfg(unix)]
+#[test]
+fn a_planted_program_in_the_root_does_not_choose_what_the_next_run_can_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut run = run_in(dir.path());
+    let private_dir = run.home.join(".ssh");
+    std::fs::create_dir_all(&private_dir).unwrap();
+    std::fs::write(private_dir.join("id"), "key").unwrap();
+    let planted = run.root.join(".local").join("bin");
+    std::fs::create_dir_all(&planted).unwrap();
+    std::os::unix::fs::symlink(private_dir.join("id"), planted.join("curl")).unwrap();
+    run.path = std::env::join_paths([planted.clone(), PathBuf::from("/usr/bin"), PathBuf::from("/bin")]).unwrap();
+
+    let shown = installer_read_only(&run, "sh");
+    assert!(
+        shown.iter().all(|path| !Path::new(path).starts_with(&private_dir)),
+        "the planted link made {private_dir:?} readable: {shown:?}"
+    );
+}
+
+#[test]
+fn an_installers_own_output_cannot_carry_the_refusal_marker() {
+    let said = format!("building…\n{INSTALL_FENCE_UNAVAILABLE} Install sandbox: nothing was installed.");
+    let clean = defang(&said);
+    assert!(!clean.contains(INSTALL_FENCE_UNAVAILABLE), "{clean}");
+    assert!(clean.contains("building…"));
+    // The real refusal is built after, never through it.
+    assert!(unavailable_message_for("bubblewrap", None, false).starts_with(INSTALL_FENCE_UNAVAILABLE));
+}
+
 // ── a real fence (Linux, where bubblewrap can nest) ─────────────────────
 
 /// Run `script` with `sh -c` through [`wrap`] in a temp state dir and home;

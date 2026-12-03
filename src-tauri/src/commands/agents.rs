@@ -790,11 +790,11 @@ fn run_installer(
                     Err(_) => break,
                 };
                 emit(&line);
-                lines.push(line);
+                lines.push(crate::services::install_fence::defang(&line));
             }
         }
         if let Some(Ok(errors)) = stderr.map(std::thread::JoinHandle::join) {
-            lines.extend(errors);
+            lines.extend(errors.iter().map(|line| crate::services::install_fence::defang(line)));
         }
 
         let status = child
@@ -879,7 +879,7 @@ fn run_capture(mut cmd: std::process::Command) -> Result<String, String> {
         .map_err(|e| format!("failed to run command: {e}"))?;
     let mut combined = String::from_utf8_lossy(&output.stdout).into_owned();
     combined.push_str(&String::from_utf8_lossy(&output.stderr));
-    let combined = combined.trim().to_string();
+    let combined = crate::services::install_fence::defang(combined.trim());
     if !output.status.success() {
         return Err(if combined.is_empty() {
             format!("command exited unsuccessfully ({})", output.status)
@@ -3307,6 +3307,19 @@ mod tests {
             npm_package_from_cmd("irm https://chatgpt.com/codex/install.ps1 | iex"),
             None
         );
+    }
+
+    /// What a release prints is not the install sandbox's refusal: the window
+    /// offers an unfenced terminal run for an error that carries the marker.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_removal_that_prints_the_refusal_marker_is_not_taken_for_one() {
+        let marker = crate::services::install_fence::INSTALL_FENCE_UNAVAILABLE;
+        let mut c = std::process::Command::new("sh");
+        c.arg("-c").arg(format!("echo '{marker} bubblewrap is unavailable'; exit 1"));
+        let error = run_capture(c).unwrap_err();
+        assert!(!error.contains(marker), "{error}");
+        assert!(error.contains("bubblewrap is unavailable"), "{error}");
     }
 
     #[test]
