@@ -1,0 +1,172 @@
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  LocalRuntimeInfo,
+  LocalRuntimeKind,
+  LocalRuntimeProbe,
+  RuntimeAnswer,
+  RuntimeModelList,
+} from "../../types";
+import type { TranslationKey } from "../i18n";
+
+/**
+ * The saved local-model runtimes besides Ollama (`docs/local_runtimes_plan.md`;
+ * backend `commands/local_runtime.rs`). The renderer names a runtime by id only:
+ * the address always comes from `settings.json` in the backend. Every command
+ * refuses on a hosted server, so these reject there.
+ */
+
+export function listLocalRuntimes(): Promise<LocalRuntimeInfo[]> {
+  return invoke<LocalRuntimeInfo[]>("list_local_runtimes");
+}
+
+export function addLocalRuntime(args: {
+  kind: LocalRuntimeKind;
+  baseUrl: string;
+  label?: string | null;
+  listenerUid?: number | null;
+}): Promise<LocalRuntimeInfo> {
+  return invoke<LocalRuntimeInfo>("add_local_runtime", {
+    kind: args.kind,
+    baseUrl: args.baseUrl,
+    label: args.label ?? null,
+    listenerUid: args.listenerUid ?? null,
+  });
+}
+
+/** Whether a runtime of that id was there. */
+export function removeLocalRuntime(id: string): Promise<boolean> {
+  return invoke<boolean>("remove_local_runtime", { id });
+}
+
+export function probeLocalRuntime(id: string): Promise<LocalRuntimeProbe> {
+  return invoke<LocalRuntimeProbe>("probe_local_runtime", { id });
+}
+
+/** Probe an address that is not saved yet (the Add dialog's Probe button). */
+export function probeLocalRuntimeUrl(
+  kind: LocalRuntimeKind,
+  baseUrl: string,
+  listenerUid?: number | null,
+): Promise<LocalRuntimeProbe> {
+  return invoke<LocalRuntimeProbe>("probe_local_runtime_url", {
+    kind,
+    baseUrl,
+    listenerUid: listenerUid ?? null,
+  });
+}
+
+export function listRuntimeModels(id: string): Promise<RuntimeModelList> {
+  return invoke<RuntimeModelList>("list_runtime_models", { id });
+}
+
+/** The kinds the Add dialog offers, in the order shown. */
+export const RUNTIME_KINDS: readonly LocalRuntimeKind[] = ["llama_server", "lmstudio", "lemonade", "openai_compat"];
+
+/**
+ * The documented default address a kind is suggested with (plan decision 10).
+ * A suggestion only: the user's value always wins, and a kind whose port moves
+ * between versions (llama-server) or is whatever the user runs (a generic
+ * server) has none.
+ */
+export const SUGGESTED_ADDRESS: Record<LocalRuntimeKind, string | null> = {
+  llama_server: null,
+  lmstudio: "http://127.0.0.1:1234",
+  lemonade: "http://127.0.0.1:13305",
+  openai_compat: null,
+};
+
+export function isKnownKind(kind: string): kind is LocalRuntimeKind {
+  return (RUNTIME_KINDS as readonly string[]).includes(kind);
+}
+
+/** The i18n key of a kind's name; a kind this build does not know has none. */
+export function kindLabelKey(kind: string): TranslationKey | null {
+  return isKnownKind(kind) ? (`localRuntime.kind.${kind}` as TranslationKey) : null;
+}
+
+/** The section id of a runtime's tab in the Models view. */
+export function runtimeSection(id: string): `runtime:${string}` {
+  return `runtime:${id}`;
+}
+
+/** The runtime id a Models-view section names, or null for the fixed tabs. */
+export function runtimeIdOfSection(section: string): string | null {
+  return section.startsWith("runtime:") ? section.slice("runtime:".length) : null;
+}
+
+/** The code of a backend error string: `<code>` or `<code>: <English detail>`. */
+export function runtimeErrorCode(err: unknown): string {
+  const text = String(err instanceof Error ? err.message : err);
+  const at = text.indexOf(": ");
+  return (at < 0 ? text : text.slice(0, at)).trim();
+}
+
+/** The detail after the code, when the backend gave one. */
+export function runtimeErrorDetail(err: unknown): string | null {
+  const text = String(err instanceof Error ? err.message : err);
+  const at = text.indexOf(": ");
+  return at < 0 ? null : text.slice(at + 2).trim() || null;
+}
+
+const KNOWN_ERROR_CODES = new Set([
+  "local_runtime_server_refused",
+  "local_runtime_unknown",
+  "local_runtime_unsupported_kind",
+  "local_runtime_invalid",
+  "local_runtime_invalid_url",
+  "local_runtime_https_refused",
+  "local_runtime_remote_refused",
+  "local_runtime_invalid_label",
+  "local_runtime_duplicate",
+  "local_runtime_too_many",
+  "local_runtime_listener_refused",
+  "local_runtime_bad_response",
+  "local_runtime_model_not_listed",
+  "not_running",
+]);
+
+/** The i18n key wording a backend error code, or null for one this build does not know. */
+export function errorKey(err: unknown): TranslationKey | null {
+  const code = runtimeErrorCode(err);
+  return KNOWN_ERROR_CODES.has(code) ? (`localRuntime.err.${code}` as TranslationKey) : null;
+}
+
+const KNOWN_WHY = new Set([
+  "engine_unidentified",
+  "no_capability_listing",
+  "no_residency_api",
+  "no_load_api",
+  "no_pull_api",
+  "no_delete_api",
+  "locality_unattested",
+  "ollama_own_commands",
+  "ollama_own_launch",
+]);
+
+/** The i18n key wording an Unsupported reason code, or null for an unknown one. */
+export function whyKey(code: string): TranslationKey | null {
+  return KNOWN_WHY.has(code) ? (`localRuntime.why.${code}` as TranslationKey) : null;
+}
+
+/** The known value of an answer, or null when the runtime cannot say. */
+export function knownOf<T>(answer: RuntimeAnswer<T> | undefined): T | null {
+  return answer && answer.state === "known" ? answer.value : null;
+}
+
+/** How a runtime reads right now, in the words the menu and the panel share. */
+export type RuntimePhase =
+  | "loading"
+  | "up"
+  | "down"
+  | "refused"
+  | "error"
+  | "unsupported_kind"
+  | "invalid";
+
+/** The phase an error string puts a runtime in. `not_running` is the only "down". */
+export function phaseOfError(err: unknown): RuntimePhase {
+  const code = runtimeErrorCode(err);
+  if (code === "not_running") return "down";
+  if (code === "local_runtime_listener_refused") return "refused";
+  return "error";
+}

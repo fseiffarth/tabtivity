@@ -1,5 +1,7 @@
-import { useEffect } from "react";
-import { useModelsOverlayStore, type ModelsSection } from "../../stores/modelsOverlay";
+import { useEffect, useState } from "react";
+import { resolveModelsSection, useModelsOverlayStore, type ModelsSection } from "../../stores/modelsOverlay";
+import { useLocalRuntimesStore } from "../../stores/localRuntimes";
+import { runtimeIdOfSection, runtimeSection } from "../../lib/agents/localRuntimes";
 import { initLocalModelEvents, useOllamaActivityStore } from "../../stores/agents/ollamaActivity";
 import { useT, type TranslationKey } from "../../lib/i18n";
 import { UntestedTag } from "../common/UntestedTag";
@@ -8,56 +10,115 @@ import { useVisitedSections } from "./useVisitedSections";
 import { OllamaPanel } from "../settings/OllamaPanel";
 import { LocalModelsSection, MachineMeters } from "./ModelsHubSections";
 import { useModelsHub } from "./useModelsHub";
+import { RuntimePanel } from "./RuntimePanel";
+import { AddRuntimeDialog } from "./AddRuntimeDialog";
+import { runtimeLabel } from "./RuntimeModelRows";
 
-const SECTIONS: readonly ModelsSection[] = ["models", "ollama"];
+const FIXED_SECTIONS: readonly ModelsSection[] = ["models", "ollama"];
 
-const SECTION_LABEL: Record<ModelsSection, TranslationKey> = {
+const SECTION_LABEL: Record<"models" | "ollama", TranslationKey> = {
   models: "modelsView.tab.models",
   ollama: "modelsView.tab.ollama",
 };
 
 /**
  * The **Models** view of the console window: what the Models & agents
- * overlay's Local models and Ollama sections were. Two sections, shown as tabs
- * in the window's sub-bar:
+ * overlay's Local models and Ollama sections were. Its sections are tabs in the
+ * window's sub-bar:
  *  - **Local models** — the hub sections (`ModelsHubSections`) over the shared
  *    `stores/agents/ollamaActivity`, drawn as cards: status bar, Machine
  *    meters, then Running (each with its Unload) / On disk;
- *  - **Ollama** — Settings' `OllamaPanel` (install, storage, pulls, catalog).
+ *  - **Ollama** — Settings' `OllamaPanel` (install, storage, pulls, catalog);
+ *  - one tab per saved runtime besides Ollama (`RuntimePanel`, section
+ *    `runtime:<id>`), then **Add runtime…** (`AddRuntimeDialog`). A runtime tab
+ *    whose runtime is gone (a stale deep link, a removal elsewhere) falls back
+ *    to Ollama's.
  *
  * A section mounts the first time it is shown and stays mounted, hidden, while
  * the view is (an install log is component state).
  */
 export function ModelsView() {
   const t = useT();
-  const section = useModelsOverlayStore((s) => s.modelsSection);
+  const asked = useModelsOverlayStore((s) => s.modelsSection);
   const setSection = useModelsOverlayStore((s) => s.setModelsSection);
-  const mounted = useVisitedSections(section);
+  const runtimes = useLocalRuntimesStore((s) => s.runtimes);
+  const runtimesLoaded = useLocalRuntimesStore((s) => s.loaded);
+  const refreshRuntimes = useLocalRuntimesStore((s) => s.refresh);
+  const [adding, setAdding] = useState(false);
+  // The saved runtimes are read each time the view opens (never on a timer).
+  useEffect(() => {
+    void refreshRuntimes();
+  }, [refreshRuntimes]);
+  const section = resolveModelsSection(
+    asked,
+    runtimes.map((r) => r.id),
+    runtimesLoaded,
+  );
+  // A vanished runtime's tab is replaced for good, not just drawn over.
+  useEffect(() => {
+    if (section !== asked) setSection(section);
+  }, [section, asked, setSection]);
+  const mounted = useVisitedSections<ModelsSection>(section);
+  const sections: ModelsSection[] = [...FIXED_SECTIONS, ...runtimes.map((r) => runtimeSection(r.id))];
+  const labelOf = (id: ModelsSection): string => {
+    if (id === "models" || id === "ollama") return t(SECTION_LABEL[id]);
+    const rt = runtimes.find((r) => r.id === runtimeIdOfSection(id));
+    return rt ? runtimeLabel(rt, t) : "";
+  };
 
   return (
     <div className="app-view app-view-models models-overlay-body">
       <ViewSubTabs
-        items={SECTIONS.map((id) => ({ id, label: t(SECTION_LABEL[id]) }))}
+        items={sections.map((id) => ({ id, label: labelOf(id) }))}
         value={section}
         onChange={setSection}
         ariaLabel={t("modelsView.tabs")}
         extra={<UntestedTag id="modelsView.tabs" />}
+        trailing={
+          runtimesLoaded ? (
+            <button type="button" className="tab root-view-subtab runtime-add-tab" onClick={() => setAdding(true)}>
+              <span className="tab-label">{t("localRuntime.addTab")}</span>
+              <UntestedTag id="localRuntime.add" />
+            </button>
+          ) : null
+        }
       />
-      {SECTIONS.map((id) =>
-        mounted(id) ? (
+      {sections.map((id) => {
+        if (!mounted(id)) return null;
+        const rt = id === "models" || id === "ollama" ? null : runtimes.find((r) => r.id === runtimeIdOfSection(id));
+        return (
           <div
             key={id}
             role="tabpanel"
-            aria-label={t(SECTION_LABEL[id])}
-            className={`models-overlay-pane models-overlay-pane-${id}`}
+            aria-label={labelOf(id)}
+            className={`models-overlay-pane models-overlay-pane-${rt ? "runtime" : id}`}
+            data-view-section={id}
             hidden={id !== section}
           >
             {id === "models" && (
               <ModelsTab active={section === "models"} onManageModels={() => setSection("ollama")} />
             )}
             {id === "ollama" && <OllamaPanel />}
+            {rt && (
+              <RuntimePanel
+                runtime={rt}
+                active={section === id}
+                onRemoved={() => {
+                  if (section === id) setSection("ollama");
+                }}
+              />
+            )}
           </div>
-        ) : null,
+        );
+      })}
+      {adding && (
+        <AddRuntimeDialog
+          onClose={() => setAdding(false)}
+          onAdded={(info) => {
+            setAdding(false);
+            setSection(runtimeSection(info.id));
+          }}
+        />
       )}
     </div>
   );

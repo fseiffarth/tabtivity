@@ -18,12 +18,30 @@ import { useRootOverlayStore } from "./rootOverlay";
  * models / ollama -> Models.
  */
 export type AgentsSection = "agents" | "usage" | "skills";
-export type ModelsSection = "models" | "ollama";
+/** `runtime:<id>` is the tab of a saved runtime besides Ollama
+ *  (`stores/localRuntimes`); the id may no longer exist — `resolveModelsSection`. */
+export type ModelsSection = "models" | "ollama" | `runtime:${string}`;
 export type ModelsOverlaySection = AgentsSection | ModelsSection;
 
 /** The view a section lives in. */
 export function viewOfSection(section: ModelsOverlaySection): "agents" | "models" {
   return section === "agents" || section === "usage" || section === "skills" ? "agents" : "models";
+}
+
+/**
+ * The section the Models view really shows: a persisted or deep-linked runtime
+ * tab whose runtime is gone falls back to Ollama's. Until the saved runtimes
+ * have been read (`loaded` false) a runtime section is kept as asked, so a deep
+ * link is not thrown away before the list arrives.
+ */
+export function resolveModelsSection(
+  section: ModelsSection,
+  runtimeIds: readonly string[],
+  loaded: boolean,
+): ModelsSection {
+  if (!section.startsWith("runtime:")) return section;
+  if (!loaded) return section;
+  return runtimeIds.includes(section.slice("runtime:".length)) ? section : "ollama";
 }
 
 interface ModelsOverlayState {

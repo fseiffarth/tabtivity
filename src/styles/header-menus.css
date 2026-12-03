@@ -490,6 +490,44 @@
 .local-model-menu .menu-scroll-region > .tab-new-menu-item:hover:not(:disabled) {
   background-color: var(--control-hover-bg);
 }
+/* A saved runtime besides Ollama, a sibling block in the Local Models section
+   (`models/RuntimeModelRows`): its provider label is a quiet title above its
+   own Running / On disk sub-lists, not a section band. The lamp is the same one
+   a resident model wears, toned by whether the runtime answers. */
+.local-model-menu .tab-new-menu-group-label.local-model-provider-label {
+  margin: var(--space-2) 0 2px;
+  padding: var(--space-2) 10px 2px;
+  border-top: none;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.local-model-lamp.is-down {
+  background: var(--danger);
+  box-shadow: none;
+}
+.local-model-lamp.is-warn {
+  background: var(--warning);
+  box-shadow: none;
+}
+.local-model-lamp.is-unknown {
+  background: var(--text-muted);
+  box-shadow: none;
+}
+/* The runtime's Models-view tab: the status card and the model rows stack. */
+.runtime-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.runtime-status-line {
+  gap: var(--space-2);
+}
+.runtime-address {
+  overflow-wrap: anywhere;
+}
+.runtime-actions {
+  justify-content: flex-end;
+}
 .local-model-status-dot {
   position: absolute;
   right: 1px;
