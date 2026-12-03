@@ -360,7 +360,8 @@ fn prepare_assistant_home_in(state_dir: &Path, local: bool, chat_dir: &Path) -> 
 /// Claude's onboarding flag, so a print-mode run does not stop at a dialog.
 /// What it never gets: the `agent_global` layer, Tabtivity's session hooks,
 /// the Copilot token setting, any seeded history. It is never mounted into a
-/// fence (a fence mounts its own scope's home only). The login keeper sweeps
+/// tab's fence (a fence mounts its own scope's home only), only into the probe
+/// fence of its own runs (`install_fence::wrap_probe`). The login keeper sweeps
 /// it with every other home, so a token rotation a probe run caused is adopted
 /// and the stored login does not go stale.
 pub fn prepare_probe_home(cwd: &Path) -> io::Result<PreparedHome> {

@@ -159,8 +159,8 @@ fn the_launcher_hands_bwrap_the_seccomp_filter_behind_landlock_when_there_is_one
     assert_eq!(&args[2..6], ["/usr/bin/bwrap", "/state/agent-fence-seccomp.bpf", "--seccomp", "9"]);
     assert_eq!(&args[6..], &argv[..]);
     // Where this kernel has the scope, its step stands in front of bwrap.
-    let (_, args) = launcher("/usr/bin/bwrap", Some("/app/tabtivity".into()), filter, argv);
-    assert_eq!(&args[2..7], ["/app/tabtivity", "/state/agent-fence-seccomp.bpf", "--fence-scope", "/usr/bin/bwrap", "--seccomp"]);
+    let (_, args) = launcher("/usr/bin/bwrap", Some("/app/helper".into()), filter, argv);
+    assert_eq!(&args[2..7], ["/app/helper", "/state/agent-fence-seccomp.bpf", "--fence-scope", "/usr/bin/bwrap", "--seccomp"]);
 }
 
 // ── the Seatbelt profile (macOS shape, checked everywhere) ──────────────

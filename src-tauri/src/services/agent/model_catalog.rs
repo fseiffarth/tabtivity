@@ -6,9 +6,8 @@
 //! picker, a scroll box over every connected provider's catalog, takes seconds
 //! to walk. This keeps one list per CLI instead, which the CLI prints on its
 //! own (`opencode models`, `codex debug models`), run in Tabtivity's probe home
-//! (`agent_registry::into_probe_home`: the stored logins, no hooks, no global
-//! layer, never mounted into any fence) the way the `/usage` and `--version`
-//! probes run. No agent's screen or writable home is read, so no scope's agent
+//! (`agent_registry::into_probe_fence`: the stored logins, no hooks, no global
+//! layer, in the probe fence) the way the `/usage` and `--version` probes run. No agent's screen or writable home is read, so no scope's agent
 //! can plant a row in another scope's sheet (gap 95 stays closed).
 //!
 //! Refreshed in the background each time a tab of the CLI opens
@@ -293,7 +292,7 @@ pub fn refresh(agent: &str, project: Option<&str>) {
 
 /// The listing's standard output. The probe's spawn shape
 /// (`agent_registry::probe_agent_version`): argv, stdin closed, its own
-/// process group, reaped on timeout, the warm-up folder as cwd.
+/// process group, reaped on timeout, the warm-up folder as cwd, in the probe fence.
 async fn list(spec: &'static crate::services::agent_registry::AgentSpec, args: &[&str]) -> Result<String, String> {
     use tokio::io::AsyncReadExt;
     use crate::services::agent_registry as registry;
@@ -301,11 +300,10 @@ async fn list(spec: &'static crate::services::agent_registry::AgentSpec, args: &
     let program = registry::resolve_spec_path(spec).ok_or_else(|| format!("{} is not installed", spec.label))?;
     let cwd = registry::warmup_dir()?;
     let mut std_cmd = crate::paths::command_no_window(&program);
-    registry::into_probe_home(&mut std_cmd, spec, &cwd).await?;
+    std_cmd.args(args).current_dir(&cwd);
+    let std_cmd = registry::into_probe_fence(std_cmd, spec, &cwd).await?;
     let mut cmd = tokio::process::Command::from(std_cmd);
-    cmd.args(args)
-        .current_dir(&cwd)
-        .stdin(std::process::Stdio::null())
+    cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);

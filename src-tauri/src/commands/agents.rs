@@ -1139,11 +1139,11 @@ pub async fn agent_warmup(agent: String, message: String) -> Result<AgentWarmupL
     let cwd = warmup_dir()?;
 
     let mut cmd = crate::paths::command_no_window(&path);
-    // Tabtivity's probe home with the stored login, not the user's own `$HOME`.
-    into_probe_home(&mut cmd, spec, &cwd).await?;
-    cmd.args(&argv)
-        .current_dir(&cwd)
-        .stdin(std::process::Stdio::null())
+    cmd.args(&argv).current_dir(&cwd);
+    // Tabtivity's probe home with the stored login, not the user's own `$HOME`,
+    // and the probe fence around it.
+    let mut cmd = into_probe_fence(cmd, spec, &cwd).await?;
+    cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     #[cfg(unix)]
@@ -2036,13 +2036,13 @@ pub async fn agent_usage(agent: String, refresh: Option<bool>) -> AgentUsageRepo
     // The same probe home the version probes and the warm-up run in, so the
     // usage windows come from the login the plan row is read from.
     let mut std_cmd = crate::paths::command_no_window(&path);
-    if let Err(error) = into_probe_home(&mut std_cmd, spec, &cwd).await {
-        return AgentUsageReport::refused(spec.id, spec.label, true, "cli_failed", error);
-    }
+    std_cmd.args(&argv).current_dir(&cwd);
+    let std_cmd = match into_probe_fence(std_cmd, spec, &cwd).await {
+        Ok(cmd) => cmd,
+        Err(error) => return AgentUsageReport::refused(spec.id, spec.label, true, "cli_failed", error),
+    };
     let mut cmd = tokio::process::Command::from(std_cmd);
-    cmd.args(&argv)
-        .current_dir(&cwd)
-        .stdin(std::process::Stdio::null())
+    cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
@@ -2195,6 +2195,17 @@ pub async fn agent_versions(
         let Ok((spec, path, result)) = probe.await else {
             continue;
         };
+        // No fence to probe in: say so on the row, and keep it out of the
+        // cache, so installing the fence is all the next read needs.
+        if let Err(refusal) = &result {
+            if crate::services::install_fence::is_refusal(refusal) {
+                ready.insert(
+                    spec.id,
+                    versions::VersionReport::unread(spec.id, spec.label, true, Some(refusal.clone())),
+                );
+                continue;
+            }
+        }
         let seen = versions::remember(spec.id, result, &path);
         ready.insert(
             spec.id,
@@ -2907,10 +2918,13 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&out.stdout), format!("{}|unset", home.display()));
     }
 
-    /// Gap 93: the three probes all go through the probe home. A source scan,
-    /// as for the other spawn paths: the spawn itself needs a real CLI.
+    /// Gap 93 and the install fence's Phase 2: every probe of an installed CLI
+    /// goes through the probe home *and* the probe fence, on a command that
+    /// already holds its arguments (the fence is built from them), and spawns
+    /// only what the fence returned. A source scan, as for the other spawn
+    /// paths: the spawn itself needs a real CLI.
     #[test]
-    fn usage_version_and_warmup_spawns_use_the_probe_home() {
+    fn usage_version_warmup_models_and_doctor_spawns_use_the_probe_fence() {
         fn body<'a>(src: &'a str, head: &str) -> &'a str {
             let start = src.find(head).unwrap_or_else(|| panic!("{head} not found"));
             let end = src[start..].find("\n}\n").map_or(src.len(), |e| start + e);
@@ -2918,13 +2932,31 @@ mod tests {
         }
         let this = include_str!("agents.rs");
         let registry = include_str!("../services/agent/agent_registry.rs");
+        let catalog = include_str!("../services/agent/model_catalog.rs");
+        let doctor = include_str!("../services/agent/claude_doctor.rs");
         for (what, text) in [
             ("agent_warmup", body(this, "pub async fn agent_warmup(")),
             ("agent_usage", body(this, "pub async fn agent_usage(")),
             ("probe_agent_version", body(registry, "pub(crate) async fn probe_agent_version(")),
+            ("model_catalog::list", body(catalog, "async fn list(")),
+            ("claude_doctor::check", body(doctor, "pub async fn check(")),
         ] {
-            assert!(text.contains("into_probe_home("), "{what} must run in the probe home");
+            let fence = text.find("into_probe_fence(").unwrap_or_else(|| panic!("{what} must run in the probe fence"));
+            // Arguments, environment and directory go on before the fence; the
+            // command that comes back is only given its pipes.
+            let arguments = text.find(".arg").unwrap_or_else(|| panic!("{what} sets its arguments"));
+            assert!(arguments < fence, "{what} must set its arguments before it is fenced");
+            for spawn in [".spawn()", ".output()", ".status()"] {
+                if let Some(at) = text.find(spawn) {
+                    assert!(fence < at, "{what} runs a command that was not fenced ({spawn})");
+                }
+            }
+            assert!(!text.contains("into_probe_home("), "{what} still uses the unfenced probe home");
         }
+        // The one place a probe's command is wrapped.
+        let fenced = body(registry, "pub(crate) async fn into_probe_fence(");
+        assert!(fenced.contains("prepare_probe_home(") && fenced.contains("wrap_probe("));
+        assert!(!registry.contains("fn into_probe_home"), "the unfenced entry is gone");
     }
 
     /// The text of the `fn` whose signature starts with `head`, up to its

@@ -170,7 +170,7 @@ pub fn unavailable_message() -> String {
 
 /// `cmd`'s program and arguments as text, for the fence's argv.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn split_command(cmd: &Command) -> (String, Vec<String>) {
+pub(crate) fn split_command(cmd: &Command) -> (String, Vec<String>) {
     (
         cmd.get_program().to_string_lossy().into_owned(),
         cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect(),
@@ -255,24 +255,32 @@ pub(crate) fn launcher(
     fence::seccomp_launcher(bwrap, step.as_ref().map(|(helper, mode)| (helper.as_str(), *mode)), filter, argv)
 }
 
-/// The user's toolchain allowlist plus the hops of every program an
-/// installer calls (and `program` itself), the install root excluded: it is
-/// mounted writable.
+/// The user's toolchain allowlist plus the hops of every one of `programs`
+/// (searched on `path`), `shown` excluded: the dirs the fence mounts itself.
+/// An installer passes the programs it calls ([`INSTALL_PROGRAMS`], and its
+/// own); a probe, the CLI it runs.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn toolchain_read_only(run: &InstallRun, program: &str) -> Vec<String> {
+fn toolchain_read_only(home: &Path, shown: &Path, path: &std::ffi::OsStr, programs: &[&str]) -> Vec<String> {
     use crate::services::agent_fence as fence;
     let mut out = fence::configured_read_only_paths();
     let mut visible = out.clone();
-    visible.push(run.root.to_string_lossy().into_owned());
-    let search: Vec<PathBuf> = std::env::split_paths(&run.path).collect();
-    for name in INSTALL_PROGRAMS.iter().copied().chain(std::iter::once(program)) {
-        for hop in fence::command_bind_paths(name, &search, &run.home, &visible) {
+    visible.push(shown.to_string_lossy().into_owned());
+    let search: Vec<PathBuf> = std::env::split_paths(path).collect();
+    for name in programs {
+        for hop in fence::command_bind_paths(name, &search, home, &visible) {
             if !out.contains(&hop) {
                 out.push(hop);
             }
         }
     }
     out
+}
+
+/// [`toolchain_read_only`] for an installer run of `program`.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn installer_read_only(run: &InstallRun, program: &str) -> Vec<String> {
+    let programs: Vec<&str> = INSTALL_PROGRAMS.iter().copied().chain(std::iter::once(program)).collect();
+    toolchain_read_only(&run.home, &run.root, &run.path, &programs)
 }
 
 #[cfg(target_os = "linux")]
@@ -283,7 +291,7 @@ fn wrap_linux(cmd: &Command, run: &InstallRun) -> Result<Command, String> {
     }
     let bwrap = crate::paths::system_executable("bwrap").ok_or_else(unavailable_message)?;
     let (program, args) = split_command(cmd);
-    let extra_ro = toolchain_read_only(run, &program);
+    let extra_ro = installer_read_only(run, &program);
     let cargo_home = std::env::var_os("CARGO_HOME").map(PathBuf::from);
     let cargo_hidden = fence::cargo_credential_paths(&run.home, cargo_home.as_deref(), &run.root, false);
     // Every local-models-only project's folder, wherever it is bound from.
@@ -341,7 +349,7 @@ fn wrap_macos(cmd: &Command, run: &InstallRun) -> Result<Command, String> {
     let cargo_hidden = fence::cargo_credential_paths(&run.home, cargo_home.as_deref(), &run.root, false);
     let locked = crate::services::agent_privacy::mask_dirs_now(None)?;
     let user_tmp = std::env::var_os("TMPDIR").map(|dir| dir.to_string_lossy().into_owned());
-    let mut inputs = seatbelt_inputs(run, toolchain_read_only(run, &program), cargo_hidden, &locked, user_tmp.as_deref());
+    let mut inputs = seatbelt_inputs(run, installer_read_only(run, &program), cargo_hidden, &locked, user_tmp.as_deref());
     fence::add_canonical_spellings(&mut inputs, &fence::seatbelt_read_link);
     // The profile goes on the command line, not into a file: nothing in the
     // writable root can rewrite it before it is read.
@@ -350,6 +358,9 @@ fn wrap_macos(cmd: &Command, run: &InstallRun) -> Result<Command, String> {
     finish(&mut command, run);
     Ok(command)
 }
+
+mod probe;
+pub use probe::{is_refusal, wrap_probe, ProbeRun, PROBE_REFUSAL};
 
 #[cfg(test)]
 mod tests;

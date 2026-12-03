@@ -583,6 +583,8 @@ fn seatbelt_profile_denies_writes_then_restores_roots_and_protects_hooks() {
         hidden: Vec::new(),
         own_home: None,
         private_tmp: None,
+        restored_ro: Vec::new(),
+        restored_rw: Vec::new(),
         canonical: Default::default(),
         planted: Default::default(),
     };

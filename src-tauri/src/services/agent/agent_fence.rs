@@ -2018,6 +2018,12 @@ pub(crate) struct SeatbeltInputs {
     /// user's per-user temp dir, which is hidden, so it is allowed after the
     /// hidden denials, like `own_home`. Sockets may be made and reached here.
     pub private_tmp: Option<String>,
+    /// Read-only paths shown again after the hidden denials (the install fence's
+    /// probe mode shows the install root inside the hidden state dir).
+    pub restored_ro: Vec<String>,
+    /// Read-write paths allowed again after the hidden denials, as `own_home`
+    /// and `private_tmp` are (the probe mode's probe home and warm-up folder).
+    pub restored_rw: Vec<String>,
     /// The resolved spelling of a path above where it differs from the
     /// lexical one (2442w): Seatbelt matches the path the kernel resolved, so
     /// a project reached through a symlink, or `/var` for `/private/var`,
@@ -2090,7 +2096,12 @@ impl SeatbeltInputs {
     /// Where a fenced agent may write: the roots, the writable support paths,
     /// its home and its temp dir.
     fn granted(&self) -> impl Iterator<Item = &String> {
-        self.roots.iter().chain(&self.writable).chain(self.own_home.iter()).chain(self.private_tmp.iter())
+        self.roots
+            .iter()
+            .chain(&self.writable)
+            .chain(self.own_home.iter())
+            .chain(self.private_tmp.iter())
+            .chain(&self.restored_rw)
     }
 
     /// The folders between a hidden region (the user's home, a `hidden` path)
@@ -2103,7 +2114,7 @@ impl SeatbeltInputs {
     fn stat_only_dirs(&self) -> std::collections::BTreeSet<String> {
         let homes = self.spellings(&self.home, false);
         let denied: Vec<String> = self.hidden.iter().flat_map(|path| self.spellings(path, false)).chain(homes.clone()).collect();
-        let shown = self.readable.iter().chain(self.granted());
+        let shown = self.readable.iter().chain(&self.restored_ro).chain(self.granted());
         let mut dirs = std::collections::BTreeSet::new();
         for spelled in shown.flat_map(|path| self.spellings(path, true)) {
             let mut at = spelled.as_str();
@@ -2229,7 +2240,7 @@ pub(crate) fn add_canonical_spellings(inputs: &mut SeatbeltInputs, read_link: &d
             reach.extend(parent.map(|parent| format!("{}/{leaf}", parent.trim_end_matches('/'))));
         }
     }
-    let allowed: Vec<String> = inputs.granted().chain(&inputs.readable).cloned().collect();
+    let allowed: Vec<String> = inputs.granted().chain(&inputs.readable).chain(&inputs.restored_ro).cloned().collect();
     for path in allowed {
         let path = trim_sbpl_path(&path);
         if resolved_spelling(path, read_link, &reach).is_none() {
@@ -2245,6 +2256,8 @@ pub(crate) fn add_canonical_spellings(inputs: &mut SeatbeltInputs, read_link: &d
         .chain(&inputs.hidden)
         .chain(inputs.own_home.iter())
         .chain(inputs.private_tmp.iter())
+        .chain(&inputs.restored_ro)
+        .chain(&inputs.restored_rw)
         .cloned()
         .collect();
     for path in paths {
@@ -2456,6 +2469,8 @@ pub(crate) fn sandbox_exec_profile(inputs: &SeatbeltInputs) -> String {
     }
     inputs.push_rules(&mut p, "allow file-read* file-write*", "subpath", inputs.private_tmp.iter());
     inputs.push_rules(&mut p, "allow file-read* file-write*", "subpath", inputs.own_home.iter());
+    inputs.push_rules(&mut p, "allow file-read*", "subpath", inputs.restored_ro.iter());
+    inputs.push_rules(&mut p, "allow file-read* file-write*", "subpath", inputs.restored_rw.iter());
     p
 }
 
@@ -2499,7 +2514,12 @@ fn seatbelt_socket_rules(p: &mut String, inputs: &SeatbeltInputs) {
         .filter(|path| !in_shared_temp(path));
     inputs.push_rules(p, ALLOW_OUT, "subpath", shown);
     inputs.push_rules(p, DENY_OUT, "subpath", inputs.hidden.iter());
-    inputs.push_rules(p, ALLOW_OUT, "subpath", inputs.private_tmp.iter().chain(inputs.own_home.iter()));
+    inputs.push_rules(
+        p,
+        ALLOW_OUT,
+        "subpath",
+        inputs.private_tmp.iter().chain(inputs.own_home.iter()).chain(inputs.restored_rw.iter()),
+    );
     inputs.push_rules(p, "allow network-bind (local unix-socket", "subpath", inputs.private_tmp.iter());
 }
 
