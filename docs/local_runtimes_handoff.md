@@ -196,6 +196,87 @@ restarted). Not run live.
 
 ## A2 — runtime tabs + dropdown blocks
 
+**Commits:** `fbc6fb2f3` Local runtimes A2: runtime tabs in the Models view and sibling blocks in the dropdown; this note in the commit after it.
+
+**What is there (frontend only; no Rust touched)**
+
+- `src/lib/agents/localRuntimes.ts`: invoke wrappers (`listLocalRuntimes`,
+  `addLocalRuntime`, `removeLocalRuntime`, `probeLocalRuntime`,
+  `probeLocalRuntimeUrl`, `listRuntimeModels`), `RUNTIME_KINDS`,
+  `SUGGESTED_ADDRESS` (LM Studio 1234, Lemonade 13305, others none), `kindLabelKey`,
+  `runtimeSection(id)` / `runtimeIdOfSection`, `runtimeErrorCode/Detail`
+  (prefix before `: `), `errorKey` / `whyKey` (i18n keys for the A1 codes, `null`
+  for an unknown code), `knownOf(answer)`, `phaseOfError`.
+- `src/stores/localRuntimes.ts`: Zustand list `{runtimes, loaded, refresh, add,
+  remove}`. Read when the Models view mounts and on each dropdown reveal; never
+  on a timer. `refresh` swallows a failure to an empty list (`loaded` true).
+- `stores/modelsOverlay.ts`: `ModelsSection` = `"models"|"ollama"|`runtime:${string}``;
+  `resolveModelsSection(section, ids, loaded)` (pure) falls back to `"ollama"`
+  once the list is read and the id is gone; `ModelsView` also writes the
+  fallback back to the store. A deep link is kept until `loaded`.
+- `components/models/RuntimeModelRows.tsx`: `useRuntimeSnapshot(runtime, active,
+  withProbe)` (reads on `active && paneVisible`, not for a non-`ok` status;
+  returns `{phase, models, resident|null, residentWhy, probe, error, reading,
+  refresh}`; phases `loading|up|down|refused|error|unsupported_kind|invalid`),
+  `RuntimeLamp`, `phaseSentence`, `phaseDetail`, `NotVerifiedLocal`,
+  `RuntimeModelRow`, `RuntimeModelRows({models, resident, layout:"menu"|"panel",
+  renderActions})`, `RuntimeModelsBlock({runtime, active, onManage,
+  renderActions})`, `runtimeLabel(runtime, t)`.
+- `components/models/RuntimePanel.tsx`: `({runtime, active, onRemoved,
+  renderActions})`; settings card with status line, address, status, engine and
+  model count (probe), Refresh, Remove (`useDialogs().confirmAction`).
+- `components/models/AddRuntimeDialog.tsx`: `({onClose, onAdded})`, `DialogShell`
+  `project-dialog`; Kind dropdown, address (pre-filled with the kind's suggestion
+  only until the user types), optional name, Probe (`probe_local_runtime_url`),
+  Add (`add_local_runtime`).
+- `ModelsView.tsx`: tabs Local models, Ollama, one per runtime, then an "Add
+  runtime..." entry via the new optional `trailing` prop of `ViewSubTabs`
+  (`layout/viewBarSlots.tsx`; a plain button inside the tablist, not a `role=tab`).
+- `LocalModelsSection` (`ModelsHubSections.tsx`) got `runtimes`, `runtimesActive`,
+  `onManageRuntime` (menu layout only); `LocalModelMenu.tsx` passes the store's
+  list, `open`, and a door that calls `openOverlay("runtime:<id>")`.
+- i18n: key prefix `localRuntime.*` in `en.ts` and de/es/fr/it (the parity test
+  `shell/i18n.test.ts` requires every language to cover every English key). Untested ids:
+  `localRuntime.panel`, `localRuntime.add`, `localRuntime.block`.
+- CSS (small, `styles/header-menus.css`): `.local-model-provider-label`,
+  `.local-model-lamp.is-down/.is-warn/.is-unknown`, `.runtime-panel` layout.
+- Tests: `src/__tests__/agents/LocalRuntimes.test.tsx` (28).
+
+**Gates.** `scripts/gates-job.sh` ran brand PASS, whitespace PASS, then
+`lint-fe` hit the 1800 s `GATES_TIMEOUT` (machine load average ~75 from other
+sessions; not a lint finding), so build/vitest were "not run". By hand on the
+same tree: `rtk proxy npx eslint` on all my files clean (no new warnings, no
+`any`); `npm run build` ok; `npx vitest run --changed` 10324 passed, 1 failed =
+`shell/i18n.test.ts` "every language covers every English key" (new keys were
+English only), fixed by adding de/es/fr/it and rerun: i18n + UntestedRegistry
+18/18 pass. The full `npm run lint` and a final `npm test` were not completed
+as a gate run. Not run live.
+
+**Choices where the plan left room**
+
+- The "Ollama" provider sub-label shows only when at least one runtime is saved,
+  so a user with no runtimes sees today's dropdown unchanged (decision 1).
+- Ollama's sub-label carries a lamp (down when `status === "stopped"`) only when
+  Ollama is installed.
+- "Add runtime..." is hidden until the first `list_local_runtimes` answer.
+- Add does not require a Probe first; Probe never saves.
+- The dropdown block reads `list_runtime_models` only (no probe); the panel reads
+  models and probe. A failed probe never decides "up": a runtime that lists
+  models is up.
+- The Models-view "Local models" tab (`layout="overlay"`) does not list runtimes
+  (they have their own tabs).
+
+**For later steps**
+
+- B (Load/Unload) and C3 ("Open with ...") plug into `renderActions` of
+  `RuntimeModelRows` / `RuntimeModelsBlock` / `RuntimePanel` (called with the
+  model and `resident: boolean | null`); the row is `RuntimeModelRow`. Pass it
+  from `LocalModelsSection` (`RuntimeModelsBlock`) and `RuntimePanel` (in
+  `ModelsView`). A row has a `local-model-load-line` slot for the buttons.
+- The block's door pill is `localRuntime.block`; the Add entry and dialog share
+  `localRuntime.add`.
+
+
 ## C1 — carrier, vibe, OpenCode, allowlist
 
 ## B — native adapters
