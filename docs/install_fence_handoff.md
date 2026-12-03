@@ -289,3 +289,57 @@ bubblewrap integration that skipped here), and the extended source scan.
 554/555/557 and the Ollama row, a short section in
 `docs/context/agent_authority.md`, one AGENTS.md invariant line (use the
 `writing-for-agents` skill), and the file-map rows (the probe rows are done).
+
+## Phase 3: docs
+
+Docs only; no code changed. Branch `worktree-agent-aa3ecbfa1e545c3ab`
+(worktree `.claude/worktrees/agent-aa3ecbfa1e545c3ab`), on `develop` at
+`5a05274f6`. Nothing is pushed. Every claim was checked against
+`install_fence.rs`, `install_fence/probe.rs`, `paths.rs`, `into_probe_fence`
+and `commands/agents.rs`, not copied from the plan.
+
+### Written
+
+- `docs/threat_model.md` (tier 4 table): the one-click installers row, the
+  Update CLI / Codex prefetch row and the Check for CLI update row now say what
+  is fenced (installers, updates, removals in the install root, all five
+  probes), what the fence sees, the fail-closed refusal plus terminal-tab
+  fallback, and what stays open; new row **Install / Upgrade Ollama**; gap 93's
+  residual notes that probes are fenced on Linux/macOS. All marked not
+  live-verified.
+- `docs/context/agent_authority.md`: a section "Install fence and probe fence"
+  (modes, mounts, env allowlist, refusal and fallback, install dirs off the host
+  PATH, what stays open); two sentences that said the install dirs lead "every
+  tab's PATH" and that "no fence mounts" the probe home were corrected.
+- `AGENTS.md`: one invariant under "Security / data loss".
+- File maps: the `agent_install.rs` row (launcher dirs on an agent's PATH only)
+  and the `lib/agents/agentFence.ts` row (the install refusal sentinel). The
+  rows for `install_fence.rs` + `probe.rs`, `paths.rs`, `model_catalog.rs`,
+  `claude_doctor.rs`, `LocalAgentClisList` + `useLocalAgentClis` and
+  `InstallError` already existed and match the code (`useLocalAgentClis.ts` is
+  under `src/components/models/`, as the row says).
+- `docs/install_fence_plan.md`: the status line (Phases 0-3 built, never live).
+
+### Facts the docs state that differ from the plan's wording
+
+- Ollama: on Linux/macOS the UI types the install script into a visible root tab
+  (both Install and Upgrade); `install_ollama` (headless) is the Windows UI path
+  (winget) and works on Linux only with passwordless `sudo`. The plan said
+  "through `sudo` in a visible tab" for both.
+- The probe fence does not clear the environment (decision 11), so the
+  environment allowlist is installer mode only.
+
+### Not verified live
+
+Everything in the new text is a statement about code that has never run under
+a real bubblewrap or Seatbelt from an agent session (see Phases 1 and 2). The
+threat-model status cells say "not live-verified" for the same reason.
+
+### Flagged for user
+
+- Nothing in the code contradicted the plan in a way that looks like a bug.
+  The open items are the ones Phases 1 and 2 already flagged: run
+  `cargo test -p tabtivity --lib -- install_fence --nocapture` outside a fence
+  and check for no "skipped" line; the Run in a terminal tab fallback is
+  unfenced by design; `npm uninstall` of a copy outside the install root is
+  unfenced; Windows has no fence.

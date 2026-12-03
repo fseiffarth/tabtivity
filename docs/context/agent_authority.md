@@ -190,7 +190,7 @@ bound over the home path. A local-model tab (`PtyOptions.local_model`) gets
 the scope's second home, `<project_key(scope)>.local` — no scope key can
 contain a `.` — so the config an `ollama launch` writes into its agent and
 the sessions a local model runs stay apart from the scope's own agents';
-same fence, same roots, seeded with only `.claude.json`. A third kind, the **probe home** `agent-homes/probe.cli` (`prepare_probe_home`), is not a scope's: `/usage`, the `--version` probes and the scheduled warm-up run the CLI there (`HOME` set, `CLAUDE_CONFIG_DIR`/`CODEX_HOME`/`XDG_*_HOME` dropped) so the usage shown comes from the stored login and the user's own `~/.claude` is never touched (gap 93). It gets the shared logins, folder trust for `agent-cron` and the onboarding flag; no `agent_global` layer, no session hooks, no Copilot setting, nothing seeded. No fence mounts it, the login keeper sweeps it like every home, and `codex_hook_state` skips it. An update (`update_command`) keeps `HOME` = the install home and refuses a binary outside it. The owning project is mounted read-write. If it
+same fence, same roots, seeded with only `.claude.json`. A third kind, the **probe home** `agent-homes/probe.cli` (`prepare_probe_home`), is not a scope's: `/usage`, the `--version` probes and the scheduled warm-up run the CLI there (`HOME` set, `CLAUDE_CONFIG_DIR`/`CODEX_HOME`/`XDG_*_HOME` dropped) so the usage shown comes from the stored login and the user's own `~/.claude` is never touched (gap 93). Those runs are fenced too (probe fence, below). It gets the shared logins, folder trust for `agent-cron` and the onboarding flag; no `agent_global` layer, no session hooks, no Copilot setting, nothing seeded. No scope's fence mounts it (only the probe fence does), the login keeper sweeps it like every home, and `codex_hook_state` skips it. An update (`update_command`) keeps `HOME` = the install home and refuses a binary outside it. The owning project is mounted read-write. If it
 belongs to project boxes, every box folder and member root is added
 read-write; membership in several boxes produces the union. A `box:<id>` tab
 receives that box's roots directly. Claude also receives `--add-dir` and
@@ -388,8 +388,9 @@ question then stays open and the Settings import buttons are the way in.
 **Installs are read-only in the fence.** A CLI installed through Manage CLIs
 goes into `<state_dir>/agents/install` (`services::agent_install`: the
 installer's `HOME` plus the npm, bun, uv and pip prefixes), its launcher
-dirs go on every tab's PATH ahead of host copies, and the tree is read-only
-in every fence; updates run by installing again. A CLI the user installed
+dirs lead an agent's PATH ahead of host copies (`paths::agent_launch_path`;
+never a shell tab's or a host spawn's, see "Install fence and probe fence"),
+and the tree is read-only in every fence; updates run by installing again. A CLI the user installed
 on the host is still detected, and since 2026-09-26 it is read-only in the
 fence too — every hop of its launcher chain (`command_bind_paths`), never
 its `~/.local/share/<tool>` payload read-write (reevaluation item 2; the
@@ -399,6 +400,66 @@ own updater is switched off for every fenced spawn where it has a switch
 the read-only tree and carries on. Updating such a CLI is a reinstall
 through Manage CLIs or an update outside Tabtivity. Whether each vendor's
 installer honours the prefixes is not verified per installer.
+
+**Install fence and probe fence** (`services::install_fence`, 2026-12-03;
+built, never run live; plan and handoff: `docs/install_fence_plan.md`,
+`docs/install_fence_handoff.md`). The install root is the one place a vendor's
+code writes before the fence ever sees it, so it is the weakest moment of an
+agent's life: an installer, or any npm dependency's `postinstall`, ran with the
+user's whole account, while the CLI it installed would later run fenced. That
+is the 2025 npm-worm class (harvest `~/.ssh`, cloud and GitHub tokens, publish).
+Redirecting `HOME` to the install root decides where files go and confines
+nothing, so the same primitives as the agent fence now wrap the run:
+
+- *Installer mode* (Install, Update, Update all, an npm removal of a copy in the
+  install root): writes only the install root and a per-run temp dir below it
+  (`TMPDIR`, removed by a guard; `/tmp` stays a tmpfs so a large download does
+  not fill RAM). The user's home and the state dir are hidden but for the
+  root; `/` and the toolchain hops of the programs an installer calls are
+  read-only, so an nvm Node still works. The network is on. The environment is
+  cleared to an allowlist (locale, terminal, time zone, proxy and CA variables,
+  `NVM_DIR`, plus the install home's own `HOME` and prefixes): no ambient API
+  key or token reaches an installer. The `agent_bin` shim dir is off its PATH,
+  so it never starts a nested agent fence.
+- *Probe mode* (`--version`, usage, warm-up, model list, `claude doctor`; all
+  through `agent_registry::into_probe_fence`): the installed binary is a file
+  the install root holds, so it is untrusted too. It writes only the probe home
+  (`agent-homes/probe.cli`, where the logins live) and the warm-up folder;
+  the install root is read-only; the user's home and the rest of the state dir
+  are hidden. The probe keeps its own environment (it needs its API keys and
+  proxy), so only the filesystem view changes.
+- Both: bubblewrap with the keyring seccomp filter and the Landlock scope
+  helper on Linux, a Seatbelt profile on macOS, `--unshare-pid` and
+  `--die-with-parent`, so a reap from the leader takes the subtree. Windows has
+  no fence and runs both as before.
+- **Fail closed.** On Linux and macOS a fence that cannot start refuses the run
+  (`INSTALL_FENCE_UNAVAILABLE` for an install, `PROBE_REFUSAL` for a probe);
+  neither falls back unfenced, and there is no "run anyway". The install
+  refusal offers **Run in a terminal tab** (`agent_install_terminal_command`),
+  which types the same line, install-home environment included, into a visible
+  root shell tab. That tab is the user's own terminal: unfenced, with the
+  user's rights, in view. A refused version probe is shown on the version card
+  and never cached.
+- **Install dirs are off the host PATH.** A fenced installer can plant any file
+  in the root, so `effective_path` (every `command_no_window` spawn, shell tab,
+  tmux server and phone PTY) never holds the install tree's launcher dirs, and
+  drops them from an inherited PATH too (an app started from its own agent tab
+  inherits the agent PATH). Only `agent_launch_path` has them, for an agent's
+  spawn (fenced, or the Host session and Windows, which trust the CLI they
+  run); elsewhere the tree is searched only for a registry CLI's own name
+  (`with_agent_install_dirs`), so a planted `git` or `sh` is never what the app
+  resolves. A CLI name typed in a shell tab still works through the shims,
+  which launch it fenced. The rule: nothing outside a fence executes a file
+  from the install root except the registry CLI itself, and the Host session
+  runs that unfenced by design.
+
+What stays open: a fenced installer can still replace another CLI's launcher in
+the root, which then runs fenced (accepted); the vendor's installer script, the
+Ollama install/upgrade (root through `sudo`, so it cannot be fenced) and custom
+agent installs are outside this; a CLI that needs a path beyond `/`, its probe
+home, the warm-up folder and the toolchain allowlist sees an error on its
+version card, not the file. Server mode is unchanged (its install root is the
+admin helper's).
 
 **Shell tabs.** They are still the user's terminals and are never fenced —
 but a CLI typed into one now reaches the same fence: `<state_dir>/bin` holds

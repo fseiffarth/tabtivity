@@ -180,6 +180,11 @@ Security / data loss:
   or global "off"); the one unfenced local agent is the root console's explicit
   Host session (`PtyOptions.host_session`, its own `agent-homes/host`). A CLI
   typed into a shell tab runs through the `agent_bin` shim, fenced.
+- Agent CLI installers, updates, removals and probes (version, usage, warm-up,
+  model list, `claude doctor`) run only through `services::install_fence`
+  (`wrap`; `wrap_probe` via `into_probe_fence`) and fail closed on Linux/macOS.
+  The install root's bin dirs are only on `paths::agent_launch_path`, never on
+  `effective_path`: no host spawn or shell tab resolves a file from that tree.
 - Agents live only in Tabtivity: every local agent tab's `$HOME` is its scope's
   `<state_dir>/agent-homes/<key>` (`services::agent_home`), never the user's.
   Logins are shared per CLI through `services::agent_auth` (credential files

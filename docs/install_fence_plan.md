@@ -1,23 +1,17 @@
 # Install fence: agent CLI installers and probes inside a sandbox
 
-> **Status: Phase 0 built** (2026-12-03, uncommitted, not live-verified);
-> Phases 1–3 plan only. Phase 0 as built: `paths::extra_path_dirs` lost the
-> install dirs; `paths::agent_launch_path` (shims, install dirs, host PATH);
-> `with_agent_install_dirs` lets `resolve_executable`, `PathLookup` and
-> `resolve_offpath_binary` search the install tree only for a registry CLI's
-> name (`agent_registry::is_agent_bin`, Windows launcher extensions allowed);
-> both fence wrappers call `agent_fence::set_agent_path` (PATH into the tab's
-> env, so tmux panes get it via `new-session -e`); `terminal::build_command`
-> gives an unfenced agent (Windows, Host session) the agent PATH and keeps the
-> host PATH on every tmux client (also `tmux_local::spawn_detached_with`), so a
-> server it starts never hands the agent PATH to shell panes; `agent_shim`
-> falls back to the agent PATH. Also beyond the plan: `effective_path` drops
-> install-tree dirs from the *inherited* PATH (an app started from its own
-> agent tab inherits the agent PATH), and `PathLookup` carries the install
-> dirs as a field (`current()` only). Source: the 2026-12-03
+> **Status: Phases 0–3 built** (2026-12-03; never run live, see
+> `docs/install_fence_handoff.md` "Not verified live" per phase). Phase 0:
+> install dirs off the host PATH (`paths::extra_path_dirs` lost them;
+> `paths::agent_launch_path`; `with_agent_install_dirs` searches the install
+> tree only for a registry CLI's own name; both fence wrappers set the agent
+> PATH; `effective_path` also drops install-tree dirs from the *inherited*
+> PATH). Phase 1: the install fence and the Vibe-role removal. Phase 2: the
+> probe fence. Phase 3: threat model rows, `docs/context/agent_authority.md`,
+> the `AGENTS.md` invariant and the file maps. Source: the 2026-12-03
 > threat-recheck add-on `tmp/threat_recheck_2026_12_03/update_buttons.md`
-> (ignored folder). Line numbers are as of develop `9c04e4f90`; re-find them by
-> anchor text.
+> (ignored folder). The code and the handoff are the truth where this plan's
+> line numbers and wording differ; line numbers are as of develop `9c04e4f90`.
 
 ## Why
 
