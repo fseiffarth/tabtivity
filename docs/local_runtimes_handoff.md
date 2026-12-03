@@ -63,7 +63,36 @@ A1 → A2 → C1 → B → C2 → review of C1+C2 → C3 → D → E → final r
 
 ## Phase 0 — measurements
 
-(filled from `docs/context/local_runtimes.md` once Phase 0 reports)
+Done 2026-12-03, in the agent fence, CPU only. The full report is
+`docs/context/local_runtimes.md`; read the section of the runtime or CLI you
+touch. The raw response bodies (about 90 files) are in the main checkout's
+git-ignored `tmp/local-runtimes-phase0/out/fixtures/<runtime>/` (each folder
+has a `README.md`); a step that replays one in a test copies it into
+`src-tauri/src/services/local_runtime/fixtures/` (never
+`lemonade/system_info.json`, which describes the user's machine, and not the
+116 KB `v1_models_show_all.json`).
+
+- Agent check (direct wiring, one tool-calling edit, a 4B Qwen): vibe,
+  OpenCode and Codex PASS on llama-server, LM Studio and Lemonade. Claude Code
+  ran its tool loop over `/v1/messages` on all three; the 4B model's edits were
+  wrong (PARTIAL / NOT COMPLETED), which is the model, not the wire. So no
+  runtime drops to the generic row, and C3 may start (plan, Phase 3).
+- The exact working env, flags and config per CLI: report section 3.1.
+  `ollama launch`'s own env and files: section 4.
+- A 200 does not prove a route exists: LM Studio answers unknown routes with
+  HTTP 200 and an `error` body, and `OPTIONS` succeeds everywhere. A real route
+  answers a `{}` POST with 400 on all three runtimes.
+- Lemonade: identity from `GET /v1/health`, never `/api/version` (a made-up
+  Ollama version). `POST /v1/unload` without `model_name` unloads every model.
+- LM Studio: no version over HTTP (identity `GET /lmstudio-greeting`), no
+  local-weights marker in REST (so never `Local`), no delete route, a chat on
+  an unloaded model loads it with context 8192 (load explicitly).
+- llama-server: residency in `GET /models` `status.value`; tool support only in
+  `/props?model=`; unload is asynchronous; `DELETE /models?model=` (query
+  string, cache models only); listings and props carry absolute paths that must
+  not reach a browser.
+- Claude Code assumes a 1M-token window for an unknown model name.
+- Not measured (no GPU in the fence): 890M placement, tok/s against Ollama.
 
 ## A1 — seam + generic kind (backend)
 
@@ -294,6 +323,12 @@ as a gate run. Not run live.
 ## Final review
 
 ## Flagged for user
+
+Answered:
+
+- `local_runtimes` stays writable through the ordinary settings save, validated
+  at read, as the plan says (user, 2026-12-03). Do not strip it from
+  `patch_settings`/`save_settings`.
 
 - (A1) `local_runtimes` can be written by `patch_settings`/`save_settings`
   (the renderer and a paired browser), unlike `agent_api_custom_endpoints`,
