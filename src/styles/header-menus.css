@@ -237,8 +237,9 @@
 .ollama-status-dot.running { background-color: var(--success); }
 .ollama-status-dot.stopped { background-color: var(--text-muted); }
 
-/* Vibe runtime section + its inline status dot (used inside flowing text). */
-.ollama-vibe-section { margin-top: 14px; }
+/* The local-model CLIs list: a runtime row each, its Install beside the state. */
+.local-agent-clis { margin-top: 14px; }
+.local-agent-cli-state { display: inline-flex; align-items: center; gap: 8px; }
 
 /* Each agent is one `.settings-card` (see the settings design system) — it
    used to be a second, near-identical card with its own --bg-elevated surface
@@ -404,12 +405,6 @@
   margin: 4px 0;
   padding-left: var(--space-4);
   color: var(--text-secondary);
-}
-
-.ollama-vibe-section .ollama-status-dot {
-  display: inline-block;
-  vertical-align: middle;
-  margin-right: 6px;
 }
 
 .ollama-status-text {

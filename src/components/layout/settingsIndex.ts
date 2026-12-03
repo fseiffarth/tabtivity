@@ -210,7 +210,7 @@ const SEARCH_INDEX: Record<NavEntry, SearchPage> = {
     items: [
       { key: "ollama.autostartTitle" },
       { key: "ollama.autostartInSaver" },
-      { key: "ollama.vibeTitle" },
+      { key: "localClis.title" },
       { key: "ollama.storageTitle", open: true },
       { key: "ollama.modelLocationTitle", within: ["ollama.storageTitle"] },
     ],

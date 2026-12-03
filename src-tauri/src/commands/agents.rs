@@ -3,8 +3,8 @@
 //! open-source, and provider-agnostic terminal agents (Claude, Codex, Gemini,
 //! Kiro, Cline, Goose, Pi, and more).
 //!
-//! This mirrors the local-model install flow in `commands::ollama` (see
-//! `install_vibe`), but is registry-driven so the set of agents lives in one
+//! This mirrors the Ollama installer in `commands::ollama`, but is registry-driven
+//! so the set of agents lives in one
 //! table (`AGENTS`). Each spec carries the binary name, the official one-line
 //! install command, and any well-known user install locations to also check,
 //! since Tabtivity's inherited `PATH` may omit `~/.local/bin` / npm's global bin
@@ -431,8 +431,10 @@ fn list_agents_blocking() -> Vec<AgentInfo> {
 ///
 /// Every OS runs the installer into Tabtivity's own install home, never the
 /// user's (`services::agent_install`): the home is created, the installer gets
-/// its environment and a `PATH` with the home's launcher dirs first.
-fn installer_command(spec: &AgentSpec) -> Result<std::process::Command, String> {
+/// its environment and a `PATH` with the home's launcher dirs first. On Linux
+/// and macOS it runs in the install fence ([`into_install_fence`]), which
+/// refuses when there is none.
+fn installer_command(spec: &AgentSpec, tmp: &InstallTmp) -> Result<std::process::Command, String> {
     #[cfg(windows)]
     {
         let cmd_str = spec.install_cmd_windows.ok_or_else(|| {
@@ -454,8 +456,7 @@ fn installer_command(spec: &AgentSpec) -> Result<std::process::Command, String> 
             use std::os::windows::process::CommandExt;
             c.raw_arg(format!("/D /C {cmd_str} 2>&1"));
         }
-        into_install_home(&mut c, Some(spec))?;
-        Ok(c)
+        into_install_fence(c, Some(spec), tmp)
     }
     #[cfg(not(windows))]
     {
@@ -465,24 +466,18 @@ fn installer_command(spec: &AgentSpec) -> Result<std::process::Command, String> 
                 spec.docs
             ));
         }
-        let prelude = crate::services::agent_install::installer_prelude(spec.id, || installer_uv(spec));
         let mut c = crate::paths::command_no_window("sh");
-        c.arg("-c").arg(format!("{prelude}{} 2>&1", spec.install_cmd));
-        into_install_home(&mut c, Some(spec))?;
-        Ok(c)
+        c.arg("-c").arg(format!("{} 2>&1", installer_shell_line(spec)));
+        into_install_fence(c, Some(spec), tmp)
     }
 }
 
-/// The `uv` an installer would run first on [`agent_install_path`], and the
-/// version it reports (`None` inside when it prints none).
+/// The `sh` line of `spec`'s Unix installer: its own command behind
+/// `agent_install::installer_prelude`, which checks in the shell, inside the
+/// fence, what Tabtivity used to run from the install folder unfenced.
 #[cfg(not(windows))]
-fn installer_uv(spec: &AgentSpec) -> Option<Option<String>> {
-    let path = agent_install_path(Some(spec));
-    let uv = std::env::split_paths(&path).map(|dir| dir.join("uv")).find(|p| p.is_file())?;
-    let out = crate::paths::command_no_window(&uv).arg("--version").output().ok();
-    Some(out.and_then(|o| {
-        crate::services::agent_versions::parse_version(&String::from_utf8_lossy(&o.stdout))
-    }))
+fn installer_shell_line(spec: &AgentSpec) -> String {
+    format!("{}{}", crate::services::agent_install::installer_prelude(spec.id), spec.install_cmd)
 }
 
 /// What brings the installed `spec` up to date: its installer again, or, for a
@@ -496,18 +491,17 @@ fn installer_uv(spec: &AgentSpec) -> Option<Option<String>> {
 /// home's `HOME`/`LOCALAPPDATA` (Antigravity's `install.sh`/`install.ps1`).
 /// On Windows every Antigravity install used to land in the user's
 /// `%LOCALAPPDATA%\agy`, so Update was refused there every time.
-fn update_command(spec: &AgentSpec) -> Result<std::process::Command, String> {
+fn update_command(spec: &AgentSpec, tmp: &InstallTmp) -> Result<std::process::Command, String> {
     let Some(argv) = crate::services::agent_install::self_update_argv(spec.id) else {
-        return installer_command(spec);
+        return installer_command(spec, tmp);
     };
     let bin = resolve_spec_path(spec).ok_or_else(|| format!("{} is not installed.", spec.label))?;
     if !update_target_in(&bin, &crate::services::agent_install::install_root()) {
-        return installer_command(spec);
+        return installer_command(spec, tmp);
     }
     let mut c = crate::paths::command_no_window(&bin);
     c.args(argv).stdin(std::process::Stdio::null());
-    into_install_home(&mut c, Some(spec))?;
-    Ok(c)
+    into_install_fence(c, Some(spec), tmp)
 }
 
 /// Whether an update verb may run on `bin`: it lives (links resolved) in
@@ -517,39 +511,67 @@ fn update_target_in(bin: &std::path::Path, root: &std::path::Path) -> bool {
     real(bin).starts_with(real(root))
 }
 
-/// Point an installer at Tabtivity's own install home: create it, hand over
-/// its environment and [`agent_install_path`] (for `spec`'s installer, when
-/// one runs).
-fn into_install_home(c: &mut std::process::Command, spec: Option<&AgentSpec>) -> Result<(), String> {
-    let root = crate::services::agent_install::install_root();
+/// An installer run's temp dir, removed when it drops.
+use crate::services::install_fence::RunTmp as InstallTmp;
+
+/// Run `c` (an installer, an update verb or an uninstall) in Tabtivity's own
+/// install home, and in the install fence where there is one
+/// (`services::install_fence`): the home is created, the run gets its
+/// environment and [`agent_install_path`] (for `spec`'s installer, when one
+/// runs), and its temp dir is `tmp`. Linux and macOS without a working fence
+/// answer an error that starts with `INSTALL_FENCE_UNAVAILABLE`, so no
+/// installer ever runs unfenced there; Windows has no fence and runs it as
+/// before.
+fn into_install_fence(
+    c: std::process::Command,
+    spec: Option<&AgentSpec>,
+    tmp: &InstallTmp,
+) -> Result<std::process::Command, String> {
+    let state_dir = crate::storage::state_dir();
+    let root = crate::services::agent_install::install_root_in(&state_dir);
     std::fs::create_dir_all(&root).map_err(|e| format!("create {}: {e}", root.display()))?;
-    let env = crate::services::agent_install::install_env();
-    // The Windows `APPDATA` stand-in must exist: npm and PowerShell write
-    // into it without creating it first. `AppData\Local` too: `USERPROFILE`
-    // moves it, .NET answers "" for a missing one, and PowerShell's module
-    // cache then lands relative to the working directory.
-    if let Some((_, appdata)) = env.iter().find(|(k, _)| k == "APPDATA") {
-        std::fs::create_dir_all(appdata).map_err(|e| format!("create {appdata}: {e}"))?;
-        let local = root.join("AppData").join("Local");
-        std::fs::create_dir_all(&local).map_err(|e| format!("create {}: {e}", local.display()))?;
+    #[allow(unused_mut)]
+    let mut c = c;
+    // Windows has no fence: the environment goes on the command itself.
+    #[cfg(windows)]
+    {
+        let env = crate::services::agent_install::install_env();
+        // The Windows `APPDATA` stand-in must exist: npm and PowerShell write
+        // into it without creating it first. `AppData\Local` too: `USERPROFILE`
+        // moves it, .NET answers "" for a missing one, and PowerShell's module
+        // cache then lands relative to the working directory.
+        if let Some((_, appdata)) = env.iter().find(|(k, _)| k == "APPDATA") {
+            std::fs::create_dir_all(appdata).map_err(|e| format!("create {appdata}: {e}"))?;
+            let local = root.join("AppData").join("Local");
+            std::fs::create_dir_all(&local).map_err(|e| format!("create {}: {e}", local.display()))?;
+        }
+        c.envs(env);
+        c.env("PATH", agent_install_path(spec));
+        // Never the directory Tabtivity was started from (`src-tauri` in dev).
+        c.current_dir(&root);
     }
-    c.envs(env);
-    c.env("PATH", agent_install_path(spec));
-    // Never the directory Tabtivity was started from (`src-tauri` in dev).
-    c.current_dir(&root);
-    Ok(())
+    let run = crate::services::install_fence::InstallRun::new(
+        &state_dir,
+        &crate::paths::home_dir(),
+        tmp,
+        agent_install_path(spec),
+    );
+    crate::services::install_fence::wrap(c, &run)
 }
 
 /// PATH for an installer: the install home's launcher dirs first, so a
 /// second installer of the same vendor finds the first's tools there. For
 /// `spec`'s installer, without the dirs of a host copy it would mistake for
-/// its own (`agent_install::installer_path_dirs`).
+/// its own (`agent_install::installer_path_dirs`). Never the `agent_bin` shim
+/// dir: a shim would start a CLI in a nested agent fence.
 fn agent_install_path(spec: Option<&AgentSpec>) -> std::ffi::OsString {
     let state_dir = crate::storage::state_dir();
     let mut dirs = crate::services::agent_install::bin_dirs_in(&state_dir);
     if let Some(path) = crate::paths::effective_path() {
         dirs.extend(std::env::split_paths(&path));
     }
+    let shims = crate::services::agent_bin::bin_dir();
+    dirs.retain(|dir| *dir != shims);
     if let Some(spec) = spec {
         let root = crate::services::agent_install::install_root_in(&state_dir);
         dirs = crate::services::agent_install::installer_path_dirs(spec.id, spec.bin, &root, dirs);
@@ -603,6 +625,91 @@ pub async fn update_agent(ctx: Ctx, id: String) -> Result<String, String> {
     running.run(move || run_installer(ctx, spec, update_command)).await
 }
 
+/// The line that runs `id`'s install, update (`action` unset or `"install"`) or
+/// npm removal (`"remove"`) in a visible root terminal tab: the install home's
+/// environment on the command line, the install home as its directory, the
+/// same script the headless run would give the fence. The way out when the
+/// install fence cannot start (`INSTALL_FENCE_UNAVAILABLE`): the tab runs with
+/// the user's rights, in view, where they answer its prompts. Update goes
+/// through the CLI's own verb where its installer cannot update
+/// ([`update_command`]).
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub fn agent_install_terminal_command(id: String, action: Option<String>) -> Result<String, String> {
+    let spec = find_spec(&id).ok_or_else(|| format!("unknown agent: {id}"))?;
+    server_installs_are_the_helpers(spec.id)?;
+    let state_dir = crate::storage::state_dir();
+    let root = crate::services::agent_install::install_root_in(&state_dir);
+    let env = crate::services::agent_install::install_env_in(&state_dir);
+    let path = agent_install_path(Some(spec)).to_string_lossy().into_owned();
+    let script = if action.as_deref() == Some("remove") {
+        let pkg = npm_package_from_cmd(manual_install_cmd(spec))
+            .ok_or_else(|| format!("{} was not installed with npm: there is nothing to remove this way.", spec.label))?;
+        format!("npm uninstall -g {pkg}")
+    } else {
+        terminal_install_script(spec, &root)?
+    };
+    let kind = if cfg!(windows) { windows_shell_kind(&script) } else { "bash" };
+    Ok(terminal_line_for(cfg!(windows), kind, &env, &path, &root, &script))
+}
+
+/// What a terminal tab runs to install or update `spec`.
+fn terminal_install_script(spec: &AgentSpec, root: &std::path::Path) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        let _ = root;
+        spec.install_cmd_windows
+            .map(str::to_string)
+            .ok_or_else(|| format!("{} has no one-line Windows installer. See {}.", spec.label, spec.docs))
+    }
+    #[cfg(not(windows))]
+    {
+        let quote = crate::services::ssh_exec::shell_quote;
+        if let (Some(argv), Some(bin)) = (crate::services::agent_install::self_update_argv(spec.id), resolve_spec_path(spec)) {
+            if update_target_in(&bin, root) {
+                return Ok(format!("{} {}", quote(&bin.to_string_lossy()), argv.join(" ")));
+            }
+        }
+        Ok(installer_shell_line(spec))
+    }
+}
+
+/// A shell line that runs `script` as an install into `root`, with `env`
+/// (the install home's variables) and `path` set for it alone. POSIX: `mkdir
+/// -p`, `cd`, then `env K='v' … sh -c '<script>'`; Windows: PowerShell
+/// (`kind` `"powershell"`) assigns `$env:` variables, else `cmd` `set`s them.
+fn terminal_line_for(
+    windows: bool,
+    kind: &str,
+    env: &[(String, String)],
+    path: &str,
+    root: &std::path::Path,
+    script: &str,
+) -> String {
+    let root = root.to_string_lossy();
+    let vars = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).chain(std::iter::once(("PATH", path)));
+    if !windows {
+        let quote = crate::services::ssh_exec::shell_quote;
+        let assigns: Vec<String> = vars.map(|(k, v)| format!("{k}={}", quote(v))).collect();
+        return format!(
+            "mkdir -p {root} && cd {root} && env {} sh -c {}",
+            assigns.join(" "),
+            quote(script),
+            root = quote(&root),
+        );
+    }
+    if kind == "powershell" {
+        let quote = |v: &str| format!("'{}'", v.replace('\'', "''"));
+        let assigns: Vec<String> = vars.map(|(k, v)| format!("$env:{k} = {}", quote(v))).collect();
+        return format!(
+            "New-Item -ItemType Directory -Force -Path {root} | Out-Null; Set-Location {root}; {}; {script}",
+            assigns.join("; "),
+            root = quote(&root),
+        );
+    }
+    let assigns: Vec<String> = vars.map(|(k, v)| format!("set \"{k}={v}\"")).collect();
+    format!("mkdir \"{root}\" 2>nul & cd /d \"{root}\" && {} && {script}", assigns.join(" && "))
+}
+
 /// Get Codex's package down before its installer runs, whose own download gives
 /// up on a slow line (`services::codex_package`). Only a head start: when it
 /// fails, the installer still has its own download.
@@ -641,11 +748,13 @@ fn server_installs_are_the_helpers(id: &str) -> Result<(), String> {
 fn run_installer(
     ctx: CoreCtx,
     spec: &'static AgentSpec,
-    command: fn(&AgentSpec) -> Result<std::process::Command, String>,
+    command: fn(&AgentSpec, &InstallTmp) -> Result<std::process::Command, String>,
 ) -> Result<String, String> {
     use std::io::{BufRead, BufReader};
 
     server_installs_are_the_helpers(spec.id)?;
+    // The run's temp dir, gone when this function returns, whichever way.
+    let tmp = InstallTmp::create(&crate::services::agent_install::install_root())?;
 
     let id_owned = spec.id.to_string();
     let emit = move |line: &str| {
@@ -659,7 +768,7 @@ fn run_installer(
     let mut lines: Vec<String> = Vec::new();
     let mut retried_npm_reify = false;
     let status = loop {
-        let mut child = command(spec)?
+        let mut child = command(spec, &tmp)?
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()
@@ -822,7 +931,7 @@ fn should_retry_npm_install(spec: &AgentSpec, output: &str) -> bool {
 /// otherwise mean the user's prefix, missing the copy that was found.
 fn npm_uninstall_command(
     pkg: &str,
-    in_install_home: bool,
+    tmp: Option<&InstallTmp>,
 ) -> Result<std::process::Command, String> {
     #[cfg(windows)]
     let mut c = {
@@ -832,15 +941,16 @@ fn npm_uninstall_command(
         c
     };
     #[cfg(not(windows))]
-    let mut c = {
+    let c = {
         let mut c = crate::paths::command_no_window("sh");
         c.arg("-c").arg(format!("npm uninstall -g {pkg} 2>&1"));
         c
     };
-    if in_install_home {
-        into_install_home(&mut c, None)?;
+    match tmp {
+        // A copy in the install home: removed from there, in the fence.
+        Some(tmp) => into_install_fence(c, None, tmp),
+        None => Ok(c),
     }
-    Ok(c)
 }
 
 /// Remove an installed agent CLI so it can be cleanly reinstalled — the
@@ -879,7 +989,12 @@ fn uninstall_agent_blocking(spec: &'static AgentSpec) -> Result<String, String> 
             return Ok(format!("{} is not installed.", spec.label));
         };
         let in_install_home = crate::services::agent_install::owns_path(&found);
-        let out = run_capture(npm_uninstall_command(pkg, in_install_home)?).map_err(|e| {
+        let tmp = if in_install_home {
+            Some(InstallTmp::create(&crate::services::agent_install::install_root())?)
+        } else {
+            None
+        };
+        let out = run_capture(npm_uninstall_command(pkg, tmp.as_ref())?).map_err(|e| {
             if is_permission_error(&e) {
                 format!(
                     "Permission denied — this machine's npm global directory needs \
@@ -2812,6 +2927,100 @@ mod tests {
         }
     }
 
+    /// The text of the `fn` whose signature starts with `head`, up to its
+    /// closing brace at column 0.
+    fn fn_body<'a>(src: &'a str, head: &str) -> &'a str {
+        let start = src.find(head).unwrap_or_else(|| panic!("{head} not found"));
+        let end = src[start..].find("\n}\n").map_or(src.len(), |e| start + e);
+        &src[start..end]
+    }
+
+    /// No installer, update verb or removal of a copy in the install home
+    /// runs unfenced: each builder hands its `Command` to `into_install_fence`
+    /// and spawns nothing itself, and `run_installer` spawns only what a
+    /// builder returned. A source scan, since a real vendor installer must
+    /// never run in a test (`services::install_fence` has the process tests).
+    #[test]
+    fn every_command_run_installer_spawns_comes_from_into_install_fence() {
+        let this = include_str!("agents.rs");
+        let production = &this[..this.find("#[cfg(test)]").unwrap()];
+        for head in [
+            "fn installer_command(",
+            "fn update_command(",
+            "fn npm_uninstall_command(",
+        ] {
+            let body = fn_body(production, head);
+            assert!(body.contains("into_install_fence("), "{head} must wrap its command in the fence");
+            for spawn in [".spawn()", ".output()", ".status()"] {
+                assert!(!body.contains(spawn), "{head} must only build a command, not run it ({spawn})");
+            }
+        }
+        // `update_command`'s verb is the one command it builds itself.
+        let update = fn_body(production, "fn update_command(");
+        assert_eq!(update.matches("command_no_window(").count(), 1);
+        assert!(update.find("command_no_window(").unwrap() < update.rfind("into_install_fence(").unwrap());
+
+        let run = fn_body(production, "fn run_installer(");
+        assert_eq!(run.matches(".spawn()").count(), 1, "one spawn, of the builder's command");
+        assert!(run.contains("command(spec, &tmp)?"), "the spawned command is the builder's");
+        for own in ["command_no_window(", "Command::new(", "tokio::process"] {
+            assert!(!run.contains(own), "run_installer must not build a command itself ({own})");
+        }
+        assert!(!production.contains("fn into_install_home"), "the unfenced helper is gone");
+    }
+
+    /// An agent CLI's installer script (the registry's one-line command) is
+    /// spawned in this module only: no other `commands/` module builds a shell
+    /// from it or from a vendor install script. Ollama's own install and
+    /// upgrade (`commands/ollama`) are the documented exception: a root-owned
+    /// system service, not an agent CLI, installed from a terminal tab.
+    #[test]
+    fn no_other_command_module_runs_an_installer_script() {
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                let name = entry.file_name().to_string_lossy().to_string();
+                if path.is_dir() {
+                    if name != "tests" && name != "ollama" {
+                        walk(&path, out);
+                    }
+                } else if name.ends_with(".rs") && name != "tests.rs" && name != "ollama.rs" && name != "agents.rs" {
+                    out.push(path);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("commands"), &mut files);
+        assert!(files.len() > 40, "the scan must see the commands modules");
+        let needles = [
+            "install_cmd",
+            "installer_shell_line",
+            "manual_install_cmd(",
+            "| bash",
+            "| sh\"",
+            "| iex",
+            "install.sh",
+            "install.ps1",
+        ];
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap();
+            let production = &text[..text.find("#[cfg(test)]").unwrap_or(text.len())];
+            for (n, line) in production.lines().enumerate() {
+                if line.trim_start().starts_with("//") {
+                    continue;
+                }
+                for needle in needles {
+                    assert!(
+                        !line.contains(needle),
+                        "{}:{} runs or names an installer script ({needle}); agent installers are spawned only by commands/agents.rs through the install fence",
+                        file.display(),
+                        n + 1
+                    );
+                }
+            }
+        }
+    }
+
     /// The daily release check's switch: absent is on, only an explicit false
     /// is off, an unreadable file is off, and an old `agent_limit_auto_handoff`
     /// beside it changes nothing.
@@ -2894,6 +3103,32 @@ mod tests {
         assert_eq!(spec_path_in_homes(spec, &homes, &|p| lookup.exists(p)), Some(path));
         let other = find_spec("codex").unwrap();
         assert_eq!(spec_path_in_homes(other, &homes, &|p| lookup.exists(p)), None);
+    }
+
+    /// Vibe is detected by the registry like every CLI, with no probe of its
+    /// own (`vibe_is_installed` is gone): the user's own `~/.local/bin/vibe`,
+    /// which the vendor script and `uv tool install` write, still counts, and
+    /// so does a copy in Tabtivity's install home. Its install location is the
+    /// first of the two homes the registry reads.
+    #[test]
+    fn a_vibe_in_the_users_own_local_bin_is_still_found_by_the_registry() {
+        let spec = find_spec("vibe").expect("vibe in registry");
+        assert!(spec.extra_paths.contains(&".local/bin/vibe"));
+        let install = tempfile::tempdir().unwrap();
+        let user = tempfile::tempdir().unwrap();
+        let vibe = user.path().join(".local").join("bin").join("vibe");
+        std::fs::create_dir_all(vibe.parent().unwrap()).unwrap();
+        std::fs::write(&vibe, "").unwrap();
+        let lookup = crate::paths::PathLookup::current();
+        let homes = [install.path().to_path_buf(), user.path().to_path_buf()];
+        assert_eq!(spec_path_in_homes(spec, &homes, &|p| lookup.exists(p)), Some(vibe));
+        // A copy in the install home wins over the user's.
+        let own = install.path().join(".local").join("bin").join("vibe");
+        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+        std::fs::write(&own, "").unwrap();
+        // A fresh lookup: the first one remembers that the install home had none.
+        let lookup = crate::paths::PathLookup::current();
+        assert_eq!(spec_path_in_homes(spec, &homes, &|p| lookup.exists(p)), Some(own));
     }
 
     #[test]
@@ -3266,6 +3501,44 @@ mod tests {
         assert!(compared > 0, "no npm-installed agent has an update source");
     }
 
+    #[cfg(not(windows))]
+    #[test]
+    fn the_terminal_line_carries_the_install_homes_environment_and_the_script() {
+        let root = std::path::Path::new("/state/agents/install");
+        let env = vec![("HOME".to_string(), "/state/agents/install".to_string())];
+        let line = terminal_line_for(false, "bash", &env, "/a b:/usr/bin", root, "curl x | sh");
+        assert_eq!(
+            line,
+            "mkdir -p '/state/agents/install' && cd '/state/agents/install' && env \
+             HOME='/state/agents/install' PATH='/a b:/usr/bin' sh -c 'curl x | sh'"
+        );
+        // A quote in the script stays inside it.
+        assert!(terminal_line_for(false, "bash", &env, "/p", root, "echo 'hi'").ends_with(r#"sh -c 'echo '\''hi'\'''"#));
+    }
+
+    #[test]
+    fn the_windows_terminal_lines_set_the_variables_for_their_shell() {
+        let root = std::path::Path::new(r"C:\state\install");
+        let env = vec![("HOME".to_string(), r"C:\state\install".to_string())];
+        let ps = terminal_line_for(true, "powershell", &env, "C:\\p", root, "irm x | iex");
+        assert!(ps.contains(r"$env:HOME = 'C:\state\install'; $env:PATH = 'C:\p'; irm x | iex"), "{ps}");
+        let cmd = terminal_line_for(true, "default", &env, "C:\\p", root, "npm install -g y");
+        assert!(cmd.contains(r#"set "HOME=C:\state\install" && set "PATH=C:\p" && npm install -g y"#), "{cmd}");
+    }
+
+    #[test]
+    fn the_terminal_command_is_the_headless_installer_line_for_the_install_home() {
+        let line = agent_install_terminal_command("claude".to_string(), None).unwrap();
+        let root = crate::services::agent_install::install_root();
+        assert!(line.contains(&*root.to_string_lossy()), "{line}");
+        assert!(line.contains(find_spec("claude").unwrap().install_cmd.split(' ').next().unwrap()), "{line}");
+        assert!(agent_install_terminal_command("nope".to_string(), None).is_err());
+        // Only an npm install has a removal to run this way.
+        assert!(agent_install_terminal_command("claude".to_string(), Some("remove".to_string())).is_err());
+        let gemini = agent_install_terminal_command("gemini".to_string(), Some("remove".to_string())).unwrap();
+        assert!(gemini.contains("npm uninstall -g @google/gemini-cli"), "{gemini}");
+    }
+
     #[cfg(windows)]
     #[test]
     fn windows_installer_command_picks_interpreter_per_command() {
@@ -3274,19 +3547,20 @@ mod tests {
         let stem = |c: std::process::Command| {
             std::path::Path::new(c.get_program()).file_stem().unwrap().to_string_lossy().to_ascii_lowercase()
         };
+        let tmp = InstallTmp::create(&crate::services::agent_install::install_root()).unwrap();
         let claude = find_spec("claude").unwrap(); // irm | iex
-        assert_eq!(stem(installer_command(claude).unwrap()), "powershell");
+        assert_eq!(stem(installer_command(claude, &tmp).unwrap()), "powershell");
         let gemini = find_spec("gemini").unwrap(); // npm install -g …
-        assert_eq!(stem(installer_command(gemini).unwrap()), "cmd");
+        assert_eq!(stem(installer_command(gemini, &tmp).unwrap()), "cmd");
         let vibe = find_spec("vibe").unwrap(); // uv's irm | iex, then uv
-        assert_eq!(stem(installer_command(vibe).unwrap()), "powershell");
+        assert_eq!(stem(installer_command(vibe, &tmp).unwrap()), "powershell");
         // Picked from the registry, so a CLI that gains a Windows installer
         // later doesn't leave this pointing at one that has one.
         let none = AGENTS
             .iter()
             .find(|a| a.install_cmd_windows.is_none())
             .expect("some CLI has no one-line Windows installer");
-        assert!(installer_command(none).is_err());
+        assert!(installer_command(none, &tmp).is_err());
     }
 
     #[test]
@@ -3311,8 +3585,9 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_installer_has_the_local_appdata_folder_its_profile_moves() {
-        let c = installer_command(find_spec("claude").unwrap()).unwrap();
         let root = crate::services::agent_install::install_root();
+        let tmp = InstallTmp::create(&root).unwrap();
+        let c = installer_command(find_spec("claude").unwrap(), &tmp).unwrap();
         assert!(root.join("AppData").join("Local").is_dir());
         assert_eq!(c.get_current_dir(), Some(root.as_path()));
     }

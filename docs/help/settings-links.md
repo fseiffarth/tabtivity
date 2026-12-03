@@ -102,7 +102,7 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | ollama | Ollama Models | tabtivity://settings/ollama |
 | ollama | Load on Tabtivity start | tabtivity://settings/ollama/ollama.autostartTitle |
 | ollama | Load even in Energy Saver mode | tabtivity://settings/ollama/ollama.autostartInSaver |
-| ollama | Local model runtime (Vibe) | tabtivity://settings/ollama/ollama.vibeTitle |
+| ollama | Local-model CLIs | tabtivity://settings/ollama/localClis.title |
 | ollama | Storage | tabtivity://settings/ollama/ollama.storageTitle |
 | ollama | Model download location | tabtivity://settings/ollama/ollama.modelLocationTitle |
 | pdfMarkup | PDF markup | tabtivity://settings/pdfMarkup |

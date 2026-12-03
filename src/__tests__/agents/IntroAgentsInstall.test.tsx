@@ -24,6 +24,7 @@ vi.mock("../../stores/rootOverlay", async (orig) => ({
 
 import { AgentsPage } from "../../components/layout/intro/AgentsPage";
 import { useSettingsStore } from "../../stores/settings";
+import { INSTALL_FENCE_UNAVAILABLE } from "../../lib/agents/agentFence";
 import { ELSEWHERE_POLL_MS, resetInstallRuns } from "../../stores/installRuns";
 import type { Settings } from "../../types";
 
@@ -144,6 +145,27 @@ describe("intro Agents page install", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Run with sudo" }));
     expect(runInstallInTab).toHaveBeenCalledWith("Install Codex", "sudo npm install -g @openai/codex", "bash");
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers only the terminal tab, never the plain commands, when the install sandbox cannot start", async () => {
+    backend({
+      install_agent: () => {
+        throw `${INSTALL_FENCE_UNAVAILABLE} Install sandbox: bubblewrap is unavailable, so nothing was installed.`;
+      },
+      agent_install_terminal_command: () => "env HOME='/r' sh -c 'npm install -g @openai/codex'",
+    });
+    const onClose = mount();
+    fireEvent.click(await installButton());
+    expect(await screen.findByText("Install sandbox: bubblewrap is unavailable, so nothing was installed.")).toBeTruthy();
+    // The unfenced fallbacks of an ordinary failure are not offered.
+    expect(screen.queryByRole("button", { name: "Run with sudo" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Run in terminal" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Run in a terminal tab" }));
+    await waitFor(() =>
+      expect(runInstallInTab).toHaveBeenCalledWith("Install Codex", "env HOME='/r' sh -c 'npm install -g @openai/codex'", "bash"),
+    );
+    expect(invokeMock).toHaveBeenCalledWith("agent_install_terminal_command", { id: "codex", action: null });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 

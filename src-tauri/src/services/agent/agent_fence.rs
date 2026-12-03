@@ -1160,7 +1160,7 @@ fn add_install_mount(mounts: &mut Vec<BindMount>, state_dir: &Path) {
 /// Both Cargo credential spellings, including an explicit CARGO_HOME and
 /// canonical aliases. Read-only toolchain mounts must not disclose tokens.
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
-fn cargo_credential_paths(home: &Path, cargo_home: Option<&Path>, cwd: &Path, allow_credentials: bool) -> Vec<String> {
+pub(crate) fn cargo_credential_paths(home: &Path, cargo_home: Option<&Path>, cwd: &Path, allow_credentials: bool) -> Vec<String> {
     if allow_credentials {
         return Vec::new();
     }
@@ -1190,7 +1190,7 @@ fn hidden_cargo_credentials(opts: &PtyOptions) -> Vec<String> {
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn mask_cargo_credentials(args: &mut Vec<String>, hidden: Vec<String>) {
+pub(crate) fn mask_cargo_credentials(args: &mut Vec<String>, hidden: Vec<String>) {
     let separator = args.iter().position(|arg| arg == "--").unwrap();
     let masks = hidden.into_iter()
         .filter(|p| Path::new(p).is_file())
@@ -1372,13 +1372,18 @@ pub(crate) fn launcher_step(
 /// never becomes the next agent's filter. Fails closed.
 #[cfg(target_os = "linux")]
 fn write_keyring_filter() -> Result<PathBuf, String> {
+    write_keyring_filter_in(&storage::state_dir())
+}
+
+/// [`write_keyring_filter`] in `dir` (the install fence's tests use a temp one).
+#[cfg(target_os = "linux")]
+pub(crate) fn write_keyring_filter_in(dir: &Path) -> Result<PathBuf, String> {
     use std::io::Write as _;
     let prog = keyring_seccomp_filter()
         .ok_or_else(|| "Agent sandbox: no keyring filter for this CPU architecture".to_string())?;
-    let dir = storage::state_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Agent sandbox: {e}"))?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("Agent sandbox: {e}"))?;
     let path = dir.join("agent-fence-seccomp.bpf");
-    let mut tmp = tempfile::NamedTempFile::new_in(&dir).map_err(|e| format!("Agent sandbox: keyring filter: {e}"))?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| format!("Agent sandbox: keyring filter: {e}"))?;
     tmp.write_all(&prog).map_err(|e| format!("Agent sandbox: keyring filter: {e}"))?;
     tmp.persist(&path).map_err(|e| format!("Agent sandbox: keyring filter: {e}"))?;
     Ok(path)
@@ -1514,7 +1519,15 @@ fn splice_before_command(args: &mut Vec<String>, items: Vec<String>) {
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn mask_private_state(args: &mut Vec<String>, state_dir: &Path, mounts: &[BindMount]) {
+pub(crate) fn mask_private_state(args: &mut Vec<String>, state_dir: &Path, mounts: &[BindMount]) {
+    mask_state(args, state_dir, mounts, true);
+}
+
+/// [`mask_private_state`] with `logs` choosing whether the app's diagnostic
+/// logs show through the mask. The install fence shows none: its one view of
+/// the state dir is the install root (`install_fence`).
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn mask_state(args: &mut Vec<String>, state_dir: &Path, mounts: &[BindMount], logs: bool) {
     let mut mask = Vec::new();
     for path in private_state_paths(state_dir) {
         if path.is_dir() { mask.extend(["--tmpfs".into(), path.to_string_lossy().into_owned()]); }
@@ -1526,7 +1539,7 @@ fn mask_private_state(args: &mut Vec<String>, state_dir: &Path, mounts: &[BindMo
     for m in mounts.iter().filter(|m| Path::new(&m.dst).starts_with(state_dir)) {
         mask.extend([if m.read_only { "--ro-bind" } else { "--bind" }.into(), m.src.clone(), m.dst.clone()]);
     }
-    for log in diagnostic_logs(state_dir) {
+    for log in diagnostic_logs(state_dir).into_iter().filter(|_| logs) {
         let log = log.to_string_lossy().into_owned();
         mask.extend(["--ro-bind".into(), log.clone(), log]);
     }
@@ -2244,7 +2257,7 @@ pub(crate) fn add_canonical_spellings(inputs: &mut SeatbeltInputs, read_link: &d
 
 /// The target of the symlink at `path`, for [`add_canonical_spellings`].
 #[cfg(any(target_os = "macos", all(test, unix)))]
-fn seatbelt_read_link(path: &str) -> Option<String> {
+pub(crate) fn seatbelt_read_link(path: &str) -> Option<String> {
     std::fs::read_link(path).ok().map(|target| target.to_string_lossy().into_owned())
 }
 
@@ -2507,7 +2520,7 @@ fn seatbelt_git_guard(inputs: &mut SeatbeltInputs, guard: crate::services::git_g
 /// the user's `$TMPDIR` itself — that is hidden ([`seatbelt_user_tmp_hidden`]),
 /// as Linux shows a fenced agent an empty `/tmp` (2442n).
 #[cfg(any(target_os = "macos", test))]
-fn seatbelt_temp_dirs(tmpdir: Option<String>) -> Vec<String> {
+pub(crate) fn seatbelt_temp_dirs(tmpdir: Option<String>) -> Vec<String> {
     let mut dirs: Vec<String> = ["/private/tmp", "/tmp"].into_iter().map(str::to_string).collect();
     dirs.extend(tmpdir.as_deref().and_then(darwin_user_cache_dir));
     dirs
@@ -2517,7 +2530,7 @@ fn seatbelt_temp_dirs(tmpdir: Option<String>) -> Vec<String> {
 /// the user's temp files live there. The scope's private temp dir inside it is
 /// allowed again after the hidden denials.
 #[cfg(any(target_os = "macos", test))]
-fn seatbelt_user_tmp_hidden(tmpdir: Option<&str>) -> Vec<String> {
+pub(crate) fn seatbelt_user_tmp_hidden(tmpdir: Option<&str>) -> Vec<String> {
     tmpdir
         .filter(|t| t.starts_with('/') && trim_sbpl_path(t) != "/")
         .map(|t| trim_sbpl_path(t).to_string())

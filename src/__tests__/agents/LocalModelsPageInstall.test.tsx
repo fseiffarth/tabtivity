@@ -1,8 +1,10 @@
 /**
  * The intro's Local models page installs in place where Settings' one-click
- * path needs no password — Vibe always, Ollama on Windows — with a live log
+ * path needs no password — every runner CLI through the Manage CLIs installer
+ * (its row in the local-model CLIs list), Ollama on Windows — with a live log
  * and a re-detect, keeps the terminal for Ollama's sudo script on
- * Linux/macOS, and says why Download is disabled.
+ * Linux/macOS, offers the terminal tab when the install sandbox cannot start,
+ * and says why Download is disabled.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -20,23 +22,39 @@ vi.mock("../../lib/installCommand", async (orig) => ({
 import { LocalModelsPage } from "../../components/layout/intro/LocalModelsPage";
 import { resetOllamaStatusPoller } from "../../lib/ollamaStatus";
 import { ELSEWHERE_POLL_MS, resetInstallRuns } from "../../stores/installRuns";
+import { INSTALL_FENCE_UNAVAILABLE } from "../../lib/agents/agentFence";
 
 const invokeMock = vi.mocked(invoke);
 const listenMock = vi.mocked(listen);
 type Handler = () => unknown;
 let progress: (line: string) => void = () => {};
+/** The agent installer's lines carry the CLI they belong to. */
+const AGENT_ID = "vibe";
+
+/** The local-model CLIs: the driver rows of `list_local_drivers`, plus Vibe's own. */
+const DRIVERS = ["opencode", "pi", "claude", "codex", "droid", "openclaw", "cline"].map((id) => ({
+  id,
+  label: id === "opencode" ? "OpenCode" : id,
+  available: false,
+  needs_tools_unsupported: false,
+  heavy_harness: false,
+}));
+/** `list_agents` rows for every local-model CLI; `installed` ids are the ones found. */
+let installedIds: string[] = [];
+const registry = () =>
+  [...DRIVERS.map((d) => d.id), "vibe"].map((id) => ({ id, installed: installedIds.includes(id), shell_kind: "bash" }));
 
 function backend(extra: Record<string, Handler>) {
   const handlers: Record<string, Handler> = {
     ollama_is_installed: () => false,
     ollama_install_strategy: () => ({ os: "linux", command: "curl ollama | sh", auto: true, download_url: "" }),
-    vibe_is_installed: () => false,
-    vibe_install_strategy: () => ({ os: "linux", command: "curl vibe | bash" }),
+    list_agents: () => registry(),
     machine_load_snapshot: () => ({ mem_total_bytes: 16e9 }),
     gpu_memory_snapshot: () => [],
     ollama_status: () => "stopped",
     list_ollama_models_detailed: () => [],
-    list_local_drivers: () => [],
+    list_local_drivers: () => DRIVERS,
+    agent_is_installed: () => false,
     ...extra,
   };
   invokeMock.mockImplementation(async (cmd: string) => {
@@ -47,9 +65,10 @@ function backend(extra: Record<string, Handler>) {
 }
 
 beforeEach(() => {
+  installedIds = [];
   resetOllamaStatusPoller();
   listenMock.mockImplementation(async (_event, handler) => {
-    progress = (line) => (handler as (e: { payload: { line: string } }) => void)({ payload: { line } });
+    progress = (line) => (handler as (e: { payload: { id: string; line: string } }) => void)({ payload: { id: AGENT_ID, line } });
     return () => {};
   });
 });
@@ -65,90 +84,97 @@ afterEach(() => {
 });
 
 describe("LocalModelsPage installs", () => {
-  it("installs Vibe in place with a live log, then re-detects and stays open", async () => {
-    let vibe = false;
+  it("lists every local-model CLI with Mistral Vibe as one row among them", async () => {
+    installedIds = ["opencode"];
+    backend({});
+    render(<LocalModelsPage onClose={() => {}} />);
+    const vibe = await screen.findByRole("button", { name: "Install Mistral Vibe" });
+    expect(vibe).toBeTruthy();
+    for (const id of ["pi", "claude", "codex", "droid", "openclaw", "cline"]) {
+      expect(screen.getByRole("button", { name: `Install ${id}` })).toBeTruthy();
+    }
+    // An installed one has no button; the runners line names it.
+    expect(screen.queryByRole("button", { name: "Install OpenCode" })).toBeNull();
+    expect(screen.getByText("Runners available: OpenCode")).toBeTruthy();
+  });
+
+  it("installs a CLI through install_agent with a live log, then re-detects and stays open", async () => {
     let finish: () => void = () => {};
     backend({
-      vibe_is_installed: () => vibe,
-      install_vibe: () =>
+      agent_is_installed: () => installedIds.includes("vibe"),
+      install_agent: () =>
         new Promise<string>((r) => {
           finish = () => {
-            vibe = true;
+            installedIds = ["vibe"];
             r("ok");
           };
         }),
     });
     const onClose = vi.fn();
     render(<LocalModelsPage onClose={onClose} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Install Vibe" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Install Mistral Vibe" }));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("install_agent", { id: "vibe" }));
     const busy = await screen.findByRole("button", { name: "Installing…" });
     expect((busy as HTMLButtonElement).disabled).toBe(true);
     await waitFor(() => expect(listenMock).toHaveBeenCalled());
     progress("Downloading uv");
     expect((await screen.findByRole("log")).textContent).toContain("Downloading uv");
     finish();
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Install Vibe" })).toBeNull());
-    expect(screen.queryByRole("log")).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Install Mistral Vibe" })).toBeNull());
     expect(runInstallInTab).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("re-detects a Vibe install that ends after the page was left and opened again", async () => {
-    let vibe = false;
-    let finish: () => void = () => {};
-    backend({
-      vibe_is_installed: () => vibe,
-      install_vibe: () =>
-        new Promise<string>((r) => {
-          finish = () => {
-            vibe = true;
-            r("ok");
-          };
-        }),
-    });
-    render(<LocalModelsPage onClose={() => {}} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Install Vibe" }));
-    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("install_vibe", undefined));
-    cleanup();
-
-    render(<LocalModelsPage onClose={() => {}} />);
-    const busy = await screen.findByRole("button", { name: "Installing…" });
-    expect((busy as HTMLButtonElement).disabled).toBe(true);
-    finish();
-    await waitFor(() => expect(screen.queryByRole("button", { name: /Install Vibe|Installing…/ })).toBeNull());
-    expect(invokeMock.mock.calls.filter(([cmd]) => cmd === "install_vibe")).toHaveLength(1);
-  });
-
   it("waits on another run's lock without offering the terminal", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    let vibe = false;
     backend({
-      vibe_is_installed: () => vibe,
-      install_vibe: () => {
-        throw "Vibe is already being installed or updated. Wait for that run to finish.";
+      agent_is_installed: () => installedIds.includes("vibe"),
+      install_agent: () => {
+        throw "Mistral is already being installed or updated. Wait for that run to finish.";
       },
     });
     render(<LocalModelsPage onClose={() => {}} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Install Vibe" }));
-    await screen.findByText("Already being installed by another run. This page updates once it is there.");
-    expect(screen.queryByRole("button", { name: "Run in terminal" })).toBeNull();
-    expect(screen.queryByRole("alert")).toBeNull();
-    vibe = true;
+    fireEvent.click(await screen.findByRole("button", { name: "Install Mistral Vibe" }));
+    await vi.waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.queryByRole("button", { name: "Run in a terminal tab" })).toBeNull();
+    installedIds = ["vibe"];
     await vi.advanceTimersByTimeAsync(ELSEWHERE_POLL_MS);
-    await waitFor(() => expect(screen.queryByRole("button", { name: /Install Vibe|Installing…/ })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Install Mistral Vibe|Installing…/ })).toBeNull());
   });
 
-  it("offers the terminal after a failed Vibe install", async () => {
+  it("shows an ordinary failure as it is, with no terminal button", async () => {
     backend({
-      install_vibe: () => {
+      install_agent: () => {
         throw "uv: network unreachable";
       },
     });
+    render(<LocalModelsPage onClose={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Install Mistral Vibe" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("uv: network unreachable");
+    expect(screen.queryByRole("button", { name: "Run in a terminal tab" })).toBeNull();
+  });
+
+  it("offers the terminal tab, with the install line, when the install sandbox cannot start", async () => {
+    backend({
+      install_agent: () => {
+        throw `${INSTALL_FENCE_UNAVAILABLE} Install sandbox: bubblewrap is unavailable, so nothing was installed.`;
+      },
+      agent_install_terminal_command: () => "mkdir -p '/r' && cd '/r' && env HOME='/r' sh -c 'curl vibe | bash'",
+    });
     const onClose = vi.fn();
     render(<LocalModelsPage onClose={onClose} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Install Vibe" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Run in terminal" }));
-    expect(runInstallInTab).toHaveBeenCalledWith("Install Vibe", "curl vibe | bash", "bash");
+    fireEvent.click(await screen.findByRole("button", { name: "Install Mistral Vibe" }));
+    // The reason is shown without its marker.
+    expect(await screen.findByText("Install sandbox: bubblewrap is unavailable, so nothing was installed.")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Run in a terminal tab" }));
+    await waitFor(() =>
+      expect(runInstallInTab).toHaveBeenCalledWith(
+        "Install Mistral Vibe",
+        "mkdir -p '/r' && cd '/r' && env HOME='/r' sh -c 'curl vibe | bash'",
+        "bash",
+      ),
+    );
+    expect(invokeMock).toHaveBeenCalledWith("agent_install_terminal_command", { id: "vibe", action: null });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 

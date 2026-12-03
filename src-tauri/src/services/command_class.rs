@@ -36,7 +36,7 @@
 //!   binary at build time — the server's, not any user's daemon data.
 //! - **Agent CLIs are installed, updated and removed by the admin only** (user
 //!   decision 2026-10-03): `install_agent`, `update_agent`, `uninstall_agent`,
-//!   `install_agent_remote*` and `install_vibe` are `Admin`. On a server the
+//!   `install_agent_remote*` and `agent_install_terminal_command` are `Admin`. On a server the
 //!   CLIs live in the server-wide install root (plan §5.1) and users run what
 //!   is there; a CLI's own self-updater must not install per user. Reading
 //!   what is installed (`agent_versions`, `check_agent_updates`,
@@ -293,6 +293,7 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("dismiss_agent_version", Core),
     ("install_agent", Admin),
     ("install_agent_remote", Admin),
+    ("agent_install_terminal_command", Admin),
     ("install_agent_remote_command", Admin),
     ("list_agents", Core),
     ("node_runtime_status", Core),
@@ -753,7 +754,6 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("ensure_ollama_running_unattended", Admin),
     ("ensure_vibe_ollama_model", Core),
     ("install_ollama", Admin),
-    ("install_vibe", Admin),
     ("list_local_drivers", Core),
     ("list_ollama_models_detailed", Core),
     ("list_orphan_partial_blobs", Core),
@@ -782,8 +782,6 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("search_huggingface_models", Core),
     ("search_ollama_registry", Core),
     ("stop_ollama_model", Admin),
-    ("vibe_install_strategy", Core),
-    ("vibe_is_installed", Core),
     // commands/openvpn.rs
     ("openvpn_active", Admin),
     ("openvpn_auth_needs", Admin),
