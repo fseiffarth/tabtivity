@@ -308,6 +308,150 @@ as a gate run. Not run live.
 
 ## C1 — carrier, vibe, OpenCode, allowlist
 
+**Commits:** `3fff0cce4` Local runtimes C1: the runtime carrier, vibe and
+OpenCode on a runtime, the runtime-aware allowlist; this note in the commit
+after it.
+
+**What is there (backend only; no TS changed)**
+
+- `src-tauri/src/services/local_runtime/launch.rs` (new): error codes, vibe
+  homes, driver-row verdicts, `launch_line` (= `prepare_local_launch` with a
+  runtime), `prepare_vibe` (= `prepare_local_agent` with a runtime),
+  `plan_spawn` (pure) and `prepare_spawn` / `prepare_spawn_with` (the spawn
+  step). Tests in `launch/tests.rs`.
+- `local_drivers.rs`: `LocalDriver.runtime: RuntimeWiring` (the per-runtime
+  wiring table), `RuntimeApi`, `runtime_launch_spec`, `runtime_launch_line_ok`,
+  `vibe_runtime_config`, `opencode_runtime_config`, `VIBE_RUNTIME_NEEDS`, the
+  `WHY_*` row codes. `vibe_local_config` output is byte-for-byte unchanged (now
+  built through named-provider helpers).
+- `local_runtime/mod.rs`: `runtime_in_raw` (raw-JSON twin of `runtime_for_in`),
+  `saved_in(state_dir, id)` (the sidecar's check), `kind_name`,
+  `RuntimeRecord::display_name`.
+- `terminal/mod.rs`: `PtyOptions.local_runtime: Option<String>`.
+- `launch_prep::prepare`: the spawn step right after the privacy gate; the
+  OpenCode inline config is the runtime's (merged with the lanes' MCP) for a
+  runtime tab, and `opencode_loaded_models_config` is never called for one.
+- `agent_privacy`: `gate_with` refuses any spawn with a runtime id in a locked
+  project before `vet` (also when `is_agent` is false); `Probe.runtime_name`
+  (new field); `local_vibe_launch` returns `None` when `local_runtime` is set;
+  `vibe_args_ok` is `pub(crate)`.
+- `agent_api_keys::is_local_model` is true for a runtime tab (no key injection).
+- `terminal_service::local_launch_ok(launch, cmd, runtime_saved)` and
+  `keep_valid_local_launch_with`; `discovery.rs` passes
+  `local_runtime::saved_in(state_dir, id)` (one-line change in the gate only).
+- `commands/ollama.rs`: `list_local_drivers(model, runtime_id)`,
+  `prepare_local_launch(agent, model, runtime_id)`,
+  `prepare_local_agent(model, runtime_id)`; `LocalDriverInfo.reason`.
+  No new commands, so no `command_class` / `commandClasses.ts` change;
+  `MODEL_ARG` rows unchanged.
+
+**JSON keys C3 sends**
+
+- Spawn: `PtyOptions` key **`local_runtime`** (snake case, like `local_model`):
+  the runtime id string. Also send `local_model: true` and the host-bound uid
+  as for Ollama tabs (the backend forces `local_model` on anyway; a container
+  project's runtime tab needs `host_bound_uid` or it is refused as `local_runtime_not_here`).
+- vibe tab: env `<APP>_LOCAL_MODEL` = the model **is required** (the backend
+  reads the model from it; `VIBE_ACTIVE_MODEL`, if sent, must be its alias).
+  `VIBE_HOME` from the renderer is ignored and replaced; every renderer
+  `VIBE_*` is dropped. `cmd: "vibe"`, args `[]`, `--continue` or `--resume <uuid>`.
+- OpenCode tab: `cmd: "opencode"`, args `["--model", "<runtimeId>/<model>"]`
+  (+ the resume tail the restore adds; a second `--model`/`-m` refuses).
+- Persisted: `localLaunch.runtimeId` (string; `null`/absent = Ollama).
+- Commands: `invoke("list_local_drivers", { model, runtimeId })`,
+  `invoke("prepare_local_launch", { agent, model, runtimeId })`,
+  `invoke("prepare_local_agent", { model, runtimeId })` (returns
+  `{ vibe_home, alias }` as before).
+- `LocalDriverInfo` gains `reason?: string` (only on runtime rows). With a
+  `runtimeId`, the list is every `LOCAL_DRIVERS` row **plus a `vibe` row
+  (`label: "Mistral (vibe)"`) last**. Reason codes: `not_offered_on_runtime`,
+  `not_wired_yet`, `not_installed`, `needs_chat_api`, `needs_responses_api`,
+  `needs_messages_api`, `model_lacks_tools`, or the runtime's error/unsupported
+  code (`not_running`, `local_runtime_listener_refused`, `local_runtime_unknown`,
+  `local_runtime_server_refused`, `local_runtime_invalid`, …): an unknown id, a
+  server or a runtime that does not answer leaves every row unavailable with it.
+
+**Accepted launch forms (verbatim; `runtime_launch_line_ok`)**
+
+- OpenCode: `cmd == "opencode"`, `args == ["--model", "<runtime id>/<model>"]`.
+- Nothing else in this step. Never a URL (`://`) in `cmd` or any arg; the id
+  must pass `local_runtime::id_ok`, the model `model_name_ok`.
+- vibe has no launch line (like Ollama's vibe); its spawn form is checked by
+  `plan_spawn` (above).
+
+**Driver table shape for C2** (`LocalDriver.runtime`):
+`RuntimeWiring::{NotOffered, NotWired, Direct { bin, args, needs: RuntimeApi }}`,
+`{runtime}`/`{model}` placeholders in `args`. Today: opencode `Direct { "opencode",
+["--model", "{runtime}/{model}"], Chat }`; claude, codex `NotWired`; pi, droid,
+openclaw, cline `NotOffered`. C2: set claude/codex to `Direct` (e.g. claude
+`["--model", "{model}"]` needs `Messages`; codex `["-c", "model_provider=\"{runtime}\"", "-m", "{model}"]`
+needs `Responses`), then add their arms in `launch::plan_spawn` (today the
+`Direct` arm parses OpenCode's `--model <id>/<m>` only and refuses any other
+driver id) and their env/config in `prepare_spawn_with`; remove the
+`#[allow(dead_code)]` on `RuntimeApi`. Allowlist, row verdicts and
+`launch_line` follow the table without change.
+
+**Refusal strings / codes** (prefix, then `": "` and English detail)
+
+- `local_runtime_server_refused` (spawn, and the three commands with a
+  `runtimeId` on a server), `local_runtime_unknown` (removed / never saved:
+  C3's "runtime removed" state), `local_runtime_invalid`,
+  `local_runtime_unsupported_kind` (from `runtime_for`).
+- `local_runtime_launch_refused`: not a runtime launch (assistant, Host
+  session, login PTY, URL in argv, unknown CLI, vibe flags, vibe tab naming no
+  model or a disagreeing alias, OpenCode not `--model <id>/<m>`, second model).
+- `local_runtime_not_here`: would run on another machine (worker host, remote
+  project without `local_only`) or in the project's container.
+- `local_runtime_driver_not_offered`, `local_runtime_driver_not_wired`,
+  `local_runtime_invalid_model`, `local_runtime_api_missing`,
+  `local_runtime_model_lacks_tools`, `local_runtime_model_not_listed`.
+- Locked project: `Local models only: "<project>" is set to Local models only,
+  so the runtime "<name>" is not Ollama, and only an agent on a local Ollama
+  model may start here: other local runtimes are not offered in such a project
+  yet. Switch it off …` (`this tab's runtime` when the id is not saved).
+
+**Choices where the plan left room**
+
+- vibe home leaf `vibe_local/<id>.<alias>` with `/` in the alias written `~`:
+  the fence mounts a `VIBE_HOME` only as a direct child of `vibe_local`, and a
+  nested home would sit inside another model's. Shared by every scope (like
+  Ollama's `vibe_local/<alias>`), not keyed by scope — the plan's frontend
+  bullet says "keyed by scope and runtime", decision 7 and my brief say
+  `<id>.<alias>`; see Flagged.
+- The spawn rewrites the vibe config from the saved record every time (the
+  address of that moment), and `prepare_local_agent` writes it too (so the
+  renderer gets the path). vibe's tools stay on unless the runtime positively
+  says the model has none.
+- OpenCode `limit` = `{context: <reported window>, output: min(8192, window/4)}`,
+  omitted when the runtime reports no window (generic servers mostly do not;
+  llama-server's listing reports the trained maximum until B).
+- `prepare_local_launch`/`prepare_local_agent` with a runtime check that the
+  runtime lists the model and serves the API (4 POSTs of `{}`); the spawn does
+  not (a down runtime still spawns, like Ollama).
+- A runtime tab is refused in a locked project even when it says it is no
+  agent (`agent: false`); outside locked projects the spawn step refuses any
+  CLI but vibe/OpenCode.
+
+**Gotchas for the next steps**
+
+- The OpenCode arm of `plan_spawn` is OpenCode-specific (`driver.id !=
+  "opencode"` refuses); C2 must add its own arms.
+- `launch_prep`'s Ollama OpenCode branch is skipped whenever `runtime_spawn`
+  is `Some`; a runtime vibe tab gets no OpenCode config.
+- `Probe` gained a field: any new `Probe { … }` needs `runtime_name`.
+- Ollama vibe homes of a model whose name has a `/` are nested
+  (`vibe_local/hf.co/x/y-q4`) and so are never mounted by the fence's
+  `local_model_home`; pre-existing, not changed (Flagged).
+
+**Gates** (`scripts/gates.sh` on the uncommitted tree, 33 files): brand,
+whitespace, clippy (workspace, all targets), clippy-dlib, clippy-dmn, `cargo
+test -p tabtivity -p app-serverd`, test-dlib — all PASS (frontend gates
+skipped: no frontend change; the `brand` gate is green again here). The
+touched modules (`local_runtime`, `agent_privacy`, `terminal_service`,
+`mobile_control::discovery`, `root_mcp::tests`, `launch_prep`,
+`commands::ollama`, `local_drivers`): 527 passed, 3 ignored.
+`commandClasses.ts` unchanged (no new command; its currency test passed).
+
 ## B — native adapters
 
 ## C2 — Claude + Codex
@@ -336,6 +480,14 @@ Answered:
   so a written record is still held to loopback/`http`/owner gate. Stripping
   the key there (as for custom endpoints) would make add/remove the only
   writers; say if you want it.
+- (C1) A runtime's vibe home is `vibe_local/<runtime id>.<alias>`, shared by
+  every unlocked scope like Ollama's `vibe_local/<alias>`; the plan's frontend
+  bullet "keyed by scope **and** runtime" would need a scope key in the leaf
+  (as locked projects' `<alias>.<project key>`). Say if you want it.
+- (C1) Pre-existing: an Ollama vibe home of a model whose name holds a `/`
+  (`hf.co/…`) is a nested folder, which `agent_fence::local_model_home` never
+  mounts (it wants a direct child of `vibe_local`). Runtime homes avoid it
+  (`/` → `~`); Ollama's were left as they are.
 - (A1) `brand` gate is red at the branch base: `services/agent/install_fence/tests.rs`
   162–163 spell the app name (from `77ad3d20f`). It stops `scripts/gates.sh`
   before any other gate for every later step until fixed.
