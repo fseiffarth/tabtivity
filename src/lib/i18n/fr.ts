@@ -512,6 +512,8 @@ export const dict: Dict = {
   "mobile.focus.jumpLatest": "Aller au plus récent ↓",
   "mobile.composer.notDelivered": "Cela n’a pas atteint le bureau — la connexion a été interrompue. Renvoyez-le une fois qu’elle sera rétablie.",
   "mobile.composer.lastSent": "Envoyé",
+  "mobile.composer.password": "Mot de passe",
+  "mobile.composer.passwordHint": "Le terminal demande un mot de passe : le champ le masque, ne garde aucun brouillon et ne l'affiche pas après l'envoi.",
   "mobile.composer.messageAgent": "Message à l’agent",
   "mobile.composer.shellCommand": "Commande shell",
   "mobile.composer.placeholderAgent": "Écrire à l’agent…",

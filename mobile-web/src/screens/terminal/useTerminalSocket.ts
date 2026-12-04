@@ -27,6 +27,7 @@ import { createVisibilityReporter } from "../../terminal/visibility";
 import { installTerminalTouchScroll } from "../../terminal/touchScroll";
 import { installWideOutputHint, type WideOutputHint } from "../../terminal/wideOutput";
 import { bufferRows } from "../../terminal/subagentInput";
+import { showsPasswordPrompt } from "../../terminal/passwordPrompt";
 import { type PendingPrompt } from "../../terminal/pendingPrompts";
 import { copiedSignIn, osc52Text, type SignIn } from "../../terminal/signIn";
 import { type DictationSession } from "../../voiceSession";
@@ -135,7 +136,7 @@ export function useTerminalSocket({
   setAiOffAt, setAiOff, setAltScreen, setAltFrame, setSendFailed, setLines, setClipped,
   setSignInSheet, setCopiedLink, linkAsked, linkTimer, setLinkAsking, setLinkMissing, setEarlier,
   followReadable, atNewest, setListening, setPreparingVoice, setVoiceStatus, setVoiceFailure,
-  setPending, setScreenTick, paneColumns,
+  setPending, setScreenTick, paneColumns, setPasswordPrompt,
 }: {
   tab: TabRow;
   host: RefObject<HTMLDivElement>;
@@ -180,6 +181,8 @@ export function useTerminalSocket({
   setPending: Dispatch<SetStateAction<PendingPrompt[]>>;
   setScreenTick: Dispatch<SetStateAction<number>>;
   paneColumns: MutableRefObject<number>;
+  /** Whether the screen asks for a password (`passwordPrompt.ts`). */
+  setPasswordPrompt: Dispatch<SetStateAction<boolean>>;
 }) {
   useEffect(() => {
     if (!host.current) return;
@@ -256,6 +259,9 @@ export function useTerminalSocket({
       const buffer = term.buffer?.active;
       if (!buffer) return;
       paneColumns.current = term.cols;
+      // Read in either view and for every tab kind: the composer turns into a
+      // secret field from it, and a shell tab in Terminal view reads nothing else.
+      setPasswordPrompt(showsPasswordPrompt(bufferRows(buffer, term.rows)));
       const stream = readableHost.current;
       // The reading view is unmounted in Terminal view. A shell tab has no
       // other reader of these lines, so re-reading the screen there is pure
@@ -661,6 +667,7 @@ export function useTerminalSocket({
           watchTrim();
           resetHistory();
           setLines([]);
+          setPasswordPrompt(false);
           return;
         }
         if (control.type === "ai_switch") {

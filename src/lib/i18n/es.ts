@@ -512,6 +512,8 @@ export const dict: Dict = {
   "mobile.focus.jumpLatest": "Ir a lo último ↓",
   "mobile.composer.notDelivered": "Eso no llegó al escritorio: se cortó la conexión. Vuelve a enviarlo cuando vuelva.",
   "mobile.composer.lastSent": "Enviado",
+  "mobile.composer.password": "Contraseña",
+  "mobile.composer.passwordHint": "La terminal pide una contraseña: el campo la oculta, no guarda borrador y no la muestra tras enviarla.",
   "mobile.composer.messageAgent": "Mensaje al agente",
   "mobile.composer.shellCommand": "Comando de shell",
   "mobile.composer.placeholderAgent": "Escribe al agente…",

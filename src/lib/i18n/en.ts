@@ -514,6 +514,8 @@ export const enSource = {
   "mobile.focus.jumpLatest": "Jump to latest ↓",
   "mobile.composer.notDelivered": "That did not reach the desktop — the connection dropped. Send it again once it is back.",
   "mobile.composer.lastSent": "Sent",
+  "mobile.composer.password": "Password",
+  "mobile.composer.passwordHint": "The terminal asks for a password: the field hides it, keeps no draft and does not show it after sending.",
   "mobile.composer.messageAgent": "Message agent",
   "mobile.composer.shellCommand": "Shell command",
   "mobile.composer.placeholderAgent": "Message the agent…",

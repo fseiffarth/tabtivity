@@ -997,6 +997,15 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
    * scrolled up ever after. */
   const atNewest = useRef(true);
   const [lastSent, setLastSent] = useState("");
+  /** The screen asks for a password (`passwordPrompt.ts`): the composer is
+   * then a secret field whose words live only in `secret` — never the draft,
+   * its store, "Sent", the history or a suggestion request — and are dropped
+   * when the prompt goes. */
+  const [passwordPrompt, setPasswordPrompt] = useState(false);
+  const [secret, setSecret] = useState("");
+  useEffect(() => {
+    if (!passwordPrompt) setSecret("");
+  }, [passwordPrompt]);
   /** The CLI this tab runs, as the composer's `/` menu keys its store, and the
    * slash commands this phone has sent that CLI before (`slashCommands.ts`). */
   const slashCliKey = slashCli(tab.agent_label ?? tab.label);
@@ -1453,6 +1462,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     followReadable(true);
     atNewest.current = true;
     setLastSent("");
+    setPasswordPrompt(false);
+    setSecret("");
     setCopied(false);
     setStoppedReason("");
     setAltScreen(false);
@@ -1519,7 +1530,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     setAiOffAt, setAiOff, setAltScreen, setAltFrame, setSendFailed, setLines, setClipped,
     setSignInSheet, setCopiedLink, linkAsked, linkTimer, setLinkAsking, setLinkMissing, setEarlier,
     followReadable, atNewest, setListening, setPreparingVoice, setVoiceStatus, setVoiceFailure,
-    setPending, setScreenTick, paneColumns,
+    setPending, setScreenTick, paneColumns, setPasswordPrompt,
   });
   useReadableFollow({ readableHost, refreshReadable, altScreen, view, atBottomRef, transcript });
   const {
@@ -1591,12 +1602,18 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     setClearQueued, clearQueued, setEditNote, editNote, setSubagentSending, subagentSending,
     setSubagentNote, setQueueNote, queuePulling, setQueuePulling, setUndoNote, setUndoing, undoRun,
     setTranscriptReload, setClearRefused, liveBusy, setSendNowWaiting, sendNowWaiting, agentAtWork,
-    subagentPath, openStep, transcriptCurrent, transcriptVersion, storedEntries, queuedShown,
+    subagentPath, openStep, transcriptCurrent, transcriptVersion, storedEntries, queuedShown, passwordPrompt,
     onSubagentSent: (token, text) => {
       const prompt = pendingPrompt(++pendingId.current, text, subTranscript?.entries ?? []);
       setSubagentPending((current) => [...current, { ...prompt, tabId: tab.id, token }].slice(-MAX_PENDING));
     },
   });
+  /** The secret field's Send: the words and Enter, typed as keys, and gone
+   * from the phone once they left it. Nothing else of a send happens. */
+  const secretSend = () => {
+    if (!connected || !secret) return;
+    if (type(`${secret}\r`)) setSecret("");
+  };
   const {
     commitOptions, pickCommit, lang, slashMenu, pickSlash, prefixCommands, activePrefix,
     togglePrefix, forgetSlash, clearDraft,
@@ -3238,6 +3255,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       </div>}
       {clearQueued && <div className="voice-feedback" role="status">{t("mobile.composer.clearQueued")}{isUntested("mobile.composer.clearQueued") && <> · <em>{t("mobile.focus.untested")}</em></>}</div>}
       {clearRefused && liveBusy && <div className="voice-feedback" role="status">{t("mobile.composer.clearBusy")}{isUntested("mobile.composer.clearBusy") && <> · <em>{t("mobile.focus.untested")}</em></>}</div>}
+      {passwordPrompt && <div className="voice-feedback" role="status">{t("mobile.composer.passwordHint")}{isUntested("mobile.composer.passwordField") && <> · <em>{t("mobile.focus.untested")}</em></>}</div>}
       {lastSent && !sessionFocus && <div className="last-sent"><span>{t("mobile.composer.lastSent")}</span><p>{lastSent}</p></div>}
       {/* What goes with the next message, as pictures beside the draft —
           never as `@` text in it (`withAttachments` adds the references on
@@ -3316,6 +3334,14 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
         {/* An untouched suggestion reads greyed in the field itself, as the
             CLI dims it; the first edit makes it the reader's own text. */}
         <div className="composer-field">
+          {passwordPrompt ? <input type="password" className="composer-secret" value={secret} disabled={!connected}
+            autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} enterKeyHint="send"
+            aria-label={t("mobile.composer.password")} placeholder={connected ? t("mobile.composer.password") : t("mobile.indReconnecting")}
+            onChange={(event) => setSecret(event.target.value)} onKeyDown={(event) => {
+              if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+              event.preventDefault();
+              secretSend();
+            }} /> : <>
           <textarea ref={composerInput} className={suggested ? "suggested" : undefined} aria-description={suggested ? t(suggestedLocal ? "terminal.reader.localSuggestion" : "terminal.reader.suggestion") : undefined} value={fieldDraft} disabled={!connected || chatInputBlocked} rows={1} aria-label={t(tab.kind === "agent" ? "mobile.composer.messageAgent" : "mobile.composer.shellCommand")} placeholder={connected ? (tab.kind === "agent" ? (subagentTarget ? t("mobile.subagent.placeholder") : t("mobile.composer.placeholderAgent")) : t("mobile.composer.placeholderShell")) : t("mobile.indReconnecting")} onChange={(event) => {
             tabbyGate.clear();
             // The guess after the draft is the recognizer's, not the reader's.
@@ -3359,6 +3385,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
               void startVoice({ gate: false });
             }
           }}>{listening ? <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1" /></svg> : <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="3" /><path d="M5.5 10.5v1a6.5 6.5 0 0 0 13 0v-1M12 18v3.5" /></svg>}</button>}
+          </>}
         </div>
         <div className="composer-bar">
           {tab.kind === "agent" && <>
@@ -3393,7 +3420,11 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
             <button className={`composer-keys${keysShown ? " open" : ""}`} onPointerDown={(event) => event.preventDefault()} onClick={toggleKeys} aria-label={t(keysShown ? "mobile.composer.keysHide" : "mobile.composer.keysShow")} aria-expanded={keysShown} aria-controls="terminal-keys" title={t(keysShown ? "mobile.composer.keysHide" : "mobile.composer.keysShow")}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2" /><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8" /></svg></button>
             <span className="composer-spacer" />
           </>}
-          <button className="send-icon" disabled={!connected || chatInputBlocked || (!fieldDraft.trim() && !attached) || uploading || editSending} {...(tab.kind === "agent" && !editing ? sendHoldHandlers : {})} onClick={() => {
+          <button className="send-icon" disabled={passwordPrompt ? !secret || !connected : !connected || chatInputBlocked || (!fieldDraft.trim() && !attached) || uploading || editSending} {...(tab.kind === "agent" && !editing && !passwordPrompt ? sendHoldHandlers : {})} onClick={() => {
+            if (passwordPrompt) {
+              secretSend();
+              return;
+            }
             if (sendHold.current.fired) {
               sendHold.current.fired = false;
               return;

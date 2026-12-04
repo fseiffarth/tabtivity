@@ -1364,12 +1364,12 @@ body.terminal-open { min-height:0; overflow:hidden; }
 .fact-lamp.interrupted { background:#ff8a93; }
 .prompt-composer { --rim:var(--edge); display:flex; flex-direction:column; gap:4px; margin:4px 8px 6px; padding:8px 8px 8px 12px; border:1px solid var(--edge); background-color:var(--surface-group); }
 .prompt-composer:focus-within { --rim:#7c6cff; }
-.prompt-composer textarea { width:100%; min-height:42px; max-height:min(200px,32vh); resize:none; border:0; padding:8px 0; appearance:none; -webkit-appearance:none; background-color:var(--surface-group) !important; color:#fff !important; -webkit-text-fill-color:#fff; caret-color:#fff; font-size:var(--fs-body); line-height:1.4; }
-.prompt-composer textarea:focus { outline:0; }
+.prompt-composer textarea,.prompt-composer .composer-secret { width:100%; min-height:42px; max-height:min(200px,32vh); resize:none; border:0; padding:8px 0; appearance:none; -webkit-appearance:none; background-color:var(--surface-group) !important; color:#fff !important; -webkit-text-fill-color:#fff; caret-color:#fff; font-size:var(--fs-body); line-height:1.4; }
+.prompt-composer textarea:focus,.prompt-composer .composer-secret:focus { outline:0; }
 /* A pen writes here (`penWriting.ts`): about four lines to handwrite in, as
    the question box gives it; a longer draft still grows to the max-height. */
 .prompt-composer.pen-writing textarea { min-height:calc(5.4em + 16px); }
-.prompt-composer textarea:disabled { opacity:1; color:#9fa4b6 !important; -webkit-text-fill-color:#9fa4b6; }
+.prompt-composer textarea:disabled,.prompt-composer .composer-secret:disabled { opacity:1; color:#9fa4b6 !important; -webkit-text-fill-color:#9fa4b6; }
 .composer-bar { display:flex; align-items:center; gap:6px; }
 .composer-bar svg,.composer-dictate svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; }
 .composer-dictate,.composer-bar .send-icon { display:grid; place-items:center; width:40px; min-width:40px; height:40px; padding:0; border:0; border-radius:10px; }
@@ -1407,7 +1407,7 @@ body.terminal-open { min-height:0; overflow:hidden; }
    a phone keyboard has no select-all, and a long dictated draft was otherwise
    deleted a character at a time — and the mic, right above Send. */
 .composer-field { display:flex; align-items:flex-start; gap:4px; }
-.composer-field textarea { flex:1 1 auto; min-width:0; }
+.composer-field textarea,.composer-field .composer-secret { flex:1 1 auto; min-width:0; }
 .composer-clear { display:grid; place-items:center; flex:0 0 auto; width:32px; height:32px; margin-top:5px; padding:0; border:0; border-radius:0; background:var(--surface-raised); color:#c8cdda; }
 .composer-clear svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
 /* The `/` menu: the slash commands that continue a draft, drawn inside the
