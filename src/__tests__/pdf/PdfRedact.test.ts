@@ -316,6 +316,29 @@ describe("burning blackouts into the saved file", () => {
     expect(await anyStreamContains(out, "OPENFORM")).toBe(true);
   });
 
+  // #2490: an editor's private data on a KEPT page (Illustrator writes the whole
+  // working document into `/PieceInfo`), or a stale thumbnail, can hold the
+  // blacked-out page's text. The copy drops it whatever the metadata switch says.
+  it.each([
+    ["PieceInfo", (doc: PDFDocument, secret: string) => doc.context.obj({ Illustrator: { Private: doc.context.register(doc.context.flateStream(`AIPrivateData ${secret}`)) } })],
+    ["Thumb", (doc: PDFDocument, secret: string) => doc.context.register(doc.context.flateStream(`thumbnail of ${secret}`))],
+  ] as const)("leaves a kept page's /%s out of a blacked-out copy", async (key, make) => {
+    const doc = await PDFDocument.load(await makeTextPdf(["PUBLICWORD", "SECRETWORD"]));
+    doc.getPages()[0].node.set(PDFName.of(key), make(doc, "SECRETWORD"));
+    const bytes = await doc.save();
+    const pages = initialPages(2);
+    // The check can see it: an unmarked rebuild (here: a turned page) keeps it.
+    const turned = await buildPdf(pages.map((p) => ({ ...p, rot: 90 as const })), sourcesOf(bytes));
+    expect(await anyStreamContains(turned, "AIPrivateData SECRETWORD")).toBe(key === "PieceInfo");
+    expect(await anyStreamContains(turned, "thumbnail of SECRETWORD")).toBe(key === "Thumb");
+
+    const marked = addMark(pages, pages[1].id, { x: 10, y: 180, w: 180, h: 40 });
+    const out = await buildPdf(marked, sourcesOf(bytes), { rasterize: stubRasterizer(), stripMetadata: false });
+    expect(await anyStreamContains(out, "SECRETWORD")).toBe(false);
+    expect((await PDFDocument.load(out)).getPages()[0].node.get(PDFName.of(key))).toBeUndefined();
+    expect(await documentContains(out, "PUBLICWORD")).toBe(true);
+  });
+
   it("flattens only the pages that carry a mark", async () => {
     const bytes = await makeTextPdf(["A", "B", "C"]);
     const pages = initialPages(3);

@@ -33,6 +33,14 @@ import type { PDFContext, PDFObject } from "pdf-lib";
 const META_KEYS = ["Metadata", "PieceInfo", "LastModified"].map((k) => PDFName.of(k));
 
 /**
+ * What else a copied page carries that is not drawn by it and can hold another
+ * page's contents: `/Thumb`, a picture the producer made (stale, or of the whole
+ * spread), and `/SeparationInfo`, which names the page's sibling separations.
+ * Together with {@link META_KEYS} they come off every page of a blacked-out copy.
+ */
+const PAGE_PRIVATE_KEYS = [...META_KEYS, ...["Thumb", "SeparationInfo"].map((k) => PDFName.of(k))];
+
+/**
  * Drop every trace of the sources' metadata from a document about to be written.
  *
  * Three separate stores have to be dealt with, which is the reason this is not a
@@ -50,11 +58,16 @@ const META_KEYS = ["Metadata", "PieceInfo", "LastModified"].map((k) => PDFName.o
  * file in full — deleted from the structure and perfectly readable in the bytes,
  * which is the same shape of failure as a black rectangle drawn over text. Hence the
  * sweep: everything the trailer cannot reach is dropped from the context as well.
+ *
+ * `redacted`: the copy carries a blackout. Its kept pages then lose
+ * {@link PAGE_PRIVATE_KEYS} too, since `/PieceInfo` or a thumbnail can hold the
+ * blacked-out page's text. The desktop runs this for every such save, whatever its
+ * "delete metadata" switch says; the switch then only decides the `/Info` dict.
  */
-export function scrubMetadata(out: PDFDocument): void {
-  const dicts: PDFDict[] = [out.catalog, ...out.getPages().map((p) => p.node)];
-  for (const dict of dicts) {
-    for (const key of META_KEYS) dict.delete(key);
+export function scrubMetadata(out: PDFDocument, redacted = false): void {
+  for (const key of META_KEYS) out.catalog.delete(key);
+  for (const page of out.getPages()) {
+    for (const key of redacted ? PAGE_PRIVATE_KEYS : META_KEYS) page.node.delete(key);
   }
   collectGarbage(out.context);
 }

@@ -829,7 +829,12 @@ export async function buildPdf(
 
   // After the pages are in, so the copied page dicts are there to be scrubbed, and
   // before `save()`, whose flush is what would register the leftovers permanently.
-  if (stripMetadata) scrubMetadata(out);
+  // A blackout scrubs the kept pages whatever the switch says: an editor's
+  // `/PieceInfo` or a thumbnail on one can hold the blacked-out page's text. The
+  // document level needs nothing more: the copy is a fresh document, so only
+  // pdf-lib's own `/Info` is there, and that stays the switch's call.
+  const redacted = list.some((r) => r.marks?.length);
+  if (stripMetadata || redacted) scrubMetadata(out, redacted);
 
   return out.save();
 }
