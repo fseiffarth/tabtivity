@@ -109,7 +109,8 @@ async fn a_dead_remain_on_exit_pane_stays_open_until_killed() {
     child.emit(b"last words");
     child.exit(1);
     eventually(|| handle.status().dead).await;
-    assert!(has(&out, b"last words"));
+    // The reader thread may still be draining when the pane is marked dead.
+    eventually(|| has(&out, b"last words")).await;
     assert!(!handle.status().ended, "the dead pane stays viewable");
     assert!(session_child.try_wait().unwrap().is_none(), "the tab lives on, like a tmux client of a dead pane");
 
