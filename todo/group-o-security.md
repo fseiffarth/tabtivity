@@ -1910,7 +1910,8 @@ are fixed (2026-11-30). Order: the two high gaps, then by severity.
 From the review of the week's code (`367e24e9a..9c04e4f90`), in
 `docs/threat_model.md` ("Gaps found 2026-12-03", gaps 156–161) and its
 evidence file `docs/threat_recheck_2026_12_03_handoff.md`. Read from the code
-with two synthetic checks; nothing was run live; nothing is fixed. The same
+with two synthetic checks; nothing was run live. #2487–#2490 and #2492 were
+fixed the same day, not live-verified; #2491 is open. The same
 review widened four open items, each noted on its row: #2458 (gap 128: the
 fenced automatic rebuild reads the source before its fence), #2467 (gap 139:
 a `file://` link dragged onto the file tree, now uploaded to a host), #2469
@@ -1923,22 +1924,31 @@ and #2483 (gap 155: PDF form widgets).
     behind `loopback_owner::check` (the listener is the user's and not inside
     a fence), refusing otherwise; say in Manage CLIs what plain HTTP means
     for the key (gap 156, medium).
-    - [ ] 🤖 Automated test — a listener on `[::1]` beside a server on
+    Fixed 2026-12-03: the address is judged and pinned at each use
+    (`loopback_owner::pick`) rather than stored at save; off Linux trust is
+    by address (`docs/threat_model.md` row 156).
+    - [x] 🤖 Automated test — a listener on `[::1]` beside a server on
       `127.0.0.1` receives nothing; a fenced or foreign listener is refused.
 2488. **No sudo ticket left on the phone's VPN tab.** `sudo -k` when the
     script ends, and the script as the tab's own program so the tab ends
     with it (gap 157, low).
-    - [ ] 🤖 Automated test — the script text resets the ticket on every way
+    Fixed 2026-12-03: `sudo -k` on every way out. The script stays typed into
+    the shell, so a failed connect's messages stay on the phone.
+    - [x] 🤖 Automated test — the script text resets the ticket on every way
       out.
 2489. **A password typed on the phone is not kept or echoed.** A password
     field with no draft save and no "Sent" line while the pane shows a
     password prompt, at least in the tab the VPN sheet opened (gap 158, low).
-    - [ ] 🤖 Automated test
+    Fixed 2026-12-03, in every tab; the prompt is read off the screen
+    (`docs/threat_model.md` row 158).
+    - [x] 🤖 Automated test — `MobileComposerPassword.test.tsx`.
 2490. **Black out drops a kept page's private data whatever the metadata
     switch says.** `Metadata`, `PieceInfo`, `LastModified`, `/Thumb` and
     `/SeparationInfo` off every copied page of a save with marks, then the
     garbage sweep, as the phone does (gap 159, low).
-    - [ ] 🤖 Automated test — a kept page's `/PieceInfo` holding the marked
+    Fixed 2026-12-03; the same keys on an object inside a kept page are not
+    reached.
+    - [x] 🤖 Automated test — a kept page's `/PieceInfo` holding the marked
       page's text is not in the copy (`PdfRedact.test.ts`).
 2491. **Check a path when its drag leaves the window.** In `start_file_drag`
     and the Windows and macOS drag: no link on any component below the
@@ -1948,8 +1958,10 @@ and #2483 (gap 155: PDF form widgets).
 2492. **An agent's ref moves must not drive passes on an HPC host.** At most
     one watcher-driven pass per N minutes on a tagged host, or only the
     window's own commit; the status says a pass is waiting. Restores the
-    AGENTS.md invariant (gap 161, low). **Your call:** which of the two.
-    - [ ] 🤖 Automated test — a burst of ref moves on a tagged spec runs one
+    AGENTS.md invariant (gap 161, low).
+    Fixed 2026-12-03, the user's choice: at most one ref-move pass per 5
+    minutes; the window's own Commit syncs at once.
+    - [x] 🤖 Automated test — a burst of ref moves on a tagged spec runs one
       pass.
 2493. **Hardening from the 2026-12-03 recheck** (handoff, "Hardening
     notes"): Tabby's Codex catalog prefers its own and the Host home's cache
