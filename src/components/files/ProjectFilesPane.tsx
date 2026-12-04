@@ -408,12 +408,13 @@ function BoxRootSection({
   const searchHere = !remote || pinned || source === "local";
   const searchBlocked = !searchHere && !!sharedSearch?.query.trim();
   // Only a section that shows its tree (or its settings dialog) reads its
-  // filters: the read walks the whole project for its file endings, and a box
-  // of N members used to pay N walks each time the panel mounted, folded or not.
+  // filters; the walk of the whole project for its file endings waits for the
+  // dialog (a box of N members used to pay N walks each time the panel mounted).
   const filters = useProjectFileFilters({
     localFile: expanded || showSettings ? localFile ?? undefined : undefined,
     projectDir: treeDir,
     remoteBlocked,
+    scanEndings: showSettings,
   });
   const toolbarBtnStyle = { marginLeft: 2 } as const;
   const openFolder = () => {

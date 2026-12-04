@@ -95,6 +95,9 @@ export interface ProjectFileFilters {
   hiddenPaths: string[];
   shownPaths: string[];
   availableEndings: string[];
+  /** Whether the project's endings have been scanned (`scanEndings`): until
+   *  then `availableEndings` holds only the hidden ones. */
+  endingsScanned: boolean;
   /** Folders the user excluded from recursive scans (see `toggleScanExcluded`). */
   scanExcluded: string[];
   /**
@@ -129,16 +132,24 @@ export interface ProjectFileFilters {
  * back to it. `remoteBlocked` suppresses the ending SCAN only: it walks the
  * project dir over SFTP for a remote project and would freeze the main thread
  * while the pool is down — `load_project` reads the local file and is always safe.
+ *
+ * The scan is its own request, made only while `scanEndings` (the settings
+ * dialog is open — its one reader). It walks the whole project, and the lists
+ * the tree filters by used to wait for it: on every mount of a file view, so
+ * on every project switch, a big project showed its hidden files until the
+ * walk came back.
  */
 export function useProjectFileFilters(opts: {
   localFile?: string;
   projectDir: string;
   remoteBlocked: boolean;
+  scanEndings: boolean;
 }): ProjectFileFilters {
-  const { localFile, projectDir, remoteBlocked } = opts;
+  const { localFile, projectDir, remoteBlocked, scanEndings } = opts;
   const [prefs, setPrefs] = useState<ProjectJson | null>(null);
   const [hiddenEndings, setHiddenEndings] = useState<string[]>([]);
   const [availableEndings, setAvailableEndings] = useState<string[]>([]);
+  const [endingsScanned, setEndingsScanned] = useState(false);
   const [hiddenPaths, setHiddenPaths] = useState<string[]>([]);
   const [shownPaths, setShownPaths] = useState<string[]>([]);
   const [scanExcluded, setScanExcluded] = useState<string[]>([]);
@@ -148,10 +159,12 @@ export function useProjectFileFilters(opts: {
 
   useEffect(() => {
     setError(null);
+    // Another project's endings (or none): the scan below starts over.
+    setEndingsScanned(false);
+    setAvailableEndings([]);
     if (!localFile || !projectDir) {
       setPrefs(null);
       setHiddenEndings([]);
-      setAvailableEndings([]);
       setHiddenPaths([]);
       setShownPaths([]);
       setScanExcluded([]);
@@ -159,17 +172,16 @@ export function useProjectFileFilters(opts: {
       setSeparateGitignoredState(true);
       return;
     }
-    Promise.all([
-      invoke<ProjectJson>("get_project_panel_prefs", { localFile }),
-      remoteBlocked
-        ? Promise.resolve<string[]>([])
-        : invoke<string[]>("list_project_endings", { projectDir }).catch(() => []),
-    ])
-      .then(([loaded, endings]) => {
+    let cancelled = false;
+    invoke<ProjectJson>("get_project_panel_prefs", { localFile })
+      .then((loaded) => {
+        if (cancelled) return;
         const savedHiddenEndings = readStringList(loaded, PANEL_HIDDEN_ENDINGS_KEY);
         setPrefs(loaded);
         setHiddenEndings(savedHiddenEndings);
-        setAvailableEndings(mergeEndings(endings, savedHiddenEndings));
+        // A hidden ending is listed whether or not the scan finds it (or has
+        // run yet), so it can always be shown again.
+        setAvailableEndings((scanned) => mergeEndings(scanned, savedHiddenEndings));
         setHiddenPaths(readStringList(loaded, PANEL_HIDDEN_PATHS_KEY));
         setShownPaths(readStringList(loaded, PANEL_SHOWN_PATHS_KEY));
         setScanExcluded(readStringList(loaded, SCAN_EXCLUDED_PATHS_KEY).map(normalizeScanPath).filter(Boolean));
@@ -177,6 +189,7 @@ export function useProjectFileFilters(opts: {
         setSeparateGitignoredState(readBool(loaded, PANEL_SEPARATE_GITIGNORED_KEY));
       })
       .catch((e) => {
+        if (cancelled) return;
         setPrefs(null);
         setHiddenEndings([]);
         setAvailableEndings([]);
@@ -187,7 +200,27 @@ export function useProjectFileFilters(opts: {
         setSeparateGitignoredState(true);
         setError(String(e));
       });
-  }, [localFile, projectDir, remoteBlocked]);
+    return () => {
+      cancelled = true;
+    };
+  }, [localFile, projectDir]);
+
+  useEffect(() => {
+    if (!scanEndings || !localFile || !projectDir || endingsScanned) return;
+    // Nothing to walk while the host is away; the scan runs once it is back.
+    if (remoteBlocked) return;
+    let cancelled = false;
+    invoke<string[]>("list_project_endings", { projectDir })
+      .catch(() => [])
+      .then((endings) => {
+        if (cancelled) return;
+        setAvailableEndings((known) => mergeEndings(endings, known));
+        setEndingsScanned(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [scanEndings, localFile, projectDir, remoteBlocked, endingsScanned]);
 
   const saveHiddenEndings = async (nextEndings: string[]) => {
     if (!localFile || !prefs) return;
@@ -256,6 +289,7 @@ export function useProjectFileFilters(opts: {
     hiddenPaths,
     shownPaths,
     availableEndings,
+    endingsScanned,
     scanExcluded,
     separateScaffold,
     separateGitignored,
@@ -289,6 +323,7 @@ export function ProjectFilesSettingsDialog({
   const updateSettings = useSettingsStore((s) => s.updateSettings);
   const {
     availableEndings,
+    endingsScanned,
     hiddenEndings,
     error,
     toggleHiddenEnding,
@@ -336,7 +371,8 @@ export function ProjectFilesSettingsDialog({
           help={t("projectSettings.fileHidingHelp")}
         />
         {availableEndings.length === 0 ? (
-          <div className="settings-empty">{t("projectSettings.noEndingsFound")}</div>
+          // Said only once the scan has answered: the dialog opens before it.
+          endingsScanned && <div className="settings-empty">{t("projectSettings.noEndingsFound")}</div>
         ) : (
           <div className="settings-list project-ending-list">
             {availableEndings.map((ending) => {
