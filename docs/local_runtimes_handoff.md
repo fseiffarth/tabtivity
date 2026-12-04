@@ -727,6 +727,115 @@ Not run live; nothing started.
 
 ## Review of C1 + C2
 
+**Commits:** `13525988c` Local runtimes: review fixes for C1 + C2 (+ this section).
+
+**Gate result:** `scripts/gates-job.sh` on the uncommitted tree, all selected
+gates passed: brand, whitespace, clippy (workspace, no-default-features lib,
+daemon), `cargo test -p tabtivity -p app-serverd`, the daemon-build test.
+Frontend gates skipped (no frontend change). By hand, the touched modules
+(`local_runtime agent_home mobile_control terminal_service local_drivers`):
+863 passed, 2 ignored. Each new test was checked to fail with its fix taken out.
+Not run live.
+
+**F1, confirmed (High for Claude): a runtime tab started with no window ran
+without its runtime.** The phone's headless path builds `PtyOptions` from the
+record with `local_runtime: None`, so a closed runtime Claude tab came back as
+`claude --resume <id>` in the local-model home (the shared login, the cloud),
+Codex on its saved argv with no provider block, OpenCode as `--continue` with
+no provider; `--remote-control` was then not excluded either. Discovery listed
+such a tab through the resumable rule after its runtime was removed.
+- `headless::options_for`: a record that names a runtime (`localRuntime`,
+  `localLaunch.runtimeId`, or an odd/conflicting value of either) is
+  `NotAttachable`. That covers `closed_tabs`, `reopen_tab` (checked before the
+  record moves), the undo-clear `Relaunch` (before the kill) and the scheduler.
+  Shared reader: `terminal_service::record_runtime` (+ `LOCAL_RUNTIME_KEY`).
+- `discovery`: `SavedTab.local_runtime`; a tab naming a runtime is eligible only
+  through `runtime_tab_eligible` (a `local_agent`, the runtime saved, its line
+  naming that same runtime and passing `local_launch_ok`, or a resumable `vibe`
+  with no line); conflicting ids are never listed.
+- Tests: `headless::tests::a_runtime_tab_is_never_started_without_a_window`,
+  `discovery::tests::a_keyed_runtime_tab_vanishes_with_its_runtime`.
+- Part 3 (refuse `local_model` + `claude` with no runtime in `launch_prep`):
+  **not added.** A legitimate path produces it: the assistant's local Claude
+  profile (`assistant_gate`, `AssistantCli::ClaudeLocal`: `cmd = "claude"`,
+  `local_model = true`, no runtime). `codex` (Ollama's direct fallback) and
+  `opencode` (Ollama's direct form, the assistant's `OpenCodeLocal`) are
+  legitimate too. No refusal added for any of the three.
+- Part 4 (headless reopen of an Ollama launcher tab): **not fixed**, see Flagged.
+
+**F2, refuted by measurement** (`docs/context/local_runtimes.md` §8: the
+`-c model_provider` override wins; a top-level `profile` stops Codex). Residual
+fix: `agent_home::with_codex_runtime_provider` drops a top-level `profile` key
+(and the read-back checks it is gone), so an agent-written key can no longer
+stop the tab. No argv added. Test:
+`agent_home::tests::a_top_level_codex_profile_key_is_dropped_with_the_block`.
+
+**F3, confirmed (Low):** `agent_home::place_codex_runtime_in` read the
+agent-writable config and catalog uncapped. Both now `read_capped` 16 MiB
+(`CODEX_RUNTIME_READ_CAP`). A config over the cap takes the unparsable path
+(moved aside to `.unreadable`, started over with the block and the hooks): its
+content cannot be edited in place without reading it. A catalog over the cap is
+rewritten. Test:
+`agent_home::tests::a_codex_runtime_config_or_catalog_over_the_cap_is_not_read_whole`.
+
+**F4, confirmed (hardening):** `local_runtime::launch::plan_spawn`. Runtime
+OpenCode must be the plain `opencode` and Mistral the plain `vibe` (as
+`plan_direct` does for Claude and Codex). The line check gets the real
+`opts.cmd`. After OpenCode's `--model <id>/<m>`, only an exact tail is accepted
+(`opencode_restore_tail_ok`): nothing, `--continue` (the frontend's
+`RESUMABLE_AGENTS` restore, C3), or `--session <ses_…>`. The spawn's own
+additions (`opencode_session::resolve`, `v2_launch_args`) come after the check.
+The dead `driver.id != "opencode"` test is gone. Tests:
+`launch::tests::the_spawn_plan_refuses_what_is_not_a_runtime_launch` extended.
+- Refused: an absolute `opencode` or `vibe`, `opencode.sh`, `vibe.sh`, a
+  `--hostname/--port` tail, a positional folder, `--prompt`, a bad session id.
+- Passing: `--continue` and `--session ses_1` for OpenCode, `--continue` for
+  Mistral.
+- No frontend change was needed.
+
+**F5, confirmed (Low):** `launch::vibe_home_leaf` built the leaf from the alias
+(`:` → `-`), so `a:b` and `a-b` shared a vibe home and a Codex catalog. It now
+maps the raw name `/` → `~` and `:` → `+`. Neither character is a model-name
+character, and both are plain in a folder name on every OS and in the fence's
+mounts. The doc comments are fixed (`launch.rs`, `agent_home.rs`,
+`commands/ollama.rs`, `docs/context/local_runtimes.md`, filemap). Nothing is
+migrated: the feature has not shipped. Test:
+`launch::tests::every_model_name_gets_its_own_runtime_leaf`; the leaf
+expectations in two existing tests changed (`rt-abcd1234.qwen3+8b`). This
+changes only the spelling of the user's answered "`vibe_local/<id>.<alias>`,
+shared across scopes": the home is still shared across scopes.
+
+**Also:** the `prepare_spawn_with` comment no longer says the local-model home
+has no logins. It holds the shared logins; the runtime wiring keeps the tab off
+the cloud.
+
+**Flagged for user (from this review, not changed):**
+- **N1:** a runtime Claude tab is wired by process env only. A project
+  `.claude/settings*.json` `env` block, and the home's settings re-read
+  mid-session, outrank process env. Nothing on the runtime path counters this:
+  no managed-settings pin, no `--setting-sources`, and the allowlist forbids
+  extra flags. Unlocked Ollama Claude tabs behave the same. The plan keeps the
+  pin for locked projects, where runtime tabs are refused.
+- **N2:** in the root console, runtime Claude, Codex and OpenCode tabs get the
+  root lane as `Caller::Agent`; runtime vibe gets none. `ollama launch
+  claude`/`codex` root tabs get none, and Ollama's direct OpenCode already
+  gets `Caller::Agent` today.
+- **Proxies:** the Claude block empties the proxy variables. OpenCode, vibe and
+  Codex keep an inherited `HTTP(S)_PROXY`. Whether each one skips the proxy for
+  loopback was not measured.
+- The phone cannot reopen, relaunch or restart a runtime tab while no desktop
+  window is open (the F1 fix refuses it). It can still attach to a live one.
+- Pre-existing, not fixed: a headless reopen of a keyed Ollama launcher tab
+  (`cmd "ollama"`, `sessionId`) replaces its args with
+  `resume_args("ollama", uid)`, which is empty, so a bare `ollama` starts. The
+  frontend rebuilds `[...localLaunch.args, ...localSessionTail]` instead. The
+  runtime guard does not cover it. The fix is to rebuild that line in
+  `reopen_tab`, or to refuse such a record there.
+- A runtime vibe leaf `<id>.<model>` could equal an Ollama home only for an
+  Ollama model literally named `<that runtime id>.<model>`. Case-insensitive
+  filesystems (macOS, Windows) fold `Qwen`/`qwen` into one folder, as they do
+  for Ollama's homes.
+
 ## C3 — frontend wiring
 
 **Commits:** `f7bd4c5a9` Local runtimes C3: Open with … fly-out, runtime tabs, persistence, removed-runtime pane (+ this section).
