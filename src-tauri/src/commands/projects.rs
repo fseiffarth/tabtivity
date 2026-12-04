@@ -5769,10 +5769,11 @@ fn repoint_then_drop_state<R>(
 // ── Time tracking ─────────────────────────────────────────────────────────
 
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub fn get_time_today(project_id: String) -> Result<f64, String> {
+pub async fn get_time_today(project_id: String) -> Result<f64, String> {
     // Efficiency #2: O(1) lookup in the rolling daily-summary file instead of
     // fully deserializing the growing append-only log on every pill hover.
-    crate::schema::time_log::today_secs(&project_id)
+    // Off the window's thread: it is a file read on every project switch.
+    app_core::rt::try_blocking("timer", move || crate::schema::time_log::today_secs(&project_id)).await
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────

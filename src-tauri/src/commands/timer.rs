@@ -4,22 +4,27 @@ use crate::schema::time_log;
 
 pub const APP_TIMER_ID: &str = crate::brand::APP_TIMER_ID;
 
+// Both flushes are `async` over a blocking body: `record_secs` is an atomic
+// write (two fsyncs) under the process-wide JSON lock, and as sync commands
+// they ran it on the window's thread — on every project switch and every
+// 60 s tick, queued behind whichever background write held the lock.
+
 /// Flush elapsed app (Tabtivity itself) usage seconds into the time log.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub fn timer_flush_app(secs: f64) -> Result<(), String> {
+pub async fn timer_flush_app(secs: f64) -> Result<(), String> {
     if secs <= 0.0 {
         return Ok(());
     }
-    time_log::record_secs(APP_TIMER_ID, secs)
+    app_core::rt::try_blocking("timer", move || time_log::record_secs(APP_TIMER_ID, secs)).await
 }
 
 /// Flush elapsed project session seconds into the time log.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub fn timer_flush_project(project_id: String, secs: f64) -> Result<(), String> {
+pub async fn timer_flush_project(project_id: String, secs: f64) -> Result<(), String> {
     if secs <= 0.0 || project_id.is_empty() {
         return Ok(());
     }
-    time_log::record_secs(&project_id, secs)
+    app_core::rt::try_blocking("timer", move || time_log::record_secs(&project_id, secs)).await
 }
 
 /// Returns total seconds per date for the given project_id (or global if empty).

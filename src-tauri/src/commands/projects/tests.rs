@@ -2362,7 +2362,6 @@ const SYNC_COMMANDS_ALLOWED: &[(&str, &str)] = &[
     ("projects.rs", "root_work_dir"),
     ("projects.rs", "projects_root_dir"),
     ("projects.rs", "remote_mirror_root_dir"),
-    ("projects.rs", "get_time_today"),
     ("git.rs", "git_worktree_selection_supported"),
 ];
 
