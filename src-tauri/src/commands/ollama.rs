@@ -4053,7 +4053,7 @@ pub struct LocalAgentPrep {
 /// mutable config state and `active_model` is always unambiguous.
 ///
 /// `runtime_id` (`runtimeId`) names a saved runtime other than Ollama
-/// (`services::local_runtime`): the home is then `vibe_local/<id>.<alias>`
+/// (`services::local_runtime`): the home is then `vibe_local/<id>.<model>`
 /// with a provider named after the runtime (`local_runtime::launch::
 /// prepare_vibe`), after checking the runtime lists the model and serves chat
 /// completions. Refused on a hosted server; absent, everything is as before.

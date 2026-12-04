@@ -867,6 +867,7 @@ fn agent_label_names_the_cli_not_the_tab() {
         ephemeral: false,
         color: None,
         local_launch: None,
+        local_runtime: None,
         schedule_target_id: None,
         sign_in: false,
         cloud: false,
@@ -1049,6 +1050,77 @@ fn a_runtime_tab_is_listed_only_while_its_runtime_is_saved() {
     assert!(listed(serde_json::json!({})).is_empty(), "removed: not listed");
     let remote = serde_json::json!({ "local_runtimes": [{ "id": "rt-abcd1234", "kind": "lmstudio", "base_url": "http://gpu-box.example:1234" }] });
     assert!(listed(remote).is_empty(), "a record that no longer validates");
+}
+
+/// A runtime tab with a session id — Claude Code keyed with `--session-id`,
+/// OpenCode keyed by its uid, Mistral, which has no launch line and names its
+/// runtime only in the top-level `localRuntime` — is resumable by its CLI
+/// alone, yet is listed only while its runtime is saved: with the runtime gone
+/// a `claude` tab would come back on the cloud with the home's login.
+#[test]
+fn a_keyed_runtime_tab_vanishes_with_its_runtime() {
+    let dir = tempfile::tempdir().expect("state dir");
+    let state = dir.path();
+    let root = state.join("p");
+    fs::create_dir_all(&root).expect("root dir");
+    fs::write(
+        state.join("projects.json"),
+        serde_json::to_vec(&serde_json::json!([{
+            "id": "p-1",
+            "name": "P",
+            "status": "active",
+            "directory": root.to_string_lossy(),
+            concat!(crate::app_slug!(), "_mobile_access"): true,
+        }]))
+        .expect("projects"),
+    )
+    .expect("write projects");
+    let sessions = state.join("sessions").join("p-1");
+    fs::create_dir_all(&sessions).expect("session dir");
+    let tab = |n: &str, cmd: &str, extra: serde_json::Value| {
+        let mut tab = serde_json::json!({
+            "label": format!("Local {n}"),
+            "cmd": cmd,
+            "cwd": root.to_string_lossy(),
+            "kind": "local_agent",
+            "sessionId": format!("0b9f6a52-3c1d-4e2f-8a7b-00000000000{n}"),
+            "tmuxSession": format!("{SLUG}-p-1--agent-10000000{n}"),
+        });
+        tab.as_object_mut().expect("object").extend(extra.as_object().expect("object").clone());
+        tab
+    };
+    let rt = "rt-abcd1234";
+    let claude = serde_json::json!({ "driver": "claude", "model": "qwen3:8b", "args": ["--model", "qwen3:8b"], "runtimeId": rt });
+    let opencode = serde_json::json!({ "driver": "opencode", "model": "qwen3:8b", "args": ["--model", "rt-abcd1234/qwen3:8b"], "runtimeId": rt });
+    fs::write(
+        sessions.join("terminals.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "tabLayout": [
+                tab("1", "claude", serde_json::json!({ "localRuntime": rt, "localLaunch": claude })),
+                tab("2", "opencode", serde_json::json!({ "localRuntime": rt, "localLaunch": opencode })),
+                tab("3", "vibe", serde_json::json!({ "localRuntime": rt })),
+                // Only the top-level field, its line gone: a `claude` with no line.
+                tab("4", "claude", serde_json::json!({ "localRuntime": rt })),
+                // Two runtimes that disagree, and one that is no string.
+                tab("5", "claude", serde_json::json!({ "localRuntime": "rt-other0001", "localLaunch": claude })),
+                tab("6", "vibe", serde_json::json!({ "localRuntime": 7 })),
+            ]
+        }))
+        .expect("session"),
+    )
+    .expect("write session");
+    let listed = |settings: serde_json::Value| {
+        fs::write(state.join("settings.json"), settings.to_string()).expect("settings");
+        let catalog = Catalog::load(state, &[7; 32]).expect("catalog");
+        let project = catalog.projects.iter().find(|p| p.raw_id == "p-1").expect("project");
+        project.tabs.iter().map(|t| t.public.label.clone()).collect::<Vec<_>>()
+    };
+    let saved = serde_json::json!({ "local_runtimes": [
+        { "id": rt, "kind": "lmstudio", "base_url": "http://127.0.0.1:1234" },
+        { "id": "rt-other0001", "kind": "lmstudio", "base_url": "http://127.0.0.1:1235" },
+    ] });
+    assert_eq!(listed(saved), ["Local 1", "Local 2", "Local 3"]);
+    assert!(listed(serde_json::json!({})).is_empty(), "removed: none is listed");
 }
 
 /// Chat is offered only for the verified chat CLIs: any other agent — Gemini,

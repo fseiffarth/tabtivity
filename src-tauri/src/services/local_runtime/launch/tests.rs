@@ -277,9 +277,32 @@ fn a_runtime_vibe_config_is_named_after_the_runtime_and_not_an_ollama_one() {
 #[test]
 fn a_runtime_vibe_home_is_one_folder_apart_from_every_ollama_home() {
     let share = Path::new("share");
-    assert_eq!(vibe_runtime_home(share, ID, MODEL), share.join("vibe_local").join("rt-abcd1234.qwen3-8b"));
-    assert_eq!(vibe_home_leaf(ID, "hf.co/x/y:q4"), "rt-abcd1234.hf.co~x~y-q4", "never nested");
+    assert_eq!(vibe_runtime_home(share, ID, MODEL), share.join("vibe_local").join("rt-abcd1234.qwen3+8b"));
+    assert_eq!(vibe_home_leaf(ID, "hf.co/x/y:q4"), "rt-abcd1234.hf.co~x~y+q4", "never nested");
     assert_ne!(vibe_home_leaf(ID, MODEL), vibe_home_leaf("rt-other999", MODEL), "two runtimes never share one");
+}
+
+/// The leaf is one-to-one over model names: `:` and `/` are each written as
+/// a character no model name holds, so the names an alias would fold
+/// together (`a:b` and `a-b`) and the separators themselves never share a
+/// home or a catalog.
+#[test]
+fn every_model_name_gets_its_own_runtime_leaf() {
+    let names = ["a:b", "a-b", "a/b", "a.b", "a_b", "a@b", "a/b:c", "a:b/c", "a-b/c", "a/b-c", "a//b", "a::b"];
+    let leaves: std::collections::BTreeSet<String> = names.iter().map(|m| vibe_home_leaf(ID, m)).collect();
+    assert_eq!(leaves.len(), names.len(), "{leaves:?}");
+    for name in names.iter().filter(|m| crate::services::local_drivers::model_name_ok(m)) {
+        let leaf = vibe_home_leaf(ID, name);
+        assert!(!leaf.contains('/') && !leaf.contains(':') && !leaf.contains('\\'), "one plain folder: {leaf}");
+        assert_eq!(Path::new("vibe_local").join(&leaf).components().count(), 2, "{leaf}");
+    }
+    // `~` and `+` are what the separators become, so no model name holds them.
+    for name in ["a~b", "a+b"] {
+        assert!(!crate::services::local_drivers::model_name_ok(name), "{name}");
+    }
+    let catalog = |m: &str| crate::services::agent_home::codex_runtime_catalog_rel(ID, m);
+    assert_ne!(catalog("a:b"), catalog("a-b"));
+    assert_ne!(catalog("a/b"), catalog("a-b"));
 }
 
 // ── Decision 5: a runtime tab is never a verified local launch ───────────────
@@ -409,6 +432,36 @@ fn the_spawn_plan_refuses_what_is_not_a_runtime_launch() {
     assert_eq!(code(&opts("opencode", &["--model", &model_arg, "--model=x"])), LAUNCH_REFUSED);
     assert_eq!(code(&opts("opencode", &["--model", &model_arg, "http://127.0.0.1:1/v1"])), LAUNCH_REFUSED, "a URL");
     assert_eq!(code(&opts("opencode", &["--model", "rt-abcd1234/-x"])), INVALID_MODEL);
+    // OpenCode: the plain program, and after the model only a restore's session.
+    assert!(ok(&opts("opencode", &["--model", &model_arg, "--continue"])).is_ok(), "the frontend's restore");
+    let abs = if cfg!(windows) { r"C:\tools\opencode.exe" } else { "/usr/local/bin/opencode" };
+    assert_eq!(code(&opts(abs, &["--model", &model_arg])), LAUNCH_REFUSED, "the plain program only");
+    assert_eq!(code(&opts("opencode.sh", &["--model", &model_arg])), LAUNCH_REFUSED);
+    for tail in [
+        &["--hostname", "0.0.0.0", "--port", "1"][..],
+        &["/some/where"][..],
+        &["."][..],
+        &["--continue", "--continue"][..],
+        &["-c"][..],
+        &["--session", "ses_a", "--port", "1"][..],
+        &["--session", "not-a-session"][..],
+        &["--session"][..],
+        &["--prompt", "x"][..],
+    ] {
+        let mut args = vec!["--model", model_arg.as_str()];
+        args.extend_from_slice(tail);
+        assert_eq!(code(&opts("opencode", &args)), LAUNCH_REFUSED, "{tail:?}");
+    }
+    // Mistral: the plain `vibe` too.
+    let mut script = vibe_opts(MODEL);
+    script.cmd = "vibe.sh".into();
+    assert_eq!(code(&script), LAUNCH_REFUSED);
+    let mut abs_vibe = vibe_opts(MODEL);
+    abs_vibe.cmd = if cfg!(windows) { r"C:\tools\vibe.exe" } else { "/usr/local/bin/vibe" }.into();
+    assert_eq!(code(&abs_vibe), LAUNCH_REFUSED);
+    let mut continued = vibe_opts(MODEL);
+    continued.args = v(&["--continue"]);
+    assert!(ok(&continued).is_ok(), "the frontend's restore");
     let mut flags = vibe_opts(MODEL);
     flags.args = v(&["--agent", "x"]);
     assert_eq!(code(&flags), LAUNCH_REFUSED);
@@ -591,7 +644,7 @@ fn a_runtime_codex_spawn_carries_its_provider_block_and_catalog() {
 #[test]
 fn a_codex_catalog_is_keyed_by_runtime_and_model() {
     let rel = crate::services::agent_home::codex_runtime_catalog_rel(ID, MODEL);
-    assert_eq!(rel, Path::new(".codex").join("runtime-catalogs").join("rt-abcd1234.qwen3-8b.json"));
+    assert_eq!(rel, Path::new(".codex").join("runtime-catalogs").join("rt-abcd1234.qwen3+8b.json"));
     assert_ne!(rel, crate::services::agent_home::codex_runtime_catalog_rel("rt-other999", MODEL), "two runtimes, two catalogs");
     assert_ne!(rel, crate::services::agent_home::codex_runtime_catalog_rel(ID, "qwen3:14b"));
     let nested = crate::services::agent_home::codex_runtime_catalog_rel(ID, "hf.co/x/y:q4");

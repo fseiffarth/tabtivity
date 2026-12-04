@@ -50,14 +50,26 @@ pub fn code_of(error: &str) -> &str {
 
 // ── vibe homes ───────────────────────────────────────────────────────────────
 
-/// The leaf of a runtime's `vibe` home for `model`: `<runtime id>.<alias>`,
-/// with a `/` of the alias written `~` so the home is one folder and never
-/// nests inside another model's (`~` is no character a model name may hold,
-/// so no two models share a leaf). Apart from every Ollama home
+/// The leaf of a runtime's `vibe` home for `model` (and of its Codex catalog):
+/// `<runtime id>.<model>` from the raw model name, with each `/` written `~`
+/// and each `:` written `+`, so the home is one folder that never nests inside
+/// another model's. Neither `~` nor `+` is a character a model name may hold
+/// (`ollama_client::validate_model_name`), and both are plain in a folder name
+/// on Linux, macOS and Windows and in the fence's mounts, so the mapping is
+/// one-to-one: `a:b`, `a-b` and `a/b` get three leaves (the alias, which writes
+/// `:` as `-`, would give the first two one). Apart from every Ollama home
 /// (`vibe_local/<alias>[.<key>]`), so two runtimes serving one model name never
 /// share a config, history or read-mail marker (decision 7).
 pub fn vibe_home_leaf(runtime_id: &str, model: &str) -> String {
-    format!("{runtime_id}.{}", crate::services::ollama_client::sanitize_alias(model).replace('/', "~"))
+    let leaf: String = model
+        .chars()
+        .map(|c| match c {
+            '/' => '~',
+            ':' => '+',
+            c => c,
+        })
+        .collect();
+    format!("{runtime_id}.{leaf}")
 }
 
 /// The `vibe` home of `model` on the runtime `runtime_id`, under `share`
@@ -287,6 +299,9 @@ pub fn plan_spawn(opts: &PtyOptions, runtime_id: &str, remote_project: bool) -> 
     let bad_model = |model: &str| format!("{INVALID_MODEL}: `{}` is not a model name an agent can be started with", shown(model));
     match program(&opts.cmd) {
         "vibe" => {
+            if opts.cmd != "vibe" {
+                return refuse("Mistral (vibe) on a runtime starts as the plain `vibe`");
+            }
             if !crate::services::agent_privacy::vibe_args_ok(&opts.args) {
                 return refuse("only a plain Mistral (vibe) launch runs on a runtime");
             }
@@ -316,9 +331,14 @@ pub fn plan_spawn(opts: &PtyOptions, runtime_id: &str, remote_project: bool) -> 
             if driver.id != "opencode" {
                 return plan_direct(opts, runtime_id, driver, template);
             }
-            // OpenCode, the one direct form of this step: `--model <id>/<m>`
-            // first, then only what a restore adds (its session), never a
-            // second model.
+            // OpenCode: the plain program (as for Claude Code and Codex: the
+            // session resolver and the spawn's OpenCode steps know the name
+            // only), `--model <id>/<m>` first, then exactly what a restore adds
+            // ([`opencode_restore_tail_ok`]) — never a second model, a server
+            // address or a folder.
+            if opts.cmd != driver.bin {
+                return refuse(&format!("{} on a runtime starts as the plain `{}`", driver.label, driver.bin));
+            }
             let prefix = format!("{runtime_id}/");
             let model = match (opts.args.first().map(String::as_str), opts.args.get(1)) {
                 (Some("--model"), Some(named)) => named.strip_prefix(&prefix),
@@ -331,15 +351,28 @@ pub fn plan_spawn(opts: &PtyOptions, runtime_id: &str, remote_project: bool) -> 
                 return Err(bad_model(model));
             }
             let head = &opts.args[..2];
-            if driver.id != "opencode" || !drivers::runtime_launch_line_ok(runtime_id, driver.id, model, driver.bin, head) {
+            if !drivers::runtime_launch_line_ok(runtime_id, driver.id, model, &opts.cmd, head) {
                 return refuse(&format!(concat!("this is not the {} line ", crate::app_name!(), " builds for a runtime"), driver.label));
             }
-            let renamed = opts.args[2..].iter().any(|a| a == "--model" || a == "-m" || a.starts_with("--model=") || a.starts_with("-m="));
-            if renamed {
-                return refuse("a runtime tab names its model once");
+            if !opencode_restore_tail_ok(&opts.args[2..]) {
+                return refuse(&format!("{} on a runtime takes nothing after its model but its session", driver.label));
             }
             Ok(SpawnPlan::OpenCode { model: model.to_string() })
         }
+    }
+}
+
+/// What may follow a runtime OpenCode tab's `--model <id>/<m>`, exactly: nothing
+/// (a new tab), `--continue` (a restore, the frontend's `RESUMABLE_AGENTS`
+/// resume), or `--session <ses_…>` (a session named outright). The spawn's own
+/// additions (`opencode_session::resolve`'s `--session`, OpenCode 2's `mini` and
+/// `--standalone`) come after this check.
+fn opencode_restore_tail_ok(tail: &[String]) -> bool {
+    match tail {
+        [] => true,
+        [flag] => flag == "--continue",
+        [flag, id] => flag == "--session" && crate::services::opencode_session::is_session_id(id),
+        _ => false,
     }
 }
 
@@ -395,7 +428,7 @@ pub struct RuntimeSpawn {
 /// `wire_api = "responses"`) in `.codex/config.toml`, selected by the argv's
 /// `-c model_provider="<provider_id>"`, and the model catalog `catalog` (built
 /// from what the runtime says about the model) at
-/// `.codex/runtime-catalogs/<provider_id>.<alias>.json`.
+/// `.codex/runtime-catalogs/<provider_id>.<model>.json` ([`vibe_home_leaf`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodexRuntime {
     /// The runtime id (`local_runtime::id_ok`).
@@ -471,7 +504,10 @@ pub fn prepare_spawn_with(
     }
     let record = lookup(&id)?;
     let plan = plan_spawn(opts, &record.id, remote_project)?;
-    // Picks the home without logins; it grants nothing.
+    // Picks the scope's local-model home (`agent_home::local_model_home`),
+    // which holds the shared CLI logins like every agent home: what keeps a
+    // runtime tab off the cloud is the runtime's wiring below, not this flag.
+    // It grants no `LocalModel` identity (`root_mcp`, `agent_privacy`).
     opts.local_model = true;
     match plan {
         SpawnPlan::Vibe { model } => {

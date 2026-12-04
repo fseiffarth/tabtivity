@@ -31,8 +31,10 @@ What a later reader would get wrong (code: `local_runtime/launch.rs`,
   keyed by the recorded runtime id, accepts a runtime line (restore, phone).
   A Local models only project refuses any spawn with a runtime id in
   `agent_privacy::gate_with`, before `vet` and before anything is asked.
-- **vibe homes are `vibe_local/<runtime id>.<alias>`, one folder.** A `/` in the
-  alias is written `~` there: the fence mounts a `VIBE_HOME` only when it is a
+- **vibe homes are `vibe_local/<runtime id>.<model>`, one folder.** Built from
+  the raw model name, a `/` written `~` and a `:` written `+` (neither is a
+  model-name character, so `a:b` and `a-b` never share one, as their alias
+  would): the fence mounts a `VIBE_HOME` only when it is a
   direct child of `vibe_local` (`agent_fence::local_model_home`), and a nested
   home would sit inside another model's. The config's provider is named after
   the runtime, so it is never byte-identical to `vibe_local_config` and
@@ -67,7 +69,7 @@ What a later reader would get wrong (code: `local_runtime/launch.rs`,
   the second spawn may swap two provider blocks; from then on the file is a
   fixed point. The argv carries `-c model_provider="<id>" --model <m>`, plus
   (added after the allowlist check) `-c model_catalog_json=<home>/.codex/
-  runtime-catalogs/<id>.<alias>.json`, a top-level config key being shared by
+  runtime-catalogs/<id>.<model>.json` (the same leaf), a top-level config key being shared by
   every Codex tab of the home. Codex stays unkeyed: its local-model sessions
   are not in the scope home the resolver searches.
 

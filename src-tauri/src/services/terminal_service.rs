@@ -649,6 +649,30 @@ pub(crate) fn local_launch_ok(launch: &Value, cmd: &str, runtime_saved: &dyn Fn(
     }
 }
 
+/// The key of a persisted tab's own runtime other than Ollama
+/// (`TabEntry.localRuntime`): set on every runtime tab, Mistral's included,
+/// which has no `localLaunch`.
+pub(crate) const LOCAL_RUNTIME_KEY: &str = "localRuntime";
+
+/// The runtime a persisted tab record names, read from its top-level
+/// `localRuntime` and its `localLaunch.runtimeId` (`null` or absent is none):
+/// `Ok(None)` for an Ollama or non-local tab, `Ok(Some(id))` when every key
+/// present is that same string, `Err(())` for anything else (a value that is
+/// no string, two ids that disagree) — which a caller treats as a runtime it
+/// cannot check, never as none.
+pub(crate) fn record_runtime<'a>(local_runtime: Option<&'a Value>, local_launch: Option<&'a Value>) -> Result<Option<&'a str>, ()> {
+    let named = [local_runtime, local_launch.and_then(|launch| launch.get(LOCAL_LAUNCH_RUNTIME_KEY))];
+    let mut found: Option<&str> = None;
+    for value in named.into_iter().flatten() {
+        match value {
+            Value::Null => {}
+            Value::String(id) if found.is_none_or(|f| f == id) => found = Some(id),
+            _ => return Err(()),
+        }
+    }
+    Ok(found)
+}
+
 /// Whether a persisted tab `env` may not set `key` (gap 17): the variables that
 /// pick which program runs or what it loads before its first line — the shell's
 /// startup and prompt hooks, `PATH`, the dynamic loader's, git's, the
@@ -944,7 +968,7 @@ const SCHEDULE_TARGET_KEY: &str = "scheduleTargetId";
 
 /// A local-model tab's driver, model and launch argv (`TabEntry.localLaunch`),
 /// persisted so it restores. Validated on every load; never adopted.
-const LOCAL_LAUNCH_KEY: &str = "localLaunch";
+pub(crate) const LOCAL_LAUNCH_KEY: &str = "localLaunch";
 
 /// A tab's environment overrides (`TabEntry.env`). Filtered on every load
 /// ([`strip_persisted_env`]); never adopted.
