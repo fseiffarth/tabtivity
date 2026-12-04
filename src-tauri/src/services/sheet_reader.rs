@@ -861,13 +861,11 @@ mod tests {
         write_dimensions_bomb(&path);
         // This test process is still here to compare the result.
         let got = run_reader(test_child(&path), Stdio::null(), Duration::from_secs(60));
-        // Linux caps the child's address space, so the reservation aborts it.
-        #[cfg(target_os = "linux")]
-        assert_eq!(got.unwrap_err(), ERR_CRASHED);
-        // macOS enforces no `RLIMIT_AS`: the reservation can succeed (the arm64
-        // runner's does) and the sheet is just empty. Either way the child, not
-        // this process, took it.
-        #[cfg(not(target_os = "linux"))]
+        // calamine 0.39 bounds the reservation (RUSTSEC-2026-0628), so the sheet
+        // comes back empty. An older or regressed calamine reserves it all: the
+        // child's capped address space (Linux) aborts it, or the reservation
+        // succeeds (macOS has no `RLIMIT_AS`). Either way the child, not this
+        // process, took it.
         assert!(
             got.as_ref().err().is_some_and(|e| e == ERR_CRASHED) || got.as_ref().is_ok_and(|d| d.rows.is_empty()),
             "{got:?}"
