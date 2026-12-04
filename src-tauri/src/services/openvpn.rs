@@ -556,9 +556,13 @@ fn interactive_launcher() -> Result<Vec<String>, String> {
 // nobody answers when the user is away with their phone. There the connect is a
 // script the phone runs in a root-console shell tab: `sudo` asks for the
 // computer password on that terminal, so Tabtivity never sees it and nothing is
-// installed that could elevate later. OpenVPN runs with `--daemon`, so the
-// tunnel does not hang on the tab; it is claimed like a login terminal's
-// (`arm_interactive`), so it is as visible and killable as any other.
+// installed that could elevate later; the script drops sudo's cached credential
+// on its way out, so the shell the tab returns to cannot either. OpenVPN runs
+// with `--daemon`, so the tunnel does not hang on the tab; it is claimed like a
+// login terminal's (`arm_interactive`), so it is as visible and killable as any
+// other. The script is typed into the shell rather than `exec`ed: a shell tab
+// has no remain-on-exit, so a script that ended the tab would take a failed
+// connect's messages with it.
 
 /// How this machine can start a tunnel with nobody at its screen: `terminal`
 /// (`sudo`, typed on the phone's terminal), `direct` (Windows: the interactive
@@ -604,15 +608,21 @@ fn phone_logfile(config: &str) -> PathBuf {
 /// the files it removes as soon as that has ended (OpenVPN reads them before it
 /// daemonizes), and on every other way out. Then it shows OpenVPN's own log
 /// until the handshake is over.
+///
+/// The same moments drop `sudo`'s cached credential (`sudo -k`, by `sudo`, the
+/// root-owned path the launch runs): the tab is an ordinary shell once the
+/// script is done, and with the ticket left in place anyone who can type into it
+/// would be root for sudo's timeout without a password.
 #[cfg(unix)]
-fn phone_script(launch: &[String], secrets: &[PathBuf], logfile: &Path) -> String {
+fn phone_script(sudo: &Path, launch: &[String], secrets: &[PathBuf], logfile: &Path) -> String {
     let quote = |p: &Path| shell_quote(&p.to_string_lossy());
     let launch = launch.iter().map(|a| shell_quote(a)).collect::<Vec<_>>().join(" ");
     let secrets = secrets.iter().map(|p| quote(p)).collect::<Vec<_>>().join(" ");
     let log = quote(logfile);
+    let sudo = quote(sudo);
     format!(
         "#!/bin/sh\n\
-         clean() {{ rm -f -- {secrets}; }}\n\
+         clean() {{ rm -f -- {secrets}; {sudo} -k 2>/dev/null; }}\n\
          trap clean EXIT\n\
          trap 'exit 130' HUP INT TERM\n\
          {launch} || exit $?\n\
@@ -695,7 +705,7 @@ fn write_phone_connect(
     launch.extend(["--daemon".to_string(), "--log".to_string(), logfile.to_string_lossy().into_owned()]);
     let script = runtime_dir().join(format!("{stem}.sh"));
     let secrets: Vec<PathBuf> = [userpass_file, askpass_file, Some(script.clone())].into_iter().flatten().collect();
-    crate::storage::write_private_atomic(&script, phone_script(&launch, &secrets, &logfile).as_bytes())
+    crate::storage::write_private_atomic(&script, phone_script(sudo, &launch, &secrets, &logfile).as_bytes())
         .map_err(|e| format!("write VPN connect script: {e}"))?;
     Ok(format!("/bin/sh {}", shell_quote(&script.to_string_lossy())))
 }

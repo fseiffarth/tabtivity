@@ -119,7 +119,15 @@ Referenced from `AGENTS.md`.
     there). It opens a root-console **shell tab** (so the phone needs shells too)
     running `{stem}.phone.sh`, which runs `sudo openvpn … --daemon`: `sudo` asks on
     that terminal, Tabtivity never sees the password, and nothing that elevates later
-    is installed. A passwordless helper was rejected: Homebrew's `openvpn` is
+    is installed. sudo's cached credential is dropped too: the script runs `sudo -k`
+    (the same root-owned `sudo`) after the launch and on every way out (failure,
+    HUP/INT/TERM; not a SIGKILL), since the tab is an ordinary shell afterwards and
+    a ticket on its tty would make whoever types there root for sudo's timeout. The
+    script is typed, not `exec`ed: a shell tab has no remain-on-exit, so a script
+    that ended the tab would take a failed connect's messages off the phone. (The
+    desktop's macOS login PTY runs `sudo openvpn` as its only program, no shell
+    after it: nothing reads that tty but OpenVPN, and sudo ties its ticket to the
+    tty's session, which ends with the tab.) A passwordless helper was rejected: Homebrew's `openvpn` is
     writable by the user, so it would be root for any unfenced program. It is not a
     login PTY: those are never in tmux, which is how the phone reaches a tab.
     `--daemon` so the tunnel does not hang on the tab; OpenVPN reads the credential
