@@ -571,6 +571,160 @@ server_secrets` 6614 + 1 passed; `local_runtime` 72 passed (31 new in
 
 ## C2 — Claude + Codex
 
+**Commits:** `341298098` Local runtimes C2: Claude Code and Codex on a
+runtime; this note in the commit after it. Backend only; no TS changed, no new
+command (no `command_class`/`commandClasses.ts`/`MODEL_ARG` change).
+
+**What is there**
+
+- `local_drivers.rs`: claude/codex rows are `RuntimeWiring::Direct`
+  (`NotWired` stays, unused, `#[allow(dead_code)]`; `RuntimeApi`'s allow is
+  gone). `runtime_launch_line_ok` = spec prefix + `runtime_session_tail_ok`.
+  `claude_runtime_env(base_url, model, context)` (pure, the whole env block),
+  `claude_runtime_env_dropped` (renderer keys dropped),
+  `claude_runtime_inherited_emptied` (the app's own inherited keys emptied).
+- `local_runtime/launch.rs`: `SpawnPlan::{Claude, Codex}`, `plan_direct`,
+  `CodexRuntime`, `RuntimeSpawn.codex`, `scrub_codex_env`.
+- `agent_home.rs`: `place_codex_runtime(home, codex, saved)` (under the home
+  lock), `with_codex_runtime_provider` (pure, toml_edit),
+  `codex_runtime_catalog_rel`.
+- `launch_prep.rs`: `place_codex_runtime` after `prepare_agent_home` in the
+  Fenced and `NotApplicable{platform}` arms (refused with
+  `local_runtime_not_here` if neither ran); the local-Claude timeouts for a
+  runtime Claude tab; no `--remote-control` when `local_runtime` is set.
+
+**Accepted launch forms (verbatim; `runtime_launch_line_ok`, `plan_spawn`)**
+
+- Claude Code: `cmd == "claude"` (plain name, no path), `args ==
+  ["--model", "<model>"]`, or that + `["--session-id", "<uuid>"]`, or that +
+  `["--resume", "<uuid>"]` (`is_uuid_shaped`). Nothing else: no `--`, no
+  `-m`, no second model, no `--permission-mode` (the resolver adds that after
+  the check on a resume), no `--continue`.
+- Codex: `cmd == "codex"`, `args == ["-c", "model_provider=\"<runtime id>\"",
+  "--model", "<model>"]` exactly (long `--model`; Phase 0 ran `-m`). No tail:
+  Codex stays unkeyed.
+- OpenCode unchanged. Never a URL in `cmd`/args; id `id_ok`, model
+  `model_name_ok`. `identify_local_launch`/`local_launch_line_ok` are `None`/false
+  for every one of these (tested).
+- Added by the spawn after the check (never persisted, never sent): Claude's
+  resolver may turn `--session-id u` into `--resume u` and add
+  `--permission-mode`; launch_prep adds `--name`; Codex gets
+  `-c model_catalog_json="<visible home>/.codex/runtime-catalogs/<id>.<alias>.json"`.
+
+**Claude env block** (`claude_runtime_env`, set in `prepare_spawn_with`;
+renderer `ANTHROPIC_*`, `CLAUDE_CODE_*`, `CLAUDE_CONFIG_DIR`, proxy and
+`NO_PROXY` keys dropped first, not merged)
+
+- `ANTHROPIC_BASE_URL=<record root>` (no `/v1`), `ANTHROPIC_AUTH_TOKEN=placeholder`,
+  `ANTHROPIC_API_KEY` set to the empty string.
+- `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_{SONNET,OPUS,HAIKU,FABLE}_MODEL`,
+  `CLAUDE_CODE_SUBAGENT_MODEL` = `<model>`.
+- Every `CLAUDE_UNPINNED_ENV` entry `""` (the proxies, `ANTHROPIC_UNIX_SOCKET`,
+  `CLAUDE_CODE_USE_*`); `NO_PROXY`/`no_proxy=127.0.0.1,localhost,::1`.
+- `ollama launch claude` parity (context doc 4.1):
+  `CLAUDE_CODE_ATTRIBUTION_HEADER=0`, `CLAUDE_CODE_AUTO_MODE_SERVER=0`,
+  `CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1`, `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1`,
+  `CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off`, `DISABLE_ERROR_REPORTING=1`,
+  `DISABLE_FEEDBACK_COMMAND=1`, `ENABLE_CLAUDEAI_MCP_SERVERS=false`.
+- Phase 0's run, not Ollama's: `DISABLE_TELEMETRY=1`,
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`.
+- `CLAUDE_CODE_MAX_CONTEXT_TOKENS=<window>` only when `capabilities()` reports
+  `context_length` (documented: for an id Claude Code does not recognize, it
+  otherwise assumes 1M). Absent → not set, never guessed.
+- `API_TIMEOUT_MS`, … (`LOCAL_CLAUDE_TIMEOUT_ENV`, 1800000) via
+  `add_local_claude_timeouts` in launch_prep (a user's own value wins).
+- The app process's inherited `ANTHROPIC_*` not in the block and
+  `CLAUDE_CODE_OAUTH_TOKEN[_FILE_DESCRIPTOR]` are set to `""`.
+- Versus `ollama launch`: + `ANTHROPIC_MODEL`, FABLE, the emptied proxies,
+  `NO_PROXY`, telemetry/nonessential, timeouts, context window. Not the
+  `allowedProviders` managed settings (that file is for locked projects, where
+  runtime tabs are refused).
+
+**Codex block and catalog**
+
+- `<local-model home>/.codex/config.toml`: `[model_providers.<runtime id>]`
+  with exactly `name = "<display name>"`, `base_url = "<root>/v1"`,
+  `wire_api = "responses"` (no `env_key`, no `oss_provider`). Edited in place
+  after the home's preparation (agent_global merge + hooks), so it has the last
+  word; any other key in the block is removed; a dotted/inline spelling is
+  replaced by a table; every other `rt-…` block whose runtime `runtime_for`
+  no longer finds is dropped (an old id never keeps an old address); unparsable
+  file → `.unreadable` aside, started over, hooks re-registered.
+- Catalog: `<home>/.codex/runtime-catalogs/<runtime id>.<alias with / → ~>.json`,
+  `local_catalog_json(model, caps.thinking, caps.context_length,
+  caps.vision == Some(true))`. Named on argv as the process sees it (Linux:
+  the user's home path, the fence binds the home there; else the home).
+- Merge: the layer's own provider block is taken out and put back after ours
+  on the second spawn (one swap, same meaning); from then on byte-identical,
+  hooks never move or double (`a_codex_runtime_block_survives_the_global_merge_across_two_spawns`).
+- Renderer `CODEX_*`/`OPENAI_*` env dropped.
+
+**Refusal codes** (C1's, plus where C2 hits them)
+
+- `local_runtime_launch_refused`: Claude/Codex line not exactly the form
+  above, a program path, Ollama's launcher with a runtime id.
+- `local_runtime_invalid_model`: model fails `model_name_ok`, or the env
+  block cannot be built.
+- `local_runtime_not_here`: worker host, remote project without `local_only`,
+  container, or a Codex runtime tab that reached no local home arm.
+- `local_runtime_server_refused`, `local_runtime_unknown` (restored tab whose
+  runtime is gone), `local_runtime_driver_not_offered` (pi, droid, openclaw,
+  cline). `local_runtime_driver_not_wired` is no longer reached.
+- At prepare: `local_runtime_api_missing` (Claude needs `/v1/messages`,
+  Codex `/v1/responses`; unknown withholds), `local_runtime_model_not_listed`,
+  `local_runtime_model_lacks_tools`. Row reasons `needs_messages_api` /
+  `needs_responses_api`.
+- Codex placement failure: `Codex on a local runtime: <io error>`.
+- Locked project: C1's `Local models only: …` refusal, tested for all four
+  Claude/Codex forms.
+
+**C3 contract**
+
+- `invoke("prepare_local_launch", { agent: "claude"|"codex", model, runtimeId })`
+  returns `{ cmd, args }` = the forms above (no session tail). `prepare_local_agent`
+  is vibe-only (it takes no agent).
+- Spawn: `cmd`/`args` as returned; Claude adds `["--session-id", <uuid>]`
+  for a new tab (the `RESUMABLE_AGENTS.claude` tail). `local_runtime: <id>`,
+  `local_model: true`. No env needed or kept.
+- Persist `localLaunch = { driver, model, args: <returned args>, runtimeId }`.
+  Restore: `resumeArgsOf` → `[...args, "--resume", <sessionId>]` for Claude
+  (accepted); Codex restores as the plain line (unkeyed, a fresh session).
+- Load before launch: `prepare_local_launch` does not load. Before opening a
+  Claude/Codex/OpenCode/vibe tab on a runtime whose model is not resident and
+  whose `load` is supported, C3 calls `load_runtime_model` and waits for it
+  (LM Studio otherwise JIT-loads at 8192, and the spawn reads the window from
+  `capabilities()`, absent for an unloaded model). If load is unsupported or
+  fails, open anyway (the window is then unnamed).
+
+**Choices where the plan left room**
+
+- `--model` for Codex (the brief), not Phase 0's `-m`.
+- The catalog rides argv as a path (`-c model_catalog_json=…`) after the
+  check, since a top-level key in the shared home config would hit every Codex
+  tab there, Ollama's included.
+- `CLAUDE_CODE_MAX_CONTEXT_TOKENS` used; `CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT`
+  and `CLAUDE_CODE_AUTO_COMPACT_WINDOW` not.
+- `ANTHROPIC_MODEL` and `ANTHROPIC_DEFAULT_FABLE_MODEL` set although
+  `ollama launch` does not (the `fable` alias would otherwise name a cloud id).
+- Runtime Claude/Codex tabs get MCP lanes as an ordinary `Caller::Agent`
+  (both have MCP wiring, so not `unwired_local_model`), never `LocalModel`,
+  as C1's OpenCode.
+
+**Gotchas for the next steps**
+
+- The spawn does not re-probe endpoints or the listing (like C1); a runtime
+  that stopped serving `/v1/messages` still spawns.
+- `prepare_spawn` runs before every other step; anything later that adds
+  `ANTHROPIC_*` would not be dropped (nothing does today).
+
+**Gates** (`scripts/gates-job.sh`, uncommitted tree): brand, whitespace,
+clippy, clippy-dlib, clippy-dmn, `cargo test -p tabtivity -p app-serverd`,
+test-dlib all PASS; frontend gates skipped (no frontend change). The touched
+modules (`local_drivers`, `launch_prep`, `agent_session`, `agent_privacy`,
+`terminal_service`, `commands::ollama`, `agent_home`, `local_runtime`,
+`agent_global`, `mobile_control::discovery`): 607 run, 603 passed, 4 ignored.
+Not run live; nothing started.
+
 ## Review of C1 + C2
 
 ## C3 — frontend wiring
@@ -607,6 +761,23 @@ Answered:
   (`hf.co/…`) is a nested folder, which `agent_fence::local_model_home` never
   mounts (it wants a direct child of `vibe_local`). Runtime homes avoid it
   (`/` → `~`); Ollama's were left as they are.
+- (C2) Local-model homes do hold the shared Claude and Codex logins
+  (`agent_auth::link_into_home`, receive-only), so a runtime Claude/Codex tab
+  has the user's credentials in its home. The placeholder token wins over the
+  Claude login and Codex's custom provider sends no OpenAI auth, but the files
+  are there. Say if runtime tabs should get a home without them.
+- (C2) `CLAUDE_CODE_MAX_CONTEXT_TOKENS` acts on its own only for a model id
+  Claude Code does not recognize and that has no `[1m]`; a runtime model named
+  like a Claude model (`…claude-opus-4-8…`) would need `DISABLE_COMPACT` too.
+  Not handled. Without a reported window (an unloaded model) Claude Code
+  assumes 1M and compacts only after the server refuses.
+- (C2) Pre-existing: Ollama's Codex direct-fallback catalog
+  (`local_catalog_path`, under `~/.local/share/<slug>/codex_local/`) is hidden
+  inside the Linux fence, so a fenced Ollama Codex tab cannot read it. Runtime
+  catalogs avoid this (inside the home); Ollama's left as it is.
+- (C2) The app's inherited environment reaches a runtime Claude tab except the
+  `ANTHROPIC_*` and Claude login-token variables, which are emptied; other
+  `CLAUDE_CODE_*` (e.g. `CLAUDE_CODE_GIT_BASH_PATH`) pass, as for every tab.
 - (A1) `brand` gate is red at the branch base: `services/agent/install_fence/tests.rs`
   162–163 spell the app name (from `77ad3d20f`). It stops `scripts/gates.sh`
   before any other gate for every later step until fixed.
