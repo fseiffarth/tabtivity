@@ -166,7 +166,7 @@ fn the_launcher_hands_bwrap_the_seccomp_filter_behind_landlock_when_there_is_one
 // ── the Seatbelt profile (macOS shape, checked everywhere) ──────────────
 
 fn profile_of(run: &InstallRun) -> String {
-    let readable = vec![run.home.join(".nvm").to_string_lossy().into_owned()];
+    let readable = vec![format!("{}/.nvm", run.home.to_string_lossy())];
     let inputs = seatbelt_inputs(run, readable, vec![], &[], Some("/var/folders/ab/xyz/T/"));
     crate::services::agent_fence::sandbox_exec_profile(&inputs)
 }
@@ -176,10 +176,9 @@ fn the_seatbelt_profile_writes_only_the_install_root_and_hides_the_home_and_stat
     let dir = tempfile::tempdir().unwrap();
     let run = run_in(dir.path());
     let profile = profile_of(&run);
-    let root = run.root.to_string_lossy().into_owned();
-    let tmp = run.tmp.to_string_lossy().into_owned();
-    let home = run.home.to_string_lossy().into_owned();
-    let state = run.state_dir.to_string_lossy().into_owned();
+    // As the profile quotes them: a Windows path's `\` doubled (`sbpl_string`).
+    let sb = |p: &Path| p.to_string_lossy().replace('\\', "\\\\");
+    let (root, tmp, home, state) = (sb(&run.root), sb(&run.tmp), sb(&run.home), sb(&run.state_dir));
 
     // Writes are denied everywhere first.
     let deny_all = profile.find("(deny file-write*)\n").expect("blanket write denial");
