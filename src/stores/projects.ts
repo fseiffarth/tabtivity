@@ -1651,7 +1651,7 @@ export const useProjectsStore = create<ProjectsStore>((set, get) => ({
             // A remote (SSH) project lives in two places — show both: the
             // paired local working copy ("mirror", ~/tabtivity/projects/ssh/…) and
             // the remote target (user@host:remote_path). Rendered as two lines
-            // (AppShell adds a `multiline` class when it sees the newline).
+            // (`ProjectSwitchToast` adds a `multiline` class when it sees the newline).
             const local =
               resolveLocalMirror(proj) || resolveProjectDirectory(proj) || proj.name;
             toastPath = translateNow("projectsStore.switchToastRemote", {

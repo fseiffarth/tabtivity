@@ -124,6 +124,7 @@ import { subscribeTauri, useTauriListener } from "../../hooks/useTauriListener";
 import { useT, useI18nStore, translate } from "../../lib/i18n";
 import { ContextMenuPortal } from "../common/ContextMenuPortal";
 import { UntestedTag } from "../common/UntestedTag";
+import { ProjectSwitchToast } from "./ProjectSwitchToast";
 import { RailAiSwitch } from "./RailAiSwitch";
 import { sidePanelViewKey, sidePanelViewPatch } from "../../lib/projects/sidePanelView";
 import type { FilesPanelView } from "../../types";
@@ -378,11 +379,6 @@ export function AppShell() {
   });
   const panelTarget =
     activeId !== null || scope.startsWith(BOX_SCOPE_PREFIX) || (scope === ROOT_SCOPE && !!rootDir);
-  const switchToast = useProjectsStore((s) => s.switchToast);
-  const clearSwitchToast = useProjectsStore((s) => s.clearSwitchToast);
-  const switchToastAction = useProjectsStore((s) =>
-    s.switchToastAction && s.switchToastAction.text === s.switchToast ? s.switchToastAction : null,
-  );
   const connToast = useProjectsStore((s) => s.connToast);
   const clearConnToast = useProjectsStore((s) => s.clearConnToast);
   const initTimer = useTimerStore((s) => s.init);
@@ -1004,13 +1000,6 @@ export function AppShell() {
   }, [projectsLoaded]);
 
   useEffect(() => {
-    if (!switchToast) return;
-    // A toast that offers an action stays long enough to be clicked.
-    const t = setTimeout(clearSwitchToast, switchToastAction ? 6000 : 2200);
-    return () => clearTimeout(t);
-  }, [switchToast, switchToastAction, clearSwitchToast]);
-
-  useEffect(() => {
     if (!connToast) return;
     const t = setTimeout(clearConnToast, 3200);
     return () => clearTimeout(t);
@@ -1298,30 +1287,7 @@ export function AppShell() {
       <StartupSplash ready={settingsLoaded && projectsLoaded} />
       <MobileBridgeHost />
       <HeaderBar />
-      {switchToast != null && (
-        <div
-          key={switchToast}
-          className={`project-switch-toast${switchToast.includes("\n") ? " multiline" : ""}${
-            switchToastAction ? " has-action" : ""
-          }`}
-        >
-          {switchToast}
-          {switchToastAction && (
-            <button
-              type="button"
-              className="btn-quiet"
-              onClick={() => {
-                const { run } = switchToastAction;
-                clearSwitchToast();
-                run();
-              }}
-            >
-              {switchToastAction.label}
-              {switchToastAction.untested && <UntestedTag id={switchToastAction.untested} />}
-            </button>
-          )}
-        </div>
-      )}
+      <ProjectSwitchToast />
       {connToast != null && (
         <div key={connToast} className="project-switch-toast conn-toast">{connToast}</div>
       )}

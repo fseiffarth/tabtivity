@@ -60,7 +60,6 @@ interface Props {
 
 export function FileBrowser({ projectDir, projectId, active }: Props) {
   const t = useT();
-  const projects = useProjectsStore((s) => s.projects);
   const viewerPrefs = useSettingsStore((s) => s.settings?.viewer_prefs);
   const disabledViewerSet = useMemo(() => disabledViewers(viewerPrefs), [viewerPrefs]);
   // Root console: opened viewers are root's tabs (see tabScopeContext).
@@ -96,7 +95,9 @@ export function FileBrowser({ projectDir, projectId, active }: Props) {
   const { promptText, confirmAction, showMessage, dialogs } = useDialogs();
   const deckEnabled = useExperimental("deck_presenter");
 
-  const localFile = projects.find((p) => p.id === projectId)?.local_file ?? null;
+  // The one field read, not the list: the list is replaced on every project
+  // switch (two entries change `status`).
+  const localFile = useProjectsStore((s) => s.projects.find((p) => p.id === projectId)?.local_file ?? null);
 
   useEffect(() => {
     if (!localFile) {

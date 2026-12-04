@@ -431,7 +431,18 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
   // never from the cwd. A loopback link or server chip means the tab's own
   // loopback: forwarded for a remote host, refused for a container, opened as
   // is for a local tab (`lib/terminal/linkRoute`).
-  const projectEntry = useProjectsStore((s) => (projectId ? s.projects.find((p) => p.id === projectId) : undefined));
+  // The two facts locality needs, as scalars. Selecting the whole entry
+  // re-rendered every terminal of a project — hidden ones included — whenever
+  // an unrelated field of it moved, and each project switch flips `status` on
+  // two entries. `null` = no such project; the worker ids ride as one string.
+  const projectRemote = useProjectsStore((s) => {
+    const entry = projectId ? s.projects.find((p) => p.id === projectId) : undefined;
+    return entry ? !!entry.remote : null;
+  });
+  const projectWorkerIds = useProjectsStore((s) => {
+    const entry = projectId ? s.projects.find((p) => p.id === projectId) : undefined;
+    return (entry?.compute_hosts ?? []).map((h) => h.id).join("\n");
+  });
   const locality = tabLocality({
     projectId,
     localOnly,
@@ -439,9 +450,10 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
     remoteHostId,
     login: !!login,
     hostSession,
-    project: projectEntry
-      ? { remote: !!projectEntry.remote, workerIds: (projectEntry.compute_hosts ?? []).map((h) => h.id) }
-      : null,
+    project:
+      projectRemote === null
+        ? null
+        : { remote: projectRemote, workerIds: projectWorkerIds ? projectWorkerIds.split("\n") : [] },
   });
   const localityRef = useRef(locality);
   localityRef.current = locality;
@@ -452,6 +464,9 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
     () => Promise.resolve(null),
   );
   forwardServerRef.current = (forward, open, viaLink = false) => {
+    const projectEntry = projectId
+      ? useProjectsStore.getState().projects.find((p) => p.id === projectId)
+      : undefined;
     const hostLabel = hostLabelOf(projectEntry, forward.hostId);
     const loopback = isLoopbackServerHost(forward.remoteHost);
     return forwardAndOpen({
