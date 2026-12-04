@@ -37,7 +37,11 @@ import { dialogOnScreen } from "../../lib/agents/dialogOnScreen";
 import { withWaitingEntry } from "../../lib/agents/liveCardGate";
 import { dialogSeenFor, entryStands, waitingQuestion } from "../../../mobile-web/src/terminal/askedQuestion";
 import { isPermissionDialog, permissionSubject, permissionSubjectLabel, type PermissionSubject } from "../../../mobile-web/src/terminal/permissionSubject";
-import { CheckboxIcon, SquareIcon } from "../common/icons/Icon";
+import { CheckboxIcon, DesktopIcon, PhoneIcon, SquareIcon } from "../common/icons/Icon";
+import { promptOrigins, type PromptOrigin } from "../../lib/agents/prompt/origin";
+import { listen } from "@tauri-apps/api/event";
+import { subscribeTauri } from "../../hooks/useTauriListener";
+import { useAgentPromptsStore, type SentAgentPrompt } from "../../stores/agents/agentPrompts";
 import { noteInputFrom } from "../../lib/agents/inputFrom";
 import { useUse24h } from "../../lib/timeFormat";
 import { registerQuestionField, registerQueueMoves, registerReaderComposer } from "../../lib/agents/readerSteering";
@@ -606,12 +610,32 @@ function readerCommandLabel(command: NonNullable<TranscriptTurn["command"]>, t: 
   return readableCommandLabel(command, { model: t("terminal.reader.model"), effort: t("terminal.reader.effortUnknown") });
 }
 
+/** Where a prompt bubble was sent from (`lib/agents/prompt/origin`): a
+ * desktop or a phone icon beside its time, the phone's name on hover. */
+function PromptOriginMark({ from, phone }: { from: PromptOrigin["from"]; phone?: string }) {
+  const t = useT();
+  const title = from === "desktop" ? t("terminal.reader.sentFromDesktop")
+    : phone ? t("terminal.reader.sentFromPhone", { name: phone }) : t("terminal.reader.sentFromAPhone");
+  return <>
+    <span className="terminal-reader-origin" role="img" title={title} aria-label={title}>
+      {from === "desktop" ? <DesktopIcon size={11} /> : <PhoneIcon size={11} />}
+    </span>
+    <UntestedTag id="terminal.reader.promptOrigin" />
+  </>;
+}
+
+const NO_HISTORY: readonly SentAgentPrompt[] = [];
+const phoneNameOf = (origin: PromptOrigin | undefined): string | undefined => (origin?.from === "phone" ? origin.name : undefined);
+
 /** What a subagent's card or list row opens: its handle and what it says. */
 type SubagentPick = Pick<TranscriptTurn, "subagent" | "text" | "role" | "workflow">;
 
 /** Memoised: the Reader re-renders on every live-screen tick while an agent
  * streams, and a turn already drawn has nothing new to say then. */
-const Turn = memo(function Turn({ turn, lead, cutLabel, planLabel, interruptedLabel, agentLabel, use24h, onOpenAgent, action, restore, pickAsync, asyncBusy, asyncSending, atWork = false }: {
+const Turn = memo(function Turn({ turn, lead, cutLabel, planLabel, interruptedLabel, agentLabel, use24h, onOpenAgent, action, restore, sentFrom, phoneName, pickAsync, asyncBusy, asyncSending, atWork = false }: {
+  /** On a prompt: where it was sent from, and the phone's name (`PromptOriginMark`). */
+  sentFrom?: PromptOrigin["from"];
+  phoneName?: string;
   /** On a command: the commands sent just before it, drawn on its rule (`commandRuns`). */
   lead?: string;
   /** A prompt bubble's "Restore files to before this" (`ReaderCheckpoints`). */
@@ -695,10 +719,15 @@ const Turn = memo(function Turn({ turn, lead, cutLabel, planLabel, interruptedLa
     </>;
   }
   if (turn.kind === "prompt") {
+    const stamped = sentFrom ? (
+      <small className="terminal-reader-time">
+        <PromptOriginMark from={sentFrom} phone={phoneName} />{moment && chatTime(moment, use24h)}
+      </small>
+    ) : time;
     return (
       <div className={withFiles ? "terminal-reader-turn user with-files" : "terminal-reader-turn user"} data-prompt={turn.text}>
         <ReaderPromptBody text={turn.text}>{(words) => <PromptText text={words} />}</ReaderPromptBody>
-        {cut}{time}{restore}
+        {cut}{stamped}{restore}
       </div>
     );
   }
@@ -2640,6 +2669,28 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     }, target).catch(() => {});
   }, [shown, visible, ptyId]);
   const turns = useMemo(() => transcriptTurns(levelEntries), [levelEntries]);
+  // Each prompt's sender, off the project's prompt history (which the phone's
+  // sends, the composer's and adopted terminal prompts all reach). Not on a
+  // subagent's conversation: its brief was the agent's, not a screen's.
+  const promptHistory = useAgentPromptsStore((state) => state.historyByProject[scope]);
+  const historyLoaded = promptHistory !== undefined;
+  useEffect(() => {
+    if (!visible || historyLoaded || scope === ASSISTANT_SCOPE) return;
+    void useAgentPromptsStore.getState().loadHistory(scope).catch(() => []);
+  }, [visible, historyLoaded, scope]);
+  // This window's own sends update the store as they write; a write from
+  // another window (a popout's composer, the main window's phone bridge)
+  // reaches this one's store only through the backend's change event.
+  useEffect(() => {
+    if (!visible || scope === ASSISTANT_SCOPE) return;
+    return subscribeTauri(() => listen("agent-prompts-changed", () => {
+      void useAgentPromptsStore.getState().loadHistory(scope).catch(() => []);
+    }));
+  }, [visible, scope]);
+  const origins = useMemo(
+    () => (tab && !openStep ? promptOrigins(promptHistory ?? NO_HISTORY, turns.filter((turn) => turn.kind === "prompt" && !turn.command), tab) : null),
+    [tab, openStep, promptHistory, turns],
+  );
   const transcriptWriteFailed = !browsed && !openStep && live.transcriptWriteFailed;
   const lastEntry = entries[entries.length - 1];
   const unsavedReply = transcriptWriteFailed && live.unsavedReply && lastEntry?.kind === "prompt"
@@ -3456,7 +3507,8 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
                   asyncBusy={turn.asking && (!!asyncAsk.sending || !!answered || held)}
                   asyncSending={turn.asking && asyncAsk.sending === turn.key}
                   atWork={turn.kind === "agent" && subagentAtWork(turn, openStep ? subagentWorking : sessionBusy)}
-                  restore={turn.kind === "prompt" ? checkpoints.restoreFor(turn.stamp) : undefined} action={
+                  restore={turn.kind === "prompt" ? checkpoints.restoreFor(turn.stamp) : undefined}
+                  sentFrom={origins?.get(turn.key)?.from} phoneName={phoneNameOf(origins?.get(turn.key))} action={
                   loginOver && index === turns.length - 1 && (canLogIn || offerToken) ? (
                     <>
                       {offerToken && (

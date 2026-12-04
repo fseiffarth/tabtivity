@@ -618,6 +618,16 @@ export function PhoneIcon(p: IconProps) {
   );
 }
 
+/** A monitor on its stand — the desktop, as against a paired phone. */
+export function DesktopIcon(p: IconProps) {
+  return (
+    <Frame {...p}>
+      <rect x="3" y="4" width="18" height="12" rx="1.5" />
+      <path d="M9 20h6M12 16v4" />
+    </Frame>
+  );
+}
+
 /** A house — this machine, the local mirror. */
 export function HomeIcon(p: IconProps) {
   return (

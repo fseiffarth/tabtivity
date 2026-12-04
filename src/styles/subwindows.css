@@ -2700,6 +2700,14 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
 .terminal-reader-turn.user .terminal-reader-time {
   color: color-mix(in srgb, var(--accent) 45%, var(--text-secondary));
 }
+/* Where the prompt was sent from (`PromptOriginMark`): the desktop's or a
+   phone's icon before the time, its tooltip naming the phone. */
+.terminal-reader-origin {
+  display: inline-flex;
+  vertical-align: -1px;
+  margin-right: 4px;
+  cursor: var(--cur-help, help);
+}
 .terminal-reader-turn.user.pending {
   opacity: 0.65;
 }
