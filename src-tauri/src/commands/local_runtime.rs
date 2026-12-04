@@ -4,9 +4,9 @@
 //! `settings.json` (`runtime_for`). Every command refuses on a hosted server
 //! (decision 11) before anything else; the command classes are the second
 //! line (decision 12): listing, the models and probing a **saved** id are
-//! `core`, probing a typed address, add and remove are `admin`.
+//! `core`; probing a typed address, add, remove, load and unload are `admin`.
 
-use crate::services::local_runtime::{self as rt, ModelList, ProbeReport, RuntimeInfo};
+use crate::services::local_runtime::{self as rt, Answer, ModelList, ProbeReport, RuntimeInfo};
 
 /// The refusal every command starts with.
 fn refuse_on_server() -> Result<(), String> {
@@ -74,4 +74,26 @@ pub async fn probe_local_runtime_url(kind: String, base_url: String, listener_ui
 pub async fn list_runtime_models(id: String) -> Result<ModelList, String> {
     refuse_on_server()?;
     app_core::rt::try_blocking("local-runtime-models", move || rt::model_list(rt::runtime_for(&id)?.runtime().as_ref())).await
+}
+
+/// Load `model` into memory on the saved runtime `id`, with a window Tabtivity
+/// chose (never the model's trained maximum). `known` when the runtime has the
+/// model loaded; `unsupported` with the reason when this runtime cannot load
+/// from here (a generic server, a llama.cpp server that is not a router). A
+/// runtime that took the request but did not reach the state in time answers
+/// `local_runtime_not_settled`: read the residency again. Blocks until the
+/// model is ready or the wait ends, so the caller shows its own busy state.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn load_runtime_model(id: String, model: String) -> Result<Answer<()>, String> {
+    refuse_on_server()?;
+    app_core::rt::try_blocking("local-runtime-load", move || rt::runtime_for(&id)?.runtime().load(&model)).await
+}
+
+/// Unload `model` from memory on the saved runtime `id` (it stays on disk).
+/// The model is named to the runtime every time; the answers are as for
+/// [`load_runtime_model`].
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn unload_runtime_model(id: String, model: String) -> Result<Answer<()>, String> {
+    refuse_on_server()?;
+    app_core::rt::try_blocking("local-runtime-unload", move || rt::runtime_for(&id)?.runtime().unload(&model)).await
 }

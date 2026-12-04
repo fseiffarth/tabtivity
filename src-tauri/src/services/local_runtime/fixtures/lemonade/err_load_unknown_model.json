@@ -1,0 +1,1 @@
+{"error":{"code":"model_not_found","message":"Model 'nope' was not found. Available models include: 'ACE-Step-Music', 'Anima-Aesthetic', 'Anima-Base', and 172 more. Use 'lemonade list' or GET /api/v1/models?show_all=true to see all available models.","param":"model","requested_model":"nope","type":"model_not_found"}}

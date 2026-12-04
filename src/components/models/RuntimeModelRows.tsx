@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import type { LocalRuntimeInfo, LocalRuntimeProbe, RuntimeModel } from "../../types";
+import type { LocalRuntimeInfo, LocalRuntimeProbe, RuntimeAnswer, RuntimeModel } from "../../types";
 import { useT, type TranslationKey } from "../../lib/i18n";
 import { formatBytes } from "../../lib/formatBytes";
 import { usePaneVisible } from "../../lib/files/fileAccess";
@@ -14,6 +14,7 @@ import {
   type RuntimePhase,
 } from "../../lib/agents/localRuntimes";
 import { UntestedTag } from "../common/UntestedTag";
+import { useRuntimeLoadControls } from "./RuntimeLoadControls";
 
 /**
  * The model rows of a saved local-model runtime besides Ollama
@@ -22,9 +23,9 @@ import { UntestedTag } from "../common/UntestedTag";
  * runtime's Models-view tab (`RuntimePanel`, layout `panel`).
  *
  * A row shows the model and what the listing says about it. The per-row verbs
- * (Load / Unload, "Open with …") are not drawn here yet: `renderActions` is the
- * slot they go in, called with the model and its residency, so a later step adds
- * them in one place and both surfaces get them.
+ * go in `renderActions`, called with the model and its residency: Load / Unload
+ * are put there by the block and the panel (`useRuntimeLoadControls`), "Open
+ * with …" is a later step's, so both surfaces get each in one place.
  */
 
 type TFn = (key: TranslationKey, params?: Record<string, string | number>) => string;
@@ -44,6 +45,8 @@ export interface RuntimeSnapshot {
   /** Ids loaded in memory, or null when the runtime cannot say (`residentWhy`). */
   resident: string[] | null;
   residentWhy: string | null;
+  /** Whether a model can be loaded and unloaded from here, or why not; null before it was read. */
+  load: RuntimeAnswer<null> | null;
   /** The probe (the panel asks for it, the dropdown does not). */
   probe: LocalRuntimeProbe | null;
   /** The backend error that put the runtime out of `up`. */
@@ -66,6 +69,7 @@ export function useRuntimeSnapshot(runtime: LocalRuntimeInfo, active: boolean, w
     models: [],
     resident: null,
     residentWhy: null,
+    load: null,
     probe: null,
     error: null,
     reading: false,
@@ -84,7 +88,16 @@ export function useRuntimeSnapshot(runtime: LocalRuntimeInfo, active: boolean, w
     void Promise.all([listed.then((v) => ({ v }), (e: unknown) => ({ e })), probeResult]).then(([answer, probe]) => {
       if (mine !== seq.current) return;
       if ("e" in answer) {
-        setState({ phase: phaseOfError(answer.e), models: [], resident: null, residentWhy: null, probe, error: answer.e, reading: false });
+        setState({
+          phase: phaseOfError(answer.e),
+          models: [],
+          resident: null,
+          residentWhy: null,
+          load: null,
+          probe,
+          error: answer.e,
+          reading: false,
+        });
         return;
       }
       const list = answer.v;
@@ -95,6 +108,7 @@ export function useRuntimeSnapshot(runtime: LocalRuntimeInfo, active: boolean, w
         models,
         resident,
         residentWhy: list.resident.state === "unsupported" ? list.resident.value : null,
+        load: list.load ?? null,
         probe,
         error: null,
         reading: false,
@@ -273,6 +287,7 @@ export function RuntimeModelsBlock({
 }) {
   const t = useT();
   const snap = useRuntimeSnapshot(runtime, active, false);
+  const actions = useRuntimeLoadControls(runtime, snap, "menu", renderActions);
   const label = runtimeLabel(runtime, t);
   const sentence = phaseSentence(snap, runtime, t);
   return (
@@ -286,7 +301,7 @@ export function RuntimeModelsBlock({
         {t("localRuntime.manage", { label })} <UntestedTag id="localRuntime.block" />
       </button>
       {snap.phase === "up" ? (
-        <RuntimeModelRows models={snap.models} resident={snap.resident} layout="menu" renderActions={renderActions} />
+        <RuntimeModelRows models={snap.models} resident={snap.resident} layout="menu" renderActions={actions} />
       ) : (
         <div className="tab-new-menu-hint" title={phaseDetail(snap, runtime)}>
           {sentence}

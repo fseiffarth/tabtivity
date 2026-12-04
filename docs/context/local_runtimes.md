@@ -45,6 +45,45 @@ What a later reader would get wrong (code: `local_runtime/launch.rs`,
   OpenCode's `limit.context` is the runtime's reported window, omitted when it
   reports none.
 
+## Native adapters (step B)
+
+What a reader of the measurements below would not expect from the code
+(`local_runtime/{llama_server,lmstudio,lemonade,native}.rs`, tests in
+`native_tests.rs` replaying `fixtures/`):
+
+- **Nothing of a listing is passed on.** Each adapter copies named fields into
+  its own entry type; `status.args`, `model_path`, `checkpoint(s)`,
+  `launch_command` never leave it (a test serializes the answers and looks for
+  the recorded `<scratch>` paths). An error names the HTTP status and, when it
+  is a plain token, the server's error type (`model_not_found`), never its text.
+- **The endpoint probe reads the body** (`openai_compat::judge_answer`): 400/422
+  = route exists; 404/405/501 = absent; any body saying "Unexpected endpoint"
+  = absent whatever the status (LM Studio); a 2xx only counts as present for a
+  JSON object without `error`; everything else is `unknown`, which no driver
+  treats as available. `OPTIONS` is never used.
+- **Context windows reported are what a chat gets.** `Capabilities.context_length` is
+  the loaded window (llama-server `meta.n_ctx`, LM Studio
+  `loaded_instances[].config.context_length`, Lemonade the health's
+  `recipe_options.ctx_size`) and absent for an unloaded model: LM Studio would
+  JIT-load it at 8192, and the trained maximum is not a window. `RuntimeModel.
+  context_length` (the row chip) is the loaded window, else the trained maximum.
+- **llama-server abilities need the model loaded** (`Unsupported(model_not_loaded)`
+  otherwise); load/unload need router mode (`/props` `role: "router"`), else
+  `Unsupported(not_router)`. Load and unload answer before the state changes, so
+  they poll the listing (180 s / 15 s) and answer `local_runtime_not_settled`
+  when it did not arrive. The router's own `-c` decides the window: there is no
+  per-load context to send.
+- **Load context** for LM Studio and Lemonade: `min(32768, trained maximum)`
+  (`load_context`; Ollama's own pick for a GPU under 24 GiB). LM Studio also
+  sends `parallel: 1`; Lemonade sends `ctx_size` only for a `llamacpp` model.
+- **Lemonade lists only downloaded `chat` models** (an unlabelled entry stays);
+  its `unload` refuses an empty name before any request and only sends a model
+  the health says is loaded. LM Studio's unload takes the `instance_id`s from the
+  listing, never from the caller. Locality: LM Studio never, Lemonade only for a
+  downloaded model from a local `source` with every required checkpoint present
+  and no `cloud_provider`, llama-server only for `source` `models_dir`/`cache`
+  with `/props` identified.
+
 # Phase 0 measurements
 
 Run: 2026-12-03. Plan: `docs/local_runtimes_plan.md`, Steps -> Phase 0. No application code was written. Everything here was observed on one machine unless it says "from docs, not observed" or "not measured". `<scratch>` stands for the scratch folder `tmp/local-runtimes-phase0/`, `<home>` for the user's home.

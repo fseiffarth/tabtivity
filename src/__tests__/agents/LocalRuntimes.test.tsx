@@ -65,7 +65,10 @@ const probeOk = (over: Partial<LocalRuntimeProbe> = {}): LocalRuntimeProbe => ({
   ...over,
 });
 
-const listOk = (residentIds: string[] | null = ["qwen3-coder"]): RuntimeModelList => ({
+const listOk = (
+  residentIds: string[] | null = ["qwen3-coder"],
+  load: RuntimeModelList["load"] = { state: "known", value: null },
+): RuntimeModelList => ({
   models: {
     state: "known",
     value: [
@@ -77,6 +80,7 @@ const listOk = (residentIds: string[] | null = ["qwen3-coder"]): RuntimeModelLis
     residentIds === null
       ? { state: "unsupported", value: "no_residency_api" }
       : { state: "known", value: residentIds },
+  load,
 });
 
 let saved: LocalRuntimeInfo[] = [];
@@ -85,6 +89,8 @@ let lists: Record<string, RuntimeModelList | string> = {};
 let probes: Record<string, LocalRuntimeProbe | string> = {};
 let urlProbe: LocalRuntimeProbe | string = probeOk();
 let addAnswer: LocalRuntimeInfo | string = info({ id: "rt-new001" });
+/** What load_runtime_model / unload_runtime_model answer; a function lets a test hold the call open. */
+let moveAnswer: (cmd: string, args: Record<string, unknown>) => Promise<unknown> = () => Promise.resolve({ state: "known", value: null });
 
 const answer = (v: unknown) => (typeof v === "string" ? Promise.reject(v) : Promise.resolve(v));
 
@@ -103,6 +109,9 @@ function backend() {
         return answer(addAnswer);
       case "remove_local_runtime":
         return Promise.resolve(true);
+      case "load_runtime_model":
+      case "unload_runtime_model":
+        return moveAnswer(cmd, args ?? {});
       case "ollama_is_installed":
         return Promise.resolve(true);
       case "ollama_status":
@@ -134,6 +143,7 @@ beforeEach(() => {
   probes = {};
   urlProbe = probeOk();
   addAnswer = info({ id: "rt-new001" });
+  moveAnswer = () => Promise.resolve({ state: "known", value: null });
   invokeMock.mockReset();
   backend();
   __resetLocalRuntimesForTests();
@@ -462,6 +472,20 @@ describe("the header dropdown's runtime blocks", () => {
     expect(await screen.findByRole("tabpanel", { name: "LM Studio" })).toBeTruthy();
   });
 
+  it("a runtime's block has Load and Unload on its rows, the same controls as its tab", async () => {
+    const wrap = await hover();
+    fireEvent.mouseEnter(wrap);
+    const block = await waitFor(() => {
+      const b = blocks()[0];
+      expect(b).toBeTruthy();
+      return b;
+    });
+    await within(block).findByText("llama-3.2-3b");
+    expect(within(block).getByRole("button", { name: "Unload" })).toBeTruthy();
+    fireEvent.click(within(block).getByRole("button", { name: "Load" }));
+    await waitFor(() => expect(calls("load_runtime_model")[0][1]).toEqual({ id: "rt-aaaa11", model: "llama-3.2-3b" }));
+  });
+
   it("without runtimes the dropdown is what it always was: no provider labels", async () => {
     saved = [];
     const wrap = await hover();
@@ -469,5 +493,81 @@ describe("the header dropdown's runtime blocks", () => {
     await screen.findByText("qwen:7b");
     expect(document.querySelector(".local-model-provider-label")).toBeNull();
     expect(blocks()).toHaveLength(0);
+  });
+});
+
+describe("Load and Unload on a runtime's rows", () => {
+  const panel = async () => {
+    render(<RootOverlayHost />);
+    openModels("runtime:rt-aaaa11");
+    const tab = await screen.findByRole("tabpanel", { name: "LM Studio" });
+    await within(tab).findByText("qwen3-coder");
+    return tab;
+  };
+  const rowOf = (tab: HTMLElement, id: string) => within(tab).getByText(id).closest(".runtime-model-row") as HTMLElement;
+
+  it("a loaded model offers Unload, an unloaded one Load, each on its own row", async () => {
+    const tab = await panel();
+    expect(within(rowOf(tab, "qwen3-coder")).getByRole("button", { name: "Unload" })).toBeTruthy();
+    expect(within(rowOf(tab, "llama-3.2-3b")).getByRole("button", { name: "Load" })).toBeTruthy();
+  });
+
+  it("an awaited Load: its own busy state, then the lists are read again", async () => {
+    let finish: (v: unknown) => void = () => {};
+    moveAnswer = () => new Promise((resolve) => (finish = resolve));
+    const tab = await panel();
+    const readsBefore = calls("list_runtime_models").length;
+    fireEvent.click(within(rowOf(tab, "llama-3.2-3b")).getByRole("button", { name: "Load" }));
+    const busy = await within(rowOf(tab, "llama-3.2-3b")).findByRole("button", { name: "Loading…" });
+    expect((busy as HTMLButtonElement).disabled).toBe(true);
+    expect(calls("load_runtime_model")[0][1]).toEqual({ id: "rt-aaaa11", model: "llama-3.2-3b" });
+    // The other row is not held by it.
+    expect((within(rowOf(tab, "qwen3-coder")).getByRole("button", { name: "Unload" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(calls("list_runtime_models")).toHaveLength(readsBefore);
+    // The runtime now says it is loaded: the next read is what the rows follow.
+    lists["rt-aaaa11"] = listOk(["qwen3-coder", "llama-3.2-3b"]);
+    await act(async () => finish({ state: "known", value: null }));
+    await waitFor(() => expect(calls("list_runtime_models").length).toBeGreaterThan(readsBefore));
+    await waitFor(() => expect(within(rowOf(tab, "llama-3.2-3b")).getByRole("button", { name: "Unload" })).toBeTruthy());
+  });
+
+  it("Unload names the model and reads the list again", async () => {
+    const tab = await panel();
+    const readsBefore = calls("list_runtime_models").length;
+    fireEvent.click(within(rowOf(tab, "qwen3-coder")).getByRole("button", { name: "Unload" }));
+    await waitFor(() => expect(calls("unload_runtime_model")).toHaveLength(1));
+    expect(calls("unload_runtime_model")[0][1]).toEqual({ id: "rt-aaaa11", model: "qwen3-coder" });
+    await waitFor(() => expect(calls("list_runtime_models").length).toBeGreaterThan(readsBefore));
+  });
+
+  it("a request the runtime took but did not finish says so and still reads the list", async () => {
+    moveAnswer = () => Promise.reject("local_runtime_not_settled: the model did not reach the asked state yet");
+    const tab = await panel();
+    const readsBefore = calls("list_runtime_models").length;
+    fireEvent.click(within(rowOf(tab, "llama-3.2-3b")).getByRole("button", { name: "Load" }));
+    const alert = await within(tab).findByRole("alert");
+    expect(alert.textContent).toMatch(/has not reached that state yet/);
+    await waitFor(() => expect(calls("list_runtime_models").length).toBeGreaterThan(readsBefore));
+    // The next attempt clears it.
+    moveAnswer = () => Promise.resolve({ state: "known", value: null });
+    fireEvent.click(within(rowOf(tab, "llama-3.2-3b")).getByRole("button", { name: "Load" }));
+    await waitFor(() => expect(within(tab).queryByRole("alert")).toBeNull());
+  });
+
+  it("where the runtime cannot, the control is disabled and the title says why", async () => {
+    lists["rt-aaaa11"] = listOk(null, { state: "unsupported", value: "not_router" });
+    const tab = await panel();
+    const load = within(rowOf(tab, "llama-3.2-3b")).getByRole("button", { name: "Load" }) as HTMLButtonElement;
+    expect(load.disabled).toBe(true);
+    expect(load.title).toMatch(/router mode/);
+    fireEvent.click(load);
+    expect(calls("load_runtime_model")).toHaveLength(0);
+  });
+
+  it("an unsupported answer to a request is shown as the reason", async () => {
+    moveAnswer = () => Promise.resolve({ state: "unsupported", value: "not_router" });
+    const tab = await panel();
+    fireEvent.click(within(rowOf(tab, "llama-3.2-3b")).getByRole("button", { name: "Load" }));
+    expect((await within(tab).findByRole("alert")).textContent).toMatch(/router mode/);
   });
 });

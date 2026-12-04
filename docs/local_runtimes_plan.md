@@ -391,8 +391,13 @@ behaviour they have today.
     switched off there by an additive entry `<runtimeId>/<model>`. Old entries
     stay as they are, so the persisted list round-trips.
   - Box and root tabs use their scope's agent home (`services::agent_home`) like
-    any local tab. The per-runtime vibe home and Codex catalog (decision 7) are
-    keyed by scope **and** runtime.
+    any local tab. The Codex provider block and catalog (decision 7) live in
+    that scope's local-model home, keyed by runtime.
+  - A runtime's vibe home is `vibe_local/<id>.<alias>`, **shared across scopes**
+    (user, 2026-12-04), as Ollama's `vibe_local/<alias>` is in unlocked
+    projects. A per-scope home comes with Phase 6, when runtimes become
+    eligible in local-models-only projects (Ollama's locked form is
+    `vibe_local/<alias>.<project key>`).
 - `lib/agents/localTabSpec.ts` (the one builder for `TabBar`, `NewTabMenu` and
   `MobileBridgeHost`): `localLaunchTabSpec` and `vibeLocalTabSpec` take `runtimeId`,
   set `localRuntime` on the tab and `runtimeId` in `localLaunch`.

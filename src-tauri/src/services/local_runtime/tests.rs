@@ -248,16 +248,30 @@ fn models_in_body(body: &serde_json::Value) -> Vec<RuntimeModel> {
 }
 
 #[test]
-fn endpoints_are_judged_on_status_codes_only() {
-    use openai_compat::judge_status;
-    assert_eq!(judge_status(200), EndpointState::Present);
-    assert_eq!(judge_status(400), EndpointState::Present);
-    assert_eq!(judge_status(422), EndpointState::Present);
-    assert_eq!(judge_status(404), EndpointState::Absent);
-    assert_eq!(judge_status(405), EndpointState::Absent);
-    assert_eq!(judge_status(501), EndpointState::Absent);
-    assert_eq!(judge_status(401), EndpointState::Unknown);
-    assert_eq!(judge_status(500), EndpointState::Unknown);
+fn a_route_is_judged_on_the_status_and_the_body() {
+    use openai_compat::judge_answer;
+    // A route that exists answers `{}` with a complaint (400), on all three servers.
+    assert_eq!(judge_answer(400, fixture!("llama-server", "err_chat_empty_object.json")), EndpointState::Present);
+    assert_eq!(judge_answer(400, fixture!("lemonade", "err_chat_empty_body.json")), EndpointState::Present);
+    assert_eq!(judge_answer(422, "{}"), EndpointState::Present);
+    // A route that does not: 404 / 405 / 501 ...
+    assert_eq!(judge_answer(404, fixture!("llama-server", "err_not_found.json")), EndpointState::Absent);
+    assert_eq!(judge_answer(404, fixture!("lemonade", "count_tokens_min.json")), EndpointState::Absent);
+    assert_eq!(judge_answer(404, fixture!("lmstudio", "err_unknown_route_http404.json")), EndpointState::Absent);
+    assert_eq!(judge_answer(405, ""), EndpointState::Absent);
+    assert_eq!(judge_answer(501, ""), EndpointState::Absent);
+    // ... and LM Studio's "HTTP 200 with an error body", which a status-only probe read as present.
+    assert_eq!(judge_answer(200, fixture!("lmstudio", "count_tokens_min.json")), EndpointState::Absent);
+    assert_eq!(judge_answer(200, fixture!("lmstudio", "err_unknown_route_http200.json")), EndpointState::Absent);
+    // A 2xx is a route only when it answers like one; an error object or text is not promoted.
+    assert_eq!(judge_answer(200, r#"{"id":"x"}"#), EndpointState::Present);
+    assert_eq!(judge_answer(200, r#"{"error":"nope"}"#), EndpointState::Unknown);
+    assert_eq!(judge_answer(200, "<html>app</html>"), EndpointState::Unknown);
+    assert_eq!(judge_answer(200, ""), EndpointState::Unknown);
+    // The rest says nothing (a 415 is also what LM Studio gave its missing routes).
+    for status in [401, 403, 415, 429, 500, 503, 302] {
+        assert_eq!(judge_answer(status, "{}"), EndpointState::Unknown, "{status}");
+    }
 }
 
 #[test]

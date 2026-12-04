@@ -59,6 +59,22 @@ export function listRuntimeModels(id: string): Promise<RuntimeModelList> {
   return invoke<RuntimeModelList>("list_runtime_models", { id });
 }
 
+/**
+ * Load `model` into memory on the saved runtime `id`. Known when it is loaded;
+ * unsupported with the reason code when the runtime cannot from here. Rejects
+ * with `local_runtime_not_settled` when the runtime took the request but the
+ * state did not arrive in time (read the residency again). Blocks until the
+ * model is ready, so the caller shows its own busy state.
+ */
+export function loadRuntimeModel(id: string, model: string): Promise<RuntimeAnswer<null>> {
+  return invoke<RuntimeAnswer<null>>("load_runtime_model", { id, model });
+}
+
+/** Unload `model` from memory on the saved runtime `id` (it stays on disk). */
+export function unloadRuntimeModel(id: string, model: string): Promise<RuntimeAnswer<null>> {
+  return invoke<RuntimeAnswer<null>>("unload_runtime_model", { id, model });
+}
+
 /** The kinds the Add dialog offers, in the order shown. */
 export const RUNTIME_KINDS: readonly LocalRuntimeKind[] = ["llama_server", "lmstudio", "lemonade", "openai_compat"];
 
@@ -122,6 +138,9 @@ const KNOWN_ERROR_CODES = new Set([
   "local_runtime_listener_refused",
   "local_runtime_bad_response",
   "local_runtime_model_not_listed",
+  "local_runtime_model_required",
+  "local_runtime_not_settled",
+  "local_runtime_load_failed",
   "not_running",
 ]);
 
@@ -141,6 +160,9 @@ const KNOWN_WHY = new Set([
   "locality_unattested",
   "ollama_own_commands",
   "ollama_own_launch",
+  "model_not_loaded",
+  "not_router",
+  "not_built_yet",
 ]);
 
 /** The i18n key wording an Unsupported reason code, or null for an unknown one. */

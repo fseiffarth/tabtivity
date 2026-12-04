@@ -4,6 +4,7 @@ import { useT } from "../../lib/i18n";
 import { errorKey, kindLabelKey, knownOf, runtimeErrorCode, runtimeErrorDetail, whyKey } from "../../lib/agents/localRuntimes";
 import { useLocalRuntimesStore } from "../../stores/localRuntimes";
 import { UntestedTag } from "../common/UntestedTag";
+import { useRuntimeLoadControls } from "./RuntimeLoadControls";
 import { useDialogs } from "../common/PromptDialogs";
 import {
   NotVerifiedLocal,
@@ -42,6 +43,7 @@ export function RuntimePanel({
   const { confirmAction, dialogs } = useDialogs();
   const remove = useLocalRuntimesStore((s) => s.remove);
   const snap = useRuntimeSnapshot(runtime, active, true);
+  const actions = useRuntimeLoadControls(runtime, snap, "panel", renderActions);
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
 
@@ -140,7 +142,7 @@ export function RuntimePanel({
       </div>
       {snap.phase === "up" && (
         <div className="settings-card runtime-models-card">
-          <RuntimeModelRows models={snap.models} resident={snap.resident} layout="panel" renderActions={renderActions} />
+          <RuntimeModelRows models={snap.models} resident={snap.resident} layout="panel" renderActions={actions} />
         </div>
       )}
       {dialogs}

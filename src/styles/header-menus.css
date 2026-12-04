@@ -3055,3 +3055,12 @@ html[data-header-drag] * {
   font-family: inherit;
   font-size: var(--text-sm);
 }
+
+/* A runtime's Load / Unload that failed or did not settle: one short line on the
+   row, in the danger colour, beside the buttons (never the server's own text). */
+.local-model-load-error {
+  font-size: var(--text-sm);
+  color: var(--danger);
+  max-width: 28ch;
+  line-height: 1.2;
+}

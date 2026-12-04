@@ -1,0 +1,6 @@
+{
+  "error": {
+    "type": "model_not_found",
+    "message": "Model with instance identifier 'qwen3-4b-instruct-2507' is not loaded."
+  }
+}

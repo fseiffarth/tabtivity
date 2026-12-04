@@ -454,6 +454,109 @@ touched modules (`local_runtime`, `agent_privacy`, `terminal_service`,
 
 ## B — native adapters
 
+**Commits:** see the end of this section (filled in after the commit).
+
+**What is there** (`src-tauri/src/services/local_runtime/`; detail of what a
+reader would not expect: `docs/context/local_runtimes.md`, "Native adapters")
+
+- `runtime_of` picks `LlamaServer`, `LmStudio`, `Lemonade` for their kinds;
+  `OpenAiCompat` stays the generic kind. `native.rs` = shared plumbing
+  (`judge`: status + body, `{"error":…}` on a 200 is an error; `identity`;
+  `check_model`: empty -> `local_runtime_model_required`, unlisted shape ->
+  `local_runtime_model_not_listed`; `settle_err`).
+- **Trait additions (A1's seam, defaults keep Ollama and the generic kind
+  unchanged):** `can_load()` (does load/unload work here, no side effect;
+  default `no_load_api`, Ollama `ollama_own_commands`) and `models_snapshot()`
+  (default = list + resident + can_load; the native kinds answer from one
+  listing). `ModelList` (`list_runtime_models`) gained `load: Answer<()>`;
+  TS `RuntimeModelList.load`.
+- **A1's probe fixed** (`openai_compat::judge_answer(status, body)` replaces
+  `judge_status`; `probe_routes` shared by all kinds): a body saying
+  "Unexpected endpoint" is absent whatever the status (LM Studio answers a
+  missing route 200); 404/405/501 absent; 400/422 present; a 2xx is present
+  only as a JSON object without `error`; else unknown. The generic kind's
+  listing also rejects a 200 `{"error":…}`. Native kinds use the same probe
+  (every route asked, none stated from memory). Tests replay the recorded 400,
+  404, 200-error bodies of all three servers.
+- **llama-server:** identity `GET /props` (`build_info` + `default_generation_settings`;
+  version = build id); listing `GET /v1/models` (identical to `/models`);
+  residency `status.value == loaded`; abilities from `/props?model=<id>` only
+  while loaded, else `Unsupported(model_not_loaded)`; load/unload `POST
+  /models/load|unload {"model"}` then poll the listing (180 polls / 15 polls,
+  1 s apart, `Settle`), `local_runtime_not_settled` if the state did not
+  arrive, `local_runtime_load_failed` on `status.failed`; non-router (`role`
+  not `router`): lists and chats, load/unload `Unsupported(not_router)`,
+  residency `Unsupported(no_residency_api)`, locality `Unsupported`. Locality
+  `Local` = `/props` identified AND `source` in `models_dir`/`cache`. No context
+  is sent on load (the router's `-c`/`-np` decide; step D's start must pass
+  `-c`, `-np 1`).
+- **LM Studio:** identity `GET /lmstudio-greeting` (no version, `version:
+  None`); listing `GET /api/v1/models` (`key`; embedding models hidden;
+  tools/vision from `capabilities`, `reasoning` only as a positive); load `POST
+  /api/v1/models/load {"model","context_length","parallel":1,"echo_load_config":false}`
+  (blocking, 300 s read); unload `POST /api/v1/models/unload {"instance_id"}` for
+  each instance the listing names (nothing sent when none is loaded); locality
+  always `Unsupported(locality_unattested)`, no request. delete
+  `Unsupported(no_delete_api)` (there is none).
+- **Lemonade:** identity `GET /v1/health` (`status ok` + `version` +
+  `websocket_port`/`all_models_loaded`), never `/api/version` (a test checks the
+  fake route is not requested); listing `GET /v1/models` (downloaded `chat`
+  models only; `size` GiB -> bytes); residency + loaded `ctx_size` from health
+  `all_models_loaded[]` (the `device` field is not read: no consumer, no
+  CPU/GPU wording); load `POST /v1/load {"model_name","ctx_size"}` (`ctx_size`
+  only for `recipe == llamacpp`); unload `POST /v1/unload {"model_name"}`, empty
+  name refused before any request, only sent when health says loaded, answer
+  must echo the name; locality `Local` = health identified AND `downloaded` AND
+  `source` in huggingface/modelscope/extra_models_dir/local_path/local_upload AND
+  no `cloud_provider` AND required checkpoints present (none listed =
+  `Unsupported`).
+- **Load context chosen:** `load_context(trained_max) = min(32768, trained_max)`
+  (32768 = Ollama's own auto pick `spawned_context_length` below 24 GiB VRAM; not
+  the `ollama_context_length` setting, which is Ollama's). Reported: LM Studio
+  and Lemonade only; llama-server has none.
+- **Commands** (`commands/local_runtime.rs`, `admin`, async over
+  `try_blocking`, refuse on a server first, rows in `command_class`, in
+  `generate_handler!`, `commandClasses.ts` regenerated, no `MODEL_ARG`):
+  `load_runtime_model(id, model)`, `unload_runtime_model(id, model)` ->
+  `Answer<()>`: `{state:"known",value:null}` or `{state:"unsupported",value:<why>}`
+  (`not_router`, `no_load_api`, ...). Errors (prefix): `local_runtime_not_settled`,
+  `local_runtime_load_failed`, `local_runtime_model_required`,
+  `local_runtime_model_not_listed`, `local_runtime_bad_response: HTTP <n>[ (<token>)]`,
+  `not_running`, `local_runtime_listener_refused`. New why codes:
+  `model_not_loaded`, `not_router`, `not_built_yet`.
+- **Frontend:** `loadRuntimeModel` / `unloadRuntimeModel` in
+  `lib/agents/localRuntimes.ts`; `components/models/RuntimeLoadControls.tsx`
+  (`useRuntimeLoadControls` -> a `renderActions` that draws Load/Unload and then
+  the caller's `extra`, i.e. C3's slot stays free); used by `RuntimeModelsBlock`
+  (dropdown) and `RuntimePanel` (tab). State (busy per model, last failure) lives
+  in the surface; every attempt, failed or not, ends with `snap.refresh()`.
+  Disabled button with the runtime's reason (`whyKey`) when `load` is
+  unsupported. `LocalModelMenu.tsx` itself needed no change: it already renders
+  the runtime blocks (`ModelsHubSections` -> `RuntimeModelsBlock`), which now
+  carry the controls. Untested id `localRuntime.loadControls`.
+
+**For step D (pull / delete / start / stop):** `pull` and `delete` return
+`Unsupported(not_built_yet)` in all three native kinds, each with a comment
+naming the route (llama-server `POST /models` + `GET /models/sse`, `DELETE
+/models?model=` query string, cache models only; LM Studio `POST
+/api/v1/models/download` + status poll, no delete; Lemonade `POST /v1/pull` +
+`GET /v1/downloads`, `POST /v1/delete`). Use `native::send`/`get` and
+`check_model`. D starting a llama-server router must pass `-c` and `-np 1`.
+
+**For C2/C3:** LM Studio JIT-loads an unloaded model at 8192 when a chat names
+it, so an agent tab on an unloaded LM Studio model should be preceded by
+`load_runtime_model` (not wired here). `capabilities().context_length` is absent
+for an unloaded model on all three (never the trained maximum).
+
+**Gotchas**
+
+- A `Known` answer from `load` means the model is loaded (llama-server polled);
+  a blocking `read` cut off becomes `local_runtime_not_settled`, so a long LM
+  Studio/Lemonade load past 300 s reports not-settled while it may still finish.
+- `serde_json` key order is alphabetical (no `preserve_order`): the Lemonade
+  load body is `{"ctx_size":..,"model_name":..}`.
+- `Server`/`reply` in `native_tests.rs` are the test harness (`test_http`).
+
 ## C2 — Claude + Codex
 
 ## Review of C1 + C2

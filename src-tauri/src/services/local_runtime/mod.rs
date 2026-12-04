@@ -7,8 +7,10 @@
 //!   it), never a guess. Transport failures are `Err`.
 //! * [`ollama`] is Ollama as one implementation, **delegating** to the existing
 //!   `ollama_client`/`commands::ollama` functions; nothing of Ollama moved.
-//! * [`openai_compat`] is the generic OpenAI-compatible server; until the native
-//!   adapters land (step B) the three native kinds answer through it too.
+//! * [`openai_compat`] is the generic OpenAI-compatible server (and the sound
+//!   route probe every kind shares); [`llama_server`], [`lmstudio`] and
+//!   [`lemonade`] are the native adapters, each built from what that engine
+//!   answered when it was measured (`docs/context/local_runtimes.md`).
 //! * [`http_local`] is the bounded plaintext transport they share with Ollama.
 //! * [`launch`] starts agent tabs on a runtime: the driver rows, the launch
 //!   lines and the spawn step for `PtyOptions.local_runtime`.
@@ -22,6 +24,10 @@
 
 pub mod http_local;
 pub mod launch;
+pub mod lemonade;
+pub mod llama_server;
+pub mod lmstudio;
+mod native;
 pub mod ollama;
 pub mod openai_compat;
 
@@ -52,6 +58,14 @@ pub const DUPLICATE: &str = "local_runtime_duplicate";
 pub const TOO_MANY: &str = "local_runtime_too_many";
 /// The model is not one the runtime lists.
 pub const MODEL_NOT_LISTED: &str = "local_runtime_model_not_listed";
+/// A load or unload named no model (an empty name must never reach a runtime:
+/// Lemonade unloads every model for it).
+pub const MODEL_REQUIRED: &str = "local_runtime_model_required";
+/// The runtime took a load or unload but the model did not reach the asked
+/// state in time (or the answer was cut off): read the residency again.
+pub const NOT_SETTLED: &str = "local_runtime_not_settled";
+/// The runtime says the model failed to load.
+pub const LOAD_FAILED: &str = "local_runtime_load_failed";
 pub use http_local::{BAD_RESPONSE, LISTENER_REFUSED, NOT_RUNNING};
 
 // ── Unsupported reasons (stable codes the UI words) ────────────────────────
@@ -74,6 +88,12 @@ pub const WHY_LOCALITY_UNATTESTED: &str = "locality_unattested";
 pub const WHY_OLLAMA_OWN_COMMANDS: &str = "ollama_own_commands";
 /// Ollama's agents are wired by `ollama launch`, which needs no endpoint list.
 pub const WHY_OLLAMA_OWN_LAUNCH: &str = "ollama_own_launch";
+/// llama-server answers a model's abilities only while the model is loaded.
+pub const WHY_MODEL_NOT_LOADED: &str = "model_not_loaded";
+/// Loading and unloading need llama-server's router mode (`--models-dir`).
+pub const WHY_NOT_ROUTER: &str = "not_router";
+/// The runtime has the API; this build does not use it yet.
+pub const WHY_NOT_BUILT_YET: &str = "not_built_yet";
 
 // ── Limits ─────────────────────────────────────────────────────────────────
 
@@ -83,6 +103,18 @@ pub const MAX_RUNTIMES: usize = 16;
 pub const MAX_LABEL_CHARS: usize = 48;
 /// Longest base URL accepted.
 pub const MAX_BASE_URL_BYTES: usize = 512;
+/// The context window a runtime loads a model with when the user has not asked
+/// for one: Ollama's own pick for a GPU below 24 GiB (`spawned_context_length`),
+/// which an agent's system prompt and tools (about 11 000 tokens) fit in. Never
+/// the trained maximum: a 262144-token window of a 4 B model took 42 GB.
+pub const DEFAULT_LOAD_CONTEXT: u64 = 32_768;
+
+/// The window to load a model with: [`DEFAULT_LOAD_CONTEXT`], at most the
+/// model's trained maximum when the listing says it, never below 2048.
+pub fn load_context(trained_max: Option<u64>) -> u64 {
+    trained_max.filter(|m| *m >= 2_048).map_or(DEFAULT_LOAD_CONTEXT, |m| m.min(DEFAULT_LOAD_CONTEXT))
+}
+
 /// Models kept from one listing, and the longest id (bytes): the custom
 /// endpoints' limits (`agent_api_keys`).
 pub use crate::services::agent::agent_api_keys::{MAX_LISTED_MODELS, MAX_MODEL_ID_BYTES};
@@ -240,6 +272,18 @@ pub trait LocalRuntime: Send + Sync {
     fn locality(&self, model: &str) -> Result<Answer<Locality>, String>;
     /// Which of chat, responses, messages and infill exist.
     fn endpoints(&self) -> Result<Answer<Endpoints>, String>;
+    /// Whether [`load`](Self::load) and [`unload`](Self::unload) work against
+    /// this server, without changing anything: `Known` or the reason why not.
+    /// The rows show a Load/Unload control (or the reason) from it.
+    fn can_load(&self) -> Result<Answer<()>, String> {
+        Ok(Answer::unsupported(WHY_NO_LOAD_API))
+    }
+    /// The models, which are loaded and whether they can be loaded from here,
+    /// as the rows show them. The default asks the three questions one by one;
+    /// a native adapter answers from one listing.
+    fn models_snapshot(&self) -> Result<ModelList, String> {
+        Ok(ModelList { models: self.list_models()?, resident: self.resident()?, load: self.can_load()? })
+    }
 }
 
 // ── Addresses ──────────────────────────────────────────────────────────────
@@ -434,11 +478,18 @@ pub fn target_of(base: &BaseUrl, listener_uid: Option<u32>) -> http_local::Targe
 
 /// The seam for a runtime of `kind` at `base` — the one place a kind picks
 /// its implementation, for saved runtimes and the Add dialog's probe alike.
-/// Until the native adapters land (step B) every kind answers through the
-/// generic OpenAI-compatible one, which never claims locality or anything its
-/// listing does not carry.
+/// The native kinds answer from their own engine's routes; the generic
+/// OpenAI-compatible one never claims locality or anything its listing does
+/// not carry.
 pub fn runtime_of(kind: RuntimeKind, base: &BaseUrl, listener_uid: Option<u32>) -> Box<dyn LocalRuntime> {
-    Box::new(openai_compat::OpenAiCompat::new(kind, target_of(base, listener_uid), base.prefix.clone()))
+    let target = target_of(base, listener_uid);
+    let prefix = base.prefix.clone();
+    match kind {
+        RuntimeKind::LlamaServer => Box::new(llama_server::LlamaServer::new(target, prefix)),
+        RuntimeKind::LmStudio => Box::new(lmstudio::LmStudio::new(target, prefix)),
+        RuntimeKind::Lemonade => Box::new(lemonade::Lemonade::new(target, prefix)),
+        RuntimeKind::OpenAiCompat => Box::new(openai_compat::OpenAiCompat::new(kind, target, prefix)),
+    }
 }
 
 /// Why a saved entry is not usable.
@@ -746,12 +797,25 @@ pub fn probe(runtime: &dyn LocalRuntime) -> Result<ProbeReport, String> {
 pub struct ModelList {
     pub models: Answer<Vec<RuntimeModel>>,
     pub resident: Answer<Vec<String>>,
+    /// `Known` when a model can be loaded and unloaded from here, else why not.
+    pub load: Answer<()>,
 }
 
 /// [`ModelList`] of `runtime`.
 pub fn model_list(runtime: &dyn LocalRuntime) -> Result<ModelList, String> {
-    Ok(ModelList { models: runtime.list_models()?, resident: runtime.resident()? })
+    runtime.models_snapshot()
 }
 
+/// The recorded body of `fixtures/<dir>/<file>` (what the servers answered when
+/// measured; `docs/context/local_runtimes.md`).
+#[cfg(test)]
+macro_rules! fixture {
+    ($dir:literal, $file:literal) => {
+        include_str!(concat!("fixtures/", $dir, "/", $file))
+    };
+}
+
+#[cfg(test)]
+mod native_tests;
 #[cfg(test)]
 mod tests;

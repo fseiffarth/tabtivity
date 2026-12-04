@@ -1,0 +1,6 @@
+{
+  "error": {
+    "type": "model_not_found",
+    "message": "Model nope not found in downloaded models"
+  }
+}

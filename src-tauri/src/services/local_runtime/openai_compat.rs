@@ -1,7 +1,7 @@
 //! The generic OpenAI-compatible runtime (`docs/local_runtimes_plan.md`): one
 //! row for vLLM, SGLang, LocalAI, llama-swap, KoboldCpp, Jan, Docker Model
-//! Runner, mlx-lm — and, until step B's native adapters, the three native
-//! kinds too.
+//! Runner, mlx-lm. It also holds the route probe every kind shares
+//! ([`probe_routes`], [`judge_answer`]).
 //!
 //! What it can say, it reads from `GET <prefix>/v1/models`; everything else
 //! is `Unsupported`:
@@ -13,12 +13,37 @@
 //!   hidden, never offered;
 //! * capabilities are only what an entry carries (a context window);
 //! * the endpoint probe POSTs an empty JSON object and judges the status code
-//!   alone, never the body;
+//!   **and** the body ([`judge_answer`]): a 200 proves nothing (LM Studio
+//!   answers a missing route with 200 and an `error` body) and neither does
+//!   `OPTIONS` (200/204 on routes that do not exist), so only a complaint
+//!   about the request (400/422) or a plain answer is a route that exists;
 //! * **locality is never `Local`** (decision 5): a proxy such as llama-swap or
 //!   LiteLLM can hide a cloud upstream behind a loopback port.
 
 use super::http_local::{self, Target, BAD_RESPONSE, LISTENER_REFUSED, NOT_RUNNING, STATUS_READ_TIMEOUT};
 use super::*;
+
+/// Whether `route` answers a POST of `{}`, judged by [`judge_answer`]. A
+/// listener that is not there or was refused fails the whole probe; a read
+/// that broke off or timed out says nothing about the route.
+fn route_state(target: &Target, prefix: &str, route: &str) -> Result<EndpointState, String> {
+    match http_local::request(target, "POST", &format!("{prefix}{route}"), Some("{}"), STATUS_READ_TIMEOUT) {
+        Ok(answer) => Ok(judge_answer(answer.status, &answer.body)),
+        Err(e) if e == NOT_RUNNING || e.starts_with(LISTENER_REFUSED) => Err(e),
+        Err(_) => Ok(EndpointState::Unknown),
+    }
+}
+
+/// Which of chat, responses, messages and infill the server at `target` serves
+/// under `prefix`: each route gets a POST of `{}` ([`route_state`]).
+pub(super) fn probe_routes(target: &Target, prefix: &str) -> Result<Endpoints, String> {
+    Ok(Endpoints {
+        chat: route_state(target, prefix, "/v1/chat/completions")?,
+        responses: route_state(target, prefix, "/v1/responses")?,
+        messages: route_state(target, prefix, "/v1/messages")?,
+        infill: route_state(target, prefix, "/infill")?,
+    })
+}
 
 /// One OpenAI-compatible server.
 pub struct OpenAiCompat {
@@ -40,29 +65,48 @@ impl OpenAiCompat {
         if !answer.is_success() {
             return Err(format!("{BAD_RESPONSE}: HTTP {}", answer.status));
         }
-        serde_json::from_str(&answer.body).map_err(|_| format!("{BAD_RESPONSE}: the model list is not JSON"))
-    }
-
-    /// Whether `route` answers a POST of `{}`, judged on the status code.
-    fn route_state(&self, route: &str) -> Result<EndpointState, String> {
-        match http_local::request(&self.target, "POST", &format!("{}{route}", self.prefix), Some("{}"), STATUS_READ_TIMEOUT) {
-            Ok(answer) => Ok(judge_status(answer.status)),
-            // Nothing there, or someone else's listener: the whole probe fails.
-            Err(e) if e == NOT_RUNNING || e.starts_with(LISTENER_REFUSED) => Err(e),
-            // A read that broke off or timed out says nothing about the route.
-            Err(_) => Ok(EndpointState::Unknown),
+        let body: serde_json::Value =
+            serde_json::from_str(&answer.body).map_err(|_| format!("{BAD_RESPONSE}: the model list is not JSON"))?;
+        // A server that answers a route it lacks with 200 and an error body
+        // (LM Studio does) has not listed anything.
+        if body.get("error").is_some() {
+            return Err(format!("{BAD_RESPONSE}: the answer is an error"));
         }
+        Ok(body)
     }
 }
 
-/// What a POST of `{}` to a route says about it: a 2xx or a complaint about
-/// the request means the route exists; not found / not allowed / not
-/// implemented means it does not; anything else (an auth wall, a server
-/// error) says nothing. Pure.
-pub fn judge_status(status: u16) -> EndpointState {
+/// What the answer to a POST of `{}` says about the route.
+///
+/// Observed (Phase 0, `docs/context/local_runtimes.md`): on llama-server, LM
+/// Studio and Lemonade a route that exists answers `{}` with **400** (OpenAI,
+/// Anthropic and `/infill` alike), one that does not with **404** (or 501 for
+/// a route Lemonade names but refuses) — except LM Studio, which answers a
+/// missing route with **HTTP 200 and `{"error":"Unexpected endpoint or method.
+/// (POST …)"}`**. So:
+///
+/// * a body that says "Unexpected endpoint" is `Absent` whatever the status;
+/// * 404 / 405 / 501 are `Absent`;
+/// * 400 and 422 (the server read the request and found it wanting) are
+///   `Present`;
+/// * a 2xx is `Present` only for a JSON object without an `error` member (a
+///   permissive server that answers `{}`); an error body, or text, is
+///   `Unknown` — never promoted to a route that exists;
+/// * everything else (an auth wall, a 5xx, a 415 that LM Studio also gave a
+///   missing route) is `Unknown`, which no driver treats as available.
+///
+/// Pure + tested against the recorded bodies.
+pub fn judge_answer(status: u16, body: &str) -> EndpointState {
+    if body.contains("Unexpected endpoint") {
+        return EndpointState::Absent;
+    }
     match status {
-        200..=299 | 400 | 415 | 422 => EndpointState::Present,
         404 | 405 | 501 => EndpointState::Absent,
+        400 | 422 => EndpointState::Present,
+        200..=299 => match serde_json::from_str::<serde_json::Value>(body) {
+            Ok(serde_json::Value::Object(map)) if !map.contains_key("error") => EndpointState::Present,
+            _ => EndpointState::Unknown,
+        },
         _ => EndpointState::Unknown,
     }
 }
@@ -152,11 +196,6 @@ impl LocalRuntime for OpenAiCompat {
     }
 
     fn endpoints(&self) -> Result<Answer<Endpoints>, String> {
-        Ok(Answer::Known(Endpoints {
-            chat: self.route_state("/v1/chat/completions")?,
-            responses: self.route_state("/v1/responses")?,
-            messages: self.route_state("/v1/messages")?,
-            infill: self.route_state("/infill")?,
-        }))
+        Ok(Answer::Known(probe_routes(&self.target, &self.prefix)?))
     }
 }

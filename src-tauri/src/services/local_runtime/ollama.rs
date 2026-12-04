@@ -92,4 +92,8 @@ impl LocalRuntime for Ollama {
     fn endpoints(&self) -> Result<Answer<Endpoints>, String> {
         Ok(Answer::unsupported(WHY_OLLAMA_OWN_LAUNCH))
     }
+
+    fn can_load(&self) -> Result<Answer<()>, String> {
+        Ok(Answer::unsupported(WHY_OLLAMA_OWN_COMMANDS))
+    }
 }

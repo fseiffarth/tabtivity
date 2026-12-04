@@ -2645,6 +2645,8 @@ pub fn run() {
             commands::local_runtime::probe_local_runtime,
             commands::local_runtime::probe_local_runtime_url,
             commands::local_runtime::list_runtime_models,
+            commands::local_runtime::load_runtime_model,
+            commands::local_runtime::unload_runtime_model,
             commands::checkpoints::checkpoint_list,
             commands::checkpoints::checkpoint_diff,
             commands::checkpoints::checkpoint_restore,

@@ -152,6 +152,8 @@ export interface RuntimeModel {
 export interface RuntimeModelList {
   models: RuntimeAnswer<RuntimeModel[]>;
   resident: RuntimeAnswer<string[]>;
+  /** `known` when a model can be loaded and unloaded from here, else the reason code. */
+  load: RuntimeAnswer<null>;
 }
 
 /**
