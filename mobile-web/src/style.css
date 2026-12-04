@@ -1184,6 +1184,11 @@ body.terminal-open { min-height:0; overflow:hidden; }
 :is(.subagent-index-list,.chat-link-index-list) span, .chat-link-index-list bdi, .git-rows > li > span { font-size:.8rem; line-height:1.35; overflow-wrap:anywhere; }
 .chat-link-index-list { margin:0; padding-inline:0; list-style:none; }
 .chat-link-index-list bdi { color:#b8c9e9; direction:ltr; }
+.chat-shell-index-list .chat-shell-line { color:#c8cde0; font:400 .74rem/1.4 ui-monospace,SFMono-Regular,Menlo,monospace; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; overflow-wrap:normal; }
+.chat-shell-index-list .chat-shell-line > span { color:var(--ink-muted); }
+.chat-shell-index-list small { text-transform:none; letter-spacing:0; }
+.chat-shell-index-list .chat-shell-member { margin-left:14px; }
+.chat-shell-index-list .chat-shell-command { margin:4px 0 2px; }
 .subagent-index-list button.subagent-index-earlier { color:#9da3b6; font-size:.76rem; text-align:center; }
 .sent-index-groups { display:grid; gap:12px; max-height:min(55vh,400px); overflow:auto; padding-top:7px; }
 .sent-index-group { --group:#8fb8ff; }

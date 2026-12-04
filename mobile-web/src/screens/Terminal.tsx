@@ -9,6 +9,7 @@ import { useMessageMenu, type TapHandlers } from "../components/MessageMenu";
 import { ArtifactSheet } from "../components/ArtifactSheet";
 import { useChatLinks, type LinkHandlers } from "../components/LinkSheet";
 import { ChatLinksIndex } from "../components/ChatLinksIndex";
+import { ChatShellsIndex, shellHistory } from "../components/ChatShellsIndex";
 import { chatLinksOf } from "../terminal/chatLinks";
 import { OptionSheet, type SheetOption } from "../components/OptionSheet";
 import { ConfirmSheet } from "../components/ConfirmSheet";
@@ -122,7 +123,7 @@ import { compactTokens, openSubagentRunning, siblingPosition, splitByWork, subag
 import { MAX_PENDING, pendingPrompt, withPending, type PendingPrompt } from "../terminal/pendingPrompts";
 import { type OutboxPost as ChatPost } from "../terminal/outboxPosts";
 import { inboxInPlace, inboxLeaves, inboxSegments, markInboxGone, withoutInboxReferences } from "../terminal/inboxRefs";
-import { type ClearMark } from "../terminal/clearedSession";
+import { afterClear, type ClearMark } from "../terminal/clearedSession";
 import { readHeld } from "../terminal/heldPrompts";
 import { ageLabel } from "../terminal/fileLabels";
 import { formatBytes } from "../../../src/lib/formatBytes";
@@ -1375,7 +1376,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   /** The subagents walked into from the stored session (`subagents.ts`),
    * outermost first; empty while the session itself is read. */
   const [subagentPath, setSubagentPath] = useState<readonly SubagentStep[]>(() => subagent && tab.kind === "agent" ? [subagent] : []);
-  const [openChatIndex, setOpenChatIndex] = useState<"subagents" | "files" | "links" | null>(null);
+  const [openChatIndex, setOpenChatIndex] = useState<"subagents" | "files" | "links" | "shells" | null>(null);
   const closeChatIndex = useCallback(() => setOpenChatIndex(null), []);
   const toggleChatIndex = (index: NonNullable<typeof openChatIndex>) => setOpenChatIndex((open) => open === index ? null : index);
   const subagentListOpen = openChatIndex === "subagents";
@@ -1551,6 +1552,18 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     () => sessionFocus && tab.kind === "agent" ? chatLinksOf(transcriptTurns(sessionEntries)) : [],
     [sessionFocus, tab.kind, sessionEntries],
   );
+  /** Every shell command the session ran, newest first (`shellsRun`, masked by
+   * the sidecar) — the desktop Data tab's list. A cleared session still being
+   * read keeps only the new chat's, as the desktop does. */
+  const chatShells = useMemo(() => {
+    if (!sessionFocus || tab.kind !== "agent" || !transcript?.available) return [];
+    let ran = transcript.shellsRun ?? [];
+    if (clearedAt) {
+      const from = afterClear(transcript.entries, clearedAt)?.[0]?.at;
+      ran = from ? ran.filter((shell) => !!shell.at && shell.at >= from) : [];
+    }
+    return shellHistory(ran);
+  }, [sessionFocus, tab.kind, transcript, clearedAt]);
   const {
     subToken, subTranscript, openSubagentTurn, openListedSubagent, subagentUp, subagentSibling,
   } = useSubagentReader({
@@ -2977,6 +2990,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       onGallery={() => setGallery(true)}
       links={chatLinks}
       onOpenLink={askIndexLink}
+      shells={chatShells}
       onLibrary={filesLabel !== null ? openFiles : undefined}
     />}
     {focusMenu &&<div className="focus-menu-backdrop" role="presentation" onClick={() => setFocusMenu(false)}>
@@ -3062,7 +3076,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
           }}>
           {/* The session's subagents, files and links, one open list at a time;
               none while the pane beside a landscape chat shows the same. */}
-          {sessionFocus && !openStep && !(overviewOffered && paneAt !== undefined) && (sessionAgents.length > 0 || agentsEarlier || chatFiles.length > 0 || chatLinks.length > 0) && <div ref={chatIndex} className="chat-index">
+          {sessionFocus && !openStep && !(overviewOffered && paneAt !== undefined) && (sessionAgents.length > 0 || agentsEarlier || chatFiles.length > 0 || chatLinks.length > 0 || chatShells.length > 0) && <div ref={chatIndex} className="chat-index">
             {(sessionAgents.length > 0 || agentsEarlier) &&
             <nav className={`subagent-index${subagentListOpen ? " open" : ""}`} aria-label={t("mobile.subagent.indexRegion")}>
               <button type="button" className="subagent-index-toggle" aria-expanded={subagentListOpen} aria-controls="mobile-subagent-list" onClick={() => toggleChatIndex("subagents")}>
@@ -3077,6 +3091,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
             </nav>}
             {chatFiles.length > 0 && <SentFilesIndex tabId={tab.id} project={project} files={chatFiles} more={changedMore} open={openChatIndex === "files"} onToggle={() => toggleChatIndex("files")} onOpen={openChatFile} onRemove={removeChatFile} />}
             {chatLinks.length > 0 && <ChatLinksIndex links={chatLinks} open={openChatIndex === "links"} onToggle={() => toggleChatIndex("links")} onOpen={askIndexLink} />}
+            {chatShells.length > 0 && <ChatShellsIndex shells={chatShells} open={openChatIndex === "shells"} onToggle={() => toggleChatIndex("shells")} />}
           </div>}
           {sessionFocus && openStep
             ? subagentView

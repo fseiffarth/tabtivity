@@ -979,8 +979,16 @@ async fn a_phone_transcript_masks_the_running_shells_command_lines() {
             },
             RunningShell { command: "cat ~/.ssh/config".into(), background: true, ..Default::default() },
         ],
-        // The Data tab's whole history is the desktop's alone.
-        shells_run: vec![RunningShell { command: format!("ls {root} /var/tmp/history"), ..Default::default() }],
+        // The whole history (the phone's Commands list) crosses masked too.
+        shells_run: vec![
+            RunningShell { command: format!("ls {root}/src /var/tmp/history"), at: Some("2026-12-03T10:00:00Z".into()), ..Default::default() },
+            RunningShell {
+                command: "export TOKEN=ghp_0123456789abcdef0123456789abcdef0123 && make".into(), // privacy-check: ok — a made-up token for the mask test
+                description: Some(format!("Build in {root}")),
+                at: Some("not a time".into()),
+                ..Default::default()
+            },
+        ],
         ..Default::default()
     };
     let wire = phone_transcript(&host.state, &Phone(device), &tab_id, transcript).await;
@@ -989,11 +997,32 @@ async fn a_phone_transcript_masks_the_running_shells_command_lines() {
     assert_eq!(wire["shells"][0]["cut"], true);
     assert_eq!(wire["shells"][1]["command"], "cat ~/…/config");
     assert_eq!(wire["shells"][1]["background"], true);
-    assert!(wire.get("shellsRun").is_none(), "{wire}");
+    assert_eq!(wire["shellsRun"][0]["command"], "ls src …/history", "{wire}");
+    assert_eq!(wire["shellsRun"][0]["at"], "2026-12-03T10:00:00Z");
+    assert!(wire["shellsRun"][1]["command"].as_str().is_some_and(|c| c.ends_with("&& make")), "{wire}");
+    assert_eq!(wire["shellsRun"][1]["description"], "Build in .");
+    assert!(wire["shellsRun"][1].get("at").is_none(), "{wire}");
     let text = wire.to_string();
-    for leaked in [root.as_str(), "sk-live", "/var/tmp", ".ssh", "history"] {
+    for leaked in [root.as_str(), "sk-live", "ghp_0123", "/var/tmp", ".ssh"] { // privacy-check: ok — a made-up token for the mask test
         assert!(!text.contains(leaked), "{leaked}: {wire}");
     }
+}
+
+/// The phone's shell history is bounded tighter than the desktop's, since a
+/// changed poll sends it whole: a long command is cut and marked, and only
+/// the newest fit within the total, oldest first.
+#[test]
+fn the_phone_shell_history_keeps_the_newest_within_its_bounds() {
+    use crate::services::agent_transcript::RunningShell;
+    let long = "x".repeat(PHONE_SHELL_RUN_CHARS + 50);
+    let cut = phone_shell_history(vec![RunningShell { command: long, ..Default::default() }]);
+    assert_eq!(cut[0].command.chars().count(), PHONE_SHELL_RUN_CHARS);
+    assert!(cut[0].cut);
+    let many: Vec<RunningShell> = (0..400).map(|n| RunningShell { command: format!("{n:04}{}", "y".repeat(996)), ..Default::default() }).collect();
+    let kept = phone_shell_history(many);
+    assert_eq!(kept.len(), PHONE_SHELLS_RUN_CHARS / 1000);
+    assert!(kept.last().is_some_and(|shell| shell.command.starts_with("0399")));
+    assert!(kept.windows(2).all(|pair| pair[0].command < pair[1].command));
 }
 
 /// The tool calls a permission dialog is about cross masked like the running
