@@ -116,12 +116,21 @@ describe("the chat in the side panel under Diffs and Data", () => {
     expect(box.value).toBe("and the lexer");
   });
 
-  it("keeps the composer in the tab on Terminal, where the chat alone goes beside it", async () => {
+  it("moves the composer under the chat in the panel on Terminal too, without taking the keyboard", async () => {
     settings({ reader_side_chat: true });
     render(<Pane host={host} start="terminal" />);
     await waitFor(() => expect(panel().textContent).toContain("fix the parser"));
-    expect(host.contains(document.querySelector(".terminal-reader-composer"))).toBe(true);
-    expect(panel().querySelector(".terminal-reader-composer")).toBeNull();
+    const box = document.querySelector<HTMLTextAreaElement>(".terminal-reader-composer textarea")!;
+    await waitFor(() => expect(panel().contains(box)).toBe(true));
+    expect(host.contains(box)).toBe(false);
+    expect(stream().compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(box.rows).toBe(3);
+    // The xterm keeps the keyboard until the user picks the box.
+    expect(document.activeElement).not.toBe(box);
+    fireEvent.change(box, { target: { value: "and the lexer" } });
+    fireEvent.click(within(panel()).getByRole("button", { name: /Chat/ }));
+    await waitFor(() => expect(host.contains(box)).toBe(true));
+    expect(box.value).toBe("and the lexer");
   });
 
   it("keeps the chat in the tab with the switch off, and the top bar's switch turns it on", async () => {

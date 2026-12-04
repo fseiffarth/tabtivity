@@ -1875,12 +1875,14 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     if (list) list.scrollTop = stuck.current || top === null ? list.scrollHeight : top;
   }, [sideSlot, streamAnchor, streamHost]);
   useEffect(() => () => streamHost.remove(), [streamHost]);
-  /** Under Diffs or Data with the chat beside them, the composer goes with
-   * it: the dock (and its status line) has a detached host element of its
-   * own too, moved under the stream in the panel's slot and back to its
+  /** Under Diffs, Data or Terminal with the chat beside them, the composer
+   * goes with it: the dock (and its status line) has a detached host element
+   * of its own too, moved under the stream in the panel's slot and back to its
    * anchor here, so the draft, undo and voice are the one composer's. There it
-   * is Chat's whole dock, never the resting line. */
-  const dockSide = sideSent && panelShown;
+   * is Chat's whole dock, never the resting line. On Terminal the Reader is
+   * hidden, so the panel's is the only box on show; the keyboard stays the
+   * xterm's until the user picks the box (`focused` is off there). */
+  const dockSide = sideSent;
   const [dockHost] = useState(() => {
     const el = document.createElement("div");
     el.className = "terminal-reader-dock-host";
@@ -3319,7 +3321,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   useEffect(() => { onFilesKnownRef.current?.(hasItems); }, [hasItems]);
   const shownFile = filePicked ?? readerFiles[0]?.entry ?? null;
 
-  const dockStatus = panelShown && !browsed && (questionOpen ? (
+  const dockStatus = (panelShown || dockSide) && !browsed && (questionOpen ? (
     <ReaderDockStatus kind="question" draftKept={!composerEmpty} onAnswerInChat={onShowChat ? answerInChat : undefined} />
   ) : openStep ? subagentWorking && (
     <ReaderDockStatus
@@ -3341,7 +3343,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   return createPortal(<>
     <ReaderSelectionMenu
       root={listRef}
-      enabled={visible && shown && ((!changesOpen && !filesOpen) || sideSent)}
+      enabled={visible && ((shown && !changesOpen && !filesOpen) || sideSent)}
       onInsert={browsed ? undefined : (text) => { insertIntoReader(ptyId, text); }}
     />
     <div
@@ -3665,9 +3667,10 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
           the chat in the side panel (`dockSide`). */}
       <div ref={attachDockAnchor} className="terminal-reader-dock-anchor" />
       {createPortal(<>
-      {/* Under a panel only, one line on what the chat would show: the agent
-          at work (Chat's working row) or asking. A question outranks work.
-          With the chat in the side panel the question is answered in it. */}
+      {/* Under a panel, or under the chat in the side panel (Terminal too), one
+          line on what the chat would show: the agent at work (Chat's working
+          row) or asking. A question outranks work. With the chat in the side
+          panel the question is answered in it. */}
       {!(sideSent && questionOpen) && dockStatus}
       {/* The dock: no box of its own (`display: contents`), only where a press
           or focus inside it engages it (`engageDock`). */}
@@ -3716,7 +3719,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
         history={history}
         queued={queuedPrompts}
         focused={focused}
-        visible={visible && shown}
+        visible={visible && (shown || dockSide)}
         docked={dockUnder}
         beside={dockSide}
         resting={dockUnder && !dockOpen}
