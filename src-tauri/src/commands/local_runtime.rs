@@ -5,13 +5,13 @@
 //! (decision 11) before anything else; the command classes are the second
 //! line (decision 12): listing, the models and probing a **saved** id are
 //! `core`; probing a typed address, add, remove, load, unload, start, stop,
-//! download and delete are `admin`. Reading what a start would need
-//! (`local_runtime_process`) and the install offered for a kind are `core`:
-//! they look at the disk only.
+//! download, delete, install and update are `admin`. Reading what a start
+//! would need (`local_runtime_process`), the install offered for a kind and
+//! the update offered for a saved runtime are `core`: they look at the disk only.
 
-use crate::services::local_runtime::install::InstallOffer;
+use crate::services::local_runtime::install::{InstallOffer, UpdateOffer};
 use crate::services::local_runtime::process::{self, ProcessState};
-use crate::services::local_runtime::{self as rt, Answer, ModelList, ProbeReport, PullProgress, RuntimeInfo, RuntimeKind};
+use crate::services::local_runtime::{self as rt, Answer, ModelList, ProbeReport, PullProgress, RuntimeInfo, RuntimeKind, RuntimeRecord};
 use crate::tauri_host::Ctx;
 
 /// The refusal every command starts with.
@@ -149,6 +149,42 @@ pub async fn install_local_runtime(ctx: Ctx, id: String) -> Result<Answer<()>, S
     .await
 }
 
+/// The update offered for the program this app installed for the saved
+/// runtime `id`'s kind: the version folder it starts now and the pinned one
+/// (both `None` for LM Studio, which has no pin), or why there is none
+/// (`not_installed`, `up_to_date`, `no_install`, `install_unmeasured`,
+/// `fence_unavailable`). Reads folder names only: no request, no process.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn local_runtime_update_offer(id: String) -> Result<Answer<UpdateOffer>, String> {
+    refuse_on_server()?;
+    app_core::rt::try_blocking("local-runtime-update-offer", move || Ok(rt::install::update_offer(rt::runtime_for(&id)?.kind))).await
+}
+
+/// Update the program this app installed for the saved runtime `id`'s kind,
+/// inside the install fence, as [`install_local_runtime`] installs it (same
+/// claim, lock and `local-runtime-install-progress` events): the pinned
+/// version, then the removal of the older version folders; LM Studio's
+/// installer run again. `unsupported`: `stop_first` while this run runs a
+/// runtime of that kind, and the offer's reasons. Errors as the install's.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn update_local_runtime(ctx: Ctx, id: String) -> Result<Answer<()>, String> {
+    refuse_on_server()?;
+    let ctx = ctx.0;
+    app_core::rt::try_blocking("local-runtime-update", move || {
+        let record = rt::runtime_for(&id)?;
+        update_blocking(&record, &|line| {
+            ctx.emit("local-runtime-install-progress", serde_json::json!({ "id": id, "line": line }));
+        })
+    })
+    .await
+}
+
+/// The blocking body of [`update_local_runtime`] for a validated record.
+fn update_blocking(record: &RuntimeRecord, emit: &dyn Fn(&str)) -> Result<Answer<()>, String> {
+    let _claim = process::Busy::claim(&record.id)?;
+    rt::install::update(record.kind, emit)
+}
+
 /// The version the program this app installed for the saved runtime `id`
 /// reports, asked through the probe fence (`wrap_probe`; never a bare host
 /// spawn). `unsupported`: `not_installed`, `fence_unavailable`.
@@ -247,5 +283,66 @@ mod tests {
         let err = pull_blocking("rt-nosuchid", "user/repo", &mut |e| events.push(e)).unwrap_err();
         assert!(err.starts_with(rt::UNKNOWN_RUNTIME), "{err}");
         assert!(events.is_empty());
+    }
+
+    fn record(id: &str, kind: &str) -> RuntimeRecord {
+        let setting = crate::schema::settings::LocalRuntimeSetting {
+            id: id.into(),
+            kind: kind.into(),
+            base_url: "http://127.0.0.1:18089".into(),
+            listener_uid: None,
+            label: None,
+            extra: Default::default(),
+        };
+        rt::validate_record(&setting, false).unwrap()
+    }
+
+    /// An update holds the runtime's claim as the install does: a second one,
+    /// or a start, stop or download of that runtime in flight, refuses it
+    /// before anything runs.
+    #[test]
+    fn an_update_of_a_runtime_that_is_busy_is_refused() {
+        let rec = record("rt-updbusy", "llama_server");
+        let held = process::Busy::claim(&rec.id).unwrap();
+        let lines = std::cell::RefCell::new(Vec::<String>::new());
+        let err = update_blocking(&rec, &|l| lines.borrow_mut().push(l.to_string())).unwrap_err();
+        assert!(err.starts_with(process::BUSY), "{err}");
+        assert!(lines.borrow().is_empty());
+        drop(held);
+    }
+
+    /// A start of a kind waits for that kind's update and the reverse: the update
+    /// replaces the program every saved runtime of the kind starts.
+    #[test]
+    fn no_start_of_a_kind_runs_beside_its_update() {
+        let _guard = process::LIST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let update = process::KindUpdate::claim(RuntimeKind::Lemonade).unwrap();
+        let err = process::start(&record("rt-updstart", "lemonade")).unwrap_err();
+        assert!(err.starts_with(process::BUSY), "{err}");
+        assert!(!process::is_owned("rt-updstart"));
+        assert!(process::KindUpdate::claim(RuntimeKind::Lemonade).unwrap_err().starts_with(process::BUSY));
+        process::KindUpdate::claim(RuntimeKind::LmStudio).expect("another kind is free");
+        drop(update);
+        process::KindUpdate::claim(RuntimeKind::Lemonade).expect("released on drop");
+    }
+
+    /// Every command of this file refuses on a hosted server before anything
+    /// else (decision 11); the two update commands included.
+    #[test]
+    fn every_runtime_command_refuses_on_a_server_first() {
+        let source = include_str!("local_runtime.rs");
+        let code = &source[..source.find("#[cfg(test)]").unwrap()];
+        let mut seen = Vec::new();
+        for (at, _) in code.match_indices("pub async fn ") {
+            let name = code[at + 13..].split('(').next().unwrap().to_string();
+            let body = &code[at..];
+            let open = body.find('{').unwrap();
+            assert!(body[open + 1..].trim_start().starts_with("refuse_on_server()?;"), "{name}");
+            seen.push(name);
+        }
+        for name in ["local_runtime_update_offer", "update_local_runtime", "install_local_runtime"] {
+            assert!(seen.iter().any(|n| n == name), "{name} in {seen:?}");
+        }
+        assert!(code.contains("let record = rt::runtime_for(&id)?;\n        update_blocking(&record,"), "the record is the saved one, refused on a server too");
     }
 }

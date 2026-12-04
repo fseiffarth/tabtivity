@@ -26,6 +26,13 @@
 //!   with `HOME` the install root, so it lands in `<root>/.lmstudio`, never in the
 //!   user's own. A copy the user installed is connect-only (`process`).
 //!
+//! **Updates** ([`update_offer`], [`update`]): once the app has a copy, a raised
+//! pin is offered from folder names alone (no request, no process). The update
+//! is the same fenced install of the pinned version beside the old one, and
+//! for an archive kind, in the same fenced script after it succeeded, the
+//! removal of that kind's other version folders; LM Studio's is its installer
+//! run again. Refused while this run runs a runtime of the kind (`stop_first`).
+//!
 //! The runtime is never on `effective_path` nor `paths::agent_launch_path`: agents
 //! reach a runtime over HTTP only. A kind or platform nobody measured, and
 //! `brew` / `winget` (they install system-wide and cannot be confined to the
@@ -42,6 +49,11 @@ pub const WHY_NO_INSTALL: &str = "no_install";
 pub const WHY_INSTALL_UNMEASURED: &str = "install_unmeasured";
 /// The install sandbox cannot start here, so nothing is installed (never unfenced).
 pub const WHY_FENCE_UNAVAILABLE: &str = "fence_unavailable";
+
+/// Update refused: the copy this app installed already is the pinned version.
+pub const WHY_UP_TO_DATE: &str = "up_to_date";
+/// Update refused: this run runs a runtime of that kind (under any saved id); stop it first.
+pub const WHY_STOP_FIRST: &str = "stop_first";
 
 /// The error of an install that ran and failed (its last lines follow the code).
 pub const INSTALL_FAILED: &str = "local_runtime_install_failed";
@@ -101,6 +113,16 @@ impl Platform {
 #[serde(rename_all = "camelCase")]
 pub struct InstallOffer {
     pub version: Option<String>,
+}
+
+/// What the panel shows of an update of the copy this app installed: the
+/// version folder the start uses now and the pinned one an update brings.
+/// Both `None` for LM Studio, whose vendor script installs whatever is current.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateOffer {
+    pub installed: Option<String>,
+    pub target: Option<String>,
 }
 
 /// One install, as the script the fence runs.
@@ -214,6 +236,73 @@ pub fn offer(kind: RuntimeKind) -> Answer<InstallOffer> {
     offer_for(kind, Platform::current(), &install_root_of(&crate::storage::state_dir()), fence_available())
 }
 
+/// The version folder of the copy [`super::process::find_binary_in`] would
+/// start for an archive kind (`<root>/<kind>/<version>/<program>`): its name.
+fn version_folder(binary: &Path) -> Option<String> {
+    Some(binary.parent()?.file_name()?.to_string_lossy().into_owned())
+}
+
+/// The update offered for `kind` under `state_dir`, from folder names only:
+/// no request, no process. The reasons of [`offer_for`] first (`no_install`,
+/// `install_unmeasured`, `fence_unavailable`), then `not_installed` when this
+/// app has no copy, then `up_to_date` when the copy found is the pinned
+/// folder. LM Studio (no pin): `known` with both versions `None` whenever the
+/// app has a copy. Pure over the filesystem + tested.
+pub fn update_offer_for(kind: RuntimeKind, platform: Platform, state_dir: &Path, fence_ok: bool) -> Answer<UpdateOffer> {
+    let target = match offer_for(kind, platform, &install_root_of(state_dir), fence_ok) {
+        Answer::Known(offer) => offer.version,
+        Answer::Unsupported(why) => return Answer::Unsupported(why),
+    };
+    let Some(binary) = super::process::find_binary_in(kind, state_dir) else {
+        return Answer::unsupported(super::process::WHY_NOT_INSTALLED);
+    };
+    let Some(pin) = target else { return Answer::Known(UpdateOffer { installed: None, target: None }) };
+    match version_folder(&binary) {
+        Some(folder) if folder == pin => Answer::unsupported(WHY_UP_TO_DATE),
+        installed => Answer::Known(UpdateOffer { installed, target: Some(pin) }),
+    }
+}
+
+/// [`update_offer_for`] on this machine.
+pub fn update_offer(kind: RuntimeKind) -> Answer<UpdateOffer> {
+    update_offer_for(kind, Platform::current(), &crate::storage::state_dir(), fence_available())
+}
+
+/// The shell text that removes every entry of `versions` (one archive kind's
+/// folder) but the `keep` folder: older versions and `.partial` leftovers. A
+/// link is removed as a link, never followed. A removal that fails is said
+/// and does not fail the run: the pinned copy is in place and found first.
+/// Runs in the fence, after the install, nowhere else.
+fn prune_script(versions: &Path, keep: &str) -> String {
+    let v = crate::quote::posix(&versions.to_string_lossy());
+    let k = crate::quote::posix(keep);
+    format!(
+        "V={v}; K={k}; for o in \"$V\"/*; do \
+         if [ \"$o\" != \"$V/$K\" ] && {{ [ -e \"$o\" ] || [ -L \"$o\" ]; }}; then \
+         if rm -rf -- \"$o\"; then echo \"Removed the older version ${{o##*/}}\"; \
+         else echo \"Could not remove ${{o##*/}}\"; fi; fi; done"
+    )
+}
+
+/// The update of `kind` on `platform` into `root`: the install of the pinned
+/// version ([`plan_for`]), and for an archive kind, once that succeeded (the
+/// script stops at its first failure), the removal of the kind's other version
+/// folders ([`prune_script`]) in the same fenced run. LM Studio's update is its
+/// installer run again. Pure + tested.
+pub fn update_plan_for(kind: RuntimeKind, platform: Platform, root: &Path) -> Answer<InstallPlan> {
+    let plan = match plan_for(kind, platform, root) {
+        Answer::Known(plan) => plan,
+        other => return other,
+    };
+    match (runtimes_dir(kind, root), plan.version.as_deref()) {
+        (Some(versions), Some(pin)) => {
+            let script = format!("{}; {}", plan.script, prune_script(&versions, pin));
+            Answer::Known(InstallPlan { script, ..plan })
+        }
+        _ => Answer::Known(plan),
+    }
+}
+
 /// Longest line forwarded as progress.
 const LINE_CAP: usize = 240;
 
@@ -222,26 +311,76 @@ const LINE_CAP: usize = 240;
 /// looks; `unsupported` when there is no install or no fence; `Err` with
 /// [`INSTALL_FAILED`] and the last lines when it ran and failed. Blocking.
 pub fn run(kind: RuntimeKind, emit: &dyn Fn(&str)) -> Result<Answer<()>, String> {
-    use crate::services::install_fence;
-    use std::io::{BufRead, BufReader};
     let state_dir = crate::storage::state_dir();
-    let root = install_root_of(&state_dir);
-    let plan = match plan_for(kind, Platform::current(), &root) {
+    let plan = match plan_for(kind, Platform::current(), &install_root_of(&state_dir)) {
         Answer::Known(plan) => plan,
         Answer::Unsupported(why) => return Ok(Answer::Unsupported(why)),
     };
     if !fence_available() {
         return Ok(Answer::unsupported(WHY_FENCE_UNAVAILABLE));
     }
+    run_fenced(kind, &plan, &state_dir, emit)
+}
+
+/// Update the copy of `kind` this app installed ([`update_offer`] says
+/// whether there is one): the pinned version is installed beside the old one
+/// and only then are the older folders removed, all inside the install fence.
+/// `unsupported`: the offer's reasons (`not_installed`, `up_to_date`,
+/// `fence_unavailable`, …) or [`WHY_STOP_FIRST`] while this run runs a
+/// runtime of that kind. A failed run leaves the old version in place and
+/// startable. The caller holds the runtime's `Busy` claim. Blocking.
+pub fn update(kind: RuntimeKind, emit: &dyn Fn(&str)) -> Result<Answer<()>, String> {
+    update_in(kind, Platform::current(), &crate::storage::state_dir(), fence_available(), emit)
+}
+
+/// [`update`] over `state_dir` on `platform`.
+pub(crate) fn update_in(kind: RuntimeKind, platform: Platform, state_dir: &Path, fence_ok: bool, emit: &dyn Fn(&str)) -> Result<Answer<()>, String> {
+    if let Answer::Unsupported(why) = update_offer_for(kind, platform, state_dir, fence_ok) {
+        return Ok(Answer::Unsupported(why));
+    }
+    // No start of this kind runs beside the update, and every one that ran
+    // has recorded its process by now: the check below sees them all.
+    let _gate = super::process::KindUpdate::claim(kind)?;
+    if super::process::owns_kind(kind) {
+        return Ok(Answer::unsupported(WHY_STOP_FIRST));
+    }
+    let root = install_root_of(state_dir);
+    let plan = match update_plan_for(kind, platform, &root) {
+        Answer::Known(plan) => plan,
+        Answer::Unsupported(why) => return Ok(Answer::Unsupported(why)),
+    };
+    let done = run_fenced(kind, &plan, state_dir, emit)?;
+    if done != Answer::Known(()) {
+        return Ok(done);
+    }
+    // The pinned folder is found first (`find_binary_in`); say so if it is not.
+    let found = super::process::find_binary_in(kind, state_dir);
+    if plan.version.is_some() && found.as_deref().and_then(version_folder) != plan.version {
+        return Err(format!("{INSTALL_FAILED}: the new version is not where it should be ({})", plan.dir.display()));
+    }
+    Ok(done)
+}
+
+/// Run `plan` inside the runtime install fence ([`fence_run`]) under the
+/// kind's install lock, forwarding its output lines to `emit`. `known` once
+/// the program is where [`super::process::find_binary_in`] looks;
+/// `fence_unavailable` when the fence refuses; `Err` with [`INSTALL_FAILED`]
+/// and the last lines when it ran and failed. The one spawn of an install or
+/// an update. Blocking.
+fn run_fenced(kind: RuntimeKind, plan: &InstallPlan, state_dir: &Path, emit: &dyn Fn(&str)) -> Result<Answer<()>, String> {
+    use crate::services::install_fence;
+    use std::io::{BufRead, BufReader};
+    let root = install_root_of(state_dir);
     let label = kind.as_str();
-    let _lock = crate::services::agent_install::begin_install(&format!("runtime-{label}"), label)?;
+    let _lock = crate::services::agent_install::begin_install(&format!("runtime-{label}"), label)
+        .map_err(|e| format!("{}: {e}", super::process::BUSY))?;
     std::fs::create_dir_all(&root).map_err(|e| format!("{INSTALL_FAILED}: create {}: {e}", root.display()))?;
     let tmp = install_fence::RunTmp::create(&root)?;
     let mut cmd = crate::paths::command_no_window("sh");
     cmd.arg("-c").arg(format!("{} 2>&1", plan.script));
     // The host's own search path: nothing of the install root leads it.
     let path = crate::paths::effective_path().unwrap_or_default();
-    let run = fence_run(&state_dir, &crate::paths::home_dir(), &tmp, path);
+    let run = fence_run(state_dir, &crate::paths::home_dir(), &tmp, path);
     let mut fenced = match install_fence::wrap(cmd, &run) {
         Ok(fenced) => fenced,
         Err(e) if e.starts_with(install_fence::INSTALL_FENCE_UNAVAILABLE) => {
@@ -277,7 +416,7 @@ pub fn run(kind: RuntimeKind, emit: &dyn Fn(&str)) -> Result<Answer<()>, String>
         let tail: Vec<&str> = last.iter().rev().take(8).map(String::as_str).collect::<Vec<_>>().into_iter().rev().collect();
         return Err(format!("{INSTALL_FAILED}: {}", tail.join(" / ")));
     }
-    if super::process::find_binary(kind).is_none() {
+    if super::process::find_binary_in(kind, state_dir).is_none() {
         return Err(format!("{INSTALL_FAILED}: the installer ran but the program is not where it should be ({})", plan.dir.display()));
     }
     emit("Done.");

@@ -79,8 +79,10 @@ const OUTPUT_KEPT: usize = 2048;
 /// How one runtime came to be running, as this run knows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Owned {
-    /// A process this run spawned (`spawn_reaped`): its pid is ours and its subtree walkable.
-    Process { pid: u32 },
+    /// A process this run spawned (`spawn_reaped`): its pid is ours and its
+    /// subtree walkable. `kind` says whose installed binary it runs, so an
+    /// update of that kind waits for it ([`owns_kind`]).
+    Process { pid: u32, kind: RuntimeKind },
     /// LM Studio's server, which `lms` daemonized. `daemon` is whether this run
     /// also brought `llmster` itself up (so stop takes it down again). `home` is
     /// the install root, `HOME` of every `lms` run.
@@ -126,7 +128,7 @@ pub fn is_owned(id: &str) -> bool {
 /// test: the process this run spawned for it.
 pub fn trusted_pids(id: &str) -> Vec<u32> {
     match lock(&OWNED).iter().find(|(i, _)| i == id) {
-        Some((_, Owned::Process { pid })) => vec![*pid],
+        Some((_, Owned::Process { pid, .. })) => vec![*pid],
         _ => Vec::new(),
     }
 }
@@ -134,7 +136,24 @@ pub fn trusted_pids(id: &str) -> Vec<u32> {
 /// Forget `id`'s process entry when it is the process `pid` (the waiter thread
 /// saw it exit by itself).
 fn forget_process(id: &str, pid: u32) {
-    lock(&OWNED).retain(|(i, o)| !(i == id && *o == Owned::Process { pid }));
+    lock(&OWNED).retain(|(i, o)| !(i == id && matches!(o, Owned::Process { pid: p, .. } if *p == pid)));
+}
+
+/// Whether this run holds a running runtime of `kind`, under any saved id:
+/// several saved runtimes of one kind start the one installed binary, so an
+/// update of it waits until every one of them is stopped.
+pub fn owns_kind(kind: RuntimeKind) -> bool {
+    lock(&OWNED).iter().any(|(_, owned)| owned.kind() == kind)
+}
+
+impl Owned {
+    /// The kind whose installed program this entry runs.
+    pub fn kind(&self) -> RuntimeKind {
+        match self {
+            Owned::Process { kind, .. } => *kind,
+            Owned::LmStudio { .. } => RuntimeKind::LmStudio,
+        }
+    }
 }
 
 /// A claim on `id` for the length of a start, stop or download; dropping it
@@ -158,6 +177,73 @@ impl Drop for Busy {
     fn drop(&mut self) {
         lock(&BUSY_IDS).retain(|i| *i != self.0);
     }
+}
+
+/// Per kind: the updates in flight, and one entry per start in flight. An
+/// update replaces the kind's program and removes its older folders, so no
+/// start of that kind (under any id) may run beside it, and it begins only
+/// once every start that was running has recorded what it brought up.
+static KIND_GATE: Mutex<(Vec<RuntimeKind>, Vec<RuntimeKind>)> = Mutex::new((Vec::new(), Vec::new()));
+
+/// The claim of an update of one kind ([`KindUpdate::claim`]); dropping it
+/// lets starts of that kind run again.
+#[derive(Debug)]
+pub struct KindUpdate(RuntimeKind);
+
+impl KindUpdate {
+    /// The claim, or [`BUSY`] while a start or another update of `kind` runs.
+    pub fn claim(kind: RuntimeKind) -> Result<KindUpdate, String> {
+        let mut gate = lock(&KIND_GATE);
+        if gate.0.contains(&kind) {
+            return Err(format!("{BUSY}: an update of this runtime's program is going on"));
+        }
+        if gate.1.contains(&kind) {
+            return Err(format!("{BUSY}: a runtime of this kind is being started"));
+        }
+        gate.0.push(kind);
+        Ok(KindUpdate(kind))
+    }
+}
+
+impl Drop for KindUpdate {
+    fn drop(&mut self) {
+        lock(&KIND_GATE).0.retain(|k| *k != self.0);
+    }
+}
+
+/// One start of a kind in flight; refused while that kind is being updated.
+struct KindStart(RuntimeKind);
+
+impl KindStart {
+    fn claim(kind: RuntimeKind) -> Result<KindStart, String> {
+        let mut gate = lock(&KIND_GATE);
+        if gate.0.contains(&kind) {
+            return Err(format!("{BUSY}: an update of this runtime's program is going on"));
+        }
+        gate.1.push(kind);
+        Ok(KindStart(kind))
+    }
+}
+
+impl Drop for KindStart {
+    fn drop(&mut self) {
+        let mut gate = lock(&KIND_GATE);
+        if let Some(at) = gate.1.iter().position(|k| *k == self.0) {
+            gate.1.remove(at);
+        }
+    }
+}
+
+/// Tests that touch the process-wide list of owned runtimes or the kind gate
+/// take this, so `shutdown_with` (which empties the list) or a claimed update
+/// never runs under another test.
+#[cfg(test)]
+pub(crate) static LIST_LOCK: Mutex<()> = Mutex::new(());
+
+/// Drop `id`'s entry without stopping anything (a test's own fake entry).
+#[cfg(test)]
+pub(crate) fn forget_for_test(id: &str) {
+    lock(&OWNED).retain(|(i, _)| i != id);
 }
 
 // ── What a start runs ──────────────────────────────────────────────────────
@@ -268,7 +354,8 @@ pub fn find_binary(kind: RuntimeKind) -> Option<PathBuf> {
 
 /// [`find_binary`] over `state_dir`. The pinned version's folder first, then the
 /// newest other folder an earlier pin left (an install is never forgotten when
-/// the pin moves; Install again fetches the new one). The file must really lie
+/// the pin moves; `install::update` fetches the new one, and the update offer
+/// names the folder found here). The file must really lie
 /// under the root once links are resolved: a link an installer left toward
 /// the user's own copy is not ours. Pure over the filesystem + tested.
 pub fn find_binary_in(kind: RuntimeKind, state_dir: &Path) -> Option<PathBuf> {
@@ -447,6 +534,9 @@ pub fn start(record: &RuntimeRecord) -> Result<Answer<()>, String> {
 
 fn start_checked(record: &RuntimeRecord) -> Result<Answer<()>, String> {
     let _claim = Busy::claim(&record.id)?;
+    // Held until this start has recorded what it brought up (or gave up), so an
+    // update of the kind never misses a process that is coming up.
+    let _kind = KindStart::claim(record.kind)?;
     if quit_began() {
         return Err(format!("{START_FAILED}: the app is quitting"));
     }
@@ -496,7 +586,7 @@ fn start_process(record: &RuntimeRecord, runtime: &dyn LocalRuntime, launch: &La
     // Recorded before the wait, not after: a runtime that came up too slowly is
     // still ours and still running, and forgetting it here is exactly how one
     // outlives the app.
-    record_unless_gone(&record.id, pid, &exited);
+    record_unless_gone(&record.id, record.kind, pid, &exited);
     // The teardown began before the entry was there: it missed this one.
     if quit_began() {
         if let Some(owned) = take(&record.id) {
@@ -508,8 +598,8 @@ fn start_process(record: &RuntimeRecord, runtime: &dyn LocalRuntime, launch: &La
 }
 
 /// Record the process unless it already ended.
-fn record_unless_gone(id: &str, pid: u32, exited: &std::sync::atomic::AtomicBool) {
-    remember(id, Owned::Process { pid });
+fn record_unless_gone(id: &str, kind: RuntimeKind, pid: u32, exited: &std::sync::atomic::AtomicBool) {
+    remember(id, Owned::Process { pid, kind });
     if exited.load(std::sync::atomic::Ordering::SeqCst) {
         forget_process(id, pid);
     }
@@ -607,7 +697,7 @@ pub fn stop(id: &str) -> Result<Answer<()>, String> {
 
 fn stop_owned(owned: &Owned) -> Result<(), String> {
     match owned {
-        Owned::Process { pid } => {
+        Owned::Process { pid, .. } => {
             crate::terminal::reap_child_subtree(*pid, crate::terminal::ReapMode::GracefulBlocking(STOP_GRACE));
             Ok(())
         }

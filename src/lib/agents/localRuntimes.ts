@@ -9,6 +9,7 @@ import type {
   RuntimeInstallOffer,
   RuntimeModelList,
   RuntimeProcessState,
+  RuntimeUpdateOffer,
   RuntimePullEvent,
 } from "../../types";
 import type { TranslationKey } from "../i18n";
@@ -101,6 +102,20 @@ export function installLocalRuntime(id: string): Promise<RuntimeAnswer<null>> {
 /** The version the program this app installed for the runtime `id` reports (asked in the probe sandbox). */
 export function localRuntimeInstalledVersion(id: string): Promise<RuntimeAnswer<string>> {
   return invoke<RuntimeAnswer<string>>("local_runtime_installed_version", { id });
+}
+
+/** Whether the app's own copy of the program is older than what this release pins (a pinned
+ *  kind), or may be (LM Studio, null/null). Cheap, no network; unsupported says why not (nothing
+ *  to say when it is `up_to_date`). */
+export function localRuntimeUpdateOffer(id: string): Promise<RuntimeAnswer<RuntimeUpdateOffer>> {
+  return invoke<RuntimeAnswer<RuntimeUpdateOffer>>("local_runtime_update_offer", { id });
+}
+
+/** Update the app's own copy of the saved runtime `id`'s program, in the install sandbox; its
+ *  output arrives as the same `local-runtime-install-progress` events an install emits. Refused
+ *  (`stop_first`) while the app runs a runtime of that kind. */
+export function updateLocalRuntime(id: string): Promise<RuntimeAnswer<null>> {
+  return invoke<RuntimeAnswer<null>>("update_local_runtime", { id });
 }
 
 /** The event an install reports on. */
@@ -252,6 +267,8 @@ const KNOWN_WHY = new Set([
   "no_install",
   "install_unmeasured",
   "fence_unavailable",
+  "up_to_date",
+  "stop_first",
 ]);
 
 /** The i18n key wording an Unsupported reason code, or null for an unknown one. */

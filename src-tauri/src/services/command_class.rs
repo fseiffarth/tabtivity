@@ -626,7 +626,7 @@ static TABLE: &[(&str, CommandClass)] = &[
     // the saved runtimes, their models and a probe of a saved id are the
     // user's; a probe of a typed address (the daemon would dial a port the
     // caller chose), add, remove, load, unload, start, stop, download and delete are the server's
-    // (the process state and the install offer only look at the disk and the fence tool, so they are the user's; the install and the version probe run a program, so they are the server's). Every one also refuses
+    // (the process state and the install and update offers only look at the disk and the fence tool, so they are the user's; the install, the update and the version probe run a program, so they are the server's). Every one also refuses
     // on a server itself. No `MODEL_ARG` rows: none forwards to the shared
     // Ollama.
     ("add_local_runtime", Admin),
@@ -645,6 +645,8 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("start_local_runtime", Admin),
     ("stop_local_runtime", Admin),
     ("unload_runtime_model", Admin),
+    ("update_local_runtime", Admin),
+    ("local_runtime_update_offer", Core),
     // commands/mail.rs
     ("mail_account_delete", Core),
     ("mail_account_set_ai", Core),

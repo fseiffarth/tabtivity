@@ -31,6 +31,8 @@ vi.mock("../../components/tabs/TabPane", () => ({ TabPane: () => null }));
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { RuntimePanel } from "../../components/models/RuntimePanel";
+import { PaneVisibleContext } from "../../lib/files/fileAccess";
 import { RootOverlayHost } from "../../components/layout/RootOverlay";
 import { LocalModelMenu } from "../../components/layout/LocalModelMenu";
 import { resolveModelsSection, useModelsOverlayStore } from "../../stores/modelsOverlay";
@@ -42,7 +44,7 @@ import { resetOllamaStatusPoller } from "../../lib/ollamaStatus";
 import { resetOllamaAutoload } from "../../stores/agents/ollamaAutoload";
 import { __resetOllamaActivityForTests } from "../../stores/agents/ollamaActivity";
 import { resetAgentVersionNotice } from "../../stores/agents/agentVersionNotice";
-import type { LocalRuntimeInfo, LocalRuntimeProbe, RuntimeAnswer, RuntimeInstallOffer, RuntimeModelList, RuntimeProcessState } from "../../types";
+import type { LocalRuntimeInfo, LocalRuntimeProbe, RuntimeAnswer, RuntimeInstallOffer, RuntimeModelList, RuntimeProcessState, RuntimeUpdateOffer } from "../../types";
 
 const invokeMock = vi.mocked(invoke);
 const calls = (cmd: string) => invokeMock.mock.calls.filter(([c]) => c === cmd);
@@ -97,6 +99,8 @@ let moveAnswer: (cmd: string, args: Record<string, unknown>) => Promise<unknown>
 let processState: RuntimeProcessState | string = { start: { state: "known", value: null }, owned: false };
 let offerAnswer: RuntimeAnswer<RuntimeInstallOffer> = { state: "unsupported", value: "install_unmeasured" };
 let versionAnswer: RuntimeAnswer<string> = { state: "unsupported", value: "not_installed" };
+/** What local_runtime_update_offer answers; a string rejects with it. */
+let updateOfferAnswer: RuntimeAnswer<RuntimeUpdateOffer> | string = { state: "unsupported", value: "up_to_date" };
 let manageAnswer: (cmd: string, args: Record<string, unknown>) => Promise<unknown> = () => Promise.resolve({ state: "known", value: null });
 
 const answer = (v: unknown) => (typeof v === "string" ? Promise.reject(v) : Promise.resolve(v));
@@ -125,7 +129,10 @@ function backend() {
         return Promise.resolve(offerAnswer);
       case "local_runtime_installed_version":
         return Promise.resolve(versionAnswer);
+      case "local_runtime_update_offer":
+        return answer(updateOfferAnswer);
       case "install_local_runtime":
+      case "update_local_runtime":
       case "start_local_runtime":
       case "stop_local_runtime":
       case "pull_runtime_model":
@@ -167,6 +174,7 @@ beforeEach(() => {
   offerAnswer = { state: "unsupported", value: "install_unmeasured" };
   manageAnswer = () => Promise.resolve({ state: "known", value: null });
   versionAnswer = { state: "unsupported", value: "not_installed" };
+  updateOfferAnswer = { state: "unsupported", value: "up_to_date" };
   invokeMock.mockReset();
   backend();
   __resetLocalRuntimesForTests();
@@ -737,6 +745,155 @@ describe("Start, install, download and delete on a runtime's tab", () => {
       expect(within(tab).getByText(/this app never starts it/)).toBeTruthy();
       expect(within(tab).queryByRole("button", { name: "Install LM Studio" })).toBeNull();
       expect(within(tab).queryByRole("button", { name: "Start" })).toBeNull();
+    });
+  });
+
+  describe("update", () => {
+    const events: Record<string, (payload: unknown) => void> = {};
+    beforeEach(() => {
+      vi.mocked(listen).mockImplementation(((event: string, cb: (e: { payload: unknown }) => void) => {
+        events[event] = (payload) => cb({ payload });
+        return Promise.resolve(() => {});
+      }) as never);
+      versionAnswer = { state: "known", value: "llama-server b12900" };
+    });
+    const pinned = (): RuntimeAnswer<RuntimeUpdateOffer> => ({ state: "known", value: { installed: "b12900", target: "b12952" } });
+    const llamaTab = async () => {
+      saved = [info({ kind: "llama_server", baseUrl: "http://127.0.0.1:8080" })];
+      return tabOf("llama.cpp server");
+    };
+
+    it("a pinned kind with an older copy says what is available and offers the update, which the backend runs and follows", async () => {
+      down();
+      updateOfferAnswer = pinned();
+      let finish: (v: unknown) => void = () => {};
+      manageAnswer = (cmd) => (cmd === "update_local_runtime" ? new Promise((resolve) => (finish = resolve)) : Promise.resolve({ state: "known", value: null }));
+      const tab = await llamaTab();
+      expect(await within(tab).findByText("llama.cpp server b12952 is available — installed is b12900")).toBeTruthy();
+      expect(calls("local_runtime_update_offer")[0][1]).toEqual({ id: "rt-aaaa11" });
+      const button = within(tab).getByRole("button", { name: "Update to b12952" }) as HTMLButtonElement;
+      expect(button.disabled).toBe(false);
+      fireEvent.click(button);
+      await waitFor(() => expect(calls("update_local_runtime")).toHaveLength(1));
+      expect(calls("update_local_runtime")[0][1]).toEqual({ id: "rt-aaaa11" });
+      const busy = (await within(tab).findByRole("button", { name: "Updating llama.cpp server…" })) as HTMLButtonElement;
+      expect(busy.disabled).toBe(true);
+      expect((within(tab).getByRole("button", { name: "Start" }) as HTMLButtonElement).disabled).toBe(true);
+      act(() => events["local-runtime-install-progress"]({ id: "rt-other1", line: "someone else's line" }));
+      act(() => events["local-runtime-install-progress"]({ id: "rt-aaaa11", line: "Unpacked b12952" }));
+      expect(await within(tab).findByText("Unpacked b12952")).toBeTruthy();
+      expect(within(tab).queryByText("someone else's line")).toBeNull();
+      // Done: process state, version and offer are read again; the offer is gone now.
+      const reads = { process: calls("local_runtime_process").length, version: calls("local_runtime_installed_version").length, offer: calls("local_runtime_update_offer").length };
+      updateOfferAnswer = { state: "unsupported", value: "up_to_date" };
+      versionAnswer = { state: "known", value: "llama-server b12952" };
+      await act(async () => finish({ state: "known", value: null }));
+      expect(await within(tab).findByText("Installed by this app: llama-server b12952")).toBeTruthy();
+      expect(calls("local_runtime_process").length).toBeGreaterThan(reads.process);
+      expect(calls("local_runtime_installed_version").length).toBeGreaterThan(reads.version);
+      expect(calls("local_runtime_update_offer").length).toBeGreaterThan(reads.offer);
+      await waitFor(() => expect(within(tab).queryByRole("button", { name: /Update/ })).toBeNull());
+      expect(within(tab).queryByText(/is available/)).toBeNull();
+      expect(within(tab).queryByText("Unpacked b12952")).toBeNull();
+    });
+
+    it("LM Studio has no pin: a plain Update that says it reruns the vendor's installer", async () => {
+      down();
+      updateOfferAnswer = { state: "known", value: { installed: null, target: null } };
+      const tab = await tabOf();
+      const button = await within(tab).findByRole("button", { name: "Update" });
+      expect(within(tab).getByText(/reruns LM Studio's installer, which fetches the current version/)).toBeTruthy();
+      expect(button.getAttribute("title")).toMatch(/own installer in the install sandbox/);
+      expect(within(tab).queryByText(/is available/)).toBeNull();
+      fireEvent.click(button);
+      await waitFor(() => expect(calls("update_local_runtime")).toHaveLength(1));
+    });
+
+    it("an up-to-date copy and the other reasons show nothing", async () => {
+      for (const why of ["up_to_date", "not_installed", "no_install", "install_unmeasured", "fence_unavailable"]) {
+        cleanup();
+        down();
+        updateOfferAnswer = { state: "unsupported", value: why };
+        const tab = await llamaTab();
+        await within(tab).findByRole("button", { name: "Start" });
+        await waitFor(() => expect(calls("local_runtime_update_offer").length).toBeGreaterThan(0));
+        expect(within(tab).queryByRole("button", { name: /Update/ }), why).toBeNull();
+        expect(tab.textContent, why).not.toMatch(/up to date|available/i);
+        invokeMock.mockClear();
+      }
+    });
+
+    it("a failed offer read shows nothing", async () => {
+      down();
+      updateOfferAnswer = "local_runtime_unknown";
+      const tab = await llamaTab();
+      await within(tab).findByRole("button", { name: "Start" });
+      expect(within(tab).queryByRole("button", { name: /Update/ })).toBeNull();
+      expect(within(tab).queryByRole("alert")).toBeNull();
+    });
+
+    it("while this app runs the runtime the button is disabled with the reason, and no update is started", async () => {
+      processState = { start: { state: "known", value: null }, owned: true };
+      updateOfferAnswer = pinned();
+      const tab = await llamaTab();
+      const button = (await within(tab).findByRole("button", { name: "Update to b12952" })) as HTMLButtonElement;
+      expect(button.disabled).toBe(true);
+      expect(button.title).toMatch(/Stop the runtime this app started first/);
+      expect(within(tab).getAllByText(/Stop the runtime this app started first/).length).toBeGreaterThan(0);
+      fireEvent.click(button);
+      expect(calls("update_local_runtime")).toHaveLength(0);
+    });
+
+    it("a stop_first the backend answers anyway is shown", async () => {
+      down();
+      updateOfferAnswer = pinned();
+      manageAnswer = () => Promise.resolve({ state: "unsupported", value: "stop_first" });
+      const tab = await llamaTab();
+      fireEvent.click(await within(tab).findByRole("button", { name: "Update to b12952" }));
+      expect(await within(tab).findByText(/Stop the runtime this app started first/)).toBeTruthy();
+      expect(within(tab).getByRole("button", { name: "Update to b12952" })).toBeTruthy();
+    });
+
+    it("a failed update says so as an install does, and keeps the offer", async () => {
+      down();
+      updateOfferAnswer = pinned();
+      manageAnswer = () => Promise.reject("local_runtime_install_failed: sha256sum: FAILED");
+      const tab = await llamaTab();
+      fireEvent.click(await within(tab).findByRole("button", { name: "Update to b12952" }));
+      const alert = await within(tab).findByRole("alert");
+      expect(alert.textContent).toMatch(/The install failed/);
+      expect(alert.getAttribute("title")).toMatch(/sha256sum: FAILED/);
+      expect(within(tab).getByRole("button", { name: "Update to b12952" })).toBeTruthy();
+    });
+
+    it("a busy runtime says so in words", async () => {
+      down();
+      updateOfferAnswer = pinned();
+      manageAnswer = () => Promise.reject("local_runtime_busy");
+      const tab = await llamaTab();
+      fireEvent.click(await within(tab).findByRole("button", { name: "Update to b12952" }));
+      expect((await within(tab).findByRole("alert")).textContent).toMatch(/already going on/);
+    });
+
+    it("the offer is not read when the app has no copy, nor while the tab is hidden", async () => {
+      down();
+      updateOfferAnswer = pinned();
+      processState = { start: { state: "unsupported", value: "not_installed" }, owned: false };
+      const tab = await llamaTab();
+      await within(tab).findByText(/No copy installed by this app/);
+      expect(calls("local_runtime_update_offer")).toHaveLength(0);
+      cleanup();
+      invokeMock.mockClear();
+      processState = { start: { state: "known", value: null }, owned: false };
+      render(
+        <PaneVisibleContext.Provider value={false}>
+          <RuntimePanel runtime={info({ kind: "llama_server", baseUrl: "http://127.0.0.1:8080" })} active onRemoved={() => {}} />
+        </PaneVisibleContext.Provider>,
+      );
+      render(<RuntimePanel runtime={info({ id: "rt-bbbb22", kind: "llama_server", baseUrl: "http://127.0.0.1:8081" })} active={false} onRemoved={() => {}} />);
+      await act(async () => {});
+      expect(calls("local_runtime_process")).toHaveLength(0);
+      expect(calls("local_runtime_update_offer")).toHaveLength(0);
     });
   });
 

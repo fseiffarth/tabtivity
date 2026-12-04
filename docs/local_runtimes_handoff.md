@@ -1203,3 +1203,71 @@ Still open:
 
 Resolved since it was flagged: the `brand` gate at the branch base
 (`install_fence/tests.rs`) is green again.
+
+## Update check
+
+A follow-up (branch `runtime-updates`): an update check and Update action for
+the runtimes the app installed, as Ollama has one. Backend and frontend were
+built side by side against a fixed contract; this section is the backend's.
+Nothing was run live: no app, runtime, installer or download.
+
+**Contract as built** (`commands/local_runtime.rs`; both refuse on a server
+first, async over blocking bodies; `generate_handler!`, `command_class` and
+`commandClasses.ts` rows added)
+
+| Command | Class | Answers |
+|---|---|---|
+| `local_runtime_update_offer(id)` | core | `Answer<{installed, target}>` (camelCase, both `string \| null`). llama.cpp / Lemonade: `installed` = the version folder of the copy `find_binary` would start, `target` = the pin, `known` only when they differ. LM Studio: `known {installed: null, target: null}` whenever the app has a copy. Unsupported, in this order: `no_install`, `install_unmeasured`, `fence_unavailable` (as the install offer), `not_installed`, `up_to_date`. |
+| `update_local_runtime(ctx, id)` | admin | `known` once the pinned copy is the one found (LM Studio: once `lms` is there). Unsupported: the offer's reasons, `stop_first` while this run owns a runtime of the kind under any id. Errors: `local_runtime_busy` (the id's `Busy` claim, the kind's install lock, or a start of the kind in flight), `local_runtime_install_failed` + last lines. Emits `local-runtime-install-progress {id, line}`. |
+
+New reason codes `up_to_date`, `stop_first` (`install::WHY_UP_TO_DATE`,
+`WHY_STOP_FIRST`; the vitest parity test reads `WHY_*` of `install.rs`).
+
+**Choices**
+
+- The update is one fenced run: `install::update_plan_for` = the install
+  script unchanged + `prune_script` in the same `set -e` script, so the removal
+  runs only after the pinned folder was moved into place. It removes every
+  entry of `<root>/<kind>/` but the pin (older versions, `.partial` leftovers;
+  a link as a link). A failed removal prints a line and does not fail the run
+  (the pin is in place and found first).
+- "Owns a process of the kind": `Owned::Process` now carries its `kind`
+  (`Owned::kind()`, `process::owns_kind`), so a runtime started under an id
+  that was since removed from settings still counts.
+- `process::KindUpdate` / `KindStart` (one mutex): no start of a kind runs while
+  its update does (`local_runtime_busy`), and an update waits until every start
+  in flight has recorded what it brought up, so the `stop_first` check cannot
+  miss a process that is coming up.
+- `install::run` and `update_in` share `run_fenced` (the one spawn, wrapped).
+  `begin_install`'s refusal now carries the `local_runtime_busy` code (it was a
+  bare English sentence for the install too).
+- The offer's only spawn is `fence_available()`'s cached bubblewrap probe,
+  which the install offer already makes; no runtime program, no request.
+
+**Tests** (`install/tests.rs`, `process/tests.rs`, `commands/local_runtime.rs`):
+`an_update_is_offered_only_for_an_app_installed_copy_older_than_the_pin`,
+`lm_studio_is_offered_its_installer_again_whenever_the_app_has_a_copy`,
+`the_update_offer_reads_folder_names_only`,
+`an_update_installs_the_pin_then_removes_only_that_kinds_other_folders_in_the_same_fenced_script`,
+`the_update_script_goes_through_the_runtime_install_fence_with_the_root_the_only_writable_bind`,
+`an_update_is_refused_while_a_runtime_of_the_kind_runs_under_any_id`,
+`a_failed_update_leaves_the_old_version_and_a_good_one_removes_only_the_kinds_older_folders`
+(Linux: the script run for real with a stub `curl` and a local archive; a
+failed download and a bad hash leave `b1` startable, the good run leaves only the
+pin, found by `find_binary_in`, a link's target and another kind's folder untouched),
+`an_update_of_a_runtime_that_is_busy_is_refused`,
+`no_start_of_a_kind_runs_beside_its_update`,
+`every_runtime_command_refuses_on_a_server_first`; the source scan of
+`run` now covers `update` too.
+
+**Flagged**
+
+- Not live: no update ran through the fence.
+- A runtime still running from an earlier app run (a crash, not in this run's
+  list) is not seen by `stop_first`: its folder can be removed under it (Linux
+  keeps the open inode; it runs on until stopped).
+- LM Studio: `stop_first` sees only a server this run started; a `llmster`
+  daemon left up (by the user through the app's `lms`, or before this run) is
+  not checked, and the vendor script runs beside it.
+- N3 still applies: without the pinned folder, `installed` is the string-newest
+  old folder.

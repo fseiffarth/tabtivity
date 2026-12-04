@@ -2655,6 +2655,8 @@ pub fn run() {
             commands::local_runtime::delete_runtime_model,
             commands::local_runtime::install_local_runtime,
             commands::local_runtime::local_runtime_installed_version,
+            commands::local_runtime::local_runtime_update_offer,
+            commands::local_runtime::update_local_runtime,
             commands::checkpoints::checkpoint_list,
             commands::checkpoints::checkpoint_diff,
             commands::checkpoints::checkpoint_restore,

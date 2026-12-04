@@ -102,12 +102,14 @@ fn the_script_goes_through_the_install_fence_with_the_root_as_the_one_writable_t
     let env = install_fence::command_env(&run, |_| None);
     let home = env.iter().find(|(k, _)| k == "HOME").map(|(_, v)| PathBuf::from(v));
     assert_eq!(home, Some(root));
-    // And the source: the only spawn in `run` is the wrapped command.
+    // And the source: the only spawn of `run` and `update` is the wrapped command
+    // (`run_fenced`, which both go through).
     let source = include_str!("../install.rs");
     let body = &source[source.find("pub fn run(").unwrap()..source.find("fn capped(").unwrap()];
     assert!(body.find("install_fence::wrap(").unwrap() < body.find(".spawn()").unwrap(), "wrapped before it is spawned");
     assert_eq!(body.matches(".spawn()").count(), 1);
-    assert!(body.contains("fence_run(&state_dir"), "the run is the runtime root's");
+    assert_eq!(body.matches("run_fenced(kind, &plan, ").count(), 2, "the install and the update both run through it");
+    assert!(body.contains("fence_run(state_dir"), "the run is the runtime root's");
     assert!(!body.contains("InstallRun::new("), "never the agents' install root");
     assert!(!body.contains("agent_launch_path") && !body.contains("bin_dirs"), "the installer's PATH is the host's");
 }
@@ -226,4 +228,240 @@ fn nothing_of_a_runtime_install_is_on_an_agent_path_or_the_host_path() {
     // And the search path no app spawn resolves on never names them: the whole tree is fenced off from it.
     let process = include_str!("../process.rs");
     assert!(!process.contains("agent_launch_path") && !process.contains("effective_path"), "a runtime binary is found by absolute path only");
+}
+
+// ── Updates ─────────────────────────────────────────────────────────────────
+
+/// A state dir with a runtime install root in a temp dir.
+fn state_with_root() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    let root = install_root_of(&state);
+    std::fs::create_dir_all(&root).unwrap();
+    (dir, state, root)
+}
+
+/// The program of `kind` in the version folder `version` of `root`.
+fn plant(kind: RuntimeKind, root: &Path, version: &str) -> PathBuf {
+    let name = match kind {
+        RuntimeKind::LlamaServer => "llama-server",
+        RuntimeKind::Lemonade => "lemond",
+        _ => unreachable!(),
+    };
+    let name = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
+    let folder = runtimes_dir(kind, root).unwrap().join(version);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(&name), b"").unwrap();
+    folder.join(name)
+}
+
+#[test]
+fn an_update_is_offered_only_for_an_app_installed_copy_older_than_the_pin() {
+    for (kind, pin) in [(RuntimeKind::LlamaServer, LLAMA_TAG), (RuntimeKind::Lemonade, LEMONADE_VERSION)] {
+        let (_dir, state, root) = state_with_root();
+        let offer = || update_offer_for(kind, LINUX, &state, true);
+        assert_eq!(offer(), Answer::unsupported(super::super::process::WHY_NOT_INSTALLED), "{kind:?}: no copy, the install's job");
+        // Only an older pin's folder: that is what a start uses, and the pin is offered.
+        plant(kind, &root, "0.0.1-old");
+        assert_eq!(offer(), Answer::Known(UpdateOffer { installed: Some("0.0.1-old".into()), target: Some(pin.into()) }), "{kind:?}");
+        // A half-unpacked pinned folder is not an install: still the old one.
+        let partial = runtimes_dir(kind, &root).unwrap().join(format!("{pin}.partial"));
+        std::fs::create_dir_all(&partial).unwrap();
+        std::fs::write(partial.join(if kind == RuntimeKind::LlamaServer { "llama-server" } else { "lemond" }), b"").unwrap();
+        assert_eq!(offer(), Answer::Known(UpdateOffer { installed: Some("0.0.1-old".into()), target: Some(pin.into()) }), "{kind:?}: .partial ignored");
+        // The pinned folder beside it: found first, nothing to do.
+        plant(kind, &root, pin);
+        assert_eq!(offer(), Answer::unsupported(WHY_UP_TO_DATE), "{kind:?}: both present");
+        // Only the pinned folder.
+        std::fs::remove_dir_all(runtimes_dir(kind, &root).unwrap().join("0.0.1-old")).unwrap();
+        assert_eq!(offer(), Answer::unsupported(WHY_UP_TO_DATE), "{kind:?}");
+        // Without the fence: the install offer's reason, never an unfenced run.
+        assert_eq!(update_offer_for(kind, LINUX, &state, false), Answer::unsupported(WHY_FENCE_UNAVAILABLE), "{kind:?}");
+        // A platform with no measured install: the same reason the install offer gives.
+        assert_eq!(update_offer_for(kind, Platform { os: Os::Macos, x64: true }, &state, true), Answer::unsupported(WHY_INSTALL_UNMEASURED));
+    }
+}
+
+#[test]
+fn lm_studio_is_offered_its_installer_again_whenever_the_app_has_a_copy() {
+    let (_dir, state, root) = state_with_root();
+    let offer = |fence_ok| update_offer_for(RuntimeKind::LmStudio, LINUX, &state, fence_ok);
+    assert_eq!(offer(true), Answer::unsupported(super::super::process::WHY_NOT_INSTALLED));
+    let bin = root.join(".lmstudio").join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join(if cfg!(windows) { "lms.exe" } else { "lms" }), b"").unwrap();
+    assert_eq!(offer(true), Answer::Known(UpdateOffer { installed: None, target: None }), "no pin: no versions to name");
+    assert_eq!(offer(false), Answer::unsupported(WHY_FENCE_UNAVAILABLE));
+    assert_eq!(update_offer_for(RuntimeKind::OpenAiCompat, LINUX, &state, true), Answer::unsupported(WHY_NO_INSTALL));
+    // The shape the renderer reads.
+    let json = serde_json::to_value(UpdateOffer { installed: Some("b1".into()), target: Some("b2".into()) }).unwrap();
+    assert_eq!(json, serde_json::json!({ "installed": "b1", "target": "b2" }));
+}
+
+#[test]
+fn the_update_offer_reads_folder_names_only() {
+    let source = include_str!("../install.rs");
+    let body = &source[source.find("fn version_folder(").unwrap()..source.find("/// The shell text that removes").unwrap()];
+    for needle in [".spawn(", "Command", "command_no_window", "run_bounded", "http", "curl", "wrap(", "wrap_probe", "version::", "installed_version"] {
+        assert!(!body.contains(needle), "no process and no request in the update offer: {needle}");
+    }
+    // The fence check is the install offer's (`fence_available`, as `offer` has it).
+    assert!(body.contains("fence_available()"));
+}
+
+#[test]
+fn an_update_installs_the_pin_then_removes_only_that_kinds_other_folders_in_the_same_fenced_script() {
+    for (kind, pin) in [(RuntimeKind::LlamaServer, LLAMA_TAG), (RuntimeKind::Lemonade, LEMONADE_VERSION)] {
+        let install = plan(kind, LINUX);
+        let update = match update_plan_for(kind, LINUX, &root()) {
+            Answer::Known(p) => p,
+            Answer::Unsupported(why) => panic!("{why}"),
+        };
+        assert_eq!((&update.dir, &update.version), (&install.dir, &install.version), "{kind:?}");
+        // The install first, unchanged; the removal after it, in the one `set -e` script.
+        assert!(update.script.starts_with(&install.script), "{kind:?}: {}", update.script);
+        let tail = &update.script[install.script.len()..];
+        assert_eq!(tail, format!("; {}", prune_script(&runtimes_dir(kind, &root()).unwrap(), pin)));
+        assert!(update.script.find("rm -rf -- ").unwrap() > update.script.find("mv \"$P\" \"$D\"").unwrap());
+        let versions = crate::quote::posix(&runtimes_dir(kind, &root()).unwrap().to_string_lossy());
+        assert!(tail.contains(&format!("V={versions}; K='{pin}';")), "{tail}");
+        assert!(tail.contains("for o in \"$V\"/*;") && tail.contains("!= \"$V/$K\""), "only entries of the kind's folder, never the pin: {tail}");
+    }
+    // LM Studio's update is its installer, as is.
+    let lms = match update_plan_for(RuntimeKind::LmStudio, LINUX, &root()) {
+        Answer::Known(p) => p,
+        Answer::Unsupported(why) => panic!("{why}"),
+    };
+    assert_eq!(lms, plan(RuntimeKind::LmStudio, LINUX));
+    assert_eq!(update_plan_for(RuntimeKind::OpenAiCompat, LINUX, &root()), Answer::unsupported(WHY_NO_INSTALL));
+}
+
+#[test]
+fn the_update_script_goes_through_the_runtime_install_fence_with_the_root_the_only_writable_bind() {
+    let (dir, state, root) = state_with_root();
+    let p = match update_plan_for(RuntimeKind::LlamaServer, LINUX, &root) {
+        Answer::Known(p) => p,
+        Answer::Unsupported(why) => panic!("{why}"),
+    };
+    let tmp = install_fence::RunTmp::create(&root).unwrap();
+    let run = fence_run(&state, &dir.path().join("user-home"), &tmp, std::ffi::OsString::from("/usr/bin"));
+    let argv = install_fence::bwrap_argv(&run, "sh", &["-c".to_string(), p.script.clone()], &[], Vec::new(), &[]);
+    let writable: Vec<&String> = argv.windows(3).filter(|w| w[0] == "--bind").map(|w| &w[2]).collect();
+    assert!(!writable.is_empty());
+    for dst in &writable {
+        assert!(Path::new(dst.as_str()).starts_with(&root), "only the runtime root is writable: {dst} in {argv:?}");
+    }
+    assert!(argv.contains(&p.script));
+    let env = install_fence::command_env(&run, |_| None);
+    assert_eq!(env.iter().find(|(k, _)| k == "HOME").map(|(_, v)| PathBuf::from(v)), Some(root));
+}
+
+#[test]
+fn an_update_is_refused_while_a_runtime_of_the_kind_runs_under_any_id() {
+    use super::super::process::{remember, KindUpdate, Owned, LIST_LOCK};
+    let _guard = LIST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_dir, state, root) = state_with_root();
+    plant(RuntimeKind::LlamaServer, &root, "b1");
+    plant(RuntimeKind::Lemonade, &root, "0.0.1");
+    let lines = std::cell::RefCell::new(Vec::<String>::new());
+    let emit = |l: &str| lines.borrow_mut().push(l.to_string());
+    // Another saved runtime of the kind runs the one installed binary.
+    remember("rt-updother", Owned::Process { pid: 4_000_001, kind: RuntimeKind::LlamaServer });
+    let refused = update_in(RuntimeKind::LlamaServer, LINUX, &state, true, &emit);
+    assert_eq!(refused, Ok(Answer::unsupported(WHY_STOP_FIRST)));
+    // An LM Studio entry is LM Studio's kind, never llama.cpp's.
+    remember("rt-updother", Owned::LmStudio { lms: PathBuf::from("lms"), home: PathBuf::from("home"), daemon: false });
+    let bin = root.join(".lmstudio").join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join(if cfg!(windows) { "lms.exe" } else { "lms" }), b"").unwrap();
+    assert_eq!(update_in(RuntimeKind::LmStudio, LINUX, &state, true, &emit), Ok(Answer::unsupported(WHY_STOP_FIRST)));
+    assert!(!super::super::process::owns_kind(RuntimeKind::LlamaServer), "the llama.cpp entry was replaced");
+    super::super::process::forget_for_test("rt-updother");
+    // A second update of one kind at once is refused before anything runs.
+    let held = KindUpdate::claim(RuntimeKind::Lemonade).unwrap();
+    let busy = update_in(RuntimeKind::Lemonade, LINUX, &state, true, &emit).unwrap_err();
+    assert!(busy.starts_with(super::super::process::BUSY), "{busy}");
+    drop(held);
+    assert!(lines.borrow().is_empty(), "nothing ran: {:?}", lines.borrow());
+    // The old folders are untouched.
+    assert!(runtimes_dir(RuntimeKind::LlamaServer, &root).unwrap().join("b1").is_dir());
+}
+
+/// The update script run for real (without the fence, which a test cannot
+/// count on), with a stub `curl` that copies a local archive: no network. The
+/// same shape `update_plan_for` builds (asserted above), over a local archive
+/// and its own hash. Linux only, like the install.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_update_leaves_the_old_version_and_a_good_one_removes_only_the_kinds_older_folders() {
+    use sha2::Digest;
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, state, root) = state_with_root();
+    let kind = RuntimeKind::LlamaServer;
+    let versions = runtimes_dir(kind, &root).unwrap();
+    let pinned = install_dir(kind, &root).unwrap();
+    let old = plant(kind, &root, "b1");
+    std::fs::create_dir_all(versions.join("b0.partial")).unwrap();
+    let lemond = plant(RuntimeKind::Lemonade, &root, "0.0.1");
+    let outside = dir.path().join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("keep.txt"), b"mine").unwrap();
+    std::os::unix::fs::symlink(&outside, versions.join("link")).unwrap();
+
+    // The archive: one top folder holding the program, as the release has it.
+    let pkg = dir.path().join("pkg").join("top");
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(pkg.join("llama-server"), b"#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(pkg.join("llama-server"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let archive = dir.path().join("fixture.tgz");
+    let made = std::process::Command::new("tar").arg("czf").arg(&archive).arg("-C").arg(dir.path().join("pkg")).arg("top").status().unwrap();
+    assert!(made.success());
+    let sha = format!("{:x}", sha2::Sha256::digest(std::fs::read(&archive).unwrap()));
+    // `curl -fL --proto '=https' -o <file> '<url>'`: copy the archive, or fail when asked to.
+    let stubs = dir.path().join("stubs");
+    std::fs::create_dir_all(&stubs).unwrap();
+    std::fs::write(
+        stubs.join("curl"),
+        "#!/bin/sh\n[ -n \"$FAIL\" ] && exit 22\nwhile [ $# -gt 0 ]; do [ \"$1\" = -o ] && { out=\"$2\"; shift; }; shift; done\ncp \"$FIXTURE\" \"$out\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(stubs.join("curl"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let tmp = dir.path().join("tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let run = |sha: &str, fail: bool| {
+        let script = format!("{}; {}", archive_script(&pinned, "https://example.invalid/llama.tgz", sha, "llama-server"), prune_script(&versions, LLAMA_TAG));
+        let mut cmd = std::process::Command::new("sh");
+        cmd.arg("-c").arg(format!("{script} 2>&1")).env_clear();
+        cmd.env("PATH", format!("{}:/usr/bin:/bin", stubs.display())).env("TMPDIR", &tmp).env("FIXTURE", &archive).env("HOME", &root);
+        if fail {
+            cmd.env("FAIL", "1");
+        }
+        let out = cmd.output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let still_old = || {
+        assert!(old.is_file() && !pinned.exists(), "the old version is in place");
+        assert_eq!(super::super::process::find_binary_in(kind, &state), Some(old.clone()), "and is what a start uses");
+    };
+
+    // A download that fails, and an archive whose hash does not match: nothing is removed.
+    assert!(!run(&sha, true).0);
+    still_old();
+    let (ok, out) = run(&"0".repeat(64), false);
+    assert!(!ok, "{out}");
+    still_old();
+
+    // The good one: the pin is in place and found first; every other entry of the
+    // kind's folder is gone (a link as a link); nothing outside it is touched.
+    let (ok, out) = run(&sha, false);
+    assert!(ok, "{out}");
+    assert_eq!(super::super::process::find_binary_in(kind, &state), Some(pinned.join("llama-server")));
+    let left: Vec<String> = std::fs::read_dir(&versions).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(left, [LLAMA_TAG.to_string()], "{out}");
+    assert!(out.contains("Removed the older version b1"), "{out}");
+    assert_eq!(std::fs::read(outside.join("keep.txt")).unwrap(), b"mine", "the link's target is not followed");
+    assert!(lemond.is_file(), "another kind's folder is not this update's");
+    // Run again: only the pin is there, so nothing more is removed.
+    let (ok, out) = run(&sha, false);
+    assert!(ok && !out.contains("Removed"), "{out}");
 }

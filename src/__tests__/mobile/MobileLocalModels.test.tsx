@@ -41,6 +41,8 @@ const FORBIDDEN = [
   "install_local_runtime",
   "local_runtime_installed_version",
   "local_runtime_process",
+  "local_runtime_update_offer",
+  "update_local_runtime",
 ];
 
 type Row = Record<string, unknown>;

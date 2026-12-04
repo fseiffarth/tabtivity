@@ -418,6 +418,8 @@ export const COMMAND_CLASS_ROWS: readonly (readonly [string, CommandClass])[] = 
   ["start_local_runtime", "admin"],
   ["stop_local_runtime", "admin"],
   ["unload_runtime_model", "admin"],
+  ["update_local_runtime", "admin"],
+  ["local_runtime_update_offer", "core"],
   ["mail_account_delete", "core"],
   ["mail_account_set_ai", "core"],
   ["mail_accounts_list", "core"],

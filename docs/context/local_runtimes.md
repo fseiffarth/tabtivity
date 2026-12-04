@@ -157,6 +157,24 @@ methods of the three adapters, `http_local::open_lines`):
   `<dir>.partial`, check the program is there, `mv` into place (a `.partial` folder
   left by a failed run is never started). `brew` / `winget` and
   every other platform: no offer (`install_unmeasured`).
+- **Updates** (`install::update_offer` / `update`, commands `local_runtime_update_offer(id)`
+  core and `update_local_runtime(id)` admin). Before this, a raised pin never reached an
+  existing install: the install offer is read only while the program is missing, and
+  `find_binary` kept starting the old version folder. The offer reads folder names only
+  (no request, no process; the one spawn is the cached bubblewrap probe the install offer
+  makes too): `installed` is the version folder of the copy `find_binary` would start,
+  `target` the pin; the same folder is `up_to_date`, no app copy `not_installed`, then
+  the install offer's reasons. LM Studio has no pin: `known {installed: null, target:
+  null}` whenever the app has a copy, and its update is the vendor script run again. An
+  archive update is `install::update_plan_for`: the install script unchanged, then
+  `prune_script` appended to the same `set -e` fenced script, so the kind's other entries
+  (older versions, `.partial` leftovers, links as links) go only after the pinned folder
+  is in place; a failed download or hash leaves the old version startable, and a failed
+  removal is said, not fatal. Refused `stop_first` while this run owns a process of the
+  kind under **any** id (`process::owns_kind`; `Owned::Process` carries its kind), and
+  `process::KindUpdate` / `KindStart` keep a start of the kind from running beside an
+  update (each side answers `local_runtime_busy`), so the owned check sees every start
+  that ran. `find_binary` still prefers the pinned folder.
 - **Start finds only what this app installed.** `process::find_binary` looks under the
   runtime install root and nowhere else (nothing under the agents' root counts), by absolute path (the pinned folder, else the newest
   other version folder; `.lmstudio/bin`, `.cache/lm-studio/bin` under the root for LM

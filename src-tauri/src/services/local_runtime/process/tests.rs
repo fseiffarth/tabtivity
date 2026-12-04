@@ -1,10 +1,6 @@
 use super::*;
 use crate::schema::settings::LocalRuntimeSetting;
 
-/// Tests that touch the process-wide list of owned runtimes take this, so
-/// `shutdown_with` (which empties it) never runs under another test.
-static LIST_LOCK: Mutex<()> = Mutex::new(());
-
 fn record_of(id: &str, kind: &str, url: &str) -> RuntimeRecord {
     let setting = LocalRuntimeSetting { id: id.into(), kind: kind.into(), base_url: url.into(), listener_uid: None, label: None, extra: Default::default() };
     super::super::validate_record(&setting, false).unwrap_or_else(|e| panic!("{e:?}"))
@@ -196,7 +192,7 @@ fn the_pid_this_run_spawned_is_the_owner_gates_trusted_pid_for_that_runtime_only
     let rec = record_of("rt-trust1", "llama_server", "http://127.0.0.1:18081");
     let other = record_of("rt-trust2", "llama_server", "http://127.0.0.1:18082");
     assert!(rec.target().trusted_pids.is_empty(), "a runtime the user started has none");
-    remember("rt-trust1", Owned::Process { pid: 4_242_424 });
+    remember("rt-trust1", Owned::Process { pid: 4_242_424, kind: RuntimeKind::LlamaServer });
     assert_eq!(rec.target().trusted_pids, [4_242_424]);
     assert!(other.target().trusted_pids.is_empty());
     assert_eq!(rec.target().addr, "127.0.0.1:18081");
@@ -210,16 +206,16 @@ fn the_pid_this_run_spawned_is_the_owner_gates_trusted_pid_for_that_runtime_only
 #[test]
 fn the_exit_teardown_reaches_every_started_runtime_once_and_empties_the_list() {
     let _guard = LIST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    remember("rt-exit1", Owned::Process { pid: 11 });
+    remember("rt-exit1", Owned::Process { pid: 11, kind: RuntimeKind::LlamaServer });
     remember("rt-exit2", Owned::LmStudio { lms: PathBuf::from("lms"), home: PathBuf::from("home"), daemon: true });
-    remember("rt-exit1", Owned::Process { pid: 12 });
+    remember("rt-exit1", Owned::Process { pid: 12, kind: RuntimeKind::LlamaServer });
     let mut seen = Vec::new();
     shutdown_with(&mut |id, owned| seen.push((id, owned)));
     seen.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(
         seen,
         [
-            ("rt-exit1".to_string(), Owned::Process { pid: 12 }),
+            ("rt-exit1".to_string(), Owned::Process { pid: 12, kind: RuntimeKind::LlamaServer }),
             ("rt-exit2".to_string(), Owned::LmStudio { lms: PathBuf::from("lms"), home: PathBuf::from("home"), daemon: true }),
         ],
         "a runtime started twice is recorded once, by its live process"
@@ -245,7 +241,7 @@ fn a_real_process_and_its_child_are_gone_after_the_teardown() {
     let mut cmd = std::process::Command::new("sh");
     cmd.args(["-c", "sleep 60 & wait"]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     let pid = crate::paths::spawn_reaped(cmd).unwrap();
-    remember("rt-real1", Owned::Process { pid });
+    remember("rt-real1", Owned::Process { pid, kind: RuntimeKind::LlamaServer });
     let alive = |pid: u32| {
         // SAFETY: signal 0 only asks whether the pid exists.
         unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
@@ -276,7 +272,7 @@ fn the_state_says_what_the_panel_can_offer() {
     assert_eq!(state_of(&generic), ProcessState { start: Answer::unsupported(WHY_NO_START), owned: false });
     let far = record_of("rt-state2", "lmstudio", "http://127.0.0.1:1234/engines");
     assert_eq!(state_of(&far).start, Answer::unsupported(WHY_NOT_LOCAL_ADDRESS));
-    remember("rt-state3", Owned::Process { pid: 5 });
+    remember("rt-state3", Owned::Process { pid: 5, kind: RuntimeKind::LlamaServer });
     let ours = record_of("rt-state3", "llama_server", "http://127.0.0.1:9931");
     assert_eq!(state_of(&ours), ProcessState { start: Answer::Known(()), owned: true });
     lock(&OWNED).retain(|(i, _)| i != "rt-state3");
@@ -314,7 +310,7 @@ fn an_lm_studio_server_that_stopped_by_itself_is_forgotten_not_kept_as_ours() {
     remember("rt-stale2", Owned::LmStudio { lms: PathBuf::from("lms"), home: PathBuf::from("home"), daemon: false });
     assert_eq!(stop_saved(&gone).unwrap(), Answer::Known(()), "a stop of a server that is already gone is done, not a failure");
     // A process entry is never judged by its port: it forgets itself when it exits.
-    remember("rt-stale3", Owned::Process { pid: 77 });
+    remember("rt-stale3", Owned::Process { pid: 77, kind: RuntimeKind::LlamaServer });
     assert!(!prune_stale(&record_of("rt-stale3", "llama_server", &format!("http://127.0.0.1:{free}"))));
     assert!(is_owned("rt-stale3"));
     lock(&OWNED).retain(|(i, _)| !i.starts_with("rt-stale"));

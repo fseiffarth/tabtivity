@@ -175,7 +175,17 @@ export interface RuntimeInstallOffer {
   version: string | null;
 }
 
-/** The `local-runtime-install-progress` event of an install: one output line. */
+/** `local_runtime_update_offer`: a newer program than the app's own copy. A pinned kind (llama.cpp,
+ *  Lemonade) names both versions; LM Studio has no pin, so both are null: the update reruns the
+ *  vendor's installer, and nobody knows beforehand whether a newer one exists. */
+export interface RuntimeUpdateOffer {
+  /** The version folder the app's copy sits in, null for an unpinned kind. */
+  installed: string | null;
+  /** The version this app release pins, null for an unpinned kind. */
+  target: string | null;
+}
+
+/** The `local-runtime-install-progress` event of an install (or an update): one output line. */
 export interface RuntimeInstallEvent {
   id: string;
   line: string;

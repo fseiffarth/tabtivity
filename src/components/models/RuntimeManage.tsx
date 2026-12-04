@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import type { LocalRuntimeInfo, LocalRuntimeKind, RuntimeAnswer, RuntimeInstallEvent, RuntimeInstallOffer, RuntimeModel, RuntimeProcessState, RuntimePullEvent } from "../../types";
+import type { LocalRuntimeInfo, LocalRuntimeKind, RuntimeAnswer, RuntimeInstallEvent, RuntimeInstallOffer, RuntimeModel, RuntimeProcessState, RuntimePullEvent, RuntimeUpdateOffer } from "../../types";
 import { useT, type TranslationKey } from "../../lib/i18n";
 import { formatBytes } from "../../lib/formatBytes";
 import { usePaneVisible } from "../../lib/files/fileAccess";
@@ -20,6 +20,8 @@ import {
   runtimeErrorDetail,
   startLocalRuntime,
   stopLocalRuntime,
+  localRuntimeUpdateOffer,
+  updateLocalRuntime,
   whyKey,
 } from "../../lib/agents/localRuntimes";
 import { UntestedTag } from "../common/UntestedTag";
@@ -66,7 +68,11 @@ export interface RuntimeProcessApi {
   busy: "start" | "stop" | null;
   /** The backend is installing it now, in the install sandbox. */
   installing: boolean;
-  /** The last output line of the install in flight (the installer's own words). */
+  /** A newer program than the app's own copy (read only while the app has a copy); null when none, unread or refused. */
+  updateOffer: RuntimeUpdateOffer | null;
+  /** The backend is updating the app's copy now, in the install sandbox. */
+  updating: boolean;
+  /** The last output line of the install or update in flight (the installer's own words). */
   installLine: string | null;
   /** What the installed program says its version is (asked in the probe sandbox); null before it is known. */
   version: string | null;
@@ -76,6 +82,7 @@ export interface RuntimeProcessApi {
   start: () => void;
   stop: () => void;
   install: () => void;
+  update: () => void;
   /** Read the process state (and the install offer and version) again. */
   recheck: () => void;
 }
@@ -93,6 +100,8 @@ export function useRuntimeProcess(runtime: LocalRuntimeInfo, active: boolean, re
   const [offer, setOffer] = useState<RuntimeAnswer<RuntimeInstallOffer> | null>(null);
   const [busy, setBusy] = useState<"start" | "stop" | null>(null);
   const [installing, setInstalling] = useState(false);
+  const [updateOffer, setUpdateOffer] = useState<RuntimeUpdateOffer | null>(null);
+  const [updating, setUpdating] = useState(false);
   const [installLine, setInstallLine] = useState<string | null>(null);
   const [version, setVersion] = useState<string | null>(null);
   const [failure, setFailure] = useState<{ text: string; detail?: string } | null>(null);
@@ -114,11 +123,16 @@ export function useRuntimeProcess(runtime: LocalRuntimeInfo, active: boolean, re
         const next = await localRuntimeProcess(id);
         const missing = next.start.state === "unsupported" && next.start.value === "not_installed";
         const found = missing && isKnownKind(kind) ? await localRuntimeInstallOffer(kind).catch(() => null) : null;
-        const asked = next.start.state === "known" ? await localRuntimeInstalledVersion(id).catch(() => null) : null;
+        // The app has a copy: ask its version and whether a newer one is on offer (no network; a failed read shows nothing).
+        const [asked, newer] =
+          next.start.state === "known"
+            ? await Promise.all([localRuntimeInstalledVersion(id).catch(() => null), localRuntimeUpdateOffer(id).catch(() => null)])
+            : [null, null];
         if (!alive.current || mine !== seq.current) return;
         setState(next);
         setOffer(found);
         setVersion(asked?.state === "known" ? asked.value : null);
+        setUpdateOffer(newer?.state === "known" ? newer.value : null);
       } catch {
         if (alive.current && mine === seq.current) setState(null);
       }
@@ -180,11 +194,33 @@ export function useRuntimeProcess(runtime: LocalRuntimeInfo, active: boolean, re
     }
   }, [id, offer, recheck, t]);
 
+  const update = useCallback(async () => {
+    if (!updateOffer) return;
+    setUpdating(true);
+    setInstallLine(null);
+    setFailure(null);
+    setRefusal(null);
+    try {
+      const answer = await updateLocalRuntime(id);
+      if (answer.state === "unsupported" && alive.current) setRefusal(whyText(answer.value, t));
+    } catch (err) {
+      if (alive.current) setFailure(failureOf(err, t));
+    } finally {
+      if (alive.current) {
+        setUpdating(false);
+        setInstallLine(null);
+      }
+      recheck();
+    }
+  }, [id, updateOffer, recheck, t]);
+
   return {
     state,
     offer,
     busy,
     installing,
+    updateOffer,
+    updating,
     installLine,
     version,
     failure,
@@ -192,6 +228,7 @@ export function useRuntimeProcess(runtime: LocalRuntimeInfo, active: boolean, re
     start: () => void act("start"),
     stop: () => void act("stop"),
     install: () => void install(),
+    update: () => void update(),
     recheck,
   };
 }
@@ -227,7 +264,7 @@ export function RuntimeProcessRows({
         <button
           type="button"
           className="settings-btn sm"
-          disabled={process.busy !== null}
+          disabled={process.busy !== null || process.updating}
           title={t("localRuntime.stopTitle", { label })}
           onClick={process.stop}
         >
@@ -274,7 +311,7 @@ export function RuntimeProcessRows({
       <button
         type="button"
         className="settings-btn sm"
-        disabled={process.busy !== null}
+        disabled={process.busy !== null || process.updating}
         title={t("localRuntime.startTitle", { label, address: runtime.baseUrl ?? "" })}
         onClick={process.start}
       >
@@ -292,6 +329,39 @@ export function RuntimeProcessRows({
         </span>
       </div>
       {process.version && <p className="settings-help">{t("localRuntime.process.version", { version: process.version })}</p>}
+      {process.updateOffer && (
+        <div className="settings-card-row runtime-update-row">
+          <span>
+            {process.updateOffer.target && process.updateOffer.installed
+              ? t("localRuntime.update.sentence", { kind: kindName, target: process.updateOffer.target, installed: process.updateOffer.installed })
+              : t("localRuntime.update.unpinned", { kind: kindName })}
+          </span>
+          <span className="runtime-process-body">
+            <button
+              type="button"
+              className="settings-btn sm"
+              disabled={process.updating || process.busy !== null || state.owned}
+              title={
+                state.owned
+                  ? t("localRuntime.why.stop_first")
+                  : process.updateOffer.target
+                    ? t("localRuntime.update.title", { kind: kindName, target: process.updateOffer.target })
+                    : t("localRuntime.install.titleUnpinned", { kind: kindName })
+              }
+              onClick={process.update}
+            >
+              {process.updating
+                ? t("localRuntime.update.running", { kind: kindName })
+                : process.updateOffer.target
+                  ? t("localRuntime.update.button", { target: process.updateOffer.target })
+                  : t("localRuntime.update.buttonUnpinned")}
+            </button>
+            <UntestedTag id="localRuntime.update" />
+          </span>
+        </div>
+      )}
+      {process.updateOffer && state.owned && !process.updating && <p className="settings-help">{t("localRuntime.why.stop_first")}</p>}
+      {process.updating && process.installLine && <p className="settings-help runtime-install-line">{process.installLine}</p>}
       {process.refusal && <p className="settings-help">{process.refusal}</p>}
       {process.failure && (
         <p className="project-dialog-error" role="alert" title={process.failure.detail}>
