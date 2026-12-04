@@ -88,7 +88,9 @@ gives its usage.
   script), a subagent, `/compact`, a `cd`, auto mode's classifier, an
   `AskUserQuestion` answered page by page or declined (`tui_ask`,
   `tui_ask_esc`: payloads plus `timing.json`, i.e. hook vs transcript vs
-  screen). Its
+  screen). An
+  event a release added (`LATER_EVENTS`, 2.1.335's `Interrupt`) is registered
+  only for a binary of that release or later. Its
   scratch work dir sits under the repo, so the TUI cases answer the repo
   `CLAUDE.md`'s external-imports question with its default.
   `otel.py <label> <bin> <stub-port> <otlp-port> [case…]` needs no login

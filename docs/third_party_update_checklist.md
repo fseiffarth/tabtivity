@@ -173,7 +173,11 @@ Claude's `/fast` — different thing.
   `Elicitation` as its dialog opens (the `elicitation_dialog` notice 6 s
   later) and `ElicitationResult` (`action`) when answered; an Esc on a
   running tool fires nothing, a declined permission dialog nothing. All four
-  are registered (`HOOK_EVENTS`). Seen, not used (they need UI):
+  are registered (`HOOK_EVENTS`). From 2.1.335 those two fire `Interrupt`
+  (`source: user`, `via: terminal`, `reason: stop` for the Esc,
+  `permission_denied` for the dialog; also `effort`, `permission_mode`,
+  `prompt_id`): not registered, as an older binary given an event it does not
+  know opens a settings dialog first. Seen, not used (they need UI):
   `PermissionDenied` (auto mode, `reason`), `SubagentStart`/`SubagentStop`,
   `PreCompact`/`PostCompact`, `CwdChanged`. Re-run the probe on every
   release; a `Stop` that starts firing after an error, or a failure event
@@ -882,6 +886,32 @@ Claude's `/fast` — different thing.
   changelog's `--continue` now restoring a slash-commands-only session's mode and
   auto-compact near 400K on 1M models touch no field Tabtivity reads. Not
   exercised: a live tab, the phone, a real sign-in. [Claude Code release notes](https://github.com/anthropics/claude-code/releases/tag/v2.1.334)
+
+- **2.1.335 (2026-12-03, Linux), outside Tabtivity, beside 2.1.334** (the agent
+  install's `versions/2.1.335`) — no reader fix. Every turn against
+  `stub_anthropic.py` in a scratch HOME. `--help` and every subcommand's help
+  identical. `hooks.sh` 18 payloads on both with the same keys (`cmp.py`),
+  `sedcheck.py` 0 mismatches, `/usage` the same envelope keys. `turn_hooks.py`
+  all 23 cases the same events and keys; it now also registers the new
+  `Interrupt` event for 2.1.335 and later (`LATER_EVENTS`), which fires on
+  `tui_interrupt` (`reason: stop`) and on each declined dialog (`tui_deny`,
+  `tui_ask_esc`, `tui_bash`, `tui_edit`, `tui_write`, `tui_fetch`,
+  `tui_bash_no`: `permission_denied`). `otel.py` span and attribute names the
+  same in all nine cases. `claude doctor`'s `API connectivity` section matches
+  `reachable-no-login`, `proxy-refused` and `not-tested-gateway` word for word.
+  `stubbed.py`: the Bash approval held; all five Chat sends submitted word for
+  word; the `/model` walk the same. Frame replay: the chat frames differ
+  in `working` (2.1.334's were caught mid-hook, 2.1.335's after the turn) and
+  `effort` (a tmux focus-events tip covered 2.1.334's effort row); each read
+  matches its frame. Changelog item checked: Tab completion for `/model` and
+  `/effort` arguments ("Enter runs what you typed unless you arrow to a
+  row") — typed `/model haiku` and `/effort high` + Enter set at once, a bare
+  `/model` + Enter opens the same picker, and ↓ + Enter there saves the row, as
+  on 2.1.334. A fresh home also draws an "Auto mode is now Claude Code's
+  default permission mode" notice; both versions start that home in auto
+  mode. Not exercised: the subscription `/usage`, click-to-view (fullscreen,
+  110+ columns), `/exit` no longer leaving an empty conversation for
+  `--continue`, a live tab, the phone, a real sign-in. [Claude Code release notes](https://github.com/anthropics/claude-code/releases/tag/v2.1.335)
 
 **Verify**
 
@@ -2018,9 +2048,25 @@ the background switch (`backgroundGrokSwitchFailed`) is still behind
 - Not run: the `--paid` TUI scenarios (approvals, busy row, follow-ups) on this
   build, a real tab, Windows, macOS.
 
+**2026.12.02-8b70b6c (2026-12-03, Linux), beside 2026.12.02-5c6ebdc.** The
+agent install's `versions/2026.12.02-8b70b6c`, linked as `cursor-agent` and
+`agent`: still a Cursor build (`Cursor Agent`, the same Grok Build tip). `--help`
+and every subcommand's help identical (only `--version` moves). **Grok guard
+re-checked**: the background switch (`backgroundGrokSwitchFailed`, `7000.index.js`)
+is still behind `!disableAutoUpdate`. Five billed Auto turns (the user's OK, this
+round only): `hooks.py` 9/9 (last round's `sessionStart` wait holds), a Write, a
+StrReplace and a prompt after `--resume <id>` (same chat, appended);
+`reads_a_real_cursor_store` lists the three prompts and answers and the add/edit
+changes. `reset.py`: the split reset clears, the multi-line gap as known.
+Free TUI round and frame replay: 35 frames the same; the rest are the login
+nonce, the context percentage, the scratch folder's name, and `/model` listing
+`GPT-6.2 Sol`/`GPT-6.1 Sol` where `Gemini 4 Carbon`/`Hydrogen` were (the account's
+list, read as drawn). Not run: the `--paid` TUI scenarios, a real tab, Windows,
+macOS.
+
 ### TUI screens
 
-Cursor (`cursor-agent`), verified 2026.12.02-5c6ebdc (first 2026.11.22-e9042b2).
+Cursor (`cursor-agent`), verified 2026.12.02-8b70b6c (first 2026.11.22-e9042b2).
 **Verify**: `python3 scripts/verify-cli/cursor/tui_round.py <label> <bin> [--paid]`, then
 `VERIFY_CLI=cursor VERIFY_AGENT=cursor-agent VERIFY_NEW=<label> node_modules/.bin/vitest run --config scripts/verify-cli/parsers/vitest.config.mts`
 and `npx vitest run src/__tests__/mobile/CursorAgentLive.test.ts`.
@@ -2789,6 +2835,23 @@ MCP OAuth, `session.update`'s `archived`, narrow-width picker frames (120
 columns only), a real provider.
 [OpenCode release notes](https://github.com/anomalyco/opencode/releases/tag/v2.4.3)
 
+**2.4.4** (2026-12-03, Linux, local stub, npm `@opencode/cli-linux-x64` beside
+2.4.3, both run at once at load 5). `round.sh` prints the same lines with ids
+and pids masked, apart from one startup event order (`plugin.updated` earlier,
+one `provider`/`model.updated` pair fewer; the plugin reads none) and
+`remote_store.py` seeing the other run's process (its fixed tab id). The store
+reader reads 18 entries, the subagent and two changes on both; help is
+unchanged; `chat_send.py`, `queue.py` and `takeback.py` (full and mini) print
+the same on both (`mention_bare` fails on both: the control case). Frame
+replay: 74 the same, two differ in the binary's path inside a permission
+prompt; the send, queue and take-back frames all the same but one mini dialog's
+raw text. Changelog items checked: the shell result's `outputPath` (now
+`fullOutputPath`) and the removed `recommended_api` flag are read or set
+nowhere in Tabtivity; the limit strings `limitHandoff.ts` matches are in the
+bundle unchanged. Not exercised: `session.http.request` answering a request,
+session jump by id, a real provider.
+[OpenCode release notes](https://github.com/anomalyco/opencode/releases/tag/v2.4.4)
+
 Since 2026-10-22 (the user's call) install, Update and the remote bootstrap
 run `opencode.ai/v2/install` (Windows: `npm uninstall -g opencode-ai && npm
 install -g @opencode/cli`, as both link `opencode`), and the update check
@@ -3252,6 +3315,22 @@ mouse-wheel scrolls the conversation instead of cycling prompt history, headless
 conversation id and tool result (seen above). Not reached: a Google sign-in, the
 window, the phone.
 [Antigravity release notes](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.22)
+
+**1.5.23 (2026-12-03, Linux).** The agent install's `bin/agy`, copied
+read-only; sha512 unchanged after `round.sh` and `rewind.py`, beside
+yesterday's 1.5.22 captures (load 5). `round.sh` the same with ids masked but
+for the step boundary of the shell-tool `agy -p` (1.5.22's read fell mid-turn,
+`turn=working`; the record is the outer conversation on both), sign-in nonces,
+fd numbers and mtimes; `remote.py` sees the same files held (presence lock,
+conversation db and WAL) and the same WAL sizes per turn. `--help` and
+subcommand help identical. Frame replay: 114 the same; the sign-in frames
+differ only in the PKCE challenge and `state`. `rewind.py` the same as 1.5.22.
+The `You have exhausted your quota` string `limitHandoff.ts` matches is still in
+the binary. Changelog items near what Tabtivity reads, not exercised: an
+`adaptive` colour scheme, `/config`'s Editor Mode row, `Ask`-rule approvals no
+longer saving allow rules, `agy acp` `session/fork`. Not reached: a Google
+sign-in, the window, the phone.
+[Antigravity release notes](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.23)
 
 `--version` alone updated nothing, which the daily probe relies on: a writable
 1.4.5 stayed 1.4.5 for 90 s after one, in an empty home and a configured one
