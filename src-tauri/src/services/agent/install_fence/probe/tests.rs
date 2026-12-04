@@ -147,9 +147,11 @@ fn a_cargo_credential_file_and_a_locked_project_are_masked_in_a_probe_too() {
 fn the_seatbelt_profile_writes_the_probe_home_and_work_and_shows_the_install_root_read_only() {
     let dir = tempfile::tempdir().unwrap();
     let run = run_in(dir.path());
-    let (home, work, root) = (s(&run.home), s(&run.work), s(&run.root));
-    let (state, user) = (s(&run.state_dir), s(&run.user_home));
-    let readable = vec![format!("{user}/.nvm")];
+    let readable = vec![format!("{}/.nvm", s(&run.user_home))];
+    // As the profile quotes them: a Windows path's `\` doubled (`sbpl_string`).
+    let sb = |p: &Path| s(p).replace('\\', "\\\\");
+    let (home, work, root) = (sb(&run.home), sb(&run.work), sb(&run.root));
+    let (state, user) = (sb(&run.state_dir), sb(&run.user_home));
     let inputs = seatbelt_inputs(&run, readable, vec![], &[], Some("/var/folders/ab/xyz/T/"));
     let profile = crate::services::agent_fence::sandbox_exec_profile(&inputs);
 

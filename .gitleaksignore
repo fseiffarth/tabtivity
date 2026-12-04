@@ -111,3 +111,10 @@ f82c2c20d29b99573d2dca695693a29d4b12f807:src-tauri/src/services/mobile_control/h
 8906213cdf6854026e8ddbb89613931b336e24d6:src-tauri/src/services/mobile_control/protocol/tests.rs:generic-api-key:1001
 # a fixed 16-hex idempotency_key in a mobile host test request, not a secret
 b1da77e24dd72abd84c533d592c40c0436dbb90d:src-tauri/src/services/mobile_control/host/tests.rs:generic-api-key:8154
+# a fixed 16-hex idempotency_key in a phone local-runtime agent test request, not a secret
+ed7cc201d782630e794d5d22dd1c8ae662c0cc09:src/__tests__/mobile/MobileLocalRuntimeAgents.test.tsx:generic-api-key:50
+# an LM Studio model key ("qwen3-4b-instruct-2507") in the /api/v1/models fixtures, not a secret
+a7dcb91c0f97d9f323de230fe968ec67a39f645a:src-tauri/src/services/local_runtime/fixtures/lmstudio/api_v1_models_loaded.json:generic-api-key:6
+a7dcb91c0f97d9f323de230fe968ec67a39f645a:src-tauri/src/services/local_runtime/fixtures/lmstudio/api_v1_models_unloaded.json:generic-api-key:6
+# a made-up GitHub token in a shell-history line the phone's shell masker must hide
+6ef2d6ccffa526ade5d86eb9c540e178146cd87c:src-tauri/src/services/mobile_control/host/tests.rs:github-pat:986

@@ -1,4 +1,4 @@
-"""Claude's program pins (2.1.337 `accept-program`) on a PATH shaped like a Tabtivity tab's.
+"""Claude's program pins (2.1.337 `accept-program`) on a PATH shaped like an app tab's.
 
     python3 scripts/verify-cli/claude/pins.py <label> <claude-bin> <port> [off]
 
@@ -7,7 +7,7 @@ account gets it; never on Windows), Claude stores where PATH found programs
 such as git, node, npm, uv, ssh and tmux (`storedPrograms` in `.claude.json`)
 and, at a later start, keeps the stored copy or runs none when PATH now finds
 one outside /usr/bin, /bin and the sbin dirs ("in case a command put it
-there"); `claude accept-program <path>` accepts the new one. A Tabtivity tab's
+there"); `claude accept-program <path>` accepts the new one. An app tab's
 PATH puts the agent install root's bin dirs (node, npm, uv) ahead of the
 system dirs, and those change on an install, an update or a moved root.
 

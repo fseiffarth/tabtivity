@@ -3604,7 +3604,10 @@ mod tests {
         let line = agent_install_terminal_command("claude".to_string(), None).unwrap();
         let root = crate::services::agent_install::install_root();
         assert!(line.contains(&*root.to_string_lossy()), "{line}");
-        assert!(line.contains(find_spec("claude").unwrap().install_cmd.split(' ').next().unwrap()), "{line}");
+        // Windows runs the CLI's own Windows installer line (`irm … | iex`).
+        let spec = find_spec("claude").unwrap();
+        let installer = if cfg!(windows) { spec.install_cmd_windows.unwrap() } else { spec.install_cmd };
+        assert!(line.contains(installer.split(' ').next().unwrap()), "{line}");
         assert!(agent_install_terminal_command("nope".to_string(), None).is_err());
         // Only an npm install has a removal to run this way.
         assert!(agent_install_terminal_command("claude".to_string(), Some("remove".to_string())).is_err());
