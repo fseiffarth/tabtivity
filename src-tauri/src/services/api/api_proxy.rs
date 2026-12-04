@@ -22,7 +22,9 @@
 //! settings — which live in the masked state dir, so no agent and no project
 //! can set one — and validated again at every use
 //! (`agent_api_keys::validate_base_url`: `https://`, or `http://` only to the
-//! loopback; no user info, query or fragment). Its key goes in
+//! loopback; no user info, query or fragment). A plain-HTTP one is asked only
+//! where its listener is the user's own server, at the literal address judged
+//! ([`pin_loopback`], gap 156). Its key goes in
 //! `Authorization: Bearer`, only `POST /chat/completions` and `GET /models`
 //! pass, no query parameter is forwarded, and a request the meter cannot read
 //! is refused ([`Refusal::NoUsage`]). An administrator's key that goes
@@ -637,6 +639,8 @@ struct ProxyState {
     max_buffered: usize,
     /// [`IDLE_WAIT`]; shorter in tests.
     idle_wait: Duration,
+    /// Who may hear a plain-HTTP custom endpoint's key ([`judge_by_owner`]).
+    judge: Judge,
 }
 
 impl ProxyState {
@@ -652,6 +656,7 @@ impl ProxyState {
             buffered: Arc::new(AtomicUsize::new(0)),
             max_buffered: MAX_BUFFERED,
             idle_wait: IDLE_WAIT,
+            judge: judge_by_owner,
         }
     }
 }
@@ -755,16 +760,140 @@ pub async fn custom_check(base_url: &str, key: &str) -> Result<Vec<String>, Stri
     custom_models_at(&base, key).await
 }
 
+// ---------------------------------------------------------------------------
+// Plain-HTTP custom endpoints on this computer (gap 156)
+//
+// A loopback port is anyone's to bind, a fenced agent's too (the fence keeps
+// the host's network). So a plain-HTTP endpoint is asked only once its
+// listener is judged to be the user's own server (`services::loopback_owner`,
+// as the Ollama client does), and at the literal address judged: `localhost`
+// handed to the resolver would let a squatter on the family the server left
+// free (`[::1]:P` beside a server on `127.0.0.1:P`) win the connection.
+
+/// Which loopback address to connect to: `/proc` in production
+/// ([`judge_by_owner`]); a fixed answer in tests.
+type Judge = fn(&[std::net::IpAddr], u16) -> Option<crate::services::loopback_owner::Pick>;
+
+/// The listener's owner as `services::loopback_owner` reads it: the user's
+/// own (outside any fence), root or a system account. `None` off Linux, where
+/// it cannot be told.
+fn judge_by_owner(candidates: &[std::net::IpAddr], port: u16) -> Option<crate::services::loopback_owner::Pick> {
+    let policy = crate::services::loopback_owner::Policy::current(None);
+    crate::services::loopback_owner::pick(candidates, port, &policy, &[])
+}
+
+/// A plain-HTTP custom endpoint's address, pinned to the listener judged.
+#[derive(Debug, Clone)]
+struct Pinned {
+    /// The base URL with the literal address in place of the name.
+    base: String,
+    /// The `Host` the request names: the address as saved.
+    host: HeaderValue,
+}
+
+/// Why a plain-HTTP custom endpoint is not asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unpinned {
+    /// Nothing listens there.
+    Nobody,
+    /// Something listens that the key must not reach.
+    Refused(crate::services::loopback_owner::Refusal),
+    /// Not an address on this computer (a validated base never is).
+    NotLoopback,
+}
+
+/// How long the off-Linux probe waits for each family of `localhost`.
+const PROBE_WAIT: Duration = Duration::from_secs(1);
+
+/// Off Linux, which of `candidates` takes a connection: the only one as is
+/// (the request's own connect decides), else the first to answer a bare
+/// connect, IPv4 first. Address-only trust, as the Ollama client has there.
+fn first_answering(candidates: &[std::net::IpAddr], port: u16) -> Option<std::net::IpAddr> {
+    if let [only] = candidates {
+        return Some(*only);
+    }
+    candidates
+        .iter()
+        .copied()
+        .find(|ip| std::net::TcpStream::connect_timeout(&std::net::SocketAddr::new(*ip, port), PROBE_WAIT).is_ok())
+}
+
+/// Pin a validated plain-HTTP `base` (`http://localhost:8080/v1`) to the
+/// literal loopback address whose listener `judge` accepts. Blocking: reads
+/// `/proc`.
+fn pin_loopback(base: &str, judge: Judge) -> Result<Pinned, Unpinned> {
+    let url = url::Url::parse(base).map_err(|_| Unpinned::NotLoopback)?;
+    let loopback = match url.host() {
+        Some(url::Host::Domain(d)) => d == "localhost",
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    };
+    let (Some(host), Some(port), true) = (url.host_str(), url.port_or_known_default(), loopback) else {
+        return Err(Unpinned::NotLoopback);
+    };
+    let candidates = crate::services::loopback_owner::targets_of(host);
+    let at = match judge(&candidates, port) {
+        Some(crate::services::loopback_owner::Pick::At(ip)) => ip,
+        Some(crate::services::loopback_owner::Pick::Refused(refusal)) => return Err(Unpinned::Refused(refusal)),
+        Some(crate::services::loopback_owner::Pick::Nobody) => return Err(Unpinned::Nobody),
+        None => first_answering(&candidates, port).ok_or(Unpinned::Nobody)?,
+    };
+    let authority = match url.port() {
+        Some(p) => format!("{host}:{p}"),
+        None => host.to_string(),
+    };
+    let host = HeaderValue::from_str(&authority).map_err(|_| Unpinned::NotLoopback)?;
+    let path = url.path().trim_end_matches('/');
+    Ok(Pinned { base: format!("http://{}{path}", std::net::SocketAddr::new(at, port)), host })
+}
+
+/// [`pin_loopback`] off the async thread.
+async fn pin_custom(base: &str, judge: Judge) -> Result<Pinned, Unpinned> {
+    let base = base.to_string();
+    app_core::rt::spawn_blocking(move || pin_loopback(&base, judge)).await.unwrap_or(Err(Unpinned::Nobody))
+}
+
+/// What Manage CLIs says when a plain-HTTP endpoint's listener is refused.
+fn listener_refused_text(refusal: crate::services::loopback_owner::Refusal, endpoint: &str) -> String {
+    use crate::services::loopback_owner::Refusal as Owner;
+    match refusal {
+        Owner::Other { uid } => format!(
+            "another account (uid {uid}) is listening on {endpoint}, not you, root or a system service, so the API key was not sent to it"
+        ),
+        Owner::Fenced => format!(
+            "a sandboxed process (an agent's, not a server you started) is listening on {endpoint}, so the API key was not sent to it: \
+             stop it, or start your server outside the sandbox"
+        ),
+        Owner::Unknown => format!("the process listening on {endpoint} could not be identified, so the API key was not sent to it"),
+    }
+}
+
 async fn custom_models_at(base: &str, key: &str) -> Result<Vec<String>, String> {
     if !crate::services::agent_api_keys::key_shape_ok(key) {
         return Err("not a usable API key (empty, too long, or contains spaces)".into());
     }
+    let unreachable = || "the endpoint could not be reached: check the address and your connection".to_string();
+    let (url, host) = if base.starts_with("http://") {
+        match pin_custom(base, judge_by_owner).await {
+            Ok(pinned) => (format!("{}/models", pinned.base), Some(pinned.host)),
+            Err(Unpinned::Refused(refusal)) => {
+                return Err(listener_refused_text(refusal, &crate::services::agent_api_keys::base_url_host(base)))
+            }
+            Err(_) => return Err(unreachable()),
+        }
+    } else {
+        (format!("{base}/models"), None)
+    };
     let client = client(!base.starts_with("http://"))?;
     let Ok(mut value) = HeaderValue::from_str(&format!("Bearer {key}")) else {
         return Err("not a usable API key".into());
     };
     value.set_sensitive(true);
-    let request = client.get(format!("{base}/models")).header(header::AUTHORIZATION, value).header(header::ACCEPT_ENCODING, "identity");
+    let mut request = client.get(url).header(header::AUTHORIZATION, value).header(header::ACCEPT_ENCODING, "identity");
+    if let Some(host) = host {
+        request = request.header(header::HOST, host);
+    }
     let answer = async {
         let mut response = request.send().await.map_err(|e| {
             if e.is_connect() || e.is_timeout() {
@@ -1244,6 +1373,10 @@ enum Refusal {
     NoWorkspace,
     /// The provider's host could not be reached.
     Upstream,
+    /// A plain-HTTP custom endpoint on this computer whose listener is not
+    /// the user's own server: a fenced agent's, another account's, or one
+    /// that could not be identified (gap 156). Nothing was sent.
+    Listener,
     /// Too many request bodies held at once ([`MAX_BUFFERED`]).
     Busy,
     /// This month's spending limit for the provider is reached (C3).
@@ -1276,7 +1409,7 @@ impl Refusal {
             | Refusal::Background
             | Refusal::ServiceTier
             | Refusal::NoUsage => StatusCode::BAD_REQUEST,
-            Refusal::Upstream => StatusCode::BAD_GATEWAY,
+            Refusal::Upstream | Refusal::Listener => StatusCode::BAD_GATEWAY,
             Refusal::Busy | Refusal::AdminUnavailable => StatusCode::SERVICE_UNAVAILABLE,
             Refusal::BudgetReached | Refusal::WouldPass | Refusal::NoBudget => StatusCode::TOO_MANY_REQUESTS,
         }
@@ -1393,6 +1526,12 @@ impl Refusal {
                 " is not scoped to a workspace, and none is chosen for it — remove it in Manage CLIs → API keys and save it again to pick one"
             ),
             Refusal::Upstream => concat!(crate::app_name!(), " API proxy: the provider's API could not be reached"),
+            Refusal::Listener => concat!(
+                crate::app_name!(),
+                " API proxy: what listens at this custom endpoint's address on this computer is not your own server",
+                " (a sandboxed agent's process, another account's, or one that could not be identified), so the API key",
+                " was not sent — stop it, or start your server outside the sandbox"
+            ),
             Refusal::Busy => concat!(crate::app_name!(), " API proxy: too many large requests at once; try again"),
             Refusal::AdminWithdrawn => concat!(
                 "the administrator no longer offers you this API key (withdrawn, or you were taken off its list), or you switched this CLI",
@@ -1427,7 +1566,7 @@ fn refuse(provider: Option<Provider>, refusal: Refusal) -> Response {
                     "INVALID_ARGUMENT"
                 }
                 Refusal::BodyTimeout => "DEADLINE_EXCEEDED",
-                Refusal::Upstream | Refusal::Busy | Refusal::AdminUnavailable => "UNAVAILABLE",
+                Refusal::Upstream | Refusal::Busy | Refusal::AdminUnavailable | Refusal::Listener => "UNAVAILABLE",
                 Refusal::BudgetReached | Refusal::WouldPass | Refusal::NoBudget => "RESOURCE_EXHAUSTED",
             } }
         }),
@@ -1445,7 +1584,7 @@ fn refuse(provider: Option<Provider>, refusal: Refusal) -> Response {
                 | Refusal::Unmeterable
                 | Refusal::Background
                 | Refusal::ServiceTier | Refusal::NoUsage => "invalid_request_error",
-                Refusal::Upstream | Refusal::Busy | Refusal::AdminUnavailable => "api_error",
+                Refusal::Upstream | Refusal::Busy | Refusal::AdminUnavailable | Refusal::Listener => "api_error",
                 Refusal::BudgetReached | Refusal::WouldPass | Refusal::NoBudget => "rate_limit_error",
             }, "message": message }
         }),
@@ -1704,6 +1843,25 @@ async fn handle(State(state): State<ProxyState>, request: Request) -> Response {
     let Some(upstream_base) = state.upstream.base(provider) else {
         return refuse(Some(provider), Refusal::NoEndpoint);
     };
+    // A plain-HTTP custom endpoint on this computer is asked only where its
+    // listener is the user's own server, and at the literal address judged
+    // (gap 156) — refused before the key is fetched or any body is read.
+    let pinned = if provider.is_custom() && upstream_base.starts_with("http://") {
+        match pin_custom(&upstream_base, state.judge).await {
+            Ok(pinned) => Some(pinned),
+            Err(Unpinned::Refused(refusal)) => {
+                eprintln!(
+                    "[api-proxy] {}",
+                    listener_refused_text(refusal, &crate::services::agent_api_keys::base_url_host(&upstream_base))
+                );
+                return refuse(Some(provider), Refusal::Listener);
+            }
+            Err(Unpinned::Nobody) => return refuse(Some(provider), Refusal::Upstream),
+            Err(Unpinned::NotLoopback) => return refuse(Some(provider), Refusal::NoEndpoint),
+        }
+    } else {
+        None
+    };
     // The key and where it goes: the user's own to the provider; an
     // administrator's to the provider, or (brokered) this user's broker
     // token to the server's key broker.
@@ -1769,10 +1927,17 @@ async fn handle(State(state): State<ProxyState>, request: Request) -> Response {
             Err(refusal) => return refuse(Some(provider), refusal),
         }
     }
-    let base = broker.clone().unwrap_or(upstream_base);
+    let (base, host) = match (broker.clone(), pinned) {
+        (Some(broker), _) => (broker, None),
+        (None, Some(pinned)) => (pinned.base, Some(pinned.host)),
+        (None, None) => (upstream_base, None),
+    };
     let url = format!("{base}{rest}{}", forwarded_query(provider, query));
     let mut headers = copy_headers(&parts.headers, DROP_REQUEST);
     headers.insert(auth_header(provider), key_value);
+    if let Some(host) = host {
+        headers.insert(header::HOST, host);
+    }
     // A key that is not scoped to a workspace runs in the one chosen when it
     // was saved, whatever the CLI named.
     if let Some(value) = workspace.as_deref().and_then(|w| HeaderValue::from_str(w).ok()) {

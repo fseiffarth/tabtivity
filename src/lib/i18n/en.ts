@@ -2707,6 +2707,7 @@ export const enSource = {
   "settings.agentCustomNamePlaceholder": "Name (shown in /model)",
   "settings.agentCustomUrlLabel": "Base URL of the endpoint",
   "settings.agentCustomKeyPlaceholder": "Paste the endpoint's API key",
+  "settings.agentCustomPlainHttpNote": "A plain http:// address on this computer is only as private as its port: any program here, an agent's included, can listen on it. The key is sent only to a server running as you outside the sandbox; use https:// where you can.",
   "settings.agentCustomModelCount": "Models: {count}",
   "settings.agentCustomNoPrice": "no price",
   "settings.agentCustomSpent": "{spent} of {limit} billed tokens this month, {left} left",

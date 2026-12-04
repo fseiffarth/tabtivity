@@ -11929,6 +11929,7 @@ export const dict: Dict = {
   "settings.agentCustomNamePlaceholder": "Nombre (aparece en /model)",
   "settings.agentCustomUrlLabel": "URL base del endpoint",
   "settings.agentCustomKeyPlaceholder": "Pega la clave de API del endpoint",
+  "settings.agentCustomPlainHttpNote": "Una dirección http:// simple en este equipo solo es tan privada como su puerto: cualquier programa de aquí, también el de un agente, puede escuchar en él. La clave solo se envía a un servidor que se ejecuta con tu cuenta fuera del sandbox; usa https:// cuando puedas.",
   "settings.agentCustomModelCount": "Modelos: {count}",
   "settings.agentCustomNoPrice": "sin precio",
   "settings.agentCustomSpent": "{spent} de {limit} tokens facturados este mes, quedan {left}",

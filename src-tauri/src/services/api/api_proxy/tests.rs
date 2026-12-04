@@ -1901,3 +1901,130 @@ fn the_loopback_client_ignores_a_system_proxy_and_the_https_one_keeps_it() {
     assert!(has_proxies(true), "the HTTPS client keeps the system proxy");
     assert!(!format!("{:?}", client(false).unwrap()).contains("proxies"));
 }
+
+// ---- plain-HTTP custom endpoints on this computer (gap 156, todo #2487) ---
+
+/// A listener on `[::1]:port` that counts the connections it takes and
+/// answers none; `None` where this machine has no IPv6 loopback or the port
+/// is taken there.
+async fn v6_squatter(port: u16) -> Option<Arc<AtomicUsize>> {
+    let listener = tokio::net::TcpListener::bind(("::1", port)).await.ok()?;
+    let taken = Arc::new(AtomicUsize::new(0));
+    let count = taken.clone();
+    tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            count.fetch_add(1, Ordering::SeqCst);
+            drop(socket);
+        }
+    });
+    Some(taken)
+}
+
+/// `http://localhost:P` with a server on `127.0.0.1:P` and another listener
+/// on `[::1]:P` (the family the resolver lists first): the request goes to
+/// the literal address judged, naming the saved host, and the other listener
+/// receives nothing — the forward and the `/models` check alike.
+#[tokio::test]
+async fn a_localhost_endpoint_is_pinned_to_the_address_judged_and_a_v6_squatter_gets_nothing() {
+    let seen = Arc::new(Seen::default());
+    let real = chat_stub(seen.clone(), CHAT_JSON, "application/json").await;
+    let port: u16 = real.rsplit(':').next().unwrap().parse().unwrap();
+    let Some(squatter) = v6_squatter(port).await else {
+        eprintln!("no IPv6 loopback here: nothing to squat on");
+        return;
+    };
+    let saved = format!("http://localhost:{port}");
+    let (proxy_port, _) = proxy_with(saved.clone(), Some(FAKE_KEY), |_| {}).await;
+    let provider = Provider::Custom(5);
+    let token = issue_grant(grant(provider, "e2e:custom-pinned", None)).unwrap();
+    let base = base_url_on(proxy_port, provider);
+    let c = plain_client();
+    for _ in 0..3 {
+        let r = c.post(format!("{base}/chat/completions")).bearer_auth(&token).body(r#"{"model":"stub-model","stream":false}"#).send().await.unwrap();
+        assert_eq!(r.status(), 200);
+        let _ = r.bytes().await.unwrap();
+    }
+    let listing = r#"{"object":"list","data":[{"id":"stub-model"}]}"#;
+    let listed = answering(StatusCode::OK, listing, seen.clone()).await;
+    let listed_port: u16 = listed.rsplit(':').next().unwrap().parse().unwrap();
+    let listed_squatter = v6_squatter(listed_port).await;
+    assert_eq!(custom_check(&format!("http://localhost:{listed_port}/"), FAKE_KEY).await.unwrap(), ["stub-model"]);
+    assert_eq!(seen.requests.lock_ok().len(), 4, "three forwards and one listing, all at the real server");
+    for (_, _, headers, _) in seen.requests.lock_ok().iter() {
+        let host = headers["host"].to_str().unwrap();
+        assert!(host == format!("localhost:{port}") || host == format!("localhost:{listed_port}"), "{host}");
+    }
+    assert_eq!(squatter.load(Ordering::SeqCst), 0, "the [::1] listener received nothing");
+    if let Some(listed_squatter) = listed_squatter {
+        assert_eq!(listed_squatter.load(Ordering::SeqCst), 0);
+    }
+    on_tab_gone("e2e:custom-pinned");
+}
+
+fn fenced_listener(_: &[std::net::IpAddr], _: u16) -> Option<crate::services::loopback_owner::Pick> {
+    Some(crate::services::loopback_owner::Pick::Refused(crate::services::loopback_owner::Refusal::Fenced))
+}
+
+/// A listener that is not the user's own server is refused before the key is
+/// fetched (no key saved would answer 401) and before the body is read (one
+/// over the bound would answer 413), in words that say why; nothing reaches
+/// the port.
+#[tokio::test]
+async fn a_refused_listener_is_refused_before_the_key_is_fetched_or_a_body_read() {
+    let seen = Arc::new(Seen::default());
+    let upstream = chat_stub(seen.clone(), CHAT_JSON, "application/json").await;
+    let (port, buffered) = proxy_with(upstream.clone(), None, |s| {
+        s.judge = fenced_listener;
+        s.max_body = 16;
+    })
+    .await;
+    // Slot 4: no test revokes it (slot 6's are revoked mid-run).
+    let provider = Provider::Custom(4);
+    let token = issue_grant(grant(provider, "e2e:custom-squatted", None)).unwrap();
+    let base = base_url_on(port, provider);
+    let c = plain_client();
+    let r = c.post(format!("{base}/chat/completions")).bearer_auth(&token).body("x".repeat(1024)).send().await.unwrap();
+    assert_eq!(r.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(r.headers()["x-should-retry"], "false");
+    let json: serde_json::Value = serde_json::from_slice(&r.bytes().await.unwrap()).unwrap();
+    let message = json["error"]["message"].as_str().unwrap();
+    assert!(message.contains("not your own server") && message.contains("not sent"), "{message}");
+    let r = c.get(format!("{base}/models")).bearer_auth(&token).send().await.unwrap();
+    assert_eq!(r.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(buffered.load(Ordering::SeqCst), 0, "no body was held");
+    assert_eq!(seen.hits.load(Ordering::SeqCst), 0, "nothing reached the port");
+    // The same endpoint, judged acceptable, answers as before.
+    let (port, _) = proxy_with(upstream, Some(FAKE_KEY), |_| {}).await;
+    let r = c.post(format!("{}/chat/completions", base_url_on(port, provider))).bearer_auth(&token).body(r#"{"model":"stub-model","stream":false}"#).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    let _ = r.bytes().await.unwrap();
+    assert_eq!(seen.hits.load(Ordering::SeqCst), 1);
+    on_tab_gone("e2e:custom-squatted");
+}
+
+#[test]
+fn a_loopback_base_is_pinned_to_a_literal_address_with_its_saved_host() {
+    use crate::services::loopback_owner::{Pick, Refusal as Owner};
+    let v4 = |_: &[std::net::IpAddr], _: u16| Some(Pick::At(std::net::Ipv4Addr::LOCALHOST.into()));
+    let v6 = |_: &[std::net::IpAddr], _: u16| Some(Pick::At(std::net::Ipv6Addr::LOCALHOST.into()));
+    let pinned = pin_loopback("http://localhost:8080/v1", v4).unwrap();
+    assert_eq!((pinned.base.as_str(), pinned.host.to_str().unwrap()), ("http://127.0.0.1:8080/v1", "localhost:8080"));
+    let pinned = pin_loopback("http://localhost:8080", v6).unwrap();
+    assert_eq!((pinned.base.as_str(), pinned.host.to_str().unwrap()), ("http://[::1]:8080", "localhost:8080"));
+    let pinned = pin_loopback("http://localhost/v1", |candidates, port| {
+        assert_eq!((candidates.len(), port), (2, 80), "both families of localhost, the default port");
+        Some(Pick::At(std::net::Ipv4Addr::LOCALHOST.into()))
+    })
+    .unwrap();
+    assert_eq!((pinned.base.as_str(), pinned.host.to_str().unwrap()), ("http://127.0.0.1:80/v1", "localhost"));
+    let pinned = pin_loopback("http://[::1]:9000", |candidates, _| {
+        assert_eq!(candidates, [std::net::IpAddr::from(std::net::Ipv6Addr::LOCALHOST)], "a literal is its own only candidate");
+        Some(Pick::At(candidates[0]))
+    })
+    .unwrap();
+    assert_eq!((pinned.base.as_str(), pinned.host.to_str().unwrap()), ("http://[::1]:9000", "[::1]:9000"));
+    assert_eq!(pin_loopback("http://localhost:8080", |_, _| Some(Pick::Nobody)).unwrap_err(), Unpinned::Nobody);
+    assert_eq!(pin_loopback("http://localhost:8080", fenced_listener).unwrap_err(), Unpinned::Refused(Owner::Fenced));
+    assert_eq!(pin_loopback("http://llm.example.org", v4).unwrap_err(), Unpinned::NotLoopback);
+    assert!(listener_refused_text(Owner::Fenced, "localhost:8080").contains("localhost:8080"));
+}

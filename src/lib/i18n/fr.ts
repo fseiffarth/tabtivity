@@ -11931,6 +11931,7 @@ export const dict: Dict = {
   "settings.agentCustomNamePlaceholder": "Nom (affiché dans /model)",
   "settings.agentCustomUrlLabel": "URL de base du point d'accès",
   "settings.agentCustomKeyPlaceholder": "Collez la clé API du point d'accès",
+  "settings.agentCustomPlainHttpNote": "Une simple adresse http:// sur cet ordinateur n'est privée que dans la mesure où son port l'est : n'importe quel programme ici, celui d'un agent compris, peut y écouter. La clé n'est envoyée qu'à un serveur qui tourne sous votre compte hors du bac à sable ; préférez https:// quand c'est possible.",
   "settings.agentCustomModelCount": "Modèles : {count}",
   "settings.agentCustomNoPrice": "sans prix",
   "settings.agentCustomSpent": "{spent} sur {limit} jetons facturés ce mois-ci, {left} restants",
