@@ -105,8 +105,6 @@ pub(crate) struct LocalDriver {
 /// The API an agent CLI needs a runtime other than Ollama to serve
 /// (`local_runtime::Endpoints`, judged by the runtime's endpoint probe).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-// `Responses` and `Messages` get their rows (Codex, Claude Code) in plan step C2.
-#[allow(dead_code)]
 pub(crate) enum RuntimeApi {
     /// `/v1/chat/completions` (OpenCode's openai-compatible provider, vibe).
     Chat,
@@ -146,7 +144,9 @@ pub(crate) enum RuntimeWiring {
     /// Not offered on other runtimes in v1 (Pi, Cline, Droid, OpenClaw): wiring
     /// one means writing that CLI's own provider file into the agent home.
     NotOffered,
-    /// Offered once its wiring is built (Claude Code and Codex: plan step C2).
+    /// Offered once its wiring is built (none today; Claude Code and Codex
+    /// were wired in plan step C2).
+    #[allow(dead_code)]
     NotWired,
     /// `bin` with `args`, `{runtime}` and `{model}` substituted, on a runtime
     /// whose endpoint probe found `needs`.
@@ -209,7 +209,28 @@ pub(crate) fn runtime_launch_line_ok(runtime_id: &str, driver: &str, model: &str
     let Some(driver) = LOCAL_DRIVERS.iter().find(|d| d.id == driver) else {
         return false;
     };
-    runtime_launch_spec(driver, runtime_id, model).is_ok_and(|spec| spec.cmd == cmd && spec.args == args)
+    runtime_launch_spec(driver, runtime_id, model).is_ok_and(|spec| {
+        spec.cmd == cmd
+            && args.len() >= spec.args.len()
+            && args[..spec.args.len()] == spec.args[..]
+            && runtime_session_tail_ok(driver.id, &args[spec.args.len()..])
+    })
+}
+
+/// What may follow a runtime launch line ([`runtime_launch_spec`]): nothing,
+/// or for Claude Code the tab's conversation as a plain `--session-id <uuid>`
+/// (a new tab) or `--resume <uuid>` (a restore), never behind a `--`. The
+/// `--permission-mode` the spawn's resolver re-applies on a resume
+/// (`agent_session::resolve_claude_session`) is added after this check and is
+/// never part of a line the renderer sends or a tab persists.
+pub(crate) fn runtime_session_tail_ok(driver: &str, tail: &[String]) -> bool {
+    match tail {
+        [] => true,
+        [flag, id] => {
+            driver == "claude" && (flag == "--session-id" || flag == "--resume") && crate::services::agent_session::is_uuid_shaped(id)
+        }
+        _ => false,
+    }
 }
 
 /// Registry of local-model coding agents, in picker order (the light-harness
@@ -262,7 +283,11 @@ pub(crate) const LOCAL_DRIVERS: &[LocalDriver] = &[
         non_thinking_args: None,
         wants_local_catalog: false,
         heavy_harness: true,
-        runtime: RuntimeWiring::NotWired,
+        // `ANTHROPIC_BASE_URL` and the rest of the environment come from the
+        // saved record at spawn (`local_runtime::launch`), never the argv; the
+        // tab's conversation follows as a plain `--session-id <uuid>`
+        // ([`runtime_session_tail_ok`]).
+        runtime: RuntimeWiring::Direct { bin: "claude", args: &["--model", "{model}"], needs: RuntimeApi::Messages },
     },
     LocalDriver {
         id: "codex",
@@ -283,7 +308,14 @@ pub(crate) const LOCAL_DRIVERS: &[LocalDriver] = &[
         non_thinking_args: Some(&["-c", "model_reasoning_effort=\"none\""]),
         wants_local_catalog: true,
         heavy_harness: true,
-        runtime: RuntimeWiring::NotWired,
+        // The provider id only: its `[model_providers.<id>]` block (the
+        // address) is written into the scope's local-model home at spawn
+        // (`agent_home::place_codex_runtime`), never carried on the argv.
+        runtime: RuntimeWiring::Direct {
+            bin: "codex",
+            args: &["-c", "model_provider=\"{runtime}\"", "--model", "{model}"],
+            needs: RuntimeApi::Responses,
+        },
     },
     LocalDriver {
         id: "droid",
@@ -635,6 +667,98 @@ pub(crate) fn claude_managed_settings(model: &str, addr: &str) -> String {
         "allowedProviders": ["customEndpoint"],
     }))
     .unwrap_or_default()
+}
+
+/// What `ollama launch claude` sets besides the endpoint, the token and the
+/// models (measured on Ollama 0.40.19, `docs/context/local_runtimes.md` 4.1):
+/// no attribution block, Claude Code's own auto-mode classifier rather than
+/// the server's, no feedback survey or command, no error reports, the host
+/// owns the provider, no token reminder, no claude.ai MCP connectors.
+const CLAUDE_LAUNCH_PARITY_ENV: &[(&str, &str)] = &[
+    ("CLAUDE_CODE_ATTRIBUTION_HEADER", "0"),
+    ("CLAUDE_CODE_AUTO_MODE_SERVER", "0"),
+    ("CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY", "1"),
+    ("CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST", "1"),
+    ("CLAUDE_CODE_TOTAL_TOKENS_REMINDER", "off"),
+    ("DISABLE_ERROR_REPORTING", "1"),
+    ("DISABLE_FEEDBACK_COMMAND", "1"),
+    ("ENABLE_CLAUDEAI_MCP_SERVERS", "false"),
+];
+
+/// The variables a Claude Code tab on a runtime other than Ollama keeps from
+/// the renderer: none that names an endpoint, a key, a model, a provider or a
+/// config folder (`ANTHROPIC_*`, `CLAUDE_CODE_*`, `CLAUDE_CONFIG_DIR`, the
+/// proxies). [`claude_runtime_env`] then sets its own; nothing is merged.
+pub(crate) fn claude_runtime_env_dropped(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    upper.starts_with("ANTHROPIC_")
+        || upper.starts_with("CLAUDE_CODE_")
+        || upper == "CLAUDE_CONFIG_DIR"
+        || CLAUDE_UNPINNED_ENV.iter().any(|v| v.eq_ignore_ascii_case(name))
+        || upper == "NO_PROXY"
+}
+
+/// The variables of the app's own environment a runtime Claude Code tab gets
+/// emptied (the child inherits the rest): every `ANTHROPIC_*` the block of
+/// [`claude_runtime_env`] does not set (a custom header, a Bedrock or Vertex
+/// address, …) and Claude's login token variables. Not `CLAUDE_CODE_*` at
+/// large: some of those are the platform's (`CLAUDE_CODE_GIT_BASH_PATH`).
+pub(crate) fn claude_runtime_inherited_emptied(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    upper.starts_with("ANTHROPIC_") || upper == "CLAUDE_CODE_OAUTH_TOKEN" || upper == "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR"
+}
+
+/// The environment of a Claude Code tab on `model` served by a runtime other
+/// than Ollama at `base_url` (`http://host:port[/prefix]`, the saved record's
+/// canonical root, validated by `local_runtime::validate_base_url`): the env
+/// block of [`claude_managed_settings`] — the base URL (no `/v1`: Claude Code
+/// adds `/v1/messages`), a placeholder token (never a key), an empty
+/// `ANTHROPIC_API_KEY`, every model variable, the proxy and provider switches
+/// emptied, loopback exempt from any proxy — without its `allowedProviders`
+/// pin (that file is for Local models only projects, where runtime tabs are
+/// refused). Plus [`CLAUDE_LAUNCH_PARITY_ENV`], `DISABLE_TELEMETRY` and
+/// `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` (Phase 0's working run had both:
+/// a local tab sends Anthropic no telemetry, error report or feature-flag
+/// fetch, which also leaves Remote Control unavailable), and, when the runtime
+/// reports the window the model is loaded with, `CLAUDE_CODE_MAX_CONTEXT_TOKENS`
+/// (documented: for a model id Claude Code does not recognize it replaces the
+/// 1M-token window Claude Code otherwise assumes). The timeouts are added by
+/// the spawn ([`add_local_claude_timeouts`]). `None` for a model or address
+/// that fails its check. Pure.
+pub(crate) fn claude_runtime_env(base_url: &str, model: &str, context: Option<u64>) -> Option<Vec<(String, String)>> {
+    let base_ok = crate::services::local_runtime::validate_base_url(base_url, true).is_ok_and(|b| b.url() == base_url);
+    if !base_ok || !model_name_ok(model) {
+        return None;
+    }
+    let mut env: Vec<(String, String)> = Vec::new();
+    let mut put = |k: &str, v: &str| env.push((k.to_string(), v.to_string()));
+    put("ANTHROPIC_BASE_URL", base_url);
+    put("ANTHROPIC_AUTH_TOKEN", RUNTIME_PLACEHOLDER_KEY);
+    put("ANTHROPIC_API_KEY", "");
+    for name in [
+        "ANTHROPIC_MODEL",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL",
+        "ANTHROPIC_DEFAULT_OPUS_MODEL",
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+        "ANTHROPIC_DEFAULT_FABLE_MODEL",
+        "CLAUDE_CODE_SUBAGENT_MODEL",
+    ] {
+        put(name, model);
+    }
+    for name in CLAUDE_UNPINNED_ENV {
+        put(name, "");
+    }
+    put("NO_PROXY", "127.0.0.1,localhost,::1");
+    put("no_proxy", "127.0.0.1,localhost,::1");
+    for (name, value) in CLAUDE_LAUNCH_PARITY_ENV {
+        put(name, value);
+    }
+    put("DISABLE_TELEMETRY", "1");
+    put("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
+    if let Some(window) = context.filter(|w| *w > 0) {
+        put("CLAUDE_CODE_MAX_CONTEXT_TOKENS", &window.to_string());
+    }
+    Some(env)
 }
 
 /// The timeouts a local-model Claude Code gets, 30 minutes each (the most Claude Code

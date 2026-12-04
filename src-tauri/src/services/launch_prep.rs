@@ -338,6 +338,35 @@ async fn prepare_agent_home(
     .await
 }
 
+/// A runtime Codex tab's provider block and catalog
+/// (`local_runtime::launch::CodexRuntime`), placed in the local-model home the
+/// spawn just got (`agent_home::place_codex_runtime`, after the home's own
+/// preparation, so the `agent_global` merge cannot have the last word), and
+/// the catalog named on the argv as the process will see it: inside the Linux
+/// fence the home sits at the user's home path, elsewhere `HOME` points at it.
+/// A path, never an address (decision 8). Refuses the spawn when it cannot be
+/// written: the tab would otherwise reach no runtime at all.
+async fn place_codex_runtime(
+    opts: &mut PtyOptions,
+    home: &std::path::Path,
+    codex: Option<&crate::services::local_runtime::launch::CodexRuntime>,
+) -> Result<(), String> {
+    let Some(codex) = codex.cloned() else { return Ok(()) };
+    let at = home.to_path_buf();
+    let placed = tokio::task::spawn_blocking(move || {
+        crate::services::agent_home::place_codex_runtime(&at, &codex, &|id| crate::services::local_runtime::runtime_for(id).is_ok())
+    })
+    .await;
+    let rel = match placed {
+        Ok(Ok(rel)) => rel,
+        Ok(Err(e)) => return Err(format!("Codex on a local runtime: {e}")),
+        Err(e) => return Err(format!("Codex on a local runtime: {e}")),
+    };
+    let visible = if cfg!(target_os = "linux") { crate::paths::home_dir() } else { home.to_path_buf() };
+    opts.args.extend(crate::services::local_drivers::catalog_arg_pair(&visible.join(rel)));
+    Ok(())
+}
+
 /// Claude's folder trust for the box roots this spawn passes with `--add-dir`
 /// (`agent_home::trust_claude_added_dirs`), off the async worker: it waits on
 /// the home's preparation lock. Not written, the spawn still runs; Claude then
@@ -1358,7 +1387,10 @@ pub async fn prepare(
     // A local-model Claude Code waits out a long prompt re-read instead of
     // dropping it after Claude Code's 5 idle minutes (`LOCAL_CLAUDE_TIMEOUT_ENV`).
     // A value the user set, in the app's environment or the tab's, wins.
-    if crate::services::local_drivers::is_local_claude_line(&opts.cmd, &opts.args) {
+    // A runtime tab's Claude Code (`claude --model <m>` with `local_runtime`)
+    // is one too: its environment was set by the runtime spawn step above.
+    let runtime_claude = runtime_spawn.is_some() && opts.cmd == "claude";
+    if runtime_claude || crate::services::local_drivers::is_local_claude_line(&opts.cmd, &opts.args) {
         crate::services::local_drivers::add_local_claude_timeouts(&mut opts.env, |name| std::env::var_os(name).is_some());
     }
 
@@ -1512,6 +1544,9 @@ pub async fn prepare(
     if opts.cmd == "claude"
         && !root_agent
         && !assistant
+        // Never for a tab on a local runtime: its Claude talks to that
+        // runtime only, and Remote Control would put it in the Claude app.
+        && opts.local_runtime.is_none()
         && !crate::services::agent_fence::runs_subcommand(&opts.args)
         && resolve_agent_remote_control(opts.project_id.as_deref())
         && !opts.args.iter().any(|a| a == "--remote-control")
@@ -1683,6 +1718,10 @@ pub async fn prepare(
     // paths the fence argv bound when fenced, everything when the agent runs
     // unfenced (it already reads everything).
     let mut root_projects = crate::services::root_mcp::ProjectsGrant::All;
+    // A runtime Codex tab's provider block goes into the home one of the two
+    // local arms below prepares; no other arm runs it, and it is refused then.
+    let runtime_codex = runtime_spawn.as_ref().and_then(|spawn| spawn.codex.as_ref());
+    let mut codex_placed = false;
     if let Some(roots) = fence_roots.as_deref() {
         let decision = crate::services::agent_fence::decide(
             &opts,
@@ -1707,6 +1746,8 @@ pub async fn prepare(
                     None => prepare_agent_home(&scope_id, roots, opts.local_model).await?,
                 };
                 trust_added_box_roots(&agent_cli, &home.dir, &added_box_roots).await;
+                place_codex_runtime(&mut opts, &home.dir, runtime_codex).await?;
+                codex_placed = true;
                 #[cfg(target_os = "linux")]
                 crate::services::agent_fence::wrap_pty_options_bwrap(
                     &mut opts, roots, &scope_id, &home.dir,
@@ -1760,6 +1801,8 @@ pub async fn prepare(
                     None => prepare_agent_home(&scope_id, roots, opts.local_model).await?,
                 };
                 trust_added_box_roots(&agent_cli, &home.dir, &added_box_roots).await;
+                place_codex_runtime(&mut opts, &home.dir, runtime_codex).await?;
+                codex_placed = true;
                 features = Some(LocalAgentFeatures {
                     cli: agent_cli.clone(), cwd: opts.cwd.clone(), home: home.dir.clone(),
                     sandbox: crate::services::agent_features::Sandbox::Unfenced,
@@ -1791,6 +1834,9 @@ pub async fn prepare(
                     ));
                 }
             }
+        }
+        if runtime_codex.is_some() && !codex_placed {
+            return Err(format!("{}: Codex on a local runtime runs only in its scope's local-model home", crate::services::local_runtime::launch::NOT_HERE));
         }
         // A chat runs only in the two arms above, each of which takes its home:
         // any other decision (an unforeseen `NotApplicable`) leaves it unused,

@@ -1942,6 +1942,18 @@ fn a_runtime_tab_is_refused_in_a_locked_project_naming_the_runtime() {
     assert!(err.contains("\"My LM\"") && err.contains("Secret"), "{err}");
     let err = gate_with(runtime_tab("vibe", &[], "rt-gone0001"), &projects, &probe, tmp.path()).unwrap_err();
     assert!(err.contains("this tab's runtime"), "{err}");
+    // Claude Code and Codex on a runtime (plan step C2), every accepted form.
+    let uuid = "123e4567-e89b-12d3-a456-426614174000";
+    for (cmd, args) in [
+        ("claude", vec!["--model", "qwen3:8b"]),
+        ("claude", vec!["--model", "qwen3:8b", "--session-id", uuid]),
+        ("claude", vec!["--model", "qwen3:8b", "--resume", uuid]),
+        ("codex", vec!["-c", "model_provider=\"rt-abcd1234\"", "--model", "qwen3:8b"]),
+    ] {
+        let err = gate_with(runtime_tab(cmd, &args, "rt-abcd1234"), &projects, &probe, tmp.path()).unwrap_err();
+        assert!(err.starts_with(REFUSAL) && err.contains("\"My LM\""), "{cmd}: {err}");
+        assert!(gate_with(runtime_tab(cmd, &args, "rt-gone0001"), &projects, &probe, tmp.path()).is_err(), "{cmd}");
+    }
     // Even a line that would pass for Ollama's, and one that says it is no agent.
     assert!(gate_with(runtime_tab("opencode", &["--model", "ollama/qwen3:8b"], "rt-abcd1234"), &projects, &probe, tmp.path()).is_err());
     let mut quiet = runtime_tab("bash", &[], "rt-abcd1234");

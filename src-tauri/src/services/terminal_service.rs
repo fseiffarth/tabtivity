@@ -1358,7 +1358,14 @@ mod tests {
         let with_url = serde_json::json!({ "driver": "opencode", "model": "qwen3:8b", "args": ["--model", "rt-abcd1234/qwen3:8b", "http://127.0.0.1:1/v1"], "runtimeId": "rt-abcd1234" });
         assert!(!kept(launch("opencode", with_url), &|_| true), "an address on the argv");
         let claude = serde_json::json!({ "driver": "claude", "model": "qwen3:8b", "args": ["--model", "qwen3:8b"], "runtimeId": "rt-abcd1234" });
-        assert!(!kept(launch("claude", claude), &|_| true), "not wired in this step");
+        assert!(kept(launch("claude", claude.clone()), &saved), "Claude Code's direct line (plan step C2)");
+        assert!(!kept(launch("claude", claude), &|_| false), "the runtime was removed");
+        let codex = serde_json::json!({ "driver": "codex", "model": "qwen3:8b", "args": ["-c", "model_provider=\"rt-abcd1234\"", "--model", "qwen3:8b"], "runtimeId": "rt-abcd1234" });
+        assert!(kept(launch("codex", codex), &saved));
+        let foreign = serde_json::json!({ "driver": "codex", "model": "qwen3:8b", "args": ["-c", "model_provider=\"rt-other999\"", "--model", "qwen3:8b"], "runtimeId": "rt-abcd1234" });
+        assert!(!kept(launch("codex", foreign), &|_| true), "another runtime's provider");
+        let extra = serde_json::json!({ "driver": "claude", "model": "qwen3:8b", "args": ["--model", "qwen3:8b", "--dangerously-skip-permissions"], "runtimeId": "rt-abcd1234" });
+        assert!(!kept(launch("claude", extra), &|_| true), "an extra flag");
         // An Ollama line with a runtime id is not the runtime's line.
         let ollama = serde_json::json!({ "driver": "claude", "model": "qwen3:8b", "args": ["launch", "claude", "--model", "qwen3:8b"], "runtimeId": "rt-abcd1234" });
         assert!(!kept(launch("ollama", ollama), &|_| true));

@@ -249,6 +249,11 @@ pub enum SpawnPlan {
     /// `opencode --model <runtime id>/<model>`, with whatever resume flags the
     /// restore adds after it (never a second model).
     OpenCode { model: String },
+    /// `claude --model <model>`, optionally followed by the tab's
+    /// `--session-id <uuid>` or `--resume <uuid>` and nothing else.
+    Claude { model: String },
+    /// `codex -c model_provider="<runtime id>" --model <model>`, exactly.
+    Codex { model: String },
 }
 
 /// The program `cmd` runs (its file stem).
@@ -303,10 +308,13 @@ pub fn plan_spawn(opts: &PtyOptions, runtime_id: &str, remote_project: bool) -> 
             let Some(driver) = LOCAL_DRIVERS.iter().find(|d| d.bin == stem) else {
                 return refuse(&format!(concat!("`{}` is not an agent ", crate::app_name!(), " starts on a runtime"), shown(stem)));
             };
-            match driver.runtime {
+            let template = match driver.runtime {
                 RuntimeWiring::NotOffered => return Err(spec_refusal(driver, drivers::WHY_NOT_OFFERED_ON_RUNTIME, "")),
                 RuntimeWiring::NotWired => return Err(spec_refusal(driver, drivers::WHY_NOT_WIRED_YET, "")),
-                RuntimeWiring::Direct { .. } => {}
+                RuntimeWiring::Direct { args, .. } => args,
+            };
+            if driver.id != "opencode" {
+                return plan_direct(opts, runtime_id, driver, template);
             }
             // OpenCode, the one direct form of this step: `--model <id>/<m>`
             // first, then only what a restore adds (its session), never a
@@ -335,6 +343,38 @@ pub fn plan_spawn(opts: &PtyOptions, runtime_id: &str, remote_project: bool) -> 
     }
 }
 
+/// [`plan_spawn`] for Claude Code and Codex: the program exactly the driver's
+/// (no path: the session resolver and the spawn's Claude and Codex steps
+/// recognise the plain name only), its direct line exactly as
+/// [`drivers::runtime_launch_line_ok`] accepts it for `runtime_id` — Claude
+/// Code's with the tab's `--session-id`/`--resume <uuid>` after it, Codex's with
+/// nothing — and the model in it a name [`drivers::model_name_ok`] passes.
+fn plan_direct(opts: &PtyOptions, runtime_id: &str, driver: &LocalDriver, template: &[&str]) -> Result<SpawnPlan, String> {
+    let refuse = |why: String| Err(format!("{LAUNCH_REFUSED}: {why}"));
+    let form = template.join(" ").replace("{runtime}", runtime_id);
+    if opts.cmd != driver.bin {
+        return refuse(format!("{} on a runtime starts as the plain `{}`", driver.label, driver.bin));
+    }
+    let Some(at) = template.iter().position(|a| *a == "{model}") else {
+        return refuse(format!("{} has no runtime line", driver.label));
+    };
+    let Some(model) = opts.args.get(at) else {
+        return refuse(format!("{} on a runtime starts as `{} {form}`", driver.label, driver.bin));
+    };
+    if !drivers::model_name_ok(model) {
+        return Err(format!("{INVALID_MODEL}: `{}` is not a model name an agent can be started with", shown(model)));
+    }
+    if !drivers::runtime_launch_line_ok(runtime_id, driver.id, model, driver.bin, &opts.args) {
+        return refuse(format!(concat!("this is not the {} line ", crate::app_name!(), " builds for a runtime (`{} {}`)"), driver.label, driver.bin, form));
+    }
+    let model = model.to_string();
+    Ok(match driver.id {
+        "claude" => SpawnPlan::Claude { model },
+        "codex" => SpawnPlan::Codex { model },
+        _ => return refuse(format!("{} has no runtime line", driver.label)),
+    })
+}
+
 /// What [`prepare_spawn`] built for the rest of the spawn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeSpawn {
@@ -343,6 +383,40 @@ pub struct RuntimeSpawn {
     /// servers are merged into it (`launch_prep`): set **instead of** the
     /// loaded-Ollama-models config, which is never asked for.
     pub opencode_config: Option<String>,
+    /// Codex's provider block and model catalog for the runtime, placed into
+    /// the local-model home the spawn gets (`agent_home::place_codex_runtime`,
+    /// after the home's preparation and its `agent_global` merge, so it is the
+    /// last word), the catalog then named on the argv.
+    pub codex: Option<CodexRuntime>,
+}
+
+/// What a Codex tab on a runtime needs in its local-model home: a
+/// `[model_providers.<provider_id>]` block (`name`, `base_url = <base_url>/v1`,
+/// `wire_api = "responses"`) in `.codex/config.toml`, selected by the argv's
+/// `-c model_provider="<provider_id>"`, and the model catalog `catalog` (built
+/// from what the runtime says about the model) at
+/// `.codex/runtime-catalogs/<provider_id>.<alias>.json`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodexRuntime {
+    /// The runtime id (`local_runtime::id_ok`).
+    pub provider_id: String,
+    /// What the user calls the runtime (`RuntimeRecord::display_name`).
+    pub name: String,
+    /// The saved record's canonical root, without `/v1`.
+    pub base_url: String,
+    pub model: String,
+    /// The catalog JSON (`local_drivers::local_catalog_json`).
+    pub catalog: String,
+}
+
+/// The variables a runtime Codex keeps from the renderer: none of Codex's own
+/// (`CODEX_HOME` would point it at a config without the runtime's block) and
+/// none of OpenAI's (`OPENAI_BASE_URL`, `OPENAI_API_KEY`, …).
+fn scrub_codex_env(env: &mut std::collections::HashMap<String, String>) {
+    env.retain(|k, _| {
+        let upper = k.to_ascii_uppercase();
+        !upper.starts_with("CODEX_") && !upper.starts_with("OPENAI_")
+    });
 }
 
 /// The variables a runtime `vibe` keeps from the renderer: none of Vibe's own
@@ -406,14 +480,35 @@ pub fn prepare_spawn_with(
             scrub_vibe_env(&mut opts.env);
             opts.env.insert("VIBE_HOME".to_string(), home.to_string_lossy().into_owned());
             opts.env.insert("VIBE_ACTIVE_MODEL".to_string(), alias);
-            Ok(Some(RuntimeSpawn { runtime_id: record.id, opencode_config: None }))
+            Ok(Some(RuntimeSpawn { runtime_id: record.id, opencode_config: None, codex: None }))
         }
         SpawnPlan::OpenCode { model } => {
             let context = capabilities(&record, &model).and_then(|c| c.context_length);
             let config = drivers::opencode_runtime_config(&record.id, &record.display_name(), &record.base.url(), &model, context)
                 .ok_or_else(|| format!("{INVALID_MODEL}: `{}` cannot be written into an OpenCode config", shown(&model)))?;
             opts.env.remove(crate::services::agent_api_keys::OPENCODE_INLINE_ENV);
-            Ok(Some(RuntimeSpawn { runtime_id: record.id, opencode_config: Some(config) }))
+            Ok(Some(RuntimeSpawn { runtime_id: record.id, opencode_config: Some(config), codex: None }))
+        }
+        SpawnPlan::Claude { model } => {
+            let context = capabilities(&record, &model).and_then(|c| c.context_length);
+            let env = drivers::claude_runtime_env(&record.base.url(), &model, context)
+                .ok_or_else(|| format!("{INVALID_MODEL}: `{}` cannot be handed to Claude Code", shown(&model)))?;
+            opts.env.retain(|k, _| !drivers::claude_runtime_env_dropped(k));
+            opts.env.extend(env);
+            // What the app itself inherited (a header, a cloud endpoint, a
+            // login token) would reach the child too: emptied, not merged.
+            let inherited = std::env::vars_os().filter_map(|(k, _)| k.into_string().ok());
+            for name in inherited.filter(|k| drivers::claude_runtime_inherited_emptied(k)).collect::<Vec<_>>() {
+                opts.env.entry(name).or_default();
+            }
+            Ok(Some(RuntimeSpawn { runtime_id: record.id, opencode_config: None, codex: None }))
+        }
+        SpawnPlan::Codex { model } => {
+            let caps = capabilities(&record, &model).unwrap_or_default();
+            let catalog = drivers::local_catalog_json(&model, caps.thinking, caps.context_length, caps.vision == Some(true));
+            scrub_codex_env(&mut opts.env);
+            let codex = CodexRuntime { provider_id: record.id.clone(), name: record.display_name(), base_url: record.base.url(), model, catalog };
+            Ok(Some(RuntimeSpawn { runtime_id: record.id, opencode_config: None, codex: Some(codex) }))
         }
     }
 }

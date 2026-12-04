@@ -454,6 +454,28 @@ fn resolve_resumes_launch_id_when_its_log_exists() {
     let _ = std::fs::remove_dir_all(&projects);
 }
 
+/// A Claude Code tab on a local runtime other than Ollama runs the plain
+/// `claude --model <m> --session-id <uuid>` in the scope's local-model home:
+/// its log is found there and the tab resumes it, the model flag kept.
+#[test]
+fn a_runtime_claude_tab_resumes_from_the_local_model_home() {
+    let uuid = "00000000-0000-0000-0000-000000000000";
+    let local = crate::services::agent_home::local_model_home(Some("p1")).join(".claude").join("projects");
+    assert!(claude_transcript_roots(Some("p1")).contains(&local), "the local-model home is searched");
+    let projects = projects_with_sessions(&[uuid]);
+    let mut opts = opts_with_args(&["--model", "qwen3:8b", "--session-id", uuid]);
+    opts.local_runtime = Some("rt-abcd1234".into());
+    opts.local_model = true;
+    let out = resolve_claude_session_impl(opts.clone(), &projects, |_| None, |_| None);
+    assert_eq!(out.args, vec!["--model", "qwen3:8b", "--resume", uuid]);
+    // Without a log the new tab keeps its id.
+    let empty = projects_with_sessions(&[]);
+    let out = resolve_claude_session_impl(opts, &empty, |_| None, |_| None);
+    assert_eq!(out.args, vec!["--model", "qwen3:8b", "--session-id", uuid]);
+    let _ = std::fs::remove_dir_all(&projects);
+    let _ = std::fs::remove_dir_all(&empty);
+}
+
 #[test]
 fn resolve_follows_live_id_after_clear() {
     // After /clear the hook records a fresh live id under the launch key; we

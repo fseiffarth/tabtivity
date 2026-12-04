@@ -45,6 +45,32 @@ What a later reader would get wrong (code: `local_runtime/launch.rs`,
   OpenCode's `limit.context` is the runtime's reported window, omitted when it
   reports none.
 
+## Claude Code and Codex on a runtime (step C2)
+
+- **Claude Code's line is plain `claude --model <m>`**, the tab's
+  `--session-id <uuid>` or a restore's `--resume <uuid>` after it, never behind
+  a `--` (`runtime_session_tail_ok`). Its whole provider wiring is environment,
+  set at spawn from the record (`local_drivers::claude_runtime_env`): the env
+  block of `claude_managed_settings` without its `allowedProviders` pin, plus
+  `ollama launch claude`'s extras (4.1), telemetry and nonessential traffic off,
+  and `CLAUDE_CODE_MAX_CONTEXT_TOKENS` only when the runtime reports the loaded
+  window (for a model id Claude Code does not recognize it otherwise assumes
+  1M). The renderer's `ANTHROPIC_*`/`CLAUDE_CODE_*`/proxy values are dropped and
+  the app's own inherited `ANTHROPIC_*` emptied. It runs in the local-model home,
+  so `resolve_claude_session` finds its log there; no `--remote-control`.
+- **Codex's provider block lives in the local-model home, written last.**
+  `agent_home::place_codex_runtime` runs after `prepare_agent_home` (so after
+  the `agent_global` merge and the hooks) and edits `[model_providers.<id>]` in
+  place with `toml_edit`: exactly `name`, `base_url = <root>/v1`,
+  `wire_api = "responses"`; any `rt-…` block whose runtime is no longer saved
+  is dropped. The merge takes a layer's own provider out and back in once, so
+  the second spawn may swap two provider blocks; from then on the file is a
+  fixed point. The argv carries `-c model_provider="<id>" --model <m>`, plus
+  (added after the allowlist check) `-c model_catalog_json=<home>/.codex/
+  runtime-catalogs/<id>.<alias>.json`, a top-level config key being shared by
+  every Codex tab of the home. Codex stays unkeyed: its local-model sessions
+  are not in the scope home the resolver searches.
+
 ## Native adapters (step B)
 
 What a reader of the measurements below would not expect from the code

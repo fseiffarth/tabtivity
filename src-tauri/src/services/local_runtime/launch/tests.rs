@@ -71,8 +71,8 @@ fn the_runtime_allowlist_accepts_exactly_the_new_forms() {
     assert!(!runtime_launch_line_ok(ID, "opencode", MODEL, "opencode", &v(&["--model", &format!("{ID}/{MODEL}"), "--yes"])));
     assert!(!runtime_launch_line_ok(ID, "opencode", MODEL, "/usr/bin/opencode", &line), "the plain command only");
     assert!(!runtime_launch_line_ok(ID, "vibe", MODEL, "vibe", &[]), "vibe keeps no launch line");
-    // Not wired in this step, or not offered at all.
-    for driver in ["claude", "codex", "pi", "droid", "openclaw", "cline"] {
+    // Not offered at all.
+    for driver in ["pi", "droid", "openclaw", "cline"] {
         for cmd in [driver, "ollama"] {
             assert!(!runtime_launch_line_ok(ID, driver, MODEL, cmd, &v(&["--model", MODEL])), "{driver} via {cmd}");
             assert!(!runtime_launch_line_ok(ID, driver, MODEL, cmd, &v(&["launch", driver, "--model", MODEL])), "{driver} via {cmd}");
@@ -84,6 +84,65 @@ fn the_runtime_allowlist_accepts_exactly_the_new_forms() {
     assert!(!runtime_launch_line_ok(ID, "opencode", "-x", "opencode", &v(&["--model", "rt-abcd1234/-x"])));
     assert!(!runtime_launch_line_ok(ID, "opencode", "a b", "opencode", &v(&["--model", "rt-abcd1234/a b"])));
     assert!(!runtime_launch_line_ok(ID, "nope", MODEL, "opencode", &line), "an unknown driver");
+}
+
+const UUID: &str = "123e4567-e89b-12d3-a456-426614174000";
+
+/// Claude Code's runtime line: `claude --model <m>`, then nothing, the tab's
+/// `--session-id <uuid>` or its restore's `--resume <uuid>`.
+#[test]
+fn the_runtime_allowlist_accepts_exactly_the_claude_forms() {
+    let ok = |args: &[&str]| runtime_launch_line_ok(ID, "claude", MODEL, "claude", &v(args));
+    assert!(ok(&["--model", MODEL]));
+    assert!(ok(&["--model", MODEL, "--session-id", UUID]));
+    assert!(ok(&["--model", MODEL, "--resume", UUID]));
+    assert!(runtime_launch_line_ok(ID, "claude", "qwen/qwen3-4b", "claude", &v(&["--model", "qwen/qwen3-4b"])));
+
+    assert!(!ok(&["--model", MODEL, "--resume", "not-a-uuid"]));
+    assert!(!ok(&["--model", MODEL, "--session-id"]), "a flag without its id");
+    assert!(!ok(&["--model", MODEL, "--", "--session-id", UUID]), "never behind a `--`");
+    assert!(!ok(&["--model", MODEL, "--continue"]), "an extra flag");
+    assert!(!ok(&["--model", MODEL, "--session-id", UUID, "--resume", UUID]));
+    assert!(!ok(&["--model", MODEL, "--permission-mode", "bypassPermissions"]), "the resolver's, never the renderer's");
+    assert!(!ok(&["--model", MODEL, "--model", "other:1b"]), "another model flag");
+    assert!(!ok(&["--model", MODEL, "--settings", "{}"]));
+    assert!(!ok(&["-m", MODEL]));
+    assert!(!ok(&["--model", "other:1b"]), "another model");
+    assert!(!ok(&[]));
+    assert!(!ok(&["--session-id", UUID, "--model", MODEL]), "the model first");
+    assert!(!runtime_launch_line_ok(ID, "claude", MODEL, "/usr/bin/claude", &v(&["--model", MODEL])), "the plain command only");
+    assert!(!runtime_launch_line_ok(ID, "claude", MODEL, "ollama", &v(&["launch", "claude", "--model", MODEL])), "Ollama's launcher");
+    for url in ["http://127.0.0.1:1234", "--base-url=http://127.0.0.1:1234"] {
+        assert!(!ok(&["--model", MODEL, url]), "{url}");
+        assert!(!ok(&[url, "--model", MODEL]), "{url}");
+    }
+    assert!(!runtime_launch_line_ok(ID, "claude", "-x", "claude", &v(&["--model", "-x"])));
+}
+
+/// Codex's runtime line: exactly `codex -c model_provider="<id>" --model <m>`
+/// (its session stays unkeyed: no resume form).
+#[test]
+fn the_runtime_allowlist_accepts_exactly_the_codex_form() {
+    let provider = format!("model_provider=\"{ID}\"");
+    let ok = |args: &[&str]| runtime_launch_line_ok(ID, "codex", MODEL, "codex", &v(args));
+    assert!(ok(&["-c", &provider, "--model", MODEL]));
+
+    assert!(!ok(&["-c", &provider, "-m", MODEL]), "the long model flag only");
+    assert!(!ok(&["-c", "model_provider=\"rt-other999\"", "--model", MODEL]), "a foreign runtime id");
+    assert!(!ok(&["-c", "model_provider=\"ollama\"", "--model", MODEL]), "Ollama's provider");
+    assert!(!ok(&["-c", "model_provider=\"openai\"", "--model", MODEL]), "the cloud provider");
+    assert!(!ok(&["-c", &format!("model_provider={ID}"), "--model", MODEL]), "unquoted");
+    assert!(!ok(&["--model", MODEL]), "no provider");
+    assert!(!ok(&["-c", &provider, "--model", MODEL, "--model", "other:1b"]), "another model flag");
+    assert!(!ok(&["-c", &provider, "--model", MODEL, "-m", "other:1b"]));
+    assert!(!ok(&["-c", &provider, "--model", MODEL, "-c", "model_provider=\"openai\""]), "an extra override");
+    assert!(!ok(&["-c", &provider, "--model", MODEL, "--oss"]), "an extra flag");
+    assert!(!ok(&["-c", &provider, "--model", MODEL, "--session-id", UUID]), "Codex has no session tail");
+    assert!(!ok(&["-c", &provider, "--model", MODEL, "resume", UUID]));
+    assert!(!ok(&["-c", "model_provider=\"rt-abcd1234\"", "-c", "oss_provider=\"lmstudio\"", "--model", MODEL]));
+    assert!(!ok(&["-c", &provider, "--model", MODEL, "-c", "model_providers.rt-abcd1234.base_url=\"http://127.0.0.1:1/v1\""]), "an address");
+    assert!(!runtime_launch_line_ok(ID, "codex", MODEL, "ollama", &v(&["launch", "codex", "--model", MODEL])));
+    assert!(!runtime_launch_line_ok("rt-other999", "codex", MODEL, "codex", &v(&["-c", &provider, "--model", MODEL])));
 }
 
 #[test]
@@ -119,14 +178,19 @@ fn identify_local_launch_names_no_runtime_line() {
     assert_eq!(identify_local_launch("opencode", &v(&["--model", "ollama/qwen3:8b"])), Some(("opencode", MODEL.to_string())));
 }
 
-/// The table holds what this step wires: OpenCode on chat completions,
-/// Claude Code and Codex waiting for C2, the launcher-only four never.
+/// The table holds what is wired: OpenCode on chat completions, Claude Code on
+/// Anthropic messages, Codex on Responses, the launcher-only four never.
 #[test]
 fn the_runtime_wiring_table() {
     let wiring = |id: &str| LOCAL_DRIVERS.iter().find(|d| d.id == id).unwrap().runtime;
+    let driver = |id: &str| LOCAL_DRIVERS.iter().find(|d| d.id == id).unwrap();
     assert_eq!(wiring_needs(wiring("opencode")), Ok(RuntimeApi::Chat));
-    assert_eq!(wiring_needs(wiring("claude")), Err(drivers::WHY_NOT_WIRED_YET));
-    assert_eq!(wiring_needs(wiring("codex")), Err(drivers::WHY_NOT_WIRED_YET));
+    assert_eq!(wiring_needs(wiring("claude")), Ok(RuntimeApi::Messages));
+    assert_eq!(wiring_needs(wiring("codex")), Ok(RuntimeApi::Responses));
+    let claude = drivers::runtime_launch_spec(driver("claude"), ID, MODEL).unwrap();
+    assert_eq!((claude.cmd.as_str(), claude.args), ("claude", v(&["--model", MODEL])));
+    let codex = drivers::runtime_launch_spec(driver("codex"), ID, MODEL).unwrap();
+    assert_eq!((codex.cmd.as_str(), codex.args), ("codex", v(&["-c", "model_provider=\"rt-abcd1234\"", "--model", MODEL])));
     for id in ["pi", "cline", "droid", "openclaw"] {
         assert_eq!(wiring_needs(wiring(id)), Err(drivers::WHY_NOT_OFFERED_ON_RUNTIME), "{id}");
     }
@@ -151,6 +215,21 @@ fn a_driver_row_is_offered_only_where_the_runtime_serves_its_api() {
     );
     assert_eq!(row_verdict(Ok(RuntimeApi::Messages), true, Ok(&Endpoints { messages: EndpointState::Absent, ..all }), true, false).2.as_deref(), Some("needs_messages_api"));
     assert_eq!(row_verdict(Ok(RuntimeApi::Responses), true, Ok(&Endpoints { responses: EndpointState::Absent, ..all }), true, false).2.as_deref(), Some("needs_responses_api"));
+    // Claude Code and Codex as the table wires them: each on its own API only.
+    let wiring = |id: &str| wiring_needs(LOCAL_DRIVERS.iter().find(|d| d.id == id).unwrap().runtime);
+    let chat_only = Endpoints { responses: EndpointState::Absent, messages: EndpointState::Absent, ..all };
+    for (id, missing) in [("claude", "needs_messages_api"), ("codex", "needs_responses_api")] {
+        assert_eq!(row_verdict(wiring(id), true, Ok(&all), true, false), (true, false, None), "{id}");
+        assert_eq!(row_verdict(wiring(id), true, Ok(&chat_only), true, false).2.as_deref(), Some(missing), "{id}");
+        let unknown = Endpoints { responses: EndpointState::Unknown, messages: EndpointState::Unknown, ..all };
+        assert_eq!(row_verdict(wiring(id), true, Ok(&unknown), true, false).2.as_deref(), Some(missing), "{id}: unknown withholds");
+    }
+    let only_messages = Endpoints { responses: EndpointState::Absent, ..all };
+    assert!(row_verdict(wiring("claude"), true, Ok(&only_messages), true, false).0);
+    assert!(!row_verdict(wiring("codex"), true, Ok(&only_messages), true, false).0);
+    let only_responses = Endpoints { messages: EndpointState::Absent, ..all };
+    assert!(!row_verdict(wiring("claude"), true, Ok(&only_responses), true, false).0);
+    assert!(row_verdict(wiring("codex"), true, Ok(&only_responses), true, false).0);
 }
 
 // ── Configs (decision 7) ────────────────────────────────────────────────────
@@ -298,9 +377,29 @@ fn the_spawn_plan_refuses_what_is_not_a_runtime_launch() {
     assert_eq!(ok(&opts("opencode", &["--model", &model_arg])), Ok(SpawnPlan::OpenCode { model: MODEL.into() }));
     assert!(ok(&opts("opencode", &["--model", &model_arg, "--session", "ses_1"])).is_ok(), "a restore's session");
 
+    let provider = format!("model_provider=\"{ID}\"");
+    assert_eq!(ok(&opts("claude", &["--model", MODEL])), Ok(SpawnPlan::Claude { model: MODEL.into() }));
+    assert_eq!(ok(&opts("claude", &["--model", MODEL, "--session-id", UUID])), Ok(SpawnPlan::Claude { model: MODEL.into() }));
+    assert_eq!(ok(&opts("claude", &["--model", MODEL, "--resume", UUID])), Ok(SpawnPlan::Claude { model: MODEL.into() }));
+    assert_eq!(ok(&opts("codex", &["-c", &provider, "--model", MODEL])), Ok(SpawnPlan::Codex { model: MODEL.into() }));
+
     let code = |o: &PtyOptions| code_of(&ok(o).unwrap_err()).to_string();
-    assert_eq!(code(&opts("claude", &["--model", MODEL])), DRIVER_NOT_WIRED);
-    assert_eq!(code(&opts("codex", &["-m", MODEL])), DRIVER_NOT_WIRED);
+    assert_eq!(code(&opts("claude", &["-m", MODEL])), LAUNCH_REFUSED);
+    assert_eq!(code(&opts("claude", &[])), LAUNCH_REFUSED);
+    assert_eq!(code(&opts("claude", &["--model", MODEL, "--continue"])), LAUNCH_REFUSED, "an extra flag");
+    assert_eq!(code(&opts("claude", &["--model", MODEL, "--model", "x"])), LAUNCH_REFUSED, "a second model");
+    assert_eq!(code(&opts("claude", &["--model", MODEL, "--", "--session-id", UUID])), LAUNCH_REFUSED);
+    assert_eq!(code(&opts("claude", &["--model", MODEL, "http://127.0.0.1:1"])), LAUNCH_REFUSED, "a URL");
+    assert_eq!(code(&opts("claude", &["--model", "-x"])), INVALID_MODEL);
+    assert_eq!(code(&opts("/usr/local/bin/claude", &["--model", MODEL])), LAUNCH_REFUSED, "the plain program only");
+    assert_eq!(code(&opts("ollama", &["launch", "claude", "--model", MODEL])), LAUNCH_REFUSED, "Ollama's launcher");
+    assert_eq!(code(&opts("codex", &["-m", MODEL])), LAUNCH_REFUSED);
+    assert_eq!(code(&opts("codex", &["-c", &provider, "-m", MODEL])), LAUNCH_REFUSED);
+    assert_eq!(code(&opts("codex", &["-c", "model_provider=\"rt-other999\"", "--model", MODEL])), LAUNCH_REFUSED, "a foreign provider id");
+    assert_eq!(code(&opts("codex", &["-c", "model_provider=\"ollama\"", "--model", MODEL])), LAUNCH_REFUSED);
+    assert_eq!(code(&opts("codex", &["-c", &provider, "--model", MODEL, "--oss"])), LAUNCH_REFUSED, "an extra flag");
+    assert_eq!(code(&opts("codex", &["-c", &provider, "--model", MODEL, "-c", "x=1"])), LAUNCH_REFUSED);
+    assert_eq!(code(&opts("codex", &["-c", &provider, "--model", "a b"])), INVALID_MODEL);
     assert_eq!(code(&opts("pi", &["--model", MODEL])), DRIVER_NOT_OFFERED);
     assert_eq!(code(&opts("ollama", &["launch", "opencode", "--model", MODEL])), LAUNCH_REFUSED);
     assert_eq!(code(&opts("bash", &[])), LAUNCH_REFUSED);
@@ -355,4 +454,198 @@ fn the_raw_settings_read_finds_exactly_the_saved_runtimes() {
     assert!(super::super::runtime_in_raw(false, &raw, "rt-odd00001").is_err(), "a kind this build does not know");
     assert!(super::super::runtime_in_raw(false, &json!({ "local_runtimes": "x" }), ID).is_err());
     assert!(super::super::runtime_in_raw(false, &json!({}), ID).is_err());
+}
+
+// ── Claude Code and Codex on a runtime (plan step C2) ───────────────────────
+
+fn env_of(o: &PtyOptions, key: &str) -> Option<String> {
+    o.env.get(key).cloned()
+}
+
+#[test]
+fn a_runtime_claude_spawn_gets_the_records_env_and_drops_the_renderers() {
+    let share = tempfile::tempdir().unwrap();
+    let rec = record(ID, "llama_server", "http://127.0.0.1:18080");
+    let mut o = opts("claude", &["--model", MODEL, "--session-id", UUID]);
+    for (k, val) in [
+        ("ANTHROPIC_BASE_URL", "https://api.anthropic.com"),
+        ("ANTHROPIC_API_KEY", "sk-ant-test-not-a-key"),
+        ("anthropic_auth_token", "renderer-token"),
+        ("ANTHROPIC_CUSTOM_HEADERS", "X-Org: 1"),
+        ("CLAUDE_CODE_USE_BEDROCK", "1"),
+        ("CLAUDE_CODE_OAUTH_TOKEN", "oauth-test"),
+        ("CLAUDE_CONFIG_DIR", "/elsewhere"),
+        ("HTTPS_PROXY", "http://proxy.example:3128"),
+        ("NO_PROXY", "*"),
+        ("KEEP_ME", "1"),
+    ] {
+        o.env.insert(k.into(), val.into());
+    }
+    let caps = |_: &RuntimeRecord, _: &str| Some(Capabilities { context_length: Some(65536), ..Default::default() });
+    let spawn = prepare_spawn_with(&mut o, false, &|_| Ok(rec.clone()), false, share.path(), &caps).unwrap().unwrap();
+    assert!(spawn.opencode_config.is_none() && spawn.codex.is_none());
+    assert!(o.local_model, "the local-model home, never the login one");
+    assert_eq!(o.args, v(&["--model", MODEL, "--session-id", UUID]), "the argv is never touched");
+
+    let want = [
+        ("ANTHROPIC_BASE_URL", "http://127.0.0.1:18080"),
+        ("ANTHROPIC_AUTH_TOKEN", "placeholder"),
+        ("ANTHROPIC_API_KEY", ""),
+        ("ANTHROPIC_MODEL", MODEL),
+        ("ANTHROPIC_DEFAULT_SONNET_MODEL", MODEL),
+        ("ANTHROPIC_DEFAULT_OPUS_MODEL", MODEL),
+        ("ANTHROPIC_DEFAULT_HAIKU_MODEL", MODEL),
+        ("ANTHROPIC_DEFAULT_FABLE_MODEL", MODEL),
+        ("CLAUDE_CODE_SUBAGENT_MODEL", MODEL),
+        ("CLAUDE_CODE_USE_BEDROCK", ""),
+        ("CLAUDE_CODE_USE_VERTEX", ""),
+        ("HTTPS_PROXY", ""),
+        ("NO_PROXY", "127.0.0.1,localhost,::1"),
+        ("CLAUDE_CODE_ATTRIBUTION_HEADER", "0"),
+        ("CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST", "1"),
+        ("DISABLE_TELEMETRY", "1"),
+        ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
+        ("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "65536"),
+        ("KEEP_ME", "1"),
+    ];
+    for (k, val) in want {
+        assert_eq!(env_of(&o, k).as_deref(), Some(val), "{k}");
+    }
+    for gone in ["anthropic_auth_token", "ANTHROPIC_CUSTOM_HEADERS", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"] {
+        assert!(!o.env.contains_key(gone) || o.env[gone].is_empty(), "{gone} is the renderer's: dropped, not merged");
+    }
+    assert!(o.env.values().all(|val| !val.contains("sk-ant") && !val.contains("api.anthropic.com") && !val.contains("proxy.example")), "{:?}", o.env);
+    assert!(!o.env.values().any(|val| val.contains("/v1")), "the root, never /v1");
+}
+
+#[test]
+fn a_runtime_claude_spawn_names_no_window_the_runtime_did_not_report() {
+    let share = tempfile::tempdir().unwrap();
+    let rec = record(ID, "lmstudio", "http://127.0.0.1:1234");
+    let mut o = opts("claude", &["--model", MODEL]);
+    prepare_spawn_with(&mut o, false, &|_| Ok(rec.clone()), false, share.path(), &|_, _| None).unwrap();
+    assert!(!o.env.contains_key("CLAUDE_CODE_MAX_CONTEXT_TOKENS"), "never a guess");
+    assert_eq!(env_of(&o, "ANTHROPIC_AUTH_TOKEN").as_deref(), Some("placeholder"));
+    // A prefix is part of the root.
+    let rec = record(ID, "openai_compat", "http://127.0.0.1:8000/engines");
+    let mut o = opts("claude", &["--model", MODEL]);
+    prepare_spawn_with(&mut o, false, &|_| Ok(rec.clone()), false, share.path(), &|_, _| None).unwrap();
+    assert_eq!(env_of(&o, "ANTHROPIC_BASE_URL").as_deref(), Some("http://127.0.0.1:8000/engines"));
+}
+
+#[test]
+fn the_claude_runtime_env_is_refused_for_what_fails_its_checks() {
+    assert!(drivers::claude_runtime_env("http://127.0.0.1:1234", MODEL, None).is_some());
+    assert!(drivers::claude_runtime_env("http://127.0.0.1:1234/v1", MODEL, None).is_none(), "the canonical root only");
+    assert!(drivers::claude_runtime_env("https://api.example", MODEL, None).is_none());
+    assert!(drivers::claude_runtime_env("http://127.0.0.1:1234", "a\nb", None).is_none());
+    assert!(drivers::claude_runtime_env("http://127.0.0.1:1234", MODEL, Some(0)).unwrap().iter().all(|(k, _)| k != "CLAUDE_CODE_MAX_CONTEXT_TOKENS"));
+    let env = drivers::claude_runtime_env("http://127.0.0.1:1234", MODEL, None).unwrap();
+    let names: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
+    let mut unique = names.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), names.len(), "each variable once");
+    assert!(!names.iter().any(|k| k.ends_with("_API_KEY") && env.iter().any(|(n, val)| n == k && !val.is_empty())), "no key");
+    // What the renderer may not keep, and what the app's own environment has emptied.
+    for name in ["ANTHROPIC_BASE_URL", "anthropic_api_key", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CONFIG_DIR", "http_proxy", "NO_PROXY"] {
+        assert!(drivers::claude_runtime_env_dropped(name), "{name}");
+    }
+    for name in ["PATH", "HOME", "KEEP_ME", "TERM"] {
+        assert!(!drivers::claude_runtime_env_dropped(name), "{name}");
+    }
+    assert!(drivers::claude_runtime_inherited_emptied("ANTHROPIC_CUSTOM_HEADERS"));
+    assert!(drivers::claude_runtime_inherited_emptied("CLAUDE_CODE_OAUTH_TOKEN"));
+    assert!(!drivers::claude_runtime_inherited_emptied("CLAUDE_CODE_GIT_BASH_PATH"), "the platform's own");
+}
+
+#[test]
+fn a_runtime_codex_spawn_carries_its_provider_block_and_catalog() {
+    let share = tempfile::tempdir().unwrap();
+    let rec = record(ID, "llama_server", "http://127.0.0.1:18080");
+    let provider = format!("model_provider=\"{ID}\"");
+    let mut o = opts("codex", &["-c", &provider, "--model", MODEL]);
+    o.env.insert("OPENAI_BASE_URL".into(), "https://api.openai.com/v1".into());
+    o.env.insert("OPENAI_API_KEY".into(), "sk-test-not-a-key".into());
+    o.env.insert("CODEX_HOME".into(), "/elsewhere".into());
+    o.env.insert("KEEP_ME".into(), "1".into());
+    let caps = |_: &RuntimeRecord, _: &str| Some(Capabilities { context_length: Some(32768), thinking: Some(true), vision: Some(true), ..Default::default() });
+    let spawn = prepare_spawn_with(&mut o, false, &|_| Ok(rec.clone()), false, share.path(), &caps).unwrap().unwrap();
+    assert!(o.local_model);
+    assert_eq!(o.args, v(&["-c", &provider, "--model", MODEL]), "the catalog is named once the home is placed");
+    for gone in ["OPENAI_BASE_URL", "OPENAI_API_KEY", "CODEX_HOME"] {
+        assert!(!o.env.contains_key(gone), "{gone}");
+    }
+    assert_eq!(env_of(&o, "KEEP_ME").as_deref(), Some("1"));
+    let codex = spawn.codex.expect("a Codex block");
+    assert_eq!((codex.provider_id.as_str(), codex.name.as_str(), codex.base_url.as_str(), codex.model.as_str()), (ID, "My LM", "http://127.0.0.1:18080", MODEL));
+    assert_eq!(codex.catalog, drivers::local_catalog_json(MODEL, Some(true), Some(32768), true), "from what the runtime says");
+    let catalog: serde_json::Value = serde_json::from_str(&codex.catalog).unwrap();
+    assert!(codex.catalog.contains("32768"), "{catalog}");
+    // Nothing the runtime cannot say is guessed.
+    let mut o = opts("codex", &["-c", &provider, "--model", MODEL]);
+    let spawn = prepare_spawn_with(&mut o, false, &|_| Ok(rec.clone()), false, share.path(), &|_, _| None).unwrap().unwrap();
+    assert_eq!(spawn.codex.unwrap().catalog, drivers::local_catalog_json(MODEL, None, None, false));
+}
+
+#[test]
+fn a_codex_catalog_is_keyed_by_runtime_and_model() {
+    let rel = crate::services::agent_home::codex_runtime_catalog_rel(ID, MODEL);
+    assert_eq!(rel, Path::new(".codex").join("runtime-catalogs").join("rt-abcd1234.qwen3-8b.json"));
+    assert_ne!(rel, crate::services::agent_home::codex_runtime_catalog_rel("rt-other999", MODEL), "two runtimes, two catalogs");
+    assert_ne!(rel, crate::services::agent_home::codex_runtime_catalog_rel(ID, "qwen3:14b"));
+    let nested = crate::services::agent_home::codex_runtime_catalog_rel(ID, "hf.co/x/y:q4");
+    assert_eq!(nested.components().count(), 3, "one file, never nested: {nested:?}");
+}
+
+#[test]
+fn a_claude_or_codex_runtime_spawn_is_refused_on_a_server_and_off_this_machine() {
+    let share = tempfile::tempdir().unwrap();
+    let rec = record(ID, "lmstudio", "http://127.0.0.1:1234");
+    let provider = format!("model_provider=\"{ID}\"");
+    for (cmd, args) in [("claude", v(&["--model", MODEL])), ("codex", v(&["-c", &provider, "--model", MODEL]))] {
+        let fresh = || {
+            let mut o = opts(cmd, &[]);
+            o.args = args.clone();
+            o
+        };
+        let mut o = fresh();
+        let before = format!("{o:?}");
+        assert_eq!(prepare_spawn_with(&mut o, true, &|_| Ok(rec.clone()), false, share.path(), &|_, _| None).unwrap_err(), SERVER_REFUSED, "{cmd}");
+        assert_eq!(format!("{o:?}"), before, "{cmd}: nothing set for a refused spawn");
+        let gone = |_: &str| Err(super::super::UNKNOWN_RUNTIME.to_string());
+        assert_eq!(prepare_spawn_with(&mut fresh(), false, &gone, false, share.path(), &|_, _| None).unwrap_err(), super::super::UNKNOWN_RUNTIME, "{cmd}: a restored tab whose runtime is gone");
+        let mut sandboxed = fresh();
+        sandboxed.sandbox = true;
+        assert_eq!(code_of(&plan_spawn(&sandboxed, ID, false).unwrap_err()), NOT_HERE, "{cmd}");
+        let mut worker = fresh();
+        worker.remote_host_id = Some("gpu".into());
+        assert_eq!(code_of(&plan_spawn(&worker, ID, false).unwrap_err()), NOT_HERE, "{cmd}");
+        let mut assistant = fresh();
+        assistant.host_session = true;
+        assert_eq!(code_of(&plan_spawn(&assistant, ID, false).unwrap_err()), LAUNCH_REFUSED, "{cmd}");
+    }
+}
+
+/// Decision 5 for Claude Code and Codex: no runtime line is a verified local
+/// launch, and no runtime address becomes a `LocalModel` identity endpoint.
+#[test]
+fn a_runtime_claude_or_codex_tab_is_never_a_verified_local_launch() {
+    let share = tempfile::tempdir().unwrap();
+    let rec = record(ID, "llama_server", "http://127.0.0.1:18080");
+    let provider = format!("model_provider=\"{ID}\"");
+    for (cmd, args) in [
+        ("claude", v(&["--model", MODEL])),
+        ("claude", v(&["--model", MODEL, "--session-id", UUID])),
+        ("claude", v(&["--model", MODEL, "--resume", UUID])),
+        ("codex", v(&["-c", &provider, "--model", MODEL])),
+    ] {
+        assert!(identify_local_launch(cmd, &args).is_none(), "{cmd} {args:?}");
+        let mut o = opts(cmd, &[]);
+        o.args = args.clone();
+        prepare_spawn_with(&mut o, false, &|_| Ok(rec.clone()), false, share.path(), &|_, _| None).unwrap();
+        assert!(crate::services::agent_privacy::local_vibe_launch(&o, share.path()).is_none(), "{cmd}");
+        assert!(!crate::services::agent_privacy::stamped(&o), "{cmd}: never verified");
+        assert!(o.env.values().all(|val| !val.contains("18080") || val == "http://127.0.0.1:18080"), "{cmd}: the address in the base URL only");
+    }
 }
