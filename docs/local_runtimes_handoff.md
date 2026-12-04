@@ -454,7 +454,7 @@ touched modules (`local_runtime`, `agent_privacy`, `terminal_service`,
 
 ## B — native adapters
 
-**Commits:** see the end of this section (filled in after the commit).
+**Commits:** `cc64868c9` Local runtimes B: native adapters for llama-server, LM Studio and Lemonade, sound route probe, load/unload commands and row controls; this note in the commit after it.
 
 **What is there** (`src-tauri/src/services/local_runtime/`; detail of what a
 reader would not expect: `docs/context/local_runtimes.md`, "Native adapters")
@@ -556,6 +556,18 @@ for an unloaded model on all three (never the trained maximum).
 - `serde_json` key order is alphabetical (no `preserve_order`): the Lemonade
   load body is `{"ctx_size":..,"model_name":..}`.
 - `Server`/`reply` in `native_tests.rs` are the test harness (`test_http`).
+
+**Gates.** `scripts/gates.sh` stops at `brand`: `local_runtime/launch.rs`
+lines ~304 and ~327 (C1's commit) spell the app name in two refusal strings, so
+no later gate ran through it. By hand on the same tree: `git diff --check`
+clean; `npx eslint src` 0 errors / 29 warnings (none in my files); `npm run
+build` ok; `npx vitest run --changed` 1016 files, 10333 passed (includes the 35
+in `LocalRuntimes.test.tsx`); `cargo clippy --workspace --all-targets`, the
+`--no-default-features --lib` and the `app-serverd` variants clean with `-D
+warnings`; `cargo test -p tabtivity -p app-serverd` 6823 + 144 + 41 + 1 passed;
+daemon build `cargo test -p tabtivity --no-default-features --lib --test
+server_secrets` 6614 + 1 passed; `local_runtime` 72 passed (31 new in
+`native_tests.rs`, 1 reworked). Not run live; nothing started.
 
 ## C2 — Claude + Codex
 
