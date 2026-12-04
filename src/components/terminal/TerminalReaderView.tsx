@@ -425,7 +425,9 @@ function LiveQuestion({ ptyId, live, subject, answered, failure, busy, onAnswer,
           );
         })}
       </div>
-      {question.options.some((option) => option.keys) && <UntestedTag id="terminal.reader.codexHooksPage" />}
+      {question.options.some((option) => option.toggle)
+        ? <UntestedTag id="terminal.reader.toggleForm" />
+        : question.options.some((option) => option.keys) && <UntestedTag id="terminal.reader.codexHooksPage" />}
       {!!question.hidden && <small className="terminal-reader-question-more">{t("terminal.reader.moreChoices")}</small>}
       {question.readOnly && <small className="terminal-reader-question-more" role="status">{t("terminal.reader.questionWaiting")}</small>}
       {answered && <small className="terminal-reader-question-more" role="status">{t("terminal.reader.answering")}</small>}

@@ -19,7 +19,7 @@
  * Nothing here sends keystrokes: what a tapped row does is the caller's.
  */
 
-import { busyRow } from "./agentBusy";
+import { sessionRow } from "./agentBusy";
 import { isCursorTab, readCursorDialog } from "./cursorAgent";
 import { readOpenCodeQuestion } from "./openCodeQuestion";
 
@@ -53,6 +53,9 @@ export interface SelectOption {
   /** On a multi-select question read through the waiting entry: whether the
    * screen shows this answer's box ticked. */
   ticked?: boolean;
+  /** A setting of a toggle form (`readToggleForm`): its keys change the
+   * value `description` shows and leave the dialog up. */
+  toggle?: true;
   /** A row the dialog will not take (Antigravity's model outside the plan,
    * `readAntigravityPicker`): its Enter is never pressed; `description`
    * carries the dialog's own reason. */
@@ -402,7 +405,7 @@ function wrapsLabel(above: string, next: string, columns?: number): boolean {
  * with no blank between them: read as text, the spinner became the heading —
  * a new one every tick, so every repaint looked like a new step. */
 function dialogText(line: SelectLineLike): boolean {
-  return !!line.text.trim() && !busyRow(line.text);
+  return !!line.text.trim() && !sessionRow(line.text);
 }
 
 /** The dialog's heading, read upwards from its first row: past the blank the
@@ -459,7 +462,7 @@ function readContext(lines: readonly SelectLineLike[], start: number): { questio
   for (let block = 0; block < CONTEXT_BLOCKS && taken < CONTEXT_LINES; block += 1) {
     while (index >= 0 && !lines[index].text.trim()) index -= 1;
     // The spinner is the session's, not the dialog's: nothing above it is.
-    if (index >= 0 && busyRow(lines[index].text)) break;
+    if (index >= 0 && sessionRow(lines[index].text)) break;
     const top = index;
     if (block === 0) {
       while (index >= 0 && dialogText(lines[index]) && taken < CONTEXT_LINES) {
@@ -516,7 +519,7 @@ function readContext(lines: readonly SelectLineLike[], start: number): { questio
 function fencedContext(lines: readonly SelectLineLike[], question: number, context: number): number {
   if (!lines[question]?.afterRule) return context;
   for (let index = question - 1; index >= 0 && question - index <= DIALOG_LINES; index -= 1) {
-    if (busyRow(lines[index].text)) break;
+    if (sessionRow(lines[index].text)) break;
     if (lines[index].afterRule) return Math.min(index, context);
   }
   return context;
@@ -732,7 +735,7 @@ export function readSelectPrompt(
       };
     }
   }
-  return readUnnumberedPrompt(lines, first, columns);
+  return readUnnumberedPrompt(lines, first, columns) ?? readToggleForm(lines, first);
 }
 
 /** The footer of Codex's queue picker (an async question): Enter on its empty
@@ -806,6 +809,71 @@ function readUnnumberedPrompt(lines: readonly SelectLineLike[], first: number, c
   return readUnnumberedRun(lines, first, end, columns, true);
 }
 
+/** Claude Code's footer under a form of settings (2.1.33x's "Teach auto mode
+ * about your environment?"): Space changes the highlighted setting, Enter on
+ * the action row under them goes on. */
+const TOGGLE_FOOTER = /^\s*↑\s*\/?\s*↓\s+to\s+navigate\s+·\s+Space\s+to\s+toggle\b/iu;
+
+/**
+ * A form of settings Claude Code draws in place of its input box:
+ *
+ *      Teach auto mode about your environment?
+ *
+ *      Claude Code reads this project, …
+ *
+ *        How you use Claude here     Mixed
+ *        Also scan shell history     on
+ *      ❯ Also scan your other repos  off
+ *
+ *        Continue
+ *
+ *      ↑/↓ to navigate · Space to toggle · Esc to cancel
+ *
+ * Read as a list, its settings were answers and `Continue` — the one way on —
+ * was lost under the blank: a click sent Enter on a setting, and the prompt
+ * typed before it stayed behind the form. Here a row with a value is a
+ * setting the walk then Space changes (`toggle`, the value its
+ * `description`); one without is an action the walk then Enter takes. The
+ * rows, blanks between them skipped, share one label column; one is
+ * highlighted.
+ */
+function readToggleForm(lines: readonly SelectLineLike[], first: number): SelectPrompt | null {
+  let footer = lines.length - 1;
+  while (footer >= first && !lines[footer].text.trim()) footer -= 1;
+  if (footer < first || !TOGGLE_FOOTER.test(lines[footer].text)) return null;
+  const rows: number[] = [];
+  let column = -1;
+  for (let index = footer - 1; index >= first; index -= 1) {
+    const text = lines[index].text;
+    if (!text.trim()) continue;
+    const at = unnumberedLabelAt(text);
+    if (column < 0) column = at;
+    if (at !== column || lines[index].frameText) break;
+    rows.unshift(index);
+    if (rows.length > MAX_OPTIONS) return null;
+  }
+  if (rows.length < MIN_OPTIONS) return null;
+  const marks = rows.filter((index) => UNNUMBERED_MARK.test(lines[index].text));
+  if (marks.length !== 1) return null;
+  const current = rows.indexOf(marks[0]);
+  const options: SelectOption[] = rows.map((row, index) => {
+    const text = lines[row].text;
+    const rest = UNNUMBERED_MARK.exec(text)?.[1] ?? text.trimStart();
+    const [label, ...beside] = rest.split(COLUMN_SPLIT);
+    const value = beside.join(" · ").trim();
+    const walk = selectMoveKeys(current, index);
+    return {
+      index,
+      number: index + 1,
+      label: label.trim().slice(0, MAX_LABEL),
+      ...(value ? { description: value.slice(0, MAX_DESCRIPTION), toggle: true as const, keys: [...walk, " "] } : { keys: [...walk, "\r"] }),
+    };
+  });
+  if (!options.some((option) => option.toggle)) return null;
+  const start = rows[0];
+  return { options, current, title: readTitle(lines, start), start, ...readContext(lines, start) };
+}
+
 /** Where a row of an unnumbered list starts its label, past the highlight and
  * the current-value tick if it carries them: Claude Code's theme picker lines
  * `❯ ✔ Dark mode` up with `    Light mode`. */
@@ -858,7 +926,7 @@ function readUnnumberedRun(lines: readonly SelectLineLike[], first: number, end:
 
   let rule = -1;
   for (let index = start - 1; ruled && index >= 0 && start - index <= DIALOG_LINES; index -= 1) {
-    if (busyRow(lines[index].text)) break;
+    if (sessionRow(lines[index].text)) break;
     if (lines[index].afterRule) {
       rule = index;
       break;
@@ -1050,7 +1118,9 @@ export function readCodexHooksPage(lines: readonly SelectLineLike[], agentLabel?
  * the list it answered — still painted while the TUI catches up — from the
  * next step of a multi-step one, drawn in the same place. */
 export function selectSignature(prompt: SelectPrompt): string {
-  return [prompt.title ?? "", ...prompt.options.map((option) => `${option.number}. ${option.label}`)].join("\n");
+  // A toggled setting is the same row with a new value: a new step, so a card
+  // held on the answered one takes the next click.
+  return [prompt.title ?? "", ...prompt.options.map((option) => `${option.number}. ${option.label}${option.toggle ? ` = ${option.description ?? ""}` : ""}`)].join("\n");
 }
 
 /** Whether the list on screen is a slice of `step` — the same heading, and

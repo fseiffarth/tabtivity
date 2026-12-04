@@ -102,6 +102,18 @@ export function busyRow(text: string): boolean {
   return genericBusyRow(text) || cursorStopHint(text);
 }
 
+/** Claude Code's row for a finished turn (`✻ Sautéed for 2m 34s · done
+ * 15:18`). Not a busy row, but the session's too: a dialog Claude Code opens
+ * when a turn ends (2.1.33x's "Teach auto mode about your environment?") is
+ * drawn right under it, and read as the dialog's text it headed the card. */
+const CLAUDE_TURN_DONE = /^\s*[·✢✳✶✻✽*]\s+\S.*\sfor\s+\d.*\s·\s+done\b/u;
+
+/** Whether one row is the session's rather than a dialog's: a busy row
+ * (`busyRow`) or Claude Code's finished-turn row. */
+export function sessionRow(text: string): boolean {
+  return busyRow(text) || CLAUDE_TURN_DONE.test(text);
+}
+
 /** The rows `agentWork` counts by themselves, anywhere near the bottom. Not
  * Cursor's stop hint: an answer that quotes `→ … ctrl+c to stop` would keep
  * every pane busy; Cursor's own busy turn is read with its box (`cursorWork`). */
