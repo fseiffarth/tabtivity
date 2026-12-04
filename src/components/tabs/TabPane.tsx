@@ -6,6 +6,7 @@ import { EmbedPane } from "../embed/EmbedPane";
 import { FileViewerPane } from "../embed/FileViewerPane";
 import { RemotePaneHold } from "../projects/RemotePaneHold";
 import { HostSessionHold } from "./HostSessionHold";
+import { RuntimeGate } from "./RuntimeGate";
 import { TabCloseGuard } from "./TabCloseGuard";
 import { tabTerminalSpawn } from "../../lib/terminal/terminalSpawn";
 import { LoginTabPasteBar } from "../projects/CredentialPasteBar";
@@ -291,8 +292,7 @@ function TabPaneImpl({
       // The spawn inputs, mapped once (`tabTerminalSpawn`): the pane layer
       // reads the same identity to tell when a sleeping tab must wake.
       const spawn = tabTerminalSpawn(tab, scope, { terminalCwd, sandbox, tmuxSession, hostPinned, attachOnly });
-      return (
-        <PaneTabContext.Provider value={{ scope, tab }}>
+      const terminal = (
         <TerminalView
           {...spawn}
           visible={visible}
@@ -300,6 +300,15 @@ function TabPaneImpl({
           attachOnly={attachOnly}
           readerAlways={readerAlways}
         />
+      );
+      return (
+        <PaneTabContext.Provider value={{ scope, tab }}>
+        {/* A local-model tab on a saved runtime besides Ollama spawns only while that runtime is still saved. */}
+        {tab.localRuntime && !attachOnly ? (
+          <RuntimeGate runtimeId={tab.localRuntime}>{terminal}</RuntimeGate>
+        ) : (
+          terminal
+        )}
         {/* A login tab's "Type it for me" row, when its target has a saved
             credential. After the terminal in the DOM (the pane's first child
             stays its xterm host), drawn above it by `order` in the stylesheet. */}

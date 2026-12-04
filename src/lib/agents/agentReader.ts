@@ -58,13 +58,16 @@ export function localTabDriver(tab: Pick<TabEntry, "kind" | "cmd" | "localDriver
  * it: a local-model tab runs its driver through `ollama launch <driver>`, so
  * its `cmd` names no agent. Two drivers are readable there: OpenCode, found
  * by folder, and Claude Code once its tab has the key its line hands on
- * (`localSessionTail`) — a tab opened before then has none. Codex's
+ * (`localSessionTail`, or `runtimeSessionTail` on another runtime) — a tab
+ * opened before then has none. Codex's
  * transcript needs a launch id a local tab never mints. */
 export function readerAgent(tab: Pick<TabEntry, "kind" | "cmd" | "localDriver" | "localLaunch" | "sessionId">): string {
   if (tab.kind !== "local_agent") return tab.cmd;
   const driver = localTabDriver(tab);
   if (driver === "opencode") return "opencode";
-  return driver === "claude" && tab.cmd === "ollama" && tab.sessionId ? "claude" : "";
+  // `ollama launch` hands the key on behind its `--`; a Claude Code on another
+  // runtime is `claude` itself with `--session-id` (`runtimeSessionTail`).
+  return driver === "claude" && (tab.cmd === "ollama" || tab.cmd === "claude") && tab.sessionId ? "claude" : "";
 }
 
 /** The agents whose transcript is read for a tab that runs on a remote

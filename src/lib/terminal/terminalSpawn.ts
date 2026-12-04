@@ -46,6 +46,8 @@ export interface TerminalSpawnInputs {
   scheduleTargetId?: string;
   relaunchSeq?: number;
   zoomable?: boolean;
+  /** The saved runtime other than Ollama a local-model tab runs on (`TabEntry.localRuntime`). */
+  localRuntime?: string | null;
 }
 
 /**
@@ -78,6 +80,7 @@ export function terminalSpawnKey(p: TerminalSpawnInputs): string {
     p.scheduleTargetId ?? null,
     p.relaunchSeq ?? 0,
     !!p.zoomable,
+    p.localRuntime ?? null,
   ]);
 }
 
@@ -140,5 +143,6 @@ export function tabTerminalSpawn(
     promptTargetId: assistant ? assistantPromptTarget(tab.key) : undefined,
     relaunchSeq: tab.relaunchSeq ?? 0,
     zoomable: tab.kind === "agent" || tab.kind === "local_agent",
+    localRuntime: tab.kind === "local_agent" ? (tab.localRuntime ?? null) : null,
   };
 }

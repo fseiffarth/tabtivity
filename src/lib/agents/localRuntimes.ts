@@ -141,6 +141,13 @@ const KNOWN_ERROR_CODES = new Set([
   "local_runtime_model_required",
   "local_runtime_not_settled",
   "local_runtime_load_failed",
+  "local_runtime_driver_not_offered",
+  "local_runtime_driver_not_wired",
+  "local_runtime_api_missing",
+  "local_runtime_launch_refused",
+  "local_runtime_not_here",
+  "local_runtime_invalid_model",
+  "local_runtime_model_lacks_tools",
   "not_running",
 ]);
 
@@ -168,6 +175,33 @@ const KNOWN_WHY = new Set([
 /** The i18n key wording an Unsupported reason code, or null for an unknown one. */
 export function whyKey(code: string): TranslationKey | null {
   return KNOWN_WHY.has(code) ? (`localRuntime.why.${code}` as TranslationKey) : null;
+}
+
+/** The reason codes of a driver row that is not offered on a runtime
+ *  (`LocalDriverInfo.reason`); a runtime's own error and unsupported codes are
+ *  worded by `errorKey` and `whyKey`. */
+const KNOWN_DRIVER_WHY = new Set([
+  "not_offered_on_runtime",
+  "not_wired_yet",
+  "not_installed",
+  "model_lacks_tools",
+  "needs_chat_api",
+  "needs_responses_api",
+  "needs_messages_api",
+]);
+
+/** The i18n key wording why a driver row is withheld on a runtime, or null for a code this build does not know. */
+export function driverReasonKey(code: string): TranslationKey | null {
+  if (KNOWN_DRIVER_WHY.has(code)) return `localRuntime.open.why.${code}` as TranslationKey;
+  if (KNOWN_ERROR_CODES.has(code)) return `localRuntime.err.${code}` as TranslationKey;
+  return whyKey(code);
+}
+
+/** The runtime-scoped entry of `root_excluded_models` for `model` on runtime `id`
+ *  (`<runtimeId>/<model>`): Ollama's own entries are bare model names, so the
+ *  two never collide and the persisted list round-trips. */
+export function rootExcludedEntry(runtimeId: string, model: string): string {
+  return `${runtimeId}/${model}`;
 }
 
 /** The known value of an answer, or null when the runtime cannot say. */

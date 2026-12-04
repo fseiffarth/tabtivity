@@ -5,6 +5,7 @@ import { errorKey, kindLabelKey, knownOf, runtimeErrorCode, runtimeErrorDetail, 
 import { useLocalRuntimesStore } from "../../stores/localRuntimes";
 import { UntestedTag } from "../common/UntestedTag";
 import { useRuntimeLoadControls } from "./RuntimeLoadControls";
+import { useRuntimeOpenWith } from "./RuntimeOpenWith";
 import { useDialogs } from "../common/PromptDialogs";
 import {
   NotVerifiedLocal,
@@ -43,11 +44,12 @@ export function RuntimePanel({
   const { confirmAction, dialogs } = useDialogs();
   const remove = useLocalRuntimesStore((s) => s.remove);
   const snap = useRuntimeSnapshot(runtime, active, true);
-  const actions = useRuntimeLoadControls(runtime, snap, "panel", renderActions);
+  const label = runtimeLabel(runtime, t);
+  const openWith = useRuntimeOpenWith(runtime, snap, "panel", label, renderActions);
+  const actions = useRuntimeLoadControls(runtime, snap, "panel", openWith);
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
 
-  const label = runtimeLabel(runtime, t);
   const kindKey = kindLabelKey(runtime.kind);
   const engine = knownOf(snap.probe?.engine);
   const engineWhy = snap.probe?.engine.state === "unsupported" ? snap.probe.engine.value : null;

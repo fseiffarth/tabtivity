@@ -15,6 +15,7 @@ import {
 } from "../../lib/agents/localRuntimes";
 import { UntestedTag } from "../common/UntestedTag";
 import { useRuntimeLoadControls } from "./RuntimeLoadControls";
+import { useRuntimeOpenWith } from "./RuntimeOpenWith";
 
 /**
  * The model rows of a saved local-model runtime besides Ollama
@@ -24,8 +25,8 @@ import { useRuntimeLoadControls } from "./RuntimeLoadControls";
  *
  * A row shows the model and what the listing says about it. The per-row verbs
  * go in `renderActions`, called with the model and its residency: Load / Unload
- * are put there by the block and the panel (`useRuntimeLoadControls`), "Open
- * with …" is a later step's, so both surfaces get each in one place.
+ * (`useRuntimeLoadControls`) and "Open with …" (`useRuntimeOpenWith`) are put
+ * there by the block and the panel, so both surfaces get each in one place.
  */
 
 type TFn = (key: TranslationKey, params?: Record<string, string | number>) => string;
@@ -287,8 +288,9 @@ export function RuntimeModelsBlock({
 }) {
   const t = useT();
   const snap = useRuntimeSnapshot(runtime, active, false);
-  const actions = useRuntimeLoadControls(runtime, snap, "menu", renderActions);
   const label = runtimeLabel(runtime, t);
+  const openWith = useRuntimeOpenWith(runtime, snap, "menu", label, renderActions);
+  const actions = useRuntimeLoadControls(runtime, snap, "menu", openWith);
   const sentence = phaseSentence(snap, runtime, t);
   return (
     <div className="local-model-provider" data-runtime={runtime.id}>
