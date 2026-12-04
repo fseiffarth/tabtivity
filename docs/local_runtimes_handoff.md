@@ -919,9 +919,9 @@ the cloud.
 
 ## D — install / start / download
 
-**Commits:** `e16ae5575` Local runtimes D: install, start and download (Phase 4) and `3f0ec18fa` its handoff notes (shas after the rebase onto `develop`); then the install-fence rework (see "Rework" below): @@REWORK_SHA@@.
+**Commits:** `e16ae5575` Local runtimes D: install, start and download (Phase 4) and `3f0ec18fa` its handoff notes (shas after the rebase onto `develop`); then the install-fence rework (see "Rework" below): `e0bbe7ff4`.
 
-**Gate result of the rework:** @@GATES@@
+**Gate result of the rework:** `scripts/gates-job.sh` after the last edit: brand, whitespace, lint-fe, clippy, clippy-dlib, clippy-dmn, build, vitest (1024 files, 10453 tests), `cargo test -p tabtivity -p app-serverd` and the daemon-build test all PASS. By hand afterwards: lib 6909 passed (23 ignored) + 144 + 41 + 1, daemon lib 6700 passed + 1; `local_runtime` filter 130. The rebase broke nothing (`cargo check --all-targets` and `npm run build` were clean before editing). Not run live.
 
 ## Rework: install-fence rule (2026-12-04)
 
