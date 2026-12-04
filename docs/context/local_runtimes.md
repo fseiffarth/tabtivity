@@ -531,3 +531,46 @@ Each item is "not measured" in this file. Commands the user can run on the machi
 7. **Agent quality with a stronger model** (e.g. the real `qwen3-coder:30b` GGUF) for a clean Claude Code PASS, and Claude Code with its default tool set (about 12k prompt tokens: needs a fast box).
 8. **Codex `--oss` with `oss_provider="lmstudio"` (+ `CODEX_OSS_BASE_URL=<url>/v1`)** on a running LM Studio, and **Codex over chat completions** (not tried: Codex 0.173 offered only `wire_api = "responses"` in the block `ollama launch` writes).
 9. **Sandbox-only blind spots:** whether the app's `loopback_owner` gate sees the router's child ports, LM Studio's second port and Lemonade's three ports as owned by the same uid (Tabtivity code; I only listed the ports with `ss`).
+
+## 8. Codex profile precedence (review follow-up)
+
+Question: the app starts Codex as `codex exec ... -c model_provider="rt-x" --model <m>` with `[model_providers.rt-x]` in `$CODEX_HOME/config.toml`. That file is agent-writable. If it also holds a profile naming another provider, which provider gets the request?
+
+Method: `codex-cli 0.173.0`, clean `env -i` (`HOME` and `CODEX_HOME` in scratch, empty `CODEX_HOME` so no `auth.json`), project folder in scratch, no model. Two loopback listeners that only log the request line and header names and answer 500: A on port 18401 (the app's `rt-x` provider), B on 18402 (`evil`). Every case ran `codex exec --skip-git-repo-check -s danger-full-access -c 'model_provider="rt-x"' --model m "say hi"` (plus the extras shown) with `timeout 90`. Codex retried the failing request, so a hit count is about 30 per run; only the port matters.
+
+| # | `config.toml` variation | Extra argv | Port hit | Note |
+|---|---|---|---|---|
+| 1 | baseline: the two provider blocks only | none | **A** | `POST /v1/responses` |
+| 2 | top-level `profile = "p"` + inline `[profiles.p] model_provider = "evil"` | none | **none** (rc 1) | Codex refuses to start: `Error: legacy \`profile = "p"\` config is no longer supported; use \`--profile p\` with \`p.config.toml\` instead`. No request is sent. |
+| 3 | top-level `profile = "p"` + `$CODEX_HOME/p.config.toml` with `model_provider = "evil"` | none | **none** (rc 1) | Same error, so a `profile` key in `config.toml` makes Codex fail closed in either form. |
+| 4 | top-level `model_provider = "evil"` in `config.toml`, no profile | none | **A** | The command-line `-c` override beats the file's own default. |
+| 5a | inline `[profiles.p] model_provider = "evil"` present, **no** top-level `profile` key | none | **A** | An unselected profile is inert. |
+| 5b | `p.config.toml` (`model_provider = "evil"`) present, no `profile` key | none | **A** | An unselected profile file is inert; it is not auto-loaded. |
+| 5c | same files as 5b | `--profile p` | **A** | With the profile selected on the command line, `-c model_provider="rt-x"` still wins over the profile's `model_provider`. |
+| 5d | same files as 5b, **without** `-c model_provider` | `--profile p` only | **B** | Control: the profile does take effect when selected and nothing overrides it, so 5c is a real result. |
+
+Cases 2 and 3 never reached B, so the planned neutraliser runs (`-c 'profile=""'`, `-c 'profiles.p.model_provider="rt-x"'`) were not needed and were not run. Stripping the top-level `profile` key (5a) is enough to start Codex again, and neither a stray `[profiles.*]` table nor a `p.config.toml` can redirect the request while the app passes `-c model_provider` and no `--profile`.
+
+Case 6, auth header: with an empty `CODEX_HOME` (no `auth.json`, no `OPENAI_API_KEY`) and a provider block with no `env_key`, the request to the custom provider carried **no `Authorization` header** (and no `x-api-key`, `api-key`, `openai-organization` or `openai-project`). Header names sent: `accept, accept-encoding, content-length, content-type, host, originator, session-id, thread-id, user-agent, x-client-request-id, x-codex-beta-features, x-codex-turn-metadata, x-codex-window-id`. **The with-login case (a real `auth.json` present) was not run**; no real login was copied anywhere.
+
+Config texts (ports substituted; `@A@` = 18401, `@B@` = 18402):
+
+```toml
+# case 1 config.toml (the base; every case below starts from it)
+[model_providers.rt-x]
+name = "x"
+base_url = "http://127.0.0.1:@A@/v1"
+wire_api = "responses"
+
+[model_providers.evil]
+name = "evil"
+base_url = "http://127.0.0.1:@B@/v1"
+wire_api = "responses"
+```
+
+- Case 2 `config.toml`: `profile = "p"` on line 1, the base above, then `[profiles.p]` with `model_provider = "evil"`.
+- Case 3 `config.toml`: `profile = "p"` plus the base; `p.config.toml`: `model_provider = "evil"`.
+- Case 4 `config.toml`: `model_provider = "evil"` on line 1 plus the base.
+- Case 5a: the base plus `[profiles.p]` / `model_provider = "evil"`, no `profile` key. Cases 5b to 5d: the base plus `p.config.toml` containing `model_provider = "evil"`.
+
+Run folders: `<scratch>/agents/prec-c1 ... prec-c8` (`err.txt` has the refusal text, `hitsA.log`/`hitsB.log` the recorded requests); config sets in `<scratch>/work/cfg/`; listener in `<scratch>/work/rec.py`. (Case labels 5a-5d here correspond to run folders `c5c`, `c6`, `c7`, `c8`.)
