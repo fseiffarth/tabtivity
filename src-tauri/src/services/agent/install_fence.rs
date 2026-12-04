@@ -287,8 +287,10 @@ pub(crate) fn launcher(
     argv: Vec<String>,
 ) -> (String, Vec<String>) {
     use crate::services::agent_fence as fence;
-    // No secret to map here: the step is the scope's or none.
-    let step = fence::launcher_step(scope_helper, false, crate::services::fence_scope::running_binary);
+    // No secret to map here: the step is the scope's or none, so the
+    // running-binary callback is never called. Not `fence_scope::running_binary`:
+    // that module is Linux-only and this also builds in macOS tests.
+    let step = fence::launcher_step(scope_helper, false, String::new);
     fence::seccomp_launcher(bwrap, step.as_ref().map(|(helper, mode)| (helper.as_str(), *mode)), filter, argv)
 }
 
