@@ -95,6 +95,70 @@ describe("Mobile project screen — the ＋ in a Local models only project", () 
   });
 });
 
+describe("Mobile project screen — the ＋ on a saved local runtime", () => {
+  const GROUP = {
+    id: "rt-abcd1234", label: "Studio", kind: "lmstudio", model: "qwen3-4b", ready: true,
+    agents: [
+      { id: "A1", label: "OpenCode", caution: false },
+      { id: "A2", label: "Claude Code", caution: true },
+      { id: "A3", label: "Codex", caution: true, why: "needs_responses_api" },
+      { id: "A4", label: "Pi", caution: false, why: "unavailable" },
+    ],
+  };
+  const serveRuntimes = (groups: unknown[], project: Record<string, unknown> = {}) =>
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => Promise.resolve(new Response(
+      init?.method === "POST"
+        ? JSON.stringify({ tab: NEW_TAB })
+        : JSON.stringify(String(url).includes("launch-options")
+          ? { worktrees: [], cloud: [], sign_in: [], local_runtimes: groups }
+          : { ...DETAIL, project: { ...DETAIL.project, ...project } }),
+      { status: 200 },
+    )));
+  const open = async () => {
+    render(<Project id="p" back={() => {}} terminal={() => {}} />);
+    await screen.findByText("claude 1");
+    fireEvent.contextMenu(screen.getByRole("button", { name: "New tab" }));
+    return screen.findByRole("dialog", { name: "New tab" });
+  };
+
+  it("lists a group under the runtime's name and model, with a disabled button and the reason for each agent that cannot start", async () => {
+    serveRuntimes([GROUP]);
+    const sheet = await open();
+    const group = await within(sheet).findByRole("group", { name: "Studio · qwen3-4b" });
+    expect(within(group).getByRole("button", { name: "OpenCode" })).toBeTruthy();
+    expect((within(group).getByRole("button", { name: "Codex" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(group.textContent).toContain("Codex: This runtime does not serve the Responses API Codex needs.");
+    expect(group.textContent).toContain("Pi: Pi can\u2019t start on this runtime right now.");
+    expect(group.textContent).toContain("Claude Code");
+    expect(group.textContent).toContain("wrap every turn in a large prompt");
+  });
+
+  it("creates the agent with the runtime's id beside the opaque agent id", async () => {
+    serveRuntimes([GROUP]);
+    const sheet = await open();
+    fireEvent.click(await within(sheet).findByRole("button", { name: "OpenCode" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === "POST")).toBe(true));
+    const post = fetchMock.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === "POST");
+    expect(JSON.parse(String((post?.[1] as RequestInit).body))).toMatchObject({ kind: "agent", local: "A1", local_runtime: "rt-abcd1234" });
+  });
+
+  it("says a model that is not in memory loads first, and marks the generic kind as not verified local", async () => {
+    serveRuntimes([{ ...GROUP, kind: "openai_compat", ready: false }]);
+    const sheet = await open();
+    const group = await within(sheet).findByRole("group", { name: "Studio · qwen3-4b" });
+    expect(group.textContent).toContain("qwen3-4b isn\u2019t in memory yet.");
+    expect(group.textContent).toContain("not verified local");
+  });
+
+  it("shows a Local models only project the runtime, disabled with the reason, and no agents", async () => {
+    serveRuntimes([{ id: "rt-abcd1234", label: "Studio", kind: "lmstudio", blocked: "locked", model: "", ready: true, agents: [] }], { local_models_only: true });
+    const sheet = await open();
+    const group = await within(sheet).findByRole("group", { name: "Studio" });
+    expect(group.textContent).toContain("This project is Local models only");
+    expect(within(group).queryByRole("button")).toBeNull();
+  });
+});
+
 describe("Mobile project screen — the ＋", () => {
   it("keeps the creating buttons out of the page until the header's ＋ asks for them", async () => {
     serve(DETAIL);

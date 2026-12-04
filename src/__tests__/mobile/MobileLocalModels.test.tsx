@@ -28,6 +28,17 @@ const FORBIDDEN = [
   "clear_pending_ollama_pull",
   "delete_partial_blob",
   "load_ollama_model",
+  // The saved runtimes: the phone may list, load and unload — nothing else.
+  "pull_runtime_model",
+  "delete_runtime_model",
+  "start_local_runtime",
+  "stop_local_runtime",
+  "add_local_runtime",
+  "remove_local_runtime",
+  "probe_local_runtime",
+  "probe_local_runtime_url",
+  "local_runtime_install_offer",
+  "local_runtime_process",
 ];
 
 type Row = Record<string, unknown>;
@@ -53,6 +64,11 @@ let kind: string | Error;
 let installed: boolean;
 let loadAnswer: (model: string) => Promise<string>;
 let startPromise: () => Promise<void>;
+/** The saved runtimes the fake backend answers `list_local_runtimes` with; none by default. */
+let runtimes: Row[];
+let runtimeModels: Record<string, () => Promise<unknown>>;
+let runtimeLoad: (id: string, model: string) => Promise<unknown>;
+let runtimeUnload: (id: string, model: string) => Promise<unknown>;
 
 async function ask(request: Record<string, unknown>) {
   const listener = vi.mocked(listen).mock.calls.find(([name]) => name === NAMES.mobileDesktopEvent);
@@ -86,6 +102,10 @@ describe("Mobile bridge — local models", () => {
     installed = true;
     loadAnswer = (model) => Promise.resolve(model);
     startPromise = () => Promise.resolve();
+    runtimes = [];
+    runtimeModels = {};
+    runtimeLoad = () => Promise.resolve({ state: "known", value: null });
+    runtimeUnload = () => Promise.resolve({ state: "known", value: null });
     vi.mocked(invoke).mockImplementation((command: string, args?: unknown) => {
       log.push(command);
       switch (command) {
@@ -101,6 +121,14 @@ describe("Mobile bridge — local models", () => {
           return Promise.resolve();
         case "ensure_ollama_running_unattended":
           return startPromise();
+        case "list_local_runtimes":
+          return Promise.resolve(runtimes);
+        case "list_runtime_models":
+          return (runtimeModels[(args as { id: string }).id] ?? (() => Promise.reject("local_runtime_unknown")))();
+        case "load_runtime_model":
+          return runtimeLoad((args as { id: string }).id, (args as { model: string }).model);
+        case "unload_runtime_model":
+          return runtimeUnload((args as { id: string }).id, (args as { model: string }).model);
         default:
           return Promise.resolve(undefined);
       }
@@ -323,6 +351,8 @@ describe("Mobile bridge — local models", () => {
       "list_ollama_models_detailed", "ollama_server_kind", "ollama_is_installed",
       "load_installed_ollama_model", "stop_ollama_model", "ensure_ollama_running_unattended",
       "mobile_desktop_respond",
+      // The saved runtimes' list and its two actions.
+      "list_local_runtimes", "list_runtime_models", "load_runtime_model", "unload_runtime_model",
     ]);
     // The host's own mount-time calls are not ours; everything from the
     // local-model paths is in the set, and nothing forbidden ever appears.
@@ -336,6 +366,171 @@ describe("Mobile bridge — local models", () => {
     await list();
     await mutate({ type: "start" });
     for (const command of log.slice(mark)) expect([command, allowed.has(command)]).toEqual([command, true]);
+  });
+
+
+  describe("saved runtimes besides Ollama", () => {
+    const known = <T,>(value: T) => ({ state: "known", value });
+    const saved = (id: string, extra: Row = {}): Row => ({
+      id, kind: "lmstudio", label: "Studio", baseUrl: "http://127.0.0.1:1234", listenerUid: 4242,
+      remote: false, status: "ok", problem: null, ...extra,
+    });
+    const lmstudio = () => Promise.resolve({
+      models: known([
+        { id: "qwen3-4b", size: 2_500_000_000, contextLength: 32768 },
+        { id: "zeta", size: null, contextLength: null },
+        { id: "has space", size: 1, contextLength: 1 },
+        { id: "../escape", size: 1, contextLength: 1 },
+      ]),
+      resident: known(["qwen3-4b"]),
+      load: known(null),
+      removable: known([]),
+    });
+
+    it("lists a runtime by id, name, kind, state and model ids, and never its address", async () => {
+      runtimes = [saved("rt-abcd1234")];
+      runtimeModels["rt-abcd1234"] = lmstudio;
+      const response = await list();
+      expect(response.runtimes).toEqual([{
+        id: "rt-abcd1234", label: "Studio", kind: "lmstudio", state: "running", can_load: true,
+        models: [
+          { name: "qwen3-4b", size: 2_500_000_000, context_length: 32768, state: "loaded" },
+          { name: "zeta", state: "idle" },
+        ],
+      }]);
+      const text = JSON.stringify(response);
+      for (const leak of ["127.0.0.1", ":1234", "4242", "baseUrl", "listener", "escape", "has space"]) expect(text).not.toContain(leak);
+    });
+
+    it("leaves the key out when none is saved, so Ollama's answer stays as it was", async () => {
+      expect(await list()).not.toHaveProperty("runtimes");
+    });
+
+    it("keeps a runtime that is down, refused or unusable in the list, with a code", async () => {
+      runtimes = [
+        saved("rt-down0001", { kind: "llama_server", label: null }),
+        saved("rt-refu0001"),
+        saved("rt-text0001"),
+        saved("rt-kind0001", { kind: "future", status: "unsupported_kind", baseUrl: null, problem: "local_runtime_unsupported_kind: future" }),
+        saved("not-an-id"),
+      ];
+      runtimeModels["rt-down0001"] = () => Promise.reject("not_running");
+      runtimeModels["rt-refu0001"] = () => Promise.reject("local_runtime_listener_refused: uid 1000 owns port 1234");
+      runtimeModels["rt-text0001"] = () => Promise.reject("HTTP 500: SECRET-DETAIL");
+      const rows = (await list()).runtimes as Row[];
+      expect(rows.map((row) => [row.id, row.state, row.kind])).toEqual([
+        ["rt-down0001", "down", "llama_server"],
+        ["rt-refu0001", "refused", "lmstudio"],
+        ["rt-text0001", "unavailable", "lmstudio"],
+        ["rt-kind0001", "unavailable", "other"],
+      ]);
+      expect(rows[0]).toMatchObject({ label: "", models: [], can_load: false });
+      expect(JSON.stringify(rows)).not.toContain("SECRET-DETAIL");
+      expect(JSON.stringify(rows)).not.toContain("uid 1000");
+      // A runtime of a kind this build does not know is never dialled.
+      expect(vi.mocked(invoke).mock.calls.filter(([c, a]) => c === "list_runtime_models" && (a as { id: string }).id === "rt-kind0001")).toEqual([]);
+    });
+
+    it("says why a runtime that is up cannot load", async () => {
+      runtimes = [saved("rt-abcd1234", { kind: "llama_server" })];
+      runtimeModels["rt-abcd1234"] = () => Promise.resolve({
+        models: known([{ id: "m", size: null, contextLength: null }]),
+        resident: { state: "unsupported", value: "not_router" },
+        load: { state: "unsupported", value: "not_router" },
+        removable: known([]),
+      });
+      const row = ((await list()).runtimes as Row[])[0];
+      expect(row).toMatchObject({ can_load: false, load_why: "not_router", models: [{ name: "m", state: "unknown" }] });
+      expect(await mutate({ type: "runtime_load", runtime: "rt-abcd1234", model: "m" })).toMatchObject({ code: "runtime_unsupported" });
+      expect(vi.mocked(invoke)).not.toHaveBeenCalledWith("load_runtime_model", expect.anything());
+    });
+
+    it("loads without waiting for the runtime and shows the model loading until it is in memory", async () => {
+      runtimes = [saved("rt-abcd1234")];
+      let resident: string[] = [];
+      runtimeModels["rt-abcd1234"] = () => Promise.resolve({
+        models: known([{ id: "zeta", size: null, contextLength: null }]), resident: known(resident), load: known(null), removable: known([]),
+      });
+      let done!: () => void;
+      runtimeLoad = () => new Promise((resolve) => { done = () => { resident = ["zeta"]; resolve(known(null)); }; });
+      const mark = log.length;
+      const response = await mutate({ type: "runtime_load", runtime: "rt-abcd1234", model: "zeta" });
+      expect(vi.mocked(invoke)).toHaveBeenCalledWith("load_runtime_model", { id: "rt-abcd1234", model: "zeta" });
+      expect((response.runtimes as Row[])[0]).toMatchObject({ models: [{ name: "zeta", state: "loading" }] });
+      // A second load while it runs does not start another.
+      await mutate({ type: "runtime_load", runtime: "rt-abcd1234", model: "zeta" });
+      expect(invokedSince(mark).filter((c) => c === "load_runtime_model")).toHaveLength(1);
+      expect(await mutate({ type: "runtime_unload", runtime: "rt-abcd1234", model: "zeta" })).toMatchObject({ code: "model_loading" });
+      done();
+      await vi.waitFor(async () => expect(((await list()).runtimes as Row[])[0]).toMatchObject({ models: [{ state: "loaded" }] }));
+    });
+
+    it("marks a load that ended without the model in memory as failed", async () => {
+      runtimes = [saved("rt-abcd1234")];
+      runtimeModels["rt-abcd1234"] = () => Promise.resolve({
+        models: known([{ id: "zeta", size: null, contextLength: null }]), resident: known([]), load: known(null), removable: known([]),
+      });
+      runtimeLoad = () => Promise.reject("local_runtime_not_settled: SECRET-DETAIL");
+      await mutate({ type: "runtime_load", runtime: "rt-abcd1234", model: "zeta" });
+      await vi.waitFor(async () => {
+        const body = await list();
+        expect((body.runtimes as Row[])[0]).toMatchObject({ models: [{ state: "failed" }] });
+        expect(JSON.stringify(body)).not.toContain("SECRET-DETAIL");
+      });
+    });
+
+    it("unloads a resident model and does nothing for one that is not in memory", async () => {
+      runtimes = [saved("rt-abcd1234")];
+      runtimeModels["rt-abcd1234"] = lmstudio;
+      const response = await mutate({ type: "runtime_unload", runtime: "rt-abcd1234", model: "qwen3-4b" });
+      expect(vi.mocked(invoke)).toHaveBeenCalledWith("unload_runtime_model", { id: "rt-abcd1234", model: "qwen3-4b" });
+      expect(response.status).toBe("local_models");
+      vi.mocked(invoke).mockClear();
+      expect(await mutate({ type: "runtime_unload", runtime: "rt-abcd1234", model: "zeta" })).toMatchObject({ status: "local_models" });
+      expect(vi.mocked(invoke)).not.toHaveBeenCalledWith("unload_runtime_model", expect.anything());
+    });
+
+    it("refuses an unknown or malformed runtime id, a model it does not list and a bad model reference, calling nothing", async () => {
+      runtimes = [saved("rt-abcd1234")];
+      runtimeModels["rt-abcd1234"] = lmstudio;
+      const mark = log.length;
+      for (const runtime of ["rt-gone0001", "http://127.0.0.1:1234", "ollama", "rt-", "RT-ABCD1234", "../rt-abcd1234"]) {
+        expect(await mutate({ type: "runtime_load", runtime, model: "qwen3-4b" })).toMatchObject({ status: "error", code: "runtime_not_found" });
+      }
+      expect(await mutate({ type: "runtime_load", runtime: "rt-abcd1234", model: "not-listed" })).toMatchObject({ code: "model_not_installed" });
+      for (const model of ["../escape", "/etc/passwd", "has space", "", "a".repeat(201)]) {
+        expect(await mutate({ type: "runtime_load", runtime: "rt-abcd1234", model })).toMatchObject({ code: "model_not_installed" });
+      }
+      expect(invokedSince(mark)).not.toContain("load_runtime_model");
+      expect(invokedSince(mark)).not.toContain("unload_runtime_model");
+    });
+
+    it("passes a runtime's refusal on as a fixed code, never its text", async () => {
+      runtimes = [saved("rt-abcd1234")];
+      runtimeModels["rt-abcd1234"] = lmstudio;
+      const cases: [string, string][] = [
+        ["not_running", "runtime_not_running"],
+        ["local_runtime_listener_refused: uid 1000 owns 127.0.0.1:1234", "runtime_refused"],
+        ["local_runtime_unknown", "runtime_not_found"],
+        ["HTTP 500 at http://127.0.0.1:1234/api/v0/models/unload: SECRET-DETAIL", "runtime_failed"],
+      ];
+      for (const [error, code] of cases) {
+        runtimeUnload = () => Promise.reject(error);
+        const response = await mutate({ type: "runtime_unload", runtime: "rt-abcd1234", model: "qwen3-4b" });
+        expect(response).toEqual({ status: "error", code, message: expect.any(String) });
+        const text = JSON.stringify(response);
+        expect(text).not.toContain("SECRET-DETAIL");
+        expect(text).not.toContain("127.0.0.1");
+        expect(text).not.toContain("uid 1000");
+      }
+    });
+
+    it("refuses a runtime action while the switch is off", async () => {
+      setHost({ enabled: true, local_models: false });
+      const mark = log.length;
+      expect(await mutate({ type: "runtime_load", runtime: "rt-abcd1234", model: "m" })).toMatchObject({ code: "local_models_disabled" });
+      expect(invokedSince(mark)).toEqual([]);
+    });
   });
 
   it("queues phone mutations in a domain of their own, and reads in none", () => {

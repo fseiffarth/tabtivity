@@ -69,6 +69,9 @@ export interface SignInRow { agent_id: string; signed_in?: boolean; account?: st
  * frontier models, which a local model may answer badly. */
 export interface LocalAgentRow { id: string; label: string; caution: boolean }
 export interface LocalLaunchRow { model: string; ready: boolean; agents: LocalAgentRow[] }
+/** A saved runtime besides Ollama in the ＋ sheet: its `rt-…` id and name, the model its agents drive, and the agents; `why` is the code of why one cannot start here, `blocked` says the project takes no other runtime. */
+export interface LocalRuntimeAgentRow { id: string; label: string; caution: boolean; why?: string }
+export interface LocalRuntimeLaunchRow { id: string; label: string; kind: string; blocked?: "locked"; model: string; ready: boolean; agents: LocalRuntimeAgentRow[] }
 /** One way to start a chat of the assistant scope, under an opaque id the host
  * derived: a CLI, and for a local one the Ollama model it drives. `ready` false
  * is a CLI that is not signed in; `default` the desktop's own preselection. */
@@ -83,7 +86,7 @@ export interface ApiKeyLaunchRow { agent_id: string; budget_reached?: boolean }
  * `connected`: the desktop holds a connection to it now — the only way the
  * agent can start there, since the phone never dials a host itself. */
 export interface HostMachineRow { id: string; label: string; primary: boolean; connected: boolean }
-export interface LaunchOptions { worktrees: WorktreeRow[]; cloud: CloudLaunchRow[]; sign_in: SignInRow[]; local?: LocalLaunchRow; assistant?: AssistantLaunchOptions; api_key?: ApiKeyLaunchRow[]; hosts?: HostMachineRow[]; /** False for a project with nothing on the desktop (remote-only): an agent starts on one of `hosts` or not at all. Absent (an older desktop) is true. */ here?: boolean }
+export interface LaunchOptions { worktrees: WorktreeRow[]; cloud: CloudLaunchRow[]; sign_in: SignInRow[]; local?: LocalLaunchRow; local_runtimes?: LocalRuntimeLaunchRow[]; assistant?: AssistantLaunchOptions; api_key?: ApiKeyLaunchRow[]; hosts?: HostMachineRow[]; /** False for a project with nothing on the desktop (remote-only): an agent starts on one of `hosts` or not at all. Absent (an older desktop) is true. */ here?: boolean }
 
 /** `GET /api/v1/projects/{id}/launch-options` — asked when the ＋ sheet opens.
  * A desktop that predates the route answers 404; that reads as "project folder
@@ -91,7 +94,7 @@ export interface LaunchOptions { worktrees: WorktreeRow[]; cloud: CloudLaunchRow
 export async function getLaunchOptions(projectId: string, signal?: AbortSignal): Promise<LaunchOptions> {
   try {
     const body = await api<Partial<LaunchOptions>>(`/api/v1/projects/${encodeURIComponent(projectId)}/launch-options`, { signal });
-    return { worktrees: body.worktrees ?? [], cloud: body.cloud ?? [], sign_in: body.sign_in ?? [], ...(body.local?.agents?.length ? { local: body.local } : {}), ...(body.assistant && Array.isArray(body.assistant.launches) ? { assistant: body.assistant } : {}), ...(Array.isArray(body.api_key) && body.api_key.length ? { api_key: body.api_key } : {}), ...(Array.isArray(body.hosts) && body.hosts.length ? { hosts: body.hosts } : {}), ...(body.here === false ? { here: false } : {}) };
+    return { worktrees: body.worktrees ?? [], cloud: body.cloud ?? [], sign_in: body.sign_in ?? [], ...(body.local?.agents?.length ? { local: body.local } : {}), ...(Array.isArray(body.local_runtimes) && body.local_runtimes.length ? { local_runtimes: body.local_runtimes } : {}), ...(body.assistant && Array.isArray(body.assistant.launches) ? { assistant: body.assistant } : {}), ...(Array.isArray(body.api_key) && body.api_key.length ? { api_key: body.api_key } : {}), ...(Array.isArray(body.hosts) && body.hosts.length ? { hosts: body.hosts } : {}), ...(body.here === false ? { here: false } : {}) };
   } catch (reason) {
     if (reason instanceof ApiError && reason.status === 404) return { worktrees: [], cloud: [], sign_in: [] };
     throw reason;
@@ -2181,11 +2184,57 @@ export interface LocalModelList {
   can_start: boolean;
   start_failed: boolean;
   models: LocalModelRow[];
+  /** The desktop's saved runtimes besides Ollama; absent when it has none. */
+  runtimes?: LocalRuntimeRow[];
 }
+export type LocalRuntimeState = "running" | "down" | "refused" | "unavailable";
+/** `unknown`: the runtime does not say what is in memory. */
+export type LocalRuntimeModelState = "unknown" | "idle" | "loading" | "loaded" | "failed";
+export interface LocalRuntimeModelRow { name: string; size?: number; context_length?: number; state: LocalRuntimeModelState }
+/** A runtime by its `rt-…` id and name (empty: name its kind), with its kind and state as codes. `can_load` / `load_why`: whether Load and Unload work, and why not. */
+export interface LocalRuntimeRow { id: string; label: string; kind: string; state: LocalRuntimeState; can_load: boolean; load_why?: string; models: LocalRuntimeModelRow[] }
 export type LocalModelAction = "load" | "unload" | "start";
 
 const LOCAL_MODEL_SERVERS: readonly string[] = ["running", "starting", "stopped", "unreachable", "not_installed"];
 const LOCAL_MODEL_STATES: readonly string[] = ["idle", "loading", "loaded", "failed"];
+const LOCAL_RUNTIME_STATES: readonly string[] = ["running", "down", "refused", "unavailable"];
+const LOCAL_RUNTIME_MODEL_STATES: readonly string[] = ["unknown", "idle", "loading", "loaded", "failed"];
+
+/** The runtimes of a list answer, rebuilt field by field; a malformed entry is dropped. */
+function normalizeRuntimes(value: unknown): LocalRuntimeRow[] {
+  if (!Array.isArray(value)) return [];
+  const rows: LocalRuntimeRow[] = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object") continue;
+    const raw = entry as Record<string, unknown>;
+    if (typeof raw.id !== "string" || !/^rt-[a-z0-9]{4,32}$/.test(raw.id)) continue;
+    const state = (LOCAL_RUNTIME_STATES.includes(raw.state as string) ? raw.state : "unavailable") as LocalRuntimeState;
+    const models: LocalRuntimeModelRow[] = [];
+    for (const model of Array.isArray(raw.models) ? raw.models : []) {
+      const row = (model ?? {}) as Record<string, unknown>;
+      if (typeof row.name !== "string" || !row.name) continue;
+      const size = finiteNumber(row.size);
+      const context = finiteNumber(row.context_length);
+      models.push({
+        name: row.name,
+        ...(size ? { size } : {}),
+        ...(context ? { context_length: context } : {}),
+        state: (LOCAL_RUNTIME_MODEL_STATES.includes(row.state as string) ? row.state : "unknown") as LocalRuntimeModelState,
+      });
+    }
+    const canLoad = state === "running" && raw.can_load === true;
+    rows.push({
+      id: raw.id,
+      label: typeof raw.label === "string" ? raw.label : "",
+      kind: typeof raw.kind === "string" ? raw.kind : "other",
+      state,
+      can_load: canLoad,
+      ...(state === "running" && !canLoad ? { load_why: typeof raw.load_why === "string" ? raw.load_why : "unsupported" } : {}),
+      models: state === "running" ? models : [],
+    });
+  }
+  return rows;
+}
 
 const finiteNumber = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
@@ -2223,7 +2272,8 @@ export function normalizeLocalModels(body: unknown): LocalModelList | null {
     models.push(model);
   }
   const server = (LOCAL_MODEL_SERVERS.includes(raw.server) ? raw.server : "unreachable") as LocalModelServer;
-  return { server, can_start: raw.can_start === true && server === "stopped", start_failed: raw.start_failed === true, models };
+  const runtimes = normalizeRuntimes(raw.runtimes);
+  return { server, can_start: raw.can_start === true && server === "stopped", start_failed: raw.start_failed === true, models, ...(runtimes.length ? { runtimes } : {}) };
 }
 
 /** The local-models routes wait on the window, which may first ask Ollama
@@ -2315,13 +2365,14 @@ export function getLocalModels(signal?: AbortSignal): Promise<LocalModelList> {
   return localModelsBody(api("/api/v1/local-models", { signal }, LOCAL_MODELS_TIMEOUT));
 }
 
-/** `POST /api/v1/local-models` — load or unload one model, or start Ollama.
- * There is no download, update or delete: the sidecar refuses any other
- * action. Answers the fresh list; a load or start then runs on in the
+/** `POST /api/v1/local-models` — load or unload one model (of a saved runtime
+ * besides Ollama, with its `runtime` id), or start Ollama. There is no
+ * download, update, delete, start or stop of a runtime: the sidecar refuses any
+ * other action. Answers the fresh list; a load or start then runs on in the
  * desktop window, followed by polling. A write the window made whose list
  * could not be relayed reads the list again (`reloadIfApplied`). */
-export function localModelAction(action: LocalModelAction, model?: string): Promise<LocalModelList> {
-  const body = action === "start" ? { action } : { action, model };
+export function localModelAction(action: LocalModelAction, model?: string, runtime?: string): Promise<LocalModelList> {
+  const body = action === "start" ? { action } : runtime ? { action, model, runtime } : { action, model };
   return reloadIfApplied(
     localModelsBody(api("/api/v1/local-models", { method: "POST", body: JSON.stringify(body) }, LOCAL_MODELS_TIMEOUT)),
     () => getLocalModels(),

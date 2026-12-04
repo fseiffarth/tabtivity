@@ -2730,6 +2730,7 @@ async fn launch_options(
             sign_in,
             local,
             api_key,
+            local_runtimes,
         }) => {
             // Where an agent may start besides the mirror: the sidecar's own
             // list, since only it knows the masters the desktop holds.
@@ -2747,10 +2748,14 @@ async fn launch_options(
                     Json(json!({ "worktrees": [], "cloud": [], "sign_in": [], "local": null, "api_key": [], "hosts": hosts, "here": false })),
                 );
             }
-            (
-                StatusCode::OK,
-                Json(json!({ "worktrees": worktrees, "cloud": cloud, "sign_in": sign_in, "local": local, "api_key": api_key, "hosts": hosts, "here": true })),
-            )
+            // The runtimes' groups are rebuilt here (`local_models::sanitize_launch`):
+            // only ids, names and codes cross, and the key is absent with none saved.
+            let mut options = json!({ "worktrees": worktrees, "cloud": cloud, "sign_in": sign_in, "local": local, "api_key": api_key, "hosts": hosts, "here": true });
+            let groups = local_models::sanitize_launch(&local_runtimes);
+            if !groups.is_empty() {
+                options["local_runtimes"] = serde_json::Value::Array(groups);
+            }
+            (StatusCode::OK, Json(options))
         }
         Ok(DesktopResponse::Error { code, .. }) => api_error(
             if code == "desktop_unavailable" {
@@ -3695,8 +3700,8 @@ fn local_models_response(
     ok: StatusCode,
 ) -> (StatusCode, Json<serde_json::Value>) {
     match response {
-        Ok(DesktopResponse::LocalModels { server, can_start, start_failed, models }) => {
-            (ok, Json(local_models::sanitize(&server, can_start, start_failed, &models)))
+        Ok(DesktopResponse::LocalModels { server, can_start, start_failed, models, runtimes }) => {
+            (ok, Json(local_models::sanitize_with(&server, can_start, start_failed, &models, &runtimes)))
         }
         Ok(DesktopResponse::Error { code, .. }) => {
             let (status, code) = local_models::refusal(&code);
@@ -3917,8 +3922,8 @@ async fn local_models_mutate(
         Err(code) => return api_error(StatusCode::BAD_REQUEST, code),
     };
     let ok = match action {
-        LocalModelAction::Unload { .. } => StatusCode::OK,
-        LocalModelAction::Load { .. } | LocalModelAction::Start => {
+        LocalModelAction::Unload { .. } | LocalModelAction::RuntimeUnload { .. } => StatusCode::OK,
+        LocalModelAction::Load { .. } | LocalModelAction::RuntimeLoad { .. } | LocalModelAction::Start => {
             if let Err(error) = ai_off_guard(&state) {
                 return error;
             }
@@ -4713,6 +4718,7 @@ async fn sign_in_tab(
         like_tab: Some(tab.tmux_name.clone()),
         teleport: None,
         local: None,
+        local_runtime: None,
         assistant: None,
         api_key: false,
         host: None,
@@ -4784,6 +4790,7 @@ async fn teleport_tab(
         like_tab: Some(tab.tmux_name.clone()),
         teleport: Some(body.session),
         local: None,
+        local_runtime: None,
         assistant: None,
         api_key: false,
         host: None,

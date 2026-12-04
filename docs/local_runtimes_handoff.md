@@ -997,6 +997,52 @@ regenerated. `generate_handler!` rows added.
 
 ## E — phone
 
+**Commits:** Local runtimes E: phone (Phase 5), the commit that carries this section (`git log --oneline --grep="Local runtimes E"`).
+
+**What crosses the browser API (and nothing else)**
+
+- `GET /api/v1/local-models` answer gains `runtimes` (absent when none is saved, so Ollama's answer is byte-identical): per runtime `id` (`rt-…`, `local_runtime::id_ok`), `label` (the user's name, "" when none or when it contains `://`; at most 48 chars), `kind` (`llama_server`, `lmstudio`, `lemonade`, `openai_compat`, else `other`), `state` (`running`, `down`, `refused`, `unavailable`), `can_load`, `load_why` (only while running and not `can_load`: `no_load_api`, `not_router`, `not_built_yet`, `engine_unidentified`, else `unsupported`), `models`. Per model `name` (only a `valid_model_ref` id, else the row is dropped), `size` / `context_length` (only when positive: a missing reading is omitted, never 0), `state` (`unknown` = the runtime does not say, `idle`, `loading`, `loaded`, `failed`). At most 16 runtimes and 64 models each.
+- `GET /api/v1/projects/{id}/launch-options` gains `local_runtimes` (absent when none): per group `id`, `label`, `kind`, `blocked` (`"locked"`: a Local models only project takes no other runtime, the group then has no model and no agents), `model` (the one in memory, else the first listed by name), `ready` (false only when the runtime says the model is not in memory), `agents` (`id` opaque, `label`, `caution`, `why`). `why` codes: `not_installed`, `needs_chat_api`, `needs_responses_api`, `needs_messages_api`, `model_lacks_tools`, `not_running`, `refused`, else `unavailable`; a driver the backend says `not_offered_on_runtime` / `not_wired_yet` is not listed at all.
+- Never crosses: base URL, host, port, listener uid, a path, a command, a backend's or runtime's error text (`<code>: <English detail>` is cut at the code). A runtime that is down stays in the list (decision: never hidden); one of a kind this build does not know (`unsupported_kind`) or a record that does not validate is listed `unavailable` and never dialled.
+
+**Bridge messages and requests**
+
+- `POST /api/v1/local-models` accepts `{action: "load"|"unload", model, runtime?}`; with `runtime` (an `rt-…` id, shape-checked in the sidecar) the sidecar sends `LocalModelAction::RuntimeLoad|RuntimeUnload` and the window answers through `load_runtime_model` / `unload_runtime_model`. `start`, `pull`, `delete` and anything else stay `unsupported_action`; `start` with a runtime is refused too. The model must be one the runtime lists (its own spelling, no `:latest` guess) and pass the model-ref charset; otherwise `model_not_installed`.
+- `POST /api/v1/projects/{id}/tabs` accepts `local_runtime` beside `local` (`deny_unknown_fields` kept; `local_runtime` without `local`, or not an `rt-…` id, is `invalid_request` before the window is asked). The window (`runtimeTabSpec` in `MobileBridgeHost.tsx`) looks the id up among the saved runtimes, re-reads the group, accepts only an agent that can start, and builds the tab with `localLaunchTabSpec` / `vibeLocalTabSpec(..., runtime)`: same label, `localRuntime` and load-before-launch as the desktop's "Open with ...".
+- Codes (all through the phone's i18n, `connection.ts`): `runtime_not_found` 404, `runtime_not_running` 409, `runtime_refused` 409, `runtime_unsupported` 409, `runtime_failed` 502 (a runtime's own failure), `runtime_locked` (create in a Local models only project), `model_loading`, `model_not_installed`. Anything else is the existing `desktop_error`. `not_attachable` on reopen reads "A tab on a local runtime can only be started again from the desktop" (`mobile.project.reopenNeedsDesktop`); `headless.rs` is untouched, the refusal stays deliberate.
+- A server daemon (`answer_here`) lists no runtimes and refuses `runtime_load|unload` with `runtime_not_found`: runtimes are a desktop-window feature.
+
+**Behaviour worth knowing**
+
+- `load_runtime_model` blocks until the model is in memory (minutes), longer than the window's 8 s answer deadline: the bridge starts it and answers at once, and the list shows the model `loading` from an in-memory map (`runtimeLoads`) until the runtime reports it resident, or `failed` when the call ends without it. A window reload loses the map (accepted). An unload is awaited up to 6 s, then the phone gets the list and the unload runs on. Unload of a model still loading is `model_loading`.
+- Create on a model not in memory keeps the desktop's load-before-launch, so the create can outrun the phone's 25 s; the sheet says "starting an agent loads it first" and points at Load under Local models. Phone loads of the runtime's other models change which model the group offers (the one in memory wins).
+- A runtime read has 5 s (list) / 6 s (group) before it counts as not answering, so one hung runtime never holds the phone's list up.
+- The Local models Home row and sheet stay when Ollama is not installed but a runtime is saved (summary `runtimesOnly`).
+- Pull, delete, install, start and stop are not named by the phone's bridge (the vitest FORBIDDEN list grew by the runtime commands).
+
+**Choices where the plan left room**
+
+- A nested `runtimes` list (not a per-model `runtime` field), so Ollama's rows and shape are unchanged and a down runtime has a place.
+- One group per runtime in the ＋ sheet, on one model (not a per-model picker): the phone's own Load picks which one is in memory.
+- `local_runtime` on the create body (not a prefixed agent id), so the id is validated by the same rule as everywhere; the opaque agent id still carries the runtime id so ids of two runtimes never collide.
+
+**Tests:** Rust `mobile_control::{local_models, protocol, host}` (id/label cross; address, path, error text, bad model ref, bad runtime id do not); vitest `MobileLocalModels` (bridge listing, load/unload, refusals as codes), `MobileLocalRuntimeAgents` (groups, create, locked, removed), `MobileLocalModelsSheet`, `MobileNewTabSheet`, `MobileProjectLayout` (reopen wording).
+
+**Flagged**
+
+- Nothing here was run live (no app window, no runtime, no phone).
+- A start on a model that is not in memory can take longer than the phone's 25 s create timeout (the tab is still created; the phone shows a failure toast and the tab appears on the next list).
+- A runtime that is `refused` carries its code only; the phone cannot say which program owns the port (desktop-only detail).
+
+**Click-through (phone, after the dev build has this commit)**
+
+1. Desktop: Models view with a saved LM Studio or llama.cpp runtime that is up. Phone: Home, Local models: the runtime is a group under Ollama's list with its models; the one in memory reads "In memory". Tap Load on another: it shows loading, then in memory (if the runtime supports it; a runtime that cannot has the buttons disabled with the reason).
+2. Stop the runtime on the desktop: the group stays, reading "Not running. Start it on the desktop."
+3. Project screen, ＋: a group "<runtime> · <model>" with agents; one that cannot start is disabled with its reason. Start OpenCode: the tab opens on the runtime, labelled "<model> · OpenCode · <runtime>".
+4. In a Local models only project: the group reads "Local models only ... other runtimes are not offered" with no agents.
+5. Close that tab on the phone, quit the desktop window (daemon only), Recently closed, Reopen: "can only be started again from the desktop".
+
+
 ## Final review
 
 ## Flagged for user

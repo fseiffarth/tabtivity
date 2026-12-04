@@ -663,7 +663,9 @@ export function Project({ id, back, splitList, terminal }: {
         ? t("mobile.project.reopenGone")
         : cause instanceof ApiError && (cause.status === 503 || cause.code === "desktop_unavailable")
           ? t("mobile.project.reopenFailed")
-          : describeFailure(cause));
+          : cause instanceof ApiError && cause.code === "not_attachable"
+            ? t("mobile.project.reopenNeedsDesktop")
+            : describeFailure(cause));
       void load();
     } finally {
       setReopeningId(null);
