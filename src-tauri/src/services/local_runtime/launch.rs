@@ -301,7 +301,7 @@ pub fn plan_spawn(opts: &PtyOptions, runtime_id: &str, remote_project: bool) -> 
         }
         stem => {
             let Some(driver) = LOCAL_DRIVERS.iter().find(|d| d.bin == stem) else {
-                return refuse(&format!("`{}` is not an agent Tabtivity starts on a runtime", shown(stem)));
+                return refuse(&format!(concat!("`{}` is not an agent ", crate::app_name!(), " starts on a runtime"), shown(stem)));
             };
             match driver.runtime {
                 RuntimeWiring::NotOffered => return Err(spec_refusal(driver, drivers::WHY_NOT_OFFERED_ON_RUNTIME, "")),
@@ -324,7 +324,7 @@ pub fn plan_spawn(opts: &PtyOptions, runtime_id: &str, remote_project: bool) -> 
             }
             let head = &opts.args[..2];
             if driver.id != "opencode" || !drivers::runtime_launch_line_ok(runtime_id, driver.id, model, driver.bin, head) {
-                return refuse(&format!("this is not the {} line Tabtivity builds for a runtime", driver.label));
+                return refuse(&format!(concat!("this is not the {} line ", crate::app_name!(), " builds for a runtime"), driver.label));
             }
             let renamed = opts.args[2..].iter().any(|a| a == "--model" || a == "-m" || a.starts_with("--model=") || a.starts_with("-m="));
             if renamed {

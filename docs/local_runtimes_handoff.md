@@ -588,6 +588,10 @@ Answered:
 - `local_runtimes` stays writable through the ordinary settings save, validated
   at read, as the plan says (user, 2026-12-03). Do not strip it from
   `patch_settings`/`save_settings`.
+- A runtime's vibe home stays `vibe_local/<id>.<alias>`, shared across scopes,
+  as C1 built it and as Ollama's is in unlocked projects (user, 2026-12-04).
+  The plan's root-console bullet was corrected to say so; a per-scope home
+  comes with Phase 6.
 
 - (A1) `local_runtimes` can be written by `patch_settings`/`save_settings`
   (the renderer and a paired browser), unlike `agent_api_custom_endpoints`,
