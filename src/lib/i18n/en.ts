@@ -8501,6 +8501,8 @@ export const enSource = {
   "gitHistory.aheadOne": "1 commit not on the host",
   "gitHistory.aheadMany": "{count} commits not on the host",
   "gitHistory.aheadTitle": "Commits made here since the last sync. Sync now brings them over.",
+  "gitHistory.passWaiting": "next Git sync at {time}",
+  "gitHistory.passWaitingTitle": "This host is tagged HPC: commits made here sync at most every 5 minutes, so the ones since the last sync go over together then. Your own Commit here, and Sync now, sync at once.",
   "gitHistory.syncDisabledTitle": "Connect to the remote host first",
   "gitHistory.syncNowTitle": "Reconcile git state now (retry after resolving a divergence)",
   "gitHistory.retry": "Retry",

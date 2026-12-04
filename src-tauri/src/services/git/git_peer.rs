@@ -72,6 +72,14 @@ use crate::services::sync_auto::AutoSyncState;
 const GIT_POLL_INTERVAL: Duration = Duration::from_secs(12);
 /// Coalesce a burst of `.git` writes (a checkout touches HEAD + refs) into one pass.
 const GIT_DEBOUNCE: Duration = Duration::from_millis(800);
+/// On a host tagged HPC, the least time between two passes a ref move in the local
+/// copy starts (gap 161, the user's decision): an agent that commits every few
+/// seconds must not turn into a pass a second on the login node. Moves inside the
+/// window are not lost: one pass runs when it ends.
+const HPC_WATCH_GAP: Duration = Duration::from_secs(5 * 60);
+/// How long a commit made through the window's own Commit action
+/// ([`note_user_commit`]) lets the burst it causes skip [`HPC_WATCH_GAP`].
+const USER_COMMIT_GRACE: Duration = Duration::from_secs(30);
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -4548,7 +4556,56 @@ fn ensure_git_watcher(
 #[serde(rename_all = "camelCase")]
 struct StatusEvent {
     project_id: String,
-    state: GitPeerState,
+    state: ShownState,
+}
+
+/// The lockstep state as the UI is shown it: the saved [`GitPeerState`] plus what
+/// lives only while the loop runs.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShownState {
+    #[serde(flatten)]
+    pub state: GitPeerState,
+    /// When a pass held back on a host tagged HPC will run (unix seconds): a ref
+    /// moved in the local copy within [`HPC_WATCH_GAP`] of the last such pass.
+    pub pass_waiting_until: Option<u64>,
+}
+
+/// Passes held back per project (unix seconds they run at), and commits made
+/// through the window's own Commit action, per project.
+static WAITING: std::sync::Mutex<Option<HashMap<String, u64>>> = std::sync::Mutex::new(None);
+static USER_COMMITS: std::sync::Mutex<Option<HashMap<String, std::time::Instant>>> = std::sync::Mutex::new(None);
+
+fn set_waiting(project_id: &str, until: Option<u64>) {
+    let mut slot = WAITING.lock().unwrap_or_else(|p| p.into_inner());
+    let map = slot.get_or_insert_with(HashMap::new);
+    match until {
+        Some(at) => map.insert(project_id.to_string(), at),
+        None => map.remove(project_id),
+    };
+}
+
+/// `state` with what the running loop adds ([`ShownState`]).
+pub fn shown(project_id: &str, state: GitPeerState) -> ShownState {
+    let pass_waiting_until = WAITING.lock().unwrap_or_else(|p| p.into_inner()).as_ref().and_then(|m| m.get(project_id).copied());
+    ShownState { state, pass_waiting_until }
+}
+
+/// The user committed in the project's local copy through the window's Commit
+/// action: the `.git` burst that follows is their own act and syncs at once, even
+/// on a host tagged HPC whose [`HPC_WATCH_GAP`] is running (gap 161).
+pub fn note_user_commit(project_id: &str) {
+    let mut slot = USER_COMMITS.lock().unwrap_or_else(|p| p.into_inner());
+    slot.get_or_insert_with(HashMap::new).insert(project_id.to_string(), std::time::Instant::now());
+}
+
+/// Whether the user committed through the window within [`USER_COMMIT_GRACE`];
+/// takes the mark.
+fn take_user_commit(project_id: &str) -> bool {
+    let mut slot = USER_COMMITS.lock().unwrap_or_else(|p| p.into_inner());
+    slot.as_mut()
+        .and_then(|m| m.remove(project_id))
+        .is_some_and(|at| at.elapsed() < USER_COMMIT_GRACE)
 }
 
 /// Emit the current lockstep state to the frontend.
@@ -4557,7 +4614,7 @@ pub fn emit_status(ctx: &CoreCtx, project_id: &str, state: &GitPeerState) {
         "git-peer-status",
         StatusEvent {
             project_id: project_id.to_string(),
-            state: state.clone(),
+            state: shown(project_id, state.clone()),
         },
     );
 }
@@ -4618,7 +4675,8 @@ async fn start_now(
         return;
     }
     // A host tagged HPC gets the same task without its timer (`lockstep_loop`): a
-    // pass on connect and one per commit here, both the user's own act.
+    // pass on connect, and one when a ref moves here, at most one per
+    // `HPC_WATCH_GAP` unless the window's own Commit action moved it.
     // One lockstep loop per mirror across the window and its desktop sidecar.
     let key = crate::services::process_lease::git_peer_key(project_id);
     let busy = format!("git_peer: {project_id}: another process of this app runs its lockstep");
@@ -4677,12 +4735,18 @@ async fn poll_loop(
     let gitdir = mirror_dir(&project_id).join(".git");
     let mut watcher: Option<notify::RecommendedWatcher> = None;
     lockstep_loop(
-        LoopTimes { poll: GIT_POLL_INTERVAL, debounce: GIT_DEBOUNCE },
+        LoopTimes { poll: GIT_POLL_INTERVAL, debounce: GIT_DEBOUNCE, hpc_gap: HPC_WATCH_GAP },
         &mut rx,
         &cancel,
         // Re-read every time rather than trusting what `start()` saw: tagging a login
         // node is normally a reaction to noticing this very poll.
         || crate::services::hpc_mode::is_hpc_spec(&spec),
+        || take_user_commit(&project_id),
+        // A held-back pass is said in the status (`ShownState::pass_waiting_until`).
+        |left: Option<Duration>| {
+            set_waiting(&project_id, left.map(|l| now_secs() + l.as_secs().max(1)));
+            emit_status(&ctx, &project_id, &load_state(&project_id));
+        },
         || ensure_git_watcher(&mut watcher, &gitdir, &tx),
         || local_signature_off_worker(&project_id),
         // The first pass is forced: there is no prior pass in this session to
@@ -4700,11 +4764,14 @@ async fn poll_loop(
         || crate::services::worker_sync::fan_out(&ctx, &pool, &worker_sync, &project_id, false),
     )
     .await;
+    set_waiting(&project_id, None);
 }
 
 struct LoopTimes {
     poll: Duration,
     debounce: Duration,
+    /// [`HPC_WATCH_GAP`]; shorter in tests.
+    hpc_gap: Duration,
 }
 
 /// The lockstep task: one pass on start, one per `.git` change of the mirror (`rx`),
@@ -4717,6 +4784,13 @@ struct LoopTimes {
 /// are the user's own acts, so a pass that fails waits for the next one. Tagging and
 /// untagging mid-session both take effect at the next event.
 ///
+/// A ref that moved in the local copy is not always the user's act: an agent that
+/// commits often moves one every few seconds (gap 161). So while `tagged`, a pass a
+/// ref move starts runs at most once per `times.hpc_gap`; moves inside the window
+/// are held, `waiting(Some(left))` says so, and one pass runs when it ends. The
+/// connect pass and a commit through the window's own Commit action (`user_commit`,
+/// which takes its mark) run at once.
+///
 /// `sig` is the mirror's [`refs_signature`]; `pass(forced)` is `false` when the task
 /// has to end.
 #[allow(clippy::too_many_arguments)]
@@ -4725,6 +4799,8 @@ async fn lockstep_loop<SF, PF, FF>(
     rx: &mut mpsc::UnboundedReceiver<()>,
     cancel: &Notify,
     tagged: impl Fn() -> bool,
+    user_commit: impl Fn() -> bool,
+    waiting: impl Fn(Option<Duration>),
     mut attach: impl FnMut(),
     sig: impl Fn() -> SF,
     pass: impl Fn(bool) -> PF,
@@ -4760,6 +4836,11 @@ async fn lockstep_loop<SF, PF, FF>(
 
     let mut interval = tokio::time::interval(times.poll);
     interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    // Tagged host: when the last ref-move pass ran, and the held one's timer.
+    let mut last_watch_pass: Option<tokio::time::Instant> = None;
+    let mut held = false;
+    let hold = tokio::time::sleep(Duration::ZERO);
+    tokio::pin!(hold);
     loop {
         tokio::select! {
             _ = cancel.notified() => break,
@@ -4769,6 +4850,23 @@ async fn lockstep_loop<SF, PF, FF>(
                 if !pass(false).await { break; }
                 own_sig = sig().await;
                 drain_events(rx);
+                if std::mem::take(&mut held) {
+                    waiting(None);
+                }
+            }
+            _ = &mut hold, if held => {
+                held = false;
+                waiting(None);
+                // The window ended: one pass for every move it held, unless they
+                // came to nothing (moved back, or a pass already carried them).
+                if watcher_burst_is_own(&own_sig, &sig().await, tagged()) {
+                    continue;
+                }
+                if !pass(false).await { break; }
+                last_watch_pass = Some(tokio::time::Instant::now());
+                own_sig = sig().await;
+                drain_events(rx);
+                fan_out().await;
             }
             res = rx.recv() => {
                 if res.is_none() { break; }
@@ -4781,9 +4879,25 @@ async fn lockstep_loop<SF, PF, FF>(
                 if watcher_burst_is_own(&own_sig, &sig().await, tagged()) {
                     continue;
                 }
+                let by_user = user_commit();
+                if tagged() && !by_user {
+                    let ready = last_watch_pass.map(|at| at + times.hpc_gap);
+                    if let Some(ready) = ready.filter(|r| *r > tokio::time::Instant::now()) {
+                        if !held {
+                            held = true;
+                            hold.as_mut().reset(ready);
+                            waiting(Some(ready.saturating_duration_since(tokio::time::Instant::now())));
+                        }
+                        continue;
+                    }
+                }
                 if !pass(false).await { break; }
+                last_watch_pass = Some(tokio::time::Instant::now());
                 own_sig = sig().await;
                 drain_events(rx);
+                if std::mem::take(&mut held) {
+                    waiting(None);
+                }
                 // A `.git` change on the mirror = a new commit/ref move; fan the
                 // committed code out to every connected worker (plan §2 trigger).
                 fan_out().await;

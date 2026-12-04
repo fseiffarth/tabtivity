@@ -117,6 +117,8 @@ interface GitPeerState {
   pairingConflict: PairingConflict | null;
   /** Untracked files on one side blocking a fast-forward (Back up and replace). */
   untrackedBlock?: UntrackedBlock | null;
+  /** When a pass held back on a host tagged HPC runs (unix seconds; `ShownState`). */
+  passWaitingUntil?: number | null;
 }
 
 /** `<short sha> subject` for a peer's HEAD — shown so a Use-local/Use-remote choice is
@@ -1332,6 +1334,14 @@ function GitHistoryView({ projectDir, projectId, remote, hostPinned = false, sit
                 {t(pill.key, pill.count === undefined ? undefined : { count: pill.count })}
               </span>
               <UntestedTag id="gitHistory.honestStatus" />
+              {lockstep.passWaitingUntil ? (
+                <span title={t("gitHistory.passWaitingTitle")}>
+                  {t("gitHistory.passWaiting", {
+                    time: new Date(lockstep.passWaitingUntil * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+                  })}{" "}
+                  <UntestedTag id="gitHistory.hpcPassWaiting" />
+                </span>
+              ) : null}
               <button
                 className="toolbar-btn"
                 onClick={lockstepSyncNow}

@@ -2318,6 +2318,10 @@ struct LoopProbe {
     sig: std::sync::Mutex<String>,
     fan_outs: std::sync::atomic::AtomicUsize,
     attached: std::sync::atomic::AtomicUsize,
+    /// The window's Commit action marked the next burst (taken by the loop).
+    user_commit: std::sync::atomic::AtomicBool,
+    /// Every `waiting` call: `Some(left)` a pass held, `None` the hold over.
+    waits: std::sync::Mutex<Vec<Option<Duration>>>,
     tx: mpsc::UnboundedSender<()>,
     cancel: Arc<Notify>,
 }
@@ -2326,6 +2330,11 @@ impl LoopProbe {
     const POLL: Duration = Duration::from_millis(40);
 
     fn start(tagged: bool) -> (Arc<Self>, tokio::task::JoinHandle<()>) {
+        Self::start_with(tagged, Duration::ZERO)
+    }
+
+    /// With `hpc_gap` between ref-move passes on a tagged host.
+    fn start_with(tagged: bool, hpc_gap: Duration) -> (Arc<Self>, tokio::task::JoinHandle<()>) {
         use std::sync::atomic::Ordering::SeqCst;
         let (tx, mut rx) = mpsc::unbounded_channel();
         let probe = Arc::new(LoopProbe {
@@ -2334,16 +2343,20 @@ impl LoopProbe {
             sig: std::sync::Mutex::new("hmain=a|b:main:a|0".into()),
             fan_outs: Default::default(),
             attached: Default::default(),
+            user_commit: Default::default(),
+            waits: Default::default(),
             tx,
             cancel: Arc::new(Notify::new()),
         });
         let p = probe.clone();
         let join = tokio::spawn(async move {
             lockstep_loop(
-                LoopTimes { poll: Self::POLL, debounce: Duration::from_millis(5) },
+                LoopTimes { poll: Self::POLL, debounce: Duration::from_millis(5), hpc_gap },
                 &mut rx,
                 &p.cancel,
                 || p.tagged.load(SeqCst),
+                || p.user_commit.swap(false, SeqCst),
+                |left| p.waits.lock().unwrap().push(left),
                 || {
                     p.attached.fetch_add(1, SeqCst);
                 },
@@ -2406,6 +2419,67 @@ async fn a_tagged_host_syncs_on_connect_and_commit_but_never_on_the_poll() {
     // Whatever that pass came to, nothing retries it.
     LoopProbe::polls(6).await;
     assert_eq!(p.passes(), [true, false]);
+    p.cancel.notify_one();
+    task.await.unwrap();
+}
+
+/// Gap 161 (todo #2492): on a tagged host an agent committing in a loop gets one
+/// pass per window, not one a second. A burst of ref moves runs one pass; moves
+/// right after it are held (and said to wait), then carried by one pass no sooner
+/// than the window allows; the window's own Commit action still syncs at once.
+#[tokio::test]
+async fn a_tagged_host_runs_ref_move_passes_at_most_once_per_window() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let gap = Duration::from_millis(600);
+    let (p, task) = LoopProbe::start_with(true, gap);
+    p.until("the connect pass", |p| p.passes() == [true]).await;
+    p.until("its fan-out", |p| p.fan_outs.load(SeqCst) == 1).await;
+    // A burst of commits: one pass.
+    for sha in ["b", "c", "d"] {
+        p.git_event(&format!("hmain={sha}|b:main:{sha}|0"));
+    }
+    p.until("the burst's pass", |p| p.passes() == [true, false]).await;
+    let first = tokio::time::Instant::now();
+    // More commits right after: held, and the status says so.
+    for sha in ["e", "f", "g", "h"] {
+        p.git_event(&format!("hmain={sha}|b:main:{sha}|0"));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    p.until("the hold is said", |p| p.waits.lock().unwrap().first().is_some_and(Option::is_some)).await;
+    LoopProbe::polls(4).await;
+    assert_eq!(p.passes(), [true, false], "a pass ran inside the window");
+    // The window ends: one pass carries every held move.
+    p.until("the held pass", |p| p.passes().len() == 3).await;
+    assert!(first.elapsed() >= gap - Duration::from_millis(50), "the second pass came after {:?}", first.elapsed());
+    p.until("the hold is over", |p| p.waits.lock().unwrap().last() == Some(&None)).await;
+    assert_eq!(p.waits.lock().unwrap().iter().filter(|w| w.is_some()).count(), 1, "one hold for the whole window");
+    LoopProbe::polls(4).await;
+    assert_eq!(p.passes().len(), 3);
+    // A commit through the window's own Commit action does not wait.
+    p.user_commit.store(true, SeqCst);
+    p.git_event("hmain=i|b:main:i|0");
+    p.until("the user's commit syncs", |p| p.passes().len() == 4).await;
+    assert!(p.waits.lock().unwrap().iter().filter(|w| w.is_some()).count() == 1);
+    // An agent's commit right after it waits again.
+    p.git_event("hmain=j|b:main:j|0");
+    p.until("held again", |p| p.waits.lock().unwrap().iter().filter(|w| w.is_some()).count() == 2).await;
+    assert_eq!(p.passes().len(), 4);
+    p.cancel.notify_one();
+    task.await.unwrap();
+}
+
+/// Untagged, the window does not exist: every ref move passes as before.
+#[tokio::test]
+async fn an_untagged_host_has_no_ref_move_window() {
+    let (p, task) = LoopProbe::start_with(false, Duration::from_secs(600));
+    p.until("the connect pass", |p| p.passes().first() == Some(&true)).await;
+    let before = p.passes().len();
+    p.git_event("hmain=b|b:main:b|0");
+    p.until("the commit's pass", |p| p.passes().len() > before).await;
+    let before = p.passes().len();
+    p.git_event("hmain=c|b:main:c|0");
+    p.until("the next commit's pass", |p| p.passes().len() > before).await;
+    assert!(p.waits.lock().unwrap().is_empty());
     p.cancel.notify_one();
     task.await.unwrap();
 }

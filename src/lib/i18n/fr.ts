@@ -8187,6 +8187,8 @@ export const dict: Dict = {
   "gitHistory.aheadOne": "1 commit absent de l'hôte",
   "gitHistory.aheadMany": "{count} commits absents de l'hôte",
   "gitHistory.aheadTitle": "Commits faits ici depuis la dernière synchronisation. « Synchroniser » les transfère.",
+  "gitHistory.passWaiting": "prochaine synchronisation Git à {time}",
+  "gitHistory.passWaitingTitle": "Cet hôte est marqué HPC : les commits faits ici sont synchronisés au plus toutes les 5 minutes, ceux depuis la dernière synchronisation partent alors ensemble. Votre propre Commit ici et « Synchroniser » synchronisent aussitôt.",
   "gitHistory.syncDisabledTitle": "Connectez-vous d'abord à l'hôte distant",
   "gitHistory.syncNowTitle": "Réconcilier l'état git maintenant (réessayer après résolution d'une divergence)",
   "gitHistory.retry": "Réessayer",

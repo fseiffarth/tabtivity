@@ -311,6 +311,7 @@ export const UNTESTED = {
   "gitHistory.loadMoreCommits": { area: "files", what: "GitHistory · Load older commits" },
   "gitHistory.search": { area: "files", what: "GitHistory · Commit search box", tested: "2026-09-28" },
   "gitHistory.honestStatus": { area: "git", what: "Git view · Git sync pill: \"not synced yet\" until a pass has seen a commit on both sides; on a host tagged HPC \"N commits not on the host\" counts from this side, and Git sync runs on connect and after each commit here, never on a timer (a new project, Extend, Keep a local copy and Move here fill the host on connect)" },
+  "gitHistory.hpcPassWaiting": { area: "git", what: "Git view · on a host tagged HPC an agent's commits sync at most every 5 minutes: commits right after a sync show \"next Git sync at HH:MM\" beside the pill, and one sync then carries them; connect and the Git view's own Commit (Local side) still sync at once" },
   "gitHistory.localAuthoritative": { area: "files", what: "Git sync · Local wins switch (commits go to the host only; host commits backed up and reset)" },
   "gitPull.checkoutReview": { area: "files", what: "Git · checkout-specific pull review and fetch reuse" },
   "gitPull.1": { area: "files", what: "Git · Pull preview (fetch, fast-forward, merge)" },

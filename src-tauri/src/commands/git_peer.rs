@@ -27,10 +27,11 @@ fn lockstep_target(project_id: &str) -> Result<RemoteTarget, String> {
     }
 }
 
-/// Read a project's persisted lockstep state (disabled/never-synced default).
+/// Read a project's persisted lockstep state (disabled/never-synced default), with
+/// a pass the running loop holds back on a host tagged HPC (`ShownState`).
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn git_peer_status(project_id: String) -> Result<GitPeerState, String> {
-    Ok(git_peer::load_state(&project_id))
+pub async fn git_peer_status(project_id: String) -> Result<git_peer::ShownState, String> {
+    Ok(git_peer::shown(&project_id, git_peer::load_state(&project_id)))
 }
 
 /// What the local copy holds that the host's last seen checkout does not, read from
