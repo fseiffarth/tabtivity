@@ -1010,6 +1010,11 @@ select.file-viewer-run-args-input {
   white-space: pre-wrap;
   word-break: break-word;
 }
+/* A save failure floated over the editor (FloatingBanners) is a notice line,
+   not a page-sized error state. */
+.float-banners-item > .file-viewer-error {
+  padding: 5px 10px;
+}
 
 /* YAML structure tree (#yaml) — the editable half of the YAML viewer. Rows are
    monospace so keys and values line up like the file does; the action buttons are
@@ -4107,10 +4112,13 @@ select.file-viewer-run-args-input {
   border-color: var(--text-muted);
 }
 
-/* #43 external-change reconcile banner (non-destructive). */
+/* #43 external-change reconcile banner (non-destructive). Editors float it
+   over the body through FloatingBanners (base.css), so it never pushes the
+   text; the Markdown preview's remote-images line wears it in flow. */
 .file-viewer-reload-banner {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 4px 10px;
   font-size: 11px;
@@ -5856,6 +5864,25 @@ select.file-viewer-run-args-input {
   to { transform: rotate(360deg); }
 }
 
+/* Between builds the spinner keeps its room, still (see TexView). */
+.file-viewer-tex-spinner.is-idle {
+  visibility: hidden;
+  animation: none;
+}
+
+/* The Compile button's two labels in one grid cell: the button is as wide as
+   the longer one in both states, so a build never rewraps the toolbar. */
+.file-viewer-tex-compile-label {
+  display: inline-grid;
+}
+.file-viewer-tex-compile-label > * {
+  grid-area: 1 / 1;
+  text-align: center;
+}
+.file-viewer-tex-compile-label > .is-off {
+  visibility: hidden;
+}
+
 /* Compile run animation: while a build is in flight the button shows an
    indeterminate sliding sheen and a thin progress strip animates under the
    header, so a multi-second parent build reads as live. Both derive purely from
@@ -5880,6 +5907,11 @@ select.file-viewer-run-args-input {
 .file-viewer-tex-progress {
   flex-shrink: 0;
   height: 2px;
+  /* Takes no room: it lies over the top edge of whatever follows, so a
+     compile starting or ending never moves the text by its 2 px. */
+  margin-bottom: -2px;
+  position: relative;
+  z-index: 7;
   overflow: hidden;
   background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
@@ -6218,8 +6250,9 @@ select.file-viewer-run-args-input {
   border-bottom: 1px solid var(--border-color);
 }
 
-/* Compile-error card (#tex): a light-red panel floated at the top of the
-   viewer — a distinct card, not the neutral notices above it — carrying the
+/* Compile-error card (#tex): a light-red panel under the editor (below it, so
+   a build's result never moves the text) — a distinct card, not the neutral
+   notices floating over the editor's top — carrying the
    title + count, the jump-to-error list and the expandable full log. The
    light-red tint is theme-aware (mixed from --danger), so it stays legible in
    both light and dark themes rather than washing out. */

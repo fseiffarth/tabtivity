@@ -24,6 +24,8 @@ import { UntestedTag } from "../common/UntestedTag";
 import { DEFAULT_COMPACT_AGENT_IDS } from "../../lib/tabs/newTabItems";
 import { useAutoloadNotice, type HubAgentInfo, type ModelsHub } from "./useModelsHub";
 import { CloseIcon, DotIcon } from "../common/icons/Icon";
+import type { LocalRuntimeInfo } from "../../types";
+import { RuntimeLamp, RuntimeModelsBlock } from "./RuntimeModelRows";
 
 /**
  * The Models & agents sections, rendered by both surfaces: the header's hover
@@ -857,10 +859,20 @@ export function LocalModelsSection({
   layout,
   onManageModels,
   machine,
+  runtimes,
+  runtimesActive = false,
+  onManageRuntime,
 }: {
   hub: ModelsHub;
   layout: "menu" | "overlay";
   onManageModels: () => void;
+  /** Dropdown only: the saved runtimes besides Ollama (`stores/localRuntimes`),
+   *  each drawn as a sibling block after Ollama's (`RuntimeModelsBlock`). */
+  runtimes?: LocalRuntimeInfo[];
+  /** Whether the dropdown is open: a runtime block reads its models only then. */
+  runtimesActive?: boolean;
+  /** A runtime block's door: opens that runtime's Models-view tab. */
+  onManageRuntime?: (id: string) => void;
   /** Overlay only: the Machine meters, placed after the status and notices so
    *  "will it fit" is read before the lists (the dropdown keeps them last). */
   machine?: ReactNode;
@@ -1340,6 +1352,14 @@ export function LocalModelsSection({
       {/* In both layouts: in the overlay the band repeats the tab's name, but
           it is what makes Running / On disk (`is-sub`) read as its parts. */}
       <div className="tab-new-menu-group-label">{t("localModel.localModelsGroup")}</div>
+      {/* With runtimes beside it Ollama's block gets its provider sub-label (the
+          plan's U3b); without, the section is exactly what it always was. */}
+      {layout === "menu" && runtimes && runtimes.length > 0 && (
+        <div className="tab-new-menu-group-label local-model-provider-label">
+          {installed && <RuntimeLamp phase={status === "stopped" ? "down" : "up"} />}
+          <span>{t("modelsView.tab.ollama")}</span>
+        </div>
+      )}
       <button className="tab-new-menu-item" onClick={onManageModels}>
         {installed ? t("localModel.manageLocalModels") : t("localModel.installOllamaEllipsis")}
         {/* The dropdown's door now opens the overlay's Ollama tab, not Settings;
@@ -1790,6 +1810,10 @@ export function LocalModelsSection({
           )}
         </>
       )}
+      {layout === "menu" &&
+        runtimes?.map((r) => (
+          <RuntimeModelsBlock key={r.id} runtime={r} active={runtimesActive} onManage={() => onManageRuntime?.(r.id)} />
+        ))}
     </>
   );
 }

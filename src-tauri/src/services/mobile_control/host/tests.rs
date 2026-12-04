@@ -979,8 +979,16 @@ async fn a_phone_transcript_masks_the_running_shells_command_lines() {
             },
             RunningShell { command: "cat ~/.ssh/config".into(), background: true, ..Default::default() },
         ],
-        // The Data tab's whole history is the desktop's alone.
-        shells_run: vec![RunningShell { command: format!("ls {root} /var/tmp/history"), ..Default::default() }],
+        // The whole history (the phone's Commands list) crosses masked too.
+        shells_run: vec![
+            RunningShell { command: format!("ls {root}/src /var/tmp/history"), at: Some("2026-12-03T10:00:00Z".into()), ..Default::default() },
+            RunningShell {
+                command: "export TOKEN=ghp_0123456789abcdef0123456789abcdef0123 && make".into(), // privacy-check: ok — a made-up token for the mask test
+                description: Some(format!("Build in {root}")),
+                at: Some("not a time".into()),
+                ..Default::default()
+            },
+        ],
         ..Default::default()
     };
     let wire = phone_transcript(&host.state, &Phone(device), &tab_id, transcript).await;
@@ -989,11 +997,32 @@ async fn a_phone_transcript_masks_the_running_shells_command_lines() {
     assert_eq!(wire["shells"][0]["cut"], true);
     assert_eq!(wire["shells"][1]["command"], "cat ~/…/config");
     assert_eq!(wire["shells"][1]["background"], true);
-    assert!(wire.get("shellsRun").is_none(), "{wire}");
+    assert_eq!(wire["shellsRun"][0]["command"], "ls src …/history", "{wire}");
+    assert_eq!(wire["shellsRun"][0]["at"], "2026-12-03T10:00:00Z");
+    assert!(wire["shellsRun"][1]["command"].as_str().is_some_and(|c| c.ends_with("&& make")), "{wire}");
+    assert_eq!(wire["shellsRun"][1]["description"], "Build in .");
+    assert!(wire["shellsRun"][1].get("at").is_none(), "{wire}");
     let text = wire.to_string();
-    for leaked in [root.as_str(), "sk-live", "/var/tmp", ".ssh", "history"] {
+    for leaked in [root.as_str(), "sk-live", "ghp_0123", "/var/tmp", ".ssh"] { // privacy-check: ok — a made-up token for the mask test
         assert!(!text.contains(leaked), "{leaked}: {wire}");
     }
+}
+
+/// The phone's shell history is bounded tighter than the desktop's, since a
+/// changed poll sends it whole: a long command is cut and marked, and only
+/// the newest fit within the total, oldest first.
+#[test]
+fn the_phone_shell_history_keeps_the_newest_within_its_bounds() {
+    use crate::services::agent_transcript::RunningShell;
+    let long = "x".repeat(PHONE_SHELL_RUN_CHARS + 50);
+    let cut = phone_shell_history(vec![RunningShell { command: long, ..Default::default() }]);
+    assert_eq!(cut[0].command.chars().count(), PHONE_SHELL_RUN_CHARS);
+    assert!(cut[0].cut);
+    let many: Vec<RunningShell> = (0..400).map(|n| RunningShell { command: format!("{n:04}{}", "y".repeat(996)), ..Default::default() }).collect();
+    let kept = phone_shell_history(many);
+    assert_eq!(kept.len(), PHONE_SHELLS_RUN_CHARS / 1000);
+    assert!(kept.last().is_some_and(|shell| shell.command.starts_with("0399")));
+    assert!(kept.windows(2).all(|pair| pair[0].command < pair[1].command));
 }
 
 /// The tool calls a permission dialog is about cross masked like the running
@@ -2877,6 +2906,7 @@ async fn a_host_create_names_a_listed_machine_the_desktop_is_connected_to() {
                     sign_in: Vec::new(),
                     local: None,
                     api_key: Vec::new(),
+                    local_runtimes: Vec::new(),
                 },
                 DesktopRequest::Create { .. } => {
                     *seen.lock().unwrap() += 1;
@@ -7327,6 +7357,174 @@ async fn local_models_go_through_the_window_and_a_pull_never_does() {
     ));
 }
 
+/// A saved runtime besides Ollama from the phone (local runtimes plan, Phase
+/// 5): the list, the ＋ sheet's groups and a create name a runtime by its
+/// `rt-…` id, label and fixed codes only. An address, a port, a path or an
+/// error's text the window sends is not kept; a runtime id of another shape and
+/// a pull, delete or start are refused here, before the window is asked.
+#[cfg(unix)]
+#[tokio::test]
+async fn local_runtimes_cross_as_id_label_and_codes_only() {
+    let host = Fixture::with_project();
+    let cookie = host.pair_device(&signing_key(66)).await.0;
+    let (p, _) = project_and_tab(&host, &cookie).await;
+    let uri = "/api/v1/local-models";
+    std::fs::write(host.state.config.state_dir.join("settings.json"), json!({ crate::brand::MOBILE_HOST_KEY: { "enabled": true } }).to_string()).unwrap();
+    let post = |body: Value| request_as("POST", uri, &cookie, Some(body));
+
+    let socket = host.state.config.control_dir.join("desktop-control.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).expect("bind");
+    let seen: Arc<Mutex<Vec<DesktopRequest>>> = Arc::default();
+    let log = seen.clone();
+    let list = || -> DesktopResponse {
+        serde_json::from_value(json!({
+            "status": "local_models",
+            "server": "running",
+            "models": [],
+            "runtimes": [
+                { "id": "rt-abcd1234", "label": "Studio", "kind": "lmstudio", "state": "running", "can_load": true,
+                  "base_url": "http://127.0.0.1:1234", "pid": 4242, "error": "connect ECONNREFUSED 127.0.0.1:1234",
+                  "models": [
+                    { "name": "qwen3-4b", "size": 2500000000u64, "context_length": 32768, "state": "loaded", "path": "/home/someone/.lmstudio/models/q.gguf" },
+                    { "name": "../escape", "state": "idle" },
+                    { "name": "C:\\models\\x.gguf", "state": "idle" },
+                  ] },
+                { "id": "rt-down0001", "label": "http://127.0.0.1:8080", "kind": "llama_server", "state": "down" },
+                { "id": "not-an-id", "label": "Foreign", "kind": "lmstudio", "state": "running" },
+            ],
+        }))
+        .expect("list")
+    };
+    let desktop = tokio::spawn(async move {
+        for _ in 0..7 {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let Ok(request) = admin::read_frame::<DesktopRequest>(&mut stream).await else {
+                continue;
+            };
+            let refuse = |code: &str| DesktopResponse::Error {
+                code: code.into(),
+                message: "connect ECONNREFUSED 127.0.0.1:1234 (/home/someone/.lmstudio)".into(),
+            };
+            let response = match &request {
+                DesktopRequest::LocalModelMutate { action: LocalModelAction::RuntimeUnload { runtime, .. }, .. } if runtime == "rt-gone0001" => {
+                    refuse("runtime_not_found")
+                }
+                DesktopRequest::LocalModelMutate { action: LocalModelAction::RuntimeLoad { runtime, .. }, .. } if runtime == "rt-down0001" => {
+                    refuse("runtime_not_running")
+                }
+                DesktopRequest::LocalModelMutate { action: LocalModelAction::RuntimeLoad { runtime, .. }, .. } if runtime == "rt-text0001" => {
+                    refuse("local_runtime_bad_response: HTTP 500 from http://127.0.0.1:1234/v1/models")
+                }
+                DesktopRequest::LaunchOptions { .. } => serde_json::from_value(json!({
+                    "status": "launch_options",
+                    "local_runtimes": [
+                        { "id": "rt-abcd1234", "label": "Studio", "kind": "lmstudio", "model": "qwen3-4b", "ready": false,
+                          "base_url": "http://127.0.0.1:1234",
+                          "agents": [
+                            { "id": "agent-1", "label": "Mistral", "caution": false },
+                            { "id": "agent-2", "label": "Claude Code", "caution": true, "why": "needs_messages_api" },
+                            { "id": "agent-3", "label": "Codex", "why": "local_runtime_bad_response: HTTP 500 from http://127.0.0.1:1234" },
+                          ] },
+                        { "id": "rt-text0001", "label": "Hidden", "kind": "lmstudio", "model": "../escape", "agents": [{ "id": "agent-1", "label": "Mistral" }] },
+                    ],
+                }))
+                .expect("options"),
+                DesktopRequest::Create { .. } => refuse("runtime_not_found"),
+                _ => list(),
+            };
+            log.lock().unwrap().push(request);
+            admin::write_frame(&mut stream, &response).await.expect("answer");
+        }
+    });
+
+    // What the sidecar refuses never reaches the window.
+    for (bad, code) in [
+        (json!({ "action": "load", "model": "m", "runtime": "ollama" }), "invalid_request"),
+        (json!({ "action": "load", "model": "m", "runtime": "http://127.0.0.1:1234" }), "invalid_request"),
+        (json!({ "action": "load", "model": "m", "runtime": "rt-abcd1234", "url": "http://x" }), "invalid_request"),
+        (json!({ "action": "start", "runtime": "rt-abcd1234" }), "invalid_request"),
+        (json!({ "action": "pull", "model": "m", "runtime": "rt-abcd1234" }), "unsupported_action"),
+        (json!({ "action": "delete", "model": "m", "runtime": "rt-abcd1234" }), "unsupported_action"),
+        (json!({ "action": "stop", "runtime": "rt-abcd1234" }), "unsupported_action"),
+    ] {
+        let (status, _, body) = host.send(post(bad.clone())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad} answered: {body}");
+        assert_eq!(json(&body)["error"], code, "{bad}");
+    }
+    let create = |body: Value| create_request(&p, &cookie, body);
+    let key = "runtime-create-0123456789abcdef";
+    for bad in [
+        json!({ "project_id": p, "kind": "agent", "local": "x", "local_runtime": "http://127.0.0.1:1234", "idempotency_key": key }),
+        json!({ "project_id": p, "kind": "agent", "local_runtime": "rt-abcd1234", "idempotency_key": key }),
+    ] {
+        let (status, _, body) = host.send(create(bad.clone())).await;
+        assert_eq!((status, json(&body)["error"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_request")), "{bad}: {body}");
+    }
+    assert!(seen.lock().unwrap().is_empty(), "the window was asked: {:?}", seen.lock().unwrap());
+
+    // The list: the runtime by id, name, kind, state and model ids; nothing the window added.
+    let (status, _, body) = host.send(get_as(uri, &cookie)).await;
+    assert_eq!(status, StatusCode::OK, "answered: {body}");
+    let runtimes = json(&body)["runtimes"].as_array().cloned().expect("runtimes");
+    assert_eq!(runtimes.len(), 2, "a foreign id is no runtime: {body}");
+    assert_eq!(
+        runtimes[0],
+        json!({ "id": "rt-abcd1234", "label": "Studio", "kind": "lmstudio", "state": "running", "can_load": true,
+                "models": [{ "name": "qwen3-4b", "size": 2500000000u64, "context_length": 32768, "state": "loaded" }] })
+    );
+    assert_eq!(
+        runtimes[1],
+        json!({ "id": "rt-down0001", "label": "", "kind": "llama_server", "state": "down", "can_load": false, "models": [] }),
+        "a down runtime stays listed, and a name that is an address is none"
+    );
+    for leak in ["127.0.0.1", ":1234", "4242", "ECONNREFUSED", "/home", "escape", "gguf", "base_url", "path"] {
+        assert!(!body.contains(leak), "{leak} crossed: {body}");
+    }
+
+    // A load is 202 and an unload 200, both with the fresh list; the window is
+    // told the runtime and the model.
+    let (status, _, body) = host.send(post(json!({ "action": "load", "model": "qwen3-4b", "runtime": "rt-abcd1234" }))).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "answered: {body}");
+    assert!(json(&body)["runtimes"].is_array());
+    // A refusal crosses as its code; anything else as a fixed one.
+    let (status, _, body) = host.send(post(json!({ "action": "unload", "model": "m", "runtime": "rt-gone0001" }))).await;
+    assert_eq!((status, json(&body)), (StatusCode::NOT_FOUND, json!({ "error": "runtime_not_found" })));
+    let (status, _, body) = host.send(post(json!({ "action": "load", "model": "m", "runtime": "rt-down0001" }))).await;
+    assert_eq!((status, json(&body)), (StatusCode::CONFLICT, json!({ "error": "runtime_not_running" })));
+    let (status, _, body) = host.send(post(json!({ "action": "load", "model": "m", "runtime": "rt-text0001" }))).await;
+    assert_eq!((status, json(&body)), (StatusCode::BAD_GATEWAY, json!({ "error": "desktop_error" })));
+    assert!(!body.contains("127.0.0.1") && !body.contains("HTTP 500"), "{body}");
+
+    // The ＋ sheet's groups: opaque agent ids, codes for why one cannot start;
+    // a group whose model is not a model reference is not offered.
+    let (status, _, options) = host.send(get_as(&format!("/api/v1/projects/{p}/launch-options"), &cookie)).await;
+    assert_eq!(status, StatusCode::OK, "{options}");
+    let groups = json(&options)["local_runtimes"].as_array().cloned().expect("groups");
+    assert_eq!(groups.len(), 1, "{options}");
+    assert_eq!((groups[0]["id"].as_str(), groups[0]["model"].as_str(), groups[0]["ready"].as_bool()), (Some("rt-abcd1234"), Some("qwen3-4b"), Some(false)));
+    let agents = groups[0]["agents"].as_array().unwrap();
+    assert_eq!((agents[1]["why"].as_str(), agents[2]["why"].as_str()), (Some("needs_messages_api"), Some("unavailable")));
+    assert!(!options.contains("127.0.0.1") && !options.contains("HTTP 500") && !options.contains("base_url"), "{options}");
+
+    // A create names the runtime; a window that no longer has it says so as a code.
+    let (status, _, body) = host
+        .send(create(json!({ "project_id": p, "kind": "agent", "local": "agent-1", "local_runtime": "rt-abcd1234", "idempotency_key": key })))
+        .await;
+    assert_eq!((status, json(&body)["error"].as_str()), (StatusCode::BAD_REQUEST, Some("runtime_not_found")), "{body}");
+    desktop.await.expect("fake desktop");
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 7, "{seen:?}");
+    assert!(matches!(
+        &seen[1],
+        DesktopRequest::LocalModelMutate { action: LocalModelAction::RuntimeLoad { runtime, model }, .. } if runtime == "rt-abcd1234" && model == "qwen3-4b"
+    ));
+    assert!(matches!(
+        &seen[6],
+        DesktopRequest::Create { request, .. } if request.local_runtime.as_deref() == Some("rt-abcd1234") && request.local.as_deref() == Some("agent-1")
+    ));
+}
+
 /// The browser's own PDF viewer fetches without the strict session cookie;
 /// a ticket minted over the session opens that one URL and nothing else.
 #[tokio::test]
@@ -8153,6 +8351,7 @@ async fn a_remote_only_project_starts_nothing_on_this_computer() {
                     sign_in: Vec::new(),
                     local: None,
                     api_key: Vec::new(),
+                    local_runtimes: Vec::new(),
                 },
                 _ => {
                     *seen.lock().unwrap() += 1;
@@ -8237,6 +8436,7 @@ async fn a_remote_only_project_starts_an_agent_on_a_listed_machine() {
                     sign_in: Vec::new(),
                     local: None,
                     api_key: Vec::new(),
+                    local_runtimes: Vec::new(),
                 },
                 DesktopRequest::Create { request, .. } => {
                     seen.lock().unwrap().push(request.host);

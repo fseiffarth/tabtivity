@@ -101,11 +101,11 @@ describe("steering view cycle", () => {
     press({ key: " ", shiftKey: true });
     expect(steering().level).toBe("tabs");
     press({ key: "Tab" });
-    expect(show).toHaveBeenLastCalledWith("changes");
-    press({ key: "Tab" });
     expect(show).toHaveBeenLastCalledWith("files");
-    press({ key: "Tab", shiftKey: true });
+    press({ key: "Tab" });
     expect(show).toHaveBeenLastCalledWith("changes");
+    press({ key: "Tab", shiftKey: true });
+    expect(show).toHaveBeenLastCalledWith("files");
     expect(steering().level).toBe("tabs");
     expect(steering().active).toBe(true);
   });
@@ -115,7 +115,7 @@ describe("steering view cycle", () => {
     render(<Harness />);
     press({ key: " ", shiftKey: true });
     press({ key: "Tab", code: "Tab" });
-    expect(show).toHaveBeenLastCalledWith("changes");
+    expect(show).toHaveBeenLastCalledWith("files");
     press({ key: "Unidentified", code: "Tab", shiftKey: true });
     expect(show).toHaveBeenLastCalledWith("chat");
     expect(show).toHaveBeenCalledTimes(2);

@@ -81,6 +81,18 @@ header menu, `Dropdown` for a select. `theme/DialogShellRatchet.test.ts` lists
 the dialogs that still build `.modal-backdrop` by hand and refuses new ones;
 the `add-menu` skill walks through it.
 
+A notice that comes and goes while the user works (a save or sync failure, a
+compile note, a poll's warning) never pushes the content under the cursor
+(user, 2026-12-02): it sits in `common/FloatingBanners`, a zero-height anchor
+whose stack floats over the content's edge (`top`, or `bottom` above a
+composer), each notice keeping its own tint on an opaque framed item
+(`base.css`). A large or lasting card (TeX's compile results) goes below the
+content in flow instead, so the content gives up room at its end and nothing
+hides under it; a chat that pins its newest line floats its dock and keeps the
+same room free at its end (the Reader's agent dock, the phone's
+`.float-notices`). A label that changes with a state keeps one width (TeX's
+Compile button stacks both labels), so a wrapping toolbar never rewraps.
+
 The corners were two painted 10 px cuts until 2026-11-02, when the user asked
 for round; `--radius-sm/--radius/--radius-lg` went from 0 to 6 / 10 / 14 px on
 `:root` at the same time, so buttons and fields soften too. Never a
@@ -124,5 +136,6 @@ surface: dialogs through `useModalFocus`, portal menus themselves, hover menus
 through `useEscapeToClose`.
 
 The palette's Ctrl+K fires only outside a field or terminal, where the key is
-kill-line or make-link. Ctrl+P, its `#` door, works from anywhere except a
-focused PDF, which prints with it.
+kill-line or make-link; `#` in it is quick open, also on Ctrl+Shift+P
+(`quickOpen`, from a terminal too). Ctrl+P prints the focused
+viewer (`hooks/usePrintChord`); a terminal or field outside a viewer keeps it.

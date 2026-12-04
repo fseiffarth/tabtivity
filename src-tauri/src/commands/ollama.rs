@@ -276,211 +276,6 @@ pub async fn ollama_install_strategy() -> OllamaInstallStrategy {
     }
 }
 
-// ── Vibe (local-model agent runtime) ──────────────────────────────────────
-//
-// Local Ollama models are driven through Mistral's `vibe` CLI (the Local Model
-// tab spawns `vibe` with a per-model VIBE_HOME). Vibe is a separate install
-// from Ollama itself, so without it the tab fails with "unable to spawn vibe".
-// We surface install/detection here, alongside the Ollama installer, so the
-// Ollama settings window can guide the user through the full prerequisite.
-
-/// The official Vibe install command for the host OS. Kept here so the backend
-/// installer, the error messages, and the UI's copy-to-clipboard fallback all
-/// stay in sync with whatever the installer actually runs. Both paths install
-/// per-user (no administrator rights / `sudo`).
-///
-/// - **Windows**: install Astral's `uv` (per-user, into `%USERPROFILE%\.local\bin`)
-///   via its PowerShell installer, then `uv tool install mistral-vibe`, which drops
-///   `vibe.exe` alongside it. uv isn't on `PATH` in the same session that just
-///   installed it, so the command invokes `uv.exe` by full path to work in one shot.
-/// - **Linux/macOS**: the official `curl … install.sh | bash` script (installs via
-///   `uv` into `~/.local/bin`).
-pub fn vibe_install_cmd() -> &'static str {
-    if cfg!(target_os = "windows") {
-        // PowerShell. The second statement calls uv by full path because the
-        // freshly-installed uv is not yet on this session's PATH.
-        "irm https://astral.sh/uv/install.ps1 | iex; & \"$env:USERPROFILE\\.local\\bin\\uv.exe\" tool install mistral-vibe"
-    } else {
-        "curl -LsSf https://mistral.ai/vibe/install.sh | bash"
-    }
-}
-
-/// True when the `vibe` binary is reachable. Checks `PATH` (cross-platform, via
-/// `where`/`which`) and the well-known user install locations the installer uses,
-/// since Tabtivity's inherited `PATH` may omit `~/.local/bin` even when a login shell
-/// would include it.
-#[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn vibe_is_installed() -> bool {
-    app_core::rt::blocking("probe", vibe_installed).await.unwrap_or(false)
-}
-
-/// The blocking body of [`vibe_is_installed`].
-fn vibe_installed() -> bool {
-    if binary_on_path("vibe") {
-        return true;
-    }
-    let home = crate::paths::home_dir();
-    [".local/bin/vibe", ".cargo/bin/vibe"].iter().any(|rel| {
-        let base = home.join(rel);
-        if base.exists() {
-            return true;
-        }
-        // On Windows the install dir holds `vibe.exe` (the uv tool shim), which
-        // the bare extensionless relative path misses.
-        cfg!(target_os = "windows")
-            && ["exe", "cmd", "bat", "ps1"]
-                .iter()
-                .any(|ext| base.with_extension(ext).exists())
-    })
-}
-
-/// Install the Vibe CLI via its official per-user install command (see
-/// [`vibe_install_cmd`]).
-///
-/// Streams the installer's combined stdout+stderr to the frontend line-by-line via
-/// `vibe-install-progress` events (`{ line }`) so the UI can show live progress. The
-/// install is per-user (no `sudo` / administrator rights), so this runs
-/// non-interactively. Returns the install log on success, or the tail of the output
-/// on failure.
-///
-/// Per-OS the command is driven through the native shell: PowerShell on Windows
-/// (uv → `uv tool install mistral-vibe`), the POSIX shell on Linux/macOS.
-#[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn install_vibe(ctx: Ctx) -> Result<String, String> {
-    let ctx = ctx.0;
-    // The key of Manage CLIs' `vibe`: the two never install it side by side.
-    crate::services::agent_install::run_locked("vibe", "Vibe", move || install_vibe_blocking(&ctx)).await
-}
-
-/// The blocking body of [`install_vibe`].
-fn install_vibe_blocking(ctx: &CoreCtx) -> Result<String, String> {
-    use std::io::{BufRead, BufReader};
-
-    if vibe_installed() {
-        return Ok("Vibe is already installed.".to_string());
-    }
-
-    let cmd = vibe_install_cmd();
-
-    // Build the OS-native invocation, merging stderr into stdout (`2>&1`) so a
-    // single reader sees every line in order.
-    let (program, args): (&str, Vec<String>) = if cfg!(target_os = "windows") {
-        (
-            "powershell",
-            vec![
-                "-NoProfile".into(),
-                "-ExecutionPolicy".into(),
-                "Bypass".into(),
-                "-Command".into(),
-                format!("{cmd} 2>&1"),
-            ],
-        )
-    } else if cfg!(any(target_os = "linux", target_os = "macos")) {
-        ("sh", vec!["-c".into(), format!("{cmd} 2>&1")])
-    } else {
-        return Err("Automatic install isn't supported on this OS. \
-            See https://docs.mistral.ai/getting-started/quickstarts/vibe-code/install-cli."
-            .to_string());
-    };
-
-    let emit = |line: &str| {
-        ctx.emit("vibe-install-progress", serde_json::json!({ "line": line }));
-    };
-    emit("Starting Vibe installer…");
-
-    // `command_no_window` suppresses the transient console window the PowerShell/
-    // `sh` wrapper would otherwise pop on Windows; progress is surfaced in-app.
-    let mut child = crate::paths::command_no_window(program)
-        .args(&args)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("failed to launch installer: {e}"))?;
-
-    let mut lines: Vec<String> = Vec::new();
-    if let Some(stdout) = child.stdout.take() {
-        for line in BufReader::new(stdout).lines() {
-            let line = match line {
-                Ok(l) => l,
-                Err(_) => break,
-            };
-            emit(&line);
-            lines.push(line);
-        }
-    }
-
-    let status = child
-        .wait()
-        .map_err(|e| format!("installer did not finish: {e}"))?;
-    let combined = lines.join("\n").trim().to_string();
-
-    if !status.success() {
-        let tail: Vec<&str> = combined.lines().rev().take(20).collect();
-        let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
-        return Err(if tail.is_empty() {
-            format!("installer exited unsuccessfully ({status}). Run `{cmd}` in a terminal.")
-        } else {
-            tail
-        });
-    }
-
-    // The post-install check is the real source of truth.
-    if !vibe_installed() {
-        return Err(format!(
-            "installer ran but `vibe` is still not detected. It may need a new shell so \
-            the install dir (`~/.local/bin`) is on PATH — run `{cmd}` in a terminal.\n\n{combined}"
-        ));
-    }
-
-    emit("Done.");
-    Ok(if combined.is_empty() {
-        "Vibe installed.".to_string()
-    } else {
-        combined
-    })
-}
-
-/// OS-appropriate Vibe install guidance for the frontend, so the UI renders the
-/// right command and wording without hardcoding a platform. `auto` is true when
-/// [`install_vibe`] can drive the install itself on this OS.
-#[derive(serde::Serialize, Clone)]
-pub struct VibeInstallStrategy {
-    /// "windows" | "macos" | "linux" | "unknown".
-    pub os: String,
-    /// The exact command Tabtivity runs / the user can copy-paste.
-    pub command: String,
-    /// Whether one-click `install_vibe` is supported on this OS.
-    pub auto: bool,
-    /// Docs URL, always provided as a last resort.
-    pub docs: String,
-}
-
-/// Report the OS-dependent Vibe install strategy (detect OS + suggest command).
-#[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn vibe_install_strategy() -> VibeInstallStrategy {
-    let os = if cfg!(target_os = "windows") {
-        "windows"
-    } else if cfg!(target_os = "macos") {
-        "macos"
-    } else if cfg!(target_os = "linux") {
-        "linux"
-    } else {
-        "unknown"
-    };
-    VibeInstallStrategy {
-        os: os.to_string(),
-        command: vibe_install_cmd().to_string(),
-        auto: cfg!(any(
-            target_os = "windows",
-            target_os = "linux",
-            target_os = "macos"
-        )),
-        docs: "https://docs.mistral.ai/getting-started/quickstarts/vibe-code/install-cli"
-            .to_string(),
-    }
-}
-
-
 /// Return detailed info for every locally installed model, cross-referenced
 /// with the running-models list from /api/ps.
 #[cfg_attr(feature = "desktop", tauri::command)]
@@ -489,8 +284,9 @@ pub async fn list_ollama_models_detailed() -> Result<Vec<OllamaModelInfo>, Strin
 }
 
 /// The blocking body of [`list_ollama_models_detailed`]: two status reads plus
-/// one `/api/show` per model on a cold capability cache.
-fn models_detailed() -> Result<Vec<OllamaModelInfo>, String> {
+/// one `/api/show` per model on a cold capability cache. Also Ollama's
+/// `list_models` in the runtime seam (`services::local_runtime::ollama`).
+pub(crate) fn models_detailed() -> Result<Vec<OllamaModelInfo>, String> {
     let tags_body = ollama_status_read("/api/tags")?;
     let tags: serde_json::Value =
         serde_json::from_str(&tags_body).map_err(|e| format!("tags json: {e}"))?;
@@ -543,7 +339,7 @@ fn models_detailed() -> Result<Vec<OllamaModelInfo>, String> {
 
 /// One resident model as `/api/ps` reports it.
 #[derive(Debug, Clone, Default, PartialEq)]
-struct PsEntry {
+pub(crate) struct PsEntry {
     /// `size_vram`: the bytes of it on the GPU.
     vram: u64,
     /// `size`: the bytes it holds in memory overall.
@@ -556,7 +352,7 @@ struct PsEntry {
 
 /// The resident models in an `/api/ps` body, keyed by name. A body that is not
 /// one reads as "nothing resident". Pure + tested.
-fn ps_entries(ps_body: &str) -> std::collections::HashMap<String, PsEntry> {
+pub(crate) fn ps_entries(ps_body: &str) ->std::collections::HashMap<String, PsEntry> {
     serde_json::from_str::<serde_json::Value>(ps_body)
         .ok()
         .and_then(|v| v["models"].as_array().cloned())
@@ -607,14 +403,17 @@ fn keep_alive_of(
 /// completions no longer load it back ([`hold_unloaded`]) until a Load.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn stop_ollama_model(model: String) -> Result<(), String> {
+    app_core::rt::try_blocking("unload", move || unload_blocking(&model)).await
+}
+
+/// The blocking body of [`stop_ollama_model`]; also Ollama's `unload` in the
+/// runtime seam (`services::local_runtime::ollama`).
+pub(crate) fn unload_blocking(model: &str) -> Result<(), String> {
     let body = serde_json::json!({"model": model, "keep_alive": 0}).to_string();
-    app_core::rt::try_blocking("unload", move || {
-        // Held before the request: a warm-up checking in between must not
-        // reload what is being unloaded.
-        hold_unloaded(&model);
-        ollama_http("POST", "/api/generate", Some(&body)).map(drop)
-    })
-    .await
+    // Held before the request: a warm-up checking in between must not
+    // reload what is being unloaded.
+    hold_unloaded(model);
+    ollama_http("POST", "/api/generate", Some(&body)).map(drop)
 }
 
 // ── Interrupted-pull tracking ─────────────────────────────────────────────
@@ -1700,8 +1499,14 @@ pub async fn daily_release_check() -> bool {
 /// Permanently delete a locally installed model.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn delete_ollama_model(model: String) -> Result<(), String> {
+    app_core::rt::try_blocking("delete", move || delete_blocking(&model)).await
+}
+
+/// The blocking body of [`delete_ollama_model`]; also Ollama's `delete` in the
+/// runtime seam (`services::local_runtime::ollama`).
+pub(crate) fn delete_blocking(model: &str) -> Result<(), String> {
     let body = serde_json::json!({"model": model}).to_string();
-    app_core::rt::try_blocking("delete", move || ollama_http("DELETE", "/api/delete", Some(&body)).map(drop)).await
+    ollama_http("DELETE", "/api/delete", Some(&body)).map(drop)
 }
 
 /// Ollama's own registry, where every model ref without a host lives.
@@ -4246,10 +4051,26 @@ pub struct LocalAgentPrep {
 ///
 /// Each Ollama tab gets its own VIBE_HOME subdirectory so there is no shared
 /// mutable config state and `active_model` is always unambiguous.
+///
+/// `runtime_id` (`runtimeId`) names a saved runtime other than Ollama
+/// (`services::local_runtime`): the home is then `vibe_local/<id>.<model>`
+/// with a provider named after the runtime (`local_runtime::launch::
+/// prepare_vibe`), after checking the runtime lists the model and serves chat
+/// completions. Refused on a hosted server; absent, everything is as before.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn prepare_local_agent(model: String) -> Result<LocalAgentPrep, String> {
+pub async fn prepare_local_agent(model: String, runtime_id: Option<String>) -> Result<LocalAgentPrep, String> {
+    if runtime_id.is_some() && crate::services::server::is_server() {
+        return Err(crate::services::local_runtime::SERVER_REFUSED.to_string());
+    }
     // The capability read is HTTP: off the runtime.
-    app_core::rt::blocking("prepare_local_agent", move || prepare_local_agent_blocking(model)).await?
+    app_core::rt::blocking("prepare_local_agent", move || match runtime_id {
+        None => prepare_local_agent_blocking(model),
+        Some(id) => {
+            let (home, alias) = crate::services::local_runtime::launch::prepare_vibe(&model, &id, &crate::storage::home_share_dir())?;
+            Ok(LocalAgentPrep { vibe_home: home.to_string_lossy().into_owned(), alias })
+        }
+    })
+    .await?
 }
 
 /// The blocking body of [`prepare_local_agent`].
@@ -4439,6 +4260,13 @@ pub struct LocalDriverInfo {
     /// that this agent's prompt was built for a frontier model. Never a reason
     /// to hide the row — `available` is the only field that withholds one.
     pub heavy_harness: bool,
+    /// Why the row is not available, as a stable code the menu words — set
+    /// only on a runtime other than Ollama (`runtime_id`): `not_offered_on_runtime`,
+    /// `not_wired_yet`, `not_installed`, `needs_chat_api`/`needs_responses_api`/
+    /// `needs_messages_api`, `model_lacks_tools`, or the runtime's own error or
+    /// unsupported code (`not_running`, `local_runtime_unknown`, …).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// List the local-model coding agents ([`LOCAL_DRIVERS`]) with
@@ -4472,10 +4300,67 @@ pub struct LocalDriverInfo {
 /// stays offered — an agent that errors is a worse outcome than a menu that is
 /// briefly wrong, but an agent that silently vanishes because a probe timed out
 /// is worse than both.
+///
+/// `runtime_id` (`runtimeId`) asks the same for a saved runtime other than
+/// Ollama ([`runtime_drivers`]); refused on a hosted server (every row
+/// unavailable with `local_runtime_server_refused`).
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn list_local_drivers(model: Option<String>) -> Vec<LocalDriverInfo> {
+pub async fn list_local_drivers(model: Option<String>, runtime_id: Option<String>) -> Vec<LocalDriverInfo> {
     // `ollama launch --help`, PATH lookups and a capability read: off the runtime.
-    app_core::rt::blocking("drivers", move || local_drivers(model)).await.unwrap_or_default()
+    app_core::rt::blocking("drivers", move || match runtime_id {
+        None => local_drivers(model),
+        Some(id) => runtime_drivers(model, &id),
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// The driver rows for the saved runtime `runtime_id`
+/// (`docs/local_runtimes_plan.md`, decision 7): every [`LOCAL_DRIVERS`] row and
+/// Mistral (`vibe`, id `vibe`) last, each available only where it has runtime
+/// wiring, its CLI is installed, the runtime's endpoint probe found the API it
+/// needs and (for a tool-calling agent) the model is not known to lack tools;
+/// else `reason` says why. An unknown runtime, a server or a runtime that does
+/// not answer leaves every row unavailable with that code.
+fn runtime_drivers(model: Option<String>, runtime_id: &str) -> Vec<LocalDriverInfo> {
+    use crate::services::local_drivers::RuntimeApi;
+    use crate::services::local_runtime::launch;
+    let looked_up = if crate::services::server::is_server() {
+        Err(crate::services::local_runtime::SERVER_REFUSED.to_string())
+    } else {
+        crate::services::local_runtime::runtime_for(runtime_id)
+    };
+    let (endpoints, lacks_tools) = match &looked_up {
+        Ok(record) => {
+            let runtime = record.runtime();
+            let endpoints = launch::endpoints_of(&*runtime);
+            let tools = model
+                .as_deref()
+                .filter(|m| endpoints.is_ok() && crate::services::local_drivers::model_name_ok(m))
+                .and_then(|m| match runtime.capabilities(m) {
+                    Ok(crate::services::local_runtime::Answer::Known(caps)) => caps.tools,
+                    _ => None,
+                });
+            (endpoints, tools == Some(false))
+        }
+        Err(e) => (Err(launch::code_of(e).to_string()), false),
+    };
+    let row = |id: &str, label: &str, bin: &str, needs: Result<RuntimeApi, &'static str>, needs_tools: bool, heavy_harness: bool| {
+        let (available, needs_tools_unsupported, reason) = launch::row_verdict(
+            needs,
+            crate::commands::agents::binary_is_installed(bin),
+            endpoints.as_ref().map_err(String::as_str),
+            needs_tools,
+            lacks_tools,
+        );
+        LocalDriverInfo { id: id.to_string(), label: label.to_string(), available, needs_tools_unsupported, heavy_harness, reason }
+    };
+    LOCAL_DRIVERS
+        .iter()
+        .map(|d| row(d.id, d.label, d.bin, launch::wiring_needs(d.runtime), d.needs_tools, d.heavy_harness))
+        // vibe turns its tools off on a model without them (`vibe_runtime_config`).
+        .chain(std::iter::once(row("vibe", "Mistral (vibe)", "vibe", Ok(crate::services::local_drivers::VIBE_RUNTIME_NEEDS), false, false)))
+        .collect()
 }
 
 /// The blocking body of [`list_local_drivers`].
@@ -4504,6 +4389,7 @@ fn local_drivers(model: Option<String>) -> Vec<LocalDriverInfo> {
                 available,
                 needs_tools_unsupported,
                 heavy_harness: d.heavy_harness,
+                reason: None,
             }
         })
         .collect()
@@ -4526,9 +4412,20 @@ fn driver_verdict(needs_tools: bool, wireable: bool, model_lacks_tools: bool) ->
 /// back to a direct invocation when launch is unavailable. Errors when the agent
 /// is unknown, or it is launch-only and `ollama launch` is missing. The model is
 /// validated and passed as a discrete arg (no shell), so it can't inject.
+///
+/// `runtime_id` (`runtimeId`) names a saved runtime other than Ollama: the
+/// driver's direct line there (`local_runtime::launch::launch_line`, never
+/// `ollama launch` and never a URL). Refused on a hosted server.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn prepare_local_launch(agent: String, model: String) -> Result<LocalLaunchSpec, String> {
-    app_core::rt::try_blocking("launch", move || local_launch(agent, model)).await
+pub async fn prepare_local_launch(agent: String, model: String, runtime_id: Option<String>) -> Result<LocalLaunchSpec, String> {
+    if runtime_id.is_some() && crate::services::server::is_server() {
+        return Err(crate::services::local_runtime::SERVER_REFUSED.to_string());
+    }
+    app_core::rt::try_blocking("launch", move || match runtime_id {
+        None => local_launch(agent, model),
+        Some(id) => crate::services::local_runtime::launch::launch_line(&agent, &model, &id),
+    })
+    .await
 }
 
 /// The blocking body of [`prepare_local_launch`]: capability reads against the

@@ -1156,6 +1156,16 @@ pub struct PtyOptions {
     /// Chooses a home only; it grants nothing — both homes are fenced alike.
     #[serde(default)]
     pub local_model: bool,
+    /// The local runtime other than Ollama this local-model tab runs on
+    /// (`docs/local_runtimes_plan.md`, decision 8): a saved runtime's id
+    /// (`services::local_runtime`), and nothing else of it. Absent means
+    /// Ollama, and every path is today's. The backend turns the id into the
+    /// runtime's address, env and config at spawn from `settings.json`
+    /// (`local_runtime::launch::prepare_spawn`); an unknown id, a CLI that is
+    /// not wired for runtimes, a hosted server or a Local models only project
+    /// refuses the spawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_runtime: Option<String>,
     /// The tab's own pick between its CLI's login and the user's stored API
     /// key (`services::agent_api_keys`): `Some(true)` from the ＋ menu's API
     /// section, `Some(false)` from its plain rows, `None` (the phone, a
@@ -2187,6 +2197,7 @@ pub fn join_tab(
         id: attach_id.clone(),
         cmd: "tmux".to_string(),
         local_model: false,
+        local_runtime: None,
         args: attach_argv(&session),
         env: HashMap::new(),
         cwd: opts.cwd.clone(),
@@ -2714,10 +2725,27 @@ fn build_command(opts: &PtyOptions) -> CommandBuilder {
     cmd.cwd(&opts.cwd);
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
-    if let Some(path) = crate::paths::effective_path() {
+    // A shell tab gets the host PATH, which never carries Tabtivity's CLI
+    // installs. An agent gets the agent PATH (`paths::agent_launch_path`): a
+    // fenced one also carries it in `opts.env`, set by the fence wrapper and
+    // applied below; this covers an unfenced one (Windows, the Host session).
+    // Not a tmux client: a tmux server it starts keeps that PATH for every
+    // later pane, shell tabs included.
+    let path = if crate::services::agent_fence::is_agent(opts) && !opts.mux_wrapped {
+        crate::paths::agent_launch_path()
+    } else {
+        crate::paths::effective_path()
+    };
+    if let Some(path) = path {
         cmd.env("PATH", path);
     }
     for (k, v) in &opts.env {
+        // A tmux client keeps the host PATH: the pane gets the tab's PATH on
+        // its own `new-session` line, and a server this client starts would
+        // hand the agent PATH to every later pane.
+        if opts.mux_wrapped && k == "PATH" {
+            continue;
+        }
         cmd.env(k, v);
     }
     // A tab `services::agent_privacy` verified for a local-models-only project
@@ -3801,7 +3829,7 @@ mod tests {
             id: id.into(), cmd: "codex".into(), args: vec!["resume".into(), "0199aaaa-0000-7000-8000-00000000c0de".into()],
             env: HashMap::new(), cwd: "/p".into(), cols: 80, rows: 24, local_only: false, sandbox: false, agent: true,
             project_id: None, remote_host_id: None, tmux_session: None, tmux_attach: None, host_bound_uid: None,
-            local_model: false, schedule_target_id: None, host_session: false, api_key: None,
+            local_model: false, local_runtime: None, schedule_target_id: None, host_session: false, api_key: None,
             mux_wrapped: false,
             mcp_mark: None,
         };
@@ -4639,6 +4667,7 @@ mod client_tests {
             id: String::new(),
             cmd: "sh".to_string(),
             local_model: false,
+            local_runtime: None,
             args: Vec::new(),
             env: HashMap::new(),
             cwd: std::env::temp_dir().to_string_lossy().into_owned(),
@@ -4705,6 +4734,7 @@ mod client_tests {
             id: tab.to_string(),
             cmd: "sh".to_string(),
             local_model: false,
+            local_runtime: None,
             args: vec!["-c".to_string(), "exit 0".to_string()],
             env: HashMap::from([(WEB_TOKEN_ENV.to_string(), token.clone())]),
             cwd: std::env::temp_dir().to_string_lossy().into_owned(),
@@ -4789,6 +4819,7 @@ mod client_tests {
             id: tab.to_string(),
             cmd: "tmux".to_string(),
             local_model: false,
+            local_runtime: None,
             args: [
                 "-L", &socket, "-f", "/dev/null", "new-session", "-A", "-s", session, "cat", ";",
                 "set-option", "-t", session, "status", "off", ";",

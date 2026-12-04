@@ -427,6 +427,8 @@ button.home-brand-root { justify-content:flex-start; min-height:var(--hit); padd
 .home-project-card .card-trailing > .count { display:flex; flex-wrap:nowrap; white-space:nowrap; justify-content:flex-end; align-items:center; gap:5px; min-width:0; padding:0 0 0 4px; background:none; color:var(--ink-muted); font-size:var(--fs-sub); font-variant-numeric:tabular-nums; }
 .home-project-card .count > svg { flex:0 0 auto; }
 .home-project-card .count > span { display:block; min-width:2ch; text-align:right; }
+.home-project-card .card-trailing > .count { position:relative; }
+.home-project-card .count > .home-count-pop { position:absolute; z-index:3; top:50%; right:calc(100% + 6px); display:grid; gap:2px; min-width:0; padding:6px 10px; border:1px solid var(--edge); border-radius:var(--r-sm); background:var(--surface-raised); box-shadow:0 6px 18px rgba(0,0,0,.35); color:#e6e9f2; font-size:var(--fs-foot); line-height:1.3; text-align:left; white-space:nowrap; transform:translateY(-50%); }
 .home-hint,.project-hint { display:flex; align-items:center; gap:var(--sp-1); margin:6px 0 0 var(--sp-1); color:var(--ink-muted); font-size:var(--fs-foot); line-height:1.35; }
 .home-hint > span,.project-hint > span { flex:1 1 auto; min-width:0; }
 .project-host-note { display:flex; align-items:flex-start; gap:var(--sp-1); }
@@ -994,7 +996,7 @@ body.terminal-open { min-height:0; overflow:hidden; }
 .alt-screen-notice strong { color:#e7e9f2; font-size:1rem; }
 .alt-screen-notice span { max-width:30ch; color:#9298aa; font-size:.85rem; line-height:1.5; }
 .alt-screen-notice button { margin-top:5px; }
-.readable-output { position:absolute; inset:0; overflow:auto; padding:12px 14px 46px; background:#0b0d13; overscroll-behavior:contain; scrollbar-color:#454b62 #0b0d13; scrollbar-width:thin; -webkit-overflow-scrolling:touch; }
+.readable-output { position:absolute; inset:0; overflow:auto; padding:12px 14px calc(46px + var(--float-notices-h, 0px)); background:#0b0d13; overscroll-behavior:contain; scrollbar-color:#454b62 #0b0d13; scrollbar-width:thin; -webkit-overflow-scrolling:touch; }
 .readable-output::-webkit-scrollbar { width:7px; }
 .readable-output::-webkit-scrollbar-track { background:#0b0d13; }
 .readable-output::-webkit-scrollbar-thumb { border-radius:0; background:#454b62; }
@@ -1184,6 +1186,11 @@ body.terminal-open { min-height:0; overflow:hidden; }
 :is(.subagent-index-list,.chat-link-index-list) span, .chat-link-index-list bdi, .git-rows > li > span { font-size:.8rem; line-height:1.35; overflow-wrap:anywhere; }
 .chat-link-index-list { margin:0; padding-inline:0; list-style:none; }
 .chat-link-index-list bdi { color:#b8c9e9; direction:ltr; }
+.chat-shell-index-list .chat-shell-line { color:#c8cde0; font:400 .74rem/1.4 ui-monospace,SFMono-Regular,Menlo,monospace; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; overflow-wrap:normal; }
+.chat-shell-index-list .chat-shell-line > span { color:var(--ink-muted); }
+.chat-shell-index-list small { text-transform:none; letter-spacing:0; }
+.chat-shell-index-list .chat-shell-member { margin-left:14px; }
+.chat-shell-index-list .chat-shell-command { margin:4px 0 2px; }
 .subagent-index-list button.subagent-index-earlier { color:#9da3b6; font-size:.76rem; text-align:center; }
 .sent-index-groups { display:grid; gap:12px; max-height:min(55vh,400px); overflow:auto; padding-top:7px; }
 .sent-index-group { --group:#8fb8ff; }
@@ -1302,8 +1309,16 @@ body.terminal-open { min-height:0; overflow:hidden; }
 .readable-pinned-prompt-text { display:-webkit-box; min-width:0; overflow:hidden; -webkit-box-orient:vertical; -webkit-line-clamp:2; white-space:pre-wrap; overflow-wrap:anywhere; }
 .readable-pinned-prompt .transcript-time { flex:0 0 auto; margin:0; align-self:flex-end; color:#a69fd4; }
 .readable-pinned-prompt em { flex:0 0 auto; color:#a99cf0; font-size:.68rem; font-style:normal; }
-.readable-jump { position:absolute; left:50%; bottom:12px; transform:translateX(-50%); padding:8px 14px; border:1px solid #4c5165; border-radius:999px; background:rgba(23,26,36,.94); color:#e7e9f2; font-size:.78rem; box-shadow:0 6px 18px rgba(0,0,0,.35); }
+.readable-jump { position:absolute; left:50%; bottom:calc(12px + var(--float-notices-h, 0px)); transform:translateX(-50%); padding:8px 14px; border:1px solid #4c5165; border-radius:999px; background:rgba(23,26,36,.94); color:#e7e9f2; font-size:.78rem; box-shadow:0 6px 18px rgba(0,0,0,.35); }
 .terminal-controls { min-height:0; overflow:auto; }
+/* Notices that arrive on their own float over the view's bottom edge (above
+   the composer) instead of taking rows from the chat: the chat never moves
+   under the reader. Terminal.tsx publishes their height as --float-notices-h,
+   which the chat keeps free at its end and the jump button rides above. */
+.float-notices { position:absolute; left:0; right:0; bottom:0; z-index:6; display:flex; flex-direction:column; padding-bottom:6px; pointer-events:none; }
+.float-notices:empty { display:none; }
+.float-notices > * { pointer-events:auto; box-shadow:0 6px 18px rgba(0,0,0,.35); }
+.float-notices > .composer-complete { width:auto; margin:6px 8px 0; }
 .last-sent { display:grid; grid-template-columns:auto minmax(0,1fr); gap:8px; align-items:start; margin:6px 8px 0; padding:8px 10px; background:#211d35; color:#dcd6ff; font-size:.78rem; }
 .last-sent span { color:#9e91e9; font-weight:750; text-transform:uppercase; letter-spacing:.06em; }
 .last-sent p { margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; unicode-bidi:plaintext; }
@@ -1356,12 +1371,12 @@ body.terminal-open { min-height:0; overflow:hidden; }
 .fact-lamp.interrupted { background:#ff8a93; }
 .prompt-composer { --rim:var(--edge); display:flex; flex-direction:column; gap:4px; margin:4px 8px 6px; padding:8px 8px 8px 12px; border:1px solid var(--edge); background-color:var(--surface-group); }
 .prompt-composer:focus-within { --rim:#7c6cff; }
-.prompt-composer textarea { width:100%; min-height:42px; max-height:min(200px,32vh); resize:none; border:0; padding:8px 0; appearance:none; -webkit-appearance:none; background-color:var(--surface-group) !important; color:#fff !important; -webkit-text-fill-color:#fff; caret-color:#fff; font-size:var(--fs-body); line-height:1.4; }
-.prompt-composer textarea:focus { outline:0; }
+.prompt-composer textarea,.prompt-composer .composer-secret { width:100%; min-height:42px; max-height:min(200px,32vh); resize:none; border:0; padding:8px 0; appearance:none; -webkit-appearance:none; background-color:var(--surface-group) !important; color:#fff !important; -webkit-text-fill-color:#fff; caret-color:#fff; font-size:var(--fs-body); line-height:1.4; }
+.prompt-composer textarea:focus,.prompt-composer .composer-secret:focus { outline:0; }
 /* A pen writes here (`penWriting.ts`): about four lines to handwrite in, as
    the question box gives it; a longer draft still grows to the max-height. */
 .prompt-composer.pen-writing textarea { min-height:calc(5.4em + 16px); }
-.prompt-composer textarea:disabled { opacity:1; color:#9fa4b6 !important; -webkit-text-fill-color:#9fa4b6; }
+.prompt-composer textarea:disabled,.prompt-composer .composer-secret:disabled { opacity:1; color:#9fa4b6 !important; -webkit-text-fill-color:#9fa4b6; }
 .composer-bar { display:flex; align-items:center; gap:6px; }
 .composer-bar svg,.composer-dictate svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; }
 .composer-dictate,.composer-bar .send-icon { display:grid; place-items:center; width:40px; min-width:40px; height:40px; padding:0; border:0; border-radius:10px; }
@@ -1399,7 +1414,7 @@ body.terminal-open { min-height:0; overflow:hidden; }
    a phone keyboard has no select-all, and a long dictated draft was otherwise
    deleted a character at a time — and the mic, right above Send. */
 .composer-field { display:flex; align-items:flex-start; gap:4px; }
-.composer-field textarea { flex:1 1 auto; min-width:0; }
+.composer-field textarea,.composer-field .composer-secret { flex:1 1 auto; min-width:0; }
 .composer-clear { display:grid; place-items:center; flex:0 0 auto; width:32px; height:32px; margin-top:5px; padding:0; border:0; border-radius:0; background:var(--surface-raised); color:#c8cdda; }
 .composer-clear svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
 /* The `/` menu: the slash commands that continue a draft, drawn inside the
@@ -1740,6 +1755,9 @@ span.files-close { background:transparent; }
 .local-models-list .local-model-tabs { color:#8fb8ff; }
 .local-models-list .transcript-working-dots { vertical-align:middle; }
 .local-models-start { min-height:48px; }
+.local-runtime-title { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px; margin:14px 0 6px; font-size:1rem; overflow-wrap:anywhere; }
+.local-runtime-title small { color:#9da3b6; font-size:.8rem; font-weight:400; }
+.local-runtime-title .local-runtime-unverified { color:#e0b862; }
 /* A tapped chat link's address (`LinkSheet`): the host alone, then all of it. */
 .link-sheet-target { display:grid; gap:4px; margin:0 0 10px; padding:10px 12px; background:var(--surface-raised); color:#e3e6f2; }
 .link-sheet-target strong { font:650 .98rem/1.3 Inter,ui-sans-serif,system-ui,sans-serif; overflow-wrap:anywhere; }

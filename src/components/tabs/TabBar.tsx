@@ -113,7 +113,7 @@ import { CliHandoffMenuItem } from "../agents/CliHandoffMenuItem";
 import { useTabSchedule } from "../../lib/agents/useTabSchedule";
 import { observeStripResize } from "../../lib/observeStripResize";
 import { useHoverAnchorGuard } from "../../lib/useHoverAnchorGuard";
-import { openPalette, openTabSearch } from "../../lib/shortcuts/paletteEvent";
+import { openPalette, openQuickOpen, openTabSearch } from "../../lib/shortcuts/paletteEvent";
 import { ArchiveIcon, ChevronLeftIcon, ChevronRightIcon, ClockIcon, CloseIcon, GripIcon, PencilIcon, SearchIcon, WindowIcon } from "../common/icons/Icon";
 
 /** Default fly-out card size when no live pane thumbnail is available. */
@@ -2146,6 +2146,18 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
                   untested: "palette.tabSearch",
                   onPick: () => {
                     openTabSearch();
+                    setMenuPos(null);
+                  },
+                }, {
+                  key: "quick-open",
+                  label: t("palette.menuRowFiles"),
+                  dot: <SearchIcon />,
+                  color: "var(--text-secondary)",
+                  disabled: false,
+                  shortcut: "quickOpen",
+                  untested: "palette.quickOpenChord",
+                  onPick: () => {
+                    openQuickOpen();
                     setMenuPos(null);
                   },
                 }, {

@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { useBoxesStore, BOX_SCOPE_PREFIX } from "./boxes";
+import { useBoxesStore, BOX_SCOPE_PREFIX, reopenClosedMembers } from "./boxes";
 import { stopClosedProjectScope, useProjectsStore } from "./projects";
 import { translateNow } from "../lib/i18n";
 import { ROOT_SCOPE, useTabsStore } from "./tabs";
@@ -31,6 +31,9 @@ interface BoxSliceStore {
    *  a legitimate value — it is where a session starts, and where a remembered
    *  project that has since been closed lands. */
   lastUnslicedScope: string;
+  /** Per box, the member project last in scope while its slice was selected:
+   *  where the box's pill lands (`enterBox`). Session-only, like the slice. */
+  lastMemberByBox: Record<string, string>;
   /** Set the slice without touching the scope (the effects' primitive). */
   setSlice: (boxId: string | null) => void;
   /** Entering a box scope by any door (the search popover, a restored scope at
@@ -42,8 +45,14 @@ interface BoxSliceStore {
    *  by something no menu can select any more. */
   dropIfGone: (boxIds: readonly string[]) => void;
   /** Remember `scope` as the unsliced strip's place, unless a slice is selected
-   *  or the scope is a box's. */
+   *  or the scope is a box's. With a slice selected, a scope that is one of its
+   *  members is remembered as that box's last member instead. */
   noteScope: (scope: string) => void;
+  /** The box pill's click from outside the box (user decision 2026-12-02):
+   *  select its slice and land on the member last open in it — else its first
+   *  member — not on the box's own tab. A box with no member to land on is
+   *  entered as `selectBox` does. */
+  enterBox: (boxId: string) => Promise<void>;
   /** Pick a box's slice and enter its scope (`openBox`), or — `null` — go back
    *  to every project. */
   selectBox: (boxId: string | null) => Promise<void>;
@@ -56,6 +65,7 @@ interface BoxSliceStore {
 export const useBoxSliceStore = create<BoxSliceStore>((set, get) => ({
   sliceBoxId: null,
   lastUnslicedScope: ROOT_SCOPE,
+  lastMemberByBox: {},
 
   setSlice: (boxId) => set((s) => (s.sliceBoxId === boxId ? s : { sliceBoxId: boxId })),
 
@@ -70,9 +80,35 @@ export const useBoxSliceStore = create<BoxSliceStore>((set, get) => ({
   },
 
   noteScope: (scope) => {
-    const { sliceBoxId, lastUnslicedScope } = get();
-    if (sliceBoxId || scope.startsWith(BOX_SCOPE_PREFIX) || scope === lastUnslicedScope) return;
+    const { sliceBoxId, lastUnslicedScope, lastMemberByBox } = get();
+    if (sliceBoxId) {
+      const member = useBoxesStore
+        .getState()
+        .boxes.find((b) => b.id === sliceBoxId)
+        ?.member_ids.includes(scope);
+      if (member && lastMemberByBox[sliceBoxId] !== scope) {
+        set({ lastMemberByBox: { ...lastMemberByBox, [sliceBoxId]: scope } });
+      }
+      return;
+    }
+    if (scope.startsWith(BOX_SCOPE_PREFIX) || scope === lastUnslicedScope) return;
     set({ lastUnslicedScope: scope });
+  },
+
+  enterBox: async (boxId) => {
+    const box = useBoxesStore.getState().boxes.find((b) => b.id === boxId);
+    const { projects, setActive } = useProjectsStore.getState();
+    const known = new Set(projects.map((p) => p.id));
+    const members = (box?.member_ids ?? []).filter((id) => known.has(id));
+    const remembered = get().lastMemberByBox[boxId];
+    const target = remembered && members.includes(remembered) ? remembered : members[0];
+    if (!box || !target) return get().selectBox(boxId);
+    get().setSlice(boxId);
+    if (useTabsStore.getState().scope === target) return;
+    // What entering the box does for its closed members (their tabs restored
+    // box-locally), without passing through the box's own tab on the way.
+    reopenClosedMembers(box);
+    await setActive(target);
   },
 
   selectBox: async (boxId) => {
@@ -188,5 +224,5 @@ export async function dissolveBox(boxId: string): Promise<void> {
 
 /** Back to the start (a session's first state). For tests. */
 export function resetBoxSlice(): void {
-  useBoxSliceStore.setState({ sliceBoxId: null, lastUnslicedScope: ROOT_SCOPE });
+  useBoxSliceStore.setState({ sliceBoxId: null, lastUnslicedScope: ROOT_SCOPE, lastMemberByBox: {} });
 }

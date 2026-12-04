@@ -19,7 +19,7 @@ import { useHostSessionsStore } from "../../stores/remote/hostSessions";
 import { useProjectsStore } from "../../stores/projects";
 import { useRemoteMachinesStore } from "../../stores/remote/remoteMachines";
 import { hostStateOf, PRIMARY_HOST, useRemoteStatusStore } from "../../stores/remote/remoteStatus";
-import { MoreIcon, SearchIcon } from "../common/icons/Icon";
+import { MoreIcon, SearchIcon, TerminalIcon } from "../common/icons/Icon";
 import { UntestedTag } from "../common/UntestedTag";
 import { EntryMenu, type MenuEntry } from "../cockpit/EntryMenu";
 
@@ -44,6 +44,8 @@ export interface MachineTableRow {
   activity: ReactNode;
   /** The row's one main action (Connect, Retry…, Disconnect). */
   primary: ReactNode;
+  /** Open a new shell on it (an ssh tab in the root console). */
+  onShell?: () => void;
   onMonitor?: () => void;
   /** The ⋯ menu; empty → no ⋯. */
   menu: MenuEntry[];
@@ -124,6 +126,20 @@ function Row({ row, onMenu }: { row: MachineTableRow; onMenu: (row: MachineTable
         <span className="machines-table-activity">{row.activity}</span>
         <span className="machines-table-actions">
           {row.primary}
+          {row.onShell && (
+            <>
+              <button
+                type="button"
+                className="machines-icon-btn"
+                aria-label={t("machinesView.shellAria", { name: row.name })}
+                title={t("machinesView.shellTitle")}
+                onClick={row.onShell}
+              >
+                <TerminalIcon size={16} />
+              </button>
+              <UntestedTag id="machinesView.shellAria" />
+            </>
+          )}
           {row.onMonitor && (
             <button
               type="button"

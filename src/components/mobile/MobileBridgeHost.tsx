@@ -112,6 +112,10 @@ import { vpnConnectDirect, vpnConnectRefusal, vpnConnectWay, vpnList, vpnRefusal
 import { fileOf, pollVpnUp, vpnUsernameFor } from "../../lib/remote/vpn/vpnAutoConnect";
 import { useVpnStatusStore } from "../../stores/remote/vpn/vpnStatus";
 import { localModelMutate, localModelsList, type LocalModelAction, type MobileLocalModelList } from "../../lib/mobileLocalModels";
+import { publicGroup, readRuntimeGroup, readRuntimeGroups, runtimeTarget, savedRuntimeList } from "./localRuntimeChoices";
+import { kindLabelKey } from "../../lib/agents/localRuntimes";
+import { VIBE_DRIVER_ID } from "../../lib/agents/runtimeOpen";
+import { isLocalModelsOnly, runtimeModelsOffered } from "../../lib/projects/localModelsOnly";
 
 const MOBILE_DESKTOP_EVENT = NAMES.mobileDesktopEvent;
 
@@ -150,6 +154,9 @@ interface CreateRequest {
   /** A local-model agent: the opaque id `launch_options.local` listed, in
    *  place of `agent_id`. */
   local?: string;
+  /** With `local`: the saved runtime besides Ollama (`rt-…`) the agent
+   *  drives, from `launch_options.local_runtimes`. Absent is Ollama. */
+  local_runtime?: string;
   /** A chat of the assistant scope: the opaque launch id `launch_options`
    *  listed under `assistant.launches`, alone. */
   assistant?: string;
@@ -178,6 +185,10 @@ interface MobileApiKeyLaunch { agent_id: string; budget_reached?: boolean }
  * GPU (`probeLocalModelPlacement`) — a start then loads it first. */
 interface MobileLocalAgent { id: string; label: string; caution: boolean }
 interface MobileLocalLaunch { model: string; ready: boolean; agents: MobileLocalAgent[] }
+/** The same for a saved runtime besides Ollama (`localRuntimeChoices.publicGroup`):
+ * its `rt-…` id and name, the model its agents would drive, and each agent
+ * with the code of why it cannot start, when it cannot. */
+type MobileRuntimeLaunch = ReturnType<typeof publicGroup>
 /** One row of `agent_logins` (`services::agent_auth::LoginStatus`). */
 interface AgentLoginRow { id: string; signed_in: boolean; account: string | null; shared: boolean; api_key?: boolean; api_budget_reached?: boolean; api_key_saved?: boolean }
 interface TodoColumn { id: string; name: string; position: number; done: boolean; archived: boolean; overdue?: boolean; due_today?: boolean; color?: string }
@@ -360,7 +371,7 @@ type DesktopResponse =
   | { status: "sync_diff"; diff: string; cut: boolean }
   | { status: "activated" }
   | { status: "created"; tmux_session: string }
-  | { status: "launch_options"; worktrees: MobileWorktree[]; cloud: MobileCloudLaunch[]; sign_in: MobileSignInOption[]; local?: MobileLocalLaunch; api_key?: MobileApiKeyLaunch[] }
+  | { status: "launch_options"; worktrees: MobileWorktree[]; cloud: MobileCloudLaunch[]; sign_in: MobileSignInOption[]; local?: MobileLocalLaunch; api_key?: MobileApiKeyLaunch[]; local_runtimes?: MobileRuntimeLaunch[] }
   | { status: "todo"; board: TodoBoard }
   | { status: "alerts"; alerts: MobileAlerts }
   | { status: "calendar"; calendar: MobileCalendar }
@@ -933,6 +944,11 @@ async function create(request: CreateRequest, t: ReturnType<typeof useT>): Promi
     if (request.kind !== "agent" || request.agent_id || request.mode || request.worktree || request.cloud || request.sign_in || request.teleport) {
       return { status: "error", code: "invalid_request", message: "A local-model agent names nothing else" };
     }
+    if (request.local_runtime) {
+      const made = await runtimeTabSpec(scope, request.local_runtime, request.local, cwd, t);
+      if ("error" in made) return made.error;
+      spec = made.spec;
+    } else {
     const local = await localChoices(scope);
     const choice = local?.choices.find((entry) => entry.public.id === request.local);
     if (!local || !choice) return { status: "error", code: "unknown_agent", message: "Local model agent is unavailable" };
@@ -947,6 +963,7 @@ async function create(request: CreateRequest, t: ReturnType<typeof useT>): Promi
     // the phone may start one earlier, so the load starts with it and the
     // first answer waits for it rather than crawling on a CPU copy.
     if (!local.ready) void loadOllamaModel(local.model, "gpu").catch(() => {});
+    }
   } else if (request.teleport) {
     // A cloud tab's session, pulled onto this machine in a worktree of its
     // own: teleport checks out the session's branch, which in the project
@@ -1344,6 +1361,7 @@ async function launchOptions(projectId: string): Promise<DesktopResponse> {
         })))
     : [];
   const local = await localChoices(scope);
+  const runtimes = scope.id === ROOT_SCOPE ? [] : await readRuntimeGroups(scope.project);
   const logins = await agentLoginRows();
   const keyable = await apiKeyOptions(logins);
   return {
@@ -1354,6 +1372,7 @@ async function launchOptions(projectId: string): Promise<DesktopResponse> {
     ...(local && local.choices.length > 0
       ? { local: { model: local.model, ready: local.ready, agents: local.choices.map((choice) => choice.public) } }
       : {}),
+    ...(runtimes.length > 0 ? { local_runtimes: runtimes.map(publicGroup) } : {}),
     ...(keyable.length > 0 ? { api_key: keyable } : {}),
   };
 }
@@ -1375,6 +1394,46 @@ async function apiKeyOptions(byId: Map<string, AgentLoginRow>): Promise<MobileAp
       if (!login?.api_key_saved) return [];
       return [{ agent_id: choice.public.id, ...(login.api_budget_reached ? { budget_reached: true } : {}) }];
     });
+}
+
+/**
+ * The tab a phone's start on a saved runtime besides Ollama is: the runtime
+ * must still be saved (`runtime_not_found` otherwise), the project must take
+ * another runtime (`runtime_locked`: a Local models only project does not),
+ * and the agent must be one of the group's that can start. The tab is the
+ * desktop's own (`localLaunchTabSpec` / `vibeLocalTabSpec` with the runtime
+ * object): it loads the model first when it is known not to be in memory,
+ * and the backend gates the launch again at the spawn. Never the root
+ * console, whose agent tabs the phone could not attach to.
+ */
+async function runtimeTabSpec(
+  scope: MobileScope,
+  runtimeId: string,
+  agentId: string | undefined,
+  cwd: string,
+  t: ReturnType<typeof useT>,
+): Promise<{ spec: Omit<TabEntry, "key"> } | { error: DesktopResponse }> {
+  const refuse = (code: string, message: string) => ({ error: { status: "error" as const, code, message } });
+  if (scope.id === ROOT_SCOPE) return refuse("unknown_agent", "Local model agent is unavailable");
+  const info = (await savedRuntimeList()).find((row) => row.id === runtimeId);
+  if (!info) return refuse("runtime_not_found", "That runtime is not saved on the desktop");
+  if (!runtimeModelsOffered(isLocalModelsOnly(scope.project))) {
+    return refuse("runtime_locked", "A Local models only project takes no other runtime");
+  }
+  const group = await readRuntimeGroup(info, scope.project);
+  const choice = group?.agents.find((entry) => entry.id === agentId && !entry.why);
+  if (!group || !choice) return refuse("unknown_agent", "Local model agent is unavailable");
+  const kindKey = kindLabelKey(info.kind);
+  const target = runtimeTarget(group, info.label || (kindKey ? t(kindKey) : ""));
+  try {
+    const spec = choice.driver === VIBE_DRIVER_ID
+      ? await vibeLocalTabSpec(scope.id, group.model, cwd, target)
+      : await localLaunchTabSpec(scope.id, choice.driver, choice.label, group.model, cwd, target);
+    return { spec };
+  } catch {
+    // The backend's refusal is its own words; the phone gets the fixed code.
+    return refuse("launch_failed", "The desktop could not open that tab");
+  }
 }
 
 /** One local-model agent under its opaque id; `driver` is the

@@ -3,12 +3,16 @@
 //! An agent CLI Tabtivity installs goes into `<state_dir>/agents/install/`, a
 //! home of its own handed to the vendor's installer as `HOME` (with the npm,
 //! bun and uv prefixes pointed there too), never into the user's home. Inside
-//! every fence that tree is read-only and the CLI's own auto-updater is
+//! every agent fence that tree is read-only and the CLI's own auto-updater is
 //! switched off where the CLI has a switch, so an agent cannot replace the
-//! binary it runs as; updates run outside the fence (Manage CLIs → install
-//! again). A CLI the user installed on the host keeps being detected, is just
+//! binary it runs as; installs and updates run in the install fence of their
+//! own (`install_fence`: Manage CLIs → install again), which writes only this
+//! tree. A CLI the user installed on the host keeps being detected, is just
 //! as read-only in the fence, and is shadowed once reinstalled through
-//! Tabtivity: this tree's launcher dirs come first on PATH.
+//! Tabtivity: this tree's launcher dirs come first on an agent's PATH
+//! (`paths::agent_launch_path`) and in the lookup of an agent CLI's own name.
+//! They are never on the host's PATH: no app spawn and no shell tab resolves
+//! anything else here (`docs/install_fence_plan.md`, Phase 0).
 //!
 //! Verified per installer only where noted in `commands::agents`; an
 //! installer that ignores these variables lands in the user's home as before.
@@ -50,7 +54,14 @@ pub fn install_env_in(state_dir: &Path) -> Vec<(String, String)> {
 /// of the environment still lands in the user's profile; that is not
 /// reachable from here.
 pub fn install_env_for(windows: bool, state_dir: &Path) -> Vec<(String, String)> {
-    let root = install_root_in(state_dir);
+    install_env_under(windows, &install_root_in(state_dir))
+}
+
+/// [`install_env_for`] with `root` as the install home: the agents' root, or
+/// the runtimes' own (`local_runtime::install::install_root_of`), whichever
+/// root the fenced run writes (`install_fence::InstallRun::root`).
+pub fn install_env_under(windows: bool, root: &Path) -> Vec<(String, String)> {
+    let root = root.to_path_buf();
     let s = |p: PathBuf| p.to_string_lossy().into_owned();
     let mut env: Vec<(String, String)> = vec![
         ("HOME".into(), s(root.clone())),
@@ -109,7 +120,8 @@ pub fn bin_dirs_for(windows: bool, state_dir: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-/// The launcher dirs that exist, for PATH and detection.
+/// The launcher dirs that exist, for an agent's PATH and an agent CLI's lookup
+/// (`paths::agent_launch_path`), never the host's.
 pub fn bin_dirs() -> Vec<PathBuf> {
     bin_dirs_in(&storage::state_dir())
         .into_iter()
@@ -245,30 +257,34 @@ const VIBE_MIN_UV: &str = "0.11";
 /// installer. `UV_UNMANAGED_INSTALL` writes no receipt and edits no shell
 /// profile, so nothing of the user's uv setup changes.
 const FRESH_UV: &str =
-    "curl -LsSf https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL=\"$HOME/.local/bin\" sh 2>&1 && ";
+    "curl -LsSf https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL=\"$HOME/.local/bin\" sh 2>&1";
 
-/// A shell prefix for `agent_id`'s Unix installer line, or `""`. `probe_uv`
-/// says what `uv` the installer would find first on its PATH: `None` none,
-/// `Some(None)` one whose version could not be read. Only called for an
-/// installer that needs it. A missing uv needs nothing: the installer brings
-/// its own.
-pub fn installer_prelude(
-    agent_id: &str,
-    probe_uv: impl FnOnce() -> Option<Option<String>>,
-) -> &'static str {
+/// The shell words that read `uv --version`'s "major minor" into `$1 $2`;
+/// nothing when it prints none.
+const UV_MAJOR_MINOR: &str = r#"set -- $(uv --version 2>/dev/null | awk '{ if (match($0, /[0-9]+\.[0-9]+/)) { split(substr($0, RSTART, RLENGTH), v, "."); print v[1], v[2]; exit } }'); "#;
+
+/// A shell prefix for `agent_id`'s Unix installer line, or `""`. It runs in
+/// the install fence with the installer, so the `uv --version` it asks is the
+/// fenced one's, not an unfenced run of whatever sits in the install folder.
+/// Only for an installer that needs it. No `uv` at all needs nothing: the
+/// installer brings its own.
+pub fn installer_prelude(agent_id: &str) -> String {
     if agent_id != "vibe" {
-        return "";
+        return String::new();
     }
-    match probe_uv() {
-        Some(Some(version))
-            if crate::services::agent_versions::version_cmp(&version, VIBE_MIN_UV)
-                != std::cmp::Ordering::Less =>
-        {
-            ""
-        }
-        Some(_) => FRESH_UV,
-        None => "",
-    }
+    uv_prelude(VIBE_MIN_UV, FRESH_UV)
+}
+
+/// The fragment of [`installer_prelude`]: when a `uv` is on PATH and reports
+/// no version, or one older than `min` (`"<major>.<minor>"`), run `fresh`,
+/// and stop when that fails.
+fn uv_prelude(min: &str, fresh: &str) -> String {
+    let (major, minor) = min.split_once('.').unwrap_or((min, "0"));
+    format!(
+        "if command -v uv >/dev/null 2>&1; then {UV_MAJOR_MINOR}\
+         if [ $# -ne 2 ] || [ \"$1\" -lt {major} ] || {{ [ \"$1\" -eq {major} ] && [ \"$2\" -lt {minor} ]; }}; \
+         then {fresh} || exit 1; fi; fi; "
+    )
 }
 
 /// CLIs, by registry id, whose installer takes any copy on its PATH for its
@@ -519,22 +535,51 @@ mod tests {
         assert_eq!(super::self_update_argv("claude"), None);
     }
 
+    /// What `sh` prints running `prelude` then `echo installer`, with a fake
+    /// `uv` (when given) that prints `uv_says` as the only program on PATH
+    /// besides the system's. `FRESH` stands for the real uv installer.
+    #[cfg(unix)]
+    fn run_uv_prelude(uv_says: Option<&str>) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        if let Some(says) = uv_says {
+            let uv = dir.path().join("uv");
+            std::fs::write(&uv, format!("#!/bin/sh\necho '{says}'\n")).unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&uv, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let line = format!("{}echo installer", super::uv_prelude(super::VIBE_MIN_UV, "echo FRESH"));
+        let path = format!("{}:/usr/bin:/bin", dir.path().display());
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-c", &line])
+            .env("PATH", path)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).replace('\n', " ").trim().to_string()
+    }
+
+    #[cfg(unix)]
     #[test]
     fn vibe_gets_a_fresh_uv_only_when_the_one_on_path_is_stale() {
-        let v = |s: &'static str| move || Some(Some(s.to_string()));
         // The reported failure: the user's uv 0.5.9 cannot fetch CPython 3.14.
-        assert_eq!(super::installer_prelude("vibe", v("0.5.9")), super::FRESH_UV);
-        assert_eq!(super::installer_prelude("vibe", v("0.10.4")), super::FRESH_UV);
-        assert_eq!(super::installer_prelude("vibe", || Some(None)), super::FRESH_UV);
-        assert_eq!(super::installer_prelude("vibe", v("0.11.0")), "");
-        assert_eq!(super::installer_prelude("vibe", v("0.12.1")), "");
+        assert_eq!(run_uv_prelude(Some("uv 0.5.9 (abc 2024-12-01)")), "FRESH installer");
+        assert_eq!(run_uv_prelude(Some("uv 0.10.4")), "FRESH installer");
+        // One that prints no version is as good as stale.
+        assert_eq!(run_uv_prelude(Some("not a version")), "FRESH installer");
+        assert_eq!(run_uv_prelude(Some("uv 0.11.0 (abc 2026-11-07)")), "installer");
+        assert_eq!(run_uv_prelude(Some("uv 0.12.1")), "installer");
+        assert_eq!(run_uv_prelude(Some("uv 1.0.0")), "installer");
         // No uv at all: Vibe's installer brings its own pinned one.
-        assert_eq!(super::installer_prelude("vibe", || None), "");
-        // Any other CLI never probes.
-        assert_eq!(super::installer_prelude("claude", || panic!("probed")), "");
-        // The prefix writes only into the install home and chains on success.
+        assert_eq!(run_uv_prelude(None), "installer");
+    }
+
+    #[test]
+    fn only_vibe_has_a_uv_prelude_and_it_stops_the_line_when_the_fresh_uv_fails() {
+        assert_eq!(super::installer_prelude("claude"), "");
+        let vibe = super::installer_prelude("vibe");
+        assert!(vibe.contains(super::FRESH_UV) && vibe.contains("|| exit 1"), "{vibe}");
+        // The fresh uv writes only into the install home and edits no profile.
         assert!(super::FRESH_UV.contains("UV_UNMANAGED_INSTALL=\"$HOME/.local/bin\""));
-        assert!(super::FRESH_UV.trim_end().ends_with("&&"));
     }
 
     use super::*;

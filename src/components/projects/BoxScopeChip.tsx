@@ -21,7 +21,7 @@ import { useRootOverlayStore } from "../../stores/rootOverlay";
 import { BoxColorPicker } from "./BoxColorPicker";
 import { BoxMemberChecklist } from "./BoxMemberChecklist";
 import { useBoxNameCheck, useQuickCreateBox } from "./useQuickCreateBox";
-import { BoxSwatch, CheckboxIcon, CheckIcon, CloseIcon, MoreIcon, PlusIcon, SquareIcon } from "../common/icons/Icon";
+import { BoxSwatch, CheckboxIcon, CheckIcon, ChevronLeftIcon, CloseIcon, MoreIcon, PlusIcon, SquareIcon } from "../common/icons/Icon";
 import { setBoxBarHidden, useBarHidden } from "../../lib/projects/barHidden";
 import { BarHiddenSection, BarSoloToggle, type BarHiddenSet } from "./BarHiddenList";
 
@@ -35,7 +35,7 @@ const SCOPE_MENU_ID = "box-scope-chip";
  * and a pill that read idle while a member worked would say "nothing is
  * running there". Each bar still opens its own tab.
  */
-function BoxStatusBars({
+export function BoxStatusBars({
   box,
   interactive,
   className,
@@ -92,6 +92,10 @@ interface Props {
   selectedId: string | null;
   /** Pick a box (also opens its scope) or `null` to go back to all projects. */
   onSelect: (boxId: string | null) => void;
+  /** A box pill's click from outside its box: land on the member last open in
+   *  it, not on the box's own tab (`boxSlice.enterBox`). Falls back to
+   *  `onSelect` when absent. */
+  onEnter?: (boxId: string) => void;
   /** The ✕ on the selected pill: leave the box — clear the slice and, from
    *  inside the box scope, go back to the project the strip was on
    *  (`boxSlice.leaveBox`). */
@@ -151,6 +155,7 @@ export function BoxScopeChip({
   boxes,
   selectedId,
   onSelect,
+  onEnter,
   onLeave,
   widthTier = 0,
   onRename,
@@ -490,6 +495,27 @@ export function BoxScopeChip({
           {/* No box yet: one quiet ghost pill is the door in (first-use
               discovery). It goes once any box exists. */}
           {ordered.length === 0 && <GhostBoxPill />}
+          {/* Inside a box, "All projects" is a pill of its own ahead of the
+              boxes: the way back is a destination on the row, like the box
+              pills, not only the ✕ and the list. */}
+          {selectedId && (
+            <div className="box-chip box-all-pill">
+              <button
+                type="button"
+                className="box-chip-main"
+                title={t("boxChip.allProjectsPillTitle")}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  dismiss();
+                  onLeave();
+                }}
+              >
+                <ChevronLeftIcon className="box-all-pill-back" />
+                <span className="box-chip-label">{t("boxChip.allProjects")}</span>
+              </button>
+              <UntestedTag id="boxChip.allProjectsPill" />
+            </div>
+          )}
           {shown.map((b) => {
             const isSelected = b.id === selectedId;
             const isActive = isSelected && !!active;
@@ -537,14 +563,21 @@ export function BoxScopeChip({
                   <button
                     type="button"
                     className="box-chip-main"
-                    title={t("boxScopePill.title", {
+                    title={t(isActive ? "boxScopePill.leaveTitle" : "boxScopePill.title", {
                       name: b.name,
                       members: memberCountTitle(b),
                     })}
                     onClick={(e) => {
                       e.stopPropagation();
                       dismiss();
-                      onSelect(b.id);
+                      // A lit pill toggles like a selected filter chip: on
+                      // the box itself a second click goes back to All
+                      // projects. From a member it still returns to the box.
+                      // From outside the box it lands on the member last
+                      // open in it (user decision 2026-12-02).
+                      if (isActive) onLeave();
+                      else if (isSelected) onSelect(b.id);
+                      else (onEnter ?? onSelect)(b.id);
                     }}
                   >
                     {/* The members' filled swatch, not the chip's outline
@@ -554,6 +587,7 @@ export function BoxScopeChip({
                     <span className="box-chip-label">{b.name}</span>
                   </button>
                 )}
+                {!isSelected && renamingId !== b.id && <UntestedTag id="boxChip.landOnMember" />}
                 {/* The way out, always visible on the selected pill (never
                     hover-only): the same action as the list's "All projects". */}
                 {isSelected && renamingId !== b.id && (

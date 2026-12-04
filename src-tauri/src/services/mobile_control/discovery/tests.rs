@@ -867,6 +867,7 @@ fn agent_label_names_the_cli_not_the_tab() {
         ephemeral: false,
         color: None,
         local_launch: None,
+        local_runtime: None,
         schedule_target_id: None,
         sign_in: false,
         cloud: false,
@@ -982,6 +983,144 @@ fn local_model_tabs_are_listed_as_agent_tabs() {
     // Mistral is a chat CLI; a local Claude Code (read as `ollama`) is not.
     let no_chat: Vec<bool> = tabs.iter().map(|t| t.public.no_chat).collect();
     assert_eq!(no_chat, vec![false, true]);
+}
+
+/// A local-model tab on a runtime other than Ollama (`localLaunch.runtimeId`)
+/// reaches the phone only with that runtime's own direct line and only while
+/// the runtime is still saved in `settings.json`, read raw here as the sidecar
+/// reads it (`docs/local_runtimes_plan.md`, decision 8).
+#[test]
+fn a_runtime_tab_is_listed_only_while_its_runtime_is_saved() {
+    let dir = tempfile::tempdir().expect("state dir");
+    let state = dir.path();
+    let root = state.join("p");
+    fs::create_dir_all(&root).expect("root dir");
+    fs::write(
+        state.join("projects.json"),
+        serde_json::to_vec(&serde_json::json!([{
+            "id": "p-1",
+            "name": "P",
+            "status": "active",
+            "directory": root.to_string_lossy(),
+            concat!(crate::app_slug!(), "_mobile_access"): true,
+        }]))
+        .expect("projects"),
+    )
+    .expect("write projects");
+    let sessions = state.join("sessions").join("p-1");
+    fs::create_dir_all(&sessions).expect("session dir");
+    let tab = |n: &str, launch: serde_json::Value| {
+        serde_json::json!({
+            "label": format!("Local {n}"),
+            "cmd": "opencode",
+            "cwd": root.to_string_lossy(),
+            "kind": "local_agent",
+            "tmuxSession": format!("{SLUG}-p-1--agent-10000000{n}"),
+            "localLaunch": launch,
+        })
+    };
+    let line = serde_json::json!(["--model", "rt-abcd1234/qwen3:8b"]);
+    fs::write(
+        sessions.join("terminals.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "tabLayout": [
+                tab("1", serde_json::json!({ "driver": "opencode", "model": "qwen3:8b", "args": line, "runtimeId": "rt-abcd1234" })),
+                // Its runtime was removed.
+                tab("2", serde_json::json!({ "driver": "opencode", "model": "qwen3:8b", "args": ["--model", "rt-gone0001/qwen3:8b"], "runtimeId": "rt-gone0001" })),
+                // A runtime line with no runtime is no line Tabtivity builds.
+                tab("3", serde_json::json!({ "driver": "opencode", "model": "qwen3:8b", "args": line })),
+                // An address on the argv.
+                tab("4", serde_json::json!({ "driver": "opencode", "model": "qwen3:8b", "args": ["--model", "rt-abcd1234/qwen3:8b", "http://127.0.0.1:1/v1"], "runtimeId": "rt-abcd1234" })),
+                // A runtime id that is not a string.
+                tab("5", serde_json::json!({ "driver": "opencode", "model": "qwen3:8b", "args": line, "runtimeId": 7 })),
+            ]
+        }))
+        .expect("session"),
+    )
+    .expect("write session");
+    let listed = |settings: serde_json::Value| {
+        fs::write(state.join("settings.json"), settings.to_string()).expect("settings");
+        let catalog = Catalog::load(state, &[7; 32]).expect("catalog");
+        // (A settings file opens the root console and the assistant too.)
+        let project = catalog.projects.iter().find(|p| p.raw_id == "p-1").expect("project");
+        project.tabs.iter().map(|t| t.public.label.clone()).collect::<Vec<_>>()
+    };
+    let saved = serde_json::json!({ "local_runtimes": [{ "id": "rt-abcd1234", "kind": "lmstudio", "base_url": "http://127.0.0.1:1234" }] });
+    assert_eq!(listed(saved), vec!["Local 1".to_string()]);
+    assert!(listed(serde_json::json!({})).is_empty(), "removed: not listed");
+    let remote = serde_json::json!({ "local_runtimes": [{ "id": "rt-abcd1234", "kind": "lmstudio", "base_url": "http://gpu-box.example:1234" }] });
+    assert!(listed(remote).is_empty(), "a record that no longer validates");
+}
+
+/// A runtime tab with a session id — Claude Code keyed with `--session-id`,
+/// OpenCode keyed by its uid, Mistral, which has no launch line and names its
+/// runtime only in the top-level `localRuntime` — is resumable by its CLI
+/// alone, yet is listed only while its runtime is saved: with the runtime gone
+/// a `claude` tab would come back on the cloud with the home's login.
+#[test]
+fn a_keyed_runtime_tab_vanishes_with_its_runtime() {
+    let dir = tempfile::tempdir().expect("state dir");
+    let state = dir.path();
+    let root = state.join("p");
+    fs::create_dir_all(&root).expect("root dir");
+    fs::write(
+        state.join("projects.json"),
+        serde_json::to_vec(&serde_json::json!([{
+            "id": "p-1",
+            "name": "P",
+            "status": "active",
+            "directory": root.to_string_lossy(),
+            concat!(crate::app_slug!(), "_mobile_access"): true,
+        }]))
+        .expect("projects"),
+    )
+    .expect("write projects");
+    let sessions = state.join("sessions").join("p-1");
+    fs::create_dir_all(&sessions).expect("session dir");
+    let tab = |n: &str, cmd: &str, extra: serde_json::Value| {
+        let mut tab = serde_json::json!({
+            "label": format!("Local {n}"),
+            "cmd": cmd,
+            "cwd": root.to_string_lossy(),
+            "kind": "local_agent",
+            "sessionId": format!("0b9f6a52-3c1d-4e2f-8a7b-00000000000{n}"),
+            "tmuxSession": format!("{SLUG}-p-1--agent-10000000{n}"),
+        });
+        tab.as_object_mut().expect("object").extend(extra.as_object().expect("object").clone());
+        tab
+    };
+    let rt = "rt-abcd1234";
+    let claude = serde_json::json!({ "driver": "claude", "model": "qwen3:8b", "args": ["--model", "qwen3:8b"], "runtimeId": rt });
+    let opencode = serde_json::json!({ "driver": "opencode", "model": "qwen3:8b", "args": ["--model", "rt-abcd1234/qwen3:8b"], "runtimeId": rt });
+    fs::write(
+        sessions.join("terminals.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "tabLayout": [
+                tab("1", "claude", serde_json::json!({ "localRuntime": rt, "localLaunch": claude })),
+                tab("2", "opencode", serde_json::json!({ "localRuntime": rt, "localLaunch": opencode })),
+                tab("3", "vibe", serde_json::json!({ "localRuntime": rt })),
+                // Only the top-level field, its line gone: a `claude` with no line.
+                tab("4", "claude", serde_json::json!({ "localRuntime": rt })),
+                // Two runtimes that disagree, and one that is no string.
+                tab("5", "claude", serde_json::json!({ "localRuntime": "rt-other0001", "localLaunch": claude })),
+                tab("6", "vibe", serde_json::json!({ "localRuntime": 7 })),
+            ]
+        }))
+        .expect("session"),
+    )
+    .expect("write session");
+    let listed = |settings: serde_json::Value| {
+        fs::write(state.join("settings.json"), settings.to_string()).expect("settings");
+        let catalog = Catalog::load(state, &[7; 32]).expect("catalog");
+        let project = catalog.projects.iter().find(|p| p.raw_id == "p-1").expect("project");
+        project.tabs.iter().map(|t| t.public.label.clone()).collect::<Vec<_>>()
+    };
+    let saved = serde_json::json!({ "local_runtimes": [
+        { "id": rt, "kind": "lmstudio", "base_url": "http://127.0.0.1:1234" },
+        { "id": "rt-other0001", "kind": "lmstudio", "base_url": "http://127.0.0.1:1235" },
+    ] });
+    assert_eq!(listed(saved), ["Local 1", "Local 2", "Local 3"]);
+    assert!(listed(serde_json::json!({})).is_empty(), "removed: none is listed");
 }
 
 /// Chat is offered only for the verified chat CLIs: any other agent — Gemini,
@@ -1898,7 +2037,7 @@ fn remote_host_tabs_are_listed_by_the_record_and_reached_through_the_snapshot() 
         assert!(tab.public.host_down, "no master known: {}", tab.public.label);
         assert!(tab.place.host_ssh().is_none());
     }
-    assert_eq!(project.public.live_sessions, 0);
+    assert_eq!((project.public.live_sessions, project.public.inactive_sessions), (0, 2));
 
     allow_shells(state);
     assert_eq!(labels(&load_hosts(state, &HostLive::default(), true)), ["on primary", "on the worker", "host shell"]);
@@ -1920,7 +2059,7 @@ fn remote_host_tabs_are_listed_by_the_record_and_reached_through_the_snapshot() 
     let ssh = by_label("on primary").place.host_ssh().expect("rides the primary's master");
     assert_eq!((ssh.spec.host.as_str(), ssh.control_path.clone()), ("primary.example", socket));
     assert!(by_label("on the worker").place.host_ssh().is_some(), "w1's master is up; its session is not");
-    assert_eq!(project.public.live_sessions, 2);
+    assert_eq!((project.public.live_sessions, project.public.inactive_sessions), (2, 1), "the worker's tab is listed, not running");
 
     let wire = serde_json::to_string(&project.tabs.iter().map(|t| &t.public).collect::<Vec<_>>()).unwrap();
     assert!(wire.contains(r#""on_host":true"#), "{wire}");
@@ -2561,4 +2700,5 @@ fn for_device_without_shells_drops_the_shell_tabs_and_their_counts() {
     assert!(!without.grants("shell-tab", "tmux-shell") && without.tab("shell-tab").is_none());
     assert!(without.grants("agent-tab", "tmux-agent"));
     assert_eq!((without.projects[0].public.live_sessions, without.projects[0].public.last_activity), (1, Some(5)));
+    assert_eq!(without.projects[0].public.inactive_sessions, 0);
 }

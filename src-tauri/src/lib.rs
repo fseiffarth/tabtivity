@@ -2630,12 +2630,32 @@ pub fn run() {
             commands::git_peer::git_peer_checkout,
             commands::git_peer::git_peer_resolve,
             commands::git_peer::git_peer_pair_confirm,
+            commands::git_peer::git_peer_replace_untracked,
             commands::git_peer::git_peer_backups,
             commands::git_peer::git_peer_restore_backup,
             commands::git_peer::git_peer_mirror_dir,
             // Local-loss warnings (#28q): what lockstep/sync destroyed in the mirror.
             commands::local_loss::local_loss_list,
             commands::local_loss::local_loss_ack,
+            // Local-model runtimes besides Ollama (docs/local_runtimes_plan.md).
+            commands::local_runtime::list_local_runtimes,
+            commands::local_runtime::add_local_runtime,
+            commands::local_runtime::remove_local_runtime,
+            commands::local_runtime::probe_local_runtime,
+            commands::local_runtime::probe_local_runtime_url,
+            commands::local_runtime::list_runtime_models,
+            commands::local_runtime::load_runtime_model,
+            commands::local_runtime::unload_runtime_model,
+            commands::local_runtime::local_runtime_process,
+            commands::local_runtime::local_runtime_install_offer,
+            commands::local_runtime::start_local_runtime,
+            commands::local_runtime::stop_local_runtime,
+            commands::local_runtime::pull_runtime_model,
+            commands::local_runtime::delete_runtime_model,
+            commands::local_runtime::install_local_runtime,
+            commands::local_runtime::local_runtime_installed_version,
+            commands::local_runtime::local_runtime_update_offer,
+            commands::local_runtime::update_local_runtime,
             commands::checkpoints::checkpoint_list,
             commands::checkpoints::checkpoint_diff,
             commands::checkpoints::checkpoint_restore,
@@ -2709,9 +2729,6 @@ pub fn run() {
             commands::ollama::ollama_is_installed,
             commands::ollama::install_ollama,
             commands::ollama::ollama_install_strategy,
-            commands::ollama::vibe_is_installed,
-            commands::ollama::install_vibe,
-            commands::ollama::vibe_install_strategy,
             commands::agents::agent_is_installed,
             commands::agents::node_runtime_status,
             commands::agents::probe_binaries,
@@ -2723,6 +2740,7 @@ pub fn run() {
             commands::agents::install_agent,
             commands::agents::install_agent_remote,
             commands::agents::install_agent_remote_command,
+            commands::agents::agent_install_terminal_command,
             commands::agents::uninstall_agent,
             commands::agents::agent_warmup,
             commands::agents::claude_folder_trusted,
@@ -2776,10 +2794,12 @@ pub fn run() {
             commands::agents::dismiss_agent_version,
             commands::agents::remembered_model_rows,
             commands::agents::remember_model_rows,
+            commands::agents::model_catalog,
             commands::agents::check_agent_updates,
             commands::agents::update_agent,
             commands::agents::agent_tab_model,
             commands::agents::agent_tab_goal,
+            commands::agents::agent_tab_limit,
             commands::agents::agent_tab_last_prompt,
             commands::agents::agent_tab_recent_prompts,
             commands::agents::agent_tab_transcript,
@@ -3034,6 +3054,11 @@ pub fn run() {
                 // is deliberately left alone: Ollama is a machine service as
                 // often as it is a Tabtivity detail.
                 commands::ollama::shutdown_owned_server();
+                // The runtimes besides Ollama this run started (llama-server,
+                // Lemonade processes with their subtrees; LM Studio's server and,
+                // if this run brought it up, its daemon). One this app only used
+                // is not in the list and is left alone.
+                services::local_runtime::process::shutdown_all();
                 // A spreadsheet viewer's parse child (`services::sheet_reader`):
                 // bounded by its own wall clock, ended here so none outlives
                 // the quit.

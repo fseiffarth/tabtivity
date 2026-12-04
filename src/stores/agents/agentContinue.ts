@@ -14,6 +14,9 @@ import { create } from "zustand";
 export type ContinuePhase =
   /** Between windows: the CLI's usage panel is about to be (or is being) read. */
   | "reading"
+  /** A Claude tab whose transcript shows no usage limit: nothing to continue
+   *  until a turn ends on one. */
+  | "watching"
   /** A rollover has been placed in time and a continue is waiting for it. */
   | "armed"
   /** The moment has come; the tab is being waited on and written to. */
@@ -29,10 +32,20 @@ export interface ContinueStatus {
   phase: ContinuePhase;
   /** Epoch ms the continue is due at — the rollover plus the settling minute. */
   armedAt?: number;
-  /** Where the armed time came from: the CLI's usage panel, or — for a CLI
-   *  with none, or one that could not be read — a limit notice at the bottom
-   *  of the tab's own screen. */
-  source?: "panel" | "screen";
+  /** Where the armed time came from: the limit error a Claude turn ended on
+   *  (its transcript), the CLI's usage panel, or — for a CLI with neither, or
+   *  one that could not be read — a limit notice at the bottom of the tab's
+   *  own screen. */
+  source?: "transcript" | "panel" | "screen";
+  /** Epoch ms the transcript limit lifts, when it named a time: `armedAt` is
+   *  this plus the head start, or now for a reset already past. */
+  resetAt?: number;
+  /** The transcript limit armed from (`source: "transcript"`): its record time
+   *  and reset, which tell it from the next one the same tab hits. */
+  limitKey?: string;
+  /** The transcript limit the last continue went in for: one that still
+   *  stands after it is not answered again until `RESEND_AFTER_MS`. */
+  sentFor?: string;
   /** The meter the rollover was read off ("Current session"). */
   window?: string;
   /** The rollover in the CLI's own words ("6:20pm"), kept so the view can show
@@ -55,9 +68,10 @@ export interface ContinueStatus {
   missed?: ContinueHold;
 }
 
-/** What keeps a due continue out of the tab: no terminal taking input, output
- *  still moving, a turn in flight, or a question on screen. */
-export type ContinueHold = "noInput" | "notReady" | "busy" | "decision";
+/** What keeps a due continue out of the tab: no terminal taking input, a
+ *  stopped tab being woken for it, output still moving, a turn in flight, or a
+ *  question on screen. */
+export type ContinueHold = "noInput" | "waking" | "notReady" | "busy" | "decision";
 
 const BLANK: ContinueStatus = { phase: "reading", sent: 0 };
 

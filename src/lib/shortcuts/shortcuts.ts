@@ -74,9 +74,11 @@ export type ShortcutAction =
   | "cycleProjectBack"
   | "cycleBox"
   | "cycleBoxBack"
+  | "leaveBox"
   | "shortcutHelp"
   | "commandPalette"
   | "searchTabs"
+  | "quickOpen"
   | "rootConsole"
   | "projectShell"
   | "newShellTab"
@@ -313,6 +315,19 @@ export const SHORTCUT_DEFS: ShortcutDef[] = [
     default: { key: "PageUp", ctrl: true, shift: true },
     untested: "boxCycle.returnStop",
   },
+  // Back out of a box to All projects, the way a file manager or browser goes
+  // back (`boxSlice.leaveBox`). Alt+← is the platform Back key on Linux and
+  // Windows; the mouse's Back button and the BrowserBack key do the same
+  // (`useKeyboard`). Only inside a box, and never from a text field or a
+  // terminal (readline's word-back) or a view that took it first (the PDF
+  // viewer's link back).
+  {
+    action: "leaveBox",
+    labelKey: "shortcut.leaveBox",
+    group: "navigation",
+    default: { key: "ArrowLeft", alt: true },
+    untested: "boxChip.backGesture",
+  },
   {
     action: "shortcutHelp",
     labelKey: "shortcut.shortcutHelp",
@@ -340,6 +355,16 @@ export const SHORTCUT_DEFS: ShortcutDef[] = [
     group: "navigation",
     default: { key: "a", ctrl: true, shift: true },
     untested: "palette.tabSearch",
+  },
+  // Quick open: the palette on its `#` file filter. Taken where the tab search
+  // is (`useSteering`), from a focused terminal and in a popout too. Plain
+  // Ctrl+P prints (`hooks/usePrintChord`); Shift is the old chord's neighbour.
+  {
+    action: "quickOpen",
+    labelKey: "shortcut.quickOpen",
+    group: "navigation",
+    default: { key: "p", ctrl: true, shift: true },
+    untested: "palette.quickOpenChord",
   },
   // The root console (`layout/RootOverlay`): the cross-project management
   // overlay that replaced switching to the root scope. Handled in the same
@@ -743,7 +768,8 @@ export function resolveChord(
  * Every chord an action answers to: its resolved chord, plus the aliases a
  * default has always carried — F9 beside the panel toggle's lone-Super default
  * (F9 works on every desktop, the lone Super only on some), Ctrl+Shift+Z
- * beside redo's Ctrl+Y. A rebind replaces the lot.
+ * beside redo's Ctrl+Y, the BrowserBack key beside leaveBox's Alt+←. A rebind
+ * replaces the lot.
  */
 export function actionChords(
   action: ShortcutAction,
@@ -754,6 +780,7 @@ export function actionChords(
   if (action === "togglePanels" && isLoneSuper(chord)) return [chord, { key: "F9" }];
   if (action === "toggleSidePanel" && !IS_MAC) return [chord, { key: "1", alt: true }];
   if (action === "editorRedo") return [chord, { key: "z", ctrl: true, shift: true }];
+  if (action === "leaveBox") return [chord, { key: "BrowserBack" }];
   if (action === "cycleProject" && chord.altGr) return [chord, PROJECT_CYCLE_ARROWS.next];
   if (action === "cycleProjectBack" && chord.altGr) return [chord, PROJECT_CYCLE_ARROWS.back];
   return [chord];
@@ -1223,6 +1250,15 @@ export const STEERING_KEYS: SteeringKeyDef[] = [
   { actions: ["left", "right"], pair: true, labelKey: "steering.scrollDocument.label", descKey: "steering.scrollDocument.desc", levels: ["scroll"], when: "inDocument", group: "move" },
   { actions: ["down"], labelKey: "steering.scrollEnd.label", descKey: "steering.scrollEnd.desc", levels: ["scroll"], when: "inDocument", group: "move" },
   { actions: ["up"], labelKey: "steering.scrollOutDocument.label", descKey: "steering.scrollOutDocument.desc", levels: ["scroll"], when: "inDocument", group: "move" },
+  // Inside the Reader's Files view (`when: "inFiles"`, levels ["scroll"]); the
+  // Files step fills this block.
+  // -- inside Files: begin
+  { actions: ["up", "down"], pair: true, labelKey: "steering.readerFiles.walk.label", descKey: "steering.readerFiles.walk.desc", levels: ["scroll"], when: "inFiles", group: "move" },
+  { actions: ["up", "down"], pair: true, shift: true, labelKey: "steering.readerFiles.section.label", descKey: "steering.readerFiles.section.desc", levels: ["scroll"], when: "inFiles", group: "move" },
+  { actions: ["left", "right"], pair: true, labelKey: "steering.readerFiles.scroll.label", descKey: "steering.readerFiles.scroll.desc", levels: ["scroll"], when: "inFiles", group: "move" },
+  { actions: ["viewOpen"], labelKey: "steering.readerFiles.open.label", descKey: "steering.readerFiles.open.desc", levels: ["scroll"], when: "inFiles", group: "act" },
+  { actions: ["viewOpenAlt"], labelKey: "steering.readerFiles.show.label", descKey: "steering.readerFiles.show.desc", levels: ["scroll"], when: "inFiles", group: "act" },
+  // -- inside Files: end
   // Inside the Reader's Diffs view (`when: "inChanges"`, levels ["scroll"]); the
   // Diffs step fills this block, its keys come from the `inside` bindings.
   // -- inside Diffs: begin
@@ -1236,15 +1272,6 @@ export const STEERING_KEYS: SteeringKeyDef[] = [
   { actions: ["viewOpenAlt"], labelKey: "steering.changes.openDiff.label", descKey: "steering.changes.openDiff.desc", levels: ["scroll"], when: "inChanges", group: "act" },
   { actions: ["viewNote"], labelKey: "steering.changes.note.label", descKey: "steering.changes.note.desc", levels: ["scroll"], when: "inChanges", group: "act" },
   // -- inside Diffs: end
-  // Inside the Reader's Files view (`when: "inFiles"`, levels ["scroll"]); the
-  // Files step fills this block.
-  // -- inside Files: begin
-  { actions: ["up", "down"], pair: true, labelKey: "steering.readerFiles.walk.label", descKey: "steering.readerFiles.walk.desc", levels: ["scroll"], when: "inFiles", group: "move" },
-  { actions: ["up", "down"], pair: true, shift: true, labelKey: "steering.readerFiles.section.label", descKey: "steering.readerFiles.section.desc", levels: ["scroll"], when: "inFiles", group: "move" },
-  { actions: ["left", "right"], pair: true, labelKey: "steering.readerFiles.scroll.label", descKey: "steering.readerFiles.scroll.desc", levels: ["scroll"], when: "inFiles", group: "move" },
-  { actions: ["viewOpen"], labelKey: "steering.readerFiles.open.label", descKey: "steering.readerFiles.open.desc", levels: ["scroll"], when: "inFiles", group: "act" },
-  { actions: ["viewOpenAlt"], labelKey: "steering.readerFiles.show.label", descKey: "steering.readerFiles.show.desc", levels: ["scroll"], when: "inFiles", group: "act" },
-  // -- inside Files: end
   // The region cursor (side panel, header apps, + menu, settings, the top bar,
   // any dialog or menu on top).
   { actions: ["up", "down"], pair: true, labelKey: "steering.move.label", descKey: "steering.move.desc", levels: ["region"], when: "walkRegion", group: "move" },

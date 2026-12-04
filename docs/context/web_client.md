@@ -234,8 +234,9 @@ loops against one mirror and one `sync.json`. Now:
   by `isServerClient()`. `pdf_clip_*` (a process-wide buffer now) and
   `run_script_detached` (a `Ctx` now) are served as they are.
 - **`switch_project_runtime` is split, not reclassified.** It hides and shows
-  OS windows (client) *and* runs the project's name migration, layout save,
-  session load and event (backend). `switch_project_session` is the backend
+  OS windows (client) *and* runs the project's name migration, the
+  `project-runtime-switched` event (the side-panel folder only; tabs restore
+  through `workspace_snapshot`) and the layout save (backend). `switch_project_session` is the backend
   half; the browser shim answers the client command with it.
 
 ## The desktop's Connect mode (P5, plan §7.2)

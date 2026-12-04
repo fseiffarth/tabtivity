@@ -94,6 +94,143 @@ pub(crate) struct LocalDriver {
     /// heads the picker, ahead of Mistral's `vibe` (built for local models, and
     /// *not* in this list because it keeps its own launch path).
     pub(crate) heavy_harness: bool,
+    /// How the agent is wired to a local runtime other than Ollama
+    /// (`services::local_runtime`, plan decision 7): `launch_sub` and
+    /// `fallback` above are Ollama's alone.
+    pub(crate) runtime: RuntimeWiring,
+}
+
+// ── Other local runtimes (plan decision 7) ─────────────────────────────────
+
+/// The API an agent CLI needs a runtime other than Ollama to serve
+/// (`local_runtime::Endpoints`, judged by the runtime's endpoint probe).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RuntimeApi {
+    /// `/v1/chat/completions` (OpenCode's openai-compatible provider, vibe).
+    Chat,
+    /// `/v1/responses` (Codex).
+    Responses,
+    /// `/v1/messages` (Claude Code).
+    Messages,
+}
+
+impl RuntimeApi {
+    /// The probe's answer for this API.
+    pub(crate) fn state(self, endpoints: &crate::services::local_runtime::Endpoints) -> crate::services::local_runtime::EndpointState {
+        match self {
+            RuntimeApi::Chat => endpoints.chat,
+            RuntimeApi::Responses => endpoints.responses,
+            RuntimeApi::Messages => endpoints.messages,
+        }
+    }
+
+    /// The reason code a driver is not offered with when the runtime does not
+    /// serve this API (absent, or the probe could not tell).
+    pub(crate) fn missing(self) -> &'static str {
+        match self {
+            RuntimeApi::Chat => WHY_NEEDS_CHAT_API,
+            RuntimeApi::Responses => WHY_NEEDS_RESPONSES_API,
+            RuntimeApi::Messages => WHY_NEEDS_MESSAGES_API,
+        }
+    }
+}
+
+/// How a [`LocalDriver`] is wired to a runtime other than Ollama. Every launch
+/// form here is a **direct** one: `ollama launch` knows only Ollama, and no
+/// URL ever rides the argv (decision 8) — the address reaches the CLI through
+/// config the backend writes at spawn (`local_runtime::launch`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RuntimeWiring {
+    /// Not offered on other runtimes in v1 (Pi, Cline, Droid, OpenClaw): wiring
+    /// one means writing that CLI's own provider file into the agent home.
+    NotOffered,
+    /// Offered once its wiring is built (none today; Claude Code and Codex
+    /// were wired in plan step C2).
+    #[allow(dead_code)]
+    NotWired,
+    /// `bin` with `args`, `{runtime}` and `{model}` substituted, on a runtime
+    /// whose endpoint probe found `needs`.
+    Direct { bin: &'static str, args: &'static [&'static str], needs: RuntimeApi },
+}
+
+/// Reason codes of a driver row on a runtime other than Ollama
+/// (`LocalDriverInfo::reason`); the menu words them.
+pub(crate) const WHY_NOT_OFFERED_ON_RUNTIME: &str = "not_offered_on_runtime";
+pub(crate) const WHY_NOT_WIRED_YET: &str = "not_wired_yet";
+pub(crate) const WHY_NOT_INSTALLED: &str = "not_installed";
+pub(crate) const WHY_MODEL_LACKS_TOOLS: &str = "model_lacks_tools";
+pub(crate) const WHY_NEEDS_CHAT_API: &str = "needs_chat_api";
+pub(crate) const WHY_NEEDS_RESPONSES_API: &str = "needs_responses_api";
+pub(crate) const WHY_NEEDS_MESSAGES_API: &str = "needs_messages_api";
+
+/// Mistral's `vibe` on a runtime other than Ollama: not a [`LOCAL_DRIVERS`] row
+/// (it keeps its own per-model `VIBE_HOME` path), so its wiring is named here.
+/// It runs `vibe` with no argument and finds the runtime in the home's
+/// `config.toml` ([`vibe_runtime_config`]).
+pub(crate) const VIBE_RUNTIME_NEEDS: RuntimeApi = RuntimeApi::Chat;
+
+/// The launch line of `driver` for `model` on the runtime `runtime_id`, or the
+/// reason code it has none ([`WHY_NOT_OFFERED_ON_RUNTIME`],
+/// [`WHY_NOT_WIRED_YET`], or `invalid_model`/`invalid_runtime` for a name that
+/// could not ride the argv). Pure: probes nothing.
+pub(crate) fn runtime_launch_spec(driver: &LocalDriver, runtime_id: &str, model: &str) -> Result<LocalLaunchSpec, &'static str> {
+    if !crate::services::local_runtime::id_ok(runtime_id) {
+        return Err("invalid_runtime");
+    }
+    if !model_name_ok(model) {
+        return Err("invalid_model");
+    }
+    match driver.runtime {
+        RuntimeWiring::NotOffered => Err(WHY_NOT_OFFERED_ON_RUNTIME),
+        RuntimeWiring::NotWired => Err(WHY_NOT_WIRED_YET),
+        RuntimeWiring::Direct { bin, args, .. } => Ok(LocalLaunchSpec {
+            cmd: bin.to_string(),
+            args: args.iter().map(|a| a.replace("{runtime}", runtime_id).replace("{model}", model)).collect(),
+        }),
+    }
+}
+
+/// Whether `text` holds a URL (`scheme://`): never in a runtime tab's argv.
+fn holds_url(text: &str) -> bool {
+    text.contains("://")
+}
+
+/// [`local_launch_line_ok`] for a tab recorded on the runtime `runtime_id`
+/// (`localLaunch.runtimeId`): exactly the direct form [`runtime_launch_spec`]
+/// builds for `driver` and `model` there, and nothing with a URL in it. It is
+/// the only check that accepts a runtime line; [`identify_local_launch`] and
+/// [`local_launch_line_ok`] stay Ollama's, so a runtime line is never a
+/// verified local launch in a Local models only project. Whether the runtime
+/// still exists is the caller's question (`terminal_service::local_launch_ok`).
+pub(crate) fn runtime_launch_line_ok(runtime_id: &str, driver: &str, model: &str, cmd: &str, args: &[String]) -> bool {
+    if holds_url(cmd) || args.iter().any(|a| holds_url(a)) {
+        return false;
+    }
+    let Some(driver) = LOCAL_DRIVERS.iter().find(|d| d.id == driver) else {
+        return false;
+    };
+    runtime_launch_spec(driver, runtime_id, model).is_ok_and(|spec| {
+        spec.cmd == cmd
+            && args.len() >= spec.args.len()
+            && args[..spec.args.len()] == spec.args[..]
+            && runtime_session_tail_ok(driver.id, &args[spec.args.len()..])
+    })
+}
+
+/// What may follow a runtime launch line ([`runtime_launch_spec`]): nothing,
+/// or for Claude Code the tab's conversation as a plain `--session-id <uuid>`
+/// (a new tab) or `--resume <uuid>` (a restore), never behind a `--`. The
+/// `--permission-mode` the spawn's resolver re-applies on a resume
+/// (`agent_session::resolve_claude_session`) is added after this check and is
+/// never part of a line the renderer sends or a tab persists.
+pub(crate) fn runtime_session_tail_ok(driver: &str, tail: &[String]) -> bool {
+    match tail {
+        [] => true,
+        [flag, id] => {
+            driver == "claude" && (flag == "--session-id" || flag == "--resume") && crate::services::agent_session::is_uuid_shaped(id)
+        }
+        _ => false,
+    }
 }
 
 /// Registry of local-model coding agents, in picker order (the light-harness
@@ -116,6 +253,7 @@ pub(crate) const LOCAL_DRIVERS: &[LocalDriver] = &[
         non_thinking_args: None,
         wants_local_catalog: false,
         heavy_harness: false,
+        runtime: RuntimeWiring::Direct { bin: "opencode", args: &["--model", "{runtime}/{model}"], needs: RuntimeApi::Chat },
     },
     LocalDriver {
         id: "pi",
@@ -131,6 +269,7 @@ pub(crate) const LOCAL_DRIVERS: &[LocalDriver] = &[
         wants_local_catalog: false,
         // A short system prompt and four tools: built to cope with small models.
         heavy_harness: false,
+        runtime: RuntimeWiring::NotOffered,
     },
     LocalDriver {
         id: "claude",
@@ -144,6 +283,11 @@ pub(crate) const LOCAL_DRIVERS: &[LocalDriver] = &[
         non_thinking_args: None,
         wants_local_catalog: false,
         heavy_harness: true,
+        // `ANTHROPIC_BASE_URL` and the rest of the environment come from the
+        // saved record at spawn (`local_runtime::launch`), never the argv; the
+        // tab's conversation follows as a plain `--session-id <uuid>`
+        // ([`runtime_session_tail_ok`]).
+        runtime: RuntimeWiring::Direct { bin: "claude", args: &["--model", "{model}"], needs: RuntimeApi::Messages },
     },
     LocalDriver {
         id: "codex",
@@ -164,6 +308,14 @@ pub(crate) const LOCAL_DRIVERS: &[LocalDriver] = &[
         non_thinking_args: Some(&["-c", "model_reasoning_effort=\"none\""]),
         wants_local_catalog: true,
         heavy_harness: true,
+        // The provider id only: its `[model_providers.<id>]` block (the
+        // address) is written into the scope's local-model home at spawn
+        // (`agent_home::place_codex_runtime`), never carried on the argv.
+        runtime: RuntimeWiring::Direct {
+            bin: "codex",
+            args: &["-c", "model_provider=\"{runtime}\"", "--model", "{model}"],
+            needs: RuntimeApi::Responses,
+        },
     },
     LocalDriver {
         id: "droid",
@@ -177,6 +329,7 @@ pub(crate) const LOCAL_DRIVERS: &[LocalDriver] = &[
         non_thinking_args: None,
         wants_local_catalog: false,
         heavy_harness: true,
+        runtime: RuntimeWiring::NotOffered,
     },
     LocalDriver {
         id: "openclaw",
@@ -192,6 +345,7 @@ pub(crate) const LOCAL_DRIVERS: &[LocalDriver] = &[
         non_thinking_args: None,
         wants_local_catalog: false,
         heavy_harness: true,
+        runtime: RuntimeWiring::NotOffered,
     },
     LocalDriver {
         id: "cline",
@@ -207,6 +361,7 @@ pub(crate) const LOCAL_DRIVERS: &[LocalDriver] = &[
         non_thinking_args: None,
         wants_local_catalog: false,
         heavy_harness: true,
+        runtime: RuntimeWiring::NotOffered,
     },
 ];
 
@@ -333,16 +488,93 @@ pub(crate) fn claude_session_tail_ok(tail: &[String]) -> bool {
 /// The `vibe` provider stanza for an Ollama at `addr` (`host:port`): the
 /// OpenAI-compatible endpoint of that server and no API key.
 pub(crate) fn vibe_provider_block(addr: &str) -> String {
+    vibe_named_provider_block("ollama", &format!("http://{addr}/v1"))
+}
+
+/// A `vibe` provider stanza named `name` for the OpenAI-compatible API at
+/// `api_base` (with its `/v1`), no API key. `name` and `api_base` are written
+/// raw into TOML strings: the callers pass `ollama` and an address, or a
+/// checked runtime id and a validated base URL, never another process's text.
+fn vibe_named_provider_block(name: &str, api_base: &str) -> String {
     format!(
-        "\n[[providers]]\nname = \"ollama\"\napi_base = \"http://{addr}/v1\"\napi_key_env_var = \"\"\napi_style = \"openai\"\nbackend = \"generic\"\nreasoning_field_name = \"reasoning_content\"\nproject_id = \"\"\nregion = \"\"\n\n[providers.extra_headers]\n"
+        "\n[[providers]]\nname = \"{name}\"\napi_base = \"{api_base}\"\napi_key_env_var = \"\"\napi_style = \"openai\"\nbackend = \"generic\"\nreasoning_field_name = \"reasoning_content\"\nproject_id = \"\"\nregion = \"\"\n\n[providers.extra_headers]\n"
     )
 }
 
 /// The `vibe` model stanza for the Ollama model `model` under `alias`.
 pub(crate) fn vibe_model_block(model: &str, alias: &str) -> String {
+    vibe_named_model_block(model, "ollama", alias)
+}
+
+/// A `vibe` model stanza for `model` served by the provider `provider`.
+fn vibe_named_model_block(model: &str, provider: &str, alias: &str) -> String {
     format!(
-        "\n[[models]]\nname = \"{model}\"\nprovider = \"ollama\"\nalias = \"{alias}\"\ntemperature = 0.2\ninput_price = 0.0\noutput_price = 0.0\nthinking = \"off\"\nauto_compact_threshold = 200000\n"
+        "\n[[models]]\nname = \"{model}\"\nprovider = \"{provider}\"\nalias = \"{alias}\"\ntemperature = 0.2\ninput_price = 0.0\noutput_price = 0.0\nthinking = \"off\"\nauto_compact_threshold = 200000\n"
     )
+}
+
+/// A whole `config.toml` for a `vibe` tab on `model` served by the saved
+/// runtime `runtime_id` at `base_url` (`http://host:port[/prefix]`, validated
+/// by `local_runtime::validate_base_url`): built like [`vibe_local_config`] —
+/// the model active, one provider, Vibe's tools off only where `tools` is
+/// false — but its provider is named after the runtime, so it is never
+/// byte-identical to an Ollama home's and `agent_privacy::local_vibe_launch`
+/// never vouches for it (plan decision 5). `None` for a runtime id or model
+/// that could not be written into TOML as is: refused, never quoted around.
+/// The shape is the one Phase 0 ran (`docs/context/local_runtimes.md` 3.1).
+pub(crate) fn vibe_runtime_config(model: &str, alias: &str, runtime_id: &str, base_url: &str, tools: bool) -> Option<String> {
+    let base_ok = crate::services::local_runtime::validate_base_url(base_url, true).is_ok_and(|b| b.url() == base_url);
+    if !crate::services::local_runtime::id_ok(runtime_id) || !model_name_ok(model) || alias != sanitize_alias(model) || !base_ok {
+        return None;
+    }
+    let mut cfg = format!("active_model = \"{alias}\"\n");
+    if !tools {
+        cfg.push_str(VIBE_NO_TOOLS);
+    }
+    cfg.push_str(&vibe_named_provider_block(runtime_id, &format!("{base_url}/v1")));
+    cfg.push_str(&vibe_named_model_block(model, runtime_id, alias));
+    Some(cfg)
+}
+
+/// The OpenCode API key of a runtime provider: a fixed placeholder, never a
+/// key (the local servers ask for none; one that demands a real key is a
+/// cloud-shaped endpoint and belongs in the custom-endpoint rows).
+pub(crate) const RUNTIME_PLACEHOLDER_KEY: &str = "placeholder";
+
+/// The inline OpenCode config (`OPENCODE_CONFIG_CONTENT`) of a tab on `model`
+/// served by the saved runtime `runtime_id` at `base_url`: the
+/// `@ai-sdk/openai-compatible` provider [`opencode_ollama_config`] builds for
+/// Ollama, generalized to name the runtime (provider id = the runtime id, so
+/// the argv's `--model <id>/<model>` selects it; `name` is what the user calls
+/// the runtime), carrying `model` alone and whitelisting it, with a
+/// placeholder key. `context` is the window the runtime reports for the
+/// model: it becomes `limit.context` (and an output cap of a quarter of it,
+/// at most 8192, the Phase 0 figure); without one OpenCode's own default
+/// stands — a guessed window is wrong with confidence. `None` for an id,
+/// model or address that fails its check. Pure.
+pub(crate) fn opencode_runtime_config(runtime_id: &str, name: &str, base_url: &str, model: &str, context: Option<u64>) -> Option<String> {
+    let base_ok = crate::services::local_runtime::validate_base_url(base_url, true).is_ok_and(|b| b.url() == base_url);
+    if !crate::services::local_runtime::id_ok(runtime_id) || !model_name_ok(model) || !base_ok {
+        return None;
+    }
+    let mut entry = serde_json::json!({ "name": model });
+    if let Some(ctx) = context.filter(|c| *c > 0) {
+        entry["limit"] = serde_json::json!({ "context": ctx, "output": (ctx / 4).clamp(1, 8192) });
+    }
+    let mut models = serde_json::Map::new();
+    models.insert(model.to_string(), entry);
+    let mut providers = serde_json::Map::new();
+    providers.insert(
+        runtime_id.to_string(),
+        serde_json::json!({
+            "npm": "@ai-sdk/openai-compatible",
+            "name": name,
+            "options": { "baseURL": format!("{base_url}/v1"), "apiKey": RUNTIME_PLACEHOLDER_KEY },
+            "models": models,
+            "whitelist": [model],
+        }),
+    );
+    Some(serde_json::json!({ "provider": providers }).to_string())
 }
 
 /// The line that turns every Vibe tool off: no tool is named `__no_tools__`, and
@@ -435,6 +667,98 @@ pub(crate) fn claude_managed_settings(model: &str, addr: &str) -> String {
         "allowedProviders": ["customEndpoint"],
     }))
     .unwrap_or_default()
+}
+
+/// What `ollama launch claude` sets besides the endpoint, the token and the
+/// models (measured on Ollama 0.40.19, `docs/context/local_runtimes.md` 4.1):
+/// no attribution block, Claude Code's own auto-mode classifier rather than
+/// the server's, no feedback survey or command, no error reports, the host
+/// owns the provider, no token reminder, no claude.ai MCP connectors.
+const CLAUDE_LAUNCH_PARITY_ENV: &[(&str, &str)] = &[
+    ("CLAUDE_CODE_ATTRIBUTION_HEADER", "0"),
+    ("CLAUDE_CODE_AUTO_MODE_SERVER", "0"),
+    ("CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY", "1"),
+    ("CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST", "1"),
+    ("CLAUDE_CODE_TOTAL_TOKENS_REMINDER", "off"),
+    ("DISABLE_ERROR_REPORTING", "1"),
+    ("DISABLE_FEEDBACK_COMMAND", "1"),
+    ("ENABLE_CLAUDEAI_MCP_SERVERS", "false"),
+];
+
+/// The variables a Claude Code tab on a runtime other than Ollama keeps from
+/// the renderer: none that names an endpoint, a key, a model, a provider or a
+/// config folder (`ANTHROPIC_*`, `CLAUDE_CODE_*`, `CLAUDE_CONFIG_DIR`, the
+/// proxies). [`claude_runtime_env`] then sets its own; nothing is merged.
+pub(crate) fn claude_runtime_env_dropped(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    upper.starts_with("ANTHROPIC_")
+        || upper.starts_with("CLAUDE_CODE_")
+        || upper == "CLAUDE_CONFIG_DIR"
+        || CLAUDE_UNPINNED_ENV.iter().any(|v| v.eq_ignore_ascii_case(name))
+        || upper == "NO_PROXY"
+}
+
+/// The variables of the app's own environment a runtime Claude Code tab gets
+/// emptied (the child inherits the rest): every `ANTHROPIC_*` the block of
+/// [`claude_runtime_env`] does not set (a custom header, a Bedrock or Vertex
+/// address, …) and Claude's login token variables. Not `CLAUDE_CODE_*` at
+/// large: some of those are the platform's (`CLAUDE_CODE_GIT_BASH_PATH`).
+pub(crate) fn claude_runtime_inherited_emptied(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    upper.starts_with("ANTHROPIC_") || upper == "CLAUDE_CODE_OAUTH_TOKEN" || upper == "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR"
+}
+
+/// The environment of a Claude Code tab on `model` served by a runtime other
+/// than Ollama at `base_url` (`http://host:port[/prefix]`, the saved record's
+/// canonical root, validated by `local_runtime::validate_base_url`): the env
+/// block of [`claude_managed_settings`] — the base URL (no `/v1`: Claude Code
+/// adds `/v1/messages`), a placeholder token (never a key), an empty
+/// `ANTHROPIC_API_KEY`, every model variable, the proxy and provider switches
+/// emptied, loopback exempt from any proxy — without its `allowedProviders`
+/// pin (that file is for Local models only projects, where runtime tabs are
+/// refused). Plus [`CLAUDE_LAUNCH_PARITY_ENV`], `DISABLE_TELEMETRY` and
+/// `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` (Phase 0's working run had both:
+/// a local tab sends Anthropic no telemetry, error report or feature-flag
+/// fetch, which also leaves Remote Control unavailable), and, when the runtime
+/// reports the window the model is loaded with, `CLAUDE_CODE_MAX_CONTEXT_TOKENS`
+/// (documented: for a model id Claude Code does not recognize it replaces the
+/// 1M-token window Claude Code otherwise assumes). The timeouts are added by
+/// the spawn ([`add_local_claude_timeouts`]). `None` for a model or address
+/// that fails its check. Pure.
+pub(crate) fn claude_runtime_env(base_url: &str, model: &str, context: Option<u64>) -> Option<Vec<(String, String)>> {
+    let base_ok = crate::services::local_runtime::validate_base_url(base_url, true).is_ok_and(|b| b.url() == base_url);
+    if !base_ok || !model_name_ok(model) {
+        return None;
+    }
+    let mut env: Vec<(String, String)> = Vec::new();
+    let mut put = |k: &str, v: &str| env.push((k.to_string(), v.to_string()));
+    put("ANTHROPIC_BASE_URL", base_url);
+    put("ANTHROPIC_AUTH_TOKEN", RUNTIME_PLACEHOLDER_KEY);
+    put("ANTHROPIC_API_KEY", "");
+    for name in [
+        "ANTHROPIC_MODEL",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL",
+        "ANTHROPIC_DEFAULT_OPUS_MODEL",
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+        "ANTHROPIC_DEFAULT_FABLE_MODEL",
+        "CLAUDE_CODE_SUBAGENT_MODEL",
+    ] {
+        put(name, model);
+    }
+    for name in CLAUDE_UNPINNED_ENV {
+        put(name, "");
+    }
+    put("NO_PROXY", "127.0.0.1,localhost,::1");
+    put("no_proxy", "127.0.0.1,localhost,::1");
+    for (name, value) in CLAUDE_LAUNCH_PARITY_ENV {
+        put(name, value);
+    }
+    put("DISABLE_TELEMETRY", "1");
+    put("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
+    if let Some(window) = context.filter(|w| *w > 0) {
+        put("CLAUDE_CODE_MAX_CONTEXT_TOKENS", &window.to_string());
+    }
+    Some(env)
 }
 
 /// The timeouts a local-model Claude Code gets, 30 minutes each (the most Claude Code

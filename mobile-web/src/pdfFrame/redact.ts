@@ -54,6 +54,6 @@ export async function redactedCopy(
     const image = await out.embedJpg(raster.jpeg);
     out.addPage([raster.w, raster.h]).drawImage(image, { x: 0, y: 0, width: raster.w, height: raster.h });
   }
-  scrubMetadata(out);
+  scrubMetadata(out, true);
   return out.save({ objectsPerTick: SAVE_TICK });
 }

@@ -46,6 +46,11 @@ interface Props {
    */
   allowCreateFolder?: boolean;
   /**
+   * The name is used exactly as typed (a project folder keeps its own name on
+   * a move), so the sanitized-form preview is not shown.
+   */
+  nameAsTyped?: boolean;
+  /**
    * Called with the currently-browsed directory when the user confirms. When a
    * name field is shown (`nameLabel`), the entered folder name is passed too.
    */
@@ -60,7 +65,7 @@ interface Props {
  * return the current directory. Follows the app modal convention (portal +
  * `.modal-backdrop` + a settings-style dialog).
  */
-export function FolderPickerDialog({ initialPath, boundPath, title, confirmLabel, nameLabel, nameInitial, allowCreateFolder, onConfirm, onClose }: Props) {
+export function FolderPickerDialog({ initialPath, boundPath, title, confirmLabel, nameLabel, nameInitial, allowCreateFolder, nameAsTyped, onConfirm, onClose }: Props) {
   const t = useT();
   const [listing, setListing] = useState<DirListing | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -242,9 +247,11 @@ export function FolderPickerDialog({ initialPath, boundPath, title, confirmLabel
                 spellCheck={false}
               />
             </label>
-            <span className="settings-help folder-picker-name-preview">
-              {t("folderPicker.folderPrefix")} {sanitizeName(name) || "…"}
-            </span>
+            {!nameAsTyped && (
+              <span className="settings-help folder-picker-name-preview">
+                {t("folderPicker.folderPrefix")} {sanitizeName(name) || "…"}
+              </span>
+            )}
           </div>
         )}
 

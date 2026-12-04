@@ -20,6 +20,7 @@ import { TodoAgendaRail } from "./TodoAgendaRail";
 import { TodoBoard } from "./TodoBoard";
 import { TodoCardDialog } from "./TodoCardDialog";
 import { TodoMailRail } from "./TodoMailRail";
+import { FloatingBanners } from "../common/FloatingBanners";
 
 /**
  * The board's contents: a filter bar, the board, and the two rails.
@@ -201,18 +202,22 @@ export function TodoPane() {
         )}
       </div>
 
-      {error && (
-        <div className="todo-error-strip">
-          {t("todoBoard.writeFailed", { error })}
-          <button
-            type="button"
-            className="cal-link-btn"
-            onClick={() => useTodoStore.getState().setError(null)}
-          >
-            {t("common.close")}
-          </button>
-        </div>
-      )}
+      {/* A failed save floats over the board's top edge: the cards must not
+          move under the drag that caused it. */}
+      <FloatingBanners>
+        {error && (
+          <div key="error" className="todo-error-strip">
+            {t("todoBoard.writeFailed", { error })}
+            <button
+              type="button"
+              className="cal-link-btn"
+              onClick={() => useTodoStore.getState().setError(null)}
+            >
+              {t("common.close")}
+            </button>
+          </div>
+        )}
+      </FloatingBanners>
 
       <div className="todo-body">
         {tasks.length === 0 ? (

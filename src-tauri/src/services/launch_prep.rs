@@ -340,6 +340,35 @@ async fn prepare_agent_home(
     .await
 }
 
+/// A runtime Codex tab's provider block and catalog
+/// (`local_runtime::launch::CodexRuntime`), placed in the local-model home the
+/// spawn just got (`agent_home::place_codex_runtime`, after the home's own
+/// preparation, so the `agent_global` merge cannot have the last word), and
+/// the catalog named on the argv as the process will see it: inside the Linux
+/// fence the home sits at the user's home path, elsewhere `HOME` points at it.
+/// A path, never an address (decision 8). Refuses the spawn when it cannot be
+/// written: the tab would otherwise reach no runtime at all.
+async fn place_codex_runtime(
+    opts: &mut PtyOptions,
+    home: &std::path::Path,
+    codex: Option<&crate::services::local_runtime::launch::CodexRuntime>,
+) -> Result<(), String> {
+    let Some(codex) = codex.cloned() else { return Ok(()) };
+    let at = home.to_path_buf();
+    let placed = tokio::task::spawn_blocking(move || {
+        crate::services::agent_home::place_codex_runtime(&at, &codex, &|id| crate::services::local_runtime::runtime_for(id).is_ok())
+    })
+    .await;
+    let rel = match placed {
+        Ok(Ok(rel)) => rel,
+        Ok(Err(e)) => return Err(format!("Codex on a local runtime: {e}")),
+        Err(e) => return Err(format!("Codex on a local runtime: {e}")),
+    };
+    let visible = if cfg!(target_os = "linux") { crate::paths::home_dir() } else { home.to_path_buf() };
+    opts.args.extend(crate::services::local_drivers::catalog_arg_pair(&visible.join(rel)));
+    Ok(())
+}
+
 /// Claude's folder trust for the box roots this spawn passes with `--add-dir`
 /// (`agent_home::trust_claude_added_dirs`), off the async worker: it waits on
 /// the home's preparation lock. Not written, the spawn still runs; Claude then
@@ -1139,6 +1168,26 @@ pub async fn prepare(
         privacy_check = crate::services::agent_privacy::SpawnCheck::of(&opts);
     }
 
+    // A local-model tab on a runtime other than Ollama (`PtyOptions::
+    // local_runtime`, `docs/local_runtimes_plan.md` decision 8): the id is
+    // looked up in `settings.json` now (an unknown one, a server, a CLI not
+    // wired for runtimes refuses), and the runtime's config is written from
+    // the saved record — the vibe home here, OpenCode's provider below in
+    // place of the loaded-Ollama-models one. Reads settings and asks the
+    // runtime, hence off the async runtime. Absent: nothing changes.
+    let runtime_spawn = if opts.local_runtime.is_some() {
+        let spawning = opts.clone();
+        let (spawned, plan) = app_core::rt::try_blocking("Local runtime", move || {
+            let mut spawning = spawning;
+            crate::services::local_runtime::launch::prepare_spawn(&mut spawning).map(|plan| (spawning, plan))
+        })
+        .await?;
+        opts = spawned;
+        plan
+    } else {
+        None
+    };
+
     // The tab's scope, for the agent shims a shell tab may run
     // (`services::agent_shim`): its project or box, else the root console.
     let scope = crate::services::agent_home::scope_of(opts.project_id.as_deref());
@@ -1195,6 +1244,11 @@ pub async fn prepare(
         None
     };
     let agent_spawn = crate::services::agent_fence::is_agent(&opts);
+    // A local tab of a CLI that prints its model list on its own: its model
+    // sheets' kept list is refreshed in the background (`model_catalog`).
+    if agent_spawn && !remote_agent_run && !assistant && !opts.sandbox && !opts.local_model && opts.remote_host_id.is_none() {
+        crate::services::model_catalog::refresh(crate::services::root_mcp::basename(&opts.cmd), opts.project_id.as_deref());
+    }
     let fence_roots = if assistant {
         // A chat has no project, box or root folder: the fence binds only its
         // home and its work folder (a support mount, `agent_fence`).
@@ -1337,8 +1391,18 @@ pub async fn prepare(
     const OPENCODE_INLINE: &str = crate::services::agent_api_keys::OPENCODE_INLINE_ENV;
     // (A chat's profile builds its own config, tools off, and the user's
     // environment's never wins: `assistant::launch_line` sets it.)
-    if !remote_agent_run
+    // A runtime tab's OpenCode gets the runtime's provider instead, whatever
+    // the app's environment holds (the tab cannot work without it), and
+    // Ollama is never asked for its loaded models.
+    if let Some(cfg) = runtime_spawn.as_ref().and_then(|spawn| spawn.opencode_config.clone()) {
+        let cfg = match opts.env.get(OPENCODE_INLINE) {
+            Some(lanes) => crate::services::root_mcp::merge_opencode_mcp(&cfg, lanes),
+            None => cfg,
+        };
+        opts.env.insert(OPENCODE_INLINE.into(), cfg);
+    } else if !remote_agent_run
         && !assistant
+        && runtime_spawn.is_none()
         && !opencode_inline_before_lanes
         && std::env::var_os(OPENCODE_INLINE).is_none()
     {
@@ -1356,7 +1420,10 @@ pub async fn prepare(
     // A local-model Claude Code waits out a long prompt re-read instead of
     // dropping it after Claude Code's 5 idle minutes (`LOCAL_CLAUDE_TIMEOUT_ENV`).
     // A value the user set, in the app's environment or the tab's, wins.
-    if crate::services::local_drivers::is_local_claude_line(&opts.cmd, &opts.args) {
+    // A runtime tab's Claude Code (`claude --model <m>` with `local_runtime`)
+    // is one too: its environment was set by the runtime spawn step above.
+    let runtime_claude = runtime_spawn.is_some() && opts.cmd == "claude";
+    if runtime_claude || crate::services::local_drivers::is_local_claude_line(&opts.cmd, &opts.args) {
         crate::services::local_drivers::add_local_claude_timeouts(&mut opts.env, |name| std::env::var_os(name).is_some());
     }
 
@@ -1510,6 +1577,9 @@ pub async fn prepare(
     if opts.cmd == "claude"
         && !root_agent
         && !assistant
+        // Never for a tab on a local runtime: its Claude talks to that
+        // runtime only, and Remote Control would put it in the Claude app.
+        && opts.local_runtime.is_none()
         && !crate::services::agent_fence::runs_subcommand(&opts.args)
         && resolve_agent_remote_control(opts.project_id.as_deref())
         && !opts.args.iter().any(|a| a == "--remote-control")
@@ -1681,6 +1751,10 @@ pub async fn prepare(
     // paths the fence argv bound when fenced, everything when the agent runs
     // unfenced (it already reads everything).
     let mut root_projects = crate::services::root_mcp::ProjectsGrant::All;
+    // A runtime Codex tab's provider block goes into the home one of the two
+    // local arms below prepares; no other arm runs it, and it is refused then.
+    let runtime_codex = runtime_spawn.as_ref().and_then(|spawn| spawn.codex.as_ref());
+    let mut codex_placed = false;
     if let Some(roots) = fence_roots.as_deref() {
         let decision = crate::services::agent_fence::decide(
             &opts,
@@ -1705,6 +1779,8 @@ pub async fn prepare(
                     None => prepare_agent_home(&scope_id, roots, opts.local_model).await?,
                 };
                 trust_added_box_roots(&agent_cli, &home.dir, &added_box_roots).await;
+                place_codex_runtime(&mut opts, &home.dir, runtime_codex).await?;
+                codex_placed = true;
                 #[cfg(target_os = "linux")]
                 crate::services::agent_fence::wrap_pty_options_bwrap(
                     &mut opts, roots, &scope_id, &home.dir,
@@ -1758,6 +1834,8 @@ pub async fn prepare(
                     None => prepare_agent_home(&scope_id, roots, opts.local_model).await?,
                 };
                 trust_added_box_roots(&agent_cli, &home.dir, &added_box_roots).await;
+                place_codex_runtime(&mut opts, &home.dir, runtime_codex).await?;
+                codex_placed = true;
                 features = Some(LocalAgentFeatures {
                     cli: agent_cli.clone(), cwd: opts.cwd.clone(), home: home.dir.clone(),
                     sandbox: crate::services::agent_features::Sandbox::Unfenced,
@@ -1789,6 +1867,9 @@ pub async fn prepare(
                     ));
                 }
             }
+        }
+        if runtime_codex.is_some() && !codex_placed {
+            return Err(format!("{}: Codex on a local runtime runs only in its scope's local-model home", crate::services::local_runtime::launch::NOT_HERE));
         }
         // A chat runs only in the two arms above, each of which takes its home:
         // any other decision (an unforeseen `NotApplicable`) leaves it unused,
@@ -2366,7 +2447,7 @@ mod tests {
             id: "p:t".into(), cmd: cmd.into(), args: args.iter().map(|a| a.to_string()).collect(),
             env: HashMap::new(), cwd: "/p".into(), cols: 80, rows: 24, local_only: false, sandbox: false,
             agent: true, project_id: None, remote_host_id: None, tmux_session: None, tmux_attach: None,
-            host_bound_uid: None, local_model: false, schedule_target_id: None, host_session: false, api_key: None,
+            host_bound_uid: None, local_model: false, local_runtime: None, schedule_target_id: None, host_session: false, api_key: None,
             mux_wrapped: false,
             mcp_mark: None,
         };
@@ -2410,7 +2491,7 @@ mod tests {
             id: tab.into(), cmd: "claude".into(), args: Vec::new(), env: HashMap::new(), cwd: "/p".into(),
             cols: 80, rows: 24, local_only: false, sandbox: false, agent: true, project_id: None,
             remote_host_id: None, tmux_session: None, tmux_attach: None, host_bound_uid: None,
-            local_model: false, schedule_target_id: None, host_session: false, api_key: None,
+            local_model: false, local_runtime: None, schedule_target_id: None, host_session: false, api_key: None,
             mux_wrapped: false,
             mcp_mark: None,
         };
@@ -3014,6 +3095,7 @@ mod tests {
             tmux_attach: None,
             host_bound_uid: Some("h".into()),
             local_model: false,
+            local_runtime: None,
             schedule_target_id: Some("sched".into()),
             host_session: false,
             api_key: None,

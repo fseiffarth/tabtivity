@@ -1059,6 +1059,7 @@ fn local_opts(cwd: &str, project_id: Option<&str>) -> PtyOptions {
         tmux_attach: None,
         host_bound_uid: None,
         local_model: false,
+        local_runtime: None,
         schedule_target_id: None,
         host_session: false,
         api_key: None,

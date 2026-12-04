@@ -2768,6 +2768,7 @@ async fn launch_options(
             sign_in,
             local,
             api_key,
+            local_runtimes,
         }) => {
             // Where an agent may start besides the mirror: the sidecar's own
             // list, since only it knows the masters the desktop holds.
@@ -2785,10 +2786,14 @@ async fn launch_options(
                     Json(json!({ "worktrees": [], "cloud": [], "sign_in": [], "local": null, "api_key": [], "hosts": hosts, "here": false })),
                 );
             }
-            (
-                StatusCode::OK,
-                Json(json!({ "worktrees": worktrees, "cloud": cloud, "sign_in": sign_in, "local": local, "api_key": api_key, "hosts": hosts, "here": true })),
-            )
+            // The runtimes' groups are rebuilt here (`local_models::sanitize_launch`):
+            // only ids, names and codes cross, and the key is absent with none saved.
+            let mut options = json!({ "worktrees": worktrees, "cloud": cloud, "sign_in": sign_in, "local": local, "api_key": api_key, "hosts": hosts, "here": true });
+            let groups = local_models::sanitize_launch(&local_runtimes);
+            if !groups.is_empty() {
+                options["local_runtimes"] = serde_json::Value::Array(groups);
+            }
+            (StatusCode::OK, Json(options))
         }
         Ok(DesktopResponse::Error { code, .. }) => api_error(
             if code == "desktop_unavailable" {
@@ -3733,8 +3738,8 @@ fn local_models_response(
     ok: StatusCode,
 ) -> (StatusCode, Json<serde_json::Value>) {
     match response {
-        Ok(DesktopResponse::LocalModels { server, can_start, start_failed, models }) => {
-            (ok, Json(local_models::sanitize(&server, can_start, start_failed, &models)))
+        Ok(DesktopResponse::LocalModels { server, can_start, start_failed, models, runtimes }) => {
+            (ok, Json(local_models::sanitize_with(&server, can_start, start_failed, &models, &runtimes)))
         }
         Ok(DesktopResponse::Error { code, .. }) => {
             let (status, code) = local_models::refusal(&code);
@@ -3955,8 +3960,8 @@ async fn local_models_mutate(
         Err(code) => return api_error(StatusCode::BAD_REQUEST, code),
     };
     let ok = match action {
-        LocalModelAction::Unload { .. } => StatusCode::OK,
-        LocalModelAction::Load { .. } | LocalModelAction::Start => {
+        LocalModelAction::Unload { .. } | LocalModelAction::RuntimeUnload { .. } => StatusCode::OK,
+        LocalModelAction::Load { .. } | LocalModelAction::RuntimeLoad { .. } | LocalModelAction::Start => {
             if let Err(error) = ai_off_guard(&state) {
                 return error;
             }
@@ -4751,6 +4756,7 @@ async fn sign_in_tab(
         like_tab: Some(tab.tmux_name.clone()),
         teleport: None,
         local: None,
+        local_runtime: None,
         assistant: None,
         api_key: false,
         host: None,
@@ -4822,6 +4828,7 @@ async fn teleport_tab(
         like_tab: Some(tab.tmux_name.clone()),
         teleport: Some(body.session),
         local: None,
+        local_runtime: None,
         assistant: None,
         api_key: false,
         host: None,
@@ -5864,19 +5871,63 @@ async fn tab_artifact(
     }
 }
 
-/// The running shells cross masked (`shell_mask`, threat model gap 79): the
+/// The shells cross masked (`shell_mask`, threat model gap 79), the running
+/// ones and the whole history the desktop's Data tab lists (`shells_run`): the
 /// command line and the agent's description of it with the tab's own folders
 /// made project-relative, every other host path cut to its leaf and anything
 /// secret-shaped hidden. `folders` are the scope's roots, the tab's and the
 /// session's cwd. The masked line may be longer or shorter than the desktop's
-/// cut; `cut` still says the desktop cut it.
+/// cut; `cut` still says the desktop cut it. The history is sent again on
+/// every changed poll, so the phone's is bounded tighter after masking
+/// ([`phone_shell_history`]).
 fn mask_shell_commands(transcript: &mut crate::services::agent_transcript::AgentTranscript, folders: &[&str]) {
-    for shell in &mut transcript.shells {
+    for shell in transcript.shells.iter_mut().chain(transcript.shells_run.iter_mut()) {
         shell.command = shell_mask::mask_command(&shell.command, folders);
         if let Some(description) = shell.description.as_mut() {
             *description = shell_mask::mask_command(description, folders);
         }
     }
+    let history = std::mem::take(&mut transcript.shells_run);
+    transcript.shells_run = phone_shell_history(history);
+}
+
+/// Longest masked command line of the phone's shell history; a longer one is
+/// cut and marked `cut`.
+const PHONE_SHELL_RUN_CHARS: usize = 4 * 1024;
+/// The most characters the phone's shell history carries together.
+const PHONE_SHELLS_RUN_CHARS: usize = 64 * 1024;
+/// Longest description of a shell in the phone's history.
+const PHONE_SHELL_DESCRIPTION_CHARS: usize = 300;
+
+/// The newest of the (masked) shell history, oldest first, within the phone's
+/// bounds: each command cut at [`PHONE_SHELL_RUN_CHARS`], all of them within
+/// [`PHONE_SHELLS_RUN_CHARS`], at most `MAX_SHELLS_RUN`. A stamp that is no
+/// timestamp is dropped (a transcript read off a remote host is not ours to
+/// trust).
+fn phone_shell_history(mut ran: Vec<crate::services::agent_transcript::RunningShell>) -> Vec<crate::services::agent_transcript::RunningShell> {
+    use crate::services::agent_transcript::MAX_SHELLS_RUN;
+    ran.drain(..ran.len().saturating_sub(MAX_SHELLS_RUN));
+    for shell in &mut ran {
+        if shell.command.chars().count() > PHONE_SHELL_RUN_CHARS {
+            shell.command = shell.command.chars().take(PHONE_SHELL_RUN_CHARS).collect();
+            shell.cut = true;
+        }
+        if let Some(description) = shell.description.as_mut() {
+            *description = description.chars().take(PHONE_SHELL_DESCRIPTION_CHARS).collect();
+        }
+        shell.at = shell.at.take().filter(|at| at.len() <= 40 && chrono::DateTime::parse_from_rfc3339(at).is_ok());
+    }
+    let mut chars = 0;
+    let keep = ran
+        .iter()
+        .rev()
+        .take_while(|shell| {
+            chars += shell.command.chars().count() + shell.description.as_deref().map_or(0, |d| d.chars().count());
+            chars <= PHONE_SHELLS_RUN_CHARS
+        })
+        .count();
+    ran.drain(..ran.len() - keep);
+    ran
 }
 
 /// The waiting tool calls cross masked the same way: a file tool's path
@@ -5972,7 +6023,7 @@ async fn phone_transcript(
 ) -> serde_json::Value {
     let mut entry_cwds: Vec<String> = transcript.entries.iter_mut().map(|entry| entry.cwd.take().unwrap_or_default()).collect();
     let has_blocking = transcript.entries.iter().any(|entry| entry.blocking);
-    let wants_tab = has_blocking || !transcript.shells.is_empty() || !transcript.waiting_tools.is_empty() || entry_cwds.iter().any(|cwd| !cwd.is_empty());
+    let wants_tab = has_blocking || !transcript.shells.is_empty() || !transcript.shells_run.is_empty() || !transcript.waiting_tools.is_empty() || entry_cwds.iter().any(|cwd| !cwd.is_empty());
     let found = wants_tab
         .then(|| catalog(state, phone).ok())
         .flatten()
@@ -6001,7 +6052,7 @@ async fn phone_transcript(
             transcript.version = None;
         }
     }
-    if !transcript.shells.is_empty() || !transcript.waiting_tools.is_empty() {
+    if !transcript.shells.is_empty() || !transcript.shells_run.is_empty() || !transcript.waiting_tools.is_empty() {
         let mut folders: Vec<String> = Vec::new();
         if let Some((project, cwd, _)) = &found {
             folders.push(cwd.clone());
@@ -6014,8 +6065,6 @@ async fn phone_transcript(
         mask_waiting_tools(&mut transcript, &folders);
     }
     transcript.context_card = None;
-    // Every command the session ran, unmasked: the desktop's Data tab only.
-    transcript.shells_run.clear();
     transcript.cwd = None;
     transcript.running_cwds.clear();
     if let Some(prompt) = transcript.cut_prompt.as_mut() {

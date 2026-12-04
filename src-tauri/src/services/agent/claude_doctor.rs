@@ -211,7 +211,7 @@ pub fn parse(output: &str) -> ApiCheck {
 }
 
 /// Run `claude doctor` the way the app runs Claude for a probe — the probe
-/// home (the shared login, no hooks), the state dir as cwd so no project's
+/// home (the shared login, no hooks) in the probe fence, the state dir as cwd so no project's
 /// settings or trust prompt reach it, stdin closed, its own process group,
 /// `kill_on_drop` — and read its connectivity section. `doctor` writes only
 /// into that probe home (its `.claude.json`), never the user's.
@@ -223,13 +223,11 @@ pub async fn check() -> Result<ApiCheck, String> {
     let cwd = registry::warmup_dir()?;
 
     let mut std_cmd = crate::paths::command_no_window(&path);
-    registry::into_probe_home(&mut std_cmd, spec, &cwd).await?;
+    // A probe never starts someone's CLI updating itself.
+    std_cmd.arg("doctor").env("DISABLE_AUTOUPDATER", "1").current_dir(&cwd);
+    let std_cmd = registry::into_probe_fence(std_cmd, spec, &cwd).await?;
     let mut cmd = tokio::process::Command::from(std_cmd);
-    cmd.arg("doctor")
-        // A probe never starts someone's CLI updating itself.
-        .env("DISABLE_AUTOUPDATER", "1")
-        .current_dir(&cwd)
-        .stdin(std::process::Stdio::null())
+    cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);

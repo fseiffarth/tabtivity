@@ -4,7 +4,7 @@
 
 **Tabtivity** — *A tab for each project. A tab for everything in it.*
 
-# You open projects not applications
+# You open projects, not applications
 
 [![CI](https://github.com/fseiffarth/tabtivity/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/fseiffarth/tabtivity/actions/workflows/ci-cd.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-yellow.svg)](#license)
@@ -18,257 +18,295 @@
 
 ▶ **[Watch the 90-second promo with sound](screenshots/promo.mp4)** · made with Tabtivity, by an AI agent working in a Tabtivity tab
 
-## Introduction
+## What is Tabtivity?
 
-Tabtivity is a project-centric desktop layer that swaps your entire working context — windows, files, apps, Git state, layout, and especially AI agent terminals — as a single unit when you switch projects.
+Tabtivity is a desktop app that keeps each of your projects in its own space.
+A project holds its windows, files, apps, Git state, layout and AI agent
+terminals. When you switch projects, all of that switches with it: the new
+project's windows come forward and the old project's windows move out of the
+way until you come back.
 
-| **Who should try Tabtivity** | **Who should look elsewhere** |
+It is built on three ideas:
+
+- **One project, one desktop.** Picking a project brings back everything that
+  belongs to it, and only that. Need two projects at once? Put them in a
+  *box*: it acts like one project with a shared desktop, file tree and agent
+  tabs, and you can split it again later.
+- **One project, any machine.** A project can run on another computer over
+  SSH, including an HPC cluster. Its agents, shells and jobs run there, while
+  the file tree, viewers and Git views work as if it were local. Nothing is
+  mounted, a project can use several machines at once, and long runs keep
+  going if the connection drops or you close your laptop. SLURM jobs are
+  started from the same window.
+- **Every agent on your phone.** The optional **Tabtivity Mobile** app shows
+  your agent and shell tabs on a phone or iPad, over your own private
+  Tailscale network. See what an agent is doing, answer it from another room,
+  or mark up a PDF it made with the Apple Pencil and send the marks back. It
+  works for every agent Tabtivity runs (Claude, Codex, Gemini, Qwen, Grok,
+  Cursor, Copilot, OpenCode and more), with no vendor server in between.
+
+Tabtivity runs on Linux, Windows and macOS. Linux with X11 is the main
+platform and is used daily on Ubuntu; Windows is partly tested and macOS is
+untested (see [Platform support](#platform-support)).
+
+### Is it for you?
+
+| **Tabtivity fits if you…** | **Look elsewhere if you…** |
 | --- | --- |
-| You work across several projects and want each one to bring back its own desktop, files, apps, and agent sessions. | Your main need is an autonomous agent platform that dispatches, supervises, and recovers multi-day work without your involvement. |
-| You work on multiple remote machines or an HPC cluster over SSH and want easy reconnection and simple distribution of tasks across machines. | You want Tabtivity to manage the agent workflow. Tabtivity is a project workspace and control cockpit, not an autonomous agent scheduler. |
-| You want to monitor or answer your agents from your phone or iPad independently of developer apps. | |
-| You need structure and control and are tired of switching between your agent tabs. You use many different models (claude, openai, meta, google, ...) in parallel. | |
+| work on several projects and want each one to bring back its own windows, files, apps and agents. | want a platform that runs agents on its own for days, checking and fixing their work without you. |
+| work on remote machines or an HPC cluster over SSH and want to reconnect easily and spread work across machines. | want the app to plan and manage your agents' work. Tabtivity is a workspace you steer, not an agent scheduler. |
+| want to check on or answer your agents from your phone or iPad. | |
+| use many models side by side (Claude, OpenAI, Meta, Google, …) and are tired of hunting for the right agent tab. | |
+
+### How it compares
+
+- **Agent managers** (Vibe Kanban, Conductor, Claude Squad, the Claude Code
+  desktop app) run agents inside one repository but know nothing about your
+  desktop.
+- **T3 Code** is closest: one interface for many agent CLIs, phone apps and
+  remote agents. But its projects stop at the repository and its chats, not
+  the windows, files and cluster jobs around them.
+- **KDE Activities, virtual desktops, tmux and `workon` scripts** each cover
+  one piece, without the idea of a project.
+- **Remote tools** (VS Code Remote, JupyterHub) connect one editor to one
+  machine.
+- **Vendor phone apps** reach only their own agent, through their own server.
+
+Tabtivity fills the gap between these, and you can run it next to an agent
+manager instead of replacing it.
 
 ## Get started
 
-1. **Install.** Grab a package from the
+1. **Install it.** Download a package from the
    [latest release](https://github.com/fseiffarth/tabtivity/releases/latest)
-   (see [Download](#download)) or [build from source](#building-from-source).
-   On Linux, agent tabs also need `bubblewrap` (the first agent tab offers a
-   one-click install if it is missing); beyond that, [optional tools](#optional-tools)
-   unlock single features.
-2. **Add a project.** Click **+** in the project bar. **New project** creates
-   `~/tabtivity/projects/<name>/` with Git, an agent doc (`AGENTS.md`) and a
-   `README.md` already in place (more docs are one click away in the file tree's
-   *Project docs* group); **Import project** registers an
-   existing folder in place, or copies or moves it.
-3. **Start working.** Opening a project gives you a tab running your default
-   agent. Set that command in **Settings**; any new tab can pick another
-   installed agent CLI or a plain shell.
-4. **Add your favorite CLI.** **Settings → Manage CLIs** lists the agent CLIs
-   Tabtivity knows (Claude, Codex, Gemini, Vibe, Qwen, OpenCode, Copilot, ...):
-   install one with a single click, no administrator rights needed, and it shows
-   up in every tab's **+** menu; **Check all for updates** and **Update all**
-   keep the installed ones current. One that isn't listed? Choose **＋ Add agent…**
-   in that menu and give it a label and its command (a binary name or full
-   path), optionally arguments, a resume flag so the tab survives a restart, and
-   an install command ([details](docs/guide/features.md#agent-clis-resume-and-tools)).
-5. **Switch projects.** Click another project pill: its windows, tabs, files,
-   and layout come back, and the previous project's desktop is parked until you
-   return.
-6. **Go further when you need it.** Point a project at an
+   (see [Download](#download)) or [build it yourself](#building-from-source).
+   On Linux, agent tabs also need `bubblewrap`; if it is missing, the first
+   agent tab offers to install it in one click.
+2. **Add a project.** Click **+** in the project bar.
+   - **New project** creates `~/tabtivity/projects/<name>/` with Git, an
+     agent instructions file (`AGENTS.md`) and a `README.md` already set up.
+   - **Import project** adds a folder you already have. It can stay where it
+     is, or be copied or moved.
+3. **Start working.** A new project opens with a tab running your default
+   agent. Change the default in **Settings**. Any new tab can use a different
+   agent or a plain shell.
+4. **Add the agents you use.** **Settings → Manage CLIs** lists the agent
+   CLIs Tabtivity knows (Claude, Codex, Gemini, Vibe, Qwen, OpenCode,
+   Copilot, …). Install one with one click, no admin rights needed, and it
+   appears in every tab's **+** menu. **Update all** keeps them current.
+   For a CLI that isn't listed, choose **＋ Add agent…** and give it a name
+   and the command to run
+   ([details](docs/guide/features.md#agent-clis-resume-and-tools)).
+5. **Switch projects.** Click another project. Its windows, tabs, files and
+   layout come back, and the previous project waits until you return.
+6. **Go further when you want.** Connect a project to an
    [SSH host or HPC cluster](docs/guide/features.md#remote-machines--hpc-clusters-the-second-differentiator),
-   or opt a project into [Tabtivity Mobile](docs/guide/features.md#every-agent-from-your-phone-the-third-differentiator)
-   (**Settings**, needs Tailscale) to answer your agents from your phone or iPad.
+   or turn on [Tabtivity Mobile](docs/guide/features.md#every-agent-from-your-phone-the-third-differentiator)
+   in **Settings** (needs Tailscale) to reach your agents from a phone or
+   iPad.
 
-## Three pillars
-
-**One project = one desktop.** Tabtivity is a project-centric desktop layer, not
-just an app that launches or embeds other apps: projects own their windows and
-desktop context, and selecting a project swaps that whole context — windows,
-files, apps, Git state, and layout — as a single unit. The AI agent terminals,
-file viewers, and app launcher ride on top, living *inside* a project once its
-desktop is restored.
-
-**One project = any machine.** A project is not tied to the computer in front of
-you. Point it at an SSH host — or extend an existing local project onto one — and
-its agent tabs, shells, Python runs, and jobs execute *there*, while the file
-tree, viewers, and Git views keep working exactly as they do locally. No sshfs or
-FUSE mount is involved, a project can span several machines at once, long runs
-survive an SSH drop or a laptop lid, and SLURM clusters are driven from the same
-cockpit. The goal is that *running a project on a cluster costs about as much
-ceremony as running it locally*.
-
-**Every agent = one phone or iPad.** An opt-in companion web app,
-**Tabtivity Mobile**, reaches the same agent and shell tabs from a phone or an
-iPad over your own private tailnet — read what an agent is doing and answer it
-from another room, or mark up the PDF it built with the Apple Pencil and hand
-the marks back. That is remote control for **every agent CLI Tabtivity runs** —
-Claude, Codex, Gemini, Qwen, Grok, Cursor, Copilot, OpenCode and the rest —
-whether or not its vendor ships a phone app for it, and without any vendor's
-relay in between.
-
-Built with **Tauri 2 + React + TypeScript** for Linux (X11 / KDE Wayland),
-Windows, and macOS. Linux X11 is the reference platform and is used
-regularly on Ubuntu; Windows is partially tested and macOS untested. See
-[Platforms and current limits](docs/guide/platforms.md) for the rest.
-
-## Why Tabtivity
-
-Are you also annoyed by switching between agent tabs or apps, keeping track of
-which tab or agent works on which project? When you juggle several projects at
-once, every project's windows — browsers, terminals, file managers, docs, agent
-sessions — pile onto one desktop, and switching means digging for the handful
-that belong where you're going.
-
-Tabtivity flips the model. **Select a project, and the desktop becomes that
-project:** its windows come forward, the previous project's windows park out of
-the way, the default-app mappings re-route, and time tracking switches. Need two
-projects at once? *Box* them — the box behaves like one project with a shared
-desktop, file tree, and agent tabs — and unbox afterwards.
-
-**How it compares.** Agent orchestrators (Vibe Kanban, Conductor, Claude Squad,
-the Claude Code desktop app) manage agent processes *inside one repo* but have
-no notion of your desktop. T3 Code comes closest on the agent side — one
-interface for Claude Code, Codex, Cursor, OpenCode and other CLIs, a worktree
-per thread, phone apps, agents on other machines over Tailscale — but it is a
-chat-and-git front end: its project ends at the repo and its threads, not the
-windows, files and cluster jobs around it. KDE Activities, virtual desktops, tmux, and `workon`
-scripts each cover one slice without a project model. Remote tooling (VS Code
-Remote, JupyterHub) attaches one editor to one host, leaving the cluster half a
-terminal exercise. Vendor phone apps reach only *their own* agent through
-*their own* relay. Tabtivity fills the gap between them — projects that own
-their windows, the machines they run on, and one phone and iPad remote for
-every agent — and runs alongside an orchestrator rather than replacing it.
-
-## Highlights
+## What it can do
 
 - **[Project desktop](docs/guide/features.md#project-desktop-the-first-differentiator)**:
-  window parking per project (X11, KDE Wayland, Windows, macOS), external
-  window tracking, per-project default apps, and time tracking.
-- **[Remote machines & HPC clusters](docs/guide/features.md#remote-machines--hpc-clusters-the-second-differentiator)**:
-  a machine hub, projects that run on an SSH host without a mount, a local copy
-  kept in step through Git, extra worker machines, tmux sessions that survive
-  drops, and SLURM jobs from the UI.
-- **[Every agent from your phone or iPad](docs/guide/features.md#every-agent-from-your-phone-the-third-differentiator)**:
-  an Agents list of who is working, waiting or done, a chat view and touch
-  terminal, files the agent sends you, read-only project files (with the
-  desktop's Project docs group), and PDF markup
-  with a finger or the Apple Pencil that goes straight back to the agent.
+  each project's windows are put away and brought back as a group (X11, KDE
+  Wayland, Windows, macOS). Also: tracking of outside windows, default apps
+  per project, and time tracking.
+- **[Remote machines and HPC clusters](docs/guide/features.md#remote-machines--hpc-clusters-the-second-differentiator)**:
+  run projects on an SSH host without mounting anything, keep a local copy in
+  step through Git, add extra worker machines, keep sessions alive through
+  dropped connections with tmux, and start SLURM jobs from the app.
+- **[Agents on your phone or iPad](docs/guide/features.md#every-agent-from-your-phone-the-third-differentiator)**:
+  a list of which agents are working, waiting or done; a chat view and a
+  touch terminal; files your agents send you; read-only project files; and
+  PDF markup with a finger or the Apple Pencil that goes straight back to the
+  agent.
 - **[Agents and terminals](docs/guide/features.md#agents-and-terminals)**:
-  30 built-in agent CLIs plus your own and local Ollama models, per-tab
-  session resume, a Chat view over the running terminal (with diffs you can
-  annotate line by line, earlier chats and subagents), on-device dictation
-  (shown live in the draft) and read-aloud, scheduled prompts
-  and chains, a tiling, pop-out tab layout, agent tabs of one project that can
-  message each other, and experimental per-turn checkpoints that put an
-  agent's files back. Local agents always run inside
-  a sandbox (the agent fence). **Tabby**, a chat assistant that can search the
-  web but cannot reach your files, sits in the side panel.
-- **[Projects, boxes and isolation tiers](docs/guide/features.md#projects-and-boxes)**:
-  boxes that join projects for a while, one-click publishing to GitHub or
-  GitLab, and [container and VM projects](docs/guide/features.md#isolation-tiers-container-and-vm).
-- **[Workspace apps](docs/guide/features.md#workspace-apps)**: mail with
-  an encrypted local store and OpenPGP, a calendar with CalDAV, a to-do board,
-  a reader-mode browser, a print manager, a deck presenter, and a private daily
-  recap — several of them experimental and off by default.
-- **[Files, viewers, and editing](docs/guide/features.md#files-viewers-and-editing)**:
-  in-app viewers and editors for code, Markdown, YAML/JSON, BibTeX, LaTeX
-  workspaces with SyncTeX, PDF (with real redaction), images, tables,
-  notebooks, spreadsheets, SQLite, and more.
+  30 built-in agent CLIs, your own CLIs, and local models through Ollama.
+  Tabs pick up their conversation again after a restart. There is a chat view
+  over the terminal (with diffs you can comment on line by line), dictation
+  and read-aloud that run on your computer, scheduled prompts, tabs you can
+  split or pop out, agents in one project that can message each other, and
+  experimental checkpoints that undo an agent's file changes. Local agents
+  always run in a sandbox (the *agent fence*). **Tabby**, a chat assistant
+  in the side panel, can search the web but cannot see your files.
+- **[Projects and boxes](docs/guide/features.md#projects-and-boxes)**:
+  join projects into a box for a while, publish a project to GitHub or GitLab
+  in one click, and run projects in a
+  [container or a virtual machine](docs/guide/features.md#isolation-tiers-container-and-vm).
+- **[Built-in apps](docs/guide/features.md#workspace-apps)**: mail (stored
+  encrypted, with OpenPGP), a calendar (CalDAV), a to-do board, a reading-mode
+  browser, a print manager, a slide presenter and a private daily summary.
+  Several are experimental and off by default.
+- **[Files and viewers](docs/guide/features.md#files-viewers-and-editing)**:
+  view and edit code, Markdown, YAML/JSON, BibTeX, LaTeX (with SyncTeX), PDF
+  (with real redaction), images, tables, notebooks, spreadsheets, SQLite and
+  more, without leaving the app.
 - **[Interface and learning](docs/guide/features.md#interface-and-learning)**:
-  a theme customizer, a guided tour with 30-plus lessons, keyboard navigation
-  where every key can be rebound, built-in help your agents can look things up
-  in, and five languages (English, German, French, Spanish, Italian).
-
-### Which agent CLIs resume and have a chat view
-
-Every built-in CLI runs in a terminal tab. These CLIs do more:
-
-| CLI | Regularly updated | Resumes after a restart | Chat view (desktop) | Chat on the phone | Earlier chats (Resume menu) | Diffs |
-| --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Claude | ✓ | ✓ own conversation | ✓ | ✓ | ✓ | ✓ |
-| Codex | ✓ | ✓ own conversation | ✓ | ✓ | ✓ | ✓ |
-| Copilot | ✓ | ✓ own session | ✓ | | ✓ | ✓ |
-| OpenCode | ✓ | ✓ own conversation | ✓ | ✓ | ✓ | ✓ |
-| Antigravity | ✓ | ✓ own conversation | ✓ | ✓ | ✓ | |
-| Meta Muse Code | ✓ | ✓ own session | ✓ | ✓ | ✓ | |
-| Mistral Vibe | ✓ | ✓ own conversation | | | | |
-| Gemini | | ✓ folder's latest | | ✓ | | |
-| Qwen, Cursor, Grok, Droid | | ✓ folder's latest | | | | |
-
-*Regularly updated*: only these seven CLIs are kept in step with their new
-releases. Every other built-in CLI still installs and runs, but its support may
-lag behind its newest release.
-
-*Own conversation* or *own session*: each tab comes back to the exact chat it
-had. OpenCode, Vibe, Antigravity and Muse learn a tab's chat from its first
-prompt on; before that, on a remote host, and for Muse on Windows, the tab
-continues the folder's latest. *Folder's latest*: the tab continues the newest
-chat in its folder, so two tabs of the same CLI in one folder both come back
-to that one. Picking a chat in the Resume menu pins the tab to it.
-Antigravity's and Muse's per-tab resume and Muse's chat view are new and have
-not been tried in a real window yet. The other built-in CLIs start fresh after
-a restart; a custom agent can bring its own resume flag
-([details](docs/guide/features.md#agent-clis-resume-and-tools)).
+  themes you can customize, a guided tour with more than 30 lessons, full
+  keyboard control with keys you can change, built-in help that your agents
+  can read too, and five languages (English, German, French, Spanish,
+  Italian).
 
 The full tour is in **[docs/guide/features.md](docs/guide/features.md)**.
 
+### Which agents do more than run in a terminal
+
+Every built-in CLI runs in a terminal tab. These ones also support more:
+
+| CLI | Kept up to date | Comes back after a restart | Chat view (desktop) | Chat on the phone | Earlier chats (Resume menu) | Diffs |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Claude | ✓ | ✓ same chat | ✓ | ✓ | ✓ | ✓ |
+| Codex | ✓ | ✓ same chat | ✓ | ✓ | ✓ | ✓ |
+| Copilot | ✓ | ✓ same chat | ✓ | | ✓ | ✓ |
+| OpenCode | ✓ | ✓ same chat | ✓ | ✓ | ✓ | ✓ |
+| Antigravity | ✓ | ✓ same chat | ✓ | ✓ | ✓ | |
+| Meta Muse Code | ✓ | ✓ same chat | ✓ | ✓ | ✓ | |
+| Mistral Vibe | ✓ | ✓ same chat | | | | |
+| Gemini | | ✓ newest chat in the folder | | ✓ | | |
+| Qwen, Cursor, Grok, Droid | | ✓ newest chat in the folder | | | | |
+
+- **Kept up to date**: these seven CLIs are checked against each new release.
+  The other built-in CLIs still install and run, but support for their newest
+  version may lag behind.
+- **Same chat**: each tab returns to its own conversation. OpenCode, Vibe,
+  Antigravity and Muse learn which chat is the tab's from its first prompt;
+  before that (and always on a remote host, and for Muse on Windows) they
+  behave like *newest chat in the folder*.
+- **Newest chat in the folder**: the tab continues the most recent chat in
+  its folder, so two tabs of the same CLI in one folder both return to that
+  one chat. Picking a chat in the Resume menu fixes the tab to it.
+- Antigravity's and Muse's per-tab resume and Muse's chat view are new and
+  not yet tried in a real window. All other built-in CLIs start fresh after a
+  restart; a custom agent can bring its own resume option
+  ([details](docs/guide/features.md#agent-clis-resume-and-tools)).
+
 ## Download
 
-Prebuilt packages are published on the
-[Releases page](https://github.com/fseiffarth/tabtivity/releases). From the
-[latest release](https://github.com/fseiffarth/tabtivity/releases/latest),
-grab the `.AppImage` (portable Linux) or `.deb` (Debian/Ubuntu), or the `.exe`
-installer on Windows, or the unsigned universal Intel/Apple Silicon `.dmg`
-on macOS. The CI release workflow publishes each platform whose packaging job
-succeeds.
+Get the newest version from the
+[latest release](https://github.com/fseiffarth/tabtivity/releases/latest)
+(older ones are on the [Releases page](https://github.com/fseiffarth/tabtivity/releases)):
 
-The macOS `.dmg` is neither signed nor notarized, so Gatekeeper refuses to open
-the app as downloaded ("damaged" or "cannot be opened"). After dragging Tabtivity
-into Applications, clear the download quarantine once:
+| System | File |
+| --- | --- |
+| Linux, any distribution | `.AppImage` (runs without installing) |
+| Debian / Ubuntu | `.deb` |
+| Windows | `.exe` installer |
+| macOS (Intel and Apple Silicon) | `.dmg` |
+
+**macOS:** the app is not signed by Apple, so macOS says it is "damaged" or
+"cannot be opened". After dragging Tabtivity into Applications, run this once
+in Terminal:
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/Tabtivity.app
 ```
 
-The Linux packages are built on Ubuntu 24.04, so they need glibc 2.39 or newer
-(Ubuntu 24.04+, Debian 13+, Fedora 40+). On an older distro the loader fails
-with `GLIBC_2.39 not found` — build from source there instead.
+**Older Linux:** the Linux packages need glibc 2.39 or newer (Ubuntu 24.04+,
+Debian 13+, Fedora 40+). If you see `GLIBC_2.39 not found`, your system is too
+old for the package; [build from source](#building-from-source) instead.
 
-Once it is installed, **Settings → Updates** checks the same releases page from
-inside the app and can download and install a newer build for you. It only
-looks when you open that screen — Tabtivity never checks in the background — and
-restarting is always yours to do. A copy installed from the `.deb` (or by any
-other package manager) downloads the new build but leaves installing it to you.
+**Updates:** **Settings → Updates** checks for a newer version and can
+download and install it. It only checks when you open that screen, never in
+the background, and you decide when to restart. If you installed the `.deb`
+(or through any other package manager), it downloads the update but you
+install it yourself.
 
 ### Optional tools
 
-A release build needs nothing beyond the OS, with one exception: on Linux,
-local agent tabs run inside a bubblewrap sandbox and refuse to start without
-it (`sudo apt install bubblewrap`; the `.deb` recommends it, and the app offers
-the install in a tab). Each of the rest unlocks one feature and is optional:
+The app needs nothing extra, with one exception: on Linux, agent tabs run in a
+sandbox called bubblewrap and won't start without it
+(`sudo apt install bubblewrap`; the app offers to install it for you).
 
-- Remote/SSH and HPC projects: nothing to install locally beyond OpenSSH — no
-  `sshfs`, no FUSE. On the host: `tmux` for persistent sessions, plus
-  `openvpn` locally for VPN-gated hosts
-- Containerized projects: Docker. VM projects: QEMU/KVM
-- Print manager: CUPS on Linux/macOS — nothing to install on Windows
-- Tabtivity Mobile: Tailscale on this machine and on the phone or iPad
-- Reading agent answers aloud on Linux: speech-dispatcher (dictation needs
-  nothing: the speech model installs from inside the app)
-- Local model features — Vibe tabs, autocomplete, the mail
-  assistant, the root console's agent tools (all off by default): Ollama
+Everything else below is only needed for the feature it names:
+
+| Feature | What to install |
+| --- | --- |
+| Remote / SSH / HPC projects | OpenSSH only (no `sshfs`, no FUSE). On the remote machine: `tmux`, so sessions survive. For hosts behind a VPN: `openvpn` on your computer |
+| Container projects | Docker |
+| Virtual machine projects | QEMU/KVM |
+| Print manager | CUPS on Linux and macOS; nothing on Windows |
+| Tabtivity Mobile | Tailscale on your computer and on the phone or iPad |
+| Reading agent answers aloud (Linux) | speech-dispatcher. Dictation needs nothing: its speech model installs from inside the app |
+| Local-model features (Vibe tabs, autocomplete, the mail assistant, the root console's agent tools; all off by default) | Ollama |
 
 ### Platform support
 
 | Platform | Status | Notes |
 | --- | --- | --- |
-| **Linux — X11** | Yes (used regularly on Ubuntu) | Reference platform; two-desktop window parking. |
-| **Linux — KDE Wayland** | Yes | Per-project virtual desktops via KWin (KDE 5 and 6). |
-| **Linux — other Wayland** | Partial | No workspace switching; terminals and files work. |
-| **Windows** | Partially tested | No agent fence and no tmux session persistence. |
-| **macOS** | Untested | Builds and passes tests in CI; parks whole applications, not single windows. |
-| **Phone / iPad** | Yes | Tabtivity Mobile, a web app over your own tailnet. |
+| **Linux — X11** | Yes, used daily on Ubuntu | Main platform. |
+| **Linux — KDE Wayland** | Yes | Each project gets its own virtual desktop (KDE 5 and 6). |
+| **Linux — other Wayland** | Partly | No switching of desktops; terminals and files work. |
+| **Windows** | Partly tested | No agent sandbox and no tmux. |
+| **macOS** | Untested | Builds and passes tests in CI. Hides whole apps, not single windows. |
+| **Phone / iPad** | Yes | Tabtivity Mobile, a web app over your own Tailscale network. |
 
-Per-platform details and the current limits are in
+Details and current limits per platform:
 [docs/guide/platforms.md](docs/guide/platforms.md).
 
 ## Building from source
 
-Requirements: a Rust toolchain (`rustup`) and a current Node.js LTS release.
-On Linux, also the Tauri system packages:
+Three steps: install the tools, get the code, start the app. The first start
+compiles everything and takes several minutes; later starts are quick.
+
+### 1. Install the tools
+
+Everyone needs **Rust** (install it from [rustup.rs](https://rustup.rs)) and
+**Node.js 24** ([nodejs.org](https://nodejs.org)). Then, for your system:
+
+**Linux** (Debian / Ubuntu):
 
 ```bash
-sudo apt install libwebkit2gtk-4.1-dev libssl-dev libgtk-3-dev \
-    libayatana-appindicator3-dev librsvg2-dev libasound2-dev cmake
-npm install
+sudo apt install build-essential pkg-config cmake libclang-dev \
+    libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+    librsvg2-dev libssl-dev libasound2-dev
+```
+
+**macOS**:
+
+```bash
+xcode-select --install
+brew install cmake
+```
+
+**Windows 10/11**: install
+[Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
+and tick **Desktop development with C++** in its installer. Then:
+
+```powershell
+winget install Kitware.CMake LLVM.LLVM
+```
+
+### 2. Get the code
+
+```bash
+git clone https://github.com/fseiffarth/tabtivity.git
+cd tabtivity
+npm ci
+```
+
+### 3. Start the app
+
+Linux and macOS:
+
+```bash
 npm run tauri:dev
 ```
 
-Windows needs nothing more (it uses the system WebView2); macOS needs the Xcode
-command-line tools. Development builds, packaging, the stack, and where
-Tabtivity keeps its state are in [docs/guide/building.md](docs/guide/building.md).
+Windows:
+
+```powershell
+npx tauri dev --no-watch
+```
+
+(`npm run tauri:dev` does not work on Windows: it first runs a bash script.)
+
+To build an installable release instead, run `npm run tauri:build`.
+
+**If the build fails**, the usual cause is a missing tool from step 1. An
+error that mentions *libclang* or *cmake* means LLVM/`libclang-dev` or CMake is
+missing; install it and run the command again. More on development builds,
+packaging and where Tabtivity keeps its data:
+[docs/guide/building.md](docs/guide/building.md).
 
 ## Documentation
 

@@ -24,9 +24,20 @@ const TAB = "tab one";
 const PATH = "/api/v1/tabs/tab%20one/schedules";
 
 let schedules: ScheduledPrompt[] = [];
+// What the tab's stored session and its CLI's usage panel answer; unset = the
+// route fails, as for a tab with no stored session.
+let transcriptUsage: unknown;
+let statusUsage: unknown;
 const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
   const url = String(input);
   const method = init?.method ?? "GET";
+  const tabPath = "/api/v1/tabs/tab%20one";
+  if (url.startsWith(`${tabPath}/transcript`)) {
+    return transcriptUsage === undefined ? new Response("{}", { status: 404 }) : new Response(JSON.stringify({ transcript: { entries: [], truncated: false, usage: transcriptUsage } }), { status: 200 });
+  }
+  if (url.startsWith(`${tabPath}/status`)) {
+    return statusUsage === undefined ? new Response("{}", { status: 404 }) : new Response(JSON.stringify({ report: { state: "idle", label: "", project: "", today: { prompts: 0, worked_s: 0, decisions: 0, done: 0 }, usage: statusUsage } }), { status: 200 });
+  }
   if (!url.startsWith(PATH)) throw new Error(`unexpected ${method} ${url}`);
   if (method === "POST") {
     schedules = [...schedules, { id: `s${schedules.length + 1}`, ...JSON.parse(String(init?.body)) }];
@@ -48,10 +59,13 @@ const lastBody = (method: string) => {
 
 beforeEach(() => {
   schedules = [];
+  transcriptUsage = undefined;
+  statusUsage = undefined;
   vi.stubGlobal("fetch", fetchMock);
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   fetchMock.mockClear();
   vi.unstubAllGlobals();
@@ -185,5 +199,92 @@ describe("Mobile schedule sheet", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     fireEvent.click(screen.getByRole("presentation"));
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+  describe("when the tab's usage limit is hit", () => {
+    // 10:00 UTC; a window resetting at 12:00 UTC puts the default at 12:10 UTC,
+    // 13:10 on the desktop's Berlin clock.
+    const NOW = new Date("2026-12-02T10:00:00Z");
+    const RESET_SECS = Date.parse("2026-12-02T12:00:00Z") / 1000;
+    const field = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).value;
+    const open = async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(NOW);
+      render(<ScheduleSheet tabId={TAB} onClose={() => {}} />);
+      await screen.findByText("No prompts are scheduled for this tab.");
+    };
+
+    it("defaults to ten minutes after the reset, says so, and Save stores that instant", async () => {
+      transcriptUsage = { session: { used: 100, resetsAt: RESET_SECS }, week: { used: 40 } };
+      await open();
+      await waitFor(() => expect(field("Hours from now")).toBe("2"));
+      expect(field("Minutes from now")).toBe("10");
+      expect(screen.getByRole("status").textContent).toMatch(/10 min after the usage limit resets/);
+      fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "continue" } });
+      // Time passes with the sheet open: the stored instant does not move.
+      vi.setSystemTime(new Date(NOW.getTime() + 7 * 60_000));
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(calls("POST")).toHaveLength(1));
+      expect(lastBody("POST")).toEqual({ enabled: true, message: "continue", rule: { type: "once", at: "2026-12-02T13:10" } });
+    });
+
+    it("reads a Claude tab's exhausted usage panel through the status route", async () => {
+      statusUsage = { label: "Claude", supported: true, cached: true, raw: "Current session: 100% used · resets 12pm (UTC)\nCurrent week (all models): 38% used · resets Mon 9am", readAt: NOW.getTime() };
+      await open();
+      await waitFor(() => expect(field("Hours from now")).toBe("2"));
+      expect(field("Minutes from now")).toBe("10");
+      expect(screen.getByRole("status").textContent).toContain("12pm (UTC)");
+    });
+
+    it("keeps the one-hour default when a reset is merely known, not hit", async () => {
+      statusUsage = { label: "Claude", supported: true, cached: true, raw: "Current session: 71% used · resets 12pm (UTC)", readAt: NOW.getTime() };
+      transcriptUsage = undefined;
+      await open();
+      await waitFor(() => expect(statusUsage).toBeDefined());
+      expect(field("Hours from now")).toBe("1");
+      expect(field("Minutes from now")).toBe("0");
+      expect(screen.queryByRole("status")).toBeNull();
+      fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "later" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(calls("POST")).toHaveLength(1));
+      expect(lastBody("POST").rule).toEqual({ type: "once", at: "2026-12-02T12:00" });
+    });
+
+    it("rounds the anchored instant up to the minute when the reset has seconds", async () => {
+      // Resets 12:00:30 UTC: reset + 10 min is 12:10:30, so the stored minute is 12:11 UTC (13:11 Berlin), never 12:10.
+      transcriptUsage = { session: { used: 100, resetsAt: RESET_SECS + 30 } };
+      await open();
+      await waitFor(() => expect(field("Hours from now")).toBe("2"));
+      expect(field("Minutes from now")).toBe("11");
+      fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "continue" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(calls("POST")).toHaveLength(1));
+      expect(lastBody("POST").rule).toEqual({ type: "once", at: "2026-12-02T13:11" });
+    });
+
+    it("does not carry the anchor into an edit that then switches to \"In …\"", async () => {
+      transcriptUsage = { session: { used: 100, resetsAt: RESET_SECS } };
+      schedules = [{ id: "s1", enabled: true, message: "daily one", rule: { type: "daily", time: "09:00" } } as ScheduledPrompt];
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(NOW);
+      render(<ScheduleSheet tabId={TAB} onClose={() => {}} />);
+      await waitFor(() => expect(field("Minutes from now")).toBe("10"));
+      expect(screen.getByRole("status")).toBeTruthy();
+      fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+      fireEvent.change(screen.getByLabelText("Recurrence"), { target: { value: "in" } });
+      expect(screen.queryByRole("status")).toBeNull();
+    });
+
+    it("drops the anchor as soon as a box is edited", async () => {
+      transcriptUsage = { session: { used: 100, resetsAt: RESET_SECS } };
+      await open();
+      await waitFor(() => expect(field("Minutes from now")).toBe("10"));
+      fireEvent.change(screen.getByLabelText("Minutes from now"), { target: { value: "5" } });
+      expect(screen.queryByRole("status")).toBeNull();
+      fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "sooner" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(calls("POST")).toHaveLength(1));
+      // Counted from the save: 10:00 UTC + 2 h 5 min, on the Berlin clock.
+      expect(lastBody("POST").rule).toEqual({ type: "once", at: "2026-12-02T13:05" });
+    });
   });
 });

@@ -302,10 +302,12 @@ const USER_CONFINED: &[(&str, &str, Kind)] = &[
     ("inspect_project_bundle", "bundlePath", UserPath),
     ("inspect_project_export", "bundlePath", UserPath),
     ("move_remote_mirror", "parentDir", UserPath),
+    ("plan_project_dir_rename", "parentDir", UserPathOpt),
     ("preview_project_scaffold", "sourceDir", UserPath),
     ("project_folder_exists", "directory", UserPath),
     ("remote_download_to", "destDir", UserPath),
     ("remote_upload_file", "localPath", UserPath),
+    ("rename_project_dir", "parentDir", UserPathOpt),
     ("resolve_tex_root", "path", UserPath),
     // The file tree's ▶ "run in background": the body confines the script to
     // its project too (`confine_project_path`); `cwd` is where bash starts.

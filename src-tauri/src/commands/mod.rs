@@ -38,6 +38,7 @@ pub mod ide;
 pub mod checkpoints;
 pub mod tab_archive;
 pub mod local_loss;
+pub mod local_runtime;
 pub mod mail;
 pub mod markdown;
 pub mod markup_mcp;

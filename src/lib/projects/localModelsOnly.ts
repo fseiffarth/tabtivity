@@ -90,6 +90,19 @@ export function offeredLocalAgents<T extends { id: string }>(
   return { drivers: driversForLockedProject(drivers, cut), vibe: vibeOfferedInLockedProject(cut) };
 }
 
+/**
+ * Whether a model of a runtime other than Ollama may be opened in a project:
+ * not in a Local models only one (U2 of `docs/local_runtimes_plan.md`). The gate
+ * there verifies a tab by `identify_local_launch`, which knows only Ollama's
+ * lines and Ollama's loopback endpoint, so a runtime line is refused at spawn
+ * either way; the "Open with …" fly-out of a runtime row (`RuntimeOpenWith`) is
+ * disabled with its reason instead of offering what would be refused. Phase 6
+ * of the plan is what changes this.
+ */
+export function runtimeModelsOffered(locked: boolean): boolean {
+  return !locked;
+}
+
 /** What `set_project_agent_privacy` answers. */
 export interface AgentPrivacyChange {
   local_models_only: boolean;

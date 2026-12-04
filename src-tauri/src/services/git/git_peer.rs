@@ -72,6 +72,14 @@ use crate::services::sync_auto::AutoSyncState;
 const GIT_POLL_INTERVAL: Duration = Duration::from_secs(12);
 /// Coalesce a burst of `.git` writes (a checkout touches HEAD + refs) into one pass.
 const GIT_DEBOUNCE: Duration = Duration::from_millis(800);
+/// On a host tagged HPC, the least time between two passes a ref move in the local
+/// copy starts (gap 161, the user's decision): an agent that commits every few
+/// seconds must not turn into a pass a second on the login node. Moves inside the
+/// window are not lost: one pass runs when it ends.
+const HPC_WATCH_GAP: Duration = Duration::from_secs(5 * 60);
+/// How long a commit made through the window's own Commit action
+/// ([`note_user_commit`]) lets the burst it causes skip [`HPC_WATCH_GAP`].
+const USER_COMMIT_GRACE: Duration = Duration::from_secs(30);
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -162,6 +170,21 @@ pub struct PairingConflict {
     pub paths: Vec<String>,
 }
 
+/// The untracked files that stopped a needed fast-forward and could not be proven
+/// disposable (`FfRetry::Refused`): typically an early draft byte-synced while the
+/// file was still untracked, then edited and committed (case #12 when the draft was
+/// never committed). Held in the state so the UI can name them and offer **Back up
+/// and replace** ([`replace_untracked`]), which stashes them on that side and retries.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UntrackedBlock {
+    /// True when the files are on the host (the fast-forward ran mirror → host).
+    pub on_host: bool,
+    /// The branch whose fast-forward they block.
+    pub branch: String,
+    pub paths: Vec<String>,
+}
+
 /// Persisted per-project lockstep state (`git_peer.json`).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -190,6 +213,10 @@ pub struct GitPeerState {
     /// (#28p D3). Cleared by any pass that pairs or finds no conflict.
     #[serde(default)]
     pub pairing_conflict: Option<PairingConflict>,
+    /// Set when untracked files on one side blocked a fast-forward and were not
+    /// provably disposable. Only kept on a `Desynchronized` pass.
+    #[serde(default)]
+    pub untracked_block: Option<UntrackedBlock>,
     /// Ref-set signatures of the last *completed* pass, per side (#28p D5 early-out):
     /// when neither side's refs (nor its tracked-dirty bit) moved and we were green,
     /// the whole bundle/transfer round trip is skipped and the cached status re-emitted.
@@ -214,6 +241,7 @@ impl Default for GitPeerState {
             local_subject: None,
             remote_subject: None,
             pairing_conflict: None,
+            untracked_block: None,
             local_sig: None,
             remote_sig: None,
         }
@@ -2010,6 +2038,14 @@ async fn transfer_and_apply(
                                     result.blocked = Some(blocked_detail(&src_ref.name, &stderr));
                                 }
                                 FfRetry::Refused => {
+                                    let paths = parse_untracked_overwrite_paths(&stderr);
+                                    if !paths.is_empty() {
+                                        result.untracked_block = Some(UntrackedBlock {
+                                            on_host: to_remote,
+                                            branch: src_ref.name.clone(),
+                                            paths,
+                                        });
+                                    }
                                     result.blocked = Some(blocked_detail(&src_ref.name, &stderr));
                                 }
                                 FfRetry::Differing(differing) => {
@@ -2148,6 +2184,8 @@ struct TransferResult {
     /// user-facing sentence (#28p D2 — this used to be a bare `bool` that always
     /// rendered as "a peer has uncommitted changes", which was usually a lie).
     blocked: Option<String>,
+    /// The untracked files behind a refused fast-forward, for Back up and replace.
+    untracked_block: Option<UntrackedBlock>,
 }
 
 /// `git merge-base --is-ancestor <a> <b>` → true iff exit 0 (a is an ancestor of b).
@@ -2606,6 +2644,131 @@ async fn forget_synced_paths(manifest: &SyncManifestState, project_id: &str, pat
     if let Err(e) = remote_sync::save_manifest_or_mark_stale(project_id, m, &[]) {
         eprintln!("lockstep: could not drop the sync bases of {} path(s): {e}", paths.len());
     }
+}
+
+// ── Back up and replace (untracked blockers) ────────────────────────────────
+
+/// `:(literal)<path>` for each path, so a name with glob metacharacters is matched as
+/// itself and never widens into a pathspec naming more than it says. Pure.
+fn literal_pathspecs(paths: &[String]) -> Vec<String> {
+    paths.iter().map(|p| format!(":(literal){p}")).collect()
+}
+
+/// Move the untracked files `paths` on `peer` aside into a `git stash` entry (they are
+/// then a git object there: `git show <stash>^3:<path>` brings one back), so the
+/// fast-forward they block can write the committed version. Only paths git still
+/// lists as untracked and not ignored are touched (an ignored file never blocks a
+/// merge, and a stash pathspec matching nothing fails). `Ok(None)`: none is left.
+/// `Ok(Some((stash_sha, stashed)))` on success; `Err` names what git said, and then
+/// nothing was moved — `stash push` removes the files only after it has saved them.
+fn stash_untracked_blockers(
+    peer: &Peer,
+    branch: &str,
+    paths: &[String],
+) -> Result<Option<(String, Vec<String>)>, String> {
+    if paths.is_empty() {
+        return Ok(None);
+    }
+    let specs = literal_pathspecs(paths);
+    let mut ls: Vec<&str> = vec!["ls-files", "--others", "--exclude-standard", "-z", "--"];
+    ls.extend(specs.iter().map(String::as_str));
+    let listed = peer
+        .stdout(&ls)
+        .ok_or("git could not list the untracked files there. Nothing was moved; retry.")?;
+    let wanted: HashSet<&str> = paths.iter().map(String::as_str).collect();
+    let mut still: Vec<String> = nul_paths(&listed).filter(|p| wanted.contains(p.as_str())).collect();
+    if still.is_empty() {
+        return Ok(None);
+    }
+    still.sort();
+    still.dedup();
+
+    let before = peer.answer(&["rev-parse", "-q", "--verify", "refs/stash"]);
+    let message = format!(
+        "{}: untracked files moved aside so '{branch}' could fast-forward",
+        crate::app_name!()
+    );
+    let still_specs = literal_pathspecs(&still);
+    let mut push: Vec<&str> = vec!["stash", "push", "--include-untracked", "-m", &message, "--"];
+    push.extend(still_specs.iter().map(String::as_str));
+    let out = peer.run(&push).map_err(|e| format!("git stash failed: {e}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let first = stderr
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("no message");
+        return Err(format!("git stash refused, nothing was moved: {first}"));
+    }
+    match peer.answer(&["rev-parse", "-q", "--verify", "refs/stash"]) {
+        Some(after) if Some(&after) != before.as_ref() => Ok(Some((after, still))),
+        _ => Err("git stash reported success but made no stash entry; check the files by hand.".to_string()),
+    }
+}
+
+/// **Back up and replace**: stash the untracked files the state's [`UntrackedBlock`]
+/// names on the side that holds them ([`stash_untracked_blockers`]), then run a forced
+/// pass so the blocked fast-forward lands. Only reachable from that state, whose files
+/// the UI has named; the stash keeps every byte, and the move is filed in
+/// `local_loss` with the command that restores a file. `Err` when nothing was moved.
+pub async fn replace_untracked(
+    op: crate::services::sync_op::SyncOp,
+    pool: &RemotePoolState,
+    manifest: &SyncManifestState,
+    auto: &AutoSyncState,
+    project_id: &str,
+    spec: &RemoteSpec,
+) -> Result<GitPeerState, String> {
+    let (pool, manifest, auto) = (pool.clone(), manifest.clone(), auto.clone());
+    let (id, spec) = (project_id.to_owned(), spec.clone());
+    off_worker(Some(op), async move {
+        if !connected(&pool, &id).await {
+            return Err("Not connected to the remote host".to_string());
+        }
+        let Some(block) = load_state(&id).untracked_block else {
+            return Err("No untracked files are blocking git sync any more.".to_string());
+        };
+        let _paused = crate::services::sync_auto::pause(&auto, &id).await;
+        let peer = if block.on_host {
+            Peer::Remote(spec.clone())
+        } else {
+            Peer::Local(mirror_dir(&id))
+        };
+        if let Some((stash, moved)) = stash_untracked_blockers(&peer, &block.branch, &block.paths)? {
+            let short = &stash[..stash.len().min(12)];
+            let (kind, where_) = if block.on_host {
+                (local_loss::LossKind::OverwrittenOnHost, "on the host")
+            } else {
+                (local_loss::LossKind::Overwritten, "in the local copy")
+            };
+            local_loss::record_paths(
+                &id,
+                local_loss::LossSource::Git,
+                kind,
+                "Back up and replace (untracked files blocking git sync)",
+                moved.clone(),
+                Some(format!(
+                    "Nothing was deleted: the old files are in git stash {short} {where_}. \
+                     Get one back with:  git show {short}^3:<path>"
+                )),
+            );
+            // Tracked from here on: byte-sync no longer owns them (`drop_tracked`).
+            forget_synced_paths(&manifest, &id, &moved).await;
+        }
+        Ok(reconcile_with(
+            &pool,
+            &manifest,
+            &id,
+            &spec,
+            ReconcileOpts {
+                forced: true,
+                ..Default::default()
+            },
+        )
+        .await)
+    })
+    .await?
 }
 
 // ── Local-loss audit (#28q) ─────────────────────────────────────────────────
@@ -3352,6 +3515,7 @@ async fn reconcile_probed(
     // instead of a wipe (checked first in the status decision).
     let mut pairing_blocked: Option<String> = None;
     let mut pairing_conflict: Option<PairingConflict> = None;
+    let mut untracked_block: Option<UntrackedBlock> = None;
 
     if matches!(plan, PairPlan::Sync) && prior.local_authoritative {
         // One leg only: the mirror is the source of truth and nothing comes back.
@@ -3365,6 +3529,7 @@ async fn reconcile_probed(
         {
             Ok(r) => {
                 blocked = r.blocked;
+                untracked_block = r.untracked_block;
                 if blocked.is_none() && (!r.diverged.is_empty() || !r.dest_ahead.is_empty()) {
                     let remote2 = probe(&Peer::Remote(spec.clone()));
                     if let Err(e) =
@@ -3394,6 +3559,7 @@ async fn reconcile_probed(
             Ok(r) => {
                 diverged.extend(r.diverged);
                 blocked = blocked.or(r.blocked);
+                untracked_block = untracked_block.or(r.untracked_block);
             }
             Err(e) => blocked = blocked.or(Some(format!("Sync to the host failed: {e}"))),
         }
@@ -3411,6 +3577,7 @@ async fn reconcile_probed(
                     }
                 }
                 blocked = blocked.or(r.blocked);
+                untracked_block = untracked_block.or(r.untracked_block);
             }
             Err(e) => blocked = blocked.or(Some(format!("Sync from the host failed: {e}"))),
         }
@@ -3562,6 +3729,8 @@ async fn reconcile_probed(
             remote_head: final_remote.head,
             last_sync_ts: Some(now_secs()),
             pairing_conflict,
+            // Only while red: the button it feeds has nothing to do on a green pass.
+            untracked_block: untracked_block.filter(|_| status == SyncStatus::Desynchronized),
             local_sig,
             remote_sig,
         },
@@ -4337,6 +4506,7 @@ fn desync_state(project_id: &str, spec: &RemoteSpec, detail: &str) -> GitPeerSta
             remote_head: remote.head,
             last_sync_ts: Some(now_secs()),
             pairing_conflict: None,
+            untracked_block: None,
             // Not green → never seed the early-out (it must not skip the retry).
             local_sig: None,
             remote_sig: None,
@@ -4386,7 +4556,56 @@ fn ensure_git_watcher(
 #[serde(rename_all = "camelCase")]
 struct StatusEvent {
     project_id: String,
-    state: GitPeerState,
+    state: ShownState,
+}
+
+/// The lockstep state as the UI is shown it: the saved [`GitPeerState`] plus what
+/// lives only while the loop runs.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShownState {
+    #[serde(flatten)]
+    pub state: GitPeerState,
+    /// When a pass held back on a host tagged HPC will run (unix seconds): a ref
+    /// moved in the local copy within [`HPC_WATCH_GAP`] of the last such pass.
+    pub pass_waiting_until: Option<u64>,
+}
+
+/// Passes held back per project (unix seconds they run at), and commits made
+/// through the window's own Commit action, per project.
+static WAITING: std::sync::Mutex<Option<HashMap<String, u64>>> = std::sync::Mutex::new(None);
+static USER_COMMITS: std::sync::Mutex<Option<HashMap<String, std::time::Instant>>> = std::sync::Mutex::new(None);
+
+fn set_waiting(project_id: &str, until: Option<u64>) {
+    let mut slot = WAITING.lock().unwrap_or_else(|p| p.into_inner());
+    let map = slot.get_or_insert_with(HashMap::new);
+    match until {
+        Some(at) => map.insert(project_id.to_string(), at),
+        None => map.remove(project_id),
+    };
+}
+
+/// `state` with what the running loop adds ([`ShownState`]).
+pub fn shown(project_id: &str, state: GitPeerState) -> ShownState {
+    let pass_waiting_until = WAITING.lock().unwrap_or_else(|p| p.into_inner()).as_ref().and_then(|m| m.get(project_id).copied());
+    ShownState { state, pass_waiting_until }
+}
+
+/// The user committed in the project's local copy through the window's Commit
+/// action: the `.git` burst that follows is their own act and syncs at once, even
+/// on a host tagged HPC whose [`HPC_WATCH_GAP`] is running (gap 161).
+pub fn note_user_commit(project_id: &str) {
+    let mut slot = USER_COMMITS.lock().unwrap_or_else(|p| p.into_inner());
+    slot.get_or_insert_with(HashMap::new).insert(project_id.to_string(), std::time::Instant::now());
+}
+
+/// Whether the user committed through the window within [`USER_COMMIT_GRACE`];
+/// takes the mark.
+fn take_user_commit(project_id: &str) -> bool {
+    let mut slot = USER_COMMITS.lock().unwrap_or_else(|p| p.into_inner());
+    slot.as_mut()
+        .and_then(|m| m.remove(project_id))
+        .is_some_and(|at| at.elapsed() < USER_COMMIT_GRACE)
 }
 
 /// Emit the current lockstep state to the frontend.
@@ -4395,7 +4614,7 @@ pub fn emit_status(ctx: &CoreCtx, project_id: &str, state: &GitPeerState) {
         "git-peer-status",
         StatusEvent {
             project_id: project_id.to_string(),
-            state: state.clone(),
+            state: shown(project_id, state.clone()),
         },
     );
 }
@@ -4456,7 +4675,8 @@ async fn start_now(
         return;
     }
     // A host tagged HPC gets the same task without its timer (`lockstep_loop`): a
-    // pass on connect and one per commit here, both the user's own act.
+    // pass on connect, and one when a ref moves here, at most one per
+    // `HPC_WATCH_GAP` unless the window's own Commit action moved it.
     // One lockstep loop per mirror across the window and its desktop sidecar.
     let key = crate::services::process_lease::git_peer_key(project_id);
     let busy = format!("git_peer: {project_id}: another process of this app runs its lockstep");
@@ -4515,12 +4735,18 @@ async fn poll_loop(
     let gitdir = mirror_dir(&project_id).join(".git");
     let mut watcher: Option<notify::RecommendedWatcher> = None;
     lockstep_loop(
-        LoopTimes { poll: GIT_POLL_INTERVAL, debounce: GIT_DEBOUNCE },
+        LoopTimes { poll: GIT_POLL_INTERVAL, debounce: GIT_DEBOUNCE, hpc_gap: HPC_WATCH_GAP },
         &mut rx,
         &cancel,
         // Re-read every time rather than trusting what `start()` saw: tagging a login
         // node is normally a reaction to noticing this very poll.
         || crate::services::hpc_mode::is_hpc_spec(&spec),
+        || take_user_commit(&project_id),
+        // A held-back pass is said in the status (`ShownState::pass_waiting_until`).
+        |left: Option<Duration>| {
+            set_waiting(&project_id, left.map(|l| now_secs() + l.as_secs().max(1)));
+            emit_status(&ctx, &project_id, &load_state(&project_id));
+        },
         || ensure_git_watcher(&mut watcher, &gitdir, &tx),
         || local_signature_off_worker(&project_id),
         // The first pass is forced: there is no prior pass in this session to
@@ -4538,11 +4764,14 @@ async fn poll_loop(
         || crate::services::worker_sync::fan_out(&ctx, &pool, &worker_sync, &project_id, false),
     )
     .await;
+    set_waiting(&project_id, None);
 }
 
 struct LoopTimes {
     poll: Duration,
     debounce: Duration,
+    /// [`HPC_WATCH_GAP`]; shorter in tests.
+    hpc_gap: Duration,
 }
 
 /// The lockstep task: one pass on start, one per `.git` change of the mirror (`rx`),
@@ -4555,6 +4784,13 @@ struct LoopTimes {
 /// are the user's own acts, so a pass that fails waits for the next one. Tagging and
 /// untagging mid-session both take effect at the next event.
 ///
+/// A ref that moved in the local copy is not always the user's act: an agent that
+/// commits often moves one every few seconds (gap 161). So while `tagged`, a pass a
+/// ref move starts runs at most once per `times.hpc_gap`; moves inside the window
+/// are held, `waiting(Some(left))` says so, and one pass runs when it ends. The
+/// connect pass and a commit through the window's own Commit action (`user_commit`,
+/// which takes its mark) run at once.
+///
 /// `sig` is the mirror's [`refs_signature`]; `pass(forced)` is `false` when the task
 /// has to end.
 #[allow(clippy::too_many_arguments)]
@@ -4563,6 +4799,8 @@ async fn lockstep_loop<SF, PF, FF>(
     rx: &mut mpsc::UnboundedReceiver<()>,
     cancel: &Notify,
     tagged: impl Fn() -> bool,
+    user_commit: impl Fn() -> bool,
+    waiting: impl Fn(Option<Duration>),
     mut attach: impl FnMut(),
     sig: impl Fn() -> SF,
     pass: impl Fn(bool) -> PF,
@@ -4598,6 +4836,11 @@ async fn lockstep_loop<SF, PF, FF>(
 
     let mut interval = tokio::time::interval(times.poll);
     interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    // Tagged host: when the last ref-move pass ran, and the held one's timer.
+    let mut last_watch_pass: Option<tokio::time::Instant> = None;
+    let mut held = false;
+    let hold = tokio::time::sleep(Duration::ZERO);
+    tokio::pin!(hold);
     loop {
         tokio::select! {
             _ = cancel.notified() => break,
@@ -4607,6 +4850,23 @@ async fn lockstep_loop<SF, PF, FF>(
                 if !pass(false).await { break; }
                 own_sig = sig().await;
                 drain_events(rx);
+                if std::mem::take(&mut held) {
+                    waiting(None);
+                }
+            }
+            _ = &mut hold, if held => {
+                held = false;
+                waiting(None);
+                // The window ended: one pass for every move it held, unless they
+                // came to nothing (moved back, or a pass already carried them).
+                if watcher_burst_is_own(&own_sig, &sig().await, tagged()) {
+                    continue;
+                }
+                if !pass(false).await { break; }
+                last_watch_pass = Some(tokio::time::Instant::now());
+                own_sig = sig().await;
+                drain_events(rx);
+                fan_out().await;
             }
             res = rx.recv() => {
                 if res.is_none() { break; }
@@ -4619,9 +4879,25 @@ async fn lockstep_loop<SF, PF, FF>(
                 if watcher_burst_is_own(&own_sig, &sig().await, tagged()) {
                     continue;
                 }
+                let by_user = user_commit();
+                if tagged() && !by_user {
+                    let ready = last_watch_pass.map(|at| at + times.hpc_gap);
+                    if let Some(ready) = ready.filter(|r| *r > tokio::time::Instant::now()) {
+                        if !held {
+                            held = true;
+                            hold.as_mut().reset(ready);
+                            waiting(Some(ready.saturating_duration_since(tokio::time::Instant::now())));
+                        }
+                        continue;
+                    }
+                }
                 if !pass(false).await { break; }
+                last_watch_pass = Some(tokio::time::Instant::now());
                 own_sig = sig().await;
                 drain_events(rx);
+                if std::mem::take(&mut held) {
+                    waiting(None);
+                }
                 // A `.git` change on the mirror = a new commit/ref move; fan the
                 // committed code out to every connected worker (plan §2 trigger).
                 fan_out().await;

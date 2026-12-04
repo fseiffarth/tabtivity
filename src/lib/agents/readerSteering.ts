@@ -1,7 +1,7 @@
 /**
  * Keyboard steering's reach into an agent tab's Reader pane.
  *
- * The Reader's view (Chat / Diffs / Files / Terminal) is local state of
+ * The Reader's view (Chat / Files / Diffs / Terminal) is local state of
  * `TerminalView`, and its Diffs and Files panels are components of their own;
  * steering lives outside both. This module is the meeting point, keyed by the
  * pane id (`${scope}:${tab.key}`, the `TerminalView` id), in four parts
@@ -32,7 +32,7 @@ import type { SteeringAgentCommand } from "../shortcuts/steeringAgent";
 export type ReaderViewId = "chat" | "changes" | "files" | "terminal";
 
 /** The cycle's order, including both views of the Chat/Terminal switch. */
-export const READER_VIEW_ORDER: readonly ReaderViewId[] = ["chat", "changes", "files", "terminal"];
+export const READER_VIEW_ORDER: readonly ReaderViewId[] = ["chat", "files", "changes", "terminal"];
 
 /** What a pane with a view strip lets steering do to it. */
 export interface ReaderViewTarget {

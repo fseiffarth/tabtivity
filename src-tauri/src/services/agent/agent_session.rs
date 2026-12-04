@@ -592,6 +592,103 @@ pub fn agent_session_goal(cmd: &str, project_id: Option<&str>, launch_id: &str) 
     }
 }
 
+/// The usage limit a Claude tab's conversation stopped on, read off its
+/// transcript. What auto-continue arms from (`AgentContinueHost`): unlike the
+/// usage panel, it says the tab really hit a limit, which limit (5-hour,
+/// weekly, per model), when that one lifts, and whether anything has gone
+/// into the tab since.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptLimit {
+    /// The notice in Claude's words ("You've hit your 5-hour limit · resets
+    /// 8:10pm (Europe/Berlin)"), bounded printable text.
+    pub text: String,
+    /// Epoch ms the limit lifts: the record's own `resetsAt`, when it has one
+    /// (2.1.317 on). Older records name the time only in `text`.
+    pub resets_at: Option<i64>,
+    /// Epoch ms the notice was written: tells one limit from the next.
+    pub at: Option<i64>,
+}
+
+/// Longest notice accepted from a transcript (UI text, written by the agent).
+const MAX_LIMIT_TEXT: usize = 200;
+
+/// Whether the tab launched as `cmd` with launch id `launch_id` stands on a
+/// usage limit: its conversation's last turn ended on Claude's limit error and
+/// nothing has gone in since (not the user, not Claude's own auto-resume).
+/// `None` for any other CLI, or when there is no transcript to read.
+pub fn agent_session_limit(cmd: &str, project_id: Option<&str>, launch_id: &str) -> Option<TranscriptLimit> {
+    if cmd != "claude" {
+        return None;
+    }
+    read_agent_transcript_from(cmd, project_id, launch_id, false, |path, _| claude_limit_in_transcript(path), |_, _| None)
+}
+
+/// [`agent_session_limit`] for the transcript at `path`.
+pub fn claude_limit_in_transcript(path: &std::path::Path) -> Option<TranscriptLimit> {
+    with_transcript_tail(path, MODEL_TAIL_BYTES, |lines| lines.iter().rev().find_map(|line| claude_turn_end(line))).flatten()
+}
+
+/// For a conversation record — a `user` or `assistant` one of the main
+/// thread — whether it is the limit error (`Some(Some(..))`) or anything else
+/// (`Some(None)`). `None` for the records that do not move the conversation:
+/// system notes (Claude's "set to continue automatically at …"), queue
+/// operations, attachments, sidechains, meta records and the wrappers a slash
+/// command typed meanwhile (`/usage` to look) leaves.
+fn claude_turn_end(line: &str) -> Option<Option<TranscriptLimit>> {
+    let trimmed = line.trim();
+    if !(trimmed.contains("\"type\":\"user\"") || trimmed.contains("\"type\":\"assistant\"")) {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_str(trimmed).ok()?;
+    let flag = |key: &str| value.get(key).and_then(|v| v.as_bool()) == Some(true);
+    if flag("isSidechain") || flag("isMeta") {
+        return None;
+    }
+    match value.get("type").and_then(|t| t.as_str())? {
+        "user" => {
+            if let Some(text) = value.get("message").and_then(|m| m.get("content")).and_then(|c| c.as_str()) {
+                let text = text.trim_start();
+                if ["<command-name>", "<local-command-stdout>", "<local-command-caveat>", "<local-command-stderr>"]
+                    .iter()
+                    .any(|tag| text.starts_with(tag))
+                {
+                    return None;
+                }
+            }
+            Some(None)
+        }
+        "assistant" => {
+            let limited = value.get("error").and_then(|e| e.as_str()) == Some("rate_limit") && flag("isApiErrorMessage");
+            if !limited {
+                return Some(None);
+            }
+            let text: String = value
+                .get("message")
+                .and_then(|m| m.get("content"))
+                .and_then(|c| c.as_array())
+                .map(|parts| parts.iter().filter_map(|p| p.get("text").and_then(|t| t.as_str())).collect::<Vec<_>>().join(" "))
+                .unwrap_or_default()
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(MAX_LIMIT_TEXT)
+                .collect();
+            let resets_at = value
+                .pointer("/apiErrorParams/rate_limit_info/resetsAt")
+                .and_then(|v| v.as_i64())
+                .filter(|secs| *secs > 0)
+                .and_then(|secs| secs.checked_mul(1000));
+            let at = value
+                .get("timestamp")
+                .and_then(|t| t.as_str())
+                .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+                .map(|t| t.timestamp_millis());
+            Some(Some(TranscriptLimit { text: text.trim().to_string(), resets_at, at }))
+        }
+        _ => None,
+    }
+}
+
 /// Claude's goal state in the transcript at `path`: its last word on a goal.
 /// `/goal` writes a `goal_status` attachment when it is set (`met: false`,
 /// the `sentinel`), another at every check that finds it unmet, and one with

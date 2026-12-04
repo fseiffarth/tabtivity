@@ -173,6 +173,7 @@ fn opts(cmd: &str, args: &[&str], project_id: Option<&str>) -> PtyOptions {
         tmux_attach: None,
         host_bound_uid: None,
         local_model: false,
+        local_runtime: None,
         schedule_target_id: None,
         host_session: false,
         api_key: None,
@@ -4004,4 +4005,41 @@ fn a_tool_models_vibe_tab_keeps_its_own_tools_beside_the_mcp_servers() {
     bare.env.insert("VIBE_HOME".into(), on.clone());
     keep_vibe_tools(&mut bare, share.path());
     assert!(!bare.env.contains_key("VIBE_ENABLED_TOOLS"));
+}
+
+/// Plan decision 5: a `vibe` tab on a local runtime other than Ollama is no
+/// `LocalModel` caller. Its home and config are the runtime's
+/// (`local_runtime::launch`), which `agent_privacy::local_vibe_launch` never
+/// vouches for, so `grant_root` hands it no token at all — and so no runtime
+/// address ever becomes an identity's `endpoint` for the read gate
+/// (`tab_model_is_local_at`) to be asked about.
+#[test]
+fn a_runtime_vibe_tab_gets_no_root_lane_and_no_endpoint() {
+    let raw = crate::app_env!("LOCAL_MODEL");
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("settings.json"), json!({ "ollama_mcp_models": ["qwen3:8b"], "root_mcp_agents": ["claude"] }).to_string()).unwrap();
+    let share = tempfile::tempdir().unwrap();
+    let mut trusted = Trusted::read(dir.path(), None);
+    trusted.share = share.path().to_path_buf();
+    let store = TokenStore::default();
+    let settings: crate::schema::Settings = serde_json::from_value(
+        json!({ "local_runtimes": [{ "id": "rt-abcd1234", "kind": "lemonade", "base_url": "http://127.0.0.1:11434" }] }),
+    )
+    .unwrap();
+    let record = crate::services::local_runtime::runtime_for_in(false, Some(&settings), "rt-abcd1234").unwrap();
+    for with_id in [true, false] {
+        let mut o = opts("vibe", &[], None);
+        o.id = format!("root:runtime-{with_id}");
+        o.local_runtime = Some("rt-abcd1234".into());
+        o.env.insert(raw.into(), "qwen3:8b".into());
+        crate::services::local_runtime::launch::prepare_spawn_with(&mut o, false, &|_| Ok(record.clone()), false, share.path(), &|_, _| None)
+            .unwrap();
+        // A renderer that drops the id after the spawn step changes nothing: the home says it.
+        if !with_id {
+            o.local_runtime = None;
+        }
+        grant_root(&mut o, &rt(), &store, &trusted);
+        assert!(!o.env.contains_key(TOKEN_ENV), "no token, with_id={with_id}");
+        assert!(!o.env.contains_key(URL_ENV), "no lane, with_id={with_id}");
+    }
 }

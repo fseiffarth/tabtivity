@@ -34,6 +34,7 @@ import { reopenClosedAgentTab } from "../stores/agents/closedAgentTabs";
 import { useProjectsStore } from "../stores/projects";
 import { useSettingsStore } from "../stores/settings";
 import {
+  leaveSliceOnLanding,
   projectStations,
   useKeyboardSteeringStore,
   type SteeringHandoff,
@@ -128,7 +129,7 @@ import { terminalFor } from "../lib/terminal/terminalRegistry";
 import { releaseTerminalScroll, scrollTerminal, scrollTerminalToLive } from "../lib/terminal/terminalScroll";
 import { documentScroller, focusDocumentEditor, focusDocumentEditorWhenReady, scrollDocument, scrollDocumentToEnd } from "../lib/shortcuts/documentScroll";
 import { chordMatches, isLoneModifier, resolveChord, type ShortcutMap } from "../lib/shortcuts/shortcuts";
-import { openTabSearch } from "../lib/shortcuts/paletteEvent";
+import { openQuickOpen, openTabSearch } from "../lib/shortcuts/paletteEvent";
 
 export type SteeringSurface = "main" | "popout";
 
@@ -997,6 +998,7 @@ export function useSteering({ surface, onTogglePanels, onSidePanel }: SteeringOp
     // for the jump — a tab here then brings this window forward too.
     const goToTab = (target: StatusTab, asker?: string) => {
       if (target.scope !== ROOT_SCOPE && steeringInRoot()) useRootOverlayStore.getState().close();
+      leaveSliceOnLanding(target.scope);
       const home = jumpToTab(target.scope, target.key);
       if (home && home !== MAIN_TAB_HOME) {
         sendSteer(detachedSteerEvent(home), { act: { kind: "tab", key: target.key } } satisfies DetachedSteerRequest);
@@ -1708,6 +1710,12 @@ export function useSteering({ surface, onTogglePanels, onSidePanel }: SteeringOp
       if (!modalUp && chordMatches(resolveChord("searchTabs", overrides), e)) {
         swallow();
         openTabSearch();
+        return;
+      }
+      // Quick open (the palette on `#`), the same way.
+      if (!modalUp && chordMatches(resolveChord("quickOpen", overrides), e)) {
+        swallow();
+        openQuickOpen();
         return;
       }
       // A new tab in the focused pane, keyboard focus and all — from a focused

@@ -511,6 +511,13 @@ export interface TabEntry {
   // Reader an OpenCode one apart (`lib/agents/agentReader.localTabDriver`).
   // Never saved; a restored tab has `localLaunch.driver` instead.
   localDriver?: string;
+  // The saved runtime other than Ollama (`list_local_runtimes` id) a local-model
+  // tab runs its model on. Sent with the spawn (`PtyOptions.local_runtime`); the
+  // backend rebuilds the endpoint and the config from the saved record and
+  // refuses an id that is no longer saved. Saved with the tab (every driver, vibe
+  // included, which has no launch line to carry it) so a restore can tell a
+  // runtime tab whose runtime was removed (`RuntimeGate`) from an Ollama one.
+  localRuntime?: string;
   // A Tabby chat's launch (`lib/assistant.AssistantLaunch`): which CLI and
   // model the chat runs. Only a tab of the assistant scope carries it. The
   // backend builds the chat's argv from this block and from nothing else the
@@ -526,6 +533,8 @@ export interface LocalLaunch {
   model: string;
   /** The `prepare_local_launch` args for the tab's `cmd`. */
   args: string[];
+  /** The saved runtime other than Ollama the line was built for; absent on an Ollama tab. */
+  runtimeId?: string;
 }
 
 export type SplitDir = "row" | "column";
@@ -806,6 +815,8 @@ export interface SavedTabEntry {
   apiKey?: boolean;
   // Persisted local-model launch line (see TabEntry.localLaunch).
   localLaunch?: LocalLaunch;
+  // Persisted runtime of a local-model tab (see TabEntry.localRuntime).
+  localRuntime?: string;
   // Persisted Tabby chat launch (see TabEntry.assistant).
   assistant?: AssistantLaunch;
   // Persisted last-use mark (see TabEntry.lastUsedAt).

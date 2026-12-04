@@ -14,7 +14,7 @@ import { UntestedTag } from "../common/UntestedTag";
 import { registerReaderInside, useSteeringInside } from "../../lib/agents/readerSteering";
 import { largestScroller, scrollBox } from "../../lib/shortcuts/documentScroll";
 import { decide, effectiveCursor, rowsOf } from "../../lib/terminal/readerFilesSteer";
-import { ArrowUpRightIcon, ChevronRightIcon, CloseIcon, LinkIcon } from "../common/icons/Icon";
+import { ArrowUpRightIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, LinkIcon } from "../common/icons/Icon";
 import { copyText } from "../../lib/terminal/copyText";
 import { startFilePointerDrag, warmDragIcon } from "../files/fileTreeDrag";
 import { PLATFORM } from "../../lib/window/dragPlatform";
@@ -23,6 +23,7 @@ import { setLinkDragData } from "../../lib/terminal/linkDrag";
 import type { ChatLink } from "../../../mobile-web/src/terminal/chatLinks";
 import type { RunningShell } from "../../../mobile-web/src/api";
 import { chatMoment, chatTime } from "../../../mobile-web/src/terminal/chatTimes";
+import { shellGroupsOf, shellRowsOf, type ShellGroup, type ShellRow } from "../../../mobile-web/src/terminal/shellGroups";
 
 /** How a file came into the conversation, the phone's Files groups
  * (`SentFilesIndex`) without its Changed one (that is the Diffs tab): the
@@ -66,71 +67,7 @@ function entryFor(files: readonly ReaderFile[], path: string): FileEntry {
 const NO_LINKS: readonly ChatLink[] = [];
 const NO_SHELLS: readonly RunningShell[] = [];
 
-/** A shell command as a row of the list: `key` is its steering / pick key. */
-export interface ShellRow {
-  shell: RunningShell;
-  key: string;
-}
-
-/** `shells` (newest first) as rows. A key is the call's stamp and its place
- *  among the calls of that stamp counted from the oldest, so it stays put as
- *  newer commands arrive above it. It never collides with a path or a URL. */
-export function shellRowsOf(shells: readonly RunningShell[]): ShellRow[] {
-  const seen = new Map<string, number>();
-  const keys: string[] = [];
-  for (let index = shells.length - 1; index >= 0; index -= 1) {
-    const stamp = `shell:${shells[index].at ?? ""}`;
-    const nth = seen.get(stamp) ?? 0;
-    seen.set(stamp, nth + 1);
-    keys[index] = `${stamp}#${nth}`;
-  }
-  return shells.map((shell, index) => ({ shell, key: keys[index] }));
-}
-
-/** Words that run the next word as the program (`rtk git …`, `sudo rg …`). */
-const SHELL_WRAPPERS = new Set(["rtk", "sudo", "env", "time", "nice", "nohup", "command", "exec", "timeout"]);
-/** A leading `cd <dir> &&` (or `;`). */
-const LEADING_CD = /^cd\s+(?:"[^"]*"|'[^']*'|\S+)\s*(?:&&|;)\s*/u;
-
-/** The program a command runs, the name its list group goes by: its first
- *  line's first word past any leading `cd <dir> &&`, `VAR=value` and wrapper
- *  (`timeout 30` with its duration, `rtk proxy`), cut to the leaf (`scripts/gates.sh` →
- *  `gates.sh`). A loop or a subshell goes by its keyword (`for`, `(`). */
-export function shellProgramOf(command: string): string {
-  let line = command.split("\n", 1)[0].trim();
-  let cd: RegExpExecArray | null;
-  while ((cd = LEADING_CD.exec(line))) line = line.slice(cd[0].length);
-  const words = line.split(/\s+/u).filter(Boolean);
-  let at = 0;
-  while (at < words.length - 1 && (/^[A-Za-z_][A-Za-z0-9_]*=/u.test(words[at]) || SHELL_WRAPPERS.has(words[at]))) {
-    const takesArg = (words[at] === "timeout" && /^\d/u.test(words[at + 1] ?? "")) || (words[at] === "rtk" && words[at + 1] === "proxy");
-    at += takesArg ? 2 : 1;
-  }
-  const word = words[Math.min(at, words.length - 1)] ?? "";
-  const bare = word.replace(/^["']+|["';]+$/gu, "");
-  return (bare ? basename(bare) : "") || word || "sh";
-}
-
-/** The commands of one program, newest first; `key` is its header row's
- *  steering key (never a path, a URL or a command's key). */
-export interface ShellGroup {
-  program: string;
-  key: string;
-  rows: ShellRow[];
-}
-
-/** `rows` (newest first) grouped by `shellProgramOf`, the group of the newest
- *  command first. */
-export function shellGroupsOf(rows: readonly ShellRow[]): ShellGroup[] {
-  const groups = new Map<string, ShellGroup>();
-  for (const row of rows) {
-    const program = shellProgramOf(row.shell.command);
-    const group = groups.get(program) ?? { program, key: `shellgroup:${program}`, rows: [] };
-    group.rows.push(row);
-    groups.set(program, group);
-  }
-  return [...groups.values()];
-}
+export { shellGroupsOf, shellProgramOf, shellRowsOf, type ShellGroup, type ShellRow } from "../../../mobile-web/src/terminal/shellGroups";
 
 /** The shell rows the list draws, in order: a lone command as itself, a
  *  group as its header row, then its commands while it is open. */
@@ -245,6 +182,9 @@ export function TerminalReaderFiles({ tabKey, files, links = NO_LINKS, shells = 
   // Grouped here so the drawn order and the steering walk are one order.
   const grouped = groupReaderFiles(files);
   const rows = rowsOf(grouped, linkRows, visibleShellKeys(shellGroups, openGroups));
+  // The shown file's place in the list, for the header's ‹ n / N › steps
+  // (-1: a file another chat's list lacks, or a command shown).
+  const fileAt = file ? grouped.findIndex((row) => row.entry.path === file.path) : -1;
   // The cursor is a key (path / URL), so rows arriving above it do not move it;
   // one whose row vanished snaps back to the start (the shown file's row).
   const [cursorSet, setCursorSet] = useState<string | null>(null);
@@ -471,6 +411,26 @@ export function TerminalReaderFiles({ tabKey, files, links = NO_LINKS, shells = 
           </div>
         )}
         <div className="terminal-files-viewer" ref={viewerRef}>
+          {fileAt >= 0 && grouped.length > 1 && <>
+            {fileAt > 0 && (
+              <button type="button" className="terminal-files-step terminal-files-step-prev"
+                onClick={() => pick(grouped[fileAt - 1].entry)}
+                title={t("terminal.readerFiles.prevFile")} aria-label={t("terminal.readerFiles.prevFile")}>
+                <ChevronLeftIcon />
+              </button>
+            )}
+            {fileAt < grouped.length - 1 && (
+              <button type="button" className="terminal-files-step terminal-files-step-next"
+                onClick={() => pick(grouped[fileAt + 1].entry)}
+                title={t("terminal.readerFiles.nextFile")} aria-label={t("terminal.readerFiles.nextFile")}>
+                <ChevronRightIcon />
+              </button>
+            )}
+            <small className="terminal-files-step-count">
+              {t("terminal.readerFiles.fileStep", { at: fileAt + 1, count: grouped.length })}
+              <UntestedTag id="terminal.reader.fileStep" />
+            </small>
+          </>}
           {shownShell ? (
             <ShellCommand shell={shownShell} use24h={use24h} />
           ) : !file ? (

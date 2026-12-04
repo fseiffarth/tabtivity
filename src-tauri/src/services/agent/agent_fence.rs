@@ -798,15 +798,30 @@ fn normalize_lexically(path: &Path) -> PathBuf {
     out
 }
 
+/// Give a fenced agent the agent PATH (`paths::agent_launch_path`: the shims,
+/// then Tabtivity's own CLI installs) unless the tab set one. It goes into the
+/// tab's environment, not just the spawn's, so a tmux pane (`new-session -e`)
+/// and the shim's lookup past itself inside the fence see it too: the host's
+/// own PATH no longer carries the install tree.
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+pub(crate) fn set_agent_path(opts: &mut PtyOptions) {
+    if opts.env.contains_key("PATH") {
+        return;
+    }
+    if let Some(path) = paths::agent_launch_path() {
+        opts.env.insert("PATH".to_string(), path.to_string_lossy().into_owned());
+    }
+}
+
 /// PATH as the fenced command will see it: an explicit per-tab override wins,
-/// otherwise the launcher-augmented PATH the PTY is spawned with.
+/// otherwise the agent PATH [`set_agent_path`] gives it.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn command_search_dirs(opts: &PtyOptions) -> Vec<PathBuf> {
     let path = opts
         .env
         .get("PATH")
         .map(std::ffi::OsString::from)
-        .or_else(paths::effective_path)
+        .or_else(paths::agent_launch_path)
         .unwrap_or_default();
     // The shell-tab shims are not the CLI; the real install is what gets bound.
     let shims = crate::services::agent_bin::bin_dir();
@@ -1145,7 +1160,7 @@ fn add_install_mount(mounts: &mut Vec<BindMount>, state_dir: &Path) {
 /// Both Cargo credential spellings, including an explicit CARGO_HOME and
 /// canonical aliases. Read-only toolchain mounts must not disclose tokens.
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
-fn cargo_credential_paths(home: &Path, cargo_home: Option<&Path>, cwd: &Path, allow_credentials: bool) -> Vec<String> {
+pub(crate) fn cargo_credential_paths(home: &Path, cargo_home: Option<&Path>, cwd: &Path, allow_credentials: bool) -> Vec<String> {
     if allow_credentials {
         return Vec::new();
     }
@@ -1175,7 +1190,7 @@ fn hidden_cargo_credentials(opts: &PtyOptions) -> Vec<String> {
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn mask_cargo_credentials(args: &mut Vec<String>, hidden: Vec<String>) {
+pub(crate) fn mask_cargo_credentials(args: &mut Vec<String>, hidden: Vec<String>) {
     let separator = args.iter().position(|arg| arg == "--").unwrap();
     let masks = hidden.into_iter()
         .filter(|p| Path::new(p).is_file())
@@ -1357,13 +1372,18 @@ pub(crate) fn launcher_step(
 /// never becomes the next agent's filter. Fails closed.
 #[cfg(target_os = "linux")]
 fn write_keyring_filter() -> Result<PathBuf, String> {
+    write_keyring_filter_in(&storage::state_dir())
+}
+
+/// [`write_keyring_filter`] in `dir` (the install fence's tests use a temp one).
+#[cfg(target_os = "linux")]
+pub(crate) fn write_keyring_filter_in(dir: &Path) -> Result<PathBuf, String> {
     use std::io::Write as _;
     let prog = keyring_seccomp_filter()
         .ok_or_else(|| "Agent sandbox: no keyring filter for this CPU architecture".to_string())?;
-    let dir = storage::state_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Agent sandbox: {e}"))?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("Agent sandbox: {e}"))?;
     let path = dir.join("agent-fence-seccomp.bpf");
-    let mut tmp = tempfile::NamedTempFile::new_in(&dir).map_err(|e| format!("Agent sandbox: keyring filter: {e}"))?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| format!("Agent sandbox: keyring filter: {e}"))?;
     tmp.write_all(&prog).map_err(|e| format!("Agent sandbox: keyring filter: {e}"))?;
     tmp.persist(&path).map_err(|e| format!("Agent sandbox: keyring filter: {e}"))?;
     Ok(path)
@@ -1499,7 +1519,15 @@ fn splice_before_command(args: &mut Vec<String>, items: Vec<String>) {
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn mask_private_state(args: &mut Vec<String>, state_dir: &Path, mounts: &[BindMount]) {
+pub(crate) fn mask_private_state(args: &mut Vec<String>, state_dir: &Path, mounts: &[BindMount]) {
+    mask_state(args, state_dir, mounts, true);
+}
+
+/// [`mask_private_state`] with `logs` choosing whether the app's diagnostic
+/// logs show through the mask. The install fence shows none: its one view of
+/// the state dir is the install root (`install_fence`).
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn mask_state(args: &mut Vec<String>, state_dir: &Path, mounts: &[BindMount], logs: bool) {
     let mut mask = Vec::new();
     for path in private_state_paths(state_dir) {
         if path.is_dir() { mask.extend(["--tmpfs".into(), path.to_string_lossy().into_owned()]); }
@@ -1511,7 +1539,7 @@ fn mask_private_state(args: &mut Vec<String>, state_dir: &Path, mounts: &[BindMo
     for m in mounts.iter().filter(|m| Path::new(&m.dst).starts_with(state_dir)) {
         mask.extend([if m.read_only { "--ro-bind" } else { "--bind" }.into(), m.src.clone(), m.dst.clone()]);
     }
-    for log in diagnostic_logs(state_dir) {
+    for log in diagnostic_logs(state_dir).into_iter().filter(|_| logs) {
         let log = log.to_string_lossy().into_owned();
         mask.extend(["--ro-bind".into(), log.clone(), log]);
     }
@@ -1797,6 +1825,7 @@ pub fn wrap_pty_options_bwrap(
     // (it left its stamp) runs in, or from, its folder — and then without any
     // key. The shell-tab shim never passed the gate and is refused here.
     let locked_project = crate::services::agent_privacy::fence_gate(opts, scope_id)?;
+    set_agent_path(opts);
     // Before `opts.cmd` and `opts.args` become bwrap's below.
     let agent_cmd = opts.cmd.clone();
     let copilot = basename(&agent_cmd) == "copilot";
@@ -1989,6 +2018,12 @@ pub(crate) struct SeatbeltInputs {
     /// user's per-user temp dir, which is hidden, so it is allowed after the
     /// hidden denials, like `own_home`. Sockets may be made and reached here.
     pub private_tmp: Option<String>,
+    /// Read-only paths shown again after the hidden denials (the install fence's
+    /// probe mode shows the install root inside the hidden state dir).
+    pub restored_ro: Vec<String>,
+    /// Read-write paths allowed again after the hidden denials, as `own_home`
+    /// and `private_tmp` are (the probe mode's probe home and warm-up folder).
+    pub restored_rw: Vec<String>,
     /// The resolved spelling of a path above where it differs from the
     /// lexical one (2442w): Seatbelt matches the path the kernel resolved, so
     /// a project reached through a symlink, or `/var` for `/private/var`,
@@ -2061,7 +2096,12 @@ impl SeatbeltInputs {
     /// Where a fenced agent may write: the roots, the writable support paths,
     /// its home and its temp dir.
     fn granted(&self) -> impl Iterator<Item = &String> {
-        self.roots.iter().chain(&self.writable).chain(self.own_home.iter()).chain(self.private_tmp.iter())
+        self.roots
+            .iter()
+            .chain(&self.writable)
+            .chain(self.own_home.iter())
+            .chain(self.private_tmp.iter())
+            .chain(&self.restored_rw)
     }
 
     /// The folders between a hidden region (the user's home, a `hidden` path)
@@ -2074,7 +2114,7 @@ impl SeatbeltInputs {
     fn stat_only_dirs(&self) -> std::collections::BTreeSet<String> {
         let homes = self.spellings(&self.home, false);
         let denied: Vec<String> = self.hidden.iter().flat_map(|path| self.spellings(path, false)).chain(homes.clone()).collect();
-        let shown = self.readable.iter().chain(self.granted());
+        let shown = self.readable.iter().chain(&self.restored_ro).chain(self.granted());
         let mut dirs = std::collections::BTreeSet::new();
         for spelled in shown.flat_map(|path| self.spellings(path, true)) {
             let mut at = spelled.as_str();
@@ -2200,7 +2240,7 @@ pub(crate) fn add_canonical_spellings(inputs: &mut SeatbeltInputs, read_link: &d
             reach.extend(parent.map(|parent| format!("{}/{leaf}", parent.trim_end_matches('/'))));
         }
     }
-    let allowed: Vec<String> = inputs.granted().chain(&inputs.readable).cloned().collect();
+    let allowed: Vec<String> = inputs.granted().chain(&inputs.readable).chain(&inputs.restored_ro).cloned().collect();
     for path in allowed {
         let path = trim_sbpl_path(&path);
         if resolved_spelling(path, read_link, &reach).is_none() {
@@ -2216,6 +2256,8 @@ pub(crate) fn add_canonical_spellings(inputs: &mut SeatbeltInputs, read_link: &d
         .chain(&inputs.hidden)
         .chain(inputs.own_home.iter())
         .chain(inputs.private_tmp.iter())
+        .chain(&inputs.restored_ro)
+        .chain(&inputs.restored_rw)
         .cloned()
         .collect();
     for path in paths {
@@ -2228,7 +2270,7 @@ pub(crate) fn add_canonical_spellings(inputs: &mut SeatbeltInputs, read_link: &d
 
 /// The target of the symlink at `path`, for [`add_canonical_spellings`].
 #[cfg(any(target_os = "macos", all(test, unix)))]
-fn seatbelt_read_link(path: &str) -> Option<String> {
+pub(crate) fn seatbelt_read_link(path: &str) -> Option<String> {
     std::fs::read_link(path).ok().map(|target| target.to_string_lossy().into_owned())
 }
 
@@ -2427,6 +2469,8 @@ pub(crate) fn sandbox_exec_profile(inputs: &SeatbeltInputs) -> String {
     }
     inputs.push_rules(&mut p, "allow file-read* file-write*", "subpath", inputs.private_tmp.iter());
     inputs.push_rules(&mut p, "allow file-read* file-write*", "subpath", inputs.own_home.iter());
+    inputs.push_rules(&mut p, "allow file-read*", "subpath", inputs.restored_ro.iter());
+    inputs.push_rules(&mut p, "allow file-read* file-write*", "subpath", inputs.restored_rw.iter());
     p
 }
 
@@ -2470,7 +2514,12 @@ fn seatbelt_socket_rules(p: &mut String, inputs: &SeatbeltInputs) {
         .filter(|path| !in_shared_temp(path));
     inputs.push_rules(p, ALLOW_OUT, "subpath", shown);
     inputs.push_rules(p, DENY_OUT, "subpath", inputs.hidden.iter());
-    inputs.push_rules(p, ALLOW_OUT, "subpath", inputs.private_tmp.iter().chain(inputs.own_home.iter()));
+    inputs.push_rules(
+        p,
+        ALLOW_OUT,
+        "subpath",
+        inputs.private_tmp.iter().chain(inputs.own_home.iter()).chain(inputs.restored_rw.iter()),
+    );
     inputs.push_rules(p, "allow network-bind (local unix-socket", "subpath", inputs.private_tmp.iter());
 }
 
@@ -2491,7 +2540,7 @@ fn seatbelt_git_guard(inputs: &mut SeatbeltInputs, guard: crate::services::git_g
 /// the user's `$TMPDIR` itself — that is hidden ([`seatbelt_user_tmp_hidden`]),
 /// as Linux shows a fenced agent an empty `/tmp` (2442n).
 #[cfg(any(target_os = "macos", test))]
-fn seatbelt_temp_dirs(tmpdir: Option<String>) -> Vec<String> {
+pub(crate) fn seatbelt_temp_dirs(tmpdir: Option<String>) -> Vec<String> {
     let mut dirs: Vec<String> = ["/private/tmp", "/tmp"].into_iter().map(str::to_string).collect();
     dirs.extend(tmpdir.as_deref().and_then(darwin_user_cache_dir));
     dirs
@@ -2501,7 +2550,7 @@ fn seatbelt_temp_dirs(tmpdir: Option<String>) -> Vec<String> {
 /// the user's temp files live there. The scope's private temp dir inside it is
 /// allowed again after the hidden denials.
 #[cfg(any(target_os = "macos", test))]
-fn seatbelt_user_tmp_hidden(tmpdir: Option<&str>) -> Vec<String> {
+pub(crate) fn seatbelt_user_tmp_hidden(tmpdir: Option<&str>) -> Vec<String> {
     tmpdir
         .filter(|t| t.starts_with('/') && trim_sbpl_path(t) != "/")
         .map(|t| trim_sbpl_path(t).to_string())
@@ -2700,6 +2749,7 @@ pub fn wrap_pty_options_sandbox_exec(
             return Err(format!("{}: {}", crate::services::agent_privacy::REFUSAL, crate::services::agent_privacy::CUT_NETWORK_UNAVAILABLE));
         }
     }
+    set_agent_path(opts);
     let (mut inputs, control_pins) = sandbox_exec_inputs(opts, roots, scope_id, scope_home)?;
     if locked_project.is_some() {
         // As on Linux: the folder's own CLI config is denied (Seatbelt has no
@@ -2856,6 +2906,7 @@ pub fn status_for_scope(scope_id: &str) -> AgentFenceStatus {
         tmux_attach: None,
         host_bound_uid: None,
         local_model: false,
+        local_runtime: None,
         schedule_target_id: None,
         host_session: false,
         api_key: None,

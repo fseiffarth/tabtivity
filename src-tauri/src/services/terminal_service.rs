@@ -590,24 +590,42 @@ pub fn sanitize_tab_layout(
 
 /// Drop a persisted `localLaunch` unless it is a local-model tab's launch line
 /// Tabtivity itself builds for the driver and model it names
-/// (`services::local_drivers::local_launch_line_ok`). The field is what lets such a
+/// (`services::local_drivers::local_launch_line_ok`), or for one on a saved
+/// runtime other than Ollama that still exists (`runtimeId`). The field is what lets such a
 /// tab restore at all — the frontend relaunches it with `localLaunch.args` —
 /// so, like `resumeArgs`, it is an argv for a host-bound agent CLI and is never
 /// trusted from disk as written. Without it the tab is simply not restorable.
 fn keep_valid_local_launch(tab: &mut TabEntry) {
+    keep_valid_local_launch_with(tab, &|id| crate::services::local_runtime::runtime_for(id).is_ok());
+}
+
+/// [`keep_valid_local_launch`] over `runtime_saved`, the answer to "is the
+/// runtime with this id still saved and usable?".
+fn keep_valid_local_launch_with(tab: &mut TabEntry, runtime_saved: &dyn Fn(&str) -> bool) {
     let Some(launch) = tab.extra.get(LOCAL_LAUNCH_KEY) else {
         return;
     };
     let local_agent = tab.extra.get("kind").and_then(Value::as_str) == Some("local_agent");
-    if !(local_agent && local_launch_ok(launch, &tab.cmd)) {
+    if !(local_agent && local_launch_ok(launch, &tab.cmd, runtime_saved)) {
         tab.extra.remove(LOCAL_LAUNCH_KEY);
     }
 }
 
-/// Whether a persisted `localLaunch` value (`{driver, model, args}`) is a line
-/// Tabtivity builds for `cmd`. Shared with the phone's catalog, which reads the
-/// same file raw.
-pub(crate) fn local_launch_ok(launch: &Value, cmd: &str) -> bool {
+/// The key of a persisted `localLaunch` that names the runtime other than
+/// Ollama the tab was opened on (`docs/local_runtimes_plan.md`, decision 8).
+pub(crate) const LOCAL_LAUNCH_RUNTIME_KEY: &str = "runtimeId";
+
+/// Whether a persisted `localLaunch` value (`{driver, model, args}`, plus
+/// `runtimeId` for a tab on another runtime) is a line Tabtivity builds for
+/// `cmd`. Shared with the phone's catalog, which reads the same file raw.
+/// Without `runtimeId` it is an Ollama line ([`local_launch_line_ok`]); with
+/// one, exactly that runtime's direct form ([`runtime_launch_line_ok`], never
+/// a URL) on a runtime `runtime_saved` still finds — a removed runtime's tab
+/// does not come back. A `runtimeId` that is not a string refuses.
+///
+/// [`local_launch_line_ok`]: crate::services::local_drivers::local_launch_line_ok
+/// [`runtime_launch_line_ok`]: crate::services::local_drivers::runtime_launch_line_ok
+pub(crate) fn local_launch_ok(launch: &Value, cmd: &str, runtime_saved: &dyn Fn(&str) -> bool) -> bool {
     let (Some(driver), Some(model), Some(args)) = (
         launch.get("driver").and_then(Value::as_str),
         launch.get("model").and_then(Value::as_str),
@@ -622,7 +640,37 @@ pub(crate) fn local_launch_ok(launch: &Value, cmd: &str) -> bool {
     else {
         return false;
     };
-    crate::services::local_drivers::local_launch_line_ok(driver, model, cmd, &args)
+    match launch.get(LOCAL_LAUNCH_RUNTIME_KEY) {
+        None | Some(Value::Null) => crate::services::local_drivers::local_launch_line_ok(driver, model, cmd, &args),
+        Some(Value::String(runtime)) => {
+            crate::services::local_drivers::runtime_launch_line_ok(runtime, driver, model, cmd, &args) && runtime_saved(runtime)
+        }
+        Some(_) => false,
+    }
+}
+
+/// The key of a persisted tab's own runtime other than Ollama
+/// (`TabEntry.localRuntime`): set on every runtime tab, Mistral's included,
+/// which has no `localLaunch`.
+pub(crate) const LOCAL_RUNTIME_KEY: &str = "localRuntime";
+
+/// The runtime a persisted tab record names, read from its top-level
+/// `localRuntime` and its `localLaunch.runtimeId` (`null` or absent is none):
+/// `Ok(None)` for an Ollama or non-local tab, `Ok(Some(id))` when every key
+/// present is that same string, `Err(())` for anything else (a value that is
+/// no string, two ids that disagree) — which a caller treats as a runtime it
+/// cannot check, never as none.
+pub(crate) fn record_runtime<'a>(local_runtime: Option<&'a Value>, local_launch: Option<&'a Value>) -> Result<Option<&'a str>, ()> {
+    let named = [local_runtime, local_launch.and_then(|launch| launch.get(LOCAL_LAUNCH_RUNTIME_KEY))];
+    let mut found: Option<&str> = None;
+    for value in named.into_iter().flatten() {
+        match value {
+            Value::Null => {}
+            Value::String(id) if found.is_none_or(|f| f == id) => found = Some(id),
+            _ => return Err(()),
+        }
+    }
+    Ok(found)
 }
 
 /// Whether a persisted tab `env` may not set `key` (gap 17): the variables that
@@ -920,7 +968,7 @@ const SCHEDULE_TARGET_KEY: &str = "scheduleTargetId";
 
 /// A local-model tab's driver, model and launch argv (`TabEntry.localLaunch`),
 /// persisted so it restores. Validated on every load; never adopted.
-const LOCAL_LAUNCH_KEY: &str = "localLaunch";
+pub(crate) const LOCAL_LAUNCH_KEY: &str = "localLaunch";
 
 /// A tab's environment overrides (`TabEntry.env`). Filtered on every load
 /// ([`strip_persisted_env`]); never adopted.
@@ -1303,6 +1351,51 @@ mod tests {
         let mut tabs = vec![launch("ollama", serde_json::json!(["launch", "claude", "--model", "qwen3:8b"]))];
         sanitize_untrusted_layout(&mut tabs);
         assert!(!tabs[0].extra.contains_key(LOCAL_LAUNCH_KEY));
+    }
+
+    /// A tab on a runtime other than Ollama (`localLaunch.runtimeId`) keeps
+    /// its launch only as that runtime's direct line, and only while the
+    /// runtime is still saved: restoring after it was removed is refused.
+    #[test]
+    fn a_runtime_launch_survives_only_while_its_runtime_is_saved() {
+        let launch = |cmd: &str, launch: Value| {
+            let mut tab = entry(cmd);
+            tab.extra.insert(LOCAL_LAUNCH_KEY.to_string(), launch);
+            tab
+        };
+        let line = serde_json::json!(["--model", "rt-abcd1234/qwen3:8b"]);
+        let on = |runtime: Value| serde_json::json!({ "driver": "opencode", "model": "qwen3:8b", "args": line, "runtimeId": runtime });
+        let kept = |tab: TabEntry, saved: &dyn Fn(&str) -> bool| {
+            let mut tab = tab;
+            keep_valid_local_launch_with(&mut tab, saved);
+            tab.extra.contains_key(LOCAL_LAUNCH_KEY)
+        };
+        let saved = |id: &str| id == "rt-abcd1234";
+        assert!(kept(launch("opencode", on(Value::from("rt-abcd1234"))), &saved));
+        assert!(!kept(launch("opencode", on(Value::from("rt-abcd1234"))), &|_| false), "the runtime was removed");
+        assert!(!kept(launch("opencode", on(Value::from("rt-other999"))), &|_| true), "another runtime's line");
+        assert!(!kept(launch("opencode", on(Value::from(7))), &|_| true), "a runtime id that is no string");
+        assert!(
+            !kept(launch("opencode", serde_json::json!({ "driver": "opencode", "model": "qwen3:8b", "args": line })), &|_| true),
+            "a runtime line without its runtime is no Ollama line"
+        );
+        let with_url = serde_json::json!({ "driver": "opencode", "model": "qwen3:8b", "args": ["--model", "rt-abcd1234/qwen3:8b", "http://127.0.0.1:1/v1"], "runtimeId": "rt-abcd1234" });
+        assert!(!kept(launch("opencode", with_url), &|_| true), "an address on the argv");
+        let claude = serde_json::json!({ "driver": "claude", "model": "qwen3:8b", "args": ["--model", "qwen3:8b"], "runtimeId": "rt-abcd1234" });
+        assert!(kept(launch("claude", claude.clone()), &saved), "Claude Code's direct line (plan step C2)");
+        assert!(!kept(launch("claude", claude), &|_| false), "the runtime was removed");
+        let codex = serde_json::json!({ "driver": "codex", "model": "qwen3:8b", "args": ["-c", "model_provider=\"rt-abcd1234\"", "--model", "qwen3:8b"], "runtimeId": "rt-abcd1234" });
+        assert!(kept(launch("codex", codex), &saved));
+        let foreign = serde_json::json!({ "driver": "codex", "model": "qwen3:8b", "args": ["-c", "model_provider=\"rt-other999\"", "--model", "qwen3:8b"], "runtimeId": "rt-abcd1234" });
+        assert!(!kept(launch("codex", foreign), &|_| true), "another runtime's provider");
+        let extra = serde_json::json!({ "driver": "claude", "model": "qwen3:8b", "args": ["--model", "qwen3:8b", "--dangerously-skip-permissions"], "runtimeId": "rt-abcd1234" });
+        assert!(!kept(launch("claude", extra), &|_| true), "an extra flag");
+        // An Ollama line with a runtime id is not the runtime's line.
+        let ollama = serde_json::json!({ "driver": "claude", "model": "qwen3:8b", "args": ["launch", "claude", "--model", "qwen3:8b"], "runtimeId": "rt-abcd1234" });
+        assert!(!kept(launch("ollama", ollama), &|_| true));
+        // A null id is no id: the Ollama check, unchanged.
+        let null = serde_json::json!({ "driver": "claude", "model": "qwen3:8b", "args": ["launch", "claude", "--model", "qwen3:8b"], "runtimeId": null });
+        assert!(kept(launch("ollama", null), &|_| panic!("no runtime asked")));
     }
 
     #[test]

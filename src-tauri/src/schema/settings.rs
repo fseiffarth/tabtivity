@@ -175,6 +175,52 @@ pub struct CustomEndpoint {
     pub models: Vec<String>,
 }
 
+/// One local-model runtime besides Ollama (`Settings::local_runtimes`,
+/// `services::local_runtime`, `docs/local_runtimes_plan.md` decision 2).
+/// Written only by `add_local_runtime`/`remove_local_runtime`, but the renderer
+/// can write the file too, so nothing here is trusted: `local_runtime::runtime_for`
+/// validates every field at each read. `kind` is a string so a kind this build
+/// does not know is kept on disk as written (and never dialled).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LocalRuntimeSetting {
+    /// `rt-<random>`; never a reserved scope id, never `ollama`.
+    pub id: String,
+    /// `llama_server`, `lmstudio`, `lemonade` or `openai_compat`.
+    pub kind: String,
+    /// `http://host:port[/prefix]`: plain HTTP, loopback unless
+    /// `ollama_allow_remote_host` is on.
+    pub base_url: String,
+    /// The uid of the account running the server, when it is neither this
+    /// account, root nor a system account (the owner gate's named uid).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listener_uid: Option<u32>,
+    /// What the user calls it; unset shows the kind's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(flatten)]
+    pub extra: HashMap<String, Value>,
+}
+
+/// One `local_runtimes` entry as it is on disk: a record, or anything else,
+/// kept as written. A hand-edited entry of the wrong shape must not make the
+/// whole settings file unreadable; it is listed as invalid and never dialled.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum LocalRuntimeEntry {
+    Record(LocalRuntimeSetting),
+    Unreadable(Value),
+}
+
+impl LocalRuntimeEntry {
+    /// The entry's id, when it has a string one.
+    pub fn id(&self) -> Option<&str> {
+        match self {
+            LocalRuntimeEntry::Record(r) => Some(&r.id),
+            LocalRuntimeEntry::Unreadable(v) => v.get("id").and_then(Value::as_str),
+        }
+    }
+}
+
 /// The chat assistant's options (`Settings::assistant_settings`, plan A3). An
 /// absent block is the defaults; unknown keys survive a patch.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -709,6 +755,11 @@ pub struct Settings {
     /// Absent until the first one is added; no secret in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_api_custom_endpoints: Option<Vec<CustomEndpoint>>,
+    /// The local-model runtimes besides Ollama the user added (Models view →
+    /// "Add runtime…"; `services::local_runtime`). Ollama is implicit and never
+    /// listed. Absent: Ollama only, as before the key existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_runtimes: Option<Vec<LocalRuntimeEntry>>,
     /// Local model names switched off for the root console by the 🧠 menu's
     /// "Root" chips. Opt-out: unset means every local model is offered there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2455,5 +2506,33 @@ mod default_rule_tests {
             assert!(!s.assistant_enabled_on(true), "{flag:?}");
             assert_eq!(s.assistant_enabled_on(false), flag != Some(false), "{flag:?}");
         }
+    }
+
+    /// `local_runtimes` is a real field: absent stays absent, a record of a
+    /// kind this build does not know and an entry of the wrong shape load and
+    /// write back as they were, and neither makes the file unreadable.
+    #[test]
+    fn local_runtimes_round_trip_with_unknown_kinds_and_odd_entries() {
+        let old: Settings = serde_json::from_str(r#"{"language":"de"}"#).unwrap();
+        assert!(old.local_runtimes.is_none());
+        assert!(serde_json::to_value(&old).unwrap().get("local_runtimes").is_none());
+
+        let json = r#"{"local_runtimes":[
+            {"id":"rt-abc123","kind":"lmstudio","base_url":"http://127.0.0.1:1234","label":"LM"},
+            {"id":"rt-future1","kind":"vllm_native","base_url":"http://127.0.0.1:8000","later":{"x":1}},
+            {"id":"rt-odd","kind":"openai_compat","base_url":7},
+            "not even an object"
+        ]}"#;
+        let s: Settings = serde_json::from_str(json).expect("odd entries never make the file unreadable");
+        assert!(s.extra.is_empty(), "a real field, not an `extra` passenger: {:?}", s.extra.keys());
+        let list = s.local_runtimes.clone().unwrap();
+        assert!(matches!(&list[0], LocalRuntimeEntry::Record(r) if r.kind == "lmstudio" && r.label.as_deref() == Some("LM")));
+        assert!(matches!(&list[1], LocalRuntimeEntry::Record(r) if r.kind == "vllm_native" && r.extra.contains_key("later")));
+        assert!(matches!(&list[2], LocalRuntimeEntry::Unreadable(_)));
+        assert_eq!(list[2].id(), Some("rt-odd"));
+        assert_eq!(list[3].id(), None);
+        let back = serde_json::to_value(&s).unwrap();
+        let want: Value = serde_json::from_str(json).unwrap();
+        assert_eq!(back["local_runtimes"], want["local_runtimes"]);
     }
 }

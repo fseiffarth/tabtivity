@@ -1,0 +1,6 @@
+{
+  "error": {
+    "message": "nope/does-not-exist not found - it either does not exist or you do not have permission to read it",
+    "type": "model_not_found"
+  }
+}

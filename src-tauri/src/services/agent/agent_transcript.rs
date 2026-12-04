@@ -324,8 +324,9 @@ pub struct AgentTranscript {
     pub waiting_tools: Vec<WaitingTool>,
     /// Every shell call the read covers, running or done, oldest first — the
     /// newest [`MAX_SHELLS_RUN`], within [`MAX_SHELLS_RUN_CHARS`] together.
-    /// The desktop Reader's Data tab lists them. Desktop Reader only: the
-    /// phone's API strips it, a command line does not cross to the browser.
+    /// The desktop Reader's Data tab lists them, the phone's chat its
+    /// Commands list: the phone's API masks each like `shells`
+    /// (`mobile_control::shell_mask`) and keeps a tighter bound.
     #[serde(default, rename = "shellsRun", skip_serializing_if = "Vec::is_empty")]
     pub shells_run: Vec<RunningShell>,
     /// The newest `/context` card Claude printed (its `local_command` stdout,

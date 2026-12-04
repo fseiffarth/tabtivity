@@ -1,4 +1,3 @@
-use crate::brand::SLUG;
 use app_core::sync::LockExt;
 use serde::{Deserialize, Serialize};
 use app_core::CoreCtx;
@@ -6,14 +5,18 @@ use app_core::CoreCtx;
 use crate::services::window_registry::WindowRegistryState;
 use crate::platform::WorkspaceStateArc;
 use crate::schema::project::TabEntry;
-use crate::schema::session::{FileTabSession, LayoutSession, ProjectState};
+use crate::schema::session::FileTabSession;
 use crate::services::terminal_service::app_sessions_dir;
 use crate::services::{restore_service, terminal_service, window_service};
 use crate::storage;
 
 // ── Public snapshot types ─────────────────────────────────────────────────
 
-/// Runtime snapshot the frontend sends when leaving a project.
+/// Runtime snapshot the frontend sends when leaving a project: the outgoing
+/// scope's tab layout, and nothing else. (Older clients also send `fileTabs`,
+/// `sidePanelFolder`, `activeLayoutMetadata` and `flushSecs`; they are ignored
+/// — the folder is saved when it changes, `save_side_panel_folder`, and the
+/// other three never carried anything.)
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreviousProjectSnapshot {
@@ -24,14 +27,6 @@ pub struct PreviousProjectSnapshot {
     /// Opaque split/group layout tree to persist alongside `tab_layout`.
     #[serde(default)]
     pub tab_groups: Option<serde_json::Value>,
-    #[serde(default)]
-    pub file_tabs: Vec<serde_json::Value>,
-    pub side_panel_folder: Option<String>,
-    #[serde(default)]
-    pub active_layout_metadata: Option<serde_json::Value>,
-    /// Elapsed project seconds to flush atomically with the switch.
-    #[serde(default)]
-    pub flush_secs: f64,
     /// The workspace version the frontend last saw for the outgoing scope
     /// (headless owner plan, H1); absent from a client that never received
     /// one, whose snapshot then reads as the whole set.
@@ -39,35 +34,30 @@ pub struct PreviousProjectSnapshot {
     pub workspace_version: Option<u64>,
 }
 
-/// Payload emitted as `project-runtime-switched` and returned to the caller.
+/// Payload emitted as `project-runtime-switched`: the project switched to and
+/// its stored side-panel folder. The tab layout is not in it — a scope's tabs
+/// have one restore, the frontend's own read through the workspace service
+/// (`workspace_snapshot`), which also learns the version its first sync names.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectRuntimeSwitchedPayload {
     pub project_id: Option<String>,
-    pub tab_layout: Vec<TabEntry>,
-    pub active_tab_index: usize,
-    /// Opaque split/group layout tree for the next project (None → legacy).
-    pub tab_groups: Option<serde_json::Value>,
-    pub file_tabs: Vec<serde_json::Value>,
     pub side_panel_folder: Option<String>,
-    /// Registry IDs of all project-owned tracked windows after the switch.
-    pub opened_window_ids: Vec<String>,
 }
 
 // ── Switch coordinator ────────────────────────────────────────────────────
 
-/// Execute a full project-runtime switch.
+/// The half of a project switch that is the backend's wherever it runs
+/// (hosted plan §10 P2, `switch_project_runtime` split): the project's own
+/// name migration happens in the command, then here — the
+/// `project-runtime-switched` event with the next project's side-panel
+/// folder, the previous project's tab layout (through the workspace service),
+/// and the container/VM hand-over. A window then hides and shows the
+/// projects' OS windows ([`switch`]); a server has no windows and stops here
+/// (`commands::project_runtime::switch_project_session`).
 ///
 /// `previous_local_file` and `next_local_file` are the paths to the respective
 /// `project.json` files.
-/// The half of a project switch that is the backend's wherever it runs
-/// (hosted plan §10 P2, `switch_project_runtime` split): the project's own
-/// name migration happens in the command, then here — the previous project's
-/// elapsed time and tab layout (through the workspace service), the next
-/// project's session, the `project-runtime-switched` event the frontend
-/// restores from, and the container/VM hand-over. A window then hides and
-/// shows the projects' OS windows ([`switch`]); a server has no windows and
-/// stops here (`commands::project_runtime::switch_project_session`).
 pub fn switch_session(
     ctx: &CoreCtx,
     project_id: Option<&str>,
@@ -75,16 +65,24 @@ pub fn switch_session(
     previous_local_file: Option<&str>,
     next_local_file: Option<&str>,
     snapshot: &PreviousProjectSnapshot,
-) -> ProjectRuntimeSwitchedPayload {
-    // 1. Flush elapsed time for the previous project.
-    if snapshot.flush_secs > 0.0 {
-        if let Some(prev_id) = previous_project_id {
-            flush_project_secs(prev_id, snapshot.flush_secs);
-        }
-    }
+) {
+    // 1. Tell the frontend first: the event is the one thing it waits on, and
+    //    it depends on nothing the steps below write (the save is the previous
+    //    project's state-dir session; this reads the next project's folder).
+    ctx.emit(
+        "project-runtime-switched",
+        ProjectRuntimeSwitchedPayload {
+            project_id: project_id.map(String::from),
+            side_panel_folder: next_local_file.and_then(load_side_panel_folder),
+        },
+    );
 
     // 2. Save previous project's tab layout to <state_dir>/sessions/<id>/ (and
-    //    its export copy in the project tree).
+    //    its export copy in the project tree). Nothing else is written for the
+    //    project being left: a switch used to rewrite `filetabs.json`,
+    //    `layout.json` and `state.json` in its folder every time, which no code
+    //    reads back (the panel folder is saved when it changes) and which every
+    //    watcher of that folder saw as a change.
     if let Some(local_file) = previous_local_file {
         // The switch snapshot is a picture of what was in memory; like the
         // debounced save it never clears (an empty one far more often means
@@ -103,43 +101,13 @@ pub fn switch_session(
         ) {
             eprintln!("ProjectRuntime: save tab layout: {e}");
         }
-        save_previous_sessions(local_file, previous_project_id, snapshot);
     }
 
-    // 2b. Remote projects are SSH/SFTP-native (no mount): the pooled connection
-    //     is opened by the frontend on activation (`remote_connect`), and file
-    //     browse / I-O / git dispatch over SFTP/SSH. Nothing to mount here.
+    // Remote projects are SSH/SFTP-native (no mount): the pooled connection is
+    // opened by the frontend on activation (`remote_connect`), and file browse
+    // / I-O / git dispatch over SFTP/SSH. Nothing to mount here.
 
-    // 3. Load the next project's session data (terminal, apps, file tabs).
-    //    This is the only part the frontend waits on, so it runs before the
-    //    slow window hide/show below.
-    //    Both are keyed by project id now, not by the path to its project.json:
-    //    the state they read is executable intent, and its home is the state dir.
-    let next_terminal_session = project_id
-        .map(terminal_service::load_terminal_session)
-        .unwrap_or_default();
-    let (next_file_tabs, next_side_panel_folder) = next_local_file
-        .map(load_file_tab_session)
-        .unwrap_or_default();
-
-    // 4. Emit the layout payload now so the frontend restores tabs immediately,
-    //    without waiting on window management. `opened_window_ids` is filled in
-    //    on the returned payload below; the frontend doesn't use it, so the
-    //    early event leaves it empty.
-    let payload = ProjectRuntimeSwitchedPayload {
-        project_id: project_id.map(String::from),
-        // project-tree-read: ok — the state-dir `TerminalSession` loaded above by
-        // project id, forwarded to the frontend.
-        tab_layout: next_terminal_session.tab_layout,
-        active_tab_index: next_terminal_session.active_tab_index,
-        tab_groups: next_terminal_session.tab_groups,
-        file_tabs: next_file_tabs,
-        side_panel_folder: next_side_panel_folder,
-        opened_window_ids: vec![],
-    };
-    ctx.emit("project-runtime-switched", payload.clone());
-
-    // 10. Project containers (#38): tear down the container of the project
+    // 3. Project containers (#38): tear down the container of the project
     //     being left — unless tabs are still live inside it (a background
     //     agent keeps its container until they finish or the app exits) — and
     //     warm up the next project's. On its own thread, not merely off the
@@ -172,10 +140,10 @@ pub fn switch_session(
             }
         });
     }
-
-    payload
 }
 
+/// Execute a full project-runtime switch in a window: [`switch_session`], then
+/// the two projects' OS windows.
 pub fn switch(
     ctx: &CoreCtx,
     workspace: &WorkspaceStateArc,
@@ -185,8 +153,8 @@ pub fn switch(
     previous_local_file: Option<&str>,
     next_local_file: Option<&str>,
     snapshot: &PreviousProjectSnapshot,
-) -> Result<ProjectRuntimeSwitchedPayload, String> {
-    let payload = switch_session(
+) {
+    switch_session(
         ctx,
         project_id,
         previous_project_id,
@@ -195,7 +163,7 @@ pub fn switch(
         snapshot,
     );
 
-    // 5. Hide previous project-owned windows.
+    // 4. Hide previous project-owned windows.
     //    Acquire WindowRegistry before WorkspaceState (lock order).
     {
         let prev_wids = {
@@ -207,7 +175,7 @@ pub fn switch(
             // project). Runs while holding ONLY the registry lock, before the
             // WorkspaceState lock below — lock order preserved. The
             // back-populated ids make this hide AND the switch-back show
-            // (step 8) work through the existing id-based primitives.
+            // (step 6) work through the existing id-based primitives.
             // Windows/macOS resolve by pid; Linux by the launch marker's
             // processes and, for an IDE row, the project's title — one
             // no-sleep window scan, made only when a row needs it.
@@ -228,29 +196,20 @@ pub fn switch(
         window_service::hide_windows(&*ws.backend, &prev_wids);
     }
 
-    // 5b. (#42) Popout visibility is NOT decided here. The frontend's
+    // 4b. (#42) Popout visibility is NOT decided here. The frontend's
     //     `setScope` → `sync_detached_scope` is its one authority, for every
     //     kind of scope change; this worker thread used to run the same sync
     //     unordered against it, and a stale run could park the active scope's
     //     popout (or, on Wayland, un-park another scope's over it).
 
-    // 6. Save previous window session IDs to .tabtivity/sessions/windows.json.
-    if let Some(local_file) = previous_local_file {
-        let prev_reg_ids = {
-            let wins = win_registry.lock_ok();
-            window_service::project_tracked_ids(&wins.windows, previous_project_id)
-        };
-        window_service::save_window_session(local_file, &prev_reg_ids);
-    }
-
-    // 7. Restore standalone project apps — a window's job (OS apps on this
+    // 5. Restore standalone project apps — a window's job (OS apps on this
     //    machine), so their list is read here, not in `switch_session`.
     if let Some(next_id) = project_id {
         let next_open_apps = terminal_service::load_open_apps(next_id);
         restore_service::restore_project_apps(win_registry, &next_open_apps, next_id);
     }
 
-    // 8. Show next project-owned windows (including freshly restored ones).
+    // 6. Show next project-owned windows (including freshly restored ones).
     {
         let next_wids = {
             let wins = win_registry.lock_ok();
@@ -259,66 +218,9 @@ pub fn switch(
         let ws = workspace.lock_ok();
         window_service::show_windows(&*ws.backend, &next_wids);
     }
-
-    // 9. Collect opened window IDs and return the completed payload.
-    let opened_window_ids = {
-        let wins = win_registry.lock_ok();
-        window_service::project_tracked_ids(&wins.windows, project_id)
-    };
-
-    Ok(ProjectRuntimeSwitchedPayload {
-        opened_window_ids,
-        ..payload
-    })
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────
-
-/// Persist file-tab, layout, and state snapshots for the project being left.
-fn save_previous_sessions(
-    local_file: &str,
-    project_id: Option<&str>,
-    snapshot: &PreviousProjectSnapshot,
-) {
-    // Held open from the project folder: a linked `.tabtivity` is refused.
-    let (app_dir, sessions_dir) = match terminal_service::open_app_sessions_dirs(local_file) {
-        Ok(dirs) => dirs,
-        Err(e) => {
-            eprintln!("ProjectRuntime: write sessions: {e}");
-            return;
-        }
-    };
-
-    let file_tab_session = FileTabSession {
-        file_tabs: snapshot.file_tabs.clone(),
-        side_panel_folder: snapshot.side_panel_folder.clone(),
-        extra: Default::default(),
-    };
-    if let Err(e) = storage::write_json_in(&sessions_dir, "filetabs.json", &file_tab_session) {
-        eprintln!("ProjectRuntime: write filetabs session: {e}");
-    }
-
-    let layout_session = LayoutSession {
-        active_layout_metadata: snapshot.active_layout_metadata.clone(),
-        extra: Default::default(),
-    };
-    if let Err(e) = storage::write_json_in(&sessions_dir, "layout.json", &layout_session) {
-        eprintln!("ProjectRuntime: write layout session: {e}");
-    }
-
-    // Write .tabtivity/state.json one level up from sessions/.
-    if let Some(project_dir) = std::path::Path::new(local_file).parent() {
-        let state = ProjectState {
-            project_id: project_id.unwrap_or("").to_string(),
-            project_dir: project_dir.to_string_lossy().into_owned(),
-            saved_at: Some(storage::iso_now()),
-            extra: Default::default(),
-        };
-        if let Err(e) = storage::write_json_in(&app_dir, "state.json", &state) {
-            eprintln!("ProjectRuntime: write .{SLUG}/state.json: {e}");
-        }
-    }
-}
 
 /// Load just the side-panel subfolder for a project from its session file.
 /// Used to restore the panel view at startup, before any project switch occurs.
@@ -337,6 +239,11 @@ pub fn save_side_panel_folder(local_file: &str, folder: Option<String>) -> Resul
     // a link or FIFO, is an error and stays as it is — never a default whose
     // empty tab list would replace the stored file tabs.
     let mut session: FileTabSession = storage::read_tree_json(&path)?.unwrap_or_default();
+    // Already what is stored (a restore handing the folder back, a re-click):
+    // no write into the project folder for it.
+    if session.side_panel_folder == folder {
+        return Ok(());
+    }
     session.side_panel_folder = folder;
     let (_, sessions_dir) = terminal_service::open_app_sessions_dirs(local_file)?;
     storage::write_json_in(&sessions_dir, "filetabs.json", &session)
@@ -354,15 +261,6 @@ fn load_file_tab_session(local_file: &str) -> (Vec<serde_json::Value>, Option<St
     (vec![], None)
 }
 
-fn flush_project_secs(project_id: &str, secs: f64) {
-    // Efficiency #12: record into the rolling daily-summary file (a small,
-    // bounded map) instead of appending to the unbounded `time_log.json` and
-    // rewriting the whole growing file on every switch / 60s tick.
-    if let Err(error) = crate::schema::time_log::record_secs(project_id, secs) {
-        eprintln!("project_runtime: record time for '{project_id}': {error}");
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -378,26 +276,37 @@ mod tests {
     }
 
     /// The frontend's switch payload can be as small as `{}` — every field has
-    /// a default — and its keys are camelCase.
+    /// a default — its keys are camelCase, and the keys an older client still
+    /// sends (dropped from the struct) are ignored rather than refused.
     #[test]
     fn a_previous_snapshot_deserializes_from_an_empty_object_and_camel_case_keys() {
         let empty: PreviousProjectSnapshot = serde_json::from_str("{}").unwrap();
         // project-tree-read: ok — the frontend's switch snapshot, not project.json.
         assert!(empty.tab_layout.is_empty());
         assert_eq!(empty.active_tab_index, 0);
-        assert!(empty.tab_groups.is_none() && empty.side_panel_folder.is_none());
-        assert_eq!(empty.flush_secs, 0.0);
+        assert!(empty.tab_groups.is_none() && empty.workspace_version.is_none());
 
         let full: PreviousProjectSnapshot = serde_json::from_str(
-            r#"{"activeTabIndex":2,"flushSecs":12.5,"sidePanelFolder":"src","fileTabs":[{"p":1}],
-                "activeLayoutMetadata":{"name":"x"}}"#,
+            r#"{"activeTabIndex":2,"workspaceVersion":7,"flushSecs":12.5,"sidePanelFolder":"src",
+                "fileTabs":[{"p":1}],"activeLayoutMetadata":{"name":"x"}}"#,
         )
         .unwrap();
         assert_eq!(full.active_tab_index, 2);
-        assert_eq!(full.flush_secs, 12.5);
-        assert_eq!(full.side_panel_folder.as_deref(), Some("src"));
-        assert_eq!(full.file_tabs.len(), 1);
-        assert_eq!(full.active_layout_metadata.unwrap()["name"], "x");
+        assert_eq!(full.workspace_version, Some(7));
+    }
+
+    /// The event names the project and its folder, camelCased, and nothing of
+    /// the tab layout.
+    #[test]
+    fn the_switched_event_carries_the_project_and_its_side_panel_folder_only() {
+        let payload = ProjectRuntimeSwitchedPayload {
+            project_id: Some("p-1".into()),
+            side_panel_folder: Some("src".into()),
+        };
+        assert_eq!(
+            serde_json::to_value(&payload).unwrap(),
+            serde_json::json!({"projectId": "p-1", "sidePanelFolder": "src"}),
+        );
     }
 
     /// No session file yet: the panel folder is simply unknown, and saving one
@@ -485,51 +394,34 @@ mod tests {
         assert!(save_side_panel_folder("", Some("x".into())).is_err());
     }
 
-    /// Leaving a project writes three files: the file tabs and layout under
-    /// `.tabtivity/sessions/`, and `.tabtivity/state.json` one level up naming the
-    /// project id and its directory.
+    /// Saving the folder that is already stored leaves the file untouched — a
+    /// restore or a re-click must not touch the project tree.
     #[test]
-    fn leaving_a_project_writes_filetabs_layout_and_state() {
+    fn saving_the_stored_side_panel_folder_again_writes_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let local = project_file(&dir);
-        let snapshot = PreviousProjectSnapshot {
-            tab_layout: vec![],
-            active_tab_index: 0,
-            tab_groups: None,
-            file_tabs: vec![serde_json::json!({"path":"a.rs"})],
-            side_panel_folder: Some("src".into()),
-            active_layout_metadata: Some(serde_json::json!({"name":"wide"})),
-            flush_secs: 0.0,
-            workspace_version: None,
-        };
-        save_previous_sessions(&local, Some("p-42"), &snapshot);
+        // Nothing stored and nothing to store: no file is made for it.
+        save_side_panel_folder(&local, None).unwrap();
+        assert!(!filetabs_path(&dir).exists());
 
-        let sessions = dir.path().join(concat!(".", crate::app_slug!())).join("sessions");
-        let tabs: FileTabSession = storage::read_json(&sessions.join("filetabs.json")).unwrap();
-        assert_eq!(tabs.file_tabs[0]["path"], "a.rs");
-        assert_eq!(tabs.side_panel_folder.as_deref(), Some("src"));
-        let layout: LayoutSession = storage::read_json(&sessions.join("layout.json")).unwrap();
-        assert_eq!(layout.active_layout_metadata.unwrap()["name"], "wide");
-        let state: ProjectState =
-            storage::read_json(&dir.path().join(concat!(".", crate::app_slug!())).join("state.json")).unwrap();
-        assert_eq!(state.project_id, "p-42");
-        assert_eq!(std::path::Path::new(&state.project_dir), dir.path());
-        assert!(state.saved_at.is_some());
+        std::fs::create_dir_all(filetabs_path(&dir).parent().unwrap()).unwrap();
+        // Compact on purpose: a rewrite would pretty-print it.
+        let stored = r#"{"fileTabs":[],"sidePanelFolder":"src"}"#;
+        std::fs::write(filetabs_path(&dir), stored).unwrap();
+        save_side_panel_folder(&local, Some("src".into())).unwrap();
+        assert_eq!(std::fs::read_to_string(filetabs_path(&dir)).unwrap(), stored);
     }
 
     /// The tree is attacker-controlled: a committed `.tabtivity -> elsewhere`
-    /// link must not get `state.json`, `filetabs.json` or `layout.json`
-    /// written where it points, and a linked `filetabs.json` is not written
-    /// through.
+    /// link must not get `filetabs.json` written where it points, and a linked
+    /// `filetabs.json` is not written through.
     #[cfg(unix)]
     #[test]
-    fn leaving_a_project_never_writes_through_a_linked_app_dir() {
+    fn saving_the_side_panel_folder_never_writes_through_a_linked_app_dir() {
         let dir = tempfile::tempdir().unwrap();
         let elsewhere = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink(elsewhere.path(), dir.path().join(crate::brand::PROJECT_DIR)).unwrap();
         let local = project_file(&dir);
-        let snapshot: PreviousProjectSnapshot = serde_json::from_str("{}").unwrap();
-        save_previous_sessions(&local, Some("p-42"), &snapshot);
         assert!(save_side_panel_folder(&local, Some("src".into())).is_err());
         assert_eq!(std::fs::read_dir(elsewhere.path()).unwrap().count(), 0, "nothing lands where the link points");
 

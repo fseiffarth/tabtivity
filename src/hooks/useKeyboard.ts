@@ -122,6 +122,8 @@ export function isEditableTarget(target: EventTarget | null): boolean {
  *   - Ctrl+Shift+T         → reopen the last closed agent tab
  *   - F1                   → open the shortcut cheat sheet (window event)
  *   - Shift+Space          → toggle keyboard steering mode (see below)
+ *   - Alt+← / BrowserBack  → inside a box, back to All projects (the mouse's
+ *                            Back button too; `backFromBox`)
  *   - Ctrl+Shift+R         → open / close the root console
  *   - Ctrl+Shift+S         → root console shell at the active project's root
  *   - Ctrl+Shift+N / M     → new shell / System Monitor tab in the focused pane
@@ -315,6 +317,14 @@ export function useKeyboard({ onTogglePanels, onSidePanel, onToggleSidePanel }: 
       if (is("cycleBoxBack")) {
         e.preventDefault();
         cycleBox(-1);
+        return;
+      }
+
+      // Back from a box to All projects (Alt+← and BrowserBack by default).
+      // A view that took the key first (the PDF viewer's link back) keeps it,
+      // and outside a box the key passes on untouched.
+      if (!e.defaultPrevented && !windowUp && is("leaveBox") && backFromBox()) {
+        e.preventDefault();
         return;
       }
 
@@ -538,16 +548,45 @@ export function useKeyboard({ onTogglePanels, onSidePanel, onToggleSidePanel }: 
     // because until it answers the handler keeps the pre-existing behavior.
     if (PLATFORM === "linux") void probeSuperKeyOwnership();
 
+    // The mouse's Back button (button 3), the same way back as Alt+←. On the
+    // release, as a browser goes back; the press is swallowed too inside a box
+    // so WebView2 never starts a history navigation of its own.
+    function onMouseBack(e: MouseEvent) {
+      if (e.button !== MOUSE_BACK_BUTTON || hasActiveModal() || useRootOverlayStore.getState().open) return;
+      if (!useBoxSliceStore.getState().sliceBoxId) return;
+      e.preventDefault();
+      if (e.type === "mouseup") backFromBox();
+    }
+
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", onBlur);
+    window.addEventListener("mousedown", onMouseBack);
+    window.addEventListener("mouseup", onMouseBack);
     return () => {
       cancelSuperToggle();
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
+      window.removeEventListener("mousedown", onMouseBack);
+      window.removeEventListener("mouseup", onMouseBack);
     };
   }, [onTogglePanels, onToggleSidePanel]);
+}
+
+/** `MouseEvent.button` of the mouse's Back (thumb) button. */
+const MOUSE_BACK_BUTTON = 3;
+
+/**
+ * The Back gesture inside a box (mouse Back, Alt+← as bound, BrowserBack):
+ * leave it for All projects — `leaveBox`, the ✕ on the lit pill. Returns
+ * whether there was a box to leave, so a Back outside one passes on.
+ */
+export function backFromBox(): boolean {
+  const slice = useBoxSliceStore.getState();
+  if (!slice.sliceBoxId) return false;
+  void slice.leaveBox();
+  return true;
 }
 
 /** Whether a lone Super tap toggles the panels (the panel toggle's chord). */

@@ -6,6 +6,7 @@ import { onMailSync, mailAiAllowed, planMailDelete } from "../../lib/mail";
 import { useT } from "../../lib/i18n";
 import { Toggle } from "../common/Toggle";
 import { UntestedTag } from "../common/UntestedTag";
+import { FloatingBanners } from "../common/FloatingBanners";
 import { useDialogs } from "../common/PromptDialogs";
 import type { MailDraft, MailFolder, MailHeader, MailPriority, MailSort } from "../../types/mail";
 import { MailList, type MailCheckMode } from "./MailList";
@@ -625,19 +626,6 @@ export function MailPane({ visible }: MailPaneProps) {
             store's `sort`/`sortDesc` down and handing the answer back. */}
       </div>
 
-      {error && (
-        <div className="mail-error-strip">
-          <span>{error}</span>
-          <button
-            type="button"
-            className="settings-btn"
-            onClick={() => useMailStore.getState().setError(null)}
-          >
-            {t("mail.dismissError")}
-          </button>
-        </div>
-      )}
-
       {/* The one encryption state that has to interrupt: the store on screen is
           memory-only, so everything synced now is thrown away at exit. It looks
           exactly like a working mailbox, which is why it cannot be left to a
@@ -664,11 +652,27 @@ export function MailPane({ visible }: MailPaneProps) {
           on screen right beside this strip — so this says what happened rather
           than offering a button to go and look. It clears itself on the next
           check, like every other sync state. */}
-      {syncState?.phase === "done" && (syncState.filtered ?? 0) > 0 && (
-        <div className="mail-filter-strip">
-          <span>{t("mail.filters.filedNotice", { count: syncState.filtered ?? 0 })}</span>
-        </div>
-      )}
+      {/* What a background check leaves (a failure, a filter's marks) floats
+          over the list and reader's top edge rather than pushing them down. */}
+      <FloatingBanners>
+        {error && (
+          <div key="error" className="mail-error-strip">
+            <span>{error}</span>
+            <button
+              type="button"
+              className="settings-btn"
+              onClick={() => useMailStore.getState().setError(null)}
+            >
+              {t("mail.dismissError")}
+            </button>
+          </div>
+        )}
+        {syncState?.phase === "done" && (syncState.filtered ?? 0) > 0 && (
+          <div key="filtered" className="mail-filter-strip">
+            <span>{t("mail.filters.filedNotice", { count: syncState.filtered ?? 0 })}</span>
+          </div>
+        )}
+      </FloatingBanners>
 
       <div className="mail-body-row">
         {/* The rail is ONE thing: the folders of the selected account. Its

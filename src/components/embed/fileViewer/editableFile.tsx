@@ -356,7 +356,8 @@ export function useEditableFile(path: string, enabled = true) {
   };
 }
 
-/** The non-destructive external-change banner (#43). */
+/** The non-destructive external-change banner (#43). Hosts put it in a
+ *  `FloatingBanners` stack, so showing it never pushes the text down. */
 export function ExternalChangeBanner({
   onReload,
   onKeep,

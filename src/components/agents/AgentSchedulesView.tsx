@@ -221,10 +221,25 @@ export function AgentSchedulesView({ scope, active }: Props) {
     // A continue given up unsent is said beside whatever is armed next, until one lands.
     return status.missed ? `${line} · ${t("agentContinue.missed", { reason: t(`agentContinue.hold.${status.missed}`) })}` : line;
   };
+  /** The untested pill for what the row's continue status rests on. */
+  const continueTag = (tab: TabEntry) => {
+    const status = tab.scheduleTargetId ? continueByTarget[continueKey(scope, tab.scheduleTargetId)] : undefined;
+    if (!status) return null;
+    if (status.holding === "waking" || status.missed === "waking") return <> <UntestedTag id="agentContinue.wake" /></>;
+    if (status.source === "transcript" || status.phase === "watching") return <> <UntestedTag id="agentContinue.transcript" /></>;
+    if (status.source === "screen") return <> <UntestedTag id="agentContinue.screenNotice" /></>;
+    if (status.holding || status.missed) return <> <UntestedTag id="agentContinue.hold" /></>;
+    return null;
+  };
   const continueStateLabel = (status: ContinueStatus): string => {
     if (status.phase === "armed" && status.holding && status.armedAt !== undefined && now.getTime() >= status.armedAt) {
       return t("agentContinue.holding", { reason: t(`agentContinue.hold.${status.holding}`) });
     }
+    if (status.phase === "armed" && status.source === "transcript" && status.armedAt !== undefined) {
+      const relative = relativeToNow(new Date(status.armedAt), now, lang);
+      return t(status.resetAt !== undefined ? "agentContinue.armedLimit" : "agentContinue.armedLimitRetry", { relative, notice: status.window ?? "" });
+    }
+    if (status.phase === "watching") return t("agentContinue.watching");
     if (status.phase === "armed" && status.source === "screen" && status.armedAt !== undefined) {
       const relative = relativeToNow(new Date(status.armedAt), now, lang);
       return status.resets ? t("agentContinue.armedNotice", { relative, resets: status.resets }) : t("agentContinue.armedNoticeRetry", { relative });
@@ -334,7 +349,7 @@ export function AgentSchedulesView({ scope, active }: Props) {
           {expanded && <div className="agent-prompts-details" data-testid="agent-details">
             {lastPrompt && <small className="agent-prompts-last-prompt" data-testid="agent-last-prompt" title={`${t("agentPrompts.lastPromptTitle")}\n\n${lastPrompt}`}>{t("agentPrompts.lastPrompt", { prompt: lastPrompt })}</small>}
             <small>{summary.total === 0 ? t("agentPrompts.noSchedules") : summary.next ? `${summary.enabled} · ${t("agentPrompts.nextRun", { relative: relativeToNow(summary.next, now, lang) })}` : queued.length ? `${summary.enabled} · ${t("agentPrompts.queuedCount", { count: queued.length })}` : `${summary.enabled} · ${t("agentSchedule.noNext")}`}</small>
-            {continueText && <small className="agent-prompts-continue" data-testid="agent-continue-status"><RefreshIcon /> {continueText}{tab.scheduleTargetId && continueByTarget[continueKey(scope, tab.scheduleTargetId)]?.source === "screen" && <> <UntestedTag id="agentContinue.screenNotice" /></>}{tab.scheduleTargetId && (continueByTarget[continueKey(scope, tab.scheduleTargetId)]?.holding || continueByTarget[continueKey(scope, tab.scheduleTargetId)]?.missed) && <> <UntestedTag id="agentContinue.hold" /></>}</small>}
+            {continueText && <small className="agent-prompts-continue" data-testid="agent-continue-status"><RefreshIcon /> {continueText}{continueTag(tab)}</small>}
             {authored.map(proposal)}
             <div className="agent-prompts-actions">
               <button className="settings-btn sm" type="button" onClick={() => jumpToTab(scope, tab.key)}><ArrowUpRightIcon /> {t("agentPrompts.jump")}</button>

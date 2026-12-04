@@ -433,7 +433,7 @@
 /* The logo is the window's move handle (BoxScopeChip's onLogoMouseDown); a
    click on it is still "All projects", so the grab cursor shows only while
    pressed. */
-.box-chip:not(.box-scope-pill):not(.box-ghost-pill) .box-chip-main:active {
+.box-chip:not(.box-scope-pill):not(.box-ghost-pill):not(.box-all-pill) .box-chip-main:active {
   cursor: var(--cur-grabbing, grabbing);
 }
 
@@ -590,6 +590,22 @@
   box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--slice-color, var(--accent)) 55%, transparent);
 }
 
+/* "‹ All projects", ahead of the box pills while a box is sliced: a box pill
+   in shape (its inset and label cap), muted like an unselected one, with a
+   back chevron. Not `.box-scope-pill`: that class means a box. */
+.box-all-pill {
+  padding: 0 var(--space-2) 0 var(--space-3);
+}
+.box-all-pill .box-chip-main {
+  gap: 4px;
+  max-width: 140px;
+}
+.box-all-pill-back {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
 /* The ghost "+ Box" pill, while there is no box: dashed, quiet, solid on hover. */
 .box-ghost-pill {
   padding: 0 var(--space-2);
@@ -619,6 +635,10 @@
 }
 .app-header[data-width-tier="3"] .box-scope-pill .box-chip-main {
   max-width: 80px;
+}
+/* Narrowest: "‹ All projects" keeps only its chevron (the tooltip names it). */
+.app-header[data-width-tier="3"] .box-all-pill .box-chip-label {
+  display: none;
 }
 
 /* The hairline after the leading segment (★ · 🗑 · ⬡ chip), before the scrolling
@@ -4583,6 +4603,7 @@ html:not(.show-untested-tags) .untested-tag {
 /* The chart's error line and its Dismiss: `.mail-error-strip`'s row layout. */
 .agent-prompt-chart-error { display: flex; align-items: center; gap: 10px; }
 .agent-prompt-chart-error > span { flex: 1; word-break: break-word; }
+.float-banners-item > .agent-prompt-chart-error { padding: 5px 10px; }
 
 .agent-prompt-card {
   position: relative;

@@ -36,7 +36,7 @@
 //!   binary at build time — the server's, not any user's daemon data.
 //! - **Agent CLIs are installed, updated and removed by the admin only** (user
 //!   decision 2026-10-03): `install_agent`, `update_agent`, `uninstall_agent`,
-//!   `install_agent_remote*` and `install_vibe` are `Admin`. On a server the
+//!   `install_agent_remote*` and `agent_install_terminal_command` are `Admin`. On a server the
 //!   CLIs live in the server-wide install root (plan §5.1) and users run what
 //!   is there; a CLI's own self-updater must not install per user. Reading
 //!   what is installed (`agent_versions`, `check_agent_updates`,
@@ -271,6 +271,7 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("agent_tab_changes", Core),
     ("agent_tab_goal", Core),
     ("agent_tab_last_prompt", Core),
+    ("agent_tab_limit", Core),
     ("agent_tab_model", Core),
     ("agent_tab_recent_prompts", Core),
     ("agent_tab_transcript", Core),
@@ -298,6 +299,7 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("dismiss_agent_version", Core),
     ("install_agent", Admin),
     ("install_agent_remote", Admin),
+    ("agent_install_terminal_command", Admin),
     ("install_agent_remote_command", Admin),
     ("list_agents", Core),
     ("node_runtime_status", Core),
@@ -306,6 +308,7 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("install_agent_project_command", Admin),
     ("remember_model_rows", Core),
     ("remembered_model_rows", Core),
+    ("model_catalog", Core),
     ("uninstall_agent", Admin),
     ("update_agent", Admin),
     // commands/agent_tasks.rs
@@ -559,6 +562,7 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("git_peer_checkout", Core),
     ("git_peer_mirror_dir", Core),
     ("git_peer_pair_confirm", Core),
+    ("git_peer_replace_untracked", Core),
     ("git_peer_resolve", Core),
     ("git_peer_restore_backup", Core),
     ("git_peer_set_enabled", Core),
@@ -623,6 +627,31 @@ static TABLE: &[(&str, CommandClass)] = &[
     // commands/local_loss.rs
     ("local_loss_ack", Core),
     ("local_loss_list", Core),
+    // commands/local_runtime.rs — decision 12 of docs/local_runtimes_plan.md:
+    // the saved runtimes, their models and a probe of a saved id are the
+    // user's; a probe of a typed address (the daemon would dial a port the
+    // caller chose), add, remove, load, unload, start, stop, download and delete are the server's
+    // (the process state and the install and update offers only look at the disk and the fence tool, so they are the user's; the install, the update and the version probe run a program, so they are the server's). Every one also refuses
+    // on a server itself. No `MODEL_ARG` rows: none forwards to the shared
+    // Ollama.
+    ("add_local_runtime", Admin),
+    ("delete_runtime_model", Admin),
+    ("list_local_runtimes", Core),
+    ("list_runtime_models", Core),
+    ("load_runtime_model", Admin),
+    ("install_local_runtime", Admin),
+    ("local_runtime_install_offer", Core),
+    ("local_runtime_installed_version", Admin),
+    ("local_runtime_process", Core),
+    ("probe_local_runtime", Core),
+    ("probe_local_runtime_url", Admin),
+    ("pull_runtime_model", Admin),
+    ("remove_local_runtime", Admin),
+    ("start_local_runtime", Admin),
+    ("stop_local_runtime", Admin),
+    ("unload_runtime_model", Admin),
+    ("update_local_runtime", Admin),
+    ("local_runtime_update_offer", Core),
     // commands/mail.rs
     ("mail_account_delete", Core),
     ("mail_account_set_ai", Core),
@@ -757,7 +786,6 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("ensure_ollama_running_unattended", Admin),
     ("ensure_vibe_ollama_model", Core),
     ("install_ollama", Admin),
-    ("install_vibe", Admin),
     ("list_local_drivers", Core),
     ("list_ollama_models_detailed", Core),
     ("list_orphan_partial_blobs", Core),
@@ -786,8 +814,6 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("search_huggingface_models", Core),
     ("search_ollama_registry", Core),
     ("stop_ollama_model", Admin),
-    ("vibe_install_strategy", Core),
-    ("vibe_is_installed", Core),
     // commands/openvpn.rs
     ("openvpn_active", Admin),
     ("openvpn_auth_needs", Admin),

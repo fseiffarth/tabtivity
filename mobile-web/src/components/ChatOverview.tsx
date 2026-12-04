@@ -1,10 +1,11 @@
 import { useState, type ReactNode } from "react";
 import { useT } from "../../../src/lib/i18n";
 import { isUntested } from "../../../src/lib/untested";
-import type { OutboxFile, OutboxScope, TranscriptEntry } from "../api";
+import type { OutboxFile, OutboxScope, RunningShell, TranscriptEntry } from "../api";
 import type { ChatLink } from "../terminal/chatLinks";
 import { ChevronLeftIcon } from "../glyphs";
 import { ChatLinkRows } from "./ChatLinksIndex";
+import { ChatShellRows } from "./ChatShellsIndex";
 import { OutboxGrid } from "./OutboxGrid";
 import { SentFilesGroups, type SentFile } from "./SentFilesIndex";
 import { SubagentIndexGroups } from "./SubagentIndexGroups";
@@ -19,6 +20,8 @@ const FINISHED_SHOWN = 3;
 const FILES_SHOWN = 4;
 const SENT_SHOWN = 3;
 const LINKS_SHOWN = 4;
+const SHELLS_SHOWN = 4;
+const NO_SHELLS: readonly RunningShell[] = [];
 
 /**
  * The session overview: the pane on the right of a landscape iPad's chat
@@ -26,7 +29,8 @@ const LINKS_SHOWN = 4;
  * iPad only adds or drops it). It holds what the transcript's index chips and
  * the header's queue and sent-files pills hold on a phone, all at once: the
  * subagents (running first, then the newest finished ones), the prompt queue,
- * the conversation's files, the files the agent sent as tiles, and the links.
+ * the conversation's files, the files the agent sent as tiles, the links and
+ * the shell commands it ran.
  * A section is drawn only when it has something; with none, one muted line.
  * Rows and tiles are the chat index's and the gallery's own, so a tap opens
  * what it opens there and a hold on a file asks what to do with it.
@@ -35,7 +39,7 @@ const LINKS_SHOWN = 4;
  * overview; the library and the viewer stand under it (the stylesheet places
  * them in the pane's column), mounted where they always are.
  */
-export function ChatOverview({ mode, onBack, tabId, project, agents, earlierAgents, agentsEarlier, busy, onOpenAgent, onEarlier, queued, queueOpen, onQueue, files, filesMore, onOpenFile, onRemoveFile, sent, sentScope, onOpenSent, onSentDetails, onGallery, links, onOpenLink, onLibrary }: {
+export function ChatOverview({ mode, onBack, tabId, project, agents, earlierAgents, agentsEarlier, busy, onOpenAgent, onEarlier, queued, queueOpen, onQueue, files, filesMore, onOpenFile, onRemoveFile, sent, sentScope, onOpenSent, onSentDetails, onGallery, links, onOpenLink, shells = NO_SHELLS, onLibrary }: {
   mode: OverviewMode;
   onBack: () => void;
   tabId: string;
@@ -65,6 +69,8 @@ export function ChatOverview({ mode, onBack, tabId, project, agents, earlierAgen
   onGallery: () => void;
   links: readonly ChatLink[];
   onOpenLink: (url: string) => void;
+  /** Every shell command the session ran, newest first (`shellHistory`). */
+  shells?: readonly RunningShell[];
   /** Switches the pane to the project's files library; left out while the
    * desktop's "Project files on the phone" switch is off for the project. */
   onLibrary?: () => void;
@@ -72,6 +78,7 @@ export function ChatOverview({ mode, onBack, tabId, project, agents, earlierAgen
   const t = useT();
   const [allFiles, setAllFiles] = useState(false);
   const [allLinks, setAllLinks] = useState(false);
+  const [allShells, setAllShells] = useState(false);
   const untested = isUntested("mobile.chatOverview") && <span className="untested">{t("mobile.newTab.untested")}</span>;
 
   if (mode !== "overview") {
@@ -112,6 +119,10 @@ export function ChatOverview({ mode, onBack, tabId, project, agents, earlierAgen
     links.length > 0 && section("links", t("mobile.chatLinks.toggle", { count: links.length }), <>
       <ChatLinkRows links={allLinks ? links : links.slice(0, LINKS_SHOWN)} onOpen={onOpenLink} />
       {!allLinks && links.length > LINKS_SHOWN && <button type="button" className="chat-overview-more" onClick={() => setAllLinks(true)}>{t("mobile.chatOverview.showAll", { count: links.length })}</button>}
+    </>),
+    shells.length > 0 && section("shells", t("terminal.readerFiles.shellsHeading", { count: shells.length }), <>
+      <ChatShellRows shells={allShells ? shells : shells.slice(0, SHELLS_SHOWN)} />
+      {!allShells && shells.length > SHELLS_SHOWN && <button type="button" className="chat-overview-more" onClick={() => setAllShells(true)}>{t("mobile.chatOverview.showAll", { count: shells.length })}</button>}
     </>),
   ].filter(Boolean);
 

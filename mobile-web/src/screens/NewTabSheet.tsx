@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDownIcon, CloseIcon } from "../glyphs";
-import { getLaunchOptions, type AgentRow, type ApiKeyLaunchRow, type CloudLaunchRow, type HostMachineRow, type LaunchOptions, type LocalLaunchRow, type PlaceRow, type SignInRow } from "../api";
+import { getLaunchOptions, type AgentRow, type ApiKeyLaunchRow, type CloudLaunchRow, type HostMachineRow, type LaunchOptions, type LocalLaunchRow, type LocalRuntimeLaunchRow, type PlaceRow, type SignInRow } from "../api";
+import { runtimeName } from "../localModels";
 import { isUntested } from "../../../src/lib/untested";
 import { isOnServer } from "../hostKind";
 import { unverifiedCliTagByLabel } from "../../../src/lib/agents/unverifiedClis";
@@ -20,6 +21,8 @@ export interface NewTabLaunch {
   sign_in?: "default" | "alternate";
   /** A local-model agent: the opaque id `launch-options` listed. */
   local?: string;
+  /** With `local`: the saved runtime besides Ollama (`rt-…`) whose group listed it. */
+  local_runtime?: string;
   /** On the API key the desktop keeps, whatever Manage CLIs says. */
   api_key?: true;
   /** On one of a remote project's machines: the opaque id `launch-options`
@@ -231,6 +234,7 @@ export function NewTabSheet({ projectId, agents: allAgents, localOnly = false, s
             than leaving the sheet looking half-loaded. */}
         {agents.length === 0 && <p className="sheet-note">{t(showCloud ? "mobile.newTab.noAgents" : "mobile.newTab.localOnly")}</p>}
         {options.local && !headless && here && <LocalModelGroup local={options.local} busy={busy} defaultTarget={onDefault ? defaultTarget : undefined} onDefault={onDefault} onPick={(id) => onPick("agent", undefined, undefined, { local: id, ...startIn })} />}
+        {options.local_runtimes && !headless && here && <RuntimeGroups groups={options.local_runtimes} busy={busy} onPick={(runtime, id) => onPick("agent", undefined, undefined, { local: id, local_runtime: runtime, ...startIn })} />}
         {showCloud && options.api_key && !headless && here && <ApiKeyGroup agents={agents} rows={options.api_key} busy={busy} defaultTarget={onDefault ? defaultTarget : undefined} onDefault={onDefault} onPick={(agent) => onPick("agent", agent, undefined, { ...(where && !place ? { worktree: where } : {}), ...startIn, api_key: true })} />}
         {here && !place && <CloudGroup agents={agents} cloud={options.cloud} busy={busy} onPick={pickCloud} />}
         {showCloud && options.sign_in.length > 0 && !headless && !pinned && !place && <SignInEntry rows={options.sign_in} onOpen={() => setSigningIn(true)} />}
@@ -393,6 +397,47 @@ function LocalModelGroup({ local, busy, defaultTarget, onDefault, onPick }: { lo
     {!local.ready && <p className="sheet-note">{t("mobile.newTab.localLoads", { model: local.model })}</p>}
     {cautioned.length > 0 && <p className="sheet-note">{t("mobile.newTab.localCaution", { agents: cautioned.join(", ") })}</p>}
   </div>;
+}
+
+/** Why one agent of a runtime's group cannot start, in the words the desktop's
+ *  "Open with …" uses for the same code. */
+function runtimeWhy(why: string, agent: string, model: string, t: ReturnType<typeof useT>): string {
+  switch (why) {
+    case "not_installed":
+    case "needs_chat_api":
+    case "needs_responses_api":
+    case "needs_messages_api":
+    case "model_lacks_tools":
+      return t(`localRuntime.open.why.${why}`, { agent, model });
+    case "not_running": return t("localRuntime.err.not_running");
+    case "refused": return t("localRuntime.err.local_runtime_listener_refused");
+    default: return t("mobile.newTab.localRuntimeUnavailable", { agent });
+  }
+}
+
+/** The agents of each saved runtime besides Ollama, under that runtime's name
+ *  and the model they drive (the one in memory, else the first listed). One
+ *  that cannot start there is a disabled button and a line saying why; in a
+ *  Local models only project the group says it is not offered. Starting a
+ *  runtime is the desktop's — a runtime that is down has no group. */
+function RuntimeGroups({ groups, busy, onPick }: { groups: LocalRuntimeLaunchRow[]; busy: boolean; onPick: (runtime: string, agent: string) => void }) {
+  const t = useT();
+  return <>{groups.map((group) => {
+    const name = runtimeName(group, t);
+    const cautioned = group.agents.filter((row) => row.caution && !row.why).map((row) => row.label);
+    const label = group.blocked ? name : t("mobile.newTab.localRuntimeGroup", { runtime: name, model: group.model });
+    return <div className="new-tab-local" role="group" aria-label={label} key={group.id}>
+      <small>{label}{group.kind === "openai_compat" && <span className="untested" title={t("localRuntime.notVerifiedLocalTitle")}>{t("localRuntime.notVerifiedLocal")}</span>}{isUntested("mobile.newTab.localRuntime") && <span className="untested">{t("mobile.newTab.untested")}</span>}</small>
+      {group.blocked ? <p className="sheet-note">{t("localRuntime.open.locked")}</p> : <>
+        <div className="new-tab-agents">{group.agents.map((row) => <div className="agent-create" key={row.id}>
+          <button disabled={busy || !!row.why} onClick={() => onPick(group.id, row.id)}>{row.label}</button>
+        </div>)}</div>
+        {group.agents.filter((row) => row.why).map((row) => <p className="sheet-note" key={row.id}>{row.label}: {runtimeWhy(row.why ?? "", row.label, group.model, t)}</p>)}
+        {!group.ready && <p className="sheet-note">{t("mobile.newTab.localRuntimeLoads", { model: group.model })}</p>}
+        {cautioned.length > 0 && <p className="sheet-note">{t("mobile.newTab.localCaution", { agents: cautioned.join(", ") })}</p>}
+      </>}
+    </div>;
+  })}</>;
 }
 
 /** The desktop "+"'s API section: one "<agent> (API)" button per agent a

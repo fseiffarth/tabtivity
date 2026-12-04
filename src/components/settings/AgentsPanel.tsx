@@ -33,6 +33,7 @@ import {
 import { useShortcutOverrides } from "../../lib/shortcuts/shortcutHint";
 import { NAMES } from "../../lib/brand";
 import { useAgentInstaller } from "../../hooks/useAgentInstaller";
+import { InstallError } from "../common/InstallError";
 import type { SubPanelProps } from "./subPanelProps";
 import type {
   AgentVersionStale,
@@ -105,6 +106,11 @@ export function AgentsPanel({
   // The agent id currently being removed (Remove, or the first half of
   // Reinstall) — disjoint from `installing` so the two actions never overlap.
   const [removing, setRemoving] = useState<string | null>(null);
+  // What each agent's last run was, so a refused run's terminal button runs
+  // the same thing (a removal is not an install).
+  const [lastAction, setLastAction] = useState<Record<string, "install" | "remove">>({});
+  const noteAction = (id: string, action: "install" | "remove") =>
+    setLastAction((prev) => (prev[id] === action ? prev : { ...prev, [id]: action }));
   // Per-agent target selection and failure for explicit installs on a global
   // remote machine. This is independent of local `installed`: each machine has
   // its own CLI state.
@@ -189,6 +195,7 @@ export function AgentsPanel({
   }, [loadRemoteMachines, remoteMachinesLoaded]);
 
   const installAgent = async (id: string) => {
+    noteAction(id, "install");
     // The hook broadcasts the registry change; this panel re-reads its own.
     if (!(await installer.install(id))) return;
     refresh();
@@ -275,6 +282,7 @@ export function AgentsPanel({
   // in the installed list throughout. Returns whether it succeeded; the caller
   // re-reads the list and versions (once, for a whole "Update all" queue).
   const runAgentUpdate = async (id: string): Promise<boolean> => {
+    noteAction(id, "install");
     const ok = await installer.update(id);
     if (ok) setUpdates(({ [id]: _drop, ...rest }) => rest);
     return ok;
@@ -306,6 +314,7 @@ export function AgentsPanel({
   // uninstall -g` instead, so the package doesn't linger — see `uninstall_agent`).
   // Returns whether it succeeded, so `reinstallAgent` knows whether to proceed.
   const removeAgent = async (id: string): Promise<boolean> => {
+    noteAction(id, "remove");
     setRemoving(id);
     setError(id, null);
     try {
@@ -716,7 +725,16 @@ export function AgentsPanel({
           {logs[a.id]}
         </pre>
       )}
-      {errors[a.id] && <div className="project-dialog-error">{errors[a.id]}</div>}
+      {errors[a.id] && (
+        <InstallError
+          plain
+          error={errors[a.id]}
+          agentId={a.id}
+          label={a.label}
+          shellKind={a.shell_kind}
+          action={lastAction[a.id] ?? "install"}
+        />
+      )}
       {node.status?.npm &&
         node.status.too_old &&
         NODE_ENGINE_FAILURE.test(`${logs[a.id] ?? ""}\n${errors[a.id] ?? ""}`) && (

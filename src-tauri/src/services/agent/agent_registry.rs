@@ -560,6 +560,13 @@ pub fn agent_bins() -> Vec<&'static str> {
     AGENTS.iter().map(|a| a.bin).collect()
 }
 
+/// Whether `bin` is a registry CLI's binary name: the one test
+/// `paths::resolve_executable` applies before it searches the install tree's
+/// launcher dirs (`agent_install::bin_dirs`), which no other name resolves to.
+pub fn is_agent_bin(bin: &str) -> bool {
+    AGENTS.iter().any(|a| a.bin == bin)
+}
+
 /// The launch args that bring a resumable built-in agent tab's conversation
 /// back (`Resume`), or `None` for a CLI with no per-session resume or a
 /// command the registry does not list.
@@ -747,23 +754,38 @@ pub(crate) fn warmup_dir() -> Result<std::path::PathBuf, String> {
 }
 
 /// Run `cmd`, an agent CLI started for a probe (`/usage`, `--version`, the
-/// warm-up), in Tabtivity's probe home instead of the user's own `$HOME`:
-/// `agent_home::prepare_probe_home` (the stored logins, no hooks, no global
-/// layer) is prepared off the async worker and `cmd` gets its environment
-/// ([`apply_probe_home`]). Refuses, rather than falling back to the real
-/// home, when the home cannot be prepared.
-pub(crate) async fn into_probe_home(
-    cmd: &mut std::process::Command,
-    spec: &AgentSpec,
+/// warm-up, the model listing, `claude doctor`), in Tabtivity's probe home
+/// instead of the user's own `$HOME`, and in the probe fence where there is one
+/// (`services::install_fence::wrap_probe`): the home
+/// (`agent_home::prepare_probe_home`: the stored logins, no hooks, no global
+/// layer) is prepared off the async worker, `cmd` gets its environment
+/// ([`apply_probe_home`]), and the whole command is wrapped. `cmd` must have its
+/// program, arguments, environment and directory (`cwd`, the warm-up folder)
+/// already: a fence's command is built from them, so what a caller sets
+/// afterwards on the returned command is only its pipes, its process group and
+/// the like. Refuses, rather than falling back to the real home or to no
+/// fence, when the home cannot be prepared or Linux or macOS has no working
+/// fence (an error that starts with `install_fence::PROBE_REFUSAL`); Windows
+/// has no fence and runs it as before.
+pub(crate) async fn into_probe_fence(
+    mut cmd: std::process::Command,
+    spec: &'static AgentSpec,
     cwd: &std::path::Path,
-) -> Result<(), String> {
+) -> Result<std::process::Command, String> {
     let cwd = cwd.to_path_buf();
-    let home = tokio::task::spawn_blocking(move || crate::services::agent_home::prepare_probe_home(&cwd))
-        .await
-        .map_err(|e| format!("probe home: {e}"))?
-        .map_err(|e| format!("probe home: {e}"))?;
-    apply_probe_home(cmd, spec, &home.dir);
-    Ok(())
+    tokio::task::spawn_blocking(move || {
+        let home = crate::services::agent_home::prepare_probe_home(&cwd).map_err(|e| format!("probe home: {e}"))?;
+        apply_probe_home(&mut cmd, spec, &home.dir);
+        let run = crate::services::install_fence::ProbeRun::new(
+            &crate::storage::state_dir(),
+            &crate::paths::home_dir(),
+            &home.dir,
+            &cwd,
+        );
+        crate::services::install_fence::wrap_probe(cmd, &run)
+    })
+    .await
+    .map_err(|e| format!("probe home: {e}"))?
 }
 
 /// Give `cmd` the environment of the probe home `home`: its `HOME` (and the
@@ -796,12 +818,10 @@ pub(crate) async fn probe_agent_version(
     let cwd = warmup_dir()?;
 
     let mut std_cmd = crate::paths::command_no_window(path);
-    into_probe_home(&mut std_cmd, spec, &cwd).await?;
+    std_cmd.args(&argv).envs(versions::version_env(spec.id).iter().copied()).current_dir(&cwd);
+    let std_cmd = into_probe_fence(std_cmd, spec, &cwd).await?;
     let mut cmd = tokio::process::Command::from(std_cmd);
-    cmd.args(&argv)
-        .envs(versions::version_env(spec.id).iter().copied())
-        .current_dir(&cwd)
-        .stdin(std::process::Stdio::null())
+    cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
@@ -877,7 +897,10 @@ pub(crate) fn host_agent_version_says(
             let path = path.expect("checked above");
             app_core::rt::spawn(async move {
                 let result = probe_agent_version(spec, &path).await;
-                versions::remember(spec.id, result, &path);
+                // A missing fence says nothing about the CLI: not kept.
+                if !result.as_ref().is_err_and(|e| crate::services::install_fence::is_refusal(e)) {
+                    versions::remember(spec.id, result, &path);
+                }
                 probing.store(false, Ordering::SeqCst);
             });
         } else {

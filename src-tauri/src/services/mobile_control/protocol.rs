@@ -121,6 +121,12 @@ pub struct CreateTabRequest {
     /// sign-in rides with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local: Option<String>,
+    /// With `local`: the saved local runtime besides Ollama the agent drives
+    /// (`rt-…`, the id `launch-options` listed under `local_runtimes`).
+    /// Absent is Ollama. Only the id: the address is rebuilt from the
+    /// desktop's settings, and an id that is not saved is refused there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_runtime: Option<String>,
     /// A chat of the assistant scope (`docs/done/assistant_plan.md`, decision 12):
     /// the opaque launch id `launch-options` listed, which stands for a CLI
     /// and, for a local one, a model. The scope takes this and nothing else —
@@ -239,6 +245,11 @@ impl CreateTabRequest {
                 || self.like_tab.is_some()
                 || self.assistant.is_some()
             {
+                return false;
+            }
+        }
+        if let Some(runtime) = &self.local_runtime {
+            if self.local.is_none() || !crate::services::local_runtime::id_ok(runtime) {
                 return false;
             }
         }
@@ -366,6 +377,10 @@ pub enum LocalModelAction {
     Load { model: String },
     Unload { model: String },
     Start,
+    /// Load or unload a model of a saved runtime besides Ollama (`rt-…`).
+    /// Still no pull, delete, start or stop: those stay on the desktop.
+    RuntimeLoad { runtime: String, model: String },
+    RuntimeUnload { runtime: String, model: String },
 }
 
 /// One installed Ollama model as the desktop window reports it (a
@@ -396,6 +411,83 @@ pub struct MobileLocalModel {
     pub for_tabs: bool,
     #[serde(default)]
     pub remote: bool,
+}
+
+/// One saved local runtime besides Ollama, as the window reports it
+/// (`DesktopResponse::LocalModels.runtimes`): its `rt-…` id and name, its kind
+/// and state as codes, and its models. Never an address, a port, a path or a
+/// backend's text. `state` is `running`, `down`, `refused` or `unavailable`;
+/// `load_why` is the code of why Load/Unload is not offered (only while
+/// `can_load` is false). The sidecar re-checks all of it
+/// (`local_models::sanitize`) before a row reaches the phone.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MobileLocalRuntime {
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub can_load: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load_why: Option<String>,
+    #[serde(default)]
+    pub models: Vec<MobileRuntimeModel>,
+}
+
+/// One model of a runtime. `state` is `unknown` (the runtime does not report
+/// what is in memory), `idle`, `loading`, `loaded` or `failed`; an absent size
+/// or window is unknown, never zero.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MobileRuntimeModel {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_length: Option<u64>,
+    #[serde(default)]
+    pub state: String,
+}
+
+/// A saved runtime's group in the phone's ＋ sheet (`DesktopResponse::
+/// LaunchOptions.local_runtimes`): the model its agents would drive and the
+/// agents, each under an opaque id (`CreateTabRequest.local` with
+/// `local_runtime` naming this group's `id`). `blocked` is `locked` in a
+/// Local models only project, which takes no other runtime.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MobileRuntimeLaunch {
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<String>,
+    #[serde(default)]
+    pub model: String,
+    /// Whether the model is in memory now; `false` means a start loads it first.
+    #[serde(default = "default_true")]
+    pub ready: bool,
+    #[serde(default)]
+    pub agents: Vec<MobileRuntimeAgent>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// One agent of a runtime group. `why` is the code of why it cannot start
+/// here (the row is then shown disabled); absent means it can.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MobileRuntimeAgent {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub caution: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 /// What a phone may do to the desktop's OpenVPN tunnel (`mobile_control::vpn`).
@@ -2273,6 +2365,9 @@ pub enum DesktopResponse {
         local: Option<MobileLocalLaunch>,
         #[serde(default)]
         api_key: Vec<MobileApiKeyLaunch>,
+        /// The saved runtimes besides Ollama and the agents each would drive.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        local_runtimes: Vec<MobileRuntimeLaunch>,
     },
     Todo {
         board: TodoBoardSnapshot,
@@ -2432,6 +2527,10 @@ pub enum DesktopResponse {
         start_failed: bool,
         #[serde(default)]
         models: Vec<MobileLocalModel>,
+        /// The saved runtimes besides Ollama, each with its models. Empty (and
+        /// absent on the wire) when none is saved.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        runtimes: Vec<MobileLocalRuntime>,
     },
     /// Answer to [`DesktopRequest::SyncDiverged`]. `connected`: this pass
     /// reached the host, so the rows are current and the actions can run.

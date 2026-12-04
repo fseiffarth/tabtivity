@@ -75,6 +75,14 @@ gives its usage.
   columns for the frame replay's `signIn` (2.1.330 shortened the link);
   `login.sh <label> <bin> console` draws `--console`'s (shortened in 2.1.331).
   Binaries come from the agent install's `.local/share/claude/versions/<v>`.
+  `stubbed.py <port> <script.py> <label> <bin> [args]` runs `prompt.py`, `chat_send.py` or
+  `model.py` against `stub_anthropic.py` in a scratch HOME (no login, no paid turn); label it
+  `<version>-stub`. `pins.py <label> <bin> <port> [off]` plants 2.1.337's
+  program-pin flag in a scratch home and plays a first start, a newly
+  installed and a moved program on a tab-shaped PATH, and `accept-program`:
+  what the Bash tool runs and what `storedPrograms` keeps. `STUB_MODELS=<n>` makes the stub list n models; `VERIFY_CLAUDE_PROMPT` swaps
+  `prompt.py`'s prompt for a `STUB:CALL` line. An npm tarball also carries the binary:
+  `npm pack @anthropic-ai/claude-code-linux-x64@<v>`, `package/claude`.
   `turn_hooks.py <label> <bin> <port> [case…]` needs no login: a scratch
   HOME, `stub_anthropic.py`, a dumping hook on every turn-relevant event. It
   answers which event ends or opens a turn — an API error (`StopFailure`, no
@@ -83,7 +91,9 @@ gives its usage.
   script), a subagent, `/compact`, a `cd`, auto mode's classifier, an
   `AskUserQuestion` answered page by page or declined (`tui_ask`,
   `tui_ask_esc`: payloads plus `timing.json`, i.e. hook vs transcript vs
-  screen). Its
+  screen). An
+  event a release added (`LATER_EVENTS`, 2.1.335's `Interrupt`) is registered
+  only for a binary of that release or later. Its
   scratch work dir sits under the repo, so the TUI cases answer the repo
   `CLAUDE.md`'s external-imports question with its default.
   `otel.py <label> <bin> <stub-port> <otlp-port> [case…]` needs no login
@@ -237,6 +247,11 @@ gives its usage.
   turn held by a command: where Tab and Enter put them, what takes them back,
   what Esc costs and what an async question does beside them (`queue/`,
   `turns.txt` is when the model got what).
+  `title.py <label> <bin> <port>` polls the pane title (tmux `#{pane_title}`)
+  at idle, at a stub-forced approval dialog and after the answer: the
+  decision lamp relies on a blocked tab painting only `[ ! ]`/`[ . ] Action
+  Required | <thread> | <dir>` repaints (`titles.txt`, plus how often the
+  screen text changed meanwhile).
 
 - **Copilot** (`copilot/`): `round.sh <label> <bin> <port>` runs every probe
   below for one binary into `probe-<label>.log` (five ports from `<port>`);
@@ -244,7 +259,8 @@ gives its usage.
   fixed tab id makes two runs see each other's processes), and diff the logs.
   `screens.sh <label> <bin> [port]` walks the folder
   trust question, idle, a stub-forced `create` approval at 110 and 60 columns
-  and the Esc after it, BYOK against `stub_openai.py`, for `frames.probe.ts`.
+  and the Esc after it, BYOK against `stub_openai.py`, for `frames.probe.ts`;
+  it waits for each screen (up to 60 s), so a loaded machine only slows it.
   `chat_send.py <label> <bin> [port] [case…]` sends prompts with the Chat's and
   the phone's exact writes (one bracketed paste, Enter 200 ms later) — fresh,
   idle, two-line, long, while a shell call runs — and reads the stub's request

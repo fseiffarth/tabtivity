@@ -7,6 +7,8 @@
 # Offline: BYOK against stub_openai.py (`COPILOT_PROVIDER_*`, model `stub`),
 # auto-update off, a fresh home per label. The folder trust question, idle,
 # the `create` approval the stub forces at 110 and 60 columns, then Esc on it.
+# Each screen is waited for, not slept for: a loaded machine starts Copilot
+# late, and a key sent early answers the trust question instead.
 # Run it for the old and the new label, then replay both with
 # parsers/frames.probe.ts (VERIFY_CLI=copilot).
 set -euo pipefail
@@ -22,9 +24,10 @@ exec python3 "$here/../tui.py" copilot "$label" tui --size 110x40 --home "$home"
   --env "COPILOT_HOME=$home/.copilot" --env COPILOT_AUTO_UPDATE=false \
   --env "COPILOT_PROVIDER_BASE_URL=http://127.0.0.1:$port/v1" \
   --env COPILOT_PROVIDER_API_KEY=test --env COPILOT_MODEL=stub \
-  --step sleep:6 --step cap:trust --step key:Enter --step sleep:4 --step cap:idle \
+  --step "wait:Do you trust:60" --step sleep:1 --step cap:trust --step key:Enter \
+  --step "wait:Manual Approval:60" --step sleep:2 --step cap:idle \
   --step 'enter:STUB:CALL create {"path": "a.txt", "file_text": "hi\n"}' \
-  --step "wait:Do you want:30" --step sleep:1 --step cap:approval \
+  --step "wait:Do you want:60" --step sleep:1 --step cap:approval \
   --step size:60x30 --step sleep:2 --step cap:approval \
   --step key:Escape --step sleep:3 --step cap:after \
   -- "$bin" --disable-client-telemetry

@@ -4,7 +4,8 @@
  * row's caption. The sheet (`screens/LocalModelsSheet.tsx`) renders these;
  * nothing here talks to the host.
  */
-import type { LocalModelList, LocalModelRow } from "./api";
+import type { LocalModelList, LocalModelRow, LocalRuntimeModelRow, LocalRuntimeRow } from "./api";
+import type { TranslationKey } from "../../src/lib/i18n";
 
 /** Read again this soon while something is moving — a load, a start, or a
  * request of the phone's own still on its way. */
@@ -46,7 +47,27 @@ export function keepAliveKey(row: LocalModelRow): KeepAlive | null {
 export function pollDelay(list: LocalModelList | null, inFlight: boolean): number {
   if (inFlight) return FAST_POLL;
   if (!list) return SLOW_POLL;
-  return list.server === "starting" || list.models.some((model) => model.state === "loading") ? FAST_POLL : SLOW_POLL;
+  const loading = list.server === "starting"
+    || list.models.some((model) => model.state === "loading")
+    || (list.runtimes ?? []).some((runtime) => runtime.models.some((model) => model.state === "loading"));
+  return loading ? FAST_POLL : SLOW_POLL;
+}
+
+const RUNTIME_STATE_RANK: Record<LocalRuntimeModelRow["state"], number> = { loaded: 0, loading: 1, failed: 2, idle: 2, unknown: 2 };
+
+/** A runtime's models: in memory first, then loading ones, then the rest — each by name. */
+export function sortRuntimeModels(models: readonly LocalRuntimeModelRow[]): LocalRuntimeModelRow[] {
+  return [...models].sort((a, b) => RUNTIME_STATE_RANK[a.state] - RUNTIME_STATE_RANK[b.state] || a.name.localeCompare(b.name));
+}
+
+/** The runtimes the phone lists: the desktop's saved ones, in its order. */
+export function runtimesOf(list: LocalModelList | null): readonly LocalRuntimeRow[] {
+  return list?.runtimes ?? [];
+}
+
+/** Models in memory across the runtimes that are up. */
+export function runtimeLoadedCount(list: LocalModelList | null): number {
+  return runtimesOf(list).reduce((sum, runtime) => sum + runtime.models.filter((model) => model.state === "loaded").length, 0);
 }
 
 /** The desktop's models in memory right now, by name (cloud ones are never
@@ -63,12 +84,17 @@ export function shortModelName(name: string): string {
 }
 
 export type Summary =
+  | { key: "runtimesOnly"; runtimes: number; loaded: number }
   | { key: "summary"; loaded: number; installed: number }
   | { key: "summaryNamed"; names: string[]; installed: number }
   | { key: "serverStopped" | "starting" | "unreachable" | "notInstalled" };
 
 /** The Home row's caption for a list. */
 export function summary(list: LocalModelList): Summary {
+  // Ollama is not here but runtimes are: the row is about them.
+  if (list.server === "not_installed" && runtimesOf(list).length > 0) {
+    return { key: "runtimesOnly", runtimes: runtimesOf(list).length, loaded: runtimeLoadedCount(list) };
+  }
   switch (list.server) {
     case "running": {
       const names = loadedNames(list);
@@ -81,4 +107,16 @@ export function summary(list: LocalModelList): Summary {
     case "not_installed": return { key: "notInstalled" };
     default: return { key: "unreachable" };
   }
+}
+
+const RUNTIME_KINDS: readonly string[] = ["llama_server", "lmstudio", "lemonade", "openai_compat"];
+
+/** The i18n key of a runtime kind's name (a kind this build does not know reads "Unsupported runtime"). */
+export function runtimeKindKey(kind: string): TranslationKey {
+  return (RUNTIME_KINDS.includes(kind) ? `localRuntime.kind.${kind}` : "localRuntime.kind.unknown") as TranslationKey;
+}
+
+/** A runtime's name as the phone shows it: the user's own label, else its kind's name. */
+export function runtimeName(runtime: { label: string; kind: string }, t: (key: TranslationKey) => string): string {
+  return runtime.label || t(runtimeKindKey(runtime.kind));
 }

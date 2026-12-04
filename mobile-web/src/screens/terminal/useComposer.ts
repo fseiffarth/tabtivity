@@ -156,7 +156,7 @@ export function useComposerSend({
   setEditNote, editNote, setSubagentSending, subagentSending, setSubagentNote, setQueueNote,
   queuePulling, setQueuePulling, setUndoNote, setUndoing, undoRun, setTranscriptReload,
   setClearRefused, liveBusy, setSendNowWaiting, sendNowWaiting, agentAtWork, subagentPath, openStep,
-  transcriptCurrent, transcriptVersion, storedEntries, queuedShown, onSubagentSent,
+  transcriptCurrent, transcriptVersion, storedEntries, queuedShown, passwordPrompt, onSubagentSent,
 }: {
   tab: TabRow;
   bare: boolean;
@@ -240,6 +240,8 @@ export function useComposerSend({
   transcriptVersion: MutableRefObject<string | undefined>;
   storedEntries: TranscriptEntry[];
   queuedShown: boolean;
+  /** The screen asks for a password: a spoken send would type into it. */
+  passwordPrompt: boolean;
   onSubagentSent: (token: string, text: string) => void;
 }) {
   /** The tab's CLI where its queue can be read off the screen. */
@@ -545,8 +547,12 @@ export function useComposerSend({
    * that started them. */
   const submitDraftRef = useRef(submitDraft);
   submitDraftRef.current = submitDraft;
-  /** Dictation's spoken send: the draft goes, the mic stays open. */
+  const passwordPromptRef = useRef(passwordPrompt);
+  passwordPromptRef.current = passwordPrompt;
+  /** Dictation's spoken send: the draft goes, the mic stays open. Never into
+   * a password prompt: hands-free does not feed one. */
   const submitSpokenRef = useRef((text: string) => {
+    if (passwordPromptRef.current) return false;
     keepMicOnSend.current = true;
     try {
       return submitDraftRef.current(text);

@@ -9,15 +9,15 @@ use crate::tauri_host::Ctx;
 
 /// Switch the active project runtime.
 ///
-/// Saves the previous project snapshot, hides its windows, restores the next
-/// project's apps and windows, and emits `project-runtime-switched`.
+/// Emits `project-runtime-switched`, saves the previous project's tab layout,
+/// hides its windows, and restores the next project's apps and windows.
 ///
 /// The actual switch does blocking work — JSON I/O plus platform window
 /// hide/show, whose X11 retry loops and KDE DBus round-trips can take hundreds
 /// of milliseconds. It runs on a dedicated OS thread so the main/UI thread is
-/// never stalled. The resulting layout reaches the frontend through the
-/// `project-runtime-switched` event (emitted by `switch`), not this call's
-/// return value, which resolves immediately.
+/// never stalled. The next project's side-panel folder reaches the frontend
+/// through the `project-runtime-switched` event (emitted by `switch`), not
+/// this call's return value, which resolves immediately.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub fn switch_project_runtime(
     ctx: Ctx,
@@ -42,7 +42,7 @@ pub fn switch_project_runtime(
         // Look up local_file paths from the global project list.
         let (previous_local_file, next_local_file) = local_files(previous_project_id.as_deref(), project_id.as_deref());
 
-        if let Err(e) = crate::services::project_runtime::switch(
+        crate::services::project_runtime::switch(
             &ctx,
             &workspace,
             &win_registry,
@@ -51,18 +51,15 @@ pub fn switch_project_runtime(
             previous_local_file.as_deref(),
             next_local_file.as_deref(),
             &previous_snapshot,
-        ) {
-            eprintln!("switch_project_runtime: {e}");
-        }
+        );
     });
 
     Ok(())
 }
 
 /// The backend's half of [`switch_project_runtime`] (hosted plan §10 P2): the
-/// same arguments, the same name migration, time flush, layout save, session
-/// load and `project-runtime-switched` event — and no OS windows, which a
-/// server has none of. The browser client's shim answers the `client`-class
+/// same arguments, the same name migration, `project-runtime-switched` event
+/// and layout save — and no OS windows, which a server has none of. The browser client's shim answers the `client`-class
 /// `switch_project_runtime` with this, so a project opened in a browser still
 /// gets its per-project migration and its restored layout.
 #[cfg_attr(feature = "desktop", tauri::command)]
@@ -89,10 +86,13 @@ pub fn switch_project_session(
     Ok(())
 }
 
-/// The `local_file` of the previous and the next project, from the global
-/// project list.
+/// The `local_file` of the previous and the next project, from one read of
+/// the global project list.
 fn local_files(previous_project_id: Option<&str>, project_id: Option<&str>) -> (Option<String>, Option<String>) {
-    let find_local_file = |id: &str| crate::services::remote::project_entry(id).ok().map(|p| p.local_file);
+    let Ok(list) = crate::services::remote::projects() else {
+        return (None, None);
+    };
+    let find_local_file = |id: &str| list.iter().find(|p| p.id == id).map(|p| p.local_file.clone());
     (previous_project_id.and_then(find_local_file), project_id.and_then(find_local_file))
 }
 

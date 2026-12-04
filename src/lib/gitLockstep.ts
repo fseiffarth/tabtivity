@@ -16,6 +16,53 @@ export type LockstepStatus =
   /** No pass has seen a commit on both sides yet. Not red: nothing went wrong. */
   | "neverSynced";
 
+/** Mirrors `services::git_peer::UntrackedBlock`: untracked files on one side that
+ *  stopped a fast-forward and could not be proven disposable. */
+export interface UntrackedBlock {
+  /** The files are on the host (the fast-forward ran local → host). */
+  onHost: boolean;
+  branch: string;
+  paths: string[];
+}
+
+type Translate = (key: TranslationKey, params?: Record<string, string | number>) => string;
+type Confirm = (spec: {
+  title: string;
+  body: string;
+  confirmLabel?: string;
+  danger?: boolean;
+}) => Promise<boolean>;
+
+/**
+ * Back up and replace: name the blocking files, and on yes stash them on their side
+ * and retry the fast-forward (`git_peer_replace_untracked`). Resolves to the new
+ * lockstep state, or `null` when the user said no; rejects with the backend's reason.
+ */
+export async function confirmReplaceUntracked<S>(
+  projectId: string,
+  block: UntrackedBlock,
+  confirmAction: Confirm,
+  t: Translate,
+): Promise<S | null> {
+  const side = t(block.onHost ? "gitHistory.authorityRemoteHost" : "gitHistory.authorityLocalMirror");
+  const list = block.paths.slice(0, 10).join("\n  ");
+  const more =
+    block.paths.length > 10 ? t("gitHistory.andMore", { count: block.paths.length - 10 }) : "";
+  const ok = await confirmAction({
+    title: t("gitHistory.replaceUntrackedDialogTitle"),
+    body: t("gitHistory.confirmReplaceUntracked", {
+      count: block.paths.length,
+      side,
+      list,
+      more,
+      branch: block.branch,
+    }),
+    confirmLabel: t("gitHistory.replaceUntrackedAction"),
+  });
+  if (!ok) return null;
+  return invoke<S>("git_peer_replace_untracked", { projectId });
+}
+
 /** Mirrors `services::git_peer::LocalPending`. */
 export interface LocalPending {
   enabled: boolean;

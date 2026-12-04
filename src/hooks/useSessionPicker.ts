@@ -5,7 +5,7 @@ import { OpenCodePickerWalk, isOpenCodeTab, openCodeDialogCloseKeys, openCodeMod
 import { antigravityEffortKeys, isAntigravityTab, type AntigravityEffort } from "../../mobile-web/src/terminal/antigravity";
 import { sameSelectStep, selectMoveKeys, type SelectPrompt, type SelectStep } from "../../mobile-web/src/terminal/selectPrompt";
 import { bufferRows } from "../../mobile-web/src/terminal/subagentInput";
-import { liveModelPick, modelRowsOf, modelRowsStep, sameModelRows, type ModelRows } from "../../mobile-web/src/terminal/modelRows";
+import { catalogEffortStep, liveModelPick, modelRowsOf, modelRowsStep, sameModelRows, type ModelCatalog, type ModelRow, type ModelRows } from "../../mobile-web/src/terminal/modelRows";
 import { modelPickKeys, readAntigravitySlider, readModelPicker, readOpenCodeModelPage } from "../lib/agents/readerLive";
 import { useT } from "../lib/i18n";
 import { holdSessionPicker, submitScheduledAgentCommand } from "../lib/agents/scheduledAgentInput";
@@ -25,6 +25,7 @@ const NEXT_STEP_WAIT_MS = 700;
  * opening: a frame split across reads is not the list. */
 const KEEP_SETTLE_MS = 500;
 const CODEX_MODEL_TITLE = "Select Model and Effort";
+const CODEX_LEVEL_TITLE = "Select Reasoning Level for ";
 
 export { CLAUDE_EFFORTS } from "../../shared/claudeEfforts";
 
@@ -71,11 +72,16 @@ export interface SessionPicker {
   /** `shownStep` is the remembered rows: a tap on one waits for the live
    * picker and is answered there by its label. */
   remembered: boolean;
+  /** The remembered rows are the list the CLI printed on its own
+   * (`services::model_catalog`), not rows its picker drew. */
+  fromCatalog: boolean;
   /** No answer can go in right now. */
   busy: boolean;
   /** OpenCode's list is still being scrolled through and put together. */
   listing: boolean;
-  open: (command?: SessionPickerCommand, options?: { effortOnly?: boolean }) => void;
+  /** `model`: the session's model as its status line prints it, for
+   * Codex's effort list to be listed at once from its kept levels. */
+  open: (command?: SessionPickerCommand, options?: { effortOnly?: boolean; model?: string }) => void;
   choose: (index: number) => void;
   /** Close it here and, when it is up, in the session (its own Escape). */
   close: () => void;
@@ -90,9 +96,11 @@ export interface SessionPicker {
  * first choice is the reasoning level.
  *
  * A local tab's `/model` sheet lists the rows its CLI build's picker drew last
- * time at once (`services::model_rows`), and remembers the live ones once
- * they are drawn; a remembered row tapped before then is held and answered in
- * the live picker by its label, or dropped when the live picker lacks it.
+ * time at once (`services::model_rows`), else the list the CLI printed on its
+ * own (`services::model_catalog`: OpenCode, Codex — Codex's effort list too),
+ * and remembers the live ones once they are drawn; a remembered row tapped
+ * before then is held and answered in the live picker by its label, or
+ * dropped when the live picker lacks it.
  */
 export function useSessionPicker({ tab, ptyId, agentLabel, typeKeys }: {
   tab: TabEntry;
@@ -119,7 +127,13 @@ export function useSessionPicker({ tab, ptyId, agentLabel, typeKeys }: {
    * live list yet (only an opening's first list is the model list — Codex's
    * next step is its reasoning levels). */
   const [rememberedStep, setRememberedStep] = useState<SelectStep | null>(null);
-  const [heldPick, setHeldPick] = useState<string | null>(null);
+  const [heldPick, setHeldPick] = useState<Pick<ModelRow, "label" | "description"> | null>(null);
+  /** Codex's reasoning levels were drawn in this opening: the kept ones are
+   * not listed again while the answered step closes. */
+  const [levelsDrawn, setLevelsDrawn] = useState(false);
+  /** The rows listed before the picker is drawn are the CLI's own printed
+   * list (`model_catalog`), not rows a picker drew. */
+  const [previewFromCatalog, setPreviewFromCatalog] = useState(false);
   const answeredOnce = useRef(false);
   const opening = useRef(0);
   const rowsKept = useRef(false);
@@ -189,6 +203,8 @@ export function useSessionPicker({ tab, ptyId, agentLabel, typeKeys }: {
     setEffortFor(null);
     setRememberedStep(null);
     setHeldPick(null);
+    setLevelsDrawn(false);
+    setPreviewFromCatalog(false);
   }, []);
   /** OpenCode's picker is opened by keys, not a command: one this never read
    * is still up in the session, where the next prompt would land in it
@@ -217,7 +233,14 @@ export function useSessionPicker({ tab, ptyId, agentLabel, typeKeys }: {
   // The remembered rows stand in until the session draws its picker — for
   // OpenCode until its walk has listed the whole of it.
   const openCodeTab = isOpenCodeTab(agentLabel);
-  const preview = picking && !effortOnly && !answered && !effortFor && (!picker || (openCodeTab && !!step?.hidden)) ? rememberedStep : null;
+  const codexTab = agentFamily(tab.cmd) === "codex";
+  const levelsLive = !!picker?.title?.startsWith(CODEX_LEVEL_TITLE);
+  const preview = picking && !effortOnly && !answered && !effortFor && (!picker || (openCodeTab && !!step?.hidden))
+    ? rememberedStep
+    // Codex's effort chip: its kept levels for the current model, while the
+    // model list is still being passed through to the live levels.
+    : picking && effortOnly && codexTab && !levelsLive && !levelsDrawn ? rememberedStep : null;
+  useEffect(() => { if (picking && levelsLive) setLevelsDrawn(true); }, [picking, levelsLive]);
   // A model with no slider (every Claude model Antigravity offers) is accepted
   // as soon as the walk lands: there is nothing left to ask.
   // A model outside the account's plan takes no Enter (the dialog stays up and
@@ -282,11 +305,26 @@ export function useSessionPicker({ tab, ptyId, agentLabel, typeKeys }: {
     setEffortFor(null);
     setRememberedStep(null);
     setHeldPick(null);
-    if (next === "/model" && !directEffort && tab.cmd && scope && runsHere) {
-      void invoke<ModelRows | null>("remembered_model_rows", { agent: tab.cmd, scope }).then(
-        (rows) => { if (opening.current === thisOpening) setRememberedStep((now) => now ?? modelRowsStep(rows)); },
-        () => {},
-      );
+    setLevelsDrawn(false);
+    setPreviewFromCatalog(false);
+    if (next === "/model" && tab.cmd && scope && runsHere) {
+      const agent = tab.cmd;
+      const catalog = invoke<ModelCatalog | null>("model_catalog", { agent }).catch(() => null);
+      // This scope's rows drawn by this build's own picker first (its labels
+      // are the picker's), else what the CLI printed on its own.
+      const fromCatalog = (step: SelectStep | null) => (step ? { step, catalog: true } : null);
+      const shown = directEffort
+        ? codexTab ? catalog.then((kept) => fromCatalog(catalogEffortStep(kept, options?.model))) : Promise.resolve(null)
+        : Promise.all([invoke<ModelRows | null>("remembered_model_rows", { agent, scope }).catch(() => null), catalog])
+          .then(([rows, kept]) => {
+            const drawn = modelRowsStep(rows);
+            return drawn ? { step: drawn, catalog: false } : fromCatalog(modelRowsStep(kept));
+          });
+      void shown.then((picked) => {
+        if (opening.current !== thisOpening || !picked) return;
+        setRememberedStep((now) => now ?? picked.step);
+        setPreviewFromCatalog(picked.catalog);
+      });
     }
     const term = terminalFor(ptyId);
     const viewport = term ? bufferRows(term.buffer.active, term.rows) : [];
@@ -342,14 +380,14 @@ export function useSessionPicker({ tab, ptyId, agentLabel, typeKeys }: {
     void typeKeys(modelPickKeys(step, option, agentLabel)).catch(() => setAnswered(null));
   };
   const choose = (index: number) => {
-    if (advancingModel) return;
+    if (advancingModel && !preview) return;
     if (!preview) {
       answerLive(index);
       return;
     }
     // A remembered row: held until the live picker draws it.
     const row = preview.options.find((entry) => entry.index === index);
-    if (row) setHeldPick(row.label);
+    if (row) setHeldPick({ label: row.label, ...(row.description ? { description: row.description } : {}) });
   };
   const close = () => {
     walk.current?.hold();
@@ -391,13 +429,15 @@ export function useSessionPicker({ tab, ptyId, agentLabel, typeKeys }: {
   answerNow.current = answerLive;
   // The live list is in: answer the remembered row held for it, by label —
   // or drop it once the whole list is in without it.
+  // A kept reasoning level waits for Codex's own levels: the model list goes by first.
   useEffect(() => {
     if (!heldPick || !step) return;
-    const index = liveModelPick(step, { label: heldPick });
+    if (effortOnly && codexTab && !step.title?.startsWith(CODEX_LEVEL_TITLE)) return;
+    const index = liveModelPick(step, heldPick);
     if (index === null && openCodeTab && step.hidden) return;
     setHeldPick(null);
     if (index !== null) answerNow.current(index);
-  }, [heldPick, step, openCodeTab]);
+  }, [heldPick, step, openCodeTab, effortOnly, codexTab]);
 
   const liveShown = step ?? (effortFor && picker ? { title: picker.title, options: picker.options } : answered && picker ? answered : null);
   return {
@@ -406,9 +446,10 @@ export function useSessionPicker({ tab, ptyId, agentLabel, typeKeys }: {
     picker,
     step: advancingModel ? null : step,
     // The model list stays up while the highlight walks to a tapped model.
-    shownStep: advancingModel ? null : preview ?? liveShown,
+    shownStep: preview ?? (advancingModel ? null : liveShown),
     remembered: !!preview,
-    busy: advancingModel || !!answered || !!heldPick || (!step && !preview),
+    fromCatalog: !!preview && previewFromCatalog,
+    busy: !!heldPick || (!preview && (advancingModel || !!answered || !step)),
     listing: openCodeTab && !!step?.hidden,
     open,
     choose,

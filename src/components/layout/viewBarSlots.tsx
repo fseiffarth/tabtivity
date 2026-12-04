@@ -94,6 +94,7 @@ export function ViewSubTabs<T extends string>({
   onChange,
   ariaLabel,
   extra,
+  trailing,
 }: {
   items: readonly ViewSubTab<T>[];
   value: T;
@@ -101,6 +102,10 @@ export function ViewSubTabs<T extends string>({
   ariaLabel: string;
   /** After the tabs, in the bar (the view's untested pill). */
   extra?: React.ReactNode;
+  /** After the last tab, inside the strip: an entry that is not a section
+   *  (the Models view's "Add runtime…"). Not a `role="tab"`, so the arrow keys
+   *  walk the sections only. */
+  trailing?: React.ReactNode;
 }) {
   return (
     <ViewBarStrip>
@@ -118,6 +123,7 @@ export function ViewSubTabs<T extends string>({
             <span className="tab-label">{item.label}</span>
           </div>
         ))}
+        {trailing}
       </div>
       {extra}
     </ViewBarStrip>

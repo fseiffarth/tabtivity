@@ -29,20 +29,20 @@ import { useRootOverlayStore } from "../../stores/rootOverlay";
 const ALL: ReaderViewId[] = ["chat", "changes", "files", "terminal"];
 
 describe("cycleReaderView", () => {
-  it("walks Chat, Diffs, Files and Terminal, then wraps to Chat", () => {
-    expect(cycleReaderView("chat", ALL, 1)).toBe("changes");
-    expect(cycleReaderView("changes", ALL, 1)).toBe("files");
-    expect(cycleReaderView("files", ALL, 1)).toBe("terminal");
+  it("walks Chat, Files, Diffs and Terminal, then wraps to Chat", () => {
+    expect(cycleReaderView("chat", ALL, 1)).toBe("files");
+    expect(cycleReaderView("files", ALL, 1)).toBe("changes");
+    expect(cycleReaderView("changes", ALL, 1)).toBe("terminal");
     expect(cycleReaderView("terminal", ALL, 1)).toBe("chat");
   });
 
   it("goes back with -1 and wraps the other way", () => {
-    expect(cycleReaderView("files", ALL, -1)).toBe("changes");
+    expect(cycleReaderView("changes", ALL, -1)).toBe("files");
     expect(cycleReaderView("chat", ALL, -1)).toBe("terminal");
   });
 
   it("switches between Chat and Terminal when the other views are unavailable", () => {
-    expect(cycleReaderView("terminal", ALL, -1)).toBe("files");
+    expect(cycleReaderView("terminal", ALL, -1)).toBe("changes");
     expect(cycleReaderView("terminal", ["chat", "terminal"], 1)).toBe("chat");
     expect(cycleReaderView("chat", ["chat", "terminal"], 1)).toBe("terminal");
   });

@@ -91,6 +91,14 @@ describe("the blacked-out copy", () => {
     expect(await holds(out, "PUBLICWORD")).toBe(true);
   });
 
+  it("drops a kept page's thumbnail, which can show the marked page", async () => {
+    const doc = await textPdf(["SECRETWORD", "PUBLICWORD"]);
+    doc.getPages()[1].node.set(PDFName.of("Thumb"), doc.context.register(doc.context.flateStream("thumb SECRETWORD")));
+    const out = await redactedCopy(await doc.save(), 2, new Set([1]), raster) as Uint8Array;
+    expect(await holds(out, "SECRETWORD")).toBe(false);
+    expect(await holds(out, "PUBLICWORD")).toBe(true);
+  });
+
   it("refuses a page count pdf.js did not see", async () => {
     const bytes = await (await textPdf(["A", "B"])).save();
     await expect(redactedCopy(bytes, 3, new Set([1]), raster)).rejects.toThrow();

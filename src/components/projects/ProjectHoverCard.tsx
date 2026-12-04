@@ -81,9 +81,11 @@ export function useProjectHoverCard(project: ProjectEntry | undefined) {
   // Resolved once per hover (cheap local-FS stat, no SFTP).
   const [scaffoldMissing, setScaffoldMissing] = useState(false);
   const timerPaused = useTimerStore((s) => s.paused);
-  const timerActiveId = useTimerStore((s) => s.activeProjectId);
+  // A boolean, not the id: every pill mounts this hook, and the id moves on
+  // each project switch — selecting it re-rendered every pill for a change
+  // only two of them show.
+  const isLiveProject = useTimerStore((s) => !!projectId && s.activeProjectId === projectId);
   const getProjectSecs = useTimerStore((s) => s.getProjectSecs);
-  const isLiveProject = !!projectId && timerActiveId === projectId;
 
   // Live per-project CPU%: polled only while the hover popup is open. Keyed on
   // the project's PTY ids (the backend resolves them to child PIDs + descendants).

@@ -8,7 +8,9 @@ import { IS_HOST_WINDOWS } from "../../../lib/platform";
 import { chordLabel, modifierLabel } from "../../../lib/shortcuts/shortcuts";
 import { runInstallInTab } from "../../../lib/installCommand";
 import { useOllamaStatus } from "../../../lib/ollamaStatus";
-import { listLocalDrivers, loadOllamaModel, type LocalDriverInfo } from "../../../lib/agents/localDrivers";
+import { loadOllamaModel } from "../../../lib/agents/localDrivers";
+import { LocalAgentClisList } from "../../models/LocalAgentClisList";
+import { useLocalAgentClis } from "../../models/useLocalAgentClis";
 import type { GpuSample } from "../../../lib/gpu";
 import { readModelsMachine } from "../../../lib/agents/modelsMachine";
 import { useSettingsStore } from "../../../stores/settings";
@@ -33,9 +35,8 @@ interface LocalModel {
 }
 
 const OLLAMA_DOWNLOAD_URL = "https://ollama.com/download";
-/** `installRuns` keys — the backend's install-lock keys for the two. */
+/** The `installRuns` key of the Ollama install (the backend's install-lock key). */
 const OLLAMA_RUN = "ollama";
-const VIBE_RUN = "vibe";
 
 /**
  * Intro page 4 — a local model, step by step: install Ollama, start it, pull a
@@ -45,8 +46,9 @@ const VIBE_RUN = "vibe";
  * Ollama lamp rides the app's one shared poller (`useOllamaStatus`).
  *
  * Installs run headless where Settings' own one-click path needs no password —
- * Vibe everywhere (per-user), Ollama on Windows (winget, per-user) — with a
- * live log, then re-detect, and the wizard stays open. The runs live in
+ * Ollama on Windows (winget, per-user), and every runner CLI through Manage
+ * CLIs' sandboxed installer — with a live log, then re-detect, and the wizard
+ * stays open. The runs live in
  * `stores/installRuns`, so leaving this page mid-install and coming back shows
  * the same run, and its end is re-detected whichever mount sees it. On Linux
  * and macOS Ollama installs with ollama.com's `install.sh`, which may ask for
@@ -65,14 +67,12 @@ export function LocalModelsPage({ onClose }: { onClose: () => void }) {
   const [machine, setMachine] = useState<{ ram: number; vram: number } | null>(null);
   const [pull, setPull] = useState<{ pct: number | null } | null>(null);
   const [loading, setLoading] = useState(false);
-  const [drivers, setDrivers] = useState<LocalDriverInfo[] | null>(null);
-  const [vibe, setVibe] = useState<boolean | null>(null);
-  const [vibeStrategy, setVibeStrategy] = useState<{ os: string; command: string } | null>(null);
+  // The CLIs that can drive a local model, installed or not (step 5).
+  const clis = useLocalAgentClis();
   const [error, setError] = useState<string | null>(null);
-  // The headless installs (`install_ollama` / `install_vibe`), shared with
-  // every other view through the module-level run store.
+  // The headless Ollama install (`install_ollama`), shared with every other
+  // view through the module-level run store.
   const ollamaRun = useInstallRunsStore((s) => s.runs[OLLAMA_RUN]);
-  const vibeRun = useInstallRunsStore((s) => s.runs[VIBE_RUN]);
   const jobLogRef = useRef<HTMLPreElement>(null);
   const live = useRef(true);
   useEffect(() => {
@@ -108,19 +108,6 @@ export function LocalModelsPage({ onClose }: { onClose: () => void }) {
         if (live.current) setStrategy(s);
       })
       .catch(() => {});
-    // Mistral (Vibe) is the default Local Model tab runner.
-    void invoke<boolean>("vibe_is_installed")
-      .then((ok) => {
-        if (live.current) setVibe(ok);
-      })
-      .catch(() => {
-        if (live.current) setVibe(false);
-      });
-    void invoke<{ os: string; command: string }>("vibe_install_strategy")
-      .then((v) => {
-        if (live.current) setVibeStrategy(v);
-      })
-      .catch(() => {});
     // Machine size, once, for the recommendation: the machine the models run
     // on (the server, in the browser client). Both reads are cheap.
     const reading = readModelsMachine();
@@ -154,31 +141,11 @@ export function LocalModelsPage({ onClose }: { onClose: () => void }) {
   const onGpu = !!targetInfo?.running && targetInfo.size_vram > 0;
   const resident = !!targetInfo?.running;
 
-  // Which agents can drive the target in a Local Model tab (Mistral Vibe,
-  // OpenCode / Pi / Claude Code / Codex via `ollama launch`, …).
-  useEffect(() => {
-    if (!target) {
-      setDrivers(null);
-      return;
-    }
-    let cancelled = false;
-    void listLocalDrivers(target)
-      .then((d) => {
-        if (!cancelled) setDrivers(d);
-      })
-      .catch(() => {
-        if (!cancelled) setDrivers([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [target]);
-
   // Keep the live install log pinned to its latest line.
   useEffect(() => {
     const el = jobLogRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [ollamaRun?.log, vibeRun?.log]);
+  }, [ollamaRun?.log]);
 
   const windows = strategy?.os ? strategy.os === "windows" : IS_HOST_WINDOWS;
   // Settings' one-click path where it needs no password (winget, per-user);
@@ -286,8 +253,8 @@ export function LocalModelsPage({ onClose }: { onClose: () => void }) {
     onClose();
   };
 
-  const availableDrivers = (drivers ?? []).filter((d) => d.available);
-  const runners = [...(vibe ? [t("intro.models.vibeRunner")] : []), ...availableDrivers.map((d) => d.label)];
+  // The runner CLIs installed now: the rows of step 5's list that are.
+  const runners = (clis.rows ?? []).filter((c) => c.installed).map((c) => c.label);
 
   // The + menu reads `ollama_roles.tabs` before `ollama_model`, so a model
   // already pinned to the tabs role is the one to replace; otherwise the
@@ -297,43 +264,7 @@ export function LocalModelsPage({ onClose }: { onClose: () => void }) {
     void updateSettings(roles?.tabs ? { ollama_roles: { ...roles, tabs: model } } : { ollama_model: model });
   };
 
-  const installVibeInTerminal = () => {
-    const command = vibeStrategy?.command;
-    if (!command) return;
-    runInstallInTab(t("install.vibeTabLabel"), command, vibeStrategy?.os === "windows" ? "powershell" : "bash");
-    onClose();
-  };
-
-  // Vibe installs per-user (no password), so headless as Settings runs it.
-  const installVibe = () => {
-    void startInstallRun<{ line: string }>(VIBE_RUN, {
-      event: "vibe-install-progress",
-      line: (p) => p.line,
-      command: "install_vibe",
-      detect: () => invoke<boolean>("vibe_is_installed"),
-    });
-  };
-
-  const vibeDone = vibeRun?.succeeded ?? 0;
-  const seenVibeDone = useRef(vibeDone);
-  useEffect(() => {
-    if (vibeDone === seenVibeDone.current) return;
-    seenVibeDone.current = vibeDone;
-    void invoke<boolean>("vibe_is_installed")
-      .then((ok) => {
-        if (!live.current) return;
-        setVibe(ok);
-        if (!ok) {
-          setError(
-            vibeStrategy?.os === "windows" ? t("ollama.vibeStillNotDetectedWindows") : t("ollama.vibeStillNotDetectedOther"),
-          );
-        }
-      })
-      .catch(() => {});
-  }, [vibeDone, vibeStrategy?.os, t]);
-
   const ollamaRunning = !!ollamaRun?.running;
-  const vibeRunning = !!vibeRun?.running;
   const failed = (run: InstallRun | undefined) => !!run && !run.running && !!run.error;
   /** A run's progress: who holds it, the live log, or the failure. */
   const runView = (run: InstallRun | undefined) =>
@@ -514,32 +445,19 @@ export function LocalModelsPage({ onClose }: { onClose: () => void }) {
               </button>
             </IntroActions>
           )}
-          {vibe !== null && (
+          {clis.rows !== null && (
             <div className="settings-help">
               {runners.length > 0
                 ? t("intro.models.drivers", { list: runners.join(", ") })
                 : t("intro.models.noDrivers")}
             </div>
           )}
+          <LocalAgentClisList clis={clis} onOpened={onClose} />
           <IntroActions>
-            {vibe === false && vibeStrategy?.command && (
-              <>
-                <button type="button" className="settings-btn sm" disabled={vibeRunning} onClick={installVibe}>
-                  {vibeRunning ? t("ollama.installingEllipsis") : t("ollama.installVibe")}
-                </button>
-                {failed(vibeRun) && (
-                  <button type="button" className="settings-btn sm" onClick={installVibeInTerminal}>
-                    {t("ollama.runInTerminal")}
-                  </button>
-                )}
-                <UntestedTag id="desktop.intro.localModelsInlineInstall" />
-              </>
-            )}
             <button type="button" className="settings-btn sm" onClick={() => startLessonById("local-model", onClose)}>
               {t("intro.walkMeThrough")}
             </button>
           </IntroActions>
-          {vibe === false && runView(vibeRun)}
         </IntroStep>
 
         <IntroStep num={6} title={t("intro.models.step6Title")}>

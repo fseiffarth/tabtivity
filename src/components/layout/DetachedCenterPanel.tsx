@@ -51,6 +51,7 @@ import {
   SubwindowFilesSidebar,
 } from "../files/SubwindowFilesSidebar";
 import { useWindowFocused } from "../../hooks/useWindowFocused";
+import { usePrintChord } from "../../hooks/usePrintChord";
 import { subscribeTauri, useTauriListener } from "../../hooks/useTauriListener";
 import { usePaneRects } from "./usePaneRects";
 import { useDividerDrag } from "./useDividerDrag";
@@ -392,6 +393,8 @@ export function DetachedCenterPanel({
   // Only paint this popout's active subwindow while the popout itself owns OS
   // focus, so it and the main window never both highlight one at once (#42).
   const windowFocused = useWindowFocused();
+  // Ctrl/Cmd+P prints the focused viewer here as in the main window.
+  usePrintChord();
 
   // Per-tab lamps (#234), mirrored from the main window's classifier — the same
   // two maps `TabBar` reads, keyed by the composed PTY id.

@@ -64,6 +64,7 @@ import { ProjectHoverCard, useProjectHoverCard } from "../projects/ProjectHoverC
 import { IdeHeaderButton } from "../projects/IdeMenuItems";
 import { useRemoteMachinesStore } from "../../stores/remote/remoteMachines";
 import { UntestedTag } from "../common/UntestedTag";
+import { FloatingBanners } from "../common/FloatingBanners";
 import { SyncHostOnlyFiles } from "./SyncHostOnlyFiles";
 import { AgentSchedulesView } from "../agents/AgentSchedulesView";
 import { CliOverviewView } from "../agents/CliOverviewView";
@@ -611,23 +612,28 @@ export function ProjectFilesView({
   const { remoteSshState, remoteBlocked } = useRemoteBlocked(projectId, !!project?.remote);
   // Which endings/paths the tree hides, from the project's own project.json —
   // shared with the side panel, so both views hide the same files.
-  const filters = useProjectFileFilters({ localFile, projectDir, remoteBlocked });
+  const filters = useProjectFileFilters({ localFile, projectDir, remoteBlocked, scanEndings: showSettings });
 
   const runRefreshGit = async (dir: string): Promise<void> => {
     const context = gitContextKey;
     const worktreeArgs = gitWorktreeArgs(selectedGitWorktree);
     let readError: string | null = null;
+    const wantExchange = view === "git";
+    const readUnpushed = () =>
+      invoke<string[]>("git_unpushed_commits", { projectDir: dir, ...worktreeArgs }).catch(() => null);
+    // Outside the Git view the status carries no branch exchange, so the
+    // unpushed list is always needed: ask for both at once instead of one
+    // after the other (every project switch waits on this pair for its bar).
+    const unpushedEarly = wantExchange ? null : readUnpushed();
     const status = await invoke<GitStatus>("git_status", {
-      projectDir: dir, ...worktreeArgs, branchExchange: view === "git",
+      projectDir: dir, ...worktreeArgs, branchExchange: wantExchange,
     }).catch((e: unknown) => {
       readError = String(e);
       return null;
     });
     const branch = status?.branch_exchange;
     // The previous binary still serves the bar while a backend rebuild is pending.
-    const unpushed = branch
-      ? null
-      : await invoke<string[]>("git_unpushed_commits", { projectDir: dir, ...worktreeArgs }).catch(() => null);
+    const unpushed = branch ? null : await (unpushedEarly ?? readUnpushed());
     if (context !== gitContextKeyRef.current) return;
     setGitStatus(status);
     setGitReadError(readError);
@@ -659,10 +665,14 @@ export function ProjectFilesView({
   // git section at it (auto-switch). Local projects only — the backend returns
   // null for remote ones, so `nestedRoot` stays null and behavior is unchanged.
   useEffect(() => {
-    if (!projectDir || project?.remote) {
+    // At the project's own root the browsed folder IS the project folder: both
+    // lookups would return the same repo, so there is nothing nested to find.
+    if (!projectDir || project?.remote || !folder) {
       setNestedRoot(null);
       return;
     }
+    // A hidden view keeps what it knew and asks again when shown.
+    if (!active) return;
     let cancelled = false;
     void Promise.all([
       invoke<string | null>("git_repo_root", { projectDir, relPath: "" }).catch(() => null),
@@ -677,7 +687,7 @@ export function ProjectFilesView({
     return () => {
       cancelled = true;
     };
-  }, [projectDir, folder, project?.remote]);
+  }, [projectDir, folder, project?.remote, active]);
 
   // Default to auto-switch: reset the manual override on a project switch or
   // whenever we leave the nested repo, so entering one always shows it first.
@@ -1310,12 +1320,15 @@ export function ProjectFilesView({
       setScaffoldMissing(false);
       return;
     }
+    // Only a shown view asks (the panel stays mounted while closed, and every
+    // project switch remounts it); a hidden one asks when it is shown.
+    if (!active) return;
     let cancelled = false;
     invoke<boolean>("project_scaffold_missing", { projectId })
       .then((v) => { if (!cancelled) setScaffoldMissing(v); })
       .catch(() => { if (!cancelled) setScaffoldMissing(false); });
     return () => { cancelled = true; };
-  }, [projectId, scaffoldProbe]);
+  }, [projectId, scaffoldProbe, active]);
 
   const typeTags = project
     ? projectTypeTags(project, scaffoldMissing, t, {
@@ -2241,8 +2254,11 @@ export function ProjectFilesView({
           repo included. So the warning is raised wherever the user is (every
           view, not just Jobs), states the two actions that answer it, and is
           dismissible only until the number changes. */}
+      {/* It floats over the view's top edge: a poll's new number must not move
+          the rows (or the text) of whichever view is open. */}
+      <FloatingBanners align="stretch">
       {warnExpiry && projectWs && (
-        <div className={`hpc-expiry-banner tone-${expiryTone(projectWs)}`}>
+        <div key="expiry" className={`hpc-expiry-banner tone-${expiryTone(projectWs)}`}>
           <span>
             {t("projectFilesView.expiryPre")} <strong>{projectWs.id}</strong> — {remainingLabel(projectWs)}.{" "}
             {t("projectFilesView.expiryPost")}
@@ -2264,6 +2280,7 @@ export function ProjectFilesView({
           </div>
         </div>
       )}
+      </FloatingBanners>
 
       {view === "git" && (
         <>
