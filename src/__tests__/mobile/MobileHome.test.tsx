@@ -60,7 +60,7 @@ describe("Mobile home — project list states", () => {
 
   it("counts a row's working, waiting and done agent tabs beside its open tabs", async () => {
     answer([
-      { id: "p1", label: "Alpha", status: "active", live_sessions: 5, agents: { working: 2, question: 1, done: 0 } },
+      { id: "p1", label: "Alpha", status: "active", live_sessions: 5, inactive_sessions: 3, agents: { working: 2, question: 1, done: 0 } },
       { id: "p2", label: "Beta", status: "active", live_sessions: 1 },
     ]);
     render(<Home tabby={() => {}} open={noop} openTab={noop} todo={noop} mail={noop} />);
@@ -70,8 +70,34 @@ describe("Mobile home — project list states", () => {
     // A state with no tab is left out, and so is a row with no agent at work.
     expect(screen.queryByRole("img", { name: /^Done/ })).toBeNull();
     expect(screen.getAllByRole("img", { name: /^(Working|Waiting|Done)/ })).toHaveLength(2);
-    expect(screen.getByLabelText("Open tabs: 5").textContent).toBe("5");
-    expect(screen.getByLabelText("Open tabs: 1").textContent).toBe("1");
+    expect(screen.getByLabelText("Tabs running: 5, inactive: 3").textContent).toBe("5");
+    // An older host, or none inactive: the field is absent and reads as zero.
+    expect(screen.getByLabelText("Tabs running: 1, inactive: 0").textContent).toBe("1");
+  });
+
+  it("shows a row's running and inactive tabs on a tap of its count, without opening the project", async () => {
+    const open = vi.fn();
+    answer([
+      { id: "p1", label: "Alpha", status: "active", live_sessions: 2, inactive_sessions: 4 },
+      { id: "p2", label: "Beta", status: "active", live_sessions: 1 },
+    ]);
+    render(<Home tabby={() => {}} open={open} openTab={noop} todo={noop} mail={noop} />);
+    await screen.findByText("Alpha");
+    const count = screen.getByRole("button", { name: "Tabs running: 2, inactive: 4" });
+    expect(count.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(count);
+    expect(open).not.toHaveBeenCalled();
+    expect(count.getAttribute("aria-expanded")).toBe("true");
+    const bubble = within(count).getByRole("status");
+    expect(bubble.textContent).toContain("Running: 2");
+    expect(bubble.textContent).toContain("Inactive: 4");
+    // A press anywhere else shuts it; one bubble at a time.
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("status")).toBeNull();
+    fireEvent.click(count);
+    fireEvent.click(screen.getByRole("button", { name: "Tabs running: 1, inactive: 0" }));
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(count.getAttribute("aria-expanded")).toBe("false");
   });
 
   it("keeps root out of the list: the logo opens it, with a note while proposals wait", async () => {

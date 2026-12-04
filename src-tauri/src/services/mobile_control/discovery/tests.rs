@@ -1898,7 +1898,7 @@ fn remote_host_tabs_are_listed_by_the_record_and_reached_through_the_snapshot() 
         assert!(tab.public.host_down, "no master known: {}", tab.public.label);
         assert!(tab.place.host_ssh().is_none());
     }
-    assert_eq!(project.public.live_sessions, 0);
+    assert_eq!((project.public.live_sessions, project.public.inactive_sessions), (0, 2));
 
     allow_shells(state);
     assert_eq!(labels(&load_hosts(state, &HostLive::default(), true)), ["on primary", "on the worker", "host shell"]);
@@ -1920,7 +1920,7 @@ fn remote_host_tabs_are_listed_by_the_record_and_reached_through_the_snapshot() 
     let ssh = by_label("on primary").place.host_ssh().expect("rides the primary's master");
     assert_eq!((ssh.spec.host.as_str(), ssh.control_path.clone()), ("primary.example", socket));
     assert!(by_label("on the worker").place.host_ssh().is_some(), "w1's master is up; its session is not");
-    assert_eq!(project.public.live_sessions, 2);
+    assert_eq!((project.public.live_sessions, project.public.inactive_sessions), (2, 1), "the worker's tab is listed, not running");
 
     let wire = serde_json::to_string(&project.tabs.iter().map(|t| &t.public).collect::<Vec<_>>()).unwrap();
     assert!(wire.contains(r#""on_host":true"#), "{wire}");
@@ -2561,4 +2561,5 @@ fn for_device_without_shells_drops_the_shell_tabs_and_their_counts() {
     assert!(!without.grants("shell-tab", "tmux-shell") && without.tab("shell-tab").is_none());
     assert!(without.grants("agent-tab", "tmux-agent"));
     assert_eq!((without.projects[0].public.live_sessions, without.projects[0].public.last_activity), (1, Some(5)));
+    assert_eq!(without.projects[0].public.inactive_sessions, 0);
 }

@@ -917,6 +917,7 @@ export const UNTESTED = {
   "mobile.home.agentOrder": { area: "mobile", what: "Home · Projects default to their highest-priority agent in the default Agents order" },
   "mobile.home.reorder": { area: "mobile", what: "Home · Drag to reorder the project list" },
   "mobile.home.agentCounts": { area: "mobile", what: "Home · A project row counts its agent tabs that are working, waiting on a decision, or done beside its open-tab count" },
+  "mobile.home.inactiveTabs": { area: "mobile", what: "Home · A tap on a project row's open-tab count shows a bubble with its running and inactive (ended or not started) tabs; the tap opens no project, a press elsewhere shuts it" },
   "mobile.home.recover": { area: "mobile", what: "Home · The project list loads again on its own after a failed load (page shown again, back online, slow retry)" },
   "mobile.aiOff": { area: "mobile", what: "Desktop AI switch off: Agents shows the AI-is-off notice; typing in a terminal says AI is off and a sent prompt stays Not delivered (Resend once AI is on)" },
   "mobile.link.ack": { area: "mobile", what: "Terminal · A prompt the link lost keeps its bubble, says Not delivered, and Resend delivers it once" },

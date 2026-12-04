@@ -263,6 +263,11 @@ pub struct PublicProject {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub cut_network: bool,
     pub live_sessions: usize,
+    /// The listed tabs whose session is not running (`available` false): open
+    /// on the desktop, ended or not yet started. Home shows it beside
+    /// `live_sessions` on a tap of the count. Absent at zero.
+    #[serde(skip_serializing_if = "is_zero_usize")]
+    pub inactive_sessions: usize,
     pub last_activity: Option<u64>,
     /// Root only: how many staged root-agent proposals wait for a decision.
     /// A count and nothing else — deciding them is the desktop's alone.
@@ -2119,6 +2124,7 @@ impl Catalog {
                     project.tabs.retain(|tab| tab.public.kind != "shell");
                     // The row's counts were the shells' too.
                     project.public.live_sessions = project.tabs.iter().filter(|t| t.public.available).count();
+                    project.public.inactive_sessions = project.tabs.len() - project.public.live_sessions;
                     project.public.last_activity = project.tabs.iter().filter_map(|t| t.public.last_activity).max();
                 }
             }
@@ -2193,6 +2199,7 @@ pub(super) fn fixture_scope(tab_id: &str, tmux_name: &str, devices: Option<Vec<S
             local_models_only: false,
             cut_network: false,
             live_sessions: 1,
+            inactive_sessions: 0,
             last_activity: None,
             pending_reviews: None,
             git: None,
@@ -2509,6 +2516,7 @@ fn resolve_scope(
         local_models_only: source.privacy.local_models_only,
         cut_network: source.privacy.local_models_only && source.privacy.cut_network,
         live_sessions: tabs.iter().filter(|t| t.public.available).count(),
+        inactive_sessions: tabs.iter().filter(|t| !t.public.available).count(),
         last_activity,
         pending_reviews: (source.kind == ScopeKind::Root)
             .then(|| crate::services::root_mcp_review::pending_count(state_dir)),

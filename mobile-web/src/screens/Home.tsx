@@ -77,6 +77,17 @@ function AgentCounts({ counts, tagged }: { counts: AgentCountsRow; tagged: boole
   })}</>;
 }
 
+/** A project row's open-tab count: the tabs whose session runs, and on a
+ * tap a bubble beside it with those and the listed tabs that are not running
+ * (ended, or not started yet). The tap is the count's own — it opens no
+ * project and starts no hold; a press anywhere else shuts the bubble. */
+function TabCount({ project, open, onToggle }: { project: ProjectRow; open: boolean; onToggle: () => void }) {
+  const t = useT();
+  const inactive = project.inactive_sessions ?? 0;
+  const label = t("mobile.home.tabCounts", { running: project.live_sessions, inactive });
+  return <span className="count" role="button" aria-expanded={open} aria-label={label} title={label} onPointerDown={(event) => event.stopPropagation()} onContextMenu={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); event.preventDefault(); onToggle(); }}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20h16a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1h-7l-2-3H4a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1Z" /><path d="M3 10h18" /></svg><span>{project.live_sessions}</span>{open && <span className="home-count-pop" role="status">{isUntested("mobile.home.inactiveTabs") && <span className="untested">{t("mobile.newTab.untested")}</span>}<span>{t("mobile.home.runningTabs", { count: project.live_sessions })}</span><span>{t("mobile.home.inactiveTabs", { count: inactive })}</span></span>}</span>;
+}
+
 /** A project row's tile: the name's first letter, ⬡ for a box and `>_` for
  * the root console. One accent tint for all of them — a hue per project
  * would be a second colour code beside the tab colours. */
@@ -224,6 +235,14 @@ export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
   /** The Hidden fold at the list's end, shut until asked for. */
   const [hiddenOpen, setHiddenOpen] = useState(false);
   const press = useTapHolds();
+  /** The project whose open-tab count shows its running/inactive bubble. */
+  const [countOpen, setCountOpen] = useState<string | null>(null);
+  useEffect(() => {
+    if (countOpen === null) return;
+    const shut = () => setCountOpen(null);
+    document.addEventListener("pointerdown", shut);
+    return () => document.removeEventListener("pointerdown", shut);
+  }, [countOpen]);
   /** Only the agents mode is remembered: the other two differ by a query the
    * reader has to type anyway, and a Projects tab that opened on an empty
    * search box would be a worse landing than the active list. */
@@ -380,7 +399,7 @@ export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
   /** One project row's opener — tile, name and caption, agent counts, open
    *  tabs — the same in every layout. `caption` replaces the scope line (a
    *  box head says how many projects it holds). */
-  const projectCard = (project: ProjectRow, caption?: string) => <button className="card" data-steer-row={project.id} aria-current={project.id === selectedId ? "true" : undefined} {...press(() => open(project.id), () => holdProject(project))}><span className="home-tile" aria-hidden="true">{projectTile(project)}</span><span><strong>{isFavorite(sorting, project.id) && <span className="home-fav-mark" role="img" aria-label={t("mobile.home.favoriteMark")} title={t("mobile.home.favoriteMark")}><StarIcon size="0.85em" /></span>}{project.label}</strong><small>{caption ?? scopeCaption(project)}</small></span><span className="card-trailing"><span className="home-agent-counts">{project.agents && <AgentCounts counts={project.agents} tagged={project.id === firstCounted} />}</span><span className="count" title={t("mobile.home.openTabs", { count: project.live_sessions })} aria-label={t("mobile.home.openTabs", { count: project.live_sessions })}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20h16a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1h-7l-2-3H4a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1Z" /><path d="M3 10h18" /></svg><span>{project.live_sessions}</span></span></span></button>;
+  const projectCard = (project: ProjectRow, caption?: string) => <button className="card" data-steer-row={project.id} aria-current={project.id === selectedId ? "true" : undefined} {...press(() => open(project.id), () => holdProject(project))}><span className="home-tile" aria-hidden="true">{projectTile(project)}</span><span><strong>{isFavorite(sorting, project.id) && <span className="home-fav-mark" role="img" aria-label={t("mobile.home.favoriteMark")} title={t("mobile.home.favoriteMark")}><StarIcon size="0.85em" /></span>}{project.label}</strong><small>{caption ?? scopeCaption(project)}</small></span><span className="card-trailing"><span className="home-agent-counts">{project.agents && <AgentCounts counts={project.agents} tagged={project.id === firstCounted} />}</span><TabCount project={project} open={countOpen === project.id} onToggle={() => setCountOpen((at) => (at === project.id ? null : project.id))} /></span></button>;
   /** One section's rows as an inset group: a row per project — its tile,
    *  name and caption, the agent counts and the open tabs — with the grip in
    *  its own column beside the opener (a press anywhere else opens the
