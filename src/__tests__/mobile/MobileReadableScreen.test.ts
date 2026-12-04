@@ -157,6 +157,27 @@ describe(`${BRAND.display} Mobile readable terminal view`, () => {
     expect(screen.lines.map((line) => line.afterRule ?? false)).toEqual([false, true, true]);
   });
 
+  it("tells a dashed fence from a solid rule", () => {
+    // Claude Code 2.1.337: the dialog's solid top rule, then the command
+    // fenced in dashes with a blank on each side.
+    const screen = readableScreen(plainBuffer([
+      "─".repeat(40),
+      " Bash command",
+      "",
+      "╌".repeat(40),
+      " date +%s > a.txt",
+      "╌".repeat(40),
+      "",
+      " Do you want to proceed?",
+    ]));
+    const read = screen.lines.filter((line) => line.text).map((line) => [line.text, line.afterRule ?? false, line.afterFence ?? false]);
+    expect(read).toEqual([
+      [" Bash command", true, false],
+      [" date +%s > a.txt", true, true],
+      [" Do you want to proceed?", false, false],
+    ]);
+  });
+
   it("leaves a frame edge that is not the row's own, indent and all", () => {
     // OpenCode's full TUI paints a centred dialog over its composer box, so
     // each of the dialog's rows carries the box's `┃` far in from the margin.

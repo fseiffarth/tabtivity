@@ -124,7 +124,7 @@ export interface SelectStep {
   options: SelectOption[];
 }
 
-interface SelectLineLike { text: string; afterRule?: boolean; frameText?: string; edge?: number; spans?: readonly ReadableSpanLike[] }
+interface SelectLineLike { text: string; afterRule?: boolean; afterFence?: boolean; frameText?: string; edge?: number; spans?: readonly ReadableSpanLike[] }
 
 /** How far up from the bottom a dialog may sit. Below it the TUI still draws
  * its footer ("Esc to cancel") and, in Codex, the input box — and at phone
@@ -459,7 +459,8 @@ function readContext(lines: readonly SelectLineLike[], start: number): { questio
   let context = start;
   let question = start;
   let taken = 0;
-  for (let block = 0; block < CONTEXT_BLOCKS && taken < CONTEXT_LINES; block += 1) {
+  let limit = CONTEXT_LINES;
+  for (let block = 0; block < CONTEXT_BLOCKS && taken < limit; block += 1) {
     while (index >= 0 && !lines[index].text.trim()) index -= 1;
     // The spinner is the session's, not the dialog's: nothing above it is.
     if (index >= 0 && sessionRow(lines[index].text)) break;
@@ -484,15 +485,25 @@ function readContext(lines: readonly SelectLineLike[], start: number): { questio
     while (first > 0 && dialogText(lines[first - 1]) && top - first + 1 < DIALOG_LINES) first -= 1;
     // A rule inside the block is the dialog's own fence; one only over its top
     // line is just where the block began.
-    let ruled = false;
+    // A block under a dashed rule is the dialog's fenced command, so the
+    // dialog's block too, however long.
+    let ruled = lines[first].afterFence === true;
     for (let line = first + 1; line <= top; line += 1) if (lines[line].afterRule) ruled = true;
-    const room = ruled ? DIALOG_LINES : CONTEXT_LINES - taken;
+    const room = ruled ? DIALOG_LINES : limit - taken;
     const from = Math.max(first, top - room + 1);
     if (from <= top) {
       context = from;
       taken += top - from + 1;
     }
     index = from - 1;
+    // Claude Code 2.1.337 sets that fence off with blanks, so the fenced
+    // command is a block of its own, and the walk stopped there: the block
+    // above it (the tool, the description) is the same dialog's, so read on.
+    if (from <= top && lines[from].afterFence) {
+      block -= 1;
+      limit = DIALOG_LINES;
+      continue;
+    }
     // Claude Code's tab row over an agent's question is the question's label,
     // not a block of context: what it labels is the agent's message above.
     if (from === top && readQuestionTabs(lines[top].text)) block -= 1;
