@@ -77,7 +77,10 @@ gives its usage.
   Binaries come from the agent install's `.local/share/claude/versions/<v>`.
   `stubbed.py <port> <script.py> <label> <bin> [args]` runs `prompt.py`, `chat_send.py` or
   `model.py` against `stub_anthropic.py` in a scratch HOME (no login, no paid turn); label it
-  `<version>-stub`. `STUB_MODELS=<n>` makes the stub list n models; `VERIFY_CLAUDE_PROMPT` swaps
+  `<version>-stub`. `pins.py <label> <bin> <port> [off]` plants 2.1.337's
+  program-pin flag in a scratch home and plays a first start, a newly
+  installed and a moved program on a tab-shaped PATH, and `accept-program`:
+  what the Bash tool runs and what `storedPrograms` keeps. `STUB_MODELS=<n>` makes the stub list n models; `VERIFY_CLAUDE_PROMPT` swaps
   `prompt.py`'s prompt for a `STUB:CALL` line. An npm tarball also carries the binary:
   `npm pack @anthropic-ai/claude-code-linux-x64@<v>`, `package/claude`.
   `turn_hooks.py <label> <bin> <port> [case…]` needs no login: a scratch
