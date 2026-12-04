@@ -224,8 +224,9 @@ loops against one mirror and one `sync.json`. Now:
   with `Role::Admin`, so admin commands (model pulls, CLI installs) are
   served. P3's gateway assigns roles per account; the gate already exists.
 - **`switch_project_runtime` is split, not reclassified.** It hides and shows
-  OS windows (client) *and* runs the project's name migration, layout save,
-  session load and event (backend). `switch_project_session` is the backend
+  OS windows (client) *and* runs the project's name migration, the
+  `project-runtime-switched` event (the side-panel folder only; tabs restore
+  through `workspace_snapshot`) and the layout save (backend). `switch_project_session` is the backend
   half; the browser shim answers the client command with it.
 
 ## The desktop's Connect mode (P5, plan §7.2)

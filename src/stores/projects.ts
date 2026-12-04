@@ -33,14 +33,9 @@ import {
   ROOT_SCOPE,
   toSavedTabEntry,
   useTabsStore,
-  type SavedLayoutTree,
-  type TabKind,
   type TabLocation,
   type TabEntry,
-  type ViewerState,
 } from "./tabs";
-import { restorableSavedTabs, savedLayoutTreeOf } from "./tabs/savedLayout";
-import type { LocalLaunch } from "./tabs/types";
 import { useRunHostPrefStore } from "./remote/runHostPref";
 import type { AgentPrivacyChange } from "../lib/projects/localModelsOnly";
 import { useTimerStore } from "./timer";
@@ -1048,47 +1043,12 @@ export function logoutRemote(project: ProjectEntry): void {
   dropRemotePool(project.id);
 }
 
+/** What `project-runtime-switched` carries. The tabs are not in it: a scope's
+ *  layout has one restore, `restoreProjectScope` (it also records the
+ *  workspace version the first sync names as its base). */
 interface ProjectRuntimeSwitchedPayload {
   projectId: string | null;
-  tabLayout: Array<{
-    key: string;
-    label: string;
-    cmd: string;
-    cwd: string;
-    kind?: TabKind;
-    sessionId?: string;
-    env?: Record<string, string>;
-    embedPath?: string;
-    embedExec?: string;
-    viewer?: "pdf" | "image" | "markdown" | "text";
-    viewerState?: ViewerState;
-    location?: "local" | "remote";
-    /** A "projectfiles" tab's browsed folder (see TabEntry.folder). */
-    folder?: string;
-    /** A "browser" tab's committed address (see TabEntry.url). */
-    url?: string;
-    /** A restart-resumable custom agent's resume flag (see TabEntry.resumeArgs). */
-    resumeArgs?: string[];
-    /** The stable tmux session name / Sessions-view attach target — carried
-     *  through a switch so `loadFromLayout` REATTACHES rather than forking a
-     *  second remote session (see TabEntry.tmuxSession/tmuxAttach). */
-    tmuxSession?: string;
-    tmuxAttach?: string;
-    /** A relaunchable local-model tab's launch line (see TabEntry.localLaunch),
-     *  re-validated by the backend like the rest of the layout. */
-    localLaunch?: LocalLaunch;
-    /** Host-bound container-exemption marker (see TabEntry.hostBoundUid, #150). */
-    hostBoundUid?: string;
-    /** The "never tmux-wrap this tab" marker (see TabEntry.ephemeral). */
-    ephemeral?: boolean;
-  }>;
-  // Opaque split/group layout tree (camelCased by the backend's serde rename);
-  // absent → restored as a single group.
-  tabGroups: SavedLayoutTree | null;
-  activeTabIndex: number;
-  fileTabs: unknown[];
   sidePanelFolder: string | null;
-  openedWindowIds: string[];
 }
 
 interface ProjectsStore {
@@ -1296,8 +1256,7 @@ export async function restoreProjectScope(project: ProjectEntry): Promise<void> 
   // twice, each with its own freshly minted key, i.e. two PTYs per tab. The
   // switch-driven restore and this startup pass genuinely can overlap: clicking a
   // pill during launch is exactly that. The claim closes the window the in-flight
-  // read leaves open; the synchronous restore in `listenProjectRuntimeSwitched`
-  // needs no claim, since it writes the key before it can yield.
+  // read leaves open.
   if (restoringScopes.has(scope)) return;
   restoringScopes.add(scope);
   try {
@@ -1676,6 +1635,12 @@ export const useProjectsStore = create<ProjectsStore>((set, get) => ({
                 : project.status;
         return status === project.status ? project : { ...project, status };
       });
+      // No status moved (the pill of the project already in front, e.g. to
+      // leave a box): keep the list's identity, so nothing subscribed to it
+      // re-renders for a switch that changed no project.
+      if (nextProjects.every((project, index) => project === state.projects[index])) {
+        nextProjects = state.projects;
+      }
       let toastPath: string | null = null;
       if (id === null) {
         toastPath = state.rootDir ?? "root";
@@ -1705,7 +1670,14 @@ export const useProjectsStore = create<ProjectsStore>((set, get) => ({
         switchGeneration: state.switchGeneration + 1,
       };
     });
-    await invoke<void>("save_projects", { projects: nextProjects });
+    // Move the tabs store in the same turn as `activeId`, so the switch is ONE
+    // commit. Left to CenterPanel's effect alone it was two: a first render with
+    // the new project and the OLD scope (the side panel remounted its file view
+    // against the wrong scope and fetched that scope's tab archive), then the
+    // effect's `setScope` and a second render of everything keyed on the scope.
+    // The outgoing snapshot was taken above, so this cannot leak into it; the
+    // effect still runs (restore, `switchGeneration`) and finds the scope set.
+    useTabsStore.getState().setScope(id ?? ROOT_SCOPE);
     void useTimerStore.getState().setProject(id);
     // Switching TO a remote project does NOT bring it up by default: it surfaces
     // disconnected (local tabs restore and work on the mirror; remote panes are held
@@ -1741,14 +1713,15 @@ export const useProjectsStore = create<ProjectsStore>((set, get) => ({
         // The version this window last saw for the outgoing scope: the switch
         // save goes through the workspace service like the debounced one.
         workspaceVersion,
-        fileTabs: [],
-        sidePanelFolder: previousId ? get().sidePanelFolderByProject[previousId] ?? null : null,
-        activeLayoutMetadata: null,
-        flushSecs: 0.0,
       },
     }).catch((error) => {
       console.warn("switch_project_runtime failed", error);
     });
+    // Last, because nothing above reads it: the backend switch resolves both
+    // projects by id (never by `status`), and awaiting this write first held
+    // the timer, the auto-connect and the whole backend switch behind two
+    // fsyncs. Still awaited, so a caller sees a failed save.
+    await invoke<void>("save_projects", { projects: nextProjects });
   },
 
   reorderProjects: async (fromId, toId) => {
@@ -2387,52 +2360,22 @@ export const useProjectsStore = create<ProjectsStore>((set, get) => ({
 }));
 
 /// Listen for the backend's `project-runtime-switched` event and apply the
-/// restored tab layout + side-panel folder. The switch runs on a backend
-/// worker thread (see `switch_project_runtime`), so its result arrives here
-/// asynchronously rather than as the return value of the invoke in setActive.
+/// stored side-panel folder. The switch runs on a backend worker thread (see
+/// `switch_project_runtime`), so its result arrives here asynchronously rather
+/// than as the return value of the invoke in setActive.
 /// Register once at app startup; returns an unlisten function.
 export function listenProjectRuntimeSwitched(): Promise<() => void> {
   return listen<ProjectRuntimeSwitchedPayload>("project-runtime-switched", (ev) => {
-    const payload = ev.payload;
-    const scopeKey = payload.projectId ?? ROOT_SCOPE;
-    const tabsStore = useTabsStore.getState();
-    // Keep shell/files/network tabs, resumable agent tabs (Claude with a sessionId), and
-    // in-app file-viewer embeds; other agent tabs (and external-app embeds) are
-    // dropped (no session to restore). Through the one shared filter
-    // (`restorableSavedTabs`), so this copy cannot drift from the other restores
-    // again. The saved groups tree self-heals — loadFromLayout drops any tree
-    // key absent from the (filtered) tab list.
-    const restorable = restorableSavedTabs(payload.tabLayout);
+    const { projectId, sidePanelFolder } = ev.payload;
     // The side-panel folder is a stored path, not a listing: restoring it needs
-    // no connection, so it lands before the disconnected-remote return below —
-    // otherwise a remote project opened offline came back at its root.
-    if (payload.projectId && payload.sidePanelFolder !== null) {
-      useProjectsStore.getState().setSidePanelFolder(payload.projectId, payload.sidePanelFolder);
-    }
-    // Mount-free remote: defer restoring a remote project's tabs until its pooled
-    // SSH/SFTP connection is up. Restoring them while disconnected spawns `ssh -tt`
-    // PTYs and SFTP listings that block on the dead pool (the "hang"). The
-    // CenterPanel restore effect — gated on the SSH status reaching "connected" —
-    // performs the restore once the user reconnects via the header lamp.
-    const switchedProject = payload.projectId
-      ? useProjectsStore.getState().projects.find((p) => p.id === payload.projectId) ?? null
-      : null;
-    if (
-      switchedProject?.remote &&
-      useRemoteStatusStore.getState().byProject[payload.projectId ?? ""]?.ssh !== "connected"
-    ) {
-      return;
-    }
-    // Only restore from disk if this scope was never initialized this session.
-    // An existing (possibly empty) entry means the user's in-memory tabs win.
-    if (restorable.length > 0 && !(scopeKey in tabsStore.tabsByScope)) {
-      const project = switchedProject;
-      tabsStore.loadFromLayout(
-        restorable,
-        resolveProjectDirectory(project),
-        scopeKey,
-        savedLayoutTreeOf(payload.tabGroups),
-      );
-    }
+    // no connection. Only for a project this session has no folder for yet: one
+    // it has (browsed here, or restored by an earlier switch) is newer than the
+    // file, and the value just read is never written back to where it came from.
+    if (!projectId || sidePanelFolder === null) return;
+    useProjectsStore.setState((state) =>
+      projectId in state.sidePanelFolderByProject
+        ? state
+        : { sidePanelFolderByProject: { ...state.sidePanelFolderByProject, [projectId]: sidePanelFolder } },
+    );
   });
 }
