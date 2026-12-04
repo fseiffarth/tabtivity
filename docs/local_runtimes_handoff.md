@@ -919,6 +919,82 @@ the cloud.
 
 ## D — install / start / download
 
+**Commits:** `3448c8cf6` Local runtimes D: install, start and download (Phase 4) (+ this section).
+
+**Gate result:** `scripts/gates-job.sh` (second run, after the last edit): brand, whitespace, lint-fe (0 errors), clippy, clippy-dlib, clippy-dmn, build, vitest (1020 files, 10393 tests) all PASS. The gate's `cargo test -p tabtivity -p app-serverd` stopped at one known flaky test (`terminal::host_pty::tests::a_dead_remain_on_exit_pane_stays_open_until_killed`, passes alone); run by hand afterwards: `cargo test -p tabtivity -p app-serverd --no-fail-fast` lib 6880 passed, 23 ignored (bin 144 + 41 + 1 passed); `cargo test -p tabtivity --no-default-features --lib --test server_secrets` 6671 + 1 passed. About 70 of the Rust tests are new (process, install, adapters' pull/delete over the recorded fixtures, `open_lines` over a real loopback socket, exit-teardown source scan and a real process tree). Not run live.
+
+**Contract of the new commands** (`commands/local_runtime.rs`; all refuse on a server first, async over blocking bodies, `Answer<()>` unless noted)
+
+| Command | Class | Answers |
+|---|---|---|
+| `local_runtime_process(id)` | core | `{start: Answer<()>, owned: bool}`; reads the disk (finds the binary) and drops a remembered LM Studio server whose port no longer accepts (`prune_stale`; a process kind forgets itself on exit). `start` unsupported codes: `not_installed`, `no_start` (generic kind), `not_local_address` |
+| `local_runtime_install_offer(kind)` | core | `Answer<{command, shell: "bash"\|"default", version}>`; unsupported: `no_install`, `install_unmeasured`, `needs_homebrew` |
+| `start_local_runtime(id)` | admin | `known` once the runtime answers its identity probe (30 s); unsupported: `not_installed`, `no_start`, `not_local_address`, `already_running` (something this app did not start answers there); errors `local_runtime_start_failed` / `_start_timeout` / `local_runtime_busy` |
+| `stop_local_runtime(id)` | admin | `known`; unsupported `not_started_here` for a runtime this run did not start (never killed); error `local_runtime_stop_failed` (stays recorded) |
+| `pull_runtime_model(ctx, id, model)` | admin | `known` when done; emits `local-runtime-pull-progress` `{id, model, status: starting\|downloading\|done, completed, total}` (thinned to one per 250 ms); errors `local_runtime_invalid_model_ref`, `_pull_failed`, `local_runtime_not_settled`; unsupported `not_router` |
+| `delete_runtime_model(id, model)` | admin | `known`; unsupported `no_delete_api` (LM Studio), `not_removable`, `not_router` |
+
+`list_runtime_models` gained `removable: Answer<string[]>` (ids Delete works on,
+or why the runtime has none). No `MODEL_ARG` rows. `commandClasses.ts`
+regenerated. `generate_handler!` rows added.
+
+**Start argv, verbatim (`process::plan`; port from the saved record, never a default)**
+
+- llama-server: `<llama-server> --models-dir <state_dir>/local-runtimes/<id>/models --host 127.0.0.1 --port <p> -c 32768 -np 1` (router mode; `::1` when the record says `[::1]`). `LD_LIBRARY_PATH=<its folder>` only when the binary is in the app's own install folder (Linux).
+- Lemonade: `<lemond> --port <p> --host 127.0.0.1 --no-broadcast` (cache and config folders at Lemonade's defaults).
+- LM Studio: `<lms> daemon status`, then `lms daemon up` only when it said "not running", then `lms server start --port <p> --bind 127.0.0.1`. No LM Studio settings file is written.
+- Working directory `<state_dir>/local-runtimes/<id>/`; stdin/stdout/stderr null. Only `127.0.0.1`, `localhost`, `::1` without a path prefix are started.
+
+**Binary lookup** (`process::find_binary`): `paths::resolve_executable` (`llama-server`, `lms`, `lemond`), then `<state_dir>/runtimes/llama-server/`, `<state_dir>/runtimes/lemonade/`, and for LM Studio `~/.lmstudio/bin`, `~/.cache/lm-studio/bin`. Nothing guessed.
+
+**Install commands and pins** (`install.rs`; built in the backend, run by `runInstallInTab`)
+
+- llama.cpp, Linux x86-64: pinned `b12952` Vulkan archive, `curl --proto '=https'` into `<state_dir>/runtimes/llama-server/`, `sha256sum -c` (hash of the archive Phase 0 downloaded), then `tar xzf --strip-components=1`. macOS: `brew install llama.cpp` (only offered when `brew` is found, else `needs_homebrew`). Windows: `winget install llama.cpp` (shell `default`). Neither measured.
+- LM Studio, Linux and macOS: `curl -fsSL https://lmstudio.ai/install.sh | bash -s -- --no-modify-path` (the script, read in Phase 0, handles both OSes and installs to `~/.lmstudio`, no profile edit). Windows: none (`install_unmeasured`).
+- Lemonade, Linux x86-64: pinned embeddable `2026.49.0` archive, same checked unpack into `<state_dir>/runtimes/lemonade/`. Anything else: none.
+- Update procedure: `docs/third_party_update_checklist.md` section 2b.
+
+**Owned-process model**
+
+- `process.rs` holds `OWNED: Mutex<Vec<(id, Owned)>>`; `Owned::Process{pid}` (llama-server, Lemonade) or `Owned::LmStudio{lms, daemon}`. Process kinds are `spawn_reaped_then` from the backend (callback drops the entry when the process exits by itself), recorded before the wait, and stopped with `reap_child_subtree(GracefulBlocking(1.5 s))`, which covers the router's per-model children and Lemonade's llama-server child.
+- LM Studio: the entry is the app's memory that it brought the server (and maybe the daemon) up; stop runs `lms server stop` (+ `lms daemon down` only for a daemon it saw down first). Unknown `daemon status` wording counts as "was up", so the daemon is never taken down on a guess. A start whose `lms server start` fails stops again at once.
+- `RunEvent::Exit`: one call, `services::local_runtime::process::shutdown_all()`, right after Ollama's `shutdown_owned_server()`. A test scans `lib.rs` for it in the exit arm and another kills a real process tree through it (unix).
+- One start / stop / download per runtime id at a time (`Busy` claim, error `local_runtime_busy`); Stop is refused while a download of that runtime runs.
+
+**What the owner gate sees**
+
+- llama-server and Lemonade: the spawned pid is passed as `trusted_pids` through `RuntimeRecord::target()` (the only place a target is built for a saved runtime; `target_of` stays pid-less for the Add dialog's probe). Lemonade's extra listeners (the WebSocket port 9000 and the child llama-server on 8001) are other ports and never dialled, so the gate does not judge them.
+- LM Studio: no pid is known (`llmster` daemonizes), so the gate gets none; `llmster` descends from this process through `lms`, which the gate's namespace test accepts without a trusted pid. Not measured live.
+
+**Choices where the plan left room**
+
+- No cancel for downloads (none of the three cancel routes was measured); a download is bounded (6 h of polls, 180 s of silence on llama-server's stream) and one per runtime. Flagged below.
+- A runtime's output is not kept (stdio null, like Ollama's `serve`); an early exit says "ended right after it started" without the cause.
+- llama.cpp's own cache (`~/.cache/llama.cpp`) and LM Studio's/Lemonade's own model folders stay where the runtime puts them: only `--models-dir` (empty, under the state dir) is ours.
+- Delete is per row from `ModelList.removable`: llama.cpp cache models only, Lemonade hub models only; a disabled button carries the reason, a runtime with no delete shows none and says so once.
+- The install command text lives in the backend (`local_runtime_install_offer`), because the unpack folder is the backend's state dir; the renderer passes only a kind.
+
+**Gotchas for the next step**
+
+- `RuntimeRecord::runtime()` now builds its target with the owned pid: use it (not `runtime_of`) for a saved id, as before.
+- `native::Pace` / `Settle.idle` make polling tests instant; the fixtures `models_sse_pull.txt` is the recording cut at 6 KB, its last line is partial and the end event is synthetic in the test.
+- Phase 0 fixtures copied this step (no home paths): llama-server pull/delete/sse, LM Studio download job, Lemonade pull/downloads/delete/models_after_pull.
+
+**Flagged for the user**
+
+- Install commands for macOS/Windows llama.cpp and the LM Studio script on macOS were not run; the Linux archives' hashes are those of the files Phase 0 downloaded, never re-downloaded here.
+- `winget install llama.cpp` and `brew install llama.cpp` are the upstream-documented names, unverified.
+- No download cancel (see above).
+- Nothing in this step was run live (no runtime started, nothing installed, no app window).
+
+**Click-through (after the dev build has this commit)**
+
+1. Models view, a saved llama.cpp tab pointing at `127.0.0.1:<free port>` with nothing running: the Process row offers Start (or "llama-server is not installed" with an Install button that opens a tab running the checked unpack). Press Start: the lamp turns green, the row says "Started by this app". Press Stop: back to Not running.
+2. Start it again and quit the app: `ps` shows no `llama-server` (and its child per loaded model) left.
+3. Start a runtime from a terminal yourself, open its tab: Process says it was not started by this app and offers no Stop.
+4. Download a small model (`ggml-org/tinygemma3-GGUF` on llama.cpp): the bar moves, the model lists when done. Delete it from its row (the models-folder model's Delete stays disabled).
+5. LM Studio tab: Start brings up the daemon and server (`lms daemon status` / `lms server status` agree), Stop takes the server down; a daemon you already had is left up.
+
 ## E — phone
 
 ## Final review
