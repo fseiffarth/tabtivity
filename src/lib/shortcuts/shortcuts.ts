@@ -1250,6 +1250,15 @@ export const STEERING_KEYS: SteeringKeyDef[] = [
   { actions: ["left", "right"], pair: true, labelKey: "steering.scrollDocument.label", descKey: "steering.scrollDocument.desc", levels: ["scroll"], when: "inDocument", group: "move" },
   { actions: ["down"], labelKey: "steering.scrollEnd.label", descKey: "steering.scrollEnd.desc", levels: ["scroll"], when: "inDocument", group: "move" },
   { actions: ["up"], labelKey: "steering.scrollOutDocument.label", descKey: "steering.scrollOutDocument.desc", levels: ["scroll"], when: "inDocument", group: "move" },
+  // Inside the Reader's Files view (`when: "inFiles"`, levels ["scroll"]); the
+  // Files step fills this block.
+  // -- inside Files: begin
+  { actions: ["up", "down"], pair: true, labelKey: "steering.readerFiles.walk.label", descKey: "steering.readerFiles.walk.desc", levels: ["scroll"], when: "inFiles", group: "move" },
+  { actions: ["up", "down"], pair: true, shift: true, labelKey: "steering.readerFiles.section.label", descKey: "steering.readerFiles.section.desc", levels: ["scroll"], when: "inFiles", group: "move" },
+  { actions: ["left", "right"], pair: true, labelKey: "steering.readerFiles.scroll.label", descKey: "steering.readerFiles.scroll.desc", levels: ["scroll"], when: "inFiles", group: "move" },
+  { actions: ["viewOpen"], labelKey: "steering.readerFiles.open.label", descKey: "steering.readerFiles.open.desc", levels: ["scroll"], when: "inFiles", group: "act" },
+  { actions: ["viewOpenAlt"], labelKey: "steering.readerFiles.show.label", descKey: "steering.readerFiles.show.desc", levels: ["scroll"], when: "inFiles", group: "act" },
+  // -- inside Files: end
   // Inside the Reader's Diffs view (`when: "inChanges"`, levels ["scroll"]); the
   // Diffs step fills this block, its keys come from the `inside` bindings.
   // -- inside Diffs: begin
@@ -1263,15 +1272,6 @@ export const STEERING_KEYS: SteeringKeyDef[] = [
   { actions: ["viewOpenAlt"], labelKey: "steering.changes.openDiff.label", descKey: "steering.changes.openDiff.desc", levels: ["scroll"], when: "inChanges", group: "act" },
   { actions: ["viewNote"], labelKey: "steering.changes.note.label", descKey: "steering.changes.note.desc", levels: ["scroll"], when: "inChanges", group: "act" },
   // -- inside Diffs: end
-  // Inside the Reader's Files view (`when: "inFiles"`, levels ["scroll"]); the
-  // Files step fills this block.
-  // -- inside Files: begin
-  { actions: ["up", "down"], pair: true, labelKey: "steering.readerFiles.walk.label", descKey: "steering.readerFiles.walk.desc", levels: ["scroll"], when: "inFiles", group: "move" },
-  { actions: ["up", "down"], pair: true, shift: true, labelKey: "steering.readerFiles.section.label", descKey: "steering.readerFiles.section.desc", levels: ["scroll"], when: "inFiles", group: "move" },
-  { actions: ["left", "right"], pair: true, labelKey: "steering.readerFiles.scroll.label", descKey: "steering.readerFiles.scroll.desc", levels: ["scroll"], when: "inFiles", group: "move" },
-  { actions: ["viewOpen"], labelKey: "steering.readerFiles.open.label", descKey: "steering.readerFiles.open.desc", levels: ["scroll"], when: "inFiles", group: "act" },
-  { actions: ["viewOpenAlt"], labelKey: "steering.readerFiles.show.label", descKey: "steering.readerFiles.show.desc", levels: ["scroll"], when: "inFiles", group: "act" },
-  // -- inside Files: end
   // The region cursor (side panel, header apps, + menu, settings, the top bar,
   // any dialog or menu on top).
   { actions: ["up", "down"], pair: true, labelKey: "steering.move.label", descKey: "steering.move.desc", levels: ["region"], when: "walkRegion", group: "move" },

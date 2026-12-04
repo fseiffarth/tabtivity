@@ -2603,8 +2603,8 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
   // visible; the target reads the latest render through a ref.
   const readerViewNow: ReaderViewId = !readerOn ? "terminal" : changesOn ? "changes" : filesOn ? "files" : "chat";
   const readerViewsOffered: ReaderViewId[] = ["chat"];
-  if (changesOffered(readerAgent) && !readerOnHost && (changesOn || changesKnown)) readerViewsOffered.push("changes");
   if (readerTopBar && (filesOn || filesKnown)) readerViewsOffered.push("files");
+  if (changesOffered(readerAgent) && !readerOnHost && (changesOn || changesKnown)) readerViewsOffered.push("changes");
   if (readerTopBar) readerViewsOffered.push("terminal");
   /** Put the keys where `view` takes them: the chat's text box, a panel's own
    * root, else the terminal. */
