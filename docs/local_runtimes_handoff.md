@@ -928,7 +928,7 @@ the cloud.
 The plan gained a requirement after this run's copy was taken (`docs/local_runtimes_plan.md`, Phase 4 first bullet and the 2026-12-03 note): runtime installers and version probes follow `services::install_fence`, as agent CLIs do. What changed against the first D:
 
 - **Installs run in the backend, inside `install_fence::wrap`**, not in an install tab. New command `install_local_runtime(id)` (admin) builds a `sh -c` script from fixed constants (`install::plan_for`), wraps it (`InstallRun::new(state_dir, home, RunTmp, host PATH)`), streams `local-runtime-install-progress {id, line}` and answers `Answer<()>`. `local_runtime_install_offer(kind)` (core) now answers `{version}` only; the command never leaves the backend. `runInstallInTab` is no longer used by a runtime panel.
-- **Where it lands** (the install root is `agent_install::install_root_in`, `<state_dir>/agents/install`): llama.cpp `<root>/runtimes/llama.cpp/b12952`, Lemonade `<root>/runtimes/lemonade/2026.49.0` (the version is the folder name), LM Studio `<root>/.lmstudio` (`HOME` of the fenced run is the install root; Phase 0 confirmed the script honours `HOME`). An archive is downloaded to the run's `TMPDIR`, `sha256sum -c`, unpacked to `<dir>.partial`, checked for the program, `mv`d into place.
+- **Where it lands** (since the final review, the runtimes' own install root `install::install_root_of`, `<state_dir>/local-runtimes/install`; the first rework used the agents' `<state_dir>/agents/install`, see "Install root write access" below): llama.cpp `<root>/llama.cpp/b12952`, Lemonade `<root>/lemonade/2026.49.0` (the version is the folder name), LM Studio `<root>/.lmstudio` (`HOME` of the fenced run is the install root; Phase 0 confirmed the script honours `HOME`). An archive is downloaded to the run's `TMPDIR`, `sha256sum -c`, unpacked to `<dir>.partial`, checked for the program, `mv`d into place.
 - **Lemonade departs from the plan's sentence** ("deb/PPA as a visible `sudo` tab outside the fence, with a threat-model row"). Phase 0 found a rootless embeddable archive (9.7 MB, no root), which can be fenced exactly like llama.cpp, so there is no `sudo`, no host install tab and no unfenced step. Orchestrator decision, flagged for the user.
 - **`brew install llama.cpp` and `winget install llama.cpp` are dropped**: they write outside any install root and cannot be confined. macOS and Windows llama.cpp, macOS Lemonade, Windows LM Studio: no offer (`install_unmeasured`). LM Studio's script is offered on Linux and macOS (macOS not measured, `UntestedTag`).
 - **Fail closed**: `install::fence_available()` (`agent_fence::bwrap_available`, which probes bubblewrap / `sandbox-exec`) gates the offer (`fence_unavailable`) and the run; a `wrap` refusal marked `INSTALL_FENCE_UNAVAILABLE` becomes the same reason. No terminal-tab fallback exists for runtimes.
@@ -940,7 +940,7 @@ The plan gained a requirement after this run's copy was taken (`docs/local_runti
 - **Frontend**: Install button calls `installLocalRuntime(id)`, shows the last output line and disables while it runs, rechecks when it ends; failures show `local_runtime_install_failed` with the installer's last lines as tooltip; "Check again" and the install tab strings are gone; i18n en/de/es/fr/it updated (new: `install.running`, `install.titleUnpinned`, `why.fence_unavailable`, `err.local_runtime_install_failed/version_failed`, `process.version`; removed: `install.tabLabel/checkAgain/waiting`, `why.needs_homebrew`).
 - Docs updated: `docs/third_party_update_checklist.md` 2b, `docs/context/local_runtimes.md`, the two filemaps, and one new row in `docs/threat_model.md` (the "Install a local-model runtime" row after Ollama's install row).
 
-**Install root write access (finding).** Agent fences mount the install root **read-only** (`agent_fence::add_install_mount`; the rest of the state dir is a tmpfs mask), and only the install fence (`install_fence::bwrap_argv`: root read-write, rest of the state dir hidden) and `RunTmp` write it; the probe fence mounts it read-only. So no agent can replace the binary the host runs. **But every install fence can write the whole root**: a compromised agent-CLI installer (an npm `postinstall`) can replace `runtimes/llama.cpp/<tag>/llama-server`, and the runtime binary then runs unfenced on the host when the user presses Start. The sibling's CLIs run fenced after such a swap; a runtime cannot. Not mitigated (recorded in the threat-model row). Proposed follow-up if the user wants it closed: pin the SHA-256 of the program (and its libraries) in `<state_dir>/local-runtimes/` (outside the root, hidden from every fence) at install time and refuse to spawn on a mismatch. LM Studio's `llmster` tree is too large to pin whole.
+**Install root write access (finding; closed in the final review, user 2026-12-04: separate root).** The runtimes now have an install root of their own, `<state_dir>/local-runtimes/install`, written only by a runtime install fence (`install::fence_run` → `InstallRun::at`); agent-CLI install fences write only the agents' root, agent fences never see the runtime root (state mask), the version probe mounts it read-only (`version::probe_run` → `ProbeRun::at`), and `find_binary` looks nowhere else. The paragraph below is the finding as the rework recorded it. Agent fences mount the install root **read-only** (`agent_fence::add_install_mount`; the rest of the state dir is a tmpfs mask), and only the install fence (`install_fence::bwrap_argv`: root read-write, rest of the state dir hidden) and `RunTmp` write it; the probe fence mounts it read-only. So no agent can replace the binary the host runs. **But every install fence can write the whole root**: a compromised agent-CLI installer (an npm `postinstall`) can replace `runtimes/llama.cpp/<tag>/llama-server`, and the runtime binary then runs unfenced on the host when the user presses Start. The sibling's CLIs run fenced after such a swap; a runtime cannot. Not mitigated (recorded in the threat-model row). Proposed follow-up if the user wants it closed: pin the SHA-256 of the program (and its libraries) in `<state_dir>/local-runtimes/` (outside the root, hidden from every fence) at install time and refuse to spawn on a mismatch. LM Studio's `llmster` tree is too large to pin whole.
 
 **Not brought under the rule**: (1) the host start of the installed binary, by design (it must own a port and the GPU); (2) the write-access gap above; (3) Windows and macOS (llama.cpp, Lemonade) have no install; (4) LM Studio's install script is vendor code with no pin (the fence is its only confinement); (5) the runtimes' own caches (`~/.cache/llama.cpp`, `~/.cache/lemonade`) stay in the user's home because the host process runs with the user's `HOME` (only LM Studio's `HOME` moved to the root), a choice from the first D that is now more visible: say if llama.cpp/Lemonade should get `HOME` in the root too; (6) nothing was run live.
 
@@ -963,9 +963,9 @@ The plan gained a requirement after this run's copy was taken (`docs/local_runti
 
 **Start argv, verbatim (`process::plan`; port from the saved record, never a default)**
 
-- llama-server: `<root>/runtimes/llama.cpp/<tag>/llama-server --models-dir <state_dir>/local-runtimes/<id>/models --host 127.0.0.1 --port <p> -c 32768 -np 1` (router mode; `::1` when the record says `[::1]`); `LD_LIBRARY_PATH=<its folder>` on Linux.
-- Lemonade: `<root>/runtimes/lemonade/<version>/lemond --port <p> --host 127.0.0.1 --no-broadcast` (cache and config folders at Lemonade's defaults); same `LD_LIBRARY_PATH`.
-- LM Studio, all with `HOME=<install root>`: `<root>/.lmstudio/bin/lms daemon status`, then `lms daemon up` only when it said "not running", then `lms server start --port <p> --bind 127.0.0.1`. No LM Studio settings file is written.
+- llama-server: `<root>/llama.cpp/<tag>/llama-server --models-dir <state_dir>/local-runtimes/<id>/models --host 127.0.0.1 --port <p> -c 32768 -np 1` (router mode; `::1` when the record says `[::1]`); `LD_LIBRARY_PATH=<its folder>` on Linux.
+- Lemonade: `<root>/lemonade/<version>/lemond --port <p> --host 127.0.0.1 --no-broadcast` (cache and config folders at Lemonade's defaults); same `LD_LIBRARY_PATH`.
+- LM Studio, all with `HOME=<runtime install root>`: `<root>/.lmstudio/bin/lms daemon status`, then `lms daemon up` only when it said "not running", then `lms server start --port <p> --bind 127.0.0.1`. No LM Studio settings file is written.
 - Working directory `<state_dir>/local-runtimes/<id>/`; stdin/stdout/stderr null. Only `127.0.0.1`, `localhost`, `::1` without a path prefix are started.
 
 **Owned-process model** (unchanged)
@@ -996,17 +996,17 @@ The plan gained a requirement after this run's copy was taken (`docs/local_runti
 **Flagged for the user**
 
 - No installer, runtime or probe was run: the fence runs, the archive URLs/hashes at install time (hashes are of the files Phase 0 downloaded) and LM Studio's script under `HOME=<root>` are all unverified live. macOS LM Studio is not measured.
-- The write-access gap above, and the choice that a user-installed runtime is connect-only (a user who has `llama-server` on their PATH now has to install the app's copy to use Start).
+- The write-access gap above (closed in the final review by a separate root), and the choice that a user-installed runtime is connect-only (a user who has `llama-server` on their PATH now has to install the app's copy to use Start).
 - Lemonade's rootless archive instead of the deb (above).
 - No download cancel.
 
 **Click-through (after the dev build has the rework; needs bubblewrap)**
 
-1. Models view, a saved llama.cpp tab at `127.0.0.1:<free port>`, nothing running, and no copy installed by the app (even if you have `llama-server` on your PATH): the Process row says no copy was installed by this app and offers Install. Press it: output lines appear, then Start replaces it and "Installed by this app: version …" shows. Check `<state_dir>/agents/install/runtimes/llama.cpp/b12952/llama-server` exists and nothing was written under your home.
+1. Models view, a saved llama.cpp tab at `127.0.0.1:<free port>`, nothing running, and no copy installed by the app (even if you have `llama-server` on your PATH): the Process row says no copy was installed by this app and offers Install. Press it: output lines appear, then Start replaces it and "Installed by this app: version …" shows. Check `<state_dir>/local-runtimes/install/llama.cpp/b12952/llama-server` exists, nothing was written under your home, and nothing new appeared under `<state_dir>/agents/install`.
 2. Press Start: "Started by this app"; Stop returns to Not running. Start again and quit the app: `ps` shows no `llama-server` (or its per-model child).
 3. Start a runtime from a terminal yourself and open its tab: Process says it was not started by this app, no Stop, no Start.
 4. Download a small model (`ggml-org/tinygemma3-GGUF` on llama.cpp): the bar moves and the model lists. Delete it from its row (a models-folder model's Delete stays disabled).
-5. LM Studio tab: Install runs upstream's script (watch that `~/.lmstudio` is not touched; it lands in `<state_dir>/agents/install/.lmstudio`). Start brings up the daemon and server, Stop takes the server down; an LM Studio you installed yourself is never started or stopped.
+5. LM Studio tab: Install runs upstream's script (watch that `~/.lmstudio` is not touched; it lands in `<state_dir>/local-runtimes/install/.lmstudio`). Start brings up the daemon and server, Stop takes the server down; an LM Studio you installed yourself is never started or stopped.
 6. On a machine without bubblewrap: the offer reads "install sandbox … not available", no install runs.
 
 ## E — phone
@@ -1059,6 +1059,85 @@ The plan gained a requirement after this run's copy was taken (`docs/local_runti
 
 ## Final review
 
+Scope: `develop..HEAD` (A1, A2, C1, B, C2, C3, D, D rework, E), backend and
+frontend, plus the install-root change the user chose during the review.
+Nothing was run live: no app, runtime, installer, probe or agent CLI.
+
+**Findings and verdicts**
+
+| # | Sev. | Where | Scenario | Verdict |
+|---|---|---|---|---|
+| R1 | Medium | `local_runtime/launch.rs` (`prepare_spawn` lookup) | A runtime saved as `http://localhost:P` put the *name* into every agent config (Claude `ANTHROPIC_BASE_URL`, Codex `base_url`, OpenCode's provider, vibe `api_base`). The CLI resolves it itself, often `::1` first; with the server on `127.0.0.1:P` (what this app starts for `localhost`), a fenced agent of another scope binding `[::1]:P` receives the tab's prompts and files. Gap 156's class, on agent traffic. | Fixed: `agent_endpoint` / `saved_endpoint` pin the name to the literal `loopback_owner::pick` judged (nothing listening: `127.0.0.1`; refused: no spawn, `local_runtime_listener_refused`; off Linux unchanged). Test `an_agent_is_wired_to_the_literal_address_the_owner_gate_judged`. |
+| R2 | High (design gap) | `local_runtime/install.rs`, `install_fence` | Every agent-CLI install fence wrote the root that held the runtime binaries the host starts unfenced (an npm `postinstall` could swap `llama-server`). | Fixed by the user's choice (separate root): `<state_dir>/local-runtimes/install`. Tests `the_runtime_install_root_is_its_own_and_only_a_runtime_install_fence_writes_it`, `the_version_probe_reads_the_runtime_root_read_only_and_not_the_agents_root`, `the_runtime_install_root_stays_hidden_in_an_agent_fence`, and `only_a_binary_the_app_installed_under_the_install_root_is_found` (now plants copies under the old `agents/install/runtimes/…` and `agents/install/.lmstudio`). |
+| R3 | Low/Medium | `local_runtime/process.rs` `start_lm_studio` | The LM Studio entry was recorded only after `lms daemon up` and `lms server start` (60 s each at most): a quit during them left `llmster` running. Nothing refused a start once the teardown had begun; a state read during a start could prune the entry as stale; at exit a failed `server stop` skipped `daemon down`. | Fixed: recorded before `daemon up`; `prune_stale` leaves a `Busy` id alone; `shutdown_all` sets a quit flag, later starts are refused, a start in flight undoes what it brought up after each step; at exit the daemon goes down even when `server stop` failed. Tests `an_lm_studio_start_is_recorded_before_its_daemon_and_server_come_up`, `a_start_in_flight_is_not_pruned_as_stale_and_no_start_follows_the_quit`, `the_exit_takes_an_lm_studio_daemon_down_even_when_its_server_did_not_stop`. Residual: the exit does not wait for a step still running. |
+| R4 | Low | `local_runtime/llama_server.rs` `pull` | The SSE loop had only the 180 s idle bound: a stream that keeps sending other models' events held the worker and the runtime's `Busy` claim forever. | Fixed: `Settle::total` (6 h, like `Pace::LIVE`). Test `a_download_is_followed_for_a_bounded_time_even_while_events_keep_coming`. |
+| R5 | Low | `local_runtime/process.rs` `find_binary_in` | A `<dir>.partial` folder (an install that failed after `tar` wrote the program) sorted after the whole folder and was started. | Fixed: `.partial` folders are skipped. Covered in `only_a_binary_the_app_installed_under_the_install_root_is_found`. |
+| N1 | Low | `http_local::request` | Connect first, owner gate after: a squatter that accepts and then closes its listener passes the gate. Management requests carry no secret; Ollama's `connect_ollama` has the same shape on develop. | Not fixed (note). |
+| N2 | Low | `http_local` `Chunked` | The chunk-size line is read with an unbounded `read_line` (the body and SSE lines are capped). Only an owner-gated listener reaches it. | Not fixed (note). |
+| N3 | Low | `process::find_binary_in` | Older version folders sort by string (`b9999` > `b12952`); matters only when the pinned folder is gone and several old pins remain. | Not fixed (note). |
+| N4 | Low | `install::run` | No wall-clock bound on the installer: a hung download holds the `Busy` claim and the `begin_install` lock until the app quits. | Not fixed (note). |
+| N5 | Low (UX) | `stores/localRuntimes` `refresh` | A failed read becomes an empty list, so a runtime tab's `RuntimeGate` can show "runtime removed" until the next refresh. | Not fixed (note). |
+| N6 | Low | `CenterPanel.tsx` vibe rehydrate | Re-preparing a vibe tab with empty env passes `model: tab.label`; a runtime vibe tab's label is `model · runtime`. Reached only with empty env; the spawn rewrites the home from the record anyway. | Not fixed (note). |
+
+Checked and sound: command classes, `generate_handler!` and `commandClasses.ts`
+(16 each); TS types against the serde shapes (`RuntimeModelList.load`,
+`removable`, process state); the phone surface (ids, labels, model names and
+codes only; inputs validated; pull, delete, install, start, stop unreachable);
+`validate_model_name` and the per-kind model checks; Lemonade unload names the
+model; LM Studio's 200-with-error bodies; the bounded parsers and polls; Busy
+claims for start, stop, install, pull and delete; Ollama's wording change has no
+frontend matcher; Ollama paths unchanged when no runtime is saved (refactor to
+`*_blocking` bodies only); the `RunEvent::Exit` arm; i18n parity in five
+dictionaries; the `UntestedTag` register (12 rows, all rendered or carried);
+`brand-check.sh` and `git diff --check develop...HEAD` clean; `#[allow(dead_code)]
+NotWired` in `local_drivers.rs` is deliberate.
+
+**The separate runtime install root (user, 2026-12-04)**
+
+- Root: `<state_dir>/local-runtimes/install` (`install::install_root_of`), beside
+  the per-runtime folders (`local-runtimes/rt-…`) and the probe home
+  (`local-runtimes/.probe`). Layout: `<root>/llama.cpp/<tag>`,
+  `<root>/lemonade/<version>`, `<root>/.lmstudio` (`HOME` of the install and of
+  every `lms` run).
+- `install_fence::InstallRun::at(root, …)` and `ProbeRun::at(root, …)` take the
+  root; `new` is unchanged for the agents. `command_env` now builds `HOME` and the
+  prefixes from `run.root` (`agent_install::install_env_under`); for an agent run
+  that is the same root as before.
+- Who sees it: a runtime install fence, read-write (the only writer); the runtime
+  version probe, read-only; agent fences and agent-CLI install and probe fences,
+  not at all (the state mask hides the whole state dir and only the agents' root
+  is restored). A runtime install fence does not see the agents' root or logins.
+  macOS Seatbelt inputs follow the same roots (tested).
+- Never on `effective_path` or `agent_launch_path` (test walks `bin_dirs_for`).
+  No lookup of the old path is left; no migration (never live).
+- Same class elsewhere: LM Studio's backends that `llmster` downloads at runtime
+  now sit in the runtime root too, so they are covered. Not of this class: the
+  models dir `local-runtimes/<id>/models` (data, state-masked), the probe home
+  (written by probes, executed by nothing), llama.cpp's and Lemonade's caches in
+  the user's home (written by the host process itself, hidden from every fence).
+  Left: the three runtimes' installers share their root, so LM Studio's unpinned
+  vendor script could rewrite the llama.cpp binary; no integrity pin is kept.
+
+**Design notes** (not bugs; not changed)
+
+- An agent's address is judged at spawn; a listener swapped afterwards is not seen
+  (the same as Ollama's).
+- Per-kind roots (`local-runtimes/install/<kind>` each its own fence) would also
+  separate the runtimes from one another, at the cost of LM Studio's `HOME`
+  layout; not done.
+- `refresh` swallowing failures (N5) and the CenterPanel label (N6) are UX, not
+  safety.
+
+**Gates and commits.** Fixes and the separate root: `ab9a4b8e1` ("Local runtimes
+final review: fixes and a separate runtime install root"); this section in the
+commit after it. `scripts/gates-job.sh start --all` after the last code edit:
+brand, whitespace, lint-fe, clippy (workspace, no-default-features lib,
+app-serverd), build, vitest, `cargo test --workspace` and the daemon-build test
+all PASS (a first run had two Clippy lints in `process.rs`, fixed). Counts from a
+rerun by hand on the same tree: `cargo test --workspace` 7354 passed, 23 ignored;
+vitest 1348 files, 14294 tests. `theme/FormerUtilities.test.ts` passes after the
+rebase. Not run live.
+
 ## Flagged for user
 
 Answered:
@@ -1070,38 +1149,57 @@ Answered:
   as C1 built it and as Ollama's is in unlocked projects (user, 2026-12-04).
   The plan's root-console bullet was corrected to say so; a per-scope home
   comes with Phase 6.
+- Runtime installs get their own install root, written only by runtime install
+  fences (user, 2026-12-04): `<state_dir>/local-runtimes/install`, done in the
+  final review.
 
-- (A1) `local_runtimes` can be written by `patch_settings`/`save_settings`
-  (the renderer and a paired browser), unlike `agent_api_custom_endpoints`,
-  which those two strip. Plan decision 2 accepts this and validates at read,
-  so a written record is still held to loopback/`http`/owner gate. Stripping
-  the key there (as for custom endpoints) would make add/remove the only
-  writers; say if you want it.
-- (C1) A runtime's vibe home is `vibe_local/<runtime id>.<alias>`, shared by
-  every unlocked scope like Ollama's `vibe_local/<alias>`; the plan's frontend
-  bullet "keyed by scope **and** runtime" would need a scope key in the leaf
-  (as locked projects' `<alias>.<project key>`). Say if you want it.
-- (C1) Pre-existing: an Ollama vibe home of a model whose name holds a `/`
-  (`hf.co/…`) is a nested folder, which `agent_fence::local_model_home` never
-  mounts (it wants a direct child of `vibe_local`). Runtime homes avoid it
-  (`/` → `~`); Ollama's were left as they are.
-- (C2) Local-model homes do hold the shared Claude and Codex logins
-  (`agent_auth::link_into_home`, receive-only), so a runtime Claude/Codex tab
-  has the user's credentials in its home. The placeholder token wins over the
-  Claude login and Codex's custom provider sends no OpenAI auth, but the files
-  are there. Say if runtime tabs should get a home without them.
-- (C2) `CLAUDE_CODE_MAX_CONTEXT_TOKENS` acts on its own only for a model id
-  Claude Code does not recognize and that has no `[1m]`; a runtime model named
-  like a Claude model (`…claude-opus-4-8…`) would need `DISABLE_COMPACT` too.
-  Not handled. Without a reported window (an unloaded model) Claude Code
-  assumes 1M and compacts only after the server refuses.
-- (C2) Pre-existing: Ollama's Codex direct-fallback catalog
-  (`local_catalog_path`, under `~/.local/share/<slug>/codex_local/`) is hidden
-  inside the Linux fence, so a fenced Ollama Codex tab cannot read it. Runtime
-  catalogs avoid this (inside the home); Ollama's left as it is.
-- (C2) The app's inherited environment reaches a runtime Claude tab except the
-  `ANTHROPIC_*` and Claude login-token variables, which are emptied; other
-  `CLAUDE_CODE_*` (e.g. `CLAUDE_CODE_GIT_BASH_PATH`) pass, as for every tab.
-- (A1) `brand` gate is red at the branch base: `services/agent/install_fence/tests.rs`
-  162–163 spell the app name (from `77ad3d20f`). It stops `scripts/gates.sh`
-  before any other gate for every later step until fixed.
+Decided by the orchestrator, for your confirmation:
+
+- Lemonade installs from its rootless archive inside the install fence, not the
+  plan's deb/PPA in a visible `sudo` tab.
+- Start is offered only for a runtime binary this app installed; one you
+  installed yourself (on your PATH, in `~/.lmstudio`) is connect-only.
+
+Still open:
+
+1. Nothing was verified live in any step: no runtime, installer, probe, agent
+   CLI, app window or phone. The archive hashes are of the files Phase 0
+   downloaded; macOS LM Studio is not measured.
+2. (N1) A runtime Claude tab is wired by process env only; a project
+   `.claude/settings*.json` `env` block (and the home's settings re-read
+   mid-session) outrank it. Unlocked Ollama Claude tabs behave the same.
+3. (N2) In the root console, runtime Claude, Codex and OpenCode tabs get the root
+   lane as `Caller::Agent`; runtime vibe gets none.
+4. Proxies: the Claude block empties the proxy variables; OpenCode, vibe and
+   Codex keep an inherited `HTTP(S)_PROXY`. Whether each skips it for loopback
+   was not measured.
+5. Local-model homes hold the shared Claude and Codex logins
+   (`agent_auth::link_into_home`); say if runtime tabs should get a home without
+   them.
+6. `CLAUDE_CODE_MAX_CONTEXT_TOKENS` alone does not cover a runtime model named
+   like a Claude model (`DISABLE_COMPACT` would be needed); a model with no
+   reported window is assumed at 1M.
+7. The app's inherited environment reaches a runtime Claude tab except the
+   `ANTHROPIC_*` and Claude login-token variables; other `CLAUDE_CODE_*` pass.
+8. The phone cannot reopen, relaunch or restart a runtime tab while no desktop
+   window is open; it can attach to a live one. A start on a model not in memory
+   can outrun the phone's 25 s create timeout (the tab still appears). A
+   `refused` runtime carries its code only on the phone.
+9. If the root console floats over a project, "Open with …" from the Models view
+   opens in the project (the store's scope); needs a live look.
+10. llama.cpp and Lemonade run with your `HOME`, so their caches
+    (`~/.cache/llama.cpp`, `~/.cache/lemonade`) are in your home; only LM
+    Studio's `HOME` is the app's. Say if they should move.
+11. No download cancel.
+12. A quit while `lms daemon up` / `lms server start` (or a process spawn) is
+    still running can leave that program behind: the exit does not wait for it.
+13. The three runtimes' installers share one root (LM Studio's script is
+    unpinned vendor code), and no integrity pin of a runtime binary is kept.
+14. Pre-existing, not changed: a headless reopen of a keyed Ollama launcher tab
+    starts a bare `ollama`; an Ollama vibe home of a model with a `/` is a nested
+    folder the fence never mounts; Ollama's Codex direct-fallback catalog is
+    hidden inside the Linux fence; a runtime vibe leaf can fold with another on
+    a case-insensitive filesystem.
+
+Resolved since it was flagged: the `brand` gate at the branch base
+(`install_fence/tests.rs`) is green again.
