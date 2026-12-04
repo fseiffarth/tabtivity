@@ -1,0 +1,33 @@
+data: {"model":"ggml-org/tinygemma3-GGUF","event":"model_status","data":{"status":"downloading"}}
+
+data: {"model":"ggml-org/tinygemma3-GGUF","event":"download_progress","data":{"progress":{"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/mmproj-tinygemma3.gguf":{"done":0,"total":0}}}}
+
+data: {"model":"ggml-org/tinygemma3-GGUF","event":"download_progress","data":{"progress":{"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/mmproj-tinygemma3.gguf":{"done":0,"total":0},"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/tinygemma3-Q8_0.gguf":{"done":0,"total":0}}}}
+
+data: {"model":"ggml-org/tinygemma3-GGUF","event":"download_progress","data":{"progress":{"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/mmproj-tinygemma3.gguf":{"done":0,"total":0},"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/tinygemma3-Q8_0.gguf":{"done":0,"total":47227552}}}}
+
+data: {"model":"ggml-org/tinygemma3-GGUF","event":"download_progress","data":{"progress":{"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/mmproj-tinygemma3.gguf":{"done":0,"total":1039072},"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/tinygemma3-Q8_0.gguf":{"done":0,"total":47227552}}}}
+
+data: {"model":"ggml-org/tinygemma3-GGUF","event":"download_progress","data":{"progress":{"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/mmproj-tinygemma3.gguf":{"done":0,"total":1039072},"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/tinygemma3-Q8_0.gguf":{"done":48634,"total":47227552}}}}
+
+data: {"model":"ggml-org/tinygemma3-GGUF","event":"download_progress","data":{"progress":{"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/mmproj-tinygemma3.gguf":{"done":0,"total":1039072},"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/tinygemma3-Q8_0.gguf":{"done":248626,"total":47227552}}}}
+
+data: {"model":"ggml-org/tinygemma3-GGUF","event":"download_progress","data":{"progress":{"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/mmproj-tinygemma3.gguf":{"done":0,"total":1039072},"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/tinygemma3-Q8_0.gguf":{"done":1084210,"total":47227552}}}}
+
+data: {"model":"ggml-org/tinygemma3-GGUF","event":"download_progress","data":{"progress":{"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/mmproj-tinygemma3.gguf":{"done":14508,"total":1039072},"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/tinygemma3-Q8_0.gguf":{"done":1084210,"total":47227552}}}}
+
+data: {"model":"ggml-org/tinygemma3-GGUF","event":"download_progress","data":{"progress":{"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/mmproj-tinygemma3.gguf":{"done":14508,"total":1039072},"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/tinygemma3-Q8_0.gguf":{"done":2411314,"total":47227552}}}}
+
+data: {"model":"ggml-org/tinygemma3-GGUF","event":"download_progress","data":{"progress":{"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/mmproj-tinygemma3.gguf":{"done":14508,"total":1039072},"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/tinygemma3-Q8_0.gguf":{"done":2706226,"total":47227552}}}}
+
+data: {"model":"ggml-org/tinygemma3-GGUF","event":"download_progress","data":{"progress":{"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/mmproj-tinygemma3.gguf":{"done":33747,"total":1039072},"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/tinygemma3-Q8_0.gguf":{"done":2706226,"total":47227552}}}}
+
+data: {"model":"ggml-org/tinygemma3-GGUF","event":"download_progress","data":{"progress":{"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/mmproj-tinygemma3.gguf":{"done":82899,"total":1039072},"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/tinygemma3-Q8_0.gguf":{"done":2706226,"total":47227552}}}}
+
+data: {"model":"ggml-org/tinygemma3-GGUF","event":"download_progress","data":{"progress":{"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/mmproj-tinygemma3.gguf":{"done":82899,"total":1039072},"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/tinygemma3-Q8_0.gguf":{"done":2853682,"total":47227552}}}}
+
+data: {"model":"ggml-org/tinygemma3-GGUF","event":"download_progress","data":{"progress":{"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/mmproj-tinygemma3.gguf":{"done":99283,"total":1039072},"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/tinygemma3-Q8_0.gguf":{"done":2853682,"total":47227552}}}}
+
+data: {"model":"ggml-org/tinygemma3-GGUF","event":"download_progress","data":{"progress":{"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/mmproj-tinygemma3.gguf":{"done":99283,"total":1039072},"https://huggingface.co/ggml-org/tinygemma3-GGUF/resolve/c287502cd9e278dac8eed805c112cce5d0081e0b/tinygemma3-Q8_0.gguf":{"done":5360434,"total":47227552}}}}
+
+data: {"model":"ggml-org/tinygemma3-GGUF","event":"download_progress","data":{"progress":{"https://huggingface.co/

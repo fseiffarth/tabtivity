@@ -21,6 +21,11 @@ vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
   emit: vi.fn(() => Promise.resolve()),
 }));
+const installTab = vi.hoisted(() => vi.fn());
+vi.mock("../../lib/installCommand", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/installCommand")>()),
+  runInstallInTab: installTab,
+}));
 vi.mock("../../components/settings/AgentsPanel", () => ({ AgentsPanel: () => <div /> }));
 vi.mock("../../components/settings/OllamaPanel", () => ({
   OllamaPanel: () => <div data-testid="ollama-panel" />,
@@ -30,6 +35,7 @@ vi.mock("../../components/agents/CliOverviewView", () => ({ CliOverviewBody: () 
 vi.mock("../../components/tabs/TabPane", () => ({ TabPane: () => null }));
 
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { RootOverlayHost } from "../../components/layout/RootOverlay";
 import { LocalModelMenu } from "../../components/layout/LocalModelMenu";
 import { resolveModelsSection, useModelsOverlayStore } from "../../stores/modelsOverlay";
@@ -41,7 +47,7 @@ import { resetOllamaStatusPoller } from "../../lib/ollamaStatus";
 import { resetOllamaAutoload } from "../../stores/agents/ollamaAutoload";
 import { __resetOllamaActivityForTests } from "../../stores/agents/ollamaActivity";
 import { resetAgentVersionNotice } from "../../stores/agents/agentVersionNotice";
-import type { LocalRuntimeInfo, LocalRuntimeProbe, RuntimeModelList } from "../../types";
+import type { LocalRuntimeInfo, LocalRuntimeProbe, RuntimeAnswer, RuntimeInstallOffer, RuntimeModelList, RuntimeProcessState } from "../../types";
 
 const invokeMock = vi.mocked(invoke);
 const calls = (cmd: string) => invokeMock.mock.calls.filter(([c]) => c === cmd);
@@ -81,6 +87,7 @@ const listOk = (
       ? { state: "unsupported", value: "no_residency_api" }
       : { state: "known", value: residentIds },
   load,
+  removable: { state: "unsupported", value: "no_delete_api" },
 });
 
 let saved: LocalRuntimeInfo[] = [];
@@ -91,6 +98,10 @@ let urlProbe: LocalRuntimeProbe | string = probeOk();
 let addAnswer: LocalRuntimeInfo | string = info({ id: "rt-new001" });
 /** What load_runtime_model / unload_runtime_model answer; a function lets a test hold the call open. */
 let moveAnswer: (cmd: string, args: Record<string, unknown>) => Promise<unknown> = () => Promise.resolve({ state: "known", value: null });
+/** Phase 4: what the process, install, start, stop, download and delete commands answer. */
+let processState: RuntimeProcessState | string = { start: { state: "known", value: null }, owned: false };
+let offerAnswer: RuntimeAnswer<RuntimeInstallOffer> = { state: "unsupported", value: "install_unmeasured" };
+let manageAnswer: (cmd: string, args: Record<string, unknown>) => Promise<unknown> = () => Promise.resolve({ state: "known", value: null });
 
 const answer = (v: unknown) => (typeof v === "string" ? Promise.reject(v) : Promise.resolve(v));
 
@@ -112,6 +123,15 @@ function backend() {
       case "load_runtime_model":
       case "unload_runtime_model":
         return moveAnswer(cmd, args ?? {});
+      case "local_runtime_process":
+        return answer(processState);
+      case "local_runtime_install_offer":
+        return Promise.resolve(offerAnswer);
+      case "start_local_runtime":
+      case "stop_local_runtime":
+      case "pull_runtime_model":
+      case "delete_runtime_model":
+        return manageAnswer(cmd, args ?? {});
       case "ollama_is_installed":
         return Promise.resolve(true);
       case "ollama_status":
@@ -144,6 +164,10 @@ beforeEach(() => {
   urlProbe = probeOk();
   addAnswer = info({ id: "rt-new001" });
   moveAnswer = () => Promise.resolve({ state: "known", value: null });
+  processState = { start: { state: "known", value: null }, owned: false };
+  offerAnswer = { state: "unsupported", value: "install_unmeasured" };
+  manageAnswer = () => Promise.resolve({ state: "known", value: null });
+  installTab.mockReset();
   invokeMock.mockReset();
   backend();
   __resetLocalRuntimesForTests();
@@ -569,5 +593,193 @@ describe("Load and Unload on a runtime's rows", () => {
     const tab = await panel();
     fireEvent.click(within(rowOf(tab, "llama-3.2-3b")).getByRole("button", { name: "Load" }));
     expect((await within(tab).findByRole("alert")).textContent).toMatch(/router mode/);
+  });
+});
+
+describe("Start, install, download and delete on a runtime's tab", () => {
+  const down = () => {
+    lists["rt-aaaa11"] = "not_running";
+    probes["rt-aaaa11"] = "not_running";
+  };
+  const tabOf = async (name = "LM Studio") => {
+    render(<RootOverlayHost />);
+    openModels("runtime:rt-aaaa11");
+    return screen.findByRole("tabpanel", { name });
+  };
+  const rowOf = (tab: HTMLElement, id: string) => within(tab).getByText(id).closest(".runtime-model-row") as HTMLElement;
+
+  it("a runtime that is down and can be started offers Start; it runs the command, then reads everything again", async () => {
+    down();
+    const tab = await tabOf();
+    fireEvent.click(await within(tab).findByRole("button", { name: "Start" }));
+    await waitFor(() => expect(calls("start_local_runtime")).toHaveLength(1));
+    expect(calls("start_local_runtime")[0][1]).toEqual({ id: "rt-aaaa11" });
+    // After it: the process state and the models are read again.
+    const processReads = calls("local_runtime_process").length;
+    expect(processReads).toBeGreaterThanOrEqual(2);
+    await waitFor(() => expect(calls("list_runtime_models").length).toBeGreaterThanOrEqual(2));
+  });
+
+  it("a start the runtime refuses shows the reason in words, and an error shows its own", async () => {
+    down();
+    manageAnswer = () => Promise.resolve({ state: "unsupported", value: "already_running" });
+    const tab = await tabOf();
+    fireEvent.click(await within(tab).findByRole("button", { name: "Start" }));
+    expect(await within(tab).findByText(/already answers at this address/)).toBeTruthy();
+    manageAnswer = () => Promise.reject("local_runtime_start_timeout: it did not answer within 30 s");
+    fireEvent.click(within(tab).getByRole("button", { name: "Start" }));
+    expect((await within(tab).findByRole("alert")).textContent).toMatch(/did not answer in time/);
+  });
+
+  it("a runtime this app started offers Stop; one running some other way is only described", async () => {
+    processState = { start: { state: "known", value: null }, owned: true };
+    const tab = await tabOf();
+    await within(tab).findByText("qwen3-coder");
+    expect(within(tab).getByText(/Started by this app/)).toBeTruthy();
+    fireEvent.click(within(tab).getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(calls("stop_local_runtime")).toHaveLength(1));
+    expect(calls("stop_local_runtime")[0][1]).toEqual({ id: "rt-aaaa11" });
+    cleanup();
+    processState = { start: { state: "known", value: null }, owned: false };
+    const other = await tabOf();
+    await within(other).findByText("qwen3-coder");
+    expect(within(other).getByText(/not started by this app/)).toBeTruthy();
+    expect(within(other).queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(within(other).queryByRole("button", { name: "Start" })).toBeNull();
+  });
+
+  it("a generic server has no process row at all", async () => {
+    saved = [info({ kind: "openai_compat", label: "Box", baseUrl: "http://127.0.0.1:8000" })];
+    const tab = await tabOf("Box");
+    await within(tab).findByText("qwen3-coder");
+    expect(within(tab).queryByText("Process")).toBeNull();
+    expect(calls("local_runtime_process")).toHaveLength(0);
+    expect(within(tab).queryByRole("textbox", { name: "Model to download" })).toBeNull();
+  });
+
+  it("a missing program becomes a one-click install in a tab, and Check again looks again", async () => {
+    down();
+    processState = { start: { state: "unsupported", value: "not_installed" }, owned: false };
+    offerAnswer = { state: "known", value: { command: "curl -fsSL https://example.test/install.sh | bash", shell: "bash", version: null } };
+    const tab = await tabOf();
+    expect(await within(tab).findByText("LM Studio is not installed.")).toBeTruthy();
+    const install = within(tab).getByRole("button", { name: "Install LM Studio" });
+    expect(install.getAttribute("title")).toContain("curl -fsSL https://example.test/install.sh | bash");
+    expect(calls("local_runtime_install_offer")[0][1]).toEqual({ kind: "lmstudio" });
+    fireEvent.click(install);
+    expect(installTab).toHaveBeenCalledWith("Install LM Studio", "curl -fsSL https://example.test/install.sh | bash", "bash");
+    expect(within(tab).getByText(/Press Check again/)).toBeTruthy();
+    const before = calls("local_runtime_process").length;
+    processState = { start: { state: "known", value: null }, owned: false };
+    fireEvent.click(within(tab).getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(calls("local_runtime_process").length).toBeGreaterThan(before));
+    await within(tab).findByRole("button", { name: "Start" });
+    expect(within(tab).queryByRole("button", { name: "Install LM Studio" })).toBeNull();
+  });
+
+  it("where no install was measured it says so and offers none", async () => {
+    down();
+    processState = { start: { state: "unsupported", value: "not_installed" }, owned: false };
+    const tab = await tabOf();
+    expect(await within(tab).findByText(/No one-click install for this system yet/)).toBeTruthy();
+    expect(within(tab).queryByRole("button", { name: "Install LM Studio" })).toBeNull();
+    expect(installTab).not.toHaveBeenCalled();
+  });
+
+  it("an address that cannot be started from here is explained, not offered", async () => {
+    down();
+    processState = { start: { state: "unsupported", value: "not_local_address" }, owned: false };
+    const tab = await tabOf();
+    expect(await within(tab).findByText(/Only a server saved at 127\.0\.0\.1/)).toBeTruthy();
+    expect(within(tab).queryByRole("button", { name: "Start" })).toBeNull();
+  });
+
+  describe("download", () => {
+    let emit: (payload: unknown) => void = () => {};
+    beforeEach(() => {
+      vi.mocked(listen).mockImplementation(((event: string, cb: (e: { payload: unknown }) => void) => {
+        if (event === "local-runtime-pull-progress") emit = (payload) => cb({ payload });
+        return Promise.resolve(() => {});
+      }) as never);
+    });
+
+    it("sends the typed name, shows the runtime's progress and reads the models when it ends", async () => {
+      let finish: (v: unknown) => void = () => {};
+      manageAnswer = () => new Promise((resolve) => (finish = resolve));
+      const tab = await tabOf();
+      await within(tab).findByText("qwen3-coder");
+      const field = within(tab).getByRole("textbox", { name: "Model to download" }) as HTMLInputElement;
+      expect(field.placeholder).toMatch(/user\/repo/);
+      expect((within(tab).getByRole("button", { name: "Download" }) as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.change(field, { target: { value: " unsloth/Qwen3-0.6B-GGUF:Q8_0 " } });
+      const readsBefore = calls("list_runtime_models").length;
+      fireEvent.click(within(tab).getByRole("button", { name: "Download" }));
+      await waitFor(() => expect(calls("pull_runtime_model")).toHaveLength(1));
+      expect(calls("pull_runtime_model")[0][1]).toEqual({ id: "rt-aaaa11", model: "unsloth/Qwen3-0.6B-GGUF:Q8_0" });
+      expect(await within(tab).findByText(/Starting the download of unsloth\/Qwen3-0.6B-GGUF:Q8_0/)).toBeTruthy();
+      expect(field.disabled).toBe(true);
+      // Another runtime's progress is not ours.
+      act(() => emit({ id: "rt-other1", model: "unsloth/Qwen3-0.6B-GGUF:Q8_0", status: "downloading", completed: 90, total: 100 }));
+      expect(within(tab).queryByText(/90%/)).toBeNull();
+      act(() => emit({ id: "rt-aaaa11", model: "unsloth/Qwen3-0.6B-GGUF:Q8_0", status: "downloading", completed: 25, total: 100 }));
+      expect(await within(tab).findByText(/\(25%\)/)).toBeTruthy();
+      await act(async () => finish({ state: "known", value: null }));
+      expect(await within(tab).findByText("Downloaded unsloth/Qwen3-0.6B-GGUF:Q8_0.")).toBeTruthy();
+      await waitFor(() => expect(calls("list_runtime_models").length).toBeGreaterThan(readsBefore));
+      expect(field.disabled).toBe(false);
+      expect(field.value).toBe("");
+    });
+
+    it("a failed download is told in words and the models are read again anyway", async () => {
+      manageAnswer = () => Promise.reject("local_runtime_pull_failed: the router reported the download failed");
+      const tab = await tabOf();
+      await within(tab).findByText("qwen3-coder");
+      const readsBefore = calls("list_runtime_models").length;
+      fireEvent.change(within(tab).getByRole("textbox", { name: "Model to download" }), { target: { value: "u/r" } });
+      fireEvent.click(within(tab).getByRole("button", { name: "Download" }));
+      expect((await within(tab).findByRole("alert")).textContent).toMatch(/download failed/);
+      await waitFor(() => expect(calls("list_runtime_models").length).toBeGreaterThan(readsBefore));
+    });
+
+    it("Lemonade takes a catalog name, not a Hub path", async () => {
+      saved = [info({ kind: "lemonade", baseUrl: "http://127.0.0.1:13305" })];
+      const tab = await tabOf("Lemonade");
+      await within(tab).findByText("qwen3-coder");
+      expect((within(tab).getByRole("textbox", { name: "Model to download" }) as HTMLInputElement).placeholder).toMatch(/catalog/);
+    });
+  });
+
+  describe("delete", () => {
+    const removable = (ids: string[]): RuntimeModelList => ({ ...listOk(), removable: { state: "known", value: ids } });
+
+    it("is offered per row where the runtime removes it, asks first and then reads the list again", async () => {
+      lists["rt-aaaa11"] = removable(["llama-3.2-3b"]);
+      const tab = await tabOf();
+      await within(tab).findByText("qwen3-coder");
+      const mine = within(rowOf(tab, "llama-3.2-3b")).getByRole("button", { name: "Delete" }) as HTMLButtonElement;
+      expect(mine.disabled).toBe(false);
+      // A model it will not remove: present, disabled, with its reason.
+      const theirs = within(rowOf(tab, "qwen3-coder")).getByRole("button", { name: "Delete" }) as HTMLButtonElement;
+      expect(theirs.disabled).toBe(true);
+      expect(theirs.title).toMatch(/will not delete this model/);
+      // Cancel: nothing deleted.
+      fireEvent.click(mine);
+      fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+      expect(calls("delete_runtime_model")).toHaveLength(0);
+      const readsBefore = calls("list_runtime_models").length;
+      fireEvent.click(mine);
+      const confirm = (await screen.findAllByRole("button", { name: "Delete" })).find((b) => !tab.contains(b))!;
+      fireEvent.click(confirm);
+      await waitFor(() => expect(calls("delete_runtime_model")).toHaveLength(1));
+      expect(calls("delete_runtime_model")[0][1]).toEqual({ id: "rt-aaaa11", model: "llama-3.2-3b" });
+      await waitFor(() => expect(calls("list_runtime_models").length).toBeGreaterThan(readsBefore));
+    });
+
+    it("a runtime with no delete shows no Delete buttons and says so once", async () => {
+      const tab = await tabOf();
+      await within(tab).findByText("qwen3-coder");
+      expect(within(tab).queryByRole("button", { name: "Delete" })).toBeNull();
+      expect(within(tab).getByText("This runtime cannot delete models from here.")).toBeTruthy();
+    });
   });
 });

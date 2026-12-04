@@ -128,6 +128,152 @@ pub fn request(target: &Target, method: &str, path: &str, json_body: Option<&str
     parse_response(&raw)
 }
 
+/// The error of an event stream that sent nothing for the idle time: an
+/// adapter turns it into its own answer, it never reaches a caller.
+pub(super) const IDLE: &str = "local_runtime_idle";
+
+/// The longest line of an event stream kept.
+const MAX_LINE_BYTES: usize = 64 * 1024;
+
+/// A `GET` answer read line by line while it is still arriving (a server-sent
+/// event stream): the same connect, owner gate and plaintext transport as
+/// [`request`], but nothing is held back for the end of the answer. A line is
+/// at most [`MAX_LINE_BYTES`]; a wait of more than the idle time is [`IDLE`].
+pub struct Lines {
+    reader: Box<dyn std::io::BufRead>,
+}
+
+impl Lines {
+    /// The next line without its line end, or `None` when the stream ended.
+    pub fn next_line(&mut self) -> Result<Option<String>, String> {
+        use std::io::{BufRead, Read};
+        let mut raw = Vec::new();
+        let read = (&mut self.reader).take(MAX_LINE_BYTES as u64 + 1).read_until(b'\n', &mut raw).map_err(|e| match e.kind() {
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => IDLE.to_string(),
+            _ => format!("read: {e}"),
+        })?;
+        if read == 0 {
+            return Ok(None);
+        }
+        if raw.len() > MAX_LINE_BYTES {
+            return Err(format!("{BAD_RESPONSE}: a line of the stream is longer than {MAX_LINE_BYTES} bytes"));
+        }
+        Ok(Some(String::from_utf8_lossy(&raw).trim_end_matches(['\r', '\n']).to_string()))
+    }
+}
+
+/// Open `GET path` as a [`Lines`] stream: the status must be 2xx, chunked
+/// framing is removed. The request is sent before this returns, so an event
+/// the server sends after a later request is not missed.
+pub fn open_lines(target: &Target, path: &str, idle: Duration) -> Result<Lines, String> {
+    #[cfg(test)]
+    if let Some(answer) = test_http::answer(&target.addr, "GET", path, None) {
+        let response = answer?;
+        if !response.is_success() {
+            return Err(format!("{BAD_RESPONSE}: HTTP {}", response.status));
+        }
+        return Ok(Lines { reader: Box::new(std::io::Cursor::new(response.body.into_bytes())) });
+    }
+    use std::io::BufRead;
+    let mut stream = connect(&target.addr, CONNECT_TIMEOUT)?;
+    owner_gate(target)?;
+    stream.set_read_timeout(Some(idle)).map_err(|e| format!("set timeout: {e}"))?;
+    write_request(&mut stream, &target.addr, "GET", path, None)?;
+    let mut reader = std::io::BufReader::new(stream);
+    let bad = |why: &str| format!("{BAD_RESPONSE}: {why}");
+    let mut status_line = String::new();
+    reader.head_line(&mut status_line).map_err(|_| bad("no status line"))?;
+    let status = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|code| code.parse::<u16>().ok())
+        .filter(|c| status_line.starts_with("HTTP/") && (100..600).contains(c))
+        .ok_or_else(|| bad("no status line"))?;
+    let mut chunked = false;
+    for _ in 0..64 {
+        let mut header = String::new();
+        reader.head_line(&mut header).map_err(|_| bad("broken headers"))?;
+        let header = header.trim_end();
+        if header.is_empty() {
+            return if (200..300).contains(&status) {
+                let body: Box<dyn BufRead> = if chunked {
+                    Box::new(std::io::BufReader::new(Chunked { inner: reader, left: 0, done: false }))
+                } else {
+                    Box::new(reader)
+                };
+                Ok(Lines { reader: body })
+            } else {
+                Err(format!("{BAD_RESPONSE}: HTTP {status}"))
+            };
+        }
+        if let Some((name, value)) = header.split_once(':') {
+            if name.trim().eq_ignore_ascii_case("transfer-encoding") && value.to_ascii_lowercase().contains("chunked") {
+                chunked = true;
+            }
+        }
+    }
+    Err(bad("too many headers"))
+}
+
+/// A bounded `read_line` for the head of an answer.
+trait TakeLine {
+    fn head_line(&mut self, into: &mut String) -> std::io::Result<usize>;
+}
+
+impl<R: std::io::BufRead> TakeLine for R {
+    fn head_line(&mut self, into: &mut String) -> std::io::Result<usize> {
+        use std::io::{BufRead, Read};
+        let mut raw = Vec::new();
+        let n = Read::by_ref(self).take(MAX_LINE_BYTES as u64).read_until(b'\n', &mut raw)?;
+        into.push_str(&String::from_utf8_lossy(&raw));
+        Ok(n)
+    }
+}
+
+/// A chunked body as a plain byte stream.
+struct Chunked<R> {
+    inner: R,
+    left: usize,
+    done: bool,
+}
+
+impl<R: std::io::BufRead> std::io::Read for Chunked<R> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        use std::io::{Error, ErrorKind};
+        if self.done || out.is_empty() {
+            return Ok(0);
+        }
+        if self.left == 0 {
+            let mut line = String::new();
+            if self.inner.read_line(&mut line)? == 0 {
+                self.done = true;
+                return Ok(0);
+            }
+            let size = usize::from_str_radix(line.split(';').next().unwrap_or("").trim(), 16)
+                .ok()
+                .filter(|n| *n <= 16 * 1024 * 1024)
+                .ok_or_else(|| Error::new(ErrorKind::InvalidData, "broken chunk size"))?;
+            if size == 0 {
+                self.done = true;
+                return Ok(0);
+            }
+            self.left = size;
+        }
+        let want = out.len().min(self.left);
+        let n = self.inner.read(&mut out[..want])?;
+        if n == 0 {
+            self.done = true;
+            return Err(Error::new(ErrorKind::UnexpectedEof, "chunk cut short"));
+        }
+        self.left -= n;
+        if self.left == 0 {
+            let mut end = [0u8; 2];
+            self.inner.read_exact(&mut end)?;
+        }
+        Ok(n)
+    }
+}
+
 /// The owner gate for `target`, its refusal worded for any runtime.
 pub fn owner_gate(target: &Target) -> Result<(), String> {
     crate::services::ollama_client::owner_gate_for(&target.addr, target.listener_uid, &target.trusted_pids)
@@ -290,6 +436,53 @@ mod tests {
         let err = send_bounded(&mut stream, &addr, "GET", "/v1/models", None, 1024).unwrap_err();
         server.join().unwrap();
         assert!(err.starts_with(BAD_RESPONSE), "{err}");
+    }
+
+    /// A real event stream: the request goes out when the stream opens, chunked
+    /// framing is removed even where a chunk cuts a line, the end is `None`,
+    /// and a server that goes quiet is [`IDLE`] rather than a hang.
+    #[test]
+    fn a_real_event_stream_is_read_line_by_line() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let target = Target { addr: listener.local_addr().unwrap().to_string(), listener_uid: None, trusted_pids: Vec::new() };
+        let serve = |answer: &'static [u8], hold: bool| {
+            let listener = listener.try_clone().unwrap();
+            std::thread::spawn(move || {
+                let (mut sock, _) = listener.accept().unwrap();
+                let mut first = String::new();
+                std::io::BufRead::read_line(&mut std::io::BufReader::new(sock.try_clone().unwrap()), &mut first).unwrap();
+                let _ = sock.write_all(answer);
+                if hold {
+                    std::thread::sleep(Duration::from_millis(600));
+                }
+                first
+            })
+        };
+        let server = serve(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n9\r\ndata: {\"a\r\n7\r\n\":1}\n\nx\r\n0\r\n\r\n", false);
+        let mut lines = open_lines(&target, "/models/sse", Duration::from_secs(5)).unwrap();
+        assert_eq!(lines.next_line().unwrap().as_deref(), Some("data: {\"a\":1}"));
+        assert_eq!(lines.next_line().unwrap().as_deref(), Some(""));
+        assert_eq!(lines.next_line().unwrap().as_deref(), Some("x"));
+        assert_eq!(lines.next_line().unwrap(), None);
+        assert_eq!(server.join().unwrap(), "GET /models/sse HTTP/1.0\r\n");
+
+        let server = serve(b"HTTP/1.0 200 OK\r\n\r\none\ntwo\n", true);
+        let mut lines = open_lines(&target, "/x", Duration::from_millis(100)).unwrap();
+        assert_eq!(lines.next_line().unwrap().as_deref(), Some("one"));
+        assert_eq!(lines.next_line().unwrap().as_deref(), Some("two"));
+        assert_eq!(lines.next_line().unwrap_err(), IDLE, "quiet for longer than the idle time");
+        server.join().unwrap();
+
+        let server = serve(b"HTTP/1.0 404 Not Found\r\n\r\nnope", false);
+        assert!(open_lines(&target, "/x", Duration::from_secs(1)).err().unwrap().starts_with(BAD_RESPONSE));
+        server.join().unwrap();
+
+        let long = vec![b'x'; MAX_LINE_BYTES + 10];
+        let answer: &'static [u8] = Box::leak([b"HTTP/1.0 200 OK\r\n\r\n".as_slice(), &long].concat().into_boxed_slice());
+        let server = serve(answer, false);
+        let mut lines = open_lines(&target, "/x", Duration::from_secs(1)).unwrap();
+        assert!(lines.next_line().unwrap_err().starts_with(BAD_RESPONSE), "a line is bounded");
+        server.join().unwrap();
     }
 
     #[test]

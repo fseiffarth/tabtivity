@@ -3640,6 +3640,19 @@ raw protocol logs.
 
 ---
 
+## 2b. Local runtimes (llama.cpp, LM Studio, Lemonade)
+
+Plan and measurements: `docs/local_runtimes_plan.md`, `docs/context/local_runtimes.md`.
+The one-click installs are built in `src-tauri/src/services/local_runtime/install.rs`.
+
+| What | Pinned where | How it is updated |
+|---|---|---|
+| llama.cpp release archive (Linux x86-64 Vulkan) | `LLAMA_URL`, `LLAMA_SHA256`, `LLAMA_TAG` | Pick the newest `bNNNNN` release on github.com/ggml-org/llama.cpp that has the full asset list (GitHub's "latest" carries none), download `llama-<tag>-bin-ubuntu-vulkan-x64.tar.gz`, `sha256sum` it, change the three constants, re-run `local_runtime` tests and re-record `fixtures/llama-server/` if `/props`, `/models` or `/models/sse` changed (`llama-server --version`). |
+| Lemonade embeddable archive (Linux x64) | `LEMONADE_URL`, `LEMONADE_SHA256`, `LEMONADE_VERSION` | New `lemonade-embeddable-<v>-ubuntu-x64.tar.gz` on github.com/lemonade-sdk/lemonade releases; hash it, change the constants; re-check `/v1/health`, `/v1/pull`, `/v1/downloads`, `/v1/delete` against `fixtures/lemonade/`. |
+| LM Studio install script | not pinned (`LMSTUDIO_SCRIPT`: `https://lmstudio.ai/install.sh --no-modify-path`) | Upstream pins its own `llmster` build inside the script; after a new release re-run the Phase 0 download and status calls and check `lms daemon status` still says "not running" when down (`process::daemon_down`). |
+| Start flags | `process::plan` | `llama-server --help` (`--models-dir`, `--host`, `--port`, `-c`, `-np`), `lemond --help` (`--no-broadcast`), `lms server start --help` (`--bind`, `--port`). |
+| `brew install llama.cpp`, `winget install llama.cpp` | `install::offer_for` | Not measured: check the formula / package ids still exist. |
+
 ## 3. Tailscale (Tabtivity Mobile)
 
 **Where** `services/mobile_control/config.rs` (`verify_tailscale_serve`,

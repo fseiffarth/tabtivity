@@ -278,13 +278,6 @@ mod llama_tests {
     }
 
     #[test]
-    fn pull_and_delete_wait_for_step_d() {
-        let r = runtime();
-        assert_eq!(r.pull("a/b", &mut |_| {}).unwrap(), Answer::unsupported(WHY_NOT_BUILT_YET));
-        assert_eq!(r.delete("a").unwrap(), Answer::unsupported(WHY_NOT_BUILT_YET));
-    }
-
-    #[test]
     fn the_endpoint_probe_posts_an_empty_object_and_reads_the_answer() {
         let server = Server::run(|method, path, _| match (method, path) {
             ("POST", "/v1/chat/completions" | "/v1/responses" | "/v1/messages" | "/infill") => {
@@ -439,12 +432,6 @@ mod lm_studio_tests {
         assert_eq!(runtime().unload(KEY).unwrap(), Answer::Known(()));
         assert!(server.posts().is_empty());
         assert!(runtime().unload("  ").unwrap_err().starts_with(MODEL_REQUIRED));
-    }
-
-    #[test]
-    fn pull_waits_for_step_d_and_there_is_no_delete() {
-        assert_eq!(runtime().pull("x", &mut |_| {}).unwrap(), Answer::unsupported(WHY_NOT_BUILT_YET));
-        assert_eq!(runtime().delete("x").unwrap(), Answer::unsupported(WHY_NO_DELETE_API));
     }
 
     #[test]
@@ -644,13 +631,6 @@ mod lemonade_tests {
     }
 
     #[test]
-    fn pull_and_delete_wait_for_step_d() {
-        let r = runtime();
-        assert_eq!(r.pull("x", &mut |_| {}).unwrap(), Answer::unsupported(WHY_NOT_BUILT_YET));
-        assert_eq!(r.delete("x").unwrap(), Answer::unsupported(WHY_NOT_BUILT_YET));
-    }
-
-    #[test]
     fn the_endpoint_probe_reads_lemonades_clean_404() {
         let _s = Server::run(|method, path, _| match (method, path) {
             ("POST", "/v1/chat/completions" | "/v1/responses" | "/v1/messages") => reply(400, fixture!("lemonade", "err_chat_empty_body.json")),
@@ -692,4 +672,378 @@ fn the_load_context_is_ollamas_pick_capped_by_the_model() {
     assert_eq!(load_context(Some(262_144)), 32_768, "never the trained maximum");
     assert_eq!(load_context(Some(8_192)), 8_192);
     assert_eq!(load_context(Some(512)), 32_768, "a nonsense maximum is not believed");
+}
+
+// ═══ Downloads and deletes (step D) ════════════════════════════════════════
+
+mod download_tests {
+    use super::*;
+    use crate::services::local_runtime::lemonade::Lemonade;
+    use crate::services::local_runtime::llama_server::{test_support, LlamaServer};
+    use crate::services::local_runtime::lmstudio::LmStudio;
+    use crate::services::local_runtime::native::{self, Pace};
+    use std::cell::RefCell;
+
+    const INSTANT: Pace = Pace { every: std::time::Duration::ZERO, polls: 6 };
+
+    /// What a pull reported, as `(completed, total)`.
+    fn collect() -> (Rc<RefCell<Vec<PullProgress>>>, impl FnMut(PullProgress)) {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let sink = seen.clone();
+        (seen, move |p| sink.borrow_mut().push(p))
+    }
+
+    fn paths(server: &Server) -> Vec<String> {
+        server.seen().into_iter().map(|(m, p, _)| format!("{m} {p}")).collect()
+    }
+
+    // ── model references ──────────────────────────────────────────────────
+
+    #[test]
+    fn a_hub_reference_is_user_repo_with_an_optional_quant_and_nothing_else() {
+        let ok = native::hf_ref("ggml-org/tinygemma3-GGUF:Q8_0").unwrap();
+        assert_eq!((ok.user.as_str(), ok.repo.as_str(), ok.quant.as_deref()), ("ggml-org", "tinygemma3-GGUF", Some("Q8_0")));
+        assert_eq!(ok.text(), "ggml-org/tinygemma3-GGUF:Q8_0");
+        assert_eq!(ok.repo_id(), "ggml-org/tinygemma3-GGUF");
+        assert_eq!(native::hf_ref("  user/repo.v2  ").unwrap().text(), "user/repo.v2");
+        let long = format!("u/{}", "r".repeat(300));
+        for bad in [
+            "", "   ", "repo", "a/b/c", "/repo", "user/", "user/repo:", "user/repo:a:b", "user/repo:a b", "a b/c", "user/../x", "user/re..po", ".hidden/x", "-x/y",
+            "https://huggingface.co/user/repo", "user/repo?x=1", "user/repo#x", "user/repo\nx", "us\u{e9}r/repo", long.as_str(),
+        ] {
+            let err = native::hf_ref(bad).unwrap_err();
+            assert!(err.starts_with(INVALID_MODEL_REF), "{bad:?}: {err}");
+        }
+        assert_eq!(native::catalog_name("Qwen3-0.6B-GGUF").unwrap(), "Qwen3-0.6B-GGUF");
+        assert_eq!(native::catalog_name("user.Phi-4-Mini-GGUF").unwrap(), "user.Phi-4-Mini-GGUF");
+        for bad in ["", "a/b", "a b", "../x", "a?b", "-x"] {
+            assert!(native::catalog_name(bad).unwrap_err().starts_with(INVALID_MODEL_REF), "{bad:?}");
+        }
+        assert!(native::job_id_ok("job_a372b1af5a") && !native::job_id_ok("../x") && !native::job_id_ok("") && !native::job_id_ok("a/b"));
+    }
+
+    // ── llama-server ───────────────────────────────────────────────────────
+
+    mod llama {
+        use super::*;
+
+        fn runtime() -> LlamaServer {
+            test_support::instant(target(), "")
+        }
+
+        /// A router whose event stream is `events`, answering `POST /models` with the recorded body.
+        fn router(events: String) -> Server {
+            Server::run(move |method, path, _| match (method, path) {
+                ("GET", "/props") => reply(200, fixture!("llama-server", "props_router.json")),
+                ("GET", "/models/sse") => reply(200, &events),
+                ("POST", "/models") => reply(200, fixture!("llama-server", "pull_response.json")),
+                _ => not_found(method, path),
+            })
+        }
+
+        const FINISHED: &str = "data: {\"model\":\"ggml-org/tinygemma3-GGUF\",\"event\":\"download_finished\",\"data\":{}}\n\n";
+
+        /// The recorded stream of a pull plus the documented end event (the recording was cut at 6 KB before the
+        /// download finished, so its last line is a partial one).
+        fn recorded_then(end: &str) -> String {
+            format!("{}\n{end}", fixture!("llama-server", "models_sse_pull.txt").trim_end())
+        }
+
+        #[test]
+        fn a_pull_opens_the_stream_first_posts_the_reference_and_follows_the_recorded_events() {
+            let s = router(recorded_then(FINISHED));
+            let (seen, mut sink) = collect();
+            assert_eq!(runtime().pull("ggml-org/tinygemma3-GGUF", &mut sink).unwrap(), Answer::Known(()));
+            assert_eq!(paths(&s), ["GET /props", "GET /models/sse", "POST /models"], "the stream is open before the download starts");
+            assert_eq!(s.posts(), [("/models".to_string(), Some(r#"{"model":"ggml-org/tinygemma3-GGUF"}"#.to_string()))]);
+            let seen = seen.borrow();
+            assert!(!seen.is_empty() && seen.iter().all(|p| p.status == "downloading"));
+            // Both files of the repo are summed; the last whole line of the recording.
+            let last = seen.last().unwrap();
+            assert_eq!(last.total, Some(1_039_072 + 47_227_552));
+            assert_eq!(last.completed, Some(99_283 + 5_360_434));
+            assert!(seen.windows(2).all(|w| w[0].completed <= w[1].completed), "never goes backwards");
+        }
+
+        #[test]
+        fn another_models_events_are_not_this_downloads() {
+            let other = recorded_then("").replace("ggml-org/tinygemma3-GGUF", "someone/else");
+            let s = router(format!("{other}{FINISHED}"));
+            let (seen, mut sink) = collect();
+            assert_eq!(runtime().pull("ggml-org/tinygemma3-GGUF", &mut sink).unwrap(), Answer::Known(()));
+            assert!(seen.borrow().is_empty(), "someone else's progress is not shown");
+            drop(s);
+        }
+
+        #[test]
+        fn a_quant_is_asked_for_and_its_events_match_the_repo() {
+            let events = recorded_then("").replace("ggml-org/tinygemma3-GGUF", "ggml-org/tinygemma3-GGUF:Q8_0") + &FINISHED.replace("tinygemma3-GGUF", "tinygemma3-GGUF:Q8_0");
+            let s = router(events);
+            let (seen, mut sink) = collect();
+            assert_eq!(runtime().pull("ggml-org/tinygemma3-GGUF:Q8_0", &mut sink).unwrap(), Answer::Known(()));
+            assert_eq!(s.posts()[0].1.as_deref(), Some(r#"{"model":"ggml-org/tinygemma3-GGUF:Q8_0"}"#));
+            assert!(!seen.borrow().is_empty());
+        }
+
+        #[test]
+        fn a_failed_download_and_a_silent_stream_are_told_apart() {
+            let _s = router(recorded_then(r#"data: {"model":"ggml-org/tinygemma3-GGUF","event":"download_failed","data":{"error":"disk full at /home/x"}}"#));
+            let err = runtime().pull("ggml-org/tinygemma3-GGUF", &mut |_| {}).unwrap_err();
+            assert!(err.starts_with(PULL_FAILED) && !err.contains("disk full"), "{err}: the server's own text is not repeated");
+            // The stream ends (or goes quiet) with no end event: read the list again.
+            let _s = router(recorded_then(""));
+            assert!(runtime().pull("ggml-org/tinygemma3-GGUF", &mut |_| {}).unwrap_err().starts_with(NOT_SETTLED));
+            // The status leaving `downloading` is the end too.
+            let _s = router(recorded_then(r#"data: {"model":"ggml-org/tinygemma3-GGUF","event":"model_status","data":{"status":"unloaded"}}"#));
+            assert_eq!(runtime().pull("ggml-org/tinygemma3-GGUF", &mut |_| {}).unwrap(), Answer::Known(()));
+            // A rejected start is an error and no stream is followed.
+            let _s = Server::run(|method, path, _| match (method, path) {
+                ("GET", "/props") => reply(200, fixture!("llama-server", "props_router.json")),
+                ("GET", "/models/sse") => reply(200, ""),
+                ("POST", "/models") => reply(400, fixture!("llama-server", "err_pull_invalid.json")),
+                _ => not_found(method, path),
+            });
+            let err = runtime().pull("a/b", &mut |_| {}).unwrap_err();
+            assert_eq!(err, format!("{BAD_RESPONSE}: HTTP 400 (invalid_request_error)"));
+        }
+
+        #[test]
+        fn a_bad_reference_or_a_server_that_is_not_a_router_sends_nothing_to_download() {
+            let s = router(String::new());
+            for bad in ["not a repo", "a/b/c", "", "x/y:", "../x/y"] {
+                assert!(runtime().pull(bad, &mut |_| {}).unwrap_err().starts_with(INVALID_MODEL_REF), "{bad:?}");
+            }
+            assert!(s.seen().is_empty(), "{:?}", s.seen());
+            let _single = Server::run(|method, path, _| match (method, path) {
+                ("GET", "/props") => reply(200, r#"{"build_info":"b1-x","default_generation_settings":{"n_ctx":4096}}"#),
+                _ => not_found(method, path),
+            });
+            assert_eq!(runtime().pull("a/b", &mut |_| {}).unwrap(), Answer::unsupported(WHY_NOT_ROUTER));
+        }
+
+        fn with_cache_entry() -> Server {
+            Server::run(|method, path, _| match (method, path) {
+                ("GET", "/props") => reply(200, fixture!("llama-server", "props_router.json")),
+                ("GET", "/v1/models") => reply(200, fixture!("llama-server", "models_with_cache_entry.json")),
+                ("DELETE", "/models?model=ggml-org/tinygemma3-GGUF:Q8_0") => reply(200, fixture!("llama-server", "models_delete_cache_success.json")),
+                ("DELETE", p) if p.starts_with("/models?model=") => reply(500, fixture!("llama-server", "models_delete_query.json")),
+                _ => not_found(method, path),
+            })
+        }
+
+        #[test]
+        fn a_cache_model_is_deleted_by_query_string_and_a_models_dir_file_is_not_removable() {
+            let s = with_cache_entry();
+            assert_eq!(runtime().delete("ggml-org/tinygemma3-GGUF:Q8_0").unwrap(), Answer::Known(()));
+            assert!(s.seen().contains(&("DELETE".to_string(), "/models?model=ggml-org/tinygemma3-GGUF:Q8_0".to_string(), None)), "the model rides in the query, no body");
+            let s = with_cache_entry();
+            assert_eq!(runtime().delete("Qwen3-4B-Instruct-2507-Q4_K_M").unwrap(), Answer::unsupported(WHY_NOT_REMOVABLE));
+            assert!(s.seen().iter().all(|(m, ..)| m != "DELETE"), "a file of --models-dir is never asked to be removed");
+            assert_eq!(runtime().delete("nope").unwrap_err(), MODEL_NOT_LISTED);
+            assert!(runtime().delete(" ").unwrap_err().starts_with(MODEL_REQUIRED));
+        }
+
+        #[test]
+        fn a_refused_delete_is_an_error_without_the_servers_words() {
+            let _s = Server::run(|method, path, _| match (method, path) {
+                ("GET", "/props") => reply(200, fixture!("llama-server", "props_router.json")),
+                ("GET", "/v1/models") => reply(200, fixture!("llama-server", "models_with_cache_entry.json")),
+                ("DELETE", _) => reply(500, fixture!("llama-server", "models_delete_unknown.json")),
+                _ => not_found(method, path),
+            });
+            let err = runtime().delete("ggml-org/tinygemma3-GGUF:Q8_0").unwrap_err();
+            assert_eq!(err, format!("{BAD_RESPONSE}: HTTP 500 (server_error)"));
+        }
+
+        #[test]
+        fn the_snapshot_names_the_models_delete_works_on() {
+            let _s = with_cache_entry();
+            let list = runtime().models_snapshot().unwrap();
+            assert_eq!(list.removable, Answer::Known(vec!["ggml-org/tinygemma3-GGUF:Q8_0".to_string()]));
+            let _single = Server::run(|method, path, _| match (method, path) {
+                ("GET", "/props") => reply(200, r#"{"build_info":"b1-x","default_generation_settings":{"n_ctx":4096}}"#),
+                ("GET", "/v1/models") => reply(200, r#"{"data":[{"id":"m"}]}"#),
+                _ => not_found(method, path),
+            });
+            assert_eq!(runtime().models_snapshot().unwrap().removable, Answer::unsupported(WHY_NOT_ROUTER));
+        }
+    }
+
+    // ── LM Studio ──────────────────────────────────────────────────────────
+
+    mod lm_studio {
+        use super::*;
+
+        fn runtime() -> LmStudio {
+            LmStudio::new(target(), String::new()).with_pace(INSTANT)
+        }
+
+        fn downloads(statuses: Vec<&'static str>) -> Server {
+            let at = Rc::new(Cell::new(0usize));
+            Server::run(move |method, path, _| match (method, path) {
+                ("POST", "/api/v1/models/download") => reply(200, fixture!("lmstudio", "api_v1_models_download_response.json")),
+                ("GET", "/api/v1/models/download/status/job_a372b1af5a") => {
+                    let n = at.get();
+                    at.set(n + 1);
+                    reply(200, statuses[n.min(statuses.len() - 1)])
+                }
+                _ => not_found(method, path),
+            })
+        }
+
+        #[test]
+        fn a_download_builds_the_hub_address_itself_and_follows_the_job_to_completed() {
+            let s = downloads(vec![fixture!("lmstudio", "api_v1_models_download_status.json"), fixture!("lmstudio", "api_v1_models_download_status_done.json")]);
+            let (seen, mut sink) = collect();
+            assert_eq!(runtime().pull("unsloth/Qwen3-0.6B-GGUF:Q8_0", &mut sink).unwrap(), Answer::Known(()));
+            assert_eq!(
+                s.posts(),
+                [("/api/v1/models/download".to_string(), Some(r#"{"model":"https://huggingface.co/unsloth/Qwen3-0.6B-GGUF","quantization":"Q8_0"}"#.to_string()))]
+            );
+            assert_eq!(paths(&s)[1..], ["GET /api/v1/models/download/status/job_a372b1af5a", "GET /api/v1/models/download/status/job_a372b1af5a"]);
+            let seen = seen.borrow();
+            assert_eq!(seen.iter().map(|p| (p.completed, p.total)).collect::<Vec<_>>(), [(None, Some(48_266_624)), (Some(3_952_979), Some(48_266_624))]);
+        }
+
+        #[test]
+        fn without_a_quant_the_body_names_only_the_repo() {
+            let s = downloads(vec![fixture!("lmstudio", "api_v1_models_download_status_done.json")]);
+            runtime().pull("user/repo", &mut |_| {}).unwrap();
+            assert_eq!(s.posts()[0].1.as_deref(), Some(r#"{"model":"https://huggingface.co/user/repo"}"#));
+        }
+
+        #[test]
+        fn a_failed_stalled_or_unknown_download_is_told_without_the_servers_text() {
+            let _s = downloads(vec![r#"{"job_id":"job_a372b1af5a","status":"failed"}"#]);
+            assert!(runtime().pull("u/r", &mut |_| {}).unwrap_err().starts_with(PULL_FAILED));
+            let _s = downloads(vec![fixture!("lmstudio", "api_v1_models_download_status.json")]);
+            assert!(runtime().pull("u/r", &mut |_| {}).unwrap_err().starts_with(NOT_SETTLED), "bounded: never held forever");
+            let _s = Server::run(|method, path, _| match (method, path) {
+                ("POST", "/api/v1/models/download") => reply(404, fixture!("lmstudio", "err_download_unknown.json")),
+                _ => not_found(method, path),
+            });
+            assert_eq!(runtime().pull("u/r", &mut |_| {}).unwrap_err(), format!("{BAD_RESPONSE}: HTTP 404 (model_not_found)"));
+            // A job id that is not a plain token never reaches a path.
+            let s = Server::run(|method, path, _| match (method, path) {
+                ("POST", "/api/v1/models/download") => reply(200, r#"{"job_id":"../../x","status":"downloading"}"#),
+                _ => not_found(method, path),
+            });
+            assert!(runtime().pull("u/r", &mut |_| {}).unwrap_err().starts_with(BAD_RESPONSE));
+            assert_eq!(s.seen().len(), 1);
+        }
+
+        #[test]
+        fn a_bad_reference_sends_nothing_and_there_is_no_delete() {
+            let s = downloads(vec![]);
+            for bad in ["https://huggingface.co/u/r", "u", "u/r:", "u/r/x", ""] {
+                assert!(runtime().pull(bad, &mut |_| {}).unwrap_err().starts_with(INVALID_MODEL_REF), "{bad:?}");
+            }
+            assert!(s.seen().is_empty());
+            assert_eq!(runtime().delete("x").unwrap(), Answer::unsupported(WHY_NO_DELETE_API));
+            let _s = Server::run(|_, path, _| if path == "/api/v1/models" { reply(200, fixture!("lmstudio", "api_v1_models_loaded.json")) } else { reply(404, "") });
+            assert_eq!(runtime().models_snapshot().unwrap().removable, Answer::unsupported(WHY_NO_DELETE_API));
+        }
+    }
+
+    // ── Lemonade ───────────────────────────────────────────────────────────
+
+    mod lemonade {
+        use super::*;
+
+        fn runtime() -> Lemonade {
+            Lemonade::new(target(), String::new()).with_pace(INSTANT)
+        }
+
+        fn pulls(downloads: Vec<&'static str>) -> Server {
+            let at = Rc::new(Cell::new(0usize));
+            Server::run(move |method, path, _| match (method, path) {
+                ("POST", "/v1/pull") => reply(200, fixture!("lemonade", "v1_pull_job_response.json")),
+                ("GET", "/v1/downloads") => {
+                    let n = at.get();
+                    at.set(n + 1);
+                    reply(200, downloads[n.min(downloads.len() - 1)])
+                }
+                ("GET", "/v1/models") => reply(200, fixture!("lemonade", "v1_models_after_pull.json")),
+                _ => not_found(method, path),
+            })
+        }
+
+        #[test]
+        fn a_pull_starts_a_streamed_job_and_follows_the_downloads_list_to_complete() {
+            let s = pulls(vec![fixture!("lemonade", "v1_downloads.json"), fixture!("lemonade", "v1_downloads_done.json")]);
+            let (seen, mut sink) = collect();
+            assert_eq!(runtime().pull("Qwen3-0.6B-GGUF", &mut sink).unwrap(), Answer::Known(()));
+            assert_eq!(s.posts(), [("/v1/pull".to_string(), Some(r#"{"model_name":"Qwen3-0.6B-GGUF","stream":true,"subscribe":false}"#.to_string()))]);
+            assert_eq!(paths(&s), ["POST /v1/pull", "GET /v1/downloads", "GET /v1/downloads"]);
+            assert_eq!(
+                seen.borrow().iter().map(|p| (p.completed, p.total)).collect::<Vec<_>>(),
+                [(Some(0), None), (Some(42_589_827), Some(382_157_232))],
+                "the job snapshot, then the first poll; the finished poll ends it"
+            );
+        }
+
+        #[test]
+        fn a_job_that_left_the_list_is_judged_by_the_listing() {
+            let _s = pulls(vec!["[]"]);
+            assert_eq!(runtime().pull("Qwen3-0.6B-GGUF", &mut |_| {}).unwrap(), Answer::Known(()), "downloaded models list it");
+            let _s = pulls(vec!["[]"]);
+            assert!(runtime().pull("Not-There-GGUF", &mut |_| {}).unwrap_err().starts_with(NOT_SETTLED));
+        }
+
+        #[test]
+        fn a_stopped_stalled_or_unknown_pull_is_told_without_the_servers_text() {
+            let _s = pulls(vec![r#"[{"id":"model:Qwen3-0.6B-GGUF","running":false,"complete":false,"status":"failed"}]"#]);
+            assert!(runtime().pull("Qwen3-0.6B-GGUF", &mut |_| {}).unwrap_err().starts_with(PULL_FAILED));
+            let _s = pulls(vec![fixture!("lemonade", "v1_downloads.json")]);
+            assert!(runtime().pull("Qwen3-0.6B-GGUF", &mut |_| {}).unwrap_err().starts_with(NOT_SETTLED));
+            let _s = Server::run(|method, path, _| match (method, path) {
+                ("POST", "/v1/pull") => reply(400, fixture!("lemonade", "err_pull_unknown.json")),
+                _ => not_found(method, path),
+            });
+            let err = runtime().pull("nope", &mut |_| {}).unwrap_err();
+            assert_eq!(err, format!("{BAD_RESPONSE}: HTTP 400 (unknown_model)"));
+            assert!(!err.contains("namespace"));
+        }
+
+        #[test]
+        fn a_bad_name_sends_nothing() {
+            let s = pulls(vec![]);
+            for bad in ["", "a/b", "a b", "../x"] {
+                assert!(runtime().pull(bad, &mut |_| {}).unwrap_err().starts_with(INVALID_MODEL_REF), "{bad:?}");
+            }
+            assert!(s.seen().is_empty());
+        }
+
+        fn with_models() -> Server {
+            Server::run(|method, path, _| match (method, path) {
+                ("GET", "/v1/models") => reply(200, fixture!("lemonade", "v1_models_after_pull.json")),
+                ("GET", "/v1/health") => reply(200, fixture!("lemonade", "v1_health_idle.json")),
+                ("POST", "/v1/delete") => reply(200, fixture!("lemonade", "v1_delete_response.json")),
+                _ => not_found(method, path),
+            })
+        }
+
+        #[test]
+        fn a_hub_model_is_deleted_by_name_and_a_file_the_user_pointed_at_never_is() {
+            let s = with_models();
+            assert_eq!(runtime().delete("Qwen3-0.6B-GGUF").unwrap(), Answer::Known(()));
+            assert_eq!(s.posts(), [("/v1/delete".to_string(), Some(r#"{"model_name":"Qwen3-0.6B-GGUF"}"#.to_string()))]);
+            let s = with_models();
+            assert_eq!(runtime().delete("Qwen3-4B-Instruct-2507-Q4_K_M").unwrap(), Answer::unsupported(WHY_NOT_REMOVABLE));
+            assert!(s.posts().is_empty());
+            assert_eq!(runtime().delete("nope").unwrap_err(), MODEL_NOT_LISTED);
+            let list = runtime().models_snapshot().unwrap();
+            assert_eq!(list.removable, Answer::Known(vec!["Qwen3-0.6B-GGUF".to_string()]));
+        }
+
+        #[test]
+        fn a_refused_delete_is_an_error_not_a_success() {
+            let _s = Server::run(|method, path, _| match (method, path) {
+                ("GET", "/v1/models") => reply(200, fixture!("lemonade", "v1_models_after_pull.json")),
+                ("POST", "/v1/delete") => reply(422, fixture!("lemonade", "err_delete_unknown.json")),
+                _ => not_found(method, path),
+            });
+            assert_eq!(runtime().delete("Qwen3-0.6B-GGUF").unwrap_err(), format!("{BAD_RESPONSE}: HTTP 422"));
+        }
+    }
 }

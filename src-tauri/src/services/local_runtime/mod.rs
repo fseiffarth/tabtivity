@@ -14,6 +14,9 @@
 //! * [`http_local`] is the bounded plaintext transport they share with Ollama.
 //! * [`launch`] starts agent tabs on a runtime: the driver rows, the launch
 //!   lines and the spawn step for `PtyOptions.local_runtime`.
+//! * [`process`] starts and stops a runtime this app brought up itself, and
+//!   keeps the list of those for the quit teardown; [`install`] is the one-click
+//!   install each kind is offered.
 //!
 //! The renderer can write `settings.json`, so a saved record is trusted for
 //! nothing: [`runtime_for`] reads the file per call and validates every field
@@ -23,6 +26,7 @@
 //! refuses. AppHandle-free and unit-testable.
 
 pub mod http_local;
+pub mod install;
 pub mod launch;
 pub mod lemonade;
 pub mod llama_server;
@@ -30,6 +34,7 @@ pub mod lmstudio;
 mod native;
 pub mod ollama;
 pub mod openai_compat;
+pub mod process;
 
 use crate::schema::settings::{LocalRuntimeEntry, LocalRuntimeSetting};
 use serde::Serialize;
@@ -56,6 +61,11 @@ pub const INVALID_LABEL: &str = "local_runtime_invalid_label";
 pub const DUPLICATE: &str = "local_runtime_duplicate";
 /// [`MAX_RUNTIMES`] are saved already.
 pub const TOO_MANY: &str = "local_runtime_too_many";
+/// The download name is not one this runtime's downloads take (a reference of
+/// the wrong shape for the kind); nothing was sent.
+pub const INVALID_MODEL_REF: &str = "local_runtime_invalid_model_ref";
+/// The download did not finish: the runtime reported a failure.
+pub const PULL_FAILED: &str = "local_runtime_pull_failed";
 /// The model is not one the runtime lists.
 pub const MODEL_NOT_LISTED: &str = "local_runtime_model_not_listed";
 /// A load or unload named no model (an empty name must never reach a runtime:
@@ -94,6 +104,10 @@ pub const WHY_MODEL_NOT_LOADED: &str = "model_not_loaded";
 pub const WHY_NOT_ROUTER: &str = "not_router";
 /// The runtime has the API; this build does not use it yet.
 pub const WHY_NOT_BUILT_YET: &str = "not_built_yet";
+/// The model is one the runtime will not delete from here: llama-server only
+/// removes what it downloaded into its cache, never a file in `--models-dir`;
+/// Lemonade only a Hub model it downloaded, never a file the user pointed it at.
+pub const WHY_NOT_REMOVABLE: &str = "not_removable";
 
 // ── Limits ─────────────────────────────────────────────────────────────────
 
@@ -282,7 +296,12 @@ pub trait LocalRuntime: Send + Sync {
     /// as the rows show them. The default asks the three questions one by one;
     /// a native adapter answers from one listing.
     fn models_snapshot(&self) -> Result<ModelList, String> {
-        Ok(ModelList { models: self.list_models()?, resident: self.resident()?, load: self.can_load()? })
+        Ok(ModelList {
+            models: self.list_models()?,
+            resident: self.resident()?,
+            load: self.can_load()?,
+            removable: Answer::unsupported(WHY_NO_DELETE_API),
+        })
     }
 }
 
@@ -459,19 +478,20 @@ pub struct RuntimeRecord {
 }
 
 impl RuntimeRecord {
-    /// Where its requests go, with its own named uid for the owner gate.
+    /// Where its requests go, with its own named uid for the owner gate and
+    /// the pid of the process this run started for it, if it did.
     pub fn target(&self) -> http_local::Target {
-        target_of(&self.base, self.listener_uid)
+        http_local::Target { trusted_pids: process::trusted_pids(&self.id), ..target_of(&self.base, self.listener_uid) }
     }
 
     /// The seam for this runtime.
     pub fn runtime(&self) -> Box<dyn LocalRuntime> {
-        runtime_of(self.kind, &self.base, self.listener_uid)
+        runtime_with(self.kind, self.target(), self.base.prefix.clone())
     }
 }
 
 /// Where requests to `base` go, with `listener_uid` for the owner gate. No
-/// trusted pids until Tabtivity starts runtimes itself (Phase 4).
+/// trusted pids: a saved runtime's own pid comes from [`RuntimeRecord::target`].
 pub fn target_of(base: &BaseUrl, listener_uid: Option<u32>) -> http_local::Target {
     http_local::Target { addr: base.addr(), listener_uid, trusted_pids: Vec::new() }
 }
@@ -482,8 +502,11 @@ pub fn target_of(base: &BaseUrl, listener_uid: Option<u32>) -> http_local::Targe
 /// OpenAI-compatible one never claims locality or anything its listing does
 /// not carry.
 pub fn runtime_of(kind: RuntimeKind, base: &BaseUrl, listener_uid: Option<u32>) -> Box<dyn LocalRuntime> {
-    let target = target_of(base, listener_uid);
-    let prefix = base.prefix.clone();
+    runtime_with(kind, target_of(base, listener_uid), base.prefix.clone())
+}
+
+/// The seam of `kind` over a prepared target.
+fn runtime_with(kind: RuntimeKind, target: http_local::Target, prefix: String) -> Box<dyn LocalRuntime> {
     match kind {
         RuntimeKind::LlamaServer => Box::new(llama_server::LlamaServer::new(target, prefix)),
         RuntimeKind::LmStudio => Box::new(lmstudio::LmStudio::new(target, prefix)),
@@ -799,6 +822,9 @@ pub struct ModelList {
     pub resident: Answer<Vec<String>>,
     /// `Known` when a model can be loaded and unloaded from here, else why not.
     pub load: Answer<()>,
+    /// The ids of the models Delete works on, or why the runtime has no delete.
+    /// A listed model missing from the `Known` list is one it will not remove.
+    pub removable: Answer<Vec<String>>,
 }
 
 /// [`ModelList`] of `runtime`.

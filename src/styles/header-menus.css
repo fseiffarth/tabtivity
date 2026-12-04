@@ -528,6 +528,19 @@
 .runtime-actions {
   justify-content: flex-end;
 }
+/* Start / Stop / install sit beside their one-line explanation. */
+.runtime-process-body {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+.runtime-download {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
 .local-model-status-dot {
   position: absolute;
   right: 1px;

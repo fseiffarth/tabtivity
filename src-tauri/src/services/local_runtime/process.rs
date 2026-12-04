@@ -1,0 +1,559 @@
+//! Runtimes this app started itself (`docs/local_runtimes_plan.md`, decision 9,
+//! Phase 4): the start command of each native kind, the list of what was
+//! started, and the teardown that keeps nothing running past a clean quit.
+//!
+//! **The app manages only what it started.** A runtime that was already
+//! answering, or one the user starts later, is never recorded here: `stop`
+//! refuses it with a reason and the exit teardown cannot reach it (the same
+//! rule as `ollama_client::OwnedServer`, per runtime id instead of one slot).
+//!
+//! * A **process** kind (llama-server, Lemonade) is spawned from the backend
+//!   with `paths::spawn_reaped` — never from a shell tab, whose fence pid
+//!   namespace would make the owner gate refuse the listener as `Fenced` — and
+//!   recorded **before** the wait for it to answer, so one that came up slowly
+//!   is still ours. Its pid is a `trusted_pids` entry of that runtime's owner
+//!   gate ([`trusted_pids`]); stopping walks its whole subtree (the llama-server
+//!   router runs one child per loaded model, Lemonade a `llama-server` child).
+//! * **LM Studio** daemonizes: `lms daemon up` and `lms server start` return and
+//!   leave `llmster` running. "Owned" is the app's memory that it brought the
+//!   server up (and the daemon too, only if it was down before); stopping runs
+//!   `lms server stop` (and `lms daemon down` for a daemon it brought up). No
+//!   pid is known, so the owner gate gets none for it: `llmster` descends from
+//!   this process, which that gate accepts without being told.
+//!
+//! Only a loopback address is started, and the bind is always loopback. The
+//! port is the saved record's, never a default. Every start argument is built
+//! from the record and this module's constants; the renderer sends an id.
+
+use super::install::install_root;
+use super::{Answer, LocalRuntime, RuntimeKind, RuntimeRecord};
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+// ── Codes ──────────────────────────────────────────────────────────────────
+
+/// The binary is nowhere the lookup looks: the UI turns this into an install offer.
+pub const WHY_NOT_INSTALLED: &str = "not_installed";
+/// A generic OpenAI-compatible server is whatever the user runs: nothing to start.
+pub const WHY_NO_START: &str = "no_start";
+/// Only `127.0.0.1`, `localhost` and `[::1]` without a path prefix are started.
+pub const WHY_NOT_LOCAL_ADDRESS: &str = "not_local_address";
+/// Something already answers on the address and this app did not start it.
+pub const WHY_ALREADY_RUNNING: &str = "already_running";
+/// Stop refused: this run did not start it (the user did, or it is another app's).
+pub const WHY_NOT_STARTED_HERE: &str = "not_started_here";
+/// A start, stop or download for this runtime is going on.
+pub const BUSY: &str = "local_runtime_busy";
+/// The process or command did not start, or ended at once.
+pub const START_FAILED: &str = "local_runtime_start_failed";
+/// It started but did not answer within the wait.
+pub const START_TIMEOUT: &str = "local_runtime_start_timeout";
+/// The stop command failed; the runtime stays recorded so the exit retries.
+pub const STOP_FAILED: &str = "local_runtime_stop_failed";
+
+/// How long a start waits for the runtime to answer.
+const READY_WAIT: Duration = Duration::from_secs(30);
+const READY_POLL: Duration = Duration::from_millis(250);
+/// How long one `lms` command may take.
+const LMS_WAIT: Duration = Duration::from_secs(60);
+/// The grace a stopped process gets before it is killed.
+const STOP_GRACE: Duration = Duration::from_millis(1500);
+/// The most of an `lms` command's output kept.
+const OUTPUT_KEPT: usize = 2048;
+
+// ── The list of what this run started ──────────────────────────────────────
+
+/// How one runtime came to be running, as this run knows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Owned {
+    /// A process this run spawned (`spawn_reaped`): its pid is ours and its subtree walkable.
+    Process { pid: u32 },
+    /// LM Studio's server, which `lms` daemonized. `daemon` is whether this run
+    /// also brought `llmster` itself up (so stop takes it down again).
+    LmStudio { lms: PathBuf, daemon: bool },
+}
+
+/// The runtimes this run started, by saved id.
+static OWNED: Mutex<Vec<(String, Owned)>> = Mutex::new(Vec::new());
+/// Ids with a start, stop or download in flight: a second one is refused.
+static BUSY_IDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn lock<T>(m: &'static Mutex<T>) -> std::sync::MutexGuard<'static, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Record `owned` for `id`, replacing an older entry of the same id.
+pub(super) fn remember(id: &str, owned: Owned) {
+    let mut list = lock(&OWNED);
+    list.retain(|(i, _)| i != id);
+    list.push((id.to_string(), owned));
+}
+
+/// Whether this run started the runtime `id` and has not stopped it.
+pub fn is_owned(id: &str) -> bool {
+    lock(&OWNED).iter().any(|(i, _)| i == id)
+}
+
+/// The pids the owner gate accepts as `id`'s listener without a namespace
+/// test: the process this run spawned for it.
+pub fn trusted_pids(id: &str) -> Vec<u32> {
+    match lock(&OWNED).iter().find(|(i, _)| i == id) {
+        Some((_, Owned::Process { pid })) => vec![*pid],
+        _ => Vec::new(),
+    }
+}
+
+/// Forget `id`'s process entry when it is the process `pid` (the waiter thread
+/// saw it exit by itself).
+fn forget_process(id: &str, pid: u32) {
+    lock(&OWNED).retain(|(i, o)| !(i == id && *o == Owned::Process { pid }));
+}
+
+/// A claim on `id` for the length of a start, stop or download; dropping it
+/// frees the id.
+#[derive(Debug)]
+pub struct Busy(String);
+
+impl Busy {
+    /// The claim, or [`BUSY`] when another one holds `id`.
+    pub fn claim(id: &str) -> Result<Busy, String> {
+        let mut ids = lock(&BUSY_IDS);
+        if ids.iter().any(|i| i == id) {
+            return Err(format!("{BUSY}: another start, stop or download of this runtime is going on"));
+        }
+        ids.push(id.to_string());
+        Ok(Busy(id.to_string()))
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        lock(&BUSY_IDS).retain(|i| *i != self.0);
+    }
+}
+
+// ── What a start runs ──────────────────────────────────────────────────────
+
+/// One long-running process to spawn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Launch {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    /// Extra environment on top of the app's own.
+    pub env: Vec<(String, String)>,
+    /// The working directory (the runtime's own folder under the state dir).
+    pub dir: PathBuf,
+}
+
+/// What starting a runtime means for its kind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Plan {
+    Process(Launch),
+    /// `lms daemon up` (skipped when the daemon runs), then `lms server start`.
+    LmStudio { lms: PathBuf, server_start: Vec<String> },
+}
+
+/// The loopback literal the runtime is told to bind, when the saved address is
+/// one this app may start: `127.0.0.1`, `localhost` or `::1`, no path prefix.
+pub fn bind_host(record: &RuntimeRecord) -> Option<&'static str> {
+    if !record.base.loopback || !record.base.prefix.is_empty() {
+        return None;
+    }
+    match record.base.host.as_str() {
+        "127.0.0.1" | "localhost" => Some("127.0.0.1"),
+        "::1" => Some("::1"),
+        _ => None,
+    }
+}
+
+/// The runtime's own folder under the state dir: models of a router, its working dir.
+pub fn runtime_dir(state_dir: &Path, id: &str) -> PathBuf {
+    state_dir.join("local-runtimes").join(id)
+}
+
+/// The start of `record`, with the binary found at `binary`: the exact argv.
+/// `Err` is the reason code when this kind or address is not started from here.
+/// Pure + tested.
+pub fn plan(record: &RuntimeRecord, binary: &Path, state_dir: &Path) -> Result<Plan, &'static str> {
+    if record.kind == RuntimeKind::OpenAiCompat {
+        return Err(WHY_NO_START);
+    }
+    let host = bind_host(record).ok_or(WHY_NOT_LOCAL_ADDRESS)?;
+    let port = record.base.port.to_string();
+    let dir = runtime_dir(state_dir, &record.id);
+    let strings = |args: &[&str]| args.iter().map(|a| (*a).to_string()).collect::<Vec<_>>();
+    Ok(match record.kind {
+        // Router mode (no `-m`): models from the folder and the Hub cache, loaded on
+        // demand. Without `-c` a model loads at its trained window (42 GB for a 2.5 GB
+        // file was measured), and `-np 1` keeps one slot per model.
+        RuntimeKind::LlamaServer => {
+            let mut args = strings(&["--models-dir"]);
+            args.push(dir.join("models").to_string_lossy().into_owned());
+            args.extend(strings(&["--host", host, "--port", &port, "-c"]));
+            args.push(super::DEFAULT_LOAD_CONTEXT.to_string());
+            args.extend(strings(&["-np", "1"]));
+            // The release archive is self-contained and finds its libraries beside itself.
+            let env = binary
+                .parent()
+                .filter(|p| cfg!(target_os = "linux") && p.starts_with(state_dir))
+                .map(|p| vec![("LD_LIBRARY_PATH".to_string(), p.to_string_lossy().into_owned())])
+                .unwrap_or_default();
+            Plan::Process(Launch { program: binary.to_path_buf(), args, env, dir })
+        }
+        // Cache and config folders stay at Lemonade's defaults; `--no-broadcast` keeps its
+        // UDP discovery off. It also opens a WebSocket port and a child server port.
+        RuntimeKind::Lemonade => {
+            let args = strings(&["--port", &port, "--host", host, "--no-broadcast"]);
+            let env = binary
+                .parent()
+                .filter(|p| cfg!(target_os = "linux") && p.starts_with(state_dir))
+                .map(|p| vec![("LD_LIBRARY_PATH".to_string(), p.to_string_lossy().into_owned())])
+                .unwrap_or_default();
+            Plan::Process(Launch { program: binary.to_path_buf(), args, env, dir })
+        }
+        RuntimeKind::LmStudio => Plan::LmStudio { lms: binary.to_path_buf(), server_start: strings(&["server", "start", "--port", &port, "--bind", host]) },
+        RuntimeKind::OpenAiCompat => return Err(WHY_NO_START),
+    })
+}
+
+/// The executable name on this OS.
+fn exe(name: &str) -> String {
+    if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    }
+}
+
+/// The kind's binary: on the search path, else where the kind documents its
+/// install (LM Studio's `~/.lmstudio/bin`) or where this app's install tab
+/// unpacks it. Found, never guessed: `None` is "not installed".
+pub fn find_binary(kind: RuntimeKind) -> Option<PathBuf> {
+    find_binary_in(kind, &crate::storage::state_dir(), &crate::paths::home_dir(), &|name| crate::paths::resolve_executable(name))
+}
+
+/// [`find_binary`] over an injected search path. Pure + tested.
+pub fn find_binary_in(kind: RuntimeKind, state_dir: &Path, home: &Path, on_path: &dyn Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+    let name = match kind {
+        RuntimeKind::LlamaServer => "llama-server",
+        RuntimeKind::LmStudio => "lms",
+        RuntimeKind::Lemonade => "lemond",
+        RuntimeKind::OpenAiCompat => return None,
+    };
+    if let Some(found) = on_path(name) {
+        return Some(found);
+    }
+    let mut dirs: Vec<PathBuf> = install_root(kind, state_dir).into_iter().collect();
+    if kind == RuntimeKind::LmStudio {
+        dirs.push(home.join(".lmstudio").join("bin"));
+        dirs.push(home.join(".cache").join("lm-studio").join("bin"));
+    }
+    dirs.into_iter().map(|d| d.join(exe(name))).find(|p| p.is_file())
+}
+
+// ── State ──────────────────────────────────────────────────────────────────
+
+/// What the panel needs to draw Start and Stop.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessState {
+    /// `known` when this app can start the runtime from here, else why not
+    /// (`not_installed` becomes an install offer).
+    pub start: Answer<()>,
+    /// This run started it and still holds it: Stop works.
+    pub owned: bool,
+}
+
+/// [`ProcessState`] of `record`. Looks at the disk, and at whether the port of
+/// an LM Studio server this run remembers still accepts a connection (it is
+/// the one owned runtime nothing reaps by itself); nothing else is dialled.
+pub fn state_of(record: &RuntimeRecord) -> ProcessState {
+    prune_stale(record);
+    let owned = is_owned(&record.id);
+    let start = match plan_check(record) {
+        Err(why) => Answer::unsupported(why),
+        Ok(()) if owned => Answer::Known(()),
+        Ok(()) if find_binary(record.kind).is_none() => Answer::unsupported(WHY_NOT_INSTALLED),
+        Ok(()) => Answer::Known(()),
+    };
+    ProcessState { start, owned }
+}
+
+/// Forget an LM Studio server this run remembers when nothing accepts on its
+/// port any more (the user stopped it, or the daemon died): a process kind
+/// forgets itself when it exits, `lms` daemonized and cannot. Whether an entry
+/// was dropped.
+pub fn prune_stale(record: &RuntimeRecord) -> bool {
+    let remembered = matches!(lock(&OWNED).iter().find(|(i, _)| *i == record.id), Some((_, Owned::LmStudio { .. })));
+    if !remembered || listening(&record.base.addr()) {
+        return false;
+    }
+    lock(&OWNED).retain(|(i, _)| *i != record.id);
+    true
+}
+
+/// Whether the kind and address are ones that are started at all.
+fn plan_check(record: &RuntimeRecord) -> Result<(), &'static str> {
+    if record.kind == RuntimeKind::OpenAiCompat {
+        return Err(WHY_NO_START);
+    }
+    bind_host(record).map(|_| ()).ok_or(WHY_NOT_LOCAL_ADDRESS)
+}
+
+// ── Start ──────────────────────────────────────────────────────────────────
+
+/// The longest piece of a command's output shown in an error.
+fn tail(text: &str) -> String {
+    let flat: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let flat = flat.split_whitespace().collect::<Vec<_>>().join(" ");
+    let start = flat.char_indices().rev().nth(239).map_or(0, |(i, _)| i);
+    flat[start..].to_string()
+}
+
+/// Run `program args` to its end within `limit`, killing it past that. Its
+/// success and the end of its output (bounded). The command's own output
+/// text is never used for a decision other than the daemon's status line.
+fn run_bounded(mut cmd: std::process::Command, limit: Duration) -> Result<(bool, String), String> {
+    use std::io::Read;
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| format!("{START_FAILED}: {e}"))?;
+    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            if let Some(pipe) = pipe {
+                let _ = pipe.take(OUTPUT_KEPT as u64).read_to_string(&mut text);
+            }
+            text
+        })
+    };
+    let out = drain(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let err = drain(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let deadline = Instant::now() + limit;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(e) => return Err(format!("{START_FAILED}: {e}")),
+        }
+    };
+    let mut text = out.join().unwrap_or_default();
+    text.push(' ');
+    text.push_str(&err.join().unwrap_or_default());
+    match status {
+        Some(status) => Ok((status.success(), text)),
+        None => Err(format!("{START_FAILED}: the command did not finish in {} s", limit.as_secs())),
+    }
+}
+
+/// An `lms` command with the arguments, as one process.
+fn lms_command(lms: &Path, args: &[&str]) -> std::process::Command {
+    let mut cmd = crate::paths::command_no_window(lms);
+    cmd.args(args);
+    cmd
+}
+
+/// Whether `lms daemon status` says the daemon is **down**. Anything else —
+/// running, or words nobody measured — counts as "it was up already", so the
+/// daemon is never taken down unless it was seen down first.
+fn daemon_down(status_text: &str) -> bool {
+    let text = status_text.to_ascii_lowercase();
+    text.contains("not running") || text.contains("is not up") || text.contains("stopped")
+}
+
+/// Whether anything accepts a connection on `addr`.
+fn listening(addr: &str) -> bool {
+    super::http_local::connect(addr, Duration::from_secs(1)).is_ok()
+}
+
+/// Start the saved runtime `record` and wait until it answers.
+///
+/// `known` once it answers (or this run had already started it and it
+/// answers); `unsupported` with a reason when it is not started from here
+/// ([`WHY_NO_START`], [`WHY_NOT_LOCAL_ADDRESS`], [`WHY_NOT_INSTALLED`],
+/// [`WHY_ALREADY_RUNNING`]). The runtime is recorded as owned before the wait,
+/// so one that is slow to come up is still stopped by the quit.
+pub fn start(record: &RuntimeRecord) -> Result<Answer<()>, String> {
+    if let Err(why) = plan_check(record) {
+        return Ok(Answer::unsupported(why));
+    }
+    start_checked(record)
+}
+
+fn start_checked(record: &RuntimeRecord) -> Result<Answer<()>, String> {
+    let _claim = Busy::claim(&record.id)?;
+    let runtime = record.runtime();
+    prune_stale(record);
+    if is_owned(&record.id) {
+        return wait_ready(runtime.as_ref(), None);
+    }
+    if listening(&record.base.addr()) {
+        return Ok(Answer::unsupported(WHY_ALREADY_RUNNING));
+    }
+    let Some(binary) = find_binary(record.kind) else { return Ok(Answer::unsupported(WHY_NOT_INSTALLED)) };
+    let state_dir = crate::storage::state_dir();
+    let plan = match plan(record, &binary, &state_dir) {
+        Ok(plan) => plan,
+        Err(why) => return Ok(Answer::unsupported(why)),
+    };
+    match plan {
+        Plan::Process(launch) => start_process(record, runtime.as_ref(), &launch),
+        Plan::LmStudio { lms, server_start } => start_lm_studio(record, runtime.as_ref(), &lms, &server_start),
+    }
+}
+
+fn start_process(record: &RuntimeRecord, runtime: &dyn LocalRuntime, launch: &Launch) -> Result<Answer<()>, String> {
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::Arc;
+    // A router needs its models folder to exist.
+    let _ = std::fs::create_dir_all(launch.dir.join("models"));
+    let mut cmd = crate::paths::command_no_window(&launch.program);
+    cmd.args(&launch.args)
+        .current_dir(&launch.dir)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    for (key, value) in &launch.env {
+        cmd.env(key, value);
+    }
+    let exited = Arc::new(AtomicBool::new(false));
+    let pid_cell = Arc::new(AtomicU32::new(0));
+    let (flag, cell, id) = (exited.clone(), pid_cell.clone(), record.id.clone());
+    let pid = crate::paths::spawn_reaped_then(cmd, move |_| {
+        flag.store(true, Ordering::SeqCst);
+        forget_process(&id, cell.load(Ordering::SeqCst));
+    })
+    .map_err(|e| format!("{START_FAILED}: {e}"))?;
+    pid_cell.store(pid, Ordering::SeqCst);
+    // Recorded before the wait, not after: a runtime that came up too slowly is
+    // still ours and still running, and forgetting it here is exactly how one
+    // outlives the app.
+    record_unless_gone(&record.id, pid, &exited);
+    wait_ready(runtime, Some(&exited))
+}
+
+/// Record the process unless it already ended.
+fn record_unless_gone(id: &str, pid: u32, exited: &std::sync::atomic::AtomicBool) {
+    remember(id, Owned::Process { pid });
+    if exited.load(std::sync::atomic::Ordering::SeqCst) {
+        forget_process(id, pid);
+    }
+}
+
+fn start_lm_studio(record: &RuntimeRecord, runtime: &dyn LocalRuntime, lms: &Path, server_start: &[String]) -> Result<Answer<()>, String> {
+    let status = run_bounded(lms_command(lms, &["daemon", "status"]), LMS_WAIT);
+    let daemon_was_down = status.as_ref().is_ok_and(|(_, text)| daemon_down(text));
+    if daemon_was_down {
+        let (ok, text) = run_bounded(lms_command(lms, &["daemon", "up"]), LMS_WAIT)?;
+        if !ok {
+            return Err(format!("{START_FAILED}: the LM Studio daemon did not start: {}", tail(&text)));
+        }
+    }
+    let args: Vec<&str> = server_start.iter().map(String::as_str).collect();
+    let (ok, text) = run_bounded(lms_command(lms, &args), LMS_WAIT)?;
+    // Recorded as soon as the start command ran, whether or not it said it worked:
+    // a half-started server is ours to stop.
+    remember(&record.id, Owned::LmStudio { lms: lms.to_path_buf(), daemon: daemon_was_down });
+    if !ok {
+        stop_lm_studio_owned(lms, daemon_was_down).ok();
+        lock(&OWNED).retain(|(i, _)| *i != record.id);
+        return Err(format!("{START_FAILED}: the LM Studio server did not start: {}", tail(&text)));
+    }
+    wait_ready(runtime, None)
+}
+
+/// Poll `runtime` until its identity answers, the process ends, or the wait runs out.
+fn wait_ready(runtime: &dyn LocalRuntime, exited: Option<&std::sync::atomic::AtomicBool>) -> Result<Answer<()>, String> {
+    let deadline = Instant::now() + READY_WAIT;
+    loop {
+        if matches!(runtime.probe(), Ok(Answer::Known(_))) {
+            return Ok(Answer::Known(()));
+        }
+        if exited.is_some_and(|e| e.load(std::sync::atomic::Ordering::SeqCst)) {
+            return Err(format!("{START_FAILED}: the process ended right after it started"));
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("{START_TIMEOUT}: it did not answer within {} s", READY_WAIT.as_secs()));
+        }
+        std::thread::sleep(READY_POLL);
+    }
+}
+
+// ── Stop ───────────────────────────────────────────────────────────────────
+
+/// [`stop`] for a saved runtime: a remembered LM Studio server that nothing
+/// answers on any more is already stopped (`known`), not a failed stop.
+pub fn stop_saved(record: &RuntimeRecord) -> Result<Answer<()>, String> {
+    if prune_stale(record) {
+        return Ok(Answer::Known(()));
+    }
+    stop(&record.id)
+}
+
+/// Stop the runtime `id` if this run started it: `known` once it is stopped,
+/// `unsupported(not_started_here)` for one this run did not start (never killed).
+pub fn stop(id: &str) -> Result<Answer<()>, String> {
+    let _claim = Busy::claim(id)?;
+    let owned = {
+        let mut list = lock(&OWNED);
+        match list.iter().position(|(i, _)| i == id) {
+            Some(at) => list.remove(at).1,
+            None => return Ok(Answer::unsupported(WHY_NOT_STARTED_HERE)),
+        }
+    };
+    match stop_owned(&owned) {
+        Ok(()) => Ok(Answer::Known(())),
+        Err(e) => {
+            // Still running, so still ours: the exit teardown tries again.
+            remember(id, owned);
+            Err(e)
+        }
+    }
+}
+
+fn stop_owned(owned: &Owned) -> Result<(), String> {
+    match owned {
+        Owned::Process { pid } => {
+            crate::terminal::reap_child_subtree(*pid, crate::terminal::ReapMode::GracefulBlocking(STOP_GRACE));
+            Ok(())
+        }
+        Owned::LmStudio { lms, daemon } => stop_lm_studio_owned(lms, *daemon),
+    }
+}
+
+fn stop_lm_studio_owned(lms: &Path, daemon: bool) -> Result<(), String> {
+    let (ok, text) = run_bounded(lms_command(lms, &["server", "stop"]), LMS_WAIT).map_err(|e| e.replacen(START_FAILED, STOP_FAILED, 1))?;
+    if !ok {
+        return Err(format!("{STOP_FAILED}: {}", tail(&text)));
+    }
+    if daemon {
+        let _ = run_bounded(lms_command(lms, &["daemon", "down"]), LMS_WAIT);
+    }
+    Ok(())
+}
+
+/// Stop everything this run started. Called once from `RunEvent::Exit`; a
+/// runtime this app only used is not in the list. Best effort and bounded.
+pub fn shutdown_all() {
+    shutdown_with(&mut |_, owned| {
+        let _ = stop_owned(&owned);
+    });
+}
+
+/// [`shutdown_all`] with the stopping injected: `stop` sees every recorded
+/// runtime once, and the list is empty afterwards. Tested.
+pub(super) fn shutdown_with(stop: &mut dyn FnMut(String, Owned)) {
+    let all: Vec<(String, Owned)> = std::mem::take(&mut *lock(&OWNED));
+    for (id, owned) in all {
+        stop(id, owned);
+    }
+}
+
+#[cfg(test)]
+mod tests;

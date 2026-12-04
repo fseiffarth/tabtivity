@@ -5,6 +5,7 @@ import { errorKey, kindLabelKey, knownOf, runtimeErrorCode, runtimeErrorDetail, 
 import { useLocalRuntimesStore } from "../../stores/localRuntimes";
 import { UntestedTag } from "../common/UntestedTag";
 import { useRuntimeLoadControls } from "./RuntimeLoadControls";
+import { RuntimeDownloadRow, RuntimeProcessRows, useRuntimeDelete, useRuntimeProcess } from "./RuntimeManage";
 import { useRuntimeOpenWith } from "./RuntimeOpenWith";
 import { useDialogs } from "../common/PromptDialogs";
 import {
@@ -46,7 +47,9 @@ export function RuntimePanel({
   const snap = useRuntimeSnapshot(runtime, active, true);
   const label = runtimeLabel(runtime, t);
   const openWith = useRuntimeOpenWith(runtime, snap, "panel", label, renderActions);
-  const actions = useRuntimeLoadControls(runtime, snap, "panel", openWith);
+  const deleteActions = useRuntimeDelete(runtime, snap.removable, snap.refresh, confirmAction, openWith);
+  const actions = useRuntimeLoadControls(runtime, snap, "panel", deleteActions);
+  const process = useRuntimeProcess(runtime, active, label, snap.refresh);
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
 
@@ -107,6 +110,7 @@ export function RuntimePanel({
             {stateText}
           </span>
         </div>
+        <RuntimeProcessRows runtime={runtime} snap={snap} process={process} label={label} />
         {snap.phase === "up" && snap.probe && (
           <div className="settings-card-row">
             <span>{t("localRuntime.engine")}</span>
@@ -144,7 +148,11 @@ export function RuntimePanel({
       </div>
       {snap.phase === "up" && (
         <div className="settings-card runtime-models-card">
+          {runtime.kind !== "openai_compat" && <RuntimeDownloadRow runtime={runtime} refresh={snap.refresh} />}
           <RuntimeModelRows models={snap.models} resident={snap.resident} layout="panel" renderActions={actions} />
+          {runtime.kind !== "openai_compat" && snap.removable?.state === "unsupported" && whyKey(snap.removable.value) && (
+            <p className="settings-help">{t(whyKey(snap.removable.value)!)}</p>
+          )}
         </div>
       )}
       {dialogs}

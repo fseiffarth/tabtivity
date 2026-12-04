@@ -1,0 +1,9 @@
+{
+  "job_id": "job_a372b1af5a",
+  "downloaded_bytes": 3952979,
+  "total_size_bytes": 48266624,
+  "started_at": "2026-12-03T15:23:10.508Z",
+  "bytes_per_second": 549793.7735849057,
+  "estimated_completion": "2026-12-03T15:24:36.611Z",
+  "status": "downloading"
+}

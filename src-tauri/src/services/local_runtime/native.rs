@@ -31,7 +31,8 @@ pub(super) fn has_error(body: &Value) -> bool {
 /// carry a path.
 fn error_token(body: &Value) -> Option<String> {
     let error = body.get("error")?;
-    [&error["type"], &error["code"]]
+    // Lemonade's flat `{"code": "unknown_model", "error": "<text>"}` carries the token beside the text.
+    [&error["type"], &error["code"], &body["code"]]
         .into_iter()
         .filter_map(Value::as_str)
         .find(|t| (1..=40).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-' | b'.')))
@@ -126,4 +127,104 @@ pub(super) fn cap_unique<T>(items: impl Iterator<Item = T>, id: impl Fn(&T) -> &
 /// The route probe the native kinds share with the generic one.
 pub(super) fn endpoints(target: &Target, prefix: &str) -> Result<Answer<Endpoints>, String> {
     Ok(Answer::Known(super::openai_compat::probe_routes(target, prefix)?))
+}
+
+// ── Downloads ──────────────────────────────────────────────────────────────
+
+/// How a download that the server runs in the background is followed: one
+/// status read per `every`, at most `polls` of them (a bound, so a stalled job
+/// never holds a worker forever).
+#[derive(Debug, Clone, Copy)]
+pub struct Pace {
+    pub every: Duration,
+    pub polls: u32,
+}
+
+impl Pace {
+    /// One read a second for up to six hours.
+    pub const LIVE: Pace = Pace { every: Duration::from_secs(1), polls: 21_600 };
+}
+
+/// The longest download name taken.
+const MAX_REF_BYTES: usize = 200;
+
+/// A Hugging Face model reference `user/repo[:quant]`: the one shape the
+/// llama.cpp router and LM Studio's downloads are given, so a backend builds
+/// the request itself from checked parts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct HfRef {
+    pub user: String,
+    pub repo: String,
+    pub quant: Option<String>,
+}
+
+impl HfRef {
+    /// `user/repo` or `user/repo:quant`, as llama-server's `POST /models` takes it.
+    pub fn text(&self) -> String {
+        match &self.quant {
+            Some(q) => format!("{}/{}:{q}", self.user, self.repo),
+            None => format!("{}/{}", self.user, self.repo),
+        }
+    }
+
+    /// `user/repo`.
+    pub fn repo_id(&self) -> String {
+        format!("{}/{}", self.user, self.repo)
+    }
+}
+
+/// A plain name part: `[A-Za-z0-9._-]`, starting with a letter or digit, no `..`.
+fn name_part(part: &str, max: usize) -> bool {
+    (1..=max).contains(&part.len())
+        && part.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
+        && part.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        && !part.contains("..")
+}
+
+/// A model reference of the Hugging Face form, or [`INVALID_MODEL_REF`]. Pure + tested.
+pub(super) fn hf_ref(text: &str) -> Result<HfRef, String> {
+    let bad = |why: &str| format!("{INVALID_MODEL_REF}: {why}");
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(bad("name the model to download"));
+    }
+    if text.len() > MAX_REF_BYTES {
+        return Err(bad("the name is too long"));
+    }
+    let (repo_id, quant) = match text.split_once(':') {
+        Some((repo, quant)) => (repo, Some(quant)),
+        None => (text, None),
+    };
+    let (user, repo) = repo_id.split_once('/').ok_or_else(|| bad("write it as user/repo or user/repo:quant"))?;
+    if !name_part(user, 96) || !name_part(repo, 96) {
+        return Err(bad("the user and the repo are letters, digits and . _ - only"));
+    }
+    if quant.is_some_and(|q| !name_part(q, 32)) {
+        return Err(bad("the quantization is letters, digits and . _ - only"));
+    }
+    Ok(HfRef { user: user.to_string(), repo: repo.to_string(), quant: quant.map(str::to_string) })
+}
+
+/// A catalog model name (Lemonade's `Qwen3-0.6B-GGUF`, `user.Name`), or [`INVALID_MODEL_REF`].
+pub(super) fn catalog_name(text: &str) -> Result<&str, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(format!("{INVALID_MODEL_REF}: name the model to download"));
+    }
+    if text.len() > MAX_REF_BYTES || !name_part(text, MAX_REF_BYTES) {
+        return Err(format!("{INVALID_MODEL_REF}: a model name is letters, digits and . _ - only"));
+    }
+    Ok(text)
+}
+
+/// A job id a server handed out, fit for a URL path: `[A-Za-z0-9_-]{1,64}`.
+pub(super) fn job_id_ok(id: &str) -> bool {
+    (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+/// `completed` of `total` bytes, for a progress report: a total of zero or a
+/// completed count past the total is "not known".
+pub(super) fn bytes(completed: Option<u64>, total: Option<u64>) -> (Option<u64>, Option<u64>) {
+    let total = total.filter(|t| *t > 0);
+    (completed.map(|c| total.map_or(c, |t| c.min(t))), total)
 }

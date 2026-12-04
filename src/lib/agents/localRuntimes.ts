@@ -1,10 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   LocalRuntimeInfo,
   LocalRuntimeKind,
   LocalRuntimeProbe,
   RuntimeAnswer,
+  RuntimeInstallOffer,
   RuntimeModelList,
+  RuntimeProcessState,
+  RuntimePullEvent,
 } from "../../types";
 import type { TranslationKey } from "../i18n";
 
@@ -75,6 +79,46 @@ export function unloadRuntimeModel(id: string, model: string): Promise<RuntimeAn
   return invoke<RuntimeAnswer<null>>("unload_runtime_model", { id, model });
 }
 
+/** What the panel can offer for starting the saved runtime `id`, and whether this run started it. */
+export function localRuntimeProcess(id: string): Promise<RuntimeProcessState> {
+  return invoke<RuntimeProcessState>("local_runtime_process", { id });
+}
+
+/** The one-click install for a kind on this machine, or why there is none. The
+ *  command is built in the backend from fixed addresses; this names a kind only. */
+export function localRuntimeInstallOffer(kind: LocalRuntimeKind): Promise<RuntimeAnswer<RuntimeInstallOffer>> {
+  return invoke<RuntimeAnswer<RuntimeInstallOffer>>("local_runtime_install_offer", { kind });
+}
+
+/** Start the saved runtime `id` on its saved loopback address and wait until it answers. */
+export function startLocalRuntime(id: string): Promise<RuntimeAnswer<null>> {
+  return invoke<RuntimeAnswer<null>>("start_local_runtime", { id });
+}
+
+/** Stop the runtime `id` when this run started it; a runtime the user started is refused (`not_started_here`). */
+export function stopLocalRuntime(id: string): Promise<RuntimeAnswer<null>> {
+  return invoke<RuntimeAnswer<null>>("stop_local_runtime", { id });
+}
+
+/** Download `model` (`user/repo[:quant]`, or a catalog name for Lemonade) onto the runtime and follow it to the end;
+ *  progress arrives as `local-runtime-pull-progress` events. */
+export function pullRuntimeModel(id: string, model: string): Promise<RuntimeAnswer<null>> {
+  return invoke<RuntimeAnswer<null>>("pull_runtime_model", { id, model });
+}
+
+/** Delete `model` from the runtime `id` where it can (`no_delete_api`, `not_removable` otherwise). */
+export function deleteRuntimeModel(id: string, model: string): Promise<RuntimeAnswer<null>> {
+  return invoke<RuntimeAnswer<null>>("delete_runtime_model", { id, model });
+}
+
+/** The event a download reports on. */
+export const PULL_EVENT = "local-runtime-pull-progress";
+
+/** Subscribe to download progress (use through `useTauriListener`). */
+export function listenRuntimePull(cb: (event: RuntimePullEvent) => void): Promise<UnlistenFn> {
+  return listen<RuntimePullEvent>(PULL_EVENT, (e) => cb(e.payload));
+}
+
 /** The kinds the Add dialog offers, in the order shown. */
 export const RUNTIME_KINDS: readonly LocalRuntimeKind[] = ["llama_server", "lmstudio", "lemonade", "openai_compat"];
 
@@ -141,6 +185,12 @@ const KNOWN_ERROR_CODES = new Set([
   "local_runtime_model_required",
   "local_runtime_not_settled",
   "local_runtime_load_failed",
+  "local_runtime_busy",
+  "local_runtime_start_failed",
+  "local_runtime_start_timeout",
+  "local_runtime_stop_failed",
+  "local_runtime_invalid_model_ref",
+  "local_runtime_pull_failed",
   "local_runtime_driver_not_offered",
   "local_runtime_driver_not_wired",
   "local_runtime_api_missing",
@@ -170,6 +220,15 @@ const KNOWN_WHY = new Set([
   "model_not_loaded",
   "not_router",
   "not_built_yet",
+  "not_removable",
+  "not_installed",
+  "no_start",
+  "not_local_address",
+  "already_running",
+  "not_started_here",
+  "no_install",
+  "install_unmeasured",
+  "needs_homebrew",
 ]);
 
 /** The i18n key wording an Unsupported reason code, or null for an unknown one. */

@@ -154,6 +154,36 @@ export interface RuntimeModelList {
   resident: RuntimeAnswer<string[]>;
   /** `known` when a model can be loaded and unloaded from here, else the reason code. */
   load: RuntimeAnswer<null>;
+  /** The ids Delete works on, or why the runtime has no delete (`no_delete_api`, `not_router`).
+   *  A listed model missing from a `known` list is one the runtime will not remove. */
+  removable: RuntimeAnswer<string[]>;
+}
+
+/** `local_runtime_process`: what the panel can offer for starting the runtime. */
+export interface RuntimeProcessState {
+  /** `known` when this app can start it from here, else the reason code (`not_installed`
+   *  turns into an install offer). */
+  start: RuntimeAnswer<null>;
+  /** This run started it and still holds it, so Stop works. */
+  owned: boolean;
+}
+
+/** `local_runtime_install_offer`: the one command the install tab runs. */
+export interface RuntimeInstallOffer {
+  command: string;
+  shell: "bash" | "default";
+  /** The pinned upstream version, when the command pins one. */
+  version: string | null;
+}
+
+/** The `local-runtime-pull-progress` event of a download. */
+export interface RuntimePullEvent {
+  id: string;
+  model: string;
+  /** `starting`, `downloading` or `done`. */
+  status: string;
+  completed: number | null;
+  total: number | null;
 }
 
 /**

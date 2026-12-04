@@ -2647,6 +2647,12 @@ pub fn run() {
             commands::local_runtime::list_runtime_models,
             commands::local_runtime::load_runtime_model,
             commands::local_runtime::unload_runtime_model,
+            commands::local_runtime::local_runtime_process,
+            commands::local_runtime::local_runtime_install_offer,
+            commands::local_runtime::start_local_runtime,
+            commands::local_runtime::stop_local_runtime,
+            commands::local_runtime::pull_runtime_model,
+            commands::local_runtime::delete_runtime_model,
             commands::checkpoints::checkpoint_list,
             commands::checkpoints::checkpoint_diff,
             commands::checkpoints::checkpoint_restore,
@@ -3045,6 +3051,11 @@ pub fn run() {
                 // is deliberately left alone: Ollama is a machine service as
                 // often as it is a Tabtivity detail.
                 commands::ollama::shutdown_owned_server();
+                // The runtimes besides Ollama this run started (llama-server,
+                // Lemonade processes with their subtrees; LM Studio's server and,
+                // if this run brought it up, its daemon). One this app only used
+                // is not in the list and is left alone.
+                services::local_runtime::process::shutdown_all();
                 // A spreadsheet viewer's parse child (`services::sheet_reader`):
                 // bounded by its own wall clock, ended here so none outlives
                 // the quit.

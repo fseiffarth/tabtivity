@@ -22,7 +22,7 @@
 //!   (the load answer echoes a whole prompt template and is not passed on).
 
 use super::http_local::Target;
-use super::native::{self, check_model, listed_id, window, LOAD_READ_TIMEOUT};
+use super::native::{self, check_model, listed_id, window, Pace, LOAD_READ_TIMEOUT};
 use super::*;
 use serde_json::{json, Value};
 
@@ -30,6 +30,7 @@ use serde_json::{json, Value};
 pub struct LmStudio {
     target: Target,
     prefix: String,
+    pace: Pace,
 }
 
 /// One listed model, reduced to what this adapter reads.
@@ -88,7 +89,13 @@ fn entries_in(body: &Value) -> Vec<Entry> {
 
 impl LmStudio {
     pub fn new(target: Target, prefix: String) -> LmStudio {
-        LmStudio { target, prefix }
+        LmStudio { target, prefix, pace: Pace::LIVE }
+    }
+
+    /// The same server with its own download pacing (tests poll at once).
+    pub fn with_pace(mut self, pace: Pace) -> LmStudio {
+        self.pace = pace;
+        self
     }
 
     fn path(&self, route: &str) -> String {
@@ -172,9 +179,32 @@ impl LocalRuntime for LmStudio {
         Ok(Answer::Known(()))
     }
 
-    fn pull(&self, _model: &str, _progress: &mut dyn FnMut(PullProgress)) -> Result<Answer<()>, String> {
-        // `POST /api/v1/models/download` then `GET …/download/status/<job_id>` (step D).
-        Ok(Answer::unsupported(WHY_NOT_BUILT_YET))
+    /// `POST /api/v1/models/download` with the Hub URL built from the checked
+    /// `user/repo[:quant]` (the backend writes the URL, never the caller), then
+    /// `GET /api/v1/models/download/status/<job_id>` once a pace until
+    /// `completed`. The job id is the server's: it goes into the path only
+    /// when it is a plain token.
+    fn pull(&self, model: &str, progress: &mut dyn FnMut(PullProgress)) -> Result<Answer<()>, String> {
+        let reference = native::hf_ref(model)?;
+        let mut body = json!({ "model": format!("https://huggingface.co/{}", reference.repo_id()) });
+        if let Some(quant) = &reference.quant {
+            body["quantization"] = json!(quant);
+        }
+        let started = native::send(&self.target, "POST", &self.path("/api/v1/models/download"), &body, http_local::STATUS_READ_TIMEOUT)?;
+        let mut job = started;
+        for poll in 0..self.pace.polls {
+            match job_state(&job) {
+                JobState::Done => return Ok(Answer::Known(())),
+                JobState::Failed => return Err(format!("{PULL_FAILED}: LM Studio reported the download failed")),
+                JobState::Running(completed, total) => progress(PullProgress { status: "downloading".to_string(), completed, total }),
+            }
+            let id = job["job_id"].as_str().filter(|id| native::job_id_ok(id)).ok_or_else(|| format!("{}: the download has no job id", http_local::BAD_RESPONSE))?;
+            if poll + 1 < self.pace.polls {
+                std::thread::sleep(self.pace.every);
+            }
+            job = native::get(&self.target, &self.path(&format!("/api/v1/models/download/status/{id}")))?;
+        }
+        Err(format!("{NOT_SETTLED}: the download is still going"))
     }
 
     fn delete(&self, _model: &str) -> Result<Answer<()>, String> {
@@ -197,7 +227,35 @@ impl LocalRuntime for LmStudio {
 
     fn models_snapshot(&self) -> Result<ModelList, String> {
         let listing = self.listing()?;
-        Ok(ModelList { models: Answer::Known(models_of(&listing)), resident: Answer::Known(resident_of(&listing)), load: self.can_load()? })
+        Ok(ModelList {
+            models: Answer::Known(models_of(&listing)),
+            resident: Answer::Known(resident_of(&listing)),
+            load: self.can_load()?,
+            removable: Answer::unsupported(WHY_NO_DELETE_API),
+        })
+    }
+}
+
+/// Where a download job stands, from its status body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JobState {
+    Running(Option<u64>, Option<u64>),
+    Done,
+    Failed,
+}
+
+/// A job body's state: `completed` (or a file already there) is done,
+/// `failed`/`cancelled`/`error` (or no status at all) are failures, anything
+/// else (`downloading`, a queued or paused job) is still going and reports its
+/// bytes. Pure + tested.
+fn job_state(job: &Value) -> JobState {
+    match job["status"].as_str() {
+        Some("completed" | "already_downloaded") => JobState::Done,
+        Some("failed" | "cancelled" | "canceled" | "error") | None => JobState::Failed,
+        Some(_) => {
+            let (completed, total) = native::bytes(job["downloaded_bytes"].as_u64(), job["total_size_bytes"].as_u64());
+            JobState::Running(completed, total)
+        }
     }
 }
 

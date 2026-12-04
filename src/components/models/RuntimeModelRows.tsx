@@ -48,6 +48,8 @@ export interface RuntimeSnapshot {
   residentWhy: string | null;
   /** Whether a model can be loaded and unloaded from here, or why not; null before it was read. */
   load: RuntimeAnswer<null> | null;
+  /** The ids Delete works on, or why the runtime has none; null before it was read. */
+  removable: RuntimeAnswer<string[]> | null;
   /** The probe (the panel asks for it, the dropdown does not). */
   probe: LocalRuntimeProbe | null;
   /** The backend error that put the runtime out of `up`. */
@@ -71,6 +73,7 @@ export function useRuntimeSnapshot(runtime: LocalRuntimeInfo, active: boolean, w
     resident: null,
     residentWhy: null,
     load: null,
+    removable: null,
     probe: null,
     error: null,
     reading: false,
@@ -95,6 +98,7 @@ export function useRuntimeSnapshot(runtime: LocalRuntimeInfo, active: boolean, w
           resident: null,
           residentWhy: null,
           load: null,
+          removable: null,
           probe,
           error: answer.e,
           reading: false,
@@ -110,6 +114,7 @@ export function useRuntimeSnapshot(runtime: LocalRuntimeInfo, active: boolean, w
         resident,
         residentWhy: list.resident.state === "unsupported" ? list.resident.value : null,
         load: list.load ?? null,
+        removable: list.removable ?? null,
         probe,
         error: null,
         reading: false,

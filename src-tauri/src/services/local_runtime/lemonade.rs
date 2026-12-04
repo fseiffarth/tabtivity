@@ -27,7 +27,7 @@
 //!   `launch_command` hold absolute paths; only the named fields are read.
 
 use super::http_local::Target;
-use super::native::{self, check_model, listed_id, window, LOAD_READ_TIMEOUT};
+use super::native::{self, check_model, listed_id, window, Pace, LOAD_READ_TIMEOUT};
 use super::*;
 use serde_json::{json, Value};
 
@@ -35,6 +35,7 @@ use serde_json::{json, Value};
 pub struct Lemonade {
     target: Target,
     prefix: String,
+    pace: Pace,
 }
 
 /// The `source` values that mean weights on a disk (Lemonade's docs add
@@ -69,6 +70,37 @@ impl Entry {
     fn chat(&self) -> bool {
         self.label("chat").unwrap_or(true)
     }
+
+    /// A model Lemonade downloaded from a hub, which it may delete; never a
+    /// file the user pointed it at, and never a cloud entry.
+    fn removable(&self) -> bool {
+        !self.cloud && self.source.as_deref().is_some_and(|s| REMOVABLE_SOURCES.contains(&s))
+    }
+}
+
+/// The `source` values of models Lemonade fetched itself.
+const REMOVABLE_SOURCES: [&str; 2] = ["huggingface", "modelscope"];
+
+/// Where a download job stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JobState {
+    Running(Option<u64>, Option<u64>),
+    Done,
+    Failed,
+}
+
+/// A job object's state: `complete` is done, a job that stopped without
+/// completing is a failure, a running one reports the bytes over all its
+/// files (`overall_bytes_downloaded` of `total_download_size`). Pure + tested.
+fn job_state(job: &Value) -> JobState {
+    if job["complete"].as_bool() == Some(true) || job["status"].as_str() == Some("completed") {
+        return JobState::Done;
+    }
+    if job["running"].as_bool() == Some(false) {
+        return JobState::Failed;
+    }
+    let (completed, total) = native::bytes(job["overall_bytes_downloaded"].as_u64(), job["total_download_size"].as_u64());
+    JobState::Running(completed, total)
 }
 
 /// The downloaded chat models of a listing body, in order. Pure + tested.
@@ -118,7 +150,13 @@ fn loaded_in(health: &Value) -> Option<Vec<(String, Option<u64>)>> {
 
 impl Lemonade {
     pub fn new(target: Target, prefix: String) -> Lemonade {
-        Lemonade { target, prefix }
+        Lemonade { target, prefix, pace: Pace::LIVE }
+    }
+
+    /// The same server with its own download pacing (tests poll at once).
+    pub fn with_pace(mut self, pace: Pace) -> Lemonade {
+        self.pace = pace;
+        self
     }
 
     fn path(&self, route: &str) -> String {
@@ -219,14 +257,60 @@ impl LocalRuntime for Lemonade {
         Ok(Answer::Known(()))
     }
 
-    fn pull(&self, _model: &str, _progress: &mut dyn FnMut(PullProgress)) -> Result<Answer<()>, String> {
-        // `POST /v1/pull`, progress by polling `GET /v1/downloads` (step D).
-        Ok(Answer::unsupported(WHY_NOT_BUILT_YET))
+    /// `POST /v1/pull` `{"model_name", "stream": true, "subscribe": false}` answers a
+    /// snapshot of the download job at once (`stream` without `subscribe` would hold the
+    /// request open); the job is then followed by `GET /v1/downloads` (an array of jobs,
+    /// ours is `id: "model:<name>"`) until it is `complete`. A job that vanished from the
+    /// list is judged by the listing: downloaded means done.
+    fn pull(&self, model: &str, progress: &mut dyn FnMut(PullProgress)) -> Result<Answer<()>, String> {
+        let name = native::catalog_name(model)?;
+        let started = native::send(
+            &self.target,
+            "POST",
+            &self.path("/v1/pull"),
+            &json!({ "model_name": name, "stream": true, "subscribe": false }),
+            http_local::STATUS_READ_TIMEOUT,
+        )?;
+        let mut job = Some(started);
+        for poll in 0..self.pace.polls {
+            match job.as_ref().map(job_state) {
+                Some(JobState::Done) => return Ok(Answer::Known(())),
+                Some(JobState::Failed) => return Err(format!("{PULL_FAILED}: Lemonade reported the download failed")),
+                Some(JobState::Running(completed, total)) => progress(PullProgress { status: "downloading".to_string(), completed, total }),
+                None => {
+                    // No such job in the list any more: the listing says whether it finished.
+                    return if self.listing()?.iter().any(|e| e.id == name) {
+                        Ok(Answer::Known(()))
+                    } else {
+                        Err(format!("{NOT_SETTLED}: the download is not in Lemonade's list"))
+                    };
+                }
+            }
+            if poll + 1 < self.pace.polls {
+                std::thread::sleep(self.pace.every);
+            }
+            let jobs = native::get(&self.target, &self.path("/v1/downloads"))?;
+            let wanted = format!("model:{name}");
+            job = jobs.as_array().and_then(|jobs| jobs.iter().find(|j| j["id"].as_str() == Some(wanted.as_str()))).cloned();
+        }
+        Err(format!("{NOT_SETTLED}: the download is still going"))
     }
 
-    fn delete(&self, _model: &str) -> Result<Answer<()>, String> {
-        // `POST /v1/delete` `{"model_name"}` (step D).
-        Ok(Answer::unsupported(WHY_NOT_BUILT_YET))
+    /// `POST /v1/delete` `{"model_name"}`, only for a model Lemonade downloaded from a hub
+    /// (`huggingface`, `modelscope`): a file the user pointed it at (`extra_models_dir`,
+    /// a local path) is [`WHY_NOT_REMOVABLE`] and nothing is sent.
+    fn delete(&self, model: &str) -> Result<Answer<()>, String> {
+        check_model(model)?;
+        let listing = self.listing()?;
+        let entry = listing.iter().find(|e| e.id == model).ok_or_else(|| MODEL_NOT_LISTED.to_string())?;
+        if !entry.removable() {
+            return Ok(Answer::unsupported(WHY_NOT_REMOVABLE));
+        }
+        let answer = native::send(&self.target, "POST", &self.path("/v1/delete"), &json!({ "model_name": entry.id }), http_local::STATUS_READ_TIMEOUT)?;
+        if answer["status"].as_str() != Some("success") {
+            return Err(format!("{}: the server did not report the model deleted", http_local::BAD_RESPONSE));
+        }
+        Ok(Answer::Known(()))
     }
 
     fn locality(&self, model: &str) -> Result<Answer<Locality>, String> {
@@ -260,7 +344,8 @@ impl LocalRuntime for Lemonade {
     fn models_snapshot(&self) -> Result<ModelList, String> {
         let listing = self.listing()?;
         let resident = self.loaded()?.into_iter().map(|(name, _)| name).collect();
-        Ok(ModelList { models: Answer::Known(models_of(&listing)), resident: Answer::Known(resident), load: self.can_load()? })
+        let removable = Answer::Known(listing.iter().filter(|e| e.removable()).map(|e| e.id.clone()).collect());
+        Ok(ModelList { models: Answer::Known(models_of(&listing)), resident: Answer::Known(resident), load: self.can_load()?, removable })
     }
 }
 

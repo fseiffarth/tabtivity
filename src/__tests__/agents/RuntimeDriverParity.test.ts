@@ -40,6 +40,7 @@ describe("reason and error codes", () => {
     const codes = [
       ...consts(rust("local_runtime", "mod.rs")).filter((c) => c.startsWith("local_runtime_")),
       ...consts(rust("local_runtime", "launch.rs")).filter((c) => c.startsWith("local_runtime_")),
+      ...consts(rust("local_runtime", "process.rs")).filter((c) => c.startsWith("local_runtime_")),
       ...consts(rust("local_runtime", "http_local.rs")),
     ];
     expect(codes.length).toBeGreaterThanOrEqual(24);
@@ -51,7 +52,13 @@ describe("reason and error codes", () => {
   });
 
   it("every Unsupported reason of a runtime is worded", () => {
-    for (const code of consts(rust("local_runtime", "mod.rs"), "WHY_")) {
+    const codes = [
+      ...consts(rust("local_runtime", "mod.rs"), "WHY_"),
+      ...consts(rust("local_runtime", "process.rs"), "WHY_"),
+      ...consts(rust("local_runtime", "install.rs"), "WHY_"),
+    ];
+    expect(codes.length).toBeGreaterThanOrEqual(21);
+    for (const code of codes) {
       const key = whyKey(code);
       expect(key, code).toBe(`localRuntime.why.${code}`);
       expect((enSource as Record<string, string>)[key as string], code).toBeTruthy();

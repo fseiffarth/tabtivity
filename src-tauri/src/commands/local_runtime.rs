@@ -4,9 +4,15 @@
 //! `settings.json` (`runtime_for`). Every command refuses on a hosted server
 //! (decision 11) before anything else; the command classes are the second
 //! line (decision 12): listing, the models and probing a **saved** id are
-//! `core`; probing a typed address, add, remove, load and unload are `admin`.
+//! `core`; probing a typed address, add, remove, load, unload, start, stop,
+//! download and delete are `admin`. Reading what a start would need
+//! (`local_runtime_process`) and the install offered for a kind are `core`:
+//! they look at the disk only.
 
-use crate::services::local_runtime::{self as rt, Answer, ModelList, ProbeReport, RuntimeInfo};
+use crate::services::local_runtime::install::InstallOffer;
+use crate::services::local_runtime::process::{self, ProcessState};
+use crate::services::local_runtime::{self as rt, Answer, ModelList, ProbeReport, PullProgress, RuntimeInfo, RuntimeKind};
+use crate::tauri_host::Ctx;
 
 /// The refusal every command starts with.
 fn refuse_on_server() -> Result<(), String> {
@@ -96,4 +102,120 @@ pub async fn load_runtime_model(id: String, model: String) -> Result<Answer<()>,
 pub async fn unload_runtime_model(id: String, model: String) -> Result<Answer<()>, String> {
     refuse_on_server()?;
     app_core::rt::try_blocking("local-runtime-unload", move || rt::runtime_for(&id)?.runtime().unload(&model)).await
+}
+
+/// Whether this app can start the saved runtime `id` from here (`known`, or the
+/// reason: `not_installed` turns into an install offer, `not_local_address`,
+/// `no_start`) and whether this run started it, so Stop works. Reads the disk
+/// for the binary (and whether an LM Studio server this run remembers still
+/// accepts on its port); nothing else is dialled.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn local_runtime_process(id: String) -> Result<ProcessState, String> {
+    refuse_on_server()?;
+    app_core::rt::try_blocking("local-runtime-process", move || Ok(process::state_of(&rt::runtime_for(&id)?))).await
+}
+
+/// The one-click install offered for a runtime kind on this machine: the exact
+/// command the install tab runs, or the reason there is none. The renderer
+/// names a kind; the command and its download address are fixed in the backend.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn local_runtime_install_offer(kind: String) -> Result<Answer<InstallOffer>, String> {
+    refuse_on_server()?;
+    app_core::rt::try_blocking("local-runtime-install", move || {
+        let kind = RuntimeKind::parse(&kind).ok_or_else(|| rt::UNSUPPORTED_KIND.to_string())?;
+        Ok(rt::install::offer(kind))
+    })
+    .await
+}
+
+/// Start the saved runtime `id` (llama-server in router mode, `lms`' server,
+/// `lemond`) on its saved loopback address and wait until it answers. The app
+/// manages only what it started: it is recorded as owned and stopped again at
+/// the latest when the app quits. `unsupported` with a reason when it is not
+/// started from here (`not_installed`, `not_local_address`, `no_start`, or
+/// `already_running` when something this app did not start answers there).
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn start_local_runtime(id: String) -> Result<Answer<()>, String> {
+    refuse_on_server()?;
+    app_core::rt::try_blocking("local-runtime-start", move || process::start(&rt::runtime_for(&id)?)).await
+}
+
+/// Stop the saved runtime `id` if this run started it. A runtime the user
+/// started (or this app only talked to) is refused with `not_started_here`
+/// and left running.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn stop_local_runtime(id: String) -> Result<Answer<()>, String> {
+    refuse_on_server()?;
+    app_core::rt::try_blocking("local-runtime-stop", move || process::stop_saved(&rt::runtime_for(&id)?)).await
+}
+
+/// Download `model` onto the saved runtime `id` and follow it to its end,
+/// emitting `local-runtime-pull-progress` (`{ id, model, status, completed,
+/// total }`). The reference is checked for the kind (`user/repo[:quant]` for
+/// llama.cpp and LM Studio, a catalog name for Lemonade) and any address is
+/// built here, never taken from the caller. Blocks until the runtime says it
+/// is done; one download per runtime at a time. `local_runtime_not_settled`
+/// means the runtime went quiet: read the models again.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn pull_runtime_model(ctx: Ctx, id: String, model: String) -> Result<Answer<()>, String> {
+    refuse_on_server()?;
+    let ctx = ctx.0;
+    app_core::rt::try_blocking("local-runtime-pull", move || {
+        pull_blocking(&id, &model, &mut |event| ctx.emit("local-runtime-pull-progress", event))
+    })
+    .await
+}
+
+/// Delete `model` from the saved runtime `id`, where it has a delete and the
+/// model is one it removes (`unsupported`: `no_delete_api`, `not_removable`).
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn delete_runtime_model(id: String, model: String) -> Result<Answer<()>, String> {
+    refuse_on_server()?;
+    app_core::rt::try_blocking("local-runtime-delete", move || {
+        let record = rt::runtime_for(&id)?;
+        let _claim = process::Busy::claim(&id)?;
+        record.runtime().delete(&model)
+    })
+    .await
+}
+
+/// The least time between two progress events of one download.
+const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The blocking body of [`pull_runtime_model`]; `emit` gets each event.
+/// Progress is thinned to one event per [`PROGRESS_EVERY`] (a stream sends
+/// many a second); a change of status always goes out.
+fn pull_blocking(id: &str, model: &str, emit: &mut dyn FnMut(serde_json::Value)) -> Result<Answer<()>, String> {
+    let record = rt::runtime_for(id)?;
+    let _claim = process::Busy::claim(id)?;
+    let event = |status: &str, completed: Option<u64>, total: Option<u64>| {
+        serde_json::json!({ "id": id, "model": model, "status": status, "completed": completed, "total": total })
+    };
+    emit(event("starting", None, None));
+    let mut last: Option<(String, std::time::Instant)> = None;
+    let answer = record.runtime().pull(model, &mut |p: PullProgress| {
+        let changed = last.as_ref().is_none_or(|(status, _)| *status != p.status);
+        if changed || last.as_ref().is_some_and(|(_, at)| at.elapsed() >= PROGRESS_EVERY) {
+            emit(event(&p.status, p.completed, p.total));
+            last = Some((p.status, std::time::Instant::now()));
+        }
+    })?;
+    if answer == Answer::Known(()) {
+        emit(event("done", None, None));
+    }
+    Ok(answer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A saved runtime `id` that nothing listens for refuses a download before any request.
+    #[test]
+    fn a_download_names_a_saved_runtime() {
+        let mut events = Vec::new();
+        let err = pull_blocking("rt-nosuchid", "user/repo", &mut |e| events.push(e)).unwrap_err();
+        assert!(err.starts_with(rt::UNKNOWN_RUNTIME), "{err}");
+        assert!(events.is_empty());
+    }
 }

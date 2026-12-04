@@ -37,12 +37,14 @@ pub struct Settle {
     pub every: Duration,
     pub load_polls: u32,
     pub unload_polls: u32,
+    /// How long a download's event stream may stay silent before it is given up.
+    pub idle: Duration,
 }
 
 impl Settle {
     /// A load may take minutes (a 30 GB model from a slow disk); an unload
     /// seconds.
-    pub const LIVE: Settle = Settle { every: Duration::from_secs(1), load_polls: 180, unload_polls: 15 };
+    pub const LIVE: Settle = Settle { every: Duration::from_secs(1), load_polls: 180, unload_polls: 15, idle: Duration::from_secs(180) };
 }
 
 /// One `llama-server`.
@@ -67,6 +69,8 @@ struct Entry {
     loaded_window: Option<u64>,
     size: Option<u64>,
     vision: Option<bool>,
+    /// `can_remove`: a model the router downloaded into its cache, not a file of `--models-dir`.
+    can_remove: bool,
 }
 
 impl Entry {
@@ -92,6 +96,7 @@ fn entries_in(body: &Value) -> Vec<Entry> {
                 loaded_window: window(&m["meta"]["n_ctx"]),
                 size: m["meta"]["size"].as_u64().filter(|n| *n > 0),
                 vision: image,
+                can_remove: m["can_remove"].as_bool() == Some(true),
             })
         }),
         |e| e.id.as_str(),
@@ -237,15 +242,68 @@ impl LocalRuntime for LlamaServer {
         self.move_model(model, false)
     }
 
-    fn pull(&self, _model: &str, _progress: &mut dyn FnMut(PullProgress)) -> Result<Answer<()>, String> {
-        // `POST /models` with `{"model": "<user>/<repo>[:quant]"}`, progress on
-        // `GET /models/sse` (step D).
-        Ok(Answer::unsupported(WHY_NOT_BUILT_YET))
+    /// `POST /models` `{"model": "<user>/<repo>[:quant]"}` starts a background download
+    /// into the router's cache; its progress is `GET /models/sse`, opened **first** so no
+    /// event is missed. Ends on `download_finished` (or the model's status leaving
+    /// `downloading`), fails on `download_failed`, and ends with [`NOT_SETTLED`] when the
+    /// stream goes quiet (read the list again).
+    fn pull(&self, model: &str, progress: &mut dyn FnMut(PullProgress)) -> Result<Answer<()>, String> {
+        let reference = native::hf_ref(model)?;
+        if !self.is_router()? {
+            return Ok(Answer::unsupported(WHY_NOT_ROUTER));
+        }
+        let mut events = http_local::open_lines(&self.target, &self.path("/models/sse"), self.settle.idle)?;
+        let accepted = native::send(&self.target, "POST", &self.path("/models"), &json!({ "model": reference.text() }), http_local::STATUS_READ_TIMEOUT)?;
+        if accepted["success"].as_bool() != Some(true) {
+            return Err(format!("{}: the router did not accept the download", http_local::BAD_RESPONSE));
+        }
+        let repo = reference.repo_id().to_ascii_lowercase();
+        let mut downloading = false;
+        loop {
+            let line = match events.next_line() {
+                Ok(Some(line)) => line,
+                Ok(None) => return Err(format!("{NOT_SETTLED}: the event stream ended")),
+                Err(e) if e == http_local::IDLE => return Err(format!("{NOT_SETTLED}: no event arrived in time")),
+                Err(e) => return Err(e),
+            };
+            match sse_event(&line, &repo) {
+                Some(PullEvent::Progress { completed, total }) => {
+                    downloading = true;
+                    progress(PullProgress { status: "downloading".to_string(), completed, total });
+                }
+                Some(PullEvent::Status(status)) => match status.as_str() {
+                    "downloading" => downloading = true,
+                    "failed" | "error" => return Err(format!("{PULL_FAILED}: the router reported the download failed")),
+                    // The model left `downloading` for another state: it is on disk.
+                    _ if downloading => return Ok(Answer::Known(())),
+                    _ => {}
+                },
+                Some(PullEvent::Finished) => return Ok(Answer::Known(())),
+                Some(PullEvent::Failed) => return Err(format!("{PULL_FAILED}: the router reported the download failed")),
+                None => {}
+            }
+        }
     }
 
-    fn delete(&self, _model: &str) -> Result<Answer<()>, String> {
-        // `DELETE /models?model=<id>` (query string; cache models only; step D).
-        Ok(Answer::unsupported(WHY_NOT_BUILT_YET))
+    /// `DELETE /models?model=<id>` (the id **in the query string**; a body is refused). Only a
+    /// model the router downloaded into its cache goes: one from `--models-dir` is
+    /// [`WHY_NOT_REMOVABLE`] and nothing is sent.
+    fn delete(&self, model: &str) -> Result<Answer<()>, String> {
+        check_model(model)?;
+        if !self.is_router()? {
+            return Ok(Answer::unsupported(WHY_NOT_ROUTER));
+        }
+        let listing = self.listing()?;
+        let entry = listing.iter().find(|e| e.id == model).ok_or_else(|| MODEL_NOT_LISTED.to_string())?;
+        if !entry.can_remove {
+            return Ok(Answer::unsupported(WHY_NOT_REMOVABLE));
+        }
+        let route = self.path(&format!("/models?model={}", query_escape(model)));
+        let answer = native::judge(http_local::request(&self.target, "DELETE", &route, None, http_local::STATUS_READ_TIMEOUT)?)?;
+        if answer["success"].as_bool() != Some(true) {
+            return Err(format!("{}: the router did not report the model removed", http_local::BAD_RESPONSE));
+        }
+        Ok(Answer::Known(()))
     }
 
     /// `Local` only when `/props` is llama-server's and the router's listing
@@ -277,8 +335,55 @@ impl LocalRuntime for LlamaServer {
 
     fn models_snapshot(&self) -> Result<ModelList, String> {
         let listing = self.listing()?;
-        Ok(ModelList { models: Answer::Known(models_of(&listing)), resident: resident_of(&listing), load: self.can_load()? })
+        let load = self.can_load()?;
+        let removable = match &load {
+            Answer::Known(()) => Answer::Known(listing.iter().filter(|e| e.can_remove).map(|e| e.id.clone()).collect()),
+            Answer::Unsupported(why) => Answer::Unsupported(why.clone()),
+        };
+        Ok(ModelList { models: Answer::Known(models_of(&listing)), resident: resident_of(&listing), load, removable })
     }
+}
+
+/// One event of the router's `GET /models/sse` stream that concerns the download.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PullEvent {
+    Progress { completed: Option<u64>, total: Option<u64> },
+    Status(String),
+    Finished,
+    Failed,
+}
+
+/// The download event a stream line carries for the repo `repo` (`user/repo`,
+/// lowercase), or `None` for another model's event, a comment, a partial line
+/// or an event kind this does not use. Progress sums every file of the repo
+/// (`{url: {done, total}}`). Pure + tested.
+fn sse_event(line: &str, repo: &str) -> Option<PullEvent> {
+    let json = line.strip_prefix("data:")?.trim();
+    let event: Value = serde_json::from_str(json).ok()?;
+    let model = event["model"].as_str()?.to_ascii_lowercase();
+    if model.split(':').next()? != repo {
+        return None;
+    }
+    match event["event"].as_str()? {
+        "download_progress" => {
+            let files = event["data"]["progress"].as_object()?;
+            let done: u64 = files.values().filter_map(|f| f["done"].as_u64()).sum();
+            let total: u64 = files.values().filter_map(|f| f["total"].as_u64()).sum();
+            let (completed, total) = native::bytes(Some(done), Some(total));
+            Some(PullEvent::Progress { completed, total })
+        }
+        "model_status" => Some(PullEvent::Status(clean(event["data"]["status"].as_str()?, 24))),
+        "download_finished" => Some(PullEvent::Finished),
+        "download_failed" => Some(PullEvent::Failed),
+        _ => None,
+    }
+}
+
+/// `text` as a query value: everything but unreserved characters and `/ :` percent-escaped.
+fn query_escape(text: &str) -> String {
+    text.bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~' | b'/' | b':') { (b as char).to_string() } else { format!("%{b:02X}") })
+        .collect()
 }
 
 fn models_of(listing: &[Entry]) -> Vec<RuntimeModel> {
@@ -303,6 +408,6 @@ pub(super) mod test_support {
 
     /// A server that polls at once, for tests.
     pub fn instant(target: Target, prefix: &str) -> LlamaServer {
-        LlamaServer::new(target, prefix.to_string()).with_settle(Settle { every: Duration::ZERO, load_polls: 3, unload_polls: 3 })
+        LlamaServer::new(target, prefix.to_string()).with_settle(Settle { every: Duration::ZERO, load_polls: 3, unload_polls: 3, idle: Duration::from_secs(1) })
     }
 }

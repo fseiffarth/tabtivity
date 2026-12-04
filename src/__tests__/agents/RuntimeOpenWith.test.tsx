@@ -78,6 +78,7 @@ const modelList = (load: RuntimeModelList["load"] = { state: "known", value: nul
   },
   resident: { state: "known", value: ["qwen3-coder"] },
   load,
+  removable: { state: "unsupported", value: "no_delete_api" },
 });
 
 const driver = (id: string, label: string, over: Partial<LocalDriverInfo> = {}): LocalDriverInfo => ({

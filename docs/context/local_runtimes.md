@@ -112,6 +112,72 @@ What a reader of the measurements below would not expect from the code
   and no `cloud_provider`, llama-server only for `source` `models_dir`/`cache`
   with `/props` identified.
 
+## Install, start and download (step D)
+
+What a reader would get wrong (`local_runtime/{process,install}.rs`, the pull/delete
+methods of the three adapters, `http_local::open_lines`):
+
+- **Owned means "this run started it".** `process.rs` keeps a per-id list beside
+  Ollama's `OWNED_SERVER`; `stop` and the `RunEvent::Exit` arm
+  (`process::shutdown_all`) reach only what is in it. A runtime already listening
+  at its address when Start is pressed is `already_running` and never recorded;
+  `stop` on one is `not_started_here`. A process kind (llama-server, Lemonade) is
+  `spawn_reaped` from the backend (never from a shell tab: a fence's pid namespace
+  makes the owner gate call the listener `Fenced`), recorded before the wait for it
+  to answer, and stopped with its subtree (`GracefulBlocking`). Its pid is the
+  `trusted_pids` of `RuntimeRecord::target`; LM Studio has none (see next point).
+- **LM Studio daemonizes.** `lms daemon up` and `lms server start` return and leave
+  `llmster` running, so "owned" is a memory: the app brought the server up (and the
+  daemon only if `lms daemon status` said "not running" first; unknown wording
+  counts as already up, never taken down). Stop = `lms server stop`
+  (+ `lms daemon down` for a daemon it brought up). A failed stop keeps the entry,
+  so the exit teardown tries again.
+- **Start argv** (built in `process::plan`, ports from the saved record, never a
+  default): llama-server `--models-dir <state>/local-runtimes/<id>/models --host
+  127.0.0.1 --port <p> -c 32768 -np 1` (router mode; without `-c` a model loads at
+  its trained window); Lemonade `lemond --port <p> --host 127.0.0.1
+  --no-broadcast` (cache and config folders at Lemonade's defaults; it also opens
+  a WebSocket port, 9000 here, and a `llama-server` child port per loaded model
+  on 127.0.0.1, neither of them the dialled one, so the owner gate never sees
+  them); LM Studio `lms server start --port <p> --bind 127.0.0.1`. Only
+  `127.0.0.1`, `localhost` or `::1` without a path prefix is started
+  (`not_local_address` otherwise). A binary from the app's own install folder
+  gets `LD_LIBRARY_PATH` beside itself (Linux): the release archives are
+  self-contained.
+- **Binary lookup** (`find_binary`): the search path first, then the kind's
+  documented place (LM Studio `~/.lmstudio/bin`, `~/.cache/lm-studio/bin`) and the
+  folder the install tab unpacks into (`<state>/runtimes/{llama-server,lemonade}`).
+  Not found is `not_installed`, which the panel turns into the install offer.
+- **Install** (`install.rs`): one command per kind and platform, built in the
+  backend from fixed addresses; the renderer names a kind. llama.cpp on Linux
+  x86-64 is the pinned `b12952` Vulkan archive, Lemonade the pinned `2026.49.0`
+  embeddable archive, each downloaded in the tab, checked against its SHA-256
+  (`sha256sum -c`) and only then unpacked into the app's own folder; LM Studio is
+  upstream's `install.sh --no-modify-path` (Linux, macOS); llama.cpp is `brew
+  install llama.cpp` on a Mac with Homebrew and `winget install llama.cpp` on
+  Windows (not measured). Anything else is a reason code, never a guess. Updating
+  a pin: `docs/third_party_update_checklist.md`, "Local runtimes".
+- **Downloads.** The renderer sends a name; the backend checks its shape per kind
+  (`user/repo[:quant]` for llama.cpp and LM Studio, a plain catalog name for
+  Lemonade) and writes the request. llama-server: the event stream
+  `GET /models/sse` is opened **before** `POST /models` so no event is missed;
+  progress sums `{url:{done,total}}` over the repo's files; `download_finished`
+  (documented, never captured: the recording was cut at 6 KB) or the status
+  leaving `downloading` ends it, `download_failed` fails it, a stream silent for
+  180 s is `local_runtime_not_settled` (read the list). LM Studio: `POST
+  /api/v1/models/download` with a Hub URL the backend builds, then the job polled
+  once a second (job id only as a plain token). Lemonade: `POST /v1/pull` with
+  `stream:true, subscribe:false` (a bare `stream:true` holds the request open),
+  then `GET /v1/downloads` until the job is `complete`. Polls are bounded
+  (six hours) and one download runs per runtime. There is no cancel: none of the
+  three cancel routes was measured, so a download the app stops following
+  continues in the runtime.
+- **Deletes.** llama-server: `DELETE /models?model=<id>` (query string), only for a
+  listed `can_remove` model; a `--models-dir` file is `not_removable` and nothing
+  is sent. Lemonade: `POST /v1/delete`, only for `source` `huggingface` or
+  `modelscope` (never a file the user pointed it at). LM Studio has none. The
+  listing carries the answer (`ModelList.removable`).
+
 # Phase 0 measurements
 
 Run: 2026-12-03. Plan: `docs/local_runtimes_plan.md`, Steps -> Phase 0. No application code was written. Everything here was observed on one machine unless it says "from docs, not observed" or "not measured". `<scratch>` stands for the scratch folder `tmp/local-runtimes-phase0/`, `<home>` for the user's home.
