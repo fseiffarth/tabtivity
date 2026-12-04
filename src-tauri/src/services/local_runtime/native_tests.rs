@@ -786,6 +786,24 @@ mod download_tests {
         }
 
         #[test]
+        fn a_download_is_followed_for_a_bounded_time_even_while_events_keep_coming() {
+            // Events that never end this download (another model's) keep the stream from going idle:
+            // the total bound ends it, as a load's polls end, and frees the runtime's one job.
+            let other = recorded_then("").replace("ggml-org/tinygemma3-GGUF", "someone/else");
+            let _s = router(format!("{other}{FINISHED}"));
+            use std::time::Duration;
+            let bounded = test_support::instant(target(), "").with_settle(crate::services::local_runtime::llama_server::Settle {
+                every: Duration::ZERO,
+                load_polls: 3,
+                unload_polls: 3,
+                idle: Duration::from_secs(1),
+                total: Duration::ZERO,
+            });
+            let err = bounded.pull("ggml-org/tinygemma3-GGUF", &mut |_| {}).unwrap_err();
+            assert!(err.starts_with(NOT_SETTLED), "{err}");
+        }
+
+        #[test]
         fn a_failed_download_and_a_silent_stream_are_told_apart() {
             let _s = router(recorded_then(r#"data: {"model":"ggml-org/tinygemma3-GGUF","event":"download_failed","data":{"error":"disk full at /home/x"}}"#));
             let err = runtime().pull("ggml-org/tinygemma3-GGUF", &mut |_| {}).unwrap_err();

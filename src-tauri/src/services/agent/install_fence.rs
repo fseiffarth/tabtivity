@@ -10,7 +10,10 @@
 //! Seatbelt profile on macOS), with:
 //!
 //! - **writable**: the install root and a per-run temp dir below it (`TMPDIR`,
-//!   removed after the run by [`RunTmp`]); `/tmp` stays a tmpfs on Linux;
+//!   removed after the run by [`RunTmp`]); `/tmp` stays a tmpfs on Linux. The
+//!   root is the run's ([`InstallRun::root`]): the agents' for an agent CLI,
+//!   the local runtimes' own for a runtime ([`InstallRun::at`]), so neither
+//!   kind of installer writes what the other installed;
 //! - **hidden**: the user's home (a tmpfs over it) and the whole state dir but
 //!   the install root;
 //! - **readable**: `/` read-only plus the user's toolchain allowlist and the
@@ -59,9 +62,19 @@ pub struct InstallRun {
 }
 
 impl InstallRun {
+    /// A run of an agent CLI's installer: the agents' install root
+    /// (`agent_install::install_root_in`).
     pub fn new(state_dir: &Path, home: &Path, tmp: &RunTmp, path: OsString) -> Self {
+        Self::at(crate::services::agent_install::install_root_in(state_dir), state_dir, home, tmp, path)
+    }
+
+    /// A run that writes `root` instead, its `HOME` and only writable tree:
+    /// a local runtime's install (`local_runtime::install::install_root_of`),
+    /// a root of its own that no agent-CLI install fence writes. `tmp` must be
+    /// a [`RunTmp`] created in `root`.
+    pub fn at(root: PathBuf, state_dir: &Path, home: &Path, tmp: &RunTmp, path: OsString) -> Self {
         Self {
-            root: crate::services::agent_install::install_root_in(state_dir),
+            root,
             tmp: tmp.path().to_path_buf(),
             path,
             state_dir: state_dir.to_path_buf(),
@@ -148,14 +161,15 @@ pub fn install_env_allowlist(host: impl Fn(&str) -> Option<OsString>) -> Vec<(St
 }
 
 /// The whole environment of a fenced run: the allowlist, the install home's
-/// variables (`HOME`, the prefixes), the installer's `PATH` and its `TMPDIR`.
+/// variables (`HOME`, the prefixes, all under the run's own root), the
+/// installer's `PATH` and its `TMPDIR`.
 pub fn command_env(run: &InstallRun, host: impl Fn(&str) -> Option<OsString>) -> Vec<(OsString, OsString)> {
     let mut env: Vec<(OsString, OsString)> = install_env_allowlist(host)
         .into_iter()
         .map(|(k, v)| (OsString::from(k), v))
         .collect();
     env.extend(
-        crate::services::agent_install::install_env_in(&run.state_dir)
+        crate::services::agent_install::install_env_under(cfg!(windows), &run.root)
             .into_iter()
             .map(|(k, v)| (OsString::from(k), OsString::from(v))),
     );
@@ -392,6 +406,9 @@ fn wrap_macos(cmd: &Command, run: &InstallRun) -> Result<Command, String> {
 
 mod probe;
 pub use probe::{is_refusal, wrap_probe, ProbeRun, PROBE_REFUSAL};
+/// The probe fence's pure argv and Seatbelt inputs, for the runtime root's tests.
+#[cfg(test)]
+pub(crate) use probe::{bwrap_argv as probe_bwrap_argv, seatbelt_inputs as probe_seatbelt_inputs};
 
 #[cfg(test)]
 mod tests;

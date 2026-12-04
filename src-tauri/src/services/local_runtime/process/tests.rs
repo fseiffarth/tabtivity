@@ -122,6 +122,14 @@ fn only_a_binary_the_app_installed_under_the_install_root_is_found() {
     touch(dir.path().join("usr").join("bin").join(exe("llama-server")));
     touch(dir.path().join("usr").join("bin").join(exe("lemond")));
     touch(state_dir.join("runtimes").join("llama-server").join(exe("llama-server")));
+    // And the agents' install root, where step D first put runtimes: every agent-CLI
+    // install fence writes it, so nothing there is started (user, 2026-12-04).
+    let agents = crate::services::agent_install::install_root_in(&state_dir);
+    touch(agents.join("runtimes").join("llama.cpp").join(crate::services::local_runtime::install::LLAMA_TAG).join(exe("llama-server")));
+    touch(agents.join("runtimes").join("lemonade").join(crate::services::local_runtime::install::LEMONADE_VERSION).join(exe("lemond")));
+    touch(agents.join(".lmstudio").join("bin").join(exe("lms")));
+    touch(agents.join(".cache").join("lm-studio").join("bin").join(exe("lms")));
+    assert!(!root.starts_with(&agents) && !agents.starts_with(&root), "two roots apart");
     for kind in RuntimeKind::ALL {
         assert_eq!(find_binary_in(kind, &state_dir), None, "{kind:?}: a copy the user has is connect-only, never started");
     }
@@ -138,8 +146,15 @@ fn only_a_binary_the_app_installed_under_the_install_root_is_found() {
     std::fs::remove_dir_all(install_dir(RuntimeKind::LlamaServer, &root).unwrap()).unwrap();
     let older = touch(runtimes_dir(RuntimeKind::LlamaServer, &root).unwrap().join("b1000").join(exe("llama-server")));
     let newer = touch(runtimes_dir(RuntimeKind::LlamaServer, &root).unwrap().join("b2000").join(exe("llama-server")));
-    assert_eq!(find_binary_in(RuntimeKind::LlamaServer, &state_dir), Some(newer));
+    assert_eq!(find_binary_in(RuntimeKind::LlamaServer, &state_dir), Some(newer.clone()));
     let _ = older;
+    // A half-unpacked run (`<dir>.partial`, left by an install that failed after `tar`
+    // wrote the program) is never started, though it sorts after the whole folder.
+    touch(runtimes_dir(RuntimeKind::LlamaServer, &root).unwrap().join("b2000.partial").join(exe("llama-server")));
+    touch(runtimes_dir(RuntimeKind::Lemonade, &root).unwrap().join(format!("{}.partial", crate::services::local_runtime::install::LEMONADE_VERSION)).join(exe("lemond")));
+    assert_eq!(find_binary_in(RuntimeKind::LlamaServer, &state_dir), Some(newer));
+    std::fs::remove_dir_all(install_dir(RuntimeKind::Lemonade, &root).unwrap()).unwrap();
+    assert_eq!(find_binary_in(RuntimeKind::Lemonade, &state_dir), None, "only a partial copy is left");
 }
 
 #[cfg(unix)]
@@ -303,4 +318,57 @@ fn an_lm_studio_server_that_stopped_by_itself_is_forgotten_not_kept_as_ours() {
     assert!(!prune_stale(&record_of("rt-stale3", "llama_server", &format!("http://127.0.0.1:{free}"))));
     assert!(is_owned("rt-stale3"));
     lock(&OWNED).retain(|(i, _)| !i.starts_with("rt-stale"));
+}
+
+// ── A quit while a start runs ──────────────────────────────────────────────
+
+#[test]
+fn an_lm_studio_start_is_recorded_before_its_daemon_and_server_come_up() {
+    // A quit during `lms daemon up` / `lms server start` (a minute each at most)
+    // must find the entry, or `llmster` outlives the app.
+    let source = include_str!("../process.rs");
+    let body = &source[source.find("fn start_lm_studio(").unwrap()..source.find("/// Poll `runtime` until").unwrap()];
+    let remembered = body.find("remember(&record.id").expect("recorded");
+    assert!(remembered < body.find("\"daemon\", \"up\"").unwrap() && remembered < body.find("server_start.iter()").unwrap());
+    assert_eq!(body.matches("quit_began()").count(), 2, "checked after each step that brings something up");
+    let process = &source[source.find("fn start_process(").unwrap()..source.find("/// Record the process unless").unwrap()];
+    assert!(process.find("record_unless_gone(").unwrap() < process.find("quit_began()").unwrap(), "checked once recorded");
+}
+
+#[test]
+fn a_start_in_flight_is_not_pruned_as_stale_and_no_start_follows_the_quit() {
+    let _guard = LIST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Recorded, its port not open yet, a start holding the claim: kept.
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let rec = record_of("rt-quit1", "lmstudio", &format!("http://127.0.0.1:{free}"));
+    remember("rt-quit1", Owned::LmStudio { lms: PathBuf::from("lms"), home: PathBuf::from("home"), daemon: true });
+    let claim = Busy::claim("rt-quit1").unwrap();
+    assert!(!prune_stale(&rec) && is_owned("rt-quit1"), "a start in flight is not stale");
+    drop(claim);
+    assert!(prune_stale(&rec) && !is_owned("rt-quit1"), "once it is over, a closed port is");
+    // After the teardown began, a start is refused before anything runs.
+    QUITTING.store(true, std::sync::atomic::Ordering::SeqCst);
+    let late = record_of("rt-quit2", "llama_server", "http://127.0.0.1:9");
+    let refused = start(&late);
+    QUITTING.store(false, std::sync::atomic::Ordering::SeqCst);
+    let err = refused.unwrap_err();
+    assert!(err.starts_with(START_FAILED) && err.contains("quitting"), "{err}");
+    assert!(!is_owned("rt-quit2"));
+}
+
+#[test]
+fn the_exit_takes_an_lm_studio_daemon_down_even_when_its_server_did_not_stop() {
+    let steps = |daemon: bool, at_exit: bool, server_ok: bool| {
+        let mut ran: Vec<String> = Vec::new();
+        let result = lm_studio_stop_steps(daemon, at_exit, &mut |args| {
+            ran.push(args.join(" "));
+            Ok((args[0] != "server" || server_ok, "said no".to_string()))
+        });
+        (result.is_ok(), ran)
+    };
+    assert_eq!(steps(true, false, true), (true, vec!["server stop".to_string(), "daemon down".to_string()]));
+    assert_eq!(steps(false, false, true), (true, vec!["server stop".to_string()]), "a daemon it did not bring up stays");
+    assert_eq!(steps(true, false, false), (false, vec!["server stop".to_string()]), "a user's Stop that failed keeps it for a retry");
+    assert_eq!(steps(true, true, false), (false, vec!["server stop".to_string(), "daemon down".to_string()]), "nothing comes after the quit");
+    assert_eq!(steps(false, true, false).1, ["server stop"]);
 }

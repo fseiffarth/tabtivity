@@ -22,13 +22,15 @@
 //!   this process, which that gate accepts without being told.
 //!
 //! **Only a binary this app installed is started.** `find_binary` looks at one
-//! place: the install root's own folders (`install::install_dir`), by absolute
+//! place: the runtimes' install root's own folders (`install::install_root_of`,
+//! `<state>/local-runtimes/install`; `install::install_dir`), by absolute
 //! path. A `llama-server`, `lemond` or `lms` the user installed themselves
 //! (their search path, their `~/.lmstudio`) is **connect-only**: never looked
 //! up, never started or stopped, answered `not_installed` with the app's own
 //! install on offer. The binary then runs on the host (it must own a loopback
-//! port and the GPU); the install root is read-only in every agent fence, so no
-//! agent can replace it.
+//! port and the GPU); that root is written only by a runtime install fence and
+//! hidden from every agent fence and agent-CLI install, so no agent and no
+//! agent-CLI installer can replace it.
 //!
 //! Only a loopback address is started, and the bind is always loopback. The
 //! port is the saved record's, never a default. Every start argument is built
@@ -89,6 +91,20 @@ pub enum Owned {
 static OWNED: Mutex<Vec<(String, Owned)>> = Mutex::new(Vec::new());
 /// Ids with a start, stop or download in flight: a second one is refused.
 static BUSY_IDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Set when the exit teardown begins ([`shutdown_all`]): no start after it,
+/// and a start in flight undoes what it brought up ([`quit_began`]).
+static QUITTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn quit_began() -> bool {
+    QUITTING.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Take `id`'s entry out of the list, if it is still there.
+fn take(id: &str) -> Option<Owned> {
+    let mut list = lock(&OWNED);
+    let at = list.iter().position(|(i, _)| i == id)?;
+    Some(list.remove(at).1)
+}
 
 fn lock<T>(m: &'static Mutex<T>) -> std::sync::MutexGuard<'static, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -268,7 +284,9 @@ pub fn find_binary_in(kind: RuntimeKind, state_dir: &Path) -> Option<PathBuf> {
         RuntimeKind::LlamaServer | RuntimeKind::Lemonade => {
             dirs.extend(install_dir(kind, &root));
             if let Some(all) = runtimes_dir(kind, &root).and_then(|d| std::fs::read_dir(d).ok()) {
-                let mut others: Vec<PathBuf> = all.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+                // `<dir>.partial` is an install that did not finish (`install::archive_script`).
+                let whole = |p: &PathBuf| p.is_dir() && !p.extension().is_some_and(|e| e == "partial");
+                let mut others: Vec<PathBuf> = all.flatten().map(|e| e.path()).filter(whole).collect();
                 others.sort();
                 dirs.extend(others.into_iter().rev());
             }
@@ -316,6 +334,15 @@ pub fn state_of(record: &RuntimeRecord) -> ProcessState {
 /// forgets itself when it exits, `lms` daemonized and cannot. Whether an entry
 /// was dropped.
 pub fn prune_stale(record: &RuntimeRecord) -> bool {
+    // A start in flight remembers LM Studio before its port opens: not stale.
+    if lock(&BUSY_IDS).contains(&record.id) {
+        return false;
+    }
+    prune_now(record)
+}
+
+/// [`prune_stale`] for the holder of `record`'s [`Busy`] claim.
+fn prune_now(record: &RuntimeRecord) -> bool {
     let remembered = matches!(lock(&OWNED).iter().find(|(i, _)| *i == record.id), Some((_, Owned::LmStudio { .. })));
     if !remembered || listening(&record.base.addr()) {
         return false;
@@ -420,8 +447,11 @@ pub fn start(record: &RuntimeRecord) -> Result<Answer<()>, String> {
 
 fn start_checked(record: &RuntimeRecord) -> Result<Answer<()>, String> {
     let _claim = Busy::claim(&record.id)?;
+    if quit_began() {
+        return Err(format!("{START_FAILED}: the app is quitting"));
+    }
     let runtime = record.runtime();
-    prune_stale(record);
+    prune_now(record);
     if is_owned(&record.id) {
         return wait_ready(runtime.as_ref(), None);
     }
@@ -467,6 +497,13 @@ fn start_process(record: &RuntimeRecord, runtime: &dyn LocalRuntime, launch: &La
     // still ours and still running, and forgetting it here is exactly how one
     // outlives the app.
     record_unless_gone(&record.id, pid, &exited);
+    // The teardown began before the entry was there: it missed this one.
+    if quit_began() {
+        if let Some(owned) = take(&record.id) {
+            let _ = stop_owned(&owned);
+        }
+        return Err(format!("{START_FAILED}: the app is quitting"));
+    }
     wait_ready(runtime, Some(&exited))
 }
 
@@ -481,21 +518,40 @@ fn record_unless_gone(id: &str, pid: u32, exited: &std::sync::atomic::AtomicBool
 fn start_lm_studio(record: &RuntimeRecord, runtime: &dyn LocalRuntime, lms: &Path, home: &Path, server_start: &[String]) -> Result<Answer<()>, String> {
     let status = run_bounded(lms_command(lms, home, &["daemon", "status"]), LMS_WAIT);
     let daemon_was_down = status.as_ref().is_ok_and(|(_, text)| daemon_down(text));
+    // Recorded before `daemon up` and `server start` (a minute each at most), not
+    // after: a quit while they run must still find what they bring up. The
+    // `Busy` claim keeps `prune_stale` off it until the port opens.
+    remember(&record.id, Owned::LmStudio { lms: lms.to_path_buf(), home: home.to_path_buf(), daemon: daemon_was_down });
+    let undo = |why: String| -> Result<Answer<()>, String> {
+        lock(&OWNED).retain(|(i, _)| *i != record.id);
+        let _ = lm_studio_stop_steps(daemon_was_down, true, &mut |args| lms_ok(lms, home, args));
+        Err(why)
+    };
     if daemon_was_down {
-        let (ok, text) = run_bounded(lms_command(lms, home, &["daemon", "up"]), LMS_WAIT)?;
+        let (ok, text) = match run_bounded(lms_command(lms, home, &["daemon", "up"]), LMS_WAIT) {
+            Ok(answer) => answer,
+            Err(e) => return undo(e),
+        };
         if !ok {
-            return Err(format!("{START_FAILED}: the LM Studio daemon did not start: {}", tail(&text)));
+            return undo(format!("{START_FAILED}: the LM Studio daemon did not start: {}", tail(&text)));
         }
     }
+    if quit_began() {
+        return undo(format!("{START_FAILED}: the app is quitting"));
+    }
     let args: Vec<&str> = server_start.iter().map(String::as_str).collect();
-    let (ok, text) = run_bounded(lms_command(lms, home, &args), LMS_WAIT)?;
-    // Recorded as soon as the start command ran, whether or not it said it worked:
-    // a half-started server is ours to stop.
-    remember(&record.id, Owned::LmStudio { lms: lms.to_path_buf(), home: home.to_path_buf(), daemon: daemon_was_down });
+    let (ok, text) = match run_bounded(lms_command(lms, home, &args), LMS_WAIT) {
+        Ok(answer) => answer,
+        Err(e) => return undo(e),
+    };
+    // A half-started server is ours to stop.
     if !ok {
-        stop_lm_studio_owned(lms, home, daemon_was_down).ok();
-        lock(&OWNED).retain(|(i, _)| *i != record.id);
-        return Err(format!("{START_FAILED}: the LM Studio server did not start: {}", tail(&text)));
+        return undo(format!("{START_FAILED}: the LM Studio server did not start: {}", tail(&text)));
+    }
+    // The teardown may have taken the entry while `lms` ran, before there was
+    // anything to stop: what came up since is taken down here.
+    if quit_began() {
+        return undo(format!("{START_FAILED}: the app is quitting"));
     }
     wait_ready(runtime, None)
 }
@@ -560,22 +616,55 @@ fn stop_owned(owned: &Owned) -> Result<(), String> {
 }
 
 fn stop_lm_studio_owned(lms: &Path, home: &Path, daemon: bool) -> Result<(), String> {
-    let (ok, text) = run_bounded(lms_command(lms, home, &["server", "stop"]), LMS_WAIT).map_err(|e| e.replacen(START_FAILED, STOP_FAILED, 1))?;
-    if !ok {
-        return Err(format!("{STOP_FAILED}: {}", tail(&text)));
+    lm_studio_stop_steps(daemon, false, &mut |args| lms_ok(lms, home, args))
+}
+
+/// One `lms` run of the stop steps: whether it succeeded and its output, or why it did not run.
+type LmsRun<'a> = dyn FnMut(&[&str]) -> Result<(bool, String), String> + 'a;
+
+/// One bounded `lms` run: whether it succeeded, or why it did not run.
+fn lms_ok(lms: &Path, home: &Path, args: &[&str]) -> Result<(bool, String), String> {
+    run_bounded(lms_command(lms, home, args), LMS_WAIT)
+}
+
+/// The `lms` runs that stop an LM Studio this run brought up: `server stop`,
+/// then `daemon down` when the daemon was ours too. A user's Stop that fails
+/// stops there (the entry is kept and retried at exit); `at_exit` (the quit,
+/// or a start undoing itself) takes the daemon down anyway, as nothing comes
+/// after it. Pure over `run` + tested.
+fn lm_studio_stop_steps(daemon: bool, at_exit: bool, run: &mut LmsRun<'_>) -> Result<(), String> {
+    let stopped = match run(&["server", "stop"]) {
+        Ok((true, _)) => Ok(()),
+        Ok((false, text)) => Err(format!("{STOP_FAILED}: {}", tail(&text))),
+        Err(e) => Err(e.replacen(START_FAILED, STOP_FAILED, 1)),
+    };
+    if daemon && (stopped.is_ok() || at_exit) {
+        let _ = run(&["daemon", "down"]);
     }
-    if daemon {
-        let _ = run_bounded(lms_command(lms, home, &["daemon", "down"]), LMS_WAIT);
+    stopped
+}
+
+/// What the exit teardown does with one entry: [`stop_owned`], but LM Studio's
+/// daemon is taken down even when its server did not stop.
+fn stop_at_exit(owned: &Owned) {
+    match owned {
+        Owned::LmStudio { lms, home, daemon } => {
+            let _ = lm_studio_stop_steps(*daemon, true, &mut |args| lms_ok(lms, home, args));
+        }
+        other => {
+            let _ = stop_owned(other);
+        }
     }
-    Ok(())
 }
 
 /// Stop everything this run started. Called once from `RunEvent::Exit`; a
 /// runtime this app only used is not in the list. Best effort and bounded.
+/// A start that comes after it is refused, and one in flight takes down what
+/// it brought up once its step returns (while the process still runs: the
+/// exit does not wait for it).
 pub fn shutdown_all() {
-    shutdown_with(&mut |_, owned| {
-        let _ = stop_owned(&owned);
-    });
+    QUITTING.store(true, std::sync::atomic::Ordering::SeqCst);
+    shutdown_with(&mut |_, owned| stop_at_exit(&owned));
 }
 
 /// [`shutdown_all`] with the stopping injected: `stop` sees every recorded

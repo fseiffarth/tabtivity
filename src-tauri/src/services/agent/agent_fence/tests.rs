@@ -527,6 +527,34 @@ fn owned_installs_survive_the_final_state_mask_read_only() {
     assert!(missing.is_empty());
 }
 
+/// The local runtimes' install root (user, 2026-12-04) holds programs the host
+/// starts unfenced: an agent fence neither writes nor sees it. The agents'
+/// install root is restored read-only; the runtimes' stays under the state mask.
+#[test]
+fn the_runtime_install_root_stays_hidden_in_an_agent_fence() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    let agents = crate::services::agent_install::install_root_in(&state);
+    let runtimes = crate::services::local_runtime::install::install_root_of(&state);
+    let binary = runtimes.join("llama.cpp").join("b1").join("llama-server");
+    std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+    std::fs::write(&binary, "fixture").unwrap();
+    std::fs::create_dir_all(&agents).unwrap();
+    let mut support = Vec::new();
+    add_install_mount(&mut support, &state);
+    assert!(support.iter().all(|m| !runtimes.starts_with(&m.dst) && !Path::new(&m.dst).starts_with(&runtimes)), "{support:?}");
+    let mut args = bwrap_args("/home/u", None, "/p", "agent", &[], std::slice::from_ref(&state), &[], &support);
+    mask_private_state(&mut args, &state, &support);
+    let state_s = state.to_string_lossy();
+    let mask = args.windows(2).rposition(|w| w[0] == "--tmpfs" && w[1] == state_s).unwrap();
+    // Nothing after the mask lets the runtime root (or a parent of it) back in.
+    let after = &args[mask..];
+    assert!(
+        !after.windows(3).any(|w| (w[0] == "--bind" || w[0] == "--ro-bind") && runtimes.starts_with(&w[2])),
+        "{after:?}"
+    );
+}
+
 fn project(id: &str, dir: &str) -> ProjectEntry {
     let mut extra = HashMap::new();
     extra.insert("directory".into(), Value::String(dir.into()));

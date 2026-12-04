@@ -4,7 +4,7 @@ use crate::services::install_fence;
 const LINUX: Platform = Platform { os: Os::Linux, x64: true };
 
 fn root() -> PathBuf {
-    PathBuf::from("state").join("agents dir").join("install")
+    PathBuf::from("state dir").join("local-runtimes").join("install")
 }
 
 fn plan(kind: RuntimeKind, platform: Platform) -> InstallPlan {
@@ -21,8 +21,8 @@ fn the_archives_are_pinned_checked_before_unpacking_and_land_in_a_versioned_fold
         (RuntimeKind::Lemonade, LEMONADE_URL, LEMONADE_SHA256, "lemonade", LEMONADE_VERSION, "lemond"),
     ] {
         let p = plan(kind, LINUX);
-        // `<install root>/runtimes/<leaf>/<version>`, built per component.
-        assert_eq!(p.dir, root().join("runtimes").join(leaf).join(version), "{kind:?}");
+        // `<runtime install root>/<leaf>/<version>`, built per component.
+        assert_eq!(p.dir, root().join(leaf).join(version), "{kind:?}");
         assert_eq!(p.version.as_deref(), Some(version));
         assert!(p.script.contains(&format!("'{url}'")), "{}", p.script);
         assert!(url.starts_with("https://github.com/") && url.contains(version));
@@ -32,7 +32,7 @@ fn the_archives_are_pinned_checked_before_unpacking_and_land_in_a_versioned_fold
         assert!(p.script.find("tar xzf").unwrap() > check, "unpacked only after the check: {}", p.script);
         assert!(p.script.contains(sha));
         assert!(p.script.starts_with("set -e; D='"), "stops at the first failure: {}", p.script);
-        assert!(p.script.contains("agents dir"), "the destination is one quoted word: {}", p.script);
+        assert!(p.script.contains("state dir"), "the destination is one quoted word: {}", p.script);
         // Moved into place only once it is whole and holds the program.
         assert!(p.script.find(&format!("test -x \"$P/{binary}\"")).unwrap() < p.script.find("mv \"$P\" \"$D\"").unwrap());
         // The download goes to the run's own temp dir, never a path of the user's.
@@ -82,20 +82,17 @@ fn without_the_install_fence_there_is_no_offer_never_an_unfenced_install() {
 
 #[test]
 fn the_script_goes_through_the_install_fence_with_the_root_as_the_one_writable_tree_and_home() {
-    let state = PathBuf::from("state");
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
     let root = install_root_of(&state);
+    std::fs::create_dir_all(&root).unwrap();
     let p = match plan_for(RuntimeKind::LlamaServer, LINUX, &root) {
         Answer::Known(p) => p,
         Answer::Unsupported(why) => panic!("{why}"),
     };
-    let tmp = root.join(".tmp").join("run-test");
-    let run = install_fence::InstallRun {
-        root: root.clone(),
-        tmp: tmp.clone(),
-        path: std::ffi::OsString::from("/usr/bin"),
-        state_dir: state.clone(),
-        home: PathBuf::from("user-home"),
-    };
+    let tmp = install_fence::RunTmp::create(&root).unwrap();
+    let run = fence_run(&state, &dir.path().join("user-home"), &tmp, std::ffi::OsString::from("/usr/bin"));
+    assert_eq!(run.root, root);
     let argv = install_fence::bwrap_argv(&run, "sh", &["-c".to_string(), p.script.clone()], &[], Vec::new(), &[]);
     let root_text = root.to_string_lossy().into_owned();
     let bound = argv.windows(3).any(|w| w[0] == "--bind" && w[1] == root_text && w[2] == root_text);
@@ -110,7 +107,103 @@ fn the_script_goes_through_the_install_fence_with_the_root_as_the_one_writable_t
     let body = &source[source.find("pub fn run(").unwrap()..source.find("fn capped(").unwrap()];
     assert!(body.find("install_fence::wrap(").unwrap() < body.find(".spawn()").unwrap(), "wrapped before it is spawned");
     assert_eq!(body.matches(".spawn()").count(), 1);
+    assert!(body.contains("fence_run(&state_dir"), "the run is the runtime root's");
+    assert!(!body.contains("InstallRun::new("), "never the agents' install root");
     assert!(!body.contains("agent_launch_path") && !body.contains("bin_dirs"), "the installer's PATH is the host's");
+}
+
+/// How `path` is reached in the fence of `argv`: the last mount whose
+/// destination is `path` or a parent of it decides, as bubblewrap applies them
+/// in order. `--tmpfs` (the state mask) means hidden; `None`, not mounted.
+fn reach(argv: &[String], path: &Path) -> Option<String> {
+    let mut last = None;
+    for (i, op) in argv.iter().enumerate() {
+        let dst = match op.as_str() {
+            "--bind" | "--ro-bind" => argv.get(i + 2),
+            "--tmpfs" => argv.get(i + 1),
+            _ => None,
+        };
+        if dst.is_some_and(|d| path.starts_with(d)) {
+            last = Some(op.clone());
+        }
+    }
+    last
+}
+
+/// The user's 2026-12-04 decision: runtimes have an install root of their own.
+/// A runtime binary runs on the host unfenced, so no agent-CLI installer may
+/// be able to write it, and a runtime installer must not write (or read) the
+/// agents' installs and logins.
+#[test]
+fn the_runtime_install_root_is_its_own_and_only_a_runtime_install_fence_writes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    let runtimes = install_root_of(&state);
+    let agents = crate::services::agent_install::install_root_in(&state);
+    for d in [&runtimes, &agents, &state.join("agent-homes").join("probe")] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    assert!(!runtimes.starts_with(&agents) && !agents.starts_with(&runtimes), "{runtimes:?} {agents:?}");
+    assert!(runtimes.starts_with(&state), "inside the state dir, so every state mask hides it");
+    let user = dir.path().join("user-home");
+    let path = std::ffi::OsString::from("/usr/bin");
+    let state_s = state.to_string_lossy().into_owned();
+    let masked = |argv: &[String]| argv.windows(2).any(|w| w[0] == "--tmpfs" && w[1] == state_s);
+
+    // An agent CLI's install fence: the agents' root writable, the runtimes' not even visible.
+    let agent_tmp = install_fence::RunTmp::create(&agents).unwrap();
+    let agent_run = install_fence::InstallRun::new(&state, &user, &agent_tmp, path.clone());
+    let argv = install_fence::bwrap_argv(&agent_run, "npm", &["install".to_string()], &[], Vec::new(), &[]);
+    assert!(masked(&argv), "{argv:?}");
+    assert_eq!(reach(&argv, &runtimes).as_deref(), Some("--tmpfs"), "an agent-CLI installer reaches no runtime binary");
+    assert_eq!(reach(&argv, &agents).as_deref(), Some("--bind"));
+    let env = install_fence::command_env(&agent_run, |_| None);
+    assert!(env.iter().all(|(_, v)| !Path::new(v).starts_with(&runtimes)), "{env:?}");
+
+    // A runtime's install fence: the runtimes' root writable, the agents' root and logins hidden.
+    let tmp = install_fence::RunTmp::create(&runtimes).unwrap();
+    let run = fence_run(&state, &user, &tmp, path);
+    let argv = install_fence::bwrap_argv(&run, "sh", &["-c".to_string(), "true".to_string()], &[], Vec::new(), &[]);
+    assert!(masked(&argv), "{argv:?}");
+    assert_eq!(reach(&argv, &runtimes).as_deref(), Some("--bind"), "{argv:?}");
+    assert_eq!(reach(&argv, &agents).as_deref(), Some("--tmpfs"), "a runtime installer reaches no agent CLI");
+    assert_eq!(reach(&argv, &state.join("agent-homes").join("probe")).as_deref(), Some("--tmpfs"), "nor the agents' logins");
+    let env = install_fence::command_env(&run, |_| None);
+    assert!(env.iter().all(|(_, v)| !Path::new(v).starts_with(&agents)), "{env:?}");
+
+    // macOS: the same split in the Seatbelt inputs (written to is `own_home` only).
+    let agent_sb = install_fence::seatbelt_inputs(&agent_run, Vec::new(), Vec::new(), &[], None);
+    assert_eq!(agent_sb.own_home.as_deref(), Some(agents.to_string_lossy().as_ref()));
+    let sb = install_fence::seatbelt_inputs(&run, Vec::new(), Vec::new(), &[], None);
+    assert_eq!(sb.own_home.as_deref(), Some(runtimes.to_string_lossy().as_ref()));
+    for inputs in [&agent_sb, &sb] {
+        assert!(inputs.hidden.contains(&state_s), "the state dir is hidden but for the run's root");
+        assert!(inputs.restored_rw.is_empty() && inputs.restored_ro.is_empty(), "nothing else is let back in");
+    }
+}
+
+/// The version probe sees the runtimes' root read-only and nothing of the agents'.
+#[test]
+fn the_version_probe_reads_the_runtime_root_read_only_and_not_the_agents_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    let runtimes = install_root_of(&state);
+    let agents = crate::services::agent_install::install_root_in(&state);
+    let probe_home = super::super::version::probe_dir(&state);
+    for d in [&runtimes, &agents, &probe_home] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let run = super::super::version::probe_run(&state, &dir.path().join("user-home"));
+    assert_eq!(run.root, runtimes);
+    let argv = install_fence::probe_bwrap_argv(&run, "llama-server", &["--version".to_string()], &[], Vec::new(), &[]);
+    let runtimes_s = runtimes.to_string_lossy().into_owned();
+    assert_eq!(reach(&argv, &runtimes).as_deref(), Some("--ro-bind"), "{argv:?}");
+    assert!(!argv.windows(3).any(|w| w[0] == "--bind" && runtimes.starts_with(&w[2])), "never writable: {argv:?}");
+    assert_eq!(reach(&argv, &agents).as_deref(), Some("--tmpfs"));
+    assert!(!probe_home.starts_with(&runtimes), "the probe's writable home is not in the root it reads");
+    let sb = install_fence::probe_seatbelt_inputs(&run, Vec::new(), Vec::new(), &[], None);
+    assert_eq!(sb.restored_ro, [runtimes_s]);
+    assert!(sb.restored_rw.iter().all(|p| !runtimes.starts_with(p) && !Path::new(p).starts_with(&runtimes)), "{:?}", sb.restored_rw);
 }
 
 #[test]
@@ -125,6 +218,7 @@ fn nothing_of_a_runtime_install_is_on_an_agent_path_or_the_host_path() {
                 let versions = runtimes_dir(kind, &root).unwrap();
                 assert!(!dir.starts_with(&versions) && !dir_of_kind.starts_with(&dir), "{dir:?}");
             }
+            assert!(!dir.starts_with(&root) && !root.starts_with(&dir), "the agents' launch dirs and the runtime root are apart: {dir:?}");
             assert!(!dir.starts_with(root.join(".lmstudio")), "{dir:?}");
             assert!(!dir.starts_with(root.join(".cache").join("lm-studio")), "{dir:?}");
         }

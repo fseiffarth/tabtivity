@@ -546,12 +546,15 @@ runtime fails the agent check, it drops to `openai_compat` in v1.
   Invariants, `docs/install_fence_plan.md`), applied to runtimes as to agent CLIs:
   - **llama.cpp:** the upstream release archive is downloaded and unpacked inside
     `services::install_fence::wrap` into
-    `<install root>/runtimes/llama.cpp/<version>`.
+    `<runtime install root>/llama.cpp/<version>`, the runtime install root being
+    `<state_dir>/local-runtimes/install`, not the agents' install root.
+    - user, 2026-12-04: separate runtime install root (only a runtime install
+      fence writes it; agent fences and agent-CLI installs never see it).
     - The backend spawns it by absolute path.
     - It is never on `effective_path` or `paths::agent_launch_path`: agents reach
       a runtime over HTTP only, never as a program.
   - **LM Studio `llmster`:** upstream's user-level `install.sh` runs inside
-    `install_fence::wrap` with the install root as its home. It therefore lands
+    `install_fence::wrap` with the runtime install root as its home. It therefore lands
     under Tabtivity's state, not in the user's `~/.lmstudio` ("never edits
     another app's paths"). If the user already has LM Studio, it is
     connect-only. Phase 0 checks that the installer honours `HOME`. If it does

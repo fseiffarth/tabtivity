@@ -3644,15 +3644,17 @@ raw protocol logs.
 
 Plan and measurements: `docs/local_runtimes_plan.md`, `docs/context/local_runtimes.md`.
 The installs are built in `src-tauri/src/services/local_runtime/install.rs` and run
-by the backend **inside the install fence** (`services::install_fence::wrap`), into
-the install root (`<state_dir>/agents/install`), as an agent CLI's installer does
+by the backend **inside the install fence** (`services::install_fence::wrap`, run
+built by `install::fence_run`) into the runtimes' own install root
+(`<state_dir>/local-runtimes/install`, `install::install_root_of`; not the agents'
+`<state_dir>/agents/install`, user 2026-12-04), as an agent CLI's installer does
 (`docs/install_fence_plan.md`). The pinned version is also the folder name.
 
 | What | Pinned where | How it is updated |
 |---|---|---|
-| llama.cpp release archive (Linux x86-64 Vulkan), into `runtimes/llama.cpp/<tag>` | `LLAMA_URL`, `LLAMA_SHA256`, `LLAMA_TAG` | Pick the newest `bNNNNN` release on github.com/ggml-org/llama.cpp that has the full asset list (GitHub's "latest" carries none), download `llama-<tag>-bin-ubuntu-vulkan-x64.tar.gz`, `sha256sum` it, change the three constants (the tag is the folder, so the old install is kept until the user installs the new one), re-run `local_runtime` tests and re-record `fixtures/llama-server/` if `/props`, `/models` or `/models/sse` changed (`llama-server --version`). |
-| Lemonade embeddable archive (Linux x64), into `runtimes/lemonade/<version>` | `LEMONADE_URL`, `LEMONADE_SHA256`, `LEMONADE_VERSION` | New `lemonade-embeddable-<v>-ubuntu-x64.tar.gz` on github.com/lemonade-sdk/lemonade releases; hash it, change the constants; re-check `/v1/health`, `/v1/pull`, `/v1/downloads`, `/v1/delete` against `fixtures/lemonade/`. Used instead of the deb/PPA (needs `sudo`, cannot be fenced). |
-| LM Studio install script (Linux, macOS), `HOME` = the install root, lands in `<root>/.lmstudio` | not pinned (`LMSTUDIO_SCRIPT`: `https://lmstudio.ai/install.sh --no-modify-path`) | Upstream pins its own `llmster` build inside the script; after a new release re-run the Phase 0 download and status calls with `HOME` set to a scratch dir (the installer must still honour it), and check `lms daemon status` still says "not running" when down (`process::daemon_down`). |
+| llama.cpp release archive (Linux x86-64 Vulkan), into `<runtime root>/llama.cpp/<tag>` | `LLAMA_URL`, `LLAMA_SHA256`, `LLAMA_TAG` | Pick the newest `bNNNNN` release on github.com/ggml-org/llama.cpp that has the full asset list (GitHub's "latest" carries none), download `llama-<tag>-bin-ubuntu-vulkan-x64.tar.gz`, `sha256sum` it, change the three constants (the tag is the folder, so the old install is kept until the user installs the new one), re-run `local_runtime` tests and re-record `fixtures/llama-server/` if `/props`, `/models` or `/models/sse` changed (`llama-server --version`). |
+| Lemonade embeddable archive (Linux x64), into `<runtime root>/lemonade/<version>` | `LEMONADE_URL`, `LEMONADE_SHA256`, `LEMONADE_VERSION` | New `lemonade-embeddable-<v>-ubuntu-x64.tar.gz` on github.com/lemonade-sdk/lemonade releases; hash it, change the constants; re-check `/v1/health`, `/v1/pull`, `/v1/downloads`, `/v1/delete` against `fixtures/lemonade/`. Used instead of the deb/PPA (needs `sudo`, cannot be fenced). |
+| LM Studio install script (Linux, macOS), `HOME` = the runtime install root, lands in `<runtime root>/.lmstudio` | not pinned (`LMSTUDIO_SCRIPT`: `https://lmstudio.ai/install.sh --no-modify-path`) | Upstream pins its own `llmster` build inside the script; after a new release re-run the Phase 0 download and status calls with `HOME` set to a scratch dir (the installer must still honour it), and check `lms daemon status` still says "not running" when down (`process::daemon_down`). |
 | Version probes | `version::version_args` | `llama-server --version`, `lemond --version`, `lms version`, each asked through `wrap_probe`. |
 | Start flags | `process::plan` | `llama-server --help` (`--models-dir`, `--host`, `--port`, `-c`, `-np`), `lemond --help` (`--no-broadcast`), `lms server start --help` (`--bind`, `--port`). |
 

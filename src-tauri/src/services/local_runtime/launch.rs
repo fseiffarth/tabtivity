@@ -459,6 +459,59 @@ fn scrub_vibe_env(env: &mut std::collections::HashMap<String, String>) {
     env.retain(|k, _| !k.to_ascii_uppercase().starts_with("VIBE_"));
 }
 
+/// Which loopback address an agent may be wired to on `port`
+/// (`loopback_owner::pick`): `None` where the owner cannot be told (off Linux).
+pub type OwnerPick<'a> = &'a dyn Fn(&[std::net::IpAddr], u16) -> Option<crate::services::loopback_owner::Pick>;
+
+/// The address an agent tab on `record` is wired to: the listener the owner
+/// gate judges is the listener the agent reaches (gap 156's rule, applied to
+/// agent traffic, which carries every prompt and file an agent reads).
+///
+/// * A host **name** (`localhost`, `*.localhost`) is replaced by the loopback
+///   literal whose listeners all pass: the CLI's own resolver would otherwise
+///   pick the family, and a fenced squatter on the family the server left free
+///   (`[::1]:P` beside a server on `127.0.0.1:P`) would get the tab's prompts.
+///   Nothing listening: the first candidate (`127.0.0.1`; a down runtime still
+///   spawns, and this app starts a `localhost` runtime on `127.0.0.1`).
+/// * A listener the gate refuses ([`super::LISTENER_REFUSED`]) on every
+///   candidate refuses the spawn, literal or name.
+/// * Off Linux (`pick` answers `None`) and for a host on another machine the
+///   record is unchanged: address-only trust, as for every request there.
+///
+/// Pure over `pick`.
+pub fn agent_endpoint(mut record: RuntimeRecord, pick: OwnerPick<'_>) -> Result<RuntimeRecord, String> {
+    use crate::services::loopback_owner::{targets_of, Pick};
+    if !record.base.loopback {
+        return Ok(record);
+    }
+    let candidates = targets_of(&record.base.host);
+    let Some(first) = candidates.first().copied() else { return Ok(record) };
+    let named = record.base.host.parse::<std::net::IpAddr>().is_err();
+    let chosen = match pick(&candidates, record.base.port) {
+        None => return Ok(record),
+        Some(Pick::Refused(refusal)) => {
+            return Err(format!("{}: {}", super::LISTENER_REFUSED, refusal.describe(&record.base.addr())));
+        }
+        Some(Pick::At(ip)) => ip,
+        Some(Pick::Nobody) => first,
+    };
+    if named {
+        record.base.host = chosen.to_string();
+    }
+    Ok(record)
+}
+
+/// The saved runtime `id` as an agent tab is wired to it: [`runtime_for`],
+/// then [`agent_endpoint`] judged on this machine's listeners with the
+/// runtime's own named uid and the pid this run started it as.
+fn saved_endpoint(id: &str) -> Result<RuntimeRecord, String> {
+    let record = runtime_for(id)?;
+    let policy = crate::services::loopback_owner::Policy::current(record.listener_uid);
+    let trusted = super::process::trusted_pids(&record.id);
+    let pick = |candidates: &[std::net::IpAddr], port: u16| crate::services::loopback_owner::pick(candidates, port, &policy, &trusted);
+    agent_endpoint(record, &pick)
+}
+
 /// The spawn step of a runtime tab, run in `launch_prep::prepare` right after
 /// the Local models only gate (which refuses every runtime tab in such a
 /// project): `Ok(None)` for a tab with no `local_runtime` (Ollama: nothing
@@ -481,15 +534,16 @@ pub fn prepare_spawn(opts: &mut PtyOptions) -> Result<Option<RuntimeSpawn>, Stri
     prepare_spawn_with(
         opts,
         crate::services::server::is_server(),
-        &runtime_for,
+        &saved_endpoint,
         remote_project,
         &crate::storage::home_share_dir(),
         &capabilities,
     )
 }
 
-/// [`prepare_spawn`] over its lookups. `lookup` is `runtime_for`;
-/// `capabilities` asks the runtime about a model.
+/// [`prepare_spawn`] over its lookups. `lookup` is [`saved_endpoint`]
+/// (`runtime_for` with the address pinned to the judged listener,
+/// [`agent_endpoint`]); `capabilities` asks the runtime about a model.
 pub fn prepare_spawn_with(
     opts: &mut PtyOptions,
     server: bool,

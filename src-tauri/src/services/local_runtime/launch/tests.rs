@@ -702,3 +702,39 @@ fn a_runtime_claude_or_codex_tab_is_never_a_verified_local_launch() {
         assert!(o.env.values().all(|val| !val.contains("18080") || val == "http://127.0.0.1:18080"), "{cmd}: the address in the base URL only");
     }
 }
+
+/// An agent tab is wired to the listener the owner gate judged (gap 156's
+/// rule): `localhost` becomes the literal of the family whose listener passes,
+/// so a fenced squatter on the family the server left free never gets the
+/// tab's prompts; a refused listener refuses the spawn.
+#[test]
+fn an_agent_is_wired_to_the_literal_address_the_owner_gate_judged() {
+    use crate::services::loopback_owner::{Pick, Refusal};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+    let v4: IpAddr = Ipv4Addr::LOCALHOST.into();
+    let v6: IpAddr = Ipv6Addr::LOCALHOST.into();
+    let named = record(ID, "lmstudio", "http://localhost:1234");
+    // The real server on ::1, a squatter on 127.0.0.1 (or the other way round): the judged family.
+    let at = |ip: IpAddr| move |c: &[IpAddr], p: u16| { assert_eq!((c, p), (&[v4, v6][..], 1234)); Some(Pick::At(ip)) };
+    assert_eq!(agent_endpoint(named.clone(), &at(v6)).unwrap().base.url(), "http://[::1]:1234");
+    assert_eq!(agent_endpoint(named.clone(), &at(v4)).unwrap().base.url(), "http://127.0.0.1:1234");
+    // Down: IPv4, where this app starts a `localhost` runtime; never the name.
+    assert_eq!(agent_endpoint(named.clone(), &|_, _| Some(Pick::Nobody)).unwrap().base.url(), "http://127.0.0.1:1234");
+    // Refused on every family: no spawn.
+    let err = agent_endpoint(named.clone(), &|_, _| Some(Pick::Refused(Refusal::Fenced))).unwrap_err();
+    assert!(err.starts_with(super::super::LISTENER_REFUSED), "{err}");
+    // A literal is judged too and kept; off Linux nothing can be told.
+    let literal = record(ID, "lmstudio", "http://127.0.0.1:1234");
+    assert_eq!(agent_endpoint(literal.clone(), &|_, _| Some(Pick::At(v4))).unwrap(), literal);
+    assert!(agent_endpoint(literal.clone(), &|_, _| Some(Pick::Refused(Refusal::Other { uid: 1002 }))).is_err());
+    assert_eq!(agent_endpoint(named.clone(), &|_, _| None).unwrap(), named);
+    // The spawn goes through it, and so every config it writes carries the literal.
+    let source = include_str!("../launch.rs");
+    let body = &source[source.find("pub fn prepare_spawn(").unwrap()..source.find("pub fn prepare_spawn_with(").unwrap()];
+    assert!(body.contains("&saved_endpoint,"), "the spawn's lookup pins the address");
+    let share = tempfile::tempdir().unwrap();
+    let pinned = agent_endpoint(named, &at(v6)).unwrap();
+    let mut o = opts("claude", &["--model", MODEL]);
+    prepare_spawn_with(&mut o, false, &|_| Ok(pinned.clone()), false, share.path(), &|_, _| None).unwrap();
+    assert_eq!(o.env.get("ANTHROPIC_BASE_URL").map(String::as_str), Some("http://[::1]:1234"));
+}

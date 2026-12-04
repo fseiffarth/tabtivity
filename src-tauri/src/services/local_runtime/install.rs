@@ -3,17 +3,23 @@
 //! Invariants), applied to runtimes as to agent CLIs.
 //!
 //! The install runs **in the backend, inside `services::install_fence::wrap`**: a
-//! sandbox that writes only the install root (`agent_install::install_root_in`,
-//! `<state_dir>/agents/install`), with that root as its `HOME`. There is no
+//! sandbox that writes only the runtimes' own install root ([`install_root_of`],
+//! `<state_dir>/local-runtimes/install`), with that root as its `HOME`. It is
+//! not the agents' install root (`<state_dir>/agents/install`): every agent-CLI
+//! install fence writes that one, and a runtime binary runs on the host
+//! unfenced, so no agent-CLI installer (an npm `postinstall`) may be able to
+//! replace it (user, 2026-12-04). Only a runtime install fence writes this
+//! root; agent fences and agent installs never see it (the state mask), the
+//! version probe sees it read-only. There is no
 //! install tab and no copy-it-yourself line: where the fence cannot start (no
 //! bubblewrap on Linux, no `sandbox-exec` on macOS) there is **no offer**, never
 //! an unfenced install. The command is built here from fixed constants; the
 //! renderer names a saved runtime and gets progress lines back.
 //!
 //! * llama.cpp (Linux x86-64): the pinned release archive, SHA-256 checked, unpacked
-//!   into `<root>/runtimes/llama.cpp/<tag>`.
+//!   into `<root>/llama.cpp/<tag>`.
 //! * Lemonade (Linux x86-64): the pinned rootless embeddable archive, SHA-256 checked,
-//!   unpacked into `<root>/runtimes/lemonade/<version>`. The plan's sentence (the
+//!   unpacked into `<root>/lemonade/<version>`. The plan's sentence (the
 //!   deb/PPA as a visible `sudo` tab) is not followed: Phase 0 found this archive,
 //!   which needs no root and so can be fenced.
 //! * LM Studio's `llmster` (Linux, macOS): upstream's `install.sh --no-modify-path`
@@ -42,7 +48,7 @@ pub const INSTALL_FAILED: &str = "local_runtime_install_failed";
 
 /// The llama.cpp build the archive offer pins (the newest release with a full
 /// asset list the day it was measured; GitHub's "latest" carries none). Also
-/// the folder name under `runtimes/llama.cpp/`.
+/// the folder name under `<root>/llama.cpp/`.
 pub const LLAMA_TAG: &str = "b12952";
 const LLAMA_URL: &str =
     "https://github.com/ggml-org/llama.cpp/releases/download/b12952/llama-b12952-bin-ubuntu-vulkan-x64.tar.gz";
@@ -107,15 +113,30 @@ pub struct InstallPlan {
     pub dir: PathBuf,
 }
 
-/// The install root: `agent_install::install_root_in`, the one tree an install
-/// fence writes and every agent fence mounts read-only.
+/// The runtimes' install root, `<state_dir>/local-runtimes/install`: the one
+/// tree a runtime install fence writes ([`fence_run`]), `HOME` of every `lms`
+/// run, the only place [`super::process::find_binary`] looks. Beside the
+/// per-runtime folders (`local-runtimes/<id>`, ids start `rt-`) and the probe
+/// home (`local-runtimes/.probe`), never inside the agents' install root.
 pub fn install_root_of(state_dir: &Path) -> PathBuf {
-    crate::services::agent_install::install_root_in(state_dir)
+    state_dir.join("local-runtimes").join("install")
 }
 
-/// The folder an archive kind unpacks into: `<root>/runtimes/llama.cpp/<tag>`,
-/// `<root>/runtimes/lemonade/<version>`; LM Studio's own place under the
-/// root's `HOME` (`<root>/.lmstudio`). `None` for a generic server.
+/// The fence of a runtime install: [`install_root_of`] the one writable tree
+/// and `HOME` (`install_fence::InstallRun::at`), never the agents' root.
+/// `tmp` was created in that root.
+pub fn fence_run(
+    state_dir: &Path,
+    home: &Path,
+    tmp: &crate::services::install_fence::RunTmp,
+    path: std::ffi::OsString,
+) -> crate::services::install_fence::InstallRun {
+    crate::services::install_fence::InstallRun::at(install_root_of(state_dir), state_dir, home, tmp, path)
+}
+
+/// The folder an archive kind unpacks into: `<root>/llama.cpp/<tag>`,
+/// `<root>/lemonade/<version>`; LM Studio's own place under the root's `HOME`
+/// (`<root>/.lmstudio`). `None` for a generic server.
 pub fn install_dir(kind: RuntimeKind, root: &Path) -> Option<PathBuf> {
     match kind {
         RuntimeKind::LlamaServer => Some(runtimes_dir(kind, root)?.join(LLAMA_TAG)),
@@ -132,7 +153,7 @@ pub fn runtimes_dir(kind: RuntimeKind, root: &Path) -> Option<PathBuf> {
         RuntimeKind::Lemonade => "lemonade",
         RuntimeKind::LmStudio | RuntimeKind::OpenAiCompat => return None,
     };
-    Some(root.join("runtimes").join(leaf))
+    Some(root.join(leaf))
 }
 
 /// The script that downloads `url` into the run's temp dir (`TMPDIR`, inside the
@@ -220,7 +241,7 @@ pub fn run(kind: RuntimeKind, emit: &dyn Fn(&str)) -> Result<Answer<()>, String>
     cmd.arg("-c").arg(format!("{} 2>&1", plan.script));
     // The host's own search path: nothing of the install root leads it.
     let path = crate::paths::effective_path().unwrap_or_default();
-    let run = install_fence::InstallRun::new(&state_dir, &crate::paths::home_dir(), &tmp, path);
+    let run = fence_run(&state_dir, &crate::paths::home_dir(), &tmp, path);
     let mut fenced = match install_fence::wrap(cmd, &run) {
         Ok(fenced) => fenced,
         Err(e) if e.starts_with(install_fence::INSTALL_FENCE_UNAVAILABLE) => {

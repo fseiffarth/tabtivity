@@ -26,6 +26,17 @@ What a later reader would get wrong (code: `local_runtime/launch.rs`,
   inline provider (`OPENCODE_CONFIG_CONTENT`, provider id = runtime id, built
   instead of the loaded-Ollama-models one) or vibe's home. A URL anywhere in a
   runtime tab's argv refuses it.
+- **An agent gets the address the owner gate judged, never a name** (final
+  review). The CLIs resolve a host themselves (`localhost` often to `::1`
+  first), so a record saved as `http://localhost:P` beside a server on
+  `127.0.0.1:P` would hand a fenced squatter on `[::1]:P` every prompt of the
+  tab. `launch::saved_endpoint` runs `loopback_owner::pick` over the name's
+  families and writes the passing literal into every config (Claude's
+  `ANTHROPIC_BASE_URL`, Codex's provider, OpenCode's, vibe's); nothing
+  listening: `127.0.0.1`, where this app starts a `localhost` runtime; a
+  refused listener refuses the spawn (`local_runtime_listener_refused`). Off
+  Linux `pick` has no answer and the record is unchanged. A spawn is judged at
+  spawn time only: a listener swapped later is not seen.
 - **A runtime line is never a verified local launch.** `identify_local_launch`
   and `local_launch_line_ok` stay Ollama's; only `runtime_launch_line_ok`,
   keyed by the recorded runtime id, accepts a runtime line (restore, phone).
@@ -124,20 +135,30 @@ methods of the three adapters, `http_local::open_lines`):
   `local-runtime-install-progress`. No install tab, no copy-it-yourself line, no
   terminal fallback: where the fence cannot start (no usable bubblewrap or
   `sandbox-exec`) there is no offer (`fence_unavailable`), never an unfenced install.
-  The install root is the agents' (`agent_install::install_root_in`, `<state>/agents/install`):
-  read-only in every agent fence, written by install fences only.
+  The runtimes have an install root of their own (user, 2026-12-04):
+  `<state>/local-runtimes/install` (`install::install_root_of`), **not** the agents'
+  `<state>/agents/install`. `install::fence_run` builds the run with
+  `install_fence::InstallRun::at(root, ..)`, so the runtime root is the one writable
+  bind and `HOME` (`command_env` follows `run.root`); the agents' root and logins stay
+  under the state mask. An agent-CLI install fence (`InstallRun::new`) writes only the
+  agents' root, and agent fences restore only that one (read-only): the runtime root is
+  never visible to them. The reason: a runtime binary runs on the host unfenced, so
+  no agent-CLI installer (an npm `postinstall`) may be able to replace it. Tests:
+  `install/tests.rs` (`the_runtime_install_root_is_its_own…`, `the_version_probe_reads…`),
+  `agent_fence/tests.rs` (`the_runtime_install_root_stays_hidden_in_an_agent_fence`).
 - **What is installed** (`install.rs`): llama.cpp (Linux x86-64) the pinned `b12952`
-  Vulkan archive into `<root>/runtimes/llama.cpp/<tag>`; Lemonade (Linux x86-64) the
-  pinned `2026.49.0` rootless embeddable archive into `<root>/runtimes/lemonade/<version>`
+  Vulkan archive into `<root>/llama.cpp/<tag>`; Lemonade (Linux x86-64) the
+  pinned `2026.49.0` rootless embeddable archive into `<root>/lemonade/<version>`
   (the plan said the deb/PPA in a visible `sudo` tab outside the fence; Phase 0 found
   this archive, which needs no root and so can be fenced like llama.cpp); LM Studio
-  (Linux, macOS) upstream's `install.sh --no-modify-path` with `HOME` the install root,
+  (Linux, macOS) upstream's `install.sh --no-modify-path` with `HOME` the runtime root,
   so `llmster` lands in `<root>/.lmstudio` (Phase 0: the installer honours `HOME`), not
   the user's. Archives: download into the run's `TMPDIR`, `sha256sum -c`, unpack into
-  `<dir>.partial`, check the program is there, `mv` into place. `brew` / `winget` and
+  `<dir>.partial`, check the program is there, `mv` into place (a `.partial` folder
+  left by a failed run is never started). `brew` / `winget` and
   every other platform: no offer (`install_unmeasured`).
 - **Start finds only what this app installed.** `process::find_binary` looks under the
-  install root and nowhere else, by absolute path (the pinned folder, else the newest
+  runtime install root and nowhere else (nothing under the agents' root counts), by absolute path (the pinned folder, else the newest
   other version folder; `.lmstudio/bin`, `.cache/lm-studio/bin` under the root for LM
   Studio), and resolves links: a link toward a copy outside the root is not ours. No
   search-path lookup, no `~/.lmstudio`. A runtime the user installed is **connect-only**:
@@ -149,12 +170,14 @@ methods of the three adapters, `http_local::open_lines`):
   `process/tests.rs`).
 - **The started process runs on the host, unfenced** (it owns a loopback port and the
   GPU). `spawn_reaped`, the owned list, trusted pids and `shutdown_all` are as before.
-  Open (threat model row): every *install* fence can write the root, so a compromised
-  agent-CLI installer could replace a runtime binary before the user presses Start. The
-  agent fences cannot.
+  Only a runtime install fence writes what it starts (the separate root above). A
+  later runtime install can still rewrite another runtime's binary (LM Studio's
+  vendor script runs with the whole runtime root writable): the runtimes trust each
+  other's installers, not the agents'.
 - **Version probes** (`version.rs`, `local_runtime_installed_version`): `llama-server
   --version`, `lemond --version`, `lms version`, by absolute path, through
-  `install_fence::wrap_probe` with a probe home of their own (`<state>/local-runtimes/.probe`;
+  `install_fence::wrap_probe` (`version::probe_run`: the runtime root read-only, the
+  agents' root not shown) with a probe home of their own (`<state>/local-runtimes/.probe`;
   not the agents' probe home, which holds their logins); no fence means
   `fence_unavailable`, never a bare spawn. The HTTP identity probe is separate. The
   `lms daemon status` read before a start, and `lms server stop`, are part of the host
@@ -169,9 +192,16 @@ methods of the three adapters, `http_local::open_lines`):
 - **LM Studio daemonizes.** `lms daemon up` and `lms server start` return and leave
   `llmster` running, so "owned" is a memory: the app brought the server up (and the
   daemon only if `lms daemon status` said "not running" first; unknown wording counts as
-  already up, never taken down). Every `lms` run has `HOME` = the install root. Stop =
+  already up, never taken down). Every `lms` run has `HOME` = the runtime root. Stop =
   `lms server stop` (+ `lms daemon down` for a daemon it brought up). A failed stop
-  keeps the entry, so the exit teardown tries again.
+  keeps the entry, so the exit teardown tries again; at exit the daemon goes down even
+  when `server stop` failed. The entry is recorded **before** `daemon up` / `server
+  start` (a minute each at most), so a quit while they run still finds it, and
+  `prune_stale` leaves an id with a `Busy` claim alone (its port is not open yet).
+- **A quit while a start runs.** `shutdown_all` sets a flag first: a start after it is
+  refused, and a start in flight that brought something up after the teardown took the
+  list undoes it once its step returns. The exit does not wait for it, so a step still
+  running when the process ends can leave its program behind (not measured).
 - **Start argv** (built in `process::plan`, ports from the saved record, never a
   default): llama-server `--models-dir <state>/local-runtimes/<id>/models --host
   127.0.0.1 --port <p> -c 32768 -np 1` (router mode; without `-c` a model loads at its
@@ -189,7 +219,8 @@ methods of the three adapters, `http_local::open_lines`):
   progress sums `{url:{done,total}}` over the repo's files; `download_finished`
   (documented, never captured: the recording was cut at 6 KB) or the status
   leaving `downloading` ends it, `download_failed` fails it, a stream silent for
-  180 s is `local_runtime_not_settled` (read the list). LM Studio: `POST
+  180 s, or followed for 6 h in all (`Settle::total`: a stream that keeps sending other
+  models' events never goes idle), is `local_runtime_not_settled` (read the list). LM Studio: `POST
   /api/v1/models/download` with a Hub URL the backend builds, then the job polled
   once a second (job id only as a plain token). Lemonade: `POST /v1/pull` with
   `stream:true, subscribe:false` (a bare `stream:true` holds the request open),

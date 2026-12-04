@@ -39,12 +39,17 @@ pub struct Settle {
     pub unload_polls: u32,
     /// How long a download's event stream may stay silent before it is given up.
     pub idle: Duration,
+    /// How long one download is followed at all: a stream that keeps sending
+    /// other events (another model's, keep-alives) never goes idle, and the
+    /// download holds a worker and the runtime's one job until it ends.
+    pub total: Duration,
 }
 
 impl Settle {
     /// A load may take minutes (a 30 GB model from a slow disk); an unload
     /// seconds.
-    pub const LIVE: Settle = Settle { every: Duration::from_secs(1), load_polls: 180, unload_polls: 15, idle: Duration::from_secs(180) };
+    pub const LIVE: Settle =
+        Settle { every: Duration::from_secs(1), load_polls: 180, unload_polls: 15, idle: Duration::from_secs(180), total: Duration::from_secs(6 * 3600) };
 }
 
 /// One `llama-server`.
@@ -259,6 +264,7 @@ impl LocalRuntime for LlamaServer {
         }
         let repo = reference.repo_id().to_ascii_lowercase();
         let mut downloading = false;
+        let started = std::time::Instant::now();
         loop {
             let line = match events.next_line() {
                 Ok(Some(line)) => line,
@@ -266,6 +272,9 @@ impl LocalRuntime for LlamaServer {
                 Err(e) if e == http_local::IDLE => return Err(format!("{NOT_SETTLED}: no event arrived in time")),
                 Err(e) => return Err(e),
             };
+            if started.elapsed() >= self.settle.total {
+                return Err(format!("{NOT_SETTLED}: the download did not end in time"));
+            }
             match sse_event(&line, &repo) {
                 Some(PullEvent::Progress { completed, total }) => {
                     downloading = true;
@@ -408,6 +417,12 @@ pub(super) mod test_support {
 
     /// A server that polls at once, for tests.
     pub fn instant(target: Target, prefix: &str) -> LlamaServer {
-        LlamaServer::new(target, prefix.to_string()).with_settle(Settle { every: Duration::ZERO, load_polls: 3, unload_polls: 3, idle: Duration::from_secs(1) })
+        LlamaServer::new(target, prefix.to_string()).with_settle(Settle {
+            every: Duration::ZERO,
+            load_polls: 3,
+            unload_polls: 3,
+            idle: Duration::from_secs(1),
+            total: Duration::from_secs(60),
+        })
     }
 }

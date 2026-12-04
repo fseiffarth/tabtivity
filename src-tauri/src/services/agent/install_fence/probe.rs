@@ -45,11 +45,19 @@ pub struct ProbeRun {
 }
 
 impl ProbeRun {
+    /// A probe of an agent CLI: the agents' install root read-only.
     pub fn new(state_dir: &Path, user_home: &Path, probe_home: &Path, work: &Path) -> Self {
+        Self::at(crate::services::agent_install::install_root_in(state_dir), state_dir, user_home, probe_home, work)
+    }
+
+    /// A probe that shows `root` read-only instead: a local runtime's
+    /// (`local_runtime::install::install_root_of`), so the agents' root and
+    /// their logins stay hidden from it.
+    pub fn at(root: PathBuf, state_dir: &Path, user_home: &Path, probe_home: &Path, work: &Path) -> Self {
         Self {
             home: probe_home.to_path_buf(),
             work: work.to_path_buf(),
-            root: crate::services::agent_install::install_root_in(state_dir),
+            root,
             state_dir: state_dir.to_path_buf(),
             user_home: user_home.to_path_buf(),
         }

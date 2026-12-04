@@ -54,7 +54,14 @@ pub fn install_env_in(state_dir: &Path) -> Vec<(String, String)> {
 /// of the environment still lands in the user's profile; that is not
 /// reachable from here.
 pub fn install_env_for(windows: bool, state_dir: &Path) -> Vec<(String, String)> {
-    let root = install_root_in(state_dir);
+    install_env_under(windows, &install_root_in(state_dir))
+}
+
+/// [`install_env_for`] with `root` as the install home: the agents' root, or
+/// the runtimes' own (`local_runtime::install::install_root_of`), whichever
+/// root the fenced run writes (`install_fence::InstallRun::root`).
+pub fn install_env_under(windows: bool, root: &Path) -> Vec<(String, String)> {
+    let root = root.to_path_buf();
     let s = |p: PathBuf| p.to_string_lossy().into_owned();
     let mut env: Vec<(String, String)> = vec![
         ("HOME".into(), s(root.clone())),
