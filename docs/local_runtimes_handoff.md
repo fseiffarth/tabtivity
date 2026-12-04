@@ -729,6 +729,85 @@ Not run live; nothing started.
 
 ## C3 — frontend wiring
 
+**Commits:** `f7bd4c5a9` Local runtimes C3: Open with … fly-out, runtime tabs, persistence, removed-runtime pane (+ this section).
+
+**Gate result:** `scripts/gates-job.sh` all selected gates passed: brand, whitespace, lint-fe (0 errors), build (tsc 7 + bundles), vitest `--changed`; Rust gates skipped (no Rust change). By hand, vitest over `agents tabs terminal shell projects mobile cockpit`: 798 files, 7974 tests, all passing. Not run live.
+
+**What exists**
+
+- `components/models/RuntimeOpenWith.tsx` (new): `useRuntimeOpenWith(runtime, snap, layout, label, extra)`
+  returns a `RuntimeRowActions`; `RuntimeModelsBlock` (dropdown, layout `menu`) and
+  `RuntimePanel` (Models-view tab, layout `panel`) compose it in front of
+  `useRuntimeLoadControls`, so the fly-out sits beside Load/Unload on every
+  runtime model row. Shared frame: `ContextMenuPortal keepBelow` +
+  `.tab-new-menu` items (copy of `CockpitRoster`'s view menu); no custom
+  backdrop or z-index. `listLocalDrivers(model, runtimeId)` is read when it opens,
+  once per opening. Unavailable rows are disabled, with the reason as the
+  `title` and as a hint line under the row (`localRuntime.open.why.*`, a
+  runtime's own `localRuntime.err.*` / `localRuntime.why.*` codes through
+  `driverReasonKey`). Pi, Cline, Droid and OpenClaw say they run on Ollama only
+  for now (`not_offered_on_runtime`). `heavy_harness` cautions as in the + menu.
+  A down runtime has no rows (A2), so no fly-out; nothing starts a runtime.
+- `lib/agents/runtimeOpen.ts` (new): `openModelOnRuntime` (spec through
+  `vibeLocalTabSpec` / `localLaunchTabSpec` with a `RuntimeTarget`, then
+  `addTabToScope(currentScope)`), `scopeStartDir` (project folder, root dir, box
+  member or box folder), `VIBE_DRIVER_ID`. The Models view closes after a pick.
+- `lib/agents/localTabSpec.ts`: both builders take an optional
+  `runtime?: RuntimeTarget {id, label?, resident?, load?}` (a superset of the
+  plan's "optional runtimeId"). With it: no `ensure_ollama_running`, `runtimeId`
+  on `prepare_local_launch` / `prepare_local_agent`, `loadBeforeLaunch` after
+  prepare (only when `resident === false` and `load.state === "known"`; a
+  failing load opens anyway), `localRuntime` on the tab, `localLaunch.runtimeId`,
+  label `model · driver · runtime`. Claude is keyed with a plain
+  `[...args, "--session-id", uuid]` (`tabKinds.runtimeSessionTail`); the saved
+  line stays `args`. Codex is unkeyed. Without a runtime, byte-for-byte as before.
+- Tab types and persistence: `LocalLaunch.runtimeId?`, `TabEntry.localRuntime?`,
+  `SavedTabEntry.localRuntime?`; `toSavedTabEntry` saves it, `restoreSavedTab`
+  reads `localLaunch.runtimeId ?? localRuntime` for a `local_agent` tab (string,
+  1..128 chars), `isSavedTabEntry` checks it is a string. Old layouts have neither
+  field and restore unchanged. The top-level field exists because Mistral has no
+  launch line and because the backend drops a `localLaunch` whose runtime was
+  removed (it keeps the unknown key in `extra`).
+- Resume: `resumeArgsOf` already gave `[...launch, "--resume", id]` for a tab with
+  `cmd "claude"`; `localDriverKeyed` was already true for claude; the keyed test
+  in `localLaunchTabSpec` and `agentReader.readerAgent` (Chat reads a keyed
+  `cmd "claude"` local tab) were widened. Codex on a runtime resumes nothing.
+  Mistral resumes with `--continue`, as on Ollama.
+- Spawn: `tabTerminalSpawn` / `terminalSpawnKey` carry `localRuntime` (only for
+  `local_agent`); `TerminalView.tsx` has the prop, the key input, the dependency
+  and `local_runtime: localRuntime` next to `local_model` in the spawn opts.
+- "Runtime removed": `components/tabs/RuntimeGate.tsx`, used by `TabPane` for a
+  tab with `localRuntime` (not for a popout's attach-only view). It mounts the
+  terminal only once `useLocalRuntimesStore` lists the runtime (reads the list
+  if nobody has), shows a card (`localRuntime.removed.*`) otherwise, and latches
+  once passed so a removal while the tab runs does not unmount a live PTY.
+- Root console: `root_excluded_models` entries `<runtimeId>/<model>`
+  (`localRuntimes.rootExcludedEntry`). **The switch is a `Root` chip on each row
+  of the runtime's Models-view tab** (panel layout only; not in the dropdown),
+  `RootSwitch` in `RuntimeOpenWith.tsx`. In the root scope the fly-out of a
+  switched-off model is disabled with `localRuntime.open.rootOff`. Ollama's own
+  entries and `ollama_mcp_models` are untouched.
+- `lib/projects/localModelsOnly.ts`: `runtimeModelsOffered(locked)`; the fly-out
+  is disabled with `localRuntime.open.locked` in a Local models only project
+  (project scopes only, like the + menu; a box scope is not treated as locked).
+- i18n `localRuntime.openWith*`, `localRuntime.open.*`, `localRuntime.err.local_runtime_{driver_not_offered,driver_not_wired,api_missing,launch_refused,not_here,invalid_model,model_lacks_tools}`, `localRuntime.removed.*` in en/de/es/fr/it. Untested ids `localRuntime.openWith`, `localRuntime.removed`. Filemap rows updated. The + menu (`localModelGroup.ts`, `useAddTabMenuData.ts`) is untouched.
+
+**Tests** (vitest): `agents/RuntimeOpenWith.test.tsx` (fly-out: read on open, disabled with reason, pick per scope incl. root and box, load-first, refusal, locked project, root-excluded, runtime down, Root switch), `agents/LocalRuntimeTabs.test.ts` (specs per driver, load rules, resume/keyed/reader, persistence round trips with and without the field, spawn identity), `tabs/RuntimeGate.test.tsx` (removed state), `agents/RuntimeDriverParity.test.ts`.
+
+**Parity test:** the existing TS/Rust list parity test lives in Rust (`agent_privacy/tests.rs`), which this step may not edit. The new vitest reads the Rust sources as text and pins: every `WHY_*` driver-row code, every `local_runtime_*` error code and every runtime `WHY_*` code has an i18n sentence; the driver ids and which are `Direct` vs `NotOffered`; `CUT_*` ids exist; the `vibe` row id.
+
+**Choices where the plan left room**
+
+- Scope for the pick is the store's current scope (`useTabsStore.scope`). The Models view and dropdown are main-window surfaces.
+- Tab label `model · driver · runtime label`.
+- A removed runtime is detected at pane mount (the `RuntimeGate`), not at spawn error; a `local_runtime_unknown` spawn error elsewhere is only worded where the fly-out meets it.
+
+**Flagged**
+
+- If the root console floats over a project, `useTabsStore.scope` stays that project, so "Open with …" from the Models view opens in the project, not the console, and the root-excluded check reads the project scope. Needs a live look; the + menu has the same shape.
+- Nothing here is verified live: no app, no runtime, no CLI was started.
+- The runtime-scoped root entry `<runtimeId>/<model>` cannot collide with an Ollama model name as long as ids stay `rt-…`.
+
 ## D — install / start / download
 
 ## E — phone
