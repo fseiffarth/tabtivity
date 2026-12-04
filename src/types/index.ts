@@ -168,12 +168,17 @@ export interface RuntimeProcessState {
   owned: boolean;
 }
 
-/** `local_runtime_install_offer`: the one command the install tab runs. */
+/** `local_runtime_install_offer`: an install the backend runs in the install sandbox
+ *  (the command and its address never leave it). */
 export interface RuntimeInstallOffer {
-  command: string;
-  shell: "bash" | "default";
-  /** The pinned upstream version, when the command pins one. */
+  /** The pinned upstream version, when the install pins one. */
   version: string | null;
+}
+
+/** The `local-runtime-install-progress` event of an install: one output line. */
+export interface RuntimeInstallEvent {
+  id: string;
+  line: string;
 }
 
 /** The `local-runtime-pull-progress` event of a download. */

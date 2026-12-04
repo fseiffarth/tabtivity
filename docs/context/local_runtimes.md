@@ -114,49 +114,74 @@ What a reader of the measurements below would not expect from the code
 
 ## Install, start and download (step D)
 
-What a reader would get wrong (`local_runtime/{process,install}.rs`, the pull/delete
+What a reader would get wrong (`local_runtime/{process,install,version}.rs`, the pull/delete
 methods of the three adapters, `http_local::open_lines`):
 
+- **Installs are fenced and backend-run** (install-fence rule, AGENTS.md Invariants,
+  `docs/install_fence_plan.md`). `install_local_runtime(id)` builds a `sh -c` script from
+  fixed constants and runs it through `install_fence::wrap` (bubblewrap / `sandbox-exec`,
+  the install root the one writable tree and the run's `HOME`), streaming
+  `local-runtime-install-progress`. No install tab, no copy-it-yourself line, no
+  terminal fallback: where the fence cannot start (no usable bubblewrap or
+  `sandbox-exec`) there is no offer (`fence_unavailable`), never an unfenced install.
+  The install root is the agents' (`agent_install::install_root_in`, `<state>/agents/install`):
+  read-only in every agent fence, written by install fences only.
+- **What is installed** (`install.rs`): llama.cpp (Linux x86-64) the pinned `b12952`
+  Vulkan archive into `<root>/runtimes/llama.cpp/<tag>`; Lemonade (Linux x86-64) the
+  pinned `2026.49.0` rootless embeddable archive into `<root>/runtimes/lemonade/<version>`
+  (the plan said the deb/PPA in a visible `sudo` tab outside the fence; Phase 0 found
+  this archive, which needs no root and so can be fenced like llama.cpp); LM Studio
+  (Linux, macOS) upstream's `install.sh --no-modify-path` with `HOME` the install root,
+  so `llmster` lands in `<root>/.lmstudio` (Phase 0: the installer honours `HOME`), not
+  the user's. Archives: download into the run's `TMPDIR`, `sha256sum -c`, unpack into
+  `<dir>.partial`, check the program is there, `mv` into place. `brew` / `winget` and
+  every other platform: no offer (`install_unmeasured`).
+- **Start finds only what this app installed.** `process::find_binary` looks under the
+  install root and nowhere else, by absolute path (the pinned folder, else the newest
+  other version folder; `.lmstudio/bin`, `.cache/lm-studio/bin` under the root for LM
+  Studio), and resolves links: a link toward a copy outside the root is not ours. No
+  search-path lookup, no `~/.lmstudio`. A runtime the user installed is **connect-only**:
+  answered `not_installed` ("no copy installed by this app"), with the install offered;
+  `already_running` when something answers at the address; never stopped.
+- **Nothing of it is on a path.** The runtime dirs are not in `agent_install::bin_dirs_for`,
+  so not on `paths::agent_launch_path`, and never on `effective_path`: agents reach a
+  runtime over HTTP only, never as a program (tests in `install/tests.rs` and
+  `process/tests.rs`).
+- **The started process runs on the host, unfenced** (it owns a loopback port and the
+  GPU). `spawn_reaped`, the owned list, trusted pids and `shutdown_all` are as before.
+  Open (threat model row): every *install* fence can write the root, so a compromised
+  agent-CLI installer could replace a runtime binary before the user presses Start. The
+  agent fences cannot.
+- **Version probes** (`version.rs`, `local_runtime_installed_version`): `llama-server
+  --version`, `lemond --version`, `lms version`, by absolute path, through
+  `install_fence::wrap_probe` with a probe home of their own (`<state>/local-runtimes/.probe`;
+  not the agents' probe home, which holds their logins); no fence means
+  `fence_unavailable`, never a bare spawn. The HTTP identity probe is separate. The
+  `lms daemon status` read before a start, and `lms server stop`, are part of the host
+  start/stop, not probes.
 - **Owned means "this run started it".** `process.rs` keeps a per-id list beside
   Ollama's `OWNED_SERVER`; `stop` and the `RunEvent::Exit` arm
-  (`process::shutdown_all`) reach only what is in it. A runtime already listening
-  at its address when Start is pressed is `already_running` and never recorded;
-  `stop` on one is `not_started_here`. A process kind (llama-server, Lemonade) is
-  `spawn_reaped` from the backend (never from a shell tab: a fence's pid namespace
-  makes the owner gate call the listener `Fenced`), recorded before the wait for it
-  to answer, and stopped with its subtree (`GracefulBlocking`). Its pid is the
-  `trusted_pids` of `RuntimeRecord::target`; LM Studio has none (see next point).
+  (`process::shutdown_all`) reach only what is in it. A process kind (llama-server,
+  Lemonade) is `spawn_reaped` from the backend (never from a shell tab: a fence's pid
+  namespace makes the owner gate call the listener `Fenced`), recorded before the wait for
+  it to answer, and stopped with its subtree (`GracefulBlocking`). Its pid is the
+  `trusted_pids` of `RuntimeRecord::target`; LM Studio has none.
 - **LM Studio daemonizes.** `lms daemon up` and `lms server start` return and leave
   `llmster` running, so "owned" is a memory: the app brought the server up (and the
-  daemon only if `lms daemon status` said "not running" first; unknown wording
-  counts as already up, never taken down). Stop = `lms server stop`
-  (+ `lms daemon down` for a daemon it brought up). A failed stop keeps the entry,
-  so the exit teardown tries again.
+  daemon only if `lms daemon status` said "not running" first; unknown wording counts as
+  already up, never taken down). Every `lms` run has `HOME` = the install root. Stop =
+  `lms server stop` (+ `lms daemon down` for a daemon it brought up). A failed stop
+  keeps the entry, so the exit teardown tries again.
 - **Start argv** (built in `process::plan`, ports from the saved record, never a
   default): llama-server `--models-dir <state>/local-runtimes/<id>/models --host
-  127.0.0.1 --port <p> -c 32768 -np 1` (router mode; without `-c` a model loads at
-  its trained window); Lemonade `lemond --port <p> --host 127.0.0.1
-  --no-broadcast` (cache and config folders at Lemonade's defaults; it also opens
-  a WebSocket port, 9000 here, and a `llama-server` child port per loaded model
-  on 127.0.0.1, neither of them the dialled one, so the owner gate never sees
-  them); LM Studio `lms server start --port <p> --bind 127.0.0.1`. Only
-  `127.0.0.1`, `localhost` or `::1` without a path prefix is started
-  (`not_local_address` otherwise). A binary from the app's own install folder
-  gets `LD_LIBRARY_PATH` beside itself (Linux): the release archives are
-  self-contained.
-- **Binary lookup** (`find_binary`): the search path first, then the kind's
-  documented place (LM Studio `~/.lmstudio/bin`, `~/.cache/lm-studio/bin`) and the
-  folder the install tab unpacks into (`<state>/runtimes/{llama-server,lemonade}`).
-  Not found is `not_installed`, which the panel turns into the install offer.
-- **Install** (`install.rs`): one command per kind and platform, built in the
-  backend from fixed addresses; the renderer names a kind. llama.cpp on Linux
-  x86-64 is the pinned `b12952` Vulkan archive, Lemonade the pinned `2026.49.0`
-  embeddable archive, each downloaded in the tab, checked against its SHA-256
-  (`sha256sum -c`) and only then unpacked into the app's own folder; LM Studio is
-  upstream's `install.sh --no-modify-path` (Linux, macOS); llama.cpp is `brew
-  install llama.cpp` on a Mac with Homebrew and `winget install llama.cpp` on
-  Windows (not measured). Anything else is a reason code, never a guess. Updating
-  a pin: `docs/third_party_update_checklist.md`, "Local runtimes".
+  127.0.0.1 --port <p> -c 32768 -np 1` (router mode; without `-c` a model loads at its
+  trained window); Lemonade `lemond --port <p> --host 127.0.0.1 --no-broadcast`
+  (cache and config folders at Lemonade's defaults; it also opens a WebSocket port, 9000
+  here, and a `llama-server` child port per loaded model on 127.0.0.1, neither of them the
+  dialled one, so the owner gate never sees them); LM Studio `lms server start --port <p>
+  --bind 127.0.0.1`. Only `127.0.0.1`, `localhost` or `::1` without a path prefix is started
+  (`not_local_address` otherwise). The program gets `LD_LIBRARY_PATH` beside itself
+  (Linux): the release archives are self-contained.
 - **Downloads.** The renderer sends a name; the backend checks its shape per kind
   (`user/repo[:quant]` for llama.cpp and LM Studio, a plain catalog name for
   Lemonade) and writes the request. llama-server: the event stream

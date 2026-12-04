@@ -35,6 +35,7 @@ mod native;
 pub mod ollama;
 pub mod openai_compat;
 pub mod process;
+pub mod version;
 
 use crate::schema::settings::{LocalRuntimeEntry, LocalRuntimeSetting};
 use serde::Serialize;

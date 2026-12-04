@@ -21,11 +21,20 @@
 //!   pid is known, so the owner gate gets none for it: `llmster` descends from
 //!   this process, which that gate accepts without being told.
 //!
+//! **Only a binary this app installed is started.** `find_binary` looks at one
+//! place: the install root's own folders (`install::install_dir`), by absolute
+//! path. A `llama-server`, `lemond` or `lms` the user installed themselves
+//! (their search path, their `~/.lmstudio`) is **connect-only**: never looked
+//! up, never started or stopped, answered `not_installed` with the app's own
+//! install on offer. The binary then runs on the host (it must own a loopback
+//! port and the GPU); the install root is read-only in every agent fence, so no
+//! agent can replace it.
+//!
 //! Only a loopback address is started, and the bind is always loopback. The
 //! port is the saved record's, never a default. Every start argument is built
 //! from the record and this module's constants; the renderer sends an id.
 
-use super::install::install_root;
+use super::install::{install_dir, install_root_of, runtimes_dir};
 use super::{Answer, LocalRuntime, RuntimeKind, RuntimeRecord};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -71,8 +80,9 @@ pub enum Owned {
     /// A process this run spawned (`spawn_reaped`): its pid is ours and its subtree walkable.
     Process { pid: u32 },
     /// LM Studio's server, which `lms` daemonized. `daemon` is whether this run
-    /// also brought `llmster` itself up (so stop takes it down again).
-    LmStudio { lms: PathBuf, daemon: bool },
+    /// also brought `llmster` itself up (so stop takes it down again). `home` is
+    /// the install root, `HOME` of every `lms` run.
+    LmStudio { lms: PathBuf, home: PathBuf, daemon: bool },
 }
 
 /// The runtimes this run started, by saved id.
@@ -151,8 +161,9 @@ pub struct Launch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Plan {
     Process(Launch),
-    /// `lms daemon up` (skipped when the daemon runs), then `lms server start`.
-    LmStudio { lms: PathBuf, server_start: Vec<String> },
+    /// `lms daemon up` (skipped when the daemon runs), then `lms server start`, all
+    /// with `HOME` the install root, where the installer put LM Studio.
+    LmStudio { lms: PathBuf, home: PathBuf, server_start: Vec<String> },
 }
 
 /// The loopback literal the runtime is told to bind, when the saved address is
@@ -213,7 +224,11 @@ pub fn plan(record: &RuntimeRecord, binary: &Path, state_dir: &Path) -> Result<P
                 .unwrap_or_default();
             Plan::Process(Launch { program: binary.to_path_buf(), args, env, dir })
         }
-        RuntimeKind::LmStudio => Plan::LmStudio { lms: binary.to_path_buf(), server_start: strings(&["server", "start", "--port", &port, "--bind", host]) },
+        RuntimeKind::LmStudio => Plan::LmStudio {
+            lms: binary.to_path_buf(),
+            home: install_root_of(state_dir),
+            server_start: strings(&["server", "start", "--port", &port, "--bind", host]),
+        },
         RuntimeKind::OpenAiCompat => return Err(WHY_NO_START),
     })
 }
@@ -227,30 +242,45 @@ fn exe(name: &str) -> String {
     }
 }
 
-/// The kind's binary: on the search path, else where the kind documents its
-/// install (LM Studio's `~/.lmstudio/bin`) or where this app's install tab
-/// unpacks it. Found, never guessed: `None` is "not installed".
+/// The kind's binary **this app installed**: an absolute path under the
+/// install root, or `None` ("not installed" — a copy the user put on their own
+/// search path or in their own `~/.lmstudio` is connect-only and never looked
+/// at). Found, never guessed.
 pub fn find_binary(kind: RuntimeKind) -> Option<PathBuf> {
-    find_binary_in(kind, &crate::storage::state_dir(), &crate::paths::home_dir(), &|name| crate::paths::resolve_executable(name))
+    find_binary_in(kind, &crate::storage::state_dir())
 }
 
-/// [`find_binary`] over an injected search path. Pure + tested.
-pub fn find_binary_in(kind: RuntimeKind, state_dir: &Path, home: &Path, on_path: &dyn Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
-    let name = match kind {
+/// [`find_binary`] over `state_dir`. The pinned version's folder first, then the
+/// newest other folder an earlier pin left (an install is never forgotten when
+/// the pin moves; Install again fetches the new one). The file must really lie
+/// under the root once links are resolved: a link an installer left toward
+/// the user's own copy is not ours. Pure over the filesystem + tested.
+pub fn find_binary_in(kind: RuntimeKind, state_dir: &Path) -> Option<PathBuf> {
+    let name = exe(match kind {
         RuntimeKind::LlamaServer => "llama-server",
         RuntimeKind::LmStudio => "lms",
         RuntimeKind::Lemonade => "lemond",
         RuntimeKind::OpenAiCompat => return None,
-    };
-    if let Some(found) = on_path(name) {
-        return Some(found);
+    });
+    let root = install_root_of(state_dir);
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    match kind {
+        RuntimeKind::LlamaServer | RuntimeKind::Lemonade => {
+            dirs.extend(install_dir(kind, &root));
+            if let Some(all) = runtimes_dir(kind, &root).and_then(|d| std::fs::read_dir(d).ok()) {
+                let mut others: Vec<PathBuf> = all.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+                others.sort();
+                dirs.extend(others.into_iter().rev());
+            }
+        }
+        RuntimeKind::LmStudio => {
+            dirs.push(root.join(".lmstudio").join("bin"));
+            dirs.push(root.join(".cache").join("lm-studio").join("bin"));
+        }
+        RuntimeKind::OpenAiCompat => {}
     }
-    let mut dirs: Vec<PathBuf> = install_root(kind, state_dir).into_iter().collect();
-    if kind == RuntimeKind::LmStudio {
-        dirs.push(home.join(".lmstudio").join("bin"));
-        dirs.push(home.join(".cache").join("lm-studio").join("bin"));
-    }
-    dirs.into_iter().map(|d| d.join(exe(name))).find(|p| p.is_file())
+    let real_root = root.canonicalize().ok()?;
+    dirs.into_iter().map(|d| d.join(&name)).find(|p| p.is_file() && p.canonicalize().is_ok_and(|real| real.starts_with(&real_root)))
 }
 
 // ── State ──────────────────────────────────────────────────────────────────
@@ -260,7 +290,7 @@ pub fn find_binary_in(kind: RuntimeKind, state_dir: &Path, home: &Path, on_path:
 #[serde(rename_all = "camelCase")]
 pub struct ProcessState {
     /// `known` when this app can start the runtime from here, else why not
-    /// (`not_installed` becomes an install offer).
+    /// (`not_installed`: no copy this app installed; becomes an install offer).
     pub start: Answer<()>,
     /// This run started it and still holds it: Stop works.
     pub owned: bool,
@@ -305,7 +335,7 @@ fn plan_check(record: &RuntimeRecord) -> Result<(), &'static str> {
 // ── Start ──────────────────────────────────────────────────────────────────
 
 /// The longest piece of a command's output shown in an error.
-fn tail(text: &str) -> String {
+pub(super) fn tail(text: &str) -> String {
     let flat: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
     let flat = flat.split_whitespace().collect::<Vec<_>>().join(" ");
     let start = flat.char_indices().rev().nth(239).map_or(0, |(i, _)| i);
@@ -315,7 +345,7 @@ fn tail(text: &str) -> String {
 /// Run `program args` to its end within `limit`, killing it past that. Its
 /// success and the end of its output (bounded). The command's own output
 /// text is never used for a decision other than the daemon's status line.
-fn run_bounded(mut cmd: std::process::Command, limit: Duration) -> Result<(bool, String), String> {
+pub(super) fn run_bounded(mut cmd: std::process::Command, limit: Duration) -> Result<(bool, String), String> {
     use std::io::Read;
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| format!("{START_FAILED}: {e}"))?;
@@ -352,10 +382,12 @@ fn run_bounded(mut cmd: std::process::Command, limit: Duration) -> Result<(bool,
     }
 }
 
-/// An `lms` command with the arguments, as one process.
-fn lms_command(lms: &Path, args: &[&str]) -> std::process::Command {
+/// An `lms` command with the arguments, as one process on the host. `HOME` is the
+/// install root: that is where the installer put `llmster` and where the
+/// daemon keeps its state, never the user's own.
+fn lms_command(lms: &Path, home: &Path, args: &[&str]) -> std::process::Command {
     let mut cmd = crate::paths::command_no_window(lms);
-    cmd.args(args);
+    cmd.args(args).env("HOME", home);
     cmd
 }
 
@@ -404,7 +436,7 @@ fn start_checked(record: &RuntimeRecord) -> Result<Answer<()>, String> {
     };
     match plan {
         Plan::Process(launch) => start_process(record, runtime.as_ref(), &launch),
-        Plan::LmStudio { lms, server_start } => start_lm_studio(record, runtime.as_ref(), &lms, &server_start),
+        Plan::LmStudio { lms, home, server_start } => start_lm_studio(record, runtime.as_ref(), &lms, &home, &server_start),
     }
 }
 
@@ -446,22 +478,22 @@ fn record_unless_gone(id: &str, pid: u32, exited: &std::sync::atomic::AtomicBool
     }
 }
 
-fn start_lm_studio(record: &RuntimeRecord, runtime: &dyn LocalRuntime, lms: &Path, server_start: &[String]) -> Result<Answer<()>, String> {
-    let status = run_bounded(lms_command(lms, &["daemon", "status"]), LMS_WAIT);
+fn start_lm_studio(record: &RuntimeRecord, runtime: &dyn LocalRuntime, lms: &Path, home: &Path, server_start: &[String]) -> Result<Answer<()>, String> {
+    let status = run_bounded(lms_command(lms, home, &["daemon", "status"]), LMS_WAIT);
     let daemon_was_down = status.as_ref().is_ok_and(|(_, text)| daemon_down(text));
     if daemon_was_down {
-        let (ok, text) = run_bounded(lms_command(lms, &["daemon", "up"]), LMS_WAIT)?;
+        let (ok, text) = run_bounded(lms_command(lms, home, &["daemon", "up"]), LMS_WAIT)?;
         if !ok {
             return Err(format!("{START_FAILED}: the LM Studio daemon did not start: {}", tail(&text)));
         }
     }
     let args: Vec<&str> = server_start.iter().map(String::as_str).collect();
-    let (ok, text) = run_bounded(lms_command(lms, &args), LMS_WAIT)?;
+    let (ok, text) = run_bounded(lms_command(lms, home, &args), LMS_WAIT)?;
     // Recorded as soon as the start command ran, whether or not it said it worked:
     // a half-started server is ours to stop.
-    remember(&record.id, Owned::LmStudio { lms: lms.to_path_buf(), daemon: daemon_was_down });
+    remember(&record.id, Owned::LmStudio { lms: lms.to_path_buf(), home: home.to_path_buf(), daemon: daemon_was_down });
     if !ok {
-        stop_lm_studio_owned(lms, daemon_was_down).ok();
+        stop_lm_studio_owned(lms, home, daemon_was_down).ok();
         lock(&OWNED).retain(|(i, _)| *i != record.id);
         return Err(format!("{START_FAILED}: the LM Studio server did not start: {}", tail(&text)));
     }
@@ -523,17 +555,17 @@ fn stop_owned(owned: &Owned) -> Result<(), String> {
             crate::terminal::reap_child_subtree(*pid, crate::terminal::ReapMode::GracefulBlocking(STOP_GRACE));
             Ok(())
         }
-        Owned::LmStudio { lms, daemon } => stop_lm_studio_owned(lms, *daemon),
+        Owned::LmStudio { lms, home, daemon } => stop_lm_studio_owned(lms, home, *daemon),
     }
 }
 
-fn stop_lm_studio_owned(lms: &Path, daemon: bool) -> Result<(), String> {
-    let (ok, text) = run_bounded(lms_command(lms, &["server", "stop"]), LMS_WAIT).map_err(|e| e.replacen(START_FAILED, STOP_FAILED, 1))?;
+fn stop_lm_studio_owned(lms: &Path, home: &Path, daemon: bool) -> Result<(), String> {
+    let (ok, text) = run_bounded(lms_command(lms, home, &["server", "stop"]), LMS_WAIT).map_err(|e| e.replacen(START_FAILED, STOP_FAILED, 1))?;
     if !ok {
         return Err(format!("{STOP_FAILED}: {}", tail(&text)));
     }
     if daemon {
-        let _ = run_bounded(lms_command(lms, &["daemon", "down"]), LMS_WAIT);
+        let _ = run_bounded(lms_command(lms, home, &["daemon", "down"]), LMS_WAIT);
     }
     Ok(())
 }

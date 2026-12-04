@@ -5,6 +5,7 @@ import type {
   LocalRuntimeKind,
   LocalRuntimeProbe,
   RuntimeAnswer,
+  RuntimeInstallEvent,
   RuntimeInstallOffer,
   RuntimeModelList,
   RuntimeProcessState,
@@ -84,10 +85,30 @@ export function localRuntimeProcess(id: string): Promise<RuntimeProcessState> {
   return invoke<RuntimeProcessState>("local_runtime_process", { id });
 }
 
-/** The one-click install for a kind on this machine, or why there is none. The
- *  command is built in the backend from fixed addresses; this names a kind only. */
+/** The one-click install for a kind on this machine, or why there is none (no
+ *  measured install, or no install sandbox: nothing is ever installed outside it). */
 export function localRuntimeInstallOffer(kind: LocalRuntimeKind): Promise<RuntimeAnswer<RuntimeInstallOffer>> {
   return invoke<RuntimeAnswer<RuntimeInstallOffer>>("local_runtime_install_offer", { kind });
+}
+
+/** Install the program of the saved runtime `id`'s kind inside the install sandbox, into the
+ *  app's own folder; its output arrives as `local-runtime-install-progress` events. The command
+ *  and its download address are built in the backend. */
+export function installLocalRuntime(id: string): Promise<RuntimeAnswer<null>> {
+  return invoke<RuntimeAnswer<null>>("install_local_runtime", { id });
+}
+
+/** The version the program this app installed for the runtime `id` reports (asked in the probe sandbox). */
+export function localRuntimeInstalledVersion(id: string): Promise<RuntimeAnswer<string>> {
+  return invoke<RuntimeAnswer<string>>("local_runtime_installed_version", { id });
+}
+
+/** The event an install reports on. */
+export const INSTALL_EVENT = "local-runtime-install-progress";
+
+/** Subscribe to install output lines (use through `useTauriListener`). */
+export function listenRuntimeInstall(cb: (event: RuntimeInstallEvent) => void): Promise<UnlistenFn> {
+  return listen<RuntimeInstallEvent>(INSTALL_EVENT, (e) => cb(e.payload));
 }
 
 /** Start the saved runtime `id` on its saved loopback address and wait until it answers. */
@@ -191,6 +212,8 @@ const KNOWN_ERROR_CODES = new Set([
   "local_runtime_stop_failed",
   "local_runtime_invalid_model_ref",
   "local_runtime_pull_failed",
+  "local_runtime_install_failed",
+  "local_runtime_version_failed",
   "local_runtime_driver_not_offered",
   "local_runtime_driver_not_wired",
   "local_runtime_api_missing",
@@ -228,7 +251,7 @@ const KNOWN_WHY = new Set([
   "not_started_here",
   "no_install",
   "install_unmeasured",
-  "needs_homebrew",
+  "fence_unavailable",
 ]);
 
 /** The i18n key wording an Unsupported reason code, or null for an unknown one. */

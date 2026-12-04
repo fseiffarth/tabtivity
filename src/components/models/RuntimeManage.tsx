@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import type { LocalRuntimeInfo, LocalRuntimeKind, RuntimeAnswer, RuntimeInstallOffer, RuntimeModel, RuntimeProcessState, RuntimePullEvent } from "../../types";
+import type { LocalRuntimeInfo, LocalRuntimeKind, RuntimeAnswer, RuntimeInstallEvent, RuntimeInstallOffer, RuntimeModel, RuntimeProcessState, RuntimePullEvent } from "../../types";
 import { useT, type TranslationKey } from "../../lib/i18n";
 import { formatBytes } from "../../lib/formatBytes";
 import { usePaneVisible } from "../../lib/files/fileAccess";
 import { useTauriListener } from "../../hooks/useTauriListener";
-import { runInstallInTab } from "../../lib/installCommand";
 import {
   deleteRuntimeModel,
   errorKey,
+  installLocalRuntime,
   isKnownKind,
   kindLabelKey,
+  listenRuntimeInstall,
   listenRuntimePull,
   localRuntimeInstallOffer,
+  localRuntimeInstalledVersion,
   localRuntimeProcess,
   pullRuntimeModel,
   runtimeErrorCode,
@@ -27,7 +29,8 @@ import type { RuntimeRowActions, RuntimeSnapshot } from "./RuntimeModelRows";
 /**
  * What a saved runtime's tab adds beyond reading it (`docs/local_runtimes_plan.md`,
  * Phase 4): **Start / Stop** for a runtime this app brought up itself, an
- * **install** offer when its binary is not there, a **download** field with
+ * **install** offer when it has no copy of its own (installed by the backend in the
+ * install sandbox, never typed into a tab; a copy the user installed is connect-only), a **download** field with
  * progress, and **Delete** on the rows the runtime can remove. Each is an
  * awaited backend command; the models are read again after every one (a failed
  * one too: the list is the truth). The backend decides what is possible and
@@ -61,15 +64,19 @@ export interface RuntimeProcessApi {
   /** The install offer, read only while the binary is missing. */
   offer: RuntimeAnswer<RuntimeInstallOffer> | null;
   busy: "start" | "stop" | null;
-  /** The install tab was opened and the result has not been looked at yet. */
+  /** The backend is installing it now, in the install sandbox. */
   installing: boolean;
+  /** The last output line of the install in flight (the installer's own words). */
+  installLine: string | null;
+  /** What the installed program says its version is (asked in the probe sandbox); null before it is known. */
+  version: string | null;
   failure: { text: string; detail?: string } | null;
   /** A reason a start or stop did not happen (an unsupported answer). */
   refusal: string | null;
   start: () => void;
   stop: () => void;
   install: () => void;
-  /** Read the process state (and the install offer) again. */
+  /** Read the process state (and the install offer and version) again. */
   recheck: () => void;
 }
 
@@ -78,7 +85,7 @@ export interface RuntimeProcessApi {
  * shown, the pane visible) and after every action; after a start or stop the
  * runtime's own listing is read again too.
  */
-export function useRuntimeProcess(runtime: LocalRuntimeInfo, active: boolean, label: string, refresh: () => void): RuntimeProcessApi {
+export function useRuntimeProcess(runtime: LocalRuntimeInfo, active: boolean, refresh: () => void): RuntimeProcessApi {
   const t = useT();
   const paneVisible = usePaneVisible();
   const on = active && paneVisible && managed(runtime);
@@ -86,6 +93,8 @@ export function useRuntimeProcess(runtime: LocalRuntimeInfo, active: boolean, la
   const [offer, setOffer] = useState<RuntimeAnswer<RuntimeInstallOffer> | null>(null);
   const [busy, setBusy] = useState<"start" | "stop" | null>(null);
   const [installing, setInstalling] = useState(false);
+  const [installLine, setInstallLine] = useState<string | null>(null);
+  const [version, setVersion] = useState<string | null>(null);
   const [failure, setFailure] = useState<{ text: string; detail?: string } | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const alive = useRef(true);
@@ -105,10 +114,11 @@ export function useRuntimeProcess(runtime: LocalRuntimeInfo, active: boolean, la
         const next = await localRuntimeProcess(id);
         const missing = next.start.state === "unsupported" && next.start.value === "not_installed";
         const found = missing && isKnownKind(kind) ? await localRuntimeInstallOffer(kind).catch(() => null) : null;
+        const asked = next.start.state === "known" ? await localRuntimeInstalledVersion(id).catch(() => null) : null;
         if (!alive.current || mine !== seq.current) return;
         setState(next);
         setOffer(found);
-        if (!missing) setInstalling(false);
+        setVersion(asked?.state === "known" ? asked.value : null);
       } catch {
         if (alive.current && mine === seq.current) setState(null);
       }
@@ -142,23 +152,46 @@ export function useRuntimeProcess(runtime: LocalRuntimeInfo, active: boolean, la
     [id, recheck, refresh, t],
   );
 
-  const install = useCallback(() => {
+  useTauriListener(
+    () =>
+      listenRuntimeInstall((e: RuntimeInstallEvent) => {
+        if (e.id === id) setInstallLine(e.line);
+      }),
+    [id],
+  );
+
+  const install = useCallback(async () => {
     if (offer?.state !== "known") return;
-    const kindKey = kindLabelKey(kind);
-    runInstallInTab(t("localRuntime.install.tabLabel", { kind: kindKey ? t(kindKey) : label }), offer.value.command, offer.value.shell);
     setInstalling(true);
-  }, [offer, kind, label, t]);
+    setInstallLine(null);
+    setFailure(null);
+    setRefusal(null);
+    try {
+      const answer = await installLocalRuntime(id);
+      if (answer.state === "unsupported" && alive.current) setRefusal(whyText(answer.value, t));
+    } catch (err) {
+      if (alive.current) setFailure(failureOf(err, t));
+    } finally {
+      if (alive.current) {
+        setInstalling(false);
+        setInstallLine(null);
+      }
+      recheck();
+    }
+  }, [id, offer, recheck, t]);
 
   return {
     state,
     offer,
     busy,
     installing,
+    installLine,
+    version,
     failure,
     refusal,
     start: () => void act("start"),
     stop: () => void act("stop"),
-    install,
+    install: () => void install(),
     recheck,
   };
 }
@@ -216,20 +249,22 @@ export function RuntimeProcessRows({
             <button
               type="button"
               className="settings-btn sm"
-              title={t("localRuntime.install.title", { command: known.command })}
+              disabled={process.installing}
+              title={
+                known.version
+                  ? t("localRuntime.install.title", { kind: kindName, version: known.version })
+                  : t("localRuntime.install.titleUnpinned", { kind: kindName })
+              }
               onClick={process.install}
             >
-              {t("localRuntime.install.button", { kind: kindName })}
+              {process.installing ? t("localRuntime.install.running", { kind: kindName }) : t("localRuntime.install.button", { kind: kindName })}
             </button>
             <UntestedTag id="localRuntime.install" />
+            {process.installing && process.installLine && <span className="settings-help runtime-install-line">{process.installLine}</span>}
           </>
         ) : (
           <span className="settings-help">{offer?.state === "unsupported" ? whyText(offer.value, t) : t("common.loading")}</span>
         )}
-        <button type="button" className="settings-btn sm" onClick={process.recheck}>
-          {t("localRuntime.install.checkAgain")}
-        </button>
-        {process.installing && known && <span className="settings-help">{t("localRuntime.install.waiting")}</span>}
       </>
     );
   } else if (startWhy !== null) {
@@ -256,6 +291,7 @@ export function RuntimeProcessRows({
           {startWhy === null && <UntestedTag id="localRuntime.process" />}
         </span>
       </div>
+      {process.version && <p className="settings-help">{t("localRuntime.process.version", { version: process.version })}</p>}
       {process.refusal && <p className="settings-help">{process.refusal}</p>}
       {process.failure && (
         <p className="project-dialog-error" role="alert" title={process.failure.detail}>

@@ -36,16 +36,17 @@ fn llama_server_starts_as_a_loopback_router_with_a_window_and_one_slot() {
         "router mode (no -m), the record's port, loopback bind, an explicit window and one slot"
     );
     assert_eq!(launch.dir, state().join("local-runtimes").join("rt-abcd1"));
-    assert!(launch.env.is_empty(), "a binary from the PATH needs no library path");
+    assert!(launch.env.is_empty(), "a binary outside the install root needs no library path");
 }
 
 #[test]
 fn an_archive_installed_by_the_app_finds_its_libraries_beside_itself() {
     let rec = record_of("rt-abcd1", "llama_server", "http://127.0.0.1:18080");
-    let bin = state().join("runtimes").join("llama-server").join("llama-server");
+    let folder = install_dir(RuntimeKind::LlamaServer, &install_root_of(&state())).unwrap();
+    let bin = folder.join("llama-server");
     let launch = launch_of(plan(&rec, &bin, &state()).unwrap());
     if cfg!(target_os = "linux") {
-        assert_eq!(launch.env, [("LD_LIBRARY_PATH".to_string(), state().join("runtimes").join("llama-server").to_string_lossy().into_owned())]);
+        assert_eq!(launch.env, [("LD_LIBRARY_PATH".to_string(), folder.to_string_lossy().into_owned())]);
     } else {
         assert!(launch.env.is_empty());
     }
@@ -62,8 +63,9 @@ fn lemonade_starts_loopback_with_discovery_off_and_its_own_folders() {
 fn lm_studio_starts_its_server_on_the_records_port_bound_to_loopback() {
     let rec = record_of("rt-abcd3", "lmstudio", "http://[::1]:1234");
     match plan(&rec, &PathBuf::from("lms"), &state()).unwrap() {
-        Plan::LmStudio { lms, server_start } => {
+        Plan::LmStudio { lms, home, server_start } => {
             assert_eq!(lms, PathBuf::from("lms"));
+            assert_eq!(home, install_root_of(&state()), "every lms run has the install root as HOME, never the user's");
             assert_eq!(server_start, ["server", "start", "--port", "1234", "--bind", "::1"]);
         }
         other => panic!("{other:?}"),
@@ -98,36 +100,70 @@ fn only_a_loopback_address_without_a_path_is_started() {
 // ── Finding the binary ──────────────────────────────────────────────────────
 
 #[test]
-fn the_binary_is_found_never_guessed() {
+fn only_a_binary_the_app_installed_under_the_install_root_is_found() {
     let dir = tempfile::tempdir().unwrap();
-    let (state_dir, home) = (dir.path().join("state"), dir.path().join("home"));
-    let none = |_: &str| None;
-    for kind in RuntimeKind::ALL {
-        assert_eq!(find_binary_in(kind, &state_dir, &home, &none), None, "{kind:?}: nothing installed");
-    }
-    // The search path wins, by the kind's own binary name.
-    let seen = std::cell::RefCell::new(Vec::new());
-    let on_path = |name: &str| {
-        seen.borrow_mut().push(name.to_string());
-        Some(PathBuf::from("found").join(name))
-    };
-    assert_eq!(find_binary_in(RuntimeKind::Lemonade, &state_dir, &home, &on_path), Some(PathBuf::from("found").join("lemond")));
-    assert_eq!(find_binary_in(RuntimeKind::LmStudio, &state_dir, &home, &on_path), Some(PathBuf::from("found").join("lms")));
-    assert_eq!(find_binary_in(RuntimeKind::LlamaServer, &state_dir, &home, &on_path), Some(PathBuf::from("found").join("llama-server")));
-    assert_eq!(find_binary_in(RuntimeKind::OpenAiCompat, &state_dir, &home, &on_path), None);
-    assert_eq!(*seen.borrow(), ["lemond", "lms", "llama-server"]);
-
-    // Off the path: where the install tab unpacks, and LM Studio's documented place.
+    let state_dir = dir.path().join("state");
+    let root = install_root_of(&state_dir);
+    std::fs::create_dir_all(&root).unwrap();
     let touch = |p: PathBuf| {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(&p, b"").unwrap();
         p
     };
-    let llama = touch(state_dir.join("runtimes").join("llama-server").join(exe("llama-server")));
-    assert_eq!(find_binary_in(RuntimeKind::LlamaServer, &state_dir, &home, &none), Some(llama));
-    let lms = touch(home.join(".lmstudio").join("bin").join(exe("lms")));
-    assert_eq!(find_binary_in(RuntimeKind::LmStudio, &state_dir, &home, &none), Some(lms));
-    assert_eq!(find_binary_in(RuntimeKind::Lemonade, &state_dir, &home, &none), None, "another kind's folder is not this kind's binary");
+    for kind in RuntimeKind::ALL {
+        assert_eq!(find_binary_in(kind, &state_dir), None, "{kind:?}: nothing installed");
+    }
+    // What a user installed themselves, in the places the old lookup read: a binary on
+    // the search path (a folder beside the state dir), their own `~/.lmstudio`
+    // and `~/.cache/lm-studio`, and the old `<state>/runtimes/llama-server` tab target.
+    let home = dir.path().join("home");
+    touch(home.join(".lmstudio").join("bin").join(exe("lms")));
+    touch(home.join(".cache").join("lm-studio").join("bin").join(exe("lms")));
+    touch(dir.path().join("usr").join("bin").join(exe("llama-server")));
+    touch(dir.path().join("usr").join("bin").join(exe("lemond")));
+    touch(state_dir.join("runtimes").join("llama-server").join(exe("llama-server")));
+    for kind in RuntimeKind::ALL {
+        assert_eq!(find_binary_in(kind, &state_dir), None, "{kind:?}: a copy the user has is connect-only, never started");
+    }
+    // The app's own install: the pinned folder, by absolute path under the root.
+    let llama = touch(install_dir(RuntimeKind::LlamaServer, &root).unwrap().join(exe("llama-server")));
+    assert_eq!(find_binary_in(RuntimeKind::LlamaServer, &state_dir), Some(llama.clone()));
+    assert!(llama.starts_with(&root) && llama.is_absolute() == root.is_absolute());
+    let lemond = touch(install_dir(RuntimeKind::Lemonade, &root).unwrap().join(exe("lemond")));
+    assert_eq!(find_binary_in(RuntimeKind::Lemonade, &state_dir), Some(lemond));
+    let lms = touch(root.join(".lmstudio").join("bin").join(exe("lms")));
+    assert_eq!(find_binary_in(RuntimeKind::LmStudio, &state_dir), Some(lms));
+    assert_eq!(find_binary_in(RuntimeKind::OpenAiCompat, &state_dir), None);
+    // An older pin's folder still counts once the pinned one is gone (the newest of them).
+    std::fs::remove_dir_all(install_dir(RuntimeKind::LlamaServer, &root).unwrap()).unwrap();
+    let older = touch(runtimes_dir(RuntimeKind::LlamaServer, &root).unwrap().join("b1000").join(exe("llama-server")));
+    let newer = touch(runtimes_dir(RuntimeKind::LlamaServer, &root).unwrap().join("b2000").join(exe("llama-server")));
+    assert_eq!(find_binary_in(RuntimeKind::LlamaServer, &state_dir), Some(newer));
+    let _ = older;
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_install_root_toward_the_users_own_copy_is_not_ours() {
+    let dir = tempfile::tempdir().unwrap();
+    let state_dir = dir.path().join("state");
+    let root = install_root_of(&state_dir);
+    let theirs = dir.path().join("theirs").join("lms");
+    std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+    std::fs::write(&theirs, b"").unwrap();
+    let bin = root.join(".lmstudio").join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink(&theirs, bin.join("lms")).unwrap();
+    assert_eq!(find_binary_in(RuntimeKind::LmStudio, &state_dir), None);
+}
+
+#[test]
+fn no_lookup_reads_a_search_path_or_the_users_home() {
+    let source = include_str!("../process.rs");
+    let body = &source[source.find("pub fn find_binary_in").unwrap()..source.find("// ── State ──").unwrap()];
+    for needle in ["resolve_executable", "effective_path", "agent_launch_path", "home_dir", "which", "PATH"] {
+        assert!(!body.contains(needle), "the binary is found under the install root only: {needle}");
+    }
 }
 
 // ── What this run started ───────────────────────────────────────────────────
@@ -149,7 +185,7 @@ fn the_pid_this_run_spawned_is_the_owner_gates_trusted_pid_for_that_runtime_only
     assert_eq!(rec.target().trusted_pids, [4_242_424]);
     assert!(other.target().trusted_pids.is_empty());
     assert_eq!(rec.target().addr, "127.0.0.1:18081");
-    remember("rt-trust1", Owned::LmStudio { lms: PathBuf::from("lms"), daemon: false });
+    remember("rt-trust1", Owned::LmStudio { lms: PathBuf::from("lms"), home: PathBuf::from("home"), daemon: false });
     assert!(rec.target().trusted_pids.is_empty(), "LM Studio's daemonized server has no pid to trust");
     forget_process("rt-trust1", 4_242_424);
     assert!(is_owned("rt-trust1"), "a pid that does not match forgets nothing");
@@ -160,7 +196,7 @@ fn the_pid_this_run_spawned_is_the_owner_gates_trusted_pid_for_that_runtime_only
 fn the_exit_teardown_reaches_every_started_runtime_once_and_empties_the_list() {
     let _guard = LIST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     remember("rt-exit1", Owned::Process { pid: 11 });
-    remember("rt-exit2", Owned::LmStudio { lms: PathBuf::from("lms"), daemon: true });
+    remember("rt-exit2", Owned::LmStudio { lms: PathBuf::from("lms"), home: PathBuf::from("home"), daemon: true });
     remember("rt-exit1", Owned::Process { pid: 12 });
     let mut seen = Vec::new();
     shutdown_with(&mut |id, owned| seen.push((id, owned)));
@@ -169,7 +205,7 @@ fn the_exit_teardown_reaches_every_started_runtime_once_and_empties_the_list() {
         seen,
         [
             ("rt-exit1".to_string(), Owned::Process { pid: 12 }),
-            ("rt-exit2".to_string(), Owned::LmStudio { lms: PathBuf::from("lms"), daemon: true }),
+            ("rt-exit2".to_string(), Owned::LmStudio { lms: PathBuf::from("lms"), home: PathBuf::from("home"), daemon: true }),
         ],
         "a runtime started twice is recorded once, by its live process"
     );
@@ -254,13 +290,13 @@ fn an_lm_studio_server_that_stopped_by_itself_is_forgotten_not_kept_as_ours() {
     let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let gone = record_of("rt-stale2", "lmstudio", &format!("http://127.0.0.1:{free}"));
     for id in ["rt-stale1", "rt-stale2"] {
-        remember(id, Owned::LmStudio { lms: PathBuf::from("lms"), daemon: false });
+        remember(id, Owned::LmStudio { lms: PathBuf::from("lms"), home: PathBuf::from("home"), daemon: false });
     }
     assert!(state_of(&up).owned, "still answering: still ours");
     assert!(!state_of(&gone).owned, "nothing answers: forgotten");
     assert!(!is_owned("rt-stale2"));
     assert_eq!(stop_saved(&gone).unwrap(), Answer::unsupported(WHY_NOT_STARTED_HERE), "already forgotten by the state read");
-    remember("rt-stale2", Owned::LmStudio { lms: PathBuf::from("lms"), daemon: false });
+    remember("rt-stale2", Owned::LmStudio { lms: PathBuf::from("lms"), home: PathBuf::from("home"), daemon: false });
     assert_eq!(stop_saved(&gone).unwrap(), Answer::Known(()), "a stop of a server that is already gone is done, not a failure");
     // A process entry is never judged by its port: it forgets itself when it exits.
     remember("rt-stale3", Owned::Process { pid: 77 });

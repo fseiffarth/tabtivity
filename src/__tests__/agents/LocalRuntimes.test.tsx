@@ -21,11 +21,6 @@ vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
   emit: vi.fn(() => Promise.resolve()),
 }));
-const installTab = vi.hoisted(() => vi.fn());
-vi.mock("../../lib/installCommand", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../lib/installCommand")>()),
-  runInstallInTab: installTab,
-}));
 vi.mock("../../components/settings/AgentsPanel", () => ({ AgentsPanel: () => <div /> }));
 vi.mock("../../components/settings/OllamaPanel", () => ({
   OllamaPanel: () => <div data-testid="ollama-panel" />,
@@ -101,6 +96,7 @@ let moveAnswer: (cmd: string, args: Record<string, unknown>) => Promise<unknown>
 /** Phase 4: what the process, install, start, stop, download and delete commands answer. */
 let processState: RuntimeProcessState | string = { start: { state: "known", value: null }, owned: false };
 let offerAnswer: RuntimeAnswer<RuntimeInstallOffer> = { state: "unsupported", value: "install_unmeasured" };
+let versionAnswer: RuntimeAnswer<string> = { state: "unsupported", value: "not_installed" };
 let manageAnswer: (cmd: string, args: Record<string, unknown>) => Promise<unknown> = () => Promise.resolve({ state: "known", value: null });
 
 const answer = (v: unknown) => (typeof v === "string" ? Promise.reject(v) : Promise.resolve(v));
@@ -127,6 +123,9 @@ function backend() {
         return answer(processState);
       case "local_runtime_install_offer":
         return Promise.resolve(offerAnswer);
+      case "local_runtime_installed_version":
+        return Promise.resolve(versionAnswer);
+      case "install_local_runtime":
       case "start_local_runtime":
       case "stop_local_runtime":
       case "pull_runtime_model":
@@ -167,7 +166,7 @@ beforeEach(() => {
   processState = { start: { state: "known", value: null }, owned: false };
   offerAnswer = { state: "unsupported", value: "install_unmeasured" };
   manageAnswer = () => Promise.resolve({ state: "known", value: null });
-  installTab.mockReset();
+  versionAnswer = { state: "unsupported", value: "not_installed" };
   invokeMock.mockReset();
   backend();
   __resetLocalRuntimesForTests();
@@ -657,33 +656,88 @@ describe("Start, install, download and delete on a runtime's tab", () => {
     expect(within(tab).queryByRole("textbox", { name: "Model to download" })).toBeNull();
   });
 
-  it("a missing program becomes a one-click install in a tab, and Check again looks again", async () => {
-    down();
-    processState = { start: { state: "unsupported", value: "not_installed" }, owned: false };
-    offerAnswer = { state: "known", value: { command: "curl -fsSL https://example.test/install.sh | bash", shell: "bash", version: null } };
-    const tab = await tabOf();
-    expect(await within(tab).findByText("LM Studio is not installed.")).toBeTruthy();
-    const install = within(tab).getByRole("button", { name: "Install LM Studio" });
-    expect(install.getAttribute("title")).toContain("curl -fsSL https://example.test/install.sh | bash");
-    expect(calls("local_runtime_install_offer")[0][1]).toEqual({ kind: "lmstudio" });
-    fireEvent.click(install);
-    expect(installTab).toHaveBeenCalledWith("Install LM Studio", "curl -fsSL https://example.test/install.sh | bash", "bash");
-    expect(within(tab).getByText(/Press Check again/)).toBeTruthy();
-    const before = calls("local_runtime_process").length;
-    processState = { start: { state: "known", value: null }, owned: false };
-    fireEvent.click(within(tab).getByRole("button", { name: "Check again" }));
-    await waitFor(() => expect(calls("local_runtime_process").length).toBeGreaterThan(before));
-    await within(tab).findByRole("button", { name: "Start" });
-    expect(within(tab).queryByRole("button", { name: "Install LM Studio" })).toBeNull();
-  });
+  describe("install", () => {
+    const events: Record<string, (payload: unknown) => void> = {};
+    beforeEach(() => {
+      vi.mocked(listen).mockImplementation(((event: string, cb: (e: { payload: unknown }) => void) => {
+        events[event] = (payload) => cb({ payload });
+        return Promise.resolve(() => {});
+      }) as never);
+    });
+    const missing = () => {
+      down();
+      processState = { start: { state: "unsupported", value: "not_installed" }, owned: false };
+    };
 
-  it("where no install was measured it says so and offers none", async () => {
-    down();
-    processState = { start: { state: "unsupported", value: "not_installed" }, owned: false };
-    const tab = await tabOf();
-    expect(await within(tab).findByText(/No one-click install for this system yet/)).toBeTruthy();
-    expect(within(tab).queryByRole("button", { name: "Install LM Studio" })).toBeNull();
-    expect(installTab).not.toHaveBeenCalled();
+    it("a program this app did not install is not started: it offers the app's own install, which the backend runs and follows", async () => {
+      missing();
+      offerAnswer = { state: "known", value: { version: "2026.1" } };
+      let finish: (v: unknown) => void = () => {};
+      manageAnswer = (cmd) => (cmd === "install_local_runtime" ? new Promise((resolve) => (finish = resolve)) : Promise.resolve({ state: "known", value: null }));
+      const tab = await tabOf();
+      expect(await within(tab).findByText(/No copy installed by this app/)).toBeTruthy();
+      expect(within(tab).getByText(/only connected to, never started or stopped/)).toBeTruthy();
+      expect(within(tab).queryByRole("button", { name: "Start" })).toBeNull();
+      const install = within(tab).getByRole("button", { name: "Install LM Studio" }) as HTMLButtonElement;
+      expect(install.title).toMatch(/2026\.1/);
+      expect(install.title).toMatch(/install sandbox/);
+      expect(calls("local_runtime_install_offer")[0][1]).toEqual({ kind: "lmstudio" });
+      fireEvent.click(install);
+      // The backend gets the saved id only: no command, no address.
+      await waitFor(() => expect(calls("install_local_runtime")).toHaveLength(1));
+      expect(calls("install_local_runtime")[0][1]).toEqual({ id: "rt-aaaa11" });
+      const busy = await within(tab).findByRole("button", { name: "Installing LM Studio…" });
+      expect((busy as HTMLButtonElement).disabled).toBe(true);
+      act(() => events["local-runtime-install-progress"]({ id: "rt-other1", line: "someone else's line" }));
+      act(() => events["local-runtime-install-progress"]({ id: "rt-aaaa11", line: "Installed in <root>" }));
+      expect(await within(tab).findByText("Installed in <root>")).toBeTruthy();
+      expect(within(tab).queryByText("someone else's line")).toBeNull();
+      // Done: the state is read again and, now that a copy is there, Start is offered.
+      processState = { start: { state: "known", value: null }, owned: false };
+      versionAnswer = { state: "known", value: "lms 0.3.1" };
+      await act(async () => finish({ state: "known", value: null }));
+      await within(tab).findByRole("button", { name: "Start" });
+      expect(within(tab).queryByRole("button", { name: "Install LM Studio" })).toBeNull();
+      expect(await within(tab).findByText("Installed by this app: lms 0.3.1")).toBeTruthy();
+    });
+
+    it("a failed install says so and keeps the offer", async () => {
+      missing();
+      offerAnswer = { state: "known", value: { version: null } };
+      manageAnswer = () => Promise.reject("local_runtime_install_failed: sha256sum: FAILED");
+      const tab = await tabOf();
+      fireEvent.click(await within(tab).findByRole("button", { name: "Install LM Studio" }));
+      const alert = await within(tab).findByRole("alert");
+      expect(alert.textContent).toMatch(/The install failed/);
+      expect(alert.getAttribute("title")).toMatch(/sha256sum: FAILED/);
+      expect(within(tab).getByRole("button", { name: "Install LM Studio" })).toBeTruthy();
+    });
+
+    it("an unpinned install (the vendor's own script) says whose installer runs", async () => {
+      missing();
+      offerAnswer = { state: "known", value: { version: null } };
+      const tab = await tabOf();
+      const install = await within(tab).findByRole("button", { name: "Install LM Studio" });
+      expect(install.getAttribute("title")).toMatch(/own installer in the install sandbox/);
+    });
+
+    it("without the install sandbox there is no offer, only the reason", async () => {
+      missing();
+      offerAnswer = { state: "unsupported", value: "fence_unavailable" };
+      const tab = await tabOf();
+      expect(await within(tab).findByText(/install sandbox .* is not available here, so nothing is installed/)).toBeTruthy();
+      expect(within(tab).queryByRole("button", { name: "Install LM Studio" })).toBeNull();
+      expect(calls("install_local_runtime")).toHaveLength(0);
+    });
+
+    it("where no install was measured it says so, offers none and the user's own copy stays connect-only", async () => {
+      missing();
+      const tab = await tabOf();
+      expect(await within(tab).findByText(/No one-click install for this system yet/)).toBeTruthy();
+      expect(within(tab).getByText(/this app never starts it/)).toBeTruthy();
+      expect(within(tab).queryByRole("button", { name: "Install LM Studio" })).toBeNull();
+      expect(within(tab).queryByRole("button", { name: "Start" })).toBeNull();
+    });
   });
 
   it("an address that cannot be started from here is explained, not offered", async () => {

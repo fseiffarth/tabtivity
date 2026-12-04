@@ -115,17 +115,47 @@ pub async fn local_runtime_process(id: String) -> Result<ProcessState, String> {
     app_core::rt::try_blocking("local-runtime-process", move || Ok(process::state_of(&rt::runtime_for(&id)?))).await
 }
 
-/// The one-click install offered for a runtime kind on this machine: the exact
-/// command the install tab runs, or the reason there is none. The renderer
+/// The one-click install offered for a runtime kind on this machine: its pinned
+/// version, or the reason there is none (no measured install for this system,
+/// or no install sandbox: nothing is ever installed unfenced). The renderer
 /// names a kind; the command and its download address are fixed in the backend.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn local_runtime_install_offer(kind: String) -> Result<Answer<InstallOffer>, String> {
     refuse_on_server()?;
-    app_core::rt::try_blocking("local-runtime-install", move || {
+    app_core::rt::try_blocking("local-runtime-install-offer", move || {
         let kind = RuntimeKind::parse(&kind).ok_or_else(|| rt::UNSUPPORTED_KIND.to_string())?;
         Ok(rt::install::offer(kind))
     })
     .await
+}
+
+/// Install the runtime of the saved runtime `id`'s kind, inside the install
+/// fence (`services::install_fence::wrap`) into the app's install root, and
+/// stream its output lines as `local-runtime-install-progress` (`{ id, line }`).
+/// `known` once the program is there; `unsupported` (`no_install`,
+/// `install_unmeasured`, `fence_unavailable`) when nothing is installed; an
+/// error carries `local_runtime_install_failed` and the last lines.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn install_local_runtime(ctx: Ctx, id: String) -> Result<Answer<()>, String> {
+    refuse_on_server()?;
+    let ctx = ctx.0;
+    app_core::rt::try_blocking("local-runtime-install", move || {
+        let record = rt::runtime_for(&id)?;
+        let _claim = process::Busy::claim(&id)?;
+        rt::install::run(record.kind, &|line| {
+            ctx.emit("local-runtime-install-progress", serde_json::json!({ "id": id, "line": line }));
+        })
+    })
+    .await
+}
+
+/// The version the program this app installed for the saved runtime `id`
+/// reports, asked through the probe fence (`wrap_probe`; never a bare host
+/// spawn). `unsupported`: `not_installed`, `fence_unavailable`.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn local_runtime_installed_version(id: String) -> Result<Answer<String>, String> {
+    refuse_on_server()?;
+    app_core::rt::try_blocking("local-runtime-version", move || rt::version::installed_version(rt::runtime_for(&id)?.kind)).await
 }
 
 /// Start the saved runtime `id` (llama-server in router mode, `lms`' server,

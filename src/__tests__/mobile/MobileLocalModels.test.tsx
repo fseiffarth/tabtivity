@@ -38,6 +38,8 @@ const FORBIDDEN = [
   "probe_local_runtime",
   "probe_local_runtime_url",
   "local_runtime_install_offer",
+  "install_local_runtime",
+  "local_runtime_installed_version",
   "local_runtime_process",
 ];
 

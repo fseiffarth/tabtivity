@@ -49,7 +49,7 @@ export function RuntimePanel({
   const openWith = useRuntimeOpenWith(runtime, snap, "panel", label, renderActions);
   const deleteActions = useRuntimeDelete(runtime, snap.removable, snap.refresh, confirmAction, openWith);
   const actions = useRuntimeLoadControls(runtime, snap, "panel", deleteActions);
-  const process = useRuntimeProcess(runtime, active, label, snap.refresh);
+  const process = useRuntimeProcess(runtime, active, snap.refresh);
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
 
