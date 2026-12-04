@@ -52,17 +52,21 @@ describe("restoring with the cap on", () => {
       saved(2, { cmd: "codex" }),
       saved(3, { cmd: "gemini" }),
       saved(4, { autoContinue: true }),
+      saved(5, { cmd: "opencode", autoContinue: true }),
       { key: "shell-1", label: "Shell", cmd: "bash", cwd: "/p", kind: "shell" },
     ]);
     expect(tabs.map((t) => [t.cmd, !!t.stopped])).toEqual([
       ["claude", true],
       ["codex", true],
       ["gemini", false],
-      ["claude", false],
+      // Claude's auto-continue reads its transcript, so its tab may wait
+      // stopped (the due continue wakes it); OpenCode's needs its screen.
+      ["claude", true],
+      ["opencode", false],
       ["bash", false],
     ]);
     const noted = takeRestoredStopped().get("p");
-    expect([...(noted ?? [])].sort()).toEqual([tabs[0].key, tabs[1].key].sort());
+    expect([...(noted ?? [])].sort()).toEqual([tabs[0].key, tabs[1].key, tabs[3].key].sort());
   });
 
   it("never in the root scope, nor a container project's tabs", () => {

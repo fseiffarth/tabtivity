@@ -44,6 +44,12 @@ export function limitResetFor(input: {
   const { screen, continueStatus, now } = input;
   const notice = limitNoticeReset(screen, now);
   if (notice?.at && notice.at.getTime() > now.getTime()) return { at: notice.at, resets: notice.resets };
+  // A continue armed off the transcript stands on a limit the tab really hit.
+  if (continueStatus?.phase === "armed" && continueStatus.source === "transcript") {
+    return continueStatus.resetAt !== undefined && continueStatus.resetAt > now.getTime()
+      ? { at: new Date(continueStatus.resetAt), resets: continueStatus.resets }
+      : null;
+  }
   if (continueStatus?.phase === "armed" && continueStatus.armedAt !== undefined) {
     // Auto-continue arms off a panel's next rollover whether or not any meter
     // is spent, so a panel-armed status is a hit only beside a notice on

@@ -1302,6 +1302,34 @@ pub async fn agent_tab_goal(
     .flatten()
 }
 
+/// The usage limit the tab launched as `agent` with launch id `session_id`
+/// stands on: its last turn ended on the CLI's limit error and nothing went in
+/// since (`services::agent_session::agent_session_limit`). Claude only; `None`
+/// for a tab that is not limited, or whose transcript Tabtivity does not read.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn agent_tab_limit(
+    agent: String,
+    project_id: Option<String>,
+    session_id: String,
+    remote_host: Option<String>,
+    ctx: Ctx,
+) -> Option<crate::services::agent_session::TranscriptLimit> {
+    if agent != "claude" {
+        return None;
+    }
+    if let Some(copy) = host_tab_copy(&ctx, &agent, project_id.as_deref(), remote_host.as_deref(), &session_id).await {
+        return read_host_copy(copy, crate::services::agent_session::claude_limit_in_transcript)
+            .await
+            .flatten();
+    }
+    app_core::rt::spawn_blocking(move || {
+        crate::services::agent_session::agent_session_limit(&agent, project_id.as_deref(), &session_id)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 /// The last prompt the tab launched as `agent` with launch id `session_id`
 /// was given, however it was submitted — typed in the terminal included —
 /// read from the CLI's own transcript

@@ -607,6 +607,12 @@ saved, so a relaunch ranks which tabs come back running.
   tabs store does not import projects); once the launch's restore settles the
   host wakes those whose tmux session survived a crash
   (`local_tmux_app_sessions`), then the most recently used up to the cap.
+- **Auto-continue tabs** stop like any other when their continue needs no
+  screen: Claude's arms off its transcript, Codex's off its usage panel, and
+  the due continue wakes the tab (`AgentContinueHost`, hold `waking`). Every
+  other CLI's arms off a limit notice on screen, so its switch is a static
+  guard (`CONTINUES_OFF_SCREEN`); a Codex tab whose panel failed, one not read
+  yet, or a due one holds through the moment guard `continueNeedsScreen`.
 - **Not knowable cheaply, approximated**: a phone attached (a `tab_seen` /
   `tab_input` within 15 min blocks); a pending push/release card (not guarded:
   the request lives in the backend and the agent polls it); Codex/other

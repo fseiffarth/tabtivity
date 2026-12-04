@@ -18,6 +18,7 @@ import { ROOT_SCOPE, resumeArgsOf, useTabsStore, type TabEntry } from "../tabs";
 import { useProjectsStore } from "../projects";
 import { agentDeliveryReady, lastBackgroundWorkAt, lastUserInputAt, useActivityStore } from "../activity";
 import { useAgentSchedulesStore, scheduleCacheKey } from "./agentSchedules";
+import { continueKey, useAgentContinueStore, type ContinueStatus } from "./agentContinue";
 import { usePrintRequestsStore } from "../printRequests";
 import { runsLocally } from "./agentClearUndo";
 import { ASSISTANT_SCOPE } from "../../lib/assistant";
@@ -131,7 +132,21 @@ export function stopSignalsOf(scope: string, tab: TabEntry, now = Date.now()): S
     printPending: usePrintRequestsStore.getState().requests.some((r) => r.tab === ptyId),
     startedAt: agentTabStartedAt(ptyId),
     lastUsedAt: agentTabLastUsedAt(scope, tab, false, now) || undefined,
+    continueNeedsScreen: tab.autoContinue && tab.scheduleTargetId
+      ? continueNeedsScreen(useAgentContinueStore.getState().byTarget[continueKey(scope, tab.scheduleTargetId)], now)
+      : false,
   };
+}
+
+/** Whether an auto-continue tab must keep its screen now: its continue is
+ *  armed off a notice on it, its CLI gave no other source, it has not been
+ *  read yet, or it is due (being sent). Armed off the transcript or the
+ *  panel, or watching for a limit, it may stop: the due continue wakes it. */
+export function continueNeedsScreen(status: ContinueStatus | undefined, now: number): boolean {
+  if (!status) return true;
+  if (status.source === "screen" || status.phase === "sending") return true;
+  if (status.phase === "unsupported" || status.phase === "unreadable" || status.phase === "error") return true;
+  return status.phase === "armed" && status.armedAt !== undefined && now >= status.armedAt;
 }
 
 /** The answers the sweep asked the backend for, one IPC each. */

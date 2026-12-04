@@ -2783,6 +2783,43 @@ fn a_claude_goal_runs_from_its_sentinel_until_met_failed_or_cleared() {
 }
 
 #[test]
+fn a_claude_limit_stands_until_anything_goes_into_the_conversation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.jsonl");
+    let prompt = r#"{"type":"user","message":{"role":"user","content":"fix it"},"timestamp":"2026-12-03T16:38:37.000Z"}"#;
+    let answer = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"On it."}]}}"#;
+    let limit = r#"{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","apiError":"usage_limit_reached","apiErrorParams":{"rate_limit_info":{"resetsAt":1796325000,"rateLimitType":"five_hour"}},"message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"You've hit your 5-hour limit · resets 8:10pm (Europe/Berlin)"}]},"timestamp":"2026-12-03T16:38:38.310Z"}"#;
+    // 2.1.288 wrote no `resetsAt`: the time is only in the words.
+    let old_limit = r#"{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","message":{"role":"assistant","content":[{"type":"text","text":"You've hit your session limit · resets 2:10am (Europe/Berlin)"}]},"timestamp":"2026-10-03T00:01:44.230Z"}"#;
+    let note = r#"{"type":"system","subtype":"informational","content":"Usage limit reached · set to continue automatically at 8:10pm"}"#;
+    let queued = r#"{"type":"queue-operation","operation":"enqueue","content":"Your claude.ai usage limit has reset."}"#;
+    let resumed = r#"{"type":"user","message":{"role":"user","content":"Your claude.ai usage limit has reset. Continue the task you were working on when the limit was reached; do not repeat work that is already complete."}}"#;
+    let looked = r#"{"type":"user","message":{"role":"user","content":"<command-name>/usage</command-name>\n<command-message>usage</command-message>"}}"#;
+    let meta = r#"{"type":"user","isMeta":true,"message":{"role":"user","content":"<local-command-caveat>Caveat</local-command-caveat>"}}"#;
+    let side = r#"{"type":"user","isSidechain":true,"message":{"role":"user","content":"subagent work"}}"#;
+    let throttled = r#"{"type":"assistant","isApiErrorMessage":true,"error":"server_error","message":{"role":"assistant","content":[{"type":"text","text":"API Error: 529 Overloaded."}]}}"#;
+    let read = |lines: &[&str]| {
+        std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+        claude_limit_in_transcript(&path)
+    };
+    let hit = read(&[prompt, answer, limit, note]).expect("the turn ended on the limit");
+    assert_eq!(hit.resets_at, Some(1_796_325_000_000));
+    assert_eq!(hit.at, Some(1_796_315_918_310));
+    assert_eq!(hit.text, "You've hit your 5-hour limit · resets 8:10pm (Europe/Berlin)");
+    assert!(read(&[prompt, limit, note, queued, looked, meta, side]).is_some(), "nothing went into the conversation");
+    assert_eq!(read(&[prompt, limit, note, resumed]), None, "Claude's own resume took it");
+    assert_eq!(read(&[prompt, limit, resumed, answer]), None);
+    assert_eq!(read(&[prompt, limit, prompt]), None, "the user typed");
+    assert_eq!(read(&[prompt, answer]), None);
+    assert_eq!(read(&[prompt, throttled]), None, "an outage is not a usage limit");
+    let again = read(&[prompt, limit, resumed, limit]).expect("the resume hit the limit again");
+    assert_eq!(again.resets_at, Some(1_796_325_000_000));
+    let old = read(&[prompt, old_limit]).expect("an old release's limit");
+    assert_eq!(old.resets_at, None);
+    assert!(old.text.contains("resets 2:10am"));
+}
+
+#[test]
 fn markup_the_user_pasted_stays_their_prompt() {
     // Bounded by shape alone, the block test ate all of these — silently,
     // with no marker, from the bubble and the last-prompt line both.

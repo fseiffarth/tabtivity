@@ -1567,6 +1567,37 @@ unchanged; the new agents are additive.
       - [ ] ❌ Doesn't work on Windows
       - [ ] ✅ Works on macOS
       - [ ] ❌ Doesn't work on macOS
+    - **2026-12-03: Claude arms off its transcript; stopped tabs are woken.**
+      The user said Claude auto-continue was unreliable. Their transcripts
+      showed several causes. Claude Code (2.1.317+) has its own auto-resume
+      ("set to continue automatically at 8:10pm"). That resume dies with the
+      process, does not re-arm when it runs into the next limit, and on 12-03
+      it did not fire at 8:10pm. Meanwhile the switch armed off the panel's
+      soonest rollover, whether or not the tab had hit a limit, and whichever
+      window that was. So it fired into finished tabs, fired at a session reset
+      while a weekly or Fable limit still blocked, or landed right after
+      Claude's own resume. Now a Claude tab arms only when its last turn ended
+      on the limit error (`agent_tab_limit`, from the record's `resetsAt`). It
+      sends at that reset + 2 min, and only if the transcript still ends on the
+      same limit. A newer limit re-arms it. A tab that hit no limit says "no
+      usage limit hit". A due continue for a stopped tab wakes it. Claude and
+      Codex auto-continue tabs are no longer exempt from the tab cap. Untested
+      register: `agentContinue.transcript`, `agentContinue.wake`.
+    - [ ] 🖐️ Manual test — with ⟳ Continue on for a Claude tab, the row reads
+      "no usage limit hit …" until a turn ends on a limit, then "continue in …
+      · the last turn ended on: You've hit your … limit · resets …". After the
+      reset, exactly one prompt resumes the tab: Claude's own, or `continue`
+      about two minutes after the reset if Claude's did not go in. Stop the tab
+      (or let the cap stop it) while it waits. At the reset it wakes ("the tab
+      is stopped and being woken for it") and gets its `continue`.
+      - [ ] ✅ Works on Linux (X11)
+      - [ ] ❌ Doesn't work on Linux (X11)
+      - [ ] ✅ Works on Linux (Wayland)
+      - [ ] ❌ Doesn't work on Linux (Wayland)
+      - [ ] ✅ Works on Windows
+      - [ ] ❌ Doesn't work on Windows
+      - [ ] ✅ Works on macOS
+      - [ ] ❌ Doesn't work on macOS
 
 258. **Agents view: the ◷ Schedules menu reads as two panes, not one scroll.**
     The per-tab schedules dialog opened every time on the same three screens of

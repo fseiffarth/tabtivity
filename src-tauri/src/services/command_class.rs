@@ -266,6 +266,7 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("agent_tab_changes", Core),
     ("agent_tab_goal", Core),
     ("agent_tab_last_prompt", Core),
+    ("agent_tab_limit", Core),
     ("agent_tab_model", Core),
     ("agent_tab_recent_prompts", Core),
     ("agent_tab_transcript", Core),
