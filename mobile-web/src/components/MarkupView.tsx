@@ -1120,8 +1120,11 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     const before = beforeEraser.current;
     setPen((was) => afterErase(was, before && ownTools && !ownTools.includes(before) ? null : before));
   };
-  /** A two- or three-finger double tap: undo or redo, and a word saying so. */
+  /** A two- or three-finger double tap: undo or redo, and a word saying so.
+   * Not under an open note — its Add replaces a mark by its place in the
+   * layer, which an undo would shift — nor in the middle of a gesture. */
   tapAction.current = (action) => {
+    if (note || gesture.current || sending) return;
     if (action === "undo" ? !history.past.length : !history.future.length) return;
     setHistory(action === "undo" ? undo : redo);
     setToast({ action, at: Date.now() });

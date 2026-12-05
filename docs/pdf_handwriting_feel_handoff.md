@@ -9,7 +9,7 @@ Plan: `docs/pdf_handwriting_feel_plan.md`. Never run live by an agent.
 | A — shared ink engine | done, on its branch | `8d6903641` (on `2c4b6e7d9`) | build, lint, brand pass; `npm test` 1351 files / 14344 tests |
 | B — phone host | done, on its branch | `2fec7eeae` (on A) | build, lint (no new warnings), brand pass; `npm test` 1354 files / 14364 tests |
 | C — desktop host | done, on its branch | `6d032a7a2` (on A) | build, lint (no new warnings), brand pass; `npm test` 1351 files / 14356 tests |
-| D — final review | waits for B + C | | |
+| D — final review | done | `56ad6c6db`, `de56c5b7a`, then the main session's guard for the undo gesture | build, lint (31 warnings, as before), brand pass; `npm test` 1354 files / 14378 tests |
 
 ## Engine interface (from A)
 
@@ -72,6 +72,19 @@ commit → `wet.clear()` once the layer canvas has painted the mark.
 - C: `MarkupEdit.erased()` is the eraser-returns hook; it is skipped for a
   pen's eraser end and while `E` is held.
 
+- D fixed: a snapped rectangle or triangle could put a corner a few units
+  off the page (the fitted sides cross past a rounded hand-drawn corner), and
+  the backend refuses a round with a sample more than 2 units off the page —
+  `snapStroke(mark, size)` now keeps the corners on the page.
+- D fixed: with Eraser returns on, an erase in Annotate or Black out could
+  hand back the pen, a tool those layers do not have (ink there makes the
+  save fail) — only a tool of the open layer's own toolbar comes back.
+- Main session: the two/three-finger double tap does nothing while a note is
+  being written, a gesture is in flight or a Submit is running (an undo under
+  an open note would shift the mark its Add replaces).
+- Main session: samples stamped alike do not read as a burst of speed (the
+  speed estimate is low-passed) — pinned by a test, no code change needed.
+
 ## Flagged for user
 
 - Read of the ask: "pdf marking, drawing mode (not markup)" was taken as the
@@ -106,6 +119,50 @@ commit → `wet.clear()` once the layer canvas has painted the mark.
   replaces that default (a tipless favourite matches any tip).
 - C: a favourite shows its tip only in its tooltip.
 
+- D, for a device to settle: every frame redraws the whole stroke in flight
+  (one canvas stroke per piece) — a very long stroke on an older iPad could
+  stutter; the desktop's cached layer box is dropped on scroll and zoom only,
+  so a window resize in mid-stroke would offset the rest of that stroke.
+- D, there before this run: the Undo **button** under an open note has the
+  hazard the gesture is now guarded against; an area-eraser or lasso overlay
+  stays on screen when a second finger abandons the gesture.
+- Not in this run: scribble-to-erase, circle-to-lasso, ink saved into the PDF
+  itself (`/Ink` remarks in Annotate), a zoom window.
+
 ## Click-through for the user
 
-_Filled in at landing._
+After the dev build (the phone app is baked into it: rebuild, relaunch).
+
+**Phone / iPad**
+
+1. Open a PDF, Mark up. Write quickly with the pen, then with a finger: the
+   ink follows the tip, nothing jumps at lift. The highlighter does not flash
+   darker at lift.
+2. Tap the armed Pen: one row — Ballpoint, Fountain pen, Brush pen, Dashed,
+   Arrow. Try each (Ballpoint even, Brush the widest range). Save a
+   favourite: it shows the kind's icon and arms it again.
+3. Draw a rough rectangle, triangle or line and hold the pen still: it
+   snaps; lift to keep it.
+4. Eraser options → Return to the pen after erasing; rub a stroke and lift:
+   the pen is back, and a ring followed the eraser.
+5. Pinch in and out, rest in mid-pinch: smooth, the spot under the fingers
+   stays, no jump at lift. Also at the last page's bottom and the top-left.
+6. Tap twice with two fingers: undone, "Undone" shows. Twice with three:
+   redone. A two-finger scroll must not undo.
+7. Annotate and Black out still draw, erase and save.
+
+**Desktop**
+
+1. Mark up a PDF and write with the mouse: smooth lines, no staircase, ink up
+   to the cursor, nothing jumps at lift. `H`, highlight across text and over
+   an earlier highlight: no flash at lift.
+2. Pen twice → the kind row; with the options open, `P` walks the five
+   kinds. The Pen button's tooltip names the kind.
+3. Save a favourite with Brush pen; pick Ballpoint; Shift+5 brings the brush
+   back.
+4. Draw a rectangle or triangle, hold still about half a second, let go.
+5. Eraser twice → Return to the pen after erasing; rub and let go. Hold `E`,
+   rub: still the eraser until `E` is released.
+6. A picture's Mark up: draw, zoom with the wheel, draw again.
+7. Hold the button, scroll with the wheel, keep drawing: the ink stays under
+   the cursor.

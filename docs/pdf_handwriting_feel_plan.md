@@ -1,6 +1,6 @@
 # PDF drawing, handwriting-app feel — plan
 
-> **Status:** in progress (2026-12-05). Handoff: `docs/pdf_handwriting_feel_handoff.md`.
+> **Status:** built 2026-12-05 (steps A–D), never run live. Handoff: `docs/pdf_handwriting_feel_handoff.md`.
 
 The user's ask (2026-12-05), in short: improve the PDF marking's drawing mode
 (not the markup round) so it works like a handwriting app, on the desktop and

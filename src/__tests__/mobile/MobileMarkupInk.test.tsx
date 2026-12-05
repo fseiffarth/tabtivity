@@ -232,6 +232,20 @@ describe("MarkupView · double taps", () => {
     expect(screen.getByText("Redone")).toBeTruthy();
   });
 
+  it("leaves the layer alone while a note is being written", async () => {
+    const { layer, scroller } = await open(LAYER, [EMPTY_LAYER]);
+    await waitFor(() => expect((screen.getByRole("button", { name: "Undo" }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Text note" }));
+    const init = { pointerId: 1, pointerType: "mouse" };
+    fireEvent.pointerDown(layer, { ...init, clientX: px(300), clientY: px(300) });
+    fireEvent.pointerUp(layer, { ...init, clientX: px(300), clientY: px(300) });
+    expect(screen.getByRole("textbox")).toBeTruthy();
+    doubleTap(scroller, 2);
+    await act(async () => {});
+    expect(store.saveLayer).not.toHaveBeenCalled();
+    expect(screen.queryByText("Undone")).toBeNull();
+  });
+
   it("does nothing for fingers that moved", async () => {
     const { scroller } = await open(LAYER, [EMPTY_LAYER]);
     await waitFor(() => expect((screen.getByRole("button", { name: "Undo" }) as HTMLButtonElement).disabled).toBe(false));

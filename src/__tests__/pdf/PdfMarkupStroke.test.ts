@@ -184,6 +184,22 @@ describe("StrokeBuilder: position", () => {
     expect(builder.finish().slice(-1)[0]!.slice(0, 2)).toEqual([tip.x, tip.y]);
   });
 
+  it("does not read samples a browser stamps alike as a burst of speed", () => {
+    // A slow mouse stroke sampled every 4 ms, once stamped truly and once in
+    // batches of four sharing one stamp (coalesced samples stamped alike).
+    const slow = run(150, 250, 600, { stylus: false });
+    const batched = slow.map((sample, i) => ({ ...sample, t: Math.floor(i / 4) * 16 }));
+    const middle = (points: InkPoint[]) => points.slice(Math.floor(points.length / 3), Math.ceil((2 * points.length) / 3));
+    const mean = (points: InkPoint[]) => points.reduce((sum, p) => sum + p[2], 0) / points.length;
+    const honest = mean(middle(build(slow).finish()));
+    const alike = mean(middle(build(batched).finish()));
+    // A slow fountain stroke stays wide: a burst would read as fast and thin.
+    expect(honest).toBeGreaterThan(0.55);
+    expect(alike).toBeGreaterThan(0.55);
+    expect(Math.abs(alike - honest)).toBeLessThan(0.08);
+    for (const [x, y, p] of build(batched).finish()) expect(Number.isFinite(x + y + p)).toBe(true);
+  });
+
   it("is deterministic and reads no clock", () => {
     const now = vi.spyOn(Date, "now");
     const perf = vi.spyOn(performance, "now");
