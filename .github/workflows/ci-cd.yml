@@ -503,6 +503,7 @@ jobs:
   # windows-2025 and macos-26, not the -latest aliases, for the reason the
   # package job's comment gives for ubuntu-24.04: the runner image is an input
   # to the shipped .exe and .dmg. They are what -latest named in 2026-10.
+  # test-macos alone runs on macos-15-intel: see its comment.
   test-windows:
     name: test-windows
     # Skipped when ci-plan says this OS already passed on this content (or the
@@ -628,11 +629,18 @@ jobs:
     # push's CI-Only trailers carry it); runs when ci-plan is skipped or fails.
     needs: ci-plan
     if: ${{ !cancelled() && needs.ci-plan.outputs.skip_macos != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || startsWith(github.head_ref, 'dependabot/')) }}
-    runs-on: macos-26
-    timeout-minutes: 150
+    # The Intel image (4 cores, 14 GB), not macos-26 (arm64: 3 cores, 7 GB):
+    # on 7 GB the backend compile swapped for 48 to 75 minutes (2026-12).
+    # It tests x86_64, not Apple Silicon; package-macos still builds the
+    # shipped .dmg on macos-26. GitHub retires the Intel image in 2027:
+    # then a bigger arm64 runner or a split crate.
+    runs-on: macos-15-intel
+    # Build backend tests' 120 plus about 45 for setup, frontend and tests.
+    # Sized for the arm64 swap; lower both once Intel runs are measured.
+    timeout-minutes: 180
     env:
-      # This runner has 7 GB and the backend crate's two compiles (library,
-      # test harness) want about 17 GB side by side: Build backend tests
+      # The backend crate's two compiles (library, test harness) want about
+      # 17 GB side by side, more than this runner's 14 GB: Build backend tests
       # builds the harness first, alone (scripts/ci-failed-first.sh,
       # split_build).
       CI_CARGO_SPLIT_BUILD: "1"
@@ -683,12 +691,13 @@ jobs:
       - name: Build frontend
         run: npm run build
 
-      # The backend compile alone (20 to 60 minutes here: swap, see env
-      # above), sized for a build with no cache. The test steps below then
-      # only test, so a cut-off test step is never a slow build.
+      # The backend compile alone (45 to 75 minutes on the 7 GB arm64 runner
+      # by 2026-12: swap, see env above; 80 cut off green builds on busy
+      # runners), sized for a build with no cache. The test steps below then only test, so a
+      # cut-off test step is never a slow build.
       - name: Build backend tests
         shell: bash
-        timeout-minutes: 80
+        timeout-minutes: 120
         run: bash scripts/ci-failed-first.sh build
 
       - name: Re-run the last run's failed tests first
