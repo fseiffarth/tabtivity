@@ -141,3 +141,21 @@ done").
 
 The same markup — finger or Apple Pencil — is in Tabtivity Mobile, with the
 same rounds, questions and ticks. See `mobile`.
+
+Drawing on the phone:
+
+- **Pen kinds**: tap the armed Pen again for its options. One row picks the
+  pen: **Ballpoint** (one even width), **Fountain pen** (the default: follows
+  the Pencil's pressure, or a finger's speed a little, with short tapered
+  ends), **Brush pen** (the same over a wider range, with longer tapers),
+  **Dashed** or **Arrow**. A saved favourite keeps the pen kind and shows its
+  icon.
+- **Shapes on hold**: draw a line, rectangle, triangle or circle and hold the
+  pen still at the end; the stroke snaps to the clean shape. Lift there to
+  keep it, or move on to keep the stroke as drawn.
+- **Eraser returns**: in the Eraser's options. When it is on, the tool you
+  had before comes back as soon as you lift the eraser. While you rub, a ring
+  shows how far the eraser reaches.
+- **Gestures**: pinch with two fingers to zoom. Tap twice with two fingers to
+  undo, and twice with three fingers to redo; a short note says what
+  happened. The ⋯ menu lists these gestures.

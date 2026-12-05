@@ -2182,6 +2182,12 @@ span.files-close { background:transparent; }
 .markup-picture img { display:block; width:100%; height:auto; -webkit-user-drag:none; }
 .markup-page-picture, .markup-page-layer { position:absolute; inset:0; width:100%; height:100%; }
 .markup-page-layer { touch-action:inherit; }
+/* The stroke in flight (`wetInk.ts`), right over the layer: transparent, no
+   blending, no opacity — the marker's see-through yellow comes out as the
+   layer draws it. Sized only while a stroke on its page draws. */
+.markup-page-wet { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+/* The eraser's reach while it rubs, moved by the view (no render per move). */
+.markup-eraser-ring { position:absolute; left:0; top:0; z-index:3; box-sizing:border-box; border:1.5px solid #333; border-radius:50%; outline:1.5px solid rgba(255,255,255,.85); pointer-events:none; }
 .markup-page-note { position:absolute; inset:0; display:grid; place-items:center; color:#5d6478; font-size:.8rem; }
 /* Black out: an area as the copy will have it. The layer above takes the pointers. */
 .markup-redact { position:absolute; background:#000; pointer-events:none; }
@@ -2272,6 +2278,17 @@ span.files-close { background:transparent; }
 .markup-proof button { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; min-height:52px; border:1px solid #34384a; border-radius:10px; background:#141a26; color:#e6e9f2; font-size:.66rem; }
 .markup-proof button > span:first-child { font-size:1.05rem; }
 .markup-proof button.selected { border-color:#2f6fec; box-shadow:0 0 0 1px #2f6fec; }
+/* The pen's kinds: the Proof grid's tiles, five across. */
+.markup-proof.markup-kinds { grid-template-columns:repeat(5, minmax(0, 1fr)); width:100%; }
+.markup-kinds button span { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* A pen favourite's kind beside its dot. */
+.markup-preset svg { flex:0 0 auto; }
+/* ⋯'s one quiet line (the gestures). */
+.markup-more .markup-pen-meaning { padding:6px 10px 4px; text-align:left; }
+/* What a double tap did: the hint's pill, said a moment. */
+.markup-toast { color:#e6e9f2; animation:markup-toast-in .15s ease-out; }
+@keyframes markup-toast-in { from { opacity:0; } to { opacity:1; } }
+@media (prefers-reduced-motion:reduce) { .markup-toast { animation:none; } }
 .markup-preset .markup-fav-dot { display:block; border-radius:50%; box-shadow:0 0 0 1.5px rgba(255,255,255,.55); }
 .markup-preset { justify-content:center; min-width:44px; height:44px; padding:0; }
 .markup-preset.markup-preset-add { border-style:dashed; color:#8fb8ff; font-size:1.2rem; }

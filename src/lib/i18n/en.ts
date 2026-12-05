@@ -1387,6 +1387,7 @@ export const enSource = {
   "mobile.markup.undone": "Undone",
   "mobile.markup.redone": "Redone",
   "mobile.markup.gesturesHint": "Double-tap with two fingers to undo, with three to redo.",
+  "mobile.markup.presetKind": "Favourite {n} · {kind}",
   "mobile.markup.size": "Size",
   "mobile.markup.size.0": "Fine",
   "mobile.markup.size.1": "Normal",

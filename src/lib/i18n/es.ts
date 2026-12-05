@@ -1393,6 +1393,7 @@ export const dict: Dict = {
   "mobile.markup.undone": "Deshecho",
   "mobile.markup.redone": "Rehecho",
   "mobile.markup.gesturesHint": "Toca dos veces con dos dedos para deshacer, con tres para rehacer.",
+  "mobile.markup.presetKind": "Preajuste {n} · {kind}",
   "mobile.markup.size": "Tamaño",
   "mobile.markup.size.0": "Fino",
   "mobile.markup.size.1": "Normal",

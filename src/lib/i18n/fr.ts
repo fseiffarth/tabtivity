@@ -1393,6 +1393,7 @@ export const dict: Dict = {
   "mobile.markup.undone": "Annulé",
   "mobile.markup.redone": "Rétabli",
   "mobile.markup.gesturesHint": "Touchez deux fois avec deux doigts pour annuler, avec trois pour rétablir.",
+  "mobile.markup.presetKind": "Préréglage {n} · {kind}",
   "mobile.markup.size": "Taille",
   "mobile.markup.size.0": "Fin",
   "mobile.markup.size.1": "Normal",

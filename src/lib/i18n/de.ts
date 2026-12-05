@@ -1393,6 +1393,7 @@ export const dict: Dict = {
   "mobile.markup.undone": "Rückgängig gemacht",
   "mobile.markup.redone": "Wiederholt",
   "mobile.markup.gesturesHint": "Mit zwei Fingern doppelt tippen macht rückgängig, mit drei wiederholt.",
+  "mobile.markup.presetKind": "Vorlage {n} · {kind}",
   "mobile.markup.size": "Größe",
   "mobile.markup.size.0": "Fein",
   "mobile.markup.size.1": "Normal",
