@@ -129,6 +129,47 @@ commit → `wet.clear()` once the layer canvas has painted the mark.
 - Not in this run: scribble-to-erase, circle-to-lasso, ink saved into the PDF
   itself (`/Ink` remarks in Annotate), a zoom window.
 
+## Checked in a real browser engine (2026-12-05, after landing)
+
+Not a person with a pen, and not WebKit: the real code bundled into a probe
+page and driven with synthetic pointer and touch events sent in real time, in
+headless Firefox 160 (an offscreen WebKitGTK view cannot open a display from
+an agent tab). Canvas pixels read back.
+
+Desktop — the real `PdfMarkupLayer` with a stub `edit`, 612 × 792 page:
+
+| Check | Result |
+|---|---|
+| Mouse staircase, diagonal: turning summed along the stored stroke | 41.3 rad raw → 9.1 rad |
+| Mouse wave / small quick writing: same | 38.0 → 11.7 / 194 → 57 (cusps kept) |
+| Stored stroke ends on the last sample | 0 px off (mouse), 0.02 px (pen) |
+| Ink's leading edge to the pointer in mid-stroke | 0 px (the dashed pen: within a gap) |
+| React renders of the host during 110–150 moves | 0 |
+| Pointer handler cost per event | 0.14–0.26 ms |
+| Lift: wet canvas / layer canvas ink, one frame later | wet 0, layer = the wet stroke's pixel count (never both, never neither in a frame) |
+| Highlighter alpha before and after lift | 102 / 102 (no darker frame) |
+| Pixels that differ between the stroke in flight and the kept one | 37–116 of 590–3900 (edges, end taper) |
+| Ballpoint pressures stored | all 0.5 |
+| One paint of the stroke in flight, 500 / 2000 / 5700 points | 1.5 / 4.4 / 11.6 ms |
+| Rough rectangle, held | 8 points, corners squared on the axes |
+
+Phone — the real `MarkupView` over a picture, 960 px wide:
+
+| Check | Result |
+|---|---|
+| Finger stroke, pen stroke with pressure: ink to the tip in mid-stroke | within 1–2 px |
+| Lift, in the same task as the pointer-up | wet canvas empty, layer holds the stroke |
+| Highlighter (armed from the dock): alpha in flight / pixel count before and after | 102 / equal |
+| Two-finger double tap, then three-finger | last stroke gone + "Undone", back + "Redone" |
+| Pinch 120 → 216 px: during | CSS transform only, layout width unchanged (no layout per move) |
+| Pinch: after the fingers lift | transform gone, width × 1.6, layer canvas redrawn at the new size |
+| The page point under the fingers, during and after the commit | 0.8 px off both times (no jump) |
+| A stroke drawn after the pinch | lands where the pointer was, in page terms |
+
+The probe is not in the repo (it lives in the ignored `tmp/ink-probe/`).
+What it cannot say: how it feels in the hand, Safari / Chrome on a device,
+the Pencil's real sample timing, an older iPad's canvas speed.
+
 ## Click-through for the user
 
 After the dev build (the phone app is baked into it: rebuild, relaunch).
