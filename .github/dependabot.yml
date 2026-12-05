@@ -48,6 +48,13 @@ updates:
       - dependency-name: "wry"
       - dependency-name: "tao"
       - dependency-name: "webkit2gtk"
+      # Every rand call hands rand_core 0.6's OsRng to rPGP or the RustCrypto
+      # 0.13 curve crates (p256, elliptic-curve); rand 0.9 is rand_core 0.9, a
+      # type error at each call (src-tauri/Cargo.toml). It moves with the
+      # RustCrypto 0.14 bump pgp has to make first (RUSTSEC-2026-0387 in
+      # security.yml).
+      - dependency-name: "rand"
+        versions: [">= 0.9"]
     groups:
       cargo:
         update-types: [minor, patch]
