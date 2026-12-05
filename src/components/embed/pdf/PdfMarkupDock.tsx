@@ -16,7 +16,7 @@ import { storageKey } from "../../../lib/brand";
 import { readJson, writeJson } from "../../../lib/persist";
 import { useChordHint } from "../../../lib/shortcuts/shortcutHint";
 import { COLOR_KEYS, PdfMarkupMore, TextMarkGlyph } from "./PdfMarkupBar";
-import { DOCK_LABEL_KEYS, DockIcon, ERASER_MODE_KEYS, LASSO_KEYS, PROOF_GLYPHS, proofKey } from "../../../../mobile-web/src/markup/dock";
+import { DOCK_LABEL_KEYS, DockIcon, ERASER_MODE_KEYS, LASSO_KEYS, PEN_KIND_KEYS, PenKindIcon, PROOF_GLYPHS, proofKey } from "../../../../mobile-web/src/markup/dock";
 import { UntestedTag } from "../../common/UntestedTag";
 import { SquareIcon } from "../../common/icons/Icon";
 import { INK } from "../../../../mobile-web/src/markup/rasterize";
@@ -27,12 +27,14 @@ import {
   ERASER_MODES,
   isArmed,
   LASSO_MODES,
-  PEN_ONLY_STYLES,
+  PEN_KINDS,
+  penKindOf,
   PROOF_PICKS,
   proofOf,
   SIZE_MAX,
   SIZE_MIN,
   type DockTool,
+  type PenKind,
   type PenPreset,
   type ProofPick,
 } from "../../../../mobile-web/src/markup/pen";
@@ -86,6 +88,15 @@ export function FavouriteDot({ preset }: { preset: PenPreset }) {
   const wide = preset.tool === "highlight" || preset.tool === "box";
   const px = wide ? 16 : Math.round(5 + preset.size * 0.9);
   return <span className={`file-viewer-pdf-markup-fav-dot${wide ? " is-wide" : ""}`} style={{ width: px, height: px, background: INK[preset.color] }} aria-hidden="true" />;
+}
+
+/** A pen favourite's kind — its tip, or the dashed line or the arrow — for its
+ *  tooltip; none for the other tools, nor for a plain pen saved before tips
+ *  (it arms no tip). */
+function presetKind(preset: PenPreset): PenKind | null {
+  if (preset.tool !== "ink") return null;
+  if (preset.style === "dashed" || preset.style === "arrow") return preset.style;
+  return preset.style === "pen" && preset.tip ? preset.tip : null;
 }
 
 export function PdfMarkupDock({
@@ -196,6 +207,8 @@ export function PdfMarkupDock({
           {DOCK_TOOLS.map((tool) => {
             const on = slot === tool;
             const label = t(DOCK_LABEL_KEYS[tool]);
+            // The pen names its kind (its tip, or dashed, or arrow) beside it.
+            const kind = tool === "ink" ? t("pdfMarkup.toolKind", { tool: label, kind: t(PEN_KIND_KEYS[penKindOf(markup.pen)]) }) : undefined;
             return (
               <button
                 key={tool}
@@ -203,8 +216,9 @@ export function PdfMarkupDock({
                 className={`file-viewer-pdf-markup-dock-btn${on ? " active" : ""}`}
                 aria-pressed={on}
                 aria-expanded={on ? markup.options : undefined}
-                title={chordHint(label, { key: DOCK_KEYS[tool] })}
+                title={chordHint(kind ?? label, { key: DOCK_KEYS[tool] })}
                 aria-label={label}
+                aria-description={kind}
                 onClick={() => markup.pressDock(tool)}
               >
                 <DockIcon tool={tool} />
@@ -214,14 +228,19 @@ export function PdfMarkupDock({
           {markup.pen.presets.length > 0 && sep}
           {markup.pen.presets.map((preset, i) => {
             const on = isArmed(markup.pen, preset);
+            const kind = presetKind(preset);
+            const title = kind
+              ? t("pdfMarkup.favouriteKindTitle", { n: i + 1, kind: t(PEN_KIND_KEYS[kind]) })
+              : t("pdfMarkup.favouriteTitle", { n: i + 1 });
             return (
               <button
                 key={i}
                 type="button"
                 className={`file-viewer-pdf-markup-dock-btn file-viewer-pdf-markup-fav${on ? " active" : ""}`}
                 aria-pressed={on}
-                title={chordHint(t("pdfMarkup.favouriteTitle", { n: i + 1 }), { key: String(i + 1), shift: true })}
+                title={chordHint(title, { key: String(i + 1), shift: true })}
                 aria-label={t("mobile.markup.preset", { n: i + 1 })}
+                aria-description={kind ? t(PEN_KIND_KEYS[kind]) : undefined}
                 onClick={() => {
                   markup.setOptions(false);
                   markup.applyPreset(i);
@@ -319,6 +338,33 @@ function Seg<T extends string>({ label, options, chosen, name, onPick }: { label
   );
 }
 
+/** The pen's kinds as one row (`PEN_KINDS`): the plain pen's three tips —
+ *  ballpoint, fountain pen, brush pen — then the dashed line and the arrow,
+ *  each drawn as the line it makes; the armed one named under them. `P`
+ *  walks them while these options are open (`markupStripKey`). */
+function PenKindRow({ markup }: { markup: PdfMarkup }) {
+  const t = useT();
+  const armed = penKindOf(markup.pen);
+  return (
+    <>
+      <span className="file-viewer-pdf-markup-pop-row file-viewer-pdf-markup-kinds">
+        <span className="seg" role="group" aria-label={t("mobile.markup.penKind")}>
+          {PEN_KINDS.map((kind) => {
+            const name = t(PEN_KIND_KEYS[kind]);
+            return (
+              <button key={kind} type="button" className={armed === kind ? "active" : undefined} aria-pressed={armed === kind} aria-label={name} title={name} onClick={() => markup.setPenKind(kind)}>
+                <PenKindIcon kind={kind} />
+              </button>
+            );
+          })}
+        </span>
+        <UntestedTag id="desktop.markup.ink2" />
+      </span>
+      <p className="file-viewer-pdf-markup-pop-hint">{t("pdfMarkup.penKindHint", { kind: t(PEN_KIND_KEYS[armed]) })}</p>
+    </>
+  );
+}
+
 /** The size slider, 1–12; `[` and `]` step it. */
 function SizeSlider({ markup }: { markup: PdfMarkup }) {
   const t = useT();
@@ -340,8 +386,9 @@ function SizeSlider({ markup }: { markup: PdfMarkup }) {
 }
 
 /** The armed slot's options, opened by pressing that slot again: the pen's
- *  colours, size and style; the highlighter's colours, size and straight
- *  lines; the eraser's mode and highlighter-only switch; the lasso's shape;
+ *  colours, size and kind; the highlighter's colours, size and straight
+ *  lines; the eraser's mode, highlighter-only switch and whether it gives the
+ *  tool back after one gesture; the lasso's shape;
  *  a note's colour; the proofreading marks' grid and colours. */
 export function PdfMarkupToolOptions({ markup, slot, noText = false }: { markup: PdfMarkup; slot: DockTool; noText?: boolean }) {
   const t = useT();
@@ -366,9 +413,7 @@ export function PdfMarkupToolOptions({ markup, slot, noText = false }: { markup:
       {slot === "proof" && noText && <p className="file-viewer-pdf-markup-pop-hint file-viewer-pdf-redact-warn">{t("mobile.markup.noText")}</p>}
       {colors.length > 0 && <DockSwatches colors={colors} chosen={markup.color} onPick={markup.setColor} />}
       {(slot === "ink" || slot === "highlight" || (slot === "proof" && markup.tool === "textmark" && pen.textMark !== "highlight")) && <SizeSlider markup={markup} />}
-      {slot === "ink" && (
-        <Seg label={t("mobile.markup.style")} options={PEN_ONLY_STYLES} chosen={pen.style} name={(style) => t(PEN_STYLE_KEYS[style])} onPick={markup.setStyle} />
-      )}
+      {slot === "ink" && <PenKindRow markup={markup} />}
       {slot === "highlight" && (
         <>
           <label className="file-viewer-pdf-markup-pop-row">
@@ -384,6 +429,10 @@ export function PdfMarkupToolOptions({ markup, slot, noText = false }: { markup:
           <label className="file-viewer-pdf-markup-pop-row">
             <input type="checkbox" checked={pen.eraseHighlights} onChange={(event) => markup.setEraseHighlights(event.target.checked)} />
             {t("mobile.markup.eraseHighlights")}
+          </label>
+          <label className="file-viewer-pdf-markup-pop-row" title={t("mobile.markup.eraserReturnsHint")}>
+            <input type="checkbox" checked={pen.eraserReturns} onChange={(event) => markup.setEraserReturns(event.target.checked)} />
+            {t("mobile.markup.eraserReturns")}
           </label>
           <p className="file-viewer-pdf-markup-pop-hint">{t("pdfMarkup.quickEraseHint")}</p>
           <UntestedTag id="desktop.markup.eraser" />

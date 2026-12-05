@@ -3,12 +3,12 @@
  * mark in the page's own units — its points after `/Rotate`, what the phone
  * draws in and the backend bakes from — whatever the viewer's zoom.
  */
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PdfMarkupLayer } from "../../components/embed/pdf/PdfMarkupLayer";
+import { PdfMarkupLayer, WET_LINGER_MS } from "../../components/embed/pdf/PdfMarkupLayer";
 import type { MarkupEdit } from "../../components/embed/pdf/usePdfMarkup";
-import { EMPTY_LAYER, addMark, eraseAt, moveMarks, pagePoint, type Layer } from "../../../mobile-web/src/markup/layer";
-import { DEFAULT_PEN_PREFS } from "../../../mobile-web/src/markup/pen";
+import { EMPTY_LAYER, addMark, eraseAt, moveMarks, pagePoint, type InkMark, type Layer } from "../../../mobile-web/src/markup/layer";
+import { DEFAULT_PEN_PREFS, SNAP_HOLD_MS } from "../../../mobile-web/src/markup/pen";
 
 const SIZE: [number, number] = [600, 800];
 
@@ -25,6 +25,7 @@ function stubEdit(over: Partial<MarkupEdit> = {}, base: Layer = EMPTY_LAYER): Ma
     add: vi.fn(() => true),
     scratch: vi.fn(),
     commit: vi.fn(),
+    erased: vi.fn(),
     openNote: vi.fn(),
     editNote: vi.fn(),
     saveNote: vi.fn(),
@@ -102,8 +103,26 @@ describe("PdfMarkupLayer", () => {
     expect(n).toBe(1);
     expect(size).toEqual(SIZE);
     expect(mark.kind).toBe("ink");
+    // The stabilised stroke starts and ends on the real samples; a mouse under
+    // the fountain pen (the default tip) swells a little and tapers its ends.
+    expect(mark.points[0].slice(0, 2)).toEqual([50, 60]);
+    expect(mark.points[mark.points.length - 1].slice(0, 2)).toEqual([120, 60]);
+    for (const [, , p] of mark.points) {
+      expect(p).toBeGreaterThan(0.2);
+      expect(p).toBeLessThanOrEqual(0.65);
+    }
+  });
+
+  it("draws the ballpoint at one even width", () => {
+    const edit = stubEdit({ tool: "ink", color: "red", pen: { ...DEFAULT_PEN_PREFS, tip: "ball" } });
+    const { layer, at } = mount(1, edit);
+    fireEvent.pointerDown(layer, { pointerId: 1, pointerType: "mouse", button: 0, ...at(50, 60) });
+    fireEvent.pointerMove(layer, { pointerId: 1, pointerType: "mouse", ...at(90, 70) });
+    fireEvent.pointerUp(layer, { pointerId: 1, pointerType: "mouse", ...at(120, 60) });
+    const [, , mark] = (edit.add as ReturnType<typeof vi.fn>).mock.calls[0];
     expect(mark.points[0]).toEqual([50, 60, 0.5]);
     expect(mark.points[mark.points.length - 1]).toEqual([120, 60, 0.5]);
+    expect(mark.points.every((p: number[]) => p[2] === 0.5)).toBe(true);
   });
 
   it("paints the committed marks once while a box is dragged, then from a copy", () => {
@@ -155,25 +174,254 @@ describe("PdfMarkupLayer", () => {
     expect(copies()[0].width).toBe(0);
   });
 
-  it("previews a dashed stroke whole as it grows and keeps only the finished stroke", () => {
-    const calls: string[] = [];
-    const ctx = new Proxy({}, {
-      get: (_target, name: string) => (...args: unknown[]) => { calls.push(name === "setLineDash" ? `dash(${args[0]})` : name); },
-      set: () => true,
-    }) as unknown as CanvasRenderingContext2D;
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(ctx as never);
-    const edit = stubEdit({ tool: "ink", color: "red", pen: { ...DEFAULT_PEN_PREFS, style: "dashed", snap: false } });
-    const { layer, at } = mount(1, edit);
-    fireEvent.pointerDown(layer, { pointerId: 1, pointerType: "mouse", button: 0, ...at(50, 60) });
-    const dashesAfterDown = calls.filter((c) => c.startsWith("dash(")).length;
-    for (const x of [70, 90, 110]) fireEvent.pointerMove(layer, { pointerId: 1, pointerType: "mouse", ...at(x, 60) });
-    // Every move paints the stroke again as one dashed path (no piecewise pen).
-    expect(calls.filter((c) => c.startsWith("dash(")).length).toBe(dashesAfterDown + 3);
-    fireEvent.pointerUp(layer, { pointerId: 1, pointerType: "mouse", ...at(110, 60) });
-    const [, , mark] = (edit.add as ReturnType<typeof vi.fn>).mock.calls[0];
-    expect(mark.style).toBe("dashed");
-    expect(mark.points[0]).toEqual([50, 60, 0.5]);
-    expect(mark.points[mark.points.length - 1]).toEqual([110, 60, 0.5]);
+  describe("the stroke in flight (wet ink)", () => {
+    /** Every canvas's calls in one log, each tagged by its canvas: `main` (the
+     *  layer canvas), `wet`, or `copy` (the committed marks' copy). */
+    function recordCanvases() {
+      const log: string[] = [];
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+        const tag = () =>
+          this.classList.contains("file-viewer-pdf-markup-wet") ? "wet" : this.classList.contains("file-viewer-pdf-markup-canvas") ? "main" : "copy";
+        return new Proxy({}, {
+          get: (_target, name: string) => (...args: unknown[]) => { log.push(`${tag()}:${name === "setLineDash" ? `dash(${args[0]})` : name}`); },
+          set: () => true,
+        }) as never;
+      } as never);
+      return log;
+    }
+    /** Animation frames, run by hand (`tick`). */
+    function frames() {
+      const queue = new Map<number, FrameRequestCallback>();
+      let next = 1;
+      vi.stubGlobal("requestAnimationFrame", (paint: FrameRequestCallback) => {
+        queue.set(next, paint);
+        return next++;
+      });
+      vi.stubGlobal("cancelAnimationFrame", (id: number) => queue.delete(id));
+      return () => {
+        const due = [...queue.values()];
+        queue.clear();
+        for (const paint of due) paint(0);
+      };
+    }
+    const count = (log: readonly string[], entry: string) => log.filter((e) => e === entry).length;
+    const lastOf = (log: readonly string[], canvas: string) => log.map((e) => e.startsWith(`${canvas}:`)).lastIndexOf(true);
+    const wetOf = (layer: HTMLElement) => layer.querySelector(".file-viewer-pdf-markup-wet") as HTMLCanvasElement;
+    const mouse = { pointerId: 1, pointerType: "mouse" };
+    const added = (edit: MarkupEdit) => (edit.add as ReturnType<typeof vi.fn>).mock.calls[0]?.[2] as InkMark | undefined;
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    });
+
+    it("draws a styled stroke on the wet canvas once per frame, never through the layer canvas", () => {
+      const log = recordCanvases();
+      const tick = frames();
+      const edit = stubEdit({ tool: "ink", color: "red", pen: { ...DEFAULT_PEN_PREFS, style: "dashed", snap: false } });
+      const { layer, at } = mount(1, edit);
+      const wet = wetOf(layer);
+      // No backing store at rest; the layer canvas's size while drawing.
+      expect([wet.width, wet.height]).toEqual([0, 0]);
+      const mainBefore = log.filter((e) => e.startsWith("main:")).length;
+      fireEvent.pointerDown(layer, { ...mouse, button: 0, ...at(50, 60) });
+      expect([wet.width, wet.height]).toEqual([600, 800]);
+      for (const x of [70, 90, 110]) fireEvent.pointerMove(layer, { ...mouse, ...at(x, 60) });
+      // Three moves, one frame: the stroke drawn once, as one dashed path.
+      expect(count(log, "wet:translate")).toBe(0);
+      tick();
+      expect(count(log, "wet:translate")).toBe(1);
+      expect(log.some((e) => e.startsWith("wet:dash("))).toBe(true);
+      for (const x of [130, 150]) fireEvent.pointerMove(layer, { ...mouse, ...at(x, 60) });
+      tick();
+      expect(count(log, "wet:translate")).toBe(2);
+      // No React preview: the layer canvas was not repainted per move.
+      expect(log.filter((e) => e.startsWith("main:")).length).toBe(mainBefore);
+      fireEvent.pointerUp(layer, { ...mouse, ...at(150, 60) });
+      const mark = added(edit)!;
+      expect(mark.style).toBe("dashed");
+      expect(mark.points[0]).toEqual([50, 60, 0.5]);
+      expect(mark.points[mark.points.length - 1]).toEqual([150, 60, 0.5]);
+    });
+
+    it("clears the wet stroke only after the layer canvas painted the kept one, then gives the canvas back", () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const log = recordCanvases();
+      const tick = frames();
+      const pen = { ...DEFAULT_PEN_PREFS, tool: "highlight" as const, straight: false, snap: false };
+      const edit = stubEdit({ tool: "highlight", color: "yellow", pen });
+      const { container, rerender } = render(<PdfMarkupLayer n={1} size={SIZE} scale={1} edit={edit} />);
+      const layer = container.querySelector(".file-viewer-pdf-markup-layer") as HTMLDivElement;
+      layer.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 800, right: 600, bottom: 800, x: 0, y: 0, toJSON() {} }) as DOMRect;
+      const wet = wetOf(layer);
+      fireEvent.pointerDown(layer, { ...mouse, button: 0, clientX: 100, clientY: 100 });
+      for (const x of [130, 160, 190]) fireEvent.pointerMove(layer, { ...mouse, clientX: x, clientY: 104 });
+      tick();
+      fireEvent.pointerUp(layer, { ...mouse, clientX: 200, clientY: 104 });
+      const mark = added(edit)!;
+      expect(mark.style).toBe("marker");
+      // At the lift the kept stroke is drawn on the wet canvas at once, and stays.
+      expect(log[lastOf(log, "wet")]).toBe("wet:restore");
+      const committed = addMark(EMPTY_LAYER, 1, SIZE, mark);
+      const lifted = log.length;
+      rerender(<PdfMarkupLayer n={1} size={SIZE} scale={1} edit={stubEdit({ tool: "highlight", color: "yellow", pen }, committed)} />);
+      // The layer canvas paints the stroke, then — in the same effect — the wet one goes.
+      const after = log.slice(lifted);
+      expect(after.some((e) => e.startsWith("main:"))).toBe(true);
+      expect(after[after.length - 1]).toBe("wet:clearRect");
+      expect(lastOf(after, "main")).toBeLessThan(after.length - 1);
+      // Held a moment for the next stroke, then 0 × 0.
+      expect(wet.width).toBe(600);
+      act(() => vi.advanceTimersByTime(WET_LINGER_MS));
+      expect([wet.width, wet.height]).toEqual([0, 0]);
+    });
+
+    it("clears the wet stroke within two frames if no paint of the layer comes, and at once if the layer is full", () => {
+      const log = recordCanvases();
+      const tick = frames();
+      const edit = stubEdit({ tool: "ink", pen: { ...DEFAULT_PEN_PREFS, snap: false } });
+      const { layer, at } = mount(1, edit);
+      fireEvent.pointerDown(layer, { ...mouse, button: 0, ...at(50, 60) });
+      fireEvent.pointerMove(layer, { ...mouse, ...at(90, 60) });
+      fireEvent.pointerUp(layer, { ...mouse, ...at(120, 60) });
+      expect(log[lastOf(log, "wet")]).toBe("wet:restore");
+      tick();
+      expect(log[lastOf(log, "wet")]).toBe("wet:restore");
+      tick();
+      expect(log[lastOf(log, "wet")]).toBe("wet:clearRect");
+      cleanup();
+      const full = stubEdit({ tool: "ink", pen: { ...DEFAULT_PEN_PREFS, snap: false }, add: vi.fn(() => false) });
+      const again = mount(1, full);
+      fireEvent.pointerDown(again.layer, { ...mouse, button: 0, ...again.at(50, 60) });
+      fireEvent.pointerMove(again.layer, { ...mouse, ...again.at(90, 60) });
+      fireEvent.pointerUp(again.layer, { ...mouse, ...again.at(120, 60) });
+      expect(log[lastOf(log, "wet")]).toBe("wet:clearRect");
+    });
+
+    it("adds nothing on pointercancel and clears the wet canvas", () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const log = recordCanvases();
+      const tick = frames();
+      const edit = stubEdit({ tool: "ink" });
+      const { layer, at } = mount(1, edit);
+      fireEvent.pointerDown(layer, { ...mouse, button: 0, ...at(50, 60) });
+      fireEvent.pointerMove(layer, { ...mouse, ...at(90, 70) });
+      tick();
+      expect(count(log, "wet:translate")).toBe(1);
+      fireEvent.pointerCancel(layer, { ...mouse, ...at(90, 70) });
+      expect(edit.add).not.toHaveBeenCalled();
+      expect(log[lastOf(log, "wet")]).toBe("wet:clearRect");
+      // Nothing waits for a frame either.
+      tick();
+      expect(count(log, "wet:translate")).toBe(1);
+      act(() => vi.advanceTimersByTime(WET_LINGER_MS));
+      expect(wetOf(layer).width).toBe(0);
+    });
+
+    it("commits a tap as one dot", () => {
+      const edit = stubEdit({ tool: "ink" });
+      const { layer, at } = mount(1, edit);
+      fireEvent.pointerDown(layer, { ...mouse, button: 0, ...at(200, 300) });
+      fireEvent.pointerUp(layer, { ...mouse, ...at(200, 300) });
+      expect(added(edit)!.points).toEqual([[200, 300, 0.5]]);
+    });
+
+    it("stores a mouse's staircase straighter, ending on its last sample", () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      const edit = stubEdit({ tool: "ink", pen: { ...DEFAULT_PEN_PREFS, snap: false } });
+      const { layer, at } = mount(1, edit);
+      // One pixel right, one down, …: 60 px of diagonal at 125 samples a second.
+      const stairs: [number, number][] = [];
+      for (let i = 1; i <= 60; i++) stairs.push([100 + i, 100 + i - 1], [100 + i, 100 + i]);
+      fireEvent.pointerDown(layer, { ...mouse, button: 0, ...at(100, 100) });
+      for (const [x, y] of stairs) {
+        vi.advanceTimersByTime(8);
+        fireEvent.pointerMove(layer, { ...mouse, ...at(x, y) });
+      }
+      fireEvent.pointerUp(layer, { ...mouse, ...at(160, 160) });
+      const points = added(edit)!.points;
+      expect(points[0].slice(0, 2)).toEqual([100, 100]);
+      expect(points[points.length - 1].slice(0, 2)).toEqual([160, 160]);
+      const length = points.slice(1).reduce((sum, p, i) => sum + Math.hypot(p[0] - points[i][0], p[1] - points[i][1]), 0);
+      // The raw staircase runs 120 px; the diagonal is 84.9.
+      expect(length).toBeLessThan(90);
+    });
+
+    it("takes every coalesced sample and only shows the predicted ones", () => {
+      const edit = stubEdit({ tool: "ink", pen: { ...DEFAULT_PEN_PREFS, snap: false } });
+      const { layer, at } = mount(1, edit);
+      const sample = (x: number, y: number) => new PointerEvent("pointermove", { ...mouse, ...at(x, y) });
+      fireEvent.pointerDown(layer, { ...mouse, button: 0, ...at(100, 100) });
+      fireEvent.pointerMove(layer, {
+        ...mouse,
+        ...at(140, 100),
+        coalescedEvents: [sample(110, 120), sample(120, 140), sample(130, 120), sample(140, 100)],
+        predictedEvents: [sample(300, 300)],
+      });
+      fireEvent.pointerUp(layer, { ...mouse, ...at(140, 100) });
+      const points = added(edit)!.points;
+      // The V's bottom, seen only in the coalesced samples, is in the stroke
+      // (the event's own place lies on the line it started from)…
+      expect(Math.max(...points.map((p) => p[1]))).toBeGreaterThan(125);
+      // …and the predicted sample is not.
+      expect(Math.max(...points.map((p) => p[0]))).toBeLessThanOrEqual(140);
+    });
+
+    it("shows a held stroke's shape on the wet canvas and keeps it, without a layer repaint", () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      const log = recordCanvases();
+      const tick = frames();
+      const edit = stubEdit({ tool: "ink" });
+      const { layer, at } = mount(1, edit);
+      const mainBefore = log.filter((e) => e.startsWith("main:")).length;
+      // A rectangle, 200 × 150, drawn round to where it began.
+      const corners: [number, number][] = [[100, 100], [300, 100], [300, 250], [100, 250], [100, 100]];
+      const path: [number, number][] = [];
+      for (let c = 1; c < corners.length; c++) {
+        const [x0, y0] = corners[c - 1];
+        const [x1, y1] = corners[c];
+        for (let s = 1; s <= 20; s++) path.push([x0 + ((x1 - x0) * s) / 20, y0 + ((y1 - y0) * s) / 20]);
+      }
+      fireEvent.pointerDown(layer, { ...mouse, button: 0, ...at(100, 100) });
+      for (const [x, y] of path) {
+        act(() => vi.advanceTimersByTime(16));
+        fireEvent.pointerMove(layer, { ...mouse, ...at(x, y) });
+      }
+      tick();
+      const drawn = count(log, "wet:translate");
+      act(() => vi.advanceTimersByTime(SNAP_HOLD_MS + 20));
+      tick();
+      // The shape is drawn as the hold snaps it.
+      expect(count(log, "wet:translate")).toBe(drawn + 1);
+      expect(log.filter((e) => e.startsWith("main:")).length).toBe(mainBefore);
+      fireEvent.pointerUp(layer, { ...mouse, ...at(100, 100) });
+      const points = added(edit)!.points;
+      // Kept as the rectangle: its corners, sharp (doubled), not the drawn curve.
+      expect(points.length).toBeLessThan(12);
+      for (const [x, y] of corners.slice(0, 4)) {
+        expect(points.filter((p) => Math.hypot(p[0] - x, p[1] - y) < 3).length).toBeGreaterThanOrEqual(2);
+      }
+    });
+  });
+
+  it("gives the tool back after an erasing gesture of the eraser, not of a pen's eraser end", () => {
+    const base = addMark(EMPTY_LAYER, 1, SIZE, { kind: "box", color: "yellow", rect: [100, 100, 50, 50] });
+    for (const [pen, how] of [
+      [{ ...DEFAULT_PEN_PREFS, tool: "eraser" as const }, { pointerType: "mouse", button: 0 }],
+      [{ ...DEFAULT_PEN_PREFS, tool: "eraser" as const, eraser: "area" as const }, { pointerType: "mouse", button: 0 }],
+    ] as const) {
+      const edit = stubEdit({ tool: "eraser", pen }, base);
+      const { layer, at } = mount(1, edit);
+      fireEvent.pointerDown(layer, { pointerId: 1, ...how, ...at(120, 120) });
+      fireEvent.pointerUp(layer, { pointerId: 1, ...how, ...at(130, 130) });
+      expect(edit.erased).toHaveBeenCalledTimes(1);
+      cleanup();
+    }
+    const inking = stubEdit({ tool: "ink" }, base);
+    const { layer, at } = mount(1, inking);
+    fireEvent.pointerDown(layer, { pointerId: 1, pointerType: "pen", button: 5, buttons: 32, ...at(120, 120) });
+    fireEvent.pointerUp(layer, { pointerId: 1, pointerType: "pen", ...at(120, 120) });
+    expect(inking.commit).toHaveBeenCalled();
+    expect(inking.erased).not.toHaveBeenCalled();
   });
 
   describe("dashed outlines, op for op", () => {

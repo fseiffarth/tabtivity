@@ -28,7 +28,7 @@ vi.mock("../../components/embed/pdf/markupPage", async (original) => {
   return { ...real, markupPagePicture: vi.fn(async () => ({ png: new Blob(["png"], { type: "image/png" }), composed: false, anchors: [] })) };
 });
 
-import { PdfMarkupBar, PdfMarkupUndoConfirm } from "../../components/embed/pdf/PdfMarkupBar";
+import { markupStripKey, markupStripKeyUp, PdfMarkupBar, PdfMarkupUndoConfirm } from "../../components/embed/pdf/PdfMarkupBar";
 import { PdfMarkupAgentPanel } from "../../components/embed/pdf/PdfMarkupAgentPanel";
 import { PdfMarkupDock } from "../../components/embed/pdf/PdfMarkupDock";
 /** The harness shows the agent panel open throughout. */
@@ -52,7 +52,7 @@ import {
   type StampMark,
   type TickGroup,
 } from "../../../mobile-web/src/markup/layer";
-import { DEFAULT_PEN_PREFS, strokeWidth } from "../../../mobile-web/src/markup/pen";
+import { DEFAULT_PEN_PREFS, readPenPrefs, strokeWidth } from "../../../mobile-web/src/markup/pen";
 
 const PATH = "/home/u/paper/paper.pdf";
 const SIZE: [number, number] = [600, 800];
@@ -76,6 +76,7 @@ function stubEdit(over: Partial<MarkupEdit> = {}, base: Layer = EMPTY_LAYER): Ma
     addAll: vi.fn(() => true),
     scratch: vi.fn(),
     commit: vi.fn(),
+    erased: vi.fn(),
     openNote: vi.fn(),
     editNote: vi.fn(),
     editNoteColor: vi.fn(),
@@ -293,10 +294,19 @@ function Harness() {
     docVersion: 0,
   });
   return (
-    <>
+    // The viewer's markup keys, as `PdfViewer` and `ImageView` bind them.
+    <div
+      data-testid="host"
+      onKeyDown={(event) => {
+        if (markupStripKey(markup, event)) event.preventDefault();
+      }}
+      onKeyUp={(event) => {
+        if (markupStripKeyUp(markup, event)) event.preventDefault();
+      }}
+    >
       <><PdfMarkupBar markup={markup} onDone={() => {}} /><PdfMarkupAgentPanel markup={markup} pinned={PINNED} onReload={() => {}} /><PdfMarkupDock markup={markup} page={1} /><PdfMarkupUndoConfirm markup={markup} onReload={() => {}} /></>
       <PdfMarkupLayer n={1} size={SIZE} scale={1} edit={markup.edit} />
-    </>
+    </div>
   );
 }
 
@@ -436,6 +446,100 @@ describe("the strip's new tools over the real hook", () => {
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /Straighten a held stroke/ }));
     fireEvent.click(screen.getByRole("button", { name: "More" }));
     expect(screen.getByRole("menuitemcheckbox", { name: /Straighten a held stroke/ }).getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("arms a tip or a style from the pen's kind row, and P walks the five kinds while it is open", async () => {
+    render(<Harness />);
+    await waitFor(() => expect(submitButton().disabled).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Pen" }));
+    const options = screen.getByRole("group", { name: "Pen: options" });
+    const row = within(options).getByRole("group", { name: "Pen" });
+    expect(within(row).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Ballpoint", "Fountain pen", "Brush pen", "Dashed", "Arrow"]);
+    expect(pressed("Fountain pen")).toBe("true");
+    fireEvent.click(within(row).getByRole("button", { name: "Brush pen" }));
+    expect(readPenPrefs()).toMatchObject({ tool: "ink", style: "pen", tip: "brush" });
+    // The dock's pen names its kind.
+    expect(screen.getByRole("button", { name: "Pen" }).title).toContain("Pen: Brush pen");
+    fireEvent.click(within(row).getByRole("button", { name: "Dashed" }));
+    expect(readPenPrefs()).toMatchObject({ style: "dashed", tip: "brush" });
+    // P, the options open: arrow, ballpoint, fountain pen, brush pen, dashed.
+    const host = screen.getByTestId("host");
+    const walked: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      fireEvent.keyDown(host, { key: "p" });
+      walked.push(within(row).getAllByRole("button").find((b) => b.getAttribute("aria-pressed") === "true")!.getAttribute("aria-label")!);
+    }
+    expect(walked).toEqual(["Arrow", "Ballpoint", "Fountain pen", "Brush pen", "Dashed"]);
+    expect(screen.getByRole("group", { name: "Pen: options" })).toBeTruthy();
+    // With the options shut, P opens them as before.
+    fireEvent.keyDown(host, { key: "Escape" });
+    fireEvent.keyDown(host, { key: "p" });
+    expect(screen.getByRole("group", { name: "Pen: options" })).toBeTruthy();
+    expect(readPenPrefs().style).toBe("dashed");
+  });
+
+  it("keeps a pen's tip in its favourite: saved, named, armed by click and by Shift+digit", async () => {
+    render(<Harness />);
+    await waitFor(() => expect(submitButton().disabled).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Pen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Brush pen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Colour: Green" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save as favourite" }));
+    const saved = screen.getByRole("button", { name: "Favourite 5" });
+    expect(saved.title).toContain("Favourite 5 (Brush pen)");
+    expect(readPenPrefs().presets[4]).toEqual({ tool: "ink", color: "green", style: "pen", size: DEFAULT_PEN_PREFS.size, tip: "brush" });
+    // The favourites saved before tips name none.
+    expect(screen.getByRole("button", { name: "Favourite 1" }).title).toMatch(/^Favourite 1: click/);
+    fireEvent.click(screen.getByRole("button", { name: "Ballpoint" }));
+    expect(saved.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(saved);
+    expect(readPenPrefs().tip).toBe("brush");
+    fireEvent.click(screen.getByRole("button", { name: "Pen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ballpoint" }));
+    fireEvent.keyDown(screen.getByTestId("host"), { key: "%", code: "Digit5", shiftKey: true });
+    expect(readPenPrefs().tip).toBe("brush");
+  });
+
+  it("gives the tool back after one erasing gesture with Eraser returns on — not while E is held", async () => {
+    render(<Harness />);
+    await waitFor(() => expect(submitButton().disabled).toBe(false));
+    // Off (the default), the eraser stays after a gesture.
+    fireEvent.click(screen.getByRole("button", { name: "Eraser" }));
+    down(pageLayer(), 20, 20);
+    up(pageLayer(), 30, 20);
+    expect(pressed("Eraser")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Eraser" }));
+    const returns = screen.getByRole("checkbox", { name: "Return to the pen after erasing" });
+    expect(returns.closest("label")!.title).toBe("After one erasing stroke, the tool you had before comes back.");
+    fireEvent.click(returns);
+    expect(readPenPrefs().eraserReturns).toBe(true);
+    // The tool armed before the eraser comes back: here the lasso.
+    fireEvent.click(screen.getByRole("button", { name: "Lasso" }));
+    fireEvent.click(screen.getByRole("button", { name: "Eraser" }));
+    down(pageLayer(), 350, 400);
+    up(pageLayer(), 350, 400);
+    await waitFor(() => expect(lastSaved()?.pages[1].marks).toEqual([BOX]));
+    expect(pressed("Lasso")).toBe("true");
+    // The area eraser too.
+    fireEvent.click(screen.getByRole("button", { name: "Pen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Eraser" }));
+    fireEvent.click(screen.getByRole("button", { name: "Eraser" }));
+    fireEvent.click(screen.getByRole("button", { name: "Area" }));
+    down(pageLayer(), 10, 10);
+    move(pageLayer(), 50, 50);
+    up(pageLayer(), 50, 50);
+    expect(pressed("Pen")).toBe("true");
+    // A held E erases until it is let go, gesture or not.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const host = screen.getByTestId("host");
+    fireEvent.keyDown(host, { key: "e" });
+    act(() => { vi.advanceTimersByTime(400); });
+    expect(pressed("Eraser")).toBe("true");
+    down(pageLayer(), 20, 20);
+    up(pageLayer(), 30, 20);
+    expect(pressed("Eraser")).toBe("true");
+    fireEvent.keyUp(host, { key: "e" });
+    expect(pressed("Pen")).toBe("true");
   });
 
   it("keeps the box, the stamps and the text marks in the Proof slot", async () => {

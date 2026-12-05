@@ -294,6 +294,7 @@ function stubEdit(over: Partial<MarkupEdit> = {}, base: Layer = EMPTY_LAYER): Ma
     add: vi.fn(() => true),
     scratch: vi.fn(),
     commit: vi.fn(),
+    erased: vi.fn(),
     openNote: vi.fn(),
     editNote: vi.fn(),
     saveNote: vi.fn(),

@@ -67,7 +67,27 @@ edge, click it to fold the dock away) with a pen, highlighter, eraser, lasso,
 text note and proofreading marks, plus Undo and Redo. Click the active tool
 again for its options (size, colour, favourites); hold **E** to erase while
 held. Write what should change, as you would on paper, then **Submit** in the
-bar at the top:
+bar at the top (the steps below).
+
+Drawing works like a handwriting app, with a mouse, a pen tablet or a touch
+screen: the pen and the highlighter smooth what you draw (a mouse's jagged
+steps come out as a clean line, a pen keeps its pressure), and the line
+follows the pointer right up to its tip. The pen's options offer five kinds:
+
+- **Ballpoint** — one even width.
+- **Fountain pen** (the default) — follows a pen's pressure; with a mouse or
+  a finger a little wider when slow, with soft ends.
+- **Brush pen** — from a hairline to a wide stroke.
+- **Dashed** and **Arrow**.
+
+With the pen's options open, **P** steps through the kinds; a favourite keeps
+its kind. Hold a stroke still at its end and it becomes a straight line, an
+ellipse, a rectangle or a triangle (**⋯ → Straighten a held stroke** turns this
+off). In the eraser's options, **Return to the pen after erasing** gives back
+the tool you had once one erasing stroke ends (a held **E** always gives it
+back when you let go, and a pen's eraser end never takes it).
+
+What Submit does:
 
 1. Tabtivity saves a marked copy, `<name>-marked.pdf`, into the project's
    `.tabtivity/inbox/` folder.

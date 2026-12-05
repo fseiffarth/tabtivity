@@ -119,12 +119,15 @@ import { markupPagePicture } from "./markupPage";
 import { pageTextItemBoxes } from "./pageText";
 import { tickBadgesByPage, tickCaption, type TickCaption } from "./PdfMarkupTicks";
 import {
+  afterErase,
   applyPreset as applyPenPreset,
   armDock,
+  armPenKind,
   armProof,
   clampSize,
   colorOf,
   dockToolOf,
+  nextPenKind as nextPenKindOf,
   PRESSURE_CURVES,
   readPenPrefs,
   removePreset as removePenPreset,
@@ -136,6 +139,7 @@ import {
   type DockTool,
   type EraserMode,
   type LassoMode,
+  type PenKind,
   type PenPrefs,
   type PenSize,
   type PenStyle,
@@ -305,6 +309,9 @@ export type MarkupEdit = {
   addAll: (n: number, size: [number, number], marks: readonly Mark[]) => boolean;
   scratch: (next: Layer | null) => void;
   commit: (next: Layer) => void;
+  /** An erasing gesture of the armed eraser lifted (not a pen's eraser end):
+   *  with Eraser returns on, the tool armed before the eraser comes back. */
+  erased: () => void;
   openNote: (draft: NoteDraft) => void;
   editNote: (text: string) => void;
   editNoteColor: (color: MarkColor) => void;
@@ -959,6 +966,21 @@ export function usePdfMarkup({
     [note, add],
   );
 
+  /** The quick eraser (`eraserKeyDown`): `E` held past `QUICK_ERASE_MS`
+   *  erases until it is let go, then the tool before it is back. */
+  const quick = useRef<{ timer: number | null; from: MarkupTool | null }>({ timer: null, from: null });
+  /** The tool armed before the eraser, for Eraser returns (`afterErase`). */
+  const beforeEraser = useRef<MarkupTool | null>(null);
+  if (tool !== "eraser") beforeEraser.current = tool;
+  /** An erasing gesture lifted: the tool before the eraser comes back when
+   *  Eraser returns is on — not while E is held, which gives it back itself
+   *  when let go. */
+  const erased = useCallback(() => {
+    if (quick.current.from !== null) return;
+    const before = beforeEraser.current;
+    setPen((was) => afterErase(was, before));
+  }, []);
+
   const edit: MarkupEdit = {
     layer,
     base: history.present,
@@ -971,6 +993,7 @@ export function usePdfMarkup({
     add,
     scratch: setScratchLayer,
     commit: commitLayer,
+    erased,
     addAll,
     openNote: setNote,
     editNote: (text) => setNote((draft) => (draft ? { ...draft, text } : draft)),
@@ -1028,10 +1051,9 @@ export function usePdfMarkup({
   );
   /** A proofreading mark picked in the Proof slot's grid. */
   const pickProof = useCallback((pick: ProofPick) => setPen((was) => armProof(was, pick)), []);
-  /** The quick eraser: `E` held past `QUICK_ERASE_MS` erases until it is let
-   *  go, then the tool before it is back; a shorter press is a tap of the
-   *  eraser slot. */
-  const quick = useRef<{ timer: number | null; from: MarkupTool | null }>({ timer: null, from: null });
+  /** The quick eraser (`quick`): `E` held past `QUICK_ERASE_MS` erases until
+   *  it is let go, then the tool before it is back; a shorter press is a tap
+   *  of the eraser slot. */
   const eraserKeyDown = useCallback(() => {
     const held = quick.current;
     if (held.timer !== null || held.from !== null) return;
@@ -1091,7 +1113,11 @@ export function usePdfMarkup({
   const applyPreset = useCallback((i: number) => setPen((was) => (was.presets[i] ? applyPenPreset(was, was.presets[i]) : was)), []);
   const savePreset = useCallback(() => setPen(savePenPreset), []);
   const resetPresets = useCallback(() => setPen(resetPenPresets), []);
-  const setStyle = useCallback((style: PenStyle) => setPen((was) => ({ ...was, tool: "ink", style })), []);
+  /** A kind picked from the pen's row: a tip, the dashed line or the arrow. */
+  const setPenKind = useCallback((kind: PenKind) => setPen((was) => armPenKind(was, kind)), []);
+  /** `P` with the pen's options open: its next kind, round. */
+  const nextPenKind = useCallback(() => setPen(nextPenKindOf), []);
+  const setEraserReturns = useCallback((eraserReturns: boolean) => setPen((was) => ({ ...was, eraserReturns })), []);
   const setSize = useCallback((size: PenSize) => setPen((was) => ({ ...was, size: clampSize(size) })), []);
   const setEraser = useCallback((eraser: EraserMode) => setPen((was) => ({ ...was, tool: "eraser", eraser })), []);
   const stepSize = useCallback((delta: -1 | 1) => setPen((was) => stepPenSize(was, delta)), []);
@@ -1439,9 +1465,11 @@ export function usePdfMarkup({
     color,
     setColor,
     pen,
-    setStyle,
+    setPenKind,
+    nextPenKind,
     setSize,
     setEraser,
+    setEraserReturns,
     stepSize,
     setSnap,
     setStraight,

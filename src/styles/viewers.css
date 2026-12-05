@@ -4811,6 +4811,11 @@ select.file-viewer-run-args-input {
   font-size: var(--text-sm);
   color: var(--text-secondary);
 }
+/* The pen's five kinds, icons only (named in their tooltips and the hint
+   under them): narrower than a text segment, so the row keeps its pill. */
+.context-menu.file-viewer-pdf-markup-pop .file-viewer-pdf-markup-kinds .seg > button {
+  padding: 0 7px;
+}
 .context-menu.file-viewer-pdf-markup-pop button.file-viewer-pdf-markup-pop-save {
   align-self: flex-start;
 }

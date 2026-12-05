@@ -193,8 +193,9 @@ export function PdfMarkupMore({ markup, page, busy }: { markup: PdfMarkup; page:
 
 
 /** The markup keys, while marking: P H E L T K arm the dock's slots (the
- *  armed one again opens its options; S is the lasso too, B and M arm the box
- *  and the text marks straight away), a held E erases until it is let go
+ *  armed one again opens its options — P once they are open walks the pen's
+ *  five kinds; S is the lasso too, B and M arm the box and the text marks
+ *  straight away), a held E erases until it is let go
  *  (`markupStripKeyUp`), 1–6 pick the armed tool's colours in swatch order
  *  (a selection's, with marks selected), Shift+1–5 a favourite, [ and ] step
  *  the size, Delete or Backspace delete the selected marks, Escape closes the
@@ -218,6 +219,12 @@ export function markupStripKey(m: PdfMarkup, e: { key: string; code: string; shi
   const lower = key.toLowerCase();
   if (lower === "e" && !e.shiftKey) {
     if (!e.repeat) m.eraserKeyDown();
+    return true;
+  }
+  // P with the pen's options open walks its kinds (ballpoint, fountain pen,
+  // brush pen, dashed, arrow), which the open row shows; Escape closes them.
+  if (lower === "p" && !e.shiftKey && m.tool === "ink" && m.options) {
+    m.nextPenKind();
     return true;
   }
   const tools: Record<string, MarkupTool> = { p: "ink", h: "highlight", l: "select", s: "select", t: "text", k: "stamp", b: "box", m: "textmark" };
