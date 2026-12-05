@@ -24,6 +24,7 @@ vi.mock("../../../mobile-web/src/markup/store", async (original) => ({
 
 import { MarkupView } from "../../../mobile-web/src/components/MarkupView";
 import { writeMarkupOpen } from "../../../mobile-web/src/markupOpen";
+import { DEFAULT_PEN_PREFS, readPenPrefs, writePenPrefs } from "../../../mobile-web/src/markup/pen";
 
 const PDF = { name: "paper.pdf", kind: "application/pdf", size: 9_000, modified: 1_790_000_000, ref: "sealed-paper" };
 const HIGHLIGHT = { kind: "box" as const, color: "yellow" as const, rect: [50, 60, 200, 14] as [number, number, number, number], comment: "check this" };
@@ -145,6 +146,34 @@ describe("Annotate", () => {
       if (key.endsWith("#remarks")) expect(marks).not.toContainEqual(INK);
       else expect(marks).not.toContainEqual(HIGHLIGHT);
     }
+  });
+
+  it("gives back after an erase only a tool Annotate has (Eraser returns)", async () => {
+    desktop();
+    writePenPrefs({ ...DEFAULT_PEN_PREFS, tool: "ink", eraserReturns: true });
+    const { container } = render(<MarkupView tabId="t1" projectId="p1" scope={{ files: "p1" }} file={PDF} place="docs" folder="sealed-docs"
+      onSend={() => "sent"} onClose={() => {}} reader={{ actions: null }} />);
+    const frame = (container.querySelector("iframe.markup-frame") as HTMLIFrameElement).contentWindow!;
+    vi.spyOn(frame, "postMessage").mockImplementation(() => {});
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", { data: { type: "ready" }, origin: "null", source: frame }));
+      window.dispatchEvent(new MessageEvent("message", { data: { type: "meta", pages: [{ w: 600, h: 800 }] }, origin: "null", source: frame }));
+    });
+    // The pen, then the eraser, in the agent's marks; Done; then Annotate,
+    // which keeps the eraser it has too.
+    fireEvent.click(await screen.findByRole("button", { name: "Mark up paper.pdf" }));
+    fireEvent.click(screen.getByRole("button", { name: "Eraser" }));
+    expect(readPenPrefs().tool).toBe("eraser");
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Annotate paper.pdf" }));
+    await waitFor(() => expect(store.loadLayer).toHaveBeenCalledWith("p1:files:docs/paper.pdf#remarks"));
+    await act(async () => {});
+    expect(readPenPrefs().tool).toBe("eraser");
+    const layer = container.querySelector(".markup-page-layer") as HTMLCanvasElement;
+    fireEvent.pointerDown(layer, { pointerId: 1, pointerType: "mouse", clientX: 10, clientY: 10 });
+    fireEvent.pointerUp(layer, { pointerId: 1, pointerType: "mouse", clientX: 10, clientY: 10 });
+    // Not the pen, which would draw ink Annotate cannot save.
+    expect(readPenPrefs().tool).toBe("eraser");
   });
 
   it("is not offered while the desktop keeps PDFs read-only", async () => {

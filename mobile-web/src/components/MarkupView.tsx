@@ -1113,8 +1113,13 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     if (pen.tool === "eraser" && lastTool.current !== "eraser") beforeEraser.current = lastTool.current;
     lastTool.current = pen.tool;
   }, [pen.tool]);
-  /** An erasing gesture lifted: with Eraser returns on, the tool before it. */
-  const eraserLifted = () => setPen((was) => afterErase(was, beforeEraser.current));
+  /** An erasing gesture lifted: with Eraser returns on, the tool before it —
+   * only one this layer has (Annotate and Black out keep the eraser armed
+   * before them, but not a pen). */
+  const eraserLifted = () => {
+    const before = beforeEraser.current;
+    setPen((was) => afterErase(was, before && ownTools && !ownTools.includes(before) ? null : before));
+  };
   /** A two- or three-finger double tap: undo or redo, and a word saying so. */
   tapAction.current = (action) => {
     if (action === "undo" ? !history.past.length : !history.future.length) return;
