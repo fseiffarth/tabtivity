@@ -282,7 +282,9 @@ function sharesPrefix(source: readonly Mark[], count: number, marks: readonly Ma
 /** The newest piece of a stroke in progress, `scale` canvas pixels per page
  * unit: the curve from the midpoint before the last sample, through it, to
  * the midpoint after it — the curves `drawPage` draws the finished stroke
- * with, so nothing jumps when the pen lifts. The first sample is a dot. */
+ * with, so nothing jumps when the pen lifts. The first sample is a dot.
+ * Superseded by `wetInk.ts` (the whole stroke in flight, once per frame, up to
+ * the pen's tip); kept until both hosts draw through it. */
 export function paintStrokePiece(ctx: Paint, scale: number, mark: InkMark): void {
   const points = mark.points;
   if (!points.length) return;

@@ -19,13 +19,24 @@ import {
   type Layer,
 } from "../../../mobile-web/src/markup/layer";
 import {
+  afterErase,
+  applyPreset,
+  armPenKind,
   colorOf,
   colorsFor,
   DEFAULT_PEN_PREFS,
+  DEFAULT_PRESETS,
+  isArmed,
+  nextPenKind,
   nextStyle,
   parsePenPrefs,
+  PEN_KINDS,
   penCursor,
+  penKindOf,
+  presetOf,
   readPenPrefs,
+  samePreset,
+  savePreset,
   stepSize,
   strokePressure,
   strokeWidth,
@@ -120,6 +131,85 @@ describe("pen prefs", () => {
 
   it("draws a cursor no larger than browsers take", () => {
     expect(penCursor("dot", 500, "#db2626")).toMatch(/^url\("data:image\/svg\+xml,.*width%3D%22124%22.*"\) 62 62, crosshair$/);
+  });
+});
+
+describe("pen tips, kinds and the eraser's return", () => {
+  it("defaults to the fountain pen and an eraser that stays, and reads older records so", () => {
+    expect(DEFAULT_PEN_PREFS.tip).toBe("fountain");
+    expect(DEFAULT_PEN_PREFS.eraserReturns).toBe(false);
+    // A record from before tips (current version, and older).
+    const before = parsePenPrefs({ v: 2, tool: "ink", style: "dashed", size: 5, presets: [{ tool: "ink", color: "blue", style: "pen", size: 3 }] });
+    expect(before).toMatchObject({ tip: "fountain", eraserReturns: false, style: "dashed", size: 5 });
+    expect(before.presets).toEqual([{ tool: "ink", color: "blue", style: "pen", size: 3 }]);
+    expect(parsePenPrefs({ tool: "ink" })).toMatchObject({ tip: "fountain", eraserReturns: false });
+    // Unreadable values fall back; a tip rides only on a plain-pen preset.
+    expect(parsePenPrefs({ v: 2, tip: "quill", eraserReturns: "yes" })).toMatchObject({ tip: "fountain", eraserReturns: false });
+    const presets = parsePenPrefs({ v: 2, presets: [
+      { tool: "ink", color: "red", style: "pen", size: 3, tip: "brush" },
+      { tool: "ink", color: "red", style: "dashed", size: 3, tip: "brush" },
+      { tool: "highlight", color: "yellow", style: "pen", size: 3, tip: "ball" },
+      { tool: "ink", color: "red", style: "pen", size: 3, tip: "quill" },
+    ] }).presets;
+    expect(presets.map((preset) => preset.tip)).toEqual(["brush", undefined, undefined, undefined]);
+  });
+
+  it("round-trips a tip and Eraser returns through storage", () => {
+    const store = new Map<string, string>();
+    const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
+    const mine: PenPrefs = { ...DEFAULT_PEN_PREFS, tip: "brush", eraserReturns: true, presets: [{ tool: "ink", color: "black", style: "pen", size: 2, tip: "ball" }] };
+    writePenPrefs(mine, storage);
+    expect(readPenPrefs(storage)).toEqual(mine);
+    expect(JSON.parse(store.values().next().value!).v).toBe(2);
+  });
+
+  it("carries the tip in a pen preset: saved, armed, matched", () => {
+    const brush: PenPrefs = { ...DEFAULT_PEN_PREFS, tip: "brush", presets: [] };
+    const saved = savePreset(brush);
+    expect(saved.presets).toEqual([{ tool: "ink", color: "red", style: "pen", size: 3, tip: "brush" }]);
+    expect(presetOf({ ...brush, style: "dashed" })).toEqual({ tool: "ink", color: "red", style: "dashed", size: 3 });
+    expect(presetOf({ ...brush, tool: "highlight" })!.tip).toBeUndefined();
+    // Armed: the tip comes with it; a preset without one keeps the tip armed.
+    expect(applyPreset({ ...DEFAULT_PEN_PREFS, tip: "ball" }, saved.presets[0]).tip).toBe("brush");
+    expect(applyPreset({ ...DEFAULT_PEN_PREFS, tip: "ball" }, DEFAULT_PRESETS[0]).tip).toBe("ball");
+    expect(applyPreset({ ...DEFAULT_PEN_PREFS, tip: "ball" }, { tool: "ink", color: "red", style: "dashed", size: 3, tip: "brush" }).tip).toBe("ball");
+    // Matched: two tips differ; no tip matches any.
+    expect(isArmed(brush, saved.presets[0])).toBe(true);
+    expect(isArmed({ ...brush, tip: "ball" }, saved.presets[0])).toBe(false);
+    expect(isArmed({ ...brush, tip: "ball" }, DEFAULT_PRESETS[0])).toBe(true);
+    expect(samePreset({ ...DEFAULT_PRESETS[0], tip: "ball" }, { ...DEFAULT_PRESETS[0], tip: "brush" })).toBe(false);
+    // Saving the brush pen beside a fountain one keeps both.
+    expect(savePreset({ ...brush, presets: [{ ...DEFAULT_PRESETS[0], tip: "fountain" }] }).presets).toHaveLength(2);
+  });
+
+  it("shows the pen's kinds as one row and walks them with P", () => {
+    expect(PEN_KINDS).toEqual(["ball", "fountain", "brush", "dashed", "arrow"]);
+    expect(penKindOf(DEFAULT_PEN_PREFS)).toBe("fountain");
+    expect(penKindOf({ ...DEFAULT_PEN_PREFS, style: "arrow", tip: "ball" })).toBe("arrow");
+    // A tip arms the plain pen; the dashed line and the arrow keep the tip in mind.
+    const dashed = armPenKind({ ...DEFAULT_PEN_PREFS, tool: "eraser", tip: "brush" }, "dashed");
+    expect(dashed).toMatchObject({ tool: "ink", style: "dashed", tip: "brush" });
+    expect(armPenKind(dashed, "ball")).toMatchObject({ tool: "ink", style: "pen", tip: "ball" });
+    let prefs: PenPrefs = { ...DEFAULT_PEN_PREFS, tip: "ball" };
+    const walked: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      prefs = nextPenKind(prefs);
+      walked.push(penKindOf(prefs));
+    }
+    expect(walked).toEqual(["fountain", "brush", "dashed", "arrow", "ball"]);
+    expect(prefs.style).toBe("pen");
+  });
+
+  it("gives the pen back after one erasing gesture only with Eraser returns on", () => {
+    const erasing: PenPrefs = { ...DEFAULT_PEN_PREFS, tool: "eraser" };
+    expect(afterErase(erasing, "ink")).toBe(erasing);
+    const on = { ...erasing, eraserReturns: true };
+    expect(afterErase(on, "highlight").tool).toBe("highlight");
+    expect(afterErase(on, null)).toBe(on);
+    expect(afterErase(on, "eraser")).toBe(on);
+    // Not erasing (the tool changed meanwhile): nothing to give back.
+    const pen = { ...on, tool: "ink" as const };
+    expect(afterErase(pen, "highlight")).toBe(pen);
   });
 });
 
