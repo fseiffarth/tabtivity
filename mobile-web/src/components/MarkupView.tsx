@@ -1137,7 +1137,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       if (gesture.current !== g || !size) return;
       // Snapped once from the stroke as it would be kept — never through
       // `finishStroke` again, which would take a corner's doubled point.
-      const snapped = snapStroke(finishStroke({ ...g.mark, points: g.builder.finish() }, size));
+      const snapped = snapStroke(finishStroke({ ...g.mark, points: g.builder.finish() }, size), size);
       if (!snapped) return;
       g.snapped = snapped;
       // Shown until the pen moves on, or taken if it lifts here.

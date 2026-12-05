@@ -468,7 +468,7 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
       if (gesture.current !== g) return;
       // Snapped once and kept so: never through `finishStroke` again, whose
       // simplify would take the doubled corners out.
-      const snapped = snapStroke(finishStroke({ ...g.mark, points: g.builder.finish() }, size));
+      const snapped = snapStroke(finishStroke({ ...g.mark, points: g.builder.finish() }, size), size);
       if (!snapped) return;
       g.snapped = snapped;
       showWet(snapped);

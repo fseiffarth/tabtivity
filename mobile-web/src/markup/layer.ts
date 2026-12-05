@@ -1542,8 +1542,10 @@ function outline(corners: [number, number][], pressure: number): [number, number
  * scribble — or too small to tell. A pen stroke keeps its mean pressure,
  * evenly; the other styles draw evenly anyway. A snapped stroke is stored as
  * it is: never through `finishStroke` again, which would drop the doubled
- * corners. */
-export function snapStroke(mark: InkMark): InkMark | null {
+ * corners — so, given the page's `size`, a polygon's corners are kept on the
+ * page here (the sides' crossing can lie past a rounded corner drawn at the
+ * edge, and the desktop refuses a sample off the page). */
+export function snapStroke(mark: InkMark, size?: [number, number]): InkMark | null {
   const points = mark.points;
   if (points.length < 2) return null;
   const first = points[0];
@@ -1566,7 +1568,7 @@ export function snapStroke(mark: InkMark): InkMark | null {
   if (chord <= 0.2 * span) {
     // Closed: a polygon when it has clear corners and straight sides…
     const corners = points.length >= 4 ? polygonOf(points, span) : null;
-    if (corners) return { ...mark, points: outline(corners, pressure) };
+    if (corners) return { ...mark, points: outline(size ? corners.map(([x, y]) => clampToPage(x, y, size)) : corners, pressure) };
     // …else round enough when its samples sit near the ellipse they span.
     const rx = (x1 - x0) / 2;
     const ry = (y1 - y0) / 2;

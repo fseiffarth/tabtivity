@@ -320,6 +320,41 @@ describe("snapStroke", () => {
     }
   });
 
+  it("keeps a tilted rectangle drawn against the page's corner on the page", () => {
+    // A 400 × 250 rectangle turned by 0.5 rad, its corners rounded off by
+    // 25 units, its samples just inside the page's top-left corner: the sides'
+    // crossings lie past the rounded corners — off the page, where the
+    // desktop's validation (`markup.rs`, two units of slack) refuses the
+    // whole round.
+    const tilt = 0.5;
+    const r = 25;
+    const arcs: [number, number, number][] = [[200 - r, -125 + r, -Math.PI / 2], [200 - r, 125 - r, 0], [-200 + r, 125 - r, Math.PI / 2], [-200 + r, -125 + r, Math.PI]];
+    const ring: [number, number][] = arcs.flatMap(([cx, cy, from]) => Array.from({ length: 7 }, (_, i): [number, number] => {
+      const angle = from + (Math.PI / 2) * (i / 6);
+      return [cx + r * Math.cos(angle), cy + r * Math.sin(angle)];
+    }));
+    const dense: [number, number][] = [];
+    ring.forEach((a, i) => {
+      const b = ring[(i + 1) % ring.length];
+      const steps = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 2));
+      for (let k = 0; k < steps; k++) dense.push([a[0] + ((b[0] - a[0]) * k) / steps, a[1] + ((b[1] - a[1]) * k) / steps]);
+    });
+    dense.push(ring[0]);
+    const turned = dense.map(([x, y]): [number, number] => [x * Math.cos(tilt) - y * Math.sin(tilt), x * Math.sin(tilt) + y * Math.cos(tilt)]);
+    const left = Math.min(...turned.map(([x]) => x));
+    const top = Math.min(...turned.map(([, y]) => y));
+    const page: [number, number] = [900, 900];
+    const finished = finishStroke(ink(turned.map(([x, y]) => [x - left + 0.3, y - top + 0.3])), page);
+    const snapped = snapStroke(finished, page)!;
+    expect(snapped.points).toHaveLength(8);
+    for (const [x, y] of snapped.points) {
+      expect(x).toBeGreaterThanOrEqual(0);
+      expect(y).toBeGreaterThanOrEqual(0);
+      expect(x).toBeLessThanOrEqual(page[0]);
+      expect(y).toBeLessThanOrEqual(page[1]);
+    }
+  });
+
   it("still rounds a circle, and leaves handwriting, a tick and a spiral alone", () => {
     const circle: [number, number][] = [];
     for (let i = 0; i <= 30; i++) circle.push([100 + 40 * Math.cos((i / 30) * 2 * Math.PI), 100 + 40 * Math.sin((i / 30) * 2 * Math.PI)]);
