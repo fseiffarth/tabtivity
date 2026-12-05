@@ -131,10 +131,14 @@ commit → `wet.clear()` once the layer canvas has painted the mark.
 
 ## Checked in a real browser engine (2026-12-05, after landing)
 
-Not a person with a pen, and not WebKit: the real code bundled into a probe
-page and driven with synthetic pointer and touch events sent in real time, in
-headless Firefox 160 (an offscreen WebKitGTK view cannot open a display from
-an agent tab). Canvas pixels read back.
+Not a person with a pen: the real code bundled into a probe page and driven
+with synthetic pointer and touch events sent in real time, canvas pixels read
+back. Run twice, with the same outcome in both: WebKitGTK 2.x (the desktop
+app's own engine, an offscreen view on a `broadwayd` display) and headless
+Firefox 160. The figures below are Firefox's; WebKitGTK's differ by a few
+pixels of anti-aliasing and are noted where they differ more. WebKitGTK
+builds no `Touch` from script, so its touch gestures were sent as plain
+events carrying the same touch lists.
 
 Desktop — the real `PdfMarkupLayer` with a stub `edit`, 612 × 792 page:
 
@@ -163,12 +167,13 @@ Phone — the real `MarkupView` over a picture, 960 px wide:
 | Two-finger double tap, then three-finger | last stroke gone + "Undone", back + "Redone" |
 | Pinch 120 → 216 px: during | CSS transform only, layout width unchanged (no layout per move) |
 | Pinch: after the fingers lift | transform gone, width × 1.6, layer canvas redrawn at the new size |
-| The page point under the fingers, during and after the commit | 0.8 px off both times (no jump) |
+| The page point under the fingers, during and after the commit | 0.8 px off both times (WebKitGTK: 0 / 0.8 px) — no jump |
 | A stroke drawn after the pinch | lands where the pointer was, in page terms |
 
 The probe is not in the repo (it lives in the ignored `tmp/ink-probe/`).
-What it cannot say: how it feels in the hand, Safari / Chrome on a device,
-the Pencil's real sample timing, an older iPad's canvas speed.
+What it cannot say: how it feels in the hand, Safari / Chrome on a device
+(WebKitGTK shares Safari's engine, not its touch and Pencil input), the
+Pencil's real sample timing, an older iPad's canvas speed.
 
 ## Click-through for the user
 
