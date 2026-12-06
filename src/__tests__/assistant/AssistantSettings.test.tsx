@@ -14,7 +14,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(), emit: vi.fn() }));
 
 import { AssistantSettings } from "../../components/assistant/AssistantSettings";
-import { _resetAssistantOptionsCacheForTest } from "../../components/assistant/useAssistantOptions";
+import { _resetAssistantOptionsCacheForTest } from "../../lib/assistant";
 import { MobileSettings } from "../../components/mobile/MobileSettings";
 import { SettingsDialog } from "../../components/layout/SettingsPanel";
 import { useBoxesStore } from "../../stores/boxes";
@@ -117,6 +117,21 @@ describe("the assistant's settings page", () => {
     fireEvent.click(screen.getByRole("option", { name: "First available" }));
     await waitFor(() => expect(patches()).toHaveLength(3));
     expect(patches()[2].assistant_settings).not.toHaveProperty("default_cli");
+  });
+
+  it("the background start is on by default; off is written as false, on drops the key", async () => {
+    setSettings({ assistant_settings: { default_cli: "claude" } });
+    render(<AssistantSettings />);
+    const toggle = screen.getByRole("checkbox", { name: /Start Tabby in the background/ }) as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+    expect(screen.getByText(/Chats on a local model are not started early/)).toBeTruthy();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    expect(patches()[0].assistant_settings).toEqual({ default_cli: "claude", preload: false });
+    await waitFor(() => expect((screen.getByRole("checkbox", { name: /Start Tabby in the background/ }) as HTMLInputElement).checked).toBe(false));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Start Tabby in the background/ }));
+    await waitFor(() => expect(patches()).toHaveLength(2));
+    expect(patches()[1].assistant_settings).toEqual({ default_cli: "claude" });
   });
 
   it("saves a SearXNG address and broadcasts the settings the backend returns", async () => {

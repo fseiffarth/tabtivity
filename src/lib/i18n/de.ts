@@ -12676,6 +12676,8 @@ export const dict: Dict = {
   "assistant.search.errKeyRequired": "Füge zuerst einen Ollama-API-Schlüssel ein.",
   "assistant.settings.help": "Mit welcher CLI und welchem Modell ein neuer Chat startet und wie lokale Modelle im Web suchen. Der Schalter für das Handy steht im Bereich Mobil.",
   "assistant.settings.off": "Schalte {assistant} oben ein, um diese Einstellungen zu nutzen.",
+  "assistant.settings.preload": "{assistant} im Hintergrund starten",
+  "assistant.settings.preloadHelp": "Einige Sekunden nach dem Öffnen des Fensters startet dein gespeicherter {assistant}-Chat im Hintergrund, sodass {assistant} sofort an der Eingabe öffnet. Das hält die CLI dieses Chats am Laufen und belegt den Speicher eines CLI-Prozesses. Chats mit einem lokalen Modell werden nicht vorab gestartet.",
   "assistant.settings.defaultCli": "Standard-CLI",
   "assistant.settings.defaultCliHelp": "Im Formular „Neuer Chat“ vorausgewählt. Ein Chat behält die CLI, mit der er gestartet wurde.",
   "assistant.settings.defaultModel": "Standardmodell",

@@ -140,7 +140,7 @@ const SEARCH_INDEX: Record<NavEntry, SearchPage> = {
   rootConsole: {
     labels: ["settings.rootMcp", "settings.rootMcpLocalOnly", "settings.rootMcpMail", "settings.rootMcpMailLocalOnly", "settings.rootMcpMailLocalRead", "rootReview.setting", "mcpSecurity.title"],
   },
-  assistant: { labels: ["settings.assistantSwitch", "assistant.settings.defaultCli", "assistant.settings.defaultModel", "assistant.settings.search", "assistant.search.kind"] },
+  assistant: { labels: ["settings.assistantSwitch", "assistant.settings.preload", "assistant.settings.defaultCli", "assistant.settings.defaultModel", "assistant.settings.search", "assistant.search.kind"] },
   voice: {
     aliases: "settings.searchAlias.voice",
     labels: ["settings.voice.pause", "settings.voice.model", "settings.voice.lang", "settings.voice.detectLangs", "settings.voice.rate", "settings.voice.natural", "settings.voice.headset", "settings.voice.gpu", "settings.voice.device"],

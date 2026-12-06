@@ -74,7 +74,8 @@ vi.mock("../../lib/installCommand", async (orig) => ({
 
 import { ASSISTANT_SCOPE } from "../../lib/assistant";
 import { AssistantView } from "../../components/assistant/AssistantView";
-import { _resetAssistantOptionsCacheForTest, useAssistantOptions } from "../../components/assistant/useAssistantOptions";
+import { useAssistantOptions } from "../../components/assistant/useAssistantOptions";
+import { _resetAssistantOptionsCacheForTest } from "../../lib/assistant";
 import { CenterPanel } from "../../components/layout/CenterPanel";
 import { _resetSyncBaseForTest, useTabsStore, type SavedTabEntry } from "../../stores/tabs";
 import { assistantTabs } from "../../stores/assistantScope";

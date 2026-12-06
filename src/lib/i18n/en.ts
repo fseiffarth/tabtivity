@@ -12767,6 +12767,8 @@ export const enSource = {
   "assistant.search.errKeyRequired": "Paste an Ollama API key first.",
   "assistant.settings.help": "Which CLI and model a new chat starts with, and how local models search the web. The switch for the phone is in the Mobile section.",
   "assistant.settings.off": "Turn on {assistant} above to use these settings.",
+  "assistant.settings.preload": "Start {assistant} in the background",
+  "assistant.settings.preloadHelp": "A few seconds after the window opens, your saved {assistant} chat starts in the background, so {assistant} opens at its prompt at once. It keeps that chat's CLI running and uses the memory of one CLI process. Chats on a local model are not started early.",
   "assistant.settings.defaultCli": "Default CLI",
   "assistant.settings.defaultCliHelp": "Preselected in the New chat form. A chat keeps the CLI it was started with.",
   "assistant.settings.defaultModel": "Default model",

@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   assistantErrorCode,
   assistantOptions,
+  cachedAssistantOptions,
+  cliBlock,
+  rememberAssistantOptions,
   type AssistantCliOption,
   type AssistantOptions,
 } from "../../lib/assistant";
@@ -14,26 +17,9 @@ import type { Settings } from "../../types";
  *  A sign-in or an Ollama start changes them; nothing else does. */
 const OPTIONS_POLL_MS = 15_000;
 
-/** The last good answer, shared by every surface (and the warm-up,
- *  `lib/assistantWarm`): a surface that mounts again starts from it and draws
- *  at once, the poll then re-reads as before. Module-level, so it lives as long
- *  as the window. */
-let cachedOptions: AssistantOptions | null = null;
-
-/** The last good `assistant_options` answer this window saw, if any. */
-export function cachedAssistantOptions(): AssistantOptions | null {
-  return cachedOptions;
-}
-
-/** Keep `next` as the last good answer (the hook's reads and the warm-up's). */
-export function rememberAssistantOptions(next: AssistantOptions): void {
-  cachedOptions = next;
-}
-
-/** Tests: forget the cached answer between cases. */
-export function _resetAssistantOptionsCacheForTest(): void {
-  cachedOptions = null;
-}
+// The block rule (and the options cache) live in `lib/assistant` (the warm-up,
+// `lib/assistantWarm`, uses them too); the view and its cards take it here.
+export { cliBlock, type CliBlock } from "../../lib/assistant";
 
 export interface AssistantOptionsHandle {
   /** The cached answer until the first read, `null` with none (a refusal
@@ -79,19 +65,6 @@ export function useAssistantOptions(active: boolean): AssistantOptionsHandle {
 
   usePoll(read, OPTIONS_POLL_MS, { enabled: active });
   return { options, error, refresh: read };
-}
-
-/** What stands between a CLI and a first chat, for the cards the overlay shows. */
-export type CliBlock = "notInstalled" | "signIn" | "ollamaDown" | "noModel" | null;
-
-export function cliBlock(cli: AssistantCliOption, options: AssistantOptions): CliBlock {
-  if (!cli.installed) return "notInstalled";
-  if (cli.local) {
-    if (!options.ollamaReachable) return "ollamaDown";
-    if (options.localModels.length === 0) return "noModel";
-    return null;
-  }
-  return cli.signedIn === false ? "signIn" : null;
 }
 
 /** The CLI a new chat preselects: the user's default if it is offered, else

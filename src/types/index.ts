@@ -261,6 +261,11 @@ export interface AssistantSettings {
   default_cli?: string;
   /** The model a new chat starts with. */
   default_model?: string;
+  /** Warm start (`lib/assistantWarm`): start the saved cloud-CLI chat in the
+   *  background once the window has settled. Absent is on; only `false` is
+   *  written. Frontend-only: the Rust struct keeps it in its flattened
+   *  `extra`, so it round-trips without a backend field. */
+  preload?: boolean;
   /** Where the web lane's `web_search` looks (plan decision 7). Unset: none. */
   search?: {
     /** `"searxng"` or `"ollama"`. */
