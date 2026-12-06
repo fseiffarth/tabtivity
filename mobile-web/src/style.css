@@ -234,12 +234,17 @@ button.agent-subagent-count:active { background:color-mix(in srgb, currentColor 
 .card.in-goal { border-color:#4fb3c0; }
 .card.in-plan.has-tab-color,.card.in-goal.has-tab-color { border-left-color:var(--tab-color); }
 /* The project screen's tab cards: the group surface in a rounded frame whose
-   edge plan/goal/focus retint; a tab colour is the 3px left edge (`.card`). */
-.project-screen .tab-card { border-color:var(--edge); border-radius:var(--r-md); background:var(--surface-group); box-shadow:none; }
+   edge plan/goal/focus retint. A tab colour is a 5px left stripe (an inset
+   shadow, so it follows the rounded corner) plus a wash of the colour over
+   the card, so it reads at a glance and not as a hairline. The drop line
+   comes after, so a dragged card shows it instead of the stripe. */
+.project-screen .tab-card { border-color:var(--edge); border-radius:var(--r-md); background:var(--surface-group); box-shadow:var(--stripe,none); }
 .project-screen .tab-card:focus-within { border-color:#8578ed; }
 .project-screen .tab-card.in-plan { border-color:#7b6ee0; }
 .project-screen .tab-card.in-goal { border-color:#4fb3c0; }
-.project-screen .tab-card.has-tab-color { border-left-color:var(--tab-color); }
+.project-screen .tab-card.has-tab-color { --stripe:inset 5px 0 0 var(--tab-color); border-left-color:var(--tab-color); background:color-mix(in srgb,var(--tab-color) 12%,var(--surface-group)); }
+.project-screen .tab-card.drop-before { box-shadow:inset 0 3px 0 0 #7c6cff; }
+.project-screen .tab-card.drop-after { box-shadow:inset 0 -3px 0 0 #7c6cff; }
 /* A wide screen stands cards two to a line, so a drop line is a side; Home's
    grouped project list stays one column. */
 @media (min-width:900px) {
@@ -2603,7 +2608,7 @@ ul.option-list:not(.files-list) > li:not(.option-list-group) { overflow:hidden; 
   .project-screen .tab-card { --ring:0 0 0 0 transparent; --stripe:0 0 0 0 transparent; border:0; border-radius:var(--r-card); background:#1a1d2b; box-shadow:var(--soft),var(--ring),var(--stripe); }
   .project-screen .tab-card.in-plan { --ring:inset 0 0 0 1.5px #7b6ee0; }
   .project-screen .tab-card.in-goal { --ring:inset 0 0 0 1.5px #4fb3c0; }
-  .project-screen .tab-card.has-tab-color { --stripe:inset 4px 0 0 var(--tab-color); }
+  .project-screen .tab-card.has-tab-color { --stripe:inset 5px 0 0 var(--tab-color); }
   .project-screen .tab-card.drop-before { box-shadow:inset 3px 0 0 0 #7c6cff; }
   .project-screen .tab-card.drop-after { box-shadow:inset -3px 0 0 0 #7c6cff; }
   .project-screen .tab-card-grip { border-radius:0 0 var(--r-card) 0; }
