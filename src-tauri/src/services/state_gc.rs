@@ -130,9 +130,9 @@ pub fn trim_webview_cache(data_root: &Path) {
 /// The brand migration's `webview-data` step copies this whole directory from
 /// the old identifier to the current one, so it is given on every OS (2442q):
 /// - **Windows:** Tauri forces WebView2's user data folder to
-///   `app_local_data_dir()` = `%LOCALAPPDATA%\<identifier>` (tauri 2.12
+///   `app_local_data_dir()` = `%LOCALAPPDATA%\<identifier>` (tauri 2.13
 ///   `manager/webview.rs`), where WebView2 keeps `EBWebView\`.
-/// - **macOS:** wry 0.57 uses `WKWebsiteDataStore.defaultDataStore` unless a
+/// - **macOS:** wry 0.58 uses `WKWebsiteDataStore.defaultDataStore` unless a
 ///   data store identifier is set (Tabtivity sets none), which keeps
 ///   localStorage and IndexedDB under `~/Library/WebKit/<bundle identifier>`
 ///   (`WebsiteData/`); the bundle identifier is the Tauri identifier.

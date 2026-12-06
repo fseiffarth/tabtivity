@@ -421,11 +421,18 @@ webviews whose capability grants nothing (`src-tauri/capabilities/browser.json`)
 Plugins are dialog, drag and notification only — no shell, fs, http, opener or
 updater plugin, no asset protocol, `withGlobalTauri` off. The desktop CSP also
 carries `object-src 'none'; base-uri 'none'; form-action 'none'` (gap 62, in the shipped config since
-2026-10-24; `script-src blob:` stays for the pdf.js worker). The patched
-`src-tauri/patches/tauri-runtime-wry` differs from upstream 2.12.1 only by the
-documented `TABTIVITY PATCH` hunks (diffed 2026-10-24; no change to
-`src-tauri/patches/`, the capabilities or `hardenPrototype.ts` through `b3abe5ba`,
-nor, with `tests/capability_scope.rs` and the CSP, through `4cf65018d`, 2026-11-19).
+2026-10-24; `script-src blob:` stays for the pdf.js worker). Since Tauri 2.13
+(2026-12-06) `tauri-runtime-wry` is upstream's again; the one vendored crate is
+`src-tauri/patches/drag`, upstream drag 2.1.1 plus the `TABTIVITY PATCH` lines of
+its merged, unreleased gtk 0.19 change (diffed 2026-12-06; the capabilities and
+`hardenPrototype.ts` unchanged through `4cf65018d`, 2026-11-19, with
+`tests/capability_scope.rs` and the CSP). 2.13's `core:default`, which
+`capabilities/default.json` grants, adds `core:path:allow-resolve-external-bin`
+and four `core:tray` commands; nothing is removed. The `.deb` (bundler 2.11)
+ships tauri's GStreamer plugin `libgsttauriasset.so`; the packaged app does not
+load it (that takes tauri's `protocol-asset` feature, which nothing enables),
+`tauri dev` puts it on `GST_PLUGIN_PATH` for the window it starts (accepted
+2026-12-06).
 The microphone is declared on macOS (`NSMicrophoneUsageDescription`, entitlement
 `device.audio-input`) for the Chat's native dictation, which runs in the Rust
 process (`services::voice`, cpal), not the webview. A browsed page is kept off it
