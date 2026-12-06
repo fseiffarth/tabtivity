@@ -80,6 +80,8 @@ vi.mock("../../stores/settings", async () => {
     return () => shared.store.listeners.delete(l);
   };
   return {
+    // The Lantern chrome (`useUiStyle`) reads the interface through this.
+    normalizeUiStyle: (style: unknown) => (style === "lantern" ? "lantern" : "classic"),
     useSettingsStore: Object.assign(
       (sel: (s: object) => unknown) =>
         React.useSyncExternalStore(subscribe, () => sel(state)),
