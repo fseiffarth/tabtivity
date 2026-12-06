@@ -245,6 +245,12 @@ button.agent-subagent-count:active { background:color-mix(in srgb, currentColor 
 .project-screen .tab-card.has-tab-color { --stripe:inset 5px 0 0 var(--tab-color); border-left-color:var(--tab-color); background:color-mix(in srgb,var(--tab-color) 12%,var(--surface-group)); }
 .project-screen .tab-card.drop-before { box-shadow:inset 0 3px 0 0 #7c6cff; }
 .project-screen .tab-card.drop-after { box-shadow:inset 0 -3px 0 0 #7c6cff; }
+/* The desktop tab's age bar (`TabCardAgeBar`, src/lib/agents/tabAge.ts): a
+   2px hairline inset along the card's bottom edge, clear of a coloured card's
+   stripe — a faint track and a fill whose length is how recently the tab was
+   used on the desktop. The desktop strip's bar in this surface's tones: one
+   neutral colour, length the only reading, static. */
+.tab-card-age { position:absolute; left:var(--sp-3); right:var(--sp-3); bottom:3px; height:2px; border-radius:1px; pointer-events:none; background:linear-gradient(to right, color-mix(in srgb,var(--ink-muted) 60%,transparent) 0 calc(var(--tab-age,1) * 100%), color-mix(in srgb,var(--ink-muted) 16%,transparent) 0); }
 /* A wide screen stands cards two to a line, so a drop line is a side; Home's
    grouped project list stays one column. */
 @media (min-width:900px) {

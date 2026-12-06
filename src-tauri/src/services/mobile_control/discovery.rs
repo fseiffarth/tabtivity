@@ -187,6 +187,21 @@ struct SavedTab {
     auto_label: Option<Value>,
     #[serde(default)]
     task_name: Option<Value>,
+    /// When the agent tab was last used (`TabEntry.lastUsedAt`, epoch ms,
+    /// moved in 10-minute steps): what the phone's age bar is drawn from.
+    /// Loose, so an odd shape never drops the file ([`saved_last_used_at`]).
+    #[serde(default)]
+    last_used_at: Option<Value>,
+}
+
+/// A saved last-use mark the phone may be shown: a positive whole number of
+/// milliseconds, else nothing (the bar is then not drawn, never drawn as old).
+fn saved_last_used_at(tab: &SavedTab) -> Option<u64> {
+    let value = tab.last_used_at.as_ref()?;
+    value
+        .as_u64()
+        .or_else(|| value.as_f64().filter(|at| at.is_finite() && *at >= 1.0).map(|at| at as u64))
+        .filter(|at| *at > 0)
 }
 
 /// The name the phone shows for a tab: the name its first prompt gave an
@@ -434,6 +449,12 @@ pub struct PublicTab {
     pub available: bool,
     pub viewer_busy: bool,
     pub last_activity: Option<u64>,
+    /// Desktop wall clock (ms) of when the agent tab was last used — shown,
+    /// typed into, a turn worked — as its saved layout records it
+    /// (`TabEntry.lastUsedAt`). The phone's tab card draws the desktop tab's
+    /// age bar from it. Absent for a shell tab and a tab with no mark.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_used_at: Option<u64>,
     /// The tab's user-set colour as a palette id, absent when it has none. The
     /// phone resolves the id to the same hex the desktop does, so a tab reads
     /// as one colour on both surfaces; an id this build does not know is
@@ -2197,6 +2218,7 @@ pub(super) fn fixture_scope(tab_id: &str, tmux_name: &str, devices: Option<Vec<S
         available: true,
         viewer_busy: false,
         last_activity: None,
+        last_used_at: None,
         color: None,
         sign_in: false,
         cloud: false,
@@ -2480,6 +2502,7 @@ fn resolve_scope(
             available,
             viewer_busy: false,
             last_activity: live_row.map(|r| r.activity),
+            last_used_at: if agent { saved_last_used_at(&tab) } else { None },
             color: tab
                 .color
                 .as_deref()

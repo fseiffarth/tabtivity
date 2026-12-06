@@ -74,6 +74,7 @@ import {
 } from "./TabLocalityBadges";
 import { texPdfPartner, useTexPdfCandidates } from "../../lib/viewers/tex/texPdfLink";
 import { TabPhoneMark } from "../mobile/PhoneHereMark";
+import { TabAgeBar } from "./TabAgeBar";
 import {
   startCursorPoll,
   desktopCursor,
@@ -350,6 +351,7 @@ const TabItem = memo(function TabItem({
       ) : (
         <TabStatusMark stateClass={stateClass} slots={statusMarkSlots(tab.kind)} />
       )}
+      <TabAgeBar tab={tab} />
       {editing ? (
         <input
           className="tab-label-edit"

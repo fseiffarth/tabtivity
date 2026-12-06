@@ -7376,6 +7376,8 @@ export const dict: Dict = {
   "tabHoverCard.resumesOnRelaunch": "la conversación se retoma al reiniciar",
   "tabHoverCard.droppedOnRelaunch": "la conversación se descarta al reiniciar",
   "tabHoverCard.activityLabel": "actividad",
+  "tabHoverCard.lastUsedLabel": "último uso",
+  "tabAge.lastUsed": "Último uso {when}",
   "tabHoverCard.restartLabel": "reinicio",
   "tabHoverCard.taskLabel": "tarea",
   "tabHoverCard.modelLabel": "modelo",

@@ -7533,6 +7533,8 @@ export const enSource = {
   "tabHoverCard.resumesOnRelaunch": "conversation resumes on relaunch",
   "tabHoverCard.droppedOnRelaunch": "conversation is dropped on relaunch",
   "tabHoverCard.activityLabel": "activity",
+  "tabHoverCard.lastUsedLabel": "last used",
+  "tabAge.lastUsed": "Last used {when}",
   "tabHoverCard.restartLabel": "restart",
   "tabHoverCard.taskLabel": "task",
   "tabHoverCard.modelLabel": "model",

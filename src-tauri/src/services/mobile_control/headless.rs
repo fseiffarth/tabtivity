@@ -2274,6 +2274,7 @@ mod tests {
                 available: false,
                 viewer_busy: false,
                 last_activity: None,
+                last_used_at: None,
                 color: None,
                 sign_in: false,
                 cloud: false,

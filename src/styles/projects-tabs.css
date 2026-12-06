@@ -1920,6 +1920,39 @@
   opacity: 0.7;
 }
 
+/* An agent tab's age bar (`TabAgeBar`, `lib/agents/tabAge`): a 2px hairline
+   across the label room just above the bottom rule, a faint track with a
+   fill whose length is how recently the tab was used — the whole track
+   within the hour, down to a stub at a week. It sits in the gap between the
+   label and the 3px active / colour rule, so the rule keeps its meaning and
+   the bar never touches it. One neutral tone (the theme foreground, thinned):
+   length is the only reading, no colours to learn. Static: nothing animates,
+   the fill moves at most once a minute. The tab becomes its containing block
+   only when it carries a bar; a status ring already makes it one. */
+.tab:has(> .tab-age-bar) {
+  position: relative;
+}
+.tab-age-bar {
+  position: absolute;
+  left: var(--space-3);
+  right: var(--space-3);
+  bottom: 2px;
+  height: 2px;
+  border-radius: 1px;
+  pointer-events: none;
+  --tab-age-fill: color-mix(in srgb, var(--text-primary) 30%, transparent);
+  --tab-age-track: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  background: linear-gradient(
+    to right,
+    var(--tab-age-fill) 0 calc(var(--tab-age, 1) * 100%),
+    var(--tab-age-track) 0
+  );
+}
+.tab:hover > .tab-age-bar,
+.tab.active > .tab-age-bar {
+  --tab-age-fill: color-mix(in srgb, var(--text-primary) 50%, transparent);
+}
+
 /* A stopped agent tab (docs/done/agent_tab_stop_plan.md): its process was ended to
    free memory and it resumes when shown. The label dims further and a small
    pause mark, two static bars, sits before it. Static: nothing animates. */

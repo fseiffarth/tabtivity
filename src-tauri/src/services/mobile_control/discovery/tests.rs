@@ -876,6 +876,7 @@ fn agent_label_names_the_cli_not_the_tab() {
         assistant: None,
         auto_label: None,
         task_name: None,
+        last_used_at: None,
     };
     assert_eq!(agent_label_of(&tab("release review", "claude")), "Claude");
     assert_eq!(agent_label_of(&tab("Codex", "codex")), "Codex");
@@ -2634,6 +2635,24 @@ fn public_label_is_the_task_name_until_renamed() {
     assert_eq!(public_label_of(&unnamed), "Claude");
     let odd = tab(serde_json::json!({ "label": "Claude", "cmd": "claude", "cwd": "", "kind": "agent", "autoLabel": "Claude", "taskName": 5 }));
     assert_eq!(public_label_of(&odd), "Claude");
+}
+
+/// The phone's age bar reads the saved last-use mark: a positive number of
+/// ms, whole or not; any other shape is no mark (and never drops the file).
+#[test]
+fn saved_last_used_at_takes_only_a_positive_number() {
+    let tab = |at: serde_json::Value| -> SavedTab {
+        serde_json::from_value(serde_json::json!({
+            "label": "Claude", "cmd": "claude", "cwd": "", "kind": "agent", "lastUsedAt": at,
+        }))
+        .expect("saved tab")
+    };
+    assert_eq!(saved_last_used_at(&tab(serde_json::json!(1_765_000_000_000_u64))), Some(1_765_000_000_000));
+    assert_eq!(saved_last_used_at(&tab(serde_json::json!(1_765_000_000_000.5))), Some(1_765_000_000_000));
+    assert_eq!(saved_last_used_at(&tab(serde_json::json!(0))), None);
+    assert_eq!(saved_last_used_at(&tab(serde_json::json!(-5))), None);
+    assert_eq!(saved_last_used_at(&tab(serde_json::json!("soon"))), None);
+    assert_eq!(saved_last_used_at(&tab(serde_json::Value::Null)), None);
 }
 
 /// A catalog load asks tmux always, and the session host whenever it may
