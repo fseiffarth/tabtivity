@@ -110,6 +110,9 @@ describe("limitNoticeReset across the wrapped CLIs", () => {
     { cli: "opencode chatgpt", screen: ["ChatGPT usage limit reached. Check ChatGPT Settings → Usage for details."], at: null },
     // Antigravity 1.5.22 binary and changelog: `You have exhausted your quota on this model.`
     { cli: "antigravity", screen: ["You have exhausted your quota on this model."], at: null },
+    // Antigravity 1.5.25 binary and changelog: the rolling 5-hour window, no longer retried as transient.
+    { cli: "antigravity 5-hour", screen: ["5-hour usage limit reached"], at: null },
+    { cli: "antigravity 5-hour third-party", screen: ["5-hour third-party usage limit reached"], at: null },
     // Gemini CLI transcript (src-tauri google_chat.rs test): `You have exhausted your capacity on this model.`
     { cli: "gemini", screen: ["You have exhausted your capacity on this model."], at: null },
   ];

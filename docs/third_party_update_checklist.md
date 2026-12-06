@@ -2115,9 +2115,34 @@ nonce, the context percentage, the scratch folder's name, and `/model` listing
 list, read as drawn). Not run: the `--paid` TUI scenarios, a real tab, Windows,
 macOS.
 
+**2026.12.04-3564be9 (2026-12-06, Linux), beside 2026.12.02-8b70b6c.** Fetched
+from `downloads.cursor.com/lab/2026.12.04-3564be9/linux/x64/` (the URL
+`cursor.com/install` names), still a Cursor build (`Cursor Agent`, the same Grok
+Build tip). No changelog entry (cursor.com's newest is 2026-11-06). `--help` and
+every subcommand's help identical (only `--version` moves). The installer was
+rewritten terse (plain `Installing Cursor CLI <build>...`, errors to stderr), but
+its download line still carries the marker (`agent_latest` reads it first), it
+still links `agent` and `cursor-agent` to `versions/<build>/cursor-agent`, and
+still ends a `grok-switch.json` record with a bare `cursor-agent --version`.
+**Grok guard re-checked**: `backgroundGrokSwitchFailed` (`7000.index.js`) is still
+behind `!disableAutoUpdate`, the flag still hidden; the hook event names and the
+store's key strings are the same in the bundle. Four billed Auto turns:
+`hooks.py` 8/9 at load 25-40 — the miss was tab A's `--resume <id>` frame, read
+empty at 8 s; relaunched free it shows its own prompt only, with no new chat
+folder and no `sessionStart` (`hooks.py` now waits for the resumed box). One
+turn did a Write and a StrReplace, then a prompt after `--resume <id>` went into
+the same chat (no new folder): the store is unchanged (`blobs`/`meta`, the same
+`meta` keys, `success` with `diffString`, `before`/`afterFullFileContent`), and
+`reads_a_real_cursor_store` lists both prompts, answers and the add/edit changes.
+`reset.py` prints exactly what 8b70b6c printed. Free TUI round and frame
+replay: everything reads the same but the login nonce and `/model`'s `GPT-6.2
+Sol` level (`272K High`, was `Medium`: the account's list, read as drawn). Not
+run: the `--paid` TUI scenarios, a question-tool prompt (the bundle's
+`AskQuestion` strings unchanged), a real tab, Windows, macOS.
+
 ### TUI screens
 
-Cursor (`cursor-agent`), verified 2026.12.02-8b70b6c (first 2026.11.22-e9042b2).
+Cursor (`cursor-agent`), verified 2026.12.04-3564be9 (first 2026.11.22-e9042b2).
 **Verify**: `python3 scripts/verify-cli/cursor/tui_round.py <label> <bin> [--paid]`, then
 `VERIFY_CLI=cursor VERIFY_AGENT=cursor-agent VERIFY_NEW=<label> node_modules/.bin/vitest run --config scripts/verify-cli/parsers/vitest.config.mts`
 and `npx vitest run src/__tests__/mobile/CursorAgentLive.test.ts`.
@@ -2920,6 +2945,33 @@ bundle unchanged. Not exercised: `session.http.request` answering a request,
 session jump by id, a real provider.
 [OpenCode release notes](https://github.com/anomalyco/opencode/releases/tag/v2.4.4)
 
+**2.4.5** (2026-12-06, Linux, local stub, npm `@opencode/cli-linux-x64` beside
+2.4.4, at load 15–50 from other sessions). No code change needed. `round.sh`
+gives the same PASS verdicts on both versions, and the session plugin's events
+match 2.4.4's apart from the startup order. The plugin reads none of those
+startup events. The store reader reads 18 entries, the subagent and two
+changes; `remote_store.py` passes 12 of 12 snapshots; Tabby is offered the same
+three tools and `bash`, `shell` and `subagent` are refused as before.
+`chat_send.py`, `queue.py` and `takeback.py` (full and mini) print the same on
+both. The take-back still asks `esc again`, and the Chat's second Esc stops
+the turn. Only `--help` changed: `-p` is now short for `--prompt` in `opencode`
+and `mini`. Tabtivity never passes either flag. Replaying the frames against
+the 2.4.4 captures gives 70 the same; the others differ in the free-model
+catalog (fetched upstream), the mini palette's raw text, and two exit frames.
+In those, 2.4.5 exits sooner after the probe's two Ctrl+C presses, with code
+130, not 0. Tabtivity never reads a tab's exit code. Under load, `resume.py`
+(it waits a fixed 7 s), the start of `queue.py` mini and the baseline's
+`hooks.py` question step flaked on both versions; each passed when run again
+alone. Changelog items checked: an empty shell result now reads `(no output,
+exit code 0)`, which Tabtivity does not read; the shell tool's `PATH` gains the
+directory of the ripgrep it found (appended last, here `/usr/bin`). Not
+exercised: the MCP reconnect and saved-tool-list changes (the reattach's `503`
+is now retried; a lane never answers `404`/`410`), `run` without `-m` taking
+the last session's model (the warm-up passes none), `@file#7`, a
+`~/.config/opencode/.opencode` folder now loading, math rendering, a real
+provider.
+[OpenCode release notes](https://github.com/anomalyco/opencode/releases/tag/v2.4.5)
+
 Since 2026-10-22 (the user's call) install, Update and the remote bootstrap
 run `opencode.ai/v2/install` (Windows: `npm uninstall -g opencode-ai && npm
 install -g @opencode/cli`, as both link `opencode`), and the update check
@@ -3413,6 +3465,34 @@ the background; `default`/`accept-edits`/`auto` now ask before touching
 `.env`, `.git` and `~/.gemini`. Not reached: a Google sign-in, the window, the
 phone.
 [Antigravity release notes](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.24)
+
+**1.5.25 (2026-12-06, Linux).** The updater manifest's tarball (sha512
+checked), read-only; sha512 unchanged after `round.sh`, `rewind.py` and the new
+`limit.py`, beside the 1.5.24 captures (`rewind.py` and `limit.py` rerun on
+1.5.24 the same afternoon). `--help` differs only in `remote-control`'s
+description; subcommand help identical. `round.sh` the same with ids masked
+but for timing on a machine at load 50: the shell-tool `agy -p`'s hook events
+landing in the next step's read, the subagent's `SessionStart` back (as in
+1.5.22–1.5.23; 1.5.24's run lacked it) and no parent `Stop` with
+`fullyIdle: false` this time — every subagent event carries an empty
+`lastUserInput`, so the session hook skips them, and the turn record ends
+`done`. Hook payload keys identical per event. Frame replay: 96 the same; the
+sign-in frames differ only in the PKCE challenge and `state`. `rewind.py` the
+same. `limit.py`: a plain 429 is retried nine times on both, then printed as
+`⚠ agent executor error: … Error 429, Message: …`, which `limitHandoff.ts` does
+not read (an old gap; an `ErrorInfo` `QUOTA_EXHAUSTED` stops the retries but
+prints the same shape). Left unread on purpose (decided 2026-12-06): a plain
+429 is also a short rate limit, and a false limit dialog is worse than none.
+Read a quota line only once a real account at its limit shows its wording. The binary gains `5-hour usage limit reached` and `5-hour
+third-party usage limit reached` (the changelog: no longer retried as transient);
+`limitHandoff.ts` now reads both at a line's start, how the CLI words them
+unseen. `AGY_CLI_DISABLE_AUTO_UPDATE`, `ANTIGRAVITY_AGENT` and `You have
+exhausted your quota` still in the binary. Changelog items near what Tabtivity
+reads, not exercised: `CLI_GRAPHICS` renamed `AGY_CLI_GRAPHICS` (Tabtivity sets
+neither), user `PreToolUse` hooks fail open (Tabtivity registers none for agy),
+`/theme` live preview. Not reached: a Google sign-in, a real limit, the window,
+the phone.
+[Antigravity release notes](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.25)
 
 `--version` alone updated nothing, which the daily probe relies on: a writable
 1.4.5 stayed 1.4.5 for 90 s after one, in an empty home and a configured one

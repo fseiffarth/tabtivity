@@ -29,8 +29,10 @@ two-line prompt sent with the Chat's own writes (Ctrl+A Ctrl+K, one bracketed
 paste, Enter).
 
 A home remembers the folders it trusted: the `trust` scenario shows its page
-only in a label not run before (`--only trust` first, then the rest, which need
-the folder trusted).
+only in a label not run before, and it runs before the rest, which need the
+folder trusted. Run the free screens once per label: a second run (even after
+`--only trust`) redraws `trust/` as the idle box. To draw the page again, move
+`<label>/h-main` and `<label>/trust` aside and run `--only trust`.
 
 What each frame has to read as is `src/__tests__/mobile/CursorAgentLive.test.ts`
 (frames in `src/__tests__/fixtures/cursorFrames.ts`).
