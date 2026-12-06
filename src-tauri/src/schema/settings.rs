@@ -1735,7 +1735,7 @@ mod tests {
         assert_eq!(back["ui_style"], "lantern");
         assert_eq!(back["lantern_calm"], true);
         // Through `extra` before this field existed: no duplicate key now.
-        assert!(set.extra.get("ui_style").is_none());
+        assert!(!set.extra.contains_key("ui_style"));
     }
 
     /// A settings file from before **Apply marks directly** parses with the
