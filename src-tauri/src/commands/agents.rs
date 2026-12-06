@@ -934,7 +934,7 @@ fn npm_uninstall_command(
     tmp: Option<&InstallTmp>,
 ) -> Result<std::process::Command, String> {
     #[cfg(windows)]
-    let mut c = {
+    let c = {
         use std::os::windows::process::CommandExt;
         let mut c = crate::paths::command_no_window("cmd");
         c.raw_arg(format!("/D /C npm uninstall -g {pkg} 2>&1"));

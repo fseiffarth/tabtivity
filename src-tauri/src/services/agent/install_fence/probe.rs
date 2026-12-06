@@ -20,6 +20,7 @@
 //! answers an error that starts with [`PROBE_REFUSAL`], never an unfenced run.
 //! Windows has no fence and passes the command through.
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -90,6 +91,7 @@ impl ProbeRun {
 }
 
 /// The refusal when there is no fence, as a pure function of what is known.
+#[cfg(any(not(windows), test))]
 pub fn refusal_for(tool: &str, install_cmd: Option<&str>, macos: bool) -> String {
     let how = match (macos, install_cmd) {
         (true, _) => String::new(),
