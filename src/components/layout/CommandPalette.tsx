@@ -42,6 +42,7 @@ import { UntestedTag } from "../common/UntestedTag";
 import { BoxSwatch } from "../common/icons/Icon";
 import { useQuickCreateBox } from "../projects/useQuickCreateBox";
 import { searchSettings, type NavEntry } from "./settingsIndex";
+import type { Settings } from "../../types";
 import { FILE_FILTER, OPEN_PALETTE_EVENT, TAB_FILTER } from "../../lib/shortcuts/paletteEvent";
 
 export { OPEN_PALETTE_EVENT };
@@ -57,6 +58,12 @@ const ACTION_GROUPS = new Set(["navigation", "tabs", "newTab", "view"]);
 /** The numbered agent chords are the + menu's slots: their label is a number,
  *  which says nothing here. The palette opening itself says less. */
 const HIDDEN_ACTIONS = /^agentTab[2-9]$|^commandPalette$/;
+
+/** An action whose feature is switched off right now: its key passes on
+ *  (`useSteering`), so a row would do nothing. */
+function actionOff(action: ShortcutAction, settings: Settings | null): boolean {
+  return action === "openAssistant" && !experimentalEnabled(settings, "assistant");
+}
 
 export interface LocalPaletteTabs {
   tabs: readonly TabEntry[];
@@ -385,7 +392,13 @@ export function CommandPalette({ local }: { local?: LocalPaletteTabs }) {
     take(actionsHead, boxActions);
     take(
       actionsHead,
-      SHORTCUT_DEFS.filter((def) => ACTION_GROUPS.has(def.group) && !def.context && !HIDDEN_ACTIONS.test(def.action)).map(
+      SHORTCUT_DEFS.filter(
+        (def) =>
+          ACTION_GROUPS.has(def.group) &&
+          !def.context &&
+          !HIDDEN_ACTIONS.test(def.action) &&
+          !actionOff(def.action, useSettingsStore.getState().settings),
+      ).map(
         (def) => actionRow(def.action, t(def.labelKey), overrides),
       ),
     );

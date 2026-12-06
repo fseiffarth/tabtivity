@@ -81,6 +81,7 @@ export type ShortcutAction =
   | "quickOpen"
   | "rootConsole"
   | "projectShell"
+  | "openAssistant"
   | "newShellTab"
   | "newMonitorTab"
   | AgentTabAction
@@ -389,6 +390,18 @@ export const SHORTCUT_DEFS: ShortcutDef[] = [
     group: "navigation",
     default: { key: "s", ctrl: true, shift: true },
     untested: "shortcut.projectShell",
+  },
+  // Tabby (`components/assistant/AssistantView`): toggles the side panel on
+  // its view, like the edge-rail icon (`AppShell` answers
+  // `app:toggle-assistant`). Same capture-phase handler, from a focused
+  // terminal too. Ctrl+Shift+Y is no terminal chord (readline's yank is plain
+  // Ctrl+Y) and no default elsewhere (`editorRedo` is plain Ctrl+Y).
+  {
+    action: "openAssistant",
+    labelKey: "shortcut.openAssistant",
+    group: "navigation",
+    default: { key: "y", ctrl: true, shift: true },
+    untested: "shortcut.openAssistant",
   },
   // New tabs in the focused pane of the main window, taken focus and all
   // (`lib/shortcuts/newTabChord`): the + menu's Shell and System Monitor rows,

@@ -12102,6 +12102,7 @@ export const dict: Dict = {
   "shortcut.steeringMode": "{app}-Navigation aktivieren",
   "shortcut.rootConsole": "Root-Konsole öffnen / schließen",
   "shortcut.projectShell": "Shell im Projektverzeichnis in der Root-Konsole öffnen",
+  "shortcut.openAssistant": "{assistant} öffnen / schließen",
   "shortcut.newShellTab": "Shell im fokussierten Fenster öffnen",
   "shortcut.newMonitorTab": "Systemmonitor im fokussierten Fenster öffnen",
   "shortcut.agentTab1": "Standard-Agent im fokussierten Fenster öffnen",

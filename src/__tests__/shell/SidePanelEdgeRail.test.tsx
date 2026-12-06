@@ -137,7 +137,7 @@ vi.mock("../../hooks/useKeyboard", () => ({
 }));
 
 import { AppShell } from "../../components/layout/AppShell";
-import { showAssistant, useAssistantViewStore } from "../../stores/assistantView";
+import { showAssistant, toggleAssistant, useAssistantViewStore } from "../../stores/assistantView";
 import { useHpcJobsStore } from "../../stores/remote/hpc/hpcJobs";
 
 async function mount() {
@@ -279,6 +279,26 @@ describe("side panel rail — docked (default)", () => {
     await mount();
     await act(async () => showAssistant("saved-chat"));
     expect(useAssistantViewStore.getState().selectedKey).toBe("saved-chat");
+    expect(shared.store.settings.side_panel_view).toBe("assistant");
+    expect(screen.getByTestId("side-panel")).toBeTruthy();
+  });
+
+  it("the Open Tabby chord toggles like Tabby's icon: open on its view, then closed", async () => {
+    reset({ assistant: true, experimental_explicit: true });
+    await mount();
+    await act(async () => toggleAssistant());
+    expect(shared.store.settings.side_panel_view).toBe("assistant");
+    expect(screen.getByTestId("side-panel")).toBeTruthy();
+    await act(async () => toggleAssistant());
+    expect(screen.queryByTestId("side-panel")).toBeNull();
+    expect(shared.store.settings.side_panel_open).toBe(false);
+  });
+
+  it("the chord on another view switches to Tabby instead of closing", async () => {
+    reset({ assistant: true, experimental_explicit: true });
+    await mount();
+    await click("Show the Git panel");
+    await act(async () => toggleAssistant());
     expect(shared.store.settings.side_panel_view).toBe("assistant");
     expect(screen.getByTestId("side-panel")).toBeTruthy();
   });

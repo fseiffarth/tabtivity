@@ -12370,6 +12370,7 @@ export const enSource = {
   "shortcut.steeringMode": "Enter {app} navigation",
   "shortcut.rootConsole": "Open / close the root console",
   "shortcut.projectShell": "Open a shell at the project root in the root console",
+  "shortcut.openAssistant": "Open / close {assistant}",
   "shortcut.newShellTab": "Open a shell in the focused pane",
   "shortcut.newMonitorTab": "Open System Monitor in the focused pane",
   "shortcut.agentTab1": "Open the default agent in the focused pane",

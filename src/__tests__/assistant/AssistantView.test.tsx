@@ -57,12 +57,13 @@ vi.mock("@tauri-apps/api/window", () => ({
   disconnect() {}
 };
 
-type PaneProps = { tab: { key: string }; scope: string; visible: boolean; attachOnly?: boolean; readerAlways?: boolean };
+type PaneProps = { tab: { key: string }; scope: string; visible: boolean; focused?: boolean; attachOnly?: boolean; readerAlways?: boolean };
 vi.mock("../../components/tabs/TabPane", () => ({
   TabPane: (props: PaneProps) => (
     <div
       data-testid={`pane-${props.attachOnly ? "attach" : "own"}-${props.tab.key}`}
       data-reader-always={String(!!props.readerAlways)}
+      data-focused={String(!!props.focused)}
     />
   ),
 }));
@@ -76,6 +77,7 @@ import { ASSISTANT_SCOPE } from "../../lib/assistant";
 import { AssistantView } from "../../components/assistant/AssistantView";
 import { useAssistantOptions } from "../../components/assistant/useAssistantOptions";
 import { _resetAssistantOptionsCacheForTest } from "../../lib/assistant";
+import { defaultWarmDeps, warmAssistant } from "../../lib/assistantWarm";
 import { CenterPanel } from "../../components/layout/CenterPanel";
 import { _resetSyncBaseForTest, useTabsStore, type SavedTabEntry } from "../../stores/tabs";
 import { assistantTabs } from "../../stores/assistantScope";
@@ -407,5 +409,49 @@ describe("instant redraw", () => {
     expect(screen.getAllByText("Loading…").length).toBeGreaterThan(0);
     await act(async () => {});
     await act(async () => {});
+  });
+});
+
+describe("typing at once", () => {
+  beforeEach(() => {
+    // Settings loaded (the warm-up's gate), and a signed-in Codex, so the
+    // newest chat ("b") is the one warmed.
+    useSettingsStore.setState({ loaded: true });
+    const signedIn = baseOptions();
+    (signedIn.clis[1] as Record<string, unknown>).signedIn = true;
+    options = signedIn;
+  });
+
+  it("opening the view on a warmed chat hands it the keyboard", async () => {
+    render(<CenterPanel />);
+    await act(async () => {
+      expect(await warmAssistant({ ...defaultWarmDeps, spawned: () => Promise.resolve() })).toBe("started");
+    });
+    const newest = assistantTabs().find((t) => t.id === "b")!;
+    await show();
+    expect(attached()[0].getAttribute("data-testid")).toBe(`pane-attach-${newest.key}`);
+    expect(attached()[0].getAttribute("data-focused")).toBe("true");
+  });
+
+  it("not while the root console is up", async () => {
+    useRootOverlayStore.setState({ open: true });
+    await show();
+    expect(attached()[0].getAttribute("data-focused")).toBe("false");
+  });
+
+  it("the warm-up starts the chat's own pane, draws no view and leaves focus where it was", async () => {
+    render(<CenterPanel />);
+    const box = document.createElement("input");
+    document.body.appendChild(box);
+    box.focus();
+    await act(async () => {
+      expect(await warmAssistant({ ...defaultWarmDeps, spawned: () => Promise.resolve() })).toBe("started");
+    });
+    const newest = assistantTabs().find((t) => t.id === "b")!;
+    expect(own(newest.key)).not.toBeNull();
+    expect(own(newest.key)?.getAttribute("data-focused")).toBe("false");
+    expect(attached()).toHaveLength(0);
+    expect(document.activeElement).toBe(box);
+    box.remove();
   });
 });

@@ -122,6 +122,7 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | rootConsole | MCP session access | tabtivity://settings/rootConsole/mcpSecurity.title |
 | assistant | Tabby, the chat assistant | tabtivity://settings/assistant |
 | assistant | Use Tabby | tabtivity://settings/assistant/settings.assistantSwitch |
+| assistant | Start Tabby in the background | tabtivity://settings/assistant/assistant.settings.preload |
 | assistant | Default CLI | tabtivity://settings/assistant/assistant.settings.defaultCli |
 | assistant | Default model | tabtivity://settings/assistant/assistant.settings.defaultModel |
 | assistant | Web search | tabtivity://settings/assistant/assistant.settings.search |

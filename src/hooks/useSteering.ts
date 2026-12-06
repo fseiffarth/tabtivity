@@ -33,6 +33,8 @@ import { usePopoutViewStore, type PopoutSteeringStatus } from "../stores/popoutV
 import { reopenClosedAgentTab } from "../stores/agents/closedAgentTabs";
 import { useProjectsStore } from "../stores/projects";
 import { useSettingsStore } from "../stores/settings";
+import { showAssistant, toggleAssistant } from "../stores/assistantView";
+import { experimentalEnabled } from "../lib/experimental";
 import {
   leaveSliceOnLanding,
   projectStations,
@@ -1703,6 +1705,25 @@ export function useSteering({ surface, onTogglePanels, onSidePanel }: SteeringOp
       if (!popout && !modalUp && chordMatches(resolveChord("projectShell", overrides), e)) {
         swallow();
         openProjectShellInRootConsole();
+        return;
+      }
+      // Tabby in the side panel, toggled like its rail icon. Over the root
+      // console it closes the console and shows Tabby (a toggle could close a
+      // panel the console hid). With the experiment off the key passes on.
+      if (
+        !popout &&
+        !modalUp &&
+        chordMatches(resolveChord("openAssistant", overrides), e) &&
+        experimentalEnabled(useSettingsStore.getState().settings, "assistant")
+      ) {
+        swallow();
+        const overlay = useRootOverlayStore.getState();
+        if (overlay.open) {
+          overlay.close();
+          showAssistant();
+        } else {
+          toggleAssistant();
+        }
         return;
       }
       // The tab search (the palette on `@`), from a focused terminal too and
