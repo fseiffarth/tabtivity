@@ -76,11 +76,11 @@ vi.mock("../../lib/installCommand", async (orig) => ({
 import { ASSISTANT_SCOPE } from "../../lib/assistant";
 import { AssistantView } from "../../components/assistant/AssistantView";
 import { useAssistantOptions } from "../../components/assistant/useAssistantOptions";
-import { _resetAssistantOptionsCacheForTest } from "../../lib/assistant";
+import { _resetAssistantOptionsCacheForTest, rememberAssistantOptions, type AssistantOptions } from "../../lib/assistant";
 import { defaultWarmDeps, warmAssistant } from "../../lib/assistantWarm";
 import { CenterPanel } from "../../components/layout/CenterPanel";
 import { _resetSyncBaseForTest, useTabsStore, type SavedTabEntry } from "../../stores/tabs";
-import { assistantTabs } from "../../stores/assistantScope";
+import { assistantTabs, ensureAssistantScopeHydrated } from "../../stores/assistantScope";
 import { useAssistantViewStore } from "../../stores/assistantView";
 import { useOverlayAgentStore } from "../../stores/overlayAgent";
 import { useProjectsStore } from "../../stores/projects";
@@ -286,6 +286,22 @@ describe("with no chat", () => {
     });
     await show();
     await waitFor(() => expect(screen.getByText("Ollama isn't running")).toBeTruthy());
+    expect(newChatCalls()).toEqual([]);
+  });
+
+  it("launches nothing on a stale cached answer: waits for the fresh read", async () => {
+    // The warm-up hydrated the empty scope and cached its read (Claude signed
+    // in); Claude has been signed out since.
+    await act(async () => {
+      await ensureAssistantScopeHydrated();
+    });
+    rememberAssistantOptions(baseOptions() as unknown as AssistantOptions);
+    const signedOut = baseOptions();
+    (signedOut.clis[0] as Record<string, unknown>).signedIn = false;
+    (signedOut.clis[0] as Record<string, unknown>).ready = false;
+    options = signedOut;
+    await show();
+    await waitFor(() => expect(screen.getByText("Sign in to Claude", { selector: ".assistant-card-title" })).toBeTruthy());
     expect(newChatCalls()).toEqual([]);
   });
 

@@ -27,6 +27,10 @@ export interface AssistantOptionsHandle {
   options: AssistantOptions | null;
   /** The last read failed: the wire code, or the raw text. */
   error: string | null;
+  /** A read of this mount has answered (or failed): until then `options` may
+   *  be the cache's, fine to draw from but not to launch a chat on (a block
+   *  that appeared since would be missed). */
+  fresh: boolean;
   /** Read now, outside the cadence (after a sign-in, a saved search). */
   refresh: () => Promise<void>;
 }
@@ -42,6 +46,7 @@ export interface AssistantOptionsHandle {
 export function useAssistantOptions(active: boolean): AssistantOptionsHandle {
   const [options, setOptions] = useState<AssistantOptions | null>(cachedAssistantOptions);
   const [error, setError] = useState<string | null>(null);
+  const [fresh, setFresh] = useState(false);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -61,10 +66,11 @@ export function useAssistantOptions(active: boolean): AssistantOptionsHandle {
       if (!alive.current) return;
       setError(assistantErrorCode(err) || String(err));
     }
+    setFresh(true);
   }, []);
 
   usePoll(read, OPTIONS_POLL_MS, { enabled: active });
-  return { options, error, refresh: read };
+  return { options, error, fresh, refresh: read };
 }
 
 /** The CLI a new chat preselects: the user's default if it is offered, else

@@ -51,7 +51,7 @@ interface Launch {
 export function AssistantView() {
   const t = useT();
   const handle = useAssistantOptions(true);
-  const { options } = handle;
+  const { options, fresh } = handle;
   const settings = useSettingsStore((s) => s.settings);
   const stored = settings?.assistant_settings;
   // A scope restored earlier (the warm-up, an earlier open) draws on the first
@@ -74,7 +74,8 @@ export function AssistantView() {
 
   // A launch asked for and not made yet: the default on a first open, or the
   // dropdown's pick. It waits here while its CLI is blocked (the card says
-  // why) and goes once the poll sees the block cleared.
+  // why) and goes once the poll sees the block cleared. Never on the cached
+  // options alone: a sign-out since would go unseen (`fresh`).
   const [want, setWant] = useState<Launch | null>(null);
   const [busy, setBusy] = useState(false);
   /** A model switch of the shown chat is under way (the chat stays shown). */
@@ -124,12 +125,12 @@ export function AssistantView() {
   };
 
   useEffect(() => {
-    if (!want || busy || !wantCli || wantBlock !== null || (wantCli.local && !want.model)) return;
+    if (!want || busy || !fresh || !wantCli || wantBlock !== null || (wantCli.local && !want.model)) return;
     setWant(null);
     void launch(want);
     // `launch` is a fresh closure each render; `want` is what triggers it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [want, busy, wantCli, wantBlock]);
+  }, [want, busy, fresh, wantCli, wantBlock]);
 
   const current: Launch | null = want
     ?? (chat?.assistant ? { cli: chat.assistant.cli, model: chat.assistant.model ?? null } : null)
