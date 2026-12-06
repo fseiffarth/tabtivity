@@ -523,3 +523,42 @@ html:root[data-ui="lantern"] {
     animation: none;
   }
 }
+
+/* ── C5: the chat header's lamp and the question dock ────────────────── */
+:root[data-ui="lantern"] .terminal-screen > header > .ln-chat-lamp {
+  order: 0;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 56px;
+  height: 56px;
+  margin: 4px 0;
+  --ln-lamp-bg: var(--ln-ground);
+}
+:root[data-ui="lantern"] .terminal-screen > header > .ln-chat-untested {
+  order: 2;
+}
+:root[data-ui="lantern"] .terminal-screen > header > .terminal-title h1 {
+  font-size: 1.0625rem;
+  font-weight: 600;
+}
+/* The question dock (concept §7.2): the asking wash with an amber ring, the
+   options 44 px each, the agent's recommended one in the accent. */
+:root[data-ui="lantern"] .terminal-screen .transcript-screen {
+  border: 1px solid var(--ln-asking);
+  border-radius: var(--ln-r-lg);
+  background-color: var(--ln-asking-soft);
+}
+:root[data-ui="lantern"] .terminal-screen .transcript-screen > small {
+  color: var(--ln-asking-text);
+  font-size: 0.8125rem;
+}
+:root[data-ui="lantern"] .terminal-screen .question-list button {
+  min-height: 44px;
+  border-radius: var(--ln-r-sm);
+  background: var(--ln-surface-2);
+}
+:root[data-ui="lantern"] .terminal-screen .question-list button:has(.question-recommended) {
+  border-color: var(--ln-accent);
+  background: var(--ln-accent-soft);
+}

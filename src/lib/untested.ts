@@ -1426,6 +1426,7 @@ export const UNTESTED = {
   "lantern.phone.moorings": { area: "lantern", what: "Phone Home under Lantern: each project row is a rounded berth with a 32 px lamp per agent tab the desktop reports working, asking, cut off or done (label under it); idle tabs draw no lamp" },
   "lantern.phone.tide": { area: "lantern", what: "Phone Home under Lantern: the Tide pill under the deck says the time and what comes next; tapped, a slider steps through past turns, scheduled prompts, meetings and due to-dos with Now as a stop, Go there opens the tab / Calendar / to-do card, Back to now returns" },
   "lantern.phone.bloom": { area: "lantern", what: "Phone under Lantern: tapping a lamp (mooring, Quay card, chat header) blooms it — Answer / Open / Stop / Continue only where the phone offers each (Home: Open, Answer for a question, Continue for a cut-off turn; chat: Answer scrolls to the question, Stop stops the turn); Calm motion lists the same rows in a sheet" },
+  "lantern.phone.chatHeader": { area: "lantern", what: "Phone chat/terminal under Lantern: the header carries the tab's 56 px lamp, lit by the live screen (asking, working); the question dock has the amber ring and 44 px options, the recommended one in the accent" },
   // lantern.phone end
 } as const satisfies Record<string, UntestedEntry>;
 

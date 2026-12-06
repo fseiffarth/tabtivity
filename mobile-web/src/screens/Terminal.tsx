@@ -23,6 +23,11 @@ import { useMarkupAsks } from "../markup/questions";
 import { SentFileHold, SentFilesIndex, useSentFileMenu, type SentFile } from "../components/SentFilesIndex";
 import { useScopeKind } from "../scopeKind";
 import { TabbyHead } from "../components/TabbyHead";
+import { LanternLamp } from "../../../src/components/lantern/LanternLamp";
+import { usePhoneLantern, tabLook } from "../components/lantern/phoneLantern";
+import { LampButton, lampLabel } from "../components/lantern/LampButton";
+import { LanternBloom } from "../components/lantern/LanternBloom";
+import { bloomActions, type BloomAction } from "../components/lantern/bloom";
 import { ComposerThumb, InboxAlbum, viewableFile } from "../components/InboxPreview";
 import { ProjectFiles } from "../components/ProjectFiles";
 import { ChatTabsRail } from "../components/ChatTabsRail";
@@ -2465,6 +2470,20 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     [sessionFocus, liveQuestion, liveScreen],
   );
   const sessionBusy = sessionWork !== null;
+  /** Lantern's chat header (plan C5): the tab's lamp at 56 px, lit by the
+   *  live screen (a question on it, a turn at work) over the row's snapshot.
+   *  A tap blooms it: Answer brings the question dock into view, Stop is the
+   *  working row's Stop. Classic draws none of it. */
+  const { lantern, calm: lanternCalm } = usePhoneLantern();
+  const [headerBloom, setHeaderBloom] = useState(false);
+  const headerLook = tabLook(tab, liveQuestion ? "question" : liveBusy ? "working" : lamp);
+  const headerActions = bloomActions({ place: "chat", asking: !!liveQuestion && view === "focus", busy: sessionBusy, connected });
+  const headerLampLabel = lampLabel(t, tab, headerLook);
+  const headerBloomAct = (action: BloomAction) => {
+    setHeaderBloom(false);
+    if (action === "stop") stopTurn();
+    else if (action === "answer") readableHost.current?.querySelector(".transcript-screen")?.scrollIntoView?.({ block: "center" });
+  };
   const chatInputBlocked = sessionFocus && (!!liveQuestion || pressHintShown(liveScreen));
   /** What the working row says beside the dots: the elapsed time and the
    * tokens the agent's own spinner prints, in its words. A family that prints
@@ -2892,7 +2911,11 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     if (view !== choice) chooseView(choice);
   };
   const worktreeCaption = tab.kind !== "agent" && tab.worktree ? [t("terminal.reader.worktree", { name: tab.worktree.label })] : [];
-  return <main className={`terminal-screen ${tab.kind}-tab`} data-view={view} data-rail={railAt} data-overview={paneAt} style={viewportHeight ? { height: viewportHeight } : undefined}><header><button className="back" onClick={back} aria-label={t("common.back")} title={t("common.back")}><ChevronLeftIcon size="1em" /></button>{bare && projectOfTab
+  return <main className={`terminal-screen ${tab.kind}-tab`} data-view={view} data-rail={railAt} data-overview={paneAt} style={viewportHeight ? { height: viewportHeight } : undefined}><header><button className="back" onClick={back} aria-label={t("common.back")} title={t("common.back")}><ChevronLeftIcon size="1em" /></button>{lantern && (headerActions.length > 0
+        ? <LampButton className="ln-chat-lamp" look={headerLook} size={56} label={headerLampLabel} onClick={() => setHeaderBloom(true)} />
+        : <span className="ln-chat-lamp"><LanternLamp look={headerLook} size={56} label={headerLampLabel} /></span>)}
+      {lantern && isUntested("lantern.phone.chatHeader") && <span className="untested ln-chat-untested">{t("mobile.newTab.untested")}</span>}
+      {bare && projectOfTab
         // Tabby's one chat: its CLI is the title, a dropdown, with Relaunch.
         ? <TabbyHead tab={tab} scope={projectOfTab} openTab={openTab} model={{
           label: assistantModels?.models.find((model) => model.id === assistantModels.current)?.label ?? modelChip,
@@ -3509,6 +3532,14 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       confirm={{ title: t("mobile.keys.interrupt"), note: t("mobile.keys.interruptConfirm"), label: t("mobile.keys.interrupt"), run: () => { type("\u0003"); } }}
       busy={!connected}
       onClose={() => setInterruptSheet(false)}
+    />}
+    {lantern && headerBloom && headerActions.length > 0 && <LanternBloom
+      look={headerLook}
+      label={headerLampLabel}
+      actions={headerActions}
+      calm={lanternCalm}
+      onAction={headerBloomAct}
+      onClose={() => setHeaderBloom(false)}
     />}
     {commitSheet && <OptionSheet
       title={t("mobile.commit.title")}
