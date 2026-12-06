@@ -6610,7 +6610,7 @@ dependencies = [
 
 [[package]]
 name = "tabtivity"
-version = "0.2.127"
+version = "0.2.128"
 dependencies = [
  "aes-gcm",
  "ammonia",
