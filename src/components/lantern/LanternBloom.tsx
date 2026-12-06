@@ -4,7 +4,7 @@ import { useLanternCalm } from "../../hooks/useUiStyle";
 import { useT, type TranslationKey } from "../../lib/i18n";
 import { BLOOM_HOLD_MS, bloomActions, bloomMoved, isBloomKey, petalOffset, type BloomActionId } from "../../lib/lantern/bloom";
 import type { LanternLook, LanternState } from "../../lib/lantern/look";
-import { writePtyInput } from "../../lib/terminal/terminalInput";
+import { writeAppInput } from "../../lib/terminal/terminalInput";
 import { noteUserInput, useActivityStore } from "../../stores/activity";
 import type { TabEntry } from "../../stores/tabs";
 import { CliHandoffDialog } from "../agents/CliHandoffDialog";
@@ -61,7 +61,7 @@ type BloomOpen = { x: number; y: number; form: "petals" | "menu" };
 /** Interrupt the tab's running turn the way its terminal's Escape does. */
 function interruptTab(ptyId: string): void {
   noteUserInput(ptyId, true);
-  void writePtyInput(ptyId, ESCAPE).catch(() => {});
+  void writeAppInput(ptyId, ESCAPE).catch(() => {});
 }
 
 const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();

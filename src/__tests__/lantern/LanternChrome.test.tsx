@@ -3,14 +3,14 @@
  * Classic (Fixed decision 11) and its Lantern self under `ui_style:
  * "lantern"`.
  */
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => []) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}), emit: vi.fn() }));
 vi.mock("@tauri-apps/api/webview", () => ({ getCurrentWebview: () => ({ setZoom: () => Promise.resolve() }) }));
 vi.mock("../../components/cockpit/CockpitRoster", () => ({ jumpToRow: vi.fn() }));
-vi.mock("../../lib/terminal/terminalInput", () => ({ writePtyInput: vi.fn(async () => {}) }));
+vi.mock("../../lib/terminal/terminalInput", async () => (await import("../helpers/terminalInputMock")).withAppInput({ writePtyInput: vi.fn(async () => {}) }));
 
 import { jumpToRow } from "../../components/cockpit/CockpitRoster";
 import { writePtyInput } from "../../lib/terminal/terminalInput";
@@ -116,7 +116,7 @@ describe("the bloom (B4)", () => {
     }
   });
 
-  it("is the same four rows as a menu under calm, and Stop interrupts a working turn", () => {
+  it("is the same four rows as a menu under calm, and Stop interrupts a working turn", async () => {
     useSettingsStore.setState({ settings: { ui_style: "lantern", lantern_calm: true } as Settings, loaded: true });
     useActivityStore.setState({ busyByTab: { "p1:a": true } });
     const { container } = render(<TabLamp scope="p1" tab={agent("a")} />);
@@ -126,7 +126,8 @@ describe("the bloom (B4)", () => {
     expect(rows.map((r) => r.dataset.bloom)).toEqual(["answer", "open", "stop", "continue"]);
     expect(rows.map((r) => r.disabled)).toEqual([true, false, false, true]);
     fireEvent.click(rows[2]);
-    expect(writePtyInput).toHaveBeenCalledWith("p1:a", new TextEncoder().encode("\u001b"));
+    // After the pane leaves tmux's copy mode (`writeAppInput`).
+    await waitFor(() => expect(writePtyInput).toHaveBeenCalledWith("p1:a", new TextEncoder().encode("\u001b")));
   });
 
   it("opens the menu form from the context-menu key on a Quay lamp", async () => {

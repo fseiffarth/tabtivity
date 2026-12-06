@@ -836,6 +836,7 @@ export const COMMAND_CLASS_ROWS: readonly (readonly [string, CommandClass])[] = 
   ["pty_input_from", "core"],
   ["pty_kill", "core"],
   ["pty_kill_scope", "core"],
+  ["pty_leave_copy_mode", "core"],
   ["pty_paste_clipboard_image", "client"],
   ["pty_remove_view", "core"],
   ["pty_resize", "core"],

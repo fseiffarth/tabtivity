@@ -1105,6 +1105,7 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("pty_input_from", Core),
     ("pty_kill", Core),
     ("pty_kill_scope", Core),
+    ("pty_leave_copy_mode", Core),
     ("pty_paste_clipboard_image", Client),
     ("pty_remove_view", Core),
     ("pty_resize", Core),

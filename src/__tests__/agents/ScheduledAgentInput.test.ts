@@ -1,15 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../../lib/terminal/terminalInput", () => ({
+vi.mock("../../lib/terminal/terminalInput", async () => (await import("../helpers/terminalInputMock")).withAppInput({
   writePtyInput: vi.fn(() => Promise.resolve()),
 }));
 
-import { writePtyInput } from "../../lib/terminal/terminalInput";
+import { leavePtyCopyMode, writePtyInput } from "../../lib/terminal/terminalInput";
 import { openCodeBoxReset } from "../../../shared/agentComposer";
 import {
   SessionPickerOpenError,
   _clearScheduledAgentInputsForTest,
   holdSessionPicker,
+  pressScheduledAgentSubmit,
   registerScheduledAgentInput,
   scheduledAgentInput,
   submitScheduledAgentMessage,
@@ -25,6 +26,24 @@ beforeEach(() => {
 });
 
 describe("scheduled agent input", () => {
+  it("takes the pane out of tmux's copy mode before typing into it", async () => {
+    // A mouse wheel over the terminal left the pane in copy mode: a chat's
+    // send went to copy mode and never reached OpenCode, and the pane stayed
+    // frozen (2026-12-06). The app's own sends leave the mode first.
+    const order: string[] = [];
+    vi.mocked(leavePtyCopyMode).mockImplementation(async (id) => { order.push(`leave ${id}`); });
+    writeMock.mockImplementation(async (id) => { order.push(`write ${id}`); });
+    registerScheduledAgentInput("target", { ptyId: "project:agent", ready: () => true, bracketedPaste: () => false, recordAuthorizedInput: vi.fn() });
+
+    await submitScheduledAgentMessage("target", "hello");
+    expect(order[0]).toBe("leave project:agent");
+    expect(order.slice(1).every((step) => step === "write project:agent")).toBe(true);
+
+    order.length = 0;
+    await expect(pressScheduledAgentSubmit("target")).resolves.toBe(true);
+    expect(order).toEqual(["leave project:agent", "write project:agent"]);
+  });
+
   it("replaces the composer, pastes safely, and submits in separate writes", async () => {
     const record = vi.fn();
     registerScheduledAgentInput("target", {

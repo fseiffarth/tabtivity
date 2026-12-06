@@ -19,7 +19,9 @@ import { terminalFor } from "./terminalRegistry";
  * Scrolled up, tmux stays in copy mode, where typed keys drive the copy mode
  * instead of reaching the program. `releaseTerminalScroll` takes every notch
  * back when steering leaves the scroll level, so the pane is live again before
- * anyone types into it.
+ * anyone types into it. A real wheel leaves the pane in copy mode too, where
+ * nothing counts the notches: what the app types on the user's behalf leaves
+ * the mode first instead (`terminalInput`'s `leavePtyCopyMode`).
  *
  * An agent pane showing its Reader (chat mode, `TerminalReaderView`, drawn
  * over the terminal in the same host) scrolls the Reader's conversation

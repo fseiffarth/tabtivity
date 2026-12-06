@@ -18,7 +18,7 @@ vi.mock("../../lib/agents/scheduledAgentInput", async (importOriginal) => ({
 const written: string[] = [];
 /** Lets a fake pane answer what is typed into it. */
 const onWritten = new Set<(text: string) => void>();
-vi.mock("../../lib/terminal/terminalInput", () => ({
+vi.mock("../../lib/terminal/terminalInput", async () => (await import("../helpers/terminalInputMock")).withAppInput({
   writePtyInput: (_id: string, bytes: Uint8Array) => {
     const text = new TextDecoder().decode(bytes);
     written.push(text);

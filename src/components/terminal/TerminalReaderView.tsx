@@ -27,7 +27,7 @@ import { clearAgentTab, ledDraft, sendSteeringPrompt, type SteeringAgentCommand 
 import { isNewConversationCommand } from "../../lib/agents/typedClear";
 import { SessionPickerOpenError, submitScheduledAgentMessage } from "../../lib/agents/scheduledAgentInput";
 import { agentFamily, agentInputWrites, bracketsAgentMessage } from "../../../shared/agentComposer";
-import { writePtyInput } from "../../lib/terminal/terminalInput";
+import { writeAppInput } from "../../lib/terminal/terminalInput";
 import { copyText } from "../../lib/terminal/copyText";
 import { isClaudeCommand } from "../../lib/terminal/terminalControl";
 import { terminalFor, watchTerminal } from "../../lib/terminal/terminalRegistry";
@@ -1152,7 +1152,7 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
   };
   const paneKey = (key: string) => {
     noteUserInput(ptyId);
-    return writePtyInput(ptyId, ENCODER.encode(key)).then(() => true, () => false);
+    return writeAppInput(ptyId, ENCODER.encode(key)).then(() => true, () => false);
   };
   /** Claude's TUI on the session again before words meant for it go in: left
    * on a subagent (by hand in the terminal), its box sends there instead, and
@@ -2663,7 +2663,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       },
       key: (key) => {
         noteUserInput(ptyId);
-        return writePtyInput(ptyId, ENCODER.encode(key)).then(() => true, () => false);
+        return writeAppInput(ptyId, ENCODER.encode(key)).then(() => true, () => false);
       },
       command: (command) => typePaneKeys(ptyId, agentInputWrites(command)).then(() => true, () => false),
     }, target).catch(() => {});

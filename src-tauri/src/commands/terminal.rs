@@ -623,6 +623,23 @@ pub async fn pty_resize(
     crate::terminal::resize_pty(registry, &id, cols, rows)
 }
 
+/// Take PTY `id`'s local tmux pane out of copy mode before the app types into
+/// it on the user's behalf (a chat's send, an answer button, Stop): a mouse
+/// wheel over the terminal leaves the pane there, frozen, and the keys would
+/// drive copy mode instead of reaching the agent (`SessionMux::leave_mode`).
+/// Nothing for a pane in no mode, or a PTY no local session holds.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn pty_leave_copy_mode(ctx: Ctx, id: String) -> Result<(), String> {
+    let registry = ctx.get::<RegistryState>();
+    let id = pty_id_for(&ctx, registry, id);
+    let Some(session) = registry.lock_ok().local_tmux_of(&id) else { return Ok(()) };
+    let mux = crate::services::session_mux::mux();
+    if !crate::services::ssh_exec::valid_tmux_session_name(&session) || !mux.available() {
+        return Ok(());
+    }
+    app_core::rt::blocking("terminal", move || mux.leave_mode(&session).map_err(|e| e.to_string())).await?
+}
+
 /// The user typed into PTY `id` from `from` (`"phone"` or `"desktop"`):
 /// recorded beside the tab's turn record, where `tabtivity-send` reads which
 /// screen a file goes to (`agent_turn::note_input_from`). The window reports
