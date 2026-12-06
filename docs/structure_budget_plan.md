@@ -58,7 +58,7 @@ the size gate and step 5's rules are what act on the core.
    `src/lib/i18n/{en,de,es,fr,it}.ts` (dictionaries), generated files —
    first line starts `// Generated from` (`src/lib/transport/commandClasses.ts`,
    `src/lib/agents/agentCliTable.ts`) — and `src-tauri/patches/` (the vendored
-   `tauri-runtime-wry`). There is no `vendor/`. An inline
+   `drag`). There is no `vendor/`. An inline
    `#[cfg(test)] mod tests { … }` still counts: 24 of the oversize Rust files
    are over only because of one. That keeps code screen S1's direction
    (tests in a sibling `tests.rs`); the gate's failure message names the
