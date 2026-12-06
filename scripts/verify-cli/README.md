@@ -149,6 +149,9 @@ gives its usage.
   the way the Chat does (Ctrl+X Enter) and reads the full TUI's `N queued` row
   or the mini's footer, the `ctrl+x q` panel, ctrl+d deleting, a stop leaving
   the queue, and the panel's Enter releasing it.
+  `scrollback.py <label> <bin> <port> [--standalone]` captures what `mini`
+  writes into the terminal mid-turn and after a shell + read turn
+  (`VERBOSITY=`, `NO_PLUGIN=1` vary it). 2.3.2–2.4.5 print no tool lines at all.
   `takeback.py <label> <bin> <port> full|mini [case…]` holds an answer
   (`STUB:SLOW`), presses the Chat's Stop on it before the first token and
   reads what 2.4.2 hands back into the box, whether the session still stores
