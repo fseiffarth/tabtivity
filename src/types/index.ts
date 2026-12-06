@@ -424,6 +424,13 @@ export interface Settings {
   /** Corner style override: `"square"` or `"rounded"`; unset = the active
    *  theme's own radius tokens. Applied by `stores/settings.applyCorners`. */
   ui_corners?: CornerStyle;
+  /** The interface (`docs/context/lantern_ui.md`): unset or `"classic"` = the
+   *  Classic UI, `"lantern"` = Lantern. Applied as `data-ui` on `<html>` by
+   *  `stores/settings.applyUiStyle`; read in components through `useUiStyle()`. */
+  ui_style?: UiStyle;
+  /** Lantern's "Calm motion" switch; unset = off. `useLanternCalm()` folds in
+   *  `prefers-reduced-motion` and the CPU paint path as well. */
+  lantern_calm?: boolean;
   /** Custom mouse-cursor pack (`lib/theme/cursorPacks`); unset = the system cursors.
    *  Applied by `stores/settings.applyCursor`, which draws the art from the
    *  LIVE theme — so the pointer follows the theme, the custom accent and the
@@ -2441,6 +2448,11 @@ export function resolveLocalMirror(project: ProjectEntry | null | undefined): st
 /** Corner-style override for the whole app (`Settings.ui_corners`). Unset in
  *  settings = the active theme's own radius tokens. */
 export type CornerStyle = "square" | "rounded";
+
+/** The interface (`Settings.ui_style`): Classic, or Lantern beside it. */
+export type UiStyle = "classic" | "lantern";
+/** The interfaces in the Settings row's order. */
+export const UI_STYLES: readonly UiStyle[] = ["classic", "lantern"];
 
 export type Theme =
   | "system"
