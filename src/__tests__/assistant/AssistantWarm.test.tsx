@@ -280,6 +280,23 @@ describe("one warm-up", () => {
     expect(probeCalls()).toHaveLength(1);
   });
 
+  it("reads no model rows when a gate closed while the spawn was awaited", async () => {
+    let open = true;
+    const modelRows = vi.fn(() => Promise.resolve([]));
+    const closing: WarmDeps = {
+      ...deps,
+      gatesOpen: () => open,
+      spawned: async () => {
+        // AI turned off (or the setting) while the chat's CLI came up.
+        open = false;
+      },
+      modelRows,
+    };
+    expect(await warmAssistant(closing)).toBe("started");
+    expect(modelRows).not.toHaveBeenCalled();
+    expect(probeCalls()).toHaveLength(0);
+  });
+
   it("reads no model rows for a Codex chat", async () => {
     snapshot = { version: 4, tabLayout: [chat("a", UID_A, { cmd: "codex", assistant: { cli: "codex" } })] };
     const signedIn = baseOptions();

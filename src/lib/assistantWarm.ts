@@ -145,7 +145,9 @@ export async function warmAssistant(deps: WarmDeps = defaultWarmDeps): Promise<W
   // the chat's own spawn is through, so the head's dropdown is ready on open.
   if (cli.id === "claude") {
     await deps.spawned(chat.key);
-    await deps.modelRows(cli, options).catch(() => {});
+    // The wait can be long (up to `SPAWN_WAIT_MS`): a gate closed meanwhile
+    // (AI off, the setting) starts no probe; the chat itself keeps running.
+    if (deps.gatesOpen()) await deps.modelRows(cli, options).catch(() => {});
   }
   return "started";
 }
