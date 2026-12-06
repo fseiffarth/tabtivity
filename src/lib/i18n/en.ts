@@ -13592,6 +13592,10 @@ export const enSource = {
   "lantern.quay.finishedBody": "Finished, not seen yet.",
   "lantern.quay.answer": "Answer",
   "lantern.quay.open": "Open",
+  "lantern.bloom.answer": "Answer",
+  "lantern.bloom.open": "Open",
+  "lantern.bloom.stop": "Stop",
+  "lantern.bloom.continue": "Continue in…",
   // lantern.desktop end
 
   // lantern.phone: the phone's Lantern keys (step C) go below this line.

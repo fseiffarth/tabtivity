@@ -201,3 +201,90 @@
     animation: none;
   }
 }
+
+/* ── B4 · The bloom: four petals around a 56 px lamp. The portal owns
+   position and layering (.context-menu-portal); the field lets clicks
+   between the petals through to the catcher, which closes it. The calm and
+   keyboard form is the shared .tab-new-menu and needs nothing here. ──── */
+:root[data-ui="lantern"] .ln-bloom-host {
+  display: contents;
+}
+:root[data-ui="lantern"] .ln-bloom {
+  width: 224px;
+  height: 224px;
+  pointer-events: none;
+}
+:root[data-ui="lantern"] .ln-bloom-field {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+:root[data-ui="lantern"] .ln-bloom-centre {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+}
+:root[data-ui="lantern"] .ln-bloom-petal {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--ln-line);
+  border-radius: var(--ln-r-full);
+  background: var(--ln-surface-3);
+  box-shadow: var(--ln-e2);
+  color: var(--ln-text-1);
+  font-family: var(--ln-font-ui);
+  font-size: var(--text-md);
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: var(--cur-pointer, pointer);
+  transform: translate(calc(-50% + var(--ln-petal-x)), calc(-50% + var(--ln-petal-y)));
+  animation: ln-bloom-petal var(--ln-t-sheet) var(--ln-ease-out) both;
+  animation-delay: calc(var(--ln-petal-i) * 24ms);
+}
+:root[data-ui="lantern"] .ln-bloom-petal:hover:not(:disabled) {
+  background: var(--ln-chip);
+}
+:root[data-ui="lantern"] .ln-bloom-petal:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+:root[data-ui="lantern"] .ln-bloom-petal[data-bloom="answer"]:not(:disabled) {
+  border-color: color-mix(in srgb, var(--ln-asking) 55%, transparent);
+}
+:root[data-ui="lantern"] .ln-bloom-petal[data-bloom="stop"]:not(:disabled) {
+  color: var(--ln-error);
+}
+:root[data-ui="lantern"] .ln-bloom-tag {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  pointer-events: auto;
+}
+@keyframes ln-bloom-petal {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: translate(calc(-50% + var(--ln-petal-x)), calc(-50% + var(--ln-petal-y)));
+  }
+}
+:root[data-ui="lantern"]:is([data-calm], [data-software-paint], [data-energy-saver="on"]) .ln-bloom-petal {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-ui="lantern"] .ln-bloom .ln-bloom-petal {
+    animation: none;
+  }
+}

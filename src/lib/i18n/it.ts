@@ -13497,6 +13497,10 @@ export const dict: Dict = {
   "lantern.quay.finishedBody": "Finito, non ancora visto.",
   "lantern.quay.answer": "Rispondi",
   "lantern.quay.open": "Apri",
+  "lantern.bloom.answer": "Rispondi",
+  "lantern.bloom.open": "Apri",
+  "lantern.bloom.stop": "Ferma",
+  "lantern.bloom.continue": "Continua in…",
   // lantern.desktop end
 
   // lantern.phone: the phone's Lantern keys (step C) go below this line.

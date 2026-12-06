@@ -10,8 +10,10 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => []) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}), emit: vi.fn() }));
 vi.mock("@tauri-apps/api/webview", () => ({ getCurrentWebview: () => ({ setZoom: () => Promise.resolve() }) }));
 vi.mock("../../components/cockpit/CockpitRoster", () => ({ jumpToRow: vi.fn() }));
+vi.mock("../../lib/terminal/terminalInput", () => ({ writePtyInput: vi.fn(async () => {}) }));
 
 import { jumpToRow } from "../../components/cockpit/CockpitRoster";
+import { writePtyInput } from "../../lib/terminal/terminalInput";
 import { LanternQuay } from "../../components/lantern/LanternQuay";
 import { useBoxesStore } from "../../stores/boxes";
 import { useProjectsStore } from "../../stores/projects";
@@ -60,6 +62,75 @@ describe("Classic renders no Lantern chrome", () => {
       </>,
     );
     expect(container.innerHTML).toBe("");
+  });
+});
+
+describe("the bloom (B4)", () => {
+  const petals = () => [...document.querySelectorAll<HTMLButtonElement>(".ln-bloom-petal")];
+
+  it("opens four petals on a right click, keeping the tab's own menu out", () => {
+    setStyle("lantern");
+    useActivityStore.setState({ attentionByTab: { "p1:a": "decision" } });
+    const tabMenu = vi.fn();
+    const { container } = render(
+      <div onContextMenu={tabMenu}>
+        <TabLamp scope="p1" tab={agent("a")} />
+      </div>,
+    );
+    fireEvent.contextMenu(container.querySelector(".ln-lamp")!);
+    expect(tabMenu).not.toHaveBeenCalled();
+    expect(petals().map((p) => p.dataset.bloom)).toEqual(["answer", "open", "stop", "continue"]);
+    expect(petals().map((p) => p.disabled)).toEqual([false, false, true, false]);
+    fireEvent.click(petals()[0]);
+    expect(jumpToRow).toHaveBeenCalledWith("p1:a");
+    expect(petals()).toHaveLength(0);
+  });
+
+  it("opens on a 450 ms hold, not on a click or a drag", () => {
+    vi.useFakeTimers();
+    try {
+      setStyle("lantern");
+      const { container } = render(<TabLamp scope="p1" tab={agent("a")} />);
+      const lamp = container.querySelector(".ln-lamp")!;
+      fireEvent.pointerDown(lamp, { button: 0, clientX: 5, clientY: 5 });
+      fireEvent.pointerUp(window);
+      act(() => vi.advanceTimersByTime(500));
+      expect(petals()).toHaveLength(0);
+      fireEvent.pointerDown(lamp, { button: 0, clientX: 5, clientY: 5 });
+      fireEvent.pointerMove(window, { clientX: 40, clientY: 5 });
+      act(() => vi.advanceTimersByTime(500));
+      expect(petals()).toHaveLength(0);
+      fireEvent.pointerDown(lamp, { button: 0, clientX: 5, clientY: 5 });
+      act(() => vi.advanceTimersByTime(449));
+      expect(petals()).toHaveLength(0);
+      act(() => vi.advanceTimersByTime(1));
+      expect(petals()).toHaveLength(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("is the same four rows as a menu under calm, and Stop interrupts a working turn", () => {
+    useSettingsStore.setState({ settings: { ui_style: "lantern", lantern_calm: true } as Settings, loaded: true });
+    useActivityStore.setState({ busyByTab: { "p1:a": true } });
+    const { container } = render(<TabLamp scope="p1" tab={agent("a")} />);
+    fireEvent.contextMenu(container.querySelector(".ln-lamp")!);
+    expect(petals()).toHaveLength(0);
+    const rows = [...document.querySelectorAll<HTMLButtonElement>(".ln-bloom-menu .tab-new-menu-item")];
+    expect(rows.map((r) => r.dataset.bloom)).toEqual(["answer", "open", "stop", "continue"]);
+    expect(rows.map((r) => r.disabled)).toEqual([true, false, false, true]);
+    fireEvent.click(rows[2]);
+    expect(writePtyInput).toHaveBeenCalledWith("p1:a", new TextEncoder().encode("\u001b"));
+  });
+
+  it("opens the menu form from the context-menu key on a Quay lamp", async () => {
+    setStyle("lantern");
+    useProjectsStore.setState({ projects: [{ id: "p1", name: "Thesis", status: "active", position: 1, local_file: "/p1/project.json" } as ProjectEntry] });
+    useBoxesStore.setState({ boxes: [] });
+    useActivityStore.setState({ attentionByTab: { "p1:a": "decision" } });
+    const { container } = await renderSettled(<LanternQuay />);
+    fireEvent.keyDown(container.querySelector(".ln-quay-lamp")!, { key: "ContextMenu" });
+    expect(document.querySelectorAll(".ln-bloom-menu .tab-new-menu-item")).toHaveLength(4);
   });
 });
 

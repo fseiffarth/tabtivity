@@ -20,6 +20,7 @@ import { UntestedTag } from "../common/UntestedTag";
 import { openAlertTarget } from "../header/AlertsMenu";
 import { TabContinueButton } from "../tabs/TabLocalityBadges";
 import { LanternLamp } from "./LanternLamp";
+import { useLanternBloom } from "./LanternBloom";
 import { lanternCliOfTab, useLampLabel } from "./tabLantern";
 import { useDocumentVisible } from "./useDocumentVisible";
 import { useSurfacing } from "./useSurfacing";
@@ -148,18 +149,30 @@ function CardLamp({ row }: { row?: RosterRow }) {
       </span>
     );
   }
+  return <CardLampLit row={row} label={label} />;
+}
+
+/** A card's lamp: a button to the tab, with the bloom on hold, right click or
+ *  the context-menu key (B4). */
+function CardLampLit({ row, label }: { row: RosterRow; label: ReturnType<typeof useLampLabel> }) {
   const look = lanternLook(row.state, lanternCliOfTab(row.tab));
+  const text = label(look, row.tab, row.tab.label);
+  const bloom = useLanternBloom({ scope: row.scope.id, tab: row.tab, state: row.state, look, label: text });
   return (
-    <LanternLamp
-      look={look}
-      size={20}
-      as="button"
-      className="ln-quay-lamp"
-      label={label(look, row.tab, row.tab.label)}
-      data-ln-quay-pty={row.ptyId}
-      style={{ "--ln-lamp-bg": "var(--ln-surface-2)" } as CSSProperties}
-      onClick={() => jumpToRow(row.ptyId)}
-    />
+    <>
+      <LanternLamp
+        look={look}
+        size={20}
+        as="button"
+        className="ln-quay-lamp"
+        label={text}
+        data-ln-quay-pty={row.ptyId}
+        style={{ "--ln-lamp-bg": "var(--ln-surface-2)" } as CSSProperties}
+        onClick={() => jumpToRow(row.ptyId)}
+        {...bloom.handlers}
+      />
+      {bloom.element}
+    </>
   );
 }
 
