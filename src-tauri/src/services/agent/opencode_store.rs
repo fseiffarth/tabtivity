@@ -31,7 +31,9 @@
 //! are stepped over — save the completed edit tool parts, which
 //! [`session_changes`] reads for the desktop Reader's Changes panel. A message
 //! still streaming is left out until it is finished, so a bubble never changes
-//! once shown.
+//! once shown. A local-model tab's Chat read (`thinking`) is the exception:
+//! it gets the reasoning parts and every tool call as a `step` entry, those of
+//! the message still streaming too, so a long local turn shows its progress.
 //!
 //! The Reader's Resume menu lists a folder's top-level sessions by their first
 //! prompt ([`folder_chats`]); a picked one is read as the `own` session is.
@@ -149,8 +151,8 @@ pub fn session_transcript(
 }
 
 /// [`session_transcript`], with each finished `reasoning` part as a
-/// `thinking` entry when `thinking` is set — the desktop Chat of a
-/// local-model tab, where the model's reasoning is the user's own machine
+/// `thinking` entry when `thinking` is set — the desktop and phone Chat of
+/// a local-model tab, where the model's reasoning is the user's own machine
 /// talking. Its fingerprint differs from a read without, so a version seen
 /// by one never answers `unchanged` to the other.
 #[allow(clippy::too_many_arguments)]
@@ -189,7 +191,7 @@ pub fn session_transcript_with(
             ..Default::default()
         });
     }
-    let (mut entries, mut truncated) = read_entries(&conn, &session, thinking)?;
+    let (mut entries, mut truncated) = read_entries(&conn, &session, directory, thinking)?;
     let children = children(&conn, &session);
     let spawned: Vec<String> = children.iter().filter_map(|entry| entry.subagent.clone()).collect();
     insert_by_time(&mut entries, children, truncated);
@@ -537,11 +539,35 @@ fn fingerprint(conn: &Connection, session: &str) -> Option<String> {
 }
 
 /// The session's newest [`MESSAGE_TAIL`] messages as turns, oldest first, and
-/// whether older messages exist beyond them. `thinking`: reasoning parts too.
-fn read_entries(conn: &Connection, session: &str, thinking: bool) -> Option<(Vec<TranscriptEntry>, bool)> {
+/// whether older messages exist beyond them. `thinking`: reasoning parts and
+/// the turn's tool calls too (`step` entries, [`step_entry`]), paths in them
+/// read against `directory`.
+fn read_entries(conn: &Connection, session: &str, directory: &str, thinking: bool) -> Option<(Vec<TranscriptEntry>, bool)> {
     let (messages, truncated) = v2_messages(conn, session, MESSAGE_TAIL)?;
-    let entries = messages.iter().flat_map(|(created, message)| v2_message_entries(message, *created, thinking)).collect();
+    let mut entries: Vec<TranscriptEntry> = messages.iter().flat_map(|(created, message)| v2_message_entries(message, *created, directory, thinking)).collect();
+    keep_last_steps(&mut entries, MAX_STEPS_RUN);
     Some((entries, truncated))
+}
+
+/// The most `step` entries one unbroken run of them keeps: its newest. A local
+/// model can make hundreds of tool calls in one turn, and the read's entry
+/// limit is the conversation's, not theirs.
+const MAX_STEPS_RUN: usize = 40;
+
+/// Drop all but the newest `keep` of each run of consecutive `step` entries.
+fn keep_last_steps(entries: &mut Vec<TranscriptEntry>, keep: usize) {
+    let mut run = 0usize;
+    let mut drop = vec![false; entries.len()];
+    for at in (0..entries.len()).rev() {
+        if entries[at].kind == "step" {
+            run += 1;
+            drop[at] = run > keep;
+        } else {
+            run = 0;
+        }
+    }
+    let mut flags = drop.into_iter();
+    entries.retain(|_| !flags.next().unwrap_or(false));
 }
 
 /// Public V2 message shapes: user text is direct, assistant content is typed.
@@ -585,13 +611,22 @@ fn v2_messages(conn: &Connection, session: &str, tail: i64) -> Option<(Vec<(i64,
     Some((messages, truncated))
 }
 
-fn v2_message_entries(message: &Value, created: i64, thinking: bool) -> Vec<TranscriptEntry> {
+fn v2_message_entries(message: &Value, created: i64, directory: &str, thinking: bool) -> Vec<TranscriptEntry> {
+    let finished = message.pointer("/time/completed").is_some_and(|t| !t.is_null());
     match message["type"].as_str() {
         Some("user") => transcript_entry("prompt", message["text"].as_str().unwrap_or_default(), Some(epoch_ms_to_iso(created)))
             .into_iter().collect(),
-        Some("assistant") if message.pointer("/time/completed").is_some_and(|t| !t.is_null()) => {
+        // The message still streaming: only its tool calls, which are the
+        // turn's progress; its text waits until it is finished.
+        Some("assistant") if !finished && thinking => message["content"].as_array().into_iter().flatten()
+            .filter_map(|part| step_entry(part, created, directory))
+            .collect(),
+        Some("assistant") if finished => {
             let mut entries: Vec<_> = message["content"].as_array().into_iter().flatten()
                 .filter_map(|part| {
+                    if thinking && part["type"] == "tool" {
+                        return step_entry(part, created, directory);
+                    }
                     let role = part_role(part, thinking)?;
                     transcript_entry(role, part["text"].as_str()?, Some(epoch_ms_to_iso(created)))
                 })
@@ -603,6 +638,57 @@ fn v2_message_entries(message: &Value, created: i64, thinking: bool) -> Vec<Tran
             entries
         }
         _ => Vec::new(),
+    }
+}
+
+/// A `tool` part as a `step` entry: the tool's name as its `role`, and as its
+/// text what it worked on — a file (relative to `directory`, else its leaf), a
+/// search pattern, an address, or the description a shell call gives itself;
+/// never a shell command line, which the phone's chat may only see masked.
+/// `running` until the call has its result, `error` when it ended in one.
+/// A `task` call is left out: its subagent is an `agent` entry.
+fn step_entry(part: &Value, created: i64, directory: &str) -> Option<TranscriptEntry> {
+    let tool = part["name"].as_str().or_else(|| part["tool"].as_str())?.trim();
+    if tool.is_empty() || tool == "task" {
+        return None;
+    }
+    let state = &part["state"];
+    let input = |key: &str| state.pointer(&format!("/input/{key}")).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
+    let shell = matches!(tool, "bash" | "shell");
+    let subject = if shell {
+        input("description").map(str::to_string)
+    } else {
+        input("filePath").or_else(|| input("path")).or_else(|| input("file_path")).map(|path| step_path(path, directory))
+            .or_else(|| input("pattern").map(str::to_string))
+            .or_else(|| input("url").or_else(|| input("query")).map(str::to_string))
+            .or_else(|| state["title"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(|t| step_path(t, directory)))
+    };
+    let at = part.pointer("/time/start").or_else(|| state.pointer("/time/start")).and_then(Value::as_i64).unwrap_or(created);
+    let subject = subject.filter(|text| !text.is_empty());
+    let mut entry = transcript_entry("step", subject.as_deref().unwrap_or(tool), Some(epoch_ms_to_iso(at)))?;
+    entry.text = entry.text.lines().next().unwrap_or_default().chars().take(STEP_CHARS).collect();
+    entry.role = Some(tool.to_string());
+    match state["status"].as_str() {
+        Some("completed") => {}
+        Some("error") => entry.error = true,
+        _ => entry.running = true,
+    }
+    Some(entry)
+}
+
+/// The most characters of a step's text, one line.
+const STEP_CHARS: usize = 160;
+
+/// A path a tool named: relative to `directory` when inside it, a bare leaf
+/// when it is some other absolute path, as given otherwise.
+fn step_path(path: &str, directory: &str) -> String {
+    let given = Path::new(path);
+    if !given.is_absolute() {
+        return path.to_string();
+    }
+    match given.strip_prefix(directory) {
+        Ok(inside) if !inside.as_os_str().is_empty() => inside.to_string_lossy().into_owned(),
+        _ => given.file_name().map(|leaf| leaf.to_string_lossy().into_owned()).unwrap_or_default(),
     }
 }
 
@@ -776,6 +862,59 @@ mod tests {
         assert_ne!(plain.version, thinking.version);
         assert!(!session_transcript_with(&db, "v2", None, Some("ses_v2"), &[], None, plain.version.as_deref(), 100, true).unwrap().unchanged);
         assert!(session_transcript_with(&db, "v2", None, Some("ses_v2"), &[], None, thinking.version.as_deref(), 100, true).unwrap().unchanged);
+    }
+
+    #[test]
+    fn a_thinking_read_shows_the_turns_tool_calls_as_steps_the_running_one_too() {
+        use serde_json::json;
+        let (db, conn) = store();
+        let root = if cfg!(windows) { r"C:\" } else { "/" };
+        let dir_path = Path::new(root).join("work").join("p");
+        let dir = dir_path.to_str().unwrap();
+        let file = |path: &Path| path.to_string_lossy().into_owned();
+        let slides = file(&dir_path.join("slides").join("a.tex"));
+        let comments = file(&dir_path.join("comments.txt"));
+        let elsewhere = file(&Path::new(root).join("elsewhere").join("notes.md"));
+        session(&conn, "ses_s", None, dir, 20, None);
+        prompt(&conn, "msg_1", "ses_s", 1, "check the slides");
+        message(&conn, "msg_2", "ses_s", 2, "assistant", json!({"content": [
+            {"type": "tool", "name": "read", "state": {"status": "completed", "input": {"filePath": slides}}},
+            {"type": "tool", "name": "bash", "state": {"status": "completed", "input": {"command": "rm -rf /secret/x", "description": "Clean the build"}}},
+            {"type": "tool", "name": "read", "state": {"status": "error", "input": {"filePath": elsewhere}}},
+            {"type": "tool", "name": "task", "state": {"status": "completed", "input": {"description": "Explore"}}},
+            {"type": "text", "text": "Reading done."},
+        ], "time": {"completed": 40}}));
+        // Still streaming: its tool calls show, its text does not yet.
+        message(&conn, "msg_3", "ses_s", 3, "assistant", json!({"content": [
+            {"type": "tool", "name": "grep", "state": {"status": "completed", "input": {"pattern": "TODO"}}},
+            {"type": "tool", "name": "edit", "state": {"status": "running", "input": {"filePath": comments}}},
+            {"type": "text", "text": "half an answ"},
+        ], "time": {"completed": null}}));
+        let plain = session_transcript(&db, dir, None, Some("ses_s"), None, None, 100).unwrap();
+        assert_eq!(kinds(&plain), [("prompt", "check the slides"), ("answer", "Reading done.")]);
+        let read = session_transcript_with(&db, dir, None, Some("ses_s"), &[], None, None, 100, true).unwrap();
+        assert_eq!(kinds(&read), [
+            ("prompt", "check the slides"),
+            ("step", file(&Path::new("slides").join("a.tex")).as_str()),
+            ("step", "Clean the build"),
+            ("step", "notes.md"),
+            ("answer", "Reading done."),
+            ("step", "TODO"),
+            ("step", "comments.txt"),
+        ]);
+        let steps: Vec<_> = read.entries.iter().filter(|e| e.kind == "step").map(|e| (e.role.as_deref().unwrap(), e.running, e.error)).collect();
+        assert_eq!(steps, [("read", false, false), ("bash", false, false), ("read", false, true), ("grep", false, false), ("edit", true, false)]);
+        assert!(!read.entries.iter().any(|e| e.text.contains("rm -rf")), "a shell command line never shows");
+    }
+
+    #[test]
+    fn a_long_run_of_steps_keeps_its_newest() {
+        let step = |text: &str| TranscriptEntry { kind: "step".into(), text: text.into(), ..Default::default() };
+        let other = |kind: &str| TranscriptEntry { kind: kind.into(), text: kind.into(), ..Default::default() };
+        let mut entries = vec![other("prompt"), step("a"), step("b"), step("c"), other("answer"), step("d")];
+        keep_last_steps(&mut entries, 2);
+        let texts: Vec<_> = entries.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(texts, ["prompt", "b", "c", "answer", "d"]);
     }
 
     #[test]

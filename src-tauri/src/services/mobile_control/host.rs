@@ -5425,12 +5425,14 @@ async fn agent_transcript(
     if desktop_down(&response) {
         // No window: the CLI's own transcript is read here, off the tab record.
         let transcript = tokio::task::spawn_blocking(move || {
-            headless::transcript(
+            // A local model's reasoning too, as the window's bridge reads it.
+            headless::transcript_with(
                 &project_id,
                 &tab,
                 query.subagent.as_deref(),
                 query.version.as_deref(),
                 query.limit,
+                true,
             )
         })
         .await

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TranscriptEntry } from "../../../mobile-web/src/api";
-import { commandArgsInline, commandLabel, commandRuns, readableCommandLabel, slashCommand, transcriptTurns } from "../../../mobile-web/src/terminal/transcriptTurns";
+import { commandArgsInline, commandLabel, commandRuns, readableCommandLabel, slashCommand, stepText, transcriptTurns } from "../../../mobile-web/src/terminal/transcriptTurns";
 import { BRAND } from "../../lib/brand";
 
 const prompt = (text: string, at?: string): TranscriptEntry => ({ kind: "prompt", text, at });
@@ -18,6 +18,21 @@ describe(`${BRAND.display} Mobile stored-session turns`, () => {
       ["answer", "Let me check the test.", 1],
       ["answer", "The assertion compares the wrong field.", 2],
     ]);
+  });
+
+  it("folds a run of tool calls into one turn that keeps its first call's key", () => {
+    const step = (role: string, text: string, at: string, more: Partial<TranscriptEntry> = {}): TranscriptEntry => ({ kind: "step", role, text, at, ...more });
+    const first = transcriptTurns([prompt("check", "1"), step("read", "a.tex", "2"), step("bash", "List files", "3")]);
+    const later = transcriptTurns([
+      prompt("check", "1"), step("read", "a.tex", "2"), step("bash", "List files", "3"), step("edit", "b.txt", "4", { error: true }),
+      answer("Done.", "5"), step("grep", "grep", "6", { running: true }),
+    ]);
+    expect(later.map((turn) => [turn.kind, turn.steps?.length ?? 0])).toEqual([["prompt", 0], ["step", 3], ["answer", 0], ["step", 1]]);
+    // Calls joining the run never re-key it: the line stays where it is.
+    expect(later[1].key).toBe(first[1].key);
+    expect(later[1].steps?.[2]).toEqual({ tool: "edit", text: "b.txt", running: false, error: true });
+    expect(later[3].steps?.[0]).toEqual({ tool: "grep", text: "grep", running: true, error: false });
+    expect(stepText(later[3].steps![0])).toBe("");
   });
 
   it("leaves out the question the agent is blocked on: the live card shows it once", () => {

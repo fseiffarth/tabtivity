@@ -1093,9 +1093,12 @@ export interface AskedQuestion {
  * (`getTranscript`) — absent until its CLI has recorded where that lives. */
 export interface TranscriptEntry {
   /** `interrupted`: the user cut the turn off; `text` is the CLI's own words.
-   * `thinking`: the model's reasoning, only in the desktop Chat's read of a
-   * local-model tab (`agent_tab_transcript`'s `thinking`); the phone never gets one. */
-  kind: "prompt" | "answer" | "agent" | "interrupted" | "thinking";
+   * `thinking`: the model's reasoning, only in the read of a local-model
+   * OpenCode tab (`agent_tab_transcript`'s `thinking`), drawn folded.
+   * `step`: one tool call of that same read — `role` the tool, `text` what it
+   * worked on (a project-relative path, a pattern, a shell call's own
+   * description, never its command), `running`/`error` its state. */
+  kind: "prompt" | "answer" | "agent" | "interrupted" | "thinking" | "step";
   text: string;
   /** On a slash-command `prompt`: what it left set, as the CLI confirmed it
    * (Claude's `/model` → `Fable 5.2`, `/effort` → `high`). */
@@ -1121,8 +1124,10 @@ export interface TranscriptEntry {
    * (Codex's queue). */
   blocking?: boolean;
   /** On an `agent`: it has not reported back yet (Claude's spawn call has
-   * no result in the transcript). */
+   * no result in the transcript). On a `step`: the call has no result yet. */
   running?: boolean;
+  /** On a `step`: the tool call ended in an error. */
+  error?: boolean;
   /** On an `agent`: it has reported back (Claude's spawn call has its
    * result, or — sent to the background — its task notification came).
    * Absent where the CLI's record does not say. */

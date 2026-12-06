@@ -6402,6 +6402,8 @@ export const dict: Dict = {
   "terminal.reader.sentFromAPhone": "Inviato da un telefono",
   "terminal.reader.finished": "Finito",
   "terminal.reader.thinking": "Ragionamento",
+  "terminal.reader.steps": "{count} chiamate di strumenti",
+  "terminal.reader.stepFailed": "non riuscita",
   "terminal.reader.finishedTook": "Finito · in {time}",
   "terminal.reader.subagentStarting": "avvio…",
   "terminal.reader.subagentFactsWorking": "al lavoro {time}",

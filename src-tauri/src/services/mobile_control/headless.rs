@@ -316,6 +316,20 @@ pub fn transcript(
     version: Option<&str>,
     limit: Option<usize>,
 ) -> AgentTranscript {
+    transcript_with(project_id, tab, subagent, version, limit, false)
+}
+
+/// [`transcript`], with a local-model OpenCode tab's reasoning as `thinking`
+/// entries when `thinking` is set — the phone chat's read, as the window's
+/// bridge asks for it; a next-prompt suggestion reads without.
+pub fn transcript_with(
+    project_id: &str,
+    tab: &ResolvedTab,
+    subagent: Option<&str>,
+    version: Option<&str>,
+    limit: Option<usize>,
+    thinking: bool,
+) -> AgentTranscript {
     // A host tab's transcript is on the host: nothing here describes it, and
     // its `cwd` is empty (`discovery::TabPlace`).
     if tab.place.on_host() {
@@ -333,7 +347,7 @@ pub fn transcript(
             subagent,
             version,
             limit.unwrap_or(DEFAULT_LIMIT),
-            false,
+            thinking,
         );
     }
     let session_id = tab.session_id.as_deref().filter(|id| !id.is_empty());

@@ -119,7 +119,7 @@ import { sanitizeVoiceTranscript, spokenSend } from "../../../shared/voice";
 import { insertIntoReader, onReaderInsert, pasteIntoAgentBox, spliceSpaced } from "../../lib/terminal/terminalDrop";
 import { compactTokens, inWorkflow, openSubagent, openSubagentRunning, siblingPosition, splitByWork, stepSibling, subagentAtWork, workingElapsed, workingModelName, type SubagentStep } from "../../../mobile-web/src/terminal/subagents";
 import { chatLinksOf, type ChatLink } from "../../../mobile-web/src/terminal/chatLinks";
-import { COMMAND_SEPARATOR, commandArgsInline, commandRuns, commandSettingKey, pinnedPromptText, readableCommandLabel, slashCommand, transcriptTurns, type TranscriptTurn } from "../../../mobile-web/src/terminal/transcriptTurns";
+import { COMMAND_SEPARATOR, commandArgsInline, commandRuns, commandSettingKey, pinnedPromptText, readableCommandLabel, slashCommand, stepText, transcriptTurns, type TranscriptTurn } from "../../../mobile-web/src/terminal/transcriptTurns";
 import { afterClear, clearMark } from "../../../mobile-web/src/terminal/clearedSession";
 import { recordedRun, recordsPrompt } from "../../../mobile-web/src/terminal/pendingPrompts";
 import { limitWarnings } from "../../../mobile-web/src/terminal/sessionUsage";
@@ -729,6 +729,31 @@ const Turn = memo(function Turn({ turn, lead, cutLabel, planLabel, interruptedLa
         <ReaderPromptBody text={turn.text}>{(words) => <PromptText text={words} />}</ReaderPromptBody>
         {cut}{stamped}{restore}
       </div>
+    );
+  }
+  if (turn.kind === "step" && turn.steps?.length) {
+    // A local model's tool calls (only a local-model tab's read carries them):
+    // one folded muted line per unbroken run, saying how many and the newest,
+    // so a long turn shows what it is doing; a click lists them all.
+    const steps = turn.steps;
+    const last = steps[steps.length - 1];
+    return (
+      <details className="terminal-reader-steps">
+        <summary>
+          <span>{t("terminal.reader.steps", { count: steps.length })}</span>
+          <span className={last.error ? "terminal-reader-step error" : "terminal-reader-step"}><b>{last.tool}</b> {stepText(last)}</span>
+          {last.running && <span className="terminal-reader-working-dots" role="img" aria-label={t("terminal.reader.working")}><i /><i /><i /></span>}
+          <UntestedTag id="terminal.reader.steps" />
+        </summary>
+        <ol>
+          {steps.map((step, index) => (
+            <li key={index} className={step.error ? "terminal-reader-step error" : "terminal-reader-step"}>
+              <b>{step.tool}</b> {stepText(step)}
+              {step.error && <small> · {t("terminal.reader.stepFailed")}</small>}
+            </li>
+          ))}
+        </ol>
+      </details>
     );
   }
   if (turn.kind === "thinking") {
@@ -2491,7 +2516,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
         setReadSinceShown(true);
         return false;
       }
-      // A local model's reasoning is shown in the chat (`thinking`); no other read asks for it.
+      // A local model's reasoning is shown in the chat (`thinking`), here and on the phone.
       const next = await invoke<SessionTranscript>("agent_tab_transcript", { ...args, watch, thinking: args.localModel === true })
         .catch((): SessionTranscript => ({ available: false, reason: "read_failed", entries: [], truncated: false }));
       await learnPaths(next.entries);
@@ -2588,6 +2613,17 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   useEffect(() => {
     if (takenBack !== null && entries === (sinceClear ?? storedEntries)) setTakenBack(null);
   }, [takenBack, entries, sinceClear, storedEntries]);
+  /** The tool call the turn at work is on, or made last: a local-model
+   * OpenCode tab's read has them (`step`), and its footer names no activity,
+   * so the working row says it. Only a call after the newest prompt. */
+  const workingStep = useMemo(() => {
+    for (let at = entries.length - 1; at >= 0; at -= 1) {
+      const entry = entries[at];
+      if (entry.kind === "prompt") return null;
+      if (entry.kind === "step") return { tool: entry.role ?? entry.text, text: entry.text, running: entry.running === true, error: entry.error === true };
+    }
+    return null;
+  }, [entries]);
   /** Codex's own "less than N% of your limit left" heads-up, off the limits
    * its rollout records (no other CLI's transcript carries them). */
   const lowLimits = transcript?.available && !sinceClear && !chatId ? limitWarnings(transcript.usage, new Date()) : [];
@@ -3657,6 +3693,9 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
           <div className="terminal-reader-working terminal-reader-agent-dock-working" role="status">
             <span className="terminal-reader-working-dots" aria-hidden="true"><i /><i /><i /></span>
             <span>{workingLine}</span>
+            {workingStep && (
+              <small className="terminal-reader-working-step"><b>{workingStep.tool}</b> {stepText(workingStep)} <UntestedTag id="terminal.reader.steps" /></small>
+            )}
             {(live.working.elapsed || live.working.tokens) && (
               <small>{[live.working.elapsed, live.working.tokens && t("terminal.reader.workingTokens", { count: live.working.tokens })].filter(Boolean).join(" · ")}</small>
             )}

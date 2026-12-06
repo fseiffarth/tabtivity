@@ -6631,6 +6631,8 @@ export const enSource = {
   "terminal.reader.sentFromAPhone": "Sent from a phone",
   "terminal.reader.finished": "Finished",
   "terminal.reader.thinking": "Thinking",
+  "terminal.reader.steps": "{count} tool calls",
+  "terminal.reader.stepFailed": "failed",
   "terminal.reader.finishedTook": "Finished · took {time}",
   "terminal.reader.subagentStarting": "starting…",
   "terminal.reader.subagentFactsWorking": "working {time}",

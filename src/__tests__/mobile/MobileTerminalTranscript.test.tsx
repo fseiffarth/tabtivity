@@ -427,6 +427,30 @@ describe(`${BRAND.display} Mobile Focus reads the stored session`, () => {
     expect(chat.textContent).not.toContain("[Request interrupted");
   });
 
+  it("folds a local model's reasoning under a Thinking line above its answer", async () => {
+    localStorage.setItem(storageKey("mobile.view.claude-code"), "focus");
+    vi.stubGlobal("fetch", sidecarFetch(() => ({
+      ...STORED,
+      entries: [
+        { kind: "prompt", text: "what is 2+2", at: "2026-09-27T10:00:00Z" },
+        { kind: "thinking", text: "Add the two numbers.", at: "2026-09-27T10:00:01Z" },
+        { kind: "answer", text: "4", at: "2026-09-27T10:00:02Z" },
+      ],
+    })));
+    render(<Terminal tab={TAB} back={() => {}} />);
+    await settle();
+
+    const chat = screen.getByTestId("session-transcript");
+    const thinking = chat.querySelector("details.transcript-thinking");
+    expect(thinking?.querySelector("summary")?.textContent).toMatch(/^Thinking/);
+    expect(thinking?.querySelector("p")?.textContent).toBe("Add the two numbers.");
+    expect(thinking?.hasAttribute("open")).toBe(false);
+    // Folded in its place, above the answer, and never an answer bubble.
+    const answers = [...chat.querySelectorAll(".readable-turn.agent.answer")];
+    expect(answers.map((bubble) => bubble.textContent)).toEqual([expect.stringContaining("4")]);
+    expect((thinking?.compareDocumentPosition(answers[0]) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("keeps a question the agent asked in the chat with its answer", async () => {
     localStorage.setItem(storageKey("mobile.view.claude-code"), "focus");
     vi.stubGlobal("fetch", sidecarFetch(() => ({
