@@ -6,6 +6,7 @@ import { useT } from "../../lib/i18n";
 import { useAssistantViewStore } from "../../stores/assistantView";
 import {
   ensureAssistantScopeHydrated,
+  isAssistantScopeHydrated,
   replaceAssistantChat,
   startAssistantChat,
   switchAssistantModel,
@@ -53,7 +54,9 @@ export function AssistantView() {
   const { options } = handle;
   const settings = useSettingsStore((s) => s.settings);
   const stored = settings?.assistant_settings;
-  const [hydrated, setHydrated] = useState(false);
+  // A scope restored earlier (the warm-up, an earlier open) draws on the first
+  // frame; the async check below settles a first open.
+  const [hydrated, setHydrated] = useState(isAssistantScopeHydrated);
   useEffect(() => {
     let alive = true;
     void ensureAssistantScopeHydrated().then((ok) => {

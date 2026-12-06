@@ -14,6 +14,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(), emit: vi.fn() }));
 
 import { AssistantSettings } from "../../components/assistant/AssistantSettings";
+import { _resetAssistantOptionsCacheForTest } from "../../components/assistant/useAssistantOptions";
 import { MobileSettings } from "../../components/mobile/MobileSettings";
 import { SettingsDialog } from "../../components/layout/SettingsPanel";
 import { useBoxesStore } from "../../stores/boxes";
@@ -45,6 +46,7 @@ function setSettings(settings: Partial<Settings>) {
 }
 
 beforeEach(() => {
+  _resetAssistantOptionsCacheForTest();
   options = { ...OPTIONS };
   searchAnswer = (args) => ({
     search: { ...SEARCH_OFF, kind: args.kind === "none" ? null : args.kind, searxngUrl: args.url ?? null, configured: args.kind !== "none" },

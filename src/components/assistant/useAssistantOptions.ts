@@ -14,8 +14,30 @@ import type { Settings } from "../../types";
  *  A sign-in or an Ollama start changes them; nothing else does. */
 const OPTIONS_POLL_MS = 15_000;
 
+/** The last good answer, shared by every surface (and the warm-up,
+ *  `lib/assistantWarm`): a surface that mounts again starts from it and draws
+ *  at once, the poll then re-reads as before. Module-level, so it lives as long
+ *  as the window. */
+let cachedOptions: AssistantOptions | null = null;
+
+/** The last good `assistant_options` answer this window saw, if any. */
+export function cachedAssistantOptions(): AssistantOptions | null {
+  return cachedOptions;
+}
+
+/** Keep `next` as the last good answer (the hook's reads and the warm-up's). */
+export function rememberAssistantOptions(next: AssistantOptions): void {
+  cachedOptions = next;
+}
+
+/** Tests: forget the cached answer between cases. */
+export function _resetAssistantOptionsCacheForTest(): void {
+  cachedOptions = null;
+}
+
 export interface AssistantOptionsHandle {
-  /** `null` until the first answer (or after a refusal). */
+  /** The cached answer until the first read, `null` with none (a refusal
+   *  keeps the last good one). */
   options: AssistantOptions | null;
   /** The last read failed: the wire code, or the raw text. */
   error: string | null;
@@ -28,9 +50,11 @@ export interface AssistantOptionsHandle {
  * (`usePoll`: it stops while the window is blurred or the pane hidden) — and
  * only while `active`, so a closed overlay or an unopened Settings page costs
  * nothing. The caller passes the surface's own visibility as `active`.
+ * It starts from the window's last good answer (`cachedAssistantOptions`), so
+ * a reopen draws on its first frame; the mount still reads afresh.
  */
 export function useAssistantOptions(active: boolean): AssistantOptionsHandle {
-  const [options, setOptions] = useState<AssistantOptions | null>(null);
+  const [options, setOptions] = useState<AssistantOptions | null>(cachedAssistantOptions);
   const [error, setError] = useState<string | null>(null);
   const alive = useRef(true);
   useEffect(() => {
@@ -43,6 +67,7 @@ export function useAssistantOptions(active: boolean): AssistantOptionsHandle {
   const read = useCallback(async () => {
     try {
       const next = await assistantOptions();
+      rememberAssistantOptions(next);
       if (!alive.current) return;
       setOptions(next);
       setError(null);

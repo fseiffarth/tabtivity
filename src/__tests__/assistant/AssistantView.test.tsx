@@ -6,7 +6,7 @@
  * sign-in and search setup cards.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 
 type Call = [string, Record<string, unknown> | undefined];
 const calls: Call[] = [];
@@ -74,6 +74,7 @@ vi.mock("../../lib/installCommand", async (orig) => ({
 
 import { ASSISTANT_SCOPE } from "../../lib/assistant";
 import { AssistantView } from "../../components/assistant/AssistantView";
+import { _resetAssistantOptionsCacheForTest, useAssistantOptions } from "../../components/assistant/useAssistantOptions";
 import { CenterPanel } from "../../components/layout/CenterPanel";
 import { _resetSyncBaseForTest, useTabsStore, type SavedTabEntry } from "../../stores/tabs";
 import { assistantTabs } from "../../stores/assistantScope";
@@ -163,6 +164,7 @@ async function show(chatKey?: string) {
 beforeEach(() => {
   cleanup();
   calls.length = 0;
+  _resetAssistantOptionsCacheForTest();
   runInstallInTab.mockClear();
   localStorage.clear();
   snapshot = { version: 4, tabLayout: [chat("a", UID_A, { label: "Old chat" }), chat("b", UID_B, { label: "Newer chat", assistant: { cli: "codex" }, cmd: "codex" })] };
@@ -375,5 +377,34 @@ describe("a restored chat whose CLI is signed out", () => {
     // The newest chat ("b") is a Codex chat, and Codex is signed out.
     await waitFor(() => expect(screen.getByRole("button", { name: "Sign in to Codex" })).toBeTruthy());
     expect(attached()).toHaveLength(1);
+  });
+});
+
+describe("instant redraw", () => {
+  it("a second mount of the options hook starts with the cached answer", async () => {
+    const first = renderHook(() => useAssistantOptions(true));
+    await waitFor(() => expect(first.result.current.options).not.toBeNull());
+    first.unmount();
+    // The answer the next read gives is not in yet: the hook starts from the cache.
+    options = baseOptions({ defaultCli: "codex" });
+    const second = renderHook(() => useAssistantOptions(true));
+    expect(second.result.current.options?.defaultCli).toBe("claude");
+    await waitFor(() => expect(second.result.current.options?.defaultCli).toBe("codex"));
+  });
+
+  it("a reopen with the scope hydrated draws the chat on its first frame", async () => {
+    const first = await show();
+    await waitFor(() => expect(attached()).toHaveLength(1));
+    first.unmount();
+    render(<AssistantView />);
+    expect(screen.queryByText("Loading…")).toBeNull();
+    expect(attached()).toHaveLength(1);
+  });
+
+  it("a first open of an unhydrated scope still says Loading", async () => {
+    render(<AssistantView />);
+    expect(screen.getAllByText("Loading…").length).toBeGreaterThan(0);
+    await act(async () => {});
+    await act(async () => {});
   });
 });
