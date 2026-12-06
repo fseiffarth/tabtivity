@@ -107,6 +107,10 @@ quote = "1"
 # event sink and runtime seams, and the services that have moved out of this
 # crate. This crate is its desktop host; `tauri_host.rs` is the adapter.
 app-core = { path = "../src-core" }
+# Keep tauri's `tracing` feature off: under it tauri-runtime-wry 2.13 still holds
+# an `Rc` (`ActiveTraceSpanStore`) in the context every thread clones, the
+# heap-corruption pattern 2.13 fixed for tao's window target
+# (tauri-apps/tauri#15411; docs/tauri_2_13_plan.md, decision 2).
 tauri = { version = "2", features = [], optional = true }
 tauri-plugin-dialog = { version = "2", optional = true }
 # Desktop notifications for calendar reminders. The in-app alarm popup
@@ -379,18 +383,19 @@ zbus = "4"
 # `Unlock` call that fixes it — directly. See `keyring_state` / `unlock_keyring`.
 dbus-secret-service = { version = "4", features = ["crypto-rust"], optional = true }
 xcb = { version = "1", features = ["randr"], optional = true }
-# Same crate/version wry uses; needed to hook web-process-terminated on the
-# raw WebKitWebView for the webview crash reporter.
-webkit2gtk = { version = "=2.0.2", features = ["v2_40"], optional = true }
+# Same crate/version wry uses (3.1.0 under wry 0.58.2), exact on purpose
+# (.github/dependabot.yml); needed to hook web-process-terminated on the raw
+# WebKitWebView for the webview crash reporter.
+webkit2gtk = { version = "=3.1.0", features = ["v2_40"], optional = true }
 # GTK3 (the toolkit WebKitGTK 4.1 renders with). Used to inject an app-level CSS
 # provider that recolors the native scrollbars WebKit draws inside the web
 # content — the page's `scrollbar-color` is ignored on this WebKitGTK build.
-# Same major version wry/webkit2gtk already pull in, so it adds nothing new.
-gtk = { version = "0.18", optional = true }
+# Same version wry 0.58/webkit2gtk 3.1 already pull in, so it adds nothing new.
+gtk = { version = "0.19", optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-# Same crate/version wry uses; needed to hook `ProcessFailed` on the raw
-# `ICoreWebView2` for the webview crash reporter (the WebView2 spelling of the
+# Same crate/version wry uses (0.39 / 0.62 under wry 0.58.2); needed to hook
+# `ProcessFailed` on the raw `ICoreWebView2` for the webview crash reporter (the WebView2 spelling of the
 # `web-process-terminated` hook the Linux build takes from `webkit2gtk`).
 webview2-com = "0.39"
 windows = { version = "0.62", features = [
