@@ -2120,20 +2120,19 @@ export function SettingsDialog({
             </>)}
 
             {section === "remoteFeatures" && (<>
-            <SettingsSection anchor="settings-anchor-remoteFeatures" title={t("settings.remoteFeatures")} />
-            <SettingsCard>
-              <ToggleRow
-                label={t("settings.vpnEnabled")}
-                checked={settings?.vpn_enabled ?? true}
-                onChange={(e) => void updateSettings({ vpn_enabled: e.target.checked })}
-              />
-              <ToggleRow
-                label={t("settings.machinesEnabled")}
-                checked={settings?.machines_enabled ?? true}
-                onChange={(e) => void updateSettings({ machines_enabled: e.target.checked })}
-              />
-              <p className="settings-help">{t("settings.remoteFeaturesHelp")}</p>
-            </SettingsCard>
+            <SettingsSection anchor="settings-anchor-remoteFeatures" title={t("settings.remoteFeatures")} help={t("settings.remoteFeaturesHelp")} />
+            <ToggleCard
+              label={t("settings.vpnEnabled")}
+              checked={settings?.vpn_enabled ?? true}
+              onChange={(e) => void updateSettings({ vpn_enabled: e.target.checked })}
+              help={t("remoteFeatures.vpnDesc")}
+            />
+            <ToggleCard
+              label={t("settings.machinesEnabled")}
+              checked={settings?.machines_enabled ?? true}
+              onChange={(e) => void updateSettings({ machines_enabled: e.target.checked })}
+              help={t("remoteFeatures.machinesDesc")}
+            />
 
             <ToggleCard
               label={<>{t("settings.headlessRemote")} <UntestedTag id="settings.headlessRemote" /></>}
