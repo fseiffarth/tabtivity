@@ -19,3 +19,148 @@
   --ln-lamp-bg: var(--ln-surface-1);
   margin-right: 4px;
 }
+
+/* ── B2 · The Quay band ───────────────────────────────────────────── */
+:root[data-ui="lantern"] .ln-quay {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 6px 12px;
+  background: var(--ln-ground);
+  border-bottom: 1px solid var(--ln-hairline);
+  color: var(--ln-text-2);
+  font-family: var(--ln-font-ui);
+}
+:root[data-ui="lantern"] .ln-quay[data-held] {
+  padding: 0;
+  border-bottom: 0;
+}
+:root[data-ui="lantern"] .ln-quay:not([data-empty]):not([data-held]) {
+  min-height: 92px;
+}
+:root[data-ui="lantern"] .ln-quay-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+:root[data-ui="lantern"] .ln-quay-count {
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--ln-r-sm);
+  background: transparent;
+  color: var(--ln-text-1);
+  font-family: var(--ln-font-display);
+  font-size: var(--text-lg);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  cursor: var(--cur-pointer, pointer);
+}
+:root[data-ui="lantern"] .ln-quay[data-empty] .ln-quay-count {
+  color: var(--ln-text-3);
+  font-family: var(--ln-font-ui);
+  font-size: var(--text-md);
+  font-weight: 500;
+  letter-spacing: 0;
+}
+:root[data-ui="lantern"] .ln-quay-count:hover {
+  background: var(--ln-chip);
+}
+:root[data-ui="lantern"] .ln-quay-row {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 2px 0;
+}
+:root[data-ui="lantern"] .ln-quay-card {
+  --ln-card-ring: var(--ln-line);
+  --ln-card-wash: transparent;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 0 0 280px;
+  min-height: 76px;
+  padding: 8px 10px;
+  border: 1px solid var(--ln-card-ring);
+  border-radius: var(--ln-r-md);
+  background: var(--ln-surface-2);
+  box-shadow: var(--ln-e2);
+}
+:root[data-ui="lantern"] .ln-quay-card:is([data-kind="question"], [data-kind="approval"], [data-kind="markup"]) {
+  --ln-card-ring: color-mix(in srgb, var(--ln-asking) 55%, transparent);
+  --ln-card-wash: var(--ln-asking-soft);
+}
+:root[data-ui="lantern"] .ln-quay-card[data-kind="alert"] {
+  --ln-card-ring: color-mix(in srgb, var(--ln-error) 55%, transparent);
+  --ln-card-wash: var(--ln-error-soft);
+}
+:root[data-ui="lantern"] .ln-quay-card[data-kind="finished"] {
+  --ln-card-ring: color-mix(in srgb, var(--ln-working) 45%, transparent);
+}
+:root[data-ui="lantern"] .ln-quay-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -8px -10px 0;
+  padding: 6px 10px 4px;
+  border-radius: var(--ln-r-md) var(--ln-r-md) 0 0;
+  background: var(--ln-card-wash);
+  min-width: 0;
+}
+:root[data-ui="lantern"] .ln-quay-who {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ln-text-1);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+:root[data-ui="lantern"] .ln-quay-age {
+  flex: 0 0 auto;
+  color: var(--ln-text-3);
+  font-size: var(--text-sm);
+}
+:root[data-ui="lantern"] .ln-quay-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  color: var(--ln-error);
+}
+:root[data-ui="lantern"] .ln-quay-body {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: var(--ln-text-1);
+  font-size: var(--text-base);
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+:root[data-ui="lantern"] .ln-quay-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+}
+:root[data-ui="lantern"] .ln-quay-more {
+  align-self: center;
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--ln-r-full);
+  background: var(--ln-chip);
+  color: var(--ln-text-2);
+  font-size: var(--text-md);
+  cursor: var(--cur-pointer, pointer);
+}

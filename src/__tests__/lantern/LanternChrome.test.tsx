@@ -3,13 +3,19 @@
  * Classic (Fixed decision 11) and its Lantern self under `ui_style:
  * "lantern"`.
  */
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => []) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}), emit: vi.fn() }));
 vi.mock("@tauri-apps/api/webview", () => ({ getCurrentWebview: () => ({ setZoom: () => Promise.resolve() }) }));
+vi.mock("../../components/cockpit/CockpitRoster", () => ({ jumpToRow: vi.fn() }));
 
+import { jumpToRow } from "../../components/cockpit/CockpitRoster";
+import { LanternQuay } from "../../components/lantern/LanternQuay";
+import { useBoxesStore } from "../../stores/boxes";
+import { useProjectsStore } from "../../stores/projects";
+import type { ProjectEntry } from "../../types";
 import { ProjectLamp } from "../../components/lantern/ProjectLamp";
 import { TabLamp } from "../../components/lantern/TabLamp";
 import { lanternCliOfTab } from "../../components/lantern/tabLantern";
@@ -20,6 +26,13 @@ import type { Settings } from "../../types";
 
 const agent = (key: string, cmd = "claude"): TabEntry => ({ key, label: key, cmd, cwd: "/p", kind: "agent" });
 const shell = (key: string): TabEntry => ({ key, label: key, cmd: "", cwd: "/p", kind: "shell" });
+
+/** Render and let the mount-time loads (the alerts feed) settle. */
+async function renderSettled(ui: React.ReactElement) {
+  const result = render(ui);
+  await act(async () => {});
+  return result;
+}
 
 function setStyle(style: "classic" | "lantern" | null) {
   useSettingsStore.setState({ settings: (style ? { ui_style: style } : {}) as Settings, loaded: true });
@@ -38,13 +51,43 @@ afterEach(() => {
 describe("Classic renders no Lantern chrome", () => {
   it.each([null, "classic"] as const)("with ui_style %s", (style) => {
     setStyle(style);
+    useActivityStore.setState({ attentionByTab: { "p1:a": "decision" }, busyByTab: { "p1:b": true } });
     const { container } = render(
       <>
         <TabLamp scope="p1" tab={agent("a")} />
         <ProjectLamp scope="p1" name="P1" />
+        <LanternQuay />
       </>,
     );
     expect(container.innerHTML).toBe("");
+  });
+});
+
+describe("the Quay (B2)", () => {
+  beforeEach(() => {
+    useProjectsStore.setState({ projects: [{ id: "p1", name: "Thesis", status: "active", position: 1, local_file: "/p1/project.json" } as ProjectEntry] });
+    useBoxesStore.setState({ boxes: [] });
+  });
+
+  it("folds to one quiet line while nothing waits", async () => {
+    setStyle("lantern");
+    const { container } = await renderSettled(<LanternQuay />);
+    expect(container.querySelector(".ln-quay")?.hasAttribute("data-empty")).toBe(true);
+    expect(container.textContent).toContain("Nothing waits on you.");
+    expect(container.querySelector(".ln-quay-card")).toBeNull();
+  });
+
+  it("draws an asking agent as a question card whose Answer goes to the tab", async () => {
+    setStyle("lantern");
+    useActivityStore.setState({ attentionByTab: { "p1:a": "decision", "p1:b": "interrupted" } });
+    const { container } = await renderSettled(<LanternQuay />);
+    const cards = [...container.querySelectorAll<HTMLElement>(".ln-quay-card")];
+    expect(cards.map((card) => card.dataset.kind)).toEqual(["alert", "question"]);
+    expect(container.querySelector(".ln-quay-count")?.textContent).toBe("1 waiting · 1 alert");
+    const answer = [...cards[1].querySelectorAll("button")].find((b) => b.textContent === "Answer")!;
+    fireEvent.click(answer);
+    expect(jumpToRow).toHaveBeenCalledWith("p1:a");
+    expect(cards[1].querySelector(".ln-lamp")?.getAttribute("data-kind")).toBe("asking");
   });
 });
 

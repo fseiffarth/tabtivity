@@ -13577,6 +13577,21 @@ export const enSource = {
   "lantern.lamp.agent": "Agent",
   "lantern.lamp.shell": "Shell",
   "lantern.lamp.project": "{project}, {state}",
+  "lantern.quay.title": "Waiting on you",
+  "lantern.quay.waiting": "{count} waiting",
+  "lantern.quay.waitingAlert": "{count} waiting · 1 alert",
+  "lantern.quay.waitingAlerts": "{count} waiting · {alerts} alerts",
+  "lantern.quay.empty": "Nothing waits on you.",
+  "lantern.quay.openAll": "Everything that needs you, push requests and markup questions included",
+  "lantern.quay.more": "+{count} more",
+  "lantern.quay.who": "{tab} · {where}",
+  "lantern.quay.scheduleWho": "Schedule proposal",
+  "lantern.quay.alertWho": "Alert",
+  "lantern.quay.askingBody": "Waiting for your answer in its tab.",
+  "lantern.quay.interruptedBody": "You stopped this turn. Continue it, or open the tab.",
+  "lantern.quay.finishedBody": "Finished, not seen yet.",
+  "lantern.quay.answer": "Answer",
+  "lantern.quay.open": "Open",
   // lantern.desktop end
 
   // lantern.phone: the phone's Lantern keys (step C) go below this line.

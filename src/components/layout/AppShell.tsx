@@ -36,6 +36,7 @@ import { useRendererWatchdog } from "../../lib/window/rendererWatchdog";
 import { livePanelToggleLabel } from "../../lib/shortcuts/shortcutHint";
 import { CenterPanel } from "./CenterPanel";
 import { HeaderBar } from "./HeaderBar";
+import { LanternQuay } from "../lantern/LanternQuay";
 import { SidePanel } from "./SidePanel";
 import { LogoIcon } from "./LogoIcon";
 import { MobileBridgeHost } from "../mobile/MobileBridgeHost";
@@ -1295,6 +1296,7 @@ export function AppShell() {
       <StartupSplash ready={settingsLoaded && projectsLoaded} />
       <MobileBridgeHost />
       <HeaderBar />
+      <LanternQuay />
       <ProjectSwitchToast />
       {connToast != null && (
         <div key={connToast} className="project-switch-toast conn-toast">{connToast}</div>

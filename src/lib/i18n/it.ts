@@ -13482,6 +13482,21 @@ export const dict: Dict = {
   "lantern.lamp.agent": "Agente",
   "lantern.lamp.shell": "Shell",
   "lantern.lamp.project": "{project}, {state}",
+  "lantern.quay.title": "In attesa di te",
+  "lantern.quay.waiting": "{count} in attesa",
+  "lantern.quay.waitingAlert": "{count} in attesa · 1 avviso",
+  "lantern.quay.waitingAlerts": "{count} in attesa · {alerts} avvisi",
+  "lantern.quay.empty": "Niente ti aspetta.",
+  "lantern.quay.openAll": "Tutto ciò che ha bisogno di te, richieste di push e domande di markup comprese",
+  "lantern.quay.more": "+{count} altri",
+  "lantern.quay.who": "{tab} · {where}",
+  "lantern.quay.scheduleWho": "Proposta di pianificazione",
+  "lantern.quay.alertWho": "Avviso",
+  "lantern.quay.askingBody": "Attende la tua risposta nella sua scheda.",
+  "lantern.quay.interruptedBody": "Hai fermato questo turno. Riprendilo o apri la scheda.",
+  "lantern.quay.finishedBody": "Finito, non ancora visto.",
+  "lantern.quay.answer": "Rispondi",
+  "lantern.quay.open": "Apri",
   // lantern.desktop end
 
   // lantern.phone: the phone's Lantern keys (step C) go below this line.
