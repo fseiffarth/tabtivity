@@ -6587,7 +6587,7 @@ export const dict: Dict = {
   "terminal.reader.worktreeCarries": "{agent} si riavvia nella cartella scelta e prosegue questa conversazione.",
   "terminal.reader.worktreeFresh": "{agent} non può portare con sé questa conversazione: ne inizia una nuova nella cartella scelta, e questa resta con la cartella attuale.",
   "terminal.reader.worktreeFailed": "Non è stato possibile spostare la conversazione — l'agente si è riavviato nella vecchia cartella.",
-  "terminal.reader.contextLeft": "{percent} di contesto",
+  "terminal.reader.contextLeft": "{percent} di contesto rimasto",
   "terminal.reader.resumeCold": "Cache fredda · {tokens} token ≈ {cost} da rimettere in cache",
   "terminal.reader.resumeColdHint": "Inattiva da {idle}: la cache del prompt è scaduta, quindi il prossimo messaggio riscrive l'intera conversazione. Stima di Claude stesso.",
   "terminal.reader.cacheCold": "Cache fredda · {tokens} token da rimettere in cache",

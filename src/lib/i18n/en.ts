@@ -6817,7 +6817,7 @@ export const enSource = {
   "terminal.reader.worktreeCarries": "{agent} restarts in the folder you pick and carries on with this conversation.",
   "terminal.reader.worktreeFresh": "{agent} can't take this conversation along: it starts a new one in the folder you pick, and this one stays with the current folder.",
   "terminal.reader.worktreeFailed": "The conversation couldn't be moved — the agent restarted in its old folder.",
-  "terminal.reader.contextLeft": "{percent} context",
+  "terminal.reader.contextLeft": "{percent} context left",
   "terminal.reader.resumeCold": "Cache cold · {tokens} tokens ≈ {cost} to re-cache",
   "terminal.reader.resumeColdHint": "Idle for {idle}: the prompt cache has expired, so the next message writes the whole conversation to it again. Claude's own estimate.",
   "terminal.reader.cacheCold": "Cache cold · {tokens} tokens to re-cache",

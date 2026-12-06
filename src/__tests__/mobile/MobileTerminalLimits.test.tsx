@@ -160,7 +160,7 @@ describe(`${BRAND.display} Mobile facts row shows the account's 5h, weekly and F
     await settle();
 
     const facts = container.querySelector(".session-facts");
-    expect(facts?.querySelector(".fact-context")?.textContent).toBe("68% context");
+    expect(facts?.querySelector(".fact-context")?.textContent).toBe("68% context left");
     expect([...container.querySelectorAll(".session-facts .fact-limit")].map((node) => node.textContent))
       .toEqual(["5h 85% · in 1h 0m", "week 5% · in 1d 0m"]);
     expect(facts?.querySelector(".fact-path")).toBeNull();

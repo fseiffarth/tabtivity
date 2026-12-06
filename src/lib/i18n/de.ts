@@ -6614,7 +6614,7 @@ export const dict: Dict = {
   "terminal.reader.worktreeCarries": "{agent} startet im gewählten Ordner neu und setzt dieses Gespräch fort.",
   "terminal.reader.worktreeFresh": "{agent} kann dieses Gespräch nicht mitnehmen: Im gewählten Ordner beginnt ein neues, dieses bleibt beim aktuellen Ordner.",
   "terminal.reader.worktreeFailed": "Das Gespräch ließ sich nicht verschieben — der Agent ist im alten Ordner neu gestartet.",
-  "terminal.reader.contextLeft": "{percent} Kontext",
+  "terminal.reader.contextLeft": "{percent} Kontext übrig",
   "terminal.reader.resumeCold": "Cache kalt · {tokens} Tokens ≈ {cost} zum Neucachen",
   "terminal.reader.resumeColdHint": "{idle} inaktiv: Der Prompt-Cache ist abgelaufen, die nächste Nachricht schreibt die ganze Unterhaltung erneut hinein. Schätzung von Claude selbst.",
   "terminal.reader.cacheCold": "Cache kalt · {tokens} Tokens zum Neucachen",

@@ -6589,7 +6589,7 @@ export const dict: Dict = {
   "terminal.reader.worktreeCarries": "{agent} redémarre dans le dossier choisi et poursuit cette conversation.",
   "terminal.reader.worktreeFresh": "{agent} ne peut pas emporter cette conversation : il en commence une nouvelle dans le dossier choisi, et celle-ci reste avec le dossier actuel.",
   "terminal.reader.worktreeFailed": "La conversation n'a pas pu être déplacée — l'agent a redémarré dans son ancien dossier.",
-  "terminal.reader.contextLeft": "{percent} de contexte",
+  "terminal.reader.contextLeft": "{percent} de contexte restant",
   "terminal.reader.resumeCold": "Cache froid · {tokens} tokens ≈ {cost} à remettre en cache",
   "terminal.reader.resumeColdHint": "Inactive depuis {idle} : le cache du prompt a expiré, le prochain message réécrit donc toute la conversation. Estimation de Claude lui-même.",
   "terminal.reader.cacheCold": "Cache froid · {tokens} tokens à remettre en cache",
