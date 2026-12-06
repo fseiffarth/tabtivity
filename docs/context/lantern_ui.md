@@ -43,8 +43,8 @@ ink `--ln-text-1..3`; `--ln-accent(-ink|-soft)`; states `--ln-working`,
 each with `-soft`; `--ln-scrim`; `--ln-e1..3`; `--ln-r-xs|sm|md|lg|xl|full`;
 motion `--ln-t-*`, `--ln-ease-*`; `--ln-font-ui|display|mono`). Night by
 default, Day when `data-theme` is `light`/`fancy_light`/`light_lavender`
-(`lib/lantern` `LANTERN_DAY_THEMES`, `lanternPaint`). Lantern components read
-`--ln-*` directly.
+(the Day selector in `lantern-tokens.css` is the one list). Lantern
+components read `--ln-*` directly.
 - Desktop: `src/styles/lantern.css`, imported last in `styles/index.css`,
   maps the app's own tokens (`--bg-*`, `--text-*`, `--border-*`, `--accent`,
   status hues, radii, shadows, fonts) onto `--ln-*`, so everything reskins.
@@ -71,7 +71,13 @@ the phone bundles it):
   `tideNowIndex` finds Now. Lists and jumps only; no re-lighting.
 - `threadPairs(messages, handoffs, now, window?)` → undirected pairs (`TabMessage`
   fits; messages ≤ 10 min, hand-offs any age, `fresh` for the one dot).
-  Nothing records hand-offs yet: the surface that runs one keeps it.
+  Hand-offs come from `stores/lanternHandoffs` (desktop, in memory, written by
+  `CliHandoffDialog`).
+- Desktop-only pure models sit beside them, not re-exported from `index.ts`:
+  `quay`, `bloom`, `beam`, `tideScrub`, `threadLayout`, `rollup`. The phone
+  keeps its own (`mobile-web/src/components/lantern/`: `quayOrder`, `bloom`,
+  `tidePhone`) because its inputs are the phone API's rows; both feed the
+  shared `lanternLook`/`tideEvents`.
 
 **The lamp** `src/components/lantern/LanternLamp.tsx` + `src/styles/lantern-lamp.css`:
 `<LanternLamp look={lanternLook(state, cli)} size={20|32|56} label={t(…)} />`;
@@ -79,17 +85,45 @@ a `span role="img"` unless it has `onClick` or `as="button"`; `still` holds
 its loops; forwards a ref (flights measure it); `--ln-lamp-bg` is the surface
 the marks are outlined against. Same component on both builds.
 
-## Where B (desktop) and C (phone) hook in
+## Where the chrome hooks in
 
-- Strings: append inside `// lantern.desktop` … `// lantern.desktop end` (B)
-  or `// lantern.phone` … `// lantern.phone end` (C) at the end of every
-  `src/lib/i18n/*.ts` (the phone uses the same dictionaries).
-- Untested rows: the same two blocks at the end of `src/lib/untested.ts`, ids
-  under `lantern.`.
-- Desktop chrome extends the existing components (TabBar, project strip,
-  CommandPalette, AppShell mount points) behind `useUiStyle()`; no second shell.
-- Phone screens read `readPhoneUiStyle`/`resolvePhoneUiStyle`
-  (`mobile-web/src/uiStyle.ts`) or the root's `data-ui`; calm is
-  `phoneLanternCalm()`.
+Every Lantern element renders only under `useUiStyle() === "lantern"` (desktop)
+or `usePhoneLantern().lantern` (phone) and returns `null` otherwise; its CSS
+sits in `styles/lantern-chrome.css` (desktop, last `@import`) or
+`mobile-web/src/lantern.css` (phone), every selector under
+`:root[data-ui="lantern"]`.
+
+Desktop (step B), each a branch inside an existing component:
+- Tab lamps: `TabBar` `TabItem` and `DetachedCenterPanel`'s strip swap
+  `TabStatusMark` for `TabLamp` on agent, local-agent and shell tabs
+  (`components/lantern/tabLantern.ts` `isLampTab`, `useTabLantern`). The
+  lamp carries `data-ln-pty`, which Surfacing and Threads find it by.
+- Project lamp: `ProjectPill` mounts `ProjectLamp` (`rollupLantern`).
+- `AppShell`: `LanternQuay` after `<HeaderBar />`; `LanternTide` and
+  `LanternThreads` after `.app-body`. All three hold their reads while the
+  document is hidden (`useDocumentVisible`).
+- The Beam: `CommandPalette` reads `parseBeam` (`lib/lantern/beam`); Classic
+  parses only `#` and `@`. `?` goes through `lantern/beamAsk`.
+- Shared actions the chrome reuses: `AlertsMenu` `openAlertTarget`,
+  `RootRail` `RootRailPopover` (the Quay's full rail), `CockpitRoster`
+  `jumpToRow`, `CliHandoffDialog` (also writes `lanternHandoffs`).
+- The bloom (`useLanternBloom`) spreads handlers on a lamp and renders its
+  surface beside it; calm opens the same rows as a `ContextMenuPortal` menu.
+
+Phone (step C):
+- `usePhoneLantern()` (`components/lantern/phoneLantern.ts`) follows the
+  root's `data-ui`/`data-calm` live; `tabLook`/`tabCli` turn a phone tab row
+  into a `lanternLook` (the CLI id from the registry label, so the monogram
+  matches the desktop's).
+- `NeedsYou` takes a `lantern` prop and draws its rows as `QuayDeck`;
+  `Home` adds `MooringLamps`, `TidePill` and the bloom; `Terminal`'s header
+  carries the 56 px lamp. Home passes the Lantern props only under Lantern,
+  so a Classic render calls nothing new.
+- Every lamp sits in `LampButton` (≥ 44 px target).
+
+Shared rules:
+- Strings go inside `// lantern.desktop` … `end` or `// lantern.phone` …
+  `end` at the end of every `src/lib/i18n/*.ts`; untested rows in the same
+  blocks of `src/lib/untested.ts`, ids under `lantern.`.
 - Data comes from what exists (Fixed decision 9); the phone API carries no
   raw ids or paths — a feature that would need them is flagged, not added.

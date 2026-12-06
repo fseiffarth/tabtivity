@@ -10,7 +10,6 @@ import {
   SHELL_CLI,
   lanternLook,
   lanternMonogram,
-  lanternPaint,
   threadPairs,
   tideEvents,
   tideNowIndex,
@@ -67,13 +66,6 @@ describe("lanternMonogram", () => {
     expect(lanternMonogram("cursor-agent")).toBe("C");
     expect(lanternMonogram("  Qwen ")).toBe("Q");
     expect(lanternMonogram("")).toBe("?");
-  });
-});
-
-describe("lanternPaint", () => {
-  it("paints the light themes Day and everything else Night", () => {
-    expect(["light", "fancy_light", "light_lavender"].map(lanternPaint)).toEqual(["day", "day", "day"]);
-    expect(["fancy_dark", "soft_dark", "dark", "", null].map(lanternPaint)).toEqual(["night", "night", "night", "night", "night"]);
   });
 });
 

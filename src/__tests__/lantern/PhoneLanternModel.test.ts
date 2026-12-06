@@ -9,6 +9,9 @@ import { bloomActions, BLOOM_ORDER } from "../../../mobile-web/src/components/la
 import { tabCli, tabLook } from "../../../mobile-web/src/components/lantern/phoneLantern";
 import { deckOrder, pruneLater, quayCards, sendLater, surfacingKey } from "../../../mobile-web/src/components/lantern/quayOrder";
 import { nextAhead, nowStopIndex, phoneTideInputs, tideStep, tideStops } from "../../../mobile-web/src/components/lantern/tidePhone";
+import { lanternCliOfTab } from "../../components/lantern/tabLantern";
+import { AGENT_CLI_ROWS } from "../../lib/agents/agentCliTable";
+import { lanternLook } from "../../lib/lantern/look";
 
 function tab(id: string, status: ActivityTab["agent_status"], extra: Partial<ActivityTab> = {}): ActivityTab {
   return { id, label: id, kind: "agent", agent_status: status, available: true, viewer_busy: false, project_id: "p1", project_label: "Alpha", ...extra };
@@ -145,5 +148,17 @@ describe("a phone tab as a lamp", () => {
     expect(tabLook({ kind: "agent", agent_label: "Codex CLI", agent_status: "question" })).toMatchObject({ kind: "asking", monogram: "X", mark: "flame" });
     expect(tabLook({ kind: "shell", agent_status: "working" })).toMatchObject({ kind: "shell", shape: "square", moving: true });
     expect(tabLook({ kind: "agent", agent_label: "Claude" }, "working")).toMatchObject({ kind: "working", moving: true });
+  });
+
+  // Final review: `agent_label` is the registry's display name, and "Google
+  // Antigravity" read as `google` wore G on the phone where the desktop's
+  // lamp wears A ("Mistral" M where the desktop wears V).
+  it("wears the desktop lamp's monogram for every registry CLI", () => {
+    expect(tabCli({ kind: "agent", agent_label: "Google Antigravity" })).toBe("antigravity");
+    for (const row of AGENT_CLI_ROWS) {
+      const phone = tabLook({ kind: "agent", agent_label: row.label }).monogram;
+      const desktop = lanternLook("idle", lanternCliOfTab({ kind: "agent", cmd: row.bin })).monogram;
+      expect([row.id, phone]).toEqual([row.id, desktop]);
+    }
   });
 });

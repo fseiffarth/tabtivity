@@ -106,13 +106,3 @@ export function lanternLook(state: LanternState | string | null | undefined, cli
       return look("idle", "thin", null, cli, "round");
   }
 }
-
-/** Night or Day: Lantern has no themes of its own (Fixed decision 6), a dark
- *  theme paints Night and a light one Day. The same list as
- *  `styles/lantern-tokens.css`'s Day selector and the phone's `theme.ts`. */
-export const LANTERN_DAY_THEMES = ["light", "fancy_light", "light_lavender"] as const;
-
-/** The paint for a RESOLVED theme id (`data-theme`, never `"system"`). */
-export function lanternPaint(theme: string | null | undefined): "night" | "day" {
-  return (LANTERN_DAY_THEMES as readonly string[]).includes(theme ?? "") ? "day" : "night";
-}

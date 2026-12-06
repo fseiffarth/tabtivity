@@ -251,3 +251,48 @@ New tests (`src/__tests__/lantern/`): `PhoneLanternModel.test.ts` (deck order, L
 - **The Tide pill is inline under the deck**, not pinned above the tab bar (see Choices); the concept's thumb bar (Harbour · Quay · Beam · Tide · Inbox) and the Beam on the phone are not in step C and were not built.
 - **13 px floor**: new Lantern elements and the shared scale tokens honour it, but many Classic-era rules in `style.css` set literal sizes below 13 px (e.g. `.72rem`); C1 does not rewrite them (a root font-size bump would resize every rem-based spacing). Decide whether a per-screen pass is wanted.
 - Still open from A: phone fonts not bundled; `theme-color`/splash follow the Classic page colour (`pageColors.ts` untouched by C).
+
+## Final review
+
+Range `c3bbc272a..f5ce6e399` (A, C, B and the filemap rows), read as code against the plan's Fixed decisions and AGENTS.md. Not run live.
+
+### Checked and found sound
+- **Classic is untouched.**
+  - Every Lantern component returns `null` in Classic. Every rule of the four desktop sheets and the phone's `lantern.css` sits under `:root[data-ui="lantern"]`.
+  - TabBar, DetachedCenterPanel, ProjectPill and AppShell change only through a `useUiStyle()` branch or a null-rendering mount. On the phone, NeedsYou, Home and Terminal take their Lantern branch only under `usePhoneLantern().lantern`.
+- **CommandPalette in Classic** matches `c3bbc272a`. `parseBeam` with `lantern: false` offers only `#` and `@`, tests them in the old order, and slices and trims the same way. The class, placeholder and status marks are unchanged.
+- **`AlertsMenu`'s extracted `openAlertTarget`** runs the same steps in the same order.
+- **Invariants:**
+  - no bare `listen()`;
+  - no `.split("/").pop()`;
+  - no external links;
+  - no `any`;
+  - no hardcoded display text;
+  - shadows are static, and only transform and opacity animate;
+  - every entry or loop stops under calm, the CPU paint path, Energy Saver and reduced motion;
+  - the bloom's menu form uses the shared `ContextMenuPortal` and `.tab-new-menu`;
+  - the phone API gains only `/status`'s `ui_style` (no ids or paths);
+  - the untested register and the source agree (all 15 `lantern.*` ids).
+
+### Fixed
+- **The phone's lamp monogram did not match the desktop's** (`mobile-web/src/components/lantern/phoneLantern.ts` `tabCli`).
+  - Cause: `agent_label` is the registry's display name, and the phone read its first word. "Google Antigravity" became `google`, which wears **G**, while the desktop lamp wears **A**. "Mistral" became M where the desktop wears V (`vibe`).
+  - Fix: `tabCli` now maps the label back to the registry id through `AGENT_CLI_ROWS`, the same table the desktop's `lanternCliOfTab` reads.
+  - Test: `PhoneLanternModel.test.ts`, "wears the desktop lamp's monogram for every registry CLI".
+- **Dead code:** `lanternPaint` and `LANTERN_DAY_THEMES` (step A) had no caller. The Day selector in `lantern-tokens.css` is the only list, so both are removed, along with their test. Section A's contract list above still names them; they are gone.
+- **Docs:**
+  - `docs/context/lantern_ui.md` now names B's and C's hook-in points.
+  - Filemap rows: the `lib/lantern/` row no longer names `lanternPaint`; `useDocumentVisible` says what it holds; `CliHandoffDialog` records hand-offs.
+
+### Flagged for user
+- **The Quay count says "0 waiting" beside finished cards.** `quayCount` counts finished turns as not waiting, so a band holding only unseen finished turns reads "0 waiting". An interrupted turn counts as an *alert* ("1 waiting · 1 alert"). Its card text, "You stopped this turn", is wrong when a limit cut the turn off.
+- **The Tide's range input places events by index, the dots by time.** The transparent range spans the track with one step per event, while each dot sits at its time. A click on a dot can pick a neighbouring event; keyboard stepping is unaffected.
+- **The phone Home bloom can repeat a Continue.** Home's bloom offers ▶ Continue on a cut-off tab without knowing Needs you's `continued` set. Between a sent Continue and the next poll, the bloom offers it again; the deck card does not.
+- **Two bloom and scrub models.** The desktop (`lib/lantern/bloom.ts`, `tideScrub.ts`) and the phone (`components/lantern/bloom.ts`, `tidePhone.ts`) each define `BLOOM_ORDER`, a `bloomActions` and a `tideStep`, with different shapes:
+  - The desktop draws all four petals, with the unusable ones dimmed; the phone draws only the petals it offers.
+  - The desktop treats Now as `null`; the phone makes Now a stop.
+
+  They behave consistently today. Decide whether one shape should be shared.
+- **`BEAM_PREFIX` repeats** `paletteEvent`'s `FILE_FILTER`/`TAB_FILTER` literals (`#`, `@`).
+- **Under Lantern, a popout's palette** hides the scope chips, but a typed `>` or `?` still drops its first character from the tab search. Classic already does this with `#`.
+- **Calm is the Linux default.** `useLanternCalm` counts the CPU paint path, so on Linux the bloom opens as a menu and nothing flies unless the GPU path is on. That is the contract's calm rule (`useLanternCalm`), but the user may expect petals.

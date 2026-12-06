@@ -4,6 +4,7 @@
 // says `lantern`; in Classic they render exactly what they did before.
 
 import { useSyncExternalStore } from "react";
+import { AGENT_CLI_ROWS } from "../../../../src/lib/agents/agentCliTable";
 import { lanternLook, LOCAL_CLI, SHELL_CLI, type LanternLook } from "../../../../src/lib/lantern";
 import type { TabRow } from "../../api";
 import { phoneLanternCalm } from "../../uiStyle";
@@ -50,12 +51,15 @@ export function usePhoneLantern(): { lantern: boolean; calm: boolean } {
 }
 
 /** The CLI a phone tab row runs, as `lanternLook` wants it: a shell, a local
- *  model, else the agent's label's first word ("Codex CLI" → `codex`), which
- *  is the registry id for every CLI with a fixed monogram. */
+ *  model, else the registry id whose display name the desktop sent as
+ *  `agent_label` ("Google Antigravity" → `antigravity`, the desktop lamp's
+ *  own id), and for a name the registry does not list its first word. */
 export function tabCli(tab: Pick<TabRow, "kind" | "agent_label" | "local_model">): string {
   if (tab.kind === "shell") return SHELL_CLI;
   if (tab.local_model) return LOCAL_CLI;
-  return (tab.agent_label ?? "").trim().split(/[\s(]/)[0].toLowerCase();
+  const label = (tab.agent_label ?? "").trim();
+  const row = AGENT_CLI_ROWS.find((entry) => entry.label === label);
+  return row ? row.id : label.split(/[\s(]/)[0].toLowerCase();
 }
 
 /** The lamp for a phone tab row in the state the desktop reported. A shell
