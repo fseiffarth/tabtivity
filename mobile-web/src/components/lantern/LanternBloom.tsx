@@ -64,6 +64,8 @@ function BloomFan({ look, label, actions, busy, note, onAction, onClose }: {
   useModalFocus(dialog);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      // A key keyboard steering swallowed is not this one's to act on.
+      if (event.defaultPrevented) return;
       if (event.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
