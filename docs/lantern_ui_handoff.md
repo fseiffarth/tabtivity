@@ -69,6 +69,115 @@ Full vitest on the branch: **14459 tests, 1360 files, all passing**; the four ne
 - **Settings search** finds Calm motion while Classic is on, where the row is hidden (it appears only under Lantern); the link falls back to the page.
 - Never run live; the click-through is the plan's.
 
+## B. Desktop
+
+Steps B1–B7 on `worktree-agent-a1f837d145eca89cd`, on top of `576b484bd`. Every Lantern component returns `null` in Classic (tested together in `LanternChrome.test.tsx`), and every rule in `styles/lantern-chrome.css` starts `:root[data-ui="lantern"]`. Classic DOM changes only where a `useUiStyle()` branch picks the Lantern element instead.
+
+| Step | Sha | What |
+| --- | --- | --- |
+| B1 | `718efccb3` | Lamps on agent/shell tabs (TabBar, popout strip `DetachedCenterPanel`) replace `TabStatusMark`; a project pill's rolled-up lamp. Also every pure model file for B2–B7 and its tests. |
+| B2 | `f3b18593e` | The Quay band under the header (`LanternQuay`, after `<HeaderBar />` in AppShell). |
+| B3 | `d5394a5d3` | Surfacing: a FLIP of the card's lamp from the tab's lamp, plus a card fade (`useSurfacing`). |
+| B4 | `15223b402` | The bloom on tab and Quay lamps (`LanternBloom`). |
+| B5 | `128b290fd` | The Beam: `CommandPalette` in Lantern dress, plus the `>` and `?` scopes (`beamAsk`). |
+| B6 | `e0e688db8` | The Tide strip after `.app-body` (`LanternTide`). |
+| B7 | `af40ef3c7` | Threads overlay (`LanternThreads`), the hand-off record (`stores/lanternHandoffs`, written by `CliHandoffDialog`), and the Quay "from …" chip. |
+| fix | `59b096e49` | Settings mocks in three AppShell-rendering suites export `normalizeUiStyle`. |
+
+### Choices
+- **Quay contents.** The Quay builds its cards from `useDecisionsFor` with `extras {push: [], schedules, markup: []}`:
+  - Push requests and markup asks stay in the full-rail popover, opened from the count chip (`RootRailPopover`, now exported), because each needs its own backend or git reads.
+  - Alerts show only at severity overdue or now.
+  - Cards are sorted by kind (alert, question, approval, markup, finished), then by age. Five cards show, then a "+N more" chip.
+- **Hidden windows.** The Quay and the Tide stay mounted but are held (`data-held`, nothing read) while the document is hidden (`useDocumentVisible`). Threads unmount.
+- **Tab lamps** replace the status mark only for agent, local-agent and shell tabs; other kinds keep `TabStatusMark`. The tab's Classic status-ring class stays on the tab.
+- **Surfacing** leaves out the concept's ghost ring and amber thread: one transform FLIP (420 ms, dock easing) and a 140 ms card fade. Under calm the flight is dropped and the fade becomes 120 ms. On the CPU paint path and in Energy Saver there is no motion at all.
+- **Bloom actions.** Answer and Open go to the tab (`jumpToRow`). Stop is the terminal's Escape interrupt (`noteUserInput` + `writePtyInput` ESC), offered only while a turn is working. Continue in… opens `CliHandoffDialog` and is disabled while working.
+- **Bloom triggers.**
+  - The hold is watched on `window` (pointerup, pointercancel, pointermove beyond the 6 px slop), because the tab's drag can capture the pointer.
+  - Presses inside the bloom stop at a `display: contents` host, so they never reach the tab behind it.
+  - The keyboard form (the ContextMenu key or Shift+F10) works only on the focusable Quay lamps. A tab lamp is a span, and on tabs the tab's own context menu stays the keyboard route.
+- **The Beam** is the one palette.
+  - Classic still parses only `#` and `@`, with the same class, placeholder and marks.
+  - `>` lists the Actions and Settings groups.
+  - `?` is a single row that opens the assistant and sends the question to the chat its view shows (else the newest). With no chat yet, or with the AI switch off, it only opens the panel.
+  - `?` is offered only while the assistant's experimental flag is on.
+  - Lamps on Beam rows are a snapshot taken when the palette opens, like the Classic marks.
+- **The Tide** shows only events, from these sources:
+  - Turns: working now, or finished at `lastDoneByTab`.
+  - Agent milestones from `cockpitMeta`.
+  - Schedules and warm-ups, from the cockpit's loaders and Tonight builders.
+  - Timed calendar events and dated to-dos, from `useAlertsFeed`. A date-only due counts as 23:59 that day; all-day events are left out.
+
+  Keys: ←/→ step with `tideStep`, Enter or Go jumps, Escape or Now returns. A 60 s clock runs while the strip is mounted. Nothing animates.
+- **Threads.**
+  - Messages count for 10 min, hand-offs for 30 min (the newest 20, in memory only).
+  - Only the shown project's lamps that are on screen are joined.
+  - Lines are re-measured after renders that change pairs or tabs, and on resize and capture-scroll, at most once per frame. They are not re-measured on other layout moves, such as a side panel resize that does not scroll.
+  - A fresh message (≤ 5 s old) plays its dot once (600 ms, transform keyframes), never under calm.
+  - Hand-off lines are dashed.
+
+### Gotchas
+- **Corpus tests.** `CursorPacks.test.ts` refuses a bare `cursor: default`; use `var(--cur-default, default)`. Commits B4 and B5 carried one bare `cursor: default`, fixed in B6. The theme suite fails at `15223b402` and `128b290fd` alone.
+- **Intermediate commits are not green.** From B2 through B7, the three AppShell-rendering suites fail; `59b096e49` fixes them. Squash or keep the commits together.
+- **Hold timing.** `useLanternBloom` must not cancel on the tab's pointer capture: its listeners are window capture listeners, removed on release.
+- **Tests.** Tests that render `CliHandoffDialog` with a mocked `addTabToScope` must return a tab; the dialog now reads `.key` for the hand-off record.
+- **Worktree guard.** The isolation guard refuses heredocs with quotes and chained `git add && git commit`. Commit with `git commit -F <file>`.
+
+### Gates
+`scripts/gates-job.sh start --base 576b484bd` (whole of B, after `59b096e49`): all selected gates PASS (brand, whitespace, lint, build, vitest `--changed`); no Rust change, so clippy and cargo were skipped.
+- **First run failed.** 40 tests in `AppShellClose`, `AppShellExperimentalMigration` and `SidePanelEdgeRail` failed because their hand-made `stores/settings` mocks lacked `normalizeUiStyle`, which `useUiStyle` needs now that AppShell mounts Lantern chrome. Fixed in `59b096e49`.
+- **Full vitest:** **14510 tests, 1363 files, all passing**, up from 14459 / 1360: 51 new tests in 3 new files plus additions to `CliHandoffDialog.test.tsx`.
+- New lint warnings: none in the touched files.
+- Not run live.
+
+### Filemap rows (for `docs/filemap_frontend.md`, not applied)
+- `src/lib/lantern/{quay,bloom,beam,tideScrub,threadLayout,rollup}.ts` — Pure desktop models: Quay card order and count, bloom actions and petal geometry, Beam prefix parsing, Tide scrub steps and ticks, thread curves and FLIP maths, and a project's rolled-up lamp. Not exported from `index.ts`.
+- `src/components/lantern/tabLantern.ts` — A tab's Lantern state, CLI and lamp label (`useTabLantern`), shared by the tab, Quay and Beam lamps.
+- `src/components/lantern/TabLamp.tsx` + `ProjectLamp.tsx` — The lamp on a tab (with the bloom) and on a project pill. `null` in Classic.
+- `src/components/lantern/LanternQuay.tsx` — The Quay band under the header: decision cards, count chip, "from …" chip, and the full rail on click.
+- `src/components/lantern/useSurfacing.ts` — The FLIP from a tab's lamp into a new Quay card, plus the card fade.
+- `src/components/lantern/LanternBloom.tsx` — `useLanternBloom`: the four petals or the calm/keyboard menu on a lamp.
+- `src/components/lantern/beamAsk.ts` — The Beam's `?`: open the assistant and send to its chat.
+- `src/components/lantern/LanternTide.tsx` — The Tide strip along the bottom edge.
+- `src/components/lantern/LanternThreads.tsx` — The SVG overlay of lines between lamps of agents that messaged or handed off.
+- `src/components/lantern/useDocumentVisible.ts` — Whether the window's document is shown.
+- `src/stores/lanternHandoffs.ts` — In-memory record of hand-offs made through `CliHandoffDialog`, for Threads.
+- `src/styles/lantern-chrome.css` — The desktop chrome's Lantern CSS (B1–B7), the last `@import` of `index.css`.
+- Existing rows to amend:
+  - `CommandPalette.tsx`: "is the Beam under Lantern".
+  - `AlertsMenu.tsx`: exports `openAlertTarget`.
+  - `RootRail.tsx`: exports `RootRailPopover`.
+  - `CliHandoffDialog.tsx`: records the hand-off for Threads.
+
+### UntestedTag ids
+`lantern.lamps`, `lantern.quay`, `lantern.surfacing`, `lantern.bloom`, `lantern.beam`, `lantern.tide`, `lantern.threads`.
+
+### Click-through (Settings → General → Interface: Lantern)
+1. **Lamps.** Open two agent tabs and a shell tab. Each shows a round lamp where the status mark was; the shell's is square. A project pill shows the most urgent lamp of its tabs. Switch to Classic: the marks are back and the Quay and Tide are gone.
+2. **Quay and Surfacing.** Make an agent ask a question while it is not the shown tab.
+   - A card fades into the band under the header, the tab's lamp flies into the card, and the count reads "1 waiting".
+   - Answer jumps to the tab.
+   - With nothing waiting, the band folds to "Nothing waits on you."
+   - Clicking the count opens the full rail.
+   - Turn on Calm motion: the next card only fades in.
+3. **Bloom.** Hold a tab's lamp for half a second, or right-click it: four petals open (Answer, Open, Stop, Continue in…).
+   - On a working agent, Stop interrupts the turn.
+   - Under Calm, the same rows open as a menu.
+   - On a Quay lamp, Tab to it and press the Menu key: the menu opens.
+   - Dragging a tab by its lamp still drags and does not bloom.
+4. **Beam.** Press Ctrl+K: a wider palette with scope chips. Click `> Actions`: only actions are listed; type "theme" and Settings appear. Type `?how do I sync` with Tabby on and press Enter: Tabby opens and gets the question.
+5. **Tide.** A strip sits at the bottom with "While you were away · N" and "Coming up · N". Click the strip and press ←: the caption names the newest past event. Enter opens it. Escape returns to Now.
+6. **Threads.** Have one agent `tabs_send` another in the same project: a line arcs between their lamps and one dot travels once (none under Calm). The receiver's Quay card shows "from <sender>". Continue an agent in another CLI: a dashed line joins the old and new tab.
+
+### Flagged for user
+- **Nothing was run live.** All seven ids are tagged untested. WebKitGTK behaviour has not been seen in a real window: the petals' transform entry, the Threads SVG over the tab strip, and the transparent range input.
+- **Quay scope** leaves out push requests and markup asks; the count chip opens the full rail for them. Say if those should be cards.
+- **Threads** draw only between lamps on screen in the shown project. Hand-offs are forgotten at restart. A "Continue in a new session" hand-off made elsewhere than `CliHandoffDialog` is not recorded.
+- **Tide** leaves out all-day calendar events and puts a date-only to-do at 23:59. Queued prompt-chart steps (`chart`) are not fed, because no store exposes their times.
+- **Beam `?`** sends to the open assistant chat but does not start a new chat. With no chat yet, it opens the panel and the question is lost.
+- **Bloom on tabs** has no keyboard route of its own; the tab's context menu stays the keyboard route there.
+
 ## C. Phone
 
 Branch `worktree-agent-a87e89a48f7063023` (based on develop `576b484bd`, Lantern A7).
