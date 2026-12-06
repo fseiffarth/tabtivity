@@ -13503,6 +13503,18 @@ export const dict: Dict = {
   "lantern.bloom.open": "Ouvrir",
   "lantern.bloom.stop": "Arrêter",
   "lantern.bloom.continue": "Continuer dans…",
+  "lantern.beam.placeholder": "Chercher, lancer ou demander…",
+  "lantern.beam.scopes": "Chercher dans",
+  "lantern.beam.scope.all": "Tout",
+  "lantern.beam.scope.files": "Fichiers",
+  "lantern.beam.scope.tabs": "Onglets",
+  "lantern.beam.scope.actions": "Actions",
+  "lantern.beam.scope.ask": "Demander à {assistant}",
+  "lantern.beam.askRow": "Demander à {assistant} : {question}",
+  "lantern.beam.askOpen": "Ouvrir {assistant}",
+  "lantern.beam.askSends": "Envoie la question à la discussion ouverte",
+  "lantern.beam.askOpens": "Ouvre la discussion dans le panneau latéral",
+  "lantern.beam.askNoChat": "Pas encore de discussion : ouvre {assistant} pour en commencer une",
   // lantern.desktop end
 
   // lantern.phone: the phone's Lantern keys (step C) go below this line.

@@ -13596,6 +13596,18 @@ export const enSource = {
   "lantern.bloom.open": "Open",
   "lantern.bloom.stop": "Stop",
   "lantern.bloom.continue": "Continue in…",
+  "lantern.beam.placeholder": "Search, run or ask…",
+  "lantern.beam.scopes": "Search in",
+  "lantern.beam.scope.all": "All",
+  "lantern.beam.scope.files": "Files",
+  "lantern.beam.scope.tabs": "Tabs",
+  "lantern.beam.scope.actions": "Actions",
+  "lantern.beam.scope.ask": "Ask {assistant}",
+  "lantern.beam.askRow": "Ask {assistant}: {question}",
+  "lantern.beam.askOpen": "Open {assistant}",
+  "lantern.beam.askSends": "Sends the question to the open chat",
+  "lantern.beam.askOpens": "Opens the chat in the side panel",
+  "lantern.beam.askNoChat": "No chat yet: opens {assistant} to start one",
   // lantern.desktop end
 
   // lantern.phone: the phone's Lantern keys (step C) go below this line.
