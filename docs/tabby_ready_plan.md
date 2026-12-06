@@ -180,7 +180,7 @@ chat. No keyboard shortcut, no palette entry.
    a chat appearing mid-warm-up is not started twice; runs once; a
    gate turning on later runs it.
 3. **Shortcut + palette** (decisions 7–8). `shortcuts.ts` (`ShortcutAction`
-   union + def), `hooks/useSteering.ts`, `AppShell.tsx` (event → 
+   union + def), `hooks/useSteering.ts`, `AppShell.tsx` (event →
    `onRailActivate`), `CommandPalette.tsx` (flag gate), i18n (five
    dictionaries), untested row `"shortcut.openAssistant": { area: "lib", … }`.
    Tests: `src/__tests__/shell/Shortcuts.test.ts` ("finds no conflicts in the

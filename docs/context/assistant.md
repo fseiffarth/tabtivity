@@ -262,6 +262,29 @@ it for the chat it shows. Opening the view starts the newest chat only;
 nothing un-starts a chat. Without this, every restored chat would spawn its
 CLI at the first open.
 
+**Warm start** (`lib/assistantWarm`, run once per window life from
+`AssistantScopeHost`; plan `docs/tabby_ready_plan.md`). About 8 s after the
+main window's settings load, at an idle moment, the warm-up hydrates the
+scope, reads `assistant_options` into the shared cache (`lib/assistant`
+`cachedAssistantOptions`, which `useAssistantOptions` starts from) and calls
+`startAssistantChat` for the chat the view would show (the selected one, else
+the newest), so opening Tabby attaches to a CLI already at its prompt. For a
+Claude chat it then reads `assistantModelRows` once, after the spawn (the
+`/model` probe is a second fenced Claude). It runs only with the experiment
+on, AI not off, in the main window (not a popout, not a browser client:
+`isServerClient`), and while `assistant_settings.preload !== false` (Settings
+→ Tabby, on by default; a frontend-only key the Rust struct keeps in its
+flattened `extra`). A gate that opens later runs it then; closing one stops
+nothing. It never makes a chat (`assistant_new_chat`): with none saved, a user
+who never opened Tabby pays no process, and only the first open is cold. It
+never starts a local-model chat: those CLIs talk to Ollama directly, so a
+start could load a multi-GiB model at every window start, past the unload
+hold (`ollama_client::is_held` gates only the app's own calls). A blocked CLI
+(signed out, not installed) is left alone, and a chat the view started while
+the warm-up waited is not started again. No card, toast or focus change.
+`Ctrl+Shift+Y` (`openAssistant`, rebindable) toggles the panel on the view
+like its rail icon (`app:toggle-assistant` → `AppShell.onRailActivate`).
+
 ## On the desktop: a side-panel view
 
 Tabby is one of the side panel's views (`FilesPanelView` `"assistant"`): an

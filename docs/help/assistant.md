@@ -1,7 +1,7 @@
 ---
 id: assistant
 title: Tabby, the chat assistant
-keywords: [tabby, assistant, chat, chatbot, web search, search the web, searxng, ollama search, experimental, phone, mobile, question, no files]
+keywords: [tabby, assistant, chat, chatbot, shortcut, background, warm start, web search, search the web, searxng, ollama search, experimental, phone, mobile, question, no files]
 related: [agent-clis, local-models, mobile, claude-code, codex, troubleshooting]
 ---
 
@@ -23,7 +23,18 @@ that need no project ("what does this error mean", "find me the paper on X",
 3. Click the icon to open the side panel on Tabby. Tabby is one chat: it opens
    on your last chat (resumed where you left it), or starts a new one on your
    default CLI straight away. Click the icon again to close the panel; the chat
-   keeps running.
+   keeps running. **Ctrl+Shift+Y** does the same from anywhere, a focused
+   terminal included (rebind it in **Settings → Shortcuts**); the command
+   palette (Ctrl+K) lists it as **Open / close Tabby**.
+
+**Ready at once.** A few seconds after Tabtivity opens, your saved Tabby chat
+starts in the background, so Tabby opens at its prompt and you can type
+straight away. Only a chat on Claude or Codex is started early, and only when
+you have used Tabby before (with no chat saved, the first open starts one as
+usual). A chat on a local model starts when you open Tabby. The chat's CLI then
+keeps running and uses the memory of one CLI process; turn **Start Tabby in the
+background** off in **Settings → Agents → Tabby** to start it only when you
+open Tabby.
 
 Switching it off again removes the icon and the phone button and stops Tabby's
 web access.
