@@ -63,6 +63,56 @@ describe("Classic renders no Lantern chrome", () => {
   });
 });
 
+describe("Surfacing (B3)", () => {
+  const animate = vi.fn();
+  beforeEach(() => {
+    useProjectsStore.setState({ projects: [{ id: "p1", name: "Thesis", status: "active", position: 1, local_file: "/p1/project.json" } as ProjectEntry] });
+    useBoxesStore.setState({ boxes: [] });
+    (HTMLElement.prototype as unknown as { animate: unknown }).animate = animate;
+  });
+  afterEach(() => {
+    delete (HTMLElement.prototype as unknown as { animate?: unknown }).animate;
+  });
+
+  async function askAfterMount(calm: boolean) {
+    useSettingsStore.setState({ settings: { ui_style: "lantern", lantern_calm: calm } as Settings, loaded: true });
+    const { container } = await renderSettled(
+      <>
+        <TabLamp scope="p1" tab={agent("a")} />
+        <LanternQuay />
+      </>,
+    );
+    act(() => useActivityStore.setState({ attentionByTab: { "p1:a": "decision" } }));
+    return container;
+  }
+
+  it("flies the tab's lamp into a card that arrives, and fades the card in", async () => {
+    // jsdom lays nothing out: put every element on screen.
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 10, top: 10, width: 20, height: 20 } as DOMRect);
+    const container = await askAfterMount(false);
+    rect.mockRestore();
+    const card = container.querySelector(".ln-quay-card");
+    expect(card?.hasAttribute("data-arriving")).toBe(true);
+    expect(animate).toHaveBeenCalledTimes(1);
+    const [frames, timing] = animate.mock.calls[0];
+    expect(frames[1]).toEqual({ transform: "none" });
+    expect(timing.duration).toBe(420);
+  });
+
+  it("drops the flight under calm and keeps the fade", async () => {
+    const container = await askAfterMount(true);
+    expect(container.querySelector(".ln-quay-card")?.hasAttribute("data-arriving")).toBe(true);
+    expect(animate).not.toHaveBeenCalled();
+  });
+
+  it("surfaces nothing on the band's first reading", async () => {
+    setStyle("lantern");
+    useActivityStore.setState({ attentionByTab: { "p1:a": "decision" } });
+    const { container } = await renderSettled(<LanternQuay />);
+    expect(container.querySelector(".ln-quay-card")?.hasAttribute("data-arriving")).toBe(false);
+  });
+});
+
 describe("the Quay (B2)", () => {
   beforeEach(() => {
     useProjectsStore.setState({ projects: [{ id: "p1", name: "Thesis", status: "active", position: 1, local_file: "/p1/project.json" } as ProjectEntry] });

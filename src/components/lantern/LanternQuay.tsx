@@ -22,6 +22,7 @@ import { TabContinueButton } from "../tabs/TabLocalityBadges";
 import { LanternLamp } from "./LanternLamp";
 import { lanternCliOfTab, useLampLabel } from "./tabLantern";
 import { useDocumentVisible } from "./useDocumentVisible";
+import { useSurfacing } from "./useSurfacing";
 
 /**
  * The Quay (plan B2, concept §5.4–5.5): a band under the header with
@@ -104,19 +105,22 @@ function QuayCards({ countRef, onOpenAll }: { countRef: RefObject<HTMLButtonElem
   const cards = useMemo(() => quayFromDecisions(decisions), [decisions]);
   const count = quayCount(cards);
   const { shown, more } = quayVisible(cards);
+  const bandRef = useRef<HTMLElement>(null);
+  useSurfacing(bandRef, shown);
   const empty = cards.length === 0;
   const countText =
     count.alerts === 0
       ? t("lantern.quay.waiting", { count: count.waiting })
       : t(count.alerts === 1 ? "lantern.quay.waitingAlert" : "lantern.quay.waitingAlerts", { count: count.waiting, alerts: count.alerts });
   return (
-    <section className="ln-quay" data-empty={empty ? "" : undefined} aria-label={t("lantern.quay.title")}>
+    <section ref={bandRef} className="ln-quay" data-empty={empty ? "" : undefined} aria-label={t("lantern.quay.title")}>
       <div className="ln-quay-head">
         <button ref={countRef} type="button" className="ln-quay-count" title={t("lantern.quay.openAll")} onClick={onOpenAll}>
           {empty ? t("lantern.quay.empty") : countText}
         </button>
         <UntestedTag id="lantern.quay" />
         <UntestedTag id="lantern.lamps" />
+        <UntestedTag id="lantern.surfacing" />
       </div>
       {!empty && (
         <div className="ln-quay-row" role="list">
@@ -236,7 +240,7 @@ function QuayCardView({ card }: { card: QuayCard<QuayPayload> }) {
     }
   }
   return (
-    <article className="ln-quay-card" role="listitem" data-kind={card.kind} data-group={card.group}>
+    <article className="ln-quay-card" role="listitem" data-quay-id={card.id} data-kind={card.kind} data-group={card.group}>
       <header className="ln-quay-card-head">
         <CardLamp row={row} />
         <span className="ln-quay-who" title={who}>

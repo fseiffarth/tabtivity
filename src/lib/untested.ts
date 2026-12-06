@@ -1421,6 +1421,7 @@ export const UNTESTED = {
   // lantern.desktop: the desktop chrome's rows (step B) go below this line.
   "lantern.lamps": { area: "lantern", what: "Lantern lamps: agent, local-model and shell tabs (main strip and popouts) show a lamp instead of the status mark — dotted turning ring while working, amber flame while asking, green dot when done and unseen, square core when interrupted, square lamp for a shell; each project pill shows its most urgent agent's lamp; Calm motion stills every ring" },
   "lantern.quay": { area: "lantern", what: "Lantern Quay band under the header: one card per agent asking, agent-reported question, interrupted turn, schedule proposal, unseen finished turn and overdue/now alert, alerts first; Answer/Open go to the tab, Dismiss, Continue and the schedule card act as in the cockpit rail; the count chip and +N more open the full Needs-you rail; folds to 'Nothing waits on you.' when empty" },
+  "lantern.surfacing": { area: "lantern", what: "Lantern Surfacing: when an agent starts asking (or another card joins the Quay) while its tab is on screen, its lamp flies from the tab strip into the new Quay card (420 ms, small overshoot) and the card fades in; with Calm motion, reduced motion or the CPU paint path there is no flight (Calm: a plain fade; CPU path: the card just appears)" },
   // lantern.desktop end
 
   // lantern.phone: the phone's Lantern rows (step C) go below this line.

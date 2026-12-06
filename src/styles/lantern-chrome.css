@@ -164,3 +164,40 @@
   font-size: var(--text-md);
   cursor: var(--cur-pointer, pointer);
 }
+
+/* ── B3 · Surfacing: a new card fades in (the lamp's flight is a Web
+   Animations transform in useSurfacing, skipped under calm). Calm keeps the
+   fade without the rise; the CPU paint path, Energy Saver and reduced motion
+   land the card in one paint. ──────────────────────────────────────── */
+@keyframes ln-quay-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes ln-quay-arrive-calm {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+:root[data-ui="lantern"] .ln-quay-card[data-arriving] {
+  animation: ln-quay-arrive var(--ln-t-enter) var(--ln-ease-out) both;
+}
+:root[data-ui="lantern"][data-calm] .ln-quay-card[data-arriving] {
+  animation: ln-quay-arrive-calm 120ms linear both;
+}
+:root[data-ui="lantern"]:is([data-software-paint], [data-energy-saver="on"]) .ln-quay-card[data-arriving] {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-ui="lantern"] .ln-quay-card[data-arriving][data-kind] {
+    animation: none;
+  }
+}
