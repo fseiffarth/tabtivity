@@ -550,7 +550,8 @@ pub(crate) const RUNTIME_PLACEHOLDER_KEY: &str = "placeholder";
 /// placeholder key. `context` is the window the runtime reports for the
 /// model: it becomes `limit.context` (and an output cap of a quarter of it,
 /// at most 8192, the Phase 0 figure); without one OpenCode's own default
-/// stands — a guessed window is wrong with confidence. `None` for an id,
+/// stands — a guessed window is wrong with confidence. Its header wait is
+/// [`OPENCODE_LOCAL_HEADER_TIMEOUT_MS`]. `None` for an id,
 /// model or address that fails its check. Pure.
 pub(crate) fn opencode_runtime_config(runtime_id: &str, name: &str, base_url: &str, model: &str, context: Option<u64>) -> Option<String> {
     let base_ok = crate::services::local_runtime::validate_base_url(base_url, true).is_ok_and(|b| b.url() == base_url);
@@ -569,7 +570,11 @@ pub(crate) fn opencode_runtime_config(runtime_id: &str, name: &str, base_url: &s
         serde_json::json!({
             "npm": "@ai-sdk/openai-compatible",
             "name": name,
-            "options": { "baseURL": format!("{base_url}/v1"), "apiKey": RUNTIME_PLACEHOLDER_KEY },
+            "options": {
+                "baseURL": format!("{base_url}/v1"),
+                "apiKey": RUNTIME_PLACEHOLDER_KEY,
+                "headerTimeout": OPENCODE_LOCAL_HEADER_TIMEOUT_MS,
+            },
             "models": models,
             "whitelist": [model],
         }),
@@ -771,6 +776,14 @@ pub(crate) fn claude_runtime_env(base_url: &str, model: &str, context: Option<u6
 pub(crate) const LOCAL_CLAUDE_TIMEOUT_ENV: &[(&str, &str)] =
     &[("CLAUDE_STREAM_IDLE_TIMEOUT_MS", "1800000"), ("API_TIMEOUT_MS", "1800000")];
 
+/// The `headerTimeout` (ms) a local-model OpenCode provider gets: 30 minutes, as
+/// [`LOCAL_CLAUDE_TIMEOUT_ENV`]. OpenCode 2.4.4 aborts a request whose response
+/// headers take over 5 minutes, and Ollama's `/v1/chat/completions` sends its
+/// headers only with the first token, after reading the whole prompt: a 28k-token
+/// turn of `qwen3-coder-next` died with "Timed out waiting for response headers"
+/// (2026-12-06). OpenCode's own 15-minute idle limit between chunks stays.
+pub(crate) const OPENCODE_LOCAL_HEADER_TIMEOUT_MS: u64 = 1_800_000;
+
 /// Whether `cmd args` starts a local-model Claude Code: `ollama launch claude`, its
 /// only launch form ([`LOCAL_DRIVERS`]). Pure.
 pub(crate) fn is_local_claude_line(cmd: &str, args: &[String]) -> bool {
@@ -922,7 +935,7 @@ pub(crate) fn loaded_models(ps_body: &str) -> Option<Vec<LoadedModel>> {
 /// over that discovery (checked on 2.3.2). A requested model not loaded
 /// yet carries `requested_window`, the window its first load will get
 /// ([`expected_context_length`]); without one it is left to OpenCode's own
-/// figure.
+/// figure. Its header wait is [`OPENCODE_LOCAL_HEADER_TIMEOUT_MS`].
 pub(crate) fn opencode_ollama_config(
     addr: &str,
     loaded: &[LoadedModel],
@@ -957,7 +970,10 @@ pub(crate) fn opencode_ollama_config(
             "ollama": {
                 "npm": "@ai-sdk/openai-compatible",
                 "name": "Ollama (local)",
-                "options": { "baseURL": format!("http://{addr}/v1") },
+                "options": {
+                    "baseURL": format!("http://{addr}/v1"),
+                    "headerTimeout": OPENCODE_LOCAL_HEADER_TIMEOUT_MS,
+                },
                 "models": models,
                 "whitelist": names,
             }

@@ -131,8 +131,10 @@ pub struct TranscriptEntry {
     /// `prompt` (the user's), `answer` (the agent's text), `agent` (a
     /// subagent it spawned; `text` is what it was sent to do),
     /// `interrupted` (the user cut the turn off; `text` is the CLI's own words)
-    /// or `thinking` (the model's reasoning, only in a read that asks for it:
-    /// a local-model OpenCode tab's desktop Chat, [`local_opencode_transcript`]).
+    /// `thinking` (the model's reasoning, only in a read that asks for it:
+    /// a local-model OpenCode tab's Chat, [`local_opencode_transcript`]) or
+    /// `step` (one tool call of such a read: `role` the tool, `text` what it
+    /// worked on, `running`/`error` its state).
     pub kind: String,
     pub text: String,
     /// The record's own timestamp, as written (RFC 3339), when it has one.
@@ -164,6 +166,9 @@ pub struct TranscriptEntry {
     /// "unknown", never "done".
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub finished: bool,
+    /// On a `step` entry: the tool call ended in an error.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub error: bool,
     /// On an `agent` entry: it runs in the background (Claude's async
     /// `Agent` launch), so it can be at work while the session's turn is over.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

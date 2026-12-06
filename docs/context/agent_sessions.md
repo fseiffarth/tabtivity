@@ -300,11 +300,15 @@ prompt and starts fresh; a tab from before the plugin keeps `--continue`. The
 Reader reads the same record (`opencode_store`), else the folder's newest
 since the last fresh launch. Remote OpenCode tabs are as before.
 
-A local-model OpenCode tab (`local_agent`, 2.x `mini`) resumes the same way
+A local-model OpenCode tab (`local_agent`) resumes the same way
 against its local-model home's store and record: it mints the key in every
 scope, keeps its launch line (`localLaunch`) and restores on that line plus
 the resume flag (`tabKinds.resumeArgsOf`), because `--model ollama/<m>` picks
-both the provider and `mini`. A tab saved before it had a key mints one at
+the provider. OpenCode 2's full TUI takes no `--model`: at spawn
+`opencode_session::v2_launch_args` moves it into the inline config's `model`
+and starts the full TUI (since 2026-12-06; `mini` before, whose stopped
+footer and missing mode/`/model` the user ran into); only `--mini`, `--agent`
+and assistant chats still go through `mini`. A tab saved before it had a key mints one at
 restore and goes through `--continue` once. Assistant chats stay out of
 `resolve`: `assistant::launch_line` decides theirs.
 

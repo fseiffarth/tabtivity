@@ -15,9 +15,11 @@ import { SpeechLangSheet, speechLangSummary } from "../components/SpeechLangPick
 import { ReadAloudSheet, readAloudSummary } from "../components/ReadAloudSheet";
 import { readBrief, readingRate } from "../speechOutput";
 import { ThemeRow, ThemeSheet } from "../components/ThemePicker";
+import { UiStyleRow, UiStyleSheet } from "../components/UiStylePicker";
 import { TipsRow, TipsSheet, tipsOff } from "../components/TipsPicker";
 import { LanguageRow, LanguageSheet } from "../components/LanguagePicker";
 import { readPhoneTheme, type PhoneTheme } from "../theme";
+import { readLanternCalm, readPhoneUiStyle, type PhoneUiStyle } from "../uiStyle";
 import { SendToDesktop } from "../components/SendToDesktop";
 import { NewProjectSheet } from "./NewProjectSheet";
 import { LocalModelsSection } from "./LocalModelsSheet";
@@ -51,6 +53,15 @@ import { useBackLayer } from "../backStack";
 import { useVisiblePoll } from "../visiblePoll";
 import { effectiveLayout, readChosenLayout, writeLayout, type HomeLayout } from "../homeLayout";
 import { useTier } from "../useTier";
+import { holdPrompt } from "../api";
+import { describeFailure } from "../connection";
+import { usePhoneLantern, tabLook } from "../components/lantern/phoneLantern";
+import { MooringLamps } from "../components/lantern/MooringLamps";
+import { TidePill } from "../components/lantern/TidePill";
+import { LanternBloom } from "../components/lantern/LanternBloom";
+import { lampLabel } from "../components/lantern/LampButton";
+import { bloomActions, type BloomAction } from "../components/lantern/bloom";
+import type { TideTarget } from "../../../src/lib/lantern";
 
 /** A reorder hint with the drag grip drawn where its `{grip}` stands, so the
  * sentence stays one translatable string. The project screen's hint too. */
@@ -111,8 +122,10 @@ const HOME_LAYOUTS: [HomeLayout, TranslationKey, ComponentType<IconProps>][] = [
  *  agent tiles lead into them, and ‹ (or the phone's back) comes home. */
 const SUBVIEW_TITLE: Record<Exclude<HomeView, "active">, TranslationKey> = { agents: "mobile.home.agentsTitle", favorites: "mobile.home.viewFavorites", search: "mobile.home.viewSearch" };
 
-export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
+export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, vpn }: {
   open: (id: string) => void;
+  /** The Calendar section, for a meeting the Lantern Tide jumps to. */
+  calendar?: () => void;
   /** The desktop machine's OpenVPN tunnel, for the header's pill; null where
    * it has no VPN config or no status has said yet. */
   vpn?: "up" | "down" | null;
@@ -172,6 +185,8 @@ export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
   /** The phone's own theme (`theme.ts`); unset, it follows the desktop's. */
   const [theme, setTheme] = useState<PhoneTheme>(() => readPhoneTheme());
   const [themeSheet, setThemeSheet] = useState(false);
+  const [uiStyle, setUiStyle] = useState<{ choice: PhoneUiStyle; calm: boolean }>(() => ({ choice: readPhoneUiStyle(), calm: readLanternCalm() }));
+  const [uiStyleSheet, setUiStyleSheet] = useState(false);
   /** The tip cards' Turn off tips, undone here (`TipsPicker`). */
   const [tipsAreOff, setTipsAreOff] = useState(tipsOff);
   const [tipsSheet, setTipsSheet] = useState(false);
@@ -182,7 +197,7 @@ export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
   /** The Projects heading's ＋: a new project, made by name in the desktop's
    * projects folder (`NewProjectSheet`). */
   const [newProject, setNewProject] = useState(false);
-  const rowSheetOpen = languageSheet || themeSheet || tipsSheet || speechLangSheet || readingSheet || pushSheet || markupInstructionSheet || markupOpenSheet;
+  const rowSheetOpen = languageSheet || themeSheet || uiStyleSheet || tipsSheet || speechLangSheet || readingSheet || pushSheet || markupInstructionSheet || markupOpenSheet;
   const [push, setPush] = useState<HostPushState | null>(null);
   useEffect(() => {
     if (pushSupport() !== "supported") return;
@@ -396,6 +411,39 @@ export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
     if (!tab.available) open(projectId);
     else openTab(projectId, tab);
   };
+  /** Lantern (`components/lantern/`): the Quay deck, moorings' lamps, the
+   *  Tide and the bloom are drawn only while the phone paints Lantern. */
+  const { lantern, calm } = usePhoneLantern();
+  /** The desktop's AI switch as Needs you's poll read it: off, the bloom
+   *  offers no ▶ Continue. */
+  const [aiOff, setAiOff] = useState(false);
+  /** The Tide's Now, taken at each activity poll so its clock moves with it. */
+  const [tideNow, setTideNow] = useState(() => Date.now());
+  /** The lamp whose bloom is open, and the Continue it may be sending. */
+  const [bloom, setBloom] = useState<{ tab: ActivityTab; sending: boolean; note?: string } | null>(null);
+  const bloomAct = (action: BloomAction) => {
+    if (!bloom || bloom.sending) return;
+    const { tab } = bloom;
+    if (action !== "continue") {
+      setBloom(null);
+      openAgentTab(tab.project_id, tab);
+      return;
+    }
+    setBloom({ ...bloom, sending: true, note: undefined });
+    // Needs you's ▶: held, the desktop types it at the tab's next idle point.
+    holdPrompt(tab.id, "continue")
+      .then(() => setBloom(null))
+      .catch((reason: unknown) => setBloom((now) => (now && now.tab.id === tab.id ? { ...now, sending: false, note: t("lantern.phone.bloom.failed", { reason: describeFailure(reason) }) } : now)));
+  };
+  const jumpTide = (target: NonNullable<TideTarget>) => {
+    if (target.kind === "todo") todo(target.cardId);
+    else if (target.kind === "calendar") calendar?.();
+    else {
+      const tab = activityTabs.find((row) => row.id === target.ptyId);
+      if (tab) openAgentTab(tab.project_id, tab);
+    }
+  };
+  const firstMoored = lantern ? listed.find((project) => activityTabs.some((tab) => tab.project_id === project.id))?.id : undefined;
   /** One project row's opener — tile, name and caption, agent counts, open
    *  tabs — the same in every layout. `caption` replaces the scope line (a
    *  box head says how many projects it holds). */
@@ -424,6 +472,7 @@ export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
           {...drag.gripProps(project.id)}
         ><GripIcon size="1em" /></button>}
       </div>
+      {lantern && <MooringLamps projectLabel={project.label} tabs={activityTabs.filter((tab) => tab.project_id === project.id)} onLamp={(tab) => setBloom({ tab, sending: false })} tagged={project.id === firstMoored} />}
     </div>;
   })}</section>;
   const rootWaiting = rootRow?.pending_reviews ?? 0;
@@ -517,7 +566,8 @@ export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
         <span>{rows.length ? t("mobile.home.showingLast") : t("mobile.home.neverCached")}</span>
         {isUntested("mobile.home.recover") && <span className="untested">{t("mobile.newTab.untested")}</span>}
       </p>}
-      {view === "active" && <NeedsYou onTabs={setActivityTabs} alerts={alerts} onAlerts={setAlerts} seen={seen} open={openAgentTab} todo={todo} mail={mail} showAgents={() => choose("agents")} />}
+      {view === "active" && <NeedsYou onTabs={setActivityTabs} alerts={alerts} onAlerts={setAlerts} seen={seen} open={openAgentTab} todo={todo} mail={mail} showAgents={() => choose("agents")} {...(lantern ? { onTabs: (tabs: ActivityTab[]) => { setActivityTabs(tabs); setTideNow(Date.now()); }, onAiOff: setAiOff, lantern: { calm, onLamp: (tab: ActivityTab) => setBloom({ tab, sending: false }) } } : {})} />}
+      {view === "active" && lantern && <TidePill tabs={activityTabs} alerts={alerts?.enabled ? alerts.items : []} now={tideNow} jump={jumpTide} />}
       {view === "active" && <div className="projects-row">
         <h1>{t("mobile.home.projectsTitle")}{tier !== "phone" && isUntested("mobile.tablet") && <span className="untested">{t("mobile.newTab.untested")}</span>}</h1>
         {/* Favorites — the files starred in any project's library — beside
@@ -639,6 +689,7 @@ export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
         <ul className="option-list">
           <LanguageRow open={() => setLanguageSheet(true)} expanded={languageSheet} />
           <ThemeRow choice={theme} open={() => setThemeSheet(true)} expanded={themeSheet} />
+          <UiStyleRow choice={uiStyle.choice} calm={uiStyle.calm} open={() => setUiStyleSheet(true)} expanded={uiStyleSheet} />
           <TipsRow off={tipsAreOff} open={() => setTipsSheet(true)} expanded={tipsSheet} />
           <li><button aria-haspopup="dialog" aria-expanded={speechLangSheet} onClick={() => setSpeechLangSheet(true)}>
             <span><strong>{t("mobile.speech.language")}{isUntested("mobile.speech.language") && <span className="untested">{t("mobile.newTab.untested")}</span>}</strong><small>{speechLangSummary(speechLang, t)}</small></span>
@@ -760,9 +811,23 @@ export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
       onSave={(name) => { updateSorting(renameGroup(sorting, groupMenu.group.id, name)); setGroupMenu(null); }}
       onClose={() => setGroupMenu(null)}
     />}
+    {lantern && bloom && (() => {
+      const look = tabLook(bloom.tab);
+      return <LanternBloom
+        look={look}
+        label={lampLabel(t, bloom.tab, look)}
+        actions={bloomActions({ place: "home", kind: bloom.tab.kind, status: bloom.tab.agent_status, available: bloom.tab.available, aiOff })}
+        calm={calm}
+        busy={bloom.sending}
+        note={bloom.note}
+        onAction={bloomAct}
+        onClose={() => setBloom(null)}
+      />;
+    })()}
     {newProject && <NewProjectSheet onClose={() => setNewProject(false)} onCreated={(project) => { setNewProject(false); open(project.id); }} />}
     {languageSheet && <LanguageSheet onClose={() => setLanguageSheet(false)} />}
     {themeSheet && <ThemeSheet chosen={theme} onChoose={setTheme} onClose={() => setThemeSheet(false)} />}
+    {uiStyleSheet && <UiStyleSheet chosen={uiStyle.choice} onChange={(choice, calm) => setUiStyle({ choice, calm })} onClose={() => setUiStyleSheet(false)} />}
     {tipsSheet && <TipsSheet off={tipsAreOff} onChange={setTipsAreOff} onClose={() => setTipsSheet(false)} />}
     {speechLangSheet && <SpeechLangSheet chosen={speechLang} onChoose={setSpeechLang} onClose={() => setSpeechLangSheet(false)} />}
     {readingSheet && <ReadAloudSheet onChange={(brief, rate) => setReading({ brief, rate })} onClose={() => setReadingSheet(false)} />}

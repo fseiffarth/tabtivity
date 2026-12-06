@@ -48,7 +48,10 @@ side by side, on a macOS runner with 7 GB — 38 minutes of mostly swap for five
 minutes of compiler work (measured 2026-11-16; `-j1` and `debug = false` leave
 both peaks where they are). `test-macos` sets `CI_CARGO_SPLIT_BUILD=1`, which
 makes `ci-failed-first.sh` build the harness first and alone. That only stops
-the overlap; no single compile fits until the crate is split.
+the overlap; on 7 GB no single compile fits until the crate is split. By
+2026-12 that build took 48 to 75 minutes, so `test-macos` moved to
+`macos-15-intel` (14 GB, x86_64; `package-macos` stays on arm64 `macos-26`).
+GitHub retires that image in 2027: then a bigger arm64 runner or the split.
 
 The backend test steps carry their own `timeout-minutes`, inside the job's. A
 job timeout cancels the run and names nothing; a step timeout fails it, and
@@ -63,7 +66,7 @@ started and not reported, the processes and the test process's threads
 (`sample` on macOS) into the step's log. Size a step timeout that compiles for
 a build with no cache: a failed job saves no Rust cache, so one set too tight
 never gets a warm build. `test-macos` compiles in its own `Build backend
-tests` step (`ci-failed-first.sh build`, 80 minutes), so its test steps get
+tests` step (`ci-failed-first.sh build`, 120 minutes; green builds reach 75 by 2026-12), so its test steps get
 20; a cache miss there (2026-11-20, run 673: 23 minutes for the harness alone,
 then cut off still compiling) used to eat the test step's hour.
 

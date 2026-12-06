@@ -19,6 +19,8 @@ const LIMIT_LINE = new RegExp(
   + "|free limit reached"
   // Antigravity (agy 1.5.22) and Gemini's own transcript error.
   + "|you have exhausted your (?:capacity|quota)"
+  // Antigravity 1.5.25's rolling-window limit, no longer retried (binary strings).
+  + "|5-hour (?:third-party )?usage limit reached"
   + "|rate limit (?:reached|exceeded)|quota exceeded|limit reached"
   + ")(?:\\b|[.!])",
   "iu",

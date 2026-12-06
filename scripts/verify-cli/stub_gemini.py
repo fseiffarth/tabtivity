@@ -6,7 +6,9 @@
 # once (a functionCall part), then answer "stub answer done" once the tool's
 # result comes back. Each request's log line lists the tools offered.
 # `STUB:FAIL` in the last user text answers HTTP 500 instead (a turn that
-# ends in an error); `STUB:SLOW <secs>` waits that long before answering (a
+# ends in an error), `STUB:FAIL <status>` that status (429 a
+# RESOURCE_EXHAUSTED quota answer); `STUB_FAIL_BODY=<file>` replaces the
+# answer's `error` object with that file's; `STUB:SLOW <secs>` waits that long before answering (a
 # turn to interrupt). Every `STUBMARK-<WORD>` anywhere in a request is logged
 # as `marks`, to see what a hook injected into the model's context.
 # `STUB:HOLD <secs>` beside a `STUB:CALL` waits that long before answering the
@@ -42,6 +44,10 @@ def hold(req):
         if m: return int(m.group(1))
     return 0
 DECLS=os.environ.get('STUB_DECLS')
+FAIL_BODY=os.environ.get('STUB_FAIL_BODY')
+FAIL_STATUS={400:'INVALID_ARGUMENT',403:'PERMISSION_DENIED',429:'RESOURCE_EXHAUSTED',500:'INTERNAL',503:'UNAVAILABLE'}
+# The Gemini API's own wording for these (a 429 is its quota/rate answer).
+FAIL_MESSAGE={429:'Resource has been exhausted (e.g. check quota).',503:'The model is overloaded. Please try again later.'}
 def last_text(req):
     contents=req.get('contents') or []
     if not contents: return ''
@@ -64,9 +70,16 @@ class H(BaseHTTPRequestHandler):
             with open(DECLS,'w') as f: json.dump(req['tools'],f,indent=1)
             DECLS=None
         if isinstance(req,dict) and not fc and hold(req): time.sleep(hold(req))
-        if 'STUB:FAIL' in text and not fc:
-            b=b'{"error":{"code":500,"message":"stub failure","status":"INTERNAL"}}'
-            self.send_response(500); self.send_header('content-type','application/json'); self.send_header('content-length',str(len(b))); self.end_headers(); self.wfile.write(b)
+        fail=re.search(r'STUB:FAIL(?: (\d{3}))?',text)
+        if fail and not fc:
+            code=int(fail.group(1) or 500)
+            status=FAIL_STATUS.get(code,'UNKNOWN')
+            err={'code':code,'message':'stub failure' if code==500 else FAIL_MESSAGE.get(code,'stub failure'),'status':status}
+            if FAIL_BODY:
+                try: err=json.load(open(FAIL_BODY))['error']
+                except (OSError,ValueError,KeyError,TypeError): pass
+            b=json.dumps({'error':err}).encode()
+            self.send_response(code); self.send_header('content-type','application/json'); self.send_header('content-length',str(len(b))); self.end_headers(); self.wfile.write(b)
             return
         slow=re.search(r'STUB:SLOW (\d+)',text)
         if slow and not fc: time.sleep(int(slow.group(1)))

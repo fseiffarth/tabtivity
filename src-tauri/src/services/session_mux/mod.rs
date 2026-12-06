@@ -304,10 +304,23 @@ pub trait SessionMux: Send + Sync {
     /// Up to `lines` of history above the visible screen, SGR kept, CRLF line
     /// ends ([`normalize_scrollback`]). Empty when there is none.
     fn scrollback(&self, name: &str, lines: usize) -> Result<Vec<u8>, MuxError>;
+    /// Type `keys` into the program in `name`'s pane. A backend whose pane can
+    /// sit in a mode of its own leaves it first ([`SessionMux::leave_mode`]),
+    /// so the keys reach the program and not the mode.
     fn send_keys(&self, name: &str, keys: &[Key]) -> Result<(), MuxError>;
     /// Paste `text`, newlines kept as newlines; `bracketed` when the pane
-    /// asked for bracketed paste.
+    /// asked for bracketed paste. Leaves a pane mode first, as `send_keys`.
     fn paste(&self, name: &str, text: &str, bracketed: bool) -> Result<(), MuxError>;
+    /// Take `name`'s pane out of a mode that would take typed keys as its own
+    /// — tmux's copy mode, which a mouse wheel over the pane enters and which
+    /// freezes what the pane shows — and do nothing when it is in none. What
+    /// the app types on the user's behalf (a chat's send, an answer button,
+    /// the phone) calls it first; keys the user types into the terminal do
+    /// not, so copy mode stays usable there. The default has no such mode.
+    fn leave_mode(&self, name: &str) -> Result<(), MuxError> {
+        let _ = name;
+        Ok(())
+    }
     /// The session's environment as `KEY=VALUE` text, when it can be read.
     fn env_text(&self, name: &str) -> Option<String>;
     /// End `name` and everything it ran; already gone is `Ok`.

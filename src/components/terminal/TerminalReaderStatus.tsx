@@ -3,7 +3,7 @@ import { useT, type TranslationKey } from "../../lib/i18n";
 import { terminalFor } from "../../lib/terminal/terminalRegistry";
 import { submitScheduledAgentCommand } from "../../lib/agents/scheduledAgentInput";
 import { codexRemaining, codexReset, readClaudeStatus, readCodexStatus, type CodexStatusCard } from "../../lib/agents/codexStatus";
-import { writePtyInput } from "../../lib/terminal/terminalInput";
+import { writeAppInput } from "../../lib/terminal/terminalInput";
 import { noteUserInput } from "../../stores/activity";
 import { readableScreen } from "../../../mobile-web/src/terminal/readableScreen";
 import { resetCountdown, resetText } from "../../../mobile-web/src/terminal/limitResets";
@@ -79,7 +79,7 @@ export function TerminalReaderStatus({ tab, ptyId, agentLabel, visible, canRefre
       if (next && claude && !dismissed.current) {
         dismissed.current = true;
         noteUserInput(ptyId);
-        void writePtyInput(ptyId, ESCAPE).catch(() => {});
+        void writeAppInput(ptyId, ESCAPE).catch(() => {});
       }
       if (next) setSnapshot((previous) => previous?.card.raw === next.raw ? previous : { card: next, readAt: Date.now() });
       setNow(Date.now());

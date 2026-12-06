@@ -36,6 +36,13 @@
  *   `Build · gemma4:e4b · Ollama · ctrl+p menu`  the live status row, always
  *                                           the last non-blank row on screen
  *
+ * 2.3.2–2.4.5 print none of the tool rows (nor any shell output) into the
+ * scrollback: during a turn the screen holds only the echo and the live area,
+ * and at its end only the answer and the footer arrive
+ * (`scripts/verify-cli/opencode/scrollback.py`, 2026-12-06). The tool shapes
+ * stay recognised for an older session's scrollback. The Chat reads the turn
+ * from the session store instead.
+ *
  * Because OpenCode wraps its own rows, a continuation carries no marker and no
  * indent — nothing on the row says it belongs to the row above. What *does*
  * hold is that OpenCode prints a blank row between blocks and none inside one,

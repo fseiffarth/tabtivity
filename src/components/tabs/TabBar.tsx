@@ -74,6 +74,7 @@ import {
 } from "./TabLocalityBadges";
 import { texPdfPartner, useTexPdfCandidates } from "../../lib/viewers/tex/texPdfLink";
 import { TabPhoneMark } from "../mobile/PhoneHereMark";
+import { TabAgeBar } from "./TabAgeBar";
 import {
   startCursorPoll,
   desktopCursor,
@@ -113,6 +114,9 @@ import { CliHandoffMenuItem } from "../agents/CliHandoffMenuItem";
 import { useTabSchedule } from "../../lib/agents/useTabSchedule";
 import { observeStripResize } from "../../lib/observeStripResize";
 import { useHoverAnchorGuard } from "../../lib/useHoverAnchorGuard";
+import { useUiStyle } from "../../hooks/useUiStyle";
+import { TabLamp } from "../lantern/TabLamp";
+import { isLampTab } from "../lantern/tabLantern";
 import { openPalette, openQuickOpen, openTabSearch } from "../../lib/shortcuts/paletteEvent";
 import { ArchiveIcon, ChevronLeftIcon, ChevronRightIcon, ClockIcon, CloseIcon, GripIcon, PencilIcon, SearchIcon, WindowIcon } from "../common/icons/Icon";
 
@@ -292,6 +296,8 @@ const TabItem = memo(function TabItem({
   const t = useT();
   const chordHint = useChordHint();
   const stateClass = useTabStateClass(scope, tab, isActive);
+  // Lantern draws the tab's lamp where Classic draws its status mark.
+  const lantern = useUiStyle() === "lantern";
   const isAgent = tab.kind === "agent" || tab.kind === "local_agent";
   // Which member of the box this tab works in (a box scope only), from its cwd.
   const memberInfo = tabMemberInfo(tab, useScopeMemberTable(scope));
@@ -340,7 +346,12 @@ const TabItem = memo(function TabItem({
           : undefined
       }
     >
-      <TabStatusMark stateClass={stateClass} slots={statusMarkSlots(tab.kind)} />
+      {lantern && isLampTab(tab.kind) ? (
+        <TabLamp scope={scope} tab={tab} />
+      ) : (
+        <TabStatusMark stateClass={stateClass} slots={statusMarkSlots(tab.kind)} />
+      )}
+      <TabAgeBar tab={tab} />
       {editing ? (
         <input
           className="tab-label-edit"

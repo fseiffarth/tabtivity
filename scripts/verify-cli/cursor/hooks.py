@@ -104,6 +104,10 @@ def launch(tab, args, steps, name):
                 if len(dumped("sessionStart")) > before:
                     break
                 time.sleep(1)
+        else:
+            # A resumed chat draws its history late on a loaded host (an empty
+            # screen at 8 s, 2026-12-06): wait for its box before reading it.
+            t.wait("Add a follow-up", 30)
         for step in steps:
             op, _, arg = step.partition(":")
             if op == "enter":

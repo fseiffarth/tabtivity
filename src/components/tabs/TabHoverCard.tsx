@@ -23,7 +23,8 @@ import { turnLabel } from "../cockpit/cockpitFormat";
 import { useFileSourcesStore } from "../../stores/viewers/fileSources";
 import type { InternalViewer } from "../../lib/viewers/fileUtils";
 import { TAB_ACCENT } from "../../lib/tabs/newTabItems";
-import { useT, type TranslationKey } from "../../lib/i18n";
+import { useI18nStore, useT, type TranslationKey } from "../../lib/i18n";
+import { relativeToNow } from "../../lib/agents/agentSchedule";
 import { describeTabCost, tabCost } from "../../lib/tabCost";
 import { UntestedTag } from "../common/UntestedTag";
 import { tabTaskName } from "../../lib/agents/autoTabName";
@@ -239,6 +240,12 @@ export function TabHoverCard({
   // The name the tab's first prompt gave it: on the desktop it shows here
   // only, the tab itself keeps its CLI's name (`lib/agents/autoTabName`).
   const taskName = tabTaskName(tab);
+  // When the agent tab was last used, in words: what its age bar
+  // (`TabAgeBar`) draws as a length. Read at hover, which is when it is read.
+  const lang = useI18nStore((s) => s.lang);
+  const lastUsed = tab.kind === "agent" && tab.lastUsedAt !== undefined
+    ? relativeToNow(new Date(Math.min(tab.lastUsedAt, Date.now())), new Date(), lang)
+    : null;
   // Viewer file-source (remote-native vs local mirror), published by the file
   // viewers on remote projects; absent otherwise.
   const fileSource = useFileSourcesStore((s) => s.byTab[tab.key]);
@@ -439,7 +446,7 @@ export function TabHoverCard({
       top = Math.max(MARGIN, anchorY - height - GAP);
     }
     setPos({ left, top });
-  }, [anchorX, anchorY, tab, summary, fileSource, activity, restart, path, cost, launch.program, launch.input, features, memberInfo?.kind, memberInfo?.name, facts?.model, lastPrompt, hint, unreadMessages]);
+  }, [anchorX, anchorY, tab, summary, fileSource, activity, restart, path, cost, launch.program, launch.input, features, memberInfo?.kind, memberInfo?.name, facts?.model, lastPrompt, hint, unreadMessages, lastUsed]);
 
   return createPortal(
     <div
@@ -485,6 +492,14 @@ export function TabHoverCard({
         <span className="pill-popup-path-row">
           <span className="pill-popup-path-label">{t("tabHoverCard.activityLabel")}</span>
           <span className={`tab-popup-meta${activityTone}`}>{activity}</span>
+        </span>
+      )}
+      {lastUsed && (
+        <span className="pill-popup-path-row">
+          <span className="pill-popup-path-label">
+            {t("tabHoverCard.lastUsedLabel")} <UntestedTag id="tabs.ageBar" />
+          </span>
+          <span className="tab-popup-meta">{lastUsed}</span>
         </span>
       )}
       {facts?.model && (

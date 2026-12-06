@@ -680,7 +680,13 @@ describe("MarkupView · tools round 2", () => {
       vi.useRealTimers();
     }
     await waitFor(() => expect(lastMarks()).toHaveLength(1));
-    expect((lastMarks()[0] as { points: unknown[] }).points).toEqual([[100, 100, 0.5], [300, 100, 0.5]]);
+    // The line from the stroke's first sample to its last, at one even
+    // width: the fountain pen's mean pressure for a mouse's speed (`stroke.ts`).
+    const line = (lastMarks()[0] as { points: [number, number, number][] }).points;
+    expect(line.map(([x, y]) => [x, y])).toEqual([[100, 100], [300, 100]]);
+    expect(line[0][2]).toBe(line[1][2]);
+    expect(line[0][2]).toBeGreaterThanOrEqual(0.35);
+    expect(line[0][2]).toBeLessThanOrEqual(0.65);
     fireEvent.click(screen.getByRole("button", { name: "More" }));
     fireEvent.click(screen.getByRole("switch", { name: /Straighten a held stroke/ }));
     expect(readPenPrefs().snap).toBe(false);

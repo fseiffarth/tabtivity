@@ -1,12 +1,13 @@
 /**
  * The markup dock's six slots as both views draw them — the desktop's
  * `PdfMarkupDock` and the phone's palette (`MarkupView`): each slot's icon
- * and name, the eraser's and the lasso's modes, and the Proof slot's marks
- * (`docs/done/markup_notes_style_plan.md`). Pure drawing and keys, no state.
+ * and name, the eraser's and the lasso's modes, the Proof slot's marks
+ * (`docs/done/markup_notes_style_plan.md`), and the pen's kinds — its three
+ * tips, the dashed line, the arrow. Pure drawing and keys, no state.
  */
 import type { ReactNode } from "react";
 import type { TranslationKey } from "../../../src/lib/i18n";
-import type { DockTool, EraserMode, LassoMode, ProofPick } from "./pen";
+import type { DockTool, EraserMode, LassoMode, PenKind, PenTip, ProofPick } from "./pen";
 
 export const DOCK_LABEL_KEYS: Record<DockTool, TranslationKey> = {
   ink: "mobile.markup.tool.ink",
@@ -68,6 +69,43 @@ export function DockIcon({ tool, size = 18 }: { tool: DockTool; size?: number })
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       {PATHS[tool]}
+    </svg>
+  );
+}
+
+/** The plain pen's tips by name (`PenTip`). */
+export const TIP_LABEL_KEYS: Record<PenTip, TranslationKey> = {
+  ball: "mobile.markup.tip.ball",
+  fountain: "mobile.markup.tip.fountain",
+  brush: "mobile.markup.tip.brush",
+};
+
+/** The pen's kinds by name, as its one row of options shows them
+ * (`PEN_KINDS`, labelled `mobile.markup.penKind`): the three tips, then the
+ * dashed line and the arrow by their styles' names. */
+export const PEN_KIND_KEYS: Record<PenKind, TranslationKey> = {
+  ...TIP_LABEL_KEYS,
+  dashed: "mobile.markup.style.dashed",
+  arrow: "mobile.markup.style.arrow",
+};
+
+/** Each kind drawn as the line it makes: an even line for the ballpoint, a
+ * swelling one for the fountain pen, a filled brush stroke thin to wide to
+ * thin, a broken line, an arrow. */
+const KIND_PATHS: Record<PenKind, ReactNode> = {
+  ball: <path d="M4 15c3-5 5-5 8 0s5 5 8 0" />,
+  fountain: <><path d="M4 15c3-5 5-5 8 0s5 5 8 0" strokeWidth="1.2" /><path d="M9.5 11.6c1 .5 1.8 1.4 2.5 2.4" strokeWidth="2.6" /></>,
+  brush: <path d="M3.5 15.5C7 9 9.5 9 12 14s5.5 4.5 8.5-.5C18 20 14.5 19.5 12 16S7 11 3.5 15.5z" fill="currentColor" strokeWidth="1" />,
+  dashed: <path d="M4 12h3M10.5 12h3M17 12h3" />,
+  arrow: <><path d="M4 18L19 6" /><path d="M12.5 6.5H19v6.5" /></>,
+};
+
+/** A pen kind's icon, stroke-drawn like the dock's so it takes the text
+ * colour. */
+export function PenKindIcon({ kind, size = 18 }: { kind: PenKind; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {KIND_PATHS[kind]}
     </svg>
   );
 }

@@ -277,7 +277,11 @@ function fakeOpenCode(queue: string[], options: { full?: boolean; refuse?: boole
     }
     return state.panel
       ? ["› first", `  Pending prompts ${state.queue.length}                      esc`, "  Search", ...state.queue.map((line) => `  ${line}          steering`), "▀▀▀▀▀▀▀▀▀▀"]
-      : ["› first", "┃", `🯦 ${busy() ? "esc stop" : "Build"}${state.queue.length ? ` · ctrl+x q ${state.queue.length} pending` : ""} · Build · stub`];
+      // Stopped, the count opens the footer: `esc stop · ` goes and nothing
+      // takes its place (2.4.x, seen live 2026-12-06).
+      : ["› first", "┃", busy()
+        ? `🯦 esc stop${state.queue.length ? ` · ctrl+x q ${state.queue.length} pending` : ""} · Build · stub`
+        : `${state.queue.length ? `ctrl+x q ${state.queue.length} pending · ` : ""}Build · stub`];
   };
   const key = async (pressed: string) => {
     state.keys.push(pressed);
@@ -305,6 +309,11 @@ describe("queuePull on OpenCode", () => {
   it("reads the mini footer's count and the panel's rows", () => {
     expect(queuedHintShown(fakeOpenCode(["one"]).driver.rows(), "opencode")).toBe(true);
     expect(queuedHintShown(fakeOpenCode([]).driver.rows(), "opencode")).toBe(false);
+    const stopped = fakeOpenCode(["one"]);
+    stopped.state.escs = 2;
+    expect(queuedHintShown(stopped.driver.rows(), "opencode")).toBe(true);
+    // Mid-sentence, with no `· ` before it, the words are chat, not the count.
+    expect(queuedHintShown(["it said ctrl+x q 1 pending here"], "opencode")).toBe(false);
     expect(openCodePanelRows(fakeOpenCode([]).driver.rows())).toBeNull();
     expect(openCodePanelRows(["  Pending prompts 2   esc", "  Search", "  one two     steering", "  three     queue", "▀▀▀▀"])).toEqual(["one two", "three"]);
   });

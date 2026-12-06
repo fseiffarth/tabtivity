@@ -70,6 +70,8 @@ vi.mock("../../stores/settings", () => {
     });
   state.updateSettings = (patch) => shared.updateSettings(patch);
   return {
+    // The Lantern chrome (`useUiStyle`) reads the interface through this.
+    normalizeUiStyle: (style: unknown) => (style === "lantern" ? "lantern" : "classic"),
     useSettingsStore: Object.assign(
       vi.fn((sel: (s: object) => unknown) => sel(state)),
       { getState: () => state, subscribe: () => () => {} },

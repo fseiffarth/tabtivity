@@ -29,6 +29,8 @@ describe("the Chat's thinking of a local model", () => {
           entries: [
             { kind: "prompt", text: "why?", at: "2026-11-24T08:00:00Z" },
             { kind: "thinking", text: "The user asks why.", at: "2026-11-24T08:00:01Z" },
+            { kind: "step", role: "read", text: "slides/a.tex", at: "2026-11-24T08:00:02Z" },
+            { kind: "step", role: "edit", text: "comments.txt", at: "2026-11-24T08:00:03Z", error: true },
             { kind: "answer", text: "Because.", at: "2026-11-24T08:00:05Z" },
           ],
         });
@@ -65,6 +67,20 @@ describe("the Chat's thinking of a local model", () => {
     expect(answer && block && (block.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
     // Not an answer bubble of its own.
     expect(block?.closest(".terminal-reader-turn")).toBeNull();
+  });
+
+  it("folds the turn's tool calls into one line naming the newest", async () => {
+    mount(localTab);
+    await screen.findByText("Because.");
+    const runs = document.querySelectorAll("details.terminal-reader-steps");
+    expect(runs).toHaveLength(1);
+    const run = runs[0];
+    expect(run.hasAttribute("open")).toBe(false);
+    expect(run.querySelector("summary")?.textContent).toContain("2 tool calls");
+    expect(run.querySelector("summary")?.textContent).toContain("edit comments.txt");
+    expect([...run.querySelectorAll("li")].map((row) => row.textContent)).toEqual(["read slides/a.tex", "edit comments.txt · failed"]);
+    expect(run.querySelector("li.error")).not.toBeNull();
+    expect(run.closest(".terminal-reader-turn")).toBeNull();
   });
 
   it("does not ask a cloud tab's read for thinking", async () => {

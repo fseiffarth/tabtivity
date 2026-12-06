@@ -14,9 +14,19 @@
  * page's words, snapped to its lines), the stamp (a click places the
  * symbol), and the select tool (a click or a dragged box picks marks, a drag
  * of the selection moves them; a lone mark takes a comment in a card). A pen
- * stroke held still at its end snaps to a line or an ellipse (`snapStroke`).
+ * stroke held still at its end snaps to a line, an ellipse, a rectangle or a
+ * triangle (`snapStroke`).
+ *
+ * The pen and the highlighter draw through the shared ink engine
+ * (`docs/pdf_handwriting_feel_plan.md` §C): a `StrokeBuilder` turns the
+ * pointer's samples (coalesced ones too) into the stabilised points the mark
+ * stores, and `WetInk` shows the stroke in flight — up to the pointer, and
+ * through its predicted samples — on a wet canvas laid over the layer canvas,
+ * once per frame and without React. That canvas is sized as a gesture starts,
+ * cleared once the layer canvas has painted the committed stroke, and given
+ * back (0 × 0) when no stroke followed for `WET_LINGER_MS`.
  */
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useT, type TranslationKey } from "../../../lib/i18n";
 import { textMarks } from "../../../../mobile-web/src/markup/anchors";
 import {
@@ -50,8 +60,10 @@ import {
   type StampMark,
   type TextMark,
 } from "../../../../mobile-web/src/markup/layer";
-import { CommittedMarks, drawMark, INK, paintLayer, paintStrokePiece } from "../../../../mobile-web/src/markup/rasterize";
-import { colorsFor, eraserPx, inkStyle, penCursor, SNAP_HOLD_MS, SNAP_SLOP_PX, strokePressure, strokeWidth } from "../../../../mobile-web/src/markup/pen";
+import { CommittedMarks, drawMark, INK, paintLayer } from "../../../../mobile-web/src/markup/rasterize";
+import { colorsFor, eraserPx, inkStyle, penCursor, SNAP_HOLD_MS, SNAP_SLOP_PX, strokeWidth } from "../../../../mobile-web/src/markup/pen";
+import { StrokeBuilder, type InkSample } from "../../../../mobile-web/src/markup/stroke";
+import { WetInk } from "../../../../mobile-web/src/markup/wetInk";
 import { selectionColors } from "./PdfMarkupBar";
 import { PEN_STYLE_KEYS, SwatchButtons } from "./PdfMarkupDock";
 import type { CommentDraft, MarkupEdit, NoteDraft } from "./usePdfMarkup";
@@ -70,8 +82,28 @@ const PICK_PX = 6;
 let penSeen = false;
 /** The selection's resize handle: its side and how near a press must come, CSS px. */
 const HANDLE_PX = 9;
+/** How long the wet canvas keeps its backing store after a stroke, ms: the
+ *  next stroke of a word starts on it at once instead of allocating a page-
+ *  sized store anew; at rest it is given back. */
+export const WET_LINGER_MS = 1500;
 
 type Size = [number, number];
+
+/** The layer's box on screen. */
+type Box = { left: number; top: number; width: number; height: number };
+
+/** Runs `then` after the next two frames — a stroke's committed paint is due
+ *  well before. A timer where there are no frames. */
+function afterFrames(then: () => void): () => void {
+  if (typeof requestAnimationFrame !== "function") {
+    const timer = window.setTimeout(then, 50);
+    return () => window.clearTimeout(timer);
+  }
+  let id = requestAnimationFrame(() => {
+    id = requestAnimationFrame(then);
+  });
+  return () => cancelAnimationFrame(id);
+}
 
 /** The select tool's drag: from where, and whether Shift adds to the selection. */
 type SelectDrag = { pointerId: number; start: [number, number]; clientX: number; clientY: number; moved: boolean; add: boolean };
@@ -81,15 +113,18 @@ type Gesture =
   | {
       kind: "ink";
       pointerId: number;
+      /** The stroke's colour, width and style; its points are the builder's. */
       mark: InkMark;
-      last: [number, number];
+      builder: StrokeBuilder;
+      /** Drawn by a stylus (`pointerType === "pen"`). */
+      stylus: boolean;
+      /** The client point of the last sample the builder took. */
+      lastClient: [number, number];
       /** Where the pointer came to rest (client px) and the snap's timer. */
       hold: [number, number];
       timer: number | null;
       /** The stroke as the hold snapped it, kept on release. */
       snapped: InkMark | null;
-      /** Unsnapped by moving on: from then on shown whole, not piecewise. */
-      whole: boolean;
     }
   | { kind: "box"; pointerId: number; start: [number, number] }
   | { kind: "textmark"; pointerId: number; start: [number, number] }
@@ -102,7 +137,9 @@ type Gesture =
   | ({ kind: "loop"; loop: [number, number][] } & SelectDrag)
   /** The selection's corner handle dragged: resized about its top-left. */
   | { kind: "scale"; pointerId: number; origin: [number, number]; from: number }
-  | { kind: "erase"; pointerId: number; layer: MarkupEdit["base"]; last: [number, number] }
+  /** Rubbing marks out; `stylus`: with a pen's eraser end, whatever tool is
+   *  armed (it never gives a tool back). */
+  | { kind: "erase"; pointerId: number; layer: MarkupEdit["base"]; last: [number, number]; stylus: boolean }
   /** The area eraser's rectangle, from where it was pressed. */
   | { kind: "area"; pointerId: number; start: [number, number] }
   | {
@@ -167,9 +204,18 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
   const t = useT();
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  /** The wet canvas: the pen's or the highlighter's stroke in flight. */
+  const wetRef = useRef<HTMLCanvasElement>(null);
+  /** While it holds a backing store: the canvas and its painter; `settle` —
+   *  a committed stroke waits for the layer canvas's paint to clear it; the
+   *  cancel of that wait's fallback, and the timer giving the store back. */
+  const wet = useRef<{ canvas: HTMLCanvasElement; ink: WetInk; settle: boolean; fallback: (() => void) | null; linger: number | null } | null>(null);
   const gesture = useRef<Gesture | null>(null);
-  /** What a gesture in flight will add: a stroke, a box, a stamp, the lines a
-   *  text-mark drag covers. */
+  /** The layer's box, read once per gesture and again only after a scroll or
+   *  a zoom moved it — not per pointer sample. */
+  const rectRef = useRef<{ rect: Box; scale: number } | null>(null);
+  /** What a gesture in flight will add: a box, a stamp, the lines a text-mark
+   *  drag covers (ink shows on the wet canvas instead). */
   const [preview, setPreview] = useState<Mark[]>([]);
   /** The area eraser's or the select tool's rectangle while it is dragged,
    *  `[x0, y0, x1, y1]`. */
@@ -193,10 +239,10 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
   const selKey = selBox?.join(",") ?? "";
 
   /** The committed marks drawn once, for the length of a gesture that repaints
-   *  the layer on every pointer move (a box, an arrow, a stamp, an area, a
-   *  move, a resize, the eraser): each move then copies this and draws only the
-   *  marks the gesture changed. Dropped as the gesture ends, so it holds no
-   *  second backing store at rest. */
+   *  the layer on every pointer move (a box, a stamp, an area, a move, a
+   *  resize, the eraser — not ink, which goes on the wet canvas): each move
+   *  then copies this and draws only the marks the gesture changed. Dropped
+   *  as the gesture ends, so it holds no second backing store at rest. */
   const committed = useRef(new CommittedMarks());
   /** The page and its sent marks as they stood before a gesture changed them. */
   const basePage = edit.base.pages[n];
@@ -238,18 +284,28 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
     if (canvas.width !== pixelW) canvas.width = pixelW;
     if (canvas.height !== pixelH) canvas.height = pixelH;
     redraw();
+    // The committed stroke is on the layer canvas now: its wet twin goes in
+    // the same frame — not before (a gap), not after (a highlighter twice as
+    // dark where both lie).
+    if (wet.current?.settle) settleWet();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, sent, preview, area, loop, selKey, pixelW, pixelH]);
   // A committed gesture leaves the page as it was drawn last: only the copy goes.
   useEffect(() => {
     if (!repainting) committed.current.drop();
   }, [repainting]);
+  /** A scroll moved the layer under the pointer: its box is read again. */
+  const dropBox = useCallback(() => {
+    rectRef.current = null;
+  }, []);
   // A canvas gives its backing store back the moment it goes; a snap's timer
-  // goes with the layer.
+  // goes with the layer, and so does the wet canvas.
   useEffect(
     () => () => {
       const g = gesture.current;
       if (g?.kind === "ink" && g.timer !== null) window.clearTimeout(g.timer);
+      window.removeEventListener("scroll", dropBox, { capture: true });
+      releaseWet();
       committed.current.drop();
       const canvas = canvasRef.current;
       if (canvas) {
@@ -257,45 +313,131 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
         canvas.height = 0;
       }
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
 
-  const toPage = (clientX: number, clientY: number): [number, number] => {
+  /** The layer's box on screen. Read as a gesture starts and kept for it (a
+   *  stroke's samples need no layout read each); read again after a scroll
+   *  (`dropBox`) or a zoom (`scale`) moved the page meanwhile. */
+  const layerBox = (): Box => {
+    const cached = rectRef.current;
+    if (cached && cached.scale === scale) return cached.rect;
     const rect = wrapRef.current?.getBoundingClientRect() ?? { left: 0, top: 0, width: 0, height: 0 };
-    return pagePoint(rect, size, scale, clientX, clientY);
+    if (gesture.current) rectRef.current = { rect, scale };
+    return rect;
   };
-  const unitsPerPixel = () => {
-    const width = wrapRef.current?.getBoundingClientRect().width || cssW;
-    return size[0] / width;
+  /** A gesture starts: its box read once, and dropped by any scroll. */
+  const beginBox = () => {
+    window.addEventListener("scroll", dropBox, { capture: true, passive: true });
+    rectRef.current = null;
+    rectRef.current = { rect: layerBox(), scale };
+  };
+  const endBox = () => {
+    rectRef.current = null;
+    window.removeEventListener("scroll", dropBox, { capture: true });
+  };
+  const toPage = (clientX: number, clientY: number): [number, number] => pagePoint(layerBox(), size, scale, clientX, clientY);
+  const unitsPerPixel = () => size[0] / (layerBox().width || cssW);
+
+  /** The wet canvas sized as the layer canvas, its painter at its scale. */
+  const fitWet = (canvas: HTMLCanvasElement) => {
+    if (canvas.width !== pixelW) canvas.width = pixelW;
+    if (canvas.height !== pixelH) canvas.height = pixelH;
+    wet.current?.ink.setTransform(pixelW / size[0]);
+  };
+  /** Readies the wet canvas for a stroke — the backing store still held from
+   *  the last stroke, or a new one — and gives its painter; null where the
+   *  canvas has no 2D context. */
+  const startWet = (): WetInk | null => {
+    const canvas = wetRef.current;
+    if (!canvas) return null;
+    const live = wet.current;
+    if (live) {
+      if (live.settle) settleWet();
+      if (live.linger !== null) window.clearTimeout(live.linger);
+      live.linger = null;
+      fitWet(canvas);
+      return live.ink;
+    }
+    fitWet(canvas);
+    // A hint for a low-latency path; ignored where unsupported.
+    const ctx = canvas.getContext("2d", { desynchronized: true });
+    if (!ctx) {
+      canvas.width = 0;
+      canvas.height = 0;
+      return null;
+    }
+    const ink = new WetInk(ctx, { scale: pixelW / size[0] });
+    wet.current = { canvas, ink, settle: false, fallback: null, linger: null };
+    return ink;
+  };
+  /** Shows `mark` on the wet canvas from its next frame on. */
+  const showWet = (mark: InkMark) => {
+    const canvas = wetRef.current;
+    if (!wet.current || !canvas) return;
+    fitWet(canvas);
+    wet.current.ink.show(mark);
+  };
+  /** The stroke in flight is done with — its committed paint is on the layer
+   *  canvas, or it was refused or cancelled: the wet canvas is cleared now,
+   *  and its backing store given back unless another stroke starts soon. */
+  const settleWet = () => {
+    const live = wet.current;
+    if (!live) return;
+    live.settle = false;
+    live.fallback?.();
+    live.fallback = null;
+    live.ink.clear();
+    if (live.linger !== null) window.clearTimeout(live.linger);
+    live.linger = window.setTimeout(releaseWet, WET_LINGER_MS);
+  };
+  /** The wet canvas back to 0 × 0. */
+  const releaseWet = () => {
+    const live = wet.current;
+    if (!live) return;
+    wet.current = null;
+    live.fallback?.();
+    if (live.linger !== null) window.clearTimeout(live.linger);
+    live.ink.drop();
+    // Its own canvas: as the layer unmounts, the ref is already let go.
+    live.canvas.width = 0;
+    live.canvas.height = 0;
+  };
+  /** A finished pen or highlighter stroke kept: drawn on the wet canvas now,
+   *  as it is kept, then added. The layer canvas paints it as this layer
+   *  renders next, and that paint clears the wet canvas (`settle`) — within
+   *  two frames in any case. */
+  const commitInk = (mark: InkMark) => {
+    const live = wet.current;
+    if (live) {
+      showWet(mark);
+      live.ink.flush();
+      live.settle = true;
+    }
+    if (!edit.add(n, size, mark)) {
+      // Refused (the layer is full): nothing will paint it.
+      settleWet();
+      return;
+    }
+    if (live && wet.current === live && live.settle) live.fallback = afterFrames(settleWet);
   };
 
-  /** The newest piece of the stroke in progress, straight onto the canvas. */
-  const paintPiece = (mark: InkMark) => {
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext("2d");
-    if (canvas && ctx) paintStrokePiece(ctx, canvas.width / size[0], mark);
-  };
-
-  /** A real pen's reading bends by the pressure curve; a mouse or a finger
-   *  draws at the even base width. */
   /** The style the armed pen or highlighter draws in. */
   const style = inkStyle(edit.pen);
-  const pressureOf = (event: { pointerType: string; pressure: number }) =>
-    event.pointerType === "pen" && event.pressure > 0
-      ? strokePressure(style, event.pressure, edit.pen.pressure)
-      : strokePressure(style, 0.5);
-  /** Only the plain pen paints its pieces as they come; a styled stroke is
-   *  one path (see-through, dashed, headed), shown whole as it grows. */
-  const piecewise = style === "pen";
+  /** A pointer sample for the stroke builder, in page units, with the device's
+   *  raw pressure (the builder bends a stylus's by the curve and the tip). */
+  const sampleOf = (event: { clientX: number; clientY: number; pressure: number; timeStamp: number }, stylus: boolean): InkSample => {
+    const [x, y] = toPage(event.clientX, event.clientY);
+    return { x, y, pressure: event.pressure, t: event.timeStamp, stylus };
+  };
   const eraseReach = () => eraserPx(ERASE_PX, edit.pen.eraser) * unitsPerPixel();
   /** How the eraser takes marks: whole strokes unless it rubs (Partial) — a
    *  pen's eraser end or side button rubs as the eraser's mode says, whole
    *  strokes for the area mode. */
   const eraseHow = () => ({ sent: edit.showSent, whole: edit.pen.eraser !== "partial", highlights: edit.pen.eraseHighlights });
   /** A highlighter stroke with Straight lines on is shown — and kept — as its
-   *  straight line. The preview shows the stroke in progress itself, its
-   *  points still growing: it is painted by the effect right after the move
-   *  and never kept (`finishStroke` builds the mark that is). */
+   *  straight line: in flight, from its start to the pointer. */
   const straight = edit.tool === "highlight" && edit.pen.straight;
   const shaped = (mark: InkMark): InkMark => (straight ? straightenStroke(mark) : mark);
   const areaOf = (a: [number, number], b: [number, number]): [number, number, number, number] =>
@@ -324,10 +466,12 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
     g.timer = window.setTimeout(() => {
       g.timer = null;
       if (gesture.current !== g) return;
-      const snapped = snapStroke(finishStroke(g.mark, size));
+      // Snapped once and kept so: never through `finishStroke` again, whose
+      // simplify would take the doubled corners out.
+      const snapped = snapStroke(finishStroke({ ...g.mark, points: g.builder.finish() }, size), size);
       if (!snapped) return;
       g.snapped = snapped;
-      setPreview([snapped]);
+      showWet(snapped);
     }, SNAP_HOLD_MS);
   };
 
@@ -352,37 +496,35 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
     }
     event.preventDefault();
     event.currentTarget.setPointerCapture?.(event.pointerId);
+    beginBox();
     const at = toPage(event.clientX, event.clientY);
     if (edit.tool === "eraser" && edit.pen.eraser === "area" && !stylusErases(event)) {
       gesture.current = { kind: "area", pointerId: event.pointerId, start: at };
       setArea(areaOf(at, at));
     } else if (edit.tool === "eraser" || stylusErases(event)) {
       const next = eraseAt(edit.base, n, at[0], at[1], eraseReach(), eraseHow());
-      gesture.current = { kind: "erase", pointerId: event.pointerId, layer: next, last: at };
+      gesture.current = { kind: "erase", pointerId: event.pointerId, layer: next, last: at, stylus: stylusErases(event) };
       if (next !== edit.base) edit.scratch(next);
     } else if (edit.tool === "ink" || edit.tool === "highlight") {
-      const pressure = pressureOf(event);
-      const mark: InkMark = {
-        kind: "ink",
-        color: edit.color,
-        width: strokeWidth(size[0], { size: edit.pen.size, style }),
-        points: [[at[0], at[1], pressure]],
-      };
+      const stylus = event.pointerType === "pen";
+      const builder = new StrokeBuilder({ style, tip: edit.pen.tip, curve: edit.pen.pressure, unit: unitsPerPixel() });
+      builder.add(sampleOf(event, stylus));
+      const mark: InkMark = { kind: "ink", color: edit.color, width: strokeWidth(size[0], { size: edit.pen.size, style }), points: [] };
       if (style !== "pen") mark.style = style;
       const g: Gesture = {
         kind: "ink",
         pointerId: event.pointerId,
-        last: at,
         mark,
+        builder,
+        stylus,
+        lastClient: [event.clientX, event.clientY],
         hold: [event.clientX, event.clientY],
         timer: null,
         snapped: null,
-        whole: false,
       };
       gesture.current = g;
       if (!straight) holdFor(g);
-      if (piecewise) paintPiece(mark);
-      else setPreview([shaped(mark)]);
+      if (startWet()) showWet(shaped({ ...mark, points: builder.preview() }));
     } else if (edit.tool === "box") {
       gesture.current = { kind: "box", pointerId: event.pointerId, start: at };
     } else if (edit.tool === "textmark") {
@@ -432,27 +574,23 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
     const g = gesture.current;
     if (!g || g.pointerId !== event.pointerId) return;
     if (g.kind === "ink") {
+      // Every sample the browser coalesced into this event goes in (where it
+      // offers them; WebKitGTK may not); predicted ones are only shown.
       const native = event.nativeEvent as PointerEvent;
-      const samples = typeof native.getCoalescedEvents === "function" ? native.getCoalescedEvents() : [];
+      const coalesced = typeof native.getCoalescedEvents === "function" ? native.getCoalescedEvents() : [];
+      for (const sample of coalesced.length ? coalesced : [native]) g.builder.add(sampleOf(sample, g.stylus));
+      g.lastClient = [event.clientX, event.clientY];
       // Moving on past the hold's slop: a snapped stroke is itself again,
       // and the wait starts over.
       if (Math.hypot(event.clientX - g.hold[0], event.clientY - g.hold[1]) > SNAP_SLOP_PX) {
         g.hold = [event.clientX, event.clientY];
-        if (g.snapped) {
-          g.snapped = null;
-          g.whole = true;
-        }
+        g.snapped = null;
         holdFor(g);
       }
-      const pieces = piecewise && !g.whole;
-      for (const sample of samples.length ? samples : [native]) {
-        const at = toPage(sample.clientX, sample.clientY);
-        const pressure = pressureOf(sample);
-        g.mark.points.push([at[0], at[1], pressure]);
-        if (pieces && !g.snapped) paintPiece(g.mark);
-        g.last = at;
-      }
-      if (!pieces && !g.snapped) setPreview([shaped(g.mark)]);
+      // Held as a shape, the shape shows until the pointer moves on.
+      if (g.snapped) return;
+      const predicted = typeof native.getPredictedEvents === "function" ? native.getPredictedEvents() : [];
+      showWet(shaped({ ...g.mark, points: g.builder.preview(predicted.map((sample) => sampleOf(sample, g.stylus))) }));
     } else if (g.kind === "area") {
       setArea(areaOf(g.start, toPage(event.clientX, event.clientY)));
     } else if (g.kind === "box") {
@@ -503,17 +641,21 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
       setArea(null);
       setLoop(null);
       if (g.kind === "text" || g.kind === "move" || g.kind === "scale") edit.scratch(null);
+      if (g.kind === "ink") settleWet();
       redraw();
+      endBox();
       return;
     }
     if (g.kind === "ink") {
-      // Kept, the stroke is redrawn curved with the layer; refused, its pieces go.
-      setPreview([]);
-      if (!edit.add(n, size, g.snapped ?? shaped(finishStroke(g.mark, size)))) redraw();
+      // The lift's own place, where it moved on from the last sample; the
+      // stroke as stored ends there. A snapped shape is kept as it is.
+      if (event.clientX !== g.lastClient[0] || event.clientY !== g.lastClient[1]) g.builder.add(sampleOf(event, g.stylus));
+      commitInk(g.snapped ?? shaped(finishStroke({ ...g.mark, points: g.builder.finish() }, size)));
     } else if (g.kind === "area") {
       setArea(null);
       const next = eraseRect(edit.base, n, g.start, toPage(event.clientX, event.clientY), { sent: edit.showSent, highlights: edit.pen.eraseHighlights });
       if (next !== edit.base) edit.commit(next);
+      edit.erased();
     } else if (g.kind === "box") {
       setPreview([]);
       const box = boxBetween(g.start, toPage(event.clientX, event.clientY), edit.color);
@@ -550,6 +692,8 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
     } else if (g.kind === "erase") {
       if (g.layer !== edit.base) edit.commit(g.layer);
       else edit.scratch(null);
+      // A pen's eraser end gives nothing back: it never took the tool.
+      if (!g.stylus) edit.erased();
     } else if (g.moved) {
       if (edit.layer !== edit.base) edit.commit(edit.layer);
     } else {
@@ -568,6 +712,7 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
           };
       edit.openNote(draft);
     }
+    endBox();
   };
 
   /** A move, a resize, a loop or a box in flight: the selection bar waits. */
@@ -601,6 +746,10 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
       onContextMenu={(event) => event.preventDefault()}
     >
       <canvas ref={canvasRef} className="file-viewer-pdf-markup-canvas" aria-hidden="true" />
+      {/* The stroke in flight, right above the layer canvas and placed as it is:
+          transparent, no blending or opacity of its own, so a highlighter
+          looks in flight as it will committed. 0 × 0 but while drawing. */}
+      <canvas ref={wetRef} className="file-viewer-pdf-markup-canvas file-viewer-pdf-markup-wet" width={0} height={0} aria-hidden="true" />
       {note && <MarkupNoteEditor note={note} scale={scale} pageWidth={size[0]} edit={edit} />}
       {comment && commented && (
         <MarkupCommentEditor comment={comment} mark={commented} scale={scale} pageWidth={size[0]} edit={edit} />

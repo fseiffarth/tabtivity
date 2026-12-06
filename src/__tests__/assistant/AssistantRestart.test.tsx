@@ -45,6 +45,7 @@ vi.mock("../../components/tabs/TabPane", () => ({
 
 import { ASSISTANT_SCOPE } from "../../lib/assistant";
 import { AssistantView } from "../../components/assistant/AssistantView";
+import { _resetAssistantOptionsCacheForTest } from "../../lib/assistant";
 import { _resetSyncBaseForTest, useTabsStore, type SavedTabEntry } from "../../stores/tabs";
 import { assistantTabs, ensureAssistantScopeHydrated, startAssistantChat } from "../../stores/assistantScope";
 import { useAssistantViewStore } from "../../stores/assistantView";
@@ -90,6 +91,7 @@ const relaunchSeq = (key: string) => assistantTabs().find((t) => t.key === key)?
 
 beforeEach(async () => {
   cleanup();
+  _resetAssistantOptionsCacheForTest();
   localStorage.clear();
   _resetSyncBaseForTest();
   useTabsStore.setState({

@@ -15,6 +15,8 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 |---|---|---|
 | general | General | tabtivity://settings/general |
 | general | Theme | tabtivity://settings/general/settings.theme |
+| general | Interface | tabtivity://settings/general/settings.uiStyle |
+| general | Calm motion | tabtivity://settings/general/settings.lanternCalm |
 | general | Theme colors | tabtivity://settings/general/settings.themeVars |
 | general | Language | tabtivity://settings/general/settings.language |
 | general | Show untested tags | tabtivity://settings/general/settings.showUntestedTags |
@@ -122,6 +124,7 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | rootConsole | MCP session access | tabtivity://settings/rootConsole/mcpSecurity.title |
 | assistant | Tabby, the chat assistant | tabtivity://settings/assistant |
 | assistant | Use Tabby | tabtivity://settings/assistant/settings.assistantSwitch |
+| assistant | Start Tabby in the background | tabtivity://settings/assistant/assistant.settings.preload |
 | assistant | Default CLI | tabtivity://settings/assistant/assistant.settings.defaultCli |
 | assistant | Default model | tabtivity://settings/assistant/assistant.settings.defaultModel |
 | assistant | Web search | tabtivity://settings/assistant/assistant.settings.search |

@@ -243,6 +243,7 @@ fn the_opencode_provider_is_named_after_the_runtime_with_a_placeholder_key() {
     assert_eq!(provider["name"], "My LM");
     assert_eq!(provider["options"]["baseURL"], "http://127.0.0.1:1234/v1");
     assert_eq!(provider["options"]["apiKey"], "placeholder", "never a key");
+    assert_eq!(provider["options"]["headerTimeout"], 1_800_000, "not OpenCode's 5-minute header wait");
     assert_eq!(provider["models"][MODEL]["limit"], json!({ "context": 65536, "output": 8192 }));
     assert_eq!(provider["whitelist"], json!([MODEL]));
     assert!(cfg["provider"].get("ollama").is_none(), "Ollama's provider is not asked for");

@@ -401,6 +401,19 @@
   - [ ] ❌ Doesn't work on Windows
   - [ ] ✅ Works on macOS
   - [ ] ❌ Doesn't work on macOS
+- [ ] 🖐️ Local-model OpenCode in the full TUI (`agents.opencode.v2`, 2026-12-06): open a new local-model
+  OpenCode tab on an Ollama model — it starts in the full TUI (no `oc mini` banner), on that model; Tab
+  switches Build/Plan, `/model` opens the picker; restart the app and the tab comes back in its
+  conversation on the same model; a phone prompt sent mid-turn shows `N queued`, and Send now stops the
+  turn and runs it at once.
+  - [ ] ✅ Works on Linux (X11)
+  - [ ] ❌ Doesn't work on Linux (X11)
+  - [ ] ✅ Works on Linux (Wayland)
+  - [ ] ❌ Doesn't work on Linux (Wayland)
+  - [ ] ✅ Works on Windows
+  - [ ] ❌ Doesn't work on Windows
+  - [ ] ✅ Works on macOS
+  - [ ] ❌ Doesn't work on macOS
 - [ ] 🖐️ OpenCode permission and `mini` questions from the Chat (`agents.opencode.v2`): in a full and a
   `--mini` OpenCode tab with `"permission": {"shell": "ask"}`, ask for a command: the tab's lamp turns to
   decision and the Chat shows the command with Allow once / Always allow / Reject; each answers from the

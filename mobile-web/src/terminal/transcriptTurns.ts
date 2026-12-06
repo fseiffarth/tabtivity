@@ -44,6 +44,10 @@ export interface TranscriptTurn {
   questions?: readonly AskedQuestion[];
   /** On a `questions` turn: still waiting for the reply (Codex's async question). */
   asking?: boolean;
+  /** On a `step` turn: the tool calls of one unbroken run, oldest first — a
+   * local-model OpenCode turn's progress, drawn as one folded line. The turn
+   * keeps the run's first call's key, so the line stays put as calls join. */
+  steps?: readonly TurnStep[];
   /** A prompt sent from this phone the session has not recorded yet, by its
    * id; `failed` once the link lost it, `retrying` while a resend waits;
    * `held` while the desktop still holds it and its words can change;
@@ -53,6 +57,22 @@ export interface TranscriptTurn {
   retrying?: boolean;
   held?: boolean;
   queued?: boolean;
+}
+
+/** One tool call in a `step` turn. */
+export interface TurnStep {
+  /** The tool, as the CLI names it (`read`, `bash`, `edit`). */
+  tool: string;
+  /** What it worked on, or the tool's name when nothing is named. */
+  text: string;
+  running: boolean;
+  error: boolean;
+}
+
+/** What a step shows after its tool's name: nothing when it named nothing
+ * but the tool. */
+export function stepText(step: TurnStep): string {
+  return step.text === step.tool ? "" : step.text;
 }
 
 /** A slash command split into its name and what follows it. */
@@ -176,11 +196,22 @@ export function transcriptTurns(entries: readonly TranscriptEntry[]): readonly T
 
 function buildTurns(entries: readonly TranscriptEntry[]): TranscriptTurn[] {
   const seen = new Map<string, number>();
+  let stepRun: TurnStep[] | null = null;
   return entries.flatMap((entry, index): TranscriptTurn[] => {
     // The question the agent is blocked on is the live card's (`askedQuestion`):
     // a bubble of it beside the card would show it twice. Once answered the
     // record loses the mark and is the ordinary card.
     if (entry.blocking === true) return [];
+    // A run of tool calls is one turn: the calls after its first join it.
+    if (entry.kind !== "step") stepRun = null;
+    else {
+      const step: TurnStep = { tool: entry.role ?? entry.text, text: entry.text, running: entry.running === true, error: entry.error === true };
+      if (stepRun) {
+        stepRun.push(step);
+        return [];
+      }
+      stepRun = [step];
+    }
     // A record without a time falls back to its position; two records that
     // share one stay apart by a count.
     const base = entry.at ? `${entry.kind}:${entry.at}` : `${entry.kind}#${index}`;
@@ -195,6 +226,7 @@ function buildTurns(entries: readonly TranscriptEntry[]): TranscriptTurn[] {
       ...((entry.pending !== undefined ? entry.sentAt : entry.at) ? { stamp: entry.pending !== undefined ? entry.sentAt : entry.at } : {}),
       command: entry.kind === "prompt" ? withSetting(slashCommand(entry.text), entry.setting) : null,
       ...(entry.kind === "agent" ? { subagent: entry.subagent, role: entry.role, ...(entry.finished ? { finished: true } : {}), ...(entry.running ? { running: true } : {}), ...(entry.background ? { background: true } : {}), ...(entry.workflow ? { workflow: true } : {}), ...(entry.worktree ? { worktree: entry.worktree } : {}) } : {}),
+      ...(entry.kind === "step" && stepRun ? { steps: stepRun } : {}),
       ...(entry.kind === "answer" && entry.plan === true ? { plan: true } : {}),
       ...(entry.kind === "answer" && entry.questions?.length ? { questions: entry.questions, ...(entry.asking ? { asking: true } : {}) } : {}),
       ...(entry.pending !== undefined ? { pending: entry.pending, failed: entry.failed === true, retrying: entry.retrying === true, ...(entry.held ? { held: true } : {}), ...(entry.queued ? { queued: true } : {}) } : {}),

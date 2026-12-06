@@ -1472,7 +1472,7 @@ pub async fn agent_tab_artifact(
 /// host (`primary` or a worker id) a remote project's tab runs on, whose
 /// conversation is on that host (`services::remote_transcript`); unset for a
 /// tab that runs here. `thinking` adds a local-model OpenCode tab's reasoning
-/// as `thinking` entries (the desktop Chat's read; nothing else asks).
+/// as `thinking` entries (the desktop and phone Chat's reads; nothing else asks).
 #[cfg_attr(feature = "desktop", tauri::command)]
 #[allow(clippy::too_many_arguments)]
 pub async fn agent_tab_transcript(

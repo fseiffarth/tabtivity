@@ -19,7 +19,7 @@ vi.mock("../../lib/shortcuts/steeringAgent", () => ({
   sendSteeringPrompt: (...args: unknown[]) => sendSteeringPrompt(...args),
   clearAgentTab: () => Promise.resolve(true),
 }));
-vi.mock("../../lib/terminal/terminalInput", () => ({ writePtyInput: () => Promise.resolve() }));
+vi.mock("../../lib/terminal/terminalInput", async () => (await import("../helpers/terminalInputMock")).withAppInput({ writePtyInput: () => Promise.resolve() }));
 vi.mock("../../lib/installCommand", () => ({ runInstallInTab: vi.fn() }));
 // No Web Audio in jsdom; the chime is only counted.
 const chime = vi.fn();

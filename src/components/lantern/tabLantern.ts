@@ -1,0 +1,86 @@
+import { useCallback } from "react";
+
+import { AGENT_CLI_ROWS } from "../../lib/agents/agentCliTable";
+import { deriveAgentRosterState } from "../../lib/agents/agentRoster";
+import { useT } from "../../lib/i18n";
+import { lanternLook, LOCAL_CLI, SHELL_CLI, type LanternLook, type LanternState } from "../../lib/lantern/look";
+import { lastTabReadAt, tabMarkedUnreadAt, useActivityStore, type AttentionKind } from "../../stores/activity";
+import type { TabEntry, TabKind } from "../../stores/tabs";
+
+/**
+ * The desktop's reading of one tab as a lantern (plan B1): which tabs carry a
+ * lamp, which CLI's monogram it wears, its state from the roster's own
+ * derivation (`deriveAgentRosterState`, Fixed decision 9) and its translated
+ * label. Shared by the tab strip, the popout strip, the Quay and the bloom.
+ */
+
+/** Agent, local-model and shell tabs carry a lamp; viewers do not. */
+export function isLampTab(kind: TabKind): boolean {
+  return kind === "agent" || kind === "local_agent" || kind === "shell";
+}
+
+/** The CLI a lamp names: a registry id for an agent tab (its monogram),
+ *  `LOCAL_CLI` for a local-model tab, `SHELL_CLI` for a shell. */
+export function lanternCliOfTab(tab: Pick<TabEntry, "kind" | "cmd">): string {
+  if (tab.kind === "shell") return SHELL_CLI;
+  if (tab.kind === "local_agent") return LOCAL_CLI;
+  const bin = (tab.cmd.split(/[\\/]/).pop() ?? tab.cmd).trim();
+  return AGENT_CLI_ROWS.find((row) => row.bin === bin)?.id ?? bin;
+}
+
+/** The CLI's display name ("Claude"); a shell or an unknown CLI gets null. */
+export function lanternCliName(tab: Pick<TabEntry, "kind" | "cmd">): string | null {
+  const cli = lanternCliOfTab(tab);
+  return AGENT_CLI_ROWS.find((row) => row.id === cli)?.label ?? null;
+}
+
+/** One tab's lamp state from the activity readings: a shell is busy or idle,
+ *  an agent goes through the roster's precedence. */
+export function tabLanternState(
+  ptyId: string,
+  kind: TabKind,
+  busy: boolean,
+  attention: AttentionKind | undefined,
+  lastDoneAt: number | undefined,
+): LanternState {
+  if (kind === "shell") return busy ? "shell-busy" : "shell-idle";
+  return deriveAgentRosterState({
+    busy,
+    attention,
+    lastDoneAt,
+    lastReadAt: lastTabReadAt(ptyId),
+    markedUnreadAt: tabMarkedUnreadAt(ptyId),
+  });
+}
+
+/** {@link tabLanternState} subscribed to this tab's own three readings only
+ *  (a whole map would re-render every lamp on any tab's change). */
+export function useTabLanternState(scope: string, tab: Pick<TabEntry, "key" | "kind">): LanternState {
+  const ptyId = `${scope}:${tab.key}`;
+  const busy = useActivityStore((s) => !!s.busyByTab[ptyId]);
+  const attention = useActivityStore((s) => s.attentionByTab[ptyId]);
+  const lastDone = useActivityStore((s) => s.lastDoneByTab[ptyId]);
+  return tabLanternState(ptyId, tab.kind, busy, attention, lastDone);
+}
+
+/** The translated lamp label, "Claude, ch4 figures, asking". */
+export function useLampLabel(): (look: LanternLook, tab: Pick<TabEntry, "kind" | "cmd">, name: string) => string {
+  const t = useT();
+  return useCallback(
+    (look, tab, name) =>
+      t("lantern.lamp.label", {
+        cli: lanternCliName(tab) ?? t(tab.kind === "shell" ? "lantern.lamp.shell" : "lantern.lamp.agent"),
+        name,
+        state: t(look.stateKey),
+      }),
+    [t],
+  );
+}
+
+/** The look and label of one tab's lamp. */
+export function useTabLantern(scope: string, tab: TabEntry, name: string): { look: LanternLook; label: string; state: LanternState } {
+  const state = useTabLanternState(scope, tab);
+  const look = lanternLook(state, lanternCliOfTab(tab));
+  const label = useLampLabel()(look, tab, name);
+  return { look, label, state };
+}

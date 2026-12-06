@@ -33,15 +33,21 @@ import { mobileTmuxReadiness } from "../lib/terminal/mobileTmuxReady";
  * In a popout the store owns no tabs: nothing is hydrated there.
  */
 export async function ensureAssistantScopeHydrated(): Promise<boolean> {
-  const hydrated = () =>
-    Object.prototype.hasOwnProperty.call(useTabsStore.getState().tabsByScope, ASSISTANT_SCOPE);
   if (isDetachedWindow()) return false;
-  if (hydrated()) return true;
+  if (isAssistantScopeHydrated()) return true;
   // The cwd is the chat's own folder, kept from the saved tab and rewritten by
   // the backend at the spawn; there is no scope-wide default. (Its boolean
   // answer is "had chats"; with `createEmptyScope` the key exists either way.)
   await hydrateScopeFromDisk(ASSISTANT_SCOPE, "", { createEmptyScope: true }).catch(() => false);
-  return hydrated();
+  return isAssistantScopeHydrated();
+}
+
+/** Whether the scope is hydrated now, without asking for it: the view's first
+ *  frame (a reopen draws the chat at once). False in a popout, like
+ *  `ensureAssistantScopeHydrated`. */
+export function isAssistantScopeHydrated(): boolean {
+  if (isDetachedWindow()) return false;
+  return Object.prototype.hasOwnProperty.call(useTabsStore.getState().tabsByScope, ASSISTANT_SCOPE);
 }
 
 // A chat's process ends with its CLI: the pane runs the pinned line and nothing

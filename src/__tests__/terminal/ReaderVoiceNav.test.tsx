@@ -19,7 +19,7 @@ vi.mock("../../lib/shortcuts/steeringAgent", () => ({
   sendSteeringPrompt: (...args: unknown[]) => sendSteeringPrompt(...args),
   clearAgentTab: () => Promise.resolve(true),
 }));
-vi.mock("../../lib/terminal/terminalInput", () => ({ writePtyInput: () => Promise.resolve() }));
+vi.mock("../../lib/terminal/terminalInput", async () => (await import("../helpers/terminalInputMock")).withAppInput({ writePtyInput: () => Promise.resolve() }));
 const chime = vi.fn();
 vi.mock("../../lib/voice/chime", () => ({ playChime: () => chime() }));
 const jumpToTab = vi.fn((_scope: string, _key: string) => "main");

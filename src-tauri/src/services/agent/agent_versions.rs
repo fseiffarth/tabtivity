@@ -128,7 +128,7 @@ pub struct Verified {
 const VERIFIED: &[Verified] = &[
     Verified {
         agent: "opencode",
-        version: "2.4.4",
+        version: "2.4.5",
         surface: "§1.5 — launch flags, session plugin, stored messages and tools, TUI screens, Tabby's tool pin",
     },
     Verified {
@@ -158,7 +158,7 @@ const VERIFIED: &[Verified] = &[
     },
     Verified {
         agent: "antigravity",
-        version: "1.5.24",
+        version: "1.5.25",
         surface: "§1.5 — footer model/effort and the /model dialog (antigravity.ts)",
     },
     Verified {
@@ -173,7 +173,7 @@ const VERIFIED: &[Verified] = &[
     },
     Verified {
         agent: "cursor-agent",
-        version: "2026.12.02-8b70b6c",
+        version: "2026.12.04-3564be9",
         surface: "§1.5 — --disable-auto-update, --continue/--resume <id>, chat store (store.db), beforeSubmitPrompt hook, Write/StrReplace diffs",
     },
     Verified {
@@ -857,7 +857,7 @@ mod tests {
         assert!(stale.iter().all(|note| note.direction == Direction::Older));
         assert_eq!(drift("claude", None).0, DriftState::Unknown);
         // Cursor's first check: its dated builds, `<year>.<month>.<day>-<hash>`.
-        assert_eq!(drift("cursor-agent", Some("2026.12.02-8b70b6c")).0, DriftState::Match);
+        assert_eq!(drift("cursor-agent", Some("2026.12.04-3564be9")).0, DriftState::Match);
         let (state, stale) = drift("cursor-agent", Some("2026.09.28-64d2043"));
         assert_eq!(state, DriftState::Moved);
         assert!(stale.iter().all(|note| note.direction == Direction::Older));

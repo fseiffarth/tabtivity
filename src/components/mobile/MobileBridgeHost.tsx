@@ -3355,6 +3355,9 @@ async function agentTranscriptFor(
     limit: limit ?? null,
     // A local-model tab's agent runs in the scope's local-model home.
     localModel: tab.kind === "local_agent",
+    // Its reasoning too, as the desktop Chat shows it: the model is the
+    // user's own machine talking (`opencode_store::session_transcript_with`).
+    thinking: tab.kind === "local_agent",
     // A tab on a remote project's host keeps its conversation there.
     remoteHost: hostTabId(tab, scope.project),
   }).catch((): MobileAgentTranscript => ({ available: false, reason: "read_failed", entries: [], truncated: false }));

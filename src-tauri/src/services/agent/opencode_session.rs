@@ -303,25 +303,70 @@ fn add_plugin(root: &mut Value, url: &str, stale: &[String]) -> bool {
 
 /// OpenCode 2's private server keeps the tab's environment, MCP grants and
 /// plugin claim in its own process tree. Its model flag belongs to
-/// `mini`/`run`, not the full TUI: saved launch lines carrying one go through
-/// the minimal interface, which accepts both the model and session.
-pub fn v2_launch_args(args: &mut Vec<String>) {
+/// `mini`/`run`, not the full TUI, which takes the model from its config: a
+/// saved launch line's `--model` (a local-model tab's `ollama/<m>`, a
+/// runtime's, a default model) moves into the inline config `inline` — the
+/// tab's `OPENCODE_CONFIG_CONTENT`, else the app's own (`ambient`) — and the
+/// full TUI starts there. A new session runs on that model over one the TUI
+/// remembers from an earlier run, and a resumed one keeps the model it ran on
+/// (probed 2.4.5, `opencode/queue.py` full). `mini` stays for a line that asks
+/// for it (`--mini`), names an `--agent` (the full TUI has no flag for it
+/// either), or whose inline config is not a JSON object to add the model to;
+/// `full` false keeps every model line on `mini` (an assistant chat, whose
+/// profile pins its own launch).
+pub fn v2_launch_args(args: &mut Vec<String>, inline: &mut Option<String>, ambient: Option<&str>, full: bool) {
     let first = args.first().map(String::as_str);
     if first.is_some_and(|a| matches!(a, "debug" | "upgrade" | "update" | "uninstall" | "service" | "plugin" | "mcp" | "serve" | "pair" | "reload" | "models" | "stats" | "session" | "api")) {
         return;
     }
+    let names_agent = args.iter().any(|a| a == "--agent" || a.starts_with("--agent="));
     if args.iter().any(|a| a == "--mini") {
         args.retain(|a| a != "--mini");
         args.insert(0, "mini".into());
-    } else if first.is_none_or(|a| a.starts_with('-'))
-        && args.iter().any(|a| a == "--model" || a == "-m" || a.starts_with("--model=") || a == "--agent" || a.starts_with("--agent="))
-    {
-        args.insert(0, "mini".into());
+    } else if first.is_none_or(|a| a.starts_with('-')) {
+        let moved = (full && !names_agent)
+            .then(|| model_flag(args))
+            .flatten()
+            .and_then(|(at, len, model)| Some((at, len, config_with_model(inline.as_deref().or(ambient), &model)?)));
+        if let Some((at, len, config)) = moved {
+            args.drain(at..at + len);
+            *inline = Some(config);
+        } else if names_agent || args.iter().any(|a| a == "--model" || a == "-m" || a.starts_with("--model=")) {
+            args.insert(0, "mini".into());
+        }
     }
     // Explicit server connections are user-selected and keep their endpoint.
     if !args.iter().any(|a| a == "--standalone" || a == "--server" || a.starts_with("--server=")) {
         args.push("--standalone".into());
     }
+}
+
+/// The one model flag of a launch line: where it starts, how many args it
+/// takes (`--model <m>`, `-m <m>` or `--model=<m>`), and the model. `None`
+/// without one, with two, or with one that names nothing.
+fn model_flag(args: &[String]) -> Option<(usize, usize, String)> {
+    let mut found = args.iter().enumerate().filter_map(|(at, a)| {
+        if let Some(model) = a.strip_prefix("--model=") {
+            Some((at, 1, model.to_string()))
+        } else if a == "--model" || a == "-m" {
+            Some((at, 2, args.get(at + 1).filter(|m| !m.starts_with('-'))?.clone()))
+        } else {
+            None
+        }
+    });
+    let one = found.next().filter(|(_, _, model)| !model.is_empty())?;
+    found.next().is_none().then_some(one)
+}
+
+/// `config` (OpenCode's inline config, or none) with its `model` set to
+/// `model`. `None` when `config` is not a JSON object: the line keeps its flag.
+fn config_with_model(config: Option<&str>, model: &str) -> Option<String> {
+    let mut root = match config {
+        Some(text) => serde_json::from_str::<Value>(text).ok().filter(Value::is_object)?,
+        None => json!({}),
+    };
+    root["model"] = json!(model);
+    Some(root.to_string())
 }
 
 /// The session `uid`'s plugin last recorded: of the shared root and the
@@ -630,14 +675,17 @@ mod tests {
     #[test]
     fn a_local_model_tab_comes_back_in_its_session_on_its_model() {
         // The restored line: the launch line, then the resume flag. `--model`
-        // has to survive: it picks the provider, and OpenCode 2's `mini`.
+        // has to survive it: it picks the provider, through the inline config
+        // the full TUI is started on.
         let notes = tmp("local");
         let mut local = opts(&["--model", "ollama/qwen3:8b", "--continue"]);
         local.local_model = true;
         let mut out = resolve_in(local, &notes, true, |_| Some("ses_mine".into()), |_| true);
         assert_eq!(out.args, ["--model", "ollama/qwen3:8b", "--session", "ses_mine"]);
-        v2_launch_args(&mut out.args);
-        assert_eq!(out.args, ["mini", "--model", "ollama/qwen3:8b", "--session", "ses_mine", "--standalone"]);
+        let mut inline = Some(r#"{"provider":{"ollama":{}}}"#.to_string());
+        v2_launch_args(&mut out.args, &mut inline, None, true);
+        assert_eq!(out.args, ["--session", "ses_mine", "--standalone"]);
+        assert_eq!(serde_json::from_str::<Value>(&inline.unwrap()).unwrap(), json!({"provider":{"ollama":{}},"model":"ollama/qwen3:8b"}));
     }
 
     #[test]
@@ -804,9 +852,10 @@ mod tests {
 
     #[test]
     fn v2_launches_keep_tab_environment_private_and_saved_model_launches_work() {
+        // An assistant chat's profile (`full` false) keeps every model line on mini.
         let convert = |args: &[&str]| {
             let mut args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
-            v2_launch_args(&mut args);
+            v2_launch_args(&mut args, &mut None, None, false);
             args
         };
         assert_eq!(convert(&[]), ["--standalone"]);
@@ -816,6 +865,44 @@ mod tests {
         assert_eq!(convert(&["auth", "login"]), ["auth", "login", "--standalone"]);
         for args in [&["debug", "paths"][..], &["--server=http://localhost:1"][..], &["mini", "--standalone"][..]] {
             assert_eq!(convert(args), args);
+        }
+    }
+
+    #[test]
+    fn a_saved_model_starts_the_full_tui_with_the_model_in_the_inline_config() {
+        let convert = |args: &[&str], inline: Option<&str>, ambient: Option<&str>| {
+            let mut args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+            let mut inline = inline.map(str::to_string);
+            v2_launch_args(&mut args, &mut inline, ambient, true);
+            (args, inline)
+        };
+        let parsed = |config: Option<String>| config.map(|c| serde_json::from_str::<Value>(&c).unwrap());
+        // No inline config yet: one carrying the model alone.
+        let (args, config) = convert(&["--model", "ollama/m", "--continue"], None, None);
+        assert_eq!((args, parsed(config)), (vec!["--continue".to_string(), "--standalone".into()], Some(json!({"model":"ollama/m"}))));
+        assert_eq!(convert(&["-m", "ollama/m"], None, None).0, ["--standalone"]);
+        assert_eq!(convert(&["--model=ollama/m", "--session", "ses_a"], None, None).0, ["--session", "ses_a", "--standalone"]);
+        // The tab's config keeps its provider and MCP entries, and its model is replaced.
+        let (args, config) = convert(&["--model", "ollama/m"], Some(r#"{"provider":{"ollama":{"whitelist":["m"]}},"mcp":{"x":{}},"model":"other/x"}"#), Some(r#"{"model":"ambient/y"}"#));
+        assert_eq!(args, ["--standalone"]);
+        assert_eq!(parsed(config), Some(json!({"provider":{"ollama":{"whitelist":["m"]}},"mcp":{"x":{}},"model":"ollama/m"})));
+        // Without one of the tab's, the app's own is carried in whole.
+        assert_eq!(parsed(convert(&["--model", "ollama/m"], None, Some(r#"{"theme":"t"}"#)).1), Some(json!({"theme":"t","model":"ollama/m"})));
+        // Mini stays for `--agent`, `--mini`, a config that is no object, and a
+        // flag that names nothing or names twice; the config is left alone.
+        for (args, inline) in [
+            (&["--model", "ollama/m", "--agent", "plan"][..], None),
+            (&["--mini", "--model", "ollama/m"][..], None),
+            (&["--model", "ollama/m"][..], Some("[1]")),
+            (&["--model", "ollama/m"][..], Some("not json")),
+            (&["--model"][..], None),
+            (&["--model", "--continue"][..], None),
+            (&["--model", "a/b", "-m", "c/d"][..], None),
+        ] {
+            let (out, config) = convert(args, inline, None);
+            assert_eq!(out[0], "mini", "{args:?}");
+            assert!(out.iter().any(|a| a.contains("model") || a == "-m"), "{args:?} kept its flag: {out:?}");
+            assert_eq!(config.as_deref(), inline, "{args:?}");
         }
     }
 

@@ -6,7 +6,7 @@ const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})), emit: vi.fn(() => Promise.resolve()) }));
 vi.mock("../../lib/shortcuts/steeringAgent", () => ({ sendSteeringPrompt: vi.fn(() => Promise.resolve()), clearAgentTab: vi.fn(() => Promise.resolve(true)) }));
-vi.mock("../../lib/terminal/terminalInput", () => ({ writePtyInput: () => Promise.resolve() }));
+vi.mock("../../lib/terminal/terminalInput", async () => (await import("../helpers/terminalInputMock")).withAppInput({ writePtyInput: () => Promise.resolve() }));
 vi.mock("../../components/embed/FileViewerPane", () => ({ FileViewerPane: ({ path }: { path: string }) => <div data-testid="file-viewer">{path}</div> }));
 
 import { TerminalPromptStrip } from "../../components/terminal/TerminalPromptStrip";

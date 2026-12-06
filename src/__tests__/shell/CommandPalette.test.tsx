@@ -102,6 +102,27 @@ describe("CommandPalette", () => {
     expect(row?.querySelector("kbd")?.textContent).toMatch(/W$/i);
   });
 
+  it("offers Open / close Tabby only while its experiment is on", async () => {
+    const before = useSettingsStore.getState().settings;
+    try {
+      useSettingsStore.setState({ settings: { assistant: false, experimental_explicit: true } as Settings });
+      const view = render(<CommandPalette />);
+      await openPalette();
+      type("Tabby");
+      expect(rows().some((el) => el.textContent?.includes("Open / close Tabby"))).toBe(false);
+      view.unmount();
+
+      useSettingsStore.setState({ settings: { assistant: true, experimental_explicit: true } as Settings });
+      render(<CommandPalette />);
+      await openPalette();
+      type("Tabby");
+      const row = rows().find((el) => el.textContent?.includes("Open / close Tabby"));
+      expect(row?.querySelector("kbd")?.textContent).toMatch(/Y$/i);
+    } finally {
+      useSettingsStore.setState({ settings: before });
+    }
+  });
+
   it("takes the chord from the page, and leaves it to a focused field", async () => {
     render(
       <>

@@ -8,7 +8,9 @@ Cursor has no stub backend, so a signed-in turn needs the real `$HOME` (its
 folder a real tab uses: the chats land in `~/.cursor/chats/<md5 of the
 folder>/`. Make a scratch folder (`git init` it) with a project-level
 `.cursor/hooks.json` that runs `hookdump.py` for the events to read
-(`hooks_json.py` writes one). Every step is a real billed turn once a prompt
+(`{"version": 1, "hooks": {"<event>": [{"command": "python3 -I
+<repo>/scripts/verify-cli/hookdump.py <log> <event>"}]}}`, one entry per
+event; `hooks.py` builds the same). Every step is a real billed turn once a prompt
 is entered: budget them.
 
 Steps (as `tui.py`): `sleep:SECS`, `wait:TEXT[:SECS]`, `cap:NAME`,

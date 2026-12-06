@@ -7913,6 +7913,26 @@ async fn status_reports_the_desktop_theme_for_a_phone_that_follows_it() {
     assert_eq!(json(&body)["color_scheme"], "light_lavender");
 }
 
+#[tokio::test]
+async fn status_reports_the_desktop_interface_for_a_phone_that_follows_it() {
+    let host = Fixture::with_project();
+    let cookie = host.pair_device(&signing_key(203)).await.0;
+    let settings = host.state.config.state_dir.join("settings.json");
+
+    // Unset is Classic.
+    let (_, _, body) = host.send(get_as("/api/v1/status", &cookie)).await;
+    assert_eq!(json(&body)["ui_style"], "classic");
+
+    std::fs::write(&settings, br#"{"ui_style":"lantern"}"#).expect("settings");
+    let (_, _, body) = host.send(get_as("/api/v1/status", &cookie)).await;
+    assert_eq!(json(&body)["ui_style"], "lantern");
+
+    // Only the two words cross.
+    std::fs::write(&settings, br#"{"ui_style":"<b>/etc/passwd</b>"}"#).expect("settings");
+    let (_, _, body) = host.send(get_as("/api/v1/status", &cookie)).await;
+    assert_eq!(json(&body)["ui_style"], "classic");
+}
+
 /// Home's VPN lamp: nothing while no config is stored, then the tunnel's state
 /// as one word. No live OpenVPN daemon exists in a test, so a pidfile naming
 /// this process reads down on Linux (it is not OpenVPN) — the stale-pidfile

@@ -15,9 +15,10 @@
  * pink only highlight — a box, the highlighter, highlighted words — since
  * yellow or pink ink or text is unreadable on white.
  *
- * Beside the tools: shape snapping, the stylus's pressure curve, palm
- * rejection (phone) and up to five saved pens (`presets`, the dock's
- * favourites).
+ * Beside the tools: the plain pen's tip (`PenTip`), shape snapping, the
+ * stylus's pressure curve, palm rejection (phone), whether the eraser gives
+ * the pen back after one gesture, and up to five saved pens (`presets`, the
+ * dock's favourites).
  *
  * Everything here is pure but `readPenPrefs` / `writePenPrefs`.
  */
@@ -67,9 +68,25 @@ export const PALM_MODES: readonly PalmRejection[] = ["off", "normal", "strict"];
 export type LassoMode = "free" | "rect";
 export const LASSO_MODES: readonly LassoMode[] = ["free", "rect"];
 
+/** The plain pen's tip — a pen preference only, never stored on a mark: it
+ * decides the pressures a plain-pen stroke stores (`stroke.ts`). `ball` draws
+ * one even width whatever the device; `fountain` follows a stylus's pressure,
+ * and a finger's or a mouse's speed a little, with short tapered ends; `brush`
+ * the same over the whole width range, with longer tapers. */
+export type PenTip = "ball" | "fountain" | "brush";
+export const PEN_TIPS: readonly PenTip[] = ["ball", "fountain", "brush"];
+export const DEFAULT_TIP: PenTip = "fountain";
+
+/** The pen's kinds as the options show them, one row: the three tips of the
+ * plain pen, then the dashed line and the arrow (`style`). */
+export type PenKind = PenTip | "dashed" | "arrow";
+export const PEN_KINDS: readonly PenKind[] = ["ball", "fountain", "brush", "dashed", "arrow"];
+
 /** A saved pen — a favourite in the dock: one tap (or Shift+1…5 on the
- * desktop) arms its tool in its colour, style and size (`applyPreset`). */
-export type PenPreset = { tool: "ink" | "highlight" | "box" | "text" | "stamp" | "textmark"; color: MarkColor; style: PenStyle; size: PenSize };
+ * desktop) arms its tool in its colour, style and size (`applyPreset`).
+ * `tip`: a plain-pen preset's tip; left out (every preset saved before tips,
+ * and the defaults) it arms no tip and matches any. */
+export type PenPreset = { tool: "ink" | "highlight" | "box" | "text" | "stamp" | "textmark"; color: MarkColor; style: PenStyle; size: PenSize; tip?: PenTip };
 const PRESET_TOOLS: readonly PenPreset["tool"][] = ["ink", "highlight", "box", "text", "stamp", "textmark"];
 export const MAX_PRESETS = 5;
 /** What Reset presets restores: a red pen, a blue pen, a fine black pen and a
@@ -86,10 +103,15 @@ export type PenPrefs = {
   colors: Record<ColorTool, MarkColor>;
   /** The pen's style (`PEN_ONLY_STYLES`). */
   style: PenStyle;
+  /** The plain pen's tip (`PenTip`). */
+  tip: PenTip;
   size: PenSize;
   eraser: EraserMode;
   /** The eraser leaves everything but boxes and highlighter strokes alone. */
   eraseHighlights: boolean;
+  /** After one erasing gesture the tool armed before the eraser comes back
+   * (`afterErase`). */
+  eraserReturns: boolean;
   /** A highlighter stroke becomes the straight line from its start to its end. */
   straight: boolean;
   /** The symbol the stamp tool places. */
@@ -111,9 +133,11 @@ export const DEFAULT_PEN_PREFS: PenPrefs = {
   tool: "ink",
   colors: { ink: "red", highlight: "yellow", box: "yellow", text: "black", stamp: "red", textmark: "yellow" },
   style: "pen",
+  tip: DEFAULT_TIP,
   size: SIZE_BASE,
   eraser: "stroke",
   eraseHighlights: false,
+  eraserReturns: false,
   straight: true,
   stamp: "insert",
   textMark: "highlight",
@@ -196,29 +220,40 @@ export function armDock(prefs: PenPrefs, slot: DockTool): PenPrefs {
 }
 
 /** A preset armed: its tool, and its colour remembered for that tool; its
- * style only for the pen (a box preset leaves the pen's style alone), its
- * size for every tool. A box, text-mark or stamp preset is the Proof slot's
- * pick from then on. */
+ * style only for the pen (a box preset leaves the pen's style alone), and a
+ * plain-pen preset's tip where it has one; its size for every tool. A box,
+ * text-mark or stamp preset is the Proof slot's pick from then on. */
 export function applyPreset(prefs: PenPrefs, preset: PenPreset): PenPrefs {
   const proof = preset.tool === "box" ? "box" : preset.tool === "textmark" ? prefs.textMark : preset.tool === "stamp" ? prefs.stamp : prefs.proof;
+  const plainPen = preset.tool === "ink" && preset.style === "pen";
   return {
     ...prefs,
     tool: preset.tool,
     colors: { ...prefs.colors, [preset.tool]: preset.color },
     style: preset.tool === "ink" ? preset.style : prefs.style,
+    tip: plainPen && preset.tip ? preset.tip : prefs.tip,
     size: preset.size,
     proof,
   };
 }
 
-function samePreset(a: PenPreset, b: PenPreset): boolean {
-  return a.tool === b.tool && a.color === b.color && (a.tool !== "ink" || a.style === b.style) && a.size === b.size;
+/** Whether two presets arm the same pen. A tip counts only between two
+ * plain-pen presets that both name one: a preset without one matches any. */
+export function samePreset(a: PenPreset, b: PenPreset): boolean {
+  if (a.tool !== b.tool || a.color !== b.color || a.size !== b.size) return false;
+  if (a.tool !== "ink") return true;
+  if (a.style !== b.style) return false;
+  return a.style !== "pen" || !a.tip || !b.tip || a.tip === b.tip;
 }
 
-/** The armed pen as a preset, or `null` for the eraser and the lasso. */
+/** The armed pen as a preset, or `null` for the eraser and the lasso. A plain
+ * pen's preset carries its tip. */
 export function presetOf(prefs: PenPrefs): PenPreset | null {
   if (prefs.tool === "eraser" || prefs.tool === "select") return null;
-  return { tool: prefs.tool, color: colorOf(prefs), style: prefs.tool === "ink" ? prefs.style : "pen", size: prefs.size };
+  const style = prefs.tool === "ink" ? prefs.style : "pen";
+  const preset: PenPreset = { tool: prefs.tool, color: colorOf(prefs), style, size: prefs.size };
+  if (prefs.tool === "ink" && style === "pen") preset.tip = prefs.tip;
+  return preset;
 }
 
 /** Whether `preset` is what is armed now. */
@@ -308,14 +343,46 @@ export function stepSize(prefs: PenPrefs, delta: -1 | 1): PenPrefs {
   return size === prefs.size ? prefs : { ...prefs, size };
 }
 
-/** The pen's next style after `style`, round (`PEN_ONLY_STYLES`). */
+/** The pen's next style after `style`, round (`PEN_ONLY_STYLES`). The pen's
+ * kinds, the tips among them, walk with `nextPenKind`. */
 export function nextStyle(style: PenStyle): PenStyle {
   const at = PEN_ONLY_STYLES.indexOf(style);
   return PEN_ONLY_STYLES[(at + 1) % PEN_ONLY_STYLES.length];
 }
 
+/** The pen's kind now: its style where it is the dashed line or the arrow,
+ * else the plain pen's tip. */
+export function penKindOf(prefs: Pick<PenPrefs, "style" | "tip">): PenKind {
+  return prefs.style === "dashed" || prefs.style === "arrow" ? prefs.style : prefs.tip;
+}
+
+/** A kind picked from the pen's row: a tip arms the plain pen with that tip;
+ * the dashed line and the arrow arm their style (the tip stays remembered).
+ * The pen is armed either way. */
+export function armPenKind(prefs: PenPrefs, kind: PenKind): PenPrefs {
+  if (kind === "dashed" || kind === "arrow") return { ...prefs, tool: "ink", style: kind };
+  return { ...prefs, tool: "ink", style: "pen", tip: kind };
+}
+
+/** The pen's next kind, round (`PEN_KINDS`): the desktop's `P` pressed again. */
+export function nextPenKind(prefs: PenPrefs): PenPrefs {
+  const at = PEN_KINDS.indexOf(penKindOf(prefs));
+  return armPenKind(prefs, PEN_KINDS[(at + 1) % PEN_KINDS.length]);
+}
+
+/** The prefs once an erasing gesture has lifted: with Eraser returns on
+ * (`eraserReturns`) and the eraser armed, `before` — the tool armed before
+ * the eraser — comes back; otherwise `prefs` as they are (also when `before`
+ * is unknown or the eraser itself). */
+export function afterErase(prefs: PenPrefs, before: PenTool | null | undefined): PenPrefs {
+  if (!prefs.eraserReturns || prefs.tool !== "eraser" || !before || before === "eraser") return prefs;
+  return { ...prefs, tool: before };
+}
+
 /** The record's shape: version 2 holds slider sizes (1–12); a record without
- * it holds the old three sizes (0 fine, 1 normal, 2 bold). */
+ * it holds the old three sizes (0 fine, 1 normal, 2 bold). Fields added since
+ * (`tip`, `eraserReturns`, a preset's `tip`) are additive — absent is the
+ * default — so the version stays. */
 const PREFS_VERSION = 2;
 const OLD_SIZES: Record<number, PenSize> = { 0: 2, 1: SIZE_BASE, 2: 6 };
 
@@ -340,12 +407,15 @@ export function parsePenPrefs(raw: unknown): PenPrefs {
       const e = entry as Record<string, unknown>;
       if (!PRESET_TOOLS.includes(e.tool as PenPreset["tool"]) || !MARK_COLORS.includes(e.color as MarkColor)) return [];
       const marker = e.tool === "ink" && e.style === "marker";
-      return [{
+      const preset: PenPreset = {
         tool: marker ? "highlight" : (e.tool as PenPreset["tool"]),
         color: e.color as MarkColor,
         style: marker ? "pen" : pick(e.style, PEN_ONLY_STYLES, "pen"),
         size: sizeOf(e.size),
-      }];
+      };
+      // A tip only on a plain-pen preset, and only a known one.
+      if (preset.tool === "ink" && preset.style === "pen" && PEN_TIPS.includes(e.tip as PenTip)) preset.tip = e.tip as PenTip;
+      return [preset];
     }).slice(-MAX_PRESETS)
     : defaults.presets;
   // A pen left on the marker is the highlighter now.
@@ -366,10 +436,13 @@ export function parsePenPrefs(raw: unknown): PenPrefs {
     // The arrow lasts for the visit it was picked in: a new one starts on
     // the plain pen again.
     style: r.style === "arrow" ? defaults.style : pick(r.style, PEN_ONLY_STYLES, defaults.style),
+    // Absent from records written before tips: the default.
+    tip: pick(r.tip, PEN_TIPS, defaults.tip),
     size: sizeOf(r.size),
     // The old reaches (small, medium, large) rubbed: Partial.
     eraser: r.eraser === "small" || r.eraser === "medium" || r.eraser === "large" ? "partial" : pick(r.eraser, ERASER_MODES, defaults.eraser),
     eraseHighlights: typeof r.eraseHighlights === "boolean" ? r.eraseHighlights : defaults.eraseHighlights,
+    eraserReturns: typeof r.eraserReturns === "boolean" ? r.eraserReturns : defaults.eraserReturns,
     straight: typeof r.straight === "boolean" ? r.straight : defaults.straight,
     stamp,
     textMark,

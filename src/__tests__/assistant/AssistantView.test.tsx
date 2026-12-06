@@ -6,7 +6,7 @@
  * sign-in and search setup cards.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 
 type Call = [string, Record<string, unknown> | undefined];
 const calls: Call[] = [];
@@ -57,12 +57,13 @@ vi.mock("@tauri-apps/api/window", () => ({
   disconnect() {}
 };
 
-type PaneProps = { tab: { key: string }; scope: string; visible: boolean; attachOnly?: boolean; readerAlways?: boolean };
+type PaneProps = { tab: { key: string }; scope: string; visible: boolean; focused?: boolean; attachOnly?: boolean; readerAlways?: boolean };
 vi.mock("../../components/tabs/TabPane", () => ({
   TabPane: (props: PaneProps) => (
     <div
       data-testid={`pane-${props.attachOnly ? "attach" : "own"}-${props.tab.key}`}
       data-reader-always={String(!!props.readerAlways)}
+      data-focused={String(!!props.focused)}
     />
   ),
 }));
@@ -74,9 +75,12 @@ vi.mock("../../lib/installCommand", async (orig) => ({
 
 import { ASSISTANT_SCOPE } from "../../lib/assistant";
 import { AssistantView } from "../../components/assistant/AssistantView";
+import { useAssistantOptions } from "../../components/assistant/useAssistantOptions";
+import { _resetAssistantOptionsCacheForTest, rememberAssistantOptions, type AssistantOptions } from "../../lib/assistant";
+import { defaultWarmDeps, warmAssistant } from "../../lib/assistantWarm";
 import { CenterPanel } from "../../components/layout/CenterPanel";
 import { _resetSyncBaseForTest, useTabsStore, type SavedTabEntry } from "../../stores/tabs";
-import { assistantTabs } from "../../stores/assistantScope";
+import { assistantTabs, ensureAssistantScopeHydrated } from "../../stores/assistantScope";
 import { useAssistantViewStore } from "../../stores/assistantView";
 import { useOverlayAgentStore } from "../../stores/overlayAgent";
 import { useProjectsStore } from "../../stores/projects";
@@ -163,6 +167,7 @@ async function show(chatKey?: string) {
 beforeEach(() => {
   cleanup();
   calls.length = 0;
+  _resetAssistantOptionsCacheForTest();
   runInstallInTab.mockClear();
   localStorage.clear();
   snapshot = { version: 4, tabLayout: [chat("a", UID_A, { label: "Old chat" }), chat("b", UID_B, { label: "Newer chat", assistant: { cli: "codex" }, cmd: "codex" })] };
@@ -284,6 +289,22 @@ describe("with no chat", () => {
     expect(newChatCalls()).toEqual([]);
   });
 
+  it("launches nothing on a stale cached answer: waits for the fresh read", async () => {
+    // The warm-up hydrated the empty scope and cached its read (Claude signed
+    // in); Claude has been signed out since.
+    await act(async () => {
+      await ensureAssistantScopeHydrated();
+    });
+    rememberAssistantOptions(baseOptions() as unknown as AssistantOptions);
+    const signedOut = baseOptions();
+    (signedOut.clis[0] as Record<string, unknown>).signedIn = false;
+    (signedOut.clis[0] as Record<string, unknown>).ready = false;
+    options = signedOut;
+    await show();
+    await waitFor(() => expect(screen.getByText("Sign in to Claude", { selector: ".assistant-card-title" })).toBeTruthy());
+    expect(newChatCalls()).toEqual([]);
+  });
+
   it("reports a refusal, starts nothing, and Start tries again", async () => {
     newChatRefusal = "not_offered: that CLI isn't offered";
     await show();
@@ -375,5 +396,78 @@ describe("a restored chat whose CLI is signed out", () => {
     // The newest chat ("b") is a Codex chat, and Codex is signed out.
     await waitFor(() => expect(screen.getByRole("button", { name: "Sign in to Codex" })).toBeTruthy());
     expect(attached()).toHaveLength(1);
+  });
+});
+
+describe("instant redraw", () => {
+  it("a second mount of the options hook starts with the cached answer", async () => {
+    const first = renderHook(() => useAssistantOptions(true));
+    await waitFor(() => expect(first.result.current.options).not.toBeNull());
+    first.unmount();
+    // The answer the next read gives is not in yet: the hook starts from the cache.
+    options = baseOptions({ defaultCli: "codex" });
+    const second = renderHook(() => useAssistantOptions(true));
+    expect(second.result.current.options?.defaultCli).toBe("claude");
+    await waitFor(() => expect(second.result.current.options?.defaultCli).toBe("codex"));
+  });
+
+  it("a reopen with the scope hydrated draws the chat on its first frame", async () => {
+    const first = await show();
+    await waitFor(() => expect(attached()).toHaveLength(1));
+    first.unmount();
+    render(<AssistantView />);
+    expect(screen.queryByText("Loading…")).toBeNull();
+    expect(attached()).toHaveLength(1);
+  });
+
+  it("a first open of an unhydrated scope still says Loading", async () => {
+    render(<AssistantView />);
+    expect(screen.getAllByText("Loading…").length).toBeGreaterThan(0);
+    await act(async () => {});
+    await act(async () => {});
+  });
+});
+
+describe("typing at once", () => {
+  beforeEach(() => {
+    // Settings loaded (the warm-up's gate), and a signed-in Codex, so the
+    // newest chat ("b") is the one warmed.
+    useSettingsStore.setState({ loaded: true });
+    const signedIn = baseOptions();
+    (signedIn.clis[1] as Record<string, unknown>).signedIn = true;
+    options = signedIn;
+  });
+
+  it("opening the view on a warmed chat hands it the keyboard", async () => {
+    render(<CenterPanel />);
+    await act(async () => {
+      expect(await warmAssistant({ ...defaultWarmDeps, spawned: () => Promise.resolve() })).toBe("started");
+    });
+    const newest = assistantTabs().find((t) => t.id === "b")!;
+    await show();
+    expect(attached()[0].getAttribute("data-testid")).toBe(`pane-attach-${newest.key}`);
+    expect(attached()[0].getAttribute("data-focused")).toBe("true");
+  });
+
+  it("not while the root console is up", async () => {
+    useRootOverlayStore.setState({ open: true });
+    await show();
+    expect(attached()[0].getAttribute("data-focused")).toBe("false");
+  });
+
+  it("the warm-up starts the chat's own pane, draws no view and leaves focus where it was", async () => {
+    render(<CenterPanel />);
+    const box = document.createElement("input");
+    document.body.appendChild(box);
+    box.focus();
+    await act(async () => {
+      expect(await warmAssistant({ ...defaultWarmDeps, spawned: () => Promise.resolve() })).toBe("started");
+    });
+    const newest = assistantTabs().find((t) => t.id === "b")!;
+    expect(own(newest.key)).not.toBeNull();
+    expect(own(newest.key)?.getAttribute("data-focused")).toBe("false");
+    expect(attached()).toHaveLength(0);
+    expect(document.activeElement).toBe(box);
+    box.remove();
   });
 });

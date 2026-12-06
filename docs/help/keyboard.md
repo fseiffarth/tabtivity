@@ -31,6 +31,7 @@ place of Ctrl. **F1** opens the cheat sheet with every effective binding.
 | Ctrl+K | The command palette (left to a focused terminal or text field, where Ctrl+K is the shell's or the prompt's own) |
 | Ctrl+Shift+R | Open / close the root console |
 | Ctrl+Shift+S | The root console with a shell at the project's root — from a focused terminal too |
+| Ctrl+Shift+Y | Open / close Tabby in the side panel (like its edge-bar icon) — from a focused terminal too; over the root console it closes the console and shows Tabby |
 | Ctrl+Shift+A | Search tabs: every project's tabs in one list (the command palette on `@`) — from a focused terminal too |
 | Ctrl+Shift+P | Quick open: the project's files by name (the command palette on `#`) — from a focused terminal too |
 | Ctrl+P | Print the viewer you are in (Markdown, text, TeX source, image, PDF); a terminal keeps the key |

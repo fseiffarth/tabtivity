@@ -99,7 +99,10 @@ const ALT_UP = "\u001b[1;3A";
  * then `1 of 2` at the right), a hint row under them. Both queue what the
  * chat types with Ctrl+X Enter (`agentQueueWrites`); Ctrl+X Q with nothing
  * queued quits the full TUI, so every press waits on one of these signs. */
-const OPENCODE_PENDING = /· ctrl\+x q \d+ pending\b/u;
+// Mid-turn the count follows `esc interrupt · `; once the turn has stopped it
+// opens the footer (`ctrl+x q 1 pending · Build · <model>`), which is where
+// Send now's release has to find it.
+const OPENCODE_PENDING = /(?:^\W*|· )ctrl\+x q \d+ pending\b/u;
 const OPENCODE_QUEUED_ROW = /^\s*┃\s+\d+ queued · /u;
 const OPENCODE_PANEL = /^\s*Pending prompts (\d+)\b/u;
 const OPENCODE_SEARCH = /^\s*Search\s*$/u;

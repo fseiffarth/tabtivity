@@ -201,31 +201,54 @@ function distanceToSegment(p: readonly number[], a: readonly number[], b: readon
   return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
 }
 
+/** How far a sample's pressure may stray from the straight run between the
+ * kept samples around it before `simplify` keeps it: 0.06 is about a twelfth
+ * of the base width (`inkWidth`: 1.4 × base per unit of pressure), below what
+ * the eye tells apart between two neighbouring pieces. */
+export const PRESSURE_TOLERANCE = 0.06;
+
 /** Ramer–Douglas–Peucker on a stroke's samples, keeping each kept sample's
- * pressure: handwriting stays handwriting at a fraction of the points. */
-export function simplify(points: [number, number, number][], tolerance: number): [number, number, number][] {
+ * pressure: handwriting stays handwriting at a fraction of the points. A
+ * sample goes only when both its place lies within `tolerance` of the line
+ * between the kept samples around it and its pressure within
+ * `pressureTolerance` of the straight run between theirs (measured along the
+ * stroke's length) — so a stroke that thins out keeps its taper, and an
+ * evenly pressed one simplifies by place alone, as it always has. */
+export function simplify(points: [number, number, number][], tolerance: number, pressureTolerance = PRESSURE_TOLERANCE): [number, number, number][] {
   if (points.length <= 2) return points.slice();
   const keep = new Array<boolean>(points.length).fill(false);
   keep[0] = true;
   keep[points.length - 1] = true;
+  // Arc length to each sample: where a sample sits between two kept ones.
+  const along = new Array<number>(points.length).fill(0);
+  for (let i = 1; i < points.length; i++) along[i] = along[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]);
   const stack: [number, number][] = [[0, points.length - 1]];
   while (stack.length) {
     const [first, last] = stack.pop()!;
     let worst = -1;
     let at = -1;
+    let worstPressure = -1;
+    let pressureAt = -1;
+    const run = along[last] - along[first];
     for (let i = first + 1; i < last; i++) {
       const d = distanceToSegment(points[i], points[first], points[last]);
       if (d > worst) { worst = d; at = i; }
+      const t = run > 0 ? (along[i] - along[first]) / run : (i - first) / (last - first);
+      const off = Math.abs(points[i][2] - (points[first][2] + (points[last][2] - points[first][2]) * t));
+      if (off > worstPressure) { worstPressure = off; pressureAt = i; }
     }
-    if (at > 0 && worst > tolerance) {
-      keep[at] = true;
-      stack.push([first, at], [at, last]);
+    // Place first, as before; pressure only where the place would let go.
+    const split = at > 0 && worst > tolerance ? at : pressureAt > 0 && worstPressure > pressureTolerance + 1e-9 ? pressureAt : -1;
+    if (split > 0) {
+      keep[split] = true;
+      stack.push([first, split], [split, last]);
     }
   }
   return points.filter((_, i) => keep[i]);
 }
 
-/** A finished stroke as stored: rounded, simplified, on the page. */
+/** A finished stroke as stored: rounded, simplified (place and pressure,
+ * `simplify`), on the page. */
 export function finishStroke(mark: InkMark, size: [number, number]): InkMark {
   const placed = mark.points.map(([x, y, p]): [number, number, number] => {
     const [cx, cy] = clampToPage(x, y, size);
@@ -1337,13 +1360,192 @@ export function setComment(layer: Layer, n: number, index: number, comment: stri
 /** How many samples a snapped ellipse is drawn with. */
 const ELLIPSE_SAMPLES = 48;
 
+/** A closed held stroke is a polygon when its corners, found at this share
+ * of its span (Ramer–Douglas–Peucker), leave every sample this close to a
+ * side: a hand-drawn side wobbles by a few hundredths of the shape, while a
+ * circle strays from the square through its corners by 0.15 of its span. */
+const POLYGON_TOLERANCE = 0.07;
+/** …and its samples sit, on average, within this share of its span of the
+ * sides — an ellipse's samples bow away from any polygon's sides much more. */
+const POLYGON_MEAN_OFF = 0.03;
+/** The least a polygon's corner turns, in radians (about 55°): a triangle's
+ * turn 120°, a rectangle's 90°; the vertices a round stroke leaves after
+ * corner finding turn less, or are too many. */
+const CORNER_TURN = 0.95;
+/** A quadrilateral whose corners all turn within this of a right angle
+ * (radians, about 20°) is squared up into a rectangle. */
+const RIGHT_ANGLE_SLACK = 0.35;
+/** A rectangle within this of the page's axes (radians, about 8°) is set
+ * straight on them. */
+const AXIS_SLACK = 0.14;
+
+/** The positions Ramer–Douglas–Peucker keeps of `points` at `tolerance`, in
+ * order. */
+function cornerIndices(points: readonly (readonly number[])[], tolerance: number): number[] {
+  const keep = new Array<boolean>(points.length).fill(false);
+  keep[0] = true;
+  keep[points.length - 1] = true;
+  const stack: [number, number][] = [[0, points.length - 1]];
+  while (stack.length) {
+    const [first, last] = stack.pop()!;
+    let worst = -1;
+    let at = -1;
+    for (let i = first + 1; i < last; i++) {
+      const d = distanceToSegment(points[i], points[first], points[last]);
+      if (d > worst) { worst = d; at = i; }
+    }
+    if (at > 0 && worst > tolerance) {
+      keep[at] = true;
+      stack.push([first, at], [at, last]);
+    }
+  }
+  return keep.flatMap((kept, i) => (kept ? [i] : []));
+}
+
+/** The signed turn at `b` going `a` → `b` → `c`, in radians (−π…π). */
+function turnAt(a: readonly number[], b: readonly number[], c: readonly number[]): number {
+  const t = Math.atan2(c[1] - b[1], c[0] - b[0]) - Math.atan2(b[1] - a[1], b[0] - a[0]);
+  return Math.atan2(Math.sin(t), Math.cos(t));
+}
+
+/** The least-squares line through `points`: a point on it and its direction;
+ * `null` for fewer than two distinct points. */
+function fitLine(points: readonly (readonly number[])[]): { at: [number, number]; dir: [number, number] } | null {
+  if (points.length < 2) return null;
+  let mx = 0, my = 0;
+  for (const p of points) { mx += p[0]; my += p[1]; }
+  mx /= points.length; my /= points.length;
+  let sxx = 0, syy = 0, sxy = 0;
+  for (const p of points) {
+    sxx += (p[0] - mx) ** 2; syy += (p[1] - my) ** 2; sxy += (p[0] - mx) * (p[1] - my);
+  }
+  if (sxx + syy === 0) return null;
+  const angle = Math.atan2(2 * sxy, sxx - syy) / 2;
+  return { at: [mx, my], dir: [Math.cos(angle), Math.sin(angle)] };
+}
+
+/** Where two lines cross; `null` when they run (nearly) parallel. */
+function crossing(a: { at: [number, number]; dir: [number, number] }, b: { at: [number, number]; dir: [number, number] }): [number, number] | null {
+  const det = a.dir[0] * b.dir[1] - a.dir[1] * b.dir[0];
+  if (Math.abs(det) < 0.2) return null;
+  const s = ((b.at[0] - a.at[0]) * b.dir[1] - (b.at[1] - a.at[1]) * b.dir[0]) / det;
+  return [a.at[0] + s * a.dir[0], a.at[1] + s * a.dir[1]];
+}
+
+/** The corners of the triangle or quadrilateral a closed stroke almost is,
+ * in drawing order from the one nearest where it began — a near-rectangle
+ * squared up — or `null` when it is no such polygon: a round stroke, a
+ * scribble, handwriting. */
+function polygonOf(points: [number, number, number][], span: number): [number, number][] | null {
+  const tolerance = POLYGON_TOLERANCE * span;
+  // The loop's vertices; its last sample is (almost) its first.
+  let ring = cornerIndices(points, tolerance).slice(0, -1).map((i) => points[i]);
+  // Drop the gentlest bend until every vertex left is a corner.
+  while (ring.length > 3) {
+    let gentlest = -1;
+    let least = Infinity;
+    ring.forEach((p, i) => {
+      const turn = Math.abs(turnAt(ring[(i + ring.length - 1) % ring.length], p, ring[(i + 1) % ring.length]));
+      if (turn < least) { least = turn; gentlest = i; }
+    });
+    if (least >= CORNER_TURN) break;
+    ring = ring.filter((_, i) => i !== gentlest);
+  }
+  if (ring.length !== 3 && ring.length !== 4) return null;
+  const turns = ring.map((p, i) => turnAt(ring[(i + ring.length - 1) % ring.length], p, ring[(i + 1) % ring.length]));
+  // Every corner clear and bending the same way: a convex outline, gone round once.
+  if (turns.some((turn) => Math.abs(turn) < CORNER_TURN) || !(turns.every((turn) => turn > 0) || turns.every((turn) => turn < 0))) return null;
+  const sides = ring.map((p, i) => [p, ring[(i + 1) % ring.length]] as const);
+  const perimeter = sides.reduce((sum, [a, b]) => sum + Math.hypot(b[0] - a[0], b[1] - a[1]), 0);
+  let length = 0;
+  for (let i = 1; i < points.length; i++) length += Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]);
+  if (length > 1.4 * perimeter) return null;
+  // Every sample near a side, and on average close to one.
+  const nearest = points.map((p) => {
+    let best = Infinity;
+    let side = 0;
+    sides.forEach(([a, b], i) => {
+      const d = distanceToSegment(p, a, b);
+      if (d < best) { best = d; side = i; }
+    });
+    return { d: best, side };
+  });
+  if (nearest.some(({ d }) => d > tolerance * 1.3) || nearest.reduce((sum, { d }) => sum + d, 0) / points.length > POLYGON_MEAN_OFF * span) return null;
+  // Each corner where the lines fitted through its two sides cross — a hand
+  // rounds its corners; the sides tell where it meant them — off their ends.
+  const lines = sides.map(([a, b], i) => fitLine(points.filter((p, j) => {
+    if (nearest[j].side !== i) return false;
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1);
+    return t > 0.15 && t < 0.85;
+  })) ?? fitLine([a, b]));
+  let corners = ring.map((p, i): [number, number] => {
+    const before = lines[(i + ring.length - 1) % ring.length];
+    const after = lines[i];
+    const cross = before && after ? crossing(before, after) : null;
+    return cross && Math.hypot(cross[0] - p[0], cross[1] - p[1]) <= 0.25 * span ? cross : [p[0], p[1]];
+  });
+  if (corners.length === 4 && turns.every((turn) => Math.abs(Math.abs(turn) - Math.PI / 2) <= RIGHT_ANGLE_SLACK)) corners = squaredUp(corners);
+  // Begin at the corner nearest the stroke's start, the way it was drawn.
+  const start = corners.reduce((best, c, i) => (Math.hypot(c[0] - points[0][0], c[1] - points[0][1]) < Math.hypot(corners[best][0] - points[0][0], corners[best][1] - points[0][1]) ? i : best), 0);
+  return [...corners.slice(start), ...corners.slice(0, start)];
+}
+
+/** A near-rectangle's four corners as the rectangle they almost are: turned
+ * by its sides' mean angle — none within `AXIS_SLACK` of the page's axes —
+ * about their centre, each corner kept on its own side. */
+function squaredUp(corners: [number, number][]): [number, number][] {
+  // Sides' angles averaged modulo a right angle (as four times the angle).
+  let sx = 0, sy = 0;
+  corners.forEach((a, i) => {
+    const b = corners[(i + 1) % 4];
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const angle = Math.atan2(b[1] - a[1], b[0] - a[0]) * 4;
+    sx += length * Math.cos(angle);
+    sy += length * Math.sin(angle);
+  });
+  let theta = Math.atan2(sy, sx) / 4;
+  if (Math.abs(theta) < AXIS_SLACK) theta = 0;
+  const cx = corners.reduce((sum, c) => sum + c[0], 0) / 4;
+  const cy = corners.reduce((sum, c) => sum + c[1], 0) / 4;
+  const cos = Math.cos(theta);
+  const sin = Math.sin(theta);
+  const local = corners.map(([x, y]) => [(x - cx) * cos + (y - cy) * sin, -(x - cx) * sin + (y - cy) * cos]);
+  const hw = local.reduce((sum, [u]) => sum + Math.abs(u), 0) / 4;
+  const hh = local.reduce((sum, [, v]) => sum + Math.abs(v), 0) / 4;
+  // One corner per quadrant, or the outline is no rectangle to square up.
+  if (new Set(local.map(([u, v]) => `${Math.sign(u)}${Math.sign(v)}`)).size !== 4) return corners;
+  return local.map(([u, v]) => {
+    const su = Math.sign(u) * hw;
+    const sv = Math.sign(v) * hh;
+    return [cx + su * cos - sv * sin, cy + su * sin + sv * cos];
+  });
+}
+
+/** A polygon's outline as a stroke's samples: from its first corner round to
+ * it again, every corner between doubled, so the midpoint curves the stroke
+ * is drawn with (`rasterize.ts` `strokePieces`) run straight into each corner
+ * and straight out of it — a sharp corner, not a rounded one. */
+function outline(corners: [number, number][], pressure: number): [number, number, number][] {
+  const at = (c: [number, number]): [number, number, number] => [round(c[0]), round(c[1]), pressure];
+  return [at(corners[0]), ...corners.slice(1).flatMap((c) => [at(c), at(c)]), at(corners[0])];
+}
+
 /** A held stroke straightened into the shape it almost is (`SNAP_HOLD_MS`
  * in `pen.ts`): an almost-straight one becomes the line from its first to its
- * last sample, an almost-closed round one the ellipse its samples span; an
- * arrow always becomes straight. `null` when it is neither — handwriting, a
- * tick, a scribble — or too small to tell. A pen stroke keeps its mean
- * pressure, evenly; the other styles draw evenly anyway. */
-export function snapStroke(mark: InkMark): InkMark | null {
+ * last sample; an almost-closed one with three or four clear corners and
+ * straight sides the triangle or quadrilateral they make (a near-rectangle
+ * squared up), its corners doubled to stay sharp (`outline`); an
+ * almost-closed round one the ellipse its samples span; an arrow always
+ * becomes straight. `null` when it is none of these — handwriting, a tick, a
+ * scribble — or too small to tell. A pen stroke keeps its mean pressure,
+ * evenly; the other styles draw evenly anyway. A snapped stroke is stored as
+ * it is: never through `finishStroke` again, which would drop the doubled
+ * corners — so, given the page's `size`, a polygon's corners are kept on the
+ * page here (the sides' crossing can lie past a rounded corner drawn at the
+ * edge, and the desktop refuses a sample off the page). */
+export function snapStroke(mark: InkMark, size?: [number, number]): InkMark | null {
   const points = mark.points;
   if (points.length < 2) return null;
   const first = points[0];
@@ -1364,7 +1566,10 @@ export function snapStroke(mark: InkMark): InkMark | null {
   const smallest = Math.max(4, 3 * mark.width);
   if (span < smallest) return null;
   if (chord <= 0.2 * span) {
-    // Closed: round enough when its samples sit near the ellipse they span.
+    // Closed: a polygon when it has clear corners and straight sides…
+    const corners = points.length >= 4 ? polygonOf(points, span) : null;
+    if (corners) return { ...mark, points: outline(size ? corners.map(([x, y]) => clampToPage(x, y, size)) : corners, pressure) };
+    // …else round enough when its samples sit near the ellipse they span.
     const rx = (x1 - x0) / 2;
     const ry = (y1 - y0) / 2;
     if (points.length < 6 || length < 2.2 * span || Math.min(rx, ry) * 2 < smallest / 2) return null;

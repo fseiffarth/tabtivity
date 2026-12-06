@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { CloseIcon } from "../glyphs";
 import { useT, type TranslationKey } from "../../../src/lib/i18n";
 import { isUntested } from "../../../src/lib/untested";
@@ -16,12 +17,17 @@ import {
   addMarks, canAddAll, copyMarks, markAt, marksIn, marksInLoop, MAX_COMMENT, moveMarks, removeMarks, restyleMarks, setComment, snapStroke, stampSize, straightenStroke,
   type History, type InkMark, type Layer, type Mark, type MarkColor, type PageLayer, type StampMark, type TextMark,
 } from "../markup/layer";
-import { CommittedMarks, composedPng, drawMark, INK, LAYER_WIDTH, layerPng, pagePng, paintLayer, paintStrokePiece } from "../markup/rasterize";
+import { CommittedMarks, composedPng, drawMark, INK, LAYER_WIDTH, layerPng, pagePng, paintLayer } from "../markup/rasterize";
+import { StrokeBuilder, type InkSample } from "../markup/stroke";
+import { WetInk } from "../markup/wetInk";
+import { TapGesture, type TapAction } from "../markup/tapGesture";
+import { pinchScroll, pinchTransform, pinchZoom, type PinchLayout, type PinchStart, type Point } from "../markup/pinch";
 import {
-  colorOf, colorsFor, ERASER_MODES, eraserPx, inkStyle, PEN_ONLY_STYLES, PEN_STYLES, readPenPrefs, strokePressure, strokeWidth, withColor, writePenPrefs,
+  colorOf, colorsFor, ERASER_MODES, eraserPx, inkStyle, PEN_STYLES, readPenPrefs, strokeWidth, withColor, writePenPrefs,
   applyPreset, PALM_MODES, palmRejects, PRESSURE_CURVES, resetPresets, savePreset, SNAP_HOLD_MS, SNAP_SLOP_PX,
   armDock, armProof, dockToolOf, DOCK_TOOLS, isArmed, LASSO_MODES, PROOF_PICKS, proofOf, removePreset, SIZE_MAX, SIZE_MIN, clampSize,
-  type DockTool, type PenPrefs, type PenTool,
+  afterErase, armPenKind, PEN_KINDS, penKindOf,
+  type DockTool, type PenKind, type PenPreset, type PenPrefs, type PenTool,
 } from "../markup/pen";
 import { openMarkupTab, useOpenedTabAgent } from "../markup/newTab";
 import { REDACT_KEY, REMARKS_KEY, layerKey, loadLayer, moveLayer, saveLayer, stale, type Fingerprint } from "../markup/store";
@@ -37,7 +43,7 @@ import { useMarkupAsks } from "../markup/questions";
 import { MarkupQuestionsCard, type QuestionFocus } from "./MarkupQuestionsCard";
 import { arrivalGuard } from "../../../src/lib/viewers/markupQuestionPicks";
 import { EraserIcon } from "../markup/EraserIcon";
-import { DOCK_LABEL_KEYS, DockIcon, ERASER_MODE_KEYS, PROOF_GLYPHS, proofKey } from "../markup/dock";
+import { DOCK_LABEL_KEYS, DockIcon, ERASER_MODE_KEYS, PEN_KIND_KEYS, PenKindIcon, PROOF_GLYPHS, proofKey } from "../markup/dock";
 import { OptionSheet } from "./OptionSheet";
 import { bitmapDataUrl, canPrint, MAX_PRINT_PAGES, PRINT_WIDTH, printContent } from "../print";
 import { useBackLayer } from "../backStack";
@@ -48,6 +54,13 @@ type Tool = PenTool;
 
 /** The pen styles' glyphs, as the desktop strip shows them. */
 const PEN_STYLE_GLYPHS: Record<(typeof PEN_STYLES)[number], string> = { pen: "✎", marker: "▬", dashed: "┄", arrow: "↗" };
+/** A pen favourite's kind (`PEN_KINDS`): the dashed line or the arrow, else
+ * its tip — none for another tool's, nor for a plain pen saved before tips. */
+function presetKind(preset: PenPreset): PenKind | null {
+  if (preset.tool !== "ink") return null;
+  if (preset.style === "dashed" || preset.style === "arrow") return preset.style;
+  return preset.tip ?? null;
+}
 /** **Annotate**'s tools: what becomes a remark in the PDF — a highlight over
  * words or a box, a note — and the select tool (a highlight's remark) and the
  * eraser. */
@@ -87,6 +100,14 @@ const PEN_KEY = storageDashKey("markup-pen");
 const DRAG_SLOP = 8;
 /** The eraser's reach, CSS pixels. */
 const ERASE_PX = 12;
+/** How far two fingers move (CSS px) — apart, together or along — before
+ * they pinch or scroll: below it a two-finger tap stays a tap. */
+const PINCH_SLOP = 10;
+/** A pinch resting this long (ms) commits its zoom while the fingers stay
+ * down: the pages laid out anew and, a moment later, drawn sharper. */
+const PINCH_REST_MS = 300;
+/** How long the undo / redo toast of a double tap stays (ms). */
+const TOAST_MS = 1200;
 /** How far, CSS pixels, a mark must lie past where the view is for Previous /
  * Next mark to go to it — so a repeated tap moves on rather than landing on
  * the mark it just showed. */
@@ -187,7 +208,7 @@ function PagePicture({ picture }: { picture: Picture | undefined }) {
 }
 
 /** The marks of one page, drawn over its picture. */
-function LayerCanvas({ size, page, sent, base, baseSent, preview, pixelWidth, register, n, handlers }: {
+function LayerCanvas({ size, page, sent, base, baseSent, preview, pixelWidth, register, registerWet, n, handlers }: {
   size: Size;
   page: PageLayer | undefined;
   /** The page's marks from earlier rounds, drawn dimmed under `page`. */
@@ -202,6 +223,8 @@ function LayerCanvas({ size, page, sent, base, baseSent, preview, pixelWidth, re
   preview: readonly Mark[] | null;
   pixelWidth: number;
   register: (n: number, canvas: HTMLCanvasElement | null) => void;
+  /** The page's wet canvas (`wetInk.ts`), as it mounts and unmounts. */
+  registerWet: (n: number, canvas: HTMLCanvasElement | null) => void;
   n: number;
   handlers: {
     onPointerDown: (n: number, event: ReactPointerEvent<HTMLCanvasElement>) => void;
@@ -210,6 +233,7 @@ function LayerCanvas({ size, page, sent, base, baseSent, preview, pixelWidth, re
   };
 }) {
   const canvas = useRef<HTMLCanvasElement | null>(null);
+  const wetRef = useCallback((element: HTMLCanvasElement | null) => registerWet(n, element), [registerWet, n]);
   const committed = useRef(new CommittedMarks());
   const repainting = !!preview || page !== base || sent !== baseSent;
   // A committed gesture leaves the page as it was drawn last: only the copy goes.
@@ -249,22 +273,28 @@ function LayerCanvas({ size, page, sent, base, baseSent, preview, pixelWidth, re
     // starting or ending comes with a change in `page`, `sent` or `preview`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, sent, preview, pixelWidth, size]);
-  return <canvas
-    ref={(element) => { canvas.current = element; register(n, element); }}
-    className="markup-page-layer"
-    onPointerDown={(event) => handlers.onPointerDown(n, event)}
-    onPointerMove={handlers.onPointerMove}
-    onPointerUp={handlers.onPointerUp}
-    onPointerCancel={handlers.onPointerUp}
-  />;
+  return <>
+    <canvas
+      ref={(element) => { canvas.current = element; register(n, element); }}
+      className="markup-page-layer"
+      onPointerDown={(event) => handlers.onPointerDown(n, event)}
+      onPointerMove={handlers.onPointerMove}
+      onPointerUp={handlers.onPointerUp}
+      onPointerCancel={handlers.onPointerUp}
+    />
+    {/* The stroke in flight, right over the layer — no blending, no opacity
+        (`wetInk.ts`) — and 0 × 0 until a stroke on this page sizes it. */}
+    <canvas ref={wetRef} className="markup-page-wet" width={0} height={0} aria-hidden="true" />
+  </>;
 }
 
 /** What a pointer is doing on a page between down and up. */
 type Gesture =
-  /** `whole`: previewed as one path (a styled stroke, or a plain one once it
-   * snapped), not painted piece by piece. `hold`: where the pointer came to
-   * rest (CSS px) — held there `SNAP_HOLD_MS`, the stroke snaps to `snapped`. */
-  | { kind: "ink"; n: number; pointerId: number; mark: InkMark; last: [number, number]; whole: boolean; hold: [number, number]; snapped: InkMark | null }
+  /** A stroke: `mark` holds its colour, width and style, `builder` its points
+   * (`stroke.ts`), shown in flight on the wet canvas. `at`: the pointer's
+   * last place (CSS px); `hold`: where it came to rest — held there
+   * `SNAP_HOLD_MS`, the stroke snaps to `snapped`. */
+  | { kind: "ink"; n: number; pointerId: number; mark: InkMark; builder: StrokeBuilder; at: [number, number]; hold: [number, number]; snapped: InkMark | null }
   /** The text-mark tool's drag across words. */
   | { kind: "textmark"; n: number; pointerId: number; start: [number, number]; end: [number, number] }
   /** A stamp follows the pointer and lands where it lifts. */
@@ -506,6 +536,14 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   const [scrollTop, setScrollTop] = useState(0);
   const [zoom, setZoom] = useState(1);
   const [settledZoom, setSettledZoom] = useState(1);
+  /** What a two- or three-finger double tap just did, said a moment
+   * (`TOAST_MS`); `at` starts the moment afresh on a repeat. */
+  const [toast, setToast] = useState<{ action: TapAction; at: number } | null>(null);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), TOAST_MS);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
   /** The last Submit's round, as the agent has taken it; `null` until one
    * went out from this view, or the agent is seen at work over sent marks. */
   const [submitted, setSubmitted] = useState<Round | null>(null);
@@ -605,10 +643,31 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   const gesture = useRef<Gesture | null>(null);
   const penDown = useRef(false);
   const touches = useRef(new Set<number>());
+  /** The wet canvases of the pages shown, and the one a stroke drew on last
+   * with its `WetInk` — the only one sized: one page's layer, never more. */
+  const wetCanvases = useRef(new Map<number, HTMLCanvasElement>());
+  const wet = useRef<{ n: number; canvas: HTMLCanvasElement; ink: WetInk } | null>(null);
+  /** The eraser's reach, following the point it rubs at. */
+  const ring = useRef<HTMLSpanElement>(null);
+  /** The pages' box, which a pinch scales until it commits. */
+  const pagesBox = useRef<HTMLDivElement>(null);
+  /** Two- and three-finger double taps (`tapGesture.ts`), and what they do —
+   * set each render, called from the touch listeners. */
+  const taps = useRef(new TapGesture());
+  const tapAction = useRef<(action: TapAction) => void>(() => {});
+  /** The pinch's view of the layout at the zoom laid out now — set each render. */
+  const layoutAt = useRef<(element: HTMLDivElement) => PinchLayout | null>(() => null);
+  /** The tool armed before the eraser, which Eraser returns gives back. */
+  const beforeEraser = useRef<PenTool | null>(null);
   const sealed = useSealedPdfFrame({ isPdf, url, size: file.size, generation, frame, setReopening });
   const { sizes, setSizes, pictures, pageFailures, download, failure, setFailure, found, askFrame, nextCallId, ready: frameOpen, restart: restartFrame } = sealed;
   const pendingScroll = useRef<{ left: number; top: number } | null>(null);
-  const pinch = useRef<{ distance: number; zoom: number; mid: [number, number]; left: number; top: number } | null>(null);
+  /** Two fingers down: where they began (`start`, taken up afresh once they
+   * move past `PINCH_SLOP` — `engaged` — and after each commit), the layout
+   * they pinch, and where they are now — the zoom they ask for, their
+   * midpoint and distance. `shown`: the pages' box wears the pinch's
+   * transform, not yet committed; `rest` commits it when the fingers rest. */
+  const pinch = useRef<{ start: PinchStart; layout: PinchLayout; engaged: boolean; zoom: number; mid: Point; distance: number; shown: boolean; rest?: number } | null>(null);
   /** What the save effect last handled — the record read for a stored layer
    * (stamped with the *current* fingerprint, not the stored one), or the
    * tuple it last put to the store. A render whose key, layer, undo steps and
@@ -636,13 +695,30 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   const cssWidth = baseWidth * zoom;
   /** The pages' left margin at zoom `z`: centred while they fit. */
   const insetAt = (z: number) => Math.max(GAP, (viewWidth - baseWidth * z) / 2);
-  const insetRef = useRef(insetAt);
-  insetRef.current = insetAt;
   const settledWidth = baseWidth * settledZoom;
   const dpr = Math.min(2, typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1);
   const pixelWidth = Math.min(MAX_RENDER_WIDTH, Math.max(1, Math.round(settledWidth * dpr)));
   const places = useMemo(() => (sizes ? layout(sizes, cssWidth) : []), [sizes, cssWidth]);
   const contentHeight = places.length ? places[places.length - 1].top + places[places.length - 1].height : 0;
+  layoutAt.current = (element) => {
+    const box = pagesBox.current;
+    if (!box || !sizes) return null;
+    const view: Point = [element.clientWidth, element.clientHeight];
+    // The room past the pages, as the scroller has it now — its content's
+    // overflow where it overflows, else the pages' own margins.
+    const style = typeof getComputedStyle === "function" ? getComputedStyle(box) : null;
+    const trail: Point = [
+      element.scrollWidth > view[0] ? element.scrollWidth - insetAt(zoom) - cssWidth : parseFloat(style?.marginRight ?? "") || GAP,
+      element.scrollHeight > view[1] ? element.scrollHeight - contentHeight : parseFloat(style?.marginBottom ?? "") || GAP,
+    ];
+    return {
+      inset: insetAt,
+      width: (z) => baseWidth * z,
+      places: (z) => (z === zoom ? places : layout(sizes, baseWidth * z)),
+      view,
+      trail: [Math.max(0, trail[0]), Math.max(0, trail[1])],
+    };
+  };
 
   // The pages around the visible ones — what gets a picture and a layer.
   const near = useMemo(() => {
@@ -731,6 +807,9 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   useLayoutEffect(() => {
     const element = scroller.current;
     const target = pendingScroll.current;
+    // A pinch's transform gives way, before this frame paints, to the layout
+    // it showed — and the scroll that puts it where it was shown.
+    if (pagesBox.current) pagesBox.current.style.transform = "";
     if (!element || !target) return;
     pendingScroll.current = null;
     element.scrollLeft = target.left;
@@ -761,66 +840,125 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     // A finger that came down on a note to move it (its pointerdown fires
     // first) must not scroll the page instead — nor one moving a selection.
     const holdsNote = () => { const g = gesture.current; return (g?.kind === "text" && g.index >= 0) || (g?.kind === "select" && g.move !== null); };
+    /** The first two fingers' distance and midpoint (view). */
+    const fingers = (event: TouchEvent): { distance: number; mid: Point } => {
+      const [a, b] = [event.touches[0], event.touches[1]];
+      const rect = element.getBoundingClientRect();
+      return { distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), mid: [(a.clientX + b.clientX) / 2 - rect.left, (a.clientY + b.clientY) / 2 - rect.top] };
+    };
+    /** Commits the zoom the pinch shows (`pinch.ts`): laid out at once and
+     * scrolled to where the transform showed it, in the same frame (the
+     * zoom's layout effect takes the transform off); the pinch then goes on
+     * from there. */
+    const settle = () => {
+      const p = pinch.current;
+      if (!p) return;
+      window.clearTimeout(p.rest);
+      if (!p.shown) return;
+      p.shown = false;
+      const [left, top] = pinchScroll(p.start, p.layout, p.zoom, p.mid);
+      if (p.zoom === zoomRef.current) {
+        if (pagesBox.current) pagesBox.current.style.transform = "";
+        element.scrollLeft = left;
+        element.scrollTop = top;
+      } else {
+        pendingScroll.current = { left, top };
+        zoomRef.current = p.zoom;
+        flushSync(() => setZoom(p.zoom));
+      }
+      p.layout = layoutAt.current(element) ?? p.layout;
+      p.start = { zoom: p.zoom, distance: p.distance, mid: p.mid, scroll: [element.scrollLeft, element.scrollTop] };
+    };
+    /** Two fingers are down: a pinch begins from where they are. */
+    const startPinch = (event: TouchEvent) => {
+      settle();
+      const layout = layoutAt.current(element);
+      if (!layout) { pinch.current = null; return; }
+      const { distance, mid } = fingers(event);
+      const zoom = zoomRef.current;
+      pinch.current = { start: { zoom, distance, mid, scroll: [element.scrollLeft, element.scrollTop] }, layout, engaged: false, zoom, mid, distance, shown: false };
+    };
+    const endPinch = () => {
+      settle();
+      pinch.current = null;
+    };
     const onTouchStart = (event: TouchEvent) => {
+      for (const touch of event.changedTouches) {
+        if ((touch as Touch & { touchType?: string }).touchType === "stylus") taps.current.spoil();
+        else taps.current.down(touch.identifier, touch.clientX, touch.clientY, event.timeStamp, event.touches.length);
+      }
+      if (penDown.current) taps.current.spoil();
       // The Pencil would scroll the page and start a text selection. With the
       // markup off it scrolls like a finger — except on a page it can mark,
       // where it switches the markup on and draws (`onPointerDown`).
       const penSwitches = penSwitchesRef.current && (event.target as Element).closest?.(".markup-page-layer");
       if ((markingRef.current || penSwitches) && (penDown.current || isStylus(event))) { event.preventDefault(); return; }
       if (event.touches.length === 2) {
-        const [a, b] = [event.touches[0], event.touches[1]];
-        const rect = element.getBoundingClientRect();
-        pinch.current = {
-          distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
-          zoom: zoomRef.current,
-          mid: [(a.clientX + b.clientX) / 2 - rect.left, (a.clientY + b.clientY) / 2 - rect.top],
-          left: element.scrollLeft,
-          top: element.scrollTop,
-        };
+        startPinch(event);
         event.preventDefault();
         return;
       }
+      // A third finger: no pinch (a three-finger tap, perhaps).
+      if (pinch.current) endPinch();
       if (event.touches.length === 1 && (holdsNote() || (fingerDrawsRef.current && (event.target as Element).closest?.(".markup-page-layer")))) event.preventDefault();
     };
     const onTouchMove = (event: TouchEvent) => {
-      if (markingRef.current && (penDown.current || isStylus(event))) { if (event.cancelable) event.preventDefault(); return; }
-      const start = pinch.current;
-      if (start && event.touches.length === 2) {
+      for (const touch of event.changedTouches) taps.current.move(touch.identifier, touch.clientX, touch.clientY);
+      if (markingRef.current && (penDown.current || isStylus(event))) { taps.current.spoil(); if (event.cancelable) event.preventDefault(); return; }
+      const p = pinch.current;
+      if (p && event.touches.length === 2) {
         if (event.cancelable) event.preventDefault();
-        const [a, b] = [event.touches[0], event.touches[1]];
-        const rect = element.getBoundingClientRect();
-        const distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
-        const next = Math.min(MAX_ZOOM, Math.max(1, start.zoom * (start.distance ? distance / start.distance : 1)));
-        const mid: [number, number] = [(a.clientX + b.clientX) / 2 - rect.left, (a.clientY + b.clientY) / 2 - rect.top];
-        // What was under the fingers stays under them, and follows them —
-        // measured from the pages' own edge, which moves while they are centred.
-        const ratio = next / start.zoom;
-        const inset = insetRef.current;
-        const target = {
-          left: (start.left + start.mid[0] - inset(start.zoom)) * ratio + inset(next) - mid[0],
-          top: (start.top + start.mid[1]) * ratio - mid[1],
-        };
-        if (next === zoomRef.current) {
-          // A plain two-finger drag: nothing re-renders, so scroll now.
-          element.scrollLeft = target.left;
-          element.scrollTop = target.top;
-        } else {
-          pendingScroll.current = target;
-          zoomRef.current = next;
-          setZoom(next);
+        const { distance, mid } = fingers(event);
+        if (!p.engaged) {
+          if (Math.abs(distance - p.start.distance) < PINCH_SLOP && Math.hypot(mid[0] - p.start.mid[0], mid[1] - p.start.mid[1]) < PINCH_SLOP) return;
+          // A pinch or a scroll from here, no tap — taken up from where the
+          // fingers are now, so the pages do not jump by the slop.
+          p.engaged = true;
+          taps.current.spoil();
+          p.start = { ...p.start, distance, mid, scroll: [element.scrollLeft, element.scrollTop] };
         }
+        p.zoom = pinchZoom(p.start, distance, MAX_ZOOM);
+        p.mid = mid;
+        p.distance = distance;
+        if (!p.shown && p.zoom === p.start.zoom) {
+          // A plain two-finger drag: the zoom stays, so scroll.
+          const [left, top] = pinchScroll(p.start, p.layout, p.zoom, mid);
+          element.scrollLeft = left;
+          element.scrollTop = top;
+          return;
+        }
+        // What was under the fingers stays under them, and follows them: the
+        // pages' box scaled — no layout, no render — until the pinch ends or
+        // rests.
+        const box = pagesBox.current;
+        if (!box) return;
+        const { scale, x, y } = pinchTransform(p.start, p.layout, p.zoom, mid, [element.scrollLeft, element.scrollTop]);
+        box.style.transformOrigin = "0 0";
+        box.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+        p.shown = true;
+        window.clearTimeout(p.rest);
+        p.rest = window.setTimeout(() => { if (pinch.current === p) settle(); }, PINCH_REST_MS);
         return;
       }
       if (gesture.current && (fingerDrawsRef.current || holdsNote()) && event.cancelable) event.preventDefault();
     };
     const onTouchEnd = (event: TouchEvent) => {
-      if (event.touches.length < 2) pinch.current = null;
+      for (const touch of event.changedTouches) {
+        if (event.type === "touchcancel") { taps.current.cancel(touch.identifier); continue; }
+        // Only while marking, and never with a pen down.
+        const action = taps.current.up(touch.identifier, event.timeStamp);
+        if (action && markingRef.current && !penDown.current) tapAction.current(action);
+      }
+      if (event.touches.length < 2) endPinch();
+      // A third finger lifted: the two left pinch from here.
+      else if (event.touches.length === 2) startPinch(event);
     };
     element.addEventListener("touchstart", onTouchStart, { passive: false });
     element.addEventListener("touchmove", onTouchMove, { passive: false });
     element.addEventListener("touchend", onTouchEnd);
     element.addEventListener("touchcancel", onTouchEnd);
     return () => {
+      window.clearTimeout(pinch.current?.rest);
       element.removeEventListener("touchstart", onTouchStart);
       element.removeEventListener("touchmove", onTouchMove);
       element.removeEventListener("touchend", onTouchEnd);
@@ -835,12 +973,14 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   };
   const unitsPerPixel = (n: number, canvas: HTMLCanvasElement) => pageSize(n)![0] / (canvas.getBoundingClientRect().width || cssWidth);
 
-  const add = (n: number, mark: Mark) => {
+  /** Keeps `mark` on page `n` — `false` when it could not be. */
+  const add = (n: number, mark: Mark): boolean => {
     const size = pageSize(n);
-    if (!size) return;
-    if (!canAdd(history.present, n, mark)) { setLimitHit(true); return; }
+    if (!size) return false;
+    if (!canAdd(history.present, n, mark)) { setLimitHit(true); return false; }
     setLimitHit(false);
     setHistory((now) => commit(now, addMark(now.present, n, size, mark)));
+    return true;
   };
   /** Marks made together — one drag's text marks — as one undo step. */
   const addAll = (n: number, marks: readonly Mark[]) => {
@@ -859,10 +999,136 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     setHistory((now) => commit(now, next));
     setSelection({ ...selected, layer: next });
   };
-  /** A sample's pressure: a stylus's reading through the pen's curve, a
-   * finger's or a mouse's the even 0.5 — never bent (`strokePressure`). */
-  const pressureOf = (style: InkMark["style"], sample: { pointerType: string; pressure: number }) =>
-    sample.pointerType === "pen" && sample.pressure > 0 ? strokePressure(style ?? "pen", sample.pressure, pen.pressure) : strokePressure(style ?? "pen", 0.5);
+  // --- The stroke in flight (`stroke.ts`, `wetInk.ts`) ----------------------
+  /** One pointer sample for the stroke builder: page units on page `n`
+   * (`box`: its layer canvas's place now), the device's raw pressure, the
+   * event's time. */
+  const sampleOf = (n: number, box: DOMRect, sample: Pick<PointerEvent, "clientX" | "clientY" | "pressure" | "timeStamp" | "pointerType">): InkSample => {
+    const size = pageSize(n)!;
+    const [x, y] = pagePoint(box, size, cssWidth / size[0], sample.clientX, sample.clientY);
+    return { x, y, pressure: sample.pressure, t: sample.timeStamp, stylus: sample.pointerType === "pen" };
+  };
+  /** Gives the wet canvas back: cleared and sized 0 × 0. */
+  const dropWet = useCallback(() => {
+    const held = wet.current;
+    if (!held) return;
+    wet.current = null;
+    held.ink.drop();
+    held.canvas.width = 0;
+    held.canvas.height = 0;
+  }, []);
+  /** A page's wet canvas mounts or goes (it left the pages kept alive). */
+  const registerWet = useCallback((n: number, canvas: HTMLCanvasElement | null) => {
+    if (canvas) { wetCanvases.current.set(n, canvas); return; }
+    const gone = wetCanvases.current.get(n);
+    wetCanvases.current.delete(n);
+    if (gone && wet.current?.canvas === gone) dropWet();
+  }, [dropWet]);
+  useEffect(() => { if (!marking) dropWet(); }, [marking, dropWet]);
+  useEffect(() => dropWet, [dropWet]);
+  /** Page `n`'s wet ink: its wet canvas sized as its layer canvas — the same
+   * pixels, so nothing shifts when the stroke moves over at lift — and the
+   * one sized: a stroke on another page gives the last page's back first.
+   * `null` where there is no canvas or no 2D context (a test's). */
+  const wetFor = (n: number): WetInk | null => {
+    const layerCanvas = overlays.current.get(n);
+    const canvas = wetCanvases.current.get(n);
+    const size = pageSize(n);
+    if (!layerCanvas || !canvas || !size) return null;
+    let held = wet.current;
+    if (held && held.canvas !== canvas) { dropWet(); held = null; }
+    if (held && (canvas.width !== layerCanvas.width || canvas.height !== layerCanvas.height)) {
+      // The page was drawn sharper since: sized afresh, which wipes it.
+      held.ink.drop();
+      wet.current = held = null;
+    }
+    if (!held) {
+      if (canvas.width !== layerCanvas.width) canvas.width = layerCanvas.width;
+      if (canvas.height !== layerCanvas.height) canvas.height = layerCanvas.height;
+      // A hint for the low-latency path, ignored where unsupported.
+      const ctx = canvas.getContext("2d", { desynchronized: true });
+      if (!ctx) return null;
+      held = { n, canvas, ink: new WetInk(ctx) };
+      wet.current = held;
+    }
+    held.ink.setTransform(canvas.width / size[0]);
+    return held.ink;
+  };
+  /** Shows the stroke in flight up to the pen's tip (and past it, through
+   * the browser's predicted samples): its snapped shape once held, else its
+   * points as the highlighter's Straight lines keeps them. */
+  const showWet = (g: Extract<Gesture, { kind: "ink" }>, predicted: readonly InkSample[] = []) => {
+    wetFor(g.n)?.show(g.snapped ?? shaped({ ...g.mark, points: g.builder.preview(predicted) }));
+  };
+  const clearWet = () => wet.current?.ink.clear();
+  /** A stroke lifted: kept, and drawn onto its page's layer canvas at once —
+   * the drawing the layer's own repaint gives it, which may come a frame
+   * later — then the wet canvas wiped, all in this one task: no frame shows
+   * the stroke twice (a highlighter would darken) or not at all. A stroke
+   * that could not be kept (`limitHit`) just goes. */
+  const commitInk = (n: number, mark: InkMark) => {
+    if (add(n, mark)) {
+      const canvas = overlays.current.get(n);
+      const size = pageSize(n);
+      const ctx = canvas?.getContext("2d");
+      if (canvas && size && ctx) {
+        ctx.save();
+        ctx.scale(canvas.width / size[0], canvas.width / size[0]);
+        drawMark(ctx, mark);
+        ctx.restore();
+      }
+    }
+    clearWet();
+  };
+  // --- The eraser's ring ---------------------------------------------------
+  /** The eraser's reach drawn around where it rubs — moved straight in the
+   * DOM, no render per move. Placed in the scroller's content, so it rides
+   * along with a scroll. */
+  const showRing = (clientX: number, clientY: number) => {
+    const element = ring.current;
+    const box = scroller.current;
+    if (!element || !box) return;
+    const rect = box.getBoundingClientRect();
+    const reach = eraserPx(ERASE_PX, pen.eraser);
+    element.style.width = element.style.height = `${2 * reach}px`;
+    element.style.transform = `translate(${clientX - rect.left + box.scrollLeft - reach}px, ${clientY - rect.top + box.scrollTop - reach}px)`;
+    element.hidden = false;
+  };
+  const hideRing = () => { if (ring.current) ring.current.hidden = true; };
+  /** The gesture in hand given up — a second finger came for a pinch. */
+  const abandonGesture = () => {
+    const abandoned = gesture.current;
+    gesture.current = null;
+    window.clearTimeout(snapTimer.current);
+    clearWet();
+    hideRing();
+    setPreview(null);
+    scratchRef.current = null;
+    setScratch(null);
+    if (abandoned) overlayRedraw(abandoned.n);
+  };
+  /** The tool armed before the eraser — what Eraser returns gives back. */
+  const lastTool = useRef(pen.tool);
+  useEffect(() => {
+    if (pen.tool === "eraser" && lastTool.current !== "eraser") beforeEraser.current = lastTool.current;
+    lastTool.current = pen.tool;
+  }, [pen.tool]);
+  /** An erasing gesture lifted: with Eraser returns on, the tool before it —
+   * only one this layer has (Annotate and Black out keep the eraser armed
+   * before them, but not a pen). */
+  const eraserLifted = () => {
+    const before = beforeEraser.current;
+    setPen((was) => afterErase(was, before && ownTools && !ownTools.includes(before) ? null : before));
+  };
+  /** A two- or three-finger double tap: undo or redo, and a word saying so.
+   * Not under an open note — its Add replaces a mark by its place in the
+   * layer, which an undo would shift — nor in the middle of a gesture. */
+  tapAction.current = (action) => {
+    if (note || gesture.current || sending) return;
+    if (action === "undo" ? !history.past.length : !history.future.length) return;
+    setHistory(action === "undo" ? undo : redo);
+    setToast({ action, at: Date.now() });
+  };
   /** How the eraser takes marks (`EraseOptions`): whole strokes unless it
    * rubs (Partial); the area mode's stylus end takes whole strokes too. */
   const eraseHow = () => ({ sent: showSent, whole: pen.eraser !== "partial", highlights: pen.eraseHighlights });
@@ -877,13 +1143,13 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     snapTimer.current = window.setTimeout(() => {
       const size = pageSize(g.n);
       if (gesture.current !== g || !size) return;
-      const snapped = snapStroke(finishStroke(g.mark, size));
+      // Snapped once from the stroke as it would be kept — never through
+      // `finishStroke` again, which would take a corner's doubled point.
+      const snapped = snapStroke(finishStroke({ ...g.mark, points: g.builder.finish() }, size), size);
       if (!snapped) return;
       g.snapped = snapped;
-      // From here the stroke is previewed whole: the shape, or — moved on —
-      // the stroke as drawn.
-      g.whole = true;
-      setPreview({ n: g.n, marks: [snapped] });
+      // Shown until the pen moves on, or taken if it lifts here.
+      wetFor(g.n)?.show(snapped);
     }, SNAP_HOLD_MS);
   };
   /** What a text-mark drag makes over the page's words — none on a page
@@ -927,12 +1193,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       if (penDown.current) return;
       if (touches.current.size > 1) {
         // The stroke a first finger began gives way to the pinch.
-        const abandoned = gesture.current;
-        gesture.current = null;
-        setPreview(null);
-        scratchRef.current = null;
-        setScratch(null);
-        if (abandoned) overlayRedraw(abandoned.n);
+        abandonGesture();
         return;
       }
       // Where only the pen draws, a finger still taps and drags notes, and
@@ -950,18 +1211,19 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       gesture.current = { kind: "erase", n, pointerId: event.pointerId, last: at };
       scratchRef.current = eraseAt(history.present, n, at[0], at[1], eraserPx(ERASE_PX, pen.eraser) * unitsPerPixel(n, canvas), eraseHow());
       setScratch(scratchRef.current);
+      showRing(event.clientX, event.clientY);
     } else if (tool === "ink" || tool === "highlight") {
+      // Every ink style alike — plain, marker, dashed, arrow: its points from
+      // the stroke builder, the stroke in flight on the wet canvas, no render.
       const style = inkStyle({ tool, style: pen.style });
-      const pressure = pressureOf(style, event);
-      const mark: InkMark = { kind: "ink", color, width: strokeWidth(size[0], { size: pen.size, style }), points: [[at[0], at[1], pressure]] };
+      const mark: InkMark = { kind: "ink", color, width: strokeWidth(size[0], { size: pen.size, style }), points: [] };
       if (style !== "pen") mark.style = style;
-      const g: Gesture = { kind: "ink", n, pointerId: event.pointerId, last: at, mark, whole: style !== "pen", hold: [event.clientX, event.clientY], snapped: null };
+      const builder = new StrokeBuilder({ style, tip: pen.tip, curve: pen.pressure, unit: unitsPerPixel(n, canvas) });
+      builder.add(sampleOf(n, canvas.getBoundingClientRect(), event.nativeEvent));
+      const g: Gesture = { kind: "ink", n, pointerId: event.pointerId, mark, builder, at: [event.clientX, event.clientY], hold: [event.clientX, event.clientY], snapped: null };
       gesture.current = g;
       armSnap(g);
-      // Only the plain pen paints piece by piece; a styled stroke is one path
-      // (see-through, dashed, headed), previewed whole as it grows.
-      if (style === "pen") paintPiece(n, mark);
-      else setPreview({ n, marks: [shaped(mark)] });
+      showWet(g);
     } else if (tool === "box") {
       gesture.current = { kind: "box", n, pointerId: event.pointerId, start: at, end: at };
     } else if (tool === "textmark") {
@@ -993,14 +1255,6 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     }
   };
 
-  /** Draws the newest piece of the stroke in progress straight onto the
-   * page's layer canvas. */
-  const paintPiece = (n: number, mark: InkMark) => {
-    const canvas = overlays.current.get(n);
-    const size = pageSize(n);
-    const ctx = canvas?.getContext("2d");
-    if (canvas && size && ctx) paintStrokePiece(ctx, canvas.width / size[0], mark);
-  };
   const overlayRedraw = (n: number) => {
     // Blackouts are no canvas marks (`redactBoxes`).
     if (redacting) return;
@@ -1017,22 +1271,22 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     if (!g || g.pointerId !== event.pointerId) return;
     const canvas = event.currentTarget;
     if (g.kind === "ink") {
-      const native = event.nativeEvent as PointerEvent;
-      const samples = native.getCoalescedEvents?.() ?? [];
-      for (const sample of samples.length ? samples : [native]) {
-        const at = toPage(g.n, canvas, sample.clientX, sample.clientY);
-        const pressure = pressureOf(g.mark.style, sample);
-        g.mark.points.push([at[0], at[1], pressure]);
-        if (!g.whole) paintPiece(g.n, g.mark);
-        g.last = at;
-      }
+      // Every sample the browser had since the last event — a stylus gives
+      // several per frame — and, for the show only, where it expects the pen
+      // next (both feature-tested: Safari has no predicted events).
+      const native = event.nativeEvent;
+      const box = canvas.getBoundingClientRect();
+      const samples = typeof native.getCoalescedEvents === "function" ? native.getCoalescedEvents() : [];
+      for (const sample of samples.length ? samples : [native]) g.builder.add(sampleOf(g.n, box, sample));
+      g.at = [event.clientX, event.clientY];
       // Moved on from where it rested: no shape, and the wait starts afresh.
       if (Math.hypot(event.clientX - g.hold[0], event.clientY - g.hold[1]) > SNAP_SLOP_PX) {
         g.hold = [event.clientX, event.clientY];
         g.snapped = null;
         armSnap(g);
       }
-      if (g.whole) setPreview({ n: g.n, marks: [g.snapped ?? shaped(g.mark)] });
+      const predicted = typeof native.getPredictedEvents === "function" ? native.getPredictedEvents() : [];
+      showWet(g, predicted.map((sample) => sampleOf(g.n, box, sample)));
     } else if (g.kind === "area") {
       g.end = toPage(g.n, canvas, event.clientX, event.clientY);
       setArea({ n: g.n, rect: [Math.min(g.start[0], g.end[0]), Math.min(g.start[1], g.end[1]), Math.max(g.start[0], g.end[0]), Math.max(g.start[1], g.end[1])] });
@@ -1065,6 +1319,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       scratchRef.current = eraseAlong(scratchRef.current ?? history.present, g.n, g.last, at, eraserPx(ERASE_PX, pen.eraser) * unitsPerPixel(g.n, canvas), eraseHow());
       g.last = at;
       setScratch(scratchRef.current);
+      showRing(event.clientX, event.clientY);
     } else if (g.kind === "text" && g.index >= 0) {
       if (!g.moved && Math.hypot(event.clientX - g.clientX, event.clientY - g.clientY) < DRAG_SLOP) return;
       g.moved = true;
@@ -1084,10 +1339,12 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     if (!g || g.pointerId !== event.pointerId) return;
     gesture.current = null;
     window.clearTimeout(snapTimer.current);
+    hideRing();
     const size = pageSize(g.n);
-    if (!size) return;
+    if (!size) { clearWet(); return; }
     if (event.type === "pointercancel" && g.kind !== "erase") {
       // A gesture the browser took over (a scroll) is not a mark, nor a move.
+      clearWet();
       setPreview(null);
       setArea(null);
       setLoop(null);
@@ -1096,9 +1353,10 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       return;
     }
     if (g.kind === "ink") {
-      if (g.whole) setPreview(null);
+      // The lift's own place, where the pen got there after the last move.
+      if (event.clientX !== g.at[0] || event.clientY !== g.at[1]) g.builder.add(sampleOf(g.n, event.currentTarget.getBoundingClientRect(), event.nativeEvent));
       // Lifted where it rested: the shape it snapped to.
-      add(g.n, g.snapped ?? shaped(finishStroke(g.mark, size)));
+      commitInk(g.n, g.snapped ?? shaped(finishStroke({ ...g.mark, points: g.builder.finish() }, size)));
     } else if (g.kind === "textmark") {
       setPreview(null);
       addAll(g.n, textMarksOf(g, size));
@@ -1129,6 +1387,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       setArea(null);
       const next = eraseRect(history.present, g.n, g.start, g.end, { sent: showSent, highlights: pen.eraseHighlights });
       if (next !== history.present) setHistory((now) => commit(now, next));
+      eraserLifted();
     } else if (g.kind === "box") {
       setPreview(null);
       const box = boxBetween(g.start, g.end, color);
@@ -1138,6 +1397,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       scratchRef.current = null;
       setScratch(null);
       if (erased) setHistory((now) => commit(now, erased));
+      eraserLifted();
     } else if (g.moved) {
       const moved = scratchRef.current;
       scratchRef.current = null;
@@ -1182,6 +1442,8 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
    * new key) — never saved under the other's key in between. */
   const switchLayer = (next: LayerMode) => {
     gesture.current = null;
+    dropWet();
+    hideRing();
     setPreview(null);
     setPopover(null);
     setNote(null);
@@ -1201,6 +1463,8 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   /** Done: a note still open is kept, as the phone's own Markup keeps it. */
   const done = () => {
     gesture.current = null;
+    dropWet();
+    hideRing();
     setPreview(null);
     setPopover(null);
     const next = note ? saveNote(note.text) : history.present;
@@ -2113,7 +2377,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     {redacting && redactBoxes(n, size)}
     <LayerCanvas n={n} size={size} page={redacting ? undefined : layer.pages[n]} sent={showSent ? layer.sent?.pages[n] : undefined}
       base={redacting ? undefined : history.present.pages[n]} baseSent={showSent ? history.present.sent?.pages[n] : undefined} preview={!redacting && preview?.n === n ? preview.marks : null}
-      pixelWidth={pixelWidth} register={register} handlers={handlers} />
+      pixelWidth={pixelWidth} register={register} registerWet={registerWet} handlers={handlers} />
     {/* What the area eraser will take, or the select tool pick, while it is dragged. */}
     {area?.n === n && <span className={`markup-area${area.select ? " is-select" : ""}`} aria-hidden="true" style={{
       left: area.rect[0] * cssWidth / size[0], top: area.rect[1] * cssWidth / size[0],
@@ -2277,7 +2541,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
         {!sizes && !failure && <p className="markup-loading">{download && download.total > 0
           ? t("mobile.markup.downloading", { got: formatBytes(download.got), size: formatBytes(download.total) })
           : t("mobile.markup.loading")}</p>}
-        {sizes && <div className="markup-pages" style={{ width: cssWidth, height: contentHeight, marginLeft: insetAt(zoom) }}>
+        {sizes && <div ref={pagesBox} className="markup-pages" style={{ width: cssWidth, height: contentHeight, marginLeft: insetAt(zoom) }}>
           {sizes.map((size, i) => {
             const n = i + 1;
             const spot = places[i];
@@ -2295,7 +2559,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
           })}
         </div>}
         {!failure && <iframe key={generation} ref={frame} className="markup-frame" title="pdf" sandbox="allow-scripts" src="/pdf-frame.html" />}
-      </> : <div className="markup-pages markup-picture" style={{ width: cssWidth, marginLeft: insetAt(zoom) }}>
+      </> : <div ref={pagesBox} className="markup-pages markup-picture" style={{ width: cssWidth, marginLeft: insetAt(zoom) }}>
         <div className="markup-page" style={sizes ? { width: cssWidth, height: cssWidth * sizes[0][1] / sizes[0][0] } : { width: cssWidth }}>
           <img ref={pictureImage} src={url} alt={sentName(file)} draggable={false}
             onLoad={(event) => {
@@ -2309,6 +2573,8 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
           {sizes && noteEditor(1, sizes[0])}
         </div>
       </div>}
+      {/* The eraser's reach while it rubs (`showRing`). */}
+      <span ref={ring} className="markup-eraser-ring" aria-hidden="true" hidden />
     </div>
     {(marking || cardShown || jumpShown) && <div className="markup-palette">
       {/* Previous / Next mark: a pair at the right edge, above the card and
@@ -2331,12 +2597,17 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
         aria-label={t("mobile.markup.options", { tool: t(own ? `mobile.markup.tool.${tool}` as TranslationKey : DOCK_LABEL_KEYS[dockToolOf(tool)]) })}>
         {/* Saved pens: one tap arms one, a hold takes it out. */}
         {!own && (slot === "ink" || slot === "highlight") && <div className="markup-pen-row markup-presets" role="group" aria-label={t("mobile.markup.presets")}>
-          {pen.presets.map((preset, i) => <button key={i} className={`markup-preset${isArmed(pen, preset) ? " selected" : ""}`} aria-pressed={isArmed(pen, preset)}
-            onClick={() => { if (favouriteHeld.current) { favouriteHeld.current = false; return; } setPen((was) => applyPreset(was, preset)); setPopover(null); }}
-            onPointerDown={() => holdFavourite(i)} onPointerUp={releaseFavourite} onPointerLeave={releaseFavourite} onContextMenu={(event) => event.preventDefault()}
-            aria-label={t("mobile.markup.preset", { n: i + 1 })} title={t("mobile.markup.favouriteHint")}>
-            <span className="markup-fav-dot" style={{ background: INK[preset.color], width: preset.tool === "highlight" || preset.tool === "box" ? 18 : 5 + preset.size, height: preset.tool === "highlight" || preset.tool === "box" ? 18 : 5 + preset.size }} aria-hidden="true" />
-          </button>)}
+          {pen.presets.map((preset, i) => {
+            // A pen's favourite shows and names its kind — its tip, or dashed / arrow.
+            const kind = presetKind(preset);
+            return <button key={i} className={`markup-preset${isArmed(pen, preset) ? " selected" : ""}`} aria-pressed={isArmed(pen, preset)}
+              onClick={() => { if (favouriteHeld.current) { favouriteHeld.current = false; return; } setPen((was) => applyPreset(was, preset)); setPopover(null); }}
+              onPointerDown={() => holdFavourite(i)} onPointerUp={releaseFavourite} onPointerLeave={releaseFavourite} onContextMenu={(event) => event.preventDefault()}
+              aria-label={kind ? t("mobile.markup.presetKind", { n: i + 1, kind: t(PEN_KIND_KEYS[kind]) }) : t("mobile.markup.preset", { n: i + 1 })} title={t("mobile.markup.favouriteHint")}>
+              <span className="markup-fav-dot" style={{ background: INK[preset.color], width: preset.tool === "highlight" || preset.tool === "box" ? 18 : 5 + preset.size, height: preset.tool === "highlight" || preset.tool === "box" ? 18 : 5 + preset.size }} aria-hidden="true" />
+              {kind && <PenKindIcon kind={kind} size={14} />}
+            </button>;
+          })}
           <button className="markup-preset markup-preset-add" onClick={() => setPen(savePreset)} aria-label={t("mobile.markup.savePreset")} title={t("mobile.markup.savePreset")}>+</button>
           {isUntested("mobile.markup.dock") && <span className="untested">{t("mobile.outbox.untested")}</span>}
         </div>}
@@ -2355,6 +2626,12 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
           <button role="switch" className="markup-pen-switch" aria-checked={pen.eraseHighlights} onClick={() => setPen((was) => ({ ...was, eraseHighlights: !was.eraseHighlights }))}>
             {t("mobile.markup.eraseHighlights")}<span className="markup-switch" aria-hidden="true" />
           </button>
+          {/* After one erasing stroke the tool before the eraser comes back. */}
+          <button role="switch" className="markup-pen-switch" aria-checked={pen.eraserReturns} onClick={() => setPen((was) => ({ ...was, eraserReturns: !was.eraserReturns }))}>
+            {t("mobile.markup.eraserReturns")}<span className="markup-switch" aria-hidden="true" />
+            {isUntested("mobile.markup.ink2") && <span className="untested">{t("mobile.outbox.untested")}</span>}
+          </button>
+          <p className="markup-pen-meaning">{t("mobile.markup.eraserReturnsHint")}</p>
           <p className="markup-pen-meaning">{t("mobile.markup.quickEraseHint")}</p>
           {isUntested("mobile.markup.areaEraser") && <span className="untested">{t("mobile.outbox.untested")}</span>}
         </>}
@@ -2390,10 +2667,17 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
           {tool === "textmark" && annotating && <div className="markup-pen-row" role="group" aria-label={t("mobile.markup.tool.textmark")}>
             <span className="markup-textmark-glyph is-highlight" aria-hidden="true">ab</span>
           </div>}
-          {tool === "ink" && <div className="markup-seg" role="group" aria-label={t("mobile.markup.style")}>
-            {PEN_ONLY_STYLES.map((style) => <button key={style} className={pen.style === style ? "selected" : ""} aria-pressed={pen.style === style}
-              onClick={() => setPen((was) => ({ ...was, style }))}>{t(`mobile.markup.style.${style}` as TranslationKey)}</button>)}
-          </div>}
+          {/* The pen's kinds in one row: its three tips, the dashed line, the arrow. */}
+          {tool === "ink" && <>
+            <div className="markup-proof markup-kinds" role="group" aria-label={t("mobile.markup.penKind")}>
+              {PEN_KINDS.map((kind) => <button key={kind} className={penKindOf(pen) === kind ? "selected" : ""} aria-pressed={penKindOf(pen) === kind}
+                onClick={() => setPen((was) => armPenKind(was, kind))}>
+                <PenKindIcon kind={kind} size={20} />
+                <span>{t(PEN_KIND_KEYS[kind])}</span>
+              </button>)}
+            </div>
+            {isUntested("mobile.markup.ink2") && <span className="untested">{t("mobile.outbox.untested")}</span>}
+          </>}
           {(tool === "ink" || tool === "highlight" || (tool === "textmark" && textMark !== "highlight")) && <label className="markup-size">
             <span>{t("mobile.markup.size")}</span>
             <input type="range" min={SIZE_MIN} max={SIZE_MAX} step={1} value={pen.size} aria-label={t("mobile.markup.size")}
@@ -2446,6 +2730,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
           <span aria-hidden="true">✋</span>{t("mobile.markup.palm")}
           <span className="markup-more-value">{t(`mobile.markup.palm.${pen.palm}` as TranslationKey)}</span>
         </button>
+        <p className="markup-pen-meaning">{t("mobile.markup.gesturesHint")}{isUntested("mobile.markup.gestures") && <span className="untested">{t("mobile.outbox.untested")}</span>}</p>
         {canReload && <button onClick={() => { setPopover(null); void reload(); }} disabled={reloading || sending !== null}>
           <span aria-hidden="true">⟳</span>{t("mobile.markup.reload")}{roundUntested && <span className="untested">{t("mobile.outbox.untested")}</span>}
         </button>}
@@ -2464,6 +2749,8 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
           <span aria-hidden="true">⌧</span>{t("mobile.markup.clearSent")}
         </button>}
       </div>}
+      {/* What a two- or three-finger double tap did, a moment. */}
+      {toast && <p className="markup-hint markup-toast" role="status">{t(toast.action === "undo" ? "mobile.markup.undone" : "mobile.markup.redone")}</p>}
       {!popover && tool === "text" && !note && <p className="markup-hint">{t("mobile.markup.textHint")}</p>}
       {!popover && redacting && tool !== "eraser" && <p className="markup-hint">
         {t(tool === "box" ? "mobile.redact.boxHint" : pageRuns[current]?.length === 0 ? "mobile.redact.noText" : "mobile.redact.wordsHint")}

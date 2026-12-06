@@ -67,7 +67,27 @@ edge, click it to fold the dock away) with a pen, highlighter, eraser, lasso,
 text note and proofreading marks, plus Undo and Redo. Click the active tool
 again for its options (size, colour, favourites); hold **E** to erase while
 held. Write what should change, as you would on paper, then **Submit** in the
-bar at the top:
+bar at the top (the steps below).
+
+Drawing works like a handwriting app, with a mouse, a pen tablet or a touch
+screen: the pen and the highlighter smooth what you draw (a mouse's jagged
+steps come out as a clean line, a pen keeps its pressure), and the line
+follows the pointer right up to its tip. The pen's options offer five kinds:
+
+- **Ballpoint** — one even width.
+- **Fountain pen** (the default) — follows a pen's pressure; with a mouse or
+  a finger a little wider when slow, with soft ends.
+- **Brush pen** — from a hairline to a wide stroke.
+- **Dashed** and **Arrow**.
+
+With the pen's options open, **P** steps through the kinds; a favourite keeps
+its kind. Hold a stroke still at its end and it becomes a straight line, an
+ellipse, a rectangle or a triangle (**⋯ → Straighten a held stroke** turns this
+off). In the eraser's options, **Return to the pen after erasing** gives back
+the tool you had once one erasing stroke ends (a held **E** always gives it
+back when you let go, and a pen's eraser end never takes it).
+
+What Submit does:
 
 1. Tabtivity saves a marked copy, `<name>-marked.pdf`, into the project's
    `.tabtivity/inbox/` folder.
@@ -121,3 +141,21 @@ done").
 
 The same markup — finger or Apple Pencil — is in Tabtivity Mobile, with the
 same rounds, questions and ticks. See `mobile`.
+
+Drawing on the phone:
+
+- **Pen kinds**: tap the armed Pen again for its options. One row picks the
+  pen: **Ballpoint** (one even width), **Fountain pen** (the default: follows
+  the Pencil's pressure, or a finger's speed a little, with short tapered
+  ends), **Brush pen** (the same over a wider range, with longer tapers),
+  **Dashed** or **Arrow**. A saved favourite keeps the pen kind and shows its
+  icon.
+- **Shapes on hold**: draw a line, rectangle, triangle or circle and hold the
+  pen still at the end; the stroke snaps to the clean shape. Lift there to
+  keep it, or move on to keep the stroke as drawn.
+- **Eraser returns**: in the Eraser's options. When it is on, the tool you
+  had before comes back as soon as you lift the eraser. While you rub, a ring
+  shows how far the eraser reaches.
+- **Gestures**: pinch with two fingers to zoom. Tap twice with two fingers to
+  undo, and twice with three fingers to redo; a short note says what
+  happened. The ⋯ menu lists these gestures.

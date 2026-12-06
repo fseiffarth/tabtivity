@@ -36,6 +36,9 @@ import { useRendererWatchdog } from "../../lib/window/rendererWatchdog";
 import { livePanelToggleLabel } from "../../lib/shortcuts/shortcutHint";
 import { CenterPanel } from "./CenterPanel";
 import { HeaderBar } from "./HeaderBar";
+import { LanternQuay } from "../lantern/LanternQuay";
+import { LanternThreads } from "../lantern/LanternThreads";
+import { LanternTide } from "../lantern/LanternTide";
 import { SidePanel } from "./SidePanel";
 import { LogoIcon } from "./LogoIcon";
 import { MobileBridgeHost } from "../mobile/MobileBridgeHost";
@@ -69,6 +72,7 @@ import { WorkspacePatchHost } from "./WorkspacePatchHost";
 import { CalDavConflictDialog } from "../calendar/CalDavConflictDialog";
 import { RootOverlayHost } from "./RootOverlay";
 import { AssistantScopeHost } from "./AssistantScopeHost";
+import { TOGGLE_ASSISTANT_EVENT } from "../../stores/assistantView";
 import { LocalLossDialog } from "../common/LocalLossDialog";
 import {
   RailChevronIcon,
@@ -399,6 +403,8 @@ export function AppShell() {
   const setSidePanelOpenRef = useRef<(open: boolean) => void>(() => {});
   // Latest `openPanelOnView`, for the same listeners.
   const openPanelOnViewRef = useRef<(view: FilesPanelView) => void>(() => {});
+  // Latest `onRailActivate`, for the same listeners (`app:toggle-assistant`).
+  const railActivateRef = useRef<(view?: FilesPanelView) => void>(() => {});
   const [panelWidth, setPanelWidth] = useState(SIDE_PANEL_DEFAULT);
   const [resizingPanel, setResizingPanel] = useState(false);
   const latestPanelWidth = useRef(SIDE_PANEL_DEFAULT);
@@ -589,11 +595,15 @@ export function AppShell() {
       if (view) openPanelOnViewRef.current(view);
       else setSidePanelOpenRef.current(true);
     };
+    // The Open Tabby chord (`useSteering`): the Tabby rail icon's own toggle.
+    const toggleAssistant = () => railActivateRef.current("assistant");
     window.addEventListener("app:open-lessons", openLessons);
     window.addEventListener("app:reveal-side-panel", revealPanel);
+    window.addEventListener(TOGGLE_ASSISTANT_EVENT, toggleAssistant);
     return () => {
       window.removeEventListener("app:open-lessons", openLessons);
       window.removeEventListener("app:reveal-side-panel", revealPanel);
+      window.removeEventListener(TOGGLE_ASSISTANT_EVENT, toggleAssistant);
     };
   }, []);
 
@@ -1281,12 +1291,14 @@ export function AppShell() {
     }
     setSidePanelOpen(false);
   };
+  railActivateRef.current = onRailActivate;
 
   return (
     <div className="app-shell">
       <StartupSplash ready={settingsLoaded && projectsLoaded} />
       <MobileBridgeHost />
       <HeaderBar />
+      <LanternQuay />
       <ProjectSwitchToast />
       {connToast != null && (
         <div key={connToast} className="project-switch-toast conn-toast">{connToast}</div>
@@ -1465,6 +1477,8 @@ export function AppShell() {
           </ContextMenuPortal>
         )}
       </div>
+      <LanternTide />
+      <LanternThreads />
       <VpnPasswordPrompt />
       {/* Windows: the once-per-machine "agents run with your full rights"
           acceptance a refused agent spawn asks for; same host rule as above. */}

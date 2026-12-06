@@ -38,3 +38,13 @@ export function showAssistant(chatKey?: string) {
   if (chatKey) useAssistantViewStore.getState().select(chatKey);
   window.dispatchEvent(new CustomEvent("app:reveal-side-panel", { detail: { view: ASSISTANT_VIEW } }));
 }
+
+/** The event `toggleAssistant` sends; the shell answers it. */
+export const TOGGLE_ASSISTANT_EVENT = "app:toggle-assistant";
+
+/** Toggle the side panel on the Tabby view, as its rail icon does: shown on
+ *  that view it closes, else it opens on it (the Open Tabby chord,
+ *  `useSteering`). The shell owns the panel's state, so this asks it. */
+export function toggleAssistant() {
+  window.dispatchEvent(new CustomEvent(TOGGLE_ASSISTANT_EVENT));
+}

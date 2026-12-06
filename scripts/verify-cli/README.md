@@ -25,7 +25,7 @@ and the new version through the same probe, then compare the two labels.
 | `hookdump.py <log> <event>` | A hook command that appends its event, pid, environment names (and the tab, Copilot and hook-depth values) and stdin payload to a JSONL log. Register it for every event to see which fire, with what. |
 | `stub_anthropic.py <port> <log>` | Anthropic Messages API (`ANTHROPIC_BASE_URL=http://127.0.0.1:<port>`), streaming or not. `STUB:CALL`/`STUB:SEQ` as above (only in a request that offers tools), `STUB:ERR <status> <type>` answers that API error. Lets Claude run with no login and no paid turn. |
 | `stub_gemini.py <port> <log>` | Gemini streaming endpoint (`GOOGLE_GEMINI_BASE_URL`), answers `stub answer done`. A prompt `STUB:CALL <tool> <json>` anywhere in the current user turn (agy's `-p`
-adds a system message after the prompt) makes it call that tool once first, `STUB:FAIL` answers HTTP 500, `STUB:SLOW <secs>` waits first, `STUB:HOLD <secs>` beside a `STUB:CALL` waits before answering the tool's result (a screen mid-turn). `STUB_DECLS=<file>` writes the first request's tool declarations there. Each request's log line lists the tools offered and every `STUBMARK-<WORD>` the request carries (what a hook injected). |
+adds a system message after the prompt) makes it call that tool once first, `STUB:FAIL` answers HTTP 500 (`STUB:FAIL <status>` that status, 429 a `RESOURCE_EXHAUSTED` quota answer; `STUB_FAIL_BODY=<file>` replaces its `error` object), `STUB:SLOW <secs>` waits first, `STUB:HOLD <secs>` beside a `STUB:CALL` waits before answering the tool's result (a screen mid-turn). `STUB_DECLS=<file>` writes the first request's tool declarations there. Each request's log line lists the tools offered and every `STUBMARK-<WORD>` the request carries (what a hook injected). |
 | `parsers/frames.probe.ts` | Replays every frame of two labels through the app's own readers (Reader live view, model pickers, decision lamp, cold-resume dialog, Antigravity picker/effort, phone sign-in) and lists the frames and fields that read differently. See below. |
 
 Replay two labels:
@@ -149,6 +149,9 @@ gives its usage.
   the way the Chat does (Ctrl+X Enter) and reads the full TUI's `N queued` row
   or the mini's footer, the `ctrl+x q` panel, ctrl+d deleting, a stop leaving
   the queue, and the panel's Enter releasing it.
+  `scrollback.py <label> <bin> <port> [--standalone]` captures what `mini`
+  writes into the terminal mid-turn and after a shell + read turn
+  (`VERBOSITY=`, `NO_PLUGIN=1` vary it). 2.3.2–2.4.5 print no tool lines at all.
   `takeback.py <label> <bin> <port> full|mini [case…]` holds an answer
   (`STUB:SLOW`), presses the Chat's Stop on it before the first token and
   reads what 2.4.2 hands back into the box, whether the session still stores
@@ -193,6 +196,9 @@ gives its usage.
   processes carrying the tab's launch id, the `presence/<id>.lock` they hold,
   the database and WAL across turns, a copy taken while a turn writes, the WAL
   salts across a checkpoint, a subagent and `/clear`.
+  `limit.py <label> <bin> <port> [status] [body.json]` ends a turn on a quota
+  error (default 429) and prints the rows it leaves, what `limitHandoff.ts`
+  must read as an exhaustion notice (1.5.25).
   `rewind.py <label> <bin> <port> [cols]` presses Esc once and twice on an idle
   box and on a held turn, then the Chat's send, for 1.5.19's rewind picker, and
   runs `agy conversations compact`/`--undo` on the store it leaves.

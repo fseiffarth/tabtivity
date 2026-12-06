@@ -25,6 +25,16 @@ describe(`${BRAND.display} Mobile agent busy reader`, () => {
     expect(agentWorking(rows("⏺ Press Esc to interrupt is the one you want.", "> "))).toBe(false);
     expect(agentWorking(rows("✻ Worked for 7m 59s · done 18:36", "❯ "))).toBe(false);
     expect(agentWorking(rows("  · Next: wire the loader…", "* Pending… (see above)", "❯ "))).toBe(false);
+    // A finished Claude turn whose answer quotes OpenCode's status row (as
+    // the terminal draws inline code: no backticks); its bullets wrap.
+    expect(agentWorking(rows(
+      "  the line reads esc interrupt · ctrl+x q 1 pending · …, which matched. Once the turn stops, esc interrupt ·  disappears and",
+      "  the line starts with ctrl+x q 1 pending · Build · …. So the check didn't find the count.",
+      "  Once the turn stops, esc interrupt",
+      "✻ Crunched for 4m 18s · done 13:08",
+      "❯ ",
+      "  ⏵⏵ auto mode on (shift+tab to cycle) · gh auth login for PR status · ← 1 agent",
+    ))).toBe(false);
   });
 
   it("only reads the bottom of the screen", () => {

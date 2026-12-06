@@ -341,6 +341,16 @@ pub struct Settings {
     /// round-trips the value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_corners: Option<String>,
+    /// The interface: `"classic"` or `"lantern"` (`docs/lantern_ui_plan.md`).
+    /// Unset = Classic, and Classic writes nothing new back. Frontend logic
+    /// (`stores/settings.applyUiStyle`); the backend round-trips it and the
+    /// phone's `/status` reports it (`services::mobile_control`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_style: Option<String>,
+    /// Lantern's "Calm motion" switch: `true` stills every Lantern loop and
+    /// flight. Unset = off. Frontend logic only; the backend round-trips it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lantern_calm: Option<bool>,
     /// Calendar: first column of the week — `0` = Sunday, `1` = Monday (default).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub calendar_week_start: Option<u8>,
@@ -1720,6 +1730,23 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
+    /// A settings file from before Lantern parses as Classic with calm off and
+    /// writes neither key back; set ones round-trip.
+    #[test]
+    fn the_lantern_fields_round_trip_and_stay_absent_when_unset() {
+        let old: super::Settings = serde_json::from_str(r#"{"color_scheme":"dark"}"#).unwrap();
+        assert_eq!((old.ui_style.as_deref(), old.lantern_calm), (None, None));
+        let back = serde_json::to_value(&old).unwrap();
+        assert!(back.get("ui_style").is_none());
+        assert!(back.get("lantern_calm").is_none());
+        let set: super::Settings = serde_json::from_str(r#"{"ui_style":"lantern","lantern_calm":true}"#).unwrap();
+        let back = serde_json::to_value(&set).unwrap();
+        assert_eq!(back["ui_style"], "lantern");
+        assert_eq!(back["lantern_calm"], true);
+        // Through `extra` before this field existed: no duplicate key now.
+        assert!(!set.extra.contains_key("ui_style"));
+    }
+
     /// A settings file from before **Apply marks directly** parses with the
     /// switch unset (= on) and writes nothing new back; a set one round-trips.
     #[test]

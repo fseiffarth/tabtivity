@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { UntestedTag } from "../common/UntestedTag";
 import { useT, type TranslationKey } from "../../lib/i18n";
-import { writePtyInput } from "../../lib/terminal/terminalInput";
+import { writeAppInput } from "../../lib/terminal/terminalInput";
 import type { LoginTarget } from "../../lib/remote/loginTarget";
 import { needsSeparateKeyPassphrase, type VpnAuthNeeds } from "../../types";
 import { useSavedCredential } from "../../lib/projects/useSavedCredential";
@@ -94,7 +94,7 @@ export function CredentialPasteBar({
   const paste = async (entry: PasteEntry) => {
     try {
       if (entry.text) {
-        await writePtyInput(ptyId, ENCODER.encode(entry.text));
+        await writeAppInput(ptyId, ENCODER.encode(entry.text));
         flash(t("credentialPasteBar.pastedFlash"));
         return;
       }

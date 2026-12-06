@@ -16,9 +16,12 @@ import {
   canAddAll,
   cleanComment,
   commit,
+  cutStroke,
+  cutStrokeByRect,
   EMPTY_LAYER,
   eraseAt,
   eraseRect,
+  finishStroke,
   isLayer,
   LIMITS,
   markAnchors,
@@ -28,15 +31,19 @@ import {
   marksIn,
   MAX_COMMENT,
   moveMarks,
+  PRESSURE_TOLERANCE,
   removeMarks,
+  resizeMarks,
   restyleMarks,
   setComment,
+  simplify,
   snapStroke,
   STAMP_SHAPES,
   STAMP_SYMBOLS,
   STAMP_WIDTH,
   stampSize,
   startHistory,
+  touches,
   undo,
   type InkMark,
   type Layer,
@@ -59,7 +66,7 @@ import {
   strokePressure,
   withColor,
 } from "../../../mobile-web/src/markup/pen";
-import { drawMark, type Paint } from "../../../mobile-web/src/markup/rasterize";
+import { drawMark, strokePieces, type Paint } from "../../../mobile-web/src/markup/rasterize";
 import { loadLayer, MAX_STORED_UNDO, saveLayer, type LayerBackend } from "../../../mobile-web/src/markup/store";
 
 const SIZE: [number, number] = [600, 800];
@@ -242,6 +249,208 @@ describe("snapStroke", () => {
     expect(snapStroke(ink([[5, 5]]))).toBeNull();
     expect(snapStroke(ink([[5, 5], [5, 5]], { style: "arrow" }))).toBeNull();
   });
+
+  /** A closed outline through `corners` and back, `per` samples a side, with
+   * a hand's wobble and corners rounded off by `round` units. */
+  const drawn = (corners: [number, number][], per = 12, wobble = 1, round = 2): [number, number][] => {
+    const out: [number, number][] = [];
+    corners.forEach((a, i) => {
+      const b = corners[(i + 1) % corners.length];
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      for (let k = 0; k < per; k++) {
+        const t = (round / len) + (k / per) * (1 - (2 * round) / len);
+        const nx = -(b[1] - a[1]) / len;
+        const ny = (b[0] - a[0]) / len;
+        const w = wobble * Math.sin(k * 1.7 + i);
+        out.push([a[0] + (b[0] - a[0]) * t + nx * w, a[1] + (b[1] - a[1]) * t + ny * w]);
+      }
+    });
+    out.push([out[0][0] + 1, out[0][1] + 1]);
+    return out;
+  };
+  const corners = (mark: InkMark) => mark.points.map((p) => `${p[0]},${p[1]}`);
+
+  it("squares a held closed four-cornered stroke into a rectangle with sharp corners", () => {
+    const snapped = snapStroke(ink(drawn([[100, 100], [220, 103], [218, 180], [102, 178]]), { points: drawn([[100, 100], [220, 103], [218, 180], [102, 178]]).map(([x, y]): [number, number, number] => [x, y, 0.6]) }))!;
+    expect(snapped).not.toBeNull();
+    // Four corners, each between doubled, and back to the first: an axis-aligned rectangle.
+    expect(snapped.points).toHaveLength(8);
+    const [a, b, b2, c, c2, d, d2, a2] = snapped.points;
+    expect(b).toEqual(b2);
+    expect(c).toEqual(c2);
+    expect(d).toEqual(d2);
+    expect(a2).toEqual(a);
+    expect(a[1]).toBeCloseTo(b[1], 6);
+    expect(b[0]).toBeCloseTo(c[0], 6);
+    expect(c[1]).toBeCloseTo(d[1], 6);
+    expect(d[0]).toBeCloseTo(a[0], 6);
+    expect(Math.abs(a[0] - 101)).toBeLessThan(3);
+    expect(Math.abs(c[0] - 219)).toBeLessThan(3);
+    expect(snapped.points.every((p) => p[2] === 0.6)).toBe(true);
+    // The midpoint curves run straight into each corner and out of it: every
+    // piece is a straight line (its control on its chord), and a corner is an end of two pieces.
+    const pieces = strokePieces(snapped.points);
+    for (const piece of pieces) {
+      if (!piece.control) continue;
+      const [fx, fy] = piece.from;
+      const [tx, ty] = piece.to;
+      const cross = (tx - fx) * (piece.control[1] - fy) - (ty - fy) * (piece.control[0] - fx);
+      expect(Math.abs(cross)).toBeLessThan(1e-6);
+    }
+    for (const corner of [b, c, d]) {
+      expect(pieces.filter((piece) => piece.to[0] === corner[0] && piece.to[1] === corner[1]).length).toBeGreaterThanOrEqual(1);
+      expect(pieces.filter((piece) => piece.from[0] === corner[0] && piece.from[1] === corner[1]).length).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  it("keeps a tilted rectangle's tilt and makes a triangle of three corners", () => {
+    const tilt = 0.4;
+    const rot = ([x, y]: [number, number]): [number, number] => [200 + x * Math.cos(tilt) - y * Math.sin(tilt), 200 + x * Math.sin(tilt) + y * Math.cos(tilt)];
+    const tilted = snapStroke(ink(drawn([[-60, -30], [60, -30], [60, 30], [-60, 30]].map((c) => rot(c as [number, number])))))!;
+    expect(tilted.points).toHaveLength(8);
+    const [a, b, , c] = tilted.points;
+    expect(Math.atan2(b[1] - a[1], b[0] - a[0])).toBeCloseTo(tilt, 1);
+    // Right angle at b.
+    expect((a[0] - b[0]) * (c[0] - b[0]) + (a[1] - b[1]) * (c[1] - b[1])).toBeCloseTo(0, -1);
+    const triangle = snapStroke(ink(drawn([[100, 200], [160, 90], [220, 200]], 14)))!;
+    expect(triangle.points).toHaveLength(6);
+    expect(new Set(corners(triangle)).size).toBe(3);
+    for (const [x, y] of [[100, 200], [160, 90], [220, 200]]) {
+      expect(triangle.points.some((p) => Math.hypot(p[0] - x, p[1] - y) < 4)).toBe(true);
+    }
+  });
+
+  it("keeps a tilted rectangle drawn against the page's corner on the page", () => {
+    // A 400 × 250 rectangle turned by 0.5 rad, its corners rounded off by
+    // 25 units, its samples just inside the page's top-left corner: the sides'
+    // crossings lie past the rounded corners — off the page, where the
+    // desktop's validation (`markup.rs`, two units of slack) refuses the
+    // whole round.
+    const tilt = 0.5;
+    const r = 25;
+    const arcs: [number, number, number][] = [[200 - r, -125 + r, -Math.PI / 2], [200 - r, 125 - r, 0], [-200 + r, 125 - r, Math.PI / 2], [-200 + r, -125 + r, Math.PI]];
+    const ring: [number, number][] = arcs.flatMap(([cx, cy, from]) => Array.from({ length: 7 }, (_, i): [number, number] => {
+      const angle = from + (Math.PI / 2) * (i / 6);
+      return [cx + r * Math.cos(angle), cy + r * Math.sin(angle)];
+    }));
+    const dense: [number, number][] = [];
+    ring.forEach((a, i) => {
+      const b = ring[(i + 1) % ring.length];
+      const steps = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 2));
+      for (let k = 0; k < steps; k++) dense.push([a[0] + ((b[0] - a[0]) * k) / steps, a[1] + ((b[1] - a[1]) * k) / steps]);
+    });
+    dense.push(ring[0]);
+    const turned = dense.map(([x, y]): [number, number] => [x * Math.cos(tilt) - y * Math.sin(tilt), x * Math.sin(tilt) + y * Math.cos(tilt)]);
+    const left = Math.min(...turned.map(([x]) => x));
+    const top = Math.min(...turned.map(([, y]) => y));
+    const page: [number, number] = [900, 900];
+    const finished = finishStroke(ink(turned.map(([x, y]) => [x - left + 0.3, y - top + 0.3])), page);
+    const snapped = snapStroke(finished, page)!;
+    expect(snapped.points).toHaveLength(8);
+    for (const [x, y] of snapped.points) {
+      expect(x).toBeGreaterThanOrEqual(0);
+      expect(y).toBeGreaterThanOrEqual(0);
+      expect(x).toBeLessThanOrEqual(page[0]);
+      expect(y).toBeLessThanOrEqual(page[1]);
+    }
+  });
+
+  it("still rounds a circle, and leaves handwriting, a tick and a spiral alone", () => {
+    const circle: [number, number][] = [];
+    for (let i = 0; i <= 30; i++) circle.push([100 + 40 * Math.cos((i / 30) * 2 * Math.PI), 100 + 40 * Math.sin((i / 30) * 2 * Math.PI)]);
+    expect(snapStroke(ink(circle))!.points).toHaveLength(49);
+    const flat: [number, number][] = [];
+    for (let i = 0; i <= 30; i++) flat.push([100 + 60 * Math.cos((i / 30) * 2 * Math.PI), 100 + 20 * Math.sin((i / 30) * 2 * Math.PI)]);
+    expect(snapStroke(ink(flat))!.points).toHaveLength(49);
+    // A tick, an open "u", a spiral: no shape at all.
+    expect(snapStroke(ink([[0, 20], [10, 30], [40, 0]]))).toBeNull();
+    expect(snapStroke(ink([[0, 0], [2, 30], [15, 40], [28, 30], [30, 0]]))).toBeNull();
+    const spiral: [number, number][] = [];
+    for (let i = 0; i <= 60; i++) spiral.push([100 + i * Math.cos(i / 5), 100 + i * Math.sin(i / 5)]);
+    expect(snapStroke(ink(spiral))).toBeNull();
+    // A written "a" (round, closed, with its stem) and a "D": no polygon,
+    // whatever the round test makes of them (the ellipse, as before).
+    const a: [number, number][] = [[30, 10], [10, 5], [0, 20], [10, 35], [30, 30], [31, 10], [33, 34], [40, 38], [28, 12]];
+    const d: [number, number][] = [[0, 0], [0, 40], [15, 38], [25, 30], [28, 20], [25, 10], [15, 2], [2, 1]];
+    for (const letter of [a, d]) expect([0, 49]).toContain(snapStroke(ink(letter))?.points.length ?? 0);
+    // A star's five points are no triangle or rectangle.
+    const star: [number, number][] = [];
+    for (let i = 0; i <= 5; i++) {
+      const angle = (i * 4 * Math.PI) / 5;
+      star.push([100 + 50 * Math.sin(angle), 100 - 50 * Math.cos(angle)]);
+    }
+    expect(snapStroke(ink(star))?.points.length ?? 0).not.toBe(8);
+  });
+});
+
+describe("a snapped shape's doubled corners in the layer", () => {
+  const rect: InkMark = {
+    kind: "ink",
+    color: "red",
+    width: 2,
+    points: [[100, 100, 0.5], [200, 100, 0.5], [200, 100, 0.5], [200, 160, 0.5], [200, 160, 0.5], [100, 160, 0.5], [100, 160, 0.5], [100, 100, 0.5]],
+  };
+
+  it("is touched, boxed and cut like any stroke", () => {
+    expect(touches(rect, 200, 130, 1)).toBe(true);
+    expect(touches(rect, 150, 130, 1)).toBe(false);
+    expect(markBox(rect)).toEqual([100 - 1.7, 100 - 1.7, 100 + 3.4, 60 + 3.4]);
+    // The eraser right on a doubled corner takes the corner: the run up to it
+    // and the run on from it, neither reaching under the eraser.
+    const cut = cutStroke(rect, 200, 100, 5)!;
+    expect(cut).toHaveLength(2);
+    expect(cut[0].points[0]).toEqual([100, 100, 0.5]);
+    expect(cut[1].points.slice(-1)[0]).toEqual([100, 100, 0.5]);
+    expect(cut.flatMap((run) => run.points).some((p) => Math.hypot(p[0] - 200, p[1] - 100) < 5)).toBe(false);
+    // Across a side: two runs, each keeping its doubled corners.
+    const split = cutStroke(rect, 150, 160, 3)!;
+    expect(split).toHaveLength(2);
+    expect(split.flatMap((run) => run.points).filter((p) => p[0] === 200 && p[1] === 160)).toHaveLength(2);
+    const area = cutStrokeByRect(rect, [190, 90, 210, 170])!;
+    expect(area.length).toBeGreaterThanOrEqual(1);
+    expect(area.flatMap((run) => run.points).every((p) => p[0] < 190)).toBe(true);
+  });
+
+  it("moves and resizes with its corners still doubled", () => {
+    const layer = withMarks(rect);
+    const moved = marksOf(moveMarks(layer, 1, [0], 10, 5))[0] as InkMark;
+    expect(moved.points[1]).toEqual(moved.points[2]);
+    expect(moved.points[1]).toEqual([210, 105, 0.5]);
+    const resized = marksOf(resizeMarks(layer, 1, [0], [100, 100], 1.5))[0] as InkMark;
+    expect(resized.points[3]).toEqual(resized.points[4]);
+    expect(resized.points[3]).toEqual([250, 190, 0.5]);
+  });
+});
+
+describe("simplify with pressure", () => {
+  it("keeps the taper of a straight stroke that thins out", () => {
+    const thinning: [number, number, number][] = Array.from({ length: 21 }, (_, i) => [i * 5, 0, i < 10 ? 0.6 : 0.6 - (i - 10) * 0.05]);
+    const kept = simplify(thinning, 0.3);
+    expect(kept.length).toBeGreaterThan(2);
+    // Every dropped sample's pressure lies within the tolerance of the run between its kept neighbours.
+    for (const p of thinning) {
+      const after = kept.findIndex((k) => k[0] >= p[0]);
+      const before = kept[Math.max(0, after - 1)];
+      const next = kept[after];
+      const t = next[0] === before[0] ? 0 : (p[0] - before[0]) / (next[0] - before[0]);
+      expect(Math.abs(p[2] - (before[2] + (next[2] - before[2]) * t))).toBeLessThanOrEqual(PRESSURE_TOLERANCE + 1e-9);
+    }
+    // Place alone, as before, drops it all.
+    expect(simplify(thinning, 0.3, Infinity)).toEqual([thinning[0], thinning[20]]);
+  });
+
+  it("simplifies an evenly pressed stroke exactly as by place alone", () => {
+    const even: [number, number, number][] = Array.from({ length: 40 }, (_, i) => [i * 3, 10 * Math.sin(i / 4), 0.5]);
+    expect(simplify(even, 0.3)).toEqual(simplify(even, 0.3, Infinity));
+    expect(simplify(even, 0.3).length).toBeLessThan(even.length);
+    // A pressure ramp that runs straight from end to end needs no extra sample either.
+    const ramp: [number, number, number][] = Array.from({ length: 11 }, (_, i) => [i * 10, 0, 0.2 + i * 0.06]);
+    expect(simplify(ramp, 0.3)).toEqual([ramp[0], ramp[10]]);
+    // finishStroke passes it on: the stored stroke keeps the thinning.
+    const stored = finishStroke({ kind: "ink", color: "red", width: 2, points: Array.from({ length: 21 }, (_, i): [number, number, number] => [i * 5, 50, i < 10 ? 0.6 : 0.6 - (i - 10) * 0.05]) }, SIZE);
+    expect(stored.points.length).toBeGreaterThan(2);
+    expect(stored.points.slice(-1)[0]![2]).toBeCloseTo(0.1, 6);
+  });
 });
 
 /** A run of `str` at `x`, `y` (its box's top), 6 points per character, 12 high. */
@@ -336,10 +545,12 @@ describe("pen prefs, round 2", () => {
     expect(saved.presets).toHaveLength(MAX_PRESETS);
     expect(saved.presets[MAX_PRESETS - 1]).toEqual({ tool: "stamp", color: "blue", style: "pen", size: 3 });
     expect(saved.presets[0]).toEqual(DEFAULT_PRESETS[1]);
-    // An equal pen moves to the end instead of standing twice.
+    // An equal pen moves to the end instead of standing twice — saved with
+    // the tip it has now (a preset without one matches any).
     const again = savePreset({ ...DEFAULT_PEN_PREFS, presets: DEFAULT_PRESETS });
-    expect(again.presets).toEqual([DEFAULT_PRESETS[1], DEFAULT_PRESETS[2], DEFAULT_PRESETS[3], DEFAULT_PRESETS[0]]);
-    expect(removePreset(again, 0).presets).toEqual([DEFAULT_PRESETS[2], DEFAULT_PRESETS[3], DEFAULT_PRESETS[0]]);
+    const red = { ...DEFAULT_PRESETS[0], tip: "fountain" };
+    expect(again.presets).toEqual([DEFAULT_PRESETS[1], DEFAULT_PRESETS[2], DEFAULT_PRESETS[3], red]);
+    expect(removePreset(again, 0).presets).toEqual([DEFAULT_PRESETS[2], DEFAULT_PRESETS[3], red]);
     const eraser = { ...DEFAULT_PEN_PREFS, tool: "eraser" as const };
     expect(savePreset(eraser)).toBe(eraser);
     expect(resetPresets(saved).presets).toEqual(DEFAULT_PRESETS);

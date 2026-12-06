@@ -106,6 +106,26 @@ export function writePtyInput(id: string, data: Uint8Array): Promise<void> {
   return pump.enqueue(data);
 }
 
+/**
+ * Take the pane out of tmux's copy mode, if it is in it, before the app types
+ * into it on the user's behalf (a chat's send, an answer button, Stop): a
+ * mouse wheel over a local terminal leaves the pane there, frozen, and keys
+ * would then drive copy mode instead of reaching the agent. A pane in no mode,
+ * or one no local tmux holds, is left alone. Never rejects: a pane it cannot
+ * reach fails the write that follows instead. Keys the user types into the
+ * terminal do not come through here, so copy mode stays usable by hand.
+ */
+export function leavePtyCopyMode(id: string): Promise<void> {
+  return invoke("pty_leave_copy_mode", { id }).then(() => undefined, () => undefined);
+}
+
+/** {@link writePtyInput} for keys the app types on the user's behalf: the
+ *  pane leaves copy mode first ({@link leavePtyCopyMode}). */
+export async function writeAppInput(id: string, data: Uint8Array): Promise<void> {
+  await leavePtyCopyMode(id);
+  return writePtyInput(id, data);
+}
+
 /** Forget queued input for a PTY generation during unmount/respawn. */
 export function clearPtyInput(id: string): void {
   const pump = pumps.get(id);

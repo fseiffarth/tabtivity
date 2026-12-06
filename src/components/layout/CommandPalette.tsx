@@ -6,6 +6,11 @@
  * subwindow beside the focused one, Esc closes. No agent and no model: it only
  * ranks what the renderer already holds, so it needs no backend of its own.
  *
+ * Under Lantern it is the Beam (plan B5): the same palette with the Lantern
+ * look (`.ln-beam`), lamps on tab rows, scope chips, and two more prefixes,
+ * `>` (actions and settings only) and `?` (ask the assistant's open chat,
+ * `lantern/beamAsk`). Classic keeps exactly `#` and `@` and its own look.
+ *
  * Mounted once by `QuickOpen`, and in a popout by `DetachedCenterPanel`, where
  * `local` scopes it to that window's tabs: a popout has no project strip or
  * settings dialog to send a pick to.
@@ -27,7 +32,7 @@ import { IS_MAC } from "../../lib/platform";
 import { chordLabel, chordMatches, resolveChord, SHORTCUT_DEFS, type ShortcutAction, type ShortcutMap } from "../../lib/shortcuts/shortcuts";
 import { runShortcutAction } from "../../lib/shortcuts/runAction";
 import { jumpToTab } from "../../lib/shortcuts/tabJump";
-import { useT } from "../../lib/i18n";
+import { useT, type TranslationKey } from "../../lib/i18n";
 import { voiceInputOffered } from "../../lib/voice/desktopVoice";
 import { experimentalEnabled } from "../../lib/experimental";
 import { openTexWorkspace } from "../../lib/viewers/tex/openTexWorkspace";
@@ -42,7 +47,23 @@ import { UntestedTag } from "../common/UntestedTag";
 import { BoxSwatch } from "../common/icons/Icon";
 import { useQuickCreateBox } from "../projects/useQuickCreateBox";
 import { searchSettings, type NavEntry } from "./settingsIndex";
-import { FILE_FILTER, OPEN_PALETTE_EVENT, TAB_FILTER } from "../../lib/shortcuts/paletteEvent";
+import type { Settings } from "../../types";
+import { OPEN_PALETTE_EVENT } from "../../lib/shortcuts/paletteEvent";
+import { useUiStyle } from "../../hooks/useUiStyle";
+import { BEAM_PREFIX, beamInput, beamScopes, parseBeam, type BeamScope } from "../../lib/lantern/beam";
+import { lanternLook } from "../../lib/lantern/look";
+import { LanternLamp } from "../lantern/LanternLamp";
+import { askAssistant, assistantChat } from "../lantern/beamAsk";
+import { isLampTab, lanternCliOfTab, tabLanternState } from "../lantern/tabLantern";
+
+/** The Beam's scope chips (Lantern only). */
+const BEAM_SCOPE_LABEL: Record<BeamScope, TranslationKey> = {
+  all: "lantern.beam.scope.all",
+  files: "lantern.beam.scope.files",
+  tabs: "lantern.beam.scope.tabs",
+  actions: "lantern.beam.scope.actions",
+  ask: "lantern.beam.scope.ask",
+};
 
 export { OPEN_PALETTE_EVENT };
 
@@ -57,6 +78,12 @@ const ACTION_GROUPS = new Set(["navigation", "tabs", "newTab", "view"]);
 /** The numbered agent chords are the + menu's slots: their label is a number,
  *  which says nothing here. The palette opening itself says less. */
 const HIDDEN_ACTIONS = /^agentTab[2-9]$|^commandPalette$/;
+
+/** An action whose feature is switched off right now: its key passes on
+ *  (`useSteering`), so a row would do nothing. */
+function actionOff(action: ShortcutAction, settings: Settings | null): boolean {
+  return action === "openAssistant" && !experimentalEnabled(settings, "assistant");
+}
 
 export interface LocalPaletteTabs {
   tabs: readonly TabEntry[];
@@ -151,6 +178,9 @@ export function CommandPalette({ local }: { local?: LocalPaletteTabs }) {
   const [filesLoading, setFilesLoading] = useState(false);
   const [note, setNote] = useState<QuickOpenNote>(null);
   const overrides = useSettingsStore((s) => s.settings?.keyboard_shortcuts) as ShortcutMap | undefined;
+  // Lantern dresses the palette as the Beam: its look and two more scopes.
+  const lantern = useUiStyle() === "lantern";
+  const assistantOn = useSettingsStore((s) => experimentalEnabled(s.settings, "assistant"));
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   // A palette re-opened over a slow listing keeps only the newer answer.
@@ -221,9 +251,14 @@ export function CommandPalette({ local }: { local?: LocalPaletteTabs }) {
     if (open) inputRef.current?.focus();
   }, [open]);
 
-  const filesOnly = input.startsWith(FILE_FILTER);
-  const tabsOnly = input.startsWith(TAB_FILTER);
-  const query = (filesOnly || tabsOnly ? input.slice(1) : input).trim();
+  // `#` files and `@` tabs everywhere; under Lantern (the Beam) also `>`
+  // actions and settings and `?` ask the assistant (`lib/lantern/beam`).
+  const beam = parseBeam(input, { lantern, ask: assistantOn });
+  const filesOnly = beam.scope === "files";
+  const tabsOnly = beam.scope === "tabs";
+  const actionsOnly = beam.scope === "actions";
+  const askOnly = beam.scope === "ask";
+  const query = beam.query;
 
   const rows = useMemo<Row[]>(() => {
     if (!open) return [];
@@ -235,9 +270,24 @@ export function CommandPalette({ local }: { local?: LocalPaletteTabs }) {
     if (local) {
       take(
         t("palette.group.tabs"),
-        local.tabs.map((tab) => tabRow(local.scope, tab, null, query, () => local.activate(tab.key))),
+        local.tabs.map((tab) => tabRow(local.scope, tab, null, query, () => local.activate(tab.key), lantern)),
         tabsOnly ? TAB_LIMIT : GROUP_LIMIT,
       );
+      return out;
+    }
+
+    if (askOnly) {
+      // The Beam's `?`: one row, the question to the assistant's open chat.
+      const chat = assistantChat();
+      const label = query ? t("lantern.beam.askRow", { question: query }) : t("lantern.beam.askOpen");
+      out.push({
+        id: "ask:assistant",
+        group: t("lantern.beam.scope.ask"),
+        label,
+        text: label,
+        detail: t(query && chat ? "lantern.beam.askSends" : chat ? "lantern.beam.askOpens" : "lantern.beam.askNoChat"),
+        run: () => askAssistant(query),
+      });
       return out;
     }
 
@@ -258,7 +308,7 @@ export function CommandPalette({ local }: { local?: LocalPaletteTabs }) {
         byScope.flatMap(([scope, list]) => {
           const scopeName = name(scope);
           return list.map((tab) => ({
-            ...tabRow(scope, tab, scopeName, query, (beside) => showTab(scope, tab.key, beside)),
+            ...tabRow(scope, tab, scopeName, query, (beside) => showTab(scope, tab.key, beside), lantern),
             text: `${tab.label} ${scopeName}`,
           }));
         }),
@@ -266,7 +316,7 @@ export function CommandPalette({ local }: { local?: LocalPaletteTabs }) {
       );
       return out;
     }
-    if (!filesOnly) {
+    if (!filesOnly && !actionsOnly) {
       const tabs = useTabsStore.getState();
       const byScope: Record<string, readonly TabEntry[]> = { ...tabs.tabsByScope, [tabs.scope]: tabs.tabs };
       // A box scope's tabs name their box, like a project's name their project.
@@ -274,7 +324,7 @@ export function CommandPalette({ local }: { local?: LocalPaletteTabs }) {
       take(
         t("palette.group.tabs"),
         Object.entries(byScope).flatMap(([scope, list]) =>
-          list.map((tab) => tabRow(scope, tab, name(scope), query, (beside) => showTab(scope, tab.key, beside))),
+          list.map((tab) => tabRow(scope, tab, name(scope), query, (beside) => showTab(scope, tab.key, beside), lantern)),
         ),
       );
       take(
@@ -308,7 +358,7 @@ export function CommandPalette({ local }: { local?: LocalPaletteTabs }) {
           })),
       );
     }
-    if (dir) {
+    if (dir && !actionsOnly) {
       const active = projects.find((p) => p.id === activeId);
       take(
         t("palette.group.files", { project: active?.name ?? "" }),
@@ -385,7 +435,13 @@ export function CommandPalette({ local }: { local?: LocalPaletteTabs }) {
     take(actionsHead, boxActions);
     take(
       actionsHead,
-      SHORTCUT_DEFS.filter((def) => ACTION_GROUPS.has(def.group) && !def.context && !HIDDEN_ACTIONS.test(def.action)).map(
+      SHORTCUT_DEFS.filter(
+        (def) =>
+          ACTION_GROUPS.has(def.group) &&
+          !def.context &&
+          !HIDDEN_ACTIONS.test(def.action) &&
+          !actionOff(def.action, useSettingsStore.getState().settings),
+      ).map(
         (def) => actionRow(def.action, t(def.labelKey), overrides),
       ),
     );
@@ -420,7 +476,7 @@ export function CommandPalette({ local }: { local?: LocalPaletteTabs }) {
     // `open` re-reads the stores once per opening: a row list that followed
     // them live would move under the pointer.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, query, filesOnly, tabsOnly, files, local, overrides, t]);
+  }, [open, query, filesOnly, tabsOnly, actionsOnly, askOnly, lantern, files, local, overrides, t]);
 
   useEffect(() => {
     setSelected((s) => (rows.length === 0 ? 0 : Math.min(s, rows.length - 1)));
@@ -470,12 +526,12 @@ export function CommandPalette({ local }: { local?: LocalPaletteTabs }) {
         if (e.target === e.currentTarget) close();
       }}
     >
-      <div ref={modalRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("palette.title")} className="project-dialog dialog-framed command-palette">
+      <div ref={modalRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("palette.title")} className={`project-dialog dialog-framed command-palette${lantern ? " ln-beam" : ""}`}>
         <input
           ref={inputRef}
           className="command-palette-input"
           type="text"
-          placeholder={t(tabsOnly ? (local ? "palette.menuRowTabs" : "palette.placeholderTabs") : "palette.placeholder")}
+          placeholder={t(tabsOnly ? (local ? "palette.menuRowTabs" : "palette.placeholderTabs") : lantern ? "lantern.beam.placeholder" : "palette.placeholder")}
           value={input}
           spellCheck={false}
           autoComplete="off"
@@ -485,6 +541,29 @@ export function CommandPalette({ local }: { local?: LocalPaletteTabs }) {
           }}
           onKeyDown={onInputKey}
         />
+        {lantern && !local && (
+          <div className="ln-beam-scopes" role="radiogroup" aria-label={t("lantern.beam.scopes")}>
+            {beamScopes({ lantern, ask: assistantOn }).map((scope) => (
+              <button
+                key={scope}
+                type="button"
+                role="radio"
+                aria-checked={beam.scope === scope}
+                className="ln-beam-chip"
+                // The input keeps the focus: typing goes on after a pick.
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setInput(beamInput(scope, query));
+                  setSelected(0);
+                }}
+              >
+                {scope !== "all" && <kbd>{BEAM_PREFIX[scope]}</kbd>}
+                {t(BEAM_SCOPE_LABEL[scope])}
+              </button>
+            ))}
+            <UntestedTag id="lantern.beam" />
+          </div>
+        )}
         <div className="command-palette-list dialog-scroll" ref={listRef}>
           {rows.length === 0 ? (
             <div className="command-palette-empty" role="status">
@@ -537,14 +616,23 @@ export function CommandPalette({ local }: { local?: LocalPaletteTabs }) {
   );
 }
 
-function tabRow(scope: string, tab: TabEntry, scopeName: string | null, query: string, run: Row["run"]): Row {
+/** A tab's lamp in a Beam row: its state as the palette opened (the rows are
+ *  built once per opening, like the Classic status mark beside them). */
+function beamLamp(scope: string, tab: TabEntry): ReactNode {
+  const activity = useActivityStore.getState();
+  const ptyId = `${scope}:${tab.key}`;
+  const state = tabLanternState(ptyId, tab.kind, !!activity.busyByTab[ptyId], activity.attentionByTab[ptyId], activity.lastDoneByTab[ptyId]);
+  return <LanternLamp look={lanternLook(state, lanternCliOfTab(tab))} size={20} label={tab.label} className="ln-beam-lamp" />;
+}
+
+function tabRow(scope: string, tab: TabEntry, scopeName: string | null, query: string, run: Row["run"], lantern = false): Row {
   const stateClass = statusClassOf(scope, tab);
   return {
     id: `tab:${scope}:${tab.key}`,
     group: "",
     label: (
       <>
-        <TabStatusMark stateClass={stateClass} slots={statusMarkSlots(tab.kind)} />
+        {lantern && isLampTab(tab.kind) ? beamLamp(scope, tab) : <TabStatusMark stateClass={stateClass} slots={statusMarkSlots(tab.kind)} />}
         <Highlighted text={tab.label} query={query} />
       </>
     ),
