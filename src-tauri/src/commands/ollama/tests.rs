@@ -846,6 +846,8 @@ fn opencode_config_whitelists_the_loaded_models_plus_the_requested_one() {
     .unwrap();
     let p = &cfg["provider"]["ollama"];
     assert_eq!(p["options"]["baseURL"], "http://127.0.0.1:11434/v1");
+    // A long prompt read must not trip OpenCode's 5-minute header wait.
+    assert_eq!(p["options"]["headerTimeout"], 1_800_000);
     assert_eq!(p["whitelist"], serde_json::json!(["nemotron:30b", "qwen3:8b"]));
     assert_eq!(p["models"]["nemotron:30b"]["name"], "nemotron:30b");
     assert!(p["models"]["qwen3:8b"].is_object());
