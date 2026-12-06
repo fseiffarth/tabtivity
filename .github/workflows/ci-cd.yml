@@ -651,6 +651,24 @@ jobs:
         with:
           persist-credentials: false
 
+      # The app runs only a root-owned git (paths::helper_program), which on
+      # macOS is /usr/bin/git: the selected Xcode's. Homebrew's is user-owned
+      # and never used. Checkpoints and markup undo need git >= 2.40
+      # (MIN_GIT, GIT_ATTR_SOURCE); this image's default Xcode 16 ships 2.39,
+      # so without this their tests fail with NoGit (run 741).
+      - name: Select an Xcode whose git has GIT_ATTR_SOURCE
+        shell: bash
+        run: |
+          newest=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -viE 'beta|release_candidate' | sort -V | tail -1 || true)
+          if [ -n "$newest" ]; then sudo xcode-select -s "$newest/Contents/Developer"; fi
+          version=$(/usr/bin/git --version)
+          echo "$version, Xcode at $(xcode-select -p)"
+          read -r major minor _ <<<"$(awk '{print $3}' <<<"$version" | tr '.' ' ')"
+          if [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -lt 40 ]; }; then
+            echo "::error::/usr/bin/git is $version; the tests need 2.40 or newer and no installed Xcode has it"
+            exit 1
+          fi
+
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
