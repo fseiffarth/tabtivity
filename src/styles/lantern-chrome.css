@@ -1,0 +1,21 @@
+/* lantern-chrome.css — the desktop's Lantern chrome (plan step B;
+   docs/context/lantern_ui.md): lamps on tabs and project pills, the Quay band,
+   the bloom, the Beam's look, the Tide strip and the Threads overlay.
+   Imported last from styles/index.css.
+
+   Same rules as the rest of Lantern: every selector starts at
+   :root[data-ui="lantern"], so Classic sees none of it; only transform and
+   opacity animate; a glow is a sibling's opacity, never a blurred shadow;
+   every entry or loop stops under calm ([data-calm]), the CPU paint path
+   ([data-software-paint]), Energy Saver and prefers-reduced-motion. Sizes come
+   from the type tokens (--text-*) and the --ln-* tokens. */
+
+/* ── B1 · Lamps on tabs and project pills ─────────────────────────── */
+:root[data-ui="lantern"] .ln-tab-lamp {
+  --ln-lamp-bg: var(--ln-surface-1);
+  margin-right: 6px;
+}
+:root[data-ui="lantern"] .ln-project-lamp {
+  --ln-lamp-bg: var(--ln-surface-1);
+  margin-right: 4px;
+}

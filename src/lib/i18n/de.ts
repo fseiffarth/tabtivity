@@ -13482,6 +13482,10 @@ export const dict: Dict = {
   "mobile.uiStyle.motionCalmHint": "Keine drehenden Ringe oder Flüge. „Bewegung reduzieren“ in den Einstellungen des Telefons wirkt genauso.",
 
   // lantern.desktop: the desktop chrome's keys (step B) go below this line.
+  "lantern.lamp.label": "{cli}, {name}, {state}",
+  "lantern.lamp.agent": "Agent",
+  "lantern.lamp.shell": "Shell",
+  "lantern.lamp.project": "{project}, {state}",
   // lantern.desktop end
 
   // lantern.phone: the phone's Lantern keys (step C) go below this line.

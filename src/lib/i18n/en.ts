@@ -13573,6 +13573,10 @@ export const enSource = {
   "mobile.uiStyle.motionCalmHint": "No turning rings or flights. Reduced motion in the phone's settings does the same.",
 
   // lantern.desktop: the desktop chrome's keys (step B) go below this line.
+  "lantern.lamp.label": "{cli}, {name}, {state}",
+  "lantern.lamp.agent": "Agent",
+  "lantern.lamp.shell": "Shell",
+  "lantern.lamp.project": "{project}, {state}",
   // lantern.desktop end
 
   // lantern.phone: the phone's Lantern keys (step C) go below this line.

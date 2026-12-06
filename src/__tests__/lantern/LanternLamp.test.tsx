@@ -65,7 +65,7 @@ describe("LanternLamp", () => {
 });
 
 describe("the Lantern stylesheets", () => {
-  const FILES = ["src/styles/lantern-tokens.css", "src/styles/lantern.css", "src/styles/lantern-lamp.css", "mobile-web/src/lantern.css"];
+  const FILES = ["src/styles/lantern-tokens.css", "src/styles/lantern.css", "src/styles/lantern-lamp.css", "src/styles/lantern-chrome.css", "mobile-web/src/lantern.css"];
 
   /** Every selector of every style rule (not @keyframes steps). */
   function selectors(css: string): string[] {
@@ -86,7 +86,7 @@ describe("the Lantern stylesheets", () => {
 
   it("is imported last on the desktop, after every theme block", () => {
     const imports = [...(readFileSync("src/styles/index.css", "utf8") as string).matchAll(/@import "\.\/(.+?)";/g)].map((m) => m[1]);
-    expect(imports.slice(-3)).toEqual(["lantern-tokens.css", "lantern.css", "lantern-lamp.css"]);
+    expect(imports.slice(-4)).toEqual(["lantern-tokens.css", "lantern.css", "lantern-lamp.css", "lantern-chrome.css"]);
   });
 
   it("stops every lamp loop under calm, the CPU path, Energy Saver, reduced motion and still", () => {

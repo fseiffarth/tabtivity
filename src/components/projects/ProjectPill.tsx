@@ -18,6 +18,7 @@ import {
 import { useTimerStore } from "../../stores/timer";
 import { PillStatusBars } from "./PillStatusBars";
 import { PillTabMarks } from "./PillTabMarks";
+import { ProjectLamp } from "../lantern/ProjectLamp";
 import { ProjectPhoneMark } from "../mobile/PhoneHereMark";
 import { stopClosedProjectScope, useProjectsStore } from "../../stores/projects";
 import { useSettingsStore } from "../../stores/settings";
@@ -2656,6 +2657,7 @@ export function ProjectPill({
             </svg>
             {timerPaused && <span className="pill-folder-pause"><PauseIcon /></span>}
           </span>
+          <ProjectLamp scope={project.id} name={project.name} />
           <span className="project-pill-label">{project.name}</span>
           {boxTags && boxTags.length > 0 && (
             <span
