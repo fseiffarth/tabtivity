@@ -47,7 +47,9 @@ describe("CredentialPasteBar", () => {
       />,
     );
     await userEvent.click(screen.getByRole("button", { name: /paste username/i }));
-    const [cmd, args] = invokeMock.mock.calls[0] as [string, { id: string; data: Uint8Array }];
+    // The pane leaves tmux's copy mode first (`writeAppInput`), then the write.
+    expect(invokeMock.mock.calls[0]).toEqual(["pty_leave_copy_mode", { id: "pty-1" }]);
+    const [cmd, args] = invokeMock.mock.calls[1] as [string, { id: string; data: Uint8Array }];
     expect(cmd).toBe("pty_write");
     expect(args.id).toBe("pty-1");
     expect(new TextDecoder().decode(args.data)).toBe("alice");
