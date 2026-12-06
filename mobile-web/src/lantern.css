@@ -32,3 +32,96 @@ html:root[data-ui="lantern"] {
   --m-on-accent: var(--ln-accent-ink);
   font-family: var(--ln-font-ui);
 }
+
+/* ── C1: the skin of every phone screen ────────────────────────────────
+   Shape, type and the shared controls, after concept §4.3–§4.4 and §5.8–
+   §5.9: the phone's own scale tokens (style.css :root) move to Lantern's
+   radii and its 13 px floor, so every screen that reads them follows; the
+   few shared controls every screen draws (tab bar, sheets, primary buttons,
+   headings, focus) take the Lantern look directly. Literal sizes inside one
+   screen's own rules are left as they are (`docs/lantern_ui_handoff.md`). */
+html:root[data-ui="lantern"] {
+  --r-sm: 10px;
+  --r-md: 14px;
+  --r-lg: 20px;
+  --r-sheet: 28px;
+  --fs-title: 1.375rem;
+  --fs-caption: 0.8125rem;
+  --fs-micro: 0.8125rem;
+}
+:root[data-ui="lantern"] :is(h1, .projects-row h1, .screen-head h1) {
+  font-family: var(--ln-font-display);
+  font-weight: var(--ln-display-weight);
+  letter-spacing: var(--ln-display-tracking);
+}
+:root[data-ui="lantern"] :is(h2, .home-section-head, .home-group-head) {
+  font-family: var(--ln-font-display);
+  letter-spacing: -0.01em;
+}
+:root[data-ui="lantern"] :focus-visible {
+  outline: 2px solid var(--ln-accent);
+  outline-offset: 2px;
+}
+:root[data-ui="lantern"] .primary {
+  border-color: var(--ln-accent);
+  background-color: var(--ln-accent);
+  color: var(--ln-accent-ink);
+  font-weight: 600;
+}
+:root[data-ui="lantern"] .mobile-tabbar {
+  border-top-color: var(--ln-hairline);
+  background: var(--ln-surface-1);
+}
+:root[data-ui="lantern"] .mobile-tab {
+  color: var(--ln-text-2);
+  font-size: 0.8125rem;
+}
+:root[data-ui="lantern"] .mobile-tab.active {
+  background: var(--ln-accent-soft);
+  color: var(--ln-text-1);
+}
+:root[data-ui="lantern"] .option-sheet {
+  border-color: var(--ln-hairline);
+  background-color: var(--ln-surface-3);
+  box-shadow: var(--ln-e3);
+}
+:root[data-ui="lantern"] .sheet-grip {
+  width: 36px;
+  height: 5px;
+  border-radius: var(--ln-r-full);
+  background: var(--ln-line);
+}
+:root[data-ui="lantern"] .sheet-backdrop {
+  background: var(--ln-scrim);
+}
+:root[data-ui="lantern"] :is(.home-group, .home-glance) {
+  background: var(--ln-surface-2);
+}
+:root[data-ui="lantern"] .home-glance {
+  border-radius: var(--ln-r-md);
+}
+/* The project list as moorings (concept §5.2): one rounded berth each, not
+   an inset group with hairlines between. */
+:root[data-ui="lantern"] .home-screen > .home-projects {
+  gap: 12px;
+  background: transparent;
+}
+:root[data-ui="lantern"] .home-screen > .home-projects > * + * {
+  border-top: 0;
+}
+:root[data-ui="lantern"] .home-projects > .tab-card {
+  border: 1px solid var(--ln-hairline);
+  border-radius: var(--ln-r-lg);
+  background: var(--ln-surface-2);
+}
+:root[data-ui="lantern"] .home-projects > .tab-card.is-current {
+  border-color: var(--ln-accent);
+  background: var(--ln-surface-3);
+}
+:root[data-ui="lantern"] .home-project-card .card strong {
+  font-family: var(--ln-font-display);
+  font-size: 1.0625rem;
+}
+:root[data-ui="lantern"] .home-project-card .card small {
+  color: var(--ln-text-3);
+}
