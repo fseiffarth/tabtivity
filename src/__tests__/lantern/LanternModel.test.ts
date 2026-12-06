@@ -20,6 +20,7 @@ import {
 } from "../../lib/lantern";
 import { deriveAgentRosterState } from "../../lib/agents/agentRoster";
 import type { ComingUpItem } from "../../lib/cockpit/tonight";
+import { TRANSLATIONS } from "../../lib/i18n/all";
 
 describe("lanternLook", () => {
   it("draws each roster state by ring, mark and motion, not by hue alone", () => {
@@ -51,6 +52,12 @@ describe("lanternLook", () => {
   it("reads an unknown state as idle", () => {
     expect(lanternLook("from-a-newer-api", "claude").kind).toBe("idle");
     expect(lanternLook(undefined, undefined).monogram).toBe("?");
+  });
+
+  it("names every state with a key the dictionary holds", () => {
+    for (const kind of LANTERN_KINDS) {
+      expect(TRANSLATIONS.en, kind).toHaveProperty([`lantern.state.${kind}`]);
+    }
   });
 });
 

@@ -15,9 +15,11 @@ import { SpeechLangSheet, speechLangSummary } from "../components/SpeechLangPick
 import { ReadAloudSheet, readAloudSummary } from "../components/ReadAloudSheet";
 import { readBrief, readingRate } from "../speechOutput";
 import { ThemeRow, ThemeSheet } from "../components/ThemePicker";
+import { UiStyleRow, UiStyleSheet } from "../components/UiStylePicker";
 import { TipsRow, TipsSheet, tipsOff } from "../components/TipsPicker";
 import { LanguageRow, LanguageSheet } from "../components/LanguagePicker";
 import { readPhoneTheme, type PhoneTheme } from "../theme";
+import { readLanternCalm, readPhoneUiStyle, type PhoneUiStyle } from "../uiStyle";
 import { SendToDesktop } from "../components/SendToDesktop";
 import { NewProjectSheet } from "./NewProjectSheet";
 import { LocalModelsSection } from "./LocalModelsSheet";
@@ -172,6 +174,8 @@ export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
   /** The phone's own theme (`theme.ts`); unset, it follows the desktop's. */
   const [theme, setTheme] = useState<PhoneTheme>(() => readPhoneTheme());
   const [themeSheet, setThemeSheet] = useState(false);
+  const [uiStyle, setUiStyle] = useState<{ choice: PhoneUiStyle; calm: boolean }>(() => ({ choice: readPhoneUiStyle(), calm: readLanternCalm() }));
+  const [uiStyleSheet, setUiStyleSheet] = useState(false);
   /** The tip cards' Turn off tips, undone here (`TipsPicker`). */
   const [tipsAreOff, setTipsAreOff] = useState(tipsOff);
   const [tipsSheet, setTipsSheet] = useState(false);
@@ -182,7 +186,7 @@ export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
   /** The Projects heading's ＋: a new project, made by name in the desktop's
    * projects folder (`NewProjectSheet`). */
   const [newProject, setNewProject] = useState(false);
-  const rowSheetOpen = languageSheet || themeSheet || tipsSheet || speechLangSheet || readingSheet || pushSheet || markupInstructionSheet || markupOpenSheet;
+  const rowSheetOpen = languageSheet || themeSheet || uiStyleSheet || tipsSheet || speechLangSheet || readingSheet || pushSheet || markupInstructionSheet || markupOpenSheet;
   const [push, setPush] = useState<HostPushState | null>(null);
   useEffect(() => {
     if (pushSupport() !== "supported") return;
@@ -639,6 +643,7 @@ export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
         <ul className="option-list">
           <LanguageRow open={() => setLanguageSheet(true)} expanded={languageSheet} />
           <ThemeRow choice={theme} open={() => setThemeSheet(true)} expanded={themeSheet} />
+          <UiStyleRow choice={uiStyle.choice} calm={uiStyle.calm} open={() => setUiStyleSheet(true)} expanded={uiStyleSheet} />
           <TipsRow off={tipsAreOff} open={() => setTipsSheet(true)} expanded={tipsSheet} />
           <li><button aria-haspopup="dialog" aria-expanded={speechLangSheet} onClick={() => setSpeechLangSheet(true)}>
             <span><strong>{t("mobile.speech.language")}{isUntested("mobile.speech.language") && <span className="untested">{t("mobile.newTab.untested")}</span>}</strong><small>{speechLangSummary(speechLang, t)}</small></span>
@@ -763,6 +768,7 @@ export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
     {newProject && <NewProjectSheet onClose={() => setNewProject(false)} onCreated={(project) => { setNewProject(false); open(project.id); }} />}
     {languageSheet && <LanguageSheet onClose={() => setLanguageSheet(false)} />}
     {themeSheet && <ThemeSheet chosen={theme} onChoose={setTheme} onClose={() => setThemeSheet(false)} />}
+    {uiStyleSheet && <UiStyleSheet chosen={uiStyle.choice} onChange={(choice, calm) => setUiStyle({ choice, calm })} onClose={() => setUiStyleSheet(false)} />}
     {tipsSheet && <TipsSheet off={tipsAreOff} onChange={setTipsAreOff} onClose={() => setTipsSheet(false)} />}
     {speechLangSheet && <SpeechLangSheet chosen={speechLang} onChoose={setSpeechLang} onClose={() => setSpeechLangSheet(false)} />}
     {readingSheet && <ReadAloudSheet onChange={(brief, rate) => setReading({ brief, rate })} onClose={() => setReadingSheet(false)} />}

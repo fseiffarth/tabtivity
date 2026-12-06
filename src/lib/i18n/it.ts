@@ -13454,4 +13454,32 @@ export const dict: Dict = {
   "settings.checkpointsClearOne": "Eliminare tutti i checkpoint di questa cartella? I file nella cartella non vengono toccati.",
   "settings.checkpointsClearAll": "Eliminare tutti i checkpoint di tutte le cartelle? I file nelle cartelle non vengono toccati.",
   "settings.checkpointsClearEverything": "Svuota tutto",
+
+  // lantern.foundation: Lantern's settings, lamp states and the phone's picker (step A; docs/context/lantern_ui.md).
+  "settings.uiStyle": "Interfaccia",
+  "settings.uiStyle.help": "Classica è l'interfaccia di sempre. Lantern ridisegna la stessa finestra e aggiunge lampade per gli agenti, il Quay per ciò che ti aspetta e la Tide per il tempo. Notte o Giorno segue il tuo tema.",
+  "settings.uiStyle.classic": "Classica",
+  "settings.uiStyle.lantern": "Lantern",
+  "settings.lanternCalm": "Movimento calmo",
+  "settings.lanternCalm.help": "Ferma gli anelli che girano, gli aloni che respirano e i voli di Lantern; le lampade mantengono le loro forme. «Riduci movimento» nelle impostazioni di sistema fa lo stesso.",
+  "settings.searchAlias.uiStyle": "lantern, classica, interfaccia, aspetto, skin, layout",
+  "lantern.state.working": "al lavoro",
+  "lantern.state.asking": "chiede",
+  "lantern.state.done": "finito",
+  "lantern.state.idle": "inattivo",
+  "lantern.state.error": "interrotto",
+  "lantern.state.shell": "in esecuzione",
+  "mobile.uiStyle.title": "Interfaccia",
+  "mobile.uiStyle.hint": "Vale solo per questo telefono — la finestra di {app} mantiene la sua.",
+  "mobile.uiStyle.group": "Interfaccia",
+  "mobile.uiStyle.motionGroup": "Movimento",
+  "mobile.uiStyle.motionFull": "Movimento completo",
+  "mobile.uiStyle.motionCalm": "Movimento calmo",
+  "mobile.uiStyle.motionCalmHint": "Niente anelli che girano né voli. «Riduci movimento» nelle impostazioni del telefono fa lo stesso.",
+
+  // lantern.desktop: the desktop chrome's keys (step B) go below this line.
+  // lantern.desktop end
+
+  // lantern.phone: the phone's Lantern keys (step C) go below this line.
+  // lantern.phone end
 };

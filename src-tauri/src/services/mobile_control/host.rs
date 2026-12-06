@@ -1114,6 +1114,12 @@ async fn status(State(state): State<HostState>, headers: HeaderMap) -> impl Into
         .filter(|scheme| scheme.len() <= 32 && scheme.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
         .unwrap_or("light_lavender")
         .to_string();
+    // The desktop's interface, for a phone that follows it: one of two words,
+    // anything else (unset included) reads as Classic.
+    let ui_style = match settings.as_ref().and_then(|settings| settings.get("ui_style")).and_then(|value| value.as_str()) {
+        Some("lantern") => "lantern",
+        _ => "classic",
+    };
     // From the settings read above, not a second read (`linked`).
     let linked_desktops: Vec<_> = match &settings {
         Some(settings) if !state.web.secure() => super::linked::linked_in(settings, &state.config.origin),
@@ -1130,7 +1136,7 @@ async fn status(State(state): State<HostState>, headers: HeaderMap) -> impl Into
     (
         StatusCode::OK,
         Json(
-            json!({ "desktop_available": desktop_available, "host": state.config.host.display_name, "show_untested_tags": show_untested_tags, "color_scheme": color_scheme, "hidden_sections": hidden_sections(&state, &phone), "ai_off": ai_is_off(&state), "linked_desktops": linked_desktops, "vpn": vpn }),
+            json!({ "desktop_available": desktop_available, "host": state.config.host.display_name, "show_untested_tags": show_untested_tags, "color_scheme": color_scheme, "ui_style": ui_style, "hidden_sections": hidden_sections(&state, &phone), "ai_off": ai_is_off(&state), "linked_desktops": linked_desktops, "vpn": vpn }),
         ),
     )
 }

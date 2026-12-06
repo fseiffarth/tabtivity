@@ -9,6 +9,7 @@ import {
   MIN_UI_ZOOM,
   MAX_UI_ZOOM,
   ZOOM_STEPS,
+  normalizeUiStyle,
 } from "../../stores/settings";
 import { RootMcpSecurity } from "./RootMcpSecurity";
 import { CopilotCompletionCard } from "./CopilotCompletionCard";
@@ -43,7 +44,7 @@ import type {
   UnsyncedReport,
   VmDoctorReport,
 } from "../../types";
-import { THEMES } from "../../types";
+import { THEMES, UI_STYLES } from "../../types";
 import type { LinkOpenTarget } from "../../types/browser";
 import { summarizeScaffoldRepair, type ProjectScaffoldRepair } from "../../lib/projects/scaffold";
 import { providerName } from "../projects/projectTypeTags";
@@ -1355,6 +1356,7 @@ export function SettingsDialog({
 
   const currentTheme = (settings?.color_scheme ?? "light_lavender") as Theme;
   const currentLang = (settings?.language ?? "en") as Language;
+  const uiStyle = normalizeUiStyle(settings?.ui_style);
   // Through the hook, never off `settings`: unset means "not chosen", and only
   // `resolveUse24h` knows that it then follows the OS. Reading the raw key with a
   // `?? false` would show the switch off for a user whose desktop clock is in
@@ -1460,6 +1462,35 @@ export function SettingsDialog({
                 />
               }
             />
+
+            <SettingRow
+              label={<>{t("settings.uiStyle")} <UntestedTag id="lantern.interface" /></>}
+              help={t("settings.uiStyle.help")}
+              control={
+                <div className="seg" role="group" aria-label={t("settings.uiStyle")}>
+                  {UI_STYLES.map((style) => (
+                    <button
+                      key={style}
+                      type="button"
+                      className={uiStyle === style ? "active" : ""}
+                      aria-pressed={uiStyle === style}
+                      onClick={() => void updateSettings({ ui_style: style })}
+                    >
+                      {t(style === "lantern" ? "settings.uiStyle.lantern" : "settings.uiStyle.classic")}
+                    </button>
+                  ))}
+                </div>
+              }
+            />
+
+            {uiStyle === "lantern" && (
+              <ToggleCard
+                label={<>{t("settings.lanternCalm")} <UntestedTag id="lantern.calm" /></>}
+                help={t("settings.lanternCalm.help")}
+                checked={settings?.lantern_calm === true}
+                onChange={(e) => void updateSettings({ lantern_calm: e.target.checked })}
+              />
+            )}
 
             <p className="settings-help">
               {t("settings.desktopPass")}{" "}

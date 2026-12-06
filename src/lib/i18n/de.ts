@@ -13458,4 +13458,32 @@ export const dict: Dict = {
   "settings.checkpointsClearOne": "Alle Checkpoints dieses Ordners löschen? Die Dateien im Ordner bleiben unberührt.",
   "settings.checkpointsClearAll": "Alle Checkpoints aller Ordner löschen? Die Dateien in den Ordnern bleiben unberührt.",
   "settings.checkpointsClearEverything": "Alle leeren",
+
+  // lantern.foundation: Lantern's settings, lamp states and the phone's picker (step A; docs/context/lantern_ui.md).
+  "settings.uiStyle": "Oberfläche",
+  "settings.uiStyle.help": "Klassisch ist die Oberfläche wie bisher. Lantern gestaltet dasselbe Fenster neu und ergänzt Lampen für Agenten, den Quay für alles, was auf dich wartet, und die Tide für die Zeit. Nacht oder Tag folgt deinem Design.",
+  "settings.uiStyle.classic": "Klassisch",
+  "settings.uiStyle.lantern": "Lantern",
+  "settings.lanternCalm": "Ruhige Bewegung",
+  "settings.lanternCalm.help": "Hält die drehenden Ringe, atmenden Lichthöfe und Flüge von Lantern an; die Lampen behalten ihre Formen. „Bewegung reduzieren“ in den Systemeinstellungen wirkt genauso.",
+  "settings.searchAlias.uiStyle": "lantern, klassisch, oberfläche, aussehen, skin, layout",
+  "lantern.state.working": "arbeitet",
+  "lantern.state.asking": "fragt",
+  "lantern.state.done": "fertig",
+  "lantern.state.idle": "untätig",
+  "lantern.state.error": "unterbrochen",
+  "lantern.state.shell": "läuft",
+  "mobile.uiStyle.title": "Oberfläche",
+  "mobile.uiStyle.hint": "Gilt nur für dieses Telefon — das {app}-Fenster behält seine eigene.",
+  "mobile.uiStyle.group": "Oberfläche",
+  "mobile.uiStyle.motionGroup": "Bewegung",
+  "mobile.uiStyle.motionFull": "Volle Bewegung",
+  "mobile.uiStyle.motionCalm": "Ruhige Bewegung",
+  "mobile.uiStyle.motionCalmHint": "Keine drehenden Ringe oder Flüge. „Bewegung reduzieren“ in den Einstellungen des Telefons wirkt genauso.",
+
+  // lantern.desktop: the desktop chrome's keys (step B) go below this line.
+  // lantern.desktop end
+
+  // lantern.phone: the phone's Lantern keys (step C) go below this line.
+  // lantern.phone end
 };

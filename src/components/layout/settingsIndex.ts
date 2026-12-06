@@ -106,6 +106,8 @@ const SEARCH_INDEX: Record<NavEntry, SearchPage> = {
   general: {
     items: [
       { key: "settings.theme", aliases: "settings.searchAlias.theme" },
+      { key: "settings.uiStyle", aliases: "settings.searchAlias.uiStyle" },
+      { key: "settings.lanternCalm" },
       { key: "settings.themeVars" },
       { key: "settings.language", aliases: "settings.searchAlias.language" },
       { key: "settings.showUntestedTags" },

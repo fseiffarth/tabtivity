@@ -1412,6 +1412,17 @@ export const UNTESTED = {
   "agents.cli.amp": { area: "agents", what: "Amp CLI · no verify-cli check recorded (agent_versions VERIFIED): launch, resume, login sharing and its tab untried against the real binary · pill on its + menu row, Manage CLIs card and phone new-tab row" },
   "agents.cli.kimi": { area: "agents", what: "Kimi Code CLI · no verify-cli check recorded (agent_versions VERIFIED): launch, resume, login sharing and its tab untried against the real binary · pill on its + menu row, Manage CLIs card and phone new-tab row" },
   "agents.cli.qoder": { area: "agents", what: "Qoder CLI · no verify-cli check recorded (agent_versions VERIFIED): launch, resume, login sharing and its tab untried against the real binary · pill on its + menu row, Manage CLIs card and phone new-tab row" },
+
+  // lantern.foundation: the toggle and its skin (step A; docs/context/lantern_ui.md).
+  "lantern.interface": { area: "lantern", what: "Settings → General → Interface: Classic / Lantern. Lantern reskins the main window and every popout at once (Night on a dark theme, Day on a light one; a custom accent, corner style or Theme Customizer colour still wins); a restart opens in the same interface without a Classic flash; back to Classic looks exactly as before" },
+  "lantern.calm": { area: "lantern", what: "Settings → General → Calm motion (shown under Lantern): on, no Lantern loop or flight moves in any window; off, they move again unless the system asks for reduced motion or the window paints on the CPU" },
+  "lantern.phone.interface": { area: "lantern", what: "Phone · This device → Interface: Same as desktop / Classic / Lantern, and Full / Calm motion; Same as desktop follows the desktop's Interface setting within a status poll; Lantern reskins every phone screen in Night or Day after the phone's theme" },
+
+  // lantern.desktop: the desktop chrome's rows (step B) go below this line.
+  // lantern.desktop end
+
+  // lantern.phone: the phone's Lantern rows (step C) go below this line.
+  // lantern.phone end
 } as const satisfies Record<string, UntestedEntry>;
 
 // The phone shares this register but renders its tags in several shapes. Its

@@ -13549,4 +13549,32 @@ export const enSource = {
   "settings.checkpointsClearOne": "Delete every checkpoint of this folder? The files in the folder are not touched.",
   "settings.checkpointsClearAll": "Delete every checkpoint of every folder? The files in the folders are not touched.",
   "settings.checkpointsClearEverything": "Clear all",
+
+  // lantern.foundation: Lantern's settings, lamp states and the phone's picker (step A; docs/context/lantern_ui.md).
+  "settings.uiStyle": "Interface",
+  "settings.uiStyle.help": "Classic is the interface as it has always been. Lantern restyles the same window and adds lamps for agents, the Quay for what waits on you and the Tide for time. Night or Day follows your theme.",
+  "settings.uiStyle.classic": "Classic",
+  "settings.uiStyle.lantern": "Lantern",
+  "settings.lanternCalm": "Calm motion",
+  "settings.lanternCalm.help": "Stills Lantern's turning rings, breathing halos and flights; the lamps keep their shapes. Reduced motion in your system settings does the same.",
+  "settings.searchAlias.uiStyle": "lantern, classic, interface, look, skin, layout",
+  "lantern.state.working": "working",
+  "lantern.state.asking": "asking",
+  "lantern.state.done": "done",
+  "lantern.state.idle": "idle",
+  "lantern.state.error": "interrupted",
+  "lantern.state.shell": "running",
+  "mobile.uiStyle.title": "Interface",
+  "mobile.uiStyle.hint": "Kept on this phone — the {app} window keeps its own.",
+  "mobile.uiStyle.group": "Interface",
+  "mobile.uiStyle.motionGroup": "Motion",
+  "mobile.uiStyle.motionFull": "Full motion",
+  "mobile.uiStyle.motionCalm": "Calm motion",
+  "mobile.uiStyle.motionCalmHint": "No turning rings or flights. Reduced motion in the phone's settings does the same.",
+
+  // lantern.desktop: the desktop chrome's keys (step B) go below this line.
+  // lantern.desktop end
+
+  // lantern.phone: the phone's Lantern keys (step C) go below this line.
+  // lantern.phone end
 } as const;

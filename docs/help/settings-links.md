@@ -15,6 +15,8 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 |---|---|---|
 | general | General | tabtivity://settings/general |
 | general | Theme | tabtivity://settings/general/settings.theme |
+| general | Interface | tabtivity://settings/general/settings.uiStyle |
+| general | Calm motion | tabtivity://settings/general/settings.lanternCalm |
 | general | Theme colors | tabtivity://settings/general/settings.themeVars |
 | general | Language | tabtivity://settings/general/settings.language |
 | general | Show untested tags | tabtivity://settings/general/settings.showUntestedTags |

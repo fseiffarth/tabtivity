@@ -16,6 +16,7 @@ import { refreshPush } from "./push";
 import { hasLocalUnlock } from "./localLock";
 import { clearConnectGrace, clearConnectReload, isConnectReload, noteConnectGrace, noteUnlockedLeave, takeConnectGrace, takeConnectReload, takeReloadGrace } from "./reloadGrace";
 import { noteDesktopTheme } from "./theme";
+import { noteDesktopUiStyle } from "./uiStyle";
 import { isUntested, setUntestedTagsVisible } from "../../src/lib/untested";
 import { useT, type TranslationKey } from "../../src/lib/i18n";
 import { Pair, noteOidcOutcome } from "./screens/Pair";
@@ -490,8 +491,9 @@ export function App() {
   }, [auth, tab, projectView, terminal]);
 
   useVisiblePoll(
-    () => getMobileStatus().then(({ show_untested_tags, color_scheme, hidden_sections, host, linked_desktops, vpn }) => {
+    () => getMobileStatus().then(({ show_untested_tags, color_scheme, ui_style, hidden_sections, host, linked_desktops, vpn }) => {
       noteDesktopTheme(color_scheme);
+      noteDesktopUiStyle(ui_style);
       setVpn(vpn === "up" || vpn === "down" ? vpn : null);
       // The switcher's list, kept for a home that is down (`linkedDesktops.ts`).
       noteHomeStatus({ host, linked_desktops });

@@ -13456,4 +13456,32 @@ export const dict: Dict = {
   "settings.checkpointsClearOne": "Supprimer tous les points de contrôle de ce dossier ? Les fichiers du dossier ne sont pas touchés.",
   "settings.checkpointsClearAll": "Supprimer tous les points de contrôle de tous les dossiers ? Les fichiers des dossiers ne sont pas touchés.",
   "settings.checkpointsClearEverything": "Tout vider",
+
+  // lantern.foundation: Lantern's settings, lamp states and the phone's picker (step A; docs/context/lantern_ui.md).
+  "settings.uiStyle": "Interface",
+  "settings.uiStyle.help": "Classique est l'interface de toujours. Lantern redessine la même fenêtre et ajoute des lampes pour les agents, le Quay pour ce qui vous attend et la Tide pour le temps. Nuit ou Jour suit votre thème.",
+  "settings.uiStyle.classic": "Classique",
+  "settings.uiStyle.lantern": "Lantern",
+  "settings.lanternCalm": "Mouvement apaisé",
+  "settings.lanternCalm.help": "Arrête les anneaux qui tournent, les halos qui respirent et les envols de Lantern ; les lampes gardent leurs formes. « Réduire les animations » dans les réglages du système fait de même.",
+  "settings.searchAlias.uiStyle": "lantern, classique, interface, apparence, skin, mise en page",
+  "lantern.state.working": "au travail",
+  "lantern.state.asking": "pose une question",
+  "lantern.state.done": "terminé",
+  "lantern.state.idle": "inactif",
+  "lantern.state.error": "interrompu",
+  "lantern.state.shell": "en cours",
+  "mobile.uiStyle.title": "Interface",
+  "mobile.uiStyle.hint": "Propre à ce téléphone — la fenêtre {app} garde la sienne.",
+  "mobile.uiStyle.group": "Interface",
+  "mobile.uiStyle.motionGroup": "Mouvement",
+  "mobile.uiStyle.motionFull": "Mouvement complet",
+  "mobile.uiStyle.motionCalm": "Mouvement apaisé",
+  "mobile.uiStyle.motionCalmHint": "Pas d'anneaux qui tournent ni d'envols. « Réduire les animations » dans les réglages du téléphone fait de même.",
+
+  // lantern.desktop: the desktop chrome's keys (step B) go below this line.
+  // lantern.desktop end
+
+  // lantern.phone: the phone's Lantern keys (step C) go below this line.
+  // lantern.phone end
 };
