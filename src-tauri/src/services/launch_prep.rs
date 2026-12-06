@@ -1422,8 +1422,16 @@ pub async fn prepare(
 
     // OpenCode 2's launch flags. A remote or container run keeps its line as
     // typed: its binary is the far host's or the image's.
+    // A model the line names moves into the tab's inline config for the full
+    // TUI, over the app's own inline config when the tab has none (which the
+    // tab's then replaces, so it is carried in whole).
     if opts.cmd == "opencode" && !remote_agent_run && !opts.sandbox {
-        crate::services::opencode_session::v2_launch_args(&mut opts.args);
+        let ambient = std::env::var(OPENCODE_INLINE).ok();
+        let mut inline = opts.env.get(OPENCODE_INLINE).cloned();
+        crate::services::opencode_session::v2_launch_args(&mut opts.args, &mut inline, ambient.as_deref(), !assistant);
+        if let Some(config) = inline {
+            opts.env.insert(OPENCODE_INLINE.into(), config);
+        }
     }
 
     // The agent's hooks report its turn state under its tab uid; bind that uid
