@@ -846,6 +846,7 @@ export function App() {
     tabby={setTabby}
     todo={openTodo}
     mail={() => setTab("mail")}
+    calendar={() => openSection("calendar")}
     vpn={vpn}
   />;
   const project = projectView.kind === "project"

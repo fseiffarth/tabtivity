@@ -11,6 +11,8 @@ import { type SeenDone } from "../seenDone";
 import { useT, type TranslationKey } from "../../../src/lib/i18n";
 import { isUntested } from "../../../src/lib/untested";
 import { AgentStatusMark } from "./AgentStatusPill";
+import { QuayDeck } from "./lantern/QuayDeck";
+import { quayCards } from "./lantern/quayOrder";
 
 type Translate = (key: TranslationKey, vars?: Record<string, string | number>) => string;
 
@@ -75,8 +77,13 @@ const CONTINUE_PROMPT = "continue";
  * The agent rows are the Agents view's own list (`getActivity`), polled on its
  * cadence only while this view is mounted and the page is shown.
  */
-export function NeedsYou({ onTabs, alerts, onAlerts, seen, open, todo, mail, showAgents }: {
+export function NeedsYou({ onTabs, onAiOff, alerts, onAlerts, seen, open, todo, mail, showAgents, lantern }: {
   onTabs?: (tabs: ActivityTab[]) => void;
+  /** The desktop's AI switch, as each poll reads it (the lamp bloom's ▶). */
+  onAiOff?: (off: boolean) => void;
+  /** Lantern (`components/lantern/`): the rows are drawn as the Quay deck,
+   * with the same acts; absent in Classic, which draws the list. */
+  lantern?: { calm: boolean; onLamp: (tab: ActivityTab) => void };
   alerts: MobileAlerts | null;
   onAlerts: (alerts: MobileAlerts) => void;
   seen: SeenDone;
@@ -111,6 +118,7 @@ export function NeedsYou({ onTabs, alerts, onAlerts, seen, open, todo, mail, sho
       setTabs(nextTabs);
       onTabs?.(nextTabs);
       setAiOff(body.ai_off === true);
+      onAiOff?.(body.ai_off === true);
       setNow(Date.now());
     })
     // Keep the last answer: the project list's own notice says the link
@@ -243,6 +251,34 @@ export function NeedsYou({ onTabs, alerts, onAlerts, seen, open, todo, mail, sho
     </button>)}
     {isUntested("mobile.home.glance") && <span className="untested">{t("mobile.newTab.untested")}</span>}
   </nav>;
+  if (lantern) {
+    // The same rows and acts, as the Quay deck. The glance bar stays: it is
+    // Home's one door to the Agents view.
+    const continueKey = (tab: ActivityTab) => {
+      const key = `${tab.id}:${since(tab) ?? ""}`;
+      return tab.agent_status === "interrupted" && tab.available && !aiOff && !continued.has(key) ? key : null;
+    };
+    return <>{glance}
+      {error && <p className="mobile-alerts-error" role="alert">{error}</p>}
+      <QuayDeck
+        cards={quayCards(asking, finished, alertItems)}
+        loaded={tabs !== null}
+        now={now}
+        calm={lantern.calm}
+        openTab={(tab) => open(tab.project_id, tab)}
+        continueKey={continueKey}
+        continuing={continuing}
+        onContinue={(tab, key) => void resume(tab, key)}
+        alertOpener={(item) => (item.kind === "mail" ? mail : item.kind === "task" ? () => todo(item.task_id) : undefined)}
+        alertIcon={(item) => ALERT_ICON[item.kind]}
+        alertTime={(item) => relativeAlertTime(item, t)}
+        alertDoneLabel={(item) => t(DONE_LABEL[item.kind])}
+        finishing={finishing}
+        onFinish={(alertId) => void finish(alertId)}
+        onLamp={lantern.onLamp}
+      />
+    </>;
+  }
   if (rows.length === 0 && !error) return glance;
   return <>{glance}<section className="home-needs" aria-labelledby="home-needs-heading">
     <h2 className="home-section-head" id="home-needs-heading">{t("mobile.home.needsYou")}{isUntested("mobile.home.needsYou") && <span className="untested">{t("mobile.newTab.untested")}</span>}</h2>

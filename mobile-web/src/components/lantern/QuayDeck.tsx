@@ -1,0 +1,206 @@
+import { useLayoutEffect, useRef, useState, type ComponentType, type Ref } from "react";
+import type { IconProps } from "../../../../src/components/common/icons/Icon";
+import { useT } from "../../../../src/lib/i18n";
+import { isUntested } from "../../../../src/lib/untested";
+import { lastPrompt } from "../../agentPrompts";
+import type { ActivityTab, MobileAlertItem } from "../../api";
+import { CheckIcon, PlayMark } from "../../glyphs";
+import { since } from "../../needsYouGroups";
+import { ageLabel } from "../../terminal/fileLabels";
+import { LampButton, lampLabel } from "./LampButton";
+import { tabLook } from "./phoneLantern";
+import { deckOrder, pruneLater, sendLater, surfacingKey, type QuayCard } from "./quayOrder";
+
+/** The deck's "Later" order, kept for the page's life: going into a chat and
+ *  back remounts Home, and the cards sent back should still be at the back. */
+let laterMemory: string[] = [];
+
+/** Cards drawn behind the front one, peeking (concept §5.5). */
+const PEEK = 2;
+
+/** The Surfacing landing (concept §4.5 `--ease-dock`), for the Web Animations
+ *  call, which cannot read a custom property. */
+const EASE_DOCK = "cubic-bezier(0.34, 1.36, 0.64, 1)";
+const EASE_OUT = "cubic-bezier(0.22, 1, 0.36, 1)";
+
+/** The mooring lamp a tab id names, if it is on the page (`data-ln-tab`). */
+function mooringLamp(tabId: string): HTMLElement | null {
+  for (const host of document.querySelectorAll<HTMLElement>(".ln-mooring [data-ln-tab]")) {
+    if (host.dataset.lnTab === tabId) return host.querySelector<HTMLElement>(".ln-lamp");
+  }
+  return null;
+}
+
+export interface QuayDeckProps {
+  /** Needs you's cards, front first (`quayCards`). */
+  cards: readonly QuayCard[];
+  /** The activity list has answered once: until then nothing surfaces. */
+  loaded: boolean;
+  now: number;
+  calm: boolean;
+  openTab: (tab: ActivityTab) => void;
+  /** The ▶ for a cut-off tab: the resume key when Needs you offers it. */
+  continueKey: (tab: ActivityTab) => string | null;
+  continuing: string | null;
+  onContinue: (tab: ActivityTab, key: string) => void;
+  /** An alert row's own opener (its card, the mail list), if it has one. */
+  alertOpener: (item: MobileAlertItem) => (() => void) | undefined;
+  alertIcon: (item: MobileAlertItem) => ComponentType<IconProps>;
+  alertTime: (item: MobileAlertItem) => string;
+  alertDoneLabel: (item: MobileAlertItem) => string;
+  finishing: string | null;
+  onFinish: (alertId: string) => void;
+  /** A tap on a card's lamp: the bloom. */
+  onLamp: (tab: ActivityTab) => void;
+}
+
+/**
+ * The Quay deck (plan C2, concept §5.4/§5.5): what waits on the reader as a
+ * deck of cards — the front one whole, two peeking behind it — at the top of
+ * Home in Lantern. Each card answers through Needs you's own acts (open the
+ * tab where the phone answers, ▶ continue a cut-off turn, ✓ an alert);
+ * "Later" sends a card to the back. "Show all" lays the deck out as a list.
+ *
+ * Surfacing (C4): a tab that starts asking flies its lamp from its mooring
+ * into the front card and the card drops in from the top; calm only fades
+ * the card in.
+ */
+export function QuayDeck(props: QuayDeckProps) {
+  const { cards, loaded, now, calm } = props;
+  const t = useT();
+  // Not pruned when read: the first draw comes before the first answer, with
+  // no cards at all. Every push back is pruned, so the list stays small.
+  const [later, setLater] = useState<string[]>(() => laterMemory);
+  const [spread, setSpread] = useState(false);
+  const live = pruneLater(later, cards);
+  const deck = deckOrder(cards, live);
+  const pushBack = (key: string) => {
+    const next = sendLater(live, key);
+    laterMemory = next;
+    setLater(next);
+  };
+  const front = deck[0];
+  const frontKey = front?.key ?? "";
+  const frontKind = front?.kind ?? "";
+  const frontTab = front && front.kind !== "alert" ? front.tab.id : "";
+  const signature = deck.map((card) => card.key).join("\n");
+  const previous = useRef<Set<string> | null>(null);
+  const frontCard = useRef<HTMLElement>(null);
+  const frontLamp = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (!loaded) return;
+    const before = previous.current;
+    previous.current = new Set(signature ? signature.split("\n") : []);
+    if (!surfacingKey(before, frontKind ? { key: frontKey, kind: frontKind } : undefined)) return;
+    const card = frontCard.current;
+    if (calm) {
+      card?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 140, easing: EASE_OUT });
+      return;
+    }
+    card?.animate?.([{ opacity: 0, transform: "translateY(-16px)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: EASE_OUT });
+    const to = frontLamp.current?.querySelector<HTMLElement>(".ln-lamp");
+    const from = mooringLamp(frontTab);
+    if (!to || !from || typeof to.animate !== "function") return;
+    const a = from.getBoundingClientRect();
+    const b = to.getBoundingClientRect();
+    if (!b.width) return;
+    const dx = a.left + a.width / 2 - (b.left + b.width / 2);
+    const dy = a.top + a.height / 2 - (b.top + b.height / 2);
+    to.animate([{ transform: `translate(${dx}px, ${dy}px) scale(${a.width / b.width})` }, { transform: "none" }], { duration: 420, easing: EASE_DOCK });
+  }, [loaded, signature, frontKey, frontKind, frontTab, calm]);
+
+  const count = deck.length;
+  const shown = spread ? deck : deck.slice(0, 1);
+  return <section className="ln-quay" aria-labelledby="ln-quay-heading">
+    <div className="ln-quay-head">
+      <h2 id="ln-quay-heading" aria-label={t("lantern.phone.quay.region")}><span aria-hidden="true">{t("lantern.phone.quay.waiting", { count })}</span></h2>
+      {isUntested("lantern.phone.quay") && <span className="untested">{t("mobile.newTab.untested")}</span>}
+      {count > 1 && <button type="button" className="ln-quay-all" aria-expanded={spread} onClick={() => setSpread((was) => !was)}>{spread ? t("lantern.phone.quay.showDeck") : t("lantern.phone.quay.showAll", { count })}</button>}
+    </div>
+    {count === 0
+      ? <p className="ln-quay-empty">{t("lantern.phone.quay.empty")}</p>
+      : <div className={spread ? "ln-quay-list" : "ln-quay-deck"} data-peek={spread ? undefined : Math.min(PEEK, count - 1)}>
+        {shown.map((card, index) => <QuayCardView
+          key={card.key}
+          card={card}
+          index={index}
+          count={count}
+          now={now}
+          canLater={count > 1}
+          onLater={() => pushBack(card.key)}
+          cardRef={index === 0 ? frontCard : undefined}
+          lampRef={index === 0 ? frontLamp : undefined}
+          deck={props}
+        />)}
+        {!spread && Array.from({ length: Math.min(PEEK, count - 1) }, (_, index) => <span key={`peek-${index}`} className="ln-quay-peek" data-depth={index + 1} aria-hidden="true" />)}
+      </div>}
+  </section>;
+}
+
+function QuayCardView({ card, index, count, now, canLater, onLater, cardRef, lampRef, deck }: {
+  card: QuayCard;
+  index: number;
+  count: number;
+  now: number;
+  canLater: boolean;
+  onLater: () => void;
+  cardRef?: Ref<HTMLElement>;
+  lampRef?: Ref<HTMLButtonElement>;
+  deck: QuayDeckProps;
+}) {
+  const t = useT();
+  const position = t("lantern.phone.quay.position", { index: index + 1, count });
+  const laterButton = canLater && <button type="button" className="ln-quay-later" title={t("lantern.phone.quay.laterTitle")} onClick={onLater}>{t("lantern.phone.quay.later")}</button>;
+  if (card.kind === "alert") {
+    const item = card.alert;
+    const Icon = deck.alertIcon(item);
+    const opener = deck.alertOpener(item);
+    return <article ref={cardRef} className="ln-quay-card" data-kind="alert" data-urgent={card.urgent ? "" : undefined} aria-label={position}>
+      <header className="ln-quay-card-head">
+        <span className="ln-quay-alert-icon" aria-hidden="true"><Icon /></span>
+        <strong className="ln-quay-who">{item.title}</strong>
+        <time>{deck.alertTime(item)}</time>
+      </header>
+      {item.detail && <p className="ln-quay-body">{item.detail}</p>}
+      <div className="ln-quay-actions">
+        {opener && <button type="button" className="primary" onClick={opener}>{t("lantern.phone.quay.open")}</button>}
+        {item.alert_id && <button
+          type="button"
+          className="ln-quay-done"
+          disabled={deck.finishing !== null}
+          aria-label={deck.alertDoneLabel(item)}
+          title={deck.alertDoneLabel(item)}
+          onClick={() => deck.onFinish(item.alert_id as string)}
+        >{deck.finishing === item.alert_id ? "…" : <CheckIcon size="1em" />}</button>}
+        {laterButton}
+      </div>
+    </article>;
+  }
+  const tab = card.tab;
+  const look = tabLook(tab);
+  const label = lampLabel(t, tab, look);
+  const at = since(tab);
+  const asked = lastPrompt(tab);
+  const resumeKey = card.kind === "interrupted" ? deck.continueKey(tab) : null;
+  const state = card.kind === "asking" ? "lantern.phone.quay.asking" : card.kind === "interrupted" ? "lantern.phone.quay.interrupted" : "lantern.phone.quay.finished";
+  return <article ref={cardRef} className="ln-quay-card" data-kind={card.kind} aria-label={position}>
+    <header className="ln-quay-card-head">
+      <LampButton ref={lampRef} look={look} size={20} label={label} onClick={() => deck.onLamp(tab)} />
+      <span className="ln-quay-who"><strong>{tab.label}</strong><span>{tab.project_label}</span></span>
+      {at !== undefined && <time>{ageLabel((now - at) / 1000, t)}</time>}
+    </header>
+    <p className="ln-quay-body">{t(state)}</p>
+    {asked && <p className="ln-quay-asked">{t("lantern.phone.quay.youAsked", { text: asked.text })}</p>}
+    <div className="ln-quay-actions">
+      {card.kind === "asking"
+        ? <button type="button" className="primary" data-steer-row={tab.id} onClick={() => deck.openTab(tab)}>{t("lantern.phone.quay.answer")}</button>
+        : resumeKey
+          ? <>
+            <button type="button" className="primary" disabled={deck.continuing !== null} onClick={() => deck.onContinue(tab, resumeKey)} title={t("tabBar.continueTitle")}><span aria-hidden="true"><PlayMark /></span>{deck.continuing === resumeKey ? "…" : t("tabBar.continue")}</button>
+            <button type="button" data-steer-row={tab.id} onClick={() => deck.openTab(tab)}>{t("lantern.phone.quay.open")}</button>
+          </>
+          : <button type="button" className="primary" data-steer-row={tab.id} onClick={() => deck.openTab(tab)}>{t("lantern.phone.quay.open")}</button>}
+      {laterButton}
+    </div>
+  </article>;
+}
