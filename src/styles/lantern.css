@@ -1,0 +1,87 @@
+/* lantern.css — the desktop's Lantern skin (docs/context/lantern_ui.md).
+   Imported LAST from styles/index.css: it maps the app's own tokens (the ones
+   every rule already reads, themes.css) onto Lantern's raw --ln-* values, so
+   the whole window reskins without a component rule being touched.
+
+   Three rules hold it together:
+   - Everything is scoped under :root[data-ui="lantern"]. A Classic window has
+     no such attribute, so not one declaration here applies to it.
+   - :root[data-ui="lantern"] (0,2,0) outranks every theme block
+     ([data-theme="…"] and :root, 0,1,0), whatever their order.
+   - The user's own appearance overrides — the custom accent, the corner
+     style, the Theme Customizer's token colours — are inline styles on <html>
+     (stores/settings.applyAccent / applyCorners / applyThemeVars), and an
+     inline declaration beats every stylesheet. They keep winning here.
+
+   Night or Day is decided in lantern-tokens.css (imported just before this
+   file); this file only maps. The lamp's own rules are lantern-lamp.css,
+   imported after it. */
+
+:root[data-ui="lantern"] {
+  /* Surfaces: the ground, panels and chrome, the raised floating layer. */
+  --bg-main: var(--ln-ground);
+  --bg-panel: var(--ln-surface-1);
+  --bg-elevated: var(--ln-surface-3);
+  --bg-header: var(--ln-surface-1);
+  --bg-header-solid: var(--ln-surface-1);
+  --bg-subheader: var(--ln-surface-1);
+  --float-fill: var(--ln-surface-3);
+  --top-frame-bg: var(--ln-surface-1);
+  /* The glass pair (fancy_dark, light_lavender) fills its tab bars and docked
+     file column from these: opaque Lantern surfaces instead. Its menus read
+     --float-fill and its top bar --top-frame-bg, both set above. */
+  --glass-panel: var(--ln-surface-1);
+  --glass-subheader: var(--ln-surface-1);
+  --top-frame-wash: transparent;
+  --top-frame-seam: var(--ln-hairline);
+
+  /* Lines and ink. */
+  --border-color: var(--ln-line);
+  --border-subtle: var(--ln-hairline);
+  --text-primary: var(--ln-text-1);
+  --text-secondary: var(--ln-text-2);
+  --text-muted: var(--ln-text-3);
+  --helix-orange: var(--ln-text-1);
+  --logo-color: var(--ln-text-1);
+
+  /* The one accent, "moonlight". Its hover/press and the pill washes are
+     re-derived because the achromatic themes declare them as literals. */
+  --accent: var(--ln-accent);
+  --accent-hover: color-mix(in srgb, var(--accent) 84%, var(--text-primary));
+  --accent-active: color-mix(in srgb, var(--accent) 70%, var(--text-primary));
+  --accent-secondary: var(--ln-shell);
+  --accent-contrast: var(--ln-accent-ink);
+  --pill-active-bg: color-mix(in srgb, var(--accent) 16%, transparent);
+  --pill-active-border: var(--accent);
+  --pill-hover-bg: color-mix(in srgb, var(--accent) 12%, transparent);
+
+  /* State hues (Fixed decision 8: amber asks, red is error/urgent). The
+     agent-status palette resolves through these. */
+  --success: var(--ln-working);
+  --warning: var(--ln-asking);
+  --danger: var(--ln-error);
+  --info: var(--ln-shell);
+  --status-shell-working: var(--ln-shell);
+  --wm-close: var(--ln-error);
+  --wm-minimize: var(--ln-asking);
+  --wm-maximize: var(--ln-working);
+
+  /* Controls. */
+  --control-bg: var(--ln-surface-2);
+  --control-hover-bg: var(--ln-chip);
+  --control-border: var(--ln-line);
+
+  /* Shape and depth: buttons and fields r-sm, menus and cards r-md, dialogs
+     and the palette r-lg; static elevation only. */
+  --radius-sm: var(--ln-r-sm);
+  --radius: var(--ln-r-md);
+  --radius-lg: var(--ln-r-lg);
+  --radius-full: var(--ln-r-full);
+  --shadow-1: var(--ln-e1);
+  --shadow-2: var(--ln-e2);
+  --shadow-3: var(--ln-e3);
+
+  /* Type: the bundled faces only (Fixed decision 7). */
+  --font-sans: var(--ln-font-ui);
+  --font-mono: var(--ln-font-mono);
+}

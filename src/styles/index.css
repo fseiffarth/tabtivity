@@ -27,3 +27,8 @@
 @import "./cockpit.css";
 @import "./tensorboard.css";
 @import "./side-panel-kit.css";
+/* Lantern (docs/context/lantern_ui.md) stays LAST: its token map must outrank
+   every theme block above, and all of it is scoped to [data-ui="lantern"]. */
+@import "./lantern-tokens.css";
+@import "./lantern.css";
+@import "./lantern-lamp.css";

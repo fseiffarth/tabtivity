@@ -1,0 +1,34 @@
+/* The phone's Lantern skin (docs/context/lantern_ui.md). Every colour in
+   style.css is rebuilt from the theme anchors in themes.css (`themeColors.ts`),
+   so Lantern sets those anchors from its own raw tokens and the whole phone
+   follows. Scoped to :root[data-ui="lantern"] (`uiStyle.ts`), so a Classic
+   phone carries none of it.
+
+   The raw --ln-* tokens and the lamp's rules live in src/styles/ and are
+   imported from main.tsx as their own modules, NOT with @import here: an
+   @import is inlined into this file, and the colour rewrite would then turn
+   the tokens' literals into mixes of the very anchors set from them below.
+   Only --m-* anchors are declared here (the rewrite leaves those alone), and
+   no literal colour.
+
+   Tone stops (themes.css): n0 the deepest surface, n1 the cards band, n2 just
+   past borders, n3 muted text, n4 ink. Lantern's ground and its cards sit on
+   n0 and n1 in both paints — Day is paper ground, white cards. Night or Day
+   comes from lantern-tokens.css, after the phone's own theme.
+
+   `html:root` (0,2,1) outranks themes.css's :root[data-theme="…"] blocks
+   (0,2,0) whatever order the bundle puts the two sheets in. */
+html:root[data-ui="lantern"] {
+  --m-n0: var(--ln-ground);
+  --m-n1: var(--ln-surface-2);
+  --m-n2: var(--ln-line);
+  --m-n3: var(--ln-text-3);
+  --m-n4: var(--ln-text-1);
+  --m-accent: var(--ln-accent);
+  --m-red: var(--ln-error);
+  --m-yellow: var(--ln-asking);
+  --m-green: var(--ln-working);
+  --m-blue: var(--ln-shell);
+  --m-on-accent: var(--ln-accent-ink);
+  font-family: var(--ln-font-ui);
+}

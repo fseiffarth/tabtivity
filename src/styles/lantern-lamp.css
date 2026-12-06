@@ -1,0 +1,211 @@
+/* lantern-lamp.css — the one lantern (components/lantern/LanternLamp.tsx;
+   docs/lantern_ui_concept.md §5.1), imported by both builds. Scoped under
+   :root[data-ui="lantern"] like every Lantern rule.
+
+   Performance rules (Fixed decision 10, AGENTS.md): only transform and
+   opacity animate; the glow is the .ln-lamp-halo sibling, a radial gradient
+   whose OPACITY breathes, never a shadow; the marks' outline is a zero-blur
+   ring. Every loop stops under calm — the user's switch ([data-calm]),
+   prefers-reduced-motion, the CPU paint path ([data-software-paint]), Energy
+   Saver / a blurred window ([data-energy-saver="on"]) — and on a lamp marked
+   [data-still] (a hidden pane). Calm keeps the meaning: the ring stays dotted,
+   the halo stays lit at 0.32. */
+
+:root[data-ui="lantern"] .ln-lamp {
+  /* Per-kind colour and wash; the kind rules below set them. */
+  --ln-lamp-c: var(--ln-idle);
+  --ln-lamp-soft: var(--ln-chip);
+  --ln-lamp-ink: var(--ln-text-2);
+  /* What the marks are outlined against: the surface the lamp sits on. A host
+     on another surface sets this. */
+  --ln-lamp-bg: var(--ln-surface-2);
+  --ln-lamp-size: 20px;
+  --ln-lamp-mono: 10px;
+  --ln-lamp-mark: 6px;
+  --ln-lamp-square-r: var(--ln-r-xs);
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: var(--ln-lamp-size);
+  height: var(--ln-lamp-size);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ln-r-full);
+  background: transparent;
+  color: var(--ln-lamp-ink);
+  line-height: 1;
+  vertical-align: middle;
+}
+:root[data-ui="lantern"] button.ln-lamp {
+  cursor: var(--cur-pointer, pointer);
+}
+:root[data-ui="lantern"] button.ln-lamp:active {
+  transform: scale(0.97);
+  transition: transform var(--ln-t-press) var(--ln-ease-out);
+}
+:root[data-ui="lantern"] .ln-lamp[data-shape="square"] {
+  border-radius: var(--ln-lamp-square-r);
+}
+
+:root[data-ui="lantern"] .ln-lamp[data-size="32"] {
+  --ln-lamp-size: 32px;
+  --ln-lamp-mono: 12px;
+  --ln-lamp-square-r: 10px;
+}
+:root[data-ui="lantern"] .ln-lamp[data-size="56"] {
+  --ln-lamp-size: 56px;
+  --ln-lamp-mono: 18px;
+  --ln-lamp-mark: 8px;
+  --ln-lamp-square-r: 16px;
+}
+
+/* ── Kinds ─────────────────────────────────────────────────────────── */
+:root[data-ui="lantern"] .ln-lamp[data-kind="working"],
+:root[data-ui="lantern"] .ln-lamp[data-kind="done"] {
+  --ln-lamp-c: var(--ln-working);
+  --ln-lamp-soft: var(--ln-working-soft);
+  --ln-lamp-ink: var(--ln-working);
+}
+:root[data-ui="lantern"] .ln-lamp[data-kind="asking"] {
+  --ln-lamp-c: var(--ln-asking);
+  --ln-lamp-soft: var(--ln-asking-soft);
+  --ln-lamp-ink: var(--ln-asking-text);
+}
+:root[data-ui="lantern"] .ln-lamp[data-kind="error"] {
+  --ln-lamp-c: var(--ln-error);
+  --ln-lamp-soft: var(--ln-error-soft);
+  --ln-lamp-ink: var(--ln-error);
+}
+:root[data-ui="lantern"] .ln-lamp[data-kind="shell"] {
+  --ln-lamp-c: var(--ln-shell);
+  --ln-lamp-soft: var(--ln-shell-soft);
+  --ln-lamp-ink: var(--ln-shell);
+}
+
+/* ── Halo: 1.6× the lamp, centred; opacity carries it ──────────────── */
+:root[data-ui="lantern"] .ln-lamp-halo {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 160%;
+  height: 160%;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--ln-lamp-c) 0%, transparent 68%);
+  opacity: 0;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+:root[data-ui="lantern"] .ln-lamp[data-kind="working"] .ln-lamp-halo,
+:root[data-ui="lantern"] .ln-lamp[data-kind="shell"] .ln-lamp-halo {
+  opacity: 0.32;
+}
+:root[data-ui="lantern"] .ln-lamp[data-kind="asking"] .ln-lamp-halo {
+  opacity: 0.45;
+}
+
+/* ── Ring ──────────────────────────────────────────────────────────── */
+:root[data-ui="lantern"] .ln-lamp-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke: var(--ln-lamp-c);
+  stroke-linecap: round;
+  transform-origin: 50% 50%;
+}
+:root[data-ui="lantern"] .ln-lamp[data-ring="dotted"] .ln-lamp-ring {
+  stroke-dasharray: 1.5 4;
+}
+
+/* ── Core + monogram ───────────────────────────────────────────────── */
+:root[data-ui="lantern"] .ln-lamp-core {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 62%;
+  height: 62%;
+  border-radius: 50%;
+  background: var(--ln-lamp-soft);
+}
+:root[data-ui="lantern"] .ln-lamp[data-core="square"] .ln-lamp-core,
+:root[data-ui="lantern"] .ln-lamp[data-shape="square"] .ln-lamp-core {
+  border-radius: var(--ln-r-xs);
+}
+/* r-xs would round a 12 px core back into a disc: the shape cue needs less. */
+:root[data-ui="lantern"] .ln-lamp[data-size="20"]:is([data-core="square"], [data-shape="square"]) .ln-lamp-core {
+  border-radius: 3px;
+}
+:root[data-ui="lantern"] .ln-lamp-monogram {
+  font-family: var(--ln-font-mono);
+  font-size: var(--ln-lamp-mono);
+  font-weight: 600;
+  line-height: 1;
+  color: var(--ln-lamp-ink);
+}
+
+/* ── Marks: the flame at 12 o'clock, the unread dot at 2 ───────────── */
+:root[data-ui="lantern"] .ln-lamp-mark {
+  position: absolute;
+  width: var(--ln-lamp-mark);
+  height: var(--ln-lamp-mark);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--ln-lamp-bg);
+  pointer-events: none;
+}
+:root[data-ui="lantern"] .ln-lamp-mark[data-mark="flame"] {
+  top: 0;
+  left: 50%;
+  background: var(--ln-asking);
+  transform: translate(-50%, -50%);
+}
+/* 2 o'clock on the ring: 60° from 12, (sin 60°, -cos 60°) of the radius. */
+:root[data-ui="lantern"] .ln-lamp-mark[data-mark="unread"] {
+  top: 25%;
+  left: 93.3%;
+  background: var(--ln-working);
+  transform: translate(-50%, -50%);
+}
+
+/* ── Loops: the ring turns, the halo breathes ──────────────────────── */
+@keyframes ln-lamp-orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes ln-lamp-breath {
+  from {
+    opacity: 0.18;
+  }
+  to {
+    opacity: 0.42;
+  }
+}
+:root[data-ui="lantern"] .ln-lamp[data-moving][data-shape="round"] .ln-lamp-ring {
+  animation: ln-lamp-orbit var(--ln-t-orbit) linear infinite;
+}
+:root[data-ui="lantern"] .ln-lamp[data-moving] .ln-lamp-halo {
+  animation: ln-lamp-breath calc(var(--ln-t-breath) / 2) var(--ln-ease-in-out) infinite alternate;
+}
+
+/* ── Calm: no loop moves; the ring stays dotted, the halo lit ────────
+   Each selector matches the loop rules' specificity (0,6,0) and comes after
+   them, so it wins. */
+:root[data-ui="lantern"]:is([data-calm], [data-software-paint], [data-energy-saver="on"]) .ln-lamp[data-moving] :is(.ln-lamp-ring, .ln-lamp-halo),
+:root[data-ui="lantern"] .ln-lamp[data-moving][data-still] :is(.ln-lamp-ring, .ln-lamp-halo) {
+  animation: none;
+}
+:root[data-ui="lantern"]:is([data-calm], [data-software-paint], [data-energy-saver="on"]) button.ln-lamp:active {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-ui="lantern"] .ln-lamp[data-moving][data-kind] :is(.ln-lamp-ring, .ln-lamp-halo) {
+    animation: none;
+  }
+  :root[data-ui="lantern"] button.ln-lamp:active {
+    transition: none;
+  }
+}
