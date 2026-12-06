@@ -101,3 +101,35 @@ start Tabtivity yourself:
 8. Turn Tabby's experiment off (Settings → Agents → Tabby switch): the chord
    does nothing (the key reaches whatever is focused), the palette has no row.
 9. In a popout window, Ctrl+Shift+Y does nothing.
+
+## Review
+
+Reviewer pass over `develop..cd4af2e4e`, bugs only; each fix carries a
+regression test that failed before it.
+
+Fixed:
+
+- `cf152710b` — **A stale cached answer launched a chat.** With no chat
+  saved, the view's auto-launch fired on the module cache at once (the
+  warm-up fills it at start), before the mount's own read: a CLI signed out
+  (or Ollama gone) since then got a new chat instead of its card.
+  `useAssistantOptions` now reports `fresh` (this mount's read answered) and
+  the view's launch waits for it; drawing a saved chat still uses the cache.
+  Test: `AssistantView.test.tsx` "launches nothing on a stale cached answer".
+- `c79ed8194` — **Claude's model probe ignored a gate closed during the
+  spawn wait** (up to 30 s): AI or the warm start turned off meanwhile still
+  started the second fenced Claude. The gates are asked again before the
+  probe. Test: `AssistantWarm.test.tsx` "reads no model rows when a gate
+  closed while the spawn was awaited".
+
+Flagged for user (no code changed):
+
+- **Retry race (rare).** A run that ends `"gated"` clears the once-flag, but
+  if the gate closed and reopened while that run was still in flight, the
+  hook's effect already ran (and returned on the flag) before the clear, so
+  no retry happens until another settings change. Cost: no warm start that
+  session; opening Tabby starts the chat as before.
+- **AI off with a cached answer.** A reopen while AI is off now draws the
+  saved chat from the cached options (the refused read sets only `error`)
+  instead of the old "options failed" note. The chat's own start was already
+  ungated by the options before this range; only what the view shows changed.
