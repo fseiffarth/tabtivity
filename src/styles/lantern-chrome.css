@@ -255,7 +255,7 @@
 }
 :root[data-ui="lantern"] .ln-bloom-petal:disabled {
   opacity: 0.45;
-  cursor: default;
+  cursor: var(--cur-default, default);
 }
 :root[data-ui="lantern"] .ln-bloom-petal[data-bloom="answer"]:not(:disabled) {
   border-color: color-mix(in srgb, var(--ln-asking) 55%, transparent);
@@ -365,4 +365,143 @@
 }
 :root[data-ui="lantern"] .ln-beam .command-palette-footer {
   border-top-color: var(--ln-hairline);
+}
+
+/* ── B6 · The Tide: one 36 px strip along the bottom edge. The dots sit on a
+   track between the two count chips; a transparent range input over the
+   track takes the drag and the keys. Nothing here moves on its own. ───── */
+:root[data-ui="lantern"] .ln-tide {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  height: 36px;
+  padding: 0 12px;
+  border-top: 1px solid var(--ln-hairline);
+  background: var(--ln-ground);
+  color: var(--ln-text-2);
+  font-family: var(--ln-font-ui);
+  font-size: var(--text-sm);
+}
+:root[data-ui="lantern"] .ln-tide[data-held] {
+  visibility: hidden;
+}
+:root[data-ui="lantern"] .ln-tide-chip {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: var(--ln-r-full);
+  background: var(--ln-chip);
+  color: var(--ln-text-3);
+  white-space: nowrap;
+}
+:root[data-ui="lantern"] .ln-tide-track {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 120px;
+  height: 24px;
+  border-radius: var(--ln-r-full);
+  background: var(--ln-surface-1);
+}
+:root[data-ui="lantern"] .ln-tide-tick {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  color: var(--ln-text-3);
+  font-family: var(--ln-font-mono);
+  font-size: var(--text-xs);
+  opacity: 0.7;
+  pointer-events: none;
+}
+:root[data-ui="lantern"] .ln-tide-dot {
+  position: absolute;
+  bottom: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--ln-r-full);
+  background: var(--ln-idle);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+:root[data-ui="lantern"] .ln-tide-dot[data-past] {
+  opacity: 0.6;
+}
+:root[data-ui="lantern"] .ln-tide-dot[data-state="working"] {
+  background: var(--ln-working);
+}
+:root[data-ui="lantern"] .ln-tide-dot[data-state="question"] {
+  background: var(--ln-asking);
+}
+:root[data-ui="lantern"] .ln-tide-dot[data-state="interrupted"],
+:root[data-ui="lantern"] .ln-tide-dot[data-overdue] {
+  background: var(--ln-error);
+}
+:root[data-ui="lantern"] .ln-tide-dot:is([data-kind="schedule"], [data-kind="warmup"], [data-kind="chart"]) {
+  background: var(--ln-accent);
+}
+:root[data-ui="lantern"] .ln-tide-dot:is([data-kind="event"], [data-kind="todo"]):not([data-overdue]) {
+  background: var(--ln-shell);
+}
+:root[data-ui="lantern"] .ln-tide-dot[data-kind="milestone"] {
+  border-radius: 2px;
+  transform: translateX(-50%) rotate(45deg);
+}
+:root[data-ui="lantern"] .ln-tide-dot[data-picked] {
+  outline: 2px solid var(--ln-text-1);
+  outline-offset: 1px;
+}
+:root[data-ui="lantern"] .ln-tide-now,
+:root[data-ui="lantern"] .ln-tide-marker {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  border-radius: var(--ln-r-full);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+:root[data-ui="lantern"] .ln-tide-now {
+  background: var(--ln-accent);
+}
+:root[data-ui="lantern"] .ln-tide-marker {
+  background: var(--ln-text-1);
+}
+:root[data-ui="lantern"] .ln-tide-range {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: var(--cur-pointer, pointer);
+}
+:root[data-ui="lantern"] .ln-tide-track:has(.ln-tide-range:focus-visible) {
+  outline: 2px solid var(--ln-accent);
+  outline-offset: 2px;
+}
+:root[data-ui="lantern"] .ln-tide-caption {
+  flex: 0 1 28ch;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--ln-text-1);
+}
+:root[data-ui="lantern"] .ln-tide-btn {
+  flex: none;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--ln-line);
+  border-radius: var(--ln-r-full);
+  background: transparent;
+  color: var(--ln-text-2);
+  font-family: var(--ln-font-ui);
+  font-size: var(--text-sm);
+  cursor: var(--cur-pointer, pointer);
+}
+:root[data-ui="lantern"] .ln-tide-btn:hover:not(:disabled) {
+  background: var(--ln-chip);
+}
+:root[data-ui="lantern"] .ln-tide-btn:disabled {
+  opacity: 0.45;
+  cursor: var(--cur-default, default);
 }

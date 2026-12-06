@@ -13513,6 +13513,22 @@ export const dict: Dict = {
   "lantern.beam.askSends": "Envía la pregunta al chat abierto",
   "lantern.beam.askOpens": "Abre el chat en el panel lateral",
   "lantern.beam.askNoChat": "Aún no hay chat: abre {assistant} para empezar uno",
+  "lantern.tide.title": "Marea: las últimas horas y la noche por delante",
+  "lantern.tide.away": "Mientras no estabas · {count}",
+  "lantern.tide.ahead": "Próximamente · {count}",
+  "lantern.tide.scrub": "Recorrer la Marea",
+  "lantern.tide.caption": "{time} · {kind} · {title}",
+  "lantern.tide.nowCaption": "Ahora · {time}",
+  "lantern.tide.empty": "Nada en la Marea por ahora.",
+  "lantern.tide.go": "Ir",
+  "lantern.tide.now": "Ahora",
+  "lantern.tide.kind.turn": "Turno",
+  "lantern.tide.kind.milestone": "Hito",
+  "lantern.tide.kind.schedule": "Programación",
+  "lantern.tide.kind.warmup": "Calentamiento",
+  "lantern.tide.kind.chart": "Prompt en cola",
+  "lantern.tide.kind.event": "Reunión",
+  "lantern.tide.kind.todo": "Tarea pendiente",
   // lantern.desktop end
 
   // lantern.phone: the phone's Lantern keys (step C) go below this line.

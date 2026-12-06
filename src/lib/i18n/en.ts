@@ -13608,6 +13608,22 @@ export const enSource = {
   "lantern.beam.askSends": "Sends the question to the open chat",
   "lantern.beam.askOpens": "Opens the chat in the side panel",
   "lantern.beam.askNoChat": "No chat yet: opens {assistant} to start one",
+  "lantern.tide.title": "Tide: the last hours and the night ahead",
+  "lantern.tide.away": "While you were away · {count}",
+  "lantern.tide.ahead": "Coming up · {count}",
+  "lantern.tide.scrub": "Scrub through the Tide",
+  "lantern.tide.caption": "{time} · {kind} · {title}",
+  "lantern.tide.nowCaption": "Now · {time}",
+  "lantern.tide.empty": "Nothing on the Tide around now.",
+  "lantern.tide.go": "Go",
+  "lantern.tide.now": "Now",
+  "lantern.tide.kind.turn": "Turn",
+  "lantern.tide.kind.milestone": "Milestone",
+  "lantern.tide.kind.schedule": "Schedule",
+  "lantern.tide.kind.warmup": "Warm-up",
+  "lantern.tide.kind.chart": "Queued prompt",
+  "lantern.tide.kind.event": "Meeting",
+  "lantern.tide.kind.todo": "To-do due",
   // lantern.desktop end
 
   // lantern.phone: the phone's Lantern keys (step C) go below this line.
