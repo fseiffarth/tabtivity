@@ -48,7 +48,11 @@ const BUSY_WINDOW = 24;
  * status row's column (`⬝⬝■■  esc interrupt`) with no sentence stop after it —
  * the row's end in `opencode --mini`, the full TUI's context and key hint
  * further over (`⬝⬝■■ esc interrupt    12.3K (5%)  ctrl+p commands`), and
- * `esc again to interrupt` after one press. A bare "esc to cancel" is a
+ * `esc again to interrupt` after one press. The column form follows the row's
+ * start, a spinner's glyphs (`⬝⬝■■`, `🯦`) or a `·`/`|` column separator, never a
+ * word: an answer that quotes OpenCode's row (`the line reads esc interrupt ·
+ * ctrl+x q 1 pending`) is prose, and read as work it held a finished Claude
+ * turn at "working". A bare "esc to cancel" is a
  * dialog's footer — a question, not work — so the cancel form needs its
  * elapsed time. Copilot CLI's footer row while it works is a cycling glyph,
  * the verb and its own key hint (`◎ Working  esc esc edit prompt`, 1.0.102 to
@@ -58,7 +62,7 @@ const BUSY_WINDOW = 24;
  * spinner glyph (`🯦 esc interrupt · Build · …`), and says `esc stop` where the
  * pane is narrow. */
 const BUSY_HINT =
-  /\((?:[^()]*[·•,]\s*)?esc to interrupt\b[^()]*\)|\(esc to cancel, \d+s\)|(?:^|\s)esc (?:again to |to )?interrupt(?:\s*$|\s{2,}|\s·\s)|^\s*[^\p{L}\p{N}\s]\s+esc (?:again: )?stop(?:\s·\s|\s*$)|^\s*[○◌●◉◎]\s+\S.*?\s+(?:esc esc edit prompt|ctrl\+c interrupt)\b/iu;
+  /\((?:[^()]*[·•,]\s*)?esc to interrupt\b[^()]*\)|\(esc to cancel, \d+s\)|(?:^\s*|(?:^|\s)[^\p{L}\p{N}\s]+\s+)esc (?:again to |to )?interrupt(?:\s*$|\s{2,}|\s·\s)|^\s*[^\p{L}\p{N}\s]\s+esc (?:again: )?stop(?:\s·\s|\s*$)|^\s*[○◌●◉◎]\s+\S.*?\s+(?:esc esc edit prompt|ctrl\+c interrupt)\b/iu;
 
 /** Claude Code's spinner row without the hint: a spinner glyph, the verb with
  * its ellipsis, then the elapsed time in the parentheses — opening them, or
