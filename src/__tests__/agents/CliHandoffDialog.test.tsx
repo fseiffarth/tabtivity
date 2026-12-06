@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  invoke: vi.fn(), add: vi.fn(), close: vi.fn(), aiOff: false,
+  invoke: vi.fn(), add: vi.fn((_scope: string, tab: Omit<TabEntry, "key"> & { initialInput: string }) => ({ ...tab, key: "continued" })), close: vi.fn(), aiOff: false,
   rows: [] as { bin: string; label: string; installed: boolean }[],
   order: undefined as string[] | undefined,
   send: vi.fn(), busy: {} as Record<string, boolean>,
@@ -21,6 +21,7 @@ vi.mock("../../lib/agents/cliHandoff", async (original) => ({ ...(await original
 import { isResumableAgentTab } from "../../stores/tabs/tabKinds";
 import type { TabEntry } from "../../stores/tabs";
 import { CliHandoffDialog } from "../../components/agents/CliHandoffDialog";
+import { useLanternHandoffs } from "../../stores/lanternHandoffs";
 
 const ROWS = [
   { bin: "claude", label: "Claude Code", installed: true },
@@ -80,6 +81,8 @@ it("a new session of the same CLI is told it continues an earlier session of it"
   const added = mocks.add.mock.calls[0][1];
   expect(added.cmd).toBe("claude");
   expect(isResumableAgentTab(added)).toBe(true);
+  // Lantern draws the hand-off as a thread between the two tabs.
+  expect(useLanternHandoffs.getState().handoffs.slice(-1)[0]?.toTab).toBe("project:continued");
   expect(added.initialInput).toContain("an earlier Claude Code session");
   expect(added.initialInput).toContain(FILE);
 });

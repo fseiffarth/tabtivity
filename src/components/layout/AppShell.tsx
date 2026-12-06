@@ -37,6 +37,7 @@ import { livePanelToggleLabel } from "../../lib/shortcuts/shortcutHint";
 import { CenterPanel } from "./CenterPanel";
 import { HeaderBar } from "./HeaderBar";
 import { LanternQuay } from "../lantern/LanternQuay";
+import { LanternThreads } from "../lantern/LanternThreads";
 import { LanternTide } from "../lantern/LanternTide";
 import { SidePanel } from "./SidePanel";
 import { LogoIcon } from "./LogoIcon";
@@ -1477,6 +1478,7 @@ export function AppShell() {
         )}
       </div>
       <LanternTide />
+      <LanternThreads />
       <VpnPasswordPrompt />
       {/* Windows: the once-per-machine "agents run with your full rights"
           acceptance a refused agent spawn asks for; same host rule as above. */}

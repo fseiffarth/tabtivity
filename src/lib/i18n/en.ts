@@ -13624,6 +13624,8 @@ export const enSource = {
   "lantern.tide.kind.chart": "Queued prompt",
   "lantern.tide.kind.event": "Meeting",
   "lantern.tide.kind.todo": "To-do due",
+  "lantern.threads.from": "from {tab}",
+  "lantern.threads.fromTitle": "{tab} messaged this agent in the last ten minutes",
   // lantern.desktop end
 
   // lantern.phone: the phone's Lantern keys (step C) go below this line.

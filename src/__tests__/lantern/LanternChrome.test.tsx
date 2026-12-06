@@ -16,6 +16,9 @@ import { jumpToRow } from "../../components/cockpit/CockpitRoster";
 import { writePtyInput } from "../../lib/terminal/terminalInput";
 import { LanternQuay } from "../../components/lantern/LanternQuay";
 import { alertTideInputs, LanternTide } from "../../components/lantern/LanternTide";
+import { LanternThreads, messageThreads } from "../../components/lantern/LanternThreads";
+import { lastSenderTo } from "../../components/lantern/LanternQuay";
+import { useLanternHandoffs } from "../../stores/lanternHandoffs";
 import { useBoxesStore } from "../../stores/boxes";
 import { useProjectsStore } from "../../stores/projects";
 import type { ProjectEntry } from "../../types";
@@ -61,6 +64,7 @@ describe("Classic renders no Lantern chrome", () => {
         <ProjectLamp scope="p1" name="P1" />
         <LanternQuay />
         <LanternTide />
+        <LanternThreads />
       </>,
     );
     expect(container.innerHTML).toBe("");
@@ -169,6 +173,60 @@ describe("the Tide (B6)", () => {
     expect(caption()).toMatch(/ · Turn · b$/);
     fireEvent.keyDown(range, { key: "Escape" });
     expect(caption()).toMatch(/^Now · /);
+  });
+});
+
+describe("Threads (B7)", () => {
+  const msg = (fromTab: string, toTab: string, agoMs: number) => ({
+    id: `${fromTab}>${toTab}@${agoMs}`,
+    fromTab,
+    toTab,
+    sentAt: new Date(Date.now() - agoMs).toISOString(),
+    text: "",
+    read: false,
+  });
+
+  beforeEach(() => {
+    useLanternHandoffs.setState({ handoffs: [] });
+  });
+
+  it("keys a message's ends by the lamps' pty ids and drops a closed tab", () => {
+    const tabs = [{ ...agent("a"), id: "A" }, { ...agent("b"), id: "B" }];
+    expect(messageThreads("p1", tabs, [msg("A", "B", 0), msg("A", "gone", 0)]).map((m) => [m.fromTab, m.toTab])).toEqual([["p1:a", "p1:b"]]);
+  });
+
+  it("names the newest sender within ten minutes on a Quay card", () => {
+    const messages = [msg("A", "B", 20 * 60_000), msg("C", "B", 60_000), msg("D", "B", 30_000), msg("B", "A", 0)];
+    expect(lastSenderTo(messages, "B", Date.now())?.fromTab).toBe("D");
+    expect(lastSenderTo(messages.slice(0, 1), "B", Date.now())).toBeNull();
+  });
+
+  it("keeps hand-offs in memory, the newest twenty for half an hour", () => {
+    const note = useLanternHandoffs.getState().note;
+    note("p1:a", "p1:a");
+    note("p1:a", "p1:b", 0);
+    note("p1:b", "p1:c", 31 * 60_000);
+    expect(useLanternHandoffs.getState().handoffs).toEqual([{ fromTab: "p1:b", toTab: "p1:c", at: 31 * 60_000 }]);
+  });
+
+  it("draws a dashed hand-off line between two lamps on screen", async () => {
+    setStyle("lantern");
+    useProjectsStore.setState({ projects: [{ id: "p1", name: "Thesis", status: "active", position: 1, local_file: "/p1/project.json" } as ProjectEntry] });
+    useLanternHandoffs.getState().note("p1:a", "p1:b");
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 10, top: 10, width: 20, height: 20 } as DOMRect);
+    try {
+      const { container } = await renderSettled(
+        <>
+          <TabLamp scope="p1" tab={agent("a")} />
+          <TabLamp scope="p1" tab={agent("b")} />
+          <LanternThreads />
+        </>,
+      );
+      expect([...container.querySelectorAll(".ln-thread")].map((g) => g.getAttribute("data-kind"))).toEqual(["handoff"]);
+      expect(container.querySelector(".ln-thread path")?.getAttribute("d")).toMatch(/^M/);
+    } finally {
+      rect.mockRestore();
+    }
   });
 });
 

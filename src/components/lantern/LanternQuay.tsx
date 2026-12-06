@@ -9,7 +9,11 @@ import { useExperimental } from "../../lib/experimental";
 import { useT } from "../../lib/i18n";
 import { lanternLook } from "../../lib/lantern/look";
 import { quayCards, quayCount, quayVisible, type QuayCard, type QuayItem } from "../../lib/lantern/quay";
+import { THREAD_MESSAGE_MS } from "../../lib/lantern/threads";
+import type { TabMessage } from "../../lib/window/tabsMcp";
 import { useSettingsStore } from "../../stores/settings";
+import { useTabMessages } from "../../stores/tabMessages";
+import { useTabsStore } from "../../stores/tabs";
 import { AgentScheduleProposal } from "../agents/AgentScheduleProposal";
 import { formatAgo } from "../cockpit/cockpitFormat";
 import { jumpToRow } from "../cockpit/CockpitRoster";
@@ -176,6 +180,36 @@ function CardLampLit({ row, label }: { row: RosterRow; label: ReturnType<typeof 
   );
 }
 
+/** The tab that messaged this card's agent last, within the Threads window
+ *  (plan B7): a card that came from a message says from whom. */
+export function lastSenderTo(messages: readonly TabMessage[], tabId: string | undefined, now: number): TabMessage | null {
+  if (!tabId) return null;
+  let newest: TabMessage | null = null;
+  for (const message of messages) {
+    if (message.toTab !== tabId || message.fromTab === tabId) continue;
+    const at = Date.parse(message.sentAt);
+    if (!(at >= now - THREAD_MESSAGE_MS && at <= now)) continue;
+    if (!newest || at > Date.parse(newest.sentAt)) newest = message;
+  }
+  return newest;
+}
+
+function FromChip({ row }: { row: RosterRow }) {
+  const t = useT();
+  const scope = row.scope.kind === "project" ? row.scope.id : undefined;
+  const messages = useTabMessages(scope, !!row.tab.id);
+  const tabs = useTabsStore((s) => (scope ? s.tabsByScope[scope] : undefined));
+  const sender = lastSenderTo(messages, row.tab.id, Date.now());
+  if (!sender) return null;
+  const label = tabs?.find((tab) => tab.id === sender.fromTab)?.label ?? t("tabsMcp.closedTab");
+  return (
+    <span className="ln-quay-from" title={t("lantern.threads.fromTitle", { tab: label })}>
+      {t("lantern.threads.from", { tab: label })}
+      <UntestedTag id="lantern.threads" />
+    </span>
+  );
+}
+
 function QuayCardView({ card }: { card: QuayCard<QuayPayload> }) {
   const t = useT();
   const mailClient = useExperimental("mail_client");
@@ -259,6 +293,7 @@ function QuayCardView({ card }: { card: QuayCard<QuayPayload> }) {
         <span className="ln-quay-who" title={who}>
           {who}
         </span>
+        {row && <FromChip row={row} />}
         {card.at !== undefined && <span className="ln-quay-age">{formatAgo(card.at, now)}</span>}
       </header>
       <p className="ln-quay-body" title={typeof body === "string" ? body : undefined}>

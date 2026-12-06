@@ -505,3 +505,43 @@
   opacity: 0.45;
   cursor: var(--cur-default, default);
 }
+
+/* ── B7 · Threads: thin arcs between lamps, drawn over the window but under
+   hints, dialogs and menus, never taking a click. The one dot per fresh
+   message moves by transform (Web Animations) and rests invisible. ────── */
+:root[data-ui="lantern"] .ln-threads {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-hint) - 1);
+  overflow: visible;
+  pointer-events: none;
+}
+:root[data-ui="lantern"] .ln-thread path {
+  fill: none;
+  stroke: var(--ln-accent);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  opacity: 0.55;
+}
+:root[data-ui="lantern"] .ln-thread[data-kind="handoff"] path {
+  stroke-dasharray: 4 4;
+}
+:root[data-ui="lantern"] .ln-thread-dot {
+  fill: var(--ln-accent);
+  opacity: 0;
+}
+:root[data-ui="lantern"] .ln-quay-from {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0 6px;
+  border-radius: var(--ln-r-full);
+  background: var(--ln-accent-soft);
+  color: var(--ln-accent);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

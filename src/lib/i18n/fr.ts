@@ -13531,6 +13531,8 @@ export const dict: Dict = {
   "lantern.tide.kind.chart": "Prompt en file",
   "lantern.tide.kind.event": "Réunion",
   "lantern.tide.kind.todo": "Tâche à rendre",
+  "lantern.threads.from": "de {tab}",
+  "lantern.threads.fromTitle": "{tab} a écrit à cet agent ces dix dernières minutes",
   // lantern.desktop end
 
   // lantern.phone: the phone's Lantern keys (step C) go below this line.
