@@ -592,7 +592,7 @@ stores stay at the top. No `index.ts` barrels.
 | `lib/lantern/{quay,bloom,beam,tideScrub,threadLayout,rollup}.ts` | Lantern's pure desktop models: Quay card order, count and chip action, bloom actions and petal geometry, Beam prefix parsing, Tide scrub steps, ticks, chip targets and pill anchor, thread curves and FLIP maths, a project's rolled-up lamp. Not exported from `index.ts` |
 | `components/lantern/tabLantern.ts` | A tab's Lantern state, CLI and lamp label (`useTabLantern`), shared by the tab, Quay and Beam lamps |
 | `components/lantern/TabLamp.tsx` + `ProjectLamp.tsx` | The lamp on a tab (with the bloom) and on a project pill; `null` in Classic |
-| `components/lantern/LanternQuay.tsx` | The Lantern Quay: one row under the header on its surface; decision chips (lamp, line, age, one `quayPrimary` action) whose line opens the whole card as a popover, count chip → the full rail, "from …" chip; only the count chip when empty; `null` in Classic |
+| `components/lantern/LanternQuay.tsx` | The Lantern Quay: one row under the header on its surface; decision chips (lamp, line, age, one `quayPrimary` action) whose line opens the whole card as a popover, count chip → the full rail, "from …" chip; a chip's ✕ hides it from the band only (`quayHide`, keyed by id + start, held in `QuayBand`), "N hidden" restores; only the count chip when empty; `null` in Classic |
 | `components/lantern/useSurfacing.ts` | Surfacing: the FLIP from a tab's lamp into a new Quay card, plus the card fade; off under calm |
 | `components/lantern/LanternBloom.tsx` | `useLanternBloom`: the four petals (Answer / Open / Stop / Continue in…) or the calm/keyboard menu on a lamp |
 | `components/lantern/beamAsk.ts` | The Beam's `?`: open the assistant and send to its chat |

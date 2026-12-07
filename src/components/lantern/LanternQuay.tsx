@@ -8,7 +8,17 @@ import type { RosterRow } from "../../lib/cockpit/roster";
 import { useExperimental } from "../../lib/experimental";
 import { useT } from "../../lib/i18n";
 import { lanternLook } from "../../lib/lantern/look";
-import { quayCards, quayCount, quayPrimary, quayVisible, type QuayCard, type QuayItem } from "../../lib/lantern/quay";
+import {
+  quayCards,
+  quayCount,
+  quayHide,
+  quayHideKey,
+  quayPrimary,
+  quayUnhidden,
+  quayVisible,
+  type QuayCard,
+  type QuayItem,
+} from "../../lib/lantern/quay";
 import { THREAD_MESSAGE_MS } from "../../lib/lantern/threads";
 import type { TabMessage } from "../../lib/window/tabsMcp";
 import { useSettingsStore } from "../../stores/settings";
@@ -20,7 +30,7 @@ import { jumpToRow } from "../cockpit/CockpitRoster";
 import { RootRailPopover } from "../cockpit/RootRail";
 import { useCockpitScopes, useDecisionsFor, useScheduleProposals } from "../cockpit/useCockpitData";
 import { ContextMenuPortal } from "../common/ContextMenuPortal";
-import { WarningIcon } from "../common/icons/Icon";
+import { CloseIcon, WarningIcon } from "../common/icons/Icon";
 import { UntestedTag } from "../common/UntestedTag";
 import { openAlertTarget } from "../header/AlertsMenu";
 import { TabContinueButton } from "../tabs/TabLocalityBadges";
@@ -45,6 +55,11 @@ import { useSurfacing } from "./useSurfacing";
  * it keeps only the count chip: the rail has no other way in from a project
  * (the header's bell lists alerts only). Main window only, and held while the
  * window is hidden. Nothing in Classic.
+ *
+ * A chip's ✕ hides that card from the band only (`quayHide`): it still counts
+ * and stays in the full rail, comes back when it starts waiting again (a new
+ * question, turn or finish), and "N hidden" brings every hidden one back.
+ * Remembered for this window's life, not across restarts.
  */
 export function LanternQuay() {
   if (useUiStyle() !== "lantern") return null;
@@ -90,6 +105,8 @@ export function quayFromDecisions(decisions: Decisions): QuayCard<QuayPayload>[]
 function QuayBand() {
   const visible = useDocumentVisible();
   const [all, setAll] = useState<{ x: number; y: number } | null>(null);
+  // Held here, not in the chips: those unmount while the window is hidden.
+  const [hidden, setHidden] = useState<string[]>([]);
   const countRef = useRef<HTMLButtonElement>(null);
   if (!visible) return <section className="ln-quay" data-held="" aria-hidden="true" />;
   const toggleAll = () => {
@@ -99,7 +116,13 @@ function QuayBand() {
   };
   return (
     <>
-      <QuayChips countRef={countRef} onOpenAll={toggleAll} />
+      <QuayChips
+        countRef={countRef}
+        onOpenAll={toggleAll}
+        hidden={hidden}
+        onHide={(key) => setHidden((list) => quayHide(list, key))}
+        onShowHidden={() => setHidden([])}
+      />
       {all && <RootRailPopover anchor={{ ...all, group: null }} onClose={() => setAll(null)} />}
     </>
   );
@@ -108,7 +131,19 @@ function QuayBand() {
 /** The chip whose whole card is open, and where its popover hangs. */
 type OpenCard = { id: string; x: number; y: number };
 
-function QuayChips({ countRef, onOpenAll }: { countRef: RefObject<HTMLButtonElement>; onOpenAll: () => void }) {
+function QuayChips({
+  countRef,
+  onOpenAll,
+  hidden,
+  onHide,
+  onShowHidden,
+}: {
+  countRef: RefObject<HTMLButtonElement>;
+  onOpenAll: () => void;
+  hidden: readonly string[];
+  onHide: (key: string) => void;
+  onShowHidden: () => void;
+}) {
   const t = useT();
   const scopes = useCockpitScopes();
   const schedules = useScheduleProposals(scopes);
@@ -116,7 +151,8 @@ function QuayChips({ countRef, onOpenAll }: { countRef: RefObject<HTMLButtonElem
   const { decisions } = useDecisionsFor(scopes, extras);
   const cards = useMemo(() => quayFromDecisions(decisions), [decisions]);
   const count = quayCount(cards);
-  const { shown, more } = quayVisible(cards);
+  const unhidden = useMemo(() => quayUnhidden(cards, hidden), [cards, hidden]);
+  const { shown, more } = quayVisible(unhidden.cards);
   const bandRef = useRef<HTMLElement>(null);
   useSurfacing(bandRef, shown);
   const [open, setOpen] = useState<OpenCard | null>(null);
@@ -144,15 +180,30 @@ function QuayChips({ countRef, onOpenAll }: { countRef: RefObject<HTMLButtonElem
         <UntestedTag id="lantern.quay" />
         <UntestedTag id="lantern.lamps" />
         <UntestedTag id="lantern.surfacing" />
+        {!empty && <UntestedTag id="lantern.quayHide" />}
       </div>
       {!empty && (
         <div className="ln-quay-row" role="list">
           {shown.map((card) => (
-            <QuayChip key={card.id} card={card} open={open?.id === card.id} onToggle={(anchor) => toggleCard(card.id, anchor)} />
+            <QuayChip
+              key={card.id}
+              card={card}
+              open={open?.id === card.id}
+              onToggle={(anchor) => toggleCard(card.id, anchor)}
+              onHide={() => {
+                if (open?.id === card.id) setOpen(null);
+                onHide(quayHideKey(card));
+              }}
+            />
           ))}
           {more > 0 && (
             <button type="button" className="ln-quay-more" onClick={onOpenAll}>
               {t("lantern.quay.more", { count: more })}
+            </button>
+          )}
+          {unhidden.hidden > 0 && (
+            <button type="button" className="ln-quay-more" title={t("lantern.quay.showHiddenTitle")} onClick={onShowHidden}>
+              {t("lantern.quay.hiddenCount", { count: unhidden.hidden })}
             </button>
           )}
         </div>
@@ -289,7 +340,17 @@ function useAlertOpenable(alert: AlertItem | undefined): boolean {
  * alert by its own title), the age and one action (`quayPrimary`). The line
  * opens the whole card (`QuayCardView`) as a popover under the chip.
  */
-function QuayChip({ card, open, onToggle }: { card: QuayCard<QuayPayload>; open: boolean; onToggle: (anchor: HTMLElement) => void }) {
+function QuayChip({
+  card,
+  open,
+  onToggle,
+  onHide,
+}: {
+  card: QuayCard<QuayPayload>;
+  open: boolean;
+  onToggle: (anchor: HTMLElement) => void;
+  onHide: () => void;
+}) {
   const t = useT();
   const payload = card.item;
   const row = rowOf(payload);
@@ -349,6 +410,9 @@ function QuayChip({ card, open, onToggle }: { card: QuayCard<QuayPayload>; open:
       {row && <FromChip row={row} />}
       {card.at !== undefined && <span className="ln-quay-age">{formatAgo(card.at, Date.now())}</span>}
       {action}
+      <button type="button" className="ln-quay-hide" title={t("lantern.quay.hide")} aria-label={t("lantern.quay.hide")} onClick={onHide}>
+        <CloseIcon size={12} />
+      </button>
     </article>
   );
 }

@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { beamInput, beamScopes, parseBeam } from "../../lib/lantern/beam";
 import { BLOOM_ORDER, bloomActions, bloomMoved, isBloomKey, petalOffset } from "../../lib/lantern/bloom";
-import { newlySurfaced, quayCards, quayCount, quayPrimary, quayVisible } from "../../lib/lantern/quay";
+import { newlySurfaced, quayCards, quayCount, quayHide, quayHideKey, quayPrimary, quayUnhidden, quayVisible } from "../../lib/lantern/quay";
 import { rollupLantern } from "../../lib/lantern/rollup";
 import { centreOf, flipFrom, pointsAlong, threadCurve, visibleBox } from "../../lib/lantern/threadLayout";
 import { tideChipTarget, tideCounts, tideHourTicks, tidePercent, tidePillAnchor, tideStep } from "../../lib/lantern/tideScrub";
@@ -63,6 +63,20 @@ describe("the Quay", () => {
   it("shows the first five and counts the rest for +N more", () => {
     expect(quayVisible([1, 2, 3, 4, 5, 6, 7])).toEqual({ shown: [1, 2, 3, 4, 5], more: 2 });
     expect(quayVisible([1, 2])).toEqual({ shown: [1, 2], more: 0 });
+  });
+
+  it("hides a card until it starts waiting again", () => {
+    const hidden = quayHide([], quayHideKey(item("unseen:p", 10)));
+    expect(quayUnhidden([item("unseen:p", 10), item("asking:q", 5)], hidden)).toEqual({ cards: [item("asking:q", 5)], hidden: 1 });
+    // The same tab finishing again later is a new card.
+    expect(quayUnhidden([item("unseen:p", 20)], hidden)).toEqual({ cards: [item("unseen:p", 20)], hidden: 0 });
+    // A card with no time is hidden by its id alone.
+    expect(quayUnhidden([item("alert:x")], quayHide([], quayHideKey(item("alert:x"))))).toEqual({ cards: [], hidden: 1 });
+  });
+
+  it("keeps the hidden keys deduplicated and capped", () => {
+    expect(quayHide(["a", "b"], "a")).toEqual(["b", "a"]);
+    expect(quayHide(["a", "b", "c"], "d", 3)).toEqual(["b", "c", "d"]);
   });
 
   it("gives each chip one action, falling back to its whole card", () => {

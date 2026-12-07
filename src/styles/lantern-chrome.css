@@ -150,6 +150,25 @@
 :root[data-ui="lantern"] .ln-quay-card[data-chip]:has(:is(.settings-btn, .tab-continue)) .ln-quay-age {
   margin-right: 0;
 }
+/* The chip's ✕: hides the card from the band (it stays in the full rail). */
+:root[data-ui="lantern"] .ln-quay-hide {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ln-r-full);
+  background: transparent;
+  color: var(--ln-text-3);
+  cursor: var(--cur-pointer, pointer);
+}
+:root[data-ui="lantern"] .ln-quay-hide:hover,
+:root[data-ui="lantern"] .ln-quay-hide:focus-visible {
+  background: var(--ln-chip);
+  color: var(--ln-text-1);
+}
 :root[data-ui="lantern"] .ln-quay-card-head {
   display: flex;
   align-items: center;

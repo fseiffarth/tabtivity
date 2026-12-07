@@ -127,3 +127,29 @@ export function newlySurfaced(previous: ReadonlySet<string> | null, cards: reado
   if (!previous) return [];
   return cards.filter((card) => !previous.has(card.id)).map((card) => card.id);
 }
+
+/** What the band remembers of a card the user hid: its id and when it began
+ *  waiting, so the same tab asking or finishing again comes back. */
+export function quayHideKey(card: Pick<QuayItem<unknown>, "id" | "at">): string {
+  return `${card.id}@${card.at !== undefined && Number.isFinite(card.at) ? card.at : ""}`;
+}
+
+/** How many hidden keys the band keeps (oldest dropped first). */
+export const QUAY_HIDDEN_CAP = 200;
+
+/** The hidden keys with one more, deduplicated and capped. */
+export function quayHide(hidden: readonly string[], key: string, cap = QUAY_HIDDEN_CAP): string[] {
+  const next = [...hidden.filter((k) => k !== key), key];
+  return next.length > cap ? next.slice(next.length - cap) : next;
+}
+
+/** The cards still on the band, and how many present cards are hidden. */
+export function quayUnhidden<T extends Pick<QuayItem<unknown>, "id" | "at">>(
+  cards: readonly T[],
+  hidden: readonly string[],
+): { cards: T[]; hidden: number } {
+  if (hidden.length === 0) return { cards: [...cards], hidden: 0 };
+  const set = new Set(hidden);
+  const kept = cards.filter((card) => !set.has(quayHideKey(card)));
+  return { cards: kept, hidden: cards.length - kept.length };
+}
