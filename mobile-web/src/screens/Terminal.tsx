@@ -2934,8 +2934,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   };
   const worktreeCaption = tab.kind !== "agent" && tab.worktree ? [t("terminal.reader.worktree", { name: tab.worktree.label })] : [];
   return <main className={`terminal-screen ${tab.kind}-tab`} data-view={view} data-rail={railAt} data-overview={paneAt} style={viewportHeight ? { height: viewportHeight } : undefined}><header><button className="back" onClick={back} aria-label={t("common.back")} title={t("common.back")}><ChevronLeftIcon size="1em" /></button>{lantern && (headerActions.length > 0
-        ? <LampButton className="ln-chat-lamp" look={headerLook} size={56} label={headerLampLabel} onClick={() => setHeaderBloom(true)} />
-        : <span className="ln-chat-lamp"><LanternLamp look={headerLook} size={56} label={headerLampLabel} /></span>)}
+        ? <LampButton className="ln-chat-lamp" look={headerLook} size={32} label={headerLampLabel} onClick={() => setHeaderBloom(true)} />
+        : <span className="ln-chat-lamp"><LanternLamp look={headerLook} size={32} label={headerLampLabel} /></span>)}
       {lantern && isUntested("lantern.phone.chatHeader") && <span className="untested ln-chat-untested">{t("mobile.newTab.untested")}</span>}
       {bare && projectOfTab
         // Tabby's one chat: its CLI is the title, a dropdown, with Relaunch.
