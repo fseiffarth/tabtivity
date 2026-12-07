@@ -13508,6 +13508,7 @@ export const dict: Dict = {
   "lantern.quay.finishedBody": "Fertig, noch nicht angesehen.",
   "lantern.quay.answer": "Antworten",
   "lantern.quay.open": "Öffnen",
+  "lantern.quay.review": "Ansehen",
   "lantern.bloom.answer": "Antworten",
   "lantern.bloom.open": "Öffnen",
   "lantern.bloom.stop": "Anhalten",

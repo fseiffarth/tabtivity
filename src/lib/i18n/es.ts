@@ -13504,6 +13504,7 @@ export const dict: Dict = {
   "lantern.quay.finishedBody": "Terminado, aún sin ver.",
   "lantern.quay.answer": "Responder",
   "lantern.quay.open": "Abrir",
+  "lantern.quay.review": "Revisar",
   "lantern.bloom.answer": "Responder",
   "lantern.bloom.open": "Abrir",
   "lantern.bloom.stop": "Detener",

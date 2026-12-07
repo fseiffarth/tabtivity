@@ -20,25 +20,35 @@
   margin-right: 4px;
 }
 
-/* ── B2 · The Quay band ───────────────────────────────────────────── */
+/* ── B2 · The Quay band: one row on the header's own surface. The header
+   gives up its seam while the band is shown and the band draws it, so the
+   pair reads as one bar. Each item is a chip (ring, wash and lamp per kind,
+   one line, the age, one action); its line opens the whole card as a popover
+   (.ln-quay-pop, the shared menu frame). With nothing waiting only the count
+   chip stays, the rail's way in. ──────────────────────────────────── */
+:root[data-ui="lantern"] .app-header:not(.is-autohide):has(+ .ln-quay:not([data-held])) {
+  box-shadow: none;
+}
 :root[data-ui="lantern"] .ln-quay {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   flex: 0 0 auto;
-  min-height: 40px;
-  padding: 6px 12px;
-  background: var(--ln-ground);
-  border-bottom: 1px solid var(--ln-hairline);
+  min-height: 30px;
+  padding: 2px 12px;
+  background: var(--top-frame-bg);
+  border-bottom: 1px solid var(--top-frame-seam);
   color: var(--ln-text-2);
   font-family: var(--ln-font-ui);
 }
+:root[data-ui="lantern"] .ln-quay[data-empty] {
+  min-height: 24px;
+  padding-block: 1px;
+}
 :root[data-ui="lantern"] .ln-quay[data-held] {
+  min-height: 0;
   padding: 0;
   border-bottom: 0;
-}
-:root[data-ui="lantern"] .ln-quay:not([data-empty]):not([data-held]) {
-  min-height: 92px;
 }
 :root[data-ui="lantern"] .ln-quay-head {
   display: flex;
@@ -47,35 +57,36 @@
   flex: 0 0 auto;
 }
 :root[data-ui="lantern"] .ln-quay-count {
-  padding: 2px 8px;
+  height: 22px;
+  padding: 0 10px;
   border: 0;
-  border-radius: var(--ln-r-sm);
-  background: transparent;
+  border-radius: var(--ln-r-full);
+  background: var(--ln-chip);
   color: var(--ln-text-1);
-  font-family: var(--ln-font-display);
-  font-size: var(--text-lg);
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  font-family: var(--ln-font-ui);
+  font-size: var(--text-md);
+  font-weight: 600;
+  white-space: nowrap;
   cursor: var(--cur-pointer, pointer);
 }
 :root[data-ui="lantern"] .ln-quay[data-empty] .ln-quay-count {
+  height: 20px;
+  background: transparent;
   color: var(--ln-text-3);
-  font-family: var(--ln-font-ui);
-  font-size: var(--text-md);
+  font-size: var(--text-sm);
   font-weight: 500;
-  letter-spacing: 0;
 }
 :root[data-ui="lantern"] .ln-quay-count:hover {
-  background: var(--ln-chip);
+  background: var(--ln-surface-2);
 }
 :root[data-ui="lantern"] .ln-quay-row {
   display: flex;
-  align-items: stretch;
-  gap: 12px;
+  align-items: center;
+  gap: 8px;
   flex: 1 1 auto;
   min-width: 0;
   overflow-x: auto;
-  padding: 2px 0;
+  scrollbar-width: none;
 }
 :root[data-ui="lantern"] .ln-quay-card {
   --ln-card-ring: var(--ln-line);
@@ -84,13 +95,11 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  flex: 0 0 280px;
-  min-height: 76px;
+  min-width: 0;
   padding: 8px 10px;
   border: 1px solid var(--ln-card-ring);
   border-radius: var(--ln-r-md);
   background: var(--ln-surface-2);
-  box-shadow: var(--ln-e2);
 }
 :root[data-ui="lantern"] .ln-quay-card:is([data-kind="question"], [data-kind="approval"], [data-kind="markup"]) {
   --ln-card-ring: color-mix(in srgb, var(--ln-asking) 55%, transparent);
@@ -102,6 +111,44 @@
 }
 :root[data-ui="lantern"] .ln-quay-card[data-kind="finished"] {
   --ln-card-ring: color-mix(in srgb, var(--ln-working) 45%, transparent);
+}
+/* The chip: the card's ring and wash on one 26 px line. */
+:root[data-ui="lantern"] .ln-quay-card[data-chip] {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  max-width: 360px;
+  height: 26px;
+  padding: 0 2px 0 3px;
+  border-radius: var(--ln-r-full);
+  background: linear-gradient(var(--ln-card-wash), var(--ln-card-wash)), var(--ln-surface-2);
+}
+:root[data-ui="lantern"] .ln-quay-card[data-chip] .ln-quay-who {
+  flex: 0 1 auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  cursor: var(--cur-pointer, pointer);
+}
+:root[data-ui="lantern"] .ln-quay-card[data-chip] .ln-quay-who:hover {
+  text-decoration: underline;
+}
+:root[data-ui="lantern"] .ln-quay-card[data-chip] :is(.settings-btn, .tab-continue) {
+  flex: 0 0 auto;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--ln-r-full);
+  line-height: 1;
+  white-space: nowrap;
+}
+:root[data-ui="lantern"] .ln-quay-card[data-chip] .ln-quay-age {
+  margin-right: 4px;
+}
+:root[data-ui="lantern"] .ln-quay-card[data-chip]:has(:is(.settings-btn, .tab-continue)) .ln-quay-age {
+  margin-right: 0;
 }
 :root[data-ui="lantern"] .ln-quay-card-head {
   display: flex;
@@ -127,9 +174,11 @@
   flex: 0 0 auto;
   color: var(--ln-text-3);
   font-size: var(--text-sm);
+  white-space: nowrap;
 }
 :root[data-ui="lantern"] .ln-quay-mark {
   display: inline-grid;
+  flex: 0 0 auto;
   place-items: center;
   width: 20px;
   height: 20px;
@@ -143,7 +192,7 @@
   font-size: var(--text-base);
   line-height: 1.45;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 6;
 }
 :root[data-ui="lantern"] .ln-quay-actions {
   display: flex;
@@ -153,16 +202,24 @@
   margin-top: auto;
 }
 :root[data-ui="lantern"] .ln-quay-more {
-  align-self: center;
   flex: 0 0 auto;
-  height: 24px;
+  height: 22px;
   padding: 0 10px;
   border: 0;
   border-radius: var(--ln-r-full);
   background: var(--ln-chip);
   color: var(--ln-text-2);
   font-size: var(--text-md);
+  white-space: nowrap;
   cursor: var(--cur-pointer, pointer);
+}
+/* A chip's whole card: one of the shared menu surfaces (the portal owns
+   position, layering and the frame); the card fills it. Portaled to <body>,
+   so its ink is set here. */
+:root[data-ui="lantern"] .ln-quay-pop {
+  width: min(360px, calc(100vw - 16px));
+  padding: 4px;
+  color: var(--ln-text-1);
 }
 
 /* ── B3 · Surfacing: a new card fades in (the lamp's flight is a Web

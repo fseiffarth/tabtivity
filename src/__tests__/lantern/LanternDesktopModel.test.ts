@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { beamInput, beamScopes, parseBeam } from "../../lib/lantern/beam";
 import { BLOOM_ORDER, bloomActions, bloomMoved, isBloomKey, petalOffset } from "../../lib/lantern/bloom";
-import { newlySurfaced, quayCards, quayCount, quayVisible } from "../../lib/lantern/quay";
+import { newlySurfaced, quayCards, quayCount, quayPrimary, quayVisible } from "../../lib/lantern/quay";
 import { rollupLantern } from "../../lib/lantern/rollup";
 import { centreOf, flipFrom, pointsAlong, threadCurve, visibleBox } from "../../lib/lantern/threadLayout";
 import { tideChipTarget, tideCounts, tideHourTicks, tidePercent, tidePillAnchor, tideStep } from "../../lib/lantern/tideScrub";
@@ -63,6 +63,20 @@ describe("the Quay", () => {
   it("shows the first five and counts the rest for +N more", () => {
     expect(quayVisible([1, 2, 3, 4, 5, 6, 7])).toEqual({ shown: [1, 2, 3, 4, 5], more: 2 });
     expect(quayVisible([1, 2])).toEqual({ shown: [1, 2], more: 0 });
+  });
+
+  it("gives each chip one action, falling back to its whole card", () => {
+    expect(quayPrimary("asking", { tab: true })).toBe("answer");
+    expect(quayPrimary("agentAsks", { tab: true })).toBe("answer");
+    expect(quayPrimary("interrupted", { tab: true, continuable: true })).toBe("continue");
+    expect(quayPrimary("interrupted", { tab: true })).toBe("open");
+    expect(quayPrimary("schedule", { tab: true })).toBe("review");
+    expect(quayPrimary("push", { tab: false })).toBe("review");
+    expect(quayPrimary("markup", { tab: false })).toBe("review");
+    expect(quayPrimary("unseen", { tab: true })).toBe("open");
+    expect(quayPrimary("unseen", { tab: false })).toBeNull();
+    expect(quayPrimary("alerts", { tab: false, openable: true })).toBe("open");
+    expect(quayPrimary("alerts", { tab: false, openable: false })).toBeNull();
   });
 
   it("surfaces only cards that arrived after the first reading", () => {

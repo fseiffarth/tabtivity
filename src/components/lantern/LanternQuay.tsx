@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 
 import { useUiStyle } from "../../hooks/useUiStyle";
 import type { AlertItem } from "../../lib/alerts";
@@ -8,7 +8,7 @@ import type { RosterRow } from "../../lib/cockpit/roster";
 import { useExperimental } from "../../lib/experimental";
 import { useT } from "../../lib/i18n";
 import { lanternLook } from "../../lib/lantern/look";
-import { quayCards, quayCount, quayVisible, type QuayCard, type QuayItem } from "../../lib/lantern/quay";
+import { quayCards, quayCount, quayPrimary, quayVisible, type QuayCard, type QuayItem } from "../../lib/lantern/quay";
 import { THREAD_MESSAGE_MS } from "../../lib/lantern/threads";
 import type { TabMessage } from "../../lib/window/tabsMcp";
 import { useSettingsStore } from "../../stores/settings";
@@ -19,6 +19,7 @@ import { formatAgo } from "../cockpit/cockpitFormat";
 import { jumpToRow } from "../cockpit/CockpitRoster";
 import { RootRailPopover } from "../cockpit/RootRail";
 import { useCockpitScopes, useDecisionsFor, useScheduleProposals } from "../cockpit/useCockpitData";
+import { ContextMenuPortal } from "../common/ContextMenuPortal";
 import { WarningIcon } from "../common/icons/Icon";
 import { UntestedTag } from "../common/UntestedTag";
 import { openAlertTarget } from "../header/AlertsMenu";
@@ -30,17 +31,20 @@ import { useDocumentVisible } from "./useDocumentVisible";
 import { useSurfacing } from "./useSurfacing";
 
 /**
- * The Quay (plan B2, concept §5.4–5.5): a band under the header with
- * everything that waits on the user as cards — the cockpit's Needs-you groups
- * (`useDecisionsFor`), each card acting through the same actions the
+ * The Quay (plan B2, concept §5.4–5.5): one row under the header, on the
+ * header's own surface, with everything that waits on the user — the
+ * cockpit's Needs-you groups (`useDecisionsFor`) — as chips. A chip keeps its
+ * card's ring, wash and lamp and carries one action (`quayPrimary`); its line
+ * opens the whole card as a popover, which acts through the same actions the
  * CockpitRail's rows use (the tab, Dismiss, ▶ Continue, the schedule
  * proposal's own card, the alert's own surface). The count chip opens the
  * full rail (`RootRailPopover`, which also loads push requests and markup
  * asks: those need a backend read, so the always-on band leaves them to it).
  *
- * Reads the live stores only (no clock, no backend read). Folds to one quiet
- * line while nothing waits. Main window only, and held while the window is
- * hidden. Nothing in Classic.
+ * Reads the live stores only (no clock, no backend read). While nothing waits
+ * it keeps only the count chip: the rail has no other way in from a project
+ * (the header's bell lists alerts only). Main window only, and held while the
+ * window is hidden. Nothing in Classic.
  */
 export function LanternQuay() {
   if (useUiStyle() !== "lantern") return null;
@@ -95,13 +99,16 @@ function QuayBand() {
   };
   return (
     <>
-      <QuayCards countRef={countRef} onOpenAll={toggleAll} />
+      <QuayChips countRef={countRef} onOpenAll={toggleAll} />
       {all && <RootRailPopover anchor={{ ...all, group: null }} onClose={() => setAll(null)} />}
     </>
   );
 }
 
-function QuayCards({ countRef, onOpenAll }: { countRef: RefObject<HTMLButtonElement>; onOpenAll: () => void }) {
+/** The chip whose whole card is open, and where its popover hangs. */
+type OpenCard = { id: string; x: number; y: number };
+
+function QuayChips({ countRef, onOpenAll }: { countRef: RefObject<HTMLButtonElement>; onOpenAll: () => void }) {
   const t = useT();
   const scopes = useCockpitScopes();
   const schedules = useScheduleProposals(scopes);
@@ -112,6 +119,17 @@ function QuayCards({ countRef, onOpenAll }: { countRef: RefObject<HTMLButtonElem
   const { shown, more } = quayVisible(cards);
   const bandRef = useRef<HTMLElement>(null);
   useSurfacing(bandRef, shown);
+  const [open, setOpen] = useState<OpenCard | null>(null);
+  const openCard = open ? cards.find((card) => card.id === open.id) : undefined;
+  // A card that left the Quay (answered, dismissed, seen) takes its popover along.
+  useEffect(() => {
+    if (open && !openCard) setOpen(null);
+  }, [open, openCard]);
+  const toggleCard = (id: string, anchor: HTMLElement) => {
+    if (open?.id === id) return setOpen(null);
+    const rect = anchor.getBoundingClientRect();
+    setOpen({ id, x: rect.left, y: rect.bottom + 4 });
+  };
   const empty = cards.length === 0;
   const countText =
     count.alerts === 0
@@ -130,7 +148,7 @@ function QuayCards({ countRef, onOpenAll }: { countRef: RefObject<HTMLButtonElem
       {!empty && (
         <div className="ln-quay-row" role="list">
           {shown.map((card) => (
-            <QuayCardView key={card.id} card={card} />
+            <QuayChip key={card.id} card={card} open={open?.id === card.id} onToggle={(anchor) => toggleCard(card.id, anchor)} />
           ))}
           {more > 0 && (
             <button type="button" className="ln-quay-more" onClick={onOpenAll}>
@@ -138,6 +156,11 @@ function QuayCards({ countRef, onOpenAll }: { countRef: RefObject<HTMLButtonElem
             </button>
           )}
         </div>
+      )}
+      {open && openCard && (
+        <ContextMenuPortal x={open.x} y={open.y} keepBelow className="context-menu ln-quay-pop" onClose={() => setOpen(null)}>
+          <QuayCardView card={openCard} onDone={() => setOpen(null)} />
+        </ContextMenuPortal>
       )}
     </section>
   );
@@ -210,33 +233,155 @@ function FromChip({ row }: { row: RosterRow }) {
   );
 }
 
-function QuayCardView({ card }: { card: QuayCard<QuayPayload> }) {
+/** A card's row, if it has an agent tab behind it. */
+function rowOf(payload: QuayPayload): RosterRow | undefined {
+  switch (payload.type) {
+    case "row":
+      return payload.row;
+    case "ask":
+      return payload.ask.row;
+    case "schedule":
+      return payload.row;
+    case "alert":
+      return undefined;
+  }
+}
+
+/** Who a card is about and what it says, shared by the chip and its card. */
+function useCardText(card: QuayCard<QuayPayload>): { who: string; body: string } {
   const t = useT();
+  const payload = card.item;
+  switch (payload.type) {
+    case "row":
+      return {
+        who: t("lantern.quay.who", { tab: payload.row.tab.label, where: payload.row.scope.name }),
+        body:
+          card.group === "asking"
+            ? t("lantern.quay.askingBody")
+            : card.group === "interrupted"
+              ? t("lantern.quay.interruptedBody")
+              : t("lantern.quay.finishedBody"),
+      };
+    case "ask":
+      return { who: t("lantern.quay.who", { tab: payload.ask.row.tab.label, where: payload.ask.row.scope.name }), body: payload.ask.question };
+    case "schedule":
+      return {
+        who: payload.row ? t("lantern.quay.who", { tab: payload.row.tab.label, where: payload.row.scope.name }) : t("lantern.quay.scheduleWho"),
+        body: payload.ref.schedule.message,
+      };
+    case "alert":
+      return { who: payload.alert.detail || t("lantern.quay.alertWho"), body: payload.alert.title };
+  }
+}
+
+/** Whether an alert's own surface (mail, calendar, to-do board) is switched on. */
+function useAlertOpenable(alert: AlertItem | undefined): boolean {
   const mailClient = useExperimental("mail_client");
   const calendarApp = useSettingsStore((s) => s.settings?.calendar_global_app ?? true);
   const todoBoard = useSettingsStore((s) => s.settings?.todo_board ?? true);
+  if (!alert) return false;
+  return alert.kind === "mail" ? mailClient : alert.kind === "event" ? calendarApp : todoBoard;
+}
+
+/**
+ * One Quay item as a chip on the band's single row: the card's ring and wash,
+ * its lamp (a button to the tab, with the bloom), one line naming it (an
+ * alert by its own title), the age and one action (`quayPrimary`). The line
+ * opens the whole card (`QuayCardView`) as a popover under the chip.
+ */
+function QuayChip({ card, open, onToggle }: { card: QuayCard<QuayPayload>; open: boolean; onToggle: (anchor: HTMLElement) => void }) {
+  const t = useT();
+  const payload = card.item;
+  const row = rowOf(payload);
+  const alert = payload.type === "alert" ? payload.alert : undefined;
+  const openable = useAlertOpenable(alert);
+  const { who, body } = useCardText(card);
+  const chipRef = useRef<HTMLElement>(null);
+  const tab = row?.tab;
+  const continuable = !!tab && (tab.kind === "agent" || tab.kind === "local_agent") && !!tab.scheduleTargetId;
+  const primary = quayPrimary(card.group, { tab: !!row, continuable, openable });
+  const line = alert ? alert.title : who;
+  const toggle = () => {
+    if (chipRef.current) onToggle(chipRef.current);
+  };
+  let action: ReactNode = null;
+  if (primary === "answer" && row) {
+    action = (
+      <button type="button" className="settings-btn sm primary" onClick={() => jumpToRow(row.ptyId)}>
+        {t("lantern.quay.answer")}
+      </button>
+    );
+  } else if (primary === "continue" && tab) {
+    action = <TabContinueButton tab={tab} stateClass="interrupted" />;
+  } else if (primary === "open") {
+    action = (
+      <button
+        type="button"
+        className="settings-btn sm"
+        onClick={() => {
+          if (row) jumpToRow(row.ptyId);
+          else if (alert) void openAlertTarget(alert);
+        }}
+      >
+        {t("lantern.quay.open")}
+      </button>
+    );
+  } else if (primary === "review") {
+    action = (
+      <button type="button" className="settings-btn sm" aria-expanded={open} onClick={toggle}>
+        {t("lantern.quay.review")}
+      </button>
+    );
+  }
+  return (
+    <article ref={chipRef} className="ln-quay-card" role="listitem" data-chip="" data-quay-id={card.id} data-kind={card.kind} data-group={card.group}>
+      <CardLamp row={row} />
+      <button
+        type="button"
+        className="ln-quay-who"
+        title={`${who}\n${body}`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={toggle}
+      >
+        {line}
+      </button>
+      {row && <FromChip row={row} />}
+      {card.at !== undefined && <span className="ln-quay-age">{formatAgo(card.at, Date.now())}</span>}
+      {action}
+    </article>
+  );
+}
+
+/** The whole card, in its chip's popover: who and what, the from chip, the
+ *  body, and every action the cockpit rail's row has (Dismiss, Continue, the
+ *  schedule proposal's own card, the alert's surface). `onDone` closes the
+ *  popover once an action went to the tab or the alert. */
+function QuayCardView({ card, onDone }: { card: QuayCard<QuayPayload>; onDone: () => void }) {
+  const t = useT();
   const now = Date.now();
   const payload = card.item;
-  const row = payload.type === "row" ? payload.row : payload.type === "ask" ? payload.ask.row : payload.type === "schedule" ? payload.row : undefined;
+  const row = rowOf(payload);
+  const alert = payload.type === "alert" ? payload.alert : undefined;
+  const openable = useAlertOpenable(alert);
+  const { who, body } = useCardText(card);
   const openButton = (primary: boolean, label = t("lantern.quay.open")) =>
     row ? (
-      <button type="button" className={primary ? "settings-btn sm primary" : "settings-btn sm"} onClick={() => jumpToRow(row.ptyId)}>
+      <button
+        type="button"
+        className={primary ? "settings-btn sm primary" : "settings-btn sm"}
+        onClick={() => {
+          jumpToRow(row.ptyId);
+          onDone();
+        }}
+      >
         {label}
       </button>
     ) : null;
 
-  let who: string;
-  let body: ReactNode;
   let actions: ReactNode;
   switch (payload.type) {
     case "row":
-      who = t("lantern.quay.who", { tab: payload.row.tab.label, where: payload.row.scope.name });
-      body =
-        card.group === "asking"
-          ? t("lantern.quay.askingBody")
-          : card.group === "interrupted"
-            ? t("lantern.quay.interruptedBody")
-            : t("lantern.quay.finishedBody");
       actions =
         card.group === "asking" ? (
           openButton(true, t("lantern.quay.answer"))
@@ -250,8 +395,6 @@ function QuayCardView({ card }: { card: QuayCard<QuayPayload> }) {
         );
       break;
     case "ask":
-      who = t("lantern.quay.who", { tab: payload.ask.row.tab.label, where: payload.ask.row.scope.name });
-      body = payload.ask.question;
       actions = (
         <>
           {openButton(true, t("lantern.quay.answer"))}
@@ -267,27 +410,26 @@ function QuayCardView({ card }: { card: QuayCard<QuayPayload> }) {
       );
       break;
     case "schedule":
-      who = payload.row
-        ? t("lantern.quay.who", { tab: payload.row.tab.label, where: payload.row.scope.name })
-        : t("lantern.quay.scheduleWho");
-      body = payload.ref.schedule.message;
       actions = <AgentScheduleProposal projectId={payload.ref.projectId} targetId={payload.ref.targetId} schedule={payload.ref.schedule} />;
       break;
-    case "alert": {
-      const alert = payload.alert;
-      const openable = alert.kind === "mail" ? mailClient : alert.kind === "event" ? calendarApp : todoBoard;
-      who = alert.detail || t("lantern.quay.alertWho");
-      body = alert.title;
-      actions = openable ? (
-        <button type="button" className="settings-btn sm" onClick={() => void openAlertTarget(alert)}>
-          {t("lantern.quay.open")}
-        </button>
-      ) : null;
+    case "alert":
+      actions =
+        alert && openable ? (
+          <button
+            type="button"
+            className="settings-btn sm"
+            onClick={() => {
+              void openAlertTarget(alert);
+              onDone();
+            }}
+          >
+            {t("lantern.quay.open")}
+          </button>
+        ) : null;
       break;
-    }
   }
   return (
-    <article className="ln-quay-card" role="listitem" data-quay-id={card.id} data-kind={card.kind} data-group={card.group}>
+    <article className="ln-quay-card" role="dialog" aria-label={who} data-kind={card.kind} data-group={card.group}>
       <header className="ln-quay-card-head">
         <CardLamp row={row} />
         <span className="ln-quay-who" title={who}>
@@ -296,9 +438,7 @@ function QuayCardView({ card }: { card: QuayCard<QuayPayload> }) {
         {row && <FromChip row={row} />}
         {card.at !== undefined && <span className="ln-quay-age">{formatAgo(card.at, now)}</span>}
       </header>
-      <p className="ln-quay-body" title={typeof body === "string" ? body : undefined}>
-        {body}
-      </p>
+      <p className="ln-quay-body">{body}</p>
       {actions && <div className="ln-quay-actions">{actions}</div>}
     </article>
   );

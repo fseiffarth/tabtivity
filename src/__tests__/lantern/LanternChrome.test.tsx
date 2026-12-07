@@ -334,6 +334,23 @@ describe("the Quay (B2)", () => {
     expect(jumpToRow).toHaveBeenCalledWith("p1:a");
     expect(cards[1].querySelector(".ln-lamp")?.getAttribute("data-kind")).toBe("asking");
   });
+
+  it("draws each card as a one-line chip whose line opens the whole card, closed by its action", async () => {
+    setStyle("lantern");
+    vi.mocked(jumpToRow).mockClear();
+    useActivityStore.setState({ attentionByTab: { "p1:b": "interrupted" } });
+    const { container } = await renderSettled(<LanternQuay />);
+    const chip = container.querySelector<HTMLElement>(".ln-quay-card[data-chip]")!;
+    expect(chip.querySelector(".ln-quay-body")).toBeNull();
+    expect(chip.querySelector(".ln-quay-who")?.textContent).toBe("b · Thesis");
+    fireEvent.click(chip.querySelector(".ln-quay-who")!);
+    const pop = document.querySelector(".ln-quay-pop");
+    expect(pop?.querySelector(".ln-quay-body")?.textContent).toBe("You stopped this turn. Continue it, or open the tab.");
+    expect(chip.querySelector(".ln-quay-who")?.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click([...pop!.querySelectorAll("button")].find((b) => b.textContent === "Open")!);
+    expect(jumpToRow).toHaveBeenCalledWith("p1:b");
+    expect(document.querySelector(".ln-quay-pop")).toBeNull();
+  });
 });
 
 describe("lamps (B1)", () => {

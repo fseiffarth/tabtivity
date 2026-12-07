@@ -107,6 +107,11 @@ Desktop (step B), each a branch inside an existing component:
   something on their side; a pick's caption and Go live in one pill floated
   over the marker (absolute, so the track keeps its width), and a jump,
   Escape or focus leaving the strip returns to Now.
+- The Quay is one ~30 px row on the header's surface (the header hands it its
+  seam): each item a chip with its lamp, one line, the age and one action
+  (`quay.ts` `quayPrimary`); the line opens the whole card as a
+  `ContextMenuPortal` popover. With nothing waiting only the count chip stays:
+  it is the rail's only way in from a project.
 - The Beam: `CommandPalette` reads `parseBeam` (`lib/lantern/beam`); Classic
   parses only `#` and `@`. `?` goes through `lantern/beamAsk`.
 - Shared actions the chrome reuses: `AlertsMenu` `openAlertTarget`,

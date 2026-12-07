@@ -1,8 +1,9 @@
 /**
  * The Quay (`docs/lantern_ui_concept.md` §5.4, §5.5): everything waiting on
- * the user as one row of cards under the header. The cards come from the
- * cockpit's Needs-you groups (`lib/cockpit/decisions.ts`, `useDecisionsFor`);
- * this module only decides each card's kind, the order and the count chip.
+ * the user as one row of chips under the header, each opening its full card.
+ * The cards come from the cockpit's Needs-you groups
+ * (`lib/cockpit/decisions.ts`, `useDecisionsFor`); this module only decides
+ * each card's kind, the order, the count chip and a chip's one action.
  *
  * Pure, no store or i18n import. The payload `T` is whatever the surface
  * renders the card from (a roster row, an agent's question, an alert).
@@ -74,6 +75,42 @@ export function quayCount(cards: readonly Pick<QuayCard<unknown>, "kind">[]): Qu
     else count.waiting += 1;
   }
   return count;
+}
+
+/** A Quay chip's one action. The whole card (body, Dismiss, the schedule
+ *  proposal's own buttons) is a click on the chip's title away. */
+export type QuayPrimary = "answer" | "continue" | "open" | "review";
+
+/** What a chip can act on: its agent tab, a Continue for an interrupted turn
+ *  (the tab can take one), an alert's own surface (switched on). */
+export interface QuayAbility {
+  tab: boolean;
+  continuable?: boolean;
+  openable?: boolean;
+}
+
+/** The chip's primary action: Answer a question, Continue an interrupted turn
+ *  that can be continued (else Open its tab), Open a finished tab, a markup ask's
+ *  tab or an alert with a surface, Review (the whole card) for an approval or
+ *  anything that has no tab to go to. `null` when nothing can act: the chip
+ *  still opens its card. */
+export function quayPrimary(group: QuayGroup, can: QuayAbility): QuayPrimary | null {
+  switch (group) {
+    case "asking":
+    case "agentAsks":
+      return can.tab ? "answer" : "review";
+    case "interrupted":
+      return can.continuable && can.tab ? "continue" : can.tab ? "open" : "review";
+    case "push":
+    case "schedule":
+      return "review";
+    case "markup":
+      return can.tab ? "open" : "review";
+    case "unseen":
+      return can.tab ? "open" : null;
+    case "alerts":
+      return can.openable ? "open" : null;
+  }
 }
 
 /** How many cards the band shows before its "+N more" chip. */

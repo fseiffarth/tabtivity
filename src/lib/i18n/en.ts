@@ -13599,6 +13599,7 @@ export const enSource = {
   "lantern.quay.finishedBody": "Finished, not seen yet.",
   "lantern.quay.answer": "Answer",
   "lantern.quay.open": "Open",
+  "lantern.quay.review": "Review",
   "lantern.bloom.answer": "Answer",
   "lantern.bloom.open": "Open",
   "lantern.bloom.stop": "Stop",
