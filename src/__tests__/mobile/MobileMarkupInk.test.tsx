@@ -226,10 +226,10 @@ describe("MarkupView · double taps", () => {
     await waitFor(() => expect((screen.getByRole("button", { name: "Undo" }) as HTMLButtonElement).disabled).toBe(false));
     doubleTap(scroller, 2);
     await waitFor(() => expect(lastSaved()).toEqual(EMPTY_LAYER));
-    expect(screen.getByText("Undone").getAttribute("role")).toBe("status");
+    expect(screen.getByText("Undo draw · page 1").closest("p")!.getAttribute("role")).toBe("status");
     doubleTap(scroller, 3);
     await waitFor(() => expect(lastSaved()).toEqual(LAYER));
-    expect(screen.getByText("Redone")).toBeTruthy();
+    expect(screen.getByText("Redo draw · page 1")).toBeTruthy();
   });
 
   it("leaves the layer alone while a note is being written", async () => {
@@ -243,7 +243,7 @@ describe("MarkupView · double taps", () => {
     doubleTap(scroller, 2);
     await act(async () => {});
     expect(store.saveLayer).not.toHaveBeenCalled();
-    expect(screen.queryByText("Undone")).toBeNull();
+    expect(screen.queryByText(/^Undo draw/)).toBeNull();
   });
 
   it("does nothing for fingers that moved", async () => {
@@ -252,6 +252,6 @@ describe("MarkupView · double taps", () => {
     doubleTap(scroller, 2, 30);
     await act(async () => {});
     expect(store.saveLayer).not.toHaveBeenCalled();
-    expect(screen.queryByText("Undone")).toBeNull();
+    expect(screen.queryByText(/^Undo draw/)).toBeNull();
   });
 });

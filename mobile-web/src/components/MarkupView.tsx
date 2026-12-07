@@ -14,7 +14,7 @@ import { readFlag, writeFlag } from "../prefs";
 import {
   addMark, approveMarks, approveShown, boxBetween, canAdd, canReplace, cleanNote, clearAll, clearPage, clearSent, commit, eraseAlong, eraseAt, eraseRect, finishStroke, forgetRoundInHistory, stylusErases, hasSent, isEmpty, markAnchors, markBox, markedPages, markKey, noteSize, pagePoint,
   markSentSnapshot, mintRound, moveNote, noteAt, redo, replaceMark, round, startHistory, tickBadgeSpot, tickedMarks, tickGroups, undo,
-  addMarks, canAddAll, copyMarks, EMPTY_LAYER, markAt, marksIn, marksInLoop, MAX_COMMENT, moveMarks, removeMarks, restyleMarks, setComment, snapStroke, stampSize, straightenStroke,
+  addMarks, canAddAll, copyMarks, describeStep, EMPTY_LAYER, markAt, marksIn, marksInLoop, MAX_COMMENT, moveMarks, removeMarks, restyleMarks, setComment, snapStroke, stampSize, straightenStroke,
   type History, type InkMark, type Layer, type Mark, type MarkColor, type PageLayer, type StampMark, type TextMark,
 } from "../markup/layer";
 import { CommittedMarks, composedPng, drawMark, INK, LAYER_WIDTH, layerPng, pagePng, paintLayer } from "../markup/rasterize";
@@ -43,7 +43,8 @@ import { useMarkupAsks } from "../markup/questions";
 import { MarkupQuestionsCard, type QuestionFocus } from "./MarkupQuestionsCard";
 import { arrivalGuard } from "../../../src/lib/viewers/markupQuestionPicks";
 import { EraserIcon } from "../markup/EraserIcon";
-import { DOCK_LABEL_KEYS, DockIcon, ERASER_MODE_KEYS, MessageIcon, PEN_KIND_KEYS, PenKindIcon, PROOF_GLYPHS, proofKey } from "../markup/dock";
+import { DOCK_LABEL_KEYS, DockIcon, ERASER_MODE_KEYS, MessageIcon, PEN_KIND_KEYS, PenKindIcon, PROOF_GLYPHS, proofKey, useNarrow } from "../markup/dock";
+import { redoWords, undoWords } from "../markup/stepWords";
 import { OptionSheet } from "./OptionSheet";
 import { NoteEditor, type NoteDraft } from "./MarkupNoteEditor";
 import { MessageSheet } from "./MarkupMessageSheet";
@@ -111,6 +112,10 @@ const PINCH_SLOP = 10;
 const PINCH_REST_MS = 300;
 /** How long the undo / redo toast of a double tap stays (ms). */
 const TOAST_MS = 1200;
+/** The same when it says where — a tap on it goes there. */
+const TOAST_JUMP_MS = 3000;
+/** Below this width (CSS px) Undo and Redo sit in the head beside Done. */
+const NARROW_PX = 440;
 /** How far, CSS pixels, a mark must lie past where the view is for Previous /
  * Next mark to go to it — so a repeated tap moves on rather than landing on
  * the mark it just showed. */
@@ -559,10 +564,10 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   const [settledZoom, setSettledZoom] = useState(1);
   /** What a two- or three-finger double tap just did, said a moment
    * (`TOAST_MS`); `at` starts the moment afresh on a repeat. */
-  const [toast, setToast] = useState<{ action: TapAction; at: number } | null>(null);
+  const [toast, setToast] = useState<{ action: TapAction; at: number; text?: string; page?: number } | null>(null);
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), TOAST_MS);
+    const timer = window.setTimeout(() => setToast(null), toast.page ? TOAST_JUMP_MS : TOAST_MS);
     return () => window.clearTimeout(timer);
   }, [toast]);
   /** The last Submit's round, as the agent has taken it; `null` until one
@@ -1088,6 +1093,11 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   const canStep = sending === null && note === null && scratch === null && preview === null && area === null && loop === null;
   /** The same, read when the tap lands (a gesture a pen began is a ref). */
   const stepNow = () => canStep && !gesture.current && !penDown.current;
+  /** What the next undo takes back and the next redo puts again, from the two
+   * snapshots (`describeStep`): nothing is stored with a step. */
+  const undoInfo = useMemo(() => (history.past.length ? describeStep(history.past[history.past.length - 1], history.present) : null), [history.past, history.present]);
+  const redoInfo = useMemo(() => (history.future.length ? describeStep(history.present, history.future[0]) : null), [history.future, history.present]);
+  const narrow = useNarrow(NARROW_PX);
   /** The selection while it holds (`selection`) and the select tool — or the
    * note tool, for a note — is armed. */
   const selected = (tool === "select" || tool === "text") && selection && selection.layer === history.present ? selection : null;
@@ -1223,12 +1233,28 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   /** A two- or three-finger double tap: undo or redo, and a word saying so.
    * Not under an open note — its Add replaces a mark by its place in the
    * layer, which an undo would shift — nor in the middle of a gesture. */
-  tapAction.current = (action) => {
+  /** One undo or redo, by a button, two fingers or a key: the step is said
+   * (a toast that, tapped, goes to the page it was on), the page is shown
+   * when it is off screen, and marks an undo brought back are selected while
+   * the select tool is armed. */
+  const stepHistory = (action: TapAction) => {
     if (!stepNow()) return;
-    if (action === "undo" ? !history.past.length : !history.future.length) return;
+    const target = action === "undo" ? history.past[history.past.length - 1] : history.future[0];
+    if (!target) return;
+    const info = action === "undo" ? undoInfo : redoInfo;
+    // The marks only the layer being stepped to holds.
+    const came = describeStep(history.present, target)?.added ?? [];
     setHistory(action === "undo" ? undo : redo);
-    setToast({ action, at: Date.now() });
+    if (tool === "select" && came.length) {
+      const page = came[0].page;
+      setSelection({ n: page, indices: came.filter((mark) => mark.page === page).map((mark) => mark.index), layer: target });
+    }
+    const page = info?.pages[0];
+    setToast({ action, at: Date.now(), ...(info ? { text: (action === "undo" ? undoWords : redoWords)(info, t, true), page } : {}) });
+    const place = page ? places[page - 1] : undefined;
+    if (place && (place.top + place.height < scrollTop || place.top > scrollTop + viewHeight)) jumpTo(Math.max(0, place.top - GAP));
   };
+  tapAction.current = stepHistory;
   /** How the eraser takes marks (`EraseOptions`): whole strokes unless it
    * rubs (Partial); the area mode's stylus end takes whole strokes too. */
   const eraseHow = () => ({ sent: showSent, whole: pen.eraser !== "partial", highlights: pen.eraseHighlights });
@@ -1648,7 +1674,48 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     }
   };
   // Back is Done, which keeps an open note; a reader not marking closes.
-  useBackLayer(reading && !marking ? onClose : () => done());
+  /** The one thing on top, closed: a sheet (`sheets`, for Escape — Back's own
+   * layers are the sheets', which sit above this view's), then the palette's
+   * popover and the agent's panel, then the selection, then the mode. */
+  const closeTop = (sheets: boolean) => {
+    if (sheets && leaving) setLeaving(false);
+    else if (sheets && undoSheet) setUndoSheet(null);
+    else if (sheets && messageOpen) setMessageOpen(false);
+    else if (popover) setPopover(null);
+    else if (agentOpen && agentTucked) setAgentOpen(false);
+    else if (selected && !note) setSelection(null);
+    else if (reading && !marking) onClose();
+    else done();
+  };
+  useBackLayer(() => closeTop(false));
+  /** Hardware keys while marking (an iPad's keyboard): ⌘/Ctrl+Z undo, ⇧⌘Z or
+   * Ctrl+Y redo, Delete the selection, Enter edits a selected note, Escape
+   * closes the top thing. Never while the reader types in a note, a comment
+   * or the message field. Kept in a ref: the listener is added once. */
+  const keyHandler = useRef<(event: KeyboardEvent) => void>(() => {});
+  keyHandler.current = (event) => {
+    if (!marking || event.defaultPrevented) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest("input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']")) return;
+    const mod = event.metaKey || event.ctrlKey;
+    const key = event.key;
+    if (key === "Escape") { event.preventDefault(); closeTop(true); return; }
+    // A sheet over the view has the keys: the view behind it stands still.
+    if (leaving || undoSheet || messageOpen) return;
+    if (mod && !event.altKey && (key === "z" || key === "Z")) { event.preventDefault(); stepHistory(event.shiftKey ? "redo" : "undo"); }
+    else if (mod && !event.altKey && (key === "y" || key === "Y")) { event.preventDefault(); stepHistory("redo"); }
+    else if ((key === "Delete" || key === "Backspace") && !mod && selected && !note) { event.preventDefault(); deleteSelected(); }
+    else if (key === "Enter" && !mod && selected && selected.indices.length === 1 && !note) {
+      const mark = history.present.pages[selected.n]?.marks[selected.indices[0]];
+      if (mark?.kind === "text") { event.preventDefault(); openNote(selected.n, mark); }
+    }
+  };
+  useEffect(() => {
+    // A key keyboard steering swallowed is not this view's too.
+    const on = (event: KeyboardEvent) => { if (!event.defaultPrevented) keyHandler.current(event); };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, []);
 
   // --- Submit ----------------------------------------------------------------
   /** Print in the reader: every page drawn afresh by the frame at paper
@@ -2557,6 +2624,14 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     const page = layer.pages[editedPage];
     return editedMark && page ? { ...page, marks: page.marks.filter((mark) => mark !== editedMark) } : page;
   }, [layer.pages, editedMark, editedPage]);
+  /** Undo and Redo, each titled with the step it would take: in the dock, or
+   * — a narrow window — in the head. */
+  const stepButtons = (className: string) => <>
+    <button className={className || undefined} onClick={() => stepHistory("undo")} disabled={!canStep || !history.past.length}
+      aria-label={t("mobile.markup.undo")} title={undoInfo ? undoWords(undoInfo, t) : t("mobile.markup.undo")}><span aria-hidden="true">↶</span></button>
+    <button className={className || undefined} onClick={() => stepHistory("redo")} disabled={!canStep || !history.future.length}
+      aria-label={t("mobile.markup.redo")} title={redoInfo ? redoWords(redoInfo, t) : t("mobile.markup.redo")}><span aria-hidden="true">↷</span></button>
+  </>;
   const layerCanvas = (n: number, size: Size) => canLayer && <>
     {redacting && redactBoxes(n, size)}
     <LayerCanvas n={n} size={size} page={redacting ? undefined : note?.mark && note.n === n ? withoutEdited : layer.pages[n]} sent={showSent ? layer.sent?.pages[n] : undefined}
@@ -2685,6 +2760,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
             {t("mobile.markup.submit")}
           </button>
           </>}
+        {narrow && stepButtons("outbox-action markup-step")}
         <button className="outbox-action markup-done" onClick={() => done()} disabled={sending !== null}>{t("mobile.markup.done")}</button>
       </> : <>
         {canMark && <button className={`outbox-action markup-toggle${empty ? "" : " has-marks"}`} onClick={() => setMarking(true)}
@@ -2938,7 +3014,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
           <span aria-hidden="true">✋</span>{t("mobile.markup.palm")}
           <span className="markup-more-value">{t(`mobile.markup.palm.${pen.palm}` as TranslationKey)}</span>
         </button>
-        <p className="markup-pen-meaning">{t("mobile.markup.gesturesHint")}{isUntested("mobile.markup.gestures") && <span className="untested">{t("mobile.outbox.untested")}</span>}</p>
+        <p className="markup-pen-meaning">{t("mobile.markup.gesturesHint")}{isUntested("mobile.markup.gestures") && <span className="untested">{t("mobile.outbox.untested")}</span>}{isUntested("mobile.markup.keyboard") && <span className="untested">{t("mobile.outbox.untested")}</span>}</p>
         {!own && canReload && <button onClick={() => { setPopover(null); void reload(); }} disabled={reloading || sending !== null}>
           <span aria-hidden="true">⟳</span>{t("mobile.markup.reload")}{roundUntested && <span className="untested">{t("mobile.outbox.untested")}</span>}
         </button>}
@@ -2963,7 +3039,13 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
         {isUntested("mobile.markup.modes") && <span className="untested">{t("mobile.outbox.untested")}</span>}
       </p>}
       {/* What a two- or three-finger double tap did, a moment. */}
-      {toast && <p className="markup-hint markup-toast" role="status">{t(toast.action === "undo" ? "mobile.markup.undone" : "mobile.markup.redone")}</p>}
+      {toast && <p className="markup-hint markup-toast" role="status">
+        {toast.page
+          ? <button className="markup-toast-jump" title={t("mobile.markup.toastJump")}
+            onClick={() => { const place = places[toast.page! - 1]; if (place) jumpTo(Math.max(0, place.top - GAP)); }}>{toast.text}</button>
+          : (toast.text ?? t(toast.action === "undo" ? "mobile.markup.undone" : "mobile.markup.redone"))}
+        {isUntested("mobile.markup.stepUndo") && <span className="untested">{t("mobile.outbox.untested")}</span>}
+      </p>}
       {!popover && tool === "text" && !note && <p className="markup-hint">{t("mobile.markup.textHint")}{isUntested("mobile.markup.notes") && <span className="untested">{t("mobile.outbox.untested")}</span>}</p>}
       {!popover && redacting && tool !== "eraser" && <p className="markup-hint">
         {t(tool === "box" ? "mobile.redact.boxHint" : pageRuns[current]?.length === 0 ? "mobile.redact.noText" : "mobile.redact.wordsHint")}
@@ -2998,8 +3080,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
             <DockIcon tool={name} size={20} />
           </button>)}
         <span className="markup-toolbar-rule" aria-hidden="true" />
-        <button onClick={() => { if (stepNow()) setHistory(undo); }} disabled={!canStep || !history.past.length} aria-label={t("mobile.markup.undo")} title={t("mobile.markup.undo")}><span aria-hidden="true">↶</span></button>
-        <button onClick={() => { if (stepNow()) setHistory(redo); }} disabled={!canStep || !history.future.length} aria-label={t("mobile.markup.redo")} title={t("mobile.markup.redo")}><span aria-hidden="true">↷</span></button>
+        {!narrow && stepButtons("")}
         <button aria-expanded={popover === "more"} onClick={() => setPopover((open) => (open === "more" ? null : "more"))}
           aria-label={t("mobile.markup.more")} title={t("mobile.markup.more")}><span aria-hidden="true">⋯</span></button>
       </div>

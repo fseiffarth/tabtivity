@@ -2320,6 +2320,8 @@ span.files-close { background:transparent; }
 .markup-more .markup-pen-meaning { padding:6px 10px 4px; text-align:left; }
 /* What a double tap did: the hint's pill, said a moment. */
 .markup-toast { color:#e6e9f2; animation:markup-toast-in .15s ease-out; }
+/* A toast that says where: the words are a button (the hint's pill takes no pointers, the button does). */
+.markup-toast-jump { pointer-events:auto; padding:6px 4px; border:0; background:transparent; color:inherit; font:inherit; text-decoration:underline; text-underline-offset:3px; }
 @keyframes markup-toast-in { from { opacity:0; } to { opacity:1; } }
 @media (prefers-reduced-motion:reduce) { .markup-toast { animation:none; } }
 .markup-preset .markup-fav-dot { display:block; border-radius:50%; box-shadow:0 0 0 1.5px rgba(255,255,255,.55); }
@@ -2332,6 +2334,12 @@ span.files-close { background:transparent; }
 .outbox-action.markup-agent { display:inline-flex; align-items:center; gap:6px; }
 .outbox-action.markup-agent.selected { background:#2b3043; }
 .markup-agent-count { display:inline-grid; place-items:center; min-width:18px; height:18px; padding:0 5px; border-radius:9px; background:#2f6fec; color:#fff; font-size:.7rem; font-weight:700; }
+/* Undo and Redo beside Done in a narrow window; 44 px targets under a coarse pointer. */
+.outbox-viewer-head .outbox-action.markup-step { min-width:36px; justify-content:center; padding:0 9px; font-size:1.05rem; }
+@media (pointer:coarse) {
+  .markup-toolbar > button { width:44px; height:44px; }
+  .markup-view .outbox-viewer-head .outbox-action, .markup-view .markup-submit { min-height:44px; }
+}
 .markup-agent-dot { width:7px; height:7px; border-radius:50%; background:#2f6fec; }
 /* The message beside the main button: a bubble, a dot once it holds text; the sheet's field fills its width. */
 .outbox-action.markup-message { display:inline-flex; align-items:center; gap:4px; padding:0 9px; }
