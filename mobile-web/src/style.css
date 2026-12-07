@@ -2551,11 +2551,14 @@ ul.option-list:not(.files-list) > li:not(.option-list-group) { overflow:hidden; 
 .home-screen > .home-projects.home-projects-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; background:transparent; }
 .home-projects-grid > .tab-card { border:1px solid var(--hairline); border-radius:var(--r-lg); background:var(--surface-group); }
 .home-projects-grid .tab-card-head { position:relative; height:100%; }
-.home-projects-grid .card { display:grid; grid-template-columns:auto minmax(0,1fr); grid-template-areas:"tile trail" "name name"; align-content:space-between; align-items:start; gap:12px; min-height:108px; padding:12px; }
+.home-projects-grid .card { position:relative; display:grid; grid-template-columns:auto minmax(0,1fr); grid-template-areas:"tile trail" "name name"; align-content:start; align-items:start; gap:12px; min-height:108px; padding:12px; text-align:left; }
 .home-projects-grid .card > .home-tile { grid-area:tile; }
 .home-projects-grid .card > span:nth-child(2) { grid-area:name; width:auto; padding-right:28px; }
 .home-projects-grid .card > .card-trailing { grid-area:trail; display:flex; flex-wrap:wrap; justify-content:flex-end; justify-self:end; gap:4px; }
 .home-projects-grid .card strong { white-space:normal; overflow-wrap:anywhere; }
+/* The favourite star sits on the tile's corner: inline before a long name it
+   took a line of its own. */
+.home-projects-grid .card .home-fav-mark { position:absolute; top:4px; left:38px; width:20px; height:20px; margin:0; border-radius:50%; background:var(--surface-group); font-size:.9rem; }
 .home-projects-grid .tab-card-grip { position:absolute; right:0; bottom:0; height:var(--hit); }
 .home-projects-grid .tab-card-head > .untested { position:absolute; top:40px; right:4px; }
 

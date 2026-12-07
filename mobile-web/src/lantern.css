@@ -351,6 +351,20 @@ html:root[data-ui="lantern"] {
 :root[data-ui="lantern"] .ln-mooring > .untested {
   align-self: center;
 }
+/* In the grid's half-width cards two lamps fit side by side. */
+:root[data-ui="lantern"] .home-projects-grid .ln-mooring {
+  gap: 4px 6px;
+  padding: 0 10px 10px;
+}
+:root[data-ui="lantern"] .home-projects-grid .ln-lamp-caption {
+  max-width: 68px;
+}
+:root[data-ui="lantern"] .home-projects-grid .card .home-fav-mark {
+  background: var(--ln-surface-2);
+}
+:root[data-ui="lantern"] .home-projects-grid > .tab-card.is-current .card .home-fav-mark {
+  background: var(--ln-surface-3);
+}
 
 /* ── The Tide pill (components/lantern/TidePill.tsx) ─────────────────── */
 :root[data-ui="lantern"] .ln-tide {

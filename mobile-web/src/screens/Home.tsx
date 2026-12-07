@@ -446,15 +446,16 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
   const firstMoored = lantern ? listed.find((project) => activityTabs.some((tab) => tab.project_id === project.id))?.id : undefined;
   /** One project row's opener — tile, name and caption, agent counts, open
    *  tabs — the same in every layout. `caption` replaces the scope line (a
-   *  box head says how many projects it holds). */
-  const projectCard = (project: ProjectRow, caption?: string) => <button className="card" data-steer-row={project.id} aria-current={project.id === selectedId ? "true" : undefined} {...press(() => open(project.id), () => holdProject(project))}><span className="home-tile" aria-hidden="true">{projectTile(project)}</span><span><strong>{isFavorite(sorting, project.id) && <span className="home-fav-mark" role="img" aria-label={t("mobile.home.favoriteMark")} title={t("mobile.home.favoriteMark")}><StarIcon size="0.85em" /></span>}{project.label}</strong><small>{caption ?? scopeCaption(project)}</small></span><span className="card-trailing"><span className="home-agent-counts">{project.agents && <AgentCounts counts={project.agents} tagged={project.id === firstCounted} />}</span><TabCount project={project} open={countOpen === project.id} onToggle={() => setCountOpen((at) => (at === project.id ? null : project.id))} /></span></button>;
+   *  box head says how many projects it holds). `star: false` drops the
+   *  favourite mark where the Favorites heading above already says it. */
+  const projectCard = (project: ProjectRow, caption?: string, star = true) => <button className="card" data-steer-row={project.id} aria-current={project.id === selectedId ? "true" : undefined} {...press(() => open(project.id), () => holdProject(project))}><span className="home-tile" aria-hidden="true">{projectTile(project)}</span><span><strong>{star && isFavorite(sorting, project.id) && <span className="home-fav-mark" role="img" aria-label={t("mobile.home.favoriteMark")} title={t("mobile.home.favoriteMark")}><StarIcon size="0.85em" /></span>}{project.label}</strong><small>{caption ?? scopeCaption(project)}</small></span><span className="card-trailing"><span className="home-agent-counts">{project.agents && <AgentCounts counts={project.agents} tagged={project.id === firstCounted} />}</span><TabCount project={project} open={countOpen === project.id} onToggle={() => setCountOpen((at) => (at === project.id ? null : project.id))} /></span></button>;
   /** One section's rows as an inset group: a row per project — its tile,
    *  name and caption, the agent counts and the open tabs — with the grip in
    *  its own column beside the opener (a press anywhere else opens the
    *  project, a hold opens its sheet, and neither may be the drag). A box row
    *  says it is one where a project row says its status: a "Paper" box
    *  beside a "Paper" project must be tellable apart. */
-  const projectRows = (members: ProjectRow[], key: string) => <section key={key} className={`cards home-projects${layout === "grid" ? " home-projects-grid" : ""}`}>{members.map((project) => {
+  const projectRows = (members: ProjectRow[], key: string, star = true) => <section key={key} className={`cards home-projects${layout === "grid" ? " home-projects-grid" : ""}`}>{members.map((project) => {
     const first = project.id === drawnKeys[0];
     return <div
       className={`tab-card one-row home-project-card${project.id === selectedId ? " is-current" : ""}${drag.rowClass(project.id)}`}
@@ -462,7 +463,7 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
       ref={drag.rowRef(project.id)}
     >
       <div className="tab-card-head">
-        {projectCard(project)}
+        {projectCard(project, undefined, star)}
         {first && isUntested("mobile.home.agentOrder") && <span className="untested">{t("mobile.newTab.untested")}</span>}
         {canReorder && first && isUntested("mobile.home.reorder") && <span className="untested">{t("mobile.newTab.untested")}</span>}
         {canReorder && <button
@@ -604,7 +605,7 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
           headed only when something stands above it. A search result is
           one plain section: it is an answer, not the arranged list. */}
       {sections && sections.favorites.length > 0 && <h2 className="home-group-head home-favorites-head"><StarIcon size="0.95em" /><span>{t("mobile.home.favorites")}</span><span className="home-group-count">{sections.favorites.length}</span>{isUntested("mobile.home.projectGroups") && <span className="untested">{t("mobile.newTab.untested")}</span>}</h2>}
-      {sections && sections.favorites.length > 0 && projectRows(sections.favorites, "favorites")}
+      {sections && sections.favorites.length > 0 && projectRows(sections.favorites, "favorites", false)}
       {sections && sections.groups.map(({ group, rows: members }) => {
         const folded = sorting.folded.includes(group.id);
         return <Fragment key={group.id}>
