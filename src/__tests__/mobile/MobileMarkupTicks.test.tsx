@@ -12,7 +12,7 @@ import { addMark, EMPTY_LAYER, markBox, markSent, tickBadgeSpot, type Layer } fr
 
 const store = vi.hoisted(() => ({
   loadLayer: vi.fn(),
-  saveLayer: vi.fn(async () => true),
+  saveLayer: vi.fn(async (..._args: unknown[]) => ({ status: "saved", stamp: 2 })),
   clearLayer: vi.fn(async () => true),
   moveLayer: vi.fn(async () => true),
 }));

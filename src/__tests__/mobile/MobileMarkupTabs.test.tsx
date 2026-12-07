@@ -11,7 +11,7 @@ import { EMPTY_LAYER, addMark } from "../../../mobile-web/src/markup/layer";
 
 const store = vi.hoisted(() => ({
   loadLayer: vi.fn(),
-  saveLayer: vi.fn(async (..._args: unknown[]) => true),
+  saveLayer: vi.fn(async (..._args: unknown[]) => ({ status: "saved", stamp: 2 })),
   layerKeys: vi.fn(async (..._args: unknown[]) => [] as string[]),
 }));
 vi.mock("../../../mobile-web/src/markup/store", async (original) => ({
