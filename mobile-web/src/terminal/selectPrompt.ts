@@ -508,7 +508,33 @@ function readContext(lines: readonly SelectLineLike[], start: number): { questio
     // not a block of context: what it labels is the agent's message above.
     if (from === top && readQuestionTabs(lines[top].text)) block -= 1;
   }
+  const row = questionTabRow(lines, question);
+  if (row !== null) return { question: row, context: Math.min(context, row) };
   return { question, context: fencedContext(lines, question, context) };
+}
+
+/** A transcript turn's mark (`● reply`, `> prompt`): above it is no dialog. */
+const TURN_MARK = /^\s*[●⏺>❯]\s/u;
+
+/**
+ * Claude Code's tab row over an agent's question, read upwards from the top
+ * of the block right over the rows. The question is everything under the row,
+ * however many paragraphs: one of two (a sentence over a command) read as its
+ * last paragraph only, and the row and the sentence landed in the context box,
+ * unwrapped. Only inside the dialog: the walk ends at its top rule, a turn's
+ * mark, the spinner or `DIALOG_LINES`.
+ */
+function questionTabRow(lines: readonly SelectLineLike[], question: number): number | null {
+  if (lines[question]?.afterRule) return null;
+  for (let index = question - 1; index >= 0 && question - index <= DIALOG_LINES; index -= 1) {
+    const line = lines[index];
+    if (!line.text.trim()) continue;
+    // A row ending in Submit heads the review page, whose answers are a list
+    // over its own question (`questionParts`' `reviewTabRow`).
+    if (readQuestionTabs(line.text)) return questionTabsSubmit(line.text) ? null : index;
+    if (line.afterRule || sessionRow(line.text) || TURN_MARK.test(line.text)) return null;
+  }
+  return null;
 }
 
 /** Where a block fenced off between two rules starts, when the question sits
