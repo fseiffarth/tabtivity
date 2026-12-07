@@ -1122,6 +1122,10 @@ export function FileTree({
       if (loadTargetRef.current !== rel) return;
       setRawEntries((prev) => (fileEntriesEqual(prev, result) ? prev : result));
       announceRel();
+      // The rows are on screen: the placeholder covered only the wait for
+      // them. A git status still walking a big (ignored) tree fills its
+      // letters in afterwards without the skeleton pulsing above the list.
+      setLoading(false);
       let statusError: string | null = null;
       const statuses = await invoke<GitStatusMap | null>("git_file_statuses", {
         projectDir,
