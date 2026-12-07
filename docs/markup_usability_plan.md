@@ -295,6 +295,27 @@ change.
   `desktop.markup.rounds`, `mobile.markup.roundsList` (`mobile.markup.rounds`
   was taken). Open: a round only followed after reopening the view, then
   followed by a Send, is a row without a mark count.
+- Driven in a real engine 2026-12-07, outside the app (the probe in the
+  ignored `tmp/markup-usability-probe/`: the real views, synthetic pointers
+  and keys, the engine's own screenshots):
+  - Phone `MarkupView` in WebKitGTK at 390 × 844 and 360 × 780 and in
+    headless Firefox: destination line, Send to agent, finger strokes, Undo /
+    Redo naming the step (buttons and Ctrl+Z / Ctrl+Y), a note typed, kept
+    selected, dragged and edited in place, picking the stroke over a note and
+    then the note, the resize handle (one undo step), the marks list (Escape
+    closes it), the message sheet. Every step passed.
+  - Desktop strip, dock, layer, marks list and hook in WebKitGTK (backend
+    answered by the page, real IndexedDB): the same steps with a mouse, the
+    strip at 900, 640 and 480 px. Every step passed.
+  - Three bugs it found, fixed in `c3329be9c` and `018440be4`: the phone
+    dock's last slot was cut off at 390 px; the phone note's bar ran past
+    the right edge and made the page scroll sideways; the desktop message
+    field was the engine's white box with unreadable light text. Also there:
+    the phone note's field no longer goes under 16 px (iOS zooms into a
+    smaller focused field), scaled to the note's size instead.
+  - Not covered by it: Send and the rounds list (they need an agent tab's
+    state), iOS Safari itself, a real pencil or finger. Seen and left: in a
+    pane under about 490 px the desktop dock is wider than the pane.
 - Flagged, open:
   - The phone reader's ✕ close leaves Remarks without the question; only
     Done and Back ask.
