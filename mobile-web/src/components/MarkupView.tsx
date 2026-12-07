@@ -916,7 +916,6 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     const layer = history.present;
     handled.current = { key, layer, past: history.past, fingerprint };
     void persistRef.current(key, layer, history.past, fingerprint).then((result) => settleSave(key, layer, result));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, canLayer, key, history.present, history.past, fingerprint]);
 
   useLayoutEffect(() => {
