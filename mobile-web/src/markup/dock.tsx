@@ -109,3 +109,13 @@ export function PenKindIcon({ kind, size = 18 }: { kind: PenKind; size?: number 
     </svg>
   );
 }
+
+/** The message button's icon — a speech bubble, stroke-drawn like the dock's. */
+export function MessageIcon({ size = 18 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 5h16v11H9l-5 4z" />
+      <path d="M8 9.5h8M8 12.5h5" />
+    </svg>
+  );
+}
