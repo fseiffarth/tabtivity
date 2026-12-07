@@ -1723,7 +1723,7 @@ export interface ProjectFileEntry {
 /** `uploads`: whether **Upload here** may add files to this folder — the
  * desktop's "Phone may add files to projects" switch is on and no folder on
  * the way down starts with a dot. An older desktop omits it (no uploads).
- * `remarks`: whether the PDF reader's **Annotate** may write into a PDF of the
+ * `remarks`: whether the PDF reader's **Remarks** may write into a PDF of the
  * project ("Phone may write remarks into PDFs"); omitted by an older desktop. */
 export interface ProjectFileListing {
   entries: ProjectFileEntry[]; truncated: boolean; uploads?: boolean; remarks?: boolean
@@ -1890,12 +1890,12 @@ export function refreshProjectFile(projectId: string, folder: string | undefined
   };
 }
 
-/** One page of **Annotate**'s remarks, in the page's displayed units (the
+/** One page of **Remarks**' marks, in the page's displayed units (the
  * markup layer's own): highlights (`box`) and notes (`text`) only. */
 export interface RemarksPageBody { n: number; size: [number, number]; marks: Mark[] }
 
 /** `POST /api/v1/projects/{id}/files/remarks?f=<token>` — the PDF reader's
- * **Annotate → Save**: the remarks go into the project PDF itself, appended as
+ * **Remarks → Save into PDF**: the remarks go into the project PDF itself, appended as
  * the desktop's own remarks are kept (`remarks.rs`). `size` and `modified`
  * are the file as the phone opened it; a PDF changed since is refused with
  * `409 file_changed`, the switch off with `remarks_off`. Answers the file's

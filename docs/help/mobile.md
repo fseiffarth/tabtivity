@@ -372,11 +372,14 @@ all**. Tap (or click) a **✓** to approve that remark: its marks leave your
 marks. **Approve all** approves every ticked one. Nothing is removed without
 that tap — a tick only offers it — and **Undo** brings approved marks back.
 
-While you write, the marks that sit together form one remark, and each remark
-gets its own small **Submit** just outside it — never over anything you wrote.
-It sends that remark alone; your other marks stay unsent. A remark you are
-still writing ignores the button for a moment, so the pen cannot send it by
-accident.
+On the phone, **Send to agent** sends every unsent mark of the file at once.
+The speech bubble beside it adds a **message** to that round (it is shown as set
+once it holds text, cleared when the round is out, and kept if sending fails).
+**⋯ → Marks** lists the marks by page and, for the sent ones, by round: a row
+scrolls to its mark and selects it, ✕ removes it. Undo and Redo name the step
+(**Undo draw · page 3**), and a tap on the toast that follows goes to that page.
+A typed note is selected by a tap, moved by a drag and edited by a tap on the
+selected note, right where it is drawn.
 
 To run the next round on another model, tap the model chip (**Opus ▾**) beside
 the agent: in the desktop's markup strip, or in the phone's header while
