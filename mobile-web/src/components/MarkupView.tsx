@@ -2845,7 +2845,9 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
    * over the palette, opened by the badge only, never by itself
    * (`docs/done/markup_notes_style_plan.md`). Reading, they show as before. */
   const agentTucked = marking && !own;
-  const agentCount = asks.reduce((sum, ask) => sum + ask.questions.length, 0) + tickedGroups.length;
+  // A listed round waiting for Make these changes is a question to the
+  // reader too: it counts, or the go-ahead hides behind a dot.
+  const agentCount = asks.reduce((sum, ask) => sum + ask.questions.length, 0) + tickedGroups.length + (applyNow ? 1 : 0);
   /** The ✓ badges and `?` pins draw on the pages only while the agent's
    * sheet is open — or always, reading. */
   const agentShown = !agentTucked || agentOpen;

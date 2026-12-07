@@ -135,6 +135,11 @@ pub const VIEWER_ASK_LINES: [&str; 4] = [
 /// name as not having the tool and took that way out, so the line says a
 /// deferred tool is one to load, not one missing.
 pub const VIEWER_ASK_ONLY: &str = "I am looking at the PDF, not at this chat, so ask only with `markup_ask` and then end your turn — never ask in your reply, and never with your own question tool or picker (such as AskUserQuestion). If `markup_ask` is listed only by name (a deferred tool), load it first (in Claude Code with ToolSearch) and use it. If you do not have the `markup_ask` tool at all, say so and list your questions in your reply.";
+/// What follows the asking line in a `list` round started outside the chat
+/// (`Origin::Viewer`): the go-ahead is the viewer's **Make these changes**
+/// button, which the badge counts. Without it agents closed with "tell me to
+/// go ahead" in their reply, which the reader at the PDF never sees.
+pub const LIST_GO_AHEAD: &str = "Once you have listed the changes, end your turn: I give the go-ahead with the Make these changes button beside the PDF, so do not ask me for it in your reply.";
 /// The dial's stop while the reader has not moved it.
 pub const DEFAULT_ASK: u8 = 2;
 /// The longest round id a view may mint for a Submit (`valid_round`).
@@ -771,6 +776,7 @@ fn bake_and_prompt(
         ask: request.ask,
         origin: request.origin,
         round: request.round.as_deref(),
+        list_round: mode == Mode::List,
         send_back,
     });
     Ok(Submitted { prompt, marked, mode, undo, no_undo })
@@ -1031,6 +1037,10 @@ pub struct Prompt<'a> {
     /// Where the round was started: outside the chat, questions go only
     /// through `markup_ask` (`ask_line`).
     pub origin: Origin,
+    /// The round runs as `Mode::List`: the agent lists the changes and the
+    /// reader's **Make these changes** has it make them. From a viewer that
+    /// button is the go-ahead, said in `LIST_GO_AHEAD`.
+    pub list_round: bool,
     pub send_back: bool,
 }
 
@@ -1275,6 +1285,9 @@ pub fn prompt(parts: &Prompt) -> String {
     };
     let instruction = parts.instruction.map(str::trim).filter(|text| !text.is_empty());
     let mut tail = vec![instruction.unwrap_or(DEFAULT_INSTRUCTION).to_string(), ask_line(parts.ask, parts.origin)];
+    if parts.list_round && parts.origin == Origin::Viewer {
+        tail.push(LIST_GO_AHEAD.into());
+    }
     if let Some(round) = parts.round.filter(|_| !marks.is_empty()) {
         tail.push(tick_line(round, parts.picture));
     }
@@ -1617,7 +1630,7 @@ mod tests {
     #[test]
     fn the_prompt_is_deterministic_and_ordered() {
         let pages = vec![page(7, concat!(".", crate::app_slug!(), "/inbox/b.png")), page(3, concat!(".", crate::app_slug!(), "/inbox/a.png"))];
-        let parts = Prompt { source: "docs/paper/draft.pdf", picture: false, marked: Some(concat!(".", crate::app_slug!(), "/inbox/m.pdf")), failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: None, origin: Origin::Chat, send_back: true };
+        let parts = Prompt { source: "docs/paper/draft.pdf", picture: false, marked: Some(concat!(".", crate::app_slug!(), "/inbox/m.pdf")), failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: None, origin: Origin::Chat, list_round: false, send_back: true };
         let text = prompt(&parts);
         assert_eq!(text, prompt(&parts));
         assert_eq!(
@@ -1653,7 +1666,7 @@ mod tests {
             Mark::Text { color: Color::Black, at: [10.0, 600.0], size: 12.0, text: "hi".into() },
         ];
         let pages = vec![first];
-        let parts = Prompt { source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("r1"), origin: Origin::Chat, send_back: false };
+        let parts = Prompt { source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("r1"), origin: Origin::Chat, list_round: false, send_back: false };
         let text = prompt(&parts);
         // The key explains the styles only; colours carry no meaning.
         assert!(
@@ -1735,7 +1748,7 @@ mod tests {
             Anchor { mark: 6, how: How::On, words: "two words".into(), line: String::new() },
         ];
         let pages = vec![first];
-        let parts = Prompt { source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("r1"), origin: Origin::Chat, send_back: false };
+        let parts = Prompt { source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("r1"), origin: Origin::Chat, list_round: false, send_back: false };
         let text = prompt(&parts);
         assert!(
             text.contains(concat!(
@@ -1770,7 +1783,7 @@ mod tests {
         let mut seventh = page(7, concat!(".", crate::app_slug!(), "/inbox/b.png"));
         seventh.marks = vec![note("three")];
         let pages = vec![seventh, third];
-        let mut parts = Prompt { source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("abc123"), origin: Origin::Chat, send_back: false };
+        let mut parts = Prompt { source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("abc123"), origin: Origin::Chat, list_round: false, send_back: false };
         let text = prompt(&parts);
         // The unread stroke is listed by its place, pointing at the picture —
         // the views map `m<n>` to index n − 1 of the page's submitted marks.
@@ -1811,7 +1824,7 @@ mod tests {
             stroke(302.0, 300.0),
         ];
         let pages = vec![third];
-        let parts = Prompt { source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("abc123"), origin: Origin::Chat, send_back: false };
+        let parts = Prompt { source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("abc123"), origin: Origin::Chat, list_round: false, send_back: false };
         let text = prompt(&parts);
         assert!(
             text.contains(concat!(
@@ -1948,7 +1961,7 @@ mod tests {
     #[test]
     fn the_phone_instruction_replaces_the_default() {
         let pages = vec![page(1, concat!(".", crate::app_slug!(), "/inbox/a.png"))];
-        let mut parts = Prompt { source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: Some("  Fix only the typos.\nAsk me first.  "), ask: None, round: None, origin: Origin::Chat, send_back: false };
+        let mut parts = Prompt { source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: Some("  Fix only the typos.\nAsk me first.  "), ask: None, round: None, origin: Origin::Chat, list_round: false, send_back: false };
         let text = prompt(&parts);
         assert!(text.ends_with(&format!("Page 1: @.{}/inbox/a.png\nFix only the typos.\nAsk me first.\n{}", crate::app_slug!(), ASK_LINES[2])), "{text}");
         assert!(!text.contains(DEFAULT_INSTRUCTION));
@@ -1960,7 +1973,7 @@ mod tests {
     fn the_ask_dial_picks_its_line_after_the_instruction() {
         let pages = vec![page(1, concat!(".", crate::app_slug!(), "/inbox/a.png"))];
         for (stop, line) in ASK_LINES.iter().enumerate() {
-            let parts = Prompt { source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, round: None, ask: Some(stop as u8), origin: Origin::Chat, send_back: true };
+            let parts = Prompt { source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, round: None, ask: Some(stop as u8), origin: Origin::Chat, list_round: false, send_back: true };
             let text = prompt(&parts);
             assert!(text.contains(&format!("{DEFAULT_INSTRUCTION}\n{line}\n")), "{text}");
             assert_eq!(ASK_LINES.iter().filter(|other| text.contains(*other)).count(), 1, "one asking line per prompt");
@@ -1974,10 +1987,24 @@ mod tests {
     }
 
     #[test]
+    fn a_list_round_from_a_viewer_waits_for_the_button_not_a_reply() {
+        let pages = vec![page(1, concat!(".", crate::app_slug!(), "/inbox/a.png"))];
+        let mut parts = Prompt { source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, round: None, ask: None, origin: Origin::Viewer, list_round: true, send_back: false };
+        let viewer = prompt(&parts);
+        assert!(viewer.ends_with(&format!("{}\n{LIST_GO_AHEAD}", ask_line(None, Origin::Viewer))), "{viewer}");
+        // In the chat the reader sees a go-ahead asked there; an apply round asks for none.
+        parts.origin = Origin::Chat;
+        assert!(!prompt(&parts).contains(LIST_GO_AHEAD));
+        parts.origin = Origin::Viewer;
+        parts.list_round = false;
+        assert!(!prompt(&parts).contains(LIST_GO_AHEAD));
+    }
+
+    #[test]
     fn a_round_from_outside_the_chat_asks_only_through_markup_ask() {
         let pages = vec![page(1, concat!(".", crate::app_slug!(), "/inbox/a.png"))];
         for (stop, chat_line) in ASK_LINES.iter().enumerate() {
-            let mut parts = Prompt { source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, round: None, ask: Some(stop as u8), origin: Origin::Viewer, send_back: false };
+            let mut parts = Prompt { source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, round: None, ask: Some(stop as u8), origin: Origin::Viewer, list_round: false, send_back: false };
             let viewer = prompt(&parts);
             parts.origin = Origin::Chat;
             let chat = prompt(&parts);

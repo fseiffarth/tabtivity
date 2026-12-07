@@ -284,12 +284,14 @@ export function markupStripKeyUp(m: PdfMarkup, e: { key: string; code?: string }
 }
 
 /** How many things the agent panel holds for the reader, for the badge: the
- *  agent's open questions and its ✓ groups. `attention` — something there
- *  waits on the reader without a count (a dialog in the tab, a changed PDF, a
- *  question in another tab, a note that went wrong). */
+ *  agent's open questions, its ✓ groups and a listed round waiting for
+ *  **Make these changes** — the go-ahead the agent asks for, which behind a
+ *  bare dot went unseen. `attention` — something there waits on the reader
+ *  without a count (a dialog in the tab, a changed PDF, a question in another
+ *  tab, a note that went wrong, Undo offered). */
 export function agentBadge(markup: PdfMarkup): { count: number; attention: boolean } {
   const questions = markup.questions.asks.reduce((sum, ask) => sum + ask.questions.length, 0);
-  const count = questions + markup.ticks.groups.length;
+  const count = questions + markup.ticks.groups.length + (markup.canApply ? 1 : 0);
   const attention =
     markup.tabDialog !== null ||
     markup.stale ||
