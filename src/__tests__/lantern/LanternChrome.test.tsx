@@ -162,18 +162,45 @@ describe("the Tide (B6)", () => {
     useActivityStore.setState({ busyByTab: { "p1:b": true }, lastDoneByTab: { "p1:a": Date.now() - 3_600_000 } });
     const { container } = await renderSettled(<LanternTide />);
     expect([...container.querySelectorAll(".ln-tide-dot")].map((dot) => dot.getAttribute("data-state"))).toEqual(["done", "working"]);
-    expect(container.querySelector(".ln-tide-chip[data-side='past']")?.textContent).toBe("While you were away · 1");
+    const away = container.querySelector<HTMLButtonElement>(".ln-tide-chip[data-side='past']")!;
+    expect(away.textContent).toBe("1 away");
+    expect(away.title).toBe("While you were away · 1");
+    // The turn still running sits at Now, on the ahead side.
+    expect(container.querySelector(".ln-tide-chip[data-side='ahead']")?.textContent).toBe("1 ahead");
     const range = container.querySelector<HTMLInputElement>(".ln-tide-range")!;
-    const caption = () => container.querySelector(".ln-tide-caption")?.textContent;
-    expect(caption()).toMatch(/^Now · /);
+    const pill = () => container.querySelector<HTMLButtonElement>(".ln-tide-pill");
+    // At rest: no caption on the strip, Now only in the slider's value text.
+    expect(pill()).toBeNull();
+    expect(range.getAttribute("aria-valuetext")).toMatch(/^Now · /);
     fireEvent.keyDown(range, { key: "ArrowLeft" });
-    expect(caption()).toMatch(/ · Turn · a$/);
+    expect(pill()?.textContent).toMatch(/ · Turn · aGo$/);
+    expect(range.getAttribute("aria-valuetext")).toMatch(/ · Turn · a$/);
     fireEvent.keyDown(range, { key: "Enter" });
     expect(jumpToRow).toHaveBeenCalledWith("p1:a");
+    // A jump sends the marker home.
+    expect(pill()).toBeNull();
     fireEvent.keyDown(range, { key: "ArrowRight" });
-    expect(caption()).toMatch(/ · Turn · b$/);
+    expect(pill()?.textContent).toMatch(/ · Turn · bGo$/);
     fireEvent.keyDown(range, { key: "Escape" });
-    expect(caption()).toMatch(/^Now · /);
+    expect(pill()).toBeNull();
+    // The away chip picks the newest past event; a click on the pill goes there.
+    vi.mocked(jumpToRow).mockClear();
+    fireEvent.click(away);
+    expect(pill()?.textContent).toMatch(/ · Turn · aGo$/);
+    expect(document.activeElement).toBe(range);
+    fireEvent.click(pill()!);
+    expect(jumpToRow).toHaveBeenCalledWith("p1:a");
+    // Focus leaving the strip returns to Now.
+    fireEvent.click(away);
+    fireEvent.blur(range, { relatedTarget: document.body });
+    expect(pill()).toBeNull();
+  });
+
+  it("shows no chip for an empty side, never a zero count", async () => {
+    setStyle("lantern");
+    useActivityStore.setState({ lastDoneByTab: { "p1:a": Date.now() - 3_600_000 } });
+    const { container } = await renderSettled(<LanternTide />);
+    expect([...container.querySelectorAll(".ln-tide-chip")].map((chip) => chip.textContent)).toEqual(["1 away"]);
   });
 });
 

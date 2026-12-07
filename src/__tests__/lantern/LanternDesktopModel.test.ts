@@ -10,7 +10,7 @@ import { BLOOM_ORDER, bloomActions, bloomMoved, isBloomKey, petalOffset } from "
 import { newlySurfaced, quayCards, quayCount, quayVisible } from "../../lib/lantern/quay";
 import { rollupLantern } from "../../lib/lantern/rollup";
 import { centreOf, flipFrom, pointsAlong, threadCurve, visibleBox } from "../../lib/lantern/threadLayout";
-import { tideCounts, tideHourTicks, tidePercent, tideStep } from "../../lib/lantern/tideScrub";
+import { tideChipTarget, tideCounts, tideHourTicks, tidePercent, tidePillAnchor, tideStep } from "../../lib/lantern/tideScrub";
 import { TIDE_AHEAD_MS, TIDE_PAST_MS } from "../../lib/lantern/tide";
 
 describe("rollupLantern", () => {
@@ -165,6 +165,21 @@ describe("the Tide scrub", () => {
 
   it("counts the past and the ahead", () => {
     expect(tideCounts(events)).toEqual({ past: 2, ahead: 1 });
+  });
+
+  it("sends a count chip to the nearest event on its side", () => {
+    expect(tideChipTarget(events, "past", now)).toBe(1);
+    expect(tideChipTarget(events, "ahead", now)).toBe(2);
+    expect(tideChipTarget(events.slice(0, 2), "ahead", now)).toBeNull();
+    expect(tideChipTarget([], "past", now)).toBeNull();
+  });
+
+  it("opens the pick's pill inward at either end of the strip", () => {
+    expect(tidePillAnchor(0)).toBe("start");
+    expect(tidePillAnchor(11.9)).toBe("start");
+    expect(tidePillAnchor(50)).toBe("middle");
+    expect(tidePillAnchor(88)).toBe("middle");
+    expect(tidePillAnchor(100)).toBe("end");
   });
 
   it("ticks whole hours inside the window", () => {

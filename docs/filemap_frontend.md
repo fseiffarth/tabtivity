@@ -589,14 +589,14 @@ stores stay at the top. No `index.ts` barrels.
 | `hooks/useUiStyle.ts` | `useUiStyle()` (Classic / Lantern, from `Settings.ui_style`) and `useLanternCalm()` (the switch, reduced motion, `[data-software-paint]`, Energy Saver): how Lantern components decide to render and to move (`docs/context/lantern_ui.md`). |
 | `lib/lantern/` (`look.ts`, `tide.ts`, `threads.ts`) | Lantern's pure shared model, imported by the phone too (no store/i18n/Tauri): `lanternLook(state, cli)` (roster state → ring, shape, marks, monogram), `tideEvents(inputs, now)`, `threadPairs(messages, handoffs, now)`. |
 | `components/lantern/LanternLamp.tsx` | The one lantern lamp for both builds (sizes 20/32/56; halo sibling, ring, monogram core, flame/unread marks) drawn from a `lanternLook`; caller passes the translated label; `still` holds its loops. |
-| `lib/lantern/{quay,bloom,beam,tideScrub,threadLayout,rollup}.ts` | Lantern's pure desktop models: Quay card order and count, bloom actions and petal geometry, Beam prefix parsing, Tide scrub steps and ticks, thread curves and FLIP maths, a project's rolled-up lamp. Not exported from `index.ts` |
+| `lib/lantern/{quay,bloom,beam,tideScrub,threadLayout,rollup}.ts` | Lantern's pure desktop models: Quay card order and count, bloom actions and petal geometry, Beam prefix parsing, Tide scrub steps, ticks, chip targets and pill anchor, thread curves and FLIP maths, a project's rolled-up lamp. Not exported from `index.ts` |
 | `components/lantern/tabLantern.ts` | A tab's Lantern state, CLI and lamp label (`useTabLantern`), shared by the tab, Quay and Beam lamps |
 | `components/lantern/TabLamp.tsx` + `ProjectLamp.tsx` | The lamp on a tab (with the bloom) and on a project pill; `null` in Classic |
 | `components/lantern/LanternQuay.tsx` | The Lantern Quay band under the header: decision cards, count chip, "from …" chip, the full rail on click; `null` in Classic |
 | `components/lantern/useSurfacing.ts` | Surfacing: the FLIP from a tab's lamp into a new Quay card, plus the card fade; off under calm |
 | `components/lantern/LanternBloom.tsx` | `useLanternBloom`: the four petals (Answer / Open / Stop / Continue in…) or the calm/keyboard menu on a lamp |
 | `components/lantern/beamAsk.ts` | The Beam's `?`: open the assistant and send to its chat |
-| `components/lantern/LanternTide.tsx` | The Lantern Tide strip along the bottom edge (scrub, caption, jump, Now); `null` in Classic |
+| `components/lantern/LanternTide.tsx` | The Lantern Tide: a fixed 20 px strip along the bottom edge (dots on a hairline, "N away"/"N ahead" chips, scrub, one Go pill over the pick); `null` in Classic |
 | `components/lantern/LanternThreads.tsx` + `stores/lanternHandoffs.ts` | Threads: the SVG overlay of lines between lamps of agents that messaged (≤ 10 min) or handed off; the in-memory hand-off record `CliHandoffDialog` writes |
 | `components/lantern/useDocumentVisible.ts` | Whether the window's document is shown: the Quay and Tide hold their reads and Threads unmount while it is hidden |
 | `styles/lantern-chrome.css` | The desktop Lantern chrome's CSS (B1–B7), the last `@import` of `index.css` |

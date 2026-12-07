@@ -102,6 +102,11 @@ Desktop (step B), each a branch inside an existing component:
 - `AppShell`: `LanternQuay` after `<HeaderBar />`; `LanternTide` and
   `LanternThreads` after `.app-body`. All three hold their reads while the
   document is hidden (`useDocumentVisible`).
+- The Tide is a fixed 20 px strip: never hide or resize it with its content
+  (a height change reflows every terminal above). Count chips show only with
+  something on their side; a pick's caption and Go live in one pill floated
+  over the marker (absolute, so the track keeps its width), and a jump,
+  Escape or focus leaving the strip returns to Now.
 - The Beam: `CommandPalette` reads `parseBeam` (`lib/lantern/beam`); Classic
   parses only `#` and `@`. `?` goes through `lantern/beamAsk`.
 - Shared actions the chrome reuses: `AlertsMenu` `openAlertTarget`,

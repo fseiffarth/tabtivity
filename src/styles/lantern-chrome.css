@@ -367,59 +367,108 @@
   border-top-color: var(--ln-hairline);
 }
 
-/* ── B6 · The Tide: one 36 px strip along the bottom edge. The dots sit on a
-   track between the two count chips; a transparent range input over the
-   track takes the drag and the keys. Nothing here moves on its own. ───── */
+/* ── B6 · The Tide: one fixed 20 px strip along the bottom edge (its height
+   never changes: a reflow would resize every terminal above it). The dots
+   sit on a hairline between two compact count chips, shown only with
+   something on their side; hour labels fade in while the pointer or the
+   focus is on the track; a transparent range input over the track takes the
+   drag and the keys. A pick floats one pill over the marker, absolutely, so
+   the track keeps its width. Nothing here moves on its own. ───────────── */
 :root[data-ui="lantern"] .ln-tide {
+  --ln-tide-y: 13px;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex: 0 0 auto;
-  height: 36px;
-  padding: 0 12px;
+  height: 20px;
+  padding: 0 10px;
   border-top: 1px solid var(--ln-hairline);
   background: var(--ln-ground);
   color: var(--ln-text-2);
   font-family: var(--ln-font-ui);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
 }
 :root[data-ui="lantern"] .ln-tide[data-held] {
   visibility: hidden;
 }
 :root[data-ui="lantern"] .ln-tide-chip {
   flex: none;
-  padding: 2px 8px;
+  height: 16px;
+  padding: 0 7px;
+  border: 0;
   border-radius: var(--ln-r-full);
   background: var(--ln-chip);
   color: var(--ln-text-3);
+  font-family: var(--ln-font-ui);
+  font-size: var(--text-xs);
+  line-height: 16px;
   white-space: nowrap;
+  cursor: var(--cur-pointer, pointer);
+}
+:root[data-ui="lantern"] .ln-tide-chip:hover {
+  color: var(--ln-text-1);
+}
+:root[data-ui="lantern"] .ln-tide-chip:focus-visible {
+  outline: 2px solid var(--ln-accent);
+  outline-offset: 1px;
 }
 :root[data-ui="lantern"] .ln-tide-track {
   position: relative;
   flex: 1 1 auto;
+  align-self: stretch;
   min-width: 120px;
-  height: 24px;
-  border-radius: var(--ln-r-full);
-  background: var(--ln-surface-1);
+  border-radius: var(--ln-r-sm);
+}
+:root[data-ui="lantern"] .ln-tide-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: var(--ln-tide-y);
+  height: 1px;
+  background: var(--ln-line);
+  pointer-events: none;
 }
 :root[data-ui="lantern"] .ln-tide-tick {
   position: absolute;
-  top: 0;
+  top: calc(var(--ln-tide-y) - 2px);
+  width: 1px;
+  height: 5px;
+  background: var(--ln-line);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+:root[data-ui="lantern"] .ln-tide-tick-label {
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
   transform: translateX(-50%);
   color: var(--ln-text-3);
   font-family: var(--ln-font-mono);
-  font-size: var(--text-xs);
-  opacity: 0.7;
-  pointer-events: none;
+  font-size: 9px;
+  line-height: 9px;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity var(--ln-t-enter) var(--ln-ease-out);
+}
+:root[data-ui="lantern"] .ln-tide-track:is(:hover, :focus-within) .ln-tide-tick-label {
+  opacity: 0.8;
+}
+:root[data-ui="lantern"]:is([data-calm], [data-software-paint], [data-energy-saver="on"]) .ln-tide-tick-label {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-ui="lantern"] .ln-tide .ln-tide-tick-label {
+    transition: none;
+  }
 }
 :root[data-ui="lantern"] .ln-tide-dot {
   position: absolute;
-  bottom: 4px;
-  width: 8px;
-  height: 8px;
+  top: var(--ln-tide-y);
+  width: 6px;
+  height: 6px;
   border-radius: var(--ln-r-full);
   background: var(--ln-idle);
-  transform: translateX(-50%);
+  transform: translate(-50%, -50%);
   pointer-events: none;
 }
 :root[data-ui="lantern"] .ln-tide-dot[data-past] {
@@ -442,18 +491,19 @@
   background: var(--ln-shell);
 }
 :root[data-ui="lantern"] .ln-tide-dot[data-kind="milestone"] {
-  border-radius: 2px;
-  transform: translateX(-50%) rotate(45deg);
+  border-radius: 1px;
+  transform: translate(-50%, -50%) rotate(45deg);
 }
 :root[data-ui="lantern"] .ln-tide-dot[data-picked] {
-  outline: 2px solid var(--ln-text-1);
+  opacity: 1;
+  outline: 1.5px solid var(--ln-text-1);
   outline-offset: 1px;
 }
 :root[data-ui="lantern"] .ln-tide-now,
 :root[data-ui="lantern"] .ln-tide-marker {
   position: absolute;
-  top: 2px;
-  bottom: 2px;
+  top: calc(var(--ln-tide-y) - 6px);
+  height: 12px;
   width: 2px;
   border-radius: var(--ln-r-full);
   transform: translateX(-50%);
@@ -476,34 +526,73 @@
 }
 :root[data-ui="lantern"] .ln-tide-track:has(.ln-tide-range:focus-visible) {
   outline: 2px solid var(--ln-accent);
-  outline-offset: 2px;
+  outline-offset: -1px;
 }
-:root[data-ui="lantern"] .ln-tide-caption {
-  flex: 0 1 28ch;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: var(--ln-text-1);
-}
-:root[data-ui="lantern"] .ln-tide-btn {
-  flex: none;
+/* The pick's pill: over the marker, above the strip, under hints, dialogs
+   and menus; its inward edge follows `tidePillAnchor`. */
+:root[data-ui="lantern"] .ln-tide-pill {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  z-index: calc(var(--z-hint) - 1);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(60ch, 70vw);
   height: 24px;
-  padding: 0 10px;
+  padding: 0 3px 0 10px;
   border: 1px solid var(--ln-line);
   border-radius: var(--ln-r-full);
-  background: transparent;
-  color: var(--ln-text-2);
+  background: var(--ln-surface-3);
+  box-shadow: var(--ln-e1);
+  color: var(--ln-text-1);
   font-family: var(--ln-font-ui);
   font-size: var(--text-sm);
+  white-space: nowrap;
+  transform: translateX(-50%);
   cursor: var(--cur-pointer, pointer);
 }
-:root[data-ui="lantern"] .ln-tide-btn:hover:not(:disabled) {
-  background: var(--ln-chip);
+:root[data-ui="lantern"] .ln-tide-pill[data-anchor="start"] {
+  transform: translateX(-10px);
 }
-:root[data-ui="lantern"] .ln-tide-btn:disabled {
-  opacity: 0.45;
+:root[data-ui="lantern"] .ln-tide-pill[data-anchor="end"] {
+  transform: translateX(calc(-100% + 10px));
+}
+:root[data-ui="lantern"] .ln-tide-pill[aria-disabled] {
+  padding-right: 10px;
   cursor: var(--cur-default, default);
+}
+:root[data-ui="lantern"] .ln-tide-pill:focus-visible {
+  outline: 2px solid var(--ln-accent);
+  outline-offset: 1px;
+}
+:root[data-ui="lantern"] .ln-tide-caption {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:root[data-ui="lantern"] .ln-tide-go {
+  flex: none;
+  height: 18px;
+  padding: 0 8px;
+  border: 1px solid var(--ln-line);
+  border-radius: var(--ln-r-full);
+  color: var(--ln-text-2);
+  line-height: 16px;
+}
+:root[data-ui="lantern"] .ln-tide-pill:hover:not([aria-disabled]) .ln-tide-go {
+  background: var(--ln-chip);
+  color: var(--ln-text-1);
+}
+:root[data-ui="lantern"] .ln-tide > .untested-tag {
+  line-height: 12px;
+}
+:root[data-ui="lantern"] .ln-tide-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* ── B7 · Threads: thin arcs between lamps, drawn over the window but under
