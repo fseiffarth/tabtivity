@@ -450,6 +450,8 @@ export function PdfMarkupToolOptions({ markup, slot, noText = false }: { markup:
         <>
           <Seg label={t("mobile.markup.tool.lasso")} options={LASSO_MODES} chosen={pen.lasso} name={(mode) => t(LASSO_KEYS[mode])} onPick={markup.setLasso} />
           <p className="file-viewer-pdf-markup-pop-hint">{t("pdfMarkup.lassoHint")}</p>
+          <UntestedTag id="desktop.markup.picking" />
+          <UntestedTag id="desktop.markup.keys" />
         </>
       )}
       {slot === "text" && <p className="file-viewer-pdf-markup-pop-hint">{t("pdfMarkup.textHint")}</p>}
