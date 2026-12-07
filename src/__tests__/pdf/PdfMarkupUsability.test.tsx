@@ -29,6 +29,7 @@ vi.mock("../../../mobile-web/src/markup/rasterize", async (original) => ({
   layerPng: vi.fn(async () => new Blob(["png"], { type: "image/png" })),
 }));
 
+import { readAppStylesheet } from "../helpers/cssCorpus";
 import { PdfMarkupBar, markupStripChord, markupStripKey, markupStripKeyUp } from "../../components/embed/pdf/PdfMarkupBar";
 import { PdfMarkupDock } from "../../components/embed/pdf/PdfMarkupDock";
 import { PdfMarkupList } from "../../components/embed/pdf/PdfMarkupList";
@@ -539,6 +540,15 @@ describe("the strip", () => {
   const sendButton = () => screen.getByRole("button", { name: "Send to agent" }) as HTMLButtonElement;
   const message = () => screen.getByLabelText("Message for the agent") as HTMLTextAreaElement;
   const submitCall = () => mocks.invoke.mock.calls.find(([command]) => command === "pdf_markup_submit")![1];
+
+  it("gives the message field the viewer's own surface, not the engine's white box", () => {
+    // Seen in WebKitGTK: an unstyled textarea is white, and the strip's light
+    // text on it cannot be read. jsdom paints nothing, so the rule is read.
+    const rule = /\.file-viewer-pdf-markup-message-input \{([^}]*)\}/.exec(readAppStylesheet())?.[1] ?? "";
+    expect(rule).toContain("background: var(--bg-main)");
+    expect(rule).toContain("color: var(--text-primary)");
+    expect(rule).toContain("border: 1px solid var(--border-color)");
+  });
 
   it("shows where the marks go while nothing is marked", async () => {
     mocks.loadLayer.mockResolvedValue(null);

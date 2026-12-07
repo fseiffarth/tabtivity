@@ -5068,6 +5068,16 @@ select.file-viewer-run-args-input {
   resize: none;
   font: inherit;
   line-height: 1.4;
+  /* The find field's surface: a bare textarea is the engine's white box,
+     and the strip's light text on it cannot be read. */
+  background: var(--bg-main);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+}
+.file-viewer-pdf-markup-message-input::placeholder {
+  color: var(--text-secondary);
+  opacity: 0.7;
 }
 /* The send header's Agent badge: a count, or a dot when something waits
    without one. */
