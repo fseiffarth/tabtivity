@@ -88,6 +88,7 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | agents | Scheduled warm-up | tabtivity://settings/agents/agentCron.title |
 | agents | Send scheduled warm-up messages | tabtivity://settings/agents/agentCron.enable |
 | agents | All agents | tabtivity://settings/agents/agentCron.allAgents |
+| agents | Quiet hours | tabtivity://settings/agents/agentCron.quiet |
 | agents | Tabtivity tools | tabtivity://settings/agents/agents.groupTools |
 | agents | Let agents rename their own tab and leave notes (Cockpit MCP) | tabtivity://settings/agents/cockpitMcp.title |
 | agents | Offer Tabtivity's help to agent tabs | tabtivity://settings/agents/intro.ask.toggle |

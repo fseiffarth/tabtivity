@@ -431,6 +431,7 @@ export const UNTESTED = {
 
   // --- layout — Settings, root console, menus, theming --------------
   "agentCron.title": { area: "layout", what: "SettingsSubPanels · Scheduled warm-up" },
+  "agentCron.resetMode": { area: "layout", what: "Manage CLIs · Scheduled warm-up · When: As soon as the window resets — Claude/Codex read their usage (free) and get the warm-up once their 5 h window has ended (also at launch when idle); optional quiet hours; other agents keep the times; the agent row shows the reset or the next check" },
   "agentSchedule.menu": { area: "layout", what: "DetachedCenterPanel · Schedule prompt…" },
   "detachedClose.title": { area: "layout", what: "DetachedCloseChoice · Close this window?" },
   "lessons.intro": { area: "layout", what: "LessonsMenu · Short guided walkthroughs for common tasks. Pick one — it points things out step by step,…" },
