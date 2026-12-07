@@ -245,8 +245,10 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
   // which let a tall page at high zoom hold a store of hundreds of megabytes.
   const screenRatio = typeof window !== "undefined" ? Math.min(2, window.devicePixelRatio || 1) : 1;
   const dpr = Math.min(pdfRasterRatio(cssW, cssH, screenRatio), MAX_BACKING / Math.max(1, cssW, cssH));
-  const pixelW = Math.max(1, Math.round(cssW * dpr));
-  const pixelH = Math.max(1, Math.round(cssH * dpr));
+  // Rounded down where the cap lowered the ratio, so the store stays within it.
+  const fit = dpr < screenRatio ? Math.floor : Math.round;
+  const pixelW = Math.max(1, fit(cssW * dpr));
+  const pixelH = Math.max(1, fit(cssH * dpr));
   const page = edit.layer.pages[n];
   const sent = edit.showSent ? edit.layer.sent?.pages[n] : undefined;
   const selection = edit.selection?.n === n ? edit.selection : null;
