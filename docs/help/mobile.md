@@ -379,7 +379,9 @@ once it holds text, cleared when the round is out, and kept if sending fails).
 scrolls to its mark and selects it, ✕ removes it. Undo and Redo name the step
 (**Undo draw · page 3**), and a tap on the toast that follows goes to that page.
 A typed note is selected by a tap, moved by a drag and edited by a tap on the
-selected note, right where it is drawn.
+selected note, right where it is drawn. Every round you send on a file stays listed under **Agent → Rounds**
+(newest first, each with its marks, how it ended and its own **Undo**, offered newest first); a round sent while
+the one before was still at work joins it, and one **Undo** puts both back.
 
 To run the next round on another model, tap the model chip (**Opus ▾**) beside
 the agent: in the desktop's markup strip, or in the phone's header while

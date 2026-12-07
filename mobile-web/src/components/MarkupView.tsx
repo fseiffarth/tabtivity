@@ -32,7 +32,7 @@ import {
 } from "../markup/pen";
 import { openMarkupTab, useOpenedTabAgent } from "../markup/newTab";
 import { REDACT_KEY, REMARKS_KEY, clearLayer, layerKey, loadLayer, moveLayer, saveLayer, stale, stampOf, type Fingerprint, type SaveResult, type SaveStamp } from "../markup/store";
-import { canApply, canUndo, followRound, holdsUndo, nextCheck, NO_UNDO_KEYS, ROUND_KEYS, startRound, stepRound, undoneRound, undoFailureNote, undoSummary, type AgentSignal, type Round, type RoundPhase } from "../markup/submitState";
+import { canApply, canUndo, followRound, holdsUndo, nextCheck, NO_UNDO_KEYS, pastHoldsUndo, ROUND_KEYS, stackRound, startRound, stepRound, undoLogIds, undonePast, undoneRound, undoFailureNote, undoSummary, type AgentSignal, type PastRound, type Round, type RoundPhase, type RoundUndo } from "../markup/submitState";
 import { DEFAULT_MARKUP_APPLY, DEFAULT_MARKUP_ASK, markupForSubagent, markupMessageRoom, markupUndoNote, readMarkupApply, readMarkupAsk, readMarkupDirect, readMarkupInstruction, withMarkupMessage } from "../markupInstruction";
 import { readMarkupOpen } from "../markupOpen";
 import { keepMarkupTab, type FileTabFile } from "../filesPlace";
@@ -50,6 +50,7 @@ import { OptionSheet } from "./OptionSheet";
 import { NoteEditor, type NoteDraft } from "./MarkupNoteEditor";
 import { MessageSheet } from "./MarkupMessageSheet";
 import { MarksSheet } from "./MarkupMarksSheet";
+import { RoundsList, roundNumbers } from "./MarkupRoundsList";
 import { noteOutline, stepNoteSize } from "../markup/noteMetrics";
 import { bitmapDataUrl, canPrint, MAX_PRINT_PAGES, PRINT_WIDTH, printContent } from "../print";
 import { useBackLayer } from "../backStack";
@@ -604,6 +605,12 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   /** The last Submit's round, as the agent has taken it; `null` until one
    * went out from this view, or the agent is seen at work over sent marks. */
   const [submitted, setSubmitted] = useState<Round | null>(null);
+  /** The rounds sent before the live one while this view has been open, newest
+   * first (`stackRound`): each with its own Undo in the Agent sheet. In memory,
+   * like the round itself. */
+  const [past, setPast] = useState<PastRound[]>([]);
+  const pastRef = useRef(past);
+  pastRef.current = past;
   /** The tab a `newTab` Submit opened, and the key its create went out with:
    * a retry after a later step failed, and every later round, sends to that
    * tab, not a second one. The ref is read mid-Submit; the state renders. */
@@ -668,7 +675,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   /** The sheet carries the undo id it was read for, and the Submit's round id
    * in the log (`logId`): a new Submit meanwhile replaces the round, never
    * what the sheet's Undo runs or forgets. */
-  const [undoSheet, setUndoSheet] = useState<{ id: string; logId: string; changes: MarkupUndoChanges } | null>(null);
+  const [undoSheet, setUndoSheet] = useState<{ id: string; logIds: string[]; changes: MarkupUndoChanges } | null>(null);
   const [undoBusy, setUndoBusy] = useState(false);
   /** Set at once on a tap, before the render that disables the button — a
    * double tap sends one request. */
@@ -2126,7 +2133,11 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     setNoUndo(direct && !undo ? answer.noUndo ?? null : null);
     setUndoNote(null);
     setUndoSheet(null);
-    setSubmitted(startRound(sent === "queued", Date.now(), false, undo ? { id: undo, state: "ready", logId: roundId } : undefined));
+    // The round before goes into the list; one still under way hands its undo
+    // on to this one, which then puts both back (`stackRound`).
+    const stacked = stackRound(pastRef.current, submittedRef.current, { logId: roundId, undo: undo ? { id: undo, state: "ready", logId: roundId } : undefined });
+    setPast(stacked.past);
+    setSubmitted(startRound(sent === "queued", Date.now(), false, stacked.undo, roundId));
     setSending(null);
     keepCard(tabId);
   };
@@ -2158,25 +2169,30 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
    * more), or a plain failure — which may have put some files back. */
   const undoFailed = (error: unknown, step: "preview" | "undo", id: string) => {
     const note = undoFailureNote({ code: error instanceof ApiError ? error.code : "", conflict: markupUndoConflict(error) }, step, reason(error), t);
-    if (note.gone) setSubmitted((was) => was && undoneRound(was, id));
+    if (note.gone) {
+      setSubmitted((was) => was && undoneRound(was, id));
+      setPast((was) => undonePast(was, id));
+    }
     setUndoNote({ text: note.text, alert: note.alert });
   };
 
   /** **Undo**: first what it would put back, in the confirm sheet — not when
    * a new Submit replaced the round meanwhile. */
-  const askUndo = async () => {
-    const id = submitted?.undo?.id;
-    const logId = submitted?.undo?.logId;
+  const askUndo = async (row?: PastRound) => {
+    // The live round's undo, or that of a row of the rounds list.
+    const own: RoundUndo | undefined = row ? row.undo : submitted?.undo;
+    const id = own?.id;
     const tab = undoTab.current;
-    if (!id || !logId || undoBusyRef.current || !tab) return;
+    if (!own || !id || undoBusyRef.current || !tab) return;
+    const logIds = undoLogIds(own);
     undoBusyRef.current = true;
     setUndoNote(null);
     setUndoBusy(true);
     try {
       const changes = await previewMarkupUndo(tab, id);
-      if (holdsUndo(submittedRef.current, id)) setUndoSheet({ id, logId, changes });
+      if (holdsUndo(submittedRef.current, id) || pastHoldsUndo(pastRef.current, id)) setUndoSheet({ id, logIds, changes });
     } catch (error) {
-      if (holdsUndo(submittedRef.current, id)) undoFailed(error, "preview", id);
+      if (holdsUndo(submittedRef.current, id) || pastHoldsUndo(pastRef.current, id)) undoFailed(error, "preview", id);
     } finally {
       undoBusyRef.current = false;
       setUndoBusy(false);
@@ -2188,10 +2204,10 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
    * marks stay: only the reader removes marks. */
   const runUndo = async () => {
     const id = undoSheet?.id;
-    const logId = undoSheet?.logId;
+    const logIds = undoSheet?.logIds;
     const tab = undoTab.current;
     setUndoSheet(null);
-    if (!id || !logId || undoBusyRef.current || !tab) return;
+    if (!id || !logIds?.length || undoBusyRef.current || !tab) return;
     undoBusyRef.current = true;
     setUndoBusy(true);
     try {
@@ -2203,8 +2219,10 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
         return;
       }
       setSubmitted((was) => was && undoneRound(was, id));
-      // Its ticks mean nothing now: the round leaves the log (the marks stay).
-      setHistory((now) => forgetRoundInHistory(now, logId));
+      setPast((was) => undonePast(was, id));
+      // Its ticks mean nothing now — nor those of the rounds it covered: they
+      // leave the log (the marks stay).
+      setHistory((now) => logIds.reduce((acc, logId) => forgetRoundInHistory(acc, logId), now));
       // The files went back, whatever else happened since: the agent is told.
       const told = await sendNote(markupUndoNote(done.files.map((file) => file.path), done.more));
       setUndoNote(told ? { text: t("mobile.markup.undo.done"), alert: false } : { text: t("mobile.markup.undo.noteFailed"), alert: true });
@@ -2267,7 +2285,8 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     setReloadNote(null);
     // Why the Submit got no undo is past: this round makes the changes.
     setNoUndo(null);
-    setSubmitted(startRound(sent === "queued", Date.now(), true));
+    // The same round's follow-up: no new row, the log id stays.
+    setSubmitted(startRound(sent === "queued", Date.now(), true, undefined, submitted?.logId));
   };
 
   // --- The round: what the agent does with the last Submit -------------------
@@ -2471,7 +2490,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     dropAsk(askId);
     setCheck(null);
     setReloadNote(null);
-    setSubmitted((was) => startRound(agent !== "idle", Date.now(), was?.applied ?? false, was?.undo));
+    setSubmitted((was) => startRound(agent !== "idle", Date.now(), was?.applied ?? false, was?.undo, was?.logId));
   };
   const pinLayer = (n: number, size: Size) => {
     const pins = pinsByPage.get(n);
@@ -2833,6 +2852,11 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   const agentAttention = !!submitted && (asking || applyNow || undoNow || !!pillReload);
   const questionsCard = cardShown && <MarkupQuestionsCard tabId={askTab} asks={asks} online={online} focus={questionFocus}
     onShowPin={isPdf ? showPin : undefined} onAnswered={questionsAnswered} onClosed={dropAsk} onRefresh={refreshAsks} onBusy={setQuestionBusy} />;
+  /** The live round's number, and the earlier rounds the live round's Undo
+   * (or the sheet's) puts back too. */
+  const roundsNow = history.present.sent?.rounds ?? past.length + 1;
+  const alsoUndone = submitted?.undo ? roundNumbers(undoLogIds(submitted.undo).slice(1), past, submitted, roundsNow) : [];
+  const sheetAlso = undoSheet ? roundNumbers(undoSheet.logIds.slice(1), past, submitted, roundsNow) : [];
   const agentItems = <>
     {submitted && roundWords && <div className={`markup-round ${submitted.phase}`} role="status">
       {glyph && <span className={`agent-status ${glyph}`} aria-hidden="true"><span className="agent-status-glyph">{AGENT_STATUS_GLYPH[glyph]}</span></span>}
@@ -2851,6 +2875,9 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       {pillReload && <button className={reloadPrimary ? "markup-submit markup-reload" : "outbox-action markup-reload"} disabled={reloading || sending !== null}
         onClick={() => void reload()}>{t("mobile.markup.reload")}</button>}
     </div>}
+    {undoNow && alsoUndone.length > 0 && <p className="markup-rounds-note" role="status">{t("markupRounds.undoAlso", { rounds: alsoUndone.join(", ") })}</p>}
+    <RoundsList past={past} live={submitted} current={roundsNow} log={history.present.sent?.log}
+      disabled={undoBusy || reloading || sending !== null || !online} onUndo={(row) => void askUndo(row)} />
     {ticked.length > 0 && <div className="markup-round markup-ticks" role="status">
       <span className="agent-status done" aria-hidden="true"><span className="agent-status-glyph">{AGENT_STATUS_GLYPH.done}</span></span>
       <span className="markup-round-words">{t("mobile.markup.ticks.done", { count: tickedGroups.length })}</span>
@@ -3024,7 +3051,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       {agentOpen && agentTucked && <div className="markup-popover markup-agent" role="group" aria-label={t("pdfMarkup.agent")}>
         {agentItems}
         {questionsCard}
-        {!submitted && !ticked.length && !cardShown && !noUndo && !undoNote && !reloadNote && <p className="markup-pen-meaning">{t("pdfMarkup.agentNothing")}</p>}
+        {!submitted && !past.length && !ticked.length && !cardShown && !noUndo && !undoNote && !reloadNote && <p className="markup-pen-meaning">{t("pdfMarkup.agentNothing")}</p>}
         {isUntested("mobile.markup.agentSheet") && <span className="untested">{t("mobile.outbox.untested")}</span>}
       </div>}
       {popover === "colors" && <div className="markup-popover markup-pen" role="group"
@@ -3261,7 +3288,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       onChange={setMessage} onClose={() => setMessageOpen(false)} />}
     {undoSheet && <OptionSheet
       title={t("mobile.markup.undo.confirmTitle")}
-      note={{ text: undoSummary(undoSheet.changes, t) }}
+      note={{ text: [undoSummary(undoSheet.changes, t), ...(sheetAlso.length ? [t("markupRounds.undoAlso", { rounds: sheetAlso.join(", ") })] : [])].join("\n") }}
       options={[{ key: "undo", label: t("mobile.markup.undo.confirm"), current: false }]}
       waiting=""
       busy={undoBusy}

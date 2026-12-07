@@ -2350,6 +2350,15 @@ span.files-close { background:transparent; }
 .markup-mark-main .markup-fav-dot { flex:0 0 auto; width:14px; height:14px; border-radius:50%; box-shadow:0 0 0 1.5px rgba(255,255,255,.55); }
 .markup-mark-x { flex:0 0 auto; width:48px; border:0; background:transparent; color:var(--ink-muted); font-size:1rem; }
 .markup-marks-more { justify-self:center; min-height:44px; padding:0 18px; border:1px solid #34384a; border-radius:999px; background:#141a26; color:#d8e2f5; font:500 .85rem/1 Inter,ui-sans-serif,system-ui,sans-serif; }
+/* The rounds list in the Agent sheet: a row per earlier round, the live round's buttons' look. */
+.markup-rounds { display:grid; gap:6px; }
+.markup-rounds-title { margin:0; color:#c9cddb; font-size:.78rem; font-weight:600; }
+.markup-rounds-row { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; }
+.markup-rounds-name { font-weight:600; color:#e6e9f2; font-size:.82rem; }
+.markup-rounds-meta { flex:1; min-width:0; color:#c9cddb; font-size:.78rem; }
+.markup-rounds-row .outbox-action { min-height:32px; }
+.markup-popover.markup-agent p.markup-rounds-note, .markup-rounds-note { flex:1 1 100%; margin:0; color:#95a6c8; font-size:.74rem; }
+@media (pointer:coarse) { .markup-rounds-row .outbox-action { min-height:44px; } }
 .markup-agent-dot { width:7px; height:7px; border-radius:50%; background:#2f6fec; }
 /* The message beside the main button: a bubble, a dot once it holds text; the sheet's field fills its width. */
 .outbox-action.markup-message { display:inline-flex; align-items:center; gap:4px; padding:0 9px; }
