@@ -22,7 +22,7 @@ function TabLampLit({ scope, tab }: { scope: string; tab: TabEntry }) {
   const bloom = useLanternBloom({ scope, tab, state, look, label });
   return (
     <>
-      <LanternLamp look={look} size={20} label={label} className="ln-tab-lamp" data-ln-pty={`${scope}:${tab.key}`} {...bloom.handlers} />
+      <LanternLamp look={look} size={20} label={label} title={label} className="ln-tab-lamp" data-ln-pty={`${scope}:${tab.key}`} {...bloom.handlers} />
       {bloom.element}
     </>
   );

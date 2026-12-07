@@ -325,7 +325,9 @@ describe("lamps (B1)", () => {
     expect(lamps[0].getAttribute("data-kind")).toBe("asking");
     expect(lamps[0].getAttribute("data-ln-pty")).toBe("p1:a");
     expect(lamps[0].getAttribute("aria-label")).toBe("Claude, a, asking");
+    expect(lamps[0].getAttribute("title")).toBe("Claude, a, asking");
     expect(lamps[1].getAttribute("data-kind")).toBe("shell");
+    expect(lamps[1].getAttribute("title")).toBe("Shell, s, running");
     expect(lamps[1].getAttribute("data-shape")).toBe("square");
   });
 
@@ -338,7 +340,29 @@ describe("lamps (B1)", () => {
     expect(lamp()?.textContent).toBe("X");
     act(() => useActivityStore.setState({ attentionByTab: { "p1:a": "decision" } }));
     expect(lamp()?.getAttribute("data-kind")).toBe("asking");
-    expect(lamp()?.getAttribute("aria-label")).toBe("P1, asking");
+    expect(lamp()?.getAttribute("aria-label")).toBe("P1: Claude · asking");
+    expect(lamp()?.getAttribute("title")).toBe("P1: Claude · asking");
+  });
+
+  it("names the CLI behind the monogram, a local model and a shell included", () => {
+    setStyle("lantern");
+    useTabsStore.setState({
+      tabsByScope: {
+        p2: [agent("b", "codex")],
+        p3: [{ key: "l", label: "l", cmd: "ollama", cwd: "/p", kind: "local_agent" }],
+        p4: [shell("s")],
+      },
+    });
+    useActivityStore.setState({ busyByTab: { "p2:b": true, "p3:l": true, "p4:s": true } });
+    const { container } = render(
+      <>
+        <ProjectLamp scope="p2" name="P2" />
+        <ProjectLamp scope="p3" name="P3" />
+        <ProjectLamp scope="p4" name="P4" />
+      </>,
+    );
+    const titles = [...container.querySelectorAll(".ln-lamp")].map((lamp) => lamp.getAttribute("title"));
+    expect(titles).toEqual(["P2: Codex · working", "P3: Local model · working", "P4: Shell · running"]);
   });
 
   it("draws no project lamp for a scope that is not restored", () => {

@@ -7,7 +7,7 @@ import { rollupLantern } from "../../lib/lantern/rollup";
 import { useActivityStore } from "../../stores/activity";
 import { useTabsStore, type TabEntry } from "../../stores/tabs";
 import { LanternLamp } from "./LanternLamp";
-import { isLampTab, lanternCliOfTab, tabLanternState } from "./tabLantern";
+import { isLampTab, lanternCliOfTab, tabLanternState, useLampCliWord } from "./tabLantern";
 
 /**
  * A project's lantern on its pill in the project strip (plan B1): the most
@@ -39,17 +39,14 @@ function rolledKey(scope: string, tabs: readonly TabEntry[], s: ActivityState): 
 
 function ProjectLampLit({ scope, name }: { scope: string; name: string }) {
   const t = useT();
+  const cliWord = useLampCliWord();
   const tabs = useTabsStore((s) => s.tabsByScope[scope]) ?? NO_TABS;
   const key = useActivityStore(useCallback((s: ActivityState) => rolledKey(scope, tabs, s), [scope, tabs]));
   if (!key) return null;
   const [state, cli] = key.split("\t");
   const look = lanternLook(state as LanternState, cli);
-  return (
-    <LanternLamp
-      look={look}
-      size={20}
-      className="ln-project-lamp"
-      label={t("lantern.lamp.project", { project: name, state: t(look.stateKey) })}
-    />
-  );
+  // The monogram alone does not say which CLI it is: the label names it, and
+  // the title shows it on hover.
+  const label = t("lantern.lamp.project", { project: name, cli: cliWord(cli), state: t(look.stateKey) });
+  return <LanternLamp look={look} size={20} className="ln-project-lamp" label={label} title={label} />;
 }

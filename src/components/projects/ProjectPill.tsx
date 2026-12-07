@@ -19,6 +19,7 @@ import { useTimerStore } from "../../stores/timer";
 import { PillStatusBars } from "./PillStatusBars";
 import { PillTabMarks } from "./PillTabMarks";
 import { ProjectLamp } from "../lantern/ProjectLamp";
+import { useUiStyle } from "../../hooks/useUiStyle";
 import { ProjectPhoneMark } from "../mobile/PhoneHereMark";
 import { stopClosedProjectScope, useProjectsStore } from "../../stores/projects";
 import { useSettingsStore } from "../../stores/settings";
@@ -951,6 +952,9 @@ export function ProjectPill({
 
   const timerPaused = useTimerStore((s) => s.paused);
   const gitDirty = useGitDirtyStore((s) => s.byId[project.id]);
+  // Lantern draws no folder glyph: its lamp is the pill's one mark, and the git
+  // state and a paused timer stay on the pill's hover card.
+  const lantern = useUiStyle() === "lantern";
   const fenceMark = useAgentFenceMarksStore((s) => s.byId[project.id]);
   const fenceMarkLevel = agentFenceMarkLevel(fenceMark);
   const updateProjectDescription = useProjectsStore((s) => s.updateProjectDescription);
@@ -2642,11 +2646,11 @@ export function ProjectPill({
           onClick={onClick}
           title={fastMode ? project.name : undefined}
         >
-          <span
+          {!lantern && <span
             className={`pill-folder-icon git-${gitDirty ?? "clean"}`}
             aria-hidden
           >
-            {/* The folder + its git color are shown ALWAYS — the git dirty state
+            {/* The folder + its git color are shown ALWAYS in Classic — the git dirty state
                 must never be hidden by an unrelated concern. A paused time-tracking
                 timer is signalled non-destructively: a small ⏸ overlay badge (plus
                 the pill's own `.timer-paused` dimming), never by swapping the icon
@@ -2656,7 +2660,7 @@ export function ProjectPill({
               <path d="M1.75 1A1.75 1.75 0 0 0 0 2.75v10.5C0 14.216.784 15 1.75 15h12.5A1.75 1.75 0 0 0 16 13.25v-8.5A1.75 1.75 0 0 0 14.25 3H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 1.26 5.55 1 5 1H1.75Z" />
             </svg>
             {timerPaused && <span className="pill-folder-pause"><PauseIcon /></span>}
-          </span>
+          </span>}
           <ProjectLamp scope={project.id} name={project.name} />
           <span className="project-pill-label">{project.name}</span>
           {boxTags && boxTags.length > 0 && (
