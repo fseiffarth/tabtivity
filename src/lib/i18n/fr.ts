@@ -8103,6 +8103,8 @@ export const dict: Dict = {
   "downloads.copiedTo": "Copié dans {rel}",
   "downloads.copyInto": "Copier dans {target}",
   "downloads.projectRoot": "racine du projet",
+  "downloads.searchPlaceholder": "Filtrer les téléchargements par nom",
+  "downloads.noMatch": "Aucun téléchargement ne correspond à « {query} ».",
   "projectSettings.title": "Paramètres du projet",
   "projectSettings.fileHiding": "Masquage de fichiers",
   "projectSettings.fileHidingHelp": "Cliquez sur une extension pour masquer les fichiers correspondants dans les vues de fichiers du projet. Les extensions atténuées sont masquées.",

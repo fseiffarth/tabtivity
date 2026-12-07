@@ -8417,6 +8417,8 @@ export const enSource = {
   "downloads.copiedTo": "Copied to {rel}",
   "downloads.copyInto": "Copy into {target}",
   "downloads.projectRoot": "project root",
+  "downloads.searchPlaceholder": "Filter downloads by name",
+  "downloads.noMatch": "No downloads match “{query}”.",
   "projectSettings.title": "Project Settings",
   "projectSettings.fileHiding": "File Hiding",
   "projectSettings.fileHidingHelp": "Click an ending to hide matching files in the project file views. Dimmed endings are hidden.",

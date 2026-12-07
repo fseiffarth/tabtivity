@@ -8107,6 +8107,8 @@ export const dict: Dict = {
   "downloads.copiedTo": "Kopiert nach {rel}",
   "downloads.copyInto": "Kopieren nach {target}",
   "downloads.projectRoot": "Projektwurzel",
+  "downloads.searchPlaceholder": "Downloads nach Namen filtern",
+  "downloads.noMatch": "Keine Downloads passen zu „{query}“.",
   "projectSettings.title": "Projekteinstellungen",
   "projectSettings.fileHiding": "Dateien ausblenden",
   "projectSettings.fileHidingHelp": "Klicke auf eine Endung, um passende Dateien in den Projektdateiansichten auszublenden. Abgeblendete Endungen sind ausgeblendet.",
