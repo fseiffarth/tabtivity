@@ -301,9 +301,10 @@ getrandom = "0.3"
 # is gated behind `allow-experimental-crypto` + `allow-variable-time-crypto`.
 #
 # KNOWN, ACCEPTED ADVISORY: `pgp` depends on `rsa` unconditionally, and `rsa` is
-# under RUSTSEC-2023-0071 (Marvin timing oracle) with `patched = []`. There is no
-# version that escapes it and no feature that gates it out, so `cargo audit`
-# reports it permanently. The mitigation is a key-algorithm choice, not a crate
+# under RUSTSEC-2023-0071 (Marvin timing oracle). The fix is `rsa` 0.10, but
+# every `pgp` release so far (0.22.0 included) requires `rsa` ^0.9 and no
+# feature gates it out, so `cargo audit` reports it until `pgp` moves to 0.10
+# (`security.yml` ignores it with the same reason). The mitigation is a key-algorithm choice, not a crate
 # choice: key generation defaults to **Curve25519** (Ed25519 signing, X25519
 # encryption), so the vulnerable PKCS#1 v1.5 decryption path is never exercised
 # for our own mail — nobody can encrypt to an RSA key we do not have.

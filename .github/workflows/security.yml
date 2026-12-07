@@ -49,7 +49,7 @@ jobs:
       #
       # Ignored, each with its reason — add one only with a comment like these:
       # - RUSTSEC-2023-0071 `rsa` Marvin timing oracle: `pgp` pulls `rsa` in
-      #   unconditionally, and even `pgp` 0.21.1 still requires `rsa` ^0.9, so
+      #   unconditionally, and even `pgp` 0.22.0 still requires `rsa` ^0.9, so
       #   the fixed `rsa` 0.10 (stable since 2026-11-08) cannot be reached
       #   without a `[patch]` that its API change would break. Mitigated by
       #   defaulting key generation to Curve25519; see the note on `pgp` in
@@ -57,7 +57,7 @@ jobs:
       # - RUSTSEC-2026-0387 `crypto-bigint` 0.5.5 timing variability in its
       #   "constant-time" arithmetic (published 2026-10-23; patched in 0.7.6):
       #   the RustCrypto 0.13 curve crates (`elliptic-curve`, `p256`, `k256`, …)
-      #   pin 0.5, as do `pgp` (0.21.1 still requires `elliptic-curve` and
+      #   pin 0.5, as do `pgp` (0.22.0 still requires `elliptic-curve` and
       #   `p256` ^0.13) and our own `p256` 0.13. The fix is a RustCrypto
       #   generation bump (the 0.14 crates) that `pgp` has to follow first; it
       #   moves mail encryption and phone pairing and needs a live check of
@@ -66,7 +66,7 @@ jobs:
       # - RUSTSEC-2026-0620 `curve25519-dalek` 4.1.3 wrong scalar multiplication
       #   in the AVX-512 backend (published 2026-11-29; patched in 5.1.0): only
       #   `pgp` pulls it in (also through `ed25519-dalek` and `x25519-dalek`),
-      #   and `pgp` 0.21.1 still requires ^4.1.3. Our builds do not contain the
+      #   and `pgp` 0.22.0 still requires ^4.1.3. Our builds do not contain the
       #   affected code: 4.x compiles that backend only under a nightly rustc
       #   (its build.rs), and rust-toolchain.toml pins a stable one. Holds only
       #   while no build uses nightly; drop this once `pgp` moves to 5.1.
