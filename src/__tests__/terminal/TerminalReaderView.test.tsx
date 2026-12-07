@@ -1308,7 +1308,8 @@ describe("the Reader's live rows", () => {
     expect(written).toEqual([]);
     const field = screen.getByRole("textbox", { name: "Your answer…" });
     fireEvent.change(field, { target: { value: "a pear" } });
-    fireEvent.submit(field.closest("form")!);
+    // Enter sends by itself: the form's implicit submit never fired in the window.
+    fireEvent.keyDown(field, { key: "Enter" });
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     expect(written).toEqual(["\u001b[B", "\u001b[B", "a pear", "\r"]);
   });

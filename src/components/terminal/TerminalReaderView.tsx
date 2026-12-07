@@ -197,6 +197,14 @@ function RunningShellLine({ shell }: { shell: RunningShell }) {
  * shown as a tag beside the label (the phone's `QuestionList` does the same). */
 const RECOMMENDED = /\s+\(Recommended\)$/u;
 
+/** Enter in a typed answer's field: it sends by itself, never left to the
+ * form's implicit submit (WebKitGTK's did not fire there). Shift+Enter and
+ * an IME's Enter stay the field's. */
+function enterSends(event: KeyboardEvent<HTMLInputElement>): boolean {
+  return event.key === "Enter" && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
+    && !event.nativeEvent.isComposing;
+}
+
 /** The reader's answer rows that can be picked right now. */
 const OPTION_BUTTONS_ROOT = ".terminal-reader, .reader-side-chat-body";
 const OPTION_BUTTONS = "button.terminal-reader-option:not(:disabled)";
@@ -412,6 +420,14 @@ function LiveQuestion({ ptyId, live, subject, answered, failure, busy, onAnswer,
                     onChange={(event) => setTyped(event.target.value)}
                     onPaste={onTypedPaste}
                     onKeyDown={(event) => {
+                      // Enter sends by itself, as the composer's does: the
+                      // form's implicit submit never fired in the window.
+                      if (enterSends(event)) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        sendTyped(option.index);
+                        return;
+                      }
                       if (event.key !== "Escape") return;
                       event.preventDefault();
                       event.stopPropagation();
@@ -446,14 +462,17 @@ function LiveQuestion({ ptyId, live, subject, answered, failure, busy, onAnswer,
 function AsyncAnswerBox({ busy, onSend }: { busy?: boolean; onSend: (text: string) => void }) {
   const t = useT();
   const [typed, setTyped] = useState("");
+  const send = () => {
+    if (busy || !typed.trim()) return;
+    onSend(typed);
+    setTyped("");
+  };
   return (
     <form
       className="terminal-reader-question-type"
       onSubmit={(event) => {
         event.preventDefault();
-        if (busy || !typed.trim()) return;
-        onSend(typed);
-        setTyped("");
+        send();
       }}
     >
       <input
@@ -463,6 +482,12 @@ function AsyncAnswerBox({ busy, onSend }: { busy?: boolean; onSend: (text: strin
         placeholder={t("mobile.question.typePlaceholder")}
         aria-label={t("mobile.question.typePlaceholder")}
         onChange={(event) => setTyped(event.target.value)}
+        onKeyDown={(event) => {
+          if (!enterSends(event)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          send();
+        }}
       />
       <button type="submit" className="file-viewer-zoom-btn file-viewer-zoom-text active" disabled={busy || !typed.trim()}>
         {t("mobile.question.typeSend")}
