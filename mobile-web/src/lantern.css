@@ -500,6 +500,8 @@ html:root[data-ui="lantern"] {
   place-items: center;
   align-content: center;
   gap: 16px;
+  padding: 16px 0;
+  overflow-y: auto;
   background: var(--ln-scrim);
 }
 :root[data-ui="lantern"] .ln-bloom {
@@ -575,6 +577,111 @@ html:root[data-ui="lantern"] {
   color: var(--ln-error);
   font-size: 0.875rem;
 }
+/* The tab's name over the bloom, its files on a ring around the lamp
+   (changed right, sent left, clear of the petals), and its chat's last turns
+   under it. The ring's radius shrinks with a narrow phone so the side stops
+   stay on screen. */
+:root[data-ui="lantern"] .ln-bloom-name {
+  max-width: min(92vw, 420px);
+  margin: 0 0 8px;
+  overflow: hidden;
+  color: var(--ln-text-1);
+  font-size: 1.125rem;
+  font-weight: 600;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 6px 16px;
+  border-radius: var(--ln-r-full);
+  background: var(--ln-surface-3);
+  box-shadow: var(--ln-e2);
+}
+:root[data-ui="lantern"] .ln-bloom[data-orbit] {
+  --ln-orbit-r: min(148px, 37vw);
+  margin-block: 12px;
+}
+:root[data-ui="lantern"] .ln-bloom-ring {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: calc(2 * var(--ln-orbit-r));
+  height: calc(2 * var(--ln-orbit-r));
+  translate: -50% -50%;
+  border: 1px dashed var(--ln-line);
+  border-radius: var(--ln-r-full);
+  pointer-events: none;
+}
+:root[data-ui="lantern"] .ln-bloom-orbit {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+:root[data-ui="lantern"] .ln-bloom-file {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 84px;
+  height: 26px;
+  padding: 0 8px;
+  translate: calc(-50% + var(--ln-dx) * var(--ln-orbit-r)) calc(-50% + var(--ln-dy) * var(--ln-orbit-r));
+  border: 1px solid var(--ln-line);
+  border-radius: var(--ln-r-full);
+  background: var(--ln-surface-3);
+  box-shadow: var(--ln-e1);
+  color: var(--ln-text-1);
+  font-size: 0.75rem;
+  animation: ln-bloom-petal var(--ln-t-sheet) var(--ln-ease-out) both;
+}
+:root[data-ui="lantern"] .ln-bloom-file > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root[data-ui="lantern"] .ln-bloom-file > svg {
+  color: var(--ln-text-2);
+}
+:root[data-ui="lantern"] .ln-bloom-file[data-from="changed"] > svg {
+  color: var(--ln-accent);
+}
+:root[data-ui="lantern"] .ln-bloom-chat {
+  box-sizing: border-box;
+  width: min(92vw, 420px);
+  border-radius: var(--ln-r-lg);
+  background: var(--ln-surface-3);
+  box-shadow: var(--ln-e2);
+  color: var(--ln-text-1);
+  font-size: 0.875rem;
+}
+:root[data-ui="lantern"] .ln-bloom-chat-note {
+  margin: 0;
+  padding: 12px 14px;
+  color: var(--ln-text-2);
+}
+:root[data-ui="lantern"] .ln-bloom-chat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: min(34vh, 300px);
+  padding: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+:root[data-ui="lantern"] .ln-bloom-turn {
+  max-width: 88%;
+  padding: 8px 12px;
+  border-radius: var(--ln-r-md);
+  background: var(--ln-surface-2);
+}
+:root[data-ui="lantern"] .ln-bloom-turn[data-kind="prompt"] {
+  align-self: flex-end;
+  background: var(--ln-accent-soft);
+}
+:root[data-ui="lantern"] .ln-bloom-turn[data-kind="answer"] {
+  align-self: flex-start;
+}
 @keyframes ln-bloom-petal {
   from {
     opacity: 0;
@@ -586,7 +693,8 @@ html:root[data-ui="lantern"] {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  :root[data-ui="lantern"] .ln-bloom-backdrop .ln-bloom-petal {
+  :root[data-ui="lantern"] .ln-bloom-backdrop .ln-bloom-petal,
+  :root[data-ui="lantern"] .ln-bloom-backdrop .ln-bloom-file {
     animation: none;
   }
 }

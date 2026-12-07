@@ -817,6 +817,9 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
       return <LanternBloom
         look={look}
         label={lampLabel(t, bloom.tab, look)}
+        title={bloom.tab.label}
+        tabId={bloom.tab.id}
+        agent={bloom.tab.kind === "agent"}
         actions={bloomActions({ place: "home", kind: bloom.tab.kind, status: bloom.tab.agent_status, available: bloom.tab.available, aiOff })}
         calm={calm}
         busy={bloom.sending}

@@ -3558,6 +3558,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     {lantern && headerBloom && headerActions.length > 0 && <LanternBloom
       look={headerLook}
       label={headerLampLabel}
+      title={tab.label}
       actions={headerActions}
       calm={lanternCalm}
       onAction={headerBloomAct}
