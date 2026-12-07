@@ -1065,6 +1065,16 @@ async fn a_refused_own_key_is_answered_in_the_proxys_words_and_costs_nothing() {
     on_tab_gone("e2e:key-rejected");
 }
 
+/// A base URL nothing answers: the port is bound and never listens, so a
+/// connect is refused and no parallel test can be handed it while the socket
+/// is held. A listener dropped at once let another test's server take it.
+fn unreachable_endpoint() -> (tokio::net::TcpSocket, String) {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
+    let url = format!("http://{}", socket.local_addr().unwrap());
+    (socket, url)
+}
+
 /// A provider that answers every request with `status` and `body`, and
 /// records the credential header it was sent.
 async fn answering(status: StatusCode, body: &'static str, seen: Arc<Seen>) -> String {
@@ -1108,8 +1118,8 @@ async fn a_key_is_checked_with_the_provider_before_it_is_saved() {
     let accepting = answering(StatusCode::OK, r#"{"data":[]}"#, seen.clone()).await;
     assert!(check_key_at(&accepting, Provider::Anthropic, FAKE_KEY, None, false).await.is_ok());
     // Offline: saved untested.
-    let gone = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap().local_addr().unwrap();
-    assert!(check_key_at(&format!("http://{gone}"), Provider::Anthropic, FAKE_KEY, None, false).await.is_ok());
+    let (_held, gone) = unreachable_endpoint();
+    assert!(check_key_at(&gone, Provider::Anthropic, FAKE_KEY, None, false).await.is_ok());
 }
 
 #[tokio::test]
@@ -1125,8 +1135,8 @@ async fn a_keys_model_listing_is_read_in_the_providers_own_shape() {
     assert_eq!(seen.requests.lock_ok()[1].2[WORKSPACE_HEADER], WS_A);
     let refused = answering(StatusCode::UNAUTHORIZED, r#"{"data":[{"id":"x"}]}"#, seen.clone()).await;
     assert!(key_models_at(&refused, Provider::OpenAi, &stored, false).await.is_none());
-    let gone = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap().local_addr().unwrap();
-    assert!(key_models_at(&format!("http://{gone}"), Provider::OpenAi, &stored, false).await.is_none());
+    let (_held, gone) = unreachable_endpoint();
+    assert!(key_models_at(&gone, Provider::OpenAi, &stored, false).await.is_none());
 }
 
 /// Anthropic for a key that is not scoped to a workspace: a listing
@@ -1854,8 +1864,8 @@ async fn a_custom_endpoint_is_checked_with_its_model_listing_before_a_key_is_sav
     let wrong_shape = answering(StatusCode::OK, r#"{"models":[{"name":"x"}]}"#, seen.clone()).await;
     assert!(custom_check(&wrong_shape, FAKE_KEY).await.is_err());
     // Not reachable.
-    let gone = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap().local_addr().unwrap();
-    assert!(custom_check(&format!("http://{gone}"), FAKE_KEY).await.unwrap_err().contains("could not be reached"));
+    let (_held, gone) = unreachable_endpoint();
+    assert!(custom_check(&gone, FAKE_KEY).await.unwrap_err().contains("could not be reached"));
     // A redirect is not followed with the key.
     let target = Arc::new(Seen::default());
     let landing = answering(StatusCode::OK, listing, target.clone()).await;
