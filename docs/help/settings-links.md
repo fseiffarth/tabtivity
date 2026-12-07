@@ -113,7 +113,7 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | pdfMarkup | Questions about your marks | tabtivity://settings/pdfMarkup/markup.ask.label |
 | pdfMarkup | “Make these changes” prompt | tabtivity://settings/pdfMarkup/settings.pdfMarkupApply |
 | pdfMarkup | Reload the PDF under your marks when it changes | tabtivity://settings/pdfMarkup/settings.pdfMarkupAutoReload |
-| pdfMarkup | Hand each Submit to a new subagent | tabtivity://settings/pdfMarkup/settings.pdfMarkupSubagents |
+| pdfMarkup | Hand each send to a new subagent | tabtivity://settings/pdfMarkup/settings.pdfMarkupSubagents |
 | rootConsole | Root console and MCPs | tabtivity://settings/rootConsole |
 | rootConsole | Tabtivity's tools (MCP) for root-console agents | tabtivity://settings/rootConsole/settings.rootMcp |
 | rootConsole | Only local models get these tools | tabtivity://settings/rootConsole/settings.rootMcpLocalOnly |

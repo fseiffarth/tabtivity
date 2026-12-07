@@ -100,7 +100,7 @@ let ticksFor: ((target: string) => MarkupTick[]) | null = null;
 
 const calls = (command: string) => mocks.invoke.mock.calls.filter(([name]) => name === command);
 const ring = () => act(() => mocks.listeners.get("markup-mcp-changed")?.());
-const submitButton = () => screen.getByRole("button", { name: "Submit" }) as HTMLButtonElement;
+const submitButton = () => screen.getByRole("button", { name: "Send to agent" }) as HTMLButtonElement;
 const badges = () => within(screen.getByTestId("page-1")).queryAllByRole("button");
 const lastSaved = (): Layer | undefined => {
   const saved = mocks.saveLayer.mock.calls as unknown as [string, Layer][];

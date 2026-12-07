@@ -81,7 +81,7 @@ function Harness({ onReload = () => {}, onMarkup }: { onReload?: () => void; onM
   return <><PdfMarkupBar markup={markup} onDone={() => {}} /><PdfMarkupAgentPanel markup={markup} pinned={PINNED} onReload={onReload} /><PdfMarkupDock markup={markup} page={1} /><PdfMarkupUndoConfirm markup={markup} onReload={onReload} /></>;
 }
 
-const submitButton = () => screen.getByRole("button", { name: "Submit" }) as HTMLButtonElement;
+const submitButton = () => screen.getByRole("button", { name: "Send to agent" }) as HTMLButtonElement;
 const lastSaved = (): Layer | undefined => {
   const calls = mocks.saveLayer.mock.calls as unknown as [string, Layer][];
   return calls[calls.length - 1]?.[1];
@@ -328,7 +328,7 @@ describe("desktop markup Submit", () => {
     let markup: ReturnType<typeof usePdfMarkup> | null = null;
     render(<Harness onMarkup={(m) => (markup = m)} />);
     await waitFor(() => expect(mocks.rebuildTexSource).toHaveBeenCalledWith("/home/u/paper/main.tex", "p1", "fenced"));
-    await waitFor(() => expect(submitButton().title).toBe("The PDF is older than main.tex — rebuilding it; Submit waits for the new pages."));
+    await waitFor(() => expect(submitButton().title).toBe("The PDF is older than main.tex — rebuilding it; sending waits for the new pages."));
     expect(submitButton().disabled).toBe(true);
     // Rebuild retries; the build wrote a current map.
     status = { ...status, newer_sources: [] };
@@ -346,7 +346,7 @@ describe("desktop markup Submit", () => {
     mocks.rebuildTexSource.mockResolvedValueOnce(false);
     let markup: ReturnType<typeof usePdfMarkup> | null = null;
     render(<Harness onMarkup={(m) => (markup = m)} />);
-    await waitFor(() => expect(submitButton().title).toBe("The PDF is older than main.tex — press Rebuild; Submit waits for the new pages."));
+    await waitFor(() => expect(submitButton().title).toBe("The PDF is older than main.tex — press Rebuild; sending waits for the new pages."));
     expect(mocks.rebuildTexSource.mock.calls).toEqual([["/home/u/paper/main.tex", "p1", "fenced"]]);
     act(() => markup!.rebuild());
     await waitFor(() => expect(mocks.rebuildTexSource).toHaveBeenLastCalledWith("/home/u/paper/main.tex", "p1", "asked"));

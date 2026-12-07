@@ -1,7 +1,7 @@
 ---
 id: mobile
 title: Tabtivity Mobile (phone companion)
-keywords: [mobile, phone, linked desktops, several computers, project docs, send now, files, project files, read-only, upload, search files, markup, annotate, pdf, markup_ask, questions about marks, markup_done, tailscale, pair, pairing, remote control, pwa, revoke, push, notifications, reminders, agent, question, not connecting, stuck, force stop, version]
+keywords: [mobile, phone, linked desktops, several computers, project docs, send now, files, project files, read-only, upload, search files, markup, remarks, pdf, markup_ask, questions about marks, markup_done, tailscale, pair, pairing, remote control, pwa, revoke, push, notifications, reminders, agent, question, not connecting, stuck, force stop, version]
 related: [pdf-and-markup, scheduled-prompts, server, local-models]
 ---
 
@@ -92,7 +92,7 @@ password. While the desktop is not connected, such a tab says "Connect this
 project on the desktop to open it", and an open one closes with that line.
 Shell tabs on the host follow the **shell tabs** switch, as local ones do. A
 host tab is only typed into: sending a file from the phone or the desktop,
-**Submit** of a markup and **Sign in** are not offered on it (they work through
+**Send to agent** of a markup and **Sign in** are not offered on it (they work through
 the project's inbox and this computer, which the host cannot see), and with no
 window open its schedules are not offered either. Recaps fall back to the
 screen for it, and its Chat on the phone has no conversation to show — use
@@ -228,12 +228,12 @@ is refused. Works with the desktop window closed.
 - A file the agent sends shows in the chat at the end of the turn it was sent
   in, after the agent's last answer, not between its steps.
 - A PDF or picture in an agent tab's viewer has **Mark up**: draw on it and
-  **Submit** sends the marks to that tab. Marked from the project screen's
-  files, Submit opens a new tab of your default agent; its **Open tab** shows
+  **Send to agent** sends the marks to that tab. Marked from the project screen's
+  files, Send to agent opens a new tab of your default agent; its **Open tab** shows
   that tab's chat with a bar over the text box that brings your marks back.
   The view stays open — the sent marks
   dim, a pill says what the agent is doing, you can keep marking (the next
-  Submit sends only the new marks), and once the agent is done and the PDF
+  send sends only the new marks), and once the agent is done and the PDF
   changed, the rebuilt file loads under your marks on its own (turn that off
   in the palette's ⋯ → **Reload when the agent finishes**; then **Reload PDF**
   does it). Each marked page goes to the agent as a picture with your marks
@@ -259,17 +259,17 @@ is refused. Works with the desktop window closed.
   on the phone** is on, so it shows the same marks wherever you open it —
   the chat, the 🖼 gallery or the 📁 drawer. The palette's ⋯ has **Clear
   page** and **Clear all marks** (Undo brings them back), and ↑ ↓ at the
-  right edge jump to the previous or next mark of a PDF. ⋯ → **Each Submit
+  right edge jump to the previous or next mark of a PDF. ⋯ → **Each send
   to a new subagent** (off by default) has the agent pass every round to a
   new subagent of its own and be free again at once, so rounds run side by
   side instead of one after the other — for agents that can start subagents,
   such as Claude Code; others do the round themselves. Home → ⚙ This device →
   **PDFs open in** picks how a PDF opens: **Automatic** (marking once you draw
-  with a pen only, or while marks wait to be submitted; reading otherwise),
+  with a pen only, or while marks wait to be sent; reading otherwise),
   **Reading** or **Mark up**. The desktop's PDF viewer has the same **Mark up**
   for local projects, with its own prompts in Settings → Agents → **PDF markup**
   (and the switches for loading a rebuilt PDF under your marks by itself and
-  for handing each Submit to a new subagent).
+  for handing each send to a new subagent).
   When a mark leaves the agent a choice it can ask you right there (see
   "The agent's questions about your marks" below).
 - **No shells on the phone** (under **Project access**, on by default) keeps
@@ -389,7 +389,7 @@ marking. It opens that tab's own model list.
   the **✓** goes, never the mark. Undoing a round's changes clears its ticks.
 - Each device shows the **✓**s for the marks it sent itself. On the phone
   they show in the markup view of the agent's own chat (or while the view
-  still follows the tab its Submit opened); a PDF opened again from the
+  still follows the tab its send opened); a PDF opened again from the
   file browser shows none — open it from that agent's chat.
 
 ## Project files on the phone
@@ -408,7 +408,7 @@ open a file —
 pictures and text full screen, PDFs in the browser, with Save and Share. Nothing
 can be changed, moved or deleted from there. The only writes are adding a new
 file with **Upload here** (below), making a **New folder…** (same switch), and
-**Annotate** on a PDF (below), each behind a switch of its own.
+**Remarks** on a PDF (below), each behind a switch of its own.
 
 A project that lives on a remote computer shows a **Which computer's files**
 choice, **This computer** (its local copy) or **Remote computer**. The remote
@@ -447,10 +447,10 @@ the group read-only.
 - Files up to 24 MiB open; a longer text file shows its first 24 MiB.
 - Switching it off closes the drawer within seconds, without restarting the host.
 
-**Annotate.** With **Phone may write remarks into PDFs** on (Settings → Mobile,
+**Remarks.** With **Phone may write remarks into PDFs** on (Settings → Mobile,
 off by default, needs **Project files on the phone**), a project PDF opened from
-the files offers **Annotate**: highlights and sticky-note remarks are written
-into the PDF itself when you press **Save**, the way the desktop's Remarks do.
+the files offers **Remarks**: highlights and sticky-note remarks are written
+into the PDF itself when you press **Save into PDF**, the way the desktop's Remarks do.
 They are appended, so the file before stays as it was; a PDF that changed since
 you opened it is refused, and you reload it first. The phone shows saved notes
 as icons only; their words show on the desktop.

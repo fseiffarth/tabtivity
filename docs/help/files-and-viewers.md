@@ -111,7 +111,7 @@ read-only instead of guessing. **Source** always opens the full text editor.
 with colour and width controls, undo and clear. Saving flattens them into a
 copy (`<name>-annotated.png`), or overwrites a `.png` if you choose.
 
-**Mark up**, beside it, works as on a PDF: draw on the picture, then **Submit**
+**Mark up**, beside it, works as on a PDF: draw on the picture, then **Send to agent**
 to send it to an agent tab of the project (see `pdf-and-markup`). It is absent
 where there is nothing to send to, such as remote projects and popouts.
 

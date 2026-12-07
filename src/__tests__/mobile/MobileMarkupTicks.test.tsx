@@ -154,7 +154,7 @@ describe("MarkupView · the agent's ticks", () => {
     const { rerender } = render(view("idle"));
     openAgent();
     showPicture();
-    const submit = screen.getByRole("button", { name: "Submit" }) as HTMLButtonElement;
+    const submit = screen.getByRole("button", { name: "Send to agent" }) as HTMLButtonElement;
     await waitFor(() => expect(submit.disabled).toBe(false));
     fireEvent.click(submit);
     await waitFor(() => expect(onSend).toHaveBeenCalledWith("Round 1"));
@@ -264,7 +264,7 @@ describe("MarkupView · the agent's ticks", () => {
     const { rerender } = render(view("idle"));
     openAgent();
     showPicture();
-    const submit = screen.getByRole("button", { name: "Submit" }) as HTMLButtonElement;
+    const submit = screen.getByRole("button", { name: "Send to agent" }) as HTMLButtonElement;
     await waitFor(() => expect(submit.disabled).toBe(false));
     fireEvent.click(submit);
     await waitFor(() => expect(onSend).toHaveBeenCalledWith("Round 1"));

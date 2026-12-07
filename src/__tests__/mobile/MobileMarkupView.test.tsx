@@ -86,7 +86,7 @@ describe("MarkupView", () => {
     store.saveLayer.mockClear();
     render(<MarkupView tabId="t1" projectId="p1" scope={{ tab: "t1" }} file={PICTURE} onSend={onSend} onClose={onClose} />);
     showPicture();
-    const submit = await screen.findByRole("button", { name: "Submit" }) as HTMLButtonElement;
+    const submit = await screen.findByRole("button", { name: "Send to agent" }) as HTMLButtonElement;
     await waitFor(() => expect(submit.disabled).toBe(false));
     fireEvent.click(submit);
     await waitFor(() => expect(onSend).toHaveBeenCalledWith("Apply the changes I marked by hand on `plot.png`."));
@@ -118,7 +118,7 @@ describe("MarkupView", () => {
     expect(store.clearLayer).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole("toolbar", { name: "Markup tools" })).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Submit" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Send to agent" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("sends the instruction worded in the phone's settings, and only once it differs from the default", async () => {
@@ -130,7 +130,7 @@ describe("MarkupView", () => {
     const onSend = vi.fn((): MarkupSend => "sent");
     render(<MarkupView tabId="t1" projectId="p1" scope={{ tab: "t1" }} file={PICTURE} onSend={onSend} onClose={() => {}} />);
     showPicture();
-    const submit = await screen.findByRole("button", { name: "Submit" }) as HTMLButtonElement;
+    const submit = await screen.findByRole("button", { name: "Send to agent" }) as HTMLButtonElement;
     await waitFor(() => expect(submit.disabled).toBe(false));
     fireEvent.click(submit);
     await waitFor(() => expect(onSend).toHaveBeenCalled());
@@ -146,7 +146,7 @@ describe("MarkupView", () => {
     const onSend = vi.fn((): MarkupSend => "sent");
     render(<MarkupView tabId="t1" projectId="p1" scope={{ tab: "t1" }} file={PICTURE} onSend={onSend} onClose={() => {}} />);
     showPicture();
-    const submit = await screen.findByRole("button", { name: "Submit" }) as HTMLButtonElement;
+    const submit = await screen.findByRole("button", { name: "Send to agent" }) as HTMLButtonElement;
     await waitFor(() => expect(submit.disabled).toBe(false));
     fireEvent.click(submit);
     await waitFor(() => expect(onSend).toHaveBeenCalled());
@@ -159,7 +159,7 @@ describe("MarkupView", () => {
     const onSend = vi.fn((): MarkupSend => "sent");
     render(<MarkupView tabId="t1" projectId="p1" scope={{ tab: "t1" }} file={PICTURE} onSend={onSend} onClose={() => {}} />);
     showPicture();
-    const submit = await screen.findByRole("button", { name: "Submit" }) as HTMLButtonElement;
+    const submit = await screen.findByRole("button", { name: "Send to agent" }) as HTMLButtonElement;
     await waitFor(() => expect(submit.disabled).toBe(false));
     fireEvent.click(submit);
     expect(await screen.findByText(/page 1 could not be uploaded \(the project's inbox is full\)/)).toBeTruthy();
@@ -176,7 +176,7 @@ describe("MarkupView", () => {
     const onClose = vi.fn();
     const { container } = render(<MarkupView tabId="t1" projectId="p1" scope={{ tab: "t1" }} file={PICTURE} onSend={() => "sent"} onClose={onClose} />);
     showPicture();
-    await waitFor(() => expect((screen.getByRole("button", { name: "Submit" }) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect((screen.getByRole("button", { name: "Send to agent" }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole("button", { name: "Text note" }));
     // The page is 336 CSS pixels wide here: 800 / 336 page units a pixel.
     const px = (units: number) => units * 336 / 800;
@@ -200,7 +200,7 @@ describe("MarkupView", () => {
     store.saveLayer.mockClear();
     const { container } = render(<MarkupView tabId="t1" projectId="p1" scope={{ tab: "t1" }} file={PICTURE} onSend={() => "sent"} onClose={() => {}} />);
     showPicture();
-    await waitFor(() => expect((screen.getByRole("button", { name: "Submit" }) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect((screen.getByRole("button", { name: "Send to agent" }) as HTMLButtonElement).disabled).toBe(false));
     const lastSaved = () => {
       const calls = store.saveLayer.mock.calls as unknown as [string, Layer][];
       return calls[calls.length - 1]?.[1];
@@ -249,7 +249,7 @@ describe("MarkupView", () => {
     store.saveLayer.mockClear();
     render(<MarkupView tabId="t1" projectId="p1" scope={{ tab: "t1" }} file={PICTURE} onSend={() => "sent"} onClose={() => {}} />);
     showPicture();
-    await waitFor(() => expect((screen.getByRole("button", { name: "Submit" }) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect((screen.getByRole("button", { name: "Send to agent" }) as HTMLButtonElement).disabled).toBe(false));
     const lastSaved = () => {
       const calls = store.saveLayer.mock.calls as unknown as [string, Layer][];
       return calls[calls.length - 1]?.[1];
@@ -361,7 +361,7 @@ describe("MarkupView", () => {
     render(<MarkupView tabId="t1" projectId="p1" scope={{ tab: "t1" }} file={PICTURE} onSend={() => "sent"} onClose={() => {}} />);
     showPicture();
     await waitFor(() => expect(store.loadLayer).toHaveBeenCalled());
-    expect((screen.getByRole("button", { name: "Submit" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Send to agent" }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
 
@@ -392,7 +392,7 @@ describe("OutboxViewer · Mark up", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Mark up paper.pdf" }).classList.contains("has-marks")).toBe(true));
     fireEvent.click(screen.getByRole("button", { name: "Mark up paper.pdf" }));
     expect(screen.getByRole("toolbar", { name: "Markup tools" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Submit" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Send to agent" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Save" })).toBeNull();
     // The same view, not a second one: the pages and their place stay.
     expect(screen.getByRole("dialog")).toBe(view);
@@ -423,7 +423,7 @@ describe("OutboxViewer · Mark up", () => {
       // Titled by the name, for share extensions that skip bare files.
       expect(share).toHaveBeenCalledWith(expect.objectContaining({ title: "paper.pdf" }));
       // Still marking: sharing does not leave the marks.
-      expect(screen.getByRole("button", { name: "Submit" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Send to agent" })).toBeTruthy();
     } finally {
       Reflect.deleteProperty(navigator, "canShare");
       Reflect.deleteProperty(navigator, "share");

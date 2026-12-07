@@ -310,7 +310,7 @@ function Harness() {
   );
 }
 
-const submitButton = () => screen.getByRole("button", { name: "Submit" }) as HTMLButtonElement;
+const submitButton = () => screen.getByRole("button", { name: "Send to agent" }) as HTMLButtonElement;
 const pressed = (name: string) => screen.getByRole("button", { name }).getAttribute("aria-pressed");
 const lastSaved = (): Layer | undefined => {
   const calls = mocks.saveLayer.mock.calls as unknown as [string, Layer][];

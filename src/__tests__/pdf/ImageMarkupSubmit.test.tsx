@@ -62,7 +62,7 @@ function Harness() {
   return <><PdfMarkupBar markup={markup} onDone={() => {}} /><PdfMarkupAgentPanel markup={markup} pinned={PINNED} onReload={() => {}} /><PdfMarkupDock markup={markup} page={1} /><PdfMarkupUndoConfirm markup={markup} onReload={() => {}} /></>;
 }
 
-const submitButton = () => screen.getByRole("button", { name: "Submit" }) as HTMLButtonElement;
+const submitButton = () => screen.getByRole("button", { name: "Send to agent" }) as HTMLButtonElement;
 
 beforeEach(() => {
   mocks.invoke.mockReset();

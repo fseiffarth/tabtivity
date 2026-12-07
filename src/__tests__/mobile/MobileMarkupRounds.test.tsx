@@ -104,7 +104,7 @@ function showPicture() {
 }
 
 const markupBodies = (calls: Call[]) => calls.filter((call) => call.url.endsWith("/markup")).map((call) => JSON.parse(String(call.body)));
-const submitButton = () => screen.getByRole("button", { name: "Submit" }) as HTMLButtonElement;
+const submitButton = () => screen.getByRole("button", { name: "Send to agent" }) as HTMLButtonElement;
 
 beforeEach(() => {
   localStorage.clear();
@@ -172,7 +172,7 @@ describe("MarkupView · rounds", () => {
     openAgent();
     showPicture();
     fireEvent.click(screen.getByRole("button", { name: "More" }));
-    const toggle = screen.getByRole("switch", { name: /Each Submit to a new subagent/ });
+    const toggle = screen.getByRole("switch", { name: /Each send to a new subagent/ });
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-checked")).toBe("true");
