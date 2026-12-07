@@ -764,3 +764,19 @@ html:root[data-ui="lantern"] {
   border-color: var(--ln-accent);
   background: var(--ln-accent-soft);
 }
+/* The typed answer's field and buttons sit inside the list too, so the row
+   rule above would paint Send as a plain row — white-on-white in the light
+   theme. Restate them in the theme's own colours. */
+:root[data-ui="lantern"] .terminal-screen .question-type > textarea {
+  background: var(--ln-surface-2);
+  color: var(--ln-text-1);
+}
+:root[data-ui="lantern"] .terminal-screen .question-type > button.question-attach {
+  background: var(--ln-surface-2);
+  color: var(--ln-text-1);
+}
+:root[data-ui="lantern"] .terminal-screen .question-type > button.primary {
+  border-color: var(--ln-accent);
+  background: var(--ln-accent);
+  color: var(--ln-accent-ink);
+}
