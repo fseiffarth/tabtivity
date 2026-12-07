@@ -214,6 +214,12 @@ export const PROJECT_DETAIL_POLL = 5_000;
 export function getProjectDetail(projectId: string, signal?: AbortSignal): Promise<ProjectDetail> {
   return api<ProjectDetail>(`/api/v1/projects/${encodeURIComponent(projectId)}`, signal ? { signal } : undefined);
 }
+/** `POST /api/v1/projects/{id}/activate`: open the scope on the desktop and,
+ * naming `tabId`, start or wrap that tab ([`ACTIVATE_TIMEOUT`]). */
+export function activateScope<T = unknown>(projectId: string, tabId?: string): Promise<T> {
+  const tab = tabId ? `?tab=${encodeURIComponent(tabId)}` : "";
+  return api<T>(`/api/v1/projects/${encodeURIComponent(projectId)}/activate${tab}`, { method: "POST" }, ACTIVATE_TIMEOUT);
+}
 export type ScheduleRule =
   | { type: "once"; at: string }
   | { type: "daily"; time: string }
@@ -535,6 +541,12 @@ export const HOST_SEARCH_TIMEOUT = 20_000;
  * of the sidecar polling its catalog for the new row (`created_through_desktop`
  * in `host.rs`, 40 × 125 ms plus the reads themselves). */
 export const TAB_CREATE_TIMEOUT = 25_000;
+/** Opening a scope, or a tab in it (`POST …/activate`). With no window, a
+ * Tabby chat that has no process is started right there
+ * (`headless::start_chat`): the whole launch a create runs, so the create's
+ * deadline. At the default the phone gave up while the chat was still coming
+ * up and asked whether Tailscale was on. */
+export const ACTIVATE_TIMEOUT = TAB_CREATE_TIMEOUT;
 /** Opening a mail message, or flagging one: 2 s connect + 35 s
  * (`response_timeout` for `MailMessage`/`MailMark` — a first open may fetch
  * the body over IMAP). */

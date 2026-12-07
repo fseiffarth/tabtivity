@@ -212,6 +212,12 @@ struct HeadlessSpawner {
 
 type NewProject = Arc<dyn Fn(&str, &str) -> Result<String, PhoneProjectRefusal> + Send + Sync>;
 
+/// How long the assistant scope's `launch-options` waits for
+/// `assistant_options` before answering `assistant_unavailable`: under the
+/// phone's default request deadline (`REQUEST_TIMEOUT` in `mobile-web/src/api.ts`,
+/// pinned by `MobileApiDeadlines.test.ts`).
+const ASSISTANT_OPTIONS_DEADLINE: std::time::Duration = std::time::Duration::from_secs(8);
+
 type AssistantOptionsSeam = Arc<
     dyn Fn() -> Pin<Box<dyn Future<Output = Result<crate::commands::assistant::AssistantOptions, String>> + Send>>
         + Send
@@ -2690,7 +2696,11 @@ async fn launch_options(
         // Answered here, window or not: the options are the desktop's own
         // command run in this process, and the scope has no worktree, cloud
         // session, sign-in tab or local-model agent to ask the window about.
-        return match (state.spawner.assistant_options)().await {
+        // Bounded below the phone's 10 s default: its keychain reads (4 s
+        // each against a stalled keyring) and the Ollama probe (3 s) add up
+        // past it, and the phone then asked whether Tailscale was on.
+        let options = tokio::time::timeout(ASSISTANT_OPTIONS_DEADLINE, (state.spawner.assistant_options)()).await;
+        return match options.unwrap_or_else(|_| Err("assistant_options_timeout".into())) {
             Ok(options) => (
                 StatusCode::OK,
                 Json(json!({

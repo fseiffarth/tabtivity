@@ -184,6 +184,15 @@ describe("Mobile assistant — opening the chat", () => {
     expect(posts()).toEqual([]);
   });
 
+  it("says the desktop could not list its CLIs when the launch options ran out of time", async () => {
+    fetchMock.mockImplementation((url: string) => String(url).endsWith("/launch-options")
+      ? json({ error: "assistant_unavailable" }, 503)
+      : json({ ...SCOPE, tabs: [] }));
+    render(<TabbyOpen id="scope" ready={vi.fn()} back={() => {}} />);
+    expect(await screen.findByText(/could not list its CLIs/)).toBeTruthy();
+    expect(screen.queryByText(/Tailscale/)).toBeNull();
+  });
+
   it("a project screen that lands on the assistant scope goes back", async () => {
     fetchMock.mockImplementation(() => json({ ...SCOPE, tabs: [chat("c1", "chat")] }));
     const back = vi.fn();
