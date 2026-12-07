@@ -313,9 +313,18 @@ change.
     field was the engine's white box with unreadable light text. Also there:
     the phone note's field no longer goes under 16 px (iOS zooms into a
     smaller focused field), scaled to the note's size instead.
-  - Not covered by it: Send and the rounds list (they need an agent tab's
-    state), iOS Safari itself, a real pencil or finger. Seen and left: in a
-    pane under about 490 px the desktop dock is wider than the pane.
+  - Send and the rounds list, both views, in WebKitGTK (`rounds.tsx`,
+    `desktop-rounds.tsx`; the backend's answers and the agent's state given
+    by the probe): a message leads the instruction ("About these marks, from
+    me:") and the field clears; the first round stays listed with its mark
+    count and an Undo that waits ("Undo round 2 first"); undo comes off
+    newest first, each round through its own settle, preview and undo call;
+    a round sent while the one before is at work reads "Continued in round
+    n+1" and the one Undo says "Also undoes round n" and uses the earlier
+    round's id. Every step passed.
+  - Not covered by it: iOS Safari itself, a real pencil or finger, a real
+    agent. Seen and left: in a pane under about 490 px the desktop dock is
+    wider than the pane.
 - Flagged, open:
   - The phone reader's ✕ close leaves Remarks without the question; only
     Done and Back ask.
