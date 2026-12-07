@@ -219,6 +219,43 @@ Usability:
     text and kept above the on-screen keyboard (`visualViewport`); text size
     smaller / larger; the selection's ✕ removes the note.
 
+## Step 4 — rounds list (added 2026-12-07)
+
+The user: "With stacking I also mean consecutive marks on the same file", and
+chose **Rounds list** from four options (not chosen: send without waiting,
+telling rounds apart on the page, adding to the waiting round).
+
+Before: a view tracked one round. A second Send replaced the first round's
+status and dropped its Undo; a round sent while the one before was still
+under way got a before-snapshot taken in the middle of that one.
+
+Fixed decisions:
+
+1. Every round sent on the file while the view is open stays listed in the
+   Agent panel (desktop) / Agent sheet (phone), newest first, under the live
+   round: "Round n", its mark count (from `sent.log` by log id), how it ended
+   (`pastRoundState`: finished, sent, continued in round n+1, undone) and its
+   own Undo. Round numbers count down from `layer.sent.rounds` (the live
+   round's).
+2. Undo comes off newest first (`canUndoPast`): a row offers Undo only when
+   no newer round still holds one and the agent is not at work. The backend's
+   own refusal (files changed since) stays the last word.
+3. A round sent while the one before was still under way joins it
+   (`stackRound`): the new round carries the earlier round's undo, settled at
+   its own finish, and that one Undo puts both back (`RoundUndo.also`; the
+   undo forgets every log id in `undoLogIds`). The earlier row reads
+   "Continued in round n+1".
+4. The list lives in memory with the view, like the round itself; marks sent
+   in earlier sessions stay in the Marks list.
+5. **Make these changes** is the same round's follow-up, never a new row.
+
+Core (landed first, `mobile-web/src/markup/submitState.ts`): `PastRound`,
+`stackRound`, `canUndoPast`, `undonePast`, `pastHoldsUndo`, `pastRoundState`,
+`undoLogIds`, `Round.logId` (`startRound`'s fifth argument), `markupRounds.*`
+words. Hosts: desktop `usePdfMarkup.ts` + `PdfMarkupAgentPanel.tsx`, phone
+`MarkupView.tsx`; each host's preview / confirm / failure path takes the row's
+undo instead of only the live round's.
+
 ## Not in this run
 
 Gesture previews off React state and dirty-rectangle repaints (scouts'
@@ -249,6 +286,15 @@ change.
 - Gates over the combined range (`scripts/gates.sh --base 2dd25e55d` in a
   clean worktree): all pass. Never run live; QA boxes under 31bt in
   `todo/group-h-crossplatform.md`.
+- Regression tests checked 2026-12-07: for each of the 15 stability fixes
+  (6 desktop, 6 phone, 3 store) the fix was taken out in a clean worktree and
+  its test went red.
+- Step 4 (rounds list) landed 2026-12-07: core `a7021aa89`, desktop
+  `4d81d3131` (`PdfMarkupRounds.test.tsx`), phone `533ced757`
+  (`MarkupRoundsList.tsx`, `MobileMarkupRoundsList.test.tsx`). Untested ids
+  `desktop.markup.rounds`, `mobile.markup.roundsList` (`mobile.markup.rounds`
+  was taken). Open: a round only followed after reopening the view, then
+  followed by a Send, is a row without a mark count.
 - Flagged, open:
   - The phone reader's ✕ close leaves Remarks without the question; only
     Done and Back ask.
