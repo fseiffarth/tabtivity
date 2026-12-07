@@ -2258,6 +2258,7 @@ span.files-close { background:transparent; }
    in its size and colour, a small bar under it (colour, size, Delete / Cancel
    / Add). */
 .markup-note-editor { position:absolute; z-index:4; -webkit-user-select:text; user-select:text; }
+.markup-note-field { position:relative; }
 .markup-note-editor textarea { display:block; box-sizing:content-box; margin:0; padding:0; border:1px dashed #2f6fec; border-radius:2px; outline:0; resize:none; overflow:hidden; white-space:pre; background:rgba(255,255,255,.6); font-family:Helvetica,Arial,sans-serif; }
 .markup-note-bar { position:absolute; top:100%; left:0; display:flex; flex-wrap:wrap; align-items:center; gap:6px; width:max-content; max-width:min(300px, 86vw); margin-top:6px; padding:6px 8px; border:1px solid #34384a; border-radius:10px; background:#0f131c; box-shadow:0 4px 14px rgba(0,0,0,.5); }
 .markup-note-bar div { display:flex; align-items:center; gap:6px; }
@@ -2337,7 +2338,11 @@ span.files-close { background:transparent; }
 /* Undo and Redo beside Done in a narrow window; 44 px targets under a coarse pointer. */
 .outbox-viewer-head .outbox-action.markup-step { min-width:36px; justify-content:center; padding:0 9px; font-size:1.05rem; }
 @media (pointer:coarse) {
-  .markup-toolbar > button { width:44px; height:44px; }
+  /* 44 px where the dock has the room; on a 390 px phone its eight slots give
+     way evenly (41 px there) rather than push the last one off the edge. The
+     width stays stated: WebKit sizes the bar by it, not by a flex basis. */
+  .markup-toolbar > button { flex:0 1 auto; width:44px; min-width:34px; height:44px; border-radius:22px; }
+  .markup-toolbar.markup-jump > button { flex:0 0 auto; }
   .markup-view .outbox-viewer-head .outbox-action, .markup-view .markup-submit { min-height:44px; }
 }
 /* The marks list: a row is the mark's name (and the words under it) with its ✕ beside. */

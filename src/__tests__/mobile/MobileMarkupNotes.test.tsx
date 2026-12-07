@@ -25,12 +25,17 @@ vi.mock("../../../mobile-web/src/markup/store", async (original) => ({
 }));
 
 import { MarkupView } from "../../../mobile-web/src/components/MarkupView";
+import { MIN_FIELD_FONT } from "../../../mobile-web/src/components/MarkupNoteEditor";
 
 const PICTURE = { name: "20261001-120000-plot.png", original: "plot.png", kind: "image/png", size: 4_000, modified: 1_790_000_000 };
 const NOTE: TextMark = { kind: "text", color: "blue", at: [100, 100], size: 20, text: "hi" };
 const WITH_NOTE = addMark(EMPTY_LAYER, 1, [800, 600], NOTE);
 /** The picture is 336 CSS pixels wide here: 800 / 336 page units a pixel. */
 const px = (units: number) => units * 336 / 800;
+/** The font a field shows its text at: its own, times the scale it is drawn
+ * at — a note smaller than 16 px is typed in a 16 px field scaled down, so
+ * iOS does not zoom the page in on focus (`MIN_FIELD_FONT`). */
+const shownFont = (field: HTMLElement) => parseFloat(field.style.fontSize) * Number(/scale\(([\d.]+)\)/.exec(field.style.transform)?.[1] ?? 1);
 
 const lastSaved = () => {
   const calls = store.saveLayer.mock.calls as unknown as [string, Layer][];
@@ -88,7 +93,9 @@ describe("MarkupView · a note is selected, moved and edited as one object", () 
     // On the note's own place, in its size (20 page units at 0.42 px each) and colour.
     expect(editor.style.left).toBe(`${px(100)}px`);
     expect(editor.style.top).toBe(`${px(100)}px`);
-    expect(field.style.fontSize).toBe(`${px(20)}px`);
+    expect(shownFont(field)).toBeCloseTo(px(20), 3);
+    // 8.4 px on this page: the field itself never goes under 16 px.
+    expect(parseFloat(field.style.fontSize)).toBe(MIN_FIELD_FONT);
     expect(field.style.color).toBe("rgb(38, 99, 235)");
     // The outline gives way to the editor.
     expect(q(".markup-selection")).toBeNull();
@@ -153,7 +160,7 @@ describe("MarkupView · a note is selected, moved and edited as one object", () 
     tap(page, [105, 105]);
     const field = screen.getByRole("textbox") as HTMLTextAreaElement;
     fireEvent.click(screen.getByRole("button", { name: "Larger text" }));
-    expect(parseFloat(field.style.fontSize)).toBeCloseTo(px(stepNoteSize(20, true)), 3);
+    expect(shownFont(field)).toBeCloseTo(px(stepNoteSize(20, true)), 3);
     fireEvent.click(screen.getByRole("button", { name: "Larger text" }));
     fireEvent.click(screen.getByRole("button", { name: "Smaller text" }));
     fireEvent.click(screen.getByRole("button", { name: "Add" }));

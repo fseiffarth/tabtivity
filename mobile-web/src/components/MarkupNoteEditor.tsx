@@ -1,4 +1,4 @@
-import { useEffect, useRef, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useT, type TranslationKey } from "../../../src/lib/i18n";
 import { isUntested } from "../../../src/lib/untested";
 import { LEADING, type MarkColor, type TextMark } from "../markup/layer";
@@ -11,6 +11,15 @@ import { noteWidth } from "../markup/noteMetrics";
  * mark object itself, never its place in the layer, which an undo, an erase or
  * a Submit would shift under an open editor. */
 export type NoteDraft = { n: number; at: [number, number]; mark: TextMark | null; text: string; color: MarkColor; size: number };
+
+/** The smallest font a focused field may have: below it iOS zooms the whole
+ * page in on focus (the viewport sets no `maximum-scale`), and a page of a
+ * phone's width draws a note at 9 px or so. A smaller note is typed in a
+ * field of this size, scaled down to the note's own (`transform`, which the
+ * zoom rule does not look at). */
+export const MIN_FIELD_FONT = 16;
+/** How near the bar under the field may come to the view's edges, CSS px. */
+const BAR_MARGIN = 8;
 
 /**
  * The typed note, edited where it is drawn (`docs/markup_usability_plan.md`,
@@ -43,6 +52,27 @@ export function NoteEditor({ note, size, width, onChange, onColor, onSize, onSav
   // Wide enough for the drawn line and a caret's room, no wider than the page.
   const wide = noteWidth(text, note.size) * scale + font * 1.5;
   const fieldWidth = Math.max(font * 3, Math.min(wide, Math.max(font * 3, width - left)));
+  const fieldHeight = rows * font * LEADING + 2;
+  // The field's own font never goes under `MIN_FIELD_FONT`: laid out larger
+  // and scaled back, it still shows the note at its drawn size.
+  const real = Math.max(font, MIN_FIELD_FONT);
+  const shrink = font / real;
+  // The bar starts under the note, which may stand near the right edge: it is
+  // pulled back until it ends inside the view (measured, since its width is
+  // its buttons' — a longer language, a Delete that comes and goes).
+  const bar = useRef<HTMLDivElement>(null);
+  const [pull, setPull] = useState(0);
+  useLayoutEffect(() => {
+    const element = bar.current;
+    if (!element) return;
+    const box = element.getBoundingClientRect();
+    if (!box.width) return;
+    const view = element.closest<HTMLElement>(".markup-scroller")?.getBoundingClientRect();
+    const edges = view && view.width ? [view.left, view.right] : [0, window.innerWidth];
+    const natural = box.left + pull;
+    const next = Math.round(Math.max(0, Math.min(natural + box.width - (edges[1] - BAR_MARGIN), natural - (edges[0] + BAR_MARGIN))));
+    if (next !== pull) setPull(next);
+  });
   // Above the on-screen keyboard: on opening, as the text grows, and as the
   // keyboard comes and goes.
   useEffect(() => {
@@ -64,11 +94,16 @@ export function NoteEditor({ note, size, width, onChange, onColor, onSize, onSav
     else if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && text.trim()) { event.preventDefault(); onSave(text); }
   };
   return <div ref={root} className="markup-note-editor" style={{ left, top: note.at[1] * scale }}>
-    <textarea autoFocus value={text} maxLength={2000} wrap="off" rows={rows} placeholder={t("mobile.markup.notePlaceholder")}
-      onChange={(event) => onChange(event.target.value)} onKeyDown={onKey}
-      style={{ color: INK[note.color], fontSize: font, lineHeight: LEADING, width: fieldWidth, height: rows * font * LEADING + 2 }}
-      aria-label={t("mobile.markup.notePlaceholder")} />
-    <div className="markup-note-bar">
+    <div className="markup-note-field" style={{ width: fieldWidth + 2, height: fieldHeight + 2 }}>
+      <textarea autoFocus value={text} maxLength={2000} wrap="off" rows={rows} placeholder={t("mobile.markup.notePlaceholder")}
+        onChange={(event) => onChange(event.target.value)} onKeyDown={onKey}
+        style={{
+          color: INK[note.color], fontSize: real, lineHeight: LEADING, width: fieldWidth / shrink, height: fieldHeight / shrink,
+          ...(shrink < 1 ? { transform: `scale(${shrink})`, transformOrigin: "0 0" } : {}),
+        }}
+        aria-label={t("mobile.markup.notePlaceholder")} />
+    </div>
+    <div ref={bar} className="markup-note-bar" style={pull ? { transform: `translateX(${-pull}px)` } : undefined}>
       {/* The note's colour: the prompt names it unless black. */}
       <div className="markup-note-colors" role="group" aria-label={t("mobile.markup.noteColor")}>
         {colorsFor("text", "pen").map((name) => <button key={name} className={`markup-color${note.color === name ? " selected" : ""}`} aria-pressed={note.color === name}
