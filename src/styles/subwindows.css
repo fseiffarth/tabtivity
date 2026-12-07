@@ -1571,6 +1571,13 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
   flex: 0 0 auto;
   cursor: var(--cur-grab, grab);
 }
+/* The frame's top corners are rounded (--radius-lg, wider in Lantern) and clip
+   the bar, so the tab bar's 5px side inset put the ⤢ / × buttons' hover fill
+   against the curve and cut it square. Inset the top bar by half the radius:
+   the edge buttons then sit clear of the corner in every style and theme. */
+.root-overlay-bar:not(.root-overlay-subbar) {
+  padding-inline: max(5px, calc(var(--radius-lg) / 2));
+}
 .root-overlay-bar button {
   cursor: var(--cur-pointer, pointer);
 }
