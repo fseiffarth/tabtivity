@@ -13558,6 +13558,8 @@ export const dict: Dict = {
   "lantern.phone.quay.showAll": "Mostrar las {count}",
   "lantern.phone.quay.showDeck": "Mostrar como mazo",
   "lantern.phone.quay.position": "Tarjeta {index} de {count}",
+  "lantern.phone.quay.turnTo": "Tarjeta {index} de {count}: girar el tambor hasta ella",
+  "lantern.phone.quay.drum": "Tambor de tarjetas",
   "lantern.phone.bloom.title": "Qué hacer con {label}",
   "lantern.phone.bloom.answer": "Responder",
   "lantern.phone.bloom.open": "Abrir",

@@ -13653,6 +13653,8 @@ export const enSource = {
   "lantern.phone.quay.showAll": "Show all {count}",
   "lantern.phone.quay.showDeck": "Show as a deck",
   "lantern.phone.quay.position": "Card {index} of {count}",
+  "lantern.phone.quay.turnTo": "Card {index} of {count}: turn the drum to it",
+  "lantern.phone.quay.drum": "Card drum",
   "lantern.phone.bloom.title": "What to do with {label}",
   "lantern.phone.bloom.answer": "Answer",
   "lantern.phone.bloom.open": "Open",

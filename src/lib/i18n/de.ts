@@ -13562,6 +13562,8 @@ export const dict: Dict = {
   "lantern.phone.quay.showAll": "Alle {count} zeigen",
   "lantern.phone.quay.showDeck": "Als Stapel zeigen",
   "lantern.phone.quay.position": "Karte {index} von {count}",
+  "lantern.phone.quay.turnTo": "Karte {index} von {count}: Trommel dorthin drehen",
+  "lantern.phone.quay.drum": "Kartentrommel",
   "lantern.phone.bloom.title": "Was tun mit {label}",
   "lantern.phone.bloom.answer": "Antworten",
   "lantern.phone.bloom.open": "Öffnen",
