@@ -118,9 +118,11 @@ tauri-plugin-dialog = { version = "2", optional = true }
 # this covers the case where it is not — a reminder is worthless if the window
 # has to be open to see it.
 tauri-plugin-notification = { version = "2", optional = true }
-# Native OS drag-OUT of files (Windows OLE / macOS NSDraggingSession / Linux GTK).
-# WebKitGTK's HTML5 drag-out won't render a drag image or reliably export files
-# to other apps, so the Ctrl-drag file export goes through this plugin instead.
+# Native OS drag-OUT of files on Windows (OLE) and macOS (NSDraggingSession):
+# a file dragged out of the window is exported to the app it is dropped on.
+# Linux does not call it: its GTK backend hands external targets an empty
+# payload, so the export there is our own GTK drag (`start_file_drag` in
+# commands/apps.rs). The plugin is still registered on every OS.
 tauri-plugin-drag = { version = "2", optional = true }
 # Encode the drag-preview PNG as a base64 data URL for tauri-plugin-drag's icon
 # field (it only accepts `data:image/png;base64,…`, not a file path).

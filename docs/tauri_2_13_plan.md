@@ -314,8 +314,11 @@ On Linux, on X11 and on Wayland if you use both:
    open it again: it comes back on that monitor. Make it fullscreen there and
    leave fullscreen. On X11, drag a tab out of the window: the popout opens
    where you drop it.
-4. Files panel: Ctrl-drag a file out to the desktop or a file manager (our own
-   GTK drag on gtk 0.19); the drag shows the file's icon and the file arrives.
+4. Files panel: drag a file out of the window onto the desktop or a file
+   manager (our own GTK drag on gtk 0.19, started when the cursor crosses the
+   window edge): the drag shows the file's icon and the file arrives. Drag out
+   and back in: the in-app ghost returns. With Shift held nothing is exported.
+   A Ctrl-press drag starts the OS drag at once.
 5. Print a PDF: the system print dialog opens; two-sided and another paper
    size, printed to a file, come out as chosen.
 6. Presenter: open a deck fullscreen on a second monitor, leave fullscreen.
