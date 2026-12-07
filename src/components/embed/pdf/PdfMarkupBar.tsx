@@ -495,7 +495,10 @@ export function PdfMarkupUndoConfirm({ markup, onReload }: { markup: PdfMarkup; 
   return (
     <ConfirmDialog
       title={t("mobile.markup.undo.confirmTitle")}
-      body={undoSummary(roundUndo.preview, t)}
+      // An undo that carries earlier rounds says so.
+      body={roundUndo.previewAlso.length > 0
+        ? `${undoSummary(roundUndo.preview, t)} ${t("markupRounds.undoAlso", { rounds: roundUndo.previewAlso.join(", ") })}`
+        : undoSummary(roundUndo.preview, t)}
       confirmLabel={t("mobile.markup.undo.confirm")}
       danger
       onCancel={roundUndo.cancel}

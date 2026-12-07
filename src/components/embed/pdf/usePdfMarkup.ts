@@ -160,14 +160,23 @@ import { composedPng, layerPng } from "../../../../mobile-web/src/markup/rasteri
 import {
   canApply,
   canUndo,
+  canUndoPast,
   followRound,
   holdsUndo,
   nextCheck,
+  pastHoldsUndo,
+  pastRoundState,
+  stackRound,
   startRound,
   stepRound,
   undoFailureNote,
+  undoLogIds,
   undoneRound,
+  undonePast,
+  type PastRound,
+  type PastRoundState,
   type Round,
+  type RoundUndo,
 } from "../../../../mobile-web/src/markup/submitState";
 
 /** When a tab's dialog is read a second time after its wait began. */
@@ -275,6 +284,21 @@ export type MarkupQuestions = {
 };
 export type QuestionFocus = { askId: string; index: number; on: "card" | "page"; nonce: number };
 
+/** One earlier round of the rounds list (`PastRound`) as the panel shows it. */
+export type MarkupPastRound = {
+  /** The round's number: the live round's is `layer.sent.rounds`. */
+  n: number;
+  row: PastRound;
+  /** Its marks, from the log; null when the log no longer holds the round. */
+  marks: number | null;
+  state: PastRoundState;
+  /** The row has an Undo to offer, and whether it may be pressed now. */
+  hasUndo: boolean;
+  canUndo: boolean;
+  /** The round whose Undo must go first, while this one's may not be pressed. */
+  undoFirst: number | null;
+};
+
 /** The Undo of an `apply` round (`docs/done/pdf_markup_direct_apply_plan.md`):
  *  offered on the pill once the round is done; `ask` reads what it would put
  *  back for the confirm dialog (`preview`), `confirm` runs it and answers
@@ -284,7 +308,14 @@ export type MarkupRoundUndo = {
   offered: boolean;
   busy: boolean;
   preview: PdfMarkupUndoChanges | null;
+  /** The live round's Undo; `askPast(i)` is that of the i-th earlier round. */
   ask: () => Promise<void>;
+  askPast: (index: number) => Promise<void>;
+  /** The numbers of the earlier rounds the live round's Undo also puts back
+   *  (it carries them: they were still under way when it was sent). */
+  alsoRounds: number[];
+  /** The same for the Undo the open confirm is about. */
+  previewAlso: number[];
   confirm: () => Promise<boolean>;
   cancel: () => void;
   note: { text: string; alert: boolean } | null;
@@ -477,7 +508,12 @@ export function usePdfMarkup({
   /** The preview carries the undo id it was read for, and the Submit's round
    *  id in the log (`logId`): a new Submit meanwhile replaces the round, never
    *  what the dialog's Undo runs or forgets. */
-  const [undoPreview, setUndoPreview] = useState<{ id: string; logId: string; changes: PdfMarkupUndoChanges } | null>(null);
+  const [undoPreview, setUndoPreview] = useState<{ id: string; logIds: string[]; also: number[]; changes: PdfMarkupUndoChanges } | null>(null);
+  /** The earlier rounds sent on this file while the view is open, newest
+   *  first (`stackRound`): in memory, like `round`, each with its own Undo. */
+  const [past, setPast] = useState<PastRound[]>([]);
+  const pastRef = useRef(past);
+  pastRef.current = past;
   const [undoBusy, setUndoBusy] = useState(false);
   /** Set at once on a click, before the render that disables the button — a
    *  double click sends one request. */
@@ -542,6 +578,7 @@ export function usePdfMarkup({
       setScratchLayer(null);
       setNote(null);
       setRound(null);
+      setPast([]);
       setRoundTargetId(null);
       setChanged(false);
       // The undo steps the record kept come back too (redo never does).
@@ -867,7 +904,8 @@ export function usePdfMarkup({
       }
       setListed((now) => (now ? { ...now, asks: now.asks.filter((entry) => entry.id !== ask.id) } : now));
       setQuestionFocus(null);
-      beginRound(target, startRound(queued, Date.now(), roundRef.current?.applied ?? false, roundRef.current?.undo));
+      // The same round goes on: its undo and its log id stay with it.
+      beginRound(target, startRound(queued, Date.now(), roundRef.current?.applied ?? false, roundRef.current?.undo, roundRef.current?.logId));
       setAnswering(null);
       return true;
     },
@@ -1599,7 +1637,11 @@ export function usePdfMarkup({
     setNoUndo(fellBack);
     setUndoNote(null);
     setUndoPreview(null);
-    beginRound(target, startRound(queued, Date.now(), false, undo ? { id: undo, state: "ready", logId: roundId } : undefined));
+    // The round before joins the list (`stackRound`); a new round sent while it
+    // was still under way carries its undo on and puts both back.
+    const stacked = stackRound(pastRef.current, roundRef.current, { logId: roundId, undo: undo ? { id: undo, state: "ready", logId: roundId } : undefined });
+    setPast(stacked.past);
+    beginRound(target, startRound(queued, Date.now(), false, stacked.undo, roundId));
     setSending(false);
   }, [projectId, target, sending, note, pdfStale, outdated, checkTex, history.present, pageCount, path, doc, picture, t, beginRound]);
 
@@ -1631,37 +1673,62 @@ export function usePdfMarkup({
       const failure = pdfMarkupUndoFailure(error);
       const conflict = failure.code === "undo_conflict" ? { files: failure.files, more: failure.more } : null;
       const note = undoFailureNote({ code: failure.code, conflict }, step, t(markupReasonKey(failure.code), { code: failure.code }), t);
-      if (note.gone) setRound((was) => was && undoneRound(was, id));
+      if (note.gone) {
+        setRound((was) => was && undoneRound(was, id));
+        setPast((was) => undonePast(was, id));
+      }
       setUndoNote({ text: note.text, alert: note.alert });
     },
     [t],
   );
-  const askUndo = useCallback(async () => {
-    const id = roundRef.current?.undo?.id;
-    const logId = roundRef.current?.undo?.logId;
-    if (!projectId || !id || !logId || undoBusyRef.current) return;
+  /** The number of the round the log id `logId` names: the live round's is
+   *  `layer.sent.rounds`, each earlier row one less (rows are newest first). */
+  const liveNumber = history.present.sent?.rounds ?? 0;
+  const numberOf = useCallback(
+    (logId: string): number | null => {
+      const at = pastRef.current.findIndex((row) => row.logId === logId);
+      return at < 0 ? null : liveNumber - 1 - at;
+    },
+    [liveNumber],
+  );
+  /** Whether the answer to a call about the undo `id` still speaks to a round
+   *  the view holds — the live one or a listed one (a new Submit meanwhile
+   *  may have replaced it). */
+  const holdsAny = (id: string) => holdsUndo(roundRef.current, id) || pastHoldsUndo(pastRef.current, id);
+  /** The preview of the undo `undo` (the live round's, or a listed round's),
+   *  for the confirm dialog. */
+  const askUndoOf = useCallback(async (undo: RoundUndo | undefined) => {
+    if (!projectId || !undo || undoBusyRef.current) return;
+    const { id } = undo;
+    const logIds = undoLogIds(undo);
     undoBusyRef.current = true;
     setUndoNote(null);
     setUndoBusy(true);
     try {
       const changes = await previewPdfMarkupUndo(projectId, id);
       // Not when a new Submit replaced the round meanwhile.
-      if (holdsUndo(roundRef.current, id)) setUndoPreview({ id, logId, changes });
+      if (holdsAny(id)) {
+        const also = (undo.also ?? []).flatMap((logId) => numberOf(logId) ?? []);
+        setUndoPreview({ id, logIds, also, changes });
+      }
     } catch (error) {
-      if (holdsUndo(roundRef.current, id)) undoFailed(error, "preview", id);
+      if (holdsAny(id)) undoFailed(error, "preview", id);
     } finally {
       undoBusyRef.current = false;
       setUndoBusy(false);
     }
-  }, [projectId, undoFailed]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, undoFailed, numberOf]);
+  const askUndo = useCallback(() => askUndoOf(roundRef.current?.undo), [askUndoOf]);
+  const askPast = useCallback((index: number) => askUndoOf(pastRef.current[index]?.undo), [askUndoOf]);
   /** The dialog's **Undo**: the files go back and the agent is told — a note
    *  queued as **Make these changes** queues its prompt, not a new round. The
    *  sent marks stay: only the reader removes marks. */
   const confirmUndo = useCallback(async () => {
     const id = undoPreview?.id;
-    const logId = undoPreview?.logId;
+    const logIds = undoPreview?.logIds;
     setUndoPreview(null);
-    if (!projectId || !id || !logId || undoBusyRef.current) return false;
+    if (!projectId || !id || !logIds || undoBusyRef.current) return false;
     undoBusyRef.current = true;
     setUndoBusy(true);
     try {
@@ -1673,8 +1740,10 @@ export function usePdfMarkup({
         return false;
       }
       setRound((was) => was && undoneRound(was, id));
-      // Its ticks mean nothing now: the round leaves the log (the marks stay).
-      setHistory((now) => forgetRoundInHistory(now, logId));
+      setPast((was) => undonePast(was, id));
+      // Its ticks mean nothing now — nor those of the rounds it carried: they
+      // leave the log (the marks stay).
+      setHistory((now) => logIds.reduce((layer, logId) => forgetRoundInHistory(layer, logId), now));
       // The files went back, whatever else happened since: the agent is told.
       let told = false;
       if (roundTarget) {
@@ -1697,11 +1766,31 @@ export function usePdfMarkup({
     busy: undoBusy,
     preview: undoPreview?.changes ?? null,
     ask: askUndo,
+    askPast,
+    alsoRounds: (round?.undo?.also ?? []).flatMap((logId) => numberOf(logId) ?? []),
+    previewAlso: undoPreview?.also ?? [],
     confirm: confirmUndo,
     cancel: () => setUndoPreview(null),
     note: undoNote,
     noUndo: round ? noUndo : null,
   };
+  /** The rounds list: the earlier rounds with their marks, how they ended and
+   *  whether their Undo may be pressed (newest first — `canUndoPast`). */
+  const rounds = useMemo<MarkupPastRound[]>(() => {
+    const logged = history.present.sent?.log ?? [];
+    const liveBlocks = round !== null && (round.undo?.state === "ready" || round.phase !== "finished" && round.phase !== "unconfirmed");
+    return past.map((row, index) => {
+      const entry = row.logId ? logged.find((one) => one.id === row.logId) : undefined;
+      const marks = entry ? Object.values(entry.pages).reduce((sum, list) => sum + list.length, 0) : null;
+      const n = liveNumber - 1 - index;
+      const hasUndo = row.undo?.state === "ready";
+      const newer = past.findIndex((one, at) => at < index && one.undo?.state === "ready");
+      const undoFirst = hasUndo && !canUndoPast(past, round, index)
+        ? liveBlocks ? liveNumber : newer >= 0 ? liveNumber - 1 - newer : null
+        : null;
+      return { n, row, marks, state: pastRoundState(row), hasUndo, canUndo: canUndoPast(past, round, index), undoFirst };
+    });
+  }, [past, round, history.present.sent, liveNumber]);
 
   /** **Make these changes**: the agent listed what the marks ask for (the
    *  default instruction edits nothing until told) — one click tells it to go
@@ -1719,7 +1808,8 @@ export function usePdfMarkup({
     }
     // Why the Submit got no undo is past: this round makes the changes.
     setNoUndo(null);
-    beginRound(roundTarget, startRound(queued, Date.now(), true));
+    // The same round's follow-up, never a new row of the list.
+    beginRound(roundTarget, startRound(queued, Date.now(), true, undefined, roundRef.current?.logId));
   }, [projectId, roundTarget, sending, t, beginRound]);
 
   /** About to load the file's new pages under the layer: the sent marks stay
@@ -1872,6 +1962,8 @@ export function usePdfMarkup({
     canApply: roundTarget !== null && canApply(round) && asks.length === 0,
     apply,
     roundUndo,
+    /** The earlier rounds of this view, newest first (`MarkupPastRound`). */
+    rounds,
     hasUnsent: !isEmpty(history.present),
     sentShown,
     /** Marks are on the file, or a round is out: a new version waits for Reload. */

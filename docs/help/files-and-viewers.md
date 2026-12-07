@@ -118,6 +118,7 @@ strip says where the marks go while none are drawn, takes a short message that
 rides along, and **Marks** lists every mark by page and by round sent. A typed
 note is an object: click it to select, drag to move, click again to edit it
 where it is drawn.
+The agent panel's **Rounds** list keeps every round sent while the file is open, each with its mark count, how it ended and its own **Undo** (newest first; a round sent while the one before was still under way is undone together with it).
 
 ## Autocomplete and spell check
 
