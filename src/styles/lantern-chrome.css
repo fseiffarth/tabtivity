@@ -88,6 +88,9 @@
   overflow-x: auto;
   scrollbar-width: none;
 }
+:root[data-ui="lantern"] .ln-quay-row::-webkit-scrollbar {
+  display: none;
+}
 :root[data-ui="lantern"] .ln-quay-card {
   --ln-card-ring: var(--ln-line);
   --ln-card-wash: transparent;
@@ -520,8 +523,8 @@
   transform: translateX(-50%);
   color: var(--ln-text-3);
   font-family: var(--ln-font-mono);
-  font-size: 9px;
-  line-height: 9px;
+  font-size: var(--text-xs);
+  line-height: 1;
   white-space: nowrap;
   opacity: 0;
   transition: opacity var(--ln-t-enter) var(--ln-ease-out);
