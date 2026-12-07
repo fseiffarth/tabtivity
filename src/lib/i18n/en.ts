@@ -13764,6 +13764,7 @@ export const enSource = {
   "lantern.phone.bloom.chat": "Latest chat",
   "lantern.phone.bloom.chatLoading": "Reading the chat…",
   "lantern.phone.bloom.chatEmpty": "No chat yet",
+  "lantern.phone.bloom.noFiles": "No changed or sent files yet",
   "lantern.phone.tide.region": "Tide",
   "lantern.phone.tide.now": "Now {time}",
   "lantern.phone.tide.next": "Next {time} · {title}",

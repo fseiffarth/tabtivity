@@ -27,9 +27,14 @@ const ACTION_WORD: Record<BloomAction, TranslationKey> = {
  *
  * With `tabId` the bloom also reads its tab: the tab's name over it, the files
  * it changed (right) and sent (left) on a ring around the lamp, and the
- * chat's last turns in a card under it (`bloomFeed`).
+ * chat's last turns in a card under it (`bloomFeed`). Calm lists the files
+ * in its sheet instead of the ring.
+ *
+ * `actions` may be empty: the chat header's lamp blooms even with nothing to
+ * answer or stop, for the tab's name and files (`chatCard: false` there —
+ * the reader is already in the chat).
  */
-export function LanternBloom({ look, label, title, tabId, agent = false, actions, calm, busy = false, note, onAction, onClose }: {
+export function LanternBloom({ look, label, title, tabId, agent = false, chatCard = true, actions, calm, busy = false, note, onAction, onClose }: {
   look: LanternLook;
   /** The lamp's own name ("Claude, ch4 figures, asking"). */
   label: string;
@@ -39,6 +44,8 @@ export function LanternBloom({ look, label, title, tabId, agent = false, actions
   tabId?: string;
   /** An agent tab: it has a chat and changes to read. */
   agent?: boolean;
+  /** Show the chat's last turns under the bloom (an agent tab only). */
+  chatCard?: boolean;
   actions: readonly BloomAction[];
   calm: boolean;
   /** An act is on its way: the petals wait. */
@@ -49,8 +56,11 @@ export function LanternBloom({ look, label, title, tabId, agent = false, actions
   onClose: () => void;
 }) {
   const t = useT();
-  const chat = useBloomChat(tabId, agent);
+  const withChat = agent && chatCard;
+  const chat = useBloomChat(tabId, withChat);
+  const orbit = useBloomOrbit(tabId, agent);
   if (calm) {
+    const files = orbit.length > 0;
     return <OptionSheet
       title={title ?? label}
       note={note ? { text: note } : undefined}
@@ -59,17 +69,22 @@ export function LanternBloom({ look, label, title, tabId, agent = false, actions
       busy={busy}
       onPick={(key) => onAction(key as BloomAction)}
       onClose={onClose}
-    >{agent && <BloomChat entries={chat} />}</OptionSheet>;
+    >
+      {files && <ul className="ln-bloom-files" aria-label={t("lantern.phone.bloom.files")}>{orbit.map((slot) => <BloomFileRow key={slot.key} slot={slot} />)}</ul>}
+      {!files && tabId && actions.length === 0 && !withChat && <p className="sheet-note">{t("lantern.phone.bloom.noFiles")}</p>}
+      {withChat && <BloomChat entries={chat} />}
+    </OptionSheet>;
   }
-  return <BloomFan look={look} label={label} title={title} tabId={tabId} agent={agent} chat={chat} actions={actions} busy={busy} note={note} onAction={onAction} onClose={onClose} />;
+  return <BloomFan look={look} label={label} title={title} tabId={tabId} orbit={orbit} withChat={withChat} chat={chat} actions={actions} busy={busy} note={note} onAction={onAction} onClose={onClose} />;
 }
 
-function BloomFan({ look, label, title, tabId, agent, chat, actions, busy, note, onAction, onClose }: {
+function BloomFan({ look, label, title, tabId, orbit, withChat, chat, actions, busy, note, onAction, onClose }: {
   look: LanternLook;
   label: string;
   title?: string;
   tabId?: string;
-  agent: boolean;
+  orbit: OrbitSlot[];
+  withChat: boolean;
   chat: TranscriptEntry[] | null;
   actions: readonly BloomAction[];
   busy: boolean;
@@ -79,7 +94,6 @@ function BloomFan({ look, label, title, tabId, agent, chat, actions, busy, note,
 }) {
   const t = useT();
   const dialog = useRef<HTMLDivElement>(null);
-  const orbit = useBloomOrbit(tabId, agent);
   useBackLayer(onClose);
   useModalFocus(dialog);
   useEffect(() => {
@@ -108,11 +122,18 @@ function BloomFan({ look, label, title, tabId, agent, chat, actions, busy, note,
         disabled={busy}
         onClick={() => onAction(action)}
       >{t(ACTION_WORD[action])}</button>)}
-      {(isUntested("lantern.phone.bloom") || isUntested("lantern.phone.bloomFeed")) &&<span className="untested ln-bloom-untested">{t("mobile.newTab.untested")}</span>}
+      {(isUntested("lantern.phone.bloom") || isUntested("lantern.phone.bloomFeed") || (actions.length === 0 && isUntested("lantern.phone.chatBloomIdle"))) && <span className="untested ln-bloom-untested">{t("mobile.newTab.untested")}</span>}
     </div>
     {note && <p className="ln-bloom-note" role="alert">{note}</p>}
-    {agent && <BloomChat entries={chat} />}
+    {withChat && <BloomChat entries={chat} />}
   </div>;
+}
+
+/** What a ring stop says aloud: "Changed ch4.tex", "3 more sent files". */
+function slotWords(t: ReturnType<typeof useT>, slot: OrbitSlot): string {
+  return slot.more !== undefined
+    ? t(slot.from === "changed" ? "lantern.phone.bloom.moreChanged" : "lantern.phone.bloom.moreSent", { count: slot.more })
+    : t(slot.from === "changed" ? "lantern.phone.bloom.changed" : "lantern.phone.bloom.sent", { name: slot.name ?? "" });
 }
 
 /** One stop on the ring: a file the tab changed or sent, or how many more. */
@@ -120,9 +141,7 @@ function OrbitChip({ slot }: { slot: OrbitSlot }) {
   const t = useT();
   const { x, y } = orbitVector(slot.angle);
   const Icon = slot.from === "changed" ? PencilIcon : OutboxIcon;
-  const said = slot.more !== undefined
-    ? t(slot.from === "changed" ? "lantern.phone.bloom.moreChanged" : "lantern.phone.bloom.moreSent", { count: slot.more })
-    : t(slot.from === "changed" ? "lantern.phone.bloom.changed" : "lantern.phone.bloom.sent", { name: slot.name ?? "" });
+  const said = slotWords(t, slot);
   return <li
     className="ln-bloom-file"
     data-from={slot.from}
@@ -133,6 +152,13 @@ function OrbitChip({ slot }: { slot: OrbitSlot }) {
     <Icon size="1em" />
     <span aria-hidden="true">{slot.more !== undefined ? t("lantern.phone.bloom.more", { count: slot.more }) : slot.name}</span>
   </li>;
+}
+
+/** Calm's line for a ring stop: the same file, as a row in the sheet. */
+function BloomFileRow({ slot }: { slot: OrbitSlot }) {
+  const t = useT();
+  const Icon = slot.from === "changed" ? PencilIcon : OutboxIcon;
+  return <li className="ln-bloom-files-row" data-from={slot.from}><Icon size="1em" /><span>{slotWords(t, slot)}</span></li>;
 }
 
 /** The chat's last turns, read-only, newest at the bottom and in view. */

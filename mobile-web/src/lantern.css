@@ -646,6 +646,33 @@ html:root[data-ui="lantern"] {
 :root[data-ui="lantern"] .ln-bloom-file[data-from="changed"] > svg {
   color: var(--ln-accent);
 }
+:root[data-ui="lantern"] .ln-bloom-files {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 4px 16px 12px;
+  list-style: none;
+}
+:root[data-ui="lantern"] .ln-bloom-files-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--ln-text-1);
+  font-size: 0.875rem;
+}
+:root[data-ui="lantern"] .ln-bloom-files-row > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root[data-ui="lantern"] .ln-bloom-files-row > svg {
+  flex: 0 0 auto;
+  color: var(--ln-text-2);
+}
+:root[data-ui="lantern"] .ln-bloom-files-row[data-from="changed"] > svg {
+  color: var(--ln-accent);
+}
 :root[data-ui="lantern"] .ln-bloom-chat {
   box-sizing: border-box;
   width: min(92vw, 420px);

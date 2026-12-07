@@ -2,7 +2,7 @@
  * The phone chat's header under Lantern (plan C5): the tab's lamp at 32 px
  * beside the title, lit by the tab's state; none of it in Classic.
  */
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubTerminalSideChannels } from "../helpers/mobileTerminalHost";
 
@@ -67,11 +67,28 @@ describe("the phone chat header under Lantern", () => {
 
   it("draws the tab's 32 px lamp in Lantern, asking for a tab that asks", async () => {
     document.documentElement.setAttribute("data-ui", "lantern");
-    const view = render(<Terminal tab={tab("question")} back={() => {}} />);
+    render(<Terminal tab={tab("question")} back={() => {}} />);
     await act(async () => {});
-    const lamp = screen.getByRole("img", { name: "Claude, ch4 figures, asking" });
-    expect(lamp.getAttribute("data-size")).toBe("32");
-    expect(lamp.getAttribute("data-kind")).toBe("asking");
-    expect(view.container.querySelector("header > .ln-chat-lamp")).toBeTruthy();
+    const button = screen.getByRole("button", { name: "Claude, ch4 figures, asking" });
+    expect(button.matches("header > .ln-chat-lamp")).toBe(true);
+    const lamp = button.querySelector(".ln-lamp");
+    expect(lamp?.getAttribute("data-size")).toBe("32");
+    expect(lamp?.getAttribute("data-kind")).toBe("asking");
+  });
+
+  it("blooms an idle tab's lamp too: its name, no petals, no chat card", async () => {
+    document.documentElement.setAttribute("data-ui", "lantern");
+    render(<Terminal tab={tab("done")} back={() => {}} />);
+    await act(async () => {});
+    const button = screen.getByRole("button", { name: /^Claude, ch4 figures, / });
+    await act(async () => { fireEvent.click(button); });
+    const dialog = screen.getByRole("dialog", { name: /ch4 figures/ });
+    expect(dialog.querySelectorAll(".ln-bloom-petal")).toHaveLength(0);
+    const name = document.querySelector(".ln-bloom-name");
+    expect(name?.textContent).toBe("ch4 figures");
+    // The bloom's own name stays live; the screen behind it goes quiet.
+    expect(name?.hasAttribute("inert")).toBe(false);
+    expect(document.querySelector(".terminal-screen > header")?.hasAttribute("inert")).toBe(true);
+    expect(document.querySelector(".ln-bloom-chat")).toBeNull();
   });
 });

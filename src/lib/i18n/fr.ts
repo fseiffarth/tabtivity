@@ -13671,6 +13671,7 @@ export const dict: Dict = {
   "lantern.phone.bloom.chat": "Dernier échange",
   "lantern.phone.bloom.chatLoading": "Lecture du chat…",
   "lantern.phone.bloom.chatEmpty": "Pas encore de chat",
+  "lantern.phone.bloom.noFiles": "Pas encore de fichiers modifiés ou envoyés",
   "lantern.phone.tide.region": "Marée",
   "lantern.phone.tide.now": "Maintenant {time}",
   "lantern.phone.tide.next": "Ensuite {time} · {title}",

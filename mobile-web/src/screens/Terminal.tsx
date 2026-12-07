@@ -23,7 +23,6 @@ import { useMarkupAsks } from "../markup/questions";
 import { SentFileHold, SentFilesIndex, useSentFileMenu, type SentFile } from "../components/SentFilesIndex";
 import { useScopeKind } from "../scopeKind";
 import { TabbyHead } from "../components/TabbyHead";
-import { LanternLamp } from "../../../src/components/lantern/LanternLamp";
 import { usePhoneLantern, tabLook } from "../components/lantern/phoneLantern";
 import { LampButton, lampLabel } from "../components/lantern/LampButton";
 import { LanternBloom } from "../components/lantern/LanternBloom";
@@ -2494,8 +2493,9 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const sessionBusy = sessionWork !== null;
   /** Lantern's chat header (plan C5): the tab's lamp at 56 px, lit by the
    *  live screen (a question on it, a turn at work) over the row's snapshot.
-   *  A tap blooms it: Answer brings the question dock into view, Stop is the
-   *  working row's Stop. Classic draws none of it. */
+   *  A tap blooms it, always: the tab's name and the files it changed and
+   *  sent, plus Answer (brings the question dock into view) and Stop (the
+   *  working row's Stop) while they apply. Classic draws none of it. */
   const { lantern, calm: lanternCalm } = usePhoneLantern();
   const [headerBloom, setHeaderBloom] = useState(false);
   const headerLook = tabLook(tab, liveQuestion ? "question" : liveBusy ? "working" : lamp);
@@ -2933,9 +2933,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     if (view !== choice) chooseView(choice);
   };
   const worktreeCaption = tab.kind !== "agent" && tab.worktree ? [t("terminal.reader.worktree", { name: tab.worktree.label })] : [];
-  return <main className={`terminal-screen ${tab.kind}-tab`} data-view={view} data-rail={railAt} data-overview={paneAt} style={viewportHeight ? { height: viewportHeight } : undefined}><header><button className="back" onClick={back} aria-label={t("common.back")} title={t("common.back")}><ChevronLeftIcon size="1em" /></button>{lantern && (headerActions.length > 0
-        ? <LampButton className="ln-chat-lamp" look={headerLook} size={32} label={headerLampLabel} onClick={() => setHeaderBloom(true)} />
-        : <span className="ln-chat-lamp"><LanternLamp look={headerLook} size={32} label={headerLampLabel} /></span>)}
+  return <main className={`terminal-screen ${tab.kind}-tab`} data-view={view} data-rail={railAt} data-overview={paneAt} style={viewportHeight ? { height: viewportHeight } : undefined}><header><button className="back" onClick={back} aria-label={t("common.back")} title={t("common.back")}><ChevronLeftIcon size="1em" /></button>{lantern && <LampButton className="ln-chat-lamp" look={headerLook} size={32} label={headerLampLabel} onClick={() => setHeaderBloom(true)} />}
       {lantern && isUntested("lantern.phone.chatHeader") && <span className="untested ln-chat-untested">{t("mobile.newTab.untested")}</span>}
       {bare && projectOfTab
         // Tabby's one chat: its CLI is the title, a dropdown, with Relaunch.
@@ -3555,10 +3553,13 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       busy={!connected}
       onClose={() => setInterruptSheet(false)}
     />}
-    {lantern && headerBloom && headerActions.length > 0 && <LanternBloom
+    {lantern && headerBloom && <LanternBloom
       look={headerLook}
       label={headerLampLabel}
       title={tab.label}
+      tabId={tab.id}
+      agent={tab.kind === "agent"}
+      chatCard={false}
       actions={headerActions}
       calm={lanternCalm}
       onAction={headerBloomAct}
