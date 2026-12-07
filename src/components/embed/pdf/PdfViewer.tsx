@@ -2116,7 +2116,7 @@ function PdfCanvas({
         {gate.show && (
           <>
             <button
-              className={`file-viewer-zoom-btn file-viewer-zoom-text${marking ? " active" : ""}${
+              className={`file-viewer-zoom-btn file-viewer-zoom-text file-viewer-mode-toggle${marking ? " active" : ""}${
                 !marking && (markup.hasUnsent || markup.askWaiting) ? " is-armed" : ""
               }`}
               onClick={() => (marking ? leaveMarkup() : enterMarkup())}

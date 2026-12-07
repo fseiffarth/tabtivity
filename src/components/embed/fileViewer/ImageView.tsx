@@ -558,10 +558,11 @@ export function ImageView({
             1:1
           </button>
           <button
-            className="file-viewer-zoom-btn file-viewer-zoom-text"
+            className={`file-viewer-zoom-btn file-viewer-zoom-text file-viewer-mode-toggle${annotating ? " active" : ""}`}
             onClick={() => setAnnotating(true)}
             disabled={!url || marking}
             title={t("fileViewer.annotateTitle")}
+            aria-pressed={annotating}
           >
             {t("fileViewer.annotateBtn")}
           </button>
@@ -570,11 +571,11 @@ export function ImageView({
           {gate.show && (
             <>
               <button
-                className={`file-viewer-zoom-btn file-viewer-zoom-text${marking ? " active" : ""}${
+                className={`file-viewer-zoom-btn file-viewer-zoom-text file-viewer-mode-toggle${marking ? " active" : ""}${
                   !marking && (markup.hasUnsent || markup.askWaiting) ? " is-armed" : ""
                 }`}
                 onClick={() => (marking ? leaveMarkup() : enterMarkup())}
-                disabled={!natural || (!marking && gate.blocked !== null)}
+                disabled={!natural || annotating || (!marking && gate.blocked !== null)}
                 title={t(
                   gate.blocked === "claimed"
                     ? "pdfMarkup.picture.toggleClaimed"

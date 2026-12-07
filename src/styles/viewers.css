@@ -877,6 +877,23 @@ select.file-viewer-run-args-input {
   border-color: var(--text-muted);
 }
 
+/* A pressed toolbar button (a panel or tool that is open): accent-tinted, kept
+   on hover. Swatches ring themselves in their own colour instead. */
+.file-viewer-zoom-btn.active:not(.file-viewer-pdf-markup-swatch) {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+/* The mode the viewer is in (Mark up, Annotate): a solid accent button, so
+   which mode is on reads at a glance from across the toolbar. */
+.file-viewer-zoom-btn.file-viewer-mode-toggle.active,
+.file-viewer-zoom-btn.file-viewer-mode-toggle.active:not(:disabled):hover {
+  color: var(--accent-contrast);
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
 .file-viewer-zoom-level {
   flex-shrink: 0;
   min-width: 38px;
