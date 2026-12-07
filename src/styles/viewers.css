@@ -5016,7 +5016,7 @@ select.file-viewer-run-args-input {
   color: inherit;
   font: inherit;
   text-align: left;
-  cursor: pointer;
+  cursor: var(--cur-pointer, pointer);
 }
 .file-viewer-pdf-markup-list-jump:hover {
   background: var(--bg-hover);
