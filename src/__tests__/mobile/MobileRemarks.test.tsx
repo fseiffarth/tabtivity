@@ -139,7 +139,14 @@ describe("Annotate", () => {
     expect(screen.getByRole("button", { name: /^Save/ })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Send to agent" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    await waitFor(() => expect(store.loadLayer).toHaveBeenLastCalledWith("p1:files:docs/paper.pdf"));
+    // Remarks not saved into the PDF: Done asks first; keeping them leaves.
+    fireEvent.click(await screen.findByRole("button", { name: /^Keep for later/ }));
+    // The agent's layer is read back after the remarks' (then the reader looks
+    // at the other layers for their dots).
+    await waitFor(() => {
+      const keys = store.loadLayer.mock.calls.map((call) => call[0]);
+      expect(keys.lastIndexOf("p1:files:docs/paper.pdf")).toBeGreaterThan(keys.indexOf("p1:files:docs/paper.pdf#remarks"));
+    });
     await act(async () => {});
     for (const [key, layer] of store.saveLayer.mock.calls as unknown as [string, Layer][]) {
       const marks = layer.pages[1]?.marks ?? [];

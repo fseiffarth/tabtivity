@@ -14,7 +14,7 @@ import { readFlag, writeFlag } from "../prefs";
 import {
   addMark, approveMarks, approveShown, boxBetween, canAdd, canReplace, cleanNote, clearAll, clearPage, clearSent, commit, eraseAlong, eraseAt, eraseRect, finishStroke, forgetRoundInHistory, stylusErases, hasSent, isEmpty, markAnchors, markBox, markedPages, markKey, noteSize, pagePoint,
   markSentSnapshot, mintRound, moveNote, noteAt, redo, replaceMark, round, startHistory, tickBadgeSpot, tickedMarks, tickGroups, undo,
-  addMarks, canAddAll, copyMarks, markAt, marksIn, marksInLoop, MAX_COMMENT, moveMarks, removeMarks, restyleMarks, setComment, snapStroke, stampSize, straightenStroke,
+  addMarks, canAddAll, copyMarks, EMPTY_LAYER, markAt, marksIn, marksInLoop, MAX_COMMENT, moveMarks, removeMarks, restyleMarks, setComment, snapStroke, stampSize, straightenStroke,
   type History, type InkMark, type Layer, type Mark, type MarkColor, type PageLayer, type StampMark, type TextMark,
 } from "../markup/layer";
 import { CommittedMarks, composedPng, drawMark, INK, LAYER_WIDTH, layerPng, pagePng, paintLayer } from "../markup/rasterize";
@@ -30,7 +30,7 @@ import {
   type DockTool, type PenKind, type PenPreset, type PenPrefs, type PenTool,
 } from "../markup/pen";
 import { openMarkupTab, useOpenedTabAgent } from "../markup/newTab";
-import { REDACT_KEY, REMARKS_KEY, layerKey, loadLayer, moveLayer, saveLayer, stale, stampOf, type Fingerprint, type SaveResult, type SaveStamp } from "../markup/store";
+import { REDACT_KEY, REMARKS_KEY, clearLayer, layerKey, loadLayer, moveLayer, saveLayer, stale, stampOf, type Fingerprint, type SaveResult, type SaveStamp } from "../markup/store";
 import { canApply, canUndo, followRound, holdsUndo, nextCheck, NO_UNDO_KEYS, ROUND_KEYS, startRound, stepRound, undoneRound, undoFailureNote, undoSummary, type AgentSignal, type Round, type RoundPhase } from "../markup/submitState";
 import { DEFAULT_MARKUP_APPLY, DEFAULT_MARKUP_ASK, markupForSubagent, markupMessageRoom, markupUndoNote, readMarkupApply, readMarkupAsk, readMarkupDirect, readMarkupInstruction, withMarkupMessage } from "../markupInstruction";
 import { readMarkupOpen } from "../markupOpen";
@@ -430,6 +430,10 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     return () => { live = false; };
   }, [isPdf, reading, projectFiles, folder, file.ref]);
   const canAnnotate = remarksOpen && projectFiles !== null && !!file.ref;
+  /** Whether the reader's own layers hold marks (Remarks, Black out): a dot on
+   * their buttons in the reader's head, and the pen reopens the one that does.
+   * Looked at where they can be opened, and again each time marking ends. */
+  const [pending, setPending] = useState({ remarks: false, redact: false });
   /** **Black out** (`pdfFrame/redact.ts`): areas of the PDF to destroy, on a
    * layer of their own (`REDACT_KEY`). Its Make copy gives a new PDF without
    * them — shared, saved, or put beside the original, which stays as it is. */
@@ -442,10 +446,12 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   const canLayer = canMark || own;
   const url = viewerFileUrl(scope, file);
   const source = useMemo<MarkupSource>(() => ("files" in scope ? { files: file.ref ?? "" } : { outbox: file.name }), [scope, file.ref, file.name]);
-  const keyOf = useCallback(
-    (name: string) => layerKey(projectId, "files" in scope ? { files: `${place ?? ""}/${name}` } : { outbox: name }) + LAYER_SUFFIX[mode],
-    [projectId, scope, place, mode],
+  /** The record key of `name`'s layer in mode `of`. */
+  const keyFor = useCallback(
+    (name: string, of: LayerMode) => layerKey(projectId, "files" in scope ? { files: `${place ?? ""}/${name}` } : { outbox: name }) + LAYER_SUFFIX[of],
+    [projectId, scope, place],
   );
+  const keyOf = useCallback((name: string) => keyFor(name, mode), [keyFor, mode]);
   const key = useMemo(() => keyOf(file.name), [keyOf, file.name]);
   const keyRef = useRef(key);
   keyRef.current = key;
@@ -847,6 +853,21 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     setHistory(first);
     setSavedElsewhere(true);
   };
+
+  // The reader's own layers, looked at while reading: do they hold marks?
+  const canRedactPdf = isPdf && reading && canMark;
+  useEffect(() => {
+    if (marking || own || (!canAnnotate && !canRedactPdf)) return;
+    let live = true;
+    const holds = async (of: LayerMode) => {
+      const stored = await loadLayer(keyFor(file.name, of));
+      return stored !== null && stored !== "unavailable" && !isEmpty(stored.layer);
+    };
+    void Promise.all([canAnnotate ? holds("remarks") : false, canRedactPdf ? holds("redact") : false]).then(([remarks, redact]) => {
+      if (live) setPending({ remarks, redact });
+    }, () => {});
+    return () => { live = false; };
+  }, [marking, own, canAnnotate, canRedactPdf, keyFor, file.name]);
 
   // Saved as each change lands — never before the saved one was read.
   useEffect(() => {
@@ -1256,7 +1277,12 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     if (!marking) {
       // The pen marks without a Mark up tap first, as in the phone's own
       // Markup and Notes; the stroke it began is kept.
-      if (event.pointerType !== "pen" || !canMark) return;
+      if (event.pointerType !== "pen") return;
+      // The pen opens the layer that has marks waiting — the agent's, else
+      // Remarks', else Black out's — never a new stroke on the wrong one.
+      const waiting = isEmpty(history.present) ? (pending.remarks && canAnnotate ? "remarks" : pending.redact && canRedactPdf ? "redact" : null) : null;
+      if (waiting) { switchLayer(waiting); return; }
+      if (!canMark) return;
       markingRef.current = true;
       setMarking(true);
     }
@@ -1571,7 +1597,16 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   };
 
   /** Done: a note still open is kept, as the phone's own Markup keeps it. */
-  const done = () => {
+  /** The layer in hand, if it is the reader's own, holds marks that are not
+   * where they were meant to go: Remarks not saved into the PDF, Black out
+   * areas no copy was made of. Mark up keeps its marks quietly. */
+  const unsavedIn = (now: Layer): boolean => {
+    if (annotating) return markedPages(now).some((n) => !isPdf || !sizes || n <= sizes.length);
+    if (redacting) return redactPages(now, sizes?.length ?? 0).length > 0 && copy?.layer !== now;
+    return false;
+  };
+  const [leaving, setLeaving] = useState(false);
+  const done = (leave = false) => {
     gesture.current = null;
     // A pen that went up unseen (its pointerup lost) is not still down.
     penDown.current = false;
@@ -1581,6 +1616,8 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     setPopover(null);
     const next = note ? saveNote(note.text) : history.present;
     if (own) {
+      // Done with remarks not saved, or areas with no copy: asks first.
+      if (!leave && unsavedIn(next)) { setLeaving(true); return; }
       // The note lands in the remarks layer before the agent's is read back.
       if (note && loaded) void persist(key, next, next === history.present ? history.past : [...history.past, history.present]);
       switchLayer("agent");
@@ -1592,8 +1629,26 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     if (note && loaded) void persist(key, next, next === history.present ? history.past : [...history.past, history.present]).finally(onClose);
     else onClose();
   };
+  /** The sheet's choice on Done with marks not saved: save them where they
+   * were meant to go (the view stays), keep them for later, or throw them away. */
+  const leave = async (choice: string) => {
+    setLeaving(false);
+    if (choice === "save") {
+      if (redacting) void makeCopy();
+      else void saveToPdf();
+    } else if (choice === "keep") {
+      done(true);
+    } else if (choice === "discard") {
+      // Whatever a save was still writing lands first; then the record goes.
+      await saving.current;
+      await clearLayer(key);
+      handled.current = { key, layer: EMPTY_LAYER, past: [], fingerprint };
+      setCopy(null);
+      done(true);
+    }
+  };
   // Back is Done, which keeps an open note; a reader not marking closes.
-  useBackLayer(reading && !marking ? onClose : done);
+  useBackLayer(reading && !marking ? onClose : () => done());
 
   // --- Submit ----------------------------------------------------------------
   /** Print in the reader: every page drawn afresh by the frame at paper
@@ -2587,7 +2642,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   // whole screen.
   const besideFolder = paned && !marking;
   return <div className={`outbox-viewer markup-view${reading ? " markup-reader" : ""}${marking ? " marking" : ""}${cardShown && !agentTucked ? " has-questions" : ""}${besideFolder ? " paned" : ""}`} role="dialog" aria-modal={!besideFolder}
-    aria-label={marking ? t("mobile.markup.title", { name: sentName(file) }) : sentName(file)}>
+    aria-label={marking ? t(redacting ? "mobile.redact.title" : annotating ? "mobile.remarks.title" : "mobile.markup.title", { name: sentName(file) }) : sentName(file)}>
     <div className="outbox-viewer-head">
       {(reading || !marking) && <button className="sheet-close" onClick={onClose} aria-label={t("mobile.outbox.close")} disabled={sending !== null}><CloseIcon size="1em" /></button>}
       <div className="outbox-viewer-title">
@@ -2630,13 +2685,13 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
             {t("mobile.markup.submit")}
           </button>
           </>}
-        <button className="outbox-action markup-done" onClick={done} disabled={sending !== null}>{t("mobile.markup.done")}</button>
+        <button className="outbox-action markup-done" onClick={() => done()} disabled={sending !== null}>{t("mobile.markup.done")}</button>
       </> : <>
         {canMark && <button className={`outbox-action markup-toggle${empty ? "" : " has-marks"}`} onClick={() => setMarking(true)}
           aria-label={t("mobile.markup.openFile", { name: sentName(file) })}>{t("mobile.markup.open")}</button>}
-        {canAnnotate && <button className="outbox-action markup-toggle" onClick={() => switchLayer("remarks")}
+        {canAnnotate && <button className={`outbox-action markup-toggle${pending.remarks ? " has-marks" : ""}`} onClick={() => switchLayer("remarks")}
           title={t("mobile.remarks.openTitle")} aria-label={t("mobile.remarks.openFile", { name: sentName(file) })}>{t("mobile.remarks.open")}</button>}
-        {canRedact && <button className="outbox-action markup-toggle" onClick={() => switchLayer("redact")}
+        {canRedact && <button className={`outbox-action markup-toggle${pending.redact ? " has-marks" : ""}`} onClick={() => switchLayer("redact")}
           title={t("mobile.redact.openTitle")} aria-label={t("mobile.redact.openFile", { name: sentName(file) })}>{t("mobile.redact.open")}</button>}
         {reader?.actions}
         {printable && <button className="outbox-action" disabled={printing !== null} onClick={() => void print()}
@@ -2866,41 +2921,47 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
           <span aria-hidden="true">⌧</span>{t("mobile.markup.clearAll")}
           {isUntested("mobile.markup.clearAll") && <span className="untested">{t("mobile.outbox.untested")}</span>}
         </button>
-        <button onClick={() => { setPen(resetPresets); setPopover(null); }}>
+        {/* The pen's rows only where there is a pen. */}
+        {!own && <button onClick={() => { setPen(resetPresets); setPopover(null); }}>
           <span aria-hidden="true">☆</span>{t("mobile.markup.resetPresets")}
-        </button>
-        <button role="switch" aria-checked={pen.snap} onClick={() => setPen((was) => ({ ...was, snap: !was.snap }))}>
+        </button>}
+        {!own && <button role="switch" aria-checked={pen.snap} onClick={() => setPen((was) => ({ ...was, snap: !was.snap }))}>
           <span aria-hidden="true">⌒</span>{t("mobile.markup.snap")}<span className="markup-switch" aria-hidden="true" />
           {isUntested("mobile.markup.tools2") && <span className="untested">{t("mobile.outbox.untested")}</span>}
-        </button>
+        </button>}
         {/* Each tap moves on to the next choice. */}
-        <button onClick={() => setPen((was) => ({ ...was, pressure: cycle(PRESSURE_CURVES, was.pressure) }))}>
+        {!own && <button onClick={() => setPen((was) => ({ ...was, pressure: cycle(PRESSURE_CURVES, was.pressure) }))}>
           <span aria-hidden="true">◍</span>{t("mobile.markup.pressure")}
           <span className="markup-more-value">{t(`mobile.markup.pressure.${pen.pressure}` as TranslationKey)}</span>
-        </button>
+        </button>}
         <button onClick={() => setPen((was) => ({ ...was, palm: cycle(PALM_MODES, was.palm) }))}>
           <span aria-hidden="true">✋</span>{t("mobile.markup.palm")}
           <span className="markup-more-value">{t(`mobile.markup.palm.${pen.palm}` as TranslationKey)}</span>
         </button>
         <p className="markup-pen-meaning">{t("mobile.markup.gesturesHint")}{isUntested("mobile.markup.gestures") && <span className="untested">{t("mobile.outbox.untested")}</span>}</p>
-        {canReload && <button onClick={() => { setPopover(null); void reload(); }} disabled={reloading || sending !== null}>
+        {!own && canReload && <button onClick={() => { setPopover(null); void reload(); }} disabled={reloading || sending !== null}>
           <span aria-hidden="true">⟳</span>{t("mobile.markup.reload")}{roundUntested && <span className="untested">{t("mobile.outbox.untested")}</span>}
         </button>}
-        {isPdf && <button role="switch" aria-checked={autoReload} onClick={toggleAutoReload}>
+        {!own && isPdf && <button role="switch" aria-checked={autoReload} onClick={toggleAutoReload}>
           <span aria-hidden="true">⟳</span>{t("mobile.markup.autoReload")}<span className="markup-switch" aria-hidden="true" />
           {isUntested("mobile.markup.autoReload") && <span className="untested">{t("mobile.outbox.untested")}</span>}
         </button>}
-        <button role="switch" aria-checked={subagents} onClick={toggleSubagents}>
+        {!own && <button role="switch" aria-checked={subagents} onClick={toggleSubagents}>
           <span aria-hidden="true">⑂</span>{t("mobile.markup.subagents")}<span className="markup-switch" aria-hidden="true" />
           {isUntested("mobile.markup.subagents") && <span className="untested">{t("mobile.outbox.untested")}</span>}
-        </button>
-        {sentShown && <button role="switch" aria-checked={showSent} onClick={() => setShowSent((shown) => !shown)}>
+        </button>}
+        {!own && sentShown && <button role="switch" aria-checked={showSent} onClick={() => setShowSent((shown) => !shown)}>
           <span aria-hidden="true">◌</span>{t("mobile.markup.showSent")}<span className="markup-switch" aria-hidden="true" />
         </button>}
-        {sentShown && <button disabled={!canStep} onClick={() => { if (!stepNow()) return; setHistory((now) => commit(now, clearSent(now.present))); setPopover(null); }}>
+        {!own && sentShown && <button disabled={!canStep} onClick={() => { if (!stepNow()) return; setHistory((now) => commit(now, clearSent(now.present))); setPopover(null); }}>
           <span aria-hidden="true">⌧</span>{t("mobile.markup.clearSent")}
         </button>}
       </div>}
+      {/* Where these marks will go, while the layer has none. */}
+      {!popover && loaded && empty && <p className="markup-hint markup-destination">
+        {t(redacting ? "mobile.redact.destination" : annotating ? "mobile.remarks.destination" : "mobile.markup.destination")}
+        {isUntested("mobile.markup.modes") && <span className="untested">{t("mobile.outbox.untested")}</span>}
+      </p>}
       {/* What a two- or three-finger double tap did, a moment. */}
       {toast && <p className="markup-hint markup-toast" role="status">{t(toast.action === "undo" ? "mobile.markup.undone" : "mobile.markup.redone")}</p>}
       {!popover && tool === "text" && !note && <p className="markup-hint">{t("mobile.markup.textHint")}{isUntested("mobile.markup.notes") && <span className="untested">{t("mobile.outbox.untested")}</span>}</p>}
@@ -2944,6 +3005,19 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       </div>
       </>}
     </div>}
+    {leaving && own && <OptionSheet
+      title={t("mobile.markup.leaveTitle")}
+      note={{ text: t(redacting ? "mobile.redact.leaveNote" : "mobile.remarks.leaveNote") }}
+      options={[
+        { key: "save", label: t(redacting ? "mobile.redact.make" : "mobile.remarks.save"), current: false },
+        { key: "keep", label: t("mobile.markup.leaveKeep"), description: t("mobile.markup.leaveKeepHint"), current: false },
+        { key: "discard", label: t("mobile.markup.leaveDiscard"), description: t("mobile.markup.leaveDiscardHint"), current: false, danger: true },
+      ]}
+      waiting=""
+      busy={false}
+      onPick={(choice) => void leave(choice)}
+      onClose={() => setLeaving(false)}
+    />}
     {messageOpen && marking && !own && <MessageSheet value={message} room={markupMessageRoom(readMarkupInstruction(), readMarkupDirect())}
       onChange={setMessage} onClose={() => setMessageOpen(false)} />}
     {undoSheet && <OptionSheet
