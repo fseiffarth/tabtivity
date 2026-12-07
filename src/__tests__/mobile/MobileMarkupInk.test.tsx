@@ -102,16 +102,19 @@ describe("MarkupView · the stroke in flight", () => {
     fireEvent.pointerDown(layer, { ...init, clientX: px(raw[0][0]), clientY: px(raw[0][1]) });
     for (const [x, y] of raw.slice(1)) fireEvent.pointerMove(layer, { ...init, clientX: px(x), clientY: px(y) });
     await frames();
-    // In flight: the wet canvas is the layer's size and draws the stroke;
-    // nothing is kept yet.
-    expect(wet.width).toBe(layer.width);
-    expect(wet.height).toBe(layer.height);
+    // In flight: the wet canvas is sized as the page's layer will be (the
+    // empty page's layer holds no pixels until the stroke lands) and draws the
+    // stroke; nothing is kept yet.
+    expect(layer.width).toBe(0);
+    expect(wet.width).toBe(336);
+    expect(wet.height).toBe(252);
     expect(callsOf(wet).some(([name]) => name === "stroke")).toBe(true);
     expect(lastMarks()).toEqual([]);
     const wetBefore = callsOf(wet).length;
     const layerBefore = callsOf(layer).length;
     fireEvent.pointerUp(layer, { ...init, clientX: px(500), clientY: px(300) });
-    // At lift the layer draws the stroke and the wet canvas is wiped.
+    // At lift the layer gets its pixels, draws the stroke and the wet canvas is wiped.
+    expect(layer.width).toBe(wet.width);
     expect(callsOf(layer).slice(layerBefore).some(([name]) => name === "stroke")).toBe(true);
     expect(callsOf(wet).slice(wetBefore).some(([name]) => name === "clearRect")).toBe(true);
     await waitFor(() => expect(lastMarks()).toHaveLength(1));

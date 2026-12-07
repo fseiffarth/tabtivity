@@ -14,10 +14,11 @@ import { readFlag, writeFlag } from "../prefs";
 import {
   addMark, approveMarks, approveShown, boxBetween, canAdd, canReplace, cleanNote, clearAll, clearPage, clearSent, commit, eraseAlong, eraseAt, eraseRect, finishStroke, forgetRoundInHistory, stylusErases, hasSent, isEmpty, markAnchors, markBox, markedPages, markKey, noteSize, pagePoint,
   markSentSnapshot, mintRound, moveNote, noteAt, redo, replaceMark, round, startHistory, tickBadgeSpot, tickedMarks, tickGroups, undo,
-  addMarks, canAddAll, copyMarks, describeStep, EMPTY_LAYER, markAt, marksIn, marksInLoop, MAX_COMMENT, moveMarks, removeMarks, restyleMarks, setComment, snapStroke, stampSize, straightenStroke,
-  type History, type InkMark, type Layer, type Mark, type MarkColor, type PageLayer, type StampMark, type TextMark,
+  addMarks, canAddAll, copyMarks, describeStep, EMPTY_LAYER, marksAt, marksIn, marksInLoop, remarkAround, resizeMarks, MAX_COMMENT, moveMarks, removeMarks, restyleMarks, setComment, snapStroke, stampSize, straightenStroke,
+  type History, type InkMark, type Layer, type Mark, type MarkRow, type MarkColor, type PageLayer, type StampMark, type TextMark,
 } from "../markup/layer";
-import { CommittedMarks, composedPng, drawMark, INK, LAYER_WIDTH, layerPng, pagePng, paintLayer } from "../markup/rasterize";
+import { CommittedMarks, composedPng, drawMark, INK, LAYER_WIDTH, layerPng, pagePng, paintAppended, paintLayer } from "../markup/rasterize";
+import { planPaint, sameMarks, shownOn } from "../markup/layerPaint";
 import { StrokeBuilder, type InkSample } from "../markup/stroke";
 import { WetInk } from "../markup/wetInk";
 import { TapGesture, type TapAction } from "../markup/tapGesture";
@@ -48,6 +49,7 @@ import { redoWords, undoWords } from "../markup/stepWords";
 import { OptionSheet } from "./OptionSheet";
 import { NoteEditor, type NoteDraft } from "./MarkupNoteEditor";
 import { MessageSheet } from "./MarkupMessageSheet";
+import { MarksSheet } from "./MarkupMarksSheet";
 import { noteOutline, stepNoteSize } from "../markup/noteMetrics";
 import { bitmapDataUrl, canPrint, MAX_PRINT_PAGES, PRINT_WIDTH, printContent } from "../print";
 import { useBackLayer } from "../backStack";
@@ -120,6 +122,10 @@ const NARROW_PX = 440;
  * Next mark to go to it — so a repeated tap moves on rather than landing on
  * the mark it just showed. */
 const JUMP_SLACK = 4;
+/** How near (CSS px) a second tap must land to the first to be the same spot,
+ * and how soon (ms) to be a double tap — a slower one steps to the mark beneath. */
+const PICK_SAME_PX = 10;
+const DOUBLE_TAP_MS = 350;
 /** The selection's ✕ and resize handle: a touch target, CSS pixels. */
 const SELECTION_HIT = 44;
 /** A ✓ badge's size, CSS pixels. */
@@ -258,15 +264,34 @@ function LayerCanvas({ size, page, sent, base, baseSent, preview, pixelWidth, re
   useEffect(() => {
     const element = canvas.current;
     if (!element) return;
+    const height = Math.max(1, Math.round(pixelWidth * size[1] / size[0]));
+    const scale = pixelWidth / size[0];
+    const known = shownOn.get(element);
+    const plan = planPaint(known, page, sent, pixelWidth, height, !!preview || repainting);
+    // A page with nothing on it holds no pixels (Safari counts canvas memory).
+    if (plan === "empty") {
+      if (element.width) element.width = 0;
+      if (element.height) element.height = 0;
+      shownOn.delete(element);
+      return;
+    }
+    // Already as the page is (a stroke that lifted drew itself).
+    if (plan === "keep") return;
+    // Only what came after the painted marks.
+    if (plan === "append" && known && page) {
+      const own = element.getContext("2d");
+      if (own && paintAppended(own, page, known.marks, scale)) {
+        shownOn.set(element, { ...known, marks: page.marks });
+        return;
+      }
+    }
     // Setting a size reallocates the backing store even when unchanged: only
     // on a resize, not on every preview move (it is cleared below).
-    const height = Math.max(1, Math.round(pixelWidth * size[1] / size[0]));
     if (element.width !== pixelWidth) element.width = pixelWidth;
     if (element.height !== height) element.height = height;
     const ctx = element.getContext("2d");
     if (!ctx) return;
     ctx.clearRect(0, 0, element.width, element.height);
-    const scale = pixelWidth / size[0];
     if (repainting) {
       committed.current.paint(ctx, element, page, base, sent, scale);
     } else {
@@ -279,6 +304,10 @@ function LayerCanvas({ size, page, sent, base, baseSent, preview, pixelWidth, re
       for (const mark of preview) drawMark(ctx, mark);
       ctx.restore();
     }
+    // What the canvas shows now, for the next change to start from — not a
+    // gesture's scratch or preview, which the next paint replaces whole.
+    if (preview || repainting) shownOn.delete(element);
+    else shownOn.set(element, { marks: page?.marks ?? [], sent, w: pixelWidth, h: height });
     // `base` and `baseSent` only say which mode this paint is in: a gesture
     // starting or ending comes with a change in `page`, `sent` or `preview`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -554,6 +583,8 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
    * failed. */
   const [message, setMessage] = useState("");
   const [messageOpen, setMessageOpen] = useState(false);
+  /** The marks list (⋯ Marks): the open layer's marks by page and round. */
+  const [marksOpen, setMarksOpen] = useState(false);
   const [sending, setSending] = useState<string | null>(null);
   const [sendFailure, setSendFailure] = useState<string | null>(null);
   const [online, setOnline] = useState(() => typeof navigator === "undefined" || navigator.onLine !== false);
@@ -667,6 +698,9 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   const pictureImage = useRef<HTMLImageElement>(null);
   const overlays = useRef(new Map<number, HTMLCanvasElement>());
   const gesture = useRef<Gesture | null>(null);
+  /** The selection's corner handle in hand: the marks, the corner they grow
+   * from (the box's top left) and the diagonal to the handle, page units. */
+  const resizing = useRef<{ n: number; pointerId: number; indices: number[]; origin: [number, number]; d0: [number, number]; base: Layer } | null>(null);
   const penDown = useRef(false);
   const touches = useRef(new Set<number>());
   /** The wet canvases of the pages shown, and the one a stroke drew on last
@@ -932,7 +966,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     const isStylus = (event: TouchEvent) => [...event.changedTouches].some((touch) => (touch as Touch & { touchType?: string }).touchType === "stylus");
     // A finger that came down on a note to move it (its pointerdown fires
     // first) must not scroll the page instead — nor one moving a selection.
-    const holdsNote = () => { const g = gesture.current; return (g?.kind === "text" && g.index >= 0) || (g?.kind === "select" && g.move !== null); };
+    const holdsNote = () => { const g = gesture.current; return (g?.kind === "text" && g.index >= 0) || (g?.kind === "select" && g.move !== null) || resizing.current !== null; };
     /** The first two fingers' distance and midpoint (view). */
     const fingers = (event: TouchEvent): { distance: number; mid: Point } => {
       const [a, b] = [event.touches[0], event.touches[1]];
@@ -993,7 +1027,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       }
       // A third finger: no pinch (a three-finger tap, perhaps).
       if (pinch.current) endPinch();
-      if (event.touches.length === 1 && (holdsNote() || (fingerDrawsRef.current && (event.target as Element).closest?.(".markup-page-layer")))) event.preventDefault();
+      if (event.touches.length === 1 && (holdsNote() || !!(event.target as Element).closest?.(".markup-selection-handle") || (fingerDrawsRef.current && (event.target as Element).closest?.(".markup-page-layer")))) event.preventDefault();
     };
     const onTouchMove = (event: TouchEvent) => {
       for (const touch of event.changedTouches) taps.current.move(touch.identifier, touch.clientX, touch.clientY);
@@ -1135,6 +1169,8 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   }, [dropWet]);
   useEffect(() => { if (!marking) dropWet(); }, [marking, dropWet]);
   useEffect(() => dropWet, [dropWet]);
+  /** A page's layer canvas size in pixels, as `LayerCanvas` gives it marks. */
+  const layerPixels = (size: Size): [number, number] => [pixelWidth, Math.max(1, Math.round(pixelWidth * size[1] / size[0]))];
   /** Page `n`'s wet ink: its wet canvas sized as its layer canvas — the same
    * pixels, so nothing shifts when the stroke moves over at lift — and the
    * one sized: a stroke on another page gives the last page's back first.
@@ -1144,16 +1180,19 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     const canvas = wetCanvases.current.get(n);
     const size = pageSize(n);
     if (!layerCanvas || !canvas || !size) return null;
+    // The pixels the page's layer has when it holds marks — it holds none
+    // (0 × 0) until this stroke lands.
+    const [pixelsW, pixelsH] = layerPixels(size);
     let held = wet.current;
     if (held && held.canvas !== canvas) { dropWet(); held = null; }
-    if (held && (canvas.width !== layerCanvas.width || canvas.height !== layerCanvas.height)) {
+    if (held && (canvas.width !== pixelsW || canvas.height !== pixelsH)) {
       // The page was drawn sharper since: sized afresh, which wipes it.
       held.ink.drop();
       wet.current = held = null;
     }
     if (!held) {
-      if (canvas.width !== layerCanvas.width) canvas.width = layerCanvas.width;
-      if (canvas.height !== layerCanvas.height) canvas.height = layerCanvas.height;
+      if (canvas.width !== pixelsW) canvas.width = pixelsW;
+      if (canvas.height !== pixelsH) canvas.height = pixelsH;
       // A hint for the low-latency path, ignored where unsupported.
       const ctx = canvas.getContext("2d", { desynchronized: true });
       if (!ctx) return null;
@@ -1179,12 +1218,26 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     if (add(n, mark)) {
       const canvas = overlays.current.get(n);
       const size = pageSize(n);
-      const ctx = canvas?.getContext("2d");
-      if (canvas && size && ctx) {
-        ctx.save();
-        ctx.scale(canvas.width / size[0], canvas.width / size[0]);
-        drawMark(ctx, mark);
-        ctx.restore();
+      if (canvas && size) {
+        // A page with no marks had no pixels: they come with its first.
+        const [w, h] = layerPixels(size);
+        const empty = canvas.width === 0;
+        if (empty) { canvas.width = w; canvas.height = h; }
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.save();
+          ctx.scale(canvas.width / size[0], canvas.width / size[0]);
+          drawMark(ctx, mark);
+          ctx.restore();
+          // The canvas shows the page plus this mark: the repaint the commit
+          // brings finds nothing to draw.
+          const was = shownOn.get(canvas);
+          const page = history.present.pages[n]?.marks ?? [];
+          const sentPage = showSent ? history.present.sent?.pages[n] : undefined;
+          if (was ? sameMarks(was.marks, page) && was.sent === sentPage && was.w === canvas.width && was.h === canvas.height : empty && !page.length && !sentPage) {
+            shownOn.set(canvas, { marks: [...page, mark], sent: sentPage, w: canvas.width, h: canvas.height });
+          } else shownOn.delete(canvas);
+        }
       }
     }
     clearWet();
@@ -1370,7 +1423,8 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       // A press on a selected mark, or inside the selection, moves it; on
       // another mark, picks that one to move; elsewhere, draws a rectangle.
       const page = history.present.pages[n];
-      const hit = markAt(page, at[0], at[1], SELECT_PX * unitsPerPixel(n, canvas));
+      // The first of the marks under the finger, in pick order (`marksAt`).
+      const hit = marksAt(page, at[0], at[1], SELECT_PX * unitsPerPixel(n, canvas))[0] ?? -1;
       const box = selected?.n === n ? selectionBox(page, selected.indices) : null;
       const inside = box !== null && at[0] >= box[0] && at[0] <= box[0] + box[2] && at[1] >= box[1] && at[1] <= box[1] + box[3];
       const move = selected?.n === n && (inside || selected.indices.includes(hit)) ? selected.indices : hit >= 0 ? [hit] : null;
@@ -1400,9 +1454,10 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     const canvas = overlays.current.get(n);
     const size = pageSize(n);
     const ctx = canvas?.getContext("2d");
-    if (!canvas || !size || !ctx) return;
+    if (!canvas || !size || !ctx || canvas.width === 0) return;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     paintLayer(ctx, history.present.pages[n], showSent ? history.present.sent?.pages[n] : undefined, canvas.width / size[0]);
+    shownOn.delete(canvas);
   };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -1524,6 +1579,8 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       } else if (!g.move) {
         // A tap on no mark lets the selection go.
         setSelection(null);
+      } else {
+        pickAgain(g, event.currentTarget, event.clientX, event.clientY);
       }
     } else if (g.kind === "area") {
       setArea(null);
@@ -1560,6 +1617,62 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   };
   const handlers = { onPointerDown, onPointerMove, onPointerUp };
 
+  const startResize = (n: number, event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (!selected || selected.n !== n || !stepNow()) return;
+    const canvas = overlays.current.get(n);
+    const box = selectionBox(history.present.pages[n], selected.indices);
+    if (!canvas || !box) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    resizing.current = { n, pointerId: event.pointerId, indices: selected.indices, origin: [box[0], box[1]], d0: [box[2], box[3]], base: history.present };
+  };
+  const moveResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const r = resizing.current;
+    const canvas = r && overlays.current.get(r.n);
+    if (!r || !canvas || r.pointerId !== event.pointerId) return;
+    const at = toPage(r.n, canvas, event.clientX, event.clientY);
+    // How far along the diagonal the handle has been pulled, from the corner.
+    const factor = ((at[0] - r.origin[0]) * r.d0[0] + (at[1] - r.origin[1]) * r.d0[1]) / (r.d0[0] * r.d0[0] + r.d0[1] * r.d0[1]);
+    const next = resizeMarks(r.base, r.n, r.indices, r.origin, factor);
+    // Refused (off the page, no change): the last size that fit stays.
+    if (next !== r.base) { scratchRef.current = next; setScratch(next); }
+  };
+  const endResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const r = resizing.current;
+    if (!r || r.pointerId !== event.pointerId) return;
+    resizing.current = null;
+    const next = scratchRef.current;
+    scratchRef.current = null;
+    setScratch(null);
+    if (next && event.type !== "pointercancel") {
+      setHistory((now) => commit(now, next));
+      setSelection({ n: r.n, indices: r.indices, layer: next });
+    }
+  };
+  /** An unmoved tap on marks: the first of those under the finger is picked;
+   * the same spot again steps to the mark beneath it; a quick second tap
+   * picks the whole handwritten remark (`remarkAround`). */
+  const lastPick = useRef<{ n: number; layer: Layer; x: number; y: number; at: number; picked: number } | null>(null);
+  const pickAgain = (g: Extract<Gesture, { kind: "select" }>, canvas: HTMLCanvasElement, x: number, y: number) => {
+    const page = history.present.pages[g.n];
+    const list = marksAt(page, g.start[0], g.start[1], SELECT_PX * unitsPerPixel(g.n, canvas));
+    if (!list.length) return;
+    const last = lastPick.current;
+    const now = Date.now();
+    const same = !!last && last.n === g.n && last.layer === history.present && Math.hypot(x - last.x, y - last.y) <= PICK_SAME_PX && list.includes(last.picked);
+    let picked = list[0];
+    let indices: number[];
+    if (same && now - last.at <= DOUBLE_TAP_MS) {
+      picked = last.picked;
+      indices = remarkAround(page, picked);
+    } else {
+      if (same) picked = list[(list.indexOf(last.picked) + 1) % list.length];
+      indices = [picked];
+    }
+    lastPick.current = { n: g.n, layer: history.present, x, y, at: now, picked };
+    setSelection({ n: g.n, indices, layer: history.present });
+  };
   /** Opens the editor on a note that is there. */
   const openNote = (n: number, mark: TextMark) =>
     setNote({ n, at: mark.at, mark, text: mark.text, color: mark.color, size: mark.size });
@@ -1681,6 +1794,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     if (sheets && leaving) setLeaving(false);
     else if (sheets && undoSheet) setUndoSheet(null);
     else if (sheets && messageOpen) setMessageOpen(false);
+    else if (sheets && marksOpen) setMarksOpen(false);
     else if (popover) setPopover(null);
     else if (agentOpen && agentTucked) setAgentOpen(false);
     else if (selected && !note) setSelection(null);
@@ -1701,7 +1815,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     const key = event.key;
     if (key === "Escape") { event.preventDefault(); closeTop(true); return; }
     // A sheet over the view has the keys: the view behind it stands still.
-    if (leaving || undoSheet || messageOpen) return;
+    if (leaving || undoSheet || messageOpen || marksOpen) return;
     if (mod && !event.altKey && (key === "z" || key === "Z")) { event.preventDefault(); stepHistory(event.shiftKey ? "redo" : "undo"); }
     else if (mod && !event.altKey && (key === "y" || key === "Y")) { event.preventDefault(); stepHistory("redo"); }
     else if ((key === "Delete" || key === "Backspace") && !mod && selected && !note) { event.preventDefault(); deleteSelected(); }
@@ -2287,6 +2401,8 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     else element.scrollTop = top;
   };
   const empty = isEmpty(history.present);
+  /** Every mark of the open layer, unsent and sent. */
+  const marksTotal = [history.present.pages, history.present.sent?.pages ?? {}].reduce((sum, pages) => sum + Object.values(pages).reduce((n, page) => n + page.marks.length, 0), 0);
   const untested = (reading && isUntested("mobile.outbox.pdf")) || (isPdf && isUntested("mobile.markup.frame"))
     || (canMark && (isUntested("mobile.markup") || isUntested("mobile.markup.send") || isUntested("mobile.markup.native") || isUntested("mobile.markup.anchors")
       || (reading && (isUntested("mobile.markup.penSwitch") || isUntested("mobile.markup.opensIn")))))
@@ -2571,6 +2687,36 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
    * share one. */
   const shownColor: MarkColor | null = tool !== "select" ? color
     : selectedMarks.length && selectedMarks.every((mark) => mark.color === selectedMarks[0].color) ? selectedMarks[0].color : null;
+  /** A marks-list row tapped: the page scrolls to its mark, which is selected
+   * (the select tool armed, where the layer has it) if it is unsent. */
+  const jumpToMark = (row: MarkRow) => {
+    setMarksOpen(false);
+    const mark = (row.sent ? history.present.sent : history.present)?.pages[row.page]?.marks[row.index];
+    const place = places[row.page - 1];
+    const size = sizes?.[row.page - 1];
+    if (place && size && mark) jumpTo(Math.max(0, place.top + markBox(mark)[1] * cssWidth / size[0] - viewHeight / 3));
+    if (row.sent || !mark) return;
+    if (ownTools && !ownTools.includes("select")) return;
+    setPen((was) => armDock(was, "select"));
+    setPopover(null);
+    setSelection({ n: row.page, indices: [row.index], layer: history.present });
+  };
+  /** A marks-list row's ✕: that mark goes, as one undo step. */
+  const removeRow = (row: MarkRow) => {
+    if (row.sent || !stepNow()) return;
+    const next = removeMarks(history.present, row.page, [row.index]);
+    if (next !== history.present) setHistory((now) => commit(now, next));
+    setSelection(null);
+  };
+  /** The words a listed mark is on, where they are known: the Submit's log for
+   * a sent mark, the page's text for an unsent one. */
+  const wordsOfRow = (row: MarkRow): string | undefined => {
+    const mark = (row.sent ? history.present.sent : history.present)?.pages[row.page]?.marks[row.index];
+    if (!mark) return undefined;
+    if (row.sent) return loggedWords.get(mark);
+    const runs = pageRuns[row.page];
+    return (runs && wordsIn(runs, markBox(mark))) || undefined;
+  };
   /** The one selected mark a comment can go on: a stroke, a box or a stamp. */
   const commentable = selectedMarks.length === 1 && selectedMarks[0].kind !== "text" ? selectedMarks[0] : null;
   const saveComment = (text: string | null) => {
@@ -2660,6 +2806,12 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       <span className="markup-selection" aria-hidden="true" style={{
         left: box[0] * scale - 4, top: box[1] * scale - 4, width: box[2] * scale + 8, height: box[3] * scale + 8,
       }} />
+      {/* The corner handle resizes the selection about its top left. */}
+      <button className="markup-selection-handle" aria-label={t("mobile.markup.resizeHandle")} title={t("mobile.markup.resizeHandle")} disabled={sending !== null}
+        style={{ left: Math.min(Math.max(0, (box[0] + box[2]) * scale + 4 - SELECTION_HIT / 2), Math.max(0, cssWidth - SELECTION_HIT)), top: (box[1] + box[3]) * scale + 4 - SELECTION_HIT / 2 }}
+        onPointerDown={(event) => startResize(n, event)} onPointerMove={moveResize} onPointerUp={endResize} onPointerCancel={endResize}>
+        <span aria-hidden="true" />
+      </button>
       {/* ✕ at the corner takes the selection away — a note, a stroke, a box. */}
       <button className="markup-selection-x" style={{ left: x, top: Math.max(-SELECTION_HIT / 2, box[1] * scale - 4 - SELECTION_HIT / 2) }}
         aria-label={t("mobile.markup.selectionRemove")} title={t("mobile.markup.selectionRemove")} onClick={deleteSelected}><span aria-hidden="true">✕</span></button>
@@ -2983,6 +3135,10 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       </div>}
       {popover === "more" && <div className="markup-popover markup-more">
         {/* Not over blackouts: it hands over the file as stored, words and all. */}
+        <button onClick={() => { setPopover(null); setMarksOpen(true); }}>
+          <span aria-hidden="true">☰</span>{t("mobile.markup.marks")}
+          <span className="markup-more-value">{marksTotal}</span>
+        </button>
         {share && !redacting && <button onClick={() => { setPopover(null); share.run(); }} disabled={share.busy}>
           <span aria-hidden="true">⇪</span>{t(share.ready ? "mobile.outbox.shareReady" : "mobile.outbox.share")}
           {isUntested("mobile.markup.share") && <span className="untested">{t("mobile.outbox.untested")}</span>}
@@ -3056,6 +3212,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       {!popover && tool === "stamp" && <p className="markup-hint">{t("mobile.markup.stampHint")}{isUntested("mobile.markup.tools2") && <span className="untested">{t("mobile.outbox.untested")}</span>}</p>}
       {!popover && tool === "select" && <p className="markup-hint">
         {selected ? t("mobile.markup.selected", { count: selectedMarks.length }) : t("mobile.markup.lassoHint")}{isUntested("mobile.markup.tools2") && <span className="untested">{t("mobile.outbox.untested")}</span>}
+        {(selected ? isUntested("mobile.markup.resize") : isUntested("mobile.markup.picking")) && <span className="untested">{t("mobile.outbox.untested")}</span>}
       </p>}
       {!popover && tool === "eraser" && <p className="markup-hint">{t(pen.eraser === "area" ? "mobile.markup.eraserAreaHint" : pen.eraser === "partial" ? "mobile.markup.eraserHint" : "mobile.markup.quickEraseHint")}{isUntested("mobile.markup.eraser") && <span className="untested">{t("mobile.outbox.untested")}</span>}</p>}
       <div className="markup-toolbar" role="toolbar" aria-label={t("mobile.markup.tools")}>
@@ -3086,6 +3243,8 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       </div>
       </>}
     </div>}
+    {marksOpen && marking && <MarksSheet title={t("mobile.markup.marksTitle", { name: sentName(file) })} layer={history.present} wordsOf={wordsOfRow}
+      onJump={jumpToMark} onRemove={removeRow} onClose={() => setMarksOpen(false)} />}
     {leaving && own && <OptionSheet
       title={t("mobile.markup.leaveTitle")}
       note={{ text: t(redacting ? "mobile.redact.leaveNote" : "mobile.remarks.leaveNote") }}

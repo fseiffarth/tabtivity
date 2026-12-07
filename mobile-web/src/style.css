@@ -2340,6 +2340,16 @@ span.files-close { background:transparent; }
   .markup-toolbar > button { width:44px; height:44px; }
   .markup-view .outbox-viewer-head .outbox-action, .markup-view .markup-submit { min-height:44px; }
 }
+/* The marks list: a row is the mark's name (and the words under it) with its ✕ beside. */
+.markup-mark-row { display:flex; align-items:stretch; }
+.markup-mark-main { flex:1; min-width:0; display:flex; align-items:center; gap:10px; min-height:48px; padding:6px 10px; border:0; background:transparent; color:inherit; font:inherit; text-align:left; }
+.markup-mark-main > span:last-child { display:grid; min-width:0; }
+.markup-mark-main strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+.markup-mark-main small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink-muted); }
+.markup-mark-main.is-sent { opacity:.6; }
+.markup-mark-main .markup-fav-dot { flex:0 0 auto; width:14px; height:14px; border-radius:50%; box-shadow:0 0 0 1.5px rgba(255,255,255,.55); }
+.markup-mark-x { flex:0 0 auto; width:48px; border:0; background:transparent; color:var(--ink-muted); font-size:1rem; }
+.markup-marks-more { justify-self:center; min-height:44px; padding:0 18px; border:1px solid #34384a; border-radius:999px; background:#141a26; color:#d8e2f5; font:500 .85rem/1 Inter,ui-sans-serif,system-ui,sans-serif; }
 .markup-agent-dot { width:7px; height:7px; border-radius:50%; background:#2f6fec; }
 /* The message beside the main button: a bubble, a dot once it holds text; the sheet's field fills its width. */
 .outbox-action.markup-message { display:inline-flex; align-items:center; gap:4px; padding:0 9px; }
