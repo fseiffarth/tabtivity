@@ -29,12 +29,22 @@ export type StoredLayer = { layer: Layer; fingerprint: Fingerprint; saved: numbe
  * they cost little more than the marks a step changed. */
 export const MAX_STORED_UNDO = 20;
 
+/** What a read-modify-write on one record decided: store `put`, or delete. */
+export type LayerWrite = { put: unknown } | { delete: true };
+
 /** The record store behind the functions below — IndexedDB in the app, a
- * map or a broken one in tests. */
+ * map or a broken one in tests. A write resolves once it is durable (the
+ * transaction completed) and rejects when it was not. */
 export interface LayerBackend {
   get(key: string): Promise<unknown>;
   put(key: string, value: unknown): Promise<void>;
   delete(key: string): Promise<void>;
+  /** Reads the record and writes what `decide` answers in the same
+   * transaction (`decide` runs synchronously and answers `null` to leave the
+   * record alone), so no other writer slips in between: the check behind
+   * `saveLayer`'s refusal of a blind overwrite. Optional: a backend without it
+   * is read and then written. Resolves with what `decide` answered. */
+  update?(key: string, decide: (current: unknown) => LayerWrite | null): Promise<LayerWrite | null>;
   /** Every record. Optional: only the app's own store is ever emptied whole. */
   clear?(): Promise<void>;
   /** The keys from `from` up to, not including, `to`. Optional: only the
@@ -51,6 +61,17 @@ function promised<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
+  });
+}
+
+/** Resolves once `transaction` is durable, rejects when it aborted or failed
+ * (a write is not saved because its request succeeded: a quota error or a
+ * closed database still aborts the transaction after it). */
+function finished(transaction: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error ?? new Error("aborted"));
   });
 }
 
@@ -78,32 +99,89 @@ function openCurrent(): Promise<IDBDatabase> {
     request.onupgradeneeded = () => {
       if (!request.result.objectStoreNames.contains(STORE)) request.result.createObjectStore(STORE);
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      const db = request.result;
+      // The browser closes a database it evicts or upgrades: the next call
+      // must open a new connection, not use a dead one.
+      const forget = () => {
+        database = null;
+      };
+      db.onclose = forget;
+      db.onversionchange = () => {
+        forget();
+        db.close();
+      };
+      resolve(db);
+    };
     request.onerror = () => reject(request.error);
     request.onblocked = () => reject(new Error("blocked"));
   });
 }
 
+/** `run` on the open database; once more on a fresh connection when the
+ * first one was closed under it (`InvalidStateError`). */
+async function withDatabase<T>(run: (db: IDBDatabase) => Promise<T>): Promise<T> {
+  try {
+    return await run(await open());
+  } catch (error) {
+    if (!(error instanceof Error) || error.name !== "InvalidStateError") throw error;
+    database = null;
+    return run(await open());
+  }
+}
+
 /** The app's backend: one object store in its own database. */
 export const indexedDbBackend: LayerBackend = {
   async get(key) {
-    return promised((await open()).transaction(STORE).objectStore(STORE).get(key));
+    return withDatabase((db) => promised(db.transaction(STORE).objectStore(STORE).get(key)));
   },
   async put(key, value) {
-    await promised((await open()).transaction(STORE, "readwrite").objectStore(STORE).put(value, key));
+    await withDatabase((db) => {
+      const transaction = db.transaction(STORE, "readwrite");
+      transaction.objectStore(STORE).put(value, key);
+      return finished(transaction);
+    });
   },
   async delete(key) {
-    await promised((await open()).transaction(STORE, "readwrite").objectStore(STORE).delete(key));
+    await withDatabase((db) => {
+      const transaction = db.transaction(STORE, "readwrite");
+      transaction.objectStore(STORE).delete(key);
+      return finished(transaction);
+    });
+  },
+  async update(key, decide) {
+    return withDatabase((db) => {
+      const transaction = db.transaction(STORE, "readwrite");
+      const store = transaction.objectStore(STORE);
+      let done: LayerWrite | null = null;
+      const read = store.get(key);
+      read.onsuccess = () => {
+        try {
+          done = decide(read.result);
+        } catch {
+          transaction.abort();
+          return;
+        }
+        if (!done) return;
+        if ("put" in done) store.put(done.put, key);
+        else store.delete(key);
+      };
+      return finished(transaction).then(() => done);
+    });
   },
   async clear() {
-    await promised((await open()).transaction(STORE, "readwrite").objectStore(STORE).clear());
+    await withDatabase((db) => {
+      const transaction = db.transaction(STORE, "readwrite");
+      transaction.objectStore(STORE).clear();
+      return finished(transaction);
+    });
   },
   async keys(from, to) {
-    return promised((await open()).transaction(STORE).objectStore(STORE).getAllKeys(IDBKeyRange.bound(from, to, false, true)));
+    return withDatabase((db) => promised(db.transaction(STORE).objectStore(STORE).getAllKeys(IDBKeyRange.bound(from, to, false, true))));
   },
 };
 
-/** What **Annotate**'s layer key adds to the file's own: its remarks are
+/** What **Remarks**' layer key adds to the file's own: its remarks are
  * kept apart from the agent's marks, and never make a card. */
 export const REMARKS_KEY = "#remarks";
 /** The same for **Black out**'s areas. */
@@ -119,14 +197,24 @@ export function layerKey(projectId: string, source: { files: string } | { outbox
 
 export { SENT_LIMITS };
 
-/** Every layer key of `projectId` — each a file with marks, unsent or sent,
- * since a layer with neither is never stored (`saveLayer`); empty when the
- * storage could not be read. */
+/** Every layer key of `projectId` that holds a layer with marks, unsent or
+ * sent — a record left empty only to keep its undo steps (Clear all, kept for
+ * a week) is no markup and makes no card. Empty when the storage could not be
+ * read; a record that cannot be read is skipped. */
 export async function layerKeys(projectId: string, backend: LayerBackend = indexedDbBackend): Promise<string[]> {
   try {
     // `;` follows `:` in code-unit order, so this range is the `<id>:` keys.
-    const keys = await backend.keys?.(`${projectId}:`, `${projectId};`);
-    return (keys ?? []).filter((key): key is string => typeof key === "string");
+    const keys = ((await backend.keys?.(`${projectId}:`, `${projectId};`)) ?? []).filter((key): key is string => typeof key === "string");
+    const holds = await Promise.all(keys.map(async (key) => {
+      try {
+        const value = await backend.get(key);
+        const layer = value && typeof value === "object" ? readLayer((value as { layer?: unknown }).layer) : null;
+        return layer !== null && (!isEmpty(layer) || hasSent(layer));
+      } catch {
+        return false;
+      }
+    }));
+    return keys.filter((_, i) => holds[i]);
   } catch {
     return [];
   }
@@ -166,21 +254,22 @@ function readLayer(value: unknown): Layer | null {
   return isLayer(unsent) ? unsent : null;
 }
 
-/** The saved layer, `null` when there is none, or `"unavailable"` when the
- * storage could not be read at all. Its undo steps come back as far as they
- * read (`readLayer` each); an unreadable one is dropped, never the layer. */
-export async function loadLayer(key: string, backend: LayerBackend = indexedDbBackend): Promise<StoredLayer | null | "unavailable"> {
-  let value: unknown;
-  try {
-    value = await backend.get(key);
-  } catch {
-    return "unavailable";
-  }
+/** How long an emptied layer's record is kept for its undo steps (Clear all
+ * stays undoable): a week; `loadLayer` finds an older one gone. */
+export const EMPTY_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** A stored value as a record this build reads, or `null`: unreadable, or an
+ * emptied layer (nothing on either side) older than `EMPTY_KEPT_MS`. Its undo
+ * steps come back as far as they read (`readLayer` each); an unreadable one is
+ * dropped, never the layer. */
+function parseStored(value: unknown, now: number): StoredLayer | null {
   if (!value || typeof value !== "object") return null;
   const { fingerprint, saved } = value as Partial<StoredLayer>;
   const layer = readLayer((value as { layer?: unknown }).layer);
   if (!layer || !fingerprint || typeof fingerprint.size !== "number" || typeof fingerprint.modified !== "number") return null;
-  const stored: StoredLayer = { layer, fingerprint: { size: fingerprint.size, modified: fingerprint.modified }, saved: typeof saved === "number" ? saved : 0 };
+  const stamp = typeof saved === "number" ? saved : 0;
+  if (isEmpty(layer) && !hasSent(layer) && now - stamp > EMPTY_KEPT_MS) return null;
+  const stored: StoredLayer = { layer, fingerprint: { size: fingerprint.size, modified: fingerprint.modified }, saved: stamp };
   const kept = (value as { past?: unknown }).past;
   if (Array.isArray(kept)) {
     const past = kept.slice(-MAX_STORED_UNDO).map(readLayer).filter((step): step is Layer => step !== null);
@@ -189,29 +278,112 @@ export async function loadLayer(key: string, backend: LayerBackend = indexedDbBa
   return stored;
 }
 
+/** The saved layer, `null` when there is none, or `"unavailable"` when the
+ * storage could not be read at all. A record whose layer is empty is one kept
+ * for its undo steps and is gone after `EMPTY_KEPT_MS`. */
+export async function loadLayer(key: string, backend: LayerBackend = indexedDbBackend, now = Date.now()): Promise<StoredLayer | null | "unavailable"> {
+  let value: unknown;
+  try {
+    value = await backend.get(key);
+  } catch {
+    return "unavailable";
+  }
+  return parseStored(value, now);
+}
+
+/** What the view last saw of a key's record, to hand back to `saveLayer`: the
+ * record's `saved` stamp, or `null` when the key had none. */
+export type SaveStamp = number | null;
+
+/** The stamp `saveLayer` takes after a `loadLayer`: the loaded record's, `null`
+ * for a key with no record, and `undefined` when the load came back
+ * `"unavailable` — a view with no stamp has not seen the record and must not
+ * save over it: saving stays off for that key until a load succeeds. */
+export function stampOf(loaded: StoredLayer | null | "unavailable"): SaveStamp | undefined {
+  if (loaded === "unavailable") return undefined;
+  return loaded ? loaded.saved : null;
+}
+
+/** What a checked `saveLayer` did. `saved`: written (or, for a layer with
+ * nothing in it, removed — its `stamp` then `null`); keep `stamp` for the next
+ * save. `newer`: another view saved this key after the one the caller saw, and
+ * nothing was written — `stored` is what is there now, to show instead.
+ * `failed`: nothing was written; `limits` the layer is past the desktop's
+ * ceilings, `storage` the storage said no. */
+export type SaveResult =
+  | { status: "saved"; stamp: SaveStamp }
+  | { status: "newer"; stored: StoredLayer }
+  | { status: "failed"; reason: "limits" | "storage" };
+
+async function writeLayer(
+  key: string,
+  layer: Layer,
+  fingerprint: Fingerprint,
+  backend: LayerBackend,
+  past: readonly Layer[] | undefined,
+  seen: SaveStamp | undefined,
+): Promise<SaveResult> {
+  if (!withinLimits(layer)) return { status: "failed", reason: "limits" };
+  try {
+    const steps = (past ?? []).slice(-MAX_STORED_UNDO).filter(withinLimits);
+    // Nothing on either side and nothing to undo: the record goes. An emptied
+    // layer that still has undo steps keeps its record (Clear all stays
+    // undoable); `loadLayer` drops it after `EMPTY_KEPT_MS`.
+    const removal = isEmpty(layer) && !hasSent(layer) && steps.length === 0;
+    const now = Date.now();
+    const stamp = seen === undefined ? now : Math.max(now, (seen ?? 0) + 1);
+    let newer: StoredLayer | null = null;
+    const decide = (current: unknown): LayerWrite | null => {
+      if (seen !== undefined) {
+        const there = parseStored(current, now);
+        if (there && (seen === null || there.saved > seen)) {
+          newer = there;
+          return null;
+        }
+      }
+      if (removal) return { delete: true };
+      const record: StoredLayer = { layer, fingerprint, saved: stamp };
+      if (steps.length) record.past = steps;
+      return { put: record };
+    };
+    if (backend.update) await backend.update(key, decide);
+    else {
+      const write = decide(await backend.get(key));
+      if (write && "put" in write) await backend.put(key, write.put);
+      else if (write) await backend.delete(key);
+    }
+    return newer ? { status: "newer", stored: newer } : { status: "saved", stamp: removal ? null : stamp };
+  } catch {
+    return { status: "failed", reason: "storage" };
+  }
+}
+
 /** Saves the layer, with the last `MAX_STORED_UNDO` of `past` (the
  * history's undo steps, oldest first — a step the desktop would refuse is
- * left out); `false` when it could not be. A layer with no mark on either
- * side is a removal, so a cleared file leaves nothing behind — its undo steps
- * with it — but one holding only sent marks (just after a Submit) is kept. */
+ * left out). A layer with no mark on either side and no undo step is a
+ * removal, so a cleared file leaves nothing behind — but one holding only sent
+ * marks (just after a Submit) is kept, and so is an emptied one with undo steps
+ * (Clear all stays undoable).
+ *
+ * Without `seen`, as before: `true` when written, `false` when it could not be.
+ *
+ * With `seen` — the stamp of the record the view last saw (`stampOf` its load,
+ * then each `saved` result's `stamp`) — the record is read inside the write's
+ * own transaction and a newer one (another view's save of this key since) is
+ * never overwritten: the answer is a `SaveResult`. A host whose load came back
+ * `"unavailable"` has no stamp and does not call it at all. */
+export async function saveLayer(key: string, layer: Layer, fingerprint: Fingerprint, backend?: LayerBackend, past?: readonly Layer[]): Promise<boolean>;
+export async function saveLayer(key: string, layer: Layer, fingerprint: Fingerprint, backend: LayerBackend | undefined, past: readonly Layer[] | undefined, seen: SaveStamp): Promise<SaveResult>;
 export async function saveLayer(
   key: string,
   layer: Layer,
   fingerprint: Fingerprint,
   backend: LayerBackend = indexedDbBackend,
   past?: readonly Layer[],
-): Promise<boolean> {
-  if (!withinLimits(layer)) return false;
-  try {
-    const steps = (past ?? []).slice(-MAX_STORED_UNDO).filter(withinLimits);
-    const record: StoredLayer = { layer, fingerprint, saved: Date.now() };
-    if (steps.length) record.past = steps;
-    if (isEmpty(layer) && !hasSent(layer)) await backend.delete(key);
-    else await backend.put(key, record);
-    return true;
-  } catch {
-    return false;
-  }
+  seen?: SaveStamp,
+): Promise<boolean | SaveResult> {
+  const result = await writeLayer(key, layer, fingerprint, backend, past, seen);
+  return seen === undefined ? result.status === "saved" : result;
 }
 
 export async function clearLayer(key: string, backend: LayerBackend = indexedDbBackend): Promise<boolean> {
