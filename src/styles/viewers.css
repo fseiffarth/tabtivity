@@ -4965,6 +4965,104 @@ select.file-viewer-run-args-input {
   background: none;
   border-bottom: 0;
 }
+/* The marks list (`PdfMarkupList`) in the agent panel's frame: sections of
+   rows, a row = one jump button (colour, kind, the words) and its remove. */
+.file-viewer-pdf-markup-list-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.file-viewer-pdf-markup-list-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.file-viewer-pdf-markup-list-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.file-viewer-pdf-markup-list-page {
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+.file-viewer-pdf-markup-list-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  border-radius: var(--radius-sm);
+}
+.file-viewer-pdf-markup-list-row.is-selected {
+  background: var(--accent-soft);
+}
+.file-viewer-pdf-markup-list-row.is-sent .file-viewer-pdf-markup-list-jump {
+  opacity: 0.7;
+}
+.file-viewer-pdf-markup-list-jump {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: 2px var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.file-viewer-pdf-markup-list-jump:hover {
+  background: var(--bg-hover);
+}
+.file-viewer-pdf-markup-list-kind {
+  flex: 0 0 auto;
+}
+.file-viewer-pdf-markup-list-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+/* A typed note edited where it is drawn (`MarkupNoteEditor`): a bare text box
+   in the note's own size and colour, outlined; its bar is the selection bar. */
+.file-viewer-pdf-markup-notetext {
+  position: absolute;
+  z-index: 8;
+  box-sizing: content-box;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 1px dashed var(--accent);
+  outline-offset: 2px;
+  background: transparent;
+  resize: none;
+  overflow: hidden;
+  white-space: pre;
+}
+/* The message beside Send to agent: one line that grows. */
+.file-viewer-pdf-markup-message {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+.file-viewer-pdf-markup-message-input {
+  box-sizing: border-box;
+  width: 16em;
+  max-width: 40vw;
+  min-height: 0;
+  padding: 2px var(--space-2);
+  resize: none;
+  font: inherit;
+  line-height: 1.4;
+}
 /* The send header's Agent badge: a count, or a dot when something waits
    without one. */
 .file-viewer-pdf-markup-agent {

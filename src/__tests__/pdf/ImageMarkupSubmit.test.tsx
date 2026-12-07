@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   queuePromptForTab: vi.fn(),
   holdPhonePrompt: vi.fn(),
   loadLayer: vi.fn(),
-  saveLayer: vi.fn(async () => true),
+  saveLayer: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ status: "saved", stamp: 2 })),
   composedPng: vi.fn(async () => new Blob(["composed"], { type: "image/png" })),
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));

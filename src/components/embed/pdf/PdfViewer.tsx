@@ -61,7 +61,8 @@ import {
 import { HIGHLIGHT_COLORS } from "./notes";
 import { PdfNotesPane } from "./PdfNotesPane";
 import { PdfLinkConfirmDialog } from "./PdfLinkDialog";
-import { markupStripKey, markupStripKeyUp, PdfMarkupBar, PdfMarkupUndoConfirm } from "./PdfMarkupBar";
+import { markupStripChord, markupStripKey, markupStripKeyUp, PdfMarkupBar, PdfMarkupUndoConfirm } from "./PdfMarkupBar";
+import { PdfMarkupList } from "./PdfMarkupList";
 import { PdfMarkupDock } from "./PdfMarkupDock";
 import { PdfMarkupPageRail } from "./PdfMarkupPageRail";
 import { PdfMarkupAgentPanel } from "./PdfMarkupAgentPanel";
@@ -1179,7 +1180,7 @@ function PdfCanvas({
 
   /** The markup strip's bare keys, while marking (`markupStripKey`). */
   const markupKey = useCallback(
-    (e: { key: string; code: string; shiftKey: boolean; repeat?: boolean }): boolean => markupStripKey(markupRef.current, e),
+    (e: { key: string; code: string; shiftKey: boolean; repeat?: boolean }): boolean => markupStripKey(markupRef.current, e, visiblePageRef.current),
     [],
   );
 
@@ -1219,6 +1220,9 @@ function PdfCanvas({
         e.preventDefault();
         if (marking) markupRef.current.redo();
         else redo();
+      } else if (marking && mod && !isTextEntry(e.target) && markupStripChord(markupRef.current, e, visiblePageRef.current)) {
+        // Select the page's marks, duplicate, copy, paste (never in a text field).
+        e.preventDefault();
       } else if (marking && !mod && !e.altKey && !isTextEntry(e.target) && markupKey(e)) {
         e.preventDefault();
       } else if (e.altKey && e.key === "ArrowLeft") {
@@ -1250,11 +1254,12 @@ function PdfCanvas({
         // find bar is up would leave the bar with nothing to close it.
         e.preventDefault();
         setRedacting(false);
-      } else if (e.key === "Escape" && marking && markupRef.current.panel && !isTextEntry(e.target)) {
-        // The agent panel closes first, then the selection lets go, then the
-        // mode is left.
+      } else if (e.key === "Escape" && marking && (markupRef.current.panel || markupRef.current.list) && !isTextEntry(e.target)) {
+        // The agent panel or the marks list closes first, then the selection
+        // lets go, then the mode is left.
         e.preventDefault();
-        markupRef.current.setPanel(false);
+        if (markupRef.current.panel) markupRef.current.setPanel(false);
+        else markupRef.current.setList(false);
       } else if (e.key === "Escape" && marking && markupRef.current.edit.selection && !isTextEntry(e.target)) {
         // Selected marks let go first; the next Escape leaves the mode.
         e.preventDefault();
@@ -1797,6 +1802,21 @@ function PdfCanvas({
     jumpToPage,
   } = usePdfOutline({ doc, pages, pagesRef, visiblePage, contentRef });
 
+  // An undo, redo, mark step or list jump moved the reader's attention to a
+  // page: it scrolls into view when it is off screen.
+  const markupReveal = markup.reveal;
+  useEffect(() => {
+    if (!marking || !markupReveal) return;
+    const wraps = scrollRef.current?.querySelectorAll(".file-viewer-pdf-page-wrap");
+    const at = pagesRef.current.findIndex((ref) => ref.src === SELF && ref.page === markupReveal.page);
+    const wrap = at >= 0 ? wraps?.[at] : undefined;
+    const box = scrollRef.current?.getBoundingClientRect();
+    const spot = wrap?.getBoundingClientRect();
+    if (!box || !spot || spot.bottom <= box.top || spot.top >= box.bottom) jumpToPage(markupReveal.page);
+    // Only a new request moves the view, not a re-render with the same one.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [markupReveal]);
+
   // #viewerpos: persist the scroll position as the reader scrolls (throttled,
   // trailing-edge). Ignored while a programmatic restore is still settling so we
   // don't overwrite the saved target with an intermediate frame.
@@ -1952,7 +1972,12 @@ function PdfCanvas({
       className="file-viewer-pdf-host"
       onKeyDown={onHostKeyDown}
       onKeyUp={(e) => {
-        if (marking && !e.ctrlKey && !e.metaKey && !e.altKey && !isTextEntry(e.target) && markupStripKeyUp(markupRef.current, e)) e.preventDefault();
+        // A held E ends when E is let go — with any modifier, wherever focus is.
+        if (marking && markupStripKeyUp(markupRef.current, e)) e.preventDefault();
+      }}
+      onBlur={(e) => {
+        // Focus leaving the viewer ends a held E too (its key-up would go elsewhere).
+        if (marking && !e.currentTarget.contains(e.relatedTarget as Node | null)) markupRef.current.endHold();
       }}
     >
       <div className="file-viewer-pdf-toolbar" role="group" aria-label={t("pdfViewer.zoomControlsLabel")}>
@@ -2190,8 +2215,8 @@ function PdfCanvas({
         </button>
         <button
           className="file-viewer-zoom-btn"
-          onClick={undo}
-          disabled={past.length === 0 || marking}
+          onClick={marking ? markup.undo : undo}
+          disabled={marking ? !markup.canUndo : past.length === 0}
           title={chordHint(t("pdfViewer.undoTitle"), { key: "z", ctrl: true })}
           aria-label={t("common.undo")}
         >
@@ -2199,8 +2224,8 @@ function PdfCanvas({
         </button>
         <button
           className="file-viewer-zoom-btn"
-          onClick={redo}
-          disabled={future.length === 0 || marking}
+          onClick={marking ? markup.redo : redo}
+          disabled={marking ? !markup.canRedo : future.length === 0}
           title={chordHint(t("pdfViewer.redoTitle"), { key: "z", ctrl: true, shift: true })}
           aria-label={t("common.redo")}
         >
@@ -2740,6 +2765,7 @@ function PdfCanvas({
         {marking && markup.panel && (
           <PdfMarkupAgentPanel markup={markup} pinned={pinnedQuestions} onReload={reloadUnderMarks} />
         )}
+        {marking && markup.list && <PdfMarkupList markup={markup} />}
         {marking && doc && (
           <PdfMarkupDock markup={markup} page={visiblePage} area={scrollRef} />
         )}

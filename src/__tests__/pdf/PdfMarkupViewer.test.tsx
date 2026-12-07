@@ -13,7 +13,7 @@ const io = vi.hoisted(() => ({
   reads: 0,
   invoke: vi.fn(),
   loadLayer: vi.fn(),
-  saveLayer: vi.fn(async () => true),
+  saveLayer: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ status: "saved", stamp: 2 })),
 }));
 
 /** A two-page pdf.js document: 600 × 800 points, nothing drawn, no text. */

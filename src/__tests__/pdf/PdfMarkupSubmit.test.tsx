@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   queuePromptForTab: vi.fn(),
   holdPhonePrompt: vi.fn(),
   loadLayer: vi.fn(),
-  saveLayer: vi.fn(async () => true),
+  saveLayer: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ status: "saved", stamp: 2 })),
   rebuildTexSource: vi.fn(async (_source: string, _scope: string | null | undefined, _build: string) => true),
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));

@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   queuePromptForTab: vi.fn(),
   holdPhonePrompt: vi.fn(),
   loadLayer: vi.fn(),
-  saveLayer: vi.fn(async () => true),
+  saveLayer: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ status: "saved", stamp: 2 })),
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("../../stores/agents/agentPrompts", () => ({ queuePromptForTab: mocks.queuePromptForTab }));
@@ -97,6 +97,10 @@ function stubEdit(over: Partial<MarkupEdit> = {}, base: Layer = EMPTY_LAYER): Ma
     editComment: vi.fn(),
     saveComment: vi.fn(),
     cancelComment: vi.fn(),
+    sizeNote: vi.fn(),
+    editSelected: vi.fn(() => false),
+    holding: vi.fn(),
+    pageSize: vi.fn(),
     ...over,
   };
 }
@@ -267,7 +271,7 @@ describe("the layer's new gestures", () => {
   it("changes a note's colour from its card", () => {
     const edit = stubEdit({
       tool: "text",
-      note: { n: 1, pageSize: SIZE, at: [50, 50], index: null, text: "teh", color: "red", size: 15 },
+      note: { n: 1, pageSize: SIZE, at: [50, 50], mark: null, text: "teh", color: "red", size: 15 },
     });
     mount(edit);
     expect(screen.getByRole("button", { name: "Colour: Red" }).getAttribute("aria-pressed")).toBe("true");
@@ -357,10 +361,11 @@ describe("the strip's new tools over the real hook", () => {
     fireEvent.click(within(screen.getByRole("toolbar", { name: "1 selected" })).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(lastSaved()?.pages[1].marks).toEqual([STROKE]));
     expect(screen.queryByRole("toolbar", { name: "1 selected" })).toBeNull();
-    // Undo walks back one step at a time; the selection is gone with it.
+    // Undo walks back one step at a time; with the lasso armed, the mark it
+    // brought back is selected again.
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(lastSaved()?.pages[1].marks[0]).toEqual({ ...BOX, color: "blue", rect: [140, 120, 50, 50] }));
-    expect(screen.queryByRole("toolbar", { name: "1 selected" })).toBeNull();
+    expect(screen.getByRole("toolbar", { name: "1 selected" })).toBeTruthy();
   });
 
   it("restyles a selected stroke, comments on it and copies it", async () => {

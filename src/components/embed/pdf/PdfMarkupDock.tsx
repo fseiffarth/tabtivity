@@ -18,6 +18,7 @@ import { useChordHint } from "../../../lib/shortcuts/shortcutHint";
 import { COLOR_KEYS, PdfMarkupMore, TextMarkGlyph } from "./PdfMarkupBar";
 import { DOCK_LABEL_KEYS, DockIcon, ERASER_MODE_KEYS, LASSO_KEYS, PEN_KIND_KEYS, PenKindIcon, PROOF_GLYPHS, proofKey } from "../../../../mobile-web/src/markup/dock";
 import { UntestedTag } from "../../common/UntestedTag";
+import { useStepWords } from "./markupEdit";
 import { SquareIcon } from "../../common/icons/Icon";
 import { INK } from "../../../../mobile-web/src/markup/rasterize";
 import {
@@ -114,6 +115,10 @@ export function PdfMarkupDock({
 }) {
   const t = useT();
   const chordHint = useChordHint();
+  const words = useStepWords();
+  /** What Undo and Redo would do, in words (`describeStep`). */
+  const undoWords = words(markup.undoStep);
+  const redoWords = words(markup.redoStep);
   const [place, setPlace] = useState<DockPlace>(() => readJson(DOCK_KEY, parseDockPlace, DEFAULT_PLACE));
   useEffect(() => {
     writeJson(DOCK_KEY, place);
@@ -259,9 +264,10 @@ export function PdfMarkupDock({
             type="button"
             className="file-viewer-pdf-markup-dock-btn"
             onClick={markup.undo}
-            disabled={!markup.canUndo || markup.sending}
-            title={chordHint(t("mobile.markup.undo"), { key: "z", ctrl: true })}
+            disabled={!markup.canUndo}
+            title={chordHint(undoWords ? t("markupStep.undo", { step: undoWords }) : t("mobile.markup.undo"), { key: "z", ctrl: true })}
             aria-label={t("mobile.markup.undo")}
+            aria-description={undoWords ? t("markupStep.undo", { step: undoWords }) : undefined}
           >
             ↶
           </button>
@@ -269,13 +275,14 @@ export function PdfMarkupDock({
             type="button"
             className="file-viewer-pdf-markup-dock-btn"
             onClick={markup.redo}
-            disabled={!markup.canRedo || markup.sending}
-            title={chordHint(t("mobile.markup.redo"), { key: "z", ctrl: true, shift: true })}
+            disabled={!markup.canRedo}
+            title={chordHint(redoWords ? t("markupStep.redo", { step: redoWords }) : t("mobile.markup.redo"), { key: "z", ctrl: true, shift: true })}
             aria-label={t("mobile.markup.redo")}
+            aria-description={redoWords ? t("markupStep.redo", { step: redoWords }) : undefined}
           >
             ↷
           </button>
-          <PdfMarkupMore markup={markup} page={page} busy={markup.sending} />
+          <PdfMarkupMore markup={markup} page={page} busy={!markup.canStep} />
           <UntestedTag id="desktop.markup.dock" />
           {markup.options && <PdfMarkupToolOptions markup={markup} slot={slot} noText={noText} />}
         </>

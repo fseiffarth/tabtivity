@@ -26,18 +26,17 @@
  * cleared once the layer canvas has painted the committed stroke, and given
  * back (0 × 0) when no stroke followed for `WET_LINGER_MS`.
  */
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useT, type TranslationKey } from "../../../lib/i18n";
 import { textMarks } from "../../../../mobile-web/src/markup/anchors";
 import {
   boxBetween,
-  selectionBox,
   eraseAlong,
   eraseAt,
   eraseRect,
   finishStroke,
-  markAt,
   markBox,
+  marksAt,
   marksIn,
   noteSize,
   pagePoint,
@@ -45,7 +44,7 @@ import {
   MAX_COMMENT,
   moveMarks,
   moveNote,
-  noteAt,
+  remarkAround,
   replaceMark,
   round,
   resizeMarks,
@@ -60,7 +59,10 @@ import {
   type StampMark,
   type TextMark,
 } from "../../../../mobile-web/src/markup/layer";
-import { CommittedMarks, drawMark, INK, paintLayer } from "../../../../mobile-web/src/markup/rasterize";
+import { CommittedMarks, drawMark, INK, paintAppended, paintLayer } from "../../../../mobile-web/src/markup/rasterize";
+import { pdfRasterRatio } from "./raster";
+import { noteIndexAt, noteWidth, NOTE_LEADING, outlineBox } from "./markupEdit";
+import { UntestedTag } from "../../common/UntestedTag";
 import { colorsFor, eraserPx, inkStyle, penCursor, SNAP_HOLD_MS, SNAP_SLOP_PX, strokeWidth } from "../../../../mobile-web/src/markup/pen";
 import { StrokeBuilder, type InkSample } from "../../../../mobile-web/src/markup/stroke";
 import { WetInk } from "../../../../mobile-web/src/markup/wetInk";
@@ -68,8 +70,12 @@ import { selectionColors } from "./PdfMarkupBar";
 import { PEN_STYLE_KEYS, SwatchButtons } from "./PdfMarkupDock";
 import type { CommentDraft, MarkupEdit, NoteDraft } from "./usePdfMarkup";
 
-/** The widest the layer canvas is backed at, in device pixels. */
+/** The longest side the layer canvas is backed at, in device pixels. */
 const MAX_BACKING = 8192;
+/** How near a press must come to a note to grab it, CSS pixels. */
+const NOTE_REACH_PX = 4;
+/** Two clicks this close in time (ms) and place are a double click. */
+const DOUBLE_CLICK_MS = 400;
 /** How far a pointer travels on a note before it is a drag, not a click. */
 const DRAG_SLOP = 4;
 /** The eraser's reach at its medium size, CSS pixels (`eraserPx`). */
@@ -151,6 +157,9 @@ type Gesture =
       index: number;
       grab: [number, number];
       moved: boolean;
+      /** The note was the selection already when it was pressed: a click
+       *  that does not drag it then edits it (a first click only selects). */
+      wasSelected: boolean;
     };
 
 
@@ -223,17 +232,36 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
   /** The lasso's loop while it is drawn. */
   const [loop, setLoop] = useState<[number, number][] | null>(null);
   const [fingersPan, setFingersPan] = useState(penSeen);
+  // The page's size, for the keys that paste onto it (`edit.pageSize`).
+  useEffect(() => {
+    edit.pageSize(n, size);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [n, size[0], size[1]]);
 
   const cssW = size[0] * scale;
   const cssH = size[1] * scale;
-  const dpr = typeof window !== "undefined" ? Math.min(2, window.devicePixelRatio || 1) : 1;
-  const pixelW = Math.max(1, Math.min(MAX_BACKING, Math.round(cssW * dpr)));
-  const pixelH = Math.max(1, Math.round((pixelW * size[1]) / size[0]));
+  // Backed as the page's own canvas is (`pdfRasterRatio`: the screen's ratio,
+  // lowered where the page would pass the pixel cap) — never by width alone,
+  // which let a tall page at high zoom hold a store of hundreds of megabytes.
+  const screenRatio = typeof window !== "undefined" ? Math.min(2, window.devicePixelRatio || 1) : 1;
+  const dpr = Math.min(pdfRasterRatio(cssW, cssH, screenRatio), MAX_BACKING / Math.max(1, cssW, cssH));
+  const pixelW = Math.max(1, Math.round(cssW * dpr));
+  const pixelH = Math.max(1, Math.round(cssH * dpr));
   const page = edit.layer.pages[n];
   const sent = edit.showSent ? edit.layer.sent?.pages[n] : undefined;
   const selection = edit.selection?.n === n ? edit.selection : null;
-  /** The selection's outline, following a move in flight. */
-  const selBox = selection ? selectionBox(page, selection.indices) : null;
+  /** The note being typed on this page: its drawn text is hidden, its editor
+   *  stands in its place, and nothing is outlined meanwhile. */
+  const noting = edit.note?.n === n ? edit.note : null;
+  /** The selection's outline, following a move in flight — a note as its
+   *  text is drawn, not as the core's estimate boxes it. */
+  const selBox = selection && !noting ? outlineBox(page, selection.indices) : null;
+  /** What the layer canvas paints: the page without the note being edited. */
+  const hidden = noting?.mark ?? null;
+  const shown = useMemo(
+    () => (hidden && page ? { ...page, marks: page.marks.filter((mark) => mark !== hidden) } : page),
+    [page, hidden],
+  );
   /** The selection's outline as drawn, padded a little off the marks. */
   const selPad = 3 / scale;
   const selKey = selBox?.join(",") ?? "";
@@ -250,18 +278,39 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
   /** A gesture is changing this page: it repaints from the copy. */
   const repainting = preview.length > 0 || area !== null || loop !== null || page !== basePage || sent !== baseSent;
 
+  /** What the layer canvas shows of the marks, to paint only what came after
+   *  (`paintAppended`): the page's marks as painted, the sent side, the
+   *  canvas's size, and whether an overlay (a preview, the selection's outline,
+   *  a rectangle, a loop) was drawn over them — which a patch would leave. */
+  const painted = useRef<{ marks: readonly Mark[]; sent: typeof sent; w: number; h: number; overlays: boolean } | null>(null);
+  /** Whether this page shows anything on the layer canvas at all. */
+  const blank = !(shown?.marks.length) && !sent?.marks.length && preview.length === 0 && !selBox && !area && !loop;
+
   const redraw = () => {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext("2d");
     if (!canvas || !ctx) return;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
     const k = canvas.width / size[0];
-    if (repainting) {
+    const overlays = preview.length > 0 || !!selBox || !!area || !!loop;
+    const last = painted.current;
+    // A stroke, a note, a paste committed: the marks before it are on the
+    // canvas as they were, so only the new ones are drawn over them.
+    if (
+      last && shown && !overlays && !last.overlays && !repainting && !hidden
+      && last.sent === sent && last.w === canvas.width && last.h === canvas.height
+      && paintAppended(ctx, shown, last.marks, k)
+    ) {
+      painted.current = { marks: shown.marks, sent, w: canvas.width, h: canvas.height, overlays };
+      return;
+    }
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (repainting && !hidden) {
       committed.current.paint(ctx, canvas, page, basePage, sent, k);
     } else {
       committed.current.drop();
-      paintLayer(ctx, page, sent, k);
+      paintLayer(ctx, shown, sent, k);
     }
+    painted.current = { marks: shown?.marks ?? [], sent, w: canvas.width, h: canvas.height, overlays };
     if (preview.length) {
       ctx.save();
       ctx.scale(k, k);
@@ -279,17 +328,25 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    // Setting a size reallocates the backing store even when unchanged:
-    // only on a resize, not on every preview move (`redraw` clears).
-    if (canvas.width !== pixelW) canvas.width = pixelW;
-    if (canvas.height !== pixelH) canvas.height = pixelH;
-    redraw();
+    if (blank) {
+      // Nothing to show: the backing store is given back (a page of a long
+      // document that carries no mark holds none).
+      painted.current = null;
+      if (canvas.width !== 0) canvas.width = 0;
+      if (canvas.height !== 0) canvas.height = 0;
+    } else {
+      // Setting a size reallocates the backing store even when unchanged:
+      // only on a resize, not on every preview move (`redraw` clears).
+      if (canvas.width !== pixelW) canvas.width = pixelW;
+      if (canvas.height !== pixelH) canvas.height = pixelH;
+      redraw();
+    }
     // The committed stroke is on the layer canvas now: its wet twin goes in
     // the same frame — not before (a gap), not after (a highlighter twice as
     // dark where both lie).
     if (wet.current?.settle) settleWet();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, sent, preview, area, loop, selKey, pixelW, pixelH]);
+  }, [page, shown, sent, preview, area, loop, selKey, pixelW, pixelH, blank]);
   // A committed gesture leaves the page as it was drawn last: only the copy goes.
   useEffect(() => {
     if (!repainting) committed.current.drop();
@@ -304,6 +361,7 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
     () => () => {
       const g = gesture.current;
       if (g?.kind === "ink" && g.timer !== null) window.clearTimeout(g.timer);
+      if (g) edit.holding(false);
       window.removeEventListener("scroll", dropBox, { capture: true });
       releaseWet();
       committed.current.drop();
@@ -475,6 +533,63 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
     }, SNAP_HOLD_MS);
   };
 
+  /** The pointer is over a note (the note and select tools): a grab cursor. */
+  const [overNote, setOverNote] = useState(false);
+  const hoverNote = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (edit.tool !== "text" && edit.tool !== "select") {
+      if (overNote) setOverNote(false);
+      return;
+    }
+    const at = toPage(event.clientX, event.clientY);
+    setOverNote(noteIndexAt(edit.base.pages[n], at[0], at[1], NOTE_REACH_PX * unitsPerPixel()) >= 0);
+  };
+  /** The note at `index` as an editing draft. */
+  const draftOf = (index: number): NoteDraft => {
+    const mark = edit.base.pages[n].marks[index] as TextMark;
+    return { n, pageSize: size, at: mark.at, mark, text: mark.text, color: mark.color, size: mark.size };
+  };
+  /** The last unmoved click of the select tool, for the double click. */
+  const lastClick = useRef<{ time: number; at: [number, number] } | null>(null);
+  /** The select tool's click at `at`, the pointer not moved: it picks the
+   *  mark there — ink within reach first, then the smallest box
+   *  (`marksAt`) — and the same spot clicked again steps to the mark beneath;
+   *  a double click takes the whole remark; a lone selected note clicked again
+   *  is edited. Shift adds to the selection (a selected mark: takes from it).
+   *  `inside`: the click began on the selection's outline, which an empty
+   *  spot there leaves standing. */
+  const clickSelect = (at: [number, number], add: boolean, inside: boolean) => {
+    const reach = PICK_PX * unitsPerPixel();
+    const marks = edit.base.pages[n];
+    const hits = marksAt(marks, at[0], at[1], reach);
+    const now = Date.now();
+    const before = lastClick.current;
+    const double = !!before && now - before.time <= DOUBLE_CLICK_MS && Math.hypot(at[0] - before.at[0], at[1] - before.at[1]) <= reach;
+    lastClick.current = double ? null : { time: now, at };
+    const kept = selection ? selection.indices : [];
+    if (add) {
+      const toggled = hits.length > 0 && kept.includes(hits[0]);
+      const next = toggled ? kept.filter((i) => i !== hits[0]) : [...new Set([...kept, ...hits.slice(0, 1)])].sort((a, b) => a - b);
+      if (next.length) edit.select(n, next);
+      else edit.clearSelection();
+      return;
+    }
+    const only = kept.length === 1 ? kept[0] : -1;
+    const standing = only >= 0 && hits.includes(only);
+    if (standing && marks?.marks[only]?.kind === "text") {
+      edit.openNote(draftOf(only));
+      return;
+    }
+    if (double && standing) {
+      edit.select(n, remarkAround(marks, only));
+      return;
+    }
+    if (!hits.length) {
+      if (!inside) edit.clearSelection();
+      return;
+    }
+    edit.select(n, [standing && hits.length > 1 ? hits[(hits.indexOf(only) + 1) % hits.length] : hits[0]]);
+  };
+
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.pointerType === "pen" && !penSeen) {
       penSeen = true;
@@ -497,6 +612,8 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
     event.preventDefault();
     event.currentTarget.setPointerCapture?.(event.pointerId);
     beginBox();
+    // Undo, redo and Clear wait until this gesture is over.
+    edit.holding(true);
     const at = toPage(event.clientX, event.clientY);
     if (edit.tool === "eraser" && edit.pen.eraser === "area" && !stylusErases(event)) {
       gesture.current = { kind: "area", pointerId: event.pointerId, start: at };
@@ -555,8 +672,11 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
           ? { kind: "loop", loop: [at], ...drag }
           : { kind: "pick", ...drag };
     } else {
-      const index = noteAt(edit.base.pages[n], at[0], at[1]);
+      const index = noteIndexAt(edit.base.pages[n], at[0], at[1], NOTE_REACH_PX * unitsPerPixel());
       const grabbed = index >= 0 ? (edit.base.pages[n].marks[index] as TextMark) : null;
+      const wasSelected = !!selection && selection.indices.length === 1 && selection.indices[0] === index;
+      // A press on a note selects it: a drag then moves it, and it keeps its bar.
+      if (grabbed && !wasSelected) edit.select(n, [index]);
       gesture.current = {
         kind: "text",
         pointerId: event.pointerId,
@@ -566,13 +686,18 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
         index,
         grab: grabbed ? [at[0] - grabbed.at[0], at[1] - grabbed.at[1]] : [0, 0],
         moved: false,
+        wasSelected,
       };
     }
   };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const g = gesture.current;
-    if (!g || g.pointerId !== event.pointerId) return;
+    if (!g) {
+      hoverNote(event);
+      return;
+    }
+    if (g.pointerId !== event.pointerId) return;
     if (g.kind === "ink") {
       // Every sample the browser coalesced into this event goes in (where it
       // offers them; WebKitGTK may not); predicted ones are only shown.
@@ -634,6 +759,7 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
     const g = gesture.current;
     if (!g || g.pointerId !== event.pointerId) return;
     gesture.current = null;
+    edit.holding(false);
     if (g.kind === "ink" && g.timer !== null) window.clearTimeout(g.timer);
     if (event.type === "pointercancel" && g.kind !== "erase") {
       // A gesture the engine took over is not a mark, nor a move.
@@ -673,51 +799,53 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
       setArea(null);
       setLoop(null);
       const at = toPage(event.clientX, event.clientY);
-      const picked = !g.moved
-        ? [markAt(edit.base.pages[n], at[0], at[1], PICK_PX * unitsPerPixel())].filter((i) => i >= 0)
-        : g.kind === "loop"
-          ? marksInLoop(edit.base.pages[n], g.loop)
-          : marksIn(edit.base.pages[n], areaOf(g.start, at));
-      // Shift adds to (a click on a selected mark: takes from) this page's selection.
-      const kept = g.add && selection ? selection.indices : [];
-      const toggled = g.add && !g.moved && picked.length === 1 && kept.includes(picked[0]);
-      const next = toggled ? kept.filter((i) => i !== picked[0]) : [...new Set([...kept, ...picked])].sort((a, b) => a - b);
-      if (next.length) edit.select(n, next);
-      else edit.clearSelection();
+      if (!g.moved) clickSelect(at, g.add, false);
+      else {
+        const picked = g.kind === "loop" ? marksInLoop(edit.base.pages[n], g.loop) : marksIn(edit.base.pages[n], areaOf(g.start, at));
+        // Shift adds to this page's selection.
+        const kept = g.add && selection ? selection.indices : [];
+        const next = [...new Set([...kept, ...picked])].sort((a, b) => a - b);
+        if (next.length) edit.select(n, next);
+        else edit.clearSelection();
+      }
     } else if (g.kind === "move") {
       const at = toPage(event.clientX, event.clientY);
       const next = g.moved && selection ? moveMarks(edit.base, n, selection.indices, at[0] - g.start[0], at[1] - g.start[1]) : edit.base;
       if (next !== edit.base) edit.commitSelection(next);
       else edit.scratch(null);
+      // An unmoved click inside the selection picks again (a mark beneath, the remark).
+      if (!g.moved) clickSelect(at, false, true);
     } else if (g.kind === "erase") {
       if (g.layer !== edit.base) edit.commit(g.layer);
       else edit.scratch(null);
       // A pen's eraser end gives nothing back: it never took the tool.
       if (!g.stylus) edit.erased();
     } else if (g.moved) {
-      if (edit.layer !== edit.base) edit.commit(edit.layer);
+      // A dragged note stays selected.
+      if (edit.layer !== edit.base) edit.commitSelection(edit.layer);
+      else edit.scratch(null);
+    } else if (g.index >= 0) {
+      // A first click on a note selects it (already done as it was pressed);
+      // a second one edits it.
+      if (g.wasSelected) edit.openNote(draftOf(g.index));
     } else {
-      // A click: edit the note under it, or start a new one there.
-      const existing = g.index >= 0 ? (edit.base.pages[n].marks[g.index] as TextMark) : null;
-      const draft: NoteDraft = existing
-        ? { n, pageSize: size, at: existing.at, index: g.index, text: existing.text, color: existing.color, size: existing.size }
-        : {
-            n,
-            pageSize: size,
-            at: [round(g.start[0]), round(g.start[1])],
-            index: null,
-            text: "",
-            color: edit.color,
-            size: noteSize(size[0]),
-          };
-      edit.openNote(draft);
+      // A click on the bare page starts a new note there.
+      edit.openNote({
+        n,
+        pageSize: size,
+        at: [round(g.start[0]), round(g.start[1])],
+        mark: null,
+        text: "",
+        color: edit.color,
+        size: noteSize(size[0]),
+      });
     }
     endBox();
   };
 
   /** A move, a resize, a loop or a box in flight: the selection bar waits. */
   const gesturing = edit.layer !== edit.base || area !== null || loop !== null;
-  const note = edit.note?.n === n ? edit.note : null;
+  const note = noting;
   const comment = edit.comment?.n === n ? edit.comment : null;
   const commented = comment ? edit.base.pages[n]?.marks[comment.index] : undefined;
   /** The cursor shows what the next stroke draws: a dot of the pen's colour
@@ -733,12 +861,13 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
     <div
       ref={wrapRef}
       className={`file-viewer-pdf-markup-layer is-${edit.tool}${edit.tool === "eraser" && edit.pen.eraser === "area" ? " is-area" : ""}${fingersPan || penSeen ? " is-fingers-pan" : ""}`}
-      style={{ width: cssW, height: cssH, cursor }}
+      style={{ width: cssW, height: cssH, cursor: overNote ? (edit.layer !== edit.base ? "grabbing" : "grab") : cursor }}
       aria-label={t("pdfMarkup.layerLabel", { n })}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
+      onPointerLeave={() => setOverNote(false)}
       // The text marks need the page's words: read as the pointer comes over it.
       onPointerEnter={edit.tool === "textmark" ? () => edit.wantText(n) : undefined}
       // Right-click is not a markup gesture, and the page's own (place a remark)
@@ -865,60 +994,101 @@ function MarkupCard({ kind, label, left, top, onEscape, onEnter, children, actio
   );
 }
 
-/** The typed note, edited where it sits on the page — the remark card's chrome. */
+/** The typed note, edited where its text is drawn: a transparent text box in
+ *  the note's own size and colour over the page (the drawn note is hidden
+ *  meanwhile), with a small bar of colour, text size, Done and Delete. A click
+ *  outside saves it (the layer's pointer-down), Escape cancels, Enter saves,
+ *  Shift+Enter breaks the line. */
 function MarkupNoteEditor({ note, scale, pageWidth, edit }: { note: NoteDraft; scale: number; pageWidth: number; edit: MarkupEdit }) {
   const t = useT();
+  const px = note.size * scale;
+  const lines = note.text.split("\n").length;
+  // Room for the text as drawn and a few letters more.
+  const width = noteWidth({ text: note.text, size: note.size }) * scale + px * 3;
+  const height = lines * NOTE_LEADING * px;
+  // The canvas puts the first baseline 0.9 em under the row's top, a CSS line
+  // 1.0 em: the box sits that much higher, so the typed text lies on the drawn.
+  const top = note.at[1] * scale - 0.1 * px;
+  const barTop = top - BAR_H - 6 >= 0 ? top - BAR_H - 6 : top + height + 6;
+  const left = note.at[0] * scale;
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    // The viewer's own keys (undo, page steps, Delete, leaving markup) stay out
+    // of a note being typed.
+    event.stopPropagation();
+    if (event.key === "Escape") {
+      event.preventDefault();
+      edit.cancelNote();
+    } else if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      if (note.text.trim()) edit.saveNote(note.text);
+    }
+  };
   return (
-    <MarkupCard
-      kind="note"
-      label={t("pdfMarkup.noteLabel")}
-      left={Math.max(0, Math.min(note.at[0] * scale, pageWidth * scale - CARD_W))}
-      top={note.at[1] * scale}
-      onEscape={edit.cancelNote}
-      onEnter={() => {
-        if (note.text.trim()) edit.saveNote(note.text);
-      }}
-      actions={
-        <>
-          <button
-            type="button"
-            className="file-viewer-zoom-btn file-viewer-zoom-text"
-            onClick={() => edit.saveNote(note.text)}
-            disabled={!note.text.trim()}
-          >
-            {t("mobile.markup.noteDone")}
-          </button>
-          <button type="button" className="file-viewer-zoom-btn file-viewer-zoom-text" onClick={edit.cancelNote}>
-            {t("mobile.markup.noteCancel")}
-          </button>
-          {note.index !== null && (
-            <button
-              type="button"
-              className="file-viewer-zoom-btn file-viewer-zoom-text file-viewer-pdf-note-del"
-              onClick={() => edit.saveNote(null)}
-            >
-              {t("mobile.markup.noteDelete")}
-            </button>
-          )}
-        </>
-      }
+    <div
+      className="file-viewer-pdf-markup-noteedit"
+      role="group"
+      aria-label={t("pdfMarkup.noteLabel")}
+      onPointerDown={(event) => event.stopPropagation()}
+      onKeyDown={onKeyDown}
     >
       <textarea
         autoFocus
-        className="file-viewer-pdf-note-text"
+        className="file-viewer-pdf-markup-notetext"
         value={note.text}
-        rows={3}
+        rows={lines}
+        wrap="off"
+        spellCheck={false}
         maxLength={2000}
         placeholder={t("mobile.markup.notePlaceholder")}
         aria-label={t("mobile.markup.notePlaceholder")}
-        style={{ color: INK[note.color] }}
+        style={{ left, top, width, height, color: INK[note.color], fontFamily: "Helvetica, Arial, sans-serif", fontSize: px, lineHeight: NOTE_LEADING }}
+        onFocus={(event) => event.target.setSelectionRange(event.target.value.length, event.target.value.length)}
         onChange={(event) => edit.editNote(event.target.value)}
       />
-      {/* The note's colour — the prompt names it unless black. */}
-      <div className="file-viewer-pdf-markup-colors file-viewer-pdf-markup-note-colors" role="group" aria-label={t("mobile.markup.noteColor")}>
-        <SwatchButtons colors={colorsFor("text", "pen")} chosen={note.color} onPick={edit.editNoteColor} />
+      <div
+        className="context-menu file-viewer-pdf-markup-selbar file-viewer-pdf-markup-notebar"
+        role="toolbar"
+        aria-label={t("pdfMarkup.noteLabel")}
+        style={{ left: Math.max(0, Math.min(left, pageWidth * scale - 330)), top: barTop }}
+      >
+        {/* The note's colour — the prompt names it unless black. */}
+        <span className="file-viewer-pdf-markup-colors" role="group" aria-label={t("mobile.markup.noteColor")}>
+          <SwatchButtons colors={colorsFor("text", "pen")} chosen={note.color} onPick={edit.editNoteColor} />
+        </span>
+        <button
+          type="button"
+          className="file-viewer-zoom-btn file-viewer-zoom-text"
+          title={t("pdfMarkup.noteSmaller")}
+          aria-label={t("pdfMarkup.noteSmaller")}
+          onClick={() => edit.sizeNote(-1)}
+        >
+          A−
+        </button>
+        <button
+          type="button"
+          className="file-viewer-zoom-btn file-viewer-zoom-text"
+          title={t("pdfMarkup.noteLarger")}
+          aria-label={t("pdfMarkup.noteLarger")}
+          onClick={() => edit.sizeNote(1)}
+        >
+          A+
+        </button>
+        <button
+          type="button"
+          className="file-viewer-zoom-btn file-viewer-zoom-text"
+          onClick={() => edit.saveNote(note.text)}
+          disabled={!note.text.trim()}
+        >
+          {t("mobile.markup.noteDone")}
+        </button>
+        {note.mark !== null && (
+          <button type="button" className="file-viewer-zoom-btn file-viewer-zoom-text file-viewer-pdf-note-del" onClick={() => edit.saveNote(null)}>
+            {t("mobile.markup.noteDelete")}
+          </button>
+        )}
+        <UntestedTag id="desktop.markup.notes" />
       </div>
-    </MarkupCard>
+    </div>
   );
 }
 

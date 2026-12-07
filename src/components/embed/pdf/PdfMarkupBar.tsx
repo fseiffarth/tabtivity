@@ -19,6 +19,8 @@ import { ROUND_KEYS as PHONE_ROUND_KEYS, undoSummary, type RoundPhase } from "..
 import { basename } from "../../../lib/paths";
 import { ConfirmDialog } from "../../common/PromptDialogs";
 import { UntestedTag } from "../../common/UntestedTag";
+import { CloseIcon } from "../../common/icons/Icon";
+import { useStepWords } from "./markupEdit";
 import { PdfMarkupModel } from "./PdfMarkupModel";
 import type { MarkSelection, MarkupTool, PdfMarkup } from "./usePdfMarkup";
 
@@ -199,13 +201,24 @@ export function PdfMarkupMore({ markup, page, busy }: { markup: PdfMarkup; page:
  *  (`markupStripKeyUp`), 1–6 pick the armed tool's colours in swatch order
  *  (a selection's, with marks selected), Shift+1–5 a favourite, [ and ] step
  *  the size, Delete or Backspace delete the selected marks, Escape closes the
- *  options. Whether it took the key. Shared by the PDF and the image viewer. */
-export function markupStripKey(m: PdfMarkup, e: { key: string; code: string; shiftKey: boolean; repeat?: boolean }): boolean {
+ *  options. With marks selected: the arrows nudge them (Shift: ten times as
+ *  far), Enter edits a note, `,` and `.` step to the previous and the next
+ *  mark of `page`. Whether it took the key. Shared by the PDF and the image
+ *  viewer; the caller never passes a key typed into a text field. */
+export function markupStripKey(m: PdfMarkup, e: { key: string; code: string; shiftKey: boolean; repeat?: boolean }, page = 1): boolean {
   const { key } = e;
   if (key === "Escape" && m.options) {
     m.setOptions(false);
     return true;
   }
+  if (m.edit.selection && key.startsWith("Arrow")) {
+    const far = e.shiftKey ? 10 : 1;
+    const dx = key === "ArrowLeft" ? -far : key === "ArrowRight" ? far : 0;
+    const dy = key === "ArrowUp" ? -far : key === "ArrowDown" ? far : 0;
+    return (dx !== 0 || dy !== 0) && m.nudge(dx, dy);
+  }
+  if (key === "Enter" && !e.shiftKey && m.edit.selection) return m.edit.editSelected();
+  if ((key === "," || key === ".") && !e.shiftKey) return m.stepMark(page, key === "." ? 1 : -1);
   // By the key's place: Shift turns the digit into a layout's own symbol.
   const preset = e.shiftKey ? /^Digit([1-5])$/.exec(e.code) : null;
   if (preset) {
@@ -246,11 +259,28 @@ export function markupStripKey(m: PdfMarkup, e: { key: string; code: string; shi
   return false;
 }
 
-/** A markup key let go: the held E's quick eraser ends. Whether it took it. */
-export function markupStripKeyUp(m: PdfMarkup, e: { key: string; shiftKey: boolean }): boolean {
-  if (e.key.toLowerCase() !== "e" || e.shiftKey) return false;
-  m.eraserKeyUp();
-  return true;
+/** The markup chords, while marking (Ctrl or ⌘ held, no Shift or Alt): A
+ *  selects the page's marks, D duplicates the selection, C and V copy it and
+ *  paste it onto `page`. Whether it took the key — none where there is nothing
+ *  to act on, so the browser's own chord still works. */
+export function markupStripChord(m: PdfMarkup, e: { key: string; shiftKey: boolean; altKey?: boolean }, page: number): boolean {
+  if (e.shiftKey || e.altKey) return false;
+  switch (e.key.toLowerCase()) {
+    case "a": return m.selectPage(page);
+    case "d": return m.duplicate();
+    case "c": return m.copyToClip();
+    case "v": return m.paste(page);
+    default: return false;
+  }
+}
+
+/** E let go: the held quick eraser ends — whatever else is held with it (Shift
+ *  or Ctrl pressed after E would otherwise leave the eraser armed for good),
+ *  and wherever the key is let go (`code`, or the letter on a layout that
+ *  moved it). Whether a press of it was going on. */
+export function markupStripKeyUp(m: PdfMarkup, e: { key: string; code?: string }): boolean {
+  if (e.code !== "KeyE" && e.key.toLowerCase() !== "e") return false;
+  return m.eraserKeyUp();
 }
 
 /** How many things the agent panel holds for the reader, for the badge: the
@@ -273,6 +303,9 @@ export function agentBadge(markup: PdfMarkup): { count: number; attention: boole
   return { count, attention };
 }
 
+/** The message field grows to this height, CSS px, and scrolls past it. */
+const MESSAGE_MAX_PX = 96;
+
 export function PdfMarkupBar({
   markup,
   onDone,
@@ -289,9 +322,29 @@ export function PdfMarkupBar({
   const canSubmit =
     markup.sendable.length > 0 && target !== null && !busy && markup.edit.note === null && !markup.stale && !markup.outdated;
   const badge = agentBadge(markup);
+  const words = useStepWords();
+  const undoWords = words(markup.undoStep);
+  const shown = Object.values(markup.edit.base.pages).reduce((sum, page) => sum + page.marks.length, 0)
+    + (markup.showSent ? Object.values(markup.edit.base.sent?.pages ?? {}).reduce((sum, page) => sum + page.marks.length, 0) : 0);
+  const messageRef = useRef<HTMLTextAreaElement>(null);
+  // One line that grows with what is typed, up to a few.
+  useLayoutEffect(() => {
+    const field = messageRef.current;
+    if (!field) return;
+    field.style.height = "auto";
+    field.style.height = `${Math.min(field.scrollHeight, MESSAGE_MAX_PX)}px`;
+  }, [markup.message]);
   return (
     <div className="file-viewer-pdf-redact-bar file-viewer-pdf-markup-bar" role="group" aria-label={t("pdfMarkup.toggle")}>
       {busy && <span className="file-viewer-pdf-redact-count">{t("mobile.markup.sendingMarks")}</span>}
+      {/* Where the marks go, while none are drawn. */}
+      {!busy && !markup.hasUnsent && <span className="file-viewer-pdf-redact-hint">{t("pdfMarkup.destination")}</span>}
+      {/* What Undo would take back, in words. */}
+      {!busy && undoWords && markup.canUndo && (
+        <span className="file-viewer-pdf-redact-count">
+          {t("markupStep.undo", { step: undoWords })} <UntestedTag id="desktop.markup.stepUndo" />
+        </span>
+      )}
       {markup.limitHit && <span className="file-viewer-pdf-redact-warn">{t("mobile.markup.limit")}</span>}
       {markup.failure && (
         <span className="file-viewer-pdf-redact-warn" role="alert">
@@ -361,9 +414,57 @@ export function PdfMarkupBar({
         <UntestedTag id="desktop.markup.agentPanel" />
         <button
           type="button"
+          className={`file-viewer-zoom-btn file-viewer-zoom-text${markup.list ? " active" : ""}`}
+          aria-pressed={markup.list}
+          aria-expanded={markup.list}
+          onClick={() => markup.setList(!markup.list)}
+          title={t("pdfMarkup.listTitle")}
+        >
+          {t("pdfMarkup.list")}
+          {shown > 0 && <span className="file-viewer-pdf-markup-agent-count">{shown}</span>}
+        </button>
+        <UntestedTag id="desktop.markup.list" />
+        {/* A message for the agent, sent with the marks. */}
+        <span className="file-viewer-pdf-markup-message">
+          <textarea
+            ref={messageRef}
+            className="file-viewer-pdf-markup-message-input"
+            rows={1}
+            value={markup.message}
+            maxLength={markup.messageRoom}
+            placeholder={t("markupMessage.placeholder")}
+            aria-label={t("markupMessage.label")}
+            disabled={busy}
+            onChange={(event) => markup.setMessage(event.target.value)}
+            onKeyDown={(event) => {
+              // The viewer's keys stay out of a message being typed.
+              event.stopPropagation();
+              if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+                event.preventDefault();
+                if (canSubmit) void markup.submit();
+              }
+            }}
+          />
+          {markup.message && (
+            <button
+              type="button"
+              className="file-viewer-zoom-btn"
+              onClick={() => markup.setMessage("")}
+              disabled={busy}
+              title={t("markupMessage.clear")}
+              aria-label={t("markupMessage.clear")}
+            >
+              <CloseIcon />
+            </button>
+          )}
+        </span>
+        <UntestedTag id="desktop.markup.message" />
+        <button
+          type="button"
           className="file-viewer-zoom-btn file-viewer-zoom-text file-viewer-pdf-markup-submit"
           onClick={() => void markup.submit()}
           disabled={!canSubmit}
+          aria-description={markup.message.trim() ? t("markupMessage.added") : undefined}
           title={
             markup.stale
               ? t(markup.picture ? "pdfMarkup.picture.stale" : "pdfMarkup.stale")

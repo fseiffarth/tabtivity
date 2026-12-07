@@ -7,7 +7,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PdfMarkupLayer, WET_LINGER_MS } from "../../components/embed/pdf/PdfMarkupLayer";
 import type { MarkupEdit } from "../../components/embed/pdf/usePdfMarkup";
-import { EMPTY_LAYER, addMark, eraseAt, moveMarks, pagePoint, type InkMark, type Layer } from "../../../mobile-web/src/markup/layer";
+import { EMPTY_LAYER, addMark, eraseAt, moveMarks, pagePoint, type InkMark, type Layer, type TextMark } from "../../../mobile-web/src/markup/layer";
 import { DEFAULT_PEN_PREFS, SNAP_HOLD_MS } from "../../../mobile-web/src/markup/pen";
 
 const SIZE: [number, number] = [600, 800];
@@ -47,6 +47,10 @@ function stubEdit(over: Partial<MarkupEdit> = {}, base: Layer = EMPTY_LAYER): Ma
     editComment: vi.fn(),
     saveComment: vi.fn(),
     cancelComment: vi.fn(),
+    sizeNote: vi.fn(),
+    editSelected: vi.fn(() => false),
+    holding: vi.fn(),
+    pageSize: vi.fn(),
     ...over,
   };
 }
@@ -469,14 +473,14 @@ describe("PdfMarkupLayer", () => {
   });
 
   describe("the note and comment cards", () => {
-    const draft = (text: string, index: number | null = null) => ({ n: 1, pageSize: SIZE, at: [40, 70] as [number, number], index, text, color: "blue" as const, size: 15 });
+    const draft = (text: string, mark: TextMark | null = null) => ({ n: 1, pageSize: SIZE, at: [40, 70] as [number, number], mark, text, color: "blue" as const, size: 15 });
     const keys = (element: Element, key: string, init: object = {}) => fireEvent.keyDown(element, { key, ...init });
 
     it("saves a note on Enter, cancels on Escape, and keeps the viewer's keys out", () => {
       const outer = vi.fn();
       const edit = stubEdit({ tool: "text", note: draft("teh") });
       const { container } = render(<div onKeyDown={outer}><PdfMarkupLayer n={1} size={SIZE} scale={1} edit={edit} /></div>);
-      const field = container.querySelector(".file-viewer-pdf-markup-note textarea")!;
+      const field = container.querySelector(".file-viewer-pdf-markup-notetext")!;
       keys(field, "Enter", { shiftKey: true });
       keys(field, "Enter", { altKey: true });
       expect(edit.saveNote).not.toHaveBeenCalled();
@@ -491,10 +495,10 @@ describe("PdfMarkupLayer", () => {
     it("does not save an empty note on Enter, and offers Delete only for an edited one", () => {
       const edit = stubEdit({ tool: "text", note: draft("  ") });
       const { container, rerender } = render(<PdfMarkupLayer n={1} size={SIZE} scale={1} edit={edit} />);
-      keys(container.querySelector(".file-viewer-pdf-markup-note textarea")!, "Enter");
+      keys(container.querySelector(".file-viewer-pdf-markup-notetext")!, "Enter");
       expect(edit.saveNote).not.toHaveBeenCalled();
       expect(screen.queryByText("Delete")).toBeNull();
-      rerender(<PdfMarkupLayer n={1} size={SIZE} scale={1} edit={stubEdit({ tool: "text", note: draft("x", 0) })} />);
+      rerender(<PdfMarkupLayer n={1} size={SIZE} scale={1} edit={stubEdit({ tool: "text", note: draft("x", { kind: "text", color: "blue", at: [40, 70], size: 15, text: "x" }) })} />);
       expect(screen.getByText("Delete")).toBeTruthy();
     });
 
@@ -526,7 +530,7 @@ describe("PdfMarkupLayer", () => {
     fireEvent.pointerDown(layer, { pointerId: 1, pointerType: "mouse", button: 0, ...at(40, 70) });
     fireEvent.pointerUp(layer, { pointerId: 1, pointerType: "mouse", ...at(40, 70) });
     expect(edit.openNote).toHaveBeenCalledWith({
-      n: 1, pageSize: SIZE, at: [40, 70], index: null, text: "", color: "blue", size: 15,
+      n: 1, pageSize: SIZE, at: [40, 70], mark: null, text: "", color: "blue", size: 15,
     });
   });
 

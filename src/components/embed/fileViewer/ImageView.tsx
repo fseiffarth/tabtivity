@@ -19,7 +19,8 @@ import { isDetachedWindow } from "../../../stores/detachedContext";
 import { usePdfMarkupLink } from "../../../stores/viewers/markupLinks";
 import { UntestedTag } from "../../common/UntestedTag";
 import { PdfMarkupLayer } from "../pdf/PdfMarkupLayer";
-import { markupStripKey, markupStripKeyUp, PdfMarkupBar, PdfMarkupUndoConfirm } from "../pdf/PdfMarkupBar";
+import { markupStripChord, markupStripKey, markupStripKeyUp, PdfMarkupBar, PdfMarkupUndoConfirm } from "../pdf/PdfMarkupBar";
+import { PdfMarkupList } from "../pdf/PdfMarkupList";
 import { PdfMarkupDock } from "../pdf/PdfMarkupDock";
 import { PdfMarkupAgentPanel } from "../pdf/PdfMarkupAgentPanel";
 import { PdfTickBadges, tickBadgesByPage } from "../pdf/PdfMarkupTicks";
@@ -322,11 +323,14 @@ export function ImageView({
     } else if (mod && (key === "y" || (key === "z" && e.shiftKey))) {
       e.preventDefault();
       markup.redo();
-    } else if (!mod && !e.altKey && markupStripKey(markup, e)) {
+    } else if (mod && markupStripChord(markup, e, 1)) {
       e.preventDefault();
-    } else if (e.key === "Escape" && markup.panel) {
+    } else if (!mod && !e.altKey && markupStripKey(markup, e, 1)) {
       e.preventDefault();
-      markup.setPanel(false);
+    } else if (e.key === "Escape" && (markup.panel || markup.list)) {
+      e.preventDefault();
+      if (markup.panel) markup.setPanel(false);
+      else markup.setList(false);
     } else if (e.key === "Escape") {
       e.preventDefault();
       if (markup.edit.selection) markup.edit.clearSelection();
@@ -335,8 +339,12 @@ export function ImageView({
   };
   /** A held E's quick eraser ends when it is let go. */
   const onKeyUp = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (!marking || isTextEntry(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (markupStripKeyUp(markup, e)) e.preventDefault();
+    // With any modifier, wherever focus is: the hold must end when E does.
+    if (marking && markupStripKeyUp(markup, e)) e.preventDefault();
+  };
+  /** Focus leaving the viewer ends a held E too (its key-up would go elsewhere). */
+  const onBlur = (e: React.FocusEvent<HTMLDivElement>) => {
+    if (marking && !e.currentTarget.contains(e.relatedTarget as Node | null)) markup.endHold();
   };
   const naturalRef = useRef<{ w: number; h: number } | null>(null);
   naturalRef.current = natural;
@@ -511,7 +519,7 @@ export function ImageView({
   const percent = Math.round(scale * 100);
 
   return (
-    <div className="file-viewer" onKeyDown={onKeyDown} onKeyUp={onKeyUp}>
+    <div className="file-viewer" onKeyDown={onKeyDown} onKeyUp={onKeyUp} onBlur={onBlur}>
       <ViewerHeader onOpenExternally={onOpenExternally}>
         <div className="file-viewer-zoom" role="group" aria-label={t("imageZoom.controlsLabel")}>
           <button
@@ -654,6 +662,7 @@ export function ImageView({
           </div>
         )}
         {marking && markup.panel && <PdfMarkupAgentPanel markup={markup} pinned={noPins} onReload={reloadUnderMarks} />}
+        {marking && markup.list && <PdfMarkupList markup={markup} />}
         {marking && natural && <PdfMarkupDock markup={markup} page={1} area={viewportRef} />}
       </div>
     </div>
