@@ -519,6 +519,9 @@ pub(crate) const SECRET_ENV: &[&str] = &[
     crate::services::agent_api_keys::CUSTOM_CARRIER[5],
     crate::services::agent_api_keys::CUSTOM_CARRIER[6],
     crate::services::agent_api_keys::CUSTOM_CARRIER[7],
+    // The relay token of a tab on a runtime on a connected machine
+    // (`api_proxy` runtime route, Codex/OpenCode/vibe), slot 8653 — appended.
+    crate::services::api_proxy::RUNTIME_TOKEN_CARRIER,
 ];
 
 /// First `update-environment` array slot Tabtivity claims for [`SECRET_ENV`] (one
@@ -1405,8 +1408,11 @@ mod tests {
             assert_eq!(SECRET_UPDATE_ENV_SLOT + at, slot, "{carrier}");
         }
         assert_eq!(crate::services::agent_api_keys::CARRIERS.len(), 3 + 8);
-        assert_eq!(SECRET_ENV.len(), 23);
-        assert_eq!(SECRET_UPDATE_ENV_SLOT + SECRET_ENV.len() - 1, 8652);
+        assert_eq!(SECRET_ENV.len(), 24);
+        assert_eq!(SECRET_UPDATE_ENV_SLOT + SECRET_ENV.len() - 1, 8653);
+        let relay = SECRET_ENV.iter().position(|k| *k == crate::services::api_proxy::RUNTIME_TOKEN_CARRIER).unwrap();
+        assert_eq!(SECRET_UPDATE_ENV_SLOT + relay, 8653, "the runtime relay token is appended, slot 8653");
+        assert!(!SECRET_ENV.contains(&crate::services::api_proxy::RUNTIME_TOKEN_ENV));
         let otel = SECRET_ENV.iter().position(|k| *k == crate::services::claude_otel::CARRIER).unwrap();
         assert_eq!(SECRET_UPDATE_ENV_SLOT + otel, 8644, "the trace exporter's bearer is appended, slot 8644");
         let print = SECRET_ENV.iter().position(|k| *k == crate::services::root_mcp::PRINT_TOKEN_ENV).unwrap();

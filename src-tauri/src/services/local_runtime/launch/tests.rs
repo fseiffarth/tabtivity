@@ -237,7 +237,7 @@ fn a_driver_row_is_offered_only_where_the_runtime_serves_its_api() {
 #[test]
 fn the_opencode_provider_is_named_after_the_runtime_with_a_placeholder_key() {
     let cfg: serde_json::Value =
-        serde_json::from_str(&drivers::opencode_runtime_config(ID, "My LM", "http://127.0.0.1:1234", MODEL, Some(65536)).unwrap()).unwrap();
+        serde_json::from_str(&drivers::opencode_runtime_config(ID, "My LM", "http://127.0.0.1:1234", MODEL, Some(65536), None).unwrap()).unwrap();
     let provider = &cfg["provider"][ID];
     assert_eq!(provider["npm"], "@ai-sdk/openai-compatible");
     assert_eq!(provider["name"], "My LM");
@@ -248,31 +248,31 @@ fn the_opencode_provider_is_named_after_the_runtime_with_a_placeholder_key() {
     assert_eq!(provider["whitelist"], json!([MODEL]));
     assert!(cfg["provider"].get("ollama").is_none(), "Ollama's provider is not asked for");
     let unknown: serde_json::Value =
-        serde_json::from_str(&drivers::opencode_runtime_config(ID, "x", "http://127.0.0.1:1234/engines", MODEL, None).unwrap()).unwrap();
+        serde_json::from_str(&drivers::opencode_runtime_config(ID, "x", "http://127.0.0.1:1234/engines", MODEL, None, None).unwrap()).unwrap();
     assert!(unknown["provider"][ID]["models"][MODEL].get("limit").is_none(), "no window guessed");
     assert_eq!(unknown["provider"][ID]["options"]["baseURL"], "http://127.0.0.1:1234/engines/v1");
     // Refused, never quoted around.
-    assert!(drivers::opencode_runtime_config("ollama", "x", "http://127.0.0.1:1234", MODEL, None).is_none());
-    assert!(drivers::opencode_runtime_config(ID, "x", "http://127.0.0.1:1234", "a\"b", None).is_none());
-    assert!(drivers::opencode_runtime_config(ID, "x", "http://127.0.0.1:1234\"}", MODEL, None).is_none());
+    assert!(drivers::opencode_runtime_config("ollama", "x", "http://127.0.0.1:1234", MODEL, None, None).is_none());
+    assert!(drivers::opencode_runtime_config(ID, "x", "http://127.0.0.1:1234", "a\"b", None, None).is_none());
+    assert!(drivers::opencode_runtime_config(ID, "x", "http://127.0.0.1:1234\"}", MODEL, None, None).is_none());
 }
 
 #[test]
 fn a_runtime_vibe_config_is_named_after_the_runtime_and_not_an_ollama_one() {
     let alias = crate::services::ollama_client::sanitize_alias(MODEL);
-    let cfg = vibe_runtime_config(MODEL, &alias, ID, "http://127.0.0.1:1234", true).unwrap();
+    let cfg = vibe_runtime_config(MODEL, &alias, ID, "http://127.0.0.1:1234", true, None).unwrap();
     assert!(cfg.starts_with("active_model = \"qwen3-8b\"\n\n[[providers]]\nname = \"rt-abcd1234\"\napi_base = \"http://127.0.0.1:1234/v1\"\n"));
     assert!(cfg.contains("\n[[models]]\nname = \"qwen3:8b\"\nprovider = \"rt-abcd1234\"\nalias = \"qwen3-8b\"\n"));
     assert!(!cfg.contains("enabled_tools"));
-    assert!(vibe_runtime_config(MODEL, &alias, ID, "http://127.0.0.1:1234", false).unwrap().contains("enabled_tools"));
+    assert!(vibe_runtime_config(MODEL, &alias, ID, "http://127.0.0.1:1234", false, None).unwrap().contains("enabled_tools"));
     for tools in [true, false] {
-        let runtime = vibe_runtime_config(MODEL, &alias, ID, "http://127.0.0.1:1234", tools).unwrap();
+        let runtime = vibe_runtime_config(MODEL, &alias, ID, "http://127.0.0.1:1234", tools, None).unwrap();
         assert_ne!(runtime, vibe_local_config(MODEL, &alias, "127.0.0.1:1234", tools));
         assert_ne!(runtime, vibe_local_config(MODEL, &alias, "127.0.0.1:1234", !tools));
     }
-    assert!(vibe_runtime_config("a\"b", "a\"b", ID, "http://127.0.0.1:1234", true).is_none());
-    assert!(vibe_runtime_config(MODEL, "other", ID, "http://127.0.0.1:1234", true).is_none(), "the alias is the model's");
-    assert!(vibe_runtime_config(MODEL, &alias, "ollama", "http://127.0.0.1:1234", true).is_none());
+    assert!(vibe_runtime_config("a\"b", "a\"b", ID, "http://127.0.0.1:1234", true, None).is_none());
+    assert!(vibe_runtime_config(MODEL, "other", ID, "http://127.0.0.1:1234", true, None).is_none(), "the alias is the model's");
+    assert!(vibe_runtime_config(MODEL, &alias, "ollama", "http://127.0.0.1:1234", true, None).is_none());
 }
 
 #[test]
@@ -345,7 +345,7 @@ fn a_runtime_vibe_spawn_gets_the_runtime_home_and_drops_the_renderers_vibe_env()
     assert!(!o.env.contains_key("VIBE_PROVIDERS"));
     assert!(o.local_model, "the local-model home, never the login one");
     let written = std::fs::read_to_string(home.join("config.toml")).unwrap();
-    assert_eq!(written, vibe_runtime_config(MODEL, "qwen3-8b", ID, "http://127.0.0.1:9931", false).unwrap(), "from the saved record");
+    assert_eq!(written, vibe_runtime_config(MODEL, "qwen3-8b", ID, "http://127.0.0.1:9931", false, None).unwrap(), "from the saved record");
     assert!(home.join("hooks.toml").exists());
 }
 
@@ -738,4 +738,192 @@ fn an_agent_is_wired_to_the_literal_address_the_owner_gate_judged() {
     let mut o = opts("claude", &["--model", MODEL]);
     prepare_spawn_with(&mut o, false, &|_| Ok(pinned.clone()), false, share.path(), &|_, _| None).unwrap();
     assert_eq!(o.env.get("ANTHROPIC_BASE_URL").map(String::as_str), Some("http://[::1]:1234"));
+}
+
+// ── A runtime on a connected machine: the relay (step 1f) ───────────────────
+
+const RELAY: &str = "http://127.0.0.1:4321/runtime/rt-abcd1234";
+/// A fake relay token, never a real-looking shape.
+const RELAY_TOKEN: &str = "relay-token-fake-0001";
+
+/// `rt-abcd1234` on the Machines entry `bob@lab.example:22`, port 8000.
+fn host_record() -> RuntimeRecord {
+    let settings: crate::schema::Settings = serde_json::from_value(json!({ "local_runtimes": [
+        { "id": ID, "kind": "openai_compat", "label": "My LM", "host": "bob@lab.example:22", "remote_port": 8000, "remote_prefix": "/engines" }
+    ] }))
+    .unwrap();
+    let machines = || super::super::host_bound::Machines {
+        projects: std::sync::Arc::new(serde_json::from_value(json!([])).unwrap()),
+        globals: vec![crate::schema::global_machine::GlobalMachine {
+            id: "m1".into(),
+            user: Some("bob".into()),
+            host: "lab.example".into(),
+            port: None,
+            label: None,
+            auto_connect: None,
+        }],
+    };
+    let record = super::super::runtime_for_with(false, Some(&settings), &machines, ID).unwrap();
+    assert!(record.host.is_some() && record.base.port == 0);
+    record
+}
+
+/// One issued grant: runtime id, scope, tab, tmux session.
+type Issued = (String, String, String, Option<String>);
+
+/// A relay with a forward open, recording the grants it issued.
+#[derive(Default)]
+struct OpenRelay {
+    issued: std::cell::RefCell<Vec<Issued>>,
+}
+
+impl Relay for OpenRelay {
+    fn base(&self, id: &str) -> Result<String, String> {
+        assert_eq!(id, ID);
+        Ok(RELAY.to_string())
+    }
+    fn token(&self, id: &str, scope: &str, tab: &str, tmux: Option<&str>) -> Result<String, String> {
+        self.issued.borrow_mut().push((id.into(), scope.into(), tab.into(), tmux.map(str::to_string)));
+        Ok(RELAY_TOKEN.to_string())
+    }
+}
+
+/// Everything a spawn wrote under `dir`, as text.
+fn written_under(dir: &Path) -> String {
+    let mut all = String::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(next) = stack.pop() {
+        for entry in std::fs::read_dir(&next).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                all.push_str(&std::fs::read_to_string(&path).unwrap_or_default());
+            }
+        }
+    }
+    all
+}
+
+/// The token, and any placeholder `:0` address, in none of what a spawn
+/// leaves outside the environment carrier.
+fn no_token_and_no_zero_port(o: &PtyOptions, carrier: &str, spawn: &RuntimeSpawn, share: &Path, cli: &str) {
+    assert!(o.args.iter().all(|a| !a.contains(RELAY_TOKEN)), "{cli}: the token is never on the argv");
+    assert_eq!(o.env.get(carrier).map(String::as_str), Some(RELAY_TOKEN), "{cli}: under its carrier");
+    for (k, val) in &o.env {
+        assert!(k == carrier || !val.contains(RELAY_TOKEN), "{cli}: {k} holds the token");
+        assert!(!val.contains("127.0.0.1:0") && !val.contains(":0/"), "{cli}: {k}={val}");
+    }
+    let spawned = format!("{spawn:?}");
+    assert!(!spawned.contains(RELAY_TOKEN), "{cli}: never in a config");
+    assert!(!spawned.contains("127.0.0.1:0") && !spawned.contains(":0/"), "{cli}: {spawned}");
+    let files = written_under(share);
+    assert!(!files.contains(RELAY_TOKEN) && !files.contains("127.0.0.1:0"), "{cli}: {files}");
+}
+
+/// Each CLI on a runtime on a connected machine is pointed at the relay, its
+/// token under a carrier and named (never written) by its config; the
+/// record's placeholder `127.0.0.1:0` reaches nothing.
+#[test]
+fn every_driver_on_a_connected_machine_names_the_relay_and_never_the_placeholder() {
+    use crate::services::agent_api_keys::ANTHROPIC_CARRIER;
+    use crate::services::api_proxy::{RUNTIME_TOKEN_CARRIER, RUNTIME_TOKEN_ENV};
+    let rec = host_record();
+    assert_eq!(rec.base.url(), "http://127.0.0.1:0/engines", "the placeholder the relay replaces");
+    let provider = format!("model_provider=\"{ID}\"");
+    let model_arg = format!("{ID}/{MODEL}");
+
+    // Claude Code: the relay as its base, the token as ANTHROPIC_AUTH_TOKEN's carrier.
+    let share = tempfile::tempdir().unwrap();
+    let relay = OpenRelay::default();
+    let mut o = opts("claude", &["--model", MODEL]);
+    o.tmux_session = Some("tab-session".into());
+    let spawn = prepare_spawn_via(&mut o, false, &|_| Ok(rec.clone()), false, share.path(), &|_, _| None, &relay).unwrap().unwrap();
+    assert_eq!(env_of(&o, "ANTHROPIC_BASE_URL").as_deref(), Some(RELAY));
+    assert!(!o.env.contains_key("ANTHROPIC_AUTH_TOKEN"), "no placeholder: the carrier sets it");
+    assert_eq!(env_of(&o, "NO_PROXY").as_deref(), Some("127.0.0.1,localhost,::1"), "the relay is reached directly");
+    no_token_and_no_zero_port(&o, ANTHROPIC_CARRIER, &spawn, share.path(), "claude");
+    let scope = crate::services::agent_home::scope_of(Some("p"));
+    assert_eq!(relay.issued.borrow().as_slice(), &[(ID.to_string(), scope.clone(), "p:tab".to_string(), Some("tab-session".to_string()))]);
+
+    // Codex: the block's base_url and env_key.
+    let share = tempfile::tempdir().unwrap();
+    let mut o = opts("codex", &["-c", &provider, "--model", MODEL]);
+    let spawn = prepare_spawn_via(&mut o, false, &|_| Ok(rec.clone()), false, share.path(), &|_, _| None, &OpenRelay::default()).unwrap().unwrap();
+    let codex = spawn.codex.clone().unwrap();
+    assert_eq!((codex.base_url.as_str(), codex.env_key.as_deref()), (RELAY, Some(RUNTIME_TOKEN_ENV)));
+    no_token_and_no_zero_port(&o, RUNTIME_TOKEN_CARRIER, &spawn, share.path(), "codex");
+    let block = crate::services::agent_home::with_codex_runtime_provider("", ID, &codex.name, &codex.base_url, codex.env_key.as_deref(), &|_| true).unwrap();
+    assert!(block.contains(&format!("base_url = \"{RELAY}/v1\"")) && block.contains("env_key = \"LOCAL_RUNTIME_TOKEN\""), "{block}");
+    assert!(!block.contains(RELAY_TOKEN) && !block.contains(":0/"), "{block}");
+
+    // OpenCode: the provider's baseURL, its key as `{env:…}`.
+    let share = tempfile::tempdir().unwrap();
+    let mut o = opts("opencode", &["--model", &model_arg]);
+    let spawn = prepare_spawn_via(&mut o, false, &|_| Ok(rec.clone()), false, share.path(), &|_, _| None, &OpenRelay::default()).unwrap().unwrap();
+    let cfg: serde_json::Value = serde_json::from_str(spawn.opencode_config.as_deref().unwrap()).unwrap();
+    assert_eq!(cfg["provider"][ID]["options"]["baseURL"], format!("{RELAY}/v1"));
+    assert_eq!(cfg["provider"][ID]["options"]["apiKey"], "{env:LOCAL_RUNTIME_TOKEN}");
+    no_token_and_no_zero_port(&o, RUNTIME_TOKEN_CARRIER, &spawn, share.path(), "opencode");
+
+    // vibe: api_base and api_key_env_var in the written config.
+    let share = tempfile::tempdir().unwrap();
+    let mut o = vibe_opts(MODEL);
+    let spawn = prepare_spawn_via(&mut o, false, &|_| Ok(rec.clone()), false, share.path(), &|_, _| None, &OpenRelay::default()).unwrap().unwrap();
+    let written = std::fs::read_to_string(vibe_runtime_home(share.path(), ID, MODEL).join("config.toml")).unwrap();
+    assert!(written.contains(&format!("api_base = \"{RELAY}/v1\"")) && written.contains("api_key_env_var = \"LOCAL_RUNTIME_TOKEN\""), "{written}");
+    no_token_and_no_zero_port(&o, RUNTIME_TOKEN_CARRIER, &spawn, share.path(), "vibe");
+
+    // The carrier is the one `agent_exec` maps to the variable the configs name.
+    assert_eq!(RUNTIME_TOKEN_CARRIER, crate::services::agent_exec::carrier_name(RUNTIME_TOKEN_ENV));
+    assert!(crate::services::agent_exec::targets().contains(&RUNTIME_TOKEN_ENV));
+    assert!(crate::services::tmux_local::SECRET_ENV.contains(&RUNTIME_TOKEN_CARRIER));
+}
+
+/// No forward (or no relay): the spawn is refused with the tunnel-down code,
+/// before anything is written or any grant issued.
+#[test]
+fn a_spawn_on_a_connected_machine_with_no_forward_is_refused_and_writes_nothing() {
+    let rec = host_record();
+    let provider = format!("model_provider=\"{ID}\"");
+    let model_arg = format!("{ID}/{MODEL}");
+    for mut o in [opts("claude", &["--model", MODEL]), opts("codex", &["-c", &provider, "--model", MODEL]), opts("opencode", &["--model", &model_arg]), vibe_opts(MODEL)] {
+        let share = tempfile::tempdir().unwrap();
+        let before = format!("{o:?}");
+        let err = prepare_spawn_with(&mut o, false, &|_| Ok(rec.clone()), false, share.path(), &|_, _| None).unwrap_err();
+        assert!(err.starts_with(super::super::TUNNEL_DOWN), "{}: {err}", o.cmd);
+        assert_eq!(format!("{o:?}"), before, "{}: nothing set", o.cmd);
+        assert_eq!(std::fs::read_dir(share.path()).unwrap().count(), 0, "{}: nothing written", o.cmd);
+    }
+    // The live relay with no registry row says the same.
+    let err = LiveRelay.base("rt-nofwd001").unwrap_err();
+    assert!(err.starts_with(super::super::TUNNEL_DOWN), "{err}");
+    // A runtime on this computer never asks the relay.
+    struct Panics;
+    impl Relay for Panics {
+        fn base(&self, _: &str) -> Result<String, String> {
+            panic!("a local runtime asked the relay")
+        }
+        fn token(&self, _: &str, _: &str, _: &str, _: Option<&str>) -> Result<String, String> {
+            panic!("a local runtime asked the relay")
+        }
+    }
+    let local = record(ID, "lmstudio", "http://127.0.0.1:1234");
+    let share = tempfile::tempdir().unwrap();
+    let mut o = opts("claude", &["--model", MODEL]);
+    prepare_spawn_via(&mut o, false, &|_| Ok(local.clone()), false, share.path(), &|_, _| None, &Panics).unwrap();
+    assert_eq!(env_of(&o, "ANTHROPIC_AUTH_TOKEN").as_deref(), Some("placeholder"));
+}
+
+/// The token never enters the argv, a config or a message: the spawn code
+/// only inserts it into the environment under its carrier.
+#[test]
+fn the_relay_token_is_only_ever_inserted_under_its_carrier() {
+    let source = include_str!("../launch.rs");
+    let code = &source[..source.find("#[cfg(test)]").unwrap_or(source.len())];
+    let uses: Vec<&str> = code.lines().filter(|l| l.contains("token") && !l.trim_start().starts_with("//")).collect();
+    assert!(uses.iter().any(|l| l.contains("opts.env.insert(carrier.to_string(), token);")), "{uses:#?}");
+    for line in &uses {
+        assert!(!line.contains("args") && !line.contains("format!(") && !line.contains("eprintln!"), "{line}");
+    }
 }

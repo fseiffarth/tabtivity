@@ -188,3 +188,77 @@ half, step 1g, the `user_started` hook. Not run live.
 - `status`/`host_target` run one `ssh -O check` per host-bound runtime with a
   row, at each `list_local_runtimes` and each request.
 - Changing the server account cancels the runtime's open tunnel.
+
+## Wave 2 — I6
+
+Step 1f: the relay route and the four CLIs wired to it. Branch `rrc/i6-relay`,
+one commit on `rrc/integration` (`feat(remote runtime): relay route and
+drivers (1f)`). Rules: `docs/context/agent_authority.md`, "The runtime route".
+
+### As built
+
+- `api_proxy::GrantRoute { Provider(Provider), Runtime(String) }`;
+  `Grant.provider` became `Grant.route`. A provider route matches only
+  `Provider(p)`; the runtime route only `Runtime(<its id>)`.
+- `api_proxy::issue_runtime(runtime_id: &str, scope: &str, tab: &str, tmux: Option<&str>) -> Option<(String, String)>`
+  (token, relay base); `None` when the proxy is not running here or the id is
+  no runtime id. Revoked like every grant (`on_tab_gone`, tmux sweep, quit).
+- `api_proxy::revoke_runtime(runtime_id: &str)`: every grant of that runtime.
+- `api_proxy::runtime_base_url(runtime_id: &str) -> Option<String>`:
+  `http://127.0.0.1:<port>/runtime/<id>`.
+- `api_proxy::{RUNTIME_TOKEN_ENV = "LOCAL_RUNTIME_TOKEN", RUNTIME_TOKEN_CARRIER, RELAY_DOWN = "local_runtime_relay_down"}`.
+  The carrier is appended to `tmux_local::SECRET_ENV` (slot 8653) and the
+  variable to `agent_exec::targets()`.
+- `api_proxy/runtime_route.rs`: the route (allowlist, socket client, owner
+  recheck book `Rechecks` with an injected clock, `Backend` trait with the
+  `Live` impl over `runtime_for`, `row_for_runtime`, `runtime_key::get`,
+  `check_on`, `close_runtime`, `host_note`). New refusal codes:
+  `local_runtime_relay_unauthorized`, `_relay_forbidden`,
+  `_relay_not_forwarded`, `_unsupported_os`, `_owner_check` (retryable),
+  `_owner_unknown`, `_not_answering`, `_relay_too_large`, `_relay_body_timeout`,
+  `_relay_bad_body`, `_relay_busy`; existing ones reused (`TUNNEL_DOWN`,
+  `LISTENER_REFUSED`, `NEEDS_KEY`, `UNKNOWN_RUNTIME`).
+- `local_runtime::launch`: `trait Relay { fn base(&self, id) -> Result<String, String>; fn token(&self, id, scope, tab, tmux_session: Option<&str>) -> Result<String, String>; }`,
+  `LiveRelay`, `NoRelay`,
+  `agent_wiring(record: &RuntimeRecord, relay: &dyn Relay) -> Result<(String, bool), String>`,
+  `prepare_spawn_via(opts, server, lookup, remote_project, share, capabilities, relay: &dyn Relay)`.
+  `prepare_spawn_with` keeps its signature (uses `NoRelay`);
+  `prepare_spawn` uses `LiveRelay`. `plan_spawn` is unchanged.
+- `write_vibe_home(share, record, base_url: &str, model, tools)` (new
+  `base_url`); `CodexRuntime.env_key: Option<String>`;
+  `local_drivers::vibe_runtime_config(.., tools, key_env: Option<&str>)`,
+  `opencode_runtime_config(.., context, key_env: Option<&str>)`,
+  `local_drivers::env_name_ok(&str) -> bool`;
+  `agent_home::with_codex_runtime_provider(text, id, name, base_url, env_key: Option<&str>, saved)`.
+- Host-bound tab wiring: Claude `ANTHROPIC_BASE_URL=<relay>`, the token under
+  `ANTHROPIC_AUTH_TOKEN`'s carrier (the placeholder removed); Codex
+  `base_url = "<relay>/v1"` + `env_key = "LOCAL_RUNTIME_TOKEN"`; OpenCode
+  `baseURL <relay>/v1` + `apiKey "{env:LOCAL_RUNTIME_TOKEN}"`; vibe
+  `api_base <relay>/v1` + `api_key_env_var = "LOCAL_RUNTIME_TOKEN"`. The
+  token rides the carrier only.
+
+### Owed edits (files outside I6's scope)
+
+- `docs/filemap_backend.md`, a new row: `services/api/api_proxy/runtime_route.rs` | the API proxy's relay to a runtime on a connected machine: `/runtime/<id>/…` with a runtime-bound token, exact allowlist, the forward's Unix socket only, the runtime's key added, the remote owner rechecked (60 s, after a failure).
+- Runtime removal (`commands`/I5): call `api_proxy::revoke_runtime(id)`, so a
+  tab started before never reaches a runtime saved later under the id (the
+  route also refuses an id that is no longer a host-bound record).
+- `docs/context/local_runtimes.md`: the tab wiring above, if that file
+  documents per-CLI wiring for host-bound records.
+
+### Flagged for user (I6)
+
+- The brief's rule wins over the plan's: a spawn with no forward open is
+  refused (`local_runtime_tunnel_down`) before anything is written, so a
+  restored tab on a closed tunnel does not start until it is connected; the
+  plan had it start and fail per request.
+- tmux < 3.2 drops every carrier (`launch_prep`), so a runtime tab there gets
+  `401 local_runtime_relay_unauthorized` from the relay on every request.
+- Under concurrent traffic, a request arriving while another request's owner
+  check runs (about once a minute, up to 8 s) gets a retryable `503
+  local_runtime_owner_check` rather than waiting.
+- Nobody listening on the remote port (server stopped) also closes the forward
+  after a failed connection: the user connects it again after restarting the
+  server.
+- Not run live: no Tabtivity was started; every check is a unit test (the
+  socket tests use a temporary Unix socket and a fixed owner-check backend).
