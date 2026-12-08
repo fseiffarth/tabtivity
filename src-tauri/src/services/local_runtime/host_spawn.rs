@@ -354,17 +354,14 @@ pub fn wiring_for(plan: &HostPlan, ip: IpAddr, has_key: bool, known: &Known, hom
     };
     match driver.id {
         "opencode" => {
-            let config = drivers::opencode_runtime_config(id, &plan.record.display_name(), &url, model, known.context)
+            // With a key, the provider's key option names the variable the
+            // wiring fills on the host (the `{env:…}` form); the key itself
+            // is never in the config.
+            let config = drivers::opencode_runtime_config(id, &plan.record.display_name(), &url, model, known.context, has_key.then_some(KEY_VAR))
                 .ok_or_else(|| bad_model("OpenCode"))?;
-            let config = if has_key {
-                let mut value: serde_json::Value = serde_json::from_str(&config).map_err(|_| bad_model("OpenCode"))?;
-                let options = value.pointer_mut(&format!("/provider/{id}/options")).and_then(serde_json::Value::as_object_mut).ok_or_else(|| bad_model("OpenCode"))?;
-                options.insert("apiKey".into(), serde_json::Value::String(format!("{{env:{KEY_VAR}}}")));
+            if has_key {
                 w.key_var = Some(KEY_VAR.to_string());
-                value.to_string()
-            } else {
-                config
-            };
+            }
             w.unset = vec!["OPENCODE_CONFIG".into(), "OPENCODE_CONFIG_DIR".into()];
             w.set.push((crate::services::agent_api_keys::OPENCODE_INLINE_ENV.to_string(), config));
         }
