@@ -61,6 +61,9 @@ pub async fn remove_local_runtime(ctx: Ctx, id: String) -> Result<bool, String> 
         let removed = rt::remove_at(&crate::storage::settings_path(), &id)?;
         if removed && rt::id_ok(&id) {
             rt::tunnel::on_removed(&id);
+            // Its tabs' relay tokens end with it (the route refuses an id
+            // that is no longer saved; this drops the grants as well).
+            crate::services::api::api_proxy::revoke_runtime(&id);
         }
         Ok((removed, was))
     })
