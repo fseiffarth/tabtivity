@@ -744,19 +744,22 @@ pub fn open_via(
     };
     // Never dial: a master that does not answer is "not connected". A stale
     // forward on a dead master is dropped here, not reused.
+    // Each stale row is taken in a statement of its own: the registry guard
+    // must be gone before `discard` waits for `SOCKET_FILES` (a runtime open
+    // holds that lock while it reads the registry).
     if !mux.alive(&req.control_path) {
-        discard(registry.lock_ok().take_where(|f| f.control_path == req.control_path));
+        let stale = registry.lock_ok().take_where(|f| f.control_path == req.control_path);
+        discard(stale);
         return Err(PortForwardError::NotConnected);
     }
     // A forward made in a master that is gone is not reused: its local port
     // listens no more, and the next program to bind it would be handed the
     // page (and its `?token=`) of a server it never was.
     let master_pid = mux.master_pid(&req.control_path);
-    discard(
-        registry
-            .lock_ok()
-            .take_where(|f| f.control_path == req.control_path && other_master(f.master_pid, master_pid)),
-    );
+    let stale = registry
+        .lock_ok()
+        .take_where(|f| f.control_path == req.control_path && other_master(f.master_pid, master_pid));
+    discard(stale);
     if let Some(opened) = join_existing(registry, &key, req) {
         return Ok(opened);
     }

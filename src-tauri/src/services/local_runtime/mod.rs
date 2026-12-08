@@ -514,7 +514,7 @@ impl RuntimeRecord {
                 addr: remote.addr(),
                 listener_uid: None,
                 trusted_pids: Vec::new(),
-                tunnel: Some(http_local::Tunnel { runtime_id: self.id.clone(), socket: host_bound::host_target(&self.id) }),
+                tunnel: Some(http_local::Tunnel { runtime_id: self.id.clone(), socket: host_bound::host_target(self) }),
             };
         }
         http_local::Target { trusted_pids: process::trusted_pids(&self.id), ..target_of(&self.base, self.listener_uid) }

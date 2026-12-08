@@ -300,6 +300,80 @@ fn host_target_needs_a_row_a_socket_and_the_recorded_master() {
     assert_eq!(host_target_in(&env, id), None, "the socket file is gone or is no socket");
 }
 
+/// The app's own requests carry the key, and an open forward sits idle: the
+/// owner is checked again before a request a minute or more after the last
+/// accepted check, and another account on the port gets nothing.
+#[test]
+fn the_apps_own_requests_recheck_an_idle_forwards_owner_and_a_refusal_closes_it() {
+    let (s, env) = (session(), Fake::new());
+    let rec = record_on("rt-tunidle", KEY, Some(2001));
+    let sock = Some(Path::new("rt").join("rt-tunidle.sock"));
+    assert_eq!(checked_target_in(&s, &env, &rec, Instant::now()), None, "no forward");
+    assert!(env.ssh_calls().is_empty(), "nothing is asked of the machine without one");
+    open_in(&s, &env, &rec, "runtime:rt-tunidle", Some(&live())).unwrap();
+    let opened = Instant::now();
+    // Inside the window the open's own check stands.
+    env.calls.borrow_mut().clear();
+    assert_eq!(checked_target_in(&s, &env, &rec, opened + Duration::from_secs(30)), sock);
+    assert_eq!(env.ssh_calls(), ["master"]);
+    // Past it: checked again, for the forward's port and the record's uid.
+    env.calls.borrow_mut().clear();
+    let later = opened + OWNER_CHECK_EVERY + Duration::from_secs(1);
+    assert_eq!(checked_target_in(&s, &env, &rec, later), sock);
+    assert_eq!(env.ssh_calls(), ["master", "check bob@lab.example:22 8000 Some(2001)"]);
+    env.calls.borrow_mut().clear();
+    assert_eq!(checked_target_in(&s, &env, &rec, later + Duration::from_secs(30)), sock);
+    assert_eq!(env.ssh_calls(), ["master"], "that pass starts a new window");
+    // The server stopped and another account took its port.
+    *env.owner.borrow_mut() = Err(OwnerRefusal::Refused { uid: 1666, account: Some("mallory".into()) });
+    env.calls.borrow_mut().clear();
+    assert_eq!(checked_target_in(&s, &env, &rec, later + Duration::from_secs(3600)), None, "nothing is dialled");
+    assert_eq!(env.ssh_calls(), ["master", "check bob@lab.example:22 8000 Some(2001)", "close rt-tunidle"]);
+    assert!(env.rows.borrow().is_empty(), "no forward stays open");
+    assert_eq!(status_in(&s, &env, &rec.id), HostState::ListenerRefused);
+    assert_eq!(note_for(&rec.id, HostState::ListenerRefused), Some(HostRefusalNote { uid: 1666, account: Some("mallory".into()) }));
+}
+
+#[test]
+fn an_idle_forward_closes_when_its_owner_is_unreadable_gone_or_at_the_other_literal() {
+    for (n, (answer, state)) in [
+        (Err(OwnerRefusal::Unknown), HostState::OwnerUnknown),
+        (Err(OwnerRefusal::Nobody), HostState::NotAnswering),
+        (Ok(V6), HostState::TunnelDown),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (s, env) = (session(), Fake::new());
+        let rec = record(&format!("rt-tunidle{n}"));
+        open_in(&s, &env, &rec, "proj:tab-1", Some(&live())).unwrap();
+        *env.owner.borrow_mut() = answer;
+        let later = Instant::now() + OWNER_CHECK_EVERY + Duration::from_secs(1);
+        assert_eq!(checked_target_in(&s, &env, &rec, later), None, "{state:?}");
+        assert!(env.rows.borrow().is_empty(), "{state:?}: the forward is closed");
+        assert_eq!(status_in(&s, &env, &rec.id), state);
+        // The same forward back without an open: the old pass does not stand.
+        env.plant_row(&rec.id, Some(41));
+        env.calls.borrow_mut().clear();
+        assert_eq!(checked_target_in(&s, &env, &rec, later), None);
+        assert!(env.ssh_calls().iter().any(|c| c.starts_with("check ")), "{state:?}: {:?}", env.calls());
+    }
+}
+
+/// A forward that is not to the record's own machine is never dialled for
+/// it, and a runtime on this computer has none.
+#[test]
+fn a_checked_target_is_the_records_own_forward_only() {
+    let (s, env) = (session(), Fake::new());
+    let elsewhere = record_on("rt-tunmine", OTHER_KEY, None);
+    env.plant_row(&elsewhere.id, Some(41));
+    assert_eq!(checked_target_in(&s, &env, &elsewhere, Instant::now()), None);
+    assert_eq!(env.ssh_calls(), ["master"], "and no check runs for it");
+    let off = Fake { supported: false, ..Fake::new() };
+    assert_eq!(checked_target_in(&s, &off, &record("rt-tunmine"), Instant::now()), None);
+    assert!(off.calls().is_empty());
+}
+
 #[test]
 fn status_reads_the_row_the_master_and_the_last_listing() {
     let (s, env) = (session(), Fake::new());

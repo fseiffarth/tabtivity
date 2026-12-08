@@ -274,6 +274,11 @@ methods of the three adapters, `http_local::open_lines`):
   (its named uid accepted). Nobody listening opens nothing; a refusal also
   cancels the runtime's existing forward. "Find models" checks port 8000 only,
   before any HTTP, and saves a record only for an accepted owner.
+- **The app's own requests** (a listing, a probe, a tab start's reading of the
+  model) carry the key, so `RuntimeRecord::target` goes through
+  `tunnel::checked_target`: the owner check runs again when the last accepted
+  one is older than 60 s, and anything but the accepted owner at the forward's
+  own end closes the forward before anything is dialled. Status never runs it.
 - **What reopens**: only a runtime whose tunnel was opened in this app session
   and still has an owner, when a pooled connection to its machine comes up
   (`tunnel::reopen_after_connect`, spawned from `remote::hold_connection`),
