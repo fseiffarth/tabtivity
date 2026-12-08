@@ -1412,6 +1412,28 @@ fn nothing_started_after_the_intake_inherits_the_key() {
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "children=0\ntoken=k3y");
 }
 
+/// tmux copies an `update-environment` variable into the session at every
+/// attach, and the tab's script (which clears it) runs only when the session
+/// is made: the client clears the carrier itself after `new-session`, so a
+/// reattached tab leaves no key in `show-environment`.
+#[test]
+fn a_reattached_host_model_tab_leaves_no_key_in_the_session_environment() {
+    use crate::services::local_runtime::host_spawn::CARRIER;
+    let wrap = TmuxWrap::Session("rt-tab".into());
+    let clear = format!("';' set-environment -t {} -u {CARRIER}", shell_quote("rt-tab"));
+    let keyed = host_launch(Some("carrier-fixture-four"));
+    let wrapped = remote_command_with("claude", &[], &HashMap::new(), "/work", Some(&wrap), None, Some(&keyed.wiring));
+    let slot = wrapped.find(&format!("update-environment[{RT_KEY_SLOT}]")).expect("the slot");
+    let session = slot + wrapped[slot..].find("new-session -A -D -s").expect("the session");
+    let cleared = wrapped.find(&clear).unwrap_or_else(|| panic!("the carrier is cleared by the client: {wrapped}"));
+    assert!(session < cleared, "after the session exists: {wrapped}");
+    assert_eq!(wrapped.matches(&clear).count(), 1, "only where the slot is set: {wrapped}");
+    // No slot, nothing to clear: a keyless tab, an ordinary one.
+    let keyless = host_launch(None);
+    assert!(!remote_command_with("claude", &[], &HashMap::new(), "/work", Some(&wrap), None, Some(&keyless.wiring)).contains("set-environment -t"));
+    assert!(!remote_command_in("claude", &[], &HashMap::new(), "/work", Some(&wrap), None).contains("set-environment -t"));
+}
+
 #[test]
 fn the_key_rides_send_env_by_name_only() {
     use crate::services::local_runtime::host_spawn::CARRIER;

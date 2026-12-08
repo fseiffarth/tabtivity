@@ -503,12 +503,24 @@ fn tmux_wrap_exec(exec_line: &str, wrap: &TmuxWrap, env_prefix: &str, rt_carrier
                     crate::services::local_runtime::host_spawn::CARRIER
                 ));
             }
+            // The slot copies the carrier into the session's environment at
+            // every attach, not only at creation: a tab reattached to its
+            // running session (a restore, a reconnect) would leave the key
+            // there for `show-environment` and every later pane, since the
+            // script that clears it ran once, when the session was made. So
+            // the client clears it itself, after `new-session` (the new
+            // pane's process already has its copy by then).
+            let clear = if rt_carrier {
+                format!(" ';' set-environment -t {q} -u {}", crate::services::local_runtime::host_spawn::CARRIER)
+            } else {
+                String::new()
+            };
             if !slots.is_empty() {
                 let slot = slots.join(" ");
                 format!(
                     "if command -v tmux >/dev/null 2>&1; then \
                      case \"$(tmux -V 2>/dev/null)\" in \"tmux \"[012].*) exec tmux {history} {new_session};; \
-                     *) exec tmux {history} {slot} {new_session};; esac; \
+                     *) exec tmux {history} {slot} {new_session}{clear};; esac; \
                      {missing}"
                 )
             } else {
