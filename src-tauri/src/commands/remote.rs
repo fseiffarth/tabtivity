@@ -339,6 +339,54 @@ pub async fn remote_connected_targets(ctx: Ctx) -> Result<Vec<(String, String)>,
     Ok(remote::connected_targets(pool).await)
 }
 
+/// Refused on an OS whose ssh has no ControlMaster (Windows): a machine
+/// connection exists to carry port forwards, and none can ride it there.
+pub const MACHINE_UNSUPPORTED_OS: &str = "machine-connection:unsupported-os";
+
+/// Open (idempotently) the machine connection of a header Machines entry
+/// (`remote::connect_machine`): a pooled master that belongs to no project, for
+/// the forwards of a saved runtime that names the machine. Only the id crosses:
+/// the address is the registry's.
+///
+/// `background` per `ssh_common`'s second shape: `Some(false)` is the click
+/// (an HPC-tagged machine is allowed, `password` is used if typed); anything
+/// else is the unattended connect, which only an entry armed for auto-connect
+/// and named by a saved runtime passes, never an HPC-tagged one, with no
+/// prompt and no typed password. Desktop window only (`Off` in server mode);
+/// the phone has no route to it.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn machine_connection_open(
+    ctx: Ctx,
+    machine_id: String,
+    password: Option<String>,
+    background: Option<bool>,
+) -> Result<(), String> {
+    if !crate::services::port_forward::SUPPORTED {
+        return Err(MACHINE_UNSUPPORTED_OS.to_string());
+    }
+    let pool = ctx.get::<RemotePoolState>();
+    let dial = remote::MachineDial::from_background(background);
+    remote::connect_machine(pool, &machine_id, password.as_deref(), dial).await
+}
+
+/// Close the machine connection of a header Machines entry (Disconnect). A
+/// no-op when it is not connected.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn machine_connection_close(ctx: Ctx, machine_id: String) -> Result<(), String> {
+    let pool = ctx.get::<RemotePoolState>();
+    remote::disconnect_machine(pool, &machine_id).await;
+    Ok(())
+}
+
+/// The ids of the Machines entries whose machine connection is live, for the
+/// header's lamp. Dead connections are reaped on the way. The `Result` is
+/// Tauri's requirement for an async command borrowing state.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn machine_connections(ctx: Ctx) -> Result<Vec<String>, String> {
+    let pool = ctx.get::<RemotePoolState>();
+    Ok(remote::connected_machine_targets(pool).await)
+}
+
 /// Manually push the mirror's current HEAD to a remote project's worker host (the
 /// pill's "Sync code now"). `force` re-pushes even when the worker is recorded as
 /// already at HEAD. Emits a `worker-sync-report` and returns the same report.
@@ -675,5 +723,71 @@ mod tests {
             record_key_auth(&Some("alice".into()), "locked.example", None, None, None),
             None,
         );
+    }
+
+    /// The signature of one command in this file, up to its return type.
+    fn signature(src: &str, name: &str) -> String {
+        let at = src.find(&format!("pub async fn {name}(")).unwrap_or_else(|| panic!("{name} not found"));
+        let rest = &src[at..];
+        rest[..rest.find(") -> Result").expect("a Result return")].to_string()
+    }
+
+    /// The renderer names a machine by id only: the address, the control
+    /// socket and any path come from the registry and the backend.
+    #[test]
+    fn the_machine_commands_take_no_address_spec_or_path() {
+        let src = include_str!("remote.rs");
+        for name in ["machine_connection_open", "machine_connection_close", "machine_connections"] {
+            let sig = signature(src, name);
+            for forbidden in ["spec", "host", "user", "port", "path", "control", "RemoteSpec", "AppHandle"] {
+                assert!(!sig.contains(forbidden), "{name} takes {forbidden}: {sig}");
+            }
+        }
+    }
+
+    /// Desktop window only, like the port forwards they exist for.
+    #[test]
+    fn the_machine_commands_are_off_for_the_daemons_loopback() {
+        use crate::services::command_class::{class_of, CommandClass, OffReason};
+        for name in ["machine_connection_open", "machine_connection_close", "machine_connections"] {
+            assert_eq!(class_of(name), Some(CommandClass::Off(OffReason::DaemonLoopback)), "{name}");
+        }
+    }
+
+    /// Only `Some(false)` is the click; absent means the unattended path.
+    #[test]
+    fn only_an_explicit_foreground_is_a_click() {
+        use crate::services::remote::MachineDial;
+        assert_eq!(MachineDial::from_background(Some(false)), MachineDial::Click);
+        assert_eq!(MachineDial::from_background(Some(true)), MachineDial::Unattended);
+        assert_eq!(MachineDial::from_background(None), MachineDial::Unattended);
+    }
+
+    /// Every `.rs` file under `dir`, recursively.
+    fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("readable source dir") {
+            let path = entry.expect("dir entry").path();
+            if path.is_dir() {
+                rust_files(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    /// Nothing connects a machine from the phone: no `mobile_control` source
+    /// names the machine connection.
+    #[test]
+    fn no_phone_path_reaches_the_machine_connection() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("services").join("mobile_control");
+        let mut files = Vec::new();
+        rust_files(&root, &mut files);
+        assert!(files.len() > 10, "the phone's sources were found");
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap();
+            for name in ["connect_machine", "machine_connection_open", "MachineDial"] {
+                assert!(!text.contains(name), "{} names {name}", file.display());
+            }
+        }
     }
 }

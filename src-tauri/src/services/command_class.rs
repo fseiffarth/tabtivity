@@ -965,6 +965,11 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("python_interpreters", Core),
     ("set_project_python", Core),
     // commands/remote.rs
+    // A machine connection exists to carry port forwards onto the desktop's
+    // loopback; the phone and a server's browser never open one.
+    ("machine_connection_close", Off(OffReason::DaemonLoopback)),
+    ("machine_connection_open", Off(OffReason::DaemonLoopback)),
+    ("machine_connections", Off(OffReason::DaemonLoopback)),
     ("remote_connect", Core),
     ("remote_connected_targets", Core),
     ("remote_disconnect", Core),
