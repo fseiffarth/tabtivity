@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicUsize;
 const FAKE_KEY: &str = "sk-test-proxy-fake";
 
 fn grant(provider: Provider, tab: &str, tmux: Option<&str>) -> Grant {
-    Grant { provider, scope: "p1".into(), tab: tab.into(), tmux: tmux.map(str::to_string), admin: None }
+    Grant { route: GrantRoute::Provider(provider), scope: "p1".into(), tab: tab.into(), tmux: tmux.map(str::to_string), admin: None }
 }
 
 #[test]

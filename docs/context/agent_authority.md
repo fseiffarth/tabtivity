@@ -630,6 +630,39 @@ still point the CLI at another host — which then receives only the token,
 worthless off this machine and dead with the tab; and the agent can spend
 through its token while the tab lives — up to the monthly limit (C3).
 
+**The runtime route** (`api_proxy/runtime_route.rs`, remote-runtime plan step
+1f). A tab on a runtime on a connected machine reaches its server only at
+`http://127.0.0.1:<port>/runtime/<rt-id>`, with a token bound to that runtime
+id, scope and tab (`api_proxy::issue_runtime`; revoked like every grant, and
+by `revoke_runtime`). A provider token never opens it, its token never opens a
+provider route or another runtime's. It forwards exactly `GET /v1/models` and
+`POST /v1/chat/completions`, `/v1/responses`, `/v1/messages`,
+`/v1/messages/count_tokens` under the record's `remote_prefix`, never a query
+(dropped, not refused: Claude adds `?beta=true`); any other method or path, a
+`..` or an encoded slash is refused before anything is read or dialled. Its one
+upstream is the Unix socket of `port_forward::row_for_runtime` — never TCP,
+never the record's placeholder `127.0.0.1:0`; no row is `503
+local_runtime_tunnel_down`, and Windows answers `local_runtime_unsupported_os`.
+The tab's `Authorization`/`x-api-key` are stripped like a provider request's;
+`Authorization: Bearer <key>` is added when `runtime_key` holds one (read per
+request off the async workers, held for that request only). It is unmetered,
+with the proxy's body and socket bounds, streams chunk by chunk, answers its
+own refusals in one shape both SDKs read (`error.code` the state code), and
+logs nothing. **Owner recheck** (decision 10): `remote_owner::check_on` runs
+again before the first forward, at most once every 60 s per runtime under
+traffic, and at once after an upstream connection failure; the request that
+finds it due waits for its own check (fail closed), one that finds another
+request's check running gets a retryable `503 local_runtime_owner_check` and
+never waits. A refused owner (noted in `host_note`), an unreadable one, nobody
+listening, or an accepted address other than the forward's remote end closes
+the forward and refuses the request. The tabs: Claude Code gets the relay as
+`ANTHROPIC_BASE_URL` and the token under `ANTHROPIC_AUTH_TOKEN`'s carrier;
+Codex (its provider's `env_key`), OpenCode (its provider key field, as an
+`{env:…}` reference) and vibe (`api_key_env_var`) name `LOCAL_RUNTIME_TOKEN`, whose carrier (`api_proxy::RUNTIME_TOKEN_CARRIER`)
+is in `SECRET_ENV` and `agent_exec::targets`. A spawn with no forward open is
+refused (`local_runtime_tunnel_down`) before anything is written. The fence is
+unchanged: a runtime tab keeps the host network as a metered-proxy tab does.
+
 **Spawn generations** (gap 18, 2026-10-08). PTY ids are reused: a pane
 remount respawns the same id while the unmount's un-awaited `pty_kill` is
 still tearing the old PTY down. That teardown used to clear the respawn's

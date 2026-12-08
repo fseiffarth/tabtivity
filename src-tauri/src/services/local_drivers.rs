@@ -488,16 +488,18 @@ pub(crate) fn claude_session_tail_ok(tail: &[String]) -> bool {
 /// The `vibe` provider stanza for an Ollama at `addr` (`host:port`): the
 /// OpenAI-compatible endpoint of that server and no API key.
 pub(crate) fn vibe_provider_block(addr: &str) -> String {
-    vibe_named_provider_block("ollama", &format!("http://{addr}/v1"))
+    vibe_named_provider_block("ollama", &format!("http://{addr}/v1"), "")
 }
 
 /// A `vibe` provider stanza named `name` for the OpenAI-compatible API at
-/// `api_base` (with its `/v1`), no API key. `name` and `api_base` are written
-/// raw into TOML strings: the callers pass `ollama` and an address, or a
-/// checked runtime id and a validated base URL, never another process's text.
-fn vibe_named_provider_block(name: &str, api_base: &str) -> String {
+/// `api_base` (with its `/v1`), its key read from the variable `key_env`
+/// (`""`: no key). `name`, `api_base` and `key_env` are written raw into TOML
+/// strings: the callers pass `ollama` and an address, or a checked runtime id,
+/// a validated base URL and a checked variable name ([`env_name_ok`]), never
+/// another process's text.
+fn vibe_named_provider_block(name: &str, api_base: &str, key_env: &str) -> String {
     format!(
-        "\n[[providers]]\nname = \"{name}\"\napi_base = \"{api_base}\"\napi_key_env_var = \"\"\napi_style = \"openai\"\nbackend = \"generic\"\nreasoning_field_name = \"reasoning_content\"\nproject_id = \"\"\nregion = \"\"\n\n[providers.extra_headers]\n"
+        "\n[[providers]]\nname = \"{name}\"\napi_base = \"{api_base}\"\napi_key_env_var = \"{key_env}\"\napi_style = \"openai\"\nbackend = \"generic\"\nreasoning_field_name = \"reasoning_content\"\nproject_id = \"\"\nregion = \"\"\n\n[providers.extra_headers]\n"
     )
 }
 
@@ -522,24 +524,43 @@ fn vibe_named_model_block(model: &str, provider: &str, alias: &str) -> String {
 /// never vouches for it (plan decision 5). `None` for a runtime id or model
 /// that could not be written into TOML as is: refused, never quoted around.
 /// The shape is the one Phase 0 ran (`docs/context/local_runtimes.md` 3.1).
-pub(crate) fn vibe_runtime_config(model: &str, alias: &str, runtime_id: &str, base_url: &str, tools: bool) -> Option<String> {
+/// `key_env` names the variable Vibe reads the key from: a runtime on a
+/// connected machine's relay token (`api_proxy::RUNTIME_TOKEN_ENV`), never the
+/// token itself; `None`: no key, as for a runtime on this computer.
+pub(crate) fn vibe_runtime_config(model: &str, alias: &str, runtime_id: &str, base_url: &str, tools: bool, key_env: Option<&str>) -> Option<String> {
     let base_ok = crate::services::local_runtime::validate_base_url(base_url, true).is_ok_and(|b| b.url() == base_url);
-    if !crate::services::local_runtime::id_ok(runtime_id) || !model_name_ok(model) || alias != sanitize_alias(model) || !base_ok {
+    if !crate::services::local_runtime::id_ok(runtime_id)
+        || !model_name_ok(model)
+        || alias != sanitize_alias(model)
+        || !base_ok
+        || !key_env.is_none_or(env_name_ok)
+    {
         return None;
     }
     let mut cfg = format!("active_model = \"{alias}\"\n");
     if !tools {
         cfg.push_str(VIBE_NO_TOOLS);
     }
-    cfg.push_str(&vibe_named_provider_block(runtime_id, &format!("{base_url}/v1")));
+    cfg.push_str(&vibe_named_provider_block(runtime_id, &format!("{base_url}/v1"), key_env.unwrap_or("")));
     cfg.push_str(&vibe_named_model_block(model, runtime_id, alias));
     Some(cfg)
 }
 
-/// The OpenCode API key of a runtime provider: a fixed placeholder, never a
-/// key (the local servers ask for none; one that demands a real key is a
-/// cloud-shaped endpoint and belongs in the custom-endpoint rows).
+/// The OpenCode API key of a runtime provider on this computer: a fixed
+/// placeholder, never a key (the local servers ask for none; one that demands
+/// a real key is a cloud-shaped endpoint and belongs in the custom-endpoint
+/// rows). A runtime on a connected machine gets its relay token instead,
+/// named by variable, never written ([`opencode_runtime_config`]'s `key_env`).
 pub(crate) const RUNTIME_PLACEHOLDER_KEY: &str = "placeholder";
+
+/// Whether `name` may be written into a config as the name of an environment
+/// variable: `[A-Z_][A-Z0-9_]*`, at most 64 bytes. Pure.
+pub(crate) fn env_name_ok(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+}
 
 /// The inline OpenCode config (`OPENCODE_CONFIG_CONTENT`) of a tab on `model`
 /// served by the saved runtime `runtime_id` at `base_url`: the
@@ -551,13 +572,24 @@ pub(crate) const RUNTIME_PLACEHOLDER_KEY: &str = "placeholder";
 /// model: it becomes `limit.context` (and an output cap of a quarter of it,
 /// at most 8192, the Phase 0 figure); without one OpenCode's own default
 /// stands — a guessed window is wrong with confidence. Its header wait is
-/// [`OPENCODE_LOCAL_HEADER_TIMEOUT_MS`]. `None` for an id,
-/// model or address that fails its check. Pure.
-pub(crate) fn opencode_runtime_config(runtime_id: &str, name: &str, base_url: &str, model: &str, context: Option<u64>) -> Option<String> {
+/// [`OPENCODE_LOCAL_HEADER_TIMEOUT_MS`]. `key_env` names the variable the
+/// key is read from (`{env:<name>}`: a runtime on a connected machine's relay
+/// token, which so never enters the config, a tmux argv); `None`: the
+/// placeholder. `None` for an id, model, address or variable name that fails
+/// its check. Pure.
+pub(crate) fn opencode_runtime_config(
+    runtime_id: &str,
+    name: &str,
+    base_url: &str,
+    model: &str,
+    context: Option<u64>,
+    key_env: Option<&str>,
+) -> Option<String> {
     let base_ok = crate::services::local_runtime::validate_base_url(base_url, true).is_ok_and(|b| b.url() == base_url);
-    if !crate::services::local_runtime::id_ok(runtime_id) || !model_name_ok(model) || !base_ok {
+    if !crate::services::local_runtime::id_ok(runtime_id) || !model_name_ok(model) || !base_ok || !key_env.is_none_or(env_name_ok) {
         return None;
     }
+    let api_key = key_env.map_or_else(|| RUNTIME_PLACEHOLDER_KEY.to_string(), |var| format!("{{env:{var}}}"));
     let mut entry = serde_json::json!({ "name": model });
     if let Some(ctx) = context.filter(|c| *c > 0) {
         entry["limit"] = serde_json::json!({ "context": ctx, "output": (ctx / 4).clamp(1, 8192) });
@@ -572,7 +604,7 @@ pub(crate) fn opencode_runtime_config(runtime_id: &str, name: &str, base_url: &s
             "name": name,
             "options": {
                 "baseURL": format!("{base_url}/v1"),
-                "apiKey": RUNTIME_PLACEHOLDER_KEY,
+                "apiKey": api_key,
                 "headerTimeout": OPENCODE_LOCAL_HEADER_TIMEOUT_MS,
             },
             "models": models,
