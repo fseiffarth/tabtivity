@@ -486,7 +486,417 @@ fn the_registry_rows_hold_no_url_path_or_token() {
     let src = include_str!("../port_forward.rs");
     let row = &src[src.find("pub struct ForwardRow").unwrap()..];
     let row = &row[..row.find("\n}\n").unwrap()];
-    for forbidden in ["url", "token", "path", "query"] {
+    for forbidden in ["url", "token", "path", "query", "socket"] {
         assert!(!row.to_ascii_lowercase().contains(forbidden), "ForwardRow mentions {forbidden}");
     }
+}
+
+// ── Runtime forwards: a Unix socket as the local end ───────────────────────
+
+const RT: &str = "rt-abcd1234";
+
+/// A fresh folder for one test's runtime sockets.
+fn socket_dir() -> tempfile::TempDir {
+    tempfile::Builder::new().prefix("pf").tempdir().unwrap()
+}
+
+fn runtime_request<'a>(
+    spec: &'a RemoteSpec,
+    path: &Path,
+    socket: &Path,
+    id: &'a str,
+    owner: &'a str,
+    remote: IpAddr,
+) -> RuntimeRequest<'a> {
+    RuntimeRequest {
+        spec,
+        control_path: path.to_path_buf(),
+        connection: "conn-a",
+        runtime_id: id,
+        owner,
+        remote,
+        remote_port: 8000,
+        socket: socket.to_path_buf(),
+    }
+}
+
+const V4: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+const V6: IpAddr = IpAddr::V6(Ipv6Addr::LOCALHOST);
+
+#[cfg(not(windows))]
+#[test]
+fn a_socket_forward_names_the_socket_and_the_loopback_literal_only() {
+    let control = socket("cm-abc");
+    let sock = socket("rt-rt-abcd1234.sock");
+    let s = spec(Some("alice"), Some(2222));
+    let args = socket_forward_args(&s, &control, &sock, V4, 8000).unwrap();
+    let joined = args.join(" ");
+    assert!(joined.starts_with("-F none -o BatchMode=yes -o ControlMaster=no"), "{joined}");
+    assert!(args.contains(&format!("ControlPath={}", control.to_string_lossy())));
+    assert!(args.contains(&"ProxyCommand=false".to_string()));
+    let o = args.iter().position(|a| a == "-O").unwrap();
+    let spec_value = format!("{}:127.0.0.1:8000", sock.to_string_lossy());
+    assert_eq!(&args[o..o + 4], ["-O", "forward", "-L", spec_value.as_str()]);
+    assert_eq!(args[args.iter().position(|a| a == "-p").unwrap() + 1], "2222");
+    assert_eq!(args.last().unwrap(), "alice@login.example.com");
+    assert!(!args.iter().any(|a| a == "-R" || a == "-D" || a.contains("ClearAllForwardings")));
+    // IPv6 is bracketed; the cancel is the same argv with `cancel`.
+    let v6 = socket_forward_args(&s, &control, &sock, V6, 8000).unwrap();
+    assert!(v6.contains(&format!("{}:[::1]:8000", sock.to_string_lossy())));
+    let cancel = socket_cancel_args(&s, &control, &sock, V6, 8000).unwrap();
+    let diff: Vec<_> = v6.iter().zip(&cancel).filter(|(a, b)| a != b).collect();
+    assert_eq!(diff, vec![(&"forward".to_string(), &"cancel".to_string())]);
+}
+
+#[test]
+fn a_runtime_forwards_remote_end_is_a_loopback_literal() {
+    assert_eq!(runtime_remote_host(V4).unwrap(), "127.0.0.1");
+    assert_eq!(runtime_remote_host(V6).unwrap(), "::1");
+    for bad in ["192.0.2.5", "0.0.0.0", "::", "127.0.0.2", "::ffff:127.0.0.1"] {
+        assert!(runtime_remote_host(bad.parse().unwrap()).is_err(), "{bad}");
+    }
+    let lan: IpAddr = "198.51.100.3".parse().unwrap();
+    assert!(socket_forward_args(&spec(None, None), &socket("cm-abc"), &socket("x.sock"), lan, 1).is_err());
+}
+
+#[test]
+fn a_socket_path_must_be_absolute_short_and_literal() {
+    if !cfg!(windows) {
+        assert!(validate_socket_path(&socket("rt-rt-abcd1234.sock")).is_ok());
+    }
+    assert!(validate_socket_path(Path::new("rt.sock")).is_err(), "relative");
+    for bad in ["a:b.sock", "a%C.sock", "a$HOME.sock", "a b.sock", "~x.sock", "a\nb.sock"] {
+        assert!(validate_socket_path(&socket(bad)).is_err(), "{bad:?}");
+    }
+    let root = if cfg!(windows) { PathBuf::from("C:\\") } else { PathBuf::from("/") };
+    assert!(validate_socket_path(&root.join("x".repeat(SOCKET_PATH_MAX))).is_err(), "too long");
+    if !cfg!(windows) {
+        let fits = root.join("x".repeat(SOCKET_PATH_MAX - 1));
+        assert_eq!(fits.as_os_str().len(), SOCKET_PATH_MAX);
+        assert!(validate_socket_path(&fits).is_ok(), "exactly at the limit");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_runtime_socket_folder_is_private_and_checked_on_reuse() {
+    use std::os::unix::fs::PermissionsExt;
+    let control = socket_dir();
+    let dir = runtime_socket_dir_in(control.path()).unwrap();
+    assert_eq!(dir, control.path().join("rt"));
+    assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+    assert_eq!(runtime_socket_dir_in(control.path()).unwrap(), dir, "reused as is");
+    // Opened up by someone: refused, never used.
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(matches!(runtime_socket_dir_in(control.path()), Err(PortForwardError::Invalid(_))));
+    // A link in its place: refused.
+    std::fs::remove_dir(&dir).unwrap();
+    let elsewhere = socket_dir();
+    std::os::unix::fs::symlink(elsewhere.path(), &dir).unwrap();
+    assert!(runtime_socket_dir_in(control.path()).is_err());
+}
+
+/// The runtime socket folder sits inside the ControlMaster folder, which is
+/// under the state dir (the fence masks it whole), `$XDG_RUNTIME_DIR` (the
+/// fence's `/run` is a tmpfs) or a private `/tmp` folder (the fence's `/tmp`
+/// is a tmpfs). No fence mount names the control folder.
+#[test]
+fn the_runtime_socket_folder_is_inside_what_the_fence_hides() {
+    use crate::services::agent_fence;
+    let control = socket_dir();
+    assert!(runtime_socket_dir_in(control.path()).is_ok_and(|d| d.starts_with(control.path())) || cfg!(not(unix)));
+    let state = if cfg!(windows) { PathBuf::from("C:\\state") } else { PathBuf::from("/home/u/.local/share/app") };
+    let sock = state.join("ssh-control").join("rt").join("rt-rt-abcd1234.sock");
+    assert!(agent_fence::private_state_paths(&state).iter().any(|p| sock.starts_with(p)));
+    let args = agent_fence::bwrap_args("/home/u", None, "/w", "sh", &[], &[], &[], &[]);
+    for hidden in ["/tmp", "/run"] {
+        assert!(args.windows(2).any(|w| w[0] == "--tmpfs" && w[1] == hidden), "{hidden} is a tmpfs in the fence");
+    }
+    let fence_src = include_str!("../agent/agent_fence.rs");
+    assert!(!fence_src.contains("control_dir") && !fence_src.contains("ssh-control"), "no fence mount names the control folder");
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_runtime_forward_opens_once_joins_and_reads_back() {
+    let reg = Mutex::new(Registry::new());
+    let mux = FakeMux::new();
+    mux.pid.set(Some(77));
+    let s = spec(Some("alice"), None);
+    let control = socket("cm-abc");
+    let dir = socket_dir();
+    let sock = dir.path().join("rt-rt-abcd1234.sock");
+    let first = open_runtime_via(&reg, &mux, &runtime_request(&s, &control, &sock, RT, "runtime:rt-abcd1234", V4)).unwrap();
+    assert!(!first.reused);
+    assert_eq!(
+        first.row,
+        RuntimeRow {
+            socket: sock.clone(),
+            master_pid: Some(77),
+            control_path: control.clone(),
+            target_key: target_key(Some("alice"), "login.example.com", None),
+            connection: "conn-a".to_string(),
+            remote: V4,
+            remote_port: 8000,
+        }
+    );
+    let second = open_runtime_via(&reg, &mux, &runtime_request(&s, &control, &sock, RT, "tab-1", V4)).unwrap();
+    assert!(second.reused);
+    assert_eq!(second.id, first.id);
+    assert_eq!(mux.ops(), vec!["forward"], "the join ran no ssh");
+    assert_eq!(reg.lock().unwrap().runtime_row(RT), Some(first.row.clone()));
+    let mut owners = reg.lock().unwrap().runtime_owners(RT);
+    owners.sort();
+    assert_eq!(owners, vec!["runtime:rt-abcd1234".to_string(), "tab-1".to_string()]);
+    // The Ports list row: the runtime's id, no project, no local port.
+    let rows = reg.lock().unwrap().rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].runtime_id.as_deref(), rows[0].local_port, rows[0].project_id.as_str()), (Some(RT), None, ""));
+    assert_eq!(rows[0].host_label, "cluster-a");
+    let wire = serde_json::to_value(&rows[0]).unwrap();
+    assert!(wire.get("localPort").is_none() && wire["runtimeId"] == RT);
+    // A socket forward never reads as a local port.
+    assert!(!reg.lock().unwrap().holds_local_port(8000));
+    assert!(reg.lock().unwrap().runtime_row("rt-zzzz9999").is_none());
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_project_row_keeps_its_wire_shape() {
+    let reg = Mutex::new(Registry::new());
+    let s = spec(None, None);
+    open_via(&reg, &FakeMux::new(), &request(&s, &socket("cm-abc"), "p1:t", "localhost", 8888), &fixed).unwrap();
+    let wire = serde_json::to_value(&reg.lock().unwrap().rows()[0]).unwrap();
+    assert_eq!(wire["localPort"], 8888);
+    assert!(wire.get("runtimeId").is_none());
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_runtime_row_and_a_project_row_never_join() {
+    let reg = Mutex::new(Registry::new());
+    let mux = FakeMux::new();
+    let s = spec(None, None);
+    let control = socket("cm-abc");
+    let dir = socket_dir();
+    let sock = dir.path().join("rt-rt-abcd1234.sock");
+    // A Ports-list forward of the remote 8000 first, then the runtime's.
+    let ports = open_via(&reg, &mux, &request(&s, &control, "ports:p1:primary", "127.0.0.1", 8000), &fixed).unwrap();
+    let rt = open_runtime_via(&reg, &mux, &runtime_request(&s, &control, &sock, RT, "runtime:rt-abcd1234", V4)).unwrap();
+    assert!(!rt.reused);
+    assert_ne!(rt.id, ports.id);
+    // A project open after it joins the project row, not the runtime's.
+    let tab = open_via(&reg, &mux, &request(&s, &control, "p1:tab", "127.0.0.1", 8000), &fixed).unwrap();
+    assert!(tab.reused);
+    assert_eq!(tab.id, ports.id);
+    assert_eq!(mux.ops(), vec!["forward", "forward"]);
+    assert_eq!(reg.lock().unwrap().runtime_owners(RT), vec!["runtime:rt-abcd1234".to_string()]);
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_bad_runtime_open_never_reaches_ssh() {
+    let reg = Mutex::new(Registry::new());
+    let mux = FakeMux::new();
+    let s = spec(None, None);
+    let control = socket("cm-abc");
+    let dir = socket_dir();
+    let sock = dir.path().join("rt-rt-abcd1234.sock");
+    let refused = |req: RuntimeRequest<'_>| matches!(open_runtime_via(&reg, &mux, &req), Err(PortForwardError::Invalid(_)));
+    assert!(refused(runtime_request(&s, &control, &sock, RT, "o", "203.0.113.9".parse().unwrap())), "not loopback");
+    assert!(refused(runtime_request(&s, &control, &sock, "ollama", "o", V4)), "not a runtime id");
+    assert!(refused(runtime_request(&s, &control, &dir.path().join("a:b.sock"), RT, "o", V4)), "a colon");
+    assert!(refused(runtime_request(&s, &control, Path::new("rel.sock"), RT, "o", V4)), "relative");
+    let long = dir.path().join("x".repeat(SOCKET_PATH_MAX));
+    assert!(refused(runtime_request(&s, &control, &long, RT, "o", V4)), "too long");
+    let mut zero = runtime_request(&s, &control, &sock, RT, "o", V4);
+    zero.remote_port = 0;
+    assert!(refused(zero));
+    assert!(mux.runs.borrow().is_empty());
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_runtime_open_on_a_dead_master_refuses_and_never_dials() {
+    let reg = Mutex::new(Registry::new());
+    let mut mux = FakeMux::new();
+    mux.alive = false;
+    let s = spec(None, None);
+    let dir = socket_dir();
+    let sock = dir.path().join("rt-rt-abcd1234.sock");
+    let err = open_runtime_via(&reg, &mux, &runtime_request(&s, &socket("cm-abc"), &sock, RT, "o", V4)).unwrap_err();
+    assert_eq!(err, PortForwardError::NotConnected);
+    assert!(mux.runs.borrow().is_empty());
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_leftover_socket_file_is_unlinked_before_the_open_and_the_file_goes_after_a_cancel() {
+    struct Sees<'a>(&'a Path, std::cell::Cell<Option<bool>>, RefCell<Vec<Vec<String>>>);
+    impl Mux for Sees<'_> {
+        fn alive(&self, _: &Path) -> bool {
+            true
+        }
+        fn run(&self, args: Vec<String>) -> Result<(), String> {
+            if args.iter().any(|a| a == "forward") {
+                self.1.set(Some(self.0.exists()));
+                // The master binds the socket.
+                std::fs::write(self.0, b"").unwrap();
+            }
+            self.2.borrow_mut().push(args);
+            Ok(())
+        }
+    }
+    let reg = Mutex::new(Registry::new());
+    let s = spec(None, None);
+    let dir = socket_dir();
+    let sock = dir.path().join("rt-rt-abcd1234.sock");
+    std::fs::write(&sock, b"left over").unwrap();
+    let mux = Sees(&sock, std::cell::Cell::new(None), RefCell::new(Vec::new()));
+    open_runtime_via(&reg, &mux, &runtime_request(&s, &socket("cm-abc"), &sock, RT, "runtime:rt-abcd1234", V4)).unwrap();
+    assert_eq!(mux.1.get(), Some(false), "the leftover was gone when the master bound");
+    assert!(sock.exists());
+    assert!(close_runtime_via(&reg, &mux, RT));
+    assert!(!sock.exists(), "unlinked after the cancel");
+    assert!(reg.lock().unwrap().runtime_row(RT).is_none());
+    assert!(!close_runtime_via(&reg, &mux, RT), "nothing left to close");
+    let last = mux.2.borrow().last().unwrap().join(" ");
+    assert!(last.contains("-O cancel -L") && last.contains("rt-rt-abcd1234.sock:127.0.0.1:8000"), "{last}");
+    // A folder at the path is never removed.
+    std::fs::create_dir(&sock).unwrap();
+    assert!(matches!(
+        open_runtime_via(&reg, &FakeMux::new(), &runtime_request(&s, &socket("cm-abc"), &sock, RT, "o", V4)),
+        Err(PortForwardError::Failed(_))
+    ));
+    assert!(sock.is_dir());
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_failed_socket_forward_registers_nothing_and_is_not_retried() {
+    let reg = Mutex::new(Registry::new());
+    let mux = FakeMux::new();
+    mux.answers.borrow_mut().push(Err("forwarding request failed".to_string()));
+    let s = spec(None, None);
+    let dir = socket_dir();
+    let sock = dir.path().join("rt-rt-abcd1234.sock");
+    let err = open_runtime_via(&reg, &mux, &runtime_request(&s, &socket("cm-abc"), &sock, RT, "o", V4)).unwrap_err();
+    assert_eq!(err, PortForwardError::Failed("forwarding request failed".to_string()));
+    assert_eq!(mux.ops(), vec!["forward"], "no second try on another end");
+    assert!(reg.lock().unwrap().rows().is_empty());
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_runtime_forward_survives_a_shared_connections_teardown_and_goes_with_the_master() {
+    let reg = Mutex::new(Registry::new());
+    let mux = FakeMux::new();
+    let s = spec(None, None);
+    let control = socket("cm-shared");
+    let dir = socket_dir();
+    let sock = dir.path().join("rt-rt-abcd1234.sock");
+    // Project A's connection carries the runtime's open; B rides the master too.
+    let mut req = runtime_request(&s, &control, &sock, RT, "runtime:rt-abcd1234", V4);
+    req.connection = "pA\u{1}primary";
+    open_runtime_via(&reg, &mux, &req).unwrap();
+    open_via(&reg, &mux, &request_of("pA", &s, &control, "pA:tab", "localhost", 1111), &fixed).unwrap();
+    close_for_connection_via(&reg, &mux, &control, "pA", "primary", true);
+    assert!(reg.lock().unwrap().runtime_row(RT).is_some(), "the master still rides: the tunnel stays");
+    assert_eq!(reg.lock().unwrap().rows().len(), 1, "A's own project forward went");
+    // B was the last rider: the master goes and takes the tunnel.
+    std::fs::write(&sock, b"").unwrap();
+    close_for_connection_via(&reg, &mux, &control, "pB", "primary", false);
+    assert!(reg.lock().unwrap().runtime_row(RT).is_none());
+    assert!(!sock.exists(), "its socket file went with it");
+    // And close_for_master alone does the same.
+    open_runtime_via(&reg, &mux, &runtime_request(&s, &control, &sock, RT, "runtime:rt-abcd1234", V4)).unwrap();
+    close_for_master_via(&reg, &mux, &control);
+    assert!(reg.lock().unwrap().rows().is_empty());
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_replaced_master_drops_the_runtime_row_and_reopens_fresh() {
+    let reg = Mutex::new(Registry::new());
+    let mux = FakeMux::new();
+    mux.pid.set(Some(100));
+    let s = spec(None, None);
+    let control = socket("cm-abc");
+    let dir = socket_dir();
+    let sock = dir.path().join("rt-rt-abcd1234.sock");
+    let first = open_runtime_via(&reg, &mux, &runtime_request(&s, &control, &sock, RT, "runtime:rt-abcd1234", V4)).unwrap();
+    std::fs::write(&sock, b"").unwrap();
+    mux.pid.set(Some(200));
+    let fresh = open_runtime_via(&reg, &mux, &runtime_request(&s, &control, &sock, RT, "tab-1", V4)).unwrap();
+    assert!(!fresh.reused);
+    assert_ne!(fresh.id, first.id);
+    assert_eq!(fresh.row.master_pid, Some(200));
+    assert_eq!(mux.ops(), vec!["forward", "forward"], "no cancel to a master that never had it");
+    // The dead master's owners are not carried: they belonged to its tunnel.
+    assert_eq!(reg.lock().unwrap().runtime_owners(RT), vec!["tab-1".to_string()]);
+    // A project open seeing yet another master drops the runtime row too.
+    mux.pid.set(Some(300));
+    open_via(&reg, &mux, &request(&s, &control, "p1:a", "localhost", 7000), &fixed).unwrap();
+    assert!(reg.lock().unwrap().runtime_row(RT).is_none());
+}
+
+#[cfg(not(windows))]
+#[test]
+fn another_end_replaces_the_runtime_forward_and_another_machine_is_refused() {
+    let reg = Mutex::new(Registry::new());
+    let mux = FakeMux::new();
+    let s = spec(None, None);
+    let control = socket("cm-abc");
+    let dir = socket_dir();
+    let sock = dir.path().join("rt-rt-abcd1234.sock");
+    open_runtime_via(&reg, &mux, &runtime_request(&s, &control, &sock, RT, "runtime:rt-abcd1234", V4)).unwrap();
+    // The owner check now picked ::1: the old end is cancelled, owners carried.
+    let moved = open_runtime_via(&reg, &mux, &runtime_request(&s, &control, &sock, RT, "tab-1", V6)).unwrap();
+    assert!(!moved.reused);
+    assert_eq!(moved.row.remote, V6);
+    assert_eq!(mux.ops(), vec!["forward", "cancel", "forward"]);
+    let mut owners = reg.lock().unwrap().runtime_owners(RT);
+    owners.sort();
+    assert_eq!(owners, vec!["runtime:rt-abcd1234".to_string(), "tab-1".to_string()]);
+    // The same runtime on another machine: closed first, never two tunnels.
+    let mut other = spec(None, None);
+    other.host = "gpu.example.com".to_string();
+    let err = open_runtime_via(&reg, &mux, &runtime_request(&other, &socket("cm-gpu"), &sock, RT, "o", V4)).unwrap_err();
+    assert!(matches!(err, PortForwardError::Invalid(_)));
+    assert_eq!(mux.ops().len(), 3);
+}
+
+#[cfg(not(windows))]
+#[test]
+fn close_owner_releases_one_owner_everywhere() {
+    let reg = Mutex::new(Registry::new());
+    let mux = FakeMux::new();
+    let s = spec(None, None);
+    let control = socket("cm-abc");
+    let dir = socket_dir();
+    let sock = dir.path().join("rt-rt-abcd1234.sock");
+    open_runtime_via(&reg, &mux, &runtime_request(&s, &control, &sock, RT, "runtime:rt-abcd1234", V4)).unwrap();
+    open_runtime_via(&reg, &mux, &runtime_request(&s, &control, &sock, RT, "tab-1", V4)).unwrap();
+    open_via(&reg, &mux, &request(&s, &control, "tab-1", "localhost", 6006), &fixed).unwrap();
+    close_owner_via(&reg, &mux, "runtime:rt-abcd1234");
+    assert!(reg.lock().unwrap().runtime_row(RT).is_some(), "the tab still holds the tunnel");
+    close_owner_via(&reg, &mux, "tab-1");
+    assert!(reg.lock().unwrap().rows().is_empty(), "the tab's project forward and the tunnel both ended");
+    assert_eq!(mux.ops().iter().filter(|o| *o == "cancel").count(), 2);
+}
+
+#[cfg(not(windows))]
+#[test]
+fn quit_cancels_runtime_forwards_and_unlinks_their_sockets() {
+    let reg = Mutex::new(Registry::new());
+    let mux = FakeMux::new();
+    let s = spec(None, None);
+    let dir = socket_dir();
+    let sock = dir.path().join("rt-rt-abcd1234.sock");
+    open_runtime_via(&reg, &mux, &runtime_request(&s, &socket("cm-abc"), &sock, RT, "runtime:rt-abcd1234", V4)).unwrap();
+    std::fs::write(&sock, b"").unwrap();
+    close_all_via(&reg, &mux);
+    assert!(reg.lock().unwrap().rows().is_empty());
+    assert!(!sock.exists());
+    assert_eq!(mux.ops(), vec!["forward", "cancel"]);
 }
