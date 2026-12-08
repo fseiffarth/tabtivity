@@ -3899,3 +3899,82 @@ unchanged; the new agents are additive.
   - [ ] ❌ Doesn't work on Windows
   - [ ] ✅ Works on macOS
   - [ ] ❌ Doesn't work on macOS
+
+### Models on a connected machine (plan step 1h) — `docs/remote_runtime_chat_plan.md`
+
+- [ ] 🖐️ Manual test — Add a runtime on a connected machine: on a machine running vLLM
+  bound to 127.0.0.1:8000, Models view · Add runtime… · Where: A connected
+  machine. Pick the machine (a not-connected Machines entry shows Connect…;
+  a not-connected project host opens its connect dialog), vLLM (port 8000),
+  Add. It asks once, naming the machine, port 8000 and this computer's private
+  socket; after Connect the runtime's tab opens with "Connected · on <machine>
+  · port 8000" and its models. No Start, Install, Update, Download or Delete
+  shows. On Windows the machine mode says this computer cannot reach a model on
+  another machine yet.
+  - [ ] ✅ Works on Linux (X11)
+  - [ ] ❌ Doesn't work on Linux (X11)
+  - [ ] ✅ Works on Linux (Wayland)
+  - [ ] ❌ Doesn't work on Linux (Wayland)
+  - [ ] ✅ Works on Windows
+  - [ ] ❌ Doesn't work on Windows
+  - [ ] ✅ Works on macOS
+  - [ ] ❌ Doesn't work on macOS
+- [ ] 🖐️ Manual test — status line of a runtime on a connected machine: disconnect the
+  machine (the line reads "<machine> is not connected" with Connect…), Connect
+  it (the line moves to "Not connected to the server" with Connect tunnel),
+  Connect tunnel (no second question this session), then Disconnect. With the
+  server started by another account the line names that account and Use this
+  account's server connects to it. With `VLLM_API_KEY` set the line asks for a
+  key; the key field saves it and never shows it again (Remove key drops it).
+  - [ ] ✅ Works on Linux (X11)
+  - [ ] ❌ Doesn't work on Linux (X11)
+  - [ ] ✅ Works on Linux (Wayland)
+  - [ ] ❌ Doesn't work on Linux (Wayland)
+  - [ ] ✅ Works on Windows
+  - [ ] ❌ Doesn't work on Windows
+  - [ ] ✅ Works on macOS
+  - [ ] ❌ Doesn't work on macOS
+- [ ] 🖐️ Manual test — + menu on a runtime on a connected machine: after the runtime
+  has listed once, the + menu shows "<runtime> · <machine>" with its models,
+  without connecting anything as the menu opens. Pick a model, then an agent:
+  the menu closes, the first-forward question is asked once if not yet
+  answered, the tunnel opens and the tab starts on that model. Restart the
+  app: the restored tab does not open the tunnel by itself. No such group in a
+  Local models only project, nor in a popout.
+  - [ ] ✅ Works on Linux (X11)
+  - [ ] ❌ Doesn't work on Linux (X11)
+  - [ ] ✅ Works on Linux (Wayland)
+  - [ ] ❌ Doesn't work on Linux (Wayland)
+  - [ ] ✅ Works on Windows
+  - [ ] ❌ Doesn't work on Windows
+  - [ ] ✅ Works on macOS
+  - [ ] ❌ Doesn't work on macOS
+- [ ] 🖐️ Manual test — Find models on <machine>: with a connected machine that no
+  saved runtime names, the + menu shows "Find models on <machine>" (more than
+  three machines: one row that opens Add runtime…). Click it: it asks once,
+  then shows the models (pick a model and an agent: the tab starts at once),
+  or the key field, or "Account <name> runs the server…" with Use this
+  account's server, or "Nothing answers on port 8000" with a door to Add a
+  server on another port….
+  - [ ] ✅ Works on Linux (X11)
+  - [ ] ❌ Doesn't work on Linux (X11)
+  - [ ] ✅ Works on Linux (Wayland)
+  - [ ] ❌ Doesn't work on Linux (Wayland)
+  - [ ] ✅ Works on Windows
+  - [ ] ❌ Doesn't work on Windows
+  - [ ] ✅ Works on macOS
+  - [ ] ❌ Doesn't work on macOS
+- [ ] 🖐️ Manual test — Machines menu model connection: a Machines entry a saved
+  runtime names shows a lamp "Model connection on/off" with Connect or
+  Disconnect (a password field appears if the login needs one). With the
+  entry's auto-connect on, the app connects it once at launch, silently, and
+  once more after a VPN or the network comes back; with auto-connect off, or
+  the entry tagged HPC, nothing is connected and nothing is shown.
+  - [ ] ✅ Works on Linux (X11)
+  - [ ] ❌ Doesn't work on Linux (X11)
+  - [ ] ✅ Works on Linux (Wayland)
+  - [ ] ❌ Doesn't work on Linux (Wayland)
+  - [ ] ✅ Works on Windows
+  - [ ] ❌ Doesn't work on Windows
+  - [ ] ✅ Works on macOS
+  - [ ] ❌ Doesn't work on macOS

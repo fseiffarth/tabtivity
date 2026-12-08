@@ -22,7 +22,20 @@ export interface PortForwardRow {
   hostLabel: string;
   remoteHost: string;
   remotePort: number;
-  localPort: number;
+  /** The loopback port on this computer; absent for a runtime's forward,
+   *  whose local end is a private socket. */
+  localPort?: number;
+  /** Set on the tunnel of a saved runtime on a connected machine. */
+  runtimeId?: string;
+}
+
+/** A project's own forward: a port on this computer, not a runtime's tunnel. */
+export type ProjectForwardRow = PortForwardRow & { localPort: number; runtimeId?: undefined };
+
+/** The rows a project's Ports list and a terminal's server chips show: never a
+ *  runtime's tunnel (its local end is a socket, and it belongs to no tab). */
+export function projectForwardRows(rows: readonly PortForwardRow[]): ProjectForwardRow[] {
+  return rows.filter((r): r is ProjectForwardRow => !r.runtimeId && typeof r.localPort === "number");
 }
 
 interface Opened {

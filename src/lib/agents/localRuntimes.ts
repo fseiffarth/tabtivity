@@ -7,6 +7,11 @@ import type {
   RuntimeAnswer,
   RuntimeInstallEvent,
   RuntimeInstallOffer,
+  FindRuntimeAnswer,
+  RemoteRuntimeAnswer,
+  RemoteRuntimeHost,
+  RuntimeHostState,
+  RuntimeMachine,
   RuntimeModel,
   RuntimeModelList,
   RuntimeProcessState,
@@ -44,6 +49,77 @@ export function addLocalRuntime(args: {
 export function removeLocalRuntime(id: string): Promise<boolean> {
   return invoke<boolean>("remove_local_runtime", { id });
 }
+
+// ── A runtime on a connected machine (`commands/remote_runtime.rs`) ─────────
+// The machine crosses as ids only (`RuntimeMachine`), the server as a port
+// number: never an address, a host name or a socket.
+
+/** The machines a runtime may name (project hosts and Machines entries), with
+ *  whether each is connected and already named by a runtime. Dials nothing. */
+export function remoteRuntimeHosts(): Promise<RemoteRuntimeHost[]> {
+  return invoke<RemoteRuntimeHost[]>("remote_runtime_hosts");
+}
+
+/** The ids of a `remote_runtime_hosts` row, as the commands take them. */
+export function machineOf(host: RemoteRuntimeHost): RuntimeMachine | null {
+  if (host.source === "machine") return host.machineId ? { source: "machine", machineId: host.machineId } : null;
+  return host.projectId ? { source: "project", projectId: host.projectId, ...(host.hostId ? { hostId: host.hostId } : {}) } : null;
+}
+
+/** Save a runtime on a connected machine, open its tunnel and list (U10). */
+export function addRemoteRuntime(args: {
+  kind: LocalRuntimeKind;
+  machine: RuntimeMachine;
+  remotePort: number;
+  label?: string | null;
+  remoteListenerUid?: number | null;
+}): Promise<RemoteRuntimeAnswer> {
+  return invoke<RemoteRuntimeAnswer>("add_remote_runtime", {
+    kind: args.kind,
+    machine: args.machine,
+    remotePort: args.remotePort,
+    remotePrefix: null,
+    label: args.label ?? null,
+    remoteListenerUid: args.remoteListenerUid ?? null,
+  });
+}
+
+/** "Find models on <machine>": one owner check of port 8000 there, on a click. */
+export function findRemoteRuntime(machine: RuntimeMachine, remoteListenerUid?: number | null): Promise<FindRuntimeAnswer> {
+  return invoke<FindRuntimeAnswer>("find_remote_runtime", { machine, remoteListenerUid: remoteListenerUid ?? null });
+}
+
+/** Connect tunnel: open the runtime's forward (the owner check first) and list. */
+export function openRuntimeTunnel(id: string): Promise<RemoteRuntimeAnswer> {
+  return invoke<RemoteRuntimeAnswer>("open_runtime_tunnel", { id });
+}
+
+/** Disconnect: cancel the runtime's forward. Whether there was one. */
+export function closeRuntimeTunnel(id: string): Promise<boolean> {
+  return invoke<boolean>("close_runtime_tunnel", { id });
+}
+
+/** Save the runtime's API key in the OS keychain; lists again over an open tunnel. */
+export function setRuntimeKey(id: string, key: string): Promise<RemoteRuntimeAnswer> {
+  return invoke<RemoteRuntimeAnswer>("set_runtime_key", { id, key });
+}
+
+export function clearRuntimeKey(id: string): Promise<void> {
+  return invoke<void>("clear_runtime_key", { id });
+}
+
+/** "Use this account's server": accept `uid`'s listener (null drops it). Cancels the tunnel. */
+export function setRuntimeListenerUid(id: string, uid: number | null): Promise<void> {
+  return invoke<void>("set_runtime_listener_uid", { id, uid });
+}
+
+/** A runtime this window may open a tab on through a tunnel. */
+export function isHostBound(runtime: Pick<LocalRuntimeInfo, "host"> | undefined | null): boolean {
+  return !!runtime?.host;
+}
+
+/** vLLM's default port, the one "Find" looks at and the Add dialog suggests for vLLM. */
+export const VLLM_PORT = 8000;
 
 export function probeLocalRuntime(id: string): Promise<LocalRuntimeProbe> {
   return invoke<LocalRuntimeProbe>("probe_local_runtime", { id });
@@ -237,8 +313,45 @@ const KNOWN_ERROR_CODES = new Set([
   "local_runtime_not_here",
   "local_runtime_invalid_model",
   "local_runtime_model_lacks_tools",
+  "local_runtime_unknown_machine",
+  "local_runtime_host_disconnected",
+  "local_runtime_not_host_bound",
+  "local_runtime_tunnel_down",
+  "local_runtime_needs_key",
+  "local_runtime_remote_no_process",
+  "local_runtime_tunnel_declined",
+  "local_runtime_host_state",
   "not_running",
 ]);
+
+/** The machine-connection refusals (`machine-connection:<token>`), worded. */
+const MACHINE_ERROR_KEYS: Record<string, TranslationKey> = {
+  unknown: "machineConnection.err.unknown",
+  "not-armed": "machineConnection.err.notArmed",
+  "unsupported-os": "machineConnection.err.unsupportedOs",
+};
+
+/** The i18n key of a `machine-connection:*` refusal, or null for anything else. */
+export function machineErrorKey(err: unknown): TranslationKey | null {
+  const m = /^machine-connection:([a-z-]+)/u.exec(runtimeErrorCode(err).trim());
+  return (m && MACHINE_ERROR_KEYS[m[1]]) || null;
+}
+
+/** The i18n key of a host-bound runtime's state line. */
+export function hostStateKey(state: RuntimeHostState): TranslationKey {
+  return HOST_STATE_KEYS[state];
+}
+
+const HOST_STATE_KEYS: Record<RuntimeHostState, TranslationKey> = {
+  unsupported_os: "localRuntime.status.unsupportedOs",
+  host_disconnected: "localRuntime.status.hostDisconnected",
+  tunnel_down: "localRuntime.status.tunnelDown",
+  listener_refused: "localRuntime.status.listenerRefused",
+  owner_unknown: "localRuntime.status.ownerUnknown",
+  not_answering: "localRuntime.status.notAnswering",
+  needs_key: "localRuntime.status.needsKey",
+  ok: "localRuntime.status.onHost",
+};
 
 /** The i18n key wording a backend error code, or null for one this build does not know. */
 export function errorKey(err: unknown): TranslationKey | null {
@@ -270,6 +383,7 @@ const KNOWN_WHY = new Set([
   "fence_unavailable",
   "up_to_date",
   "stop_first",
+  "other_machine",
 ]);
 
 /** The i18n key wording an Unsupported reason code, or null for an unknown one. */

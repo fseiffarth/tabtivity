@@ -152,5 +152,7 @@ export function tabTerminalSpawn(
     relaunchSeq: tab.relaunchSeq ?? 0,
     zoomable: tab.kind === "agent" || tab.kind === "local_agent",
     localRuntime: tab.kind === "local_agent" ? (tab.localRuntime ?? null) : null,
+    // Only a tab the user started in this session; a popout never spawns.
+    userStarted: !derived.attachOnly && tab.userStarted === true,
   };
 }

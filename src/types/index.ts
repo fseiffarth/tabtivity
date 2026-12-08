@@ -130,7 +130,76 @@ export interface LocalRuntimeInfo {
   status: "ok" | "unsupported_kind" | "invalid";
   /** The error string (`local_runtime_*` code, `: ` detail) unless `ok`. */
   problem: string | null;
+  /** A runtime on a connected machine (`services::local_runtime::host_bound`
+   *  `HostInfo`): which machine, its state, whether a key is saved. Absent for
+   *  a runtime on this computer. */
+  host?: RuntimeHostInfo;
 }
+
+/** The one state vocabulary of a runtime on a connected machine (plan decision 16). */
+export type RuntimeHostState =
+  | "unsupported_os"
+  | "host_disconnected"
+  | "tunnel_down"
+  | "listener_refused"
+  | "owner_unknown"
+  | "not_answering"
+  | "needs_key"
+  | "ok";
+
+/** Where the machine of a host-bound runtime is configured. */
+export type RuntimeHostSource = { kind: "project_host" } | { kind: "global_machine"; id: string };
+
+/** What a host-bound runtime listed last (`tunnel::LastListing`): the + menu
+ *  shows it with nothing dialled. `at` is seconds since the epoch. */
+export interface RuntimeLastListing {
+  models: { id: string; contextLength?: number }[];
+  routes?: { chat?: boolean; responses?: boolean; messages?: boolean };
+  at: number;
+}
+
+/** `LocalRuntimeInfo.host`. Never the key, never an SSH host name where the machine has a label. */
+export interface RuntimeHostInfo {
+  /** The machine's display label. */
+  label: string;
+  remotePort: number;
+  state: RuntimeHostState;
+  /** A key is saved (the key itself never crosses). */
+  hasKey: boolean;
+  source: RuntimeHostSource;
+  /** With `listener_refused`: whose listener the owner check found. */
+  note?: { uid: number; account?: string | null };
+  lastListing?: RuntimeLastListing;
+}
+
+/** A machine as the renderer names it to the runtime commands: ids only. */
+export type RuntimeMachine =
+  | { source: "project"; projectId: string; hostId?: string }
+  | { source: "machine"; machineId: string };
+
+/** `remote_runtime_hosts` row: a machine a runtime may name. */
+export interface RemoteRuntimeHost {
+  source: "project" | "machine";
+  projectId?: string;
+  hostId?: string;
+  machineId?: string;
+  label: string;
+  connected: boolean;
+  hasRuntime: boolean;
+}
+
+/** What Add, Connect tunnel and a key change answer. */
+export interface RemoteRuntimeAnswer {
+  runtime: LocalRuntimeInfo;
+  problem?: string;
+}
+
+/** What "Find models on <machine>" found (`find_remote_runtime`). */
+export type FindRuntimeAnswer =
+  | { found: "added"; runtime: LocalRuntimeInfo; problem?: string }
+  | { found: "other_account"; uid: number; account?: string | null }
+  | { found: "nobody" }
+  | { found: "owner_unknown" };
 
 export type RuntimeEndpointState = "present" | "absent" | "unknown";
 
