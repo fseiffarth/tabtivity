@@ -429,6 +429,15 @@ describe("waking a stopped tab (U26)", () => {
     expect(tabTerminalSpawn(tabNow("a1")!, "p1", { terminalCwd: "/w/p1" }).userStarted).toBe(false);
   });
 
+  it("a relaunch that does not name the mark drops it: no automatic respawn rides on the first start", () => {
+    seed([{ ...stoppedAgent(), stopped: undefined, userStarted: true }]);
+    useTabsStore.getState().relaunchTabInScope("p1", "a1", []);
+    expect(tabNow("a1")?.userStarted).toBeUndefined();
+    expect(tabTerminalSpawn(tabNow("a1")!, "p1", { terminalCwd: "/w/p1" }).userStarted).toBe(false);
+    useTabsStore.getState().relaunchTabInScope("p1", "a1", [], { userStarted: true });
+    expect(tabNow("a1")?.userStarted).toBe(true);
+  });
+
   it("a wake by the user marks it", () => {
     seed([stoppedAgent()]);
     expect(wakeAgentTab("p1", "a1", { byUser: true })).toBe(true);
