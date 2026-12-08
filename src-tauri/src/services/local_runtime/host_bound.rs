@@ -278,13 +278,15 @@ pub fn validate_host_record(record: &LocalRuntimeHostSetting, machines: &Machine
 
 // ── The tunnel's answers (step 1d, `tunnel.rs`) ─────────────────────────────
 
-/// The forward's local socket of the host-bound runtime `id` while its
-/// forward is alive: the registry row exists, its socket file is a socket and
-/// its master answers and is the one that made it ([`super::tunnel::host_target`]).
-/// Otherwise none, and every request of the runtime answers
-/// `local_runtime_tunnel_down` before dialling. Blocking (`ssh -O check`).
-pub fn host_target(id: &str) -> Option<std::path::PathBuf> {
-    super::tunnel::host_target(id)
+/// The forward's local socket of the host-bound runtime `record` while its
+/// forward is alive: the registry row exists, its socket file is a socket, its
+/// master answers and is the one that made it, and the remote owner check
+/// accepted who listens there within the last minute or accepts it now
+/// ([`super::tunnel::checked_target`]). Otherwise none, and every request of
+/// the runtime answers `local_runtime_tunnel_down` before dialling. Blocking
+/// (`ssh -O check`, at most one owner check a minute).
+pub fn host_target(record: &super::RuntimeRecord) -> Option<std::path::PathBuf> {
+    super::tunnel::checked_target(record)
 }
 
 /// The state of the host-bound runtime `id` ([`super::tunnel::status`]).

@@ -11,6 +11,9 @@
 //!   ask its master (`ssh -O check`, nothing else is spawned): a row whose
 //!   socket file is gone or is not a socket, or whose master is dead or
 //!   replaced, counts as no row.
+//! * [`checked_target`] is [`host_target`] for the app's own requests, which
+//!   carry the key: it reruns the owner check when the last accepted one is
+//!   older than [`OWNER_CHECK_EVERY`], and a refusal closes the forward.
 //! * The **wanted** map remembers the runtimes whose tunnel was opened in this
 //!   app session and their owners; it outlives a dead master's registry row,
 //!   so [`reopen_for_target`] brings the tunnel back when the machine's
@@ -32,6 +35,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use app_core::sync::LockExt;
 use serde::{Deserialize, Serialize};
@@ -168,11 +172,14 @@ pub struct Session {
     /// Runtime id → (its machine, why the last open left no tunnel).
     refused: BTreeMap<String, (String, Refused)>,
     listed: BTreeMap<String, Listed>,
+    /// Runtime id → when the remote owner check last accepted the listener
+    /// its open forward reaches ([`checked_target`]).
+    checked: BTreeMap<String, Instant>,
 }
 
 impl Session {
     pub const fn new() -> Session {
-        Session { wanted: BTreeMap::new(), refused: BTreeMap::new(), listed: BTreeMap::new() }
+        Session { wanted: BTreeMap::new(), refused: BTreeMap::new(), listed: BTreeMap::new(), checked: BTreeMap::new() }
     }
 
     /// Whether anything is remembered for the machine `target_key`.
@@ -254,6 +261,7 @@ pub fn open_accepted_in(
             let mut s = session.lock_ok();
             s.refused.remove(&record.id);
             s.listed.remove(&record.id);
+            s.checked.insert(record.id.clone(), Instant::now());
             let wanted = s.wanted.entry(record.id.clone()).or_insert_with(|| Wanted { target_key: host.target_key.clone(), owners: BTreeSet::new() });
             wanted.target_key = host.target_key.clone();
             wanted.owners.insert(owner.to_string());
@@ -291,6 +299,7 @@ fn state_of_refusal(why: Refused) -> HostState {
 /// decision 9), another account is noted by uid and name.
 fn refuse(session: &Mutex<Session>, env: &dyn Env, record: &RuntimeRecord, refusal: &OwnerRefusal) -> HostState {
     env.close_runtime(&record.id);
+    session.lock_ok().checked.remove(&record.id);
     let why = match refusal {
         OwnerRefusal::Refused { uid, account } => {
             host_note::note(&record.id, HostRefusalNote { uid: *uid, account: account.clone() });
@@ -337,6 +346,60 @@ pub fn host_target_in(env: &dyn Env, id: &str) -> Option<PathBuf> {
         return None;
     }
     live_row(env, id).map(|row| row.socket)
+}
+
+/// How long an accepted owner check lets the app's own requests use the
+/// forward before the next one runs the check again (U13's window, the
+/// relay's `RECHECK_EVERY`).
+pub const OWNER_CHECK_EVERY: Duration = Duration::from_secs(60);
+
+/// Where the app's own requests to runtime `record` go (a listing, a probe, a
+/// tab start's reading of the model): [`host_target`], after the remote owner
+/// check when the last accepted one is older than [`OWNER_CHECK_EVERY`].
+/// Those requests carry the runtime's key, and an open forward sits idle for
+/// hours: on a shared machine whoever binds the port after the server stopped
+/// would be sent it. Anything but an accepted owner at the forward's own
+/// remote end closes the forward, as at an open, and answers `None`: nothing
+/// is dialled. Blocking (`ssh -O check`, and at most one owner check a
+/// minute); it runs nothing without an open forward, so nothing at launch.
+pub fn checked_target(record: &RuntimeRecord) -> Option<PathBuf> {
+    checked_target_in(&SESSION, &Real, record, Instant::now())
+}
+
+/// [`checked_target`] over `session` and `env` at `now`.
+pub fn checked_target_in(session: &Mutex<Session>, env: &dyn Env, record: &RuntimeRecord, now: Instant) -> Option<PathBuf> {
+    let host = record.host.as_ref()?;
+    if !env.supported() {
+        return None;
+    }
+    let row = live_row(env, &record.id)?;
+    // A forward to another machine or port is not this record's server.
+    if row.target_key != host.target_key || row.remote_port != host.remote_port {
+        return None;
+    }
+    let fresh = session.lock_ok().checked.get(&record.id).is_some_and(|at| now.saturating_duration_since(*at) < OWNER_CHECK_EVERY);
+    if fresh {
+        return Some(row.socket);
+    }
+    let live = LiveTarget { spec: host.spec.clone(), control_path: row.control_path.clone(), conn_key: row.connection.clone() };
+    match env.check_owner(&live, row.remote_port, host.remote_listener_uid) {
+        Ok(ip) if ip == row.remote => {
+            host_note::clear(&record.id);
+            session.lock_ok().checked.insert(record.id.clone(), now);
+            Some(row.socket)
+        }
+        // The accepted listener is at the other loopback literal: whoever
+        // holds this forward's end was not accepted.
+        Ok(_) => {
+            env.close_runtime(&record.id);
+            session.lock_ok().checked.remove(&record.id);
+            None
+        }
+        Err(refusal) => {
+            refuse(session, env, record, &refusal);
+            None
+        }
+    }
 }
 
 /// Runtime `id`'s state for `RuntimeInfo.host.state` (blocking: at most one
@@ -511,6 +574,7 @@ pub fn close_in(session: &Mutex<Session>, env: &dyn Env, id: &str) -> bool {
         s.wanted.remove(id);
         s.refused.remove(id);
         s.listed.remove(id);
+        s.checked.remove(id);
     }
     env.close_runtime(id)
 }
