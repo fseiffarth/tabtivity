@@ -92,6 +92,16 @@ export type TabKind =
  */
 export type TabLocation = "local" | "remote" | `host:${string}`;
 
+/** The drivers an agent tab on a machine's own model server can run (`host_spawn`). */
+export type HostModelDriver = "opencode" | "claude" | "codex";
+
+/** `TabEntry.hostModel`: which saved runtime, model and driver. */
+export interface HostModel {
+  driver: HostModelDriver;
+  model: string;
+  runtimeId: string;
+}
+
 /**
  * Persisted per-tab view state for the in-app file viewers, so reopening a file —
  * or restarting Tabtivity — restores the reader where they left it instead of
@@ -340,6 +350,13 @@ export interface TabEntry {
   // a connected machine (`PtyOptions.user_started`). Never persisted
   // (`toSavedTabEntry` leaves it out): a tab restored at launch opens nothing.
   userStarted?: boolean;
+  // An agent tab on the model server of the machine it runs on (remote
+  // runtime chat, part 2: `local_runtime::host_spawn`): kind `agent`, `cmd` =
+  // `driver`, a remote location. Sent with the spawn as `PtyOptions.host_runtime`
+  // (ids only; the backend builds the line, the address and the wiring) and as
+  // `hostModel: true` to the transcript readers. Persisted; a restore keeps it
+  // only with valid ids (`tabEntries.savedHostModel`).
+  hostModel?: HostModel;
   // Absolute path of the script this terminal tab was launched to run (Python
   // Run/Debug, or a foreground shell-script run). Lets the activity store pulse
   // the file's run button while the tab is producing output. Busy-gated on read,
@@ -820,6 +837,8 @@ export interface SavedTabEntry {
   apiKey?: boolean;
   // Persisted local-model launch line (see TabEntry.localLaunch).
   localLaunch?: LocalLaunch;
+  // Persisted host-model tab (see TabEntry.hostModel).
+  hostModel?: HostModel;
   // Persisted runtime of a local-model tab (see TabEntry.localRuntime).
   localRuntime?: string;
   // Persisted Tabby chat launch (see TabEntry.assistant).

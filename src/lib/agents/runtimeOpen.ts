@@ -3,8 +3,11 @@ import { BOX_SCOPE_PREFIX, boxFolderOfScope, newTabTarget, useBoxesStore } from 
 import { useProjectsStore } from "../../stores/projects";
 import { useTabsStore, type TabEntry } from "../../stores/tabs";
 import { ROOT_SCOPE } from "../terminal/ptyId";
-import { localLaunchTabSpec, vibeLocalTabSpec, type RuntimeTarget } from "./localTabSpec";
-import { knownOf, listRuntimeModels, openRuntimeTunnel } from "./localRuntimes";
+import { IS_HOST_WINDOWS } from "../platform";
+import { hostModelTabSpec, isHostModelDriver, localLaunchTabSpec, vibeLocalTabSpec, type RuntimeTarget } from "./localTabSpec";
+import type { LocalDriverInfo } from "./localDrivers";
+import type { HostModelDriver } from "../../stores/tabs";
+import { knownOf, listRuntimeModels, NOT_INSTALLED, openRuntimeTunnel, runtimeHostsForProject, type ProjectHostRuntime } from "./localRuntimes";
 import { confirmRuntimeTunnel } from "./runtimeTunnelConfirm";
 import { useLocalRuntimesStore } from "../../stores/localRuntimes";
 import type { LocalRuntimeInfo } from "../../types";
@@ -121,4 +124,78 @@ export async function readyHostRuntime(info: LocalRuntimeInfo, model: string): P
     listed = knownOf(list.models)?.map((m) => m.id) ?? null;
   }
   if (listed && !listed.includes(model)) throw new Error("local_runtime_model_not_listed");
+}
+
+/**
+ * The verdicts that do not withhold a tab ON the runtime's machine
+ * (`hostModelTabSpec`): whether the agent is installed here, and whether this
+ * computer reaches the server, are not that tab's business: the agent runs
+ * there and talks to the server there. Any other reason (the agent is not
+ * offered or wired for the runtime, the API it needs is missing, the model
+ * lacks tools) still withholds it, and the backend checks again at the spawn.
+ */
+const NOT_THE_HOSTS_CONCERN = new Set([NOT_INSTALLED, "local_runtime_tunnel_down", "local_runtime_host_disconnected"]);
+
+/** The agents a model of a runtime on the project's host can run with ON that
+ *  host: the three host drivers, each available unless a reason that concerns
+ *  the host withholds it. Never offered on Windows (`local_runtime_unsupported_os`). */
+export function hostDriverRows(rows: readonly LocalDriverInfo[]): LocalDriverInfo[] {
+  if (IS_HOST_WINDOWS) return [];
+  return rows
+    .filter((d) => isHostModelDriver(d.id))
+    .map((d) => (!d.available && NOT_THE_HOSTS_CONCERN.has(d.reason ?? "") ? { ...d, available: true, reason: undefined } : d));
+}
+
+/** Where a runtime is on the scope's project: the project host it runs on
+ *  (`runtime_hosts_for_project`), or null. */
+export function hostMatchOf(matches: readonly ProjectHostRuntime[], runtimeId: string): ProjectHostRuntime | null {
+  return matches.find((m) => m.runtimeId === runtimeId) ?? null;
+}
+
+/** The scope's project hosts that a saved runtime is on, for a remote project
+ *  of this window; empty elsewhere (a local or VM project, the root console, a
+ *  box) and on Windows, where such a tab is not offered. Dials nothing. */
+export async function projectHostRuntimes(scope: string): Promise<ProjectHostRuntime[]> {
+  if (IS_HOST_WINDOWS) return [];
+  const project = useProjectsStore.getState().projects.find((p) => p.id === scope);
+  if (!project?.remote) return [];
+  try {
+    const rows = await runtimeHostsForProject(scope);
+    return Array.isArray(rows) ? rows : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Open `model` of runtime `runtimeId` in a new agent tab ON the project host
+ * `hostId` it is on (part 2 step 2c): the agent runs there and talks to the
+ * server there, so nothing is forwarded, no tunnel opens and nothing asks.
+ * `add` as {@link openModelOnRuntime}'s.
+ */
+export function openModelOnHost(opts: {
+  scope: string;
+  runtimeId: string;
+  hostId: string;
+  driver: HostModelDriver;
+  driverLabel: string;
+  model: string;
+  cwd?: string;
+  add?: (spec: Omit<TabEntry, "key">) => void;
+}): TabEntry | null {
+  const projectName = useProjectsStore.getState().projects.find((p) => p.id === opts.scope)?.name ?? "";
+  const spec = hostModelTabSpec({
+    hostId: opts.hostId,
+    driver: opts.driver,
+    driverLabel: opts.driverLabel,
+    model: opts.model,
+    runtimeId: opts.runtimeId,
+    cwd: opts.cwd ?? scopeStartDir(opts.scope),
+    projectName,
+  });
+  if (opts.add) {
+    opts.add(spec);
+    return null;
+  }
+  return useTabsStore.getState().addTabToScope(opts.scope, spec);
 }

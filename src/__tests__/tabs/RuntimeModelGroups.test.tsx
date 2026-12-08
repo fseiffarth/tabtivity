@@ -119,8 +119,8 @@ describe("the + menu's runtime groups", () => {
   it("gives every saved runtime its own group, titled with its name, its models in memory first", async () => {
     backend();
     open();
-    await screen.findByText("My LM");
-    expect(screen.getByText("My llama")).toBeTruthy();
+    await screen.findByText("My LM models");
+    expect(screen.getByText("My llama models")).toBeTruthy();
     const rows = await screen.findAllByRole("button", { name: /(gemma|qwen-coder)$/ });
     expect(rows.map((b) => b.textContent)).toEqual(["●gemma", "◇qwen-coder"]);
   });
@@ -184,7 +184,7 @@ describe("the + menu's runtime groups", () => {
     // Nothing ever answers the listing.
     backend({ list_runtime_models: () => new Promise(() => {}) });
     open();
-    await screen.findByText("My LM");
+    await screen.findByText("My LM models");
     expect(screen.getAllByText(en("localRuntime.newTab.listing")).length).toBe(2);
     // The rest of the menu is there meanwhile.
     expect(screen.getAllByText(en("newTabMenu.groupShell")).length).toBeGreaterThan(0);
@@ -199,13 +199,13 @@ describe("the + menu's runtime groups", () => {
 
   it.each([
     ["a Local models only project", { localModelsOnly: true }],
-    ["a remote-only or VM project", { hostPinned: true }],
+    ["a remote-only or VM project with no runtime on its host", { hostPinned: true }],
   ])("offers no group in %s and lists nothing", async (_what, props) => {
     backend();
     useLocalRuntimesStore.setState({ runtimes: [runtime("lm", "My LM")] });
     open(props);
     await act(async () => {});
-    expect(screen.queryByText("My LM")).toBeNull();
+    expect(screen.queryByText("My LM models")).toBeNull();
     expect(listCalls("list_runtime_models")).toEqual([]);
   });
 });
@@ -246,7 +246,7 @@ describe("runtimeModelMenuGroups", () => {
 
   it("takes a second title part and a listing from outside, and fetches nothing itself", () => {
     const [group] = build([source(1, { where: "gpu-box" })]);
-    expect(group.label).toBe("My LM · gpu-box");
+    expect(group.label).toBe("My LM models · gpu-box");
     expect(group.untested).toBe("localRuntime.newTab");
     expect(group.entries.map((e) => e.label)).toEqual(["m0"]);
     expect(mockInvoke).not.toHaveBeenCalled();

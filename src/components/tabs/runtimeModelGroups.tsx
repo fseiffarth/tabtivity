@@ -6,13 +6,23 @@ import {
   driverReasonKey,
   errorKey,
   machineOf,
+  NOT_INSTALLED,
   rootExcludedEntry,
   runtimeErrorCode,
   runtimeSection,
   type RuntimeListing,
 } from "../../lib/agents/localRuntimes";
 import type { RuntimeTarget } from "../../lib/agents/localTabSpec";
-import { openModelOnRuntime, TUNNEL_DECLINED } from "../../lib/agents/runtimeOpen";
+import {
+  hostDriverRows,
+  hostMatchOf,
+  openModelOnHost,
+  openModelOnRuntime,
+  projectHostRuntimes,
+  TUNNEL_DECLINED,
+} from "../../lib/agents/runtimeOpen";
+import type { ProjectHostRuntime } from "../../lib/agents/localRuntimes";
+import { isHostModelDriver } from "../../lib/agents/localTabSpec";
 import { tellRuntimeRefusal } from "../../lib/agents/runtimeTunnelConfirm";
 import { useRuntimeDialogsStore } from "../../stores/runtimeDialogs";
 import { TAB_ACCENT } from "../../lib/tabs/newTabItems";
@@ -77,6 +87,11 @@ export function runtimePickKey(runtimeId: string, model: string, driver: string)
   return `${runtimeId}/${model}/${driver}`;
 }
 
+/** The pick key's driver part of an "on <machine>" row (`runtimePickKey`). */
+export function hostPickDriver(driver: string): string {
+  return `${driver}@host`;
+}
+
 /** The runtime target a pick opens on: in memory or not, and whether it can load. */
 export function runtimeTargetOf(source: RuntimeGroupSource, model: string): RuntimeTarget {
   const listing = source.listing?.state === "up" ? source.listing : null;
@@ -109,6 +124,15 @@ export function runtimeModelMenuGroups(opts: {
   opening?: string | null;
   /** The last pick's refusal, worded, under its row. */
   refused?: { key: string; text: string } | null;
+  /** The project host a runtime is on, when the scope is a remote project on
+   *  the runtime's machine: its fly-outs then offer "<agent> on <machine>"
+   *  first (part 2 step 2c). Absent or null: only the start from here. */
+  hostOf?: (runtimeId: string) => { hostId: string; machine: string } | null;
+  /** A pick of an "on <machine>" row. */
+  onPickHost?: (source: RuntimeGroupSource, model: RuntimeModel, driver: LocalDriverInfo, hostId: string) => void;
+  /** False where a tab cannot run on this computer (a project that lives only
+   *  on its host): only the "on <machine>" rows. Default true. */
+  hereOffered?: boolean;
   t: TFn;
 }): AddMenuGroup[] {
   const { t, onManage } = opts;
@@ -125,26 +149,60 @@ export function runtimeModelMenuGroups(opts: {
         onPick: () => {},
       }];
     }
-    return agents.map((d): AddMenuEntry => {
-      const key = runtimePickKey(source.id, model.id, d.id);
-      const reasonKey = d.available ? null : driverReasonKey(d.reason ?? "");
-      const why = d.available ? undefined : reasonKey ? t(reasonKey, { agent: d.label, model: model.id }) : d.reason ?? undefined;
+    const why = (d: LocalDriverInfo): string | undefined => {
+      if (d.available) return undefined;
+      const reasonKey = driverReasonKey(d.reason ?? "");
+      return reasonKey ? t(reasonKey, { agent: d.label, model: model.id }) : d.reason ?? undefined;
+    };
+    const row = (d: LocalDriverInfo, entryKey: string, label: string, onPick: () => void): AddMenuEntry => {
+      const key = runtimePickKey(source.id, model.id, entryKey);
       return {
-        key: d.id,
-        label: opts.opening === key ? t("localRuntime.open.opening") : d.label,
+        key: entryKey,
+        label: opts.opening === key ? t("localRuntime.open.opening") : label,
         color,
         disabled: !d.available || !!opts.opening,
         caution: d.available && d.heavy_harness ? t("newTabMenu.localDriverHeavyHarness", { agent: d.label }) : undefined,
-        note: why ?? (opts.refused?.key === key ? opts.refused.text : undefined),
-        onPick: () => opts.onPick(source, model, d),
+        note: why(d) ?? (opts.refused?.key === key ? opts.refused.text : undefined),
+        onPick,
       };
-    });
+    };
+    // On the runtime's own machine first (U4), when the project's host is it.
+    const host = opts.hostOf?.(source.id) ?? null;
+    const onHost = host
+      ? hostDriverRows(agents).map((d): AddMenuEntry => ({
+          ...row(d, hostPickDriver(d.id), t("localRuntime.onHost.row", { agent: d.label, machine: host.machine }), () =>
+            opts.onPickHost?.(source, model, d, host.hostId),
+          ),
+          untested: "localRuntime.onHost",
+        }))
+      : [];
+    // Then here, through the tunnel; an agent not installed here is not offered (U20).
+    const here =
+      opts.hereOffered === false
+        ? []
+        : agents
+            .filter((d) => d.reason !== NOT_INSTALLED)
+            .map((d) =>
+              row(d, d.id, host ? t("localRuntime.onHost.here", { agent: d.label }) : d.label, () => opts.onPick(source, model, d)),
+            );
+    const rows = [...onHost, ...here];
+    if (rows.length > 0) return rows;
+    return [{
+      key: "__no_agents__",
+      label: t("localRuntime.newTab.noAgents", { runtime: source.name }),
+      color: "var(--text-muted)",
+      disabled: !onManage,
+      onPick: () => onManage?.(source.id),
+    }];
   };
 
   return opts.runtimes.map((source): AddMenuGroup => {
+    // "<name> models", and the machine for a runtime on another one (U19).
     const group = {
       id: `runtime:${source.id}`,
-      label: source.where ? t("localRuntime.newTab.groupWhere", { runtime: source.name, where: source.where }) : source.name,
+      label: source.where
+        ? t("localRuntime.newTab.groupModelsWhere", { runtime: source.name, where: source.where })
+        : t("localRuntime.newTab.groupModels", { runtime: source.name }),
       untested: "localRuntime.newTab" as const,
     };
     const door = (key: string, label: string, dot: string): AddMenuEntry => ({
@@ -212,11 +270,16 @@ export function useRuntimeModelGroups(opts: {
    *  <machine>" rows (default true). A popout passes false: it has no host for
    *  the first-forward question or the Find dialog. */
   hostRuntimes?: boolean;
+  /** False for a project that lives only on its host (`isHostPinned`): no tab
+   *  of it runs here, so only the runtimes on its host show, with only their
+   *  "on <machine>" rows, and no Find rows. Default true. */
+  hereOffered?: boolean;
   t: TFn;
 }): AddMenuGroup[] {
   const { scope, active, offered, t } = opts;
   const on = active && offered;
   const withHosts = opts.hostRuntimes !== false;
+  const hereOffered = opts.hereOffered !== false;
   const runtimes = useLocalRuntimesStore((s) => s.runtimes);
   const listings = useLocalRuntimesStore((s) => s.listings);
   const hosts = useLocalRuntimesStore((s) => s.hosts);
@@ -224,6 +287,8 @@ export function useRuntimeModelGroups(opts: {
   const [agents, setAgents] = useState<Record<string, LocalDriverInfo[] | "failed">>({});
   const [opening, setOpening] = useState<string | null>(null);
   const [refused, setRefused] = useState<{ key: string; text: string } | null>(null);
+  // The saved runtimes on this project's hosts (`runtime_hosts_for_project`).
+  const [onHosts, setOnHosts] = useState<ProjectHostRuntime[]>([]);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -248,11 +313,23 @@ export function useRuntimeModelGroups(opts: {
       const now = useLocalRuntimesStore.getState();
       // A runtime on a connected machine is never dialled from here: its group
       // is its remembered listing, and the pick is the gesture.
-      for (const r of now.runtimes) if (r.status === "ok" && !r.host) void now.listModels(r.id);
+      // Where no tab runs here, a runtime on this computer is never asked either.
+      if (hereOffered) for (const r of now.runtimes) if (r.status === "ok" && !r.host) void now.listModels(r.id);
     });
     // The machines (registries and the pool, nothing dialled), for the Find rows.
     if (withHosts) void store.refreshHosts();
-  }, [on, withHosts]);
+    // The runtimes on this project's own hosts, for the "on <machine>" rows.
+    let live = true;
+    setOnHosts([]);
+    if (withHosts) {
+      void projectHostRuntimes(scope).then((rows) => {
+        if (live) setOnHosts(rows);
+      });
+    }
+    return () => {
+      live = false;
+    };
+  }, [on, withHosts, hereOffered, scope]);
 
   // The agents of one model, read when its fly-out opens (once per opening).
   const onOpenModel = useCallback((runtimeId: string, model: string) => {
@@ -273,7 +350,17 @@ export function useRuntimeModelGroups(opts: {
 
   if (!on) return [];
 
+  // A runtime is "on" the project when its machine is one of the project's
+  // hosts and it is a runtime on a connected machine (`host`).
+  const hostOf = (runtimeId: string): { hostId: string; machine: string } | null => {
+    const match = hostMatchOf(onHosts, runtimeId);
+    const runtime = match ? runtimes.find((r) => r.id === runtimeId) : undefined;
+    return match && runtime?.host ? { hostId: match.hostId, machine: runtime.host.label } : null;
+  };
+
   const sources: RuntimeGroupSource[] = runtimes.flatMap((r): RuntimeGroupSource[] => {
+    // Where no tab runs here, only a runtime on the project's own host.
+    if (!hereOffered && !hostOf(r.id)) return [];
     const name = runtimeLabel(r, t);
     // A runtime on a connected machine: a group only once it has listed, from
     // that listing, titled with its machine.
@@ -344,6 +431,23 @@ export function useRuntimeModelGroups(opts: {
     );
   };
 
+  // On the runtime's machine: nothing is forwarded, so nothing asks; the tab
+  // is added at once.
+  const pickHost = (source: RuntimeGroupSource, model: RuntimeModel, d: LocalDriverInfo, hostId: string) => {
+    if (opening || !isHostModelDriver(d.id)) return;
+    openModelOnHost({
+      scope,
+      runtimeId: source.id,
+      hostId,
+      driver: d.id,
+      driverLabel: d.label,
+      model: model.id,
+      cwd: opts.cwd,
+      add: opts.add,
+    });
+    opts.onClose();
+  };
+
   const groups = runtimeModelMenuGroups({
     runtimes: sources,
     agentsFor: (runtimeId, model) => {
@@ -355,9 +459,12 @@ export function useRuntimeModelGroups(opts: {
     onManage,
     opening,
     refused,
+    hostOf,
+    onPickHost: pickHost,
+    hereOffered,
     t,
   });
-  if (!withHosts) return groups;
+  if (!withHosts || !hereOffered) return groups;
   const find = findMachineGroup({
     hosts,
     onFind: (host, machine) => {

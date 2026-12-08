@@ -27,6 +27,7 @@ import { useI18nStore, useT, type TranslationKey } from "../../lib/i18n";
 import { relativeToNow } from "../../lib/agents/agentSchedule";
 import { describeTabCost, tabCost } from "../../lib/tabCost";
 import { UntestedTag } from "../common/UntestedTag";
+import { useLocalRuntimesStore } from "../../stores/localRuntimes";
 import { tabTaskName } from "../../lib/agents/autoTabName";
 import { DotIcon } from "../common/icons/Icon";
 import { tabMemberInfo, tabMemberTitle, useScopeMemberTable, type MemberTable } from "./TabMemberChip";
@@ -263,6 +264,10 @@ export function TabHoverCard({
   }, []);
 
   const isAgent = tab.kind === "agent" || tab.kind === "local_agent";
+  const hostModel = tab.kind === "agent" ? tab.hostModel : undefined;
+  const hostModelMachine = useLocalRuntimesStore((s) =>
+    hostModel ? s.runtimes.find((r) => r.id === hostModel.runtimeId)?.host?.label : undefined,
+  );
 
   // An agent tab's turn — state, how long, model, last prompt — read the way
   // the cockpit roster reads it (`agentRosterFacts`), so the two never give
@@ -331,6 +336,8 @@ export function TabHoverCard({
   // side a viewed file came from. An agent's permission mode is deliberately
   // absent: it is set inside the agent's own CLI and Tabtivity does not track it.
   const kindBits: string[] = [t(tabKindLabelKey(tab))];
+  // An agent tab on its machine's model server says where its prompts go.
+  if (hostModel) kindBits.push(t("localRuntime.onHost.tabTitle", { model: hostModel.model, machine: hostModelMachine ?? hostModel.runtimeId }));
   if (isRemote && isLocatableKind(tab.kind)) {
     const loc = effectiveTabLocation(tab, { hostPinned });
     if (remoteHostIdOf(loc) === null) {
@@ -468,7 +475,10 @@ export function TabHoverCard({
         <span className="tab-popup-label">{tab.label}</span>
       </span>
       {summary && <span className="pill-popup-description">{summary}</span>}
-      <span className="tab-popup-kind">{kindBits.join(" · ")}</span>
+      <span className="tab-popup-kind">
+        {kindBits.join(" · ")}
+        {hostModel && <UntestedTag id="localRuntime.hostTab" />}
+      </span>
       {taskName && (
         <span className="pill-popup-path-row">
           <span className="pill-popup-path-label">

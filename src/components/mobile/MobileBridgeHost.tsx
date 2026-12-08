@@ -3360,6 +3360,8 @@ async function agentTranscriptFor(
     thinking: tab.kind === "local_agent",
     // A tab on a remote project's host keeps its conversation there.
     remoteHost: hostTabId(tab, scope.project),
+    // ...below its own home there when it runs on the host's model server.
+    hostModel: tab.hostModel ? true : null,
   }).catch((): MobileAgentTranscript => ({ available: false, reason: "read_failed", entries: [], truncated: false }));
   return { status: "agent_transcript", transcript };
 }

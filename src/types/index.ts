@@ -148,7 +148,9 @@ export type RuntimeHostState =
   | "ok";
 
 /** Where the machine of a host-bound runtime is configured. */
-export type RuntimeHostSource = { kind: "project_host" } | { kind: "global_machine"; id: string };
+export type RuntimeHostSource =
+  | { kind: "project_host"; projectId: string; hostId: string }
+  | { kind: "global_machine"; id: string };
 
 /** What a host-bound runtime listed last (`tunnel::LastListing`): the + menu
  *  shows it with nothing dialled. `at` is seconds since the epoch. */

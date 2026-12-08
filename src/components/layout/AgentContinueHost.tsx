@@ -156,6 +156,7 @@ async function readTabLimit(binding: Binding): Promise<TranscriptLimit | null | 
       projectId,
       sessionId: binding.tab.sessionId,
       remoteHost: hostTabId(binding.tab, project),
+      hostModel: binding.tab.hostModel ? true : null,
     });
     if (limit === null || limit === undefined) return null;
     return typeof limit === "object" && typeof (limit as TranscriptLimit).text === "string" ? limit as TranscriptLimit : undefined;

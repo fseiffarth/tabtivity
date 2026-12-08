@@ -3978,3 +3978,77 @@ unchanged; the new agents are additive.
   - [ ] ❌ Doesn't work on Windows
   - [ ] ✅ Works on macOS
   - [ ] ❌ Doesn't work on macOS
+
+### Agent tabs on the machine's model server (part 2 step 2c, U19–U26) — `docs/remote_runtime_chat_plan_part2.md`
+
+- [ ] 🖐️ Manual test — agent tab on the machine's own model server (part 2 step 2c):
+  in a remote project whose host is the machine a saved vLLM runtime is on,
+  open the + menu, pick a model of "<runtime> models · <machine>": the
+  fly-out lists "OpenCode / Claude Code / Codex on <machine>" first, then
+  "<agent> on this computer". Pick "OpenCode on <machine>": the tab opens at
+  once, with no forward question and no tunnel (the Ports list stays empty),
+  runs on the host and answers from the model. Its hover says "<model> on
+  <machine>". Repeat with Claude Code (answer its folder-trust question once)
+  and Codex. Chat shows the conversation, the model chip and recent prompts
+  fill in. Restart the app: the tab comes back in its conversation. On
+  Windows no "on <machine>" row shows.
+  - [ ] ✅ Works on Linux (X11)
+  - [ ] ❌ Doesn't work on Linux (X11)
+  - [ ] ✅ Works on Linux (Wayland)
+  - [ ] ❌ Doesn't work on Linux (Wayland)
+  - [ ] ✅ Works on Windows
+  - [ ] ❌ Doesn't work on Windows
+  - [ ] ✅ Works on macOS
+  - [ ] ❌ Doesn't work on macOS
+- [ ] 🖐️ Manual test — Open with on the machine: in the same project, Models view ·
+  the runtime's tab · Open with on a model lists "<agent> on <machine>" first
+  and every agent after it (one not installed here greyed with its reason);
+  the host pick closes the Models view and adds the tab without asking.
+  - [ ] ✅ Works on Linux (X11)
+  - [ ] ❌ Doesn't work on Linux (X11)
+  - [ ] ✅ Works on Linux (Wayland)
+  - [ ] ❌ Doesn't work on Linux (Wayland)
+  - [ ] ✅ Works on Windows
+  - [ ] ❌ Doesn't work on Windows
+  - [ ] ✅ Works on macOS
+  - [ ] ❌ Doesn't work on macOS
+- [ ] 🖐️ Manual test — the + menu's runtime groups (U19, U20): a runtime's group
+  reads "<name> models" ("<name> models · <machine>" for one on another
+  machine); an agent not installed on this computer is not in a model's
+  fly-out (one blocked for another reason stays, greyed with its reason);
+  with none left the one row opens the runtime's tab in the Models view. The
+  Find dialog's agent buttons leave out the ones not installed too.
+  - [ ] ✅ Works on Linux (X11)
+  - [ ] ❌ Doesn't work on Linux (X11)
+  - [ ] ✅ Works on Linux (Wayland)
+  - [ ] ❌ Doesn't work on Linux (Wayland)
+  - [ ] ✅ Works on Windows
+  - [ ] ❌ Doesn't work on Windows
+  - [ ] ✅ Works on macOS
+  - [ ] ❌ Doesn't work on macOS
+- [ ] 🖐️ Manual test — a click on a stopped tab (U26): with a tab on a model of a
+  runtime on another machine (opened through the tunnel) stopped by the idle
+  sweep and the tunnel closed (Disconnect in the runtime's tab), click the tab:
+  the first-forward question is asked if not yet answered this session, the
+  tunnel opens and the tab resumes. Let auto-continue or a schedule wake such
+  a tab instead: it opens no tunnel and asks nothing.
+  - [ ] ✅ Works on Linux (X11)
+  - [ ] ❌ Doesn't work on Linux (X11)
+  - [ ] ✅ Works on Linux (Wayland)
+  - [ ] ❌ Doesn't work on Linux (Wayland)
+  - [ ] ✅ Works on Windows
+  - [ ] ❌ Doesn't work on Windows
+  - [ ] ✅ Works on macOS
+  - [ ] ❌ Doesn't work on macOS
+- [ ] 🖐️ Manual test — header Models dropdown, runtime on another machine
+  (`.hostBlock`): with its tunnel down the runtime's block reads "Not
+  connected" (or why: the machine is not connected, another account listens)
+  beside Manage <name>…, and opening the dropdown opens no forward.
+  - [ ] ✅ Works on Linux (X11)
+  - [ ] ❌ Doesn't work on Linux (X11)
+  - [ ] ✅ Works on Linux (Wayland)
+  - [ ] ❌ Doesn't work on Linux (Wayland)
+  - [ ] ✅ Works on Windows
+  - [ ] ❌ Doesn't work on Windows
+  - [ ] ✅ Works on macOS
+  - [ ] ❌ Doesn't work on macOS

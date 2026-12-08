@@ -260,7 +260,12 @@ export const useAgentModelsStore = create<AgentModelsStore>((set, get) => ({
     // A tab on a remote project's host keeps its transcript there; the backend
     // reads its copy of it (`services::remote_transcript`).
     const project = projectId ? useProjectsStore.getState().projects.find((entry) => entry.id === projectId) : undefined;
-    const tailArgs = { ...args, remoteHost: tab.kind === "agent" ? hostTabId(tab, project) : null };
+    // A tab on its machine's model server keeps it in its own home there.
+    const tailArgs = {
+      ...args,
+      remoteHost: tab.kind === "agent" ? hostTabId(tab, project) : null,
+      hostModel: tab.kind === "agent" && tab.hostModel ? true : null,
+    };
     // Reads of the same tail; a failure of one must not cost the others.
     const [model, recent, goal] = await Promise.all([
       invoke("agent_tab_model", tailArgs).catch(() => null),
