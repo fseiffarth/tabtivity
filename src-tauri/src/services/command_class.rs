@@ -993,6 +993,7 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("find_remote_runtime", Off(OffReason::DaemonLoopback)),
     ("open_runtime_tunnel", Off(OffReason::DaemonLoopback)),
     ("remote_runtime_hosts", Off(OffReason::DaemonLoopback)),
+    ("runtime_hosts_for_project", Off(OffReason::DaemonLoopback)),
     ("set_runtime_key", Off(OffReason::DaemonLoopback)),
     ("set_runtime_listener_uid", Off(OffReason::DaemonLoopback)),
     // commands/root_mcp.rs

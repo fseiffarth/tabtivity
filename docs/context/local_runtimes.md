@@ -286,6 +286,34 @@ methods of the three adapters, `http_local::open_lines`):
 - Removing the last runtime naming a Machines entry ends that machine's
   connection (a machine connection exists only to carry these tunnels).
 
+## Agent tabs on the machine's model server (rules)
+
+`local_runtime::host_spawn`; plan `docs/remote_runtime_chat_plan_part2.md`.
+A remote project's agent tab may run on its host against a runtime saved on
+that same machine (`PtyOptions.host_runtime = { runtime_id, driver, model }`,
+the tab record's `hostModel`). It uses no tunnel.
+
+- **Ids only**: the line comes from the driver table (`opencode`, `claude`,
+  `codex`; vibe and every other CLI refuse), the address from the saved record
+  and the owner check. The renderer's `cmd`/`args` never run (only a validated
+  session tail survives) and its wiring variables are dropped.
+- **Same machine** by target key between the tab's host and the record's
+  `host`; a mismatch is `local_runtime_not_here` naming both machines. Never
+  here, in a container, in a VM project, on Windows (`unsupported_os`), on a
+  server.
+- **Owner check at every spawn**, restore and reattach, over the live master,
+  after the tab's connection was made; a refusal starts nothing.
+- **On the host**: its own home `<agent dir>/<slug>-agent-home-local` (else
+  below `~/.local/share/<slug>`), the CLI's config set inside the `-lc` script,
+  Codex's provider as `-c` overrides (its `config.toml` and folder trust kept).
+  The key rides `SendEnv` as `LC_<APP>_RT_KEY` (tmux slot 8701 on tmux 3.0+),
+  never an argv or a file; a keyed runtime whose key did not arrive stops with
+  `local_runtime_key_not_delivered`. A locked keyring starts the tab keyless.
+- No cloud token, no MCP lane, no model default, no `--remote-control`, never a
+  local-model identity. Not movable to another place; never started headless.
+- Readers use the `-local` home: noted per launch id at spawn, or by the
+  readers' `hostModel` argument.
+
 # Phase 0 measurements
 
 Run: 2026-12-03. Plan: `docs/local_runtimes_plan.md`, Steps -> Phase 0. No application code was written. Everything here was observed on one machine unless it says "from docs, not observed" or "not measured". `<scratch>` stands for the scratch folder `tmp/local-runtimes-phase0/`, `<home>` for the user's home.

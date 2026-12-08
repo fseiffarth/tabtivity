@@ -188,3 +188,97 @@ half, step 1g, the `user_started` hook. Not run live.
 - `status`/`host_target` run one `ssh -O check` per host-bound runtime with a
   row, at each `list_local_runtimes` and each request.
 - Changing the server account cancels the runtime's open tunnel.
+
+## Wave 3 — host tabs
+
+Branch `rrc/i4b-host-tabs`, one commit (see `git log`). Part 2 steps 2a, 2b,
+2d, 2e and the phone mapping of part 1 step 1h. Backend only; step 2c (the
+UI) is another agent's. Not run live.
+
+### As built: what step 2c calls
+
+- **Spawn payload** (`PtyOptions`, snake_case opts object):
+  `host_runtime: { runtime_id: "rt-…", driver: "opencode"|"claude"|"codex",
+  model: "<id>" }` (camel `hostRuntime` / `runtimeId` accepted too). Ids only:
+  the backend replaces `cmd`/`args` with the driver table's line (keeping a
+  valid `--session-id`/`--resume <uuid>` for Claude, `--continue` /
+  `--session ses_…` for OpenCode), drops the renderer's wiring variables,
+  and sets `agent: true`, `local_model: false`. Send it on a remote
+  project's tab (not `local_only`, not `sandbox`), with `local_runtime`
+  unset. TS: `TerminalSpawnInputs.hostRuntime?` (type only; not in
+  `terminalSpawnKey` yet — 2c decides).
+- **Tab record**: `kind: "agent"` + `hostModel: { driver, model, runtimeId }`
+  (and the usual `cmd` = the driver id). A load keeps `hostModel` only when
+  `kind` is `agent`, `cmd` equals `driver`, the driver is one of the three,
+  `runtimeId` has the id shape and `model` passes `model_name_ok`; a folder
+  copy or bundle never brings one. The phone lists, attaches and resumes such
+  a tab like any host tab; it is not movable and never started headless.
+- **Which runtime is on a project's host**: `runtime_hosts_for_project({
+  projectId }) -> [{ runtimeId, hostId }]` (`hostId` `primary` or a worker
+  id; by target key; `Off(DaemonLoopback)`; empty for a local or VM project).
+- **Readers** (`agent_tab_transcript`, `agent_tab_model`, `agent_tab_limit`,
+  `agent_tab_last_prompt`, `agent_tab_recent_prompts`,
+  `claude_folder_trusted`): new optional `hostModel: true` reads below the
+  `-agent-home-local` home. A spawn of this process notes its launch id too,
+  so the readers find it unasked while the tab lives.
+- **`HostInfo.source`** for a project host is now `{ kind: "project_host",
+  projectId, hostId }` (`hostId` `primary` or the worker's id; the first
+  project in list order with a host on that target), so Connect can find the
+  machine by ids; `{ kind: "global_machine", id }` is unchanged.
+- **Machine names**: a project host without a label is named by its
+  project's name (the first project on that machine), in `HostInfo.label`,
+  `machine_label()` and `remote_runtime_hosts`; never its SSH host name (only
+  a nameless project leaves it). A Machines entry keeps its label, else its
+  host name.
+- **Refusal codes** (error prefix, English after `": "`):
+  `local_runtime_server_refused`, `local_runtime_unsupported_os`,
+  `local_runtime_launch_refused` (assistant, Host session, login, a URL in
+  argv, with `local_runtime` too), `local_runtime_not_here` (container, VM,
+  runs here, another machine — names both, not ssh-wrapped),
+  `local_runtime_unknown`, `local_runtime_not_host_bound`,
+  `local_runtime_driver_not_offered` / `_driver_not_wired`,
+  `local_runtime_invalid_model`, `local_runtime_api_missing` (a route the
+  last listing found absent), `local_runtime_host_disconnected`,
+  `local_runtime_listener_refused` (names the account and uid),
+  `local_runtime_owner_unknown`, `local_runtime_not_answering`. On the host
+  the tab itself can stop with `local_runtime_key_not_delivered` (printed in
+  the terminal).
+
+### Choices and deviations
+
+- `ssh_exec::remote_command_in` keeps its signature; `remote_command_with` /
+  `wrap_pty_options_with` take the wiring (no churn at the other callers).
+- Codex: the provider is a `-c model_providers.<id>={…}` override and the
+  catalog a file in the home's `.codex` named by `-c model_catalog_json`;
+  `config.toml` is never written, so Codex's own folder trust in it survives.
+- The key goes into a shell variable first and into its CLI variable last,
+  so the `ANTHROPIC_*` / `CODEX_*` / `OPENAI_*` clears cannot erase it; the
+  carrier is unset and cleared from tmux's environments.
+- `api_missing` only when the last listing says the route is absent; unknown
+  lets the spawn through.
+- Phone: `needs_key` maps to `refused` (a 401 is not "down").
+- Review fixes in this branch: a spawn that opened its runtime's tunnel and
+  then failed (in `prepare` or in the PTY spawn after it) releases the PTY id
+  as owner (`launch_prep::TunnelClaim`, kept at `commit`; left alone while a
+  process of that id still runs); `remove_local_runtime` reads the machine
+  off the raw saved entry (`saved_target_of`, `machine_to_end`), so a record
+  that no longer validates still ends its Machines entry's connection.
+
+### Owed
+
+- `local_runtime/launch/tests.rs`: one mechanical `host_runtime: None,`.
+- Step 2c: send `host_runtime` / save `hostModel`, pass `hostModel: true` to
+  the readers, i18n for the codes above.
+
+### Flagged for user (wave 3)
+
+- Step 0 not measured: the first live run must confirm the host's sshd
+  accepts `LC_*` via `AcceptEnv` (else every keyed tab stops with
+  `key_not_delivered`) and that its tmux is 3.0+ (older: the same stop).
+- A locked keyring starts a keyed runtime's tab keyless: the server answers
+  401.
+- Owner check and the CLI's first request are seconds apart; a listener that
+  swaps in between is not caught.
+- Codex's `-c` provider and catalog overrides, and Claude's trust dialog in
+  the fresh `-local` home (it asks once per folder), are unverified on a
+  real host.

@@ -2671,6 +2671,7 @@ pub fn run() {
             commands::remote_runtime::set_runtime_key,
             commands::remote_runtime::clear_runtime_key,
             commands::remote_runtime::set_runtime_listener_uid,
+            commands::remote_runtime::runtime_hosts_for_project,
             commands::checkpoints::checkpoint_list,
             commands::checkpoints::checkpoint_diff,
             commands::checkpoints::checkpoint_restore,

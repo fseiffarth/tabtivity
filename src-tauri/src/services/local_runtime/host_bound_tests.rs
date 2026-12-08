@@ -30,6 +30,11 @@ fn machines() -> Machines {
     Machines { projects: Arc::new(projects), globals }
 }
 
+/// The source of the fixture's project primary host.
+fn primary() -> HostSource {
+    HostSource::ProjectHost { project_id: "p1".into(), host_id: "primary".into() }
+}
+
 const PROJECT_KEY: &str = "alice@gpu.example:2222";
 const WORKER_KEY: &str = "@node-2.example:22";
 const GLOBAL_KEY: &str = "bob@lab.example:22";
@@ -56,9 +61,9 @@ fn bound(id: &str, host: &str, port: u16) -> RuntimeRecord {
 fn the_machine_is_resolved_from_a_project_host_a_worker_or_a_machines_entry() {
     let m = machines();
     let (spec, source) = resolve_host_in(PROJECT_KEY, &m.projects, &m.globals).unwrap();
-    assert_eq!((spec.host.as_str(), spec.port, source), ("GPU.example", Some(2222), HostSource::ProjectHost));
+    assert_eq!((spec.host.as_str(), spec.port, source), ("GPU.example", Some(2222), primary()));
     let (spec, source) = resolve_host_in(WORKER_KEY, &m.projects, &m.globals).unwrap();
-    assert_eq!((spec.host.as_str(), source), ("node-2.example", HostSource::ProjectHost));
+    assert_eq!((spec.host.as_str(), source), ("node-2.example", HostSource::ProjectHost { project_id: "p1".into(), host_id: "h1".into() }));
     let (spec, source) = resolve_host_in(GLOBAL_KEY, &m.projects, &m.globals).unwrap();
     assert_eq!((spec.host.as_str(), spec.label.as_deref(), source), ("lab.example", Some("Lab box"), HostSource::GlobalMachine("m1".into())));
     assert!(spec.remote_path.is_empty(), "a Machines entry has no project folder");
@@ -82,7 +87,7 @@ fn a_host_bound_record_is_resolved_and_never_has_a_local_address() {
     let rec = find(&s, "rt-host0001").unwrap();
     let host = rec.host.clone().unwrap();
     assert_eq!((host.target_key.as_str(), host.remote_port, host.remote_prefix.as_str()), (PROJECT_KEY, 8000, "/engines"));
-    assert_eq!((host.remote_listener_uid, host.source.clone(), host.machine_label()), (Some(2001), HostSource::ProjectHost, "Lab GPU".to_string()));
+    assert_eq!((host.remote_listener_uid, host.source.clone(), host.machine_label()), (Some(2001), primary(), "Lab GPU".to_string()));
     assert_eq!(rec.label.as_deref(), Some("vLLM"));
     assert_eq!(rec.base.port, 0, "no local address: nothing can be reached at it");
     assert!(!rec.base.loopback, "and no locality or owner check takes it for this machine");
@@ -154,9 +159,25 @@ fn a_host_bound_record_is_validated_field_by_field() {
 }
 
 #[test]
-fn a_project_host_without_a_label_is_named_by_its_host() {
+fn a_project_host_without_a_label_is_named_by_its_project() {
     let rec = bound("rt-work0001", WORKER_KEY, 9000);
-    assert_eq!(rec.host.unwrap().machine_label(), "node-2.example");
+    assert_eq!(rec.host.unwrap().machine_label(), "P", "the project's name, never the SSH host name");
+    // Two projects on one machine: the first one's name.
+    let mut m = machines();
+    let mut projects = (*m.projects).clone();
+    let mut second = projects[0].clone();
+    second.id = "p2".into();
+    second.name = "Second".into();
+    projects.push(second);
+    projects[0].extra.get_mut("remote").unwrap().as_object_mut().unwrap().remove("label");
+    m.projects = Arc::new(projects);
+    let (spec, source) = resolve_host_in(PROJECT_KEY, &m.projects, &m.globals).unwrap();
+    assert_eq!((spec.label.as_deref(), source), (Some("P"), primary()));
+    // A Machines entry keeps its own label; without one, its host name.
+    let (spec, _) = resolve_host_in(GLOBAL_KEY, &m.projects, &m.globals).unwrap();
+    assert_eq!(spec.label.as_deref(), Some("Lab box"));
+    assert_eq!(project_host_label(None, "  ", "node.example"), "node.example", "only a nameless project");
+    assert_eq!(project_host_label(Some(" Mine "), "P", "node.example"), "Mine");
 }
 
 #[test]
@@ -187,7 +208,7 @@ fn the_state_codes_and_the_source_have_fixed_wire_names() {
     .map(|s| serde_json::to_value(s).unwrap().as_str().unwrap().to_string())
     .collect();
     assert_eq!(codes, ["unsupported_os", "host_disconnected", "tunnel_down", "listener_refused", "owner_unknown", "not_answering", "needs_key", "ok"]);
-    assert_eq!(serde_json::to_value(HostSource::ProjectHost).unwrap(), json!({ "kind": "project_host" }));
+    assert_eq!(serde_json::to_value(primary()).unwrap(), json!({ "kind": "project_host", "projectId": "p1", "hostId": "primary" }));
     assert_eq!(serde_json::to_value(HostSource::GlobalMachine("m1".into())).unwrap(), json!({ "kind": "global_machine", "id": "m1" }));
     // Until the tunnel exists the state is the OS's answer or `tunnel_down`.
     let want = if cfg!(windows) { HostState::UnsupportedOs } else { HostState::TunnelDown };

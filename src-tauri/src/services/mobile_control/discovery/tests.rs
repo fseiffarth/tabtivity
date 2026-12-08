@@ -868,6 +868,7 @@ fn agent_label_names_the_cli_not_the_tab() {
         color: None,
         local_launch: None,
         local_runtime: None,
+        host_model: None,
         schedule_target_id: None,
         sign_in: false,
         cloud: false,

@@ -56,6 +56,12 @@ export interface TerminalSpawnInputs {
    * says why a spawn happens, not what it runs.
    */
   userStarted?: boolean;
+  /**
+   * An agent tab on the model server of the machine it runs on: sent as
+   * `PtyOptions.host_runtime` (`local_runtime::host_spawn`). Ids only; the
+   * backend builds the launch line, the address and the wiring.
+   */
+  hostRuntime?: { runtimeId: string; driver: string; model: string } | null;
 }
 
 /**
