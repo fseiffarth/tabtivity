@@ -1470,12 +1470,10 @@ async fn requests_in_flight_hold_the_limit_until_they_end_however_they_end() {
     on_tab_gone("e2e:inflight");
 
     // A provider that cannot be reached: nothing charged, nothing held.
-    let dead = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let dead_addr = dead.local_addr().unwrap();
-    drop(dead);
+    let (_held, dead_url) = unreachable_endpoint();
     let budget = test_budget(ROOMY);
     let book = budget.book.clone();
-    let (port, _) = proxy_with(format!("http://{dead_addr}"), Some(FAKE_KEY), |s| s.budget = budget).await;
+    let (port, _) = proxy_with(dead_url, Some(FAKE_KEY), |s| s.budget = budget).await;
     let token = issue_grant(grant(Provider::Anthropic, "e2e:inflight-dead", None)).unwrap();
     let r = plain_client()
         .post(format!("{}/v1/messages", base_url_on(port, Provider::Anthropic)))
