@@ -335,6 +335,11 @@ export interface TabEntry {
   // even when the args it respawns with are the ones it already had. Never
   // persisted — a restored tab spawns anyway.
   relaunchSeq?: number;
+  // Runtime only: the user started this tab by hand (the new-tab funnel
+  // `lib/agents/runtimeOpen`), so its spawn may open the tunnel of a runtime on
+  // a connected machine (`PtyOptions.user_started`). Never persisted
+  // (`toSavedTabEntry` leaves it out): a tab restored at launch opens nothing.
+  userStarted?: boolean;
   // Absolute path of the script this terminal tab was launched to run (Python
   // Run/Debug, or a foreground shell-script run). Lets the activity store pulse
   // the file's run button while the tab is producing output. Busy-gated on read,

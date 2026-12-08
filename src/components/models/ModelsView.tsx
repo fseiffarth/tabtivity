@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { resolveModelsSection, useModelsOverlayStore, type ModelsSection } from "../../stores/modelsOverlay";
 import { useLocalRuntimesStore } from "../../stores/localRuntimes";
 import { runtimeIdOfSection, runtimeSection } from "../../lib/agents/localRuntimes";
@@ -44,7 +44,12 @@ export function ModelsView() {
   const runtimes = useLocalRuntimesStore((s) => s.runtimes);
   const runtimesLoaded = useLocalRuntimesStore((s) => s.loaded);
   const refreshRuntimes = useLocalRuntimesStore((s) => s.refresh);
-  const [adding, setAdding] = useState(false);
+  // The Add dialog is the store's, so the + menu's Find rows can ask for it too.
+  const adding = useModelsOverlayStore((s) => s.addRuntime);
+  const openAdd = useModelsOverlayStore((s) => s.openAddRuntime);
+  const closeAdd = useModelsOverlayStore((s) => s.closeAddRuntime);
+  // The dialog belongs to the view: leaving the view drops it.
+  useEffect(() => closeAdd, [closeAdd]);
   // The saved runtimes are read each time the view opens (never on a timer).
   useEffect(() => {
     void refreshRuntimes();
@@ -76,7 +81,7 @@ export function ModelsView() {
         extra={<UntestedTag id="modelsView.tabs" />}
         trailing={
           runtimesLoaded ? (
-            <button type="button" className="tab root-view-subtab runtime-add-tab" onClick={() => setAdding(true)}>
+            <button type="button" className="tab root-view-subtab runtime-add-tab" onClick={() => openAdd()}>
               <span className="tab-label">{t("localRuntime.addTab")}</span>
               <UntestedTag id="localRuntime.add" />
             </button>
@@ -113,9 +118,10 @@ export function ModelsView() {
       })}
       {adding && (
         <AddRuntimeDialog
-          onClose={() => setAdding(false)}
+          machine={adding.machine}
+          onClose={closeAdd}
           onAdded={(info) => {
-            setAdding(false);
+            closeAdd();
             setSection(runtimeSection(info.id));
           }}
         />

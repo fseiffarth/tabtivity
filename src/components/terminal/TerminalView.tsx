@@ -73,7 +73,7 @@ import { SERVER_CHIPS_CLASS, TerminalServerChips } from "./TerminalServerChips";
 import { DEFAULT_PHONE_PORT, isLoopbackServerHost, localPageUrl, forwardedUrl, withoutOwnServers, type ServerUrl } from "../../lib/terminal/serverUrls";
 import { watchServers } from "../../lib/terminal/serverWatch";
 import { routeLink, tabLocality, type LinkRoute } from "../../lib/terminal/linkRoute";
-import { forwardAndOpen, hostLabelOf } from "../../lib/remote/portForward";
+import { forwardAndOpen, hostLabelOf, projectForwardRows } from "../../lib/remote/portForward";
 import { usePortForwardStore } from "../../stores/remote/portForwards";
 import { TerminalPromptStrip } from "./TerminalPromptStrip";
 import { TerminalReaderView } from "./TerminalReaderView";
@@ -198,6 +198,10 @@ interface Props {
   hostBoundUid?: string | null;
   /** The saved runtime other than Ollama this local-model tab runs on (`TabEntry.localRuntime`). */
   localRuntime?: string | null;
+  /** The user started this tab by hand (`TabEntry.userStarted`): sent as
+   *  `PtyOptions.user_started`, so a runtime on a connected machine may open its
+   *  tunnel for this spawn. Not a spawn dependency. */
+  userStarted?: boolean;
   /** The root console's Host session: spawned unfenced in Tabtivity's `host`
    *  home (`PtyOptions.host_session`). Honoured by the backend only with no
    *  project id. */
@@ -343,7 +347,7 @@ function sweepXtermElements(container: HTMLElement) {
   }
 }
 
-export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login = null, cwd, localOnly = false, sandbox = false, projectId = null, remoteHostId = null, tmuxSession = null, tmuxAttach = null, hostBoundUid = null, localRuntime = null, hostSession = false, apiKey = null, assistant = null, visible, focused, attachOnly = false, zoomable = false, persistOnUnmount = false, kind: declaredKind, scheduleTargetId, promptTargetId, relaunchSeq = 0, readerAlways = false }: Props) {
+export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login = null, cwd, localOnly = false, sandbox = false, projectId = null, remoteHostId = null, tmuxSession = null, tmuxAttach = null, hostBoundUid = null, localRuntime = null, userStarted = false, hostSession = false, apiKey = null, assistant = null, visible, focused, attachOnly = false, zoomable = false, persistOnUnmount = false, kind: declaredKind, scheduleTargetId, promptTargetId, relaunchSeq = 0, readerAlways = false }: Props) {
   // The id the pane's prompt input is registered under (scheduler, Reader).
   const inputTargetId = promptTargetId ?? scheduleTargetId;
   const viewerId = useRef(crypto.randomUUID()).current;
@@ -1923,7 +1927,7 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
         const spawned = await invoke<{ named?: boolean; interrupted?: boolean; attached?: boolean; resting?: boolean; turn?: "working" | "decision"; checkpointKey?: string; mcpStale?: boolean } | null>("pty_spawn", {
           // A pane not shown yet has no terminal: xterm's own default size, the
           // one an unfitted terminal reported here before; the first fit resizes.
-          opts: { id, cmd, args, env, cwd, cols: term?.cols ?? 80, rows: term?.rows ?? 24, local_only: localOnly, sandbox, agent: kind === "agent" || kind === "local_agent", project_id: projectId ?? null, schedule_target_id: scheduleTargetId ?? null, remote_host_id: remoteHostId ?? null, tmux_session: tmuxSession ?? null, tmux_attach: tmuxAttach ?? null, host_bound_uid: hostBoundUid ?? null, local_model: kind === "local_agent", local_runtime: localRuntime, host_session: hostSession, api_key: apiKey, assistant: JSON.parse(assistantKey) as AssistantLaunch | null, login: JSON.parse(loginKey) as LoginTarget | null },
+          opts: { id, cmd, args, env, cwd, cols: term?.cols ?? 80, rows: term?.rows ?? 24, local_only: localOnly, sandbox, agent: kind === "agent" || kind === "local_agent", project_id: projectId ?? null, schedule_target_id: scheduleTargetId ?? null, remote_host_id: remoteHostId ?? null, tmux_session: tmuxSession ?? null, tmux_attach: tmuxAttach ?? null, host_bound_uid: hostBoundUid ?? null, local_model: kind === "local_agent", local_runtime: localRuntime, ...(userStarted ? { user_started: true } : {}), host_session: hostSession, api_key: apiKey, assistant: JSON.parse(assistantKey) as AssistantLaunch | null, login: JSON.parse(loginKey) as LoginTarget | null },
           sessionName: launchName,
         });
         // The view went while `pty_spawn` was out. Its cleanup's `pty_kill` ran
@@ -2683,7 +2687,7 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
   const forwardOfServer = (server: ServerUrl) =>
     locality.kind !== "remote"
       ? null
-      : (forwardRows.find(
+      : (projectForwardRows(forwardRows).find(
           (r) =>
             r.projectId === locality.projectId &&
             r.hostId === locality.hostId &&

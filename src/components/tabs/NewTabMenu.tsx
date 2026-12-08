@@ -149,6 +149,8 @@ export function NewTabMenu({
     add: onPick,
     onClose,
     onManage: isDetachedWindow() ? null : undefined,
+    // A popout has no host for the first-forward question or the Find dialog.
+    hostRuntimes: !isDetachedWindow(),
     t,
   });
 

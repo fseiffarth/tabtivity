@@ -54,6 +54,8 @@ import { GlobalMachineMonitorDialogHost } from "../monitoring/GlobalMachineMonit
 import { BigFolderDialogHost } from "../projects/BigFolderExcludeDialog";
 import { PhoneShareDialogHost } from "../mobile/PhoneShareDialog";
 import { BoxEditorHost } from "../projects/BoxEditorDialog";
+import { RuntimeDialogsHost } from "../models/RuntimeDialogsHost";
+import { initHostRuntimes } from "../../lib/agents/hostRuntimeRefresh";
 import { BrowserDownloadHost } from "../browser/BrowserDownloadHost";
 import { ExecTrustHost } from "../common/ExecTrustHost";
 import { OpenExternalHost } from "../common/OpenExternalHost";
@@ -626,6 +628,9 @@ export function AppShell() {
   // bring a tunnel up, so its `→ connected` transition is already being watched.
   useEffect(() => {
     initRemoteAutoReconnect();
+    // Runtimes on a connected machine: refresh on a connection change, and the
+    // unattended machine connection of armed Machines entries.
+    initHostRuntimes();
     initMachineSync();
     // App-registry changes (a launched app exiting) → scoped Apps-view refresh.
     installWindowsEvents();
@@ -1500,6 +1505,9 @@ export function AppShell() {
       <PhoneShareDialogHost />
       {/* Box editor (#41): rename / member list / explicit dissolve. */}
       <BoxEditorHost />
+      {/* Runtimes on a connected machine: the first-forward question, a + menu
+          pick's refusal, the "Find models on <machine>" dialog. */}
+      <RuntimeDialogsHost />
       {/* Same reason as the alarm below: lockstep/sync can delete a file from the local
           mirror during a background pass, and the user must hear about it wherever they
           are — including when the file panel it happened in is closed (#28q). */}

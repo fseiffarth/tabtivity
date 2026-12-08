@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { RuntimeModel } from "../../types";
+import type { RemoteRuntimeHost, RuntimeLastListing, RuntimeMachine, RuntimeModel } from "../../types";
 import type { TranslationKey } from "../../lib/i18n";
 import { listLocalDrivers, type LocalDriverInfo } from "../../lib/agents/localDrivers";
 import {
   driverReasonKey,
   errorKey,
+  machineOf,
   rootExcludedEntry,
   runtimeErrorCode,
   runtimeSection,
   type RuntimeListing,
 } from "../../lib/agents/localRuntimes";
 import type { RuntimeTarget } from "../../lib/agents/localTabSpec";
-import { openModelOnRuntime } from "../../lib/agents/runtimeOpen";
+import { openModelOnRuntime, TUNNEL_DECLINED } from "../../lib/agents/runtimeOpen";
+import { tellRuntimeRefusal } from "../../lib/agents/runtimeTunnelConfirm";
+import { useRuntimeDialogsStore } from "../../stores/runtimeDialogs";
 import { TAB_ACCENT } from "../../lib/tabs/newTabItems";
 import { ROOT_SCOPE } from "../../lib/terminal/ptyId";
 import { useLocalRuntimesStore } from "../../stores/localRuntimes";
@@ -37,7 +40,11 @@ import type { AddMenuEntry, AddMenuGroup } from "./AddTabMenuList";
  * `runtimeModelMenuGroups` builds from what it is given — the runtime's name,
  * an optional second part of the title and a listing — and fetches nothing, so
  * a runtime whose listing comes from elsewhere (a remembered one) feeds it the
- * same way. `useRuntimeModelGroups` feeds it the runtimes on this computer.
+ * same way. `useRuntimeModelGroups` feeds it the runtimes on this computer
+ * (listed as the menu opens) and the runtimes on a connected machine that have
+ * listed once (`host.lastListing`, nothing dialled; the pick opens the tunnel
+ * through `readyHostRuntime`), then the "Find models on <machine>" rows
+ * (`findMachineGroup`).
  */
 
 type TFn = (key: TranslationKey, vars?: Record<string, string | number>) => string;
@@ -201,12 +208,18 @@ export function useRuntimeModelGroups(opts: {
   /** Absent: the door into the Models view opens it in this window. Null: no
    *  door (a popout, which has no Models view). */
   onManage?: ((runtimeId: string) => void) | null;
+  /** Offer the runtimes on a connected machine and the "Find models on
+   *  <machine>" rows (default true). A popout passes false: it has no host for
+   *  the first-forward question or the Find dialog. */
+  hostRuntimes?: boolean;
   t: TFn;
 }): AddMenuGroup[] {
   const { scope, active, offered, t } = opts;
   const on = active && offered;
+  const withHosts = opts.hostRuntimes !== false;
   const runtimes = useLocalRuntimesStore((s) => s.runtimes);
   const listings = useLocalRuntimesStore((s) => s.listings);
+  const hosts = useLocalRuntimesStore((s) => s.hosts);
   const rootExcluded = useSettingsStore((s) => (scope === ROOT_SCOPE ? s.settings?.root_excluded_models : undefined));
   const [agents, setAgents] = useState<Record<string, LocalDriverInfo[] | "failed">>({});
   const [opening, setOpening] = useState<string | null>(null);
@@ -230,11 +243,16 @@ export function useRuntimeModelGroups(opts: {
     setAgents({});
     setOpening(null);
     setRefused(null);
-    void useLocalRuntimesStore.getState().refresh().then(() => {
+    const store = useLocalRuntimesStore.getState();
+    void store.refresh().then(() => {
       const now = useLocalRuntimesStore.getState();
-      for (const r of now.runtimes) if (r.status === "ok") void now.listModels(r.id);
+      // A runtime on a connected machine is never dialled from here: its group
+      // is its remembered listing, and the pick is the gesture.
+      for (const r of now.runtimes) if (r.status === "ok" && !r.host) void now.listModels(r.id);
     });
-  }, [on]);
+    // The machines (registries and the pool, nothing dialled), for the Find rows.
+    if (withHosts) void store.refreshHosts();
+  }, [on, withHosts]);
 
   // The agents of one model, read when its fly-out opens (once per opening).
   const onOpenModel = useCallback((runtimeId: string, model: string) => {
@@ -255,19 +273,26 @@ export function useRuntimeModelGroups(opts: {
 
   if (!on) return [];
 
-  const sources: RuntimeGroupSource[] = runtimes.map((r) => {
+  const sources: RuntimeGroupSource[] = runtimes.flatMap((r): RuntimeGroupSource[] => {
     const name = runtimeLabel(r, t);
+    // A runtime on a connected machine: a group only once it has listed, from
+    // that listing, titled with its machine.
+    if (r.host && !(withHosts && r.host.lastListing)) return [];
     // A record that is never dialled (an unsupported kind, an invalid one)
     // reads as its problem.
-    let listing: RuntimeListing | null =
-      r.status === "ok" ? listings[r.id] ?? null : { state: "failed", error: r.problem ?? "local_runtime_invalid" };
+    let listing: RuntimeListing | null = r.host
+      ? hostListing(r.host.lastListing!)
+      : r.status === "ok"
+        ? listings[r.id] ?? null
+        : { state: "failed", error: r.problem ?? "local_runtime_invalid" };
     // The root console leaves out the models switched off there.
     if (listing?.state === "up" && rootExcluded?.length) {
       const off = new Set(rootExcluded);
       listing = { ...listing, models: listing.models.filter((m) => !off.has(rootExcludedEntry(r.id, m.id))) };
     }
-    return { id: r.id, name, kind: r.kind, listing };
+    return [{ id: r.id, name, kind: r.kind, listing, ...(r.host ? { where: r.host.label } : {}) }];
   });
+  const hostBound = new Set(runtimes.filter((r) => r.host).map((r) => r.id));
 
   const onManage =
     opts.onManage === null
@@ -281,8 +306,15 @@ export function useRuntimeModelGroups(opts: {
   const pick = (source: RuntimeGroupSource, model: RuntimeModel, d: LocalDriverInfo) => {
     if (opening) return;
     const key = runtimePickKey(source.id, model.id, d.id);
-    setOpening(key);
-    setRefused(null);
+    const remote = hostBound.has(source.id);
+    // A runtime on a connected machine may ask the first-forward question and
+    // open a tunnel before the tab: the menu closes now, and a refusal is told
+    // by the window's runtime dialogs host instead of under the row.
+    if (remote) opts.onClose();
+    else {
+      setOpening(key);
+      setRefused(null);
+    }
     openModelOnRuntime({
       scope,
       runtime: runtimeTargetOf(source, model.id),
@@ -293,21 +325,31 @@ export function useRuntimeModelGroups(opts: {
       add: opts.add,
     }).then(
       () => {
+        if (remote) return;
         if (alive.current) setOpening(null);
         opts.onClose();
       },
       (err: unknown) => {
+        const k = errorKey(err);
+        const text = k ? t(k) : runtimeErrorCode(err);
+        if (remote) {
+          // The user's own no needs no message.
+          if (runtimeErrorCode(err) !== TUNNEL_DECLINED) tellRuntimeRefusal(text);
+          return;
+        }
         if (!alive.current) return;
         setOpening(null);
-        const k = errorKey(err);
-        setRefused({ key, text: k ? t(k) : runtimeErrorCode(err) });
+        setRefused({ key, text });
       },
     );
   };
 
-  return runtimeModelMenuGroups({
+  const groups = runtimeModelMenuGroups({
     runtimes: sources,
-    agentsFor: (runtimeId, model) => agents[`${runtimeId}/${model}`] ?? null,
+    agentsFor: (runtimeId, model) => {
+      const rows = agents[`${runtimeId}/${model}`] ?? null;
+      return hostBound.has(runtimeId) ? pickableBeforeTunnel(rows) : rows;
+    },
     onOpenModel,
     onPick: pick,
     onManage,
@@ -315,4 +357,75 @@ export function useRuntimeModelGroups(opts: {
     refused,
     t,
   });
+  if (!withHosts) return groups;
+  const find = findMachineGroup({
+    hosts,
+    onFind: (host, machine) => {
+      opts.onClose();
+      useRuntimeDialogsStore.getState().openFind({ machine, label: host.label, scope });
+    },
+    onAddDialog: () => {
+      opts.onClose();
+      useModelsOverlayStore.getState().openAddRuntime();
+    },
+    t,
+  });
+  return find ? [...groups, find] : groups;
+}
+
+/** A remembered listing as a group's listing: nothing in memory is known. */
+export function hostListing(last: RuntimeLastListing): RuntimeListing {
+  return {
+    state: "up",
+    models: last.models.map((m) => ({ id: m.id, size: null, contextLength: m.contextLength ?? null })),
+    resident: null,
+    load: null,
+  };
+}
+
+/** The verdicts a runtime on a connected machine gives while its tunnel is
+ *  down: every agent unavailable for that one reason. The pick opens the
+ *  tunnel, and the launch then checks the agent against the server for real,
+ *  so those rows stay pickable; any other reason still withholds. */
+const BEFORE_TUNNEL = new Set(["local_runtime_tunnel_down", "local_runtime_host_disconnected"]);
+
+export function pickableBeforeTunnel(rows: RuntimeAgents): RuntimeAgents {
+  if (!Array.isArray(rows)) return rows;
+  return rows.map((d) => (!d.available && BEFORE_TUNNEL.has(d.reason ?? "") ? { ...d, available: true, reason: undefined } : d));
+}
+
+/** More than this many machines to search collapse into one row. */
+export const FIND_ROW_CAP = 3;
+
+/**
+ * The "Find models on <machine>" rows (U17): one per connected machine that no
+ * saved runtime names yet; past {@link FIND_ROW_CAP}, one row that opens the
+ * Add dialog. Null when there is none. Nothing is asked of a machine here: the
+ * row's click is the gesture.
+ */
+export function findMachineGroup(opts: {
+  hosts: RemoteRuntimeHost[];
+  onFind: (host: RemoteRuntimeHost, machine: RuntimeMachine) => void;
+  onAddDialog: () => void;
+  t: TFn;
+}): AddMenuGroup | null {
+  const { t } = opts;
+  const open = opts.hosts.flatMap((h) => {
+    const machine = h.connected && !h.hasRuntime ? machineOf(h) : null;
+    return machine ? [{ host: h, machine }] : [];
+  });
+  if (open.length === 0) return null;
+  const color = TAB_ACCENT["local_agent"];
+  const entries: AddMenuEntry[] =
+    open.length > FIND_ROW_CAP
+      ? [{ key: "__find_any__", label: t("localRuntime.findOnMachine.many"), dot: "⌕", color, untested: "localRuntime.findOnMachine", onPick: opts.onAddDialog }]
+      : open.map(({ host, machine }) => ({
+          key: `find:${host.source}:${host.machineId ?? `${host.projectId}/${host.hostId ?? ""}`}`,
+          label: t("localRuntime.findOnMachine.row", { machine: host.label }),
+          dot: "⌕",
+          color,
+          untested: "localRuntime.findOnMachine" as const,
+          onPick: () => opts.onFind(host, machine),
+        }));
+  return { id: "runtime:find", label: t("localRuntime.findOnMachine.group"), entries };
 }

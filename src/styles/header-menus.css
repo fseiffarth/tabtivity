@@ -541,6 +541,33 @@
   flex-direction: column;
   gap: var(--space-2);
 }
+/* A runtime on a connected machine: the Add dialog's Where / Server switches,
+   the machine's Connect, the key field, the Find dialog's model and agent rows. */
+.runtime-add-where,
+.runtime-host-connect,
+.runtime-host-key-row,
+.runtime-find-models,
+.runtime-find-agents,
+.machines-runtime-conn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.runtime-host-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+.runtime-host-offline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.runtime-find-agents > .settings-help {
+  flex-basis: 100%;
+}
 .local-model-status-dot {
   position: absolute;
   right: 1px;

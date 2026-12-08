@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import type { LocalRuntimeInfo, LocalRuntimeKind, LocalRuntimeProbe } from "../../types";
+import type { LocalRuntimeInfo, LocalRuntimeKind, LocalRuntimeProbe, RuntimeMachine } from "../../types";
 import { useT } from "../../lib/i18n";
 import {
   RUNTIME_KINDS,
@@ -15,22 +15,32 @@ import { useLocalRuntimesStore } from "../../stores/localRuntimes";
 import { Dropdown } from "../common/Dropdown";
 import { DialogShell } from "../common/PromptDialogs";
 import { UntestedTag } from "../common/UntestedTag";
+import { AddHostRuntimeForm } from "./AddHostRuntimeForm";
 
 /**
- * "Add runtime…": pick a kind, type the address, Probe it (nothing is saved),
- * then Add. The address field is pre-filled with the kind's documented default
- * only while the user has not typed one (plan decision 10): a suggestion, never
- * a rule — the user's value wins and survives a change of kind. Add does not
- * dial; Probe is a separate, optional step.
+ * "Add runtime…". First **Where**: this computer or a connected machine
+ * (`AddHostRuntimeForm`, `docs/remote_runtime_chat_plan_part3.md` §B.1).
+ *
+ * On this computer: pick a kind, type the address, Probe it (nothing is
+ * saved), then Add. The address field is pre-filled with the kind's documented
+ * default only while the user has not typed one (plan decision 10): a
+ * suggestion, never a rule — the user's value wins and survives a change of
+ * kind. Add does not dial; Probe is a separate, optional step.
+ *
+ * `machine` (the + menu's "more machines" row, a Find dialog's door) opens it
+ * on a connected machine with that machine chosen.
  */
 export function AddRuntimeDialog({
   onClose,
   onAdded,
+  machine,
 }: {
   onClose: () => void;
   onAdded: (runtime: LocalRuntimeInfo) => void;
+  machine?: RuntimeMachine;
 }) {
   const t = useT();
+  const [where, setWhere] = useState<"local" | "machine">(machine ? "machine" : "local");
   const add = useLocalRuntimesStore((s) => s.add);
   const [kind, setKind] = useState<LocalRuntimeKind>("lmstudio");
   const [address, setAddress] = useState(SUGGESTED_ADDRESS.lmstudio ?? "");
@@ -93,8 +103,39 @@ export function AddRuntimeDialog({
   const busy = probing || adding;
   const canSubmit = address.trim() !== "" && !busy;
 
+  const whereSwitch = (
+    <div className="runtime-add-where">
+      <span>{t("localRuntime.where.label")}</span>
+      <div className="seg" role="group" aria-label={t("localRuntime.where.label")}>
+        {(["local", "machine"] as const).map((w) => (
+          <button
+            key={w}
+            type="button"
+            className={where === w ? "active" : ""}
+            aria-pressed={where === w}
+            disabled={busy}
+            onClick={() => setWhere(w)}
+          >
+            {w === "local" ? t("localRuntime.where.thisComputer") : t("localRuntime.where.connected")}
+          </button>
+        ))}
+      </div>
+      {where === "machine" && <UntestedTag id="localRuntime.hostAdd" />}
+    </div>
+  );
+
+  if (where === "machine") {
+    return (
+      <DialogShell frame="project-dialog" scroll title={t("localRuntime.add.title")} onDismiss={onClose}>
+        {whereSwitch}
+        <AddHostRuntimeForm initialMachine={machine} onClose={onClose} onAdded={onAdded} />
+      </DialogShell>
+    );
+  }
+
   return (
     <DialogShell frame="project-dialog" scroll title={t("localRuntime.add.title")} onDismiss={onClose}>
+      {whereSwitch}
       <div className="project-dialog-path">
         {t("localRuntime.add.desc")} <UntestedTag id="localRuntime.add" />
       </div>
