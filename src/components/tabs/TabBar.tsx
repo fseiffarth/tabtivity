@@ -93,6 +93,7 @@ import { useExperimental } from "../../lib/experimental";
 import { closeTabWithConfirm, closeTabsWithConfirm } from "../../lib/remote/closeRemoteTab";
 import { closedTabSlotHeld, noteTabClose, useClosedTabSlot } from "../../lib/tabs/closedTabSlot";
 import { reopenClosedAgentTab, useClosedAgentTabs } from "../../stores/agents/closedAgentTabs";
+import { wakeAgentTab } from "../../stores/agents/agentTabStop";
 import { archiveTabs, canArchiveTab, useTabArchive } from "../../stores/tabArchive";
 import { TabArchiveDialog } from "./TabArchiveList";
 import { registerHostBoundTab } from "../../lib/remote/hostBound";
@@ -720,7 +721,9 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
   const runtimeGroups = useRuntimeModelGroups({
     scope,
     active: menuOpen,
-    offered: !hostPinned && runtimeModelsOffered(localModelsOnly),
+    offered: runtimeModelsOffered(localModelsOnly),
+    // A project that lives only on its host: only its host's runtimes, run there.
+    hereOffered: !hostPinned,
     cwd: launchCwd,
     add: (spec) => {
       focusGroup(groupId);
@@ -1511,6 +1514,9 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
           focusGroup(groupId);
           setEditingKey(tab.key);
         } else {
+          // A stopped agent tab the user clicked wakes as the user's start
+          // (U26), before its pane is shown (whose own wake is automatic).
+          if (tab.kind === "agent" && tab.stopped) wakeAgentTab(scope, tab.key, { byUser: true });
           setGroupActive(groupId, tab.key);
         }
         return;

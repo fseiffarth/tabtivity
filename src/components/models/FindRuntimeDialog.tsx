@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { FindRuntimeAnswer, LocalRuntimeInfo } from "../../types";
 import { useT } from "../../lib/i18n";
-import { driverReasonKey, findRemoteRuntime, VLLM_PORT } from "../../lib/agents/localRuntimes";
+import { driverReasonKey, findRemoteRuntime, NOT_INSTALLED, runtimeSection, VLLM_PORT } from "../../lib/agents/localRuntimes";
 import { listLocalDrivers, type LocalDriverInfo } from "../../lib/agents/localDrivers";
 import { openModelOnRuntime } from "../../lib/agents/runtimeOpen";
 import { confirmRuntimeTunnel, rememberTunnelConfirmed } from "../../lib/agents/runtimeTunnelConfirm";
@@ -178,6 +178,9 @@ function FoundRuntime({ info, scope, onStarted }: { info: LocalRuntimeInfo; scop
   const host = info.host;
   const models = host?.lastListing?.models ?? [];
   const label = runtimeLabel(info, t);
+  // An agent not installed here is not offered (U20); one blocked for another
+  // reason stays, greyed with its reason.
+  const offered = Array.isArray(agents) ? agents.filter((d) => d.reason !== NOT_INSTALLED) : [];
 
   const pickModel = (id: string) => {
     setModel(id);
@@ -241,8 +244,21 @@ function FoundRuntime({ info, scope, onStarted }: { info: LocalRuntimeInfo; scop
           <p className="settings-help">{t("localRuntime.openWithTitle", { model })}</p>
           {agents === null && <p className="settings-help">{t("localRuntime.open.checking")}</p>}
           {agents === "failed" && <p className="settings-help">{t("localRuntime.open.listFailed")}</p>}
+          {Array.isArray(agents) && offered.length === 0 && (
+            <button
+              type="button"
+              className="settings-btn"
+              data-no-agents=""
+              onClick={() => {
+                onStarted();
+                useModelsOverlayStore.getState().openOverlay(runtimeSection(info.id));
+              }}
+            >
+              {t("localRuntime.newTab.noAgents", { runtime: label })}
+            </button>
+          )}
           {Array.isArray(agents) &&
-            agents.map((d) => {
+            offered.map((d) => {
               const why = d.available ? null : driverReasonKey(d.reason ?? "");
               return (
                 <button

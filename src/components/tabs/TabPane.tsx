@@ -292,6 +292,7 @@ function TabPaneImpl({
       // The spawn inputs, mapped once (`tabTerminalSpawn`): the pane layer
       // reads the same identity to tell when a sleeping tab must wake.
       const spawn = tabTerminalSpawn(tab, scope, { terminalCwd, sandbox, tmuxSession, hostPinned, attachOnly });
+      const gateRuntime = tab.localRuntime ?? spawn.hostRuntime?.runtimeId ?? null;
       const terminal = (
         <TerminalView
           {...spawn}
@@ -303,9 +304,10 @@ function TabPaneImpl({
       );
       return (
         <PaneTabContext.Provider value={{ scope, tab }}>
-        {/* A local-model tab on a saved runtime besides Ollama spawns only while that runtime is still saved. */}
-        {tab.localRuntime && !attachOnly ? (
-          <RuntimeGate runtimeId={tab.localRuntime}>{terminal}</RuntimeGate>
+        {/* A local-model tab on a saved runtime besides Ollama, or an agent tab
+            on its machine's own server, spawns only while that runtime is still saved. */}
+        {gateRuntime && !attachOnly ? (
+          <RuntimeGate runtimeId={gateRuntime}>{terminal}</RuntimeGate>
         ) : (
           terminal
         )}

@@ -306,7 +306,7 @@ function openMenu(props: { localModelsOnly?: boolean } = {}) {
   return { onPick, onClose };
 }
 
-const GROUP = en("localRuntime.newTab.groupWhere", { runtime: "vLLM on Lab box", where: "Lab box" });
+const GROUP = en("localRuntime.newTab.groupModelsWhere", { runtime: "vLLM on Lab box", where: "Lab box" });
 const LISTED = { models: [{ id: "qwen-big" }], at: 1 };
 
 describe("the + menu and a runtime on a connected machine", () => {

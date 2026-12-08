@@ -113,6 +113,20 @@ export function setRuntimeListenerUid(id: string, uid: number | null): Promise<v
   return invoke<void>("set_runtime_listener_uid", { id, uid });
 }
 
+/** A saved runtime on one of a project's hosts (`host_spawn::HostRuntimeMatch`). */
+export interface ProjectHostRuntime {
+  runtimeId: string;
+  /** `primary` or a worker id. */
+  hostId: string;
+}
+
+/** The saved runtimes whose machine is one of `projectId`'s hosts: a tab there
+ *  can run on the runtime's own server (part 2, step 2c). Empty for a local or
+ *  VM project. Dials nothing. */
+export function runtimeHostsForProject(projectId: string): Promise<ProjectHostRuntime[]> {
+  return invoke<ProjectHostRuntime[]>("runtime_hosts_for_project", { projectId });
+}
+
 /** A runtime this window may open a tab on through a tunnel. */
 export function isHostBound(runtime: Pick<LocalRuntimeInfo, "host"> | undefined | null): boolean {
   return !!runtime?.host;
@@ -321,6 +335,10 @@ const KNOWN_ERROR_CODES = new Set([
   "local_runtime_remote_no_process",
   "local_runtime_tunnel_declined",
   "local_runtime_host_state",
+  "local_runtime_unsupported_os",
+  "local_runtime_owner_unknown",
+  "local_runtime_not_answering",
+  "local_runtime_key_not_delivered",
   "not_running",
 ]);
 
@@ -394,6 +412,11 @@ export function whyKey(code: string): TranslationKey | null {
 /** The reason codes of a driver row that is not offered on a runtime
  *  (`LocalDriverInfo.reason`); a runtime's own error and unsupported codes are
  *  worded by `errorKey` and `whyKey`. */
+/** `list_local_drivers`' reason for an agent not installed on this computer:
+ *  the + menu and the Find dialog leave such an agent out (U20); the Models
+ *  view's "Open with" still shows it. */
+export const NOT_INSTALLED = "not_installed";
+
 const KNOWN_DRIVER_WHY = new Set([
   "not_offered_on_runtime",
   "not_wired_yet",

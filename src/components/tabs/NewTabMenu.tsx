@@ -144,7 +144,9 @@ export function NewTabMenu({
   const runtimeGroups = useRuntimeModelGroups({
     scope,
     active: true,
-    offered: !hostPinned && runtimeModelsOffered(localModelsOnly),
+    offered: runtimeModelsOffered(localModelsOnly),
+    // A project that lives only on its host: only its host's runtimes, run there.
+    hereOffered: !hostPinned,
     cwd: projectCwd,
     add: onPick,
     onClose,

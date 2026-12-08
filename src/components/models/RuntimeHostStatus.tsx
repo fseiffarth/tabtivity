@@ -25,14 +25,25 @@ export function hostStateSentence(host: RuntimeHostInfo, t: TFn): string {
   });
 }
 
-/** The `remote_runtime_hosts` row of a runtime's machine. A project host is
- *  matched by its label: `HostInfo.source` carries no project id. */
+/** The machine of a runtime as its Connect… action needs it, by ids: a
+ *  Machines entry's row from `remote_runtime_hosts` (for whether it is
+ *  connected), a project host built from `HostInfo.source`'s own ids. */
 export function hostRowOf(host: RuntimeHostInfo, rows: RemoteRuntimeHost[]): RemoteRuntimeHost | undefined {
-  if (host.source.kind === "global_machine") {
-    const id = host.source.id;
-    return rows.find((r) => r.source === "machine" && r.machineId === id);
+  const source = host.source;
+  if (source.kind === "global_machine") {
+    return rows.find((r) => r.source === "machine" && r.machineId === source.id);
   }
-  return rows.find((r) => r.source === "project" && r.label === host.label);
+  const row = rows.find((r) => r.source === "project" && r.projectId === source.projectId && (r.hostId ?? "primary") === source.hostId);
+  return (
+    row ?? {
+      source: "project",
+      projectId: source.projectId,
+      hostId: source.hostId,
+      label: host.label,
+      connected: host.state !== "host_disconnected",
+      hasRuntime: true,
+    }
+  );
 }
 
 /**

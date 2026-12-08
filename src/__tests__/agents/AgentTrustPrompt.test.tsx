@@ -162,6 +162,7 @@ describe("auto-typed initial input vs. Claude's trust dialog", () => {
       sandbox: false,
       localOnly: false,
       remoteHost: null,
+      hostModel: null,
     });
     // Neither the rename text nor — the fatal half — the Enter that would have
     // confirmed `No, exit`.
@@ -224,6 +225,7 @@ describe("auto-typed initial input vs. Claude's trust dialog", () => {
       sandbox: false,
       localOnly: false,
       remoteHost: null,
+      hostModel: null,
     });
     expect(writes()).toHaveLength(0);
   });
