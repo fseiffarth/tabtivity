@@ -48,6 +48,14 @@ pub const LISTENER_REFUSED: &str = "local_runtime_listener_refused";
 /// broken framing, not UTF-8.
 pub const BAD_RESPONSE: &str = "local_runtime_bad_response";
 
+/// A runtime on a connected machine has no forward open (or this system cannot
+/// forward): nothing was dialled, and nothing ever falls back to an address.
+pub const TUNNEL_DOWN: &str = "local_runtime_tunnel_down";
+
+/// A runtime on a connected machine answered its listing with 401: it wants a
+/// key, or another one.
+pub const NEEDS_KEY: &str = "local_runtime_needs_key";
+
 /// Open a connection to a resolved `host:port` within `timeout`. Every failure,
 /// resolution included, is [`NOT_RUNNING`].
 pub fn connect(addr: &str, timeout: Duration) -> Result<TcpStream, String> {
@@ -58,14 +66,17 @@ pub fn connect(addr: &str, timeout: Duration) -> Result<TcpStream, String> {
         .ok_or_else(|| NOT_RUNNING.to_string())
 }
 
-/// Write one HTTP/1.0 request. Bodies are always JSON.
-fn write_request(stream: &mut TcpStream, addr: &str, method: &str, path: &str, json_body: Option<&str>) -> Result<(), String> {
+/// Write one HTTP/1.0 request. Bodies are always JSON. A connection to a
+/// runtime on a connected machine adds its key as `Authorization: Bearer`
+/// ([`Wire::auth_header`]); no other connection ever carries one.
+fn write_request(stream: &mut impl Wire, addr: &str, method: &str, path: &str, json_body: Option<&str>) -> Result<(), String> {
+    let auth = stream.auth_header();
     let req = match json_body {
         Some(body) => format!(
-            "{method} {path} HTTP/1.0\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            "{method} {path} HTTP/1.0\r\nHost: {addr}\r\n{auth}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         ),
-        None => format!("{method} {path} HTTP/1.0\r\nHost: {addr}\r\n\r\n"),
+        None => format!("{method} {path} HTTP/1.0\r\nHost: {addr}\r\n{auth}\r\n"),
     };
     stream.write_all(req.as_bytes()).map_err(|e| format!("write: {e}"))
 }
@@ -80,7 +91,7 @@ pub(crate) fn send_raw(stream: &mut TcpStream, addr: &str, method: &str, path: &
 }
 
 /// Write the request and read at most `cap` bytes of answer.
-fn send_bounded(stream: &mut TcpStream, addr: &str, method: &str, path: &str, json_body: Option<&str>, cap: usize) -> Result<Vec<u8>, String> {
+fn send_bounded(stream: &mut (impl Wire + Read), addr: &str, method: &str, path: &str, json_body: Option<&str>, cap: usize) -> Result<Vec<u8>, String> {
     write_request(stream, addr, method, path, json_body)?;
     let mut raw = Vec::new();
     stream.take(cap as u64 + 1).read_to_end(&mut raw).map_err(|e| format!("read: {e}"))?;
@@ -93,11 +104,25 @@ fn send_bounded(stream: &mut TcpStream, addr: &str, method: &str, path: &str, js
 /// Who a request goes to: the dialled `host:port`, the uid the user named as
 /// running the server (`listener_uid`), and the processes this app started
 /// itself, whose listener passes the owner gate's namespace test.
+///
+/// `tunnel` is `Some` only for a runtime on a connected machine: its bytes go
+/// to the forward's socket, never to `addr` (which is then only the `Host:`
+/// line, the machine's own loopback address), and carry its key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
     pub addr: String,
     pub listener_uid: Option<u32>,
     pub trusted_pids: Vec<u32>,
+    pub tunnel: Option<Tunnel>,
+}
+
+/// Where a runtime on a connected machine is reached: the forward's local
+/// socket while one is open (`None`: every request answers [`TUNNEL_DOWN`]
+/// before anything is dialled), and the runtime whose key is sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tunnel {
+    pub runtime_id: String,
+    pub socket: Option<std::path::PathBuf>,
 }
 
 /// One answer: its status code and its body (chunked framing removed).
@@ -121,7 +146,7 @@ pub fn request(target: &Target, method: &str, path: &str, json_body: Option<&str
     if let Some(answer) = test_http::answer(&target.addr, method, path, json_body) {
         return answer;
     }
-    let mut stream = connect(&target.addr, CONNECT_TIMEOUT)?;
+    let mut stream = dial(target)?;
     owner_gate(target)?;
     stream.set_read_timeout(Some(read_timeout)).map_err(|e| format!("set timeout: {e}"))?;
     let raw = send_bounded(&mut stream, &target.addr, method, path, json_body, MAX_RESPONSE_BYTES)?;
@@ -175,7 +200,7 @@ pub fn open_lines(target: &Target, path: &str, idle: Duration) -> Result<Lines, 
         return Ok(Lines { reader: Box::new(std::io::Cursor::new(response.body.into_bytes())) });
     }
     use std::io::BufRead;
-    let mut stream = connect(&target.addr, CONNECT_TIMEOUT)?;
+    let mut stream = dial(target)?;
     owner_gate(target)?;
     stream.set_read_timeout(Some(idle)).map_err(|e| format!("set timeout: {e}"))?;
     write_request(&mut stream, &target.addr, "GET", path, None)?;
@@ -274,8 +299,13 @@ impl<R: std::io::BufRead> std::io::Read for Chunked<R> {
     }
 }
 
-/// The owner gate for `target`, its refusal worded for any runtime.
+/// The owner gate for `target`, its refusal worded for any runtime. A tunnel
+/// target has none here: the forward's socket is handed out only while its
+/// forward is alive, after the owner check on the machine (`tunnel.rs`).
 pub fn owner_gate(target: &Target) -> Result<(), String> {
+    if target.tunnel.is_some() {
+        return Ok(());
+    }
     crate::services::ollama_client::owner_gate_for(&target.addr, target.listener_uid, &target.trusted_pids)
         .map_err(|refusal| format!("{LISTENER_REFUSED}: {}", refusal.describe(&target.addr)))
 }
@@ -323,6 +353,116 @@ fn dechunk(mut rest: &[u8]) -> Option<Vec<u8>> {
         out.extend_from_slice(&rest[..size]);
         rest = &rest[size + 2..];
     }
+}
+
+// ── The dial: TCP, or a connected machine's forward ─────────────────────────
+
+/// A stream a request is written to: what it may add to the request head.
+pub(crate) trait Wire: Write {
+    /// An `Authorization: Bearer …\r\n` line, or nothing. Only a
+    /// [`Conn`] to a runtime on a connected machine has one.
+    fn auth_header(&self) -> String {
+        String::new()
+    }
+}
+
+impl Wire for TcpStream {}
+
+/// One open connection of [`request`] or [`open_lines`]: TCP, or (Unix only)
+/// the local socket of a connected machine's forward, which carries the key.
+pub struct Conn {
+    io: Io,
+    /// The runtime whose key goes into the request head; set only by
+    /// [`dial`] for a [`Tunnel`] target. The key itself is read per request
+    /// and never held here.
+    key_of: Option<String>,
+}
+
+enum Io {
+    Tcp(TcpStream),
+    #[cfg(unix)]
+    Unix(std::os::unix::net::UnixStream),
+}
+
+impl Conn {
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
+        match &self.io {
+            Io::Tcp(s) => s.set_read_timeout(timeout),
+            #[cfg(unix)]
+            Io::Unix(s) => s.set_read_timeout(timeout),
+        }
+    }
+}
+
+impl Read for Conn {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match &mut self.io {
+            Io::Tcp(s) => s.read(buf),
+            #[cfg(unix)]
+            Io::Unix(s) => s.read(buf),
+        }
+    }
+}
+
+impl Write for Conn {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match &mut self.io {
+            Io::Tcp(s) => s.write(buf),
+            #[cfg(unix)]
+            Io::Unix(s) => s.write(buf),
+        }
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        match &mut self.io {
+            Io::Tcp(s) => s.flush(),
+            #[cfg(unix)]
+            Io::Unix(s) => s.flush(),
+        }
+    }
+}
+
+impl Wire for Conn {
+    /// The runtime's key from the keychain, read now (a blocking, bounded
+    /// read: callers are `*_blocking` bodies, never async workers). No key
+    /// saved: no line, and the server's 401 says [`NEEDS_KEY`].
+    fn auth_header(&self) -> String {
+        self.key_of
+            .as_deref()
+            .and_then(super::runtime_key::get)
+            .map(|key| format!("Authorization: Bearer {key}\r\n"))
+            .unwrap_or_default()
+    }
+}
+
+/// Open the connection for `target`: TCP to `addr` within [`CONNECT_TIMEOUT`]
+/// ([`connect`]'s [`NOT_RUNNING`]), or for a [`Tunnel`] its forward's socket.
+/// A tunnel with no socket, a socket that does not accept, and any tunnel on a
+/// system without Unix sockets are [`TUNNEL_DOWN`]: nothing is dialled then,
+/// and there is no fallback to `addr`.
+pub fn dial(target: &Target) -> Result<Conn, String> {
+    let Some(tunnel) = &target.tunnel else {
+        return Ok(Conn { io: Io::Tcp(connect(&target.addr, CONNECT_TIMEOUT)?), key_of: None });
+    };
+    let Some(socket) = tunnel.socket.as_deref() else {
+        return Err(format!("{TUNNEL_DOWN}: no forward to the machine is open"));
+    };
+    #[cfg(unix)]
+    {
+        let stream = std::os::unix::net::UnixStream::connect(socket).map_err(|_| format!("{TUNNEL_DOWN}: the forward does not accept"))?;
+        Ok(Conn { io: Io::Unix(stream), key_of: Some(tunnel.runtime_id.clone()) })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = socket;
+        Err(format!("{TUNNEL_DOWN}: this system cannot forward to a machine"))
+    }
+}
+
+/// One `GET`-style exchange over a connection a test dialled itself (no owner
+/// gate): the raw answer.
+#[cfg(test)]
+pub(crate) fn send_for_test(conn: &mut Conn, addr: &str, method: &str, path: &str) -> Result<Vec<u8>, String> {
+    send_bounded(conn, addr, method, path, None, MAX_RESPONSE_BYTES)
 }
 
 /// A stand-in for [`request`] inside a test: while a handler is set on the
@@ -444,7 +584,7 @@ mod tests {
     #[test]
     fn a_real_event_stream_is_read_line_by_line() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let target = Target { addr: listener.local_addr().unwrap().to_string(), listener_uid: None, trusted_pids: Vec::new() };
+        let target = Target { addr: listener.local_addr().unwrap().to_string(), listener_uid: None, trusted_pids: Vec::new(), tunnel: None };
         let serve = |answer: &'static [u8], hold: bool| {
             let listener = listener.try_clone().unwrap();
             std::thread::spawn(move || {

@@ -63,6 +63,42 @@ pub const START_FAILED: &str = "local_runtime_start_failed";
 pub const START_TIMEOUT: &str = "local_runtime_start_timeout";
 /// The stop command failed; the runtime stays recorded so the exit retries.
 pub const STOP_FAILED: &str = "local_runtime_stop_failed";
+/// A runtime on a connected machine is never started, installed, updated or
+/// asked for its version from here (`docs/remote_runtime_chat_plan.md`
+/// decision 13).
+pub const REMOTE_NO_PROCESS: &str = "local_runtime_remote_no_process";
+
+/// Refuse process control of a runtime on a connected machine
+/// ([`REMOTE_NO_PROCESS`]); a runtime on this computer passes.
+pub fn refuse_host_bound(record: &RuntimeRecord) -> Result<(), String> {
+    match record.host {
+        Some(_) => Err(format!("{REMOTE_NO_PROCESS}: the runtime runs on another machine; it is started and installed there")),
+        None => Ok(()),
+    }
+}
+
+/// Install the program of `record`'s kind ([`super::install::run`]), refused
+/// for a runtime on a connected machine. The caller holds the [`Busy`] claim.
+pub fn install(record: &RuntimeRecord, emit: &dyn Fn(&str)) -> Result<Answer<()>, String> {
+    refuse_host_bound(record)?;
+    super::install::run(record.kind, emit)
+}
+
+/// Update the program of `record`'s kind ([`super::install::update`]),
+/// refused for a runtime on a connected machine. The caller holds the
+/// [`Busy`] claim.
+pub fn update(record: &RuntimeRecord, emit: &dyn Fn(&str)) -> Result<Answer<()>, String> {
+    refuse_host_bound(record)?;
+    super::install::update(record.kind, emit)
+}
+
+/// The version of the program this app installed for `record`'s kind
+/// ([`super::version::installed_version`]), refused for a runtime on a
+/// connected machine.
+pub fn installed_version(record: &RuntimeRecord) -> Result<Answer<String>, String> {
+    refuse_host_bound(record)?;
+    super::version::installed_version(record.kind)
+}
 
 /// How long a start waits for the runtime to answer.
 const READY_WAIT: Duration = Duration::from_secs(30);
@@ -526,6 +562,7 @@ fn listening(addr: &str) -> bool {
 /// [`WHY_ALREADY_RUNNING`]). The runtime is recorded as owned before the wait,
 /// so one that is slow to come up is still stopped by the quit.
 pub fn start(record: &RuntimeRecord) -> Result<Answer<()>, String> {
+    refuse_host_bound(record)?;
     if let Err(why) = plan_check(record) {
         return Ok(Answer::unsupported(why));
     }
