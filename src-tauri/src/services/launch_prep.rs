@@ -1149,6 +1149,12 @@ pub async fn prepare(
     // the saved record — the vibe home here, OpenCode's provider below in
     // place of the loaded-Ollama-models one. Reads settings and asks the
     // runtime, hence off the async runtime. Absent: nothing changes.
+    // A tab the user started on a runtime on a connected machine opens its
+    // tunnel first, owned by the tab's PTY id (the PTY teardown's
+    // `port_forward::close_for_tab` releases it). Only with `user_started` and
+    // the window's pool: a restored tab, the phone's sidecar and every
+    // backend-built spawn open nothing (plan decision 4).
+    crate::services::local_runtime::tunnel::open_for_spawn(&opts.id, opts.local_runtime.as_deref(), opts.user_started, pool).await;
     let runtime_spawn = if opts.local_runtime.is_some() {
         let spawning = opts.clone();
         let (spawned, plan) = app_core::rt::try_blocking("Local runtime", move || {
@@ -2409,7 +2415,7 @@ mod tests {
             id: "p:t".into(), cmd: cmd.into(), args: args.iter().map(|a| a.to_string()).collect(),
             env: HashMap::new(), cwd: "/p".into(), cols: 80, rows: 24, local_only: false, sandbox: false,
             agent: true, project_id: None, remote_host_id: None, tmux_session: None, tmux_attach: None,
-            host_bound_uid: None, local_model: false, local_runtime: None, schedule_target_id: None, host_session: false, api_key: None,
+            host_bound_uid: None, user_started: false, local_model: false, local_runtime: None, schedule_target_id: None, host_session: false, api_key: None,
             mux_wrapped: false,
             mcp_mark: None,
         };
@@ -2452,7 +2458,7 @@ mod tests {
             assistant: None,
             id: tab.into(), cmd: "claude".into(), args: Vec::new(), env: HashMap::new(), cwd: "/p".into(),
             cols: 80, rows: 24, local_only: false, sandbox: false, agent: true, project_id: None,
-            remote_host_id: None, tmux_session: None, tmux_attach: None, host_bound_uid: None,
+            remote_host_id: None, tmux_session: None, tmux_attach: None, host_bound_uid: None, user_started: false,
             local_model: false, local_runtime: None, schedule_target_id: None, host_session: false, api_key: None,
             mux_wrapped: false,
             mcp_mark: None,
@@ -3055,7 +3061,7 @@ mod tests {
             remote_host_id: None,
             tmux_session: Some("slug-assistant--agent-1".into()),
             tmux_attach: None,
-            host_bound_uid: Some("h".into()),
+            host_bound_uid: Some("h".into()), user_started: false,
             local_model: false,
             local_runtime: None,
             schedule_target_id: Some("sched".into()),

@@ -252,6 +252,40 @@ methods of the three adapters, `http_local::open_lines`):
   `modelscope` (never a file the user pointed it at). LM Studio has none. The
   listing carries the answer (`ModelList.removable`).
 
+## Runtimes on a connected machine (rules)
+
+`local_runtime::{host_bound, tunnel, remote_owner}`; plan
+`docs/remote_runtime_chat_plan.md`.
+
+- **States** (`HostState`): `unsupported_os` (Windows); `host_disconnected` (no
+  live pooled connection to the machine, or the forward's master is dead);
+  `tunnel_down` (connected, no forward); `listener_refused` (another account
+  holds the port: `HostInfo.note` names it), `owner_unknown`, `not_answering`
+  (nobody listens, or the last listing failed); `needs_key` (the last listing
+  answered 401); `ok`. Status reads the registry row, the socket file and
+  `ssh -O check`, and spawns nothing else.
+- **Who may open a tunnel**: Add, Find models, Connect tunnel / Probe
+  (`runtime:<id>` owns it) and a tab start with `PtyOptions.user_started` in
+  the desktop window (its PTY id owns it). Never launch, a restored tab, a
+  menu opening, a poll, the phone, `probe_local_runtime` or
+  `list_runtime_models`. Opening never dials or prompts: it needs the pool's
+  live connection to the record's own machine.
+- **Owner check first**: every open runs `remote_owner` on the record's port
+  (its named uid accepted). Nobody listening opens nothing; a refusal also
+  cancels the runtime's existing forward. "Find models" checks port 8000 only,
+  before any HTTP, and saves a record only for an accepted owner.
+- **What reopens**: only a runtime whose tunnel was opened in this app session
+  and still has an owner, when a pooled connection to its machine comes up
+  (`tunnel::reopen_after_connect`, spawned from `remote::hold_connection`),
+  the owner check first. Disconnect, removal and the last owner's end (tab
+  teardown, `port_forward::close_for_tab`) take it off that list; it starts
+  empty at launch.
+- **Last listing**: `<state_dir>/runtime-listings.json`, bounded (128 models,
+  valid ids, 32 runtimes), written after a successful listing, removed with
+  the record. The + menu reads it; nothing is dialled to show it.
+- Removing the last runtime naming a Machines entry ends that machine's
+  connection (a machine connection exists only to carry these tunnels).
+
 # Phase 0 measurements
 
 Run: 2026-12-03. Plan: `docs/local_runtimes_plan.md`, Steps -> Phase 0. No application code was written. Everything here was observed on one machine unless it says "from docs, not observed" or "not measured". `<scratch>` stands for the scratch folder `tmp/local-runtimes-phase0/`, `<home>` for the user's home.

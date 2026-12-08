@@ -921,6 +921,12 @@ async fn hold_connection(
     if let Some(prev) = replaced {
         teardown_pooled(prev, None).await;
     }
+    // The machine's connection is (back) up: a runtime tunnel this app session
+    // opened on it comes back, after the owner check (U14). Spawned, so the
+    // connect returns as fast as before; a no-op when no runtime of this
+    // session names the machine.
+    let target_key = crate::services::ssh_common::target_key(spec.user.as_deref(), &spec.host, spec.port);
+    app_core::rt::spawn(crate::services::local_runtime::tunnel::reopen_after_connect(pool.clone(), target_key));
     Ok(())
 }
 

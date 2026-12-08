@@ -8,11 +8,11 @@
 //!   key at every read ([`resolve_host_in`], pure). Anything else makes the
 //!   record invalid ([`UNKNOWN_HOST`]) and it is never used.
 //! * There is no local address to dial: requests go to the forward's local
-//!   socket ([`host_target`], none until the tunnel exists) and never fall back
+//!   socket ([`host_target`], none while the tunnel is down) and never fall back
 //!   to an address. Its `base` is a placeholder no request can reach
 //!   ([`no_local_address`]).
-//! * Its state is one of [`HostState`]'s codes; [`host_state`] is the seam the
-//!   tunnel fills in.
+//! * Its state is one of [`HostState`]'s codes, read by [`host_state`] from
+//!   the tunnel (`super::tunnel`).
 //!
 //! AppHandle-free and unit-testable.
 
@@ -115,6 +115,13 @@ pub struct HostInfo {
     /// here.
     pub has_key: bool,
     pub source: HostSource,
+    /// With `listener_refused`: whose listener the owner check found.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<super::host_note::HostRefusalNote>,
+    /// What the runtime listed last ([`super::tunnel::last_listing`]): the
+    /// + menu shows it with nothing dialled.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_listing: Option<super::tunnel::LastListing>,
 }
 
 /// The configured machines a record may name: `projects.json` and
@@ -269,23 +276,19 @@ pub fn validate_host_record(record: &LocalRuntimeHostSetting, machines: &Machine
     })
 }
 
-// ── Seams the tunnel (step 1d, `tunnel.rs`) fills in ────────────────────────
+// ── The tunnel's answers (step 1d, `tunnel.rs`) ─────────────────────────────
 
-/// SEAM, step 1d: the forward's local socket of the host-bound runtime `id`
-/// while its forward is alive (the registry row exists and its master
-/// answers). Until the tunnel exists there is none, so every request of a
-/// host-bound runtime answers `local_runtime_tunnel_down` before dialling.
-pub fn host_target(_id: &str) -> Option<std::path::PathBuf> {
-    None
+/// The forward's local socket of the host-bound runtime `id` while its
+/// forward is alive: the registry row exists, its socket file is a socket and
+/// its master answers and is the one that made it ([`super::tunnel::host_target`]).
+/// Otherwise none, and every request of the runtime answers
+/// `local_runtime_tunnel_down` before dialling. Blocking (`ssh -O check`).
+pub fn host_target(id: &str) -> Option<std::path::PathBuf> {
+    super::tunnel::host_target(id)
 }
 
-/// SEAM, step 1d: the state of the host-bound runtime `id`. Until the tunnel
-/// exists: `unsupported_os` where this desktop cannot forward (Windows),
-/// else `tunnel_down`.
-pub fn host_state(_id: &str) -> HostState {
-    if cfg!(windows) {
-        HostState::UnsupportedOs
-    } else {
-        HostState::TunnelDown
-    }
+/// The state of the host-bound runtime `id` ([`super::tunnel::status`]).
+/// Blocking (`ssh -O check`).
+pub fn host_state(id: &str) -> HostState {
+    super::tunnel::status(id)
 }

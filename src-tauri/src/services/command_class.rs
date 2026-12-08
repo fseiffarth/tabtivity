@@ -983,6 +983,18 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("worker_outputs_preview", Core),
     ("worker_pull_outputs", Core),
     ("worker_sync_now", Core),
+    // commands/remote_runtime.rs — a model server on a connected machine
+    // (docs/remote_runtime_chat_plan.md decision 14): each opens or closes a
+    // tunnel onto the desktop's own socket, connects nothing, or touches the
+    // runtime's key; the phone and a server's browser never do.
+    ("add_remote_runtime", Off(OffReason::DaemonLoopback)),
+    ("clear_runtime_key", Off(OffReason::DaemonLoopback)),
+    ("close_runtime_tunnel", Off(OffReason::DaemonLoopback)),
+    ("find_remote_runtime", Off(OffReason::DaemonLoopback)),
+    ("open_runtime_tunnel", Off(OffReason::DaemonLoopback)),
+    ("remote_runtime_hosts", Off(OffReason::DaemonLoopback)),
+    ("set_runtime_key", Off(OffReason::DaemonLoopback)),
+    ("set_runtime_listener_uid", Off(OffReason::DaemonLoopback)),
     // commands/root_mcp.rs
     ("git_push_mcp_clear", Core),
     ("git_push_mcp_decide", Core),
