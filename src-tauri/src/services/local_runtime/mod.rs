@@ -39,6 +39,7 @@ pub mod openai_compat;
 pub mod process;
 pub mod remote_owner;
 pub mod runtime_key;
+pub mod tunnel;
 pub mod version;
 
 pub use host_bound::{HostBinding, HostInfo, HostSource, HostState, Machines, UNKNOWN_HOST};
@@ -752,8 +753,9 @@ pub fn list_in(settings: &crate::schema::Settings) -> Vec<RuntimeInfo> {
 
 /// [`list_in`] with the configured machines from `machines` (asked only for a
 /// host-bound entry). A usable host-bound runtime carries its [`HostInfo`]:
-/// the machine's label, its state ([`host_bound::host_state`]) and whether a
-/// key is saved ([`runtime_key::has`]), never the key.
+/// the machine's label, its state ([`host_bound::host_state`]), whether a
+/// key is saved ([`runtime_key::has`], never the key), the refusal note and
+/// the last listing.
 pub fn list_with(settings: &crate::schema::Settings, machines: &dyn Fn() -> Machines) -> Vec<RuntimeInfo> {
     let entries = settings.local_runtimes.as_deref().unwrap_or_default();
     let remote_ok = allow_remote(settings);
@@ -817,12 +819,17 @@ pub fn list_with(settings: &crate::schema::Settings, machines: &dyn Fn() -> Mach
 fn host_info_row(id: &str, record: &LocalRuntimeHostSetting, judged: Result<RuntimeRecord, (EntryStatus, String)>) -> RuntimeInfo {
     match judged {
         Ok(ok) => {
-            let host = ok.host.as_ref().map(|binding| HostInfo {
-                label: binding.machine_label(),
-                remote_port: binding.remote_port,
-                state: host_bound::host_state(&ok.id),
-                has_key: runtime_key::has(&ok.id),
-                source: binding.source.clone(),
+            let host = ok.host.as_ref().map(|binding| {
+                let state = host_bound::host_state(&ok.id);
+                HostInfo {
+                    label: binding.machine_label(),
+                    remote_port: binding.remote_port,
+                    state,
+                    has_key: runtime_key::has(&ok.id),
+                    source: binding.source.clone(),
+                    note: tunnel::note_for(&ok.id, state),
+                    last_listing: tunnel::last_listing(&ok.id),
+                }
             });
             RuntimeInfo {
                 kind: ok.kind.as_str().to_string(),

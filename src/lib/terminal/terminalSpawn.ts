@@ -48,6 +48,14 @@ export interface TerminalSpawnInputs {
   zoomable?: boolean;
   /** The saved runtime other than Ollama a local-model tab runs on (`TabEntry.localRuntime`). */
   localRuntime?: string | null;
+  /**
+   * The user started this tab by hand (the new-tab funnel, a restore the user
+   * clicked): sent as `PtyOptions.user_started`, the one spawn of a runtime on
+   * a connected machine that may open its tunnel. Absent is no — a tab
+   * restored at launch opens nothing. Not part of {@link terminalSpawnKey}: it
+   * says why a spawn happens, not what it runs.
+   */
+  userStarted?: boolean;
 }
 
 /**

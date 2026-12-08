@@ -1073,10 +1073,14 @@ pub fn close_id(id: &str) -> bool {
     close_id_via(&REGISTRY, &SshMux, id)
 }
 
-/// The tab (PTY id) is gone: its forwards no other tab uses end. The registry
+/// The tab (PTY id) is gone: its forwards no other tab uses end, a runtime's
+/// tunnel included (the tab is that forward's owner by its PTY id). The registry
 /// is updated at once; the `ssh -O cancel` runs on a thread of its own, since
 /// this is called from PTY teardown and the reader task.
 pub fn close_for_tab(owner: &str) {
+    // The tab wants no runtime tunnel either: a reconnect must not bring one
+    // back for it (`local_runtime::tunnel`, U14).
+    crate::services::local_runtime::tunnel::owner_gone(owner);
     let taken = REGISTRY.lock_ok().release_owner(owner);
     if taken.is_empty() {
         return;

@@ -100,3 +100,91 @@ plan text or that two steps must agree on.
   `local_runtime::process` quit tests (a freed port taken by another test) and
   `mobile_control::host::tests::every_project_type_says_its_host_folder_and_create_verdict`
   (a random id that happens to contain `t-vm`).
+
+## Wave 2 — I5
+
+Branch `rrc/i5-tunnel`, one commit (see `git log`). Step 1d's `tunnel.rs`
+half, step 1g, the `user_started` hook. Not run live.
+
+### As built: what wave 3 and the host-tab step call
+
+- **`services::local_runtime::tunnel`** (AppHandle-free; `Env` seam, `Session`
+  per test): `open(record, owner, Option<&LiveTarget>) -> Result<HostState,
+  String>` (blocking; `ok` = tunnel up; `Err` = ssh refused the forward or the
+  record is not host-bound); `open_accepted(record, owner, &live, ip)` (after
+  the caller's own owner check); `status(id)`, `host_target(id)` (both behind
+  `host_bound::host_state` / `host_target`); `note_listing(id, &Result<(),
+  String>)`, `after_listing(record, &listed, routes)`; `owner_gone(owner)`
+  (called by `port_forward::close_for_tab`); `close(id)`; `on_removed(id)`;
+  `reopen_for_target(&live, target_key)`, `reopen_after_connect(pool, key)`
+  (spawned at the end of `remote::hold_connection`, so every pooled connect
+  path is covered); `spawn_opens`, `open_for_spawn(pty_id, local_runtime,
+  user_started, pool)`; last listing `remember_listing[_at]`,
+  `last_listing[_at]`, `forget_listing_at` in `<state_dir>/runtime-listings.json`.
+  `runtime_owner(id)` = `runtime:<id>`; a tab's owner is its **PTY id**
+  (what `close_for_tab` releases), not `tab:<id>`.
+- **`HostInfo`** gained `note?: { uid, account? }` (only with
+  `listener_refused`) and `lastListing?: { models: [{ id, contextLength? }],
+  routes?: { chat?, responses?, messages? } (booleans), at }` (seconds).
+- **`PtyOptions.user_started`**: `#[serde(default, alias = "userStarted",
+  skip_serializing)]`; the opts object is snake_case, so send
+  `user_started: true`. Honoured only with the window's pool
+  (`commands::terminal::pty_spawn`); the phone's sidecar passes no pool.
+  `TerminalSpawnInputs.userStarted?` added (TS, not in the spawn key).
+- **Commands** (`commands/remote_runtime.rs`, all `Off(DaemonLoopback)`,
+  server refused first). The machine is `RuntimeMachine`:
+  `{ source: "project", projectId, hostId? }` or `{ source: "machine", machineId }`.
+  - `remote_runtime_hosts() -> [{ source: "project"|"machine", projectId?,
+    hostId?, machineId?, label, connected, hasRuntime }]` (Machines entries
+    first, one row per target key).
+  - `add_remote_runtime({ kind, machine, remotePort, remotePrefix?, label?,
+    remoteListenerUid? }) -> { runtime: RuntimeInfo, problem? }`.
+  - `find_remote_runtime({ machine, remoteListenerUid? }) -> { found: "added",
+    runtime, problem? } | { found: "other_account", uid, account? } |
+    { found: "nobody" } | { found: "owner_unknown" }`; error
+    `local_runtime_host_disconnected` when not connected.
+  - `open_runtime_tunnel({ id }) -> { runtime, problem? }`;
+    `close_runtime_tunnel({ id }) -> bool`; `set_runtime_key({ id, key }) ->
+    { runtime, problem? }` (lists again only over an open tunnel);
+    `clear_runtime_key({ id })`; `set_runtime_listener_uid({ id, uid|null })`
+    (a change cancels the tunnel: the next open checks again).
+  - `remove_local_runtime` now takes `Ctx` (payload unchanged): closes the
+    tunnel, drops wanted/listing/note, and ends the Machines entry's machine
+    connection when no saved runtime names that machine any more.
+  - `probe_local_runtime` / `list_runtime_models` open nothing; for a
+    host-bound record they record the outcome (and the listing).
+
+### Choices
+
+- Owner of a tab is the bare PTY id (the brief's `tab:<pty id>` would not be
+  released by `close_for_tab`).
+- `status` cannot read the pool (sync, no `Ctx`): with no row it answers the
+  last open's refusal (`host_disconnected` included), else `tunnel_down`; a
+  reconnect of the machine clears a remembered `host_disconnected`.
+- Disconnect cancels the forward whatever its owners (`close_runtime`) and
+  drops the wanted entry, as the brief says; running tabs then get
+  `tunnel_down`.
+- A machine connection is ended with the last runtime naming it whoever
+  opened it: machine connections exist only to carry these tunnels
+  (decision 2). A project host's pooled connection is never touched.
+- One owner check in Find (`open_accepted` reuses its literal).
+
+### Owed
+
+- I6 / main agent: `local_runtime/launch/tests.rs` got one mechanical
+  `user_started: false,` (new `PtyOptions` field); any new `PtyOptions`
+  literal needs it too.
+- Wave 3: set `user_started: true` in `TerminalView`'s spawn opts only from the
+  new-tab funnel and a clicked restore; i18n for the states, `note`,
+  `found` answers and `local_runtime_host_disconnected` /
+  `local_runtime_unknown_machine` / `local_runtime_not_host_bound`; the
+  first-forward confirmation naming both ends (decision 7 of part 1) is not
+  built in the backend.
+
+### Flagged for user (wave 2, I5)
+
+- A spawn that fails after its tunnel opened keeps the tab id as an owner
+  until Disconnect, removal, a later teardown of that id, or quit.
+- `status`/`host_target` run one `ssh -O check` per host-bound runtime with a
+  row, at each `list_local_runtimes` and each request.
+- Changing the server account cancels the runtime's open tunnel.

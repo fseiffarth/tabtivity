@@ -1166,6 +1166,14 @@ pub struct PtyOptions {
     /// refuses the spawn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_runtime: Option<String>,
+    /// The user started this tab by hand (the new-tab funnel, a restore the
+    /// user clicked): the one spawn of a runtime on a connected machine that
+    /// may open its tunnel (`local_runtime::tunnel::open_for_spawn`, plan
+    /// decision 4). Absent is no: a tab restored at launch, the phone and
+    /// every backend-built spawn open nothing. Never written back out
+    /// (`skip_serializing`), so a saved or replayed payload cannot carry it.
+    #[serde(default, alias = "userStarted", skip_serializing)]
+    pub user_started: bool,
     /// The tab's own pick between its CLI's login and the user's stored API
     /// key (`services::agent_api_keys`): `Some(true)` from the ＋ menu's API
     /// section, `Some(false)` from its plain rows, `None` (the phone, a
@@ -2213,7 +2221,7 @@ pub fn join_tab(
         remote_host_id: None,
         tmux_session: None,
         tmux_attach: None,
-        host_bound_uid: None,
+        host_bound_uid: None, user_started: false,
         mux_wrapped: false,
         mcp_mark: None,
     };
@@ -3829,7 +3837,7 @@ mod tests {
             assistant: None,
             id: id.into(), cmd: "codex".into(), args: vec!["resume".into(), "0199aaaa-0000-7000-8000-00000000c0de".into()],
             env: HashMap::new(), cwd: "/p".into(), cols: 80, rows: 24, local_only: false, sandbox: false, agent: true,
-            project_id: None, remote_host_id: None, tmux_session: None, tmux_attach: None, host_bound_uid: None,
+            project_id: None, remote_host_id: None, tmux_session: None, tmux_attach: None, host_bound_uid: None, user_started: false,
             local_model: false, local_runtime: None, schedule_target_id: None, host_session: false, api_key: None,
             mux_wrapped: false,
             mcp_mark: None,
@@ -4684,7 +4692,7 @@ mod client_tests {
             remote_host_id: None,
             tmux_session: None,
             tmux_attach: None,
-            host_bound_uid: None,
+            host_bound_uid: None, user_started: false,
             mux_wrapped: false,
             mcp_mark: None,
         }
@@ -4751,7 +4759,7 @@ mod client_tests {
             remote_host_id: None,
             tmux_session: None,
             tmux_attach: None,
-            host_bound_uid: None,
+            host_bound_uid: None, user_started: false,
             mux_wrapped: false,
             mcp_mark: None,
         };
@@ -4843,7 +4851,7 @@ mod client_tests {
             remote_host_id: None,
             tmux_session: Some(session.to_string()),
             tmux_attach: None,
-            host_bound_uid: None,
+            host_bound_uid: None, user_started: false,
             // What `SessionMux::wrap` marks; the argv is this test's own server.
             mux_wrapped: true,
             mcp_mark: None,

@@ -2905,7 +2905,7 @@ pub fn status_for_scope(scope_id: &str) -> AgentFenceStatus {
         remote_host_id: None,
         tmux_session: None,
         tmux_attach: None,
-        host_bound_uid: None,
+        host_bound_uid: None, user_started: false,
         local_model: false,
         local_runtime: None,
         schedule_target_id: None,
