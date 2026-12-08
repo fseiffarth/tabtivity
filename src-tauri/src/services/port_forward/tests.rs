@@ -900,3 +900,46 @@ fn quit_cancels_runtime_forwards_and_unlinks_their_sockets() {
     assert!(!sock.exists());
     assert_eq!(mux.ops(), vec!["forward", "cancel"]);
 }
+
+/// The lock order `SOCKET_FILES` documents: a project open that drops a dead
+/// or replaced master's runtime row waits for the socket-file lock with the
+/// registry free. A runtime open holds that lock and then reads the registry,
+/// so waiting the other way round stops both for good.
+#[cfg(not(windows))]
+#[test]
+fn a_project_open_never_waits_for_the_socket_files_under_the_registry_lock() {
+    for replaced in [false, true] {
+        let reg = std::sync::Arc::new(Mutex::new(Registry::new()));
+        let control = socket("cm-order");
+        let dir = socket_dir();
+        let sock = dir.path().join("rt-rt-abcd1234.sock");
+        {
+            let mux = FakeMux::new();
+            mux.pid.set(Some(100));
+            let s = spec(None, None);
+            open_runtime_via(&reg, &mux, &runtime_request(&s, &control, &sock, RT, "runtime:rt-abcd1234", V4)).unwrap();
+        }
+        // Another runtime's open is in flight: it holds the socket-file lock.
+        let files = SOCKET_FILES.lock_ok();
+        let worker = {
+            let (reg, control) = (reg.clone(), control.clone());
+            std::thread::spawn(move || {
+                let mut mux = FakeMux::new();
+                mux.alive = replaced;
+                mux.pid.set(Some(200));
+                let s = spec(None, None);
+                let _ = open_via(&reg, &mux, &request(&s, &control, "p1:a", "localhost", 7000), &fixed);
+            })
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut free = false;
+        while !free && std::time::Instant::now() < deadline {
+            // The row is taken and the registry is not held while it waits.
+            free = reg.try_lock().is_ok_and(|guard| guard.runtime_row(RT).is_none());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        drop(files);
+        worker.join().unwrap();
+        assert!(free, "the registry stayed locked while the open waited for the socket files (replaced master: {replaced})");
+    }
+}
