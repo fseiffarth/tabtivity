@@ -1174,6 +1174,14 @@ pub struct PtyOptions {
     /// (`skip_serializing`), so a saved or replayed payload cannot carry it.
     #[serde(default, alias = "userStarted", skip_serializing)]
     pub user_started: bool,
+    /// An agent tab on the model server of the machine it runs on
+    /// (`docs/remote_runtime_chat_plan_part2.md`): the saved runtime, the
+    /// driver and the model, by id only. The backend builds the whole launch
+    /// line, the address, the home and the wiring from the saved record at
+    /// every spawn (`local_runtime::host_spawn`); the tab's own `cmd`/`args`
+    /// are never run as written. Absent: every path is today's.
+    #[serde(default, alias = "hostRuntime", skip_serializing_if = "Option::is_none")]
+    pub host_runtime: Option<crate::services::local_runtime::host_spawn::HostRuntimeAsk>,
     /// The tab's own pick between its CLI's login and the user's stored API
     /// key (`services::agent_api_keys`): `Some(true)` from the ＋ menu's API
     /// section, `Some(false)` from its plain rows, `None` (the phone, a
@@ -2221,7 +2229,7 @@ pub fn join_tab(
         remote_host_id: None,
         tmux_session: None,
         tmux_attach: None,
-        host_bound_uid: None, user_started: false,
+        host_bound_uid: None, user_started: false, host_runtime: None,
         mux_wrapped: false,
         mcp_mark: None,
     };
@@ -3837,7 +3845,7 @@ mod tests {
             assistant: None,
             id: id.into(), cmd: "codex".into(), args: vec!["resume".into(), "0199aaaa-0000-7000-8000-00000000c0de".into()],
             env: HashMap::new(), cwd: "/p".into(), cols: 80, rows: 24, local_only: false, sandbox: false, agent: true,
-            project_id: None, remote_host_id: None, tmux_session: None, tmux_attach: None, host_bound_uid: None, user_started: false,
+            project_id: None, remote_host_id: None, tmux_session: None, tmux_attach: None, host_bound_uid: None, user_started: false, host_runtime: None,
             local_model: false, local_runtime: None, schedule_target_id: None, host_session: false, api_key: None,
             mux_wrapped: false,
             mcp_mark: None,
@@ -4692,7 +4700,7 @@ mod client_tests {
             remote_host_id: None,
             tmux_session: None,
             tmux_attach: None,
-            host_bound_uid: None, user_started: false,
+            host_bound_uid: None, user_started: false, host_runtime: None,
             mux_wrapped: false,
             mcp_mark: None,
         }
@@ -4759,7 +4767,7 @@ mod client_tests {
             remote_host_id: None,
             tmux_session: None,
             tmux_attach: None,
-            host_bound_uid: None, user_started: false,
+            host_bound_uid: None, user_started: false, host_runtime: None,
             mux_wrapped: false,
             mcp_mark: None,
         };
@@ -4851,7 +4859,7 @@ mod client_tests {
             remote_host_id: None,
             tmux_session: Some(session.to_string()),
             tmux_attach: None,
-            host_bound_uid: None, user_started: false,
+            host_bound_uid: None, user_started: false, host_runtime: None,
             // What `SessionMux::wrap` marks; the argv is this test's own server.
             mux_wrapped: true,
             mcp_mark: None,

@@ -57,7 +57,10 @@ pub async fn remove_local_runtime(ctx: Ctx, id: String) -> Result<bool, String> 
     refuse_on_server()?;
     let pool = ctx.get::<crate::services::remote::RemotePoolState>();
     let (removed, was) = app_core::rt::try_blocking("local-runtimes", move || {
-        let was = rt::runtime_for(&id).ok().filter(|r| r.host.is_some());
+        // The machine off the raw saved entry: a record that no longer
+        // validates (`runtime_for` refuses it) still names its machine.
+        let raw: serde_json::Value = crate::storage::read_json(&crate::storage::settings_path()).unwrap_or(serde_json::Value::Null);
+        let was = crate::commands::remote_runtime::saved_target_of(&raw, &id);
         let removed = rt::remove_at(&crate::storage::settings_path(), &id)?;
         if removed && rt::id_ok(&id) {
             rt::tunnel::on_removed(&id);
@@ -68,8 +71,8 @@ pub async fn remove_local_runtime(ctx: Ctx, id: String) -> Result<bool, String> 
         Ok((removed, was))
     })
     .await?;
-    if let Some(record) = was.filter(|_| removed) {
-        crate::commands::remote_runtime::end_machine_connection_after_removal(pool, &record).await;
+    if let Some(target) = was.filter(|_| removed) {
+        crate::commands::remote_runtime::end_machine_connection_after_removal(pool, target).await;
     }
     Ok(removed)
 }

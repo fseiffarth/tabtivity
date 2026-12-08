@@ -27,6 +27,7 @@
 
 pub mod host_bound;
 pub mod host_note;
+pub mod host_spawn;
 pub mod http_local;
 pub mod install;
 pub mod launch;

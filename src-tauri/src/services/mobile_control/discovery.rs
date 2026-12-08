@@ -153,6 +153,11 @@ struct SavedTab {
     /// saved ([`runtime_tab_eligible`]). Loose, so an odd shape never drops the file.
     #[serde(default)]
     local_runtime: Option<Value>,
+    /// An agent tab on its machine's own model server (`TabEntry.hostModel`,
+    /// `local_runtime::host_spawn`): listed, attached and resumed like any
+    /// host tab, never moved to another place. Nothing of it crosses.
+    #[serde(default)]
+    host_model: Option<Value>,
     /// The tab's binding into `agent_tasks.json` — what its schedules are
     /// filed under. Read here so the sidecar can list them with no window.
     #[serde(default)]
@@ -2528,6 +2533,7 @@ fn resolve_scope(
                 && resumable(&tab)
                 && !tab.sign_in
                 && !tab.cloud
+                && tab.host_model.is_none()
                 && source.kind == ScopeKind::Project
                 && source.host == ProjectHost::Remote
                 && places >= 2,

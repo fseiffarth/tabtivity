@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::net::Ipv4Addr;
 use std::path::Path;
 
-const COMMANDS: [&str; 8] = [
+const COMMANDS: [&str; 9] = [
     "remote_runtime_hosts",
     "add_remote_runtime",
     "find_remote_runtime",
@@ -19,6 +19,7 @@ const COMMANDS: [&str; 8] = [
     "set_runtime_key",
     "clear_runtime_key",
     "set_runtime_listener_uid",
+    "runtime_hosts_for_project",
 ];
 
 fn projects() -> Vec<ProjectEntry> {
@@ -134,7 +135,8 @@ fn the_hosts_are_one_per_machine_with_the_machines_entry_first() {
     let wire: Vec<serde_json::Value> = rows.iter().map(|(r, _)| serde_json::to_value(r).unwrap()).collect();
     assert_eq!(wire[0], json!({ "source": "machine", "machineId": "m1", "label": "Lab box", "connected": false, "hasRuntime": false }));
     assert_eq!(wire[1], json!({ "source": "project", "projectId": "p1", "hostId": "primary", "label": "Lab GPU", "connected": false, "hasRuntime": false }));
-    assert_eq!(wire[2]["label"], json!("node-2.example"));
+    // A worker with no label is named by its project, never its SSH host name.
+    assert_eq!(wire[2]["label"], json!("P"));
 }
 
 /// A fake ssh for "Find models": the master and the owner check.
@@ -316,4 +318,27 @@ fn no_mobile_path_reaches_the_tunnel() {
             assert!(!text.contains(needle), "{} names {needle}", path.display());
         }
     }
+}
+
+/// Removing a record that no longer validates still ends its Machines entry's
+/// connection: the machine is read off the raw saved entry, not through
+/// `runtime_for` (which refuses it).
+#[test]
+fn a_removed_record_that_no_longer_validates_still_ends_its_machine_connection() {
+    let broken = json!({ "local_runtimes": [
+        { "id": "rt-bad00001", "kind": "not-a-kind", "host": "bob@lab.example:22", "remote_port": 8000 },
+        { "id": "rt-here0001", "kind": "lmstudio", "base_url": "127.0.0.1:1234" }
+    ] });
+    assert!(rt::runtime_for_in(false, serde_json::from_value(broken.clone()).ok().as_ref(), "rt-bad00001").is_err(), "it does not validate");
+    assert_eq!(saved_target_of(&broken, "rt-bad00001").as_deref(), Some("bob@lab.example:22"));
+    assert_eq!(saved_target_of(&broken, "rt-here0001"), None, "a runtime here names no machine");
+    assert_eq!(saved_target_of(&broken, "rt-none0001"), None);
+
+    // After the removal nothing names the machine: its connection ends.
+    let after = json!({ "local_runtimes": [{ "id": "rt-here0001", "kind": "lmstudio", "base_url": "127.0.0.1:1234" }] });
+    assert_eq!(machine_to_end("bob@lab.example:22", &globals(), &after).as_deref(), Some("m1"));
+    // Another runtime still names it, or it is a project host: it stays.
+    let still = json!({ "local_runtimes": [{ "id": "rt-other001", "kind": "openai_compat", "host": "bob@lab.example:22", "remote_port": 9000 }] });
+    assert_eq!(machine_to_end("bob@lab.example:22", &globals(), &still), None);
+    assert_eq!(machine_to_end("alice@gpu.example:2222", &globals(), &after), None);
 }

@@ -28,15 +28,35 @@ use std::sync::Arc;
 /// entry (removed since, or never one): never used.
 pub const UNKNOWN_HOST: &str = "local_runtime_unknown_host";
 
-/// Where the machine a runtime names is configured.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+/// Where the machine a runtime names is configured. On the wire
+/// `{ kind: "project_host", projectId, hostId }` (the first project, in list
+/// order, with a host on that target) or `{ kind: "global_machine", id }`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostSource {
-    /// A remote project's primary host or one of its workers; used through the
-    /// project's own pooled connection.
-    ProjectHost,
+    /// A remote project's primary host (`hostId` `primary`) or one of its
+    /// workers; used through the project's own pooled connection.
+    ProjectHost { project_id: String, host_id: String },
     /// A header Machines entry, by its id; used through a machine connection.
     GlobalMachine(String),
+}
+
+impl Serialize for HostSource {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(if matches!(self, HostSource::ProjectHost { .. }) { 3 } else { 2 }))?;
+        match self {
+            HostSource::ProjectHost { project_id, host_id } => {
+                map.serialize_entry("kind", "project_host")?;
+                map.serialize_entry("projectId", project_id)?;
+                map.serialize_entry("hostId", host_id)?;
+            }
+            HostSource::GlobalMachine(id) => {
+                map.serialize_entry("kind", "global_machine")?;
+                map.serialize_entry("id", id)?;
+            }
+        }
+        map.end()
+    }
 }
 
 /// A host-bound record's machine and remote end, resolved at read.
@@ -193,12 +213,27 @@ pub fn resolve_host_in(target_key: &str, projects: &[ProjectEntry], globals: &[G
     projects
         .iter()
         .flat_map(|entry| {
-            let primary = crate::services::remote::spec_from_entry(entry);
+            let primary = crate::services::remote::spec_from_entry(entry).map(|spec| (crate::services::remote::PRIMARY_HOST.to_string(), spec));
             let workers = entry.extra.get("compute_hosts").map(crate::services::remote::compute_hosts_from_value).unwrap_or_default();
-            primary.into_iter().chain(workers.into_iter().map(|h| h.spec))
+            primary
+                .into_iter()
+                .chain(workers.into_iter().map(|h| (h.id, h.spec)))
+                .map(move |(host_id, spec)| (entry, host_id, spec))
         })
-        .find(|spec| key_of(spec.user.as_deref(), &spec.host, spec.port) == target_key)
-        .map(|spec| (spec, HostSource::ProjectHost))
+        .find(|(_, _, spec)| key_of(spec.user.as_deref(), &spec.host, spec.port) == target_key)
+        .map(|(entry, host_id, mut spec)| {
+            // A project host is named by its own label, else by its project's
+            // name (the user's decision), never its SSH host name.
+            spec.label = Some(project_host_label(spec.label.as_deref(), &entry.name, &spec.host));
+            (spec, HostSource::ProjectHost { project_id: entry.id.clone(), host_id })
+        })
+}
+
+/// What a project's host is called: its label, else the project's name (only
+/// a nameless project leaves the SSH host name).
+pub fn project_host_label(label: Option<&str>, project_name: &str, host: &str) -> String {
+    let named = |s: &str| Some(s.trim()).filter(|s| !s.is_empty()).map(str::to_string);
+    label.and_then(named).or_else(|| named(project_name)).unwrap_or_else(|| host.to_string())
 }
 
 /// The `base` of a host-bound record: there is no local address, so it is one

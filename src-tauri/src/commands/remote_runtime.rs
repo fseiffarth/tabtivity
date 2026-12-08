@@ -154,7 +154,7 @@ pub fn hosts_in(projects: &[ProjectEntry], globals: &[GlobalMachine]) -> Vec<(Ru
                     project_id: Some(entry.id.clone()),
                     host_id: Some(host_id),
                     machine_id: None,
-                    label: label_of(spec.label.as_deref(), &spec.host),
+                    label: crate::services::local_runtime::host_bound::project_host_label(spec.label.as_deref(), &entry.name, &spec.host),
                     connected: false,
                     has_runtime: false,
                 };
@@ -437,6 +437,23 @@ pub async fn clear_runtime_key(id: String) -> Result<(), String> {
     app_core::rt::try_blocking("remote-runtime-key", move || runtime_key::clear(&id)).await
 }
 
+/// Which saved runtimes on a connected machine sit on one of the remote
+/// project `project_id`'s hosts (its primary or a worker), matched here by
+/// target key: `[{ runtimeId, hostId }]`. What the UI offers "Run on the
+/// machine's model server" from (`local_runtime::host_spawn`); no address,
+/// port or machine name crosses. Empty for a project that is not remote or is
+/// a VM project. Dials nothing.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn runtime_hosts_for_project(
+    project_id: String,
+) -> Result<Vec<crate::services::local_runtime::host_spawn::HostRuntimeMatch>, String> {
+    refuse_on_server()?;
+    app_core::rt::try_blocking("remote-runtime-project-hosts", move || {
+        Ok(crate::services::local_runtime::host_spawn::matches_for_project(&project_id))
+    })
+    .await
+}
+
 /// Name (or with `null` drop) the account whose server the owner check of
 /// runtime `id` accepts besides the login's, root's and the system's ("Use
 /// this account's server"). A change cancels the runtime's tunnel, which was
@@ -461,19 +478,43 @@ pub async fn set_runtime_listener_uid(id: String, uid: Option<u32>) -> Result<()
 /// runtime names that machine any more. A machine connection exists only to
 /// carry runtimes' tunnels (`remote::connect_machine`); a project host's
 /// pooled connection is the project's and stays.
-pub(crate) async fn end_machine_connection_after_removal(pool: &RemotePoolState, removed: &RuntimeRecord) {
-    let Some(host) = removed.host.as_ref() else { return };
-    let crate::services::local_runtime::HostSource::GlobalMachine(machine_id) = &host.source else { return };
-    let key = host.target_key.clone();
-    let still_named = app_core::rt::spawn_blocking(move || {
+///
+/// `removed_target` is the machine the removed entry named, read off the raw
+/// saved entry before the removal ([`saved_target_of`]), so a record that no
+/// longer validates still ends its machine's connection.
+pub(crate) async fn end_machine_connection_after_removal(pool: &RemotePoolState, removed_target: String) {
+    let machine = app_core::rt::spawn_blocking(move || {
         let settings: serde_json::Value = crate::storage::read_json(&crate::storage::settings_path()).unwrap_or(serde_json::Value::Null);
-        remote::runtime_names_target(&settings, &key)
+        let globals = crate::commands::global_machines::load_all();
+        machine_to_end(&removed_target, &globals, &settings)
     })
     .await
-    .unwrap_or(true);
-    if !still_named {
-        remote::disconnect_machine(pool, machine_id).await;
+    .ok()
+    .flatten();
+    if let Some(machine_id) = machine {
+        remote::disconnect_machine(pool, &machine_id).await;
     }
+}
+
+/// The machine a saved runtime entry `id` names (its raw `host` key), read
+/// from the raw `settings` whether or not the entry still validates. `None`
+/// for a runtime with an address here, or no such entry. Pure.
+pub(crate) fn saved_target_of(settings: &serde_json::Value, id: &str) -> Option<String> {
+    use serde_json::Value;
+    let entry = settings.get("local_runtimes")?.as_array()?.iter().find(|e| e.get("id").and_then(Value::as_str) == Some(id))?;
+    if entry.get("base_url").is_some_and(|v| !v.is_null()) {
+        return None;
+    }
+    entry.get("host").and_then(Value::as_str).map(str::to_string)
+}
+
+/// The Machines entry whose connection ends once a runtime naming
+/// `target_key` is gone: the entry on that target, when no runtime saved in
+/// `settings` (as it is now) names it any more. A project host's pooled
+/// connection is never one. Pure.
+pub(crate) fn machine_to_end(target_key: &str, globals: &[GlobalMachine], settings: &serde_json::Value) -> Option<String> {
+    let machine = globals.iter().find(|m| crate::services::ssh_common::target_key(m.user.as_deref(), &m.host, m.port) == target_key)?;
+    (!remote::runtime_names_target(settings, target_key)).then(|| machine.id.clone())
 }
 
 #[cfg(test)]
