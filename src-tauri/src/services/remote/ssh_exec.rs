@@ -503,12 +503,24 @@ fn tmux_wrap_exec(exec_line: &str, wrap: &TmuxWrap, env_prefix: &str, rt_carrier
                     crate::services::local_runtime::host_spawn::CARRIER
                 ));
             }
+            // The slot copies the carrier into the session's environment at
+            // every attach, not only at creation: a tab reattached to its
+            // running session (a restore, a reconnect) would leave the key
+            // there for `show-environment` and every later pane, since the
+            // script that clears it ran once, when the session was made. So
+            // the client clears it itself, after `new-session` (the new
+            // pane's process already has its copy by then).
+            let clear = if rt_carrier {
+                format!(" ';' set-environment -t {q} -u {}", crate::services::local_runtime::host_spawn::CARRIER)
+            } else {
+                String::new()
+            };
             if !slots.is_empty() {
                 let slot = slots.join(" ");
                 format!(
                     "if command -v tmux >/dev/null 2>&1; then \
                      case \"$(tmux -V 2>/dev/null)\" in \"tmux \"[012].*) exec tmux {history} {new_session};; \
-                     *) exec tmux {history} {slot} {new_session};; esac; \
+                     *) exec tmux {history} {slot} {new_session}{clear};; esac; \
                      {missing}"
                 )
             } else {
@@ -576,10 +588,11 @@ pub fn remote_command_in(
 
 /// [`remote_command_in`] for an agent tab on the host's own model server
 /// (`local_runtime::host_spawn`) when `host` is given: inside the `-lc` script
-/// the home swap is that wiring's `-agent-home-local` home (in place of
-/// `agent_home`), then the bootstrap of the CLI's recipe, then the wiring
-/// script (`remote_agents::host_wiring_script`), then `exec` with the wiring's
-/// extra arguments after the line. Nothing of the wiring is on the outer
+/// the key's intake comes first (`remote_agents::host_wiring_parts`: nothing
+/// that runs after it, the installer least of all, inherits the key), then the
+/// home swap to that wiring's `-agent-home-local` home (in place of
+/// `agent_home`), then the bootstrap of the CLI's recipe, then the rest of the
+/// wiring script, then `exec` with the wiring's extra arguments after the line. Nothing of the wiring is on the outer
 /// export line, and a variable the wiring owns never is either. A command
 /// with no recipe gets no wiring.
 pub fn remote_command_with(
@@ -644,7 +657,7 @@ pub fn remote_command_with(
         // the swapped home is expanded on the host).
         let recipe = remote_agents::recipe_for(local_cmd);
         let host = host.filter(|_| recipe.is_some());
-        let wiring = host.and_then(remote_agents::host_wiring_script);
+        let wiring = host.and_then(remote_agents::host_wiring_parts);
         let extra: String = host.map(|w| w.extra_args.iter().map(|a| format!(" {}", a.shell_word())).collect()).unwrap_or_default();
         let exec_cli = match host_side_resume(local_cmd, local_args) {
             // A Claude tab decides on the host whether this is a resume.
@@ -666,15 +679,20 @@ pub fn remote_command_with(
                     Some(w) => format!("{}; ", remote_agents::home_prelude_at(&w.home)),
                     None => agent_home.map(|h| format!("{}; ", remote_agents::home_prelude(h))).unwrap_or_default(),
                 };
-                // A wiring that does not build stops the tab rather than
-                // starting its CLI unwired (`host_spawn::wiring_for` checks it
-                // first, so this is a guard).
-                let wiring = match (host, wiring) {
-                    (Some(_), Some(script)) => format!("{script}; "),
-                    (Some(_), None) => format!("echo '{SLUG}: the model server wiring could not be built' >&2; exit 1; "),
-                    (None, _) => String::new(),
+                // The key's intake goes first of all: its carrier is exported
+                // in this shell, so the home swap's helpers and the CLI's
+                // installer (`curl … | bash`, on a host without the CLI)
+                // would otherwise run with the server's key in their
+                // environment. A wiring that does not build stops the tab
+                // there, rather than starting its CLI unwired
+                // (`host_spawn::wiring_for` checks it first, so this is a
+                // guard).
+                let (intake, wiring) = match (host, wiring) {
+                    (Some(_), Some((intake, rest))) => (format!("{intake}; "), format!("{rest}; ")),
+                    (Some(_), None) => (format!("echo '{SLUG}: the model server wiring could not be built' >&2; exit 1; "), String::new()),
+                    (None, _) => (String::new(), String::new()),
                 };
-                format!("{home}{}; {wiring}{}", remote_agents::bootstrap_prelude(recipe), exec_cli)
+                format!("{intake}{home}{}; {wiring}{}", remote_agents::bootstrap_prelude(recipe), exec_cli)
             }
             None => exec_cli,
         };

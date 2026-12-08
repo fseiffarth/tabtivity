@@ -347,6 +347,17 @@ pub fn key_not_delivered_sentence() -> String {
 /// single-quoted; no secret is in it. `None` for a variable name that is not
 /// plain or a file path that is absolute or climbs.
 pub fn host_wiring_script(w: &HostWiring) -> Option<String> {
+    host_wiring_parts(w).map(|(intake, rest)| format!("{intake}; {rest}"))
+}
+
+/// [`host_wiring_script`] in its two halves, for a caller that runs something
+/// between them: the key's intake (off the carrier into a shell variable no
+/// child inherits, the carrier unset and cleared from tmux, the stop when a
+/// key is expected and none came), and the rest. The carrier is exported in
+/// the tab's shell, so whatever runs before the intake has the key in its
+/// environment: the intake goes first in the `-lc` script, ahead of the home
+/// swap and of the CLI's installer (`ssh_exec::remote_command_with`).
+pub fn host_wiring_parts(w: &HostWiring) -> Option<(String, String)> {
     let names = w.set.iter().map(|(k, _)| k.as_str()).chain(w.unset.iter().map(String::as_str)).chain(w.key_var.as_deref()).chain([w.carrier.as_str()]);
     if !names.into_iter().all(var_name_ok) || !w.unset_prefixes.iter().all(|p| var_name_ok(p)) {
         return None;
@@ -364,6 +375,8 @@ pub fn host_wiring_script(w: &HostWiring) -> Option<String> {
     if w.key_var.is_some() {
         parts.push(format!("if [ -z \"$__rt_key\" ]; then echo {} >&2; exit 1; fi", sh_word(&key_not_delivered_sentence())));
     }
+    let intake = parts.join("; ");
+    let mut parts: Vec<String> = Vec::new();
     for (rel, content) in &w.files {
         let path = format!("\"$HOME\"/{}", sh_word(rel));
         let tmp = format!("\"$HOME\"/{}", sh_word(&format!("{rel}.tmp")));
@@ -390,7 +403,7 @@ pub fn host_wiring_script(w: &HostWiring) -> Option<String> {
         parts.push(format!("export {var}=\"$__rt_key\""));
     }
     parts.push("unset __rt_key".to_string());
-    Some(parts.join("; "))
+    Some((intake, parts.join("; ")))
 }
 
 #[cfg(test)]

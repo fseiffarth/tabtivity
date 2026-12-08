@@ -784,6 +784,17 @@ pub fn local_vibe_launch(opts: &PtyOptions, share_dir: &Path) -> Option<VibeLaun
     (consistent && (written(false) || written(true))).then_some(VibeLaunch { model, endpoint })
 }
 
+/// Why a tab on a remote machine's model server never starts in a
+/// local-models-only project.
+const HOST_MODEL_NOT_ALLOWED: &str = "this agent would run on a remote machine's model server, and only an agent on a local Ollama model may start here.";
+
+/// Whether the gate judges `opts`: an agent, or a spawn the launch turns into
+/// one after the gate (`local_runtime`, `host_runtime`: the spawn step builds
+/// the agent's line from the saved record, whatever `cmd` the payload names).
+fn judged(opts: &PtyOptions) -> bool {
+    crate::services::agent_fence::is_agent(opts) || opts.local_runtime.is_some() || opts.host_runtime.is_some()
+}
+
 /// The gate over given lists; [`gate`] is this against the live state.
 pub fn gate_with(
     mut opts: PtyOptions,
@@ -791,7 +802,7 @@ pub fn gate_with(
     probe: &Probe<'_>,
     share_dir: &Path,
 ) -> Result<PtyOptions, String> {
-    if !crate::services::agent_fence::is_agent(&opts) && opts.local_runtime.is_none() {
+    if !judged(&opts) {
         return Ok(opts);
     }
     let locked = locked_projects(projects);
@@ -803,6 +814,11 @@ pub fn gate_with(
     // Ollama gate, not the runtime (decisions 5 and 6).
     if let Some(runtime) = opts.local_runtime.as_deref() {
         return Err(refuse(subject, &runtime_not_allowed((probe.runtime_name)(runtime))));
+    }
+    // Nor a tab on a remote machine's model server, whatever line it came
+    // with: the spawn step builds its agent line after this gate.
+    if opts.host_runtime.is_some() {
+        return Err(refuse(subject, HOST_MODEL_NOT_ALLOWED));
     }
     if hit.len() > 1 {
         return Err(refuse(subject, "this agent would work in more than one local-models-only project."));
@@ -819,7 +835,7 @@ pub fn gate_with(
 /// local Ollama). An agent outside every local-models-only project is returned
 /// untouched; one inside is returned as a verified local launch or refused.
 pub fn gate(opts: PtyOptions) -> Result<PtyOptions, String> {
-    if !crate::services::agent_fence::is_agent(&opts) && opts.local_runtime.is_none() {
+    if !judged(&opts) {
         return Ok(opts);
     }
     let projects = crate::services::remote::projects()
@@ -1514,7 +1530,8 @@ impl SpawnCheck {
     /// `opts` as [`gate`] handed it back; `None` for a spawn that is no agent, which
     /// neither gate judges and the re-check leaves alone.
     pub fn of(opts: &PtyOptions) -> Option<Self> {
-        crate::services::agent_fence::is_agent(opts).then(|| SpawnCheck {
+        // A tab on a machine's model server is an agent once its line is built.
+        (crate::services::agent_fence::is_agent(opts) || opts.host_runtime.is_some()).then(|| SpawnCheck {
             tab: opts.id.clone(),
             project_id: opts.project_id.clone(),
             cwd: opts.cwd.clone(),
