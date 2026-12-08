@@ -38,6 +38,10 @@ export function scopeStartDir(scope: string): string {
  * known not to be in memory and the runtime can (`RuntimeTarget`), and starts
  * nothing else: no runtime, no Ollama. Rejects with the backend's refusal (a
  * `local_runtime_*` code) and adds no tab then.
+ *
+ * A + menu passes its own `cwd` (the subwindow's launch folder) and `add` (the
+ * main bar adds into its subwindow, a popout streams the tab to the main
+ * window); the tab is then theirs to add and the promise resolves with null.
  */
 export async function openModelOnRuntime(opts: {
   scope: string;
@@ -45,12 +49,18 @@ export async function openModelOnRuntime(opts: {
   driver: string;
   driverLabel: string;
   model: string;
-}): Promise<TabEntry> {
+  cwd?: string;
+  add?: (spec: Omit<TabEntry, "key">) => void;
+}): Promise<TabEntry | null> {
   const { scope, runtime, driver, driverLabel, model } = opts;
-  const cwd = scopeStartDir(scope);
+  const cwd = opts.cwd ?? scopeStartDir(scope);
   const spec =
     driver === VIBE_DRIVER_ID
       ? await vibeLocalTabSpec(scope, model, cwd, runtime)
       : await localLaunchTabSpec(scope, driver, driverLabel, model, cwd, runtime);
+  if (opts.add) {
+    opts.add(spec);
+    return null;
+  }
   return useTabsStore.getState().addTabToScope(scope, spec);
 }
