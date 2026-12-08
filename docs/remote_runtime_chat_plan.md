@@ -67,9 +67,10 @@ Out of scope: a tool-less plain chat tab (`docs/api_chat_plan.md` Part B).
 
 Recommended, and what v1 is built for:
 
-- **One account runs the server, bound to loopback**: `VLLM_API_KEY=<key> vllm
-  serve <model> --host 127.0.0.1 --port 8000 --enable-auto-tool-choice
-  --tool-call-parser <parser>` on the shared machine (a dedicated service
+- **One account runs the server, bound to loopback**: `vllm serve <model>
+  --host 127.0.0.1 --port 8000 --enable-auto-tool-choice --tool-call-parser
+  <parser>`, with the key in the `VLLM_API_KEY` environment variable, on the
+  shared machine (a dedicated service
   account is best; otherwise one team member's account, in tmux or a systemd
   user unit). Not `0.0.0.0`: that puts prompts on the network in plaintext and
   lets every machine that can route there try the key.

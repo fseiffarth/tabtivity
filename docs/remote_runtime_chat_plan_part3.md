@@ -149,8 +149,8 @@ them, which is why the owner checks exist.
 - **Agents on the host get the key itself** (step 2), over `SendEnv`, never
   on the remote argv (part 2 decisions 9–10). They can read it; that is the
   stated limit of step 2.
-- **On the server, the key belongs in the environment**: `VLLM_API_KEY=…
-  vllm serve …`, not `--api-key …`. A command line is readable by every
+- **On the server, the key belongs in the environment**: the
+  `VLLM_API_KEY` variable, not `--api-key …`. A command line is readable by every
   account on the machine through `ps`, which is the group the key is meant to
   keep out. The Add dialog's hint and the help topic say so.
 
@@ -171,7 +171,7 @@ The answers come before step 1a: they decide the forward's local end (item
 Server variants (same model, quiet GPU):
 (a) `vllm serve <model> --host 127.0.0.1 --port 8000 --served-model-name m --max-model-len 32768`;
 (b) (a) + `--enable-auto-tool-choice --tool-call-parser <parser for the model>`;
-(c) (b) with `VLLM_API_KEY=<test key>` in the environment (and once with
+(c) (b) with a test key in the `VLLM_API_KEY` environment variable (and once with
 `--api-key`, to confirm both guard the same routes);
 (d) (a) without `--served-model-name` (default id).
 

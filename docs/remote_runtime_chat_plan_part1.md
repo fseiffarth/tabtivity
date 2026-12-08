@@ -420,7 +420,7 @@ the C1 carrier (`agent_exec`), never an argv or a config file:
 |---|---|---|
 | Claude Code | `ANTHROPIC_BASE_URL` | `ANTHROPIC_AUTH_TOKEN` (replaces `placeholder`) |
 | Codex | `[model_providers.<id>] base_url` | `env_key` naming the carrier variable |
-| OpenCode | provider `baseURL` | `apiKey: "{env:<carrier>}"` |
+| OpenCode | provider `baseURL` | the provider's `apiKey` option, read from the carrier variable (`{env:…}` form) |
 | vibe | its base URL setting | its key variable |
 
 `plan_spawn` is unchanged: a host-bound record is a runtime that runs here.

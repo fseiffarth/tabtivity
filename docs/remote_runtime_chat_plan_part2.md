@@ -138,7 +138,8 @@ no tunnel in the agent's path. It is the default placement in a remote project
   extra_args: Vec<String>, key_var: Option<&'static str> }`, built after the
   owner check from `record.remote_base(ip)`:
   - **OpenCode:** `set OPENCODE_CONFIG_CONTENT` (the `opencode_runtime_config`
-    shape, with `apiKey: "{env:<key_var>}"` when the record has a key); unset
+    shape, with the provider's `apiKey` option read from `key_var` in the
+    `{env:…}` form when the record has a key); unset
     `OPENCODE_CONFIG`, `OPENCODE_CONFIG_DIR`.
   - **Claude Code:** the `claude_runtime_env` pairs in `set`;
     `ANTHROPIC_AUTH_TOKEN` is the key variable's value when the record has a
