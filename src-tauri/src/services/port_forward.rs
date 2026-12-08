@@ -29,7 +29,7 @@
 //! one. Windows has no ControlMaster: [`SUPPORTED`] is false there and the
 //! commands refuse (phase 1b adds an `ssh -N -L` child).
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -277,13 +277,20 @@ pub struct ForwardKey {
     pub remote_port: u16,
 }
 
+/// The `(project id, host id)` pooled connection a forward's owner asked
+/// through.
+type Rider = (String, String);
+
 #[derive(Debug, Clone)]
 struct Forward {
     id: u64,
     key: ForwardKey,
     local_port: u16,
-    /// The PTY ids that asked for it; the forward ends with the last one.
-    owners: BTreeSet<String>,
+    /// The PTY ids (or `ports:` markers) that asked for it, each with the
+    /// `(project, host)` connection it rode in on; the forward ends with the
+    /// last owner. The same machine's master serves several projects, and a
+    /// tab of another project may have joined this forward.
+    owners: BTreeMap<String, Rider>,
     control_path: PathBuf,
     project_id: String,
     host_id: String,
@@ -392,6 +399,22 @@ impl Registry {
         }
         self.take_where(|f| f.owners.is_empty())
     }
+
+    /// The pooled connection `(project, host)` on `control_path` is going away
+    /// while another connection still rides the same master: its owners stop
+    /// needing their forwards on that master, and only the forwards nobody else
+    /// still owns are removed and returned for cancelling.
+    fn release_rider(&mut self, control_path: &Path, project: &str, host: &str) -> Vec<Forward> {
+        for f in self.forwards.iter_mut().filter(|f| f.control_path == control_path) {
+            f.owners.retain(|_, rider| !(rider.0 == project && rider.1 == host));
+            // A row listed under a project that left belongs to one that stayed.
+            if let Some((p, h)) = f.owners.values().next().filter(|_| f.project_id == project && f.host_id == host) {
+                f.project_id = p.clone();
+                f.host_id = h.clone();
+            }
+        }
+        self.take_where(|f| f.control_path == control_path && f.owners.is_empty())
+    }
 }
 
 /// What a caller hands [`open_via`]: everything is resolved by the backend
@@ -440,7 +463,7 @@ pub fn open_via(
     registry
         .lock_ok()
         .take_where(|f| f.control_path == req.control_path && other_master(f.master_pid, master_pid));
-    if let Some(opened) = join_existing(registry, &key, req.owner) {
+    if let Some(opened) = join_existing(registry, &key, req) {
         return Ok(opened);
     }
 
@@ -478,7 +501,7 @@ pub fn open_via(
     guard.end_pending(local);
     // A concurrent open of the same key got in while ssh ran: keep theirs.
     if let Some(existing) = guard.forwards.iter_mut().find(|f| f.key == key) {
-        existing.owners.insert(req.owner.to_string());
+        existing.owners.insert(req.owner.to_string(), rider_of(req));
         let opened = Opened { id: existing.id.to_string(), local_port: existing.local_port, reused: true };
         drop(guard);
         if let Ok(args) = forward_args_cancel(req, local, &remote_host) {
@@ -492,7 +515,7 @@ pub fn open_via(
         id,
         key,
         local_port: local,
-        owners: BTreeSet::from([req.owner.to_string()]),
+        owners: BTreeMap::from([(req.owner.to_string(), rider_of(req))]),
         control_path: req.control_path.clone(),
         project_id: req.project_id.to_string(),
         host_id: req.host_id.to_string(),
@@ -508,10 +531,14 @@ fn forward_args_cancel(req: &OpenRequest<'_>, local: u16, remote_host: &str) -> 
     cancel_args(req.spec, &req.control_path, local, remote_host, req.remote_port)
 }
 
-fn join_existing(registry: &Mutex<Registry>, key: &ForwardKey, owner: &str) -> Option<Opened> {
+fn rider_of(req: &OpenRequest<'_>) -> Rider {
+    (req.project_id.to_string(), req.host_id.to_string())
+}
+
+fn join_existing(registry: &Mutex<Registry>, key: &ForwardKey, req: &OpenRequest<'_>) -> Option<Opened> {
     let mut guard = registry.lock_ok();
     let existing = guard.forwards.iter_mut().find(|f| &f.key == key)?;
-    existing.owners.insert(owner.to_string());
+    existing.owners.insert(req.owner.to_string(), rider_of(req));
     Some(Opened { id: existing.id.to_string(), local_port: existing.local_port, reused: true })
 }
 
@@ -541,6 +568,26 @@ pub fn close_for_tab_via(registry: &Mutex<Registry>, mux: &dyn Mux, owner: &str)
 
 pub fn close_for_master_via(registry: &Mutex<Registry>, mux: &dyn Mux, control_path: &Path) {
     let taken = registry.lock_ok().take_where(|f| f.control_path == control_path);
+    cancel_forwards(mux, taken);
+}
+
+/// A pooled connection `(project, host)` on `control_path` is torn down.
+/// `shared`: another pooled connection (another project's, on the same ssh
+/// target) still rides the master, so the master and the forwards the others
+/// use stay; only what the departing connection alone owned is cancelled.
+/// Otherwise the master goes with it and so does every forward on it.
+pub fn close_for_connection_via(
+    registry: &Mutex<Registry>,
+    mux: &dyn Mux,
+    control_path: &Path,
+    project: &str,
+    host: &str,
+    shared: bool,
+) {
+    if !shared {
+        return close_for_master_via(registry, mux, control_path);
+    }
+    let taken = registry.lock_ok().release_rider(control_path, project, host);
     cancel_forwards(mux, taken);
 }
 
@@ -603,6 +650,12 @@ pub fn close_for_tab(owner: &str) {
 /// The master on `control_path` is being torn down (blocking).
 pub fn close_for_master(control_path: &Path) {
     close_for_master_via(&REGISTRY, &SshMux, control_path);
+}
+
+/// A pooled connection `(project, host)` on `control_path` is torn down
+/// (blocking). See [`close_for_connection_via`] for `shared`.
+pub fn close_for_connection(control_path: &Path, project: &str, host: &str, shared: bool) {
+    close_for_connection_via(&REGISTRY, &SshMux, control_path, project, host, shared);
 }
 
 /// Quit: cancel every forward (blocking; bounded by [`MUX_TIMEOUT`] each).
