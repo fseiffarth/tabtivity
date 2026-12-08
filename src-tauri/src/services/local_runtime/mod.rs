@@ -25,6 +25,8 @@
 //! runtimes (decision 11): [`runtime_for`] answers none and every command
 //! refuses. AppHandle-free and unit-testable.
 
+pub mod host_bound;
+pub mod host_note;
 pub mod http_local;
 pub mod install;
 pub mod launch;
@@ -36,9 +38,12 @@ pub mod ollama;
 pub mod openai_compat;
 pub mod process;
 pub mod remote_owner;
+pub mod runtime_key;
 pub mod version;
 
-use crate::schema::settings::{LocalRuntimeEntry, LocalRuntimeSetting};
+pub use host_bound::{HostBinding, HostInfo, HostSource, HostState, Machines, UNKNOWN_HOST};
+
+use crate::schema::settings::{LocalRuntimeEntry, LocalRuntimeHostSetting, LocalRuntimeSetting};
 use serde::Serialize;
 
 // ── Error codes (prefixes; a detail may follow after `": "`) ───────────────
@@ -78,7 +83,7 @@ pub const MODEL_REQUIRED: &str = "local_runtime_model_required";
 pub const NOT_SETTLED: &str = "local_runtime_not_settled";
 /// The runtime says the model failed to load.
 pub const LOAD_FAILED: &str = "local_runtime_load_failed";
-pub use http_local::{BAD_RESPONSE, LISTENER_REFUSED, NOT_RUNNING};
+pub use http_local::{BAD_RESPONSE, LISTENER_REFUSED, NEEDS_KEY, NOT_RUNNING, TUNNEL_DOWN};
 
 // ── Unsupported reasons (stable codes the UI words) ────────────────────────
 
@@ -96,6 +101,9 @@ pub const WHY_NO_PULL_API: &str = "no_pull_api";
 pub const WHY_NO_DELETE_API: &str = "no_delete_api";
 /// Where the model runs cannot be attested (decision 5: a proxy can hide a cloud upstream).
 pub const WHY_LOCALITY_UNATTESTED: &str = "locality_unattested";
+/// The runtime is on a connected machine: never this one
+/// (`docs/remote_runtime_chat_plan.md` decision 12).
+pub const WHY_OTHER_MACHINE: &str = "other_machine";
 /// Ollama does this through its own commands (progress events, holds, resume).
 pub const WHY_OLLAMA_OWN_COMMANDS: &str = "ollama_own_commands";
 /// Ollama's agents are wired by `ollama launch`, which needs no endpoint list.
@@ -413,6 +421,14 @@ pub fn validate_base_url(raw: &str, allow_remote: bool) -> Result<BaseUrl, Strin
              allow a server on another computer first"
         ));
     }
+    let prefix = prefix_of(path).map_err(|why| bad(&why))?;
+    Ok(BaseUrl { host, port, prefix, loopback })
+}
+
+/// The routes' prefix of an address's path (`""` or starting with `/`): every
+/// segment plain (`[A-Za-z0-9._~-]`), trailing slashes and a trailing `/v1`
+/// dropped. `Err` is the reason, without a code. Pure.
+fn prefix_of(path: &str) -> Result<String, String> {
     let mut segments: Vec<&str> = path.split('/').skip(1).collect();
     while segments.last() == Some(&"") {
         segments.pop();
@@ -421,13 +437,12 @@ pub fn validate_base_url(raw: &str, allow_remote: bool) -> Result<BaseUrl, Strin
         !s.is_empty() && *s != "." && *s != ".." && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'~'))
     };
     if !segments.iter().all(plain) {
-        return Err(bad("the path may hold only letters, digits and . _ - ~ between slashes"));
+        return Err("the path may hold only letters, digits and . _ - ~ between slashes".to_string());
     }
     if segments.last() == Some(&"v1") {
         segments.pop();
     }
-    let prefix: String = segments.iter().map(|s| format!("/{s}")).collect();
-    Ok(BaseUrl { host, port, prefix, loopback })
+    Ok(segments.iter().map(|s| format!("/{s}")).collect())
 }
 
 /// A runtime name: trimmed, 1 to [`MAX_LABEL_CHARS`] characters, no control
@@ -469,21 +484,47 @@ fn fresh_id(taken: &[&str]) -> Result<String, String> {
 
 // ── Saved runtimes ─────────────────────────────────────────────────────────
 
-/// A saved runtime that passed every check of [`validate_record`].
+/// A saved runtime that passed every check of [`validate_record`] (or, on a
+/// connected machine, of [`host_bound::validate_host_record`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeRecord {
     pub id: String,
     pub kind: RuntimeKind,
+    /// The address dialled. For a runtime on a connected machine there is none:
+    /// this is [`host_bound::no_local_address`], which nothing reaches.
     pub base: BaseUrl,
     pub listener_uid: Option<u32>,
     pub label: Option<String>,
+    /// `Some` for a runtime on a connected machine (`host_bound`): never local,
+    /// no process control, reached only through its forward.
+    pub host: Option<HostBinding>,
 }
 
 impl RuntimeRecord {
     /// Where its requests go, with its own named uid for the owner gate and
-    /// the pid of the process this run started for it, if it did.
+    /// the pid of the process this run started for it, if it did. A runtime on
+    /// a connected machine goes to its forward's socket
+    /// ([`host_bound::host_target`]) with its key, or nowhere
+    /// ([`TUNNEL_DOWN`]); never to an address.
     pub fn target(&self) -> http_local::Target {
+        if let Some(remote) = self.remote_base(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)) {
+            return http_local::Target {
+                // The `Host:` line only: a tunnel target is never dialled at `addr`.
+                addr: remote.addr(),
+                listener_uid: None,
+                trusted_pids: Vec::new(),
+                tunnel: Some(http_local::Tunnel { runtime_id: self.id.clone(), socket: host_bound::host_target(&self.id) }),
+            };
+        }
         http_local::Target { trusted_pids: process::trusted_pids(&self.id), ..target_of(&self.base, self.listener_uid) }
+    }
+
+    /// The server's address as the machine itself sees it — `ip` (the loopback
+    /// literal the remote owner check chose), the remote port and the prefix —
+    /// for a tab that runs on that machine. `None` for a runtime on this one.
+    pub fn remote_base(&self, ip: std::net::IpAddr) -> Option<BaseUrl> {
+        let host = self.host.as_ref()?;
+        Some(BaseUrl { host: ip.to_string(), port: host.remote_port, prefix: host.remote_prefix.clone(), loopback: ip.is_loopback() })
     }
 
     /// The seam for this runtime.
@@ -495,7 +536,7 @@ impl RuntimeRecord {
 /// Where requests to `base` go, with `listener_uid` for the owner gate. No
 /// trusted pids: a saved runtime's own pid comes from [`RuntimeRecord::target`].
 pub fn target_of(base: &BaseUrl, listener_uid: Option<u32>) -> http_local::Target {
-    http_local::Target { addr: base.addr(), listener_uid, trusted_pids: Vec::new() }
+    http_local::Target { addr: base.addr(), listener_uid, trusted_pids: Vec::new(), tunnel: None }
 }
 
 /// The seam for a runtime of `kind` at `base` — the one place a kind picks
@@ -536,12 +577,15 @@ pub fn validate_record(record: &LocalRuntimeSetting, allow_remote: bool) -> Resu
     let Some(kind) = RuntimeKind::parse(&record.kind) else {
         return Err((EntryStatus::UnsupportedKind, UNSUPPORTED_KIND.to_string()));
     };
+    if record.extra.contains_key("host") {
+        return Err(invalid("the entry names both an address and a machine".to_string()));
+    }
     let base = validate_base_url(&record.base_url, allow_remote).map_err(|e| (EntryStatus::Invalid, e))?;
     let label = match record.label.as_deref() {
         None => None,
         Some(raw) => Some(clean_label(raw).map_err(|e| (EntryStatus::Invalid, e))?),
     };
-    Ok(RuntimeRecord { id: record.id.clone(), kind, base, listener_uid: record.listener_uid, label })
+    Ok(RuntimeRecord { id: record.id.clone(), kind, base, listener_uid: record.listener_uid, label, host: None })
 }
 
 /// Whether `settings` allows a runtime on another machine.
@@ -549,9 +593,27 @@ fn allow_remote(settings: &crate::schema::Settings) -> bool {
     settings.ollama_allow_remote_host.unwrap_or(false)
 }
 
+/// The configured machines, read at most once per call that needs them: only
+/// a host-bound entry asks.
+struct LazyMachines<'a> {
+    load: &'a dyn Fn() -> Machines,
+    cell: std::cell::OnceCell<Machines>,
+}
+
+impl<'a> LazyMachines<'a> {
+    fn new(load: &'a dyn Fn() -> Machines) -> LazyMachines<'a> {
+        LazyMachines { load, cell: std::cell::OnceCell::new() }
+    }
+
+    fn get(&self) -> &Machines {
+        self.cell.get_or_init(self.load)
+    }
+}
+
 /// The saved runtime `id`, validated now (decision 2). Reads `settings.json`
-/// on every call: a settings write is not an event this module hears. Answers
-/// none ([`SERVER_REFUSED`]) on a hosted server (decision 11).
+/// on every call: a settings write is not an event this module hears; a
+/// host-bound one reads the configured machines too. Answers none
+/// ([`SERVER_REFUSED`]) on a hosted server (decision 11).
 pub fn runtime_for(id: &str) -> Result<RuntimeRecord, String> {
     let server = crate::services::server::is_server();
     if server {
@@ -561,8 +623,16 @@ pub fn runtime_for(id: &str) -> Result<RuntimeRecord, String> {
 }
 
 /// [`runtime_for`] over a settings snapshot. An id two entries share is
-/// refused (which one would be meant cannot be told). Pure.
+/// refused (which one would be meant cannot be told). Pure unless the entry is
+/// host-bound: then the configured machines are read
+/// ([`runtime_for_with`] takes them).
 pub fn runtime_for_in(server: bool, settings: Option<&crate::schema::Settings>, id: &str) -> Result<RuntimeRecord, String> {
+    runtime_for_with(server, settings, &Machines::read, id)
+}
+
+/// [`runtime_for_in`] with the configured machines from `machines` (asked
+/// only for a host-bound entry). Pure over its arguments.
+pub fn runtime_for_with(server: bool, settings: Option<&crate::schema::Settings>, machines: &dyn Fn() -> Machines, id: &str) -> Result<RuntimeRecord, String> {
     if server {
         return Err(SERVER_REFUSED.to_string());
     }
@@ -570,12 +640,12 @@ pub fn runtime_for_in(server: bool, settings: Option<&crate::schema::Settings>, 
         return Err(UNKNOWN_RUNTIME.to_string());
     }
     let Some(settings) = settings else { return Err(UNKNOWN_RUNTIME.to_string()) };
-    runtime_in_entries(settings.local_runtimes.as_deref().unwrap_or_default(), allow_remote(settings), id)
+    runtime_in_entries(settings.local_runtimes.as_deref().unwrap_or_default(), allow_remote(settings), &LazyMachines::new(machines), id)
 }
 
-/// The saved runtime `id` among `entries`, validated against `allow_remote`.
-/// Pure.
-fn runtime_in_entries(entries: &[LocalRuntimeEntry], allow_remote: bool, id: &str) -> Result<RuntimeRecord, String> {
+/// The saved runtime `id` among `entries`, validated against `allow_remote`
+/// (and a host-bound one against the configured machines). Pure.
+fn runtime_in_entries(entries: &[LocalRuntimeEntry], allow_remote: bool, machines: &LazyMachines<'_>, id: &str) -> Result<RuntimeRecord, String> {
     if !id_ok(id) {
         return Err(UNKNOWN_RUNTIME.to_string());
     }
@@ -586,6 +656,7 @@ fn runtime_in_entries(entries: &[LocalRuntimeEntry], allow_remote: bool, id: &st
     }
     match entry {
         LocalRuntimeEntry::Record(record) => validate_record(record, allow_remote).map_err(|(_, e)| e),
+        LocalRuntimeEntry::HostBound(record) => host_bound::validate_host_record(record, machines.get()).map_err(|(_, e)| e),
         LocalRuntimeEntry::Unreadable(_) => Err(format!("{INVALID_RECORD}: the saved entry is not a runtime record")),
     }
 }
@@ -594,8 +665,15 @@ fn runtime_in_entries(entries: &[LocalRuntimeEntry], allow_remote: bool, id: &st
 /// phone's sidecar, which reads that file without the typed schema
 /// (`mobile_control::discovery`): only `local_runtimes` and
 /// `ollama_allow_remote_host` are looked at, and a `local_runtimes` that is
-/// not a list holds no runtime. Pure.
+/// not a list holds no runtime. A host-bound entry is judged against this
+/// app's configured machines ([`runtime_in_raw_with`] takes them). Pure
+/// otherwise.
 pub fn runtime_in_raw(server: bool, settings: &serde_json::Value, id: &str) -> Result<RuntimeRecord, String> {
+    runtime_in_raw_with(server, settings, &Machines::read, id)
+}
+
+/// [`runtime_in_raw`] with the configured machines from `machines`.
+pub fn runtime_in_raw_with(server: bool, settings: &serde_json::Value, machines: &dyn Fn() -> Machines, id: &str) -> Result<RuntimeRecord, String> {
     if server {
         return Err(SERVER_REFUSED.to_string());
     }
@@ -604,18 +682,18 @@ pub fn runtime_in_raw(server: bool, settings: &serde_json::Value, id: &str) -> R
         .and_then(|list| serde_json::from_value(list.clone()).ok())
         .unwrap_or_default();
     let allow_remote = settings.get("ollama_allow_remote_host").and_then(serde_json::Value::as_bool).unwrap_or(false);
-    runtime_in_entries(&entries, allow_remote, id)
+    runtime_in_entries(&entries, allow_remote, &LazyMachines::new(machines), id)
 }
 
 /// Whether the runtime `id` is saved and usable in `<state_dir>/settings.json`,
-/// read raw ([`runtime_in_raw`]): the phone sidecar's check that a runtime
-/// tab's runtime still exists. Unreadable settings and a hosted server answer
-/// no.
+/// read raw ([`runtime_in_raw`]; a host-bound one against that state dir's
+/// machines): the phone sidecar's check that a runtime tab's runtime still
+/// exists. Unreadable settings and a hosted server answer no.
 pub fn saved_in(state_dir: &std::path::Path, id: &str) -> bool {
     std::fs::read(state_dir.join("settings.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .is_some_and(|settings| runtime_in_raw(crate::services::server::is_server(), &settings, id).is_ok())
+        .is_some_and(|settings| runtime_in_raw_with(crate::services::server::is_server(), &settings, &|| Machines::read_in(state_dir), id).is_ok())
 }
 
 /// The English name of a kind, for a runtime with no name of its own in a
@@ -647,11 +725,16 @@ pub struct RuntimeInfo {
     /// The canonical address; `None` when the record is not usable.
     pub base_url: Option<String>,
     pub listener_uid: Option<u32>,
-    /// The address names another machine.
+    /// The address names another machine, or the runtime is on a connected
+    /// machine.
     pub remote: bool,
     pub status: EntryStatus,
     /// The error string when `status` is not `ok`.
     pub problem: Option<String>,
+    /// A usable runtime on a connected machine: which machine, its state, and
+    /// whether a key is saved. Absent from the wire otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<HostInfo>,
 }
 
 /// Cut `text` to at most `max` characters, for showing a saved string that
@@ -661,10 +744,21 @@ fn shown(text: &str, max: usize) -> String {
 }
 
 /// Every saved runtime with a string id, in file order, each judged as
-/// [`runtime_for_in`] would. Pure.
+/// [`runtime_for_in`] would. Pure unless a host-bound entry is saved: then the
+/// configured machines are read ([`list_with`] takes them).
 pub fn list_in(settings: &crate::schema::Settings) -> Vec<RuntimeInfo> {
+    list_with(settings, &Machines::read)
+}
+
+/// [`list_in`] with the configured machines from `machines` (asked only for a
+/// host-bound entry). A usable host-bound runtime carries its [`HostInfo`]:
+/// the machine's label, its state ([`host_bound::host_state`]) and whether a
+/// key is saved ([`runtime_key::has`]), never the key.
+pub fn list_with(settings: &crate::schema::Settings, machines: &dyn Fn() -> Machines) -> Vec<RuntimeInfo> {
     let entries = settings.local_runtimes.as_deref().unwrap_or_default();
     let remote_ok = allow_remote(settings);
+    let machines = LazyMachines::new(machines);
+    let shared_problem = || (EntryStatus::Invalid, format!("{INVALID_RECORD}: two saved runtimes share this id"));
     entries
         .iter()
         .filter_map(|entry| {
@@ -672,11 +766,7 @@ pub fn list_in(settings: &crate::schema::Settings) -> Vec<RuntimeInfo> {
             let shared = entries.iter().filter(|e| e.id() == Some(id)).count() > 1;
             Some(match entry {
                 LocalRuntimeEntry::Record(record) => {
-                    let judged = if shared {
-                        Err((EntryStatus::Invalid, format!("{INVALID_RECORD}: two saved runtimes share this id")))
-                    } else {
-                        validate_record(record, remote_ok)
-                    };
+                    let judged = if shared { Err(shared_problem()) } else { validate_record(record, remote_ok) };
                     match judged {
                         Ok(ok) => RuntimeInfo {
                             id: ok.id,
@@ -687,6 +777,7 @@ pub fn list_in(settings: &crate::schema::Settings) -> Vec<RuntimeInfo> {
                             remote: !ok.base.loopback,
                             status: EntryStatus::Ok,
                             problem: None,
+                            host: None,
                         },
                         Err((status, problem)) => RuntimeInfo {
                             id: shown(id, 64),
@@ -697,8 +788,13 @@ pub fn list_in(settings: &crate::schema::Settings) -> Vec<RuntimeInfo> {
                             remote: false,
                             status,
                             problem: Some(problem),
+                            host: None,
                         },
                     }
+                }
+                LocalRuntimeEntry::HostBound(record) => {
+                    let judged = if shared { Err(shared_problem()) } else { host_bound::validate_host_record(record, machines.get()) };
+                    host_info_row(id, record, judged)
                 }
                 LocalRuntimeEntry::Unreadable(_) => RuntimeInfo {
                     id: shown(id, 64),
@@ -709,10 +805,49 @@ pub fn list_in(settings: &crate::schema::Settings) -> Vec<RuntimeInfo> {
                     remote: false,
                     status: EntryStatus::Invalid,
                     problem: Some(format!("{INVALID_RECORD}: the saved entry is not a runtime record")),
+                    host: None,
                 },
             })
         })
         .collect()
+}
+
+/// The listed row of a host-bound entry, judged. It has no address of its
+/// own (`base_url` none) and is always `remote`.
+fn host_info_row(id: &str, record: &LocalRuntimeHostSetting, judged: Result<RuntimeRecord, (EntryStatus, String)>) -> RuntimeInfo {
+    match judged {
+        Ok(ok) => {
+            let host = ok.host.as_ref().map(|binding| HostInfo {
+                label: binding.machine_label(),
+                remote_port: binding.remote_port,
+                state: host_bound::host_state(&ok.id),
+                has_key: runtime_key::has(&ok.id),
+                source: binding.source.clone(),
+            });
+            RuntimeInfo {
+                kind: ok.kind.as_str().to_string(),
+                label: ok.label.clone(),
+                base_url: None,
+                listener_uid: None,
+                remote: true,
+                status: EntryStatus::Ok,
+                problem: None,
+                host,
+                id: ok.id,
+            }
+        }
+        Err((status, problem)) => RuntimeInfo {
+            id: shown(id, 64),
+            kind: shown(&record.kind, 64),
+            label: record.label.as_deref().map(|l| shown(l, MAX_LABEL_CHARS)),
+            base_url: None,
+            listener_uid: None,
+            remote: true,
+            status,
+            problem: Some(problem),
+            host: None,
+        },
+    }
 }
 
 /// What the Add dialog sends, validated: kind, address and name.
@@ -749,7 +884,7 @@ pub fn add_at(path: &std::path::Path, draft: &Draft) -> Result<RuntimeInfo, Stri
         let url = draft.base.url();
         let same = |e: &LocalRuntimeEntry| match e {
             LocalRuntimeEntry::Record(r) => r.kind == draft.kind.as_str() && validate_base_url(&r.base_url, true).is_ok_and(|b| b.url() == url),
-            LocalRuntimeEntry::Unreadable(_) => false,
+            LocalRuntimeEntry::HostBound(_) | LocalRuntimeEntry::Unreadable(_) => false,
         };
         if list.iter().any(same) {
             return Err(DUPLICATE.to_string());
@@ -775,16 +910,108 @@ pub fn add_at(path: &std::path::Path, draft: &Draft) -> Result<RuntimeInfo, Stri
             remote: !draft.base.loopback,
             status: EntryStatus::Ok,
             problem: None,
+            host: None,
         })
     })
 }
 
+/// What the Add dialog sends for a runtime on a connected machine (validated
+/// by [`add_host_bound_at`] against the configured machines).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostDraft {
+    pub kind: String,
+    /// The machine's target key (`ssh_common::target_key`), built by the
+    /// backend from the machine the user picked.
+    pub target_key: String,
+    pub remote_port: u16,
+    pub remote_prefix: Option<String>,
+    pub label: Option<String>,
+    pub remote_listener_uid: Option<u32>,
+}
+
+/// Save a runtime on a connected machine under a fresh id in one
+/// read-modify-write of `path` (`patch_json`, the revision moves), after it
+/// passed [`host_bound::validate_host_record`] against `machines`; nothing is
+/// written otherwise. An empty name or prefix is none. Refused when
+/// [`MAX_RUNTIMES`] are saved, or a runtime of the same kind on the same
+/// machine and remote port already is ([`DUPLICATE`]). Returns the record as
+/// [`runtime_for`] would.
+pub fn add_host_bound_at(path: &std::path::Path, draft: &HostDraft, machines: &Machines) -> Result<RuntimeRecord, String> {
+    let target_key = draft.target_key.trim().to_string();
+    let prefix = host_bound::clean_remote_prefix(draft.remote_prefix.as_deref())?;
+    let label = match draft.label.as_deref().map(str::trim).filter(|l| !l.is_empty()) {
+        None => None,
+        Some(l) => Some(clean_label(l)?),
+    };
+    crate::storage::patch_json(path, crate::schema::Settings::default(), |settings| {
+        let list = settings.local_runtimes.get_or_insert_with(Vec::new);
+        if list.len() >= MAX_RUNTIMES {
+            return Err(format!("{TOO_MANY}: at most {MAX_RUNTIMES} runtimes; remove one first"));
+        }
+        let same = |e: &LocalRuntimeEntry| {
+            matches!(e, LocalRuntimeEntry::HostBound(r)
+                if r.kind == draft.kind && r.host == target_key && r.remote_port == draft.remote_port)
+        };
+        if list.iter().any(same) {
+            return Err(DUPLICATE.to_string());
+        }
+        let taken: Vec<&str> = list.iter().filter_map(LocalRuntimeEntry::id).collect();
+        let setting = LocalRuntimeHostSetting {
+            id: fresh_id(&taken)?,
+            kind: draft.kind.clone(),
+            label: label.clone(),
+            host: target_key.clone(),
+            remote_port: draft.remote_port,
+            remote_prefix: Some(prefix.clone()).filter(|p| !p.is_empty()),
+            remote_listener_uid: draft.remote_listener_uid,
+            extra: Default::default(),
+        };
+        let record = host_bound::validate_host_record(&setting, machines).map_err(|(_, e)| e)?;
+        list.push(LocalRuntimeEntry::HostBound(setting));
+        settings.rev += 1;
+        Ok(record)
+    })
+}
+
+/// Set (or with `None` drop) the remote listener uid of the host-bound runtime
+/// `id` in `path` (`patch_json`; the revision moves only on a change).
+/// [`UNKNOWN_RUNTIME`] when no host-bound entry has this id.
+pub fn set_remote_listener_uid_at(path: &std::path::Path, id: &str, uid: Option<u32>) -> Result<(), String> {
+    crate::storage::patch_json(path, crate::schema::Settings::default(), |settings| {
+        let entry = settings.local_runtimes.as_mut().and_then(|list| {
+            list.iter_mut().find_map(|e| match e {
+                LocalRuntimeEntry::HostBound(r) if r.id == id => Some(r),
+                _ => None,
+            })
+        });
+        let Some(entry) = entry else { return Err(UNKNOWN_RUNTIME.to_string()) };
+        if entry.remote_listener_uid != uid {
+            entry.remote_listener_uid = uid;
+            settings.rev += 1;
+        }
+        Ok(())
+    })
+}
+
+/// Whether `entry` may belong to a runtime on a connected machine (whose key
+/// and notes go with it): anything but a plain address record.
+fn may_be_host_bound(entry: &LocalRuntimeEntry) -> bool {
+    !matches!(entry, LocalRuntimeEntry::Record(r) if !r.extra.contains_key("host"))
+}
+
 /// Take every entry with id `id` out of `path` (an invalid one too: the user
 /// must be able to remove what cannot be used). Whether one was there; the
-/// revision moves only then, and an emptied list leaves the key absent.
+/// revision moves only then, and an emptied list leaves the key absent. A
+/// runtime on a connected machine takes its key with it
+/// ([`runtime_key::clear_for_removal`], before anything is written: a locked
+/// keyring keeps both) and its owner note.
 pub fn remove_at(path: &std::path::Path, id: &str) -> Result<bool, String> {
     crate::storage::patch_json(path, crate::schema::Settings::default(), |settings| {
         let Some(list) = settings.local_runtimes.as_mut() else { return Ok(false) };
+        if id_ok(id) && list.iter().any(|e| e.id() == Some(id) && may_be_host_bound(e)) {
+            runtime_key::clear_for_removal(id)?;
+            host_note::clear(id);
+        }
         let before = list.len();
         list.retain(|e| e.id() != Some(id));
         let removed = list.len() < before;
@@ -843,6 +1070,8 @@ macro_rules! fixture {
     };
 }
 
+#[cfg(test)]
+mod host_bound_tests;
 #[cfg(test)]
 mod native_tests;
 #[cfg(test)]

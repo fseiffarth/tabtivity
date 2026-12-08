@@ -46,7 +46,9 @@ pub async fn add_local_runtime(kind: String, base_url: String, label: Option<Str
     .await
 }
 
-/// Remove the saved runtime `id` (an invalid entry too). Whether one was there.
+/// Remove the saved runtime `id` (an invalid entry too), and the key of one on
+/// a connected machine (`local_runtime_key_locked` keeps both while the
+/// keyring is locked). Whether one was there.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn remove_local_runtime(id: String) -> Result<bool, String> {
     refuse_on_server()?;
@@ -142,7 +144,7 @@ pub async fn install_local_runtime(ctx: Ctx, id: String) -> Result<Answer<()>, S
     app_core::rt::try_blocking("local-runtime-install", move || {
         let record = rt::runtime_for(&id)?;
         let _claim = process::Busy::claim(&id)?;
-        rt::install::run(record.kind, &|line| {
+        process::install(&record, &|line| {
             ctx.emit("local-runtime-install-progress", serde_json::json!({ "id": id, "line": line }));
         })
     })
@@ -182,7 +184,7 @@ pub async fn update_local_runtime(ctx: Ctx, id: String) -> Result<Answer<()>, St
 /// The blocking body of [`update_local_runtime`] for a validated record.
 fn update_blocking(record: &RuntimeRecord, emit: &dyn Fn(&str)) -> Result<Answer<()>, String> {
     let _claim = process::Busy::claim(&record.id)?;
-    rt::install::update(record.kind, emit)
+    process::update(record, emit)
 }
 
 /// The version the program this app installed for the saved runtime `id`
@@ -191,7 +193,7 @@ fn update_blocking(record: &RuntimeRecord, emit: &dyn Fn(&str)) -> Result<Answer
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn local_runtime_installed_version(id: String) -> Result<Answer<String>, String> {
     refuse_on_server()?;
-    app_core::rt::try_blocking("local-runtime-version", move || rt::version::installed_version(rt::runtime_for(&id)?.kind)).await
+    app_core::rt::try_blocking("local-runtime-version", move || process::installed_version(&rt::runtime_for(&id)?)).await
 }
 
 /// Start the saved runtime `id` (llama-server in router mode, `lms`' server,
