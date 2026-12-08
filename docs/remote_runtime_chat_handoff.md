@@ -262,3 +262,83 @@ drivers (1f)`). Rules: `docs/context/agent_authority.md`, "The runtime route".
   server.
 - Not run live: no Tabtivity was started; every check is a unit test (the
   socket tests use a temporary Unix socket and a fixed owner-check backend).
+
+## Review 1
+
+Backend security review of `develop...rrc/integration` under `src-tauri/` and
+`docs/`, on `rrc/review-1` (from `e107e9025`). Nothing was run live.
+
+### Fixed
+
+- `5211e88fd` **Lock order in `port_forward::open_via`.** It dropped a dead or
+  replaced master's rows with `discard(registry.lock_ok().take_where(..))`:
+  the registry guard lived until the end of that statement, so it was held
+  while `discard` waited for `SOCKET_FILES`. `open_runtime_via` holds
+  `SOCKET_FILES` and then takes the registry, so a project forward opened on a
+  reconnected machine while a runtime tunnel opened (U14's reopen does exactly
+  that) could stop both for good, and with them every reader of the
+  process-wide registry (tab teardown, the forwarded-port locality gate, the
+  Ports list). The rows are taken in a statement of their own. Test:
+  `port_forward::tests::a_project_open_never_waits_for_the_socket_files_under_the_registry_lock`.
+- `316ba8291` **The app's own requests sent the key without an owner
+  recheck.** A listing, a probe and a tab start's reading of the model go to
+  the forward's socket with `Authorization: Bearer <key>`; only the relay
+  reran the remote owner check. An idle open forward was used hours after its
+  last check: once the server stopped, whoever bound its port got the key the
+  next time the + menu listed the runtime. `RuntimeRecord::target` now goes
+  through `tunnel::checked_target` (owner check again when the last accepted
+  one is older than 60 s; anything but the accepted owner at the forward's own
+  end closes the forward before a dial). `host_bound::host_target` takes the
+  record now. Tests: `tunnel::tests::the_apps_own_requests_recheck_an_idle_forwards_owner_and_a_refusal_closes_it`,
+  `an_idle_forward_closes_when_its_owner_is_unreadable_gone_or_at_the_other_literal`,
+  `a_checked_target_is_the_records_own_forward_only`.
+
+### Confirmed, not fixed
+
+- **A failed spawn keeps its tunnel owner** (already in I5's list).
+  `launch_prep::prepare` opens the tunnel for the PTY id
+  (`tunnel::open_for_spawn`) before steps that can still fail; no failure path
+  releases that owner, so the forward stays until Disconnect, removal or quit,
+  and the id stays in the wanted map (U14 reopens for it). Not fixed here:
+  the release belongs in `launch_prep`/`commands/terminal.rs`, which the
+  host-tab step is editing. Proposed: `port_forward::close_for_tab(&id)` when
+  `prepare` or the spawn after it fails.
+- **Removing an unreadable record leaves its machine connected.**
+  `remove_local_runtime` reads the machine from `runtime_for`, which fails for
+  a record that no longer validates, so a Machines entry's connection that
+  only this runtime named is not ended. Low; proposed: read the saved `host`
+  key from the raw entry for the "last runtime naming it" test.
+
+### Not confirmed (needs a Mac or a live run)
+
+- **macOS: the socket folder is in the shared `/tmp`, which the Seatbelt fence
+  leaves writable.** On macOS the control dir is in practice
+  `/tmp/<slug>-ssh-<uid>` (the default state dir does not fit `sun_path`). The profile
+  denies connecting to and binding sockets under `/tmp` but allows file writes
+  there and both in the scope's private temp dir. A fenced agent could bind a
+  socket in its private temp dir and rename it onto `rt/rt-<id>.sock` (or link
+  to it: the relay does not `lstat` the path): the relay and the app's listing
+  would then send it the key and other tabs' prompts. The same rename, the
+  other way, would move the master's `cm-…` socket to where the agent may
+  connect, which is older than this feature. Proposed: add the control dir to
+  the Seatbelt profiles' `hidden` paths (every builder).
+- Two app instances on one state dir share `rt-<id>.sock`: the second's
+  "unlink the leftover, then forward" removes the first's live socket.
+- `runtime_socket_dir_in` creates a missing control dir with the default mode
+  (the `rt` folder itself is `0700` and checked).
+- `Zeroizing` covers the relay's own copies of the key only; `reqwest`'s
+  header copy and `http_local`'s request buffer are not wiped.
+
+### Flagged for user (review 1)
+
+- The new recheck means the first listing more than a minute after the last
+  check runs one remote owner exchange (one `ssh` over the open master, up to
+  8 s), also when the + menu opens, also on an HPC-tagged machine. It runs
+  only while a forward is open and never from the status poll.
+- An owner check that cannot be read (an `ssh` hiccup) closes the forward for
+  every tab on it, from the relay as before and now from a listing too. The
+  user connects again by hand; U14 reopens only when the machine's connection
+  comes back. Whether "unreadable" should refuse the one request and keep the
+  forward is a decision, not changed here.
+- The macOS item above: decide whether the control dir is hidden from the
+  Seatbelt fence before the feature is offered on macOS.
