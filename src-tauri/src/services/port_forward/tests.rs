@@ -156,6 +156,63 @@ fn the_local_port_picked_is_free_and_prefers_the_remotes_number() {
 }
 
 #[test]
+fn a_forward_never_takes_a_reserved_local_port() {
+    // Free everywhere: the preferred number is taken unless it is reserved.
+    let free = |port: u16| Some(if port == 0 { 40000 } else { port });
+    assert_eq!(choose_port(8888, &[11434], free), Some(8888));
+    assert_eq!(choose_port(11434, &[11434], free), Some(40000), "a remote 11434 goes elsewhere");
+    assert_eq!(choose_port(11500, &[11434, 11500], free), Some(40000), "so does the configured port");
+    // The system handing out a reserved port for "any" is skipped.
+    let calls = std::cell::Cell::new(0);
+    let reserved_first = |port: u16| {
+        calls.set(calls.get() + 1);
+        Some(if port != 0 { port } else if calls.get() == 1 { 11434 } else { 40001 })
+    };
+    assert_eq!(choose_port(0, &[11434], reserved_first), Some(40001));
+    // Only reserved answers: no port rather than the reserved one.
+    assert_eq!(choose_port(0, &[11434], |_| Some(11434)), None);
+}
+
+#[test]
+fn pick_local_port_keeps_off_ollamas_port() {
+    for _ in 0..4 {
+        let port = pick_local_port(crate::services::ollama_client::DEFAULT_OLLAMA_PORT).unwrap();
+        assert_ne!(port, crate::services::ollama_client::DEFAULT_OLLAMA_PORT);
+    }
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_forwards_local_port_reads_as_held_from_before_the_bind_until_it_ends() {
+    let reg = Mutex::new(Registry::new());
+    assert!(!reg.lock().unwrap().holds_local_port(8888));
+    // While ssh binds the port (the row is not pushed yet) it already counts.
+    struct Peek<'a>(&'a Mutex<Registry>, std::cell::Cell<bool>);
+    impl Mux for Peek<'_> {
+        fn alive(&self, _: &Path) -> bool {
+            true
+        }
+        fn run(&self, _: Vec<String>) -> Result<(), String> {
+            self.1.set(self.0.lock().unwrap().holds_local_port(8888));
+            Ok(())
+        }
+    }
+    let mux = Peek(&reg, std::cell::Cell::new(false));
+    let s = spec(None, None);
+    open_via(&reg, &mux, &request(&s, &socket("cm-abc"), "p1:t", "localhost", 8888), &fixed).unwrap();
+    assert!(mux.1.get(), "held while the master binds it");
+    assert!(reg.lock().unwrap().holds_local_port(8888));
+    assert!(reg.lock().unwrap().pending.is_empty());
+    close_all_via(&reg, &FakeMux::new());
+    assert!(!reg.lock().unwrap().holds_local_port(8888), "free again once the forward is gone");
+    // A failed open leaves nothing pending.
+    let failing = FakeMux::new();
+    *failing.answers.borrow_mut() = vec![Err("no".into()), Err("no".into())];
+    assert!(open_via(&reg, &failing, &request(&s, &socket("cm-abc"), "p1:t", "localhost", 9999), &fixed).is_err());
+    assert!(reg.lock().unwrap().pending.is_empty() && !reg.lock().unwrap().holds_local_port(9999));
+}
+
+#[test]
 fn bind_address_is_the_loopback_constant() {
     assert_eq!(BIND_ADDRESS, "127.0.0.1");
     let src = include_str!("../port_forward.rs");

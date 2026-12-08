@@ -27,7 +27,12 @@ out (CSP perimeter, no site isolation, `frame-ancestors 'self'`).
    never sends a bind address; the local port is the remote's number when free,
    else a free one (`pick_local_port`), retried once on any first failure (the
    master does the bind, and the mux client reports a taken port only as
-   "forwarding request failed").
+   "forwarding request failed"). **Never Ollama's port** (11434 and the one
+   `ollama_host` names): a remote `11434` gets another local port, since a
+   forward there would pass for this machine's own server. The local-model
+   gates also refuse any loopback port a forward holds
+   (`is_forward_local_port`, pending binds included) or an `ssh` process holds
+   (`loopback_owner::Refusal::Forwarded`; `docs/context/local_models_only.md`).
 4. **The remote end** is a loopback address or a plain host name
    (`normalize_remote_host`: `validate_arg`, no `:`/`/`/space, `0.0.0.0`/`::` →
    `127.0.0.1`, IPv6 bracketed in `-L`). The confirmation names both ends and is

@@ -171,18 +171,41 @@ pub fn cancel_args(
 }
 
 /// The local port for a forward: `preferred` when it is free on the loopback,
-/// else any free one. The listener is dropped before ssh binds, so the race is
-/// real but harmless (ssh would report the bind and [`open_via`] retries once).
+/// else any free one — but never this machine's Ollama port
+/// ([`reserved_ports`]). A forward of a remote `11434` that took the local
+/// `11434` would put another machine's server where the local-model gates look
+/// for this one. The listener is dropped before ssh binds, so the race is real
+/// but harmless (ssh would report the bind and [`open_via`] retries once).
 pub fn pick_local_port(preferred: u16) -> Option<u16> {
-    let try_bind = |port: u16| {
+    choose_port(preferred, &reserved_ports(), |port| {
         std::net::TcpListener::bind((BIND_ADDRESS, port)).ok().and_then(|l| l.local_addr().ok()).map(|a| a.port())
-    };
-    if preferred != 0 {
-        if let Some(port) = try_bind(preferred) {
+    })
+}
+
+/// The ports a forward's local end never takes: Ollama's default and the one
+/// `Settings::ollama_host` names, whether or not a server runs there now.
+fn reserved_ports() -> Vec<u16> {
+    let mut ports = vec![crate::services::ollama_client::DEFAULT_OLLAMA_PORT];
+    if let Some((_, port)) = crate::services::ollama_client::ollama_addr()
+        .ok()
+        .as_deref()
+        .and_then(crate::services::ollama_client::split_host_port)
+    {
+        ports.push(port);
+    }
+    ports
+}
+
+/// [`pick_local_port`]'s choice, with the port test `bind` (which answers the
+/// port it bound, `0` meaning any) passed in. Pure of the network.
+fn choose_port(preferred: u16, reserved: &[u16], bind: impl Fn(u16) -> Option<u16>) -> Option<u16> {
+    if preferred != 0 && !reserved.contains(&preferred) {
+        if let Some(port) = bind(preferred) {
             return Some(port);
         }
     }
-    try_bind(0)
+    // Any free port: skip a reserved one the system happened to hand out.
+    (0..8).find_map(|_| bind(0).filter(|port| !reserved.contains(port)))
 }
 
 /// The seam to `ssh`: tests record argv instead of spawning.
@@ -312,6 +335,9 @@ pub struct Opened {
 
 pub struct Registry {
     forwards: Vec<Forward>,
+    /// Local ports a forward is being made on: ssh binds before the row is
+    /// pushed, and the port must read as a forward's from the first moment.
+    pending: Vec<u16>,
     next_id: u64,
 }
 
@@ -323,7 +349,7 @@ impl Default for Registry {
 
 impl Registry {
     pub const fn new() -> Self {
-        Self { forwards: Vec::new(), next_id: 1 }
+        Self { forwards: Vec::new(), pending: Vec::new(), next_id: 1 }
     }
 
     pub fn rows(&self) -> Vec<ForwardRow> {
@@ -339,6 +365,17 @@ impl Registry {
                 local_port: f.local_port,
             })
             .collect()
+    }
+
+    /// Whether `port` is the local end of a forward, made or being made.
+    pub fn holds_local_port(&self, port: u16) -> bool {
+        self.pending.contains(&port) || self.forwards.iter().any(|f| f.local_port == port)
+    }
+
+    fn end_pending(&mut self, port: u16) {
+        if let Some(at) = self.pending.iter().position(|p| *p == port) {
+            self.pending.remove(at);
+        }
     }
 
     fn take_where(&mut self, mut gone: impl FnMut(&Forward) -> bool) -> Vec<Forward> {
@@ -412,21 +449,33 @@ pub fn open_via(
     loop {
         let args = forward_args(req.spec, &req.control_path, local, &remote_host, req.remote_port)
             .map_err(PortForwardError::Invalid)?;
+        registry.lock_ok().pending.push(local);
         match mux.run(args) {
             Ok(()) => break,
             // The master does the bind, and the mux client reports a taken
             // port only as "forwarding request failed" — so any first failure
             // gets one retry on a fresh port.
             Err(stderr) if attempt == 0 => {
+                registry.lock_ok().end_pending(local);
                 attempt += 1;
                 local = pick(0).ok_or(PortForwardError::Failed(stderr))?;
             }
-            Err(stderr) => return Err(PortForwardError::Failed(stderr)),
+            Err(stderr) => {
+                registry.lock_ok().end_pending(local);
+                return Err(PortForwardError::Failed(stderr));
+            }
         }
     }
 
-    let target = ssh_target(&req.spec.user, &req.spec.host).map_err(PortForwardError::Invalid)?;
+    let target = match ssh_target(&req.spec.user, &req.spec.host) {
+        Ok(target) => target,
+        Err(why) => {
+            registry.lock_ok().end_pending(local);
+            return Err(PortForwardError::Invalid(why));
+        }
+    };
     let mut guard = registry.lock_ok();
+    guard.end_pending(local);
     // A concurrent open of the same key got in while ssh ran: keep theirs.
     if let Some(existing) = guard.forwards.iter_mut().find(|f| f.key == key) {
         existing.owners.insert(req.owner.to_string());
@@ -521,6 +570,14 @@ pub fn open(
         &OpenRequest { spec, control_path, project_id, host_id, owner, remote_host, remote_port },
         &pick_local_port,
     )
+}
+
+/// Whether `port` on this machine's loopback is the local end of a forward
+/// this app made (or is making). The local-model gates refuse such a port:
+/// what answers there is another machine's server (`loopback_owner::check`).
+/// Needs no `/proc`, so it holds on every OS.
+pub fn is_forward_local_port(port: u16) -> bool {
+    REGISTRY.lock_ok().holds_local_port(port)
 }
 
 pub fn list() -> Vec<ForwardRow> {
