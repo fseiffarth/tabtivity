@@ -3207,6 +3207,8 @@ export const dict: Dict = {
   "gitScopes.ghf.metadata": "Wird automatisch vergeben; alle anderen Berechtigungen bauen darauf auf.",
   "gitScopes.ghf.administration": "Repository beim Veröffentlichen anlegen, Sichtbarkeit ändern und forken.",
   "gitScopes.ghf.workflows": "Nur wenn du Dateien unter .github/workflows/ pushst.",
+  "gitScopes.ghf.codeScanning": "Nur damit Agents die offenen Code-Scanning-Warnungen (CodeQL) des Repositorys lesen können.",
+  "gitScopes.ghf.dependabot": "Nur damit Agents die offenen Dependabot-Warnungen des Repositorys lesen können.",
   "gitScopes.ghf.note":
     "Gib dem Token Zugriff auf die Repositories, die {app} erreichen soll (oder „All repositories“, damit künftige abgedeckt sind). Das Forken fremder Repositories braucht ein klassisches Token.",
   "gitScopes.gl.title": "GitLab (glpat-…)",

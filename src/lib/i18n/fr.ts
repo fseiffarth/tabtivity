@@ -3206,6 +3206,8 @@ export const dict: Dict = {
   "gitScopes.ghf.metadata": "Accordé automatiquement ; toutes les autres permissions en dépendent.",
   "gitScopes.ghf.administration": "Créer le dépôt à la publication, changer sa visibilité et forker.",
   "gitScopes.ghf.workflows": "Uniquement si vous poussez des fichiers sous .github/workflows/.",
+  "gitScopes.ghf.codeScanning": "Uniquement pour que les agents lisent les alertes d'analyse de code (CodeQL) ouvertes du dépôt.",
+  "gitScopes.ghf.dependabot": "Uniquement pour que les agents lisent les alertes Dependabot ouvertes du dépôt.",
   "gitScopes.ghf.note":
     "Donnez au jeton l'accès aux dépôts que {app} doit atteindre (ou « All repositories » pour couvrir les futurs). Forker le dépôt de quelqu'un d'autre nécessite un jeton classique.",
   "gitScopes.gl.title": "GitLab (glpat-…)",

@@ -106,8 +106,11 @@ outside the agent's sandbox, so the agent never sees it.
   which asks, and agent pushes run the hook from then on until it changes.
 - **git_release** proposes an annotated release tag on the branch's pushed
   tip. A release **always** waits for you to press **Release** on its card.
-- **ci_runs**, **ci_run** and **ci_security_alerts** read the repository's
-  GitHub Actions runs, failed-job logs and code-scanning alerts — read-only.
+- **ci_runs**, **ci_run**, **ci_security_alerts** and **ci_dependabot_alerts**
+  read the repository's GitHub Actions runs, failed-job logs, code-scanning
+  alerts and Dependabot alerts — read-only. A fine-grained token needs
+  "Code scanning alerts: Read-only" and "Dependabot alerts: Read-only" for the
+  last two.
   The first read of a repository that is not the one confirmed for pushes
   shows a card: **Allow** only if it is this project's own repository.
 

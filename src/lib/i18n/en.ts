@@ -3221,6 +3221,8 @@ export const enSource = {
   "gitScopes.ghf.metadata": "Granted automatically; every other permission depends on it.",
   "gitScopes.ghf.administration": "Creating the repository on publish, changing its visibility, and forking.",
   "gitScopes.ghf.workflows": "Only if you push files under .github/workflows/.",
+  "gitScopes.ghf.codeScanning": "Only for agents to read the repository's open code-scanning (CodeQL) alerts.",
+  "gitScopes.ghf.dependabot": "Only for agents to read the repository's open Dependabot alerts.",
   "gitScopes.ghf.note":
     "Give the token access to the repositories {app} should reach (or \"All repositories\" to cover future ones). Forking someone else's repository needs a classic token.",
   "gitScopes.gl.title": "GitLab (glpat-…)",
