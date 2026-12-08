@@ -436,3 +436,111 @@ UI) is another agent's. Not run live.
 - Codex's `-c` provider and catalog overrides, and Claude's trust dialog in
   the fresh `-local` home (it asks once per folder), are unverified on a
   real host.
+
+## Review 2
+
+Second and final review, on `rrc/review-2` (from `d6f106e25`): the host tabs
+(wave 3), the security gestures of the first frontend commit (`7e4ddee10`)
+and the seams the merges made. Nothing was run live; the tmux behaviour below
+was probed against tmux 3.6 on a private socket.
+
+### Fixed
+
+- `3f4e9754a` **The Local models only gate let a host tab through when its line
+  was not an agent's.** `agent_privacy::gate_with` and `gate` returned early
+  unless `is_agent(opts)` or `local_runtime` was set. The host step runs after
+  the gate and builds the agent's line from `host_runtime` whatever `cmd` the
+  payload names, so `{ cmd: "bash", agent: false, host_runtime }` was not
+  judged and then started an agent. Reachable only with a payload the UI does
+  not send, in a project that is both locked and remote (`check_enable`
+  refuses the lock on a remote project, so only one that became remote
+  afterwards; `gate_with` already has a `remote` case for it). The gate now judges
+  every `host_runtime` spawn and refuses it by name before `vet`;
+  `SpawnCheck::of` counts it as an agent. Test:
+  `agent_privacy::tests::a_host_model_tab_is_refused_in_a_locked_project_whatever_its_line_says`.
+- `ce1c1fdff` **The CLI's installer ran with the server's key in its
+  environment.** The carrier is exported in the tab's `-lc` shell; the script
+  took the key off it only after the home swap and the bootstrap, so on a host
+  without the CLI `curl … | bash` (and what it starts) inherited the key.
+  `remote_agents::host_wiring_parts` splits the script; `remote_command_with`
+  runs the intake first, so a tab whose key did not arrive also stops before
+  anything is installed. Tests: `ssh_exec::tests::the_key_comes_off_its_carrier_before_the_installer_can_run`,
+  `nothing_started_after_the_intake_inherits_the_key` (under `sh`).
+- `ae9d3632f` **A reattached host tab left the key in the tmux session's
+  environment.** tmux copies an `update-environment` variable into the session
+  at every attach; the script that clears it runs only when the session is
+  made. After a restore or reconnect `tmux show-environment -t <session>`
+  printed the key, and every later pane of the session got it. The client now
+  appends `set-environment -t <session> -u <carrier>` after `new-session`.
+  Test: `ssh_exec::tests::a_reattached_host_model_tab_leaves_no_key_in_the_session_environment`
+  (the command's shape; the behaviour was probed by hand, create then
+  reattach).
+
+### Settled from review 1
+
+- A failed spawn releases its tunnel owner: `launch_prep::TunnelClaim`, kept
+  by `PreparedLaunch::commit`, not released while a live process of the id
+  exists.
+- Removing an unreadable record ends its machine's connection:
+  `remove_local_runtime` reads the machine off the raw entry
+  (`saved_target_of`).
+
+### Confirmed, not fixed
+
+- **An automatic wake keeps `userStarted`** (`src/`, the frontend agent's
+  area, in progress there). `relaunchTabInScope` spreads the tab, so a tab the
+  user started in this run is respawned by `wakeStoppedForInput` or
+  `restartLocalTabs` with `user_started: true` and may open its runtime's
+  tunnel unattended (U26: an automatic wake-up opens nothing). No prompt can
+  come of it. Proposed: `relaunchTabInScope` drops the flag unless its caller
+  passes it, and only the click's wake does.
+- **The relay grant and the tunnel owner are taken before the spawn's
+  generation.** `tunnel::open_for_spawn` (`launch_prep.rs` ~1220) and the
+  relay token (`launch::prepare_spawn`, ~1231) run before
+  `SpawnGeneration::begin` (~1334). A refusal in between (the session
+  resolver, an unknown fence scope) leaves the grant in the map: nobody holds
+  its token, the tab's next spawn reuses it, its close revokes it. Harmless as
+  it stands; see the race below.
+
+### Not confirmed
+
+- **A late teardown of the previous spawn can revoke the new spawn's relay
+  token.** Same ordering: until `begin_spawn`, a kill of the old PTY of the
+  same id still counts as current (`agent_fence::on_tab_gone`), revokes the
+  tab's grants and drops it as tunnel owner. A relaunch of a relay tab whose
+  old teardown lands in that window would start with a dead token (the relay
+  refuses it: fails closed). Whether the window is hit in practice was not
+  measured. Proposed: begin the generation before the tunnel open.
+- **OpenCode and Codex on the host get no proxy bypass.** Claude's wiring sets
+  `NO_PROXY`/`no_proxy` to the loopback names; the other two leave the host's
+  own proxy variables as its profile set them. On a host whose profile exports
+  `http_proxy` without a loopback exception, a CLI that honours it would send
+  the request for `127.0.0.1:<port>`, key included, to the site's proxy.
+  Whether these two CLIs do was not run.
+- The saved Claude token's slot (8700) is copied at every attach the same way
+  as the runtime key's was; older than this feature, not probed, not changed.
+
+### Weak tests
+
+- `launch_prep`'s `a_failed_spawn_releases_the_tunnel_owner_it_took` swaps in
+  a recording release function, so `release_tunnel_owner`'s live-process rule
+  is never run; `prepare_claims_the_tunnel_right_after_opening_it` is a
+  source scan.
+- No test starts `prepare` with `host_runtime` end to end; the host step's
+  place after the gate is held only by the gate's own test now.
+
+### Flagged for user (review 2)
+
+- A project folder on the host can read the key: the agent there is unfenced
+  (decision 10), and a project-level CLI config or hook in that folder runs
+  with the key in its environment.
+- The owner check is at spawn only. A host tab runs for hours; if the server
+  stops and another account binds its port, the CLI sends it the key and the
+  prompts. A recheck for live host tabs would be new work.
+- Proxy bypass for OpenCode and Codex on the host (above): setting `NO_PROXY`
+  replaces the host's own exceptions for everything the agent runs there, as
+  Claude's wiring already does. Decide which way.
+- The first-forward question is remembered in the window only
+  (`runtimeTunnelConfirm.ts` says so); the plan had it in the backend.
+- A refused reattach (owner check) starts nothing but leaves the session that
+  still runs on the host as it is.

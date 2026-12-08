@@ -314,6 +314,16 @@ the tab record's `hostModel`). It uses no tunnel.
   The key rides `SendEnv` as `LC_<APP>_RT_KEY` (tmux slot 8701 on tmux 3.0+),
   never an argv or a file; a keyed runtime whose key did not arrive stops with
   `local_runtime_key_not_delivered`. A locked keyring starts the tab keyless.
+  The key's intake (`remote_agents::host_wiring_parts`) is the first thing in
+  the `-lc` script, before the home swap and the CLI's installer: the carrier
+  is exported in that shell, and nothing but the CLI may inherit the key. tmux
+  copies the slot's variable into the session at every attach, so the client
+  clears it after `new-session` (`set-environment -t <session> -u`); the
+  script's own clear only runs when the session is made.
+- **Never in a Local models only project**: `agent_privacy::gate_with` refuses
+  a spawn with `host_runtime` before `vet`, whatever `cmd` it names (the host
+  step builds the agent's line after the gate, so the gate cannot go by
+  `is_agent` alone).
 - No cloud token, no MCP lane, no model default, no `--remote-control`, never a
   local-model identity. Not movable to another place; never started headless.
 - Readers use the `-local` home: noted per launch id at spawn, or by the
