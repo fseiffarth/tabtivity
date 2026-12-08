@@ -188,13 +188,16 @@ jobs:
           output: ${{ runner.temp }}/codeql-results
           upload: failure-only
 
-      # Exact rule + location + source hash; an edit expires the review.
-      # No query or source tree is excluded from analysis. The original
-      # reviewed results and reasons remain in reviewed-results.json.
+      # Exact rule + location + source hash; an edit expires the review (in
+      # test code and for hard-coded values, only an edit near the flagged
+      # line). No query or source tree is excluded from analysis. The original
+      # reviewed results and reasons remain in reviewed-results.json; --check
+      # prints each expired review as a warning and never fails the job.
       - name: Apply reviewed false positives
         run: |
           python3 -m unittest discover -s scripts -p test_codeql_reviewed.py
           python3 scripts/codeql_reviewed.py "$RUNNER_TEMP/codeql-results"
+          python3 scripts/codeql_reviewed.py --check
 
       - name: Upload analysis
         uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
