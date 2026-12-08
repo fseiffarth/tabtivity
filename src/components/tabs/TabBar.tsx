@@ -32,9 +32,10 @@ import { SHELL_ITEMS, TAB_ACCENT, agentShortcutSlots, isFileTabKind, itemLabel, 
 import { useRemoteAgentMachines } from "./useRemoteAgentMachines";
 import { agentMachines, agentMenuEntries, compactAgentMenuEntries } from "./agentMenuEntries";
 import { isHostPinned } from "../../lib/projectTabHost";
-import { cloudRowsOffered, isCutNetwork, isLocalModelsOnly } from "../../lib/projects/localModelsOnly";
+import { cloudRowsOffered, isCutNetwork, isLocalModelsOnly, runtimeModelsOffered } from "../../lib/projects/localModelsOnly";
 import { AddTabMenuList, type AddMenuGroup } from "./AddTabMenuList";
 import { localModelMenuGroup, useLocalModelPlacement } from "./localModelGroup";
+import { useRuntimeModelGroups } from "./runtimeModelGroups";
 import { apiKeyMenuEntries, useKeyableAgents, withApiKeyRows } from "./apiKeyGroup";
 import { TabColorPicker } from "./TabColorPicker";
 import { TabMarkBadge } from "./TabMarkBadge";
@@ -714,6 +715,20 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
   const localModelGpu = useLocalModelPlacement(localModel, menuOpen && !hostPinned);
   // The "(API)" rows' CLIs (a stored key can run them); asked while open.
   const keyableAgents = useKeyableAgents(menuOpen && !hostPinned);
+  // The saved runtimes' groups (LM Studio, llama.cpp, …): listed while the
+  // menu is open, wherever a runtime tab may start in this scope.
+  const runtimeGroups = useRuntimeModelGroups({
+    scope,
+    active: menuOpen,
+    offered: !hostPinned && runtimeModelsOffered(localModelsOnly),
+    cwd: launchCwd,
+    add: (spec) => {
+      focusGroup(groupId);
+      addTab(spec);
+    },
+    onClose: () => setMenuPos(null),
+    t,
+  });
 
   const updateScrollState = useCallback(() => {
     const el = stripRef.current;
@@ -2014,6 +2029,7 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
                     onLaunch: (id, label, model) => void handleLocalLaunch(id, label, model),
                     t,
                   })]),
+              ...runtimeGroups,
               {
                 label: t("newTabMenu.groupShell"),
                 entries: [{

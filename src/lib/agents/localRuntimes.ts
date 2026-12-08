@@ -7,6 +7,7 @@ import type {
   RuntimeAnswer,
   RuntimeInstallEvent,
   RuntimeInstallOffer,
+  RuntimeModel,
   RuntimeModelList,
   RuntimeProcessState,
   RuntimeUpdateOffer,
@@ -317,6 +318,38 @@ export type RuntimePhase =
   | "error"
   | "unsupported_kind"
   | "invalid";
+
+/**
+ * What a runtime's model listing said, as the + menu's runtime groups read it
+ * (`components/tabs/runtimeModelGroups`): its models with what the runtime
+ * reports about memory, or that it did not answer. A runtime on this computer
+ * is listed when the menu opens (`stores/localRuntimes` `listModels`).
+ */
+export type RuntimeListing =
+  | {
+      state: "up";
+      models: RuntimeModel[];
+      /** Ids in memory, or null when the runtime cannot say. */
+      resident: string[] | null;
+      /** Whether a model can be loaded from here (`RuntimeTarget.load`). */
+      load: RuntimeAnswer<null> | null;
+    }
+  /** `not_running`: nothing answers on the saved address. */
+  | { state: "down" }
+  /** Any other failure, or a record that is never dialled: the backend's error string. */
+  | { state: "failed"; error: unknown };
+
+/** A `list_runtime_models` answer (or its rejection) as a listing. */
+export function listingOf(answer: { v: RuntimeModelList } | { e: unknown }): RuntimeListing {
+  if ("e" in answer) return phaseOfError(answer.e) === "down" ? { state: "down" } : { state: "failed", error: answer.e };
+  const list = answer.v;
+  return {
+    state: "up",
+    models: knownOf(list.models) ?? [],
+    resident: knownOf(list.resident),
+    load: list.load ?? null,
+  };
+}
 
 /** The phase an error string puts a runtime in. `not_running` is the only "down". */
 export function phaseOfError(err: unknown): RuntimePhase {

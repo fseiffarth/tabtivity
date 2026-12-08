@@ -24,13 +24,15 @@ import { ContextMenuPortal } from "../common/ContextMenuPortal";
 import { useAddTabMenuData, type AddTabMenuSeed } from "./useAddTabMenuData";
 import { openInMember as openInMemberHelper, startInFlyout, targetHeading, type StartInKind } from "./startIn";
 import { localModelMenuGroup, useLocalModelPlacement } from "./localModelGroup";
+import { useRuntimeModelGroups } from "./runtimeModelGroups";
+import { isDetachedWindow } from "../../stores/detachedContext";
 import { apiKeyMenuEntries, useKeyableAgents, withApiKeyRows } from "./apiKeyGroup";
 import { useAgentWorktreePicker } from "./agentWorktrees";
 import type { CloudLaunch } from "../../lib/agents/cloudSessions";
 import { BOX_SCOPE_PREFIX } from "../../lib/terminal/ptyId";
 import { useExperimental } from "../../lib/experimental";
 import { useT } from "../../lib/i18n";
-import { cloudRowsOffered } from "../../lib/projects/localModelsOnly";
+import { cloudRowsOffered, runtimeModelsOffered } from "../../lib/projects/localModelsOnly";
 import { WarningIcon } from "../common/icons/Icon";
 import { localLaunchTabSpec, vibeLocalTabSpec } from "../../lib/agents/localTabSpec";
 
@@ -61,7 +63,8 @@ interface Props {
   machines?: AgentMachine[];
   /** The scope lives only on its host (`isHostPinned`, from the popout's
    *  streamed project): no row that starts a tab on this machine — the
-   *  local-model and API-key groups, the ☁ Cloud fly-out — is offered. */
+   *  local-model, saved-runtime and API-key groups, the ☁ Cloud fly-out — is
+   *  offered. */
   hostPinned?: boolean;
   /** The scope is a Local models only project (`services::agent_privacy`):
    *  only the local-model rows start an agent. Unset outside one. */
@@ -136,6 +139,18 @@ export function NewTabMenu({
   // (a host-pinned scope has neither group, so it probes nothing).
   const localModelGpu = useLocalModelPlacement(localModel, !hostPinned);
   const keyableAgents = useKeyableAgents(!hostPinned);
+  // The saved runtimes' groups, read for the menu's lifetime. A popout has no
+  // Models view, so its groups carry no door into one.
+  const runtimeGroups = useRuntimeModelGroups({
+    scope,
+    active: true,
+    offered: !hostPinned && runtimeModelsOffered(localModelsOnly),
+    cwd: projectCwd,
+    add: onPick,
+    onClose,
+    onManage: isDetachedWindow() ? null : undefined,
+    t,
+  });
 
   // "+ agent" on a project with linked worktrees asks which one first (#23).
   // The popout cannot tell a remote project from a local one (it is inert to
@@ -323,6 +338,7 @@ export function NewTabMenu({
                 onLaunch: (id, label, model) => void pickLocalLaunch(id, label, model),
                 t,
               })]),
+          ...runtimeGroups,
           {
             label: t("newTabMenu.groupShell"),
             entries: SHELL_ITEMS.filter((i) => i.kind === "shell").map((item) => ({
