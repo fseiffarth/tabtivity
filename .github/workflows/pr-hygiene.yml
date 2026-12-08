@@ -1,0 +1,50 @@
+name: pr-hygiene
+
+# Dependabot major updates nobody decided on pile up for months (18 of 20
+# Dependabot PRs closed unmerged by 2026-12; docs/pr_automation_plan.md §4).
+# Once a week, after Dependabot's Monday run, each open Dependabot PR older
+# than 30 days that is not a grouped minor/patch update (those land through
+# the absorb-deps skill) gets one comment asking for a decision. Security
+# updates against main are left alone: the next release closes them. A hidden
+# marker keeps it to one comment per PR. It never closes, merges or labels.
+on:
+  schedule:
+    - cron: '23 9 * * 1'   # Mondays, 09:23 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  stale-majors:
+    name: stale-majors
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Ask for a decision on old Dependabot updates
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          marker='<!-- pr-hygiene:decision -->'
+          cutoff=$(date -u -d '30 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          body=$(cat <<EOF
+          $marker
+          This Dependabot update has been open for more than 30 days and is not one of the grouped minor/patch updates the absorb-deps skill lands on develop. It needs a decision: update it by hand (docs/third_party_update_checklist.md for the dependencies listed there), or comment \`@dependabot ignore this major version\` so it stops coming back.
+          EOF
+          )
+          gh pr list --repo "$REPO" --author app/dependabot --state open --limit 100 \
+            --json number,baseRefName,headRefName,createdAt \
+            --jq ".[] | select(.baseRefName == \"develop\" and .createdAt < \"$cutoff\")
+                       | select(.headRefName | test(\"^dependabot/[a-z_]+/develop/(cargo|npm|actions)-[0-9a-f]+$\") | not)
+                       | .number" |
+          while read -r number; do
+            if gh api "repos/$REPO/issues/$number/comments" --paginate --jq '.[].body' | grep -qF "$marker"; then
+              echo "#$number: already asked"
+              continue
+            fi
+            gh pr comment "$number" --repo "$REPO" --body "$body"
+            echo "#$number: asked for a decision"
+          done
