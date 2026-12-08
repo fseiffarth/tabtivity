@@ -25,6 +25,9 @@ export const OFF_REASON_ROWS: readonly (readonly [string, string])[] = [
   ["port_forward_list", "daemon-loopback"],
   ["port_forward_open", "daemon-loopback"],
   ["save_tab_layout", "whole-document-save"],
+  ["machine_connection_close", "daemon-loopback"],
+  ["machine_connection_open", "daemon-loopback"],
+  ["machine_connections", "daemon-loopback"],
   ["save_settings", "whole-document-save"],
 ];
 
@@ -708,6 +711,9 @@ export const COMMAND_CLASS_ROWS: readonly (readonly [string, CommandClass])[] = 
   ["python_interpreter_for", "core"],
   ["python_interpreters", "core"],
   ["set_project_python", "core"],
+  ["machine_connection_close", "off"],
+  ["machine_connection_open", "off"],
+  ["machine_connections", "off"],
   ["remote_connect", "core"],
   ["remote_connected_targets", "core"],
   ["remote_disconnect", "core"],

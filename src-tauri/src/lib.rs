@@ -2303,6 +2303,10 @@ pub fn run() {
             commands::remote::remote_disconnect,
             commands::remote::remote_disconnect_all_hosts,
             commands::remote::remote_connected_targets,
+            // A header Machines entry's own pooled connection (remote runtime plan, step 1c)
+            commands::remote::machine_connection_open,
+            commands::remote::machine_connection_close,
+            commands::remote::machine_connections,
             commands::remote::worker_sync_now,
             commands::remote::worker_outputs_preview,
             commands::remote::worker_pull_outputs,
