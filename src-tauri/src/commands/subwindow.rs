@@ -134,6 +134,7 @@ pub fn release_detached_entry(reg: &mut WindowRegistry, label: &str) -> Option<u
     reg.detached_bounds.remove(label);
     reg.detached_minimized.remove(label);
     reg.detached_paint_owed.remove(label);
+    reg.detached_fullscreen.remove(label);
     reg.detached_parking.forget(label);
     // A handshake still in flight has nothing left to retire, and the label's
     // next window must announce its own readiness.
@@ -1399,38 +1400,93 @@ pub fn hide_detached_windows(
         let Some(win) = app.get_webview_window(label) else {
             continue;
         };
-        if win.is_visible().unwrap_or(false) {
-            // A minimized popout stays minimized across the switch. Its geometry
-            // is not captured: a minimized window's rect is the WM's icon slot
-            // (Windows reports -32000,-32000), and the rect taken while it was
-            // last on screen is the one to keep.
-            let minimized = win.is_minimized().unwrap_or(false);
-            let rect = if minimized {
-                None
-            } else {
+        let visible = win.is_visible().unwrap_or(false);
+        let minimized = visible && win.is_minimized().unwrap_or(false);
+        let reading = ParkReading {
+            visible,
+            minimized,
+            // tao's record of its own last `set_fullscreen`: exact for the
+            // user's F11 / button, and still readable once the window is hidden
+            // — on Windows the project switch's own `SW_HIDE` may get there first.
+            fullscreen: win.is_fullscreen().unwrap_or(false),
+            rect: if visible && !minimized {
                 win.outer_position().ok().zip(win.inner_size().ok())
-            };
-            let mut reg = win_registry.lock_ok();
-            if minimized {
-                reg.detached_minimized.insert(label.clone());
             } else {
-                reg.detached_minimized.remove(label);
-            }
-            if let Some((pos, size)) = rect {
-                reg.detached_bounds.insert(
-                    label.clone(),
-                    crate::commands::apps::DetachedBounds {
-                        x: pos.x,
-                        y: pos.y,
-                        w: size.width,
-                        h: size.height,
-                        monitor: None,
-                    },
-                );
-            }
-        }
+                None
+            },
+        };
+        record_park(&mut win_registry.lock_ok(), label, reading);
         let _ = win.hide();
     }
+}
+
+/// What a park reads off one popout just before hiding it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParkReading {
+    pub visible: bool,
+    pub minimized: bool,
+    pub fullscreen: bool,
+    /// Outer position + inner size, physical px.
+    pub rect: Option<(PhysicalPosition<i32>, PhysicalSize<u32>)>,
+}
+
+/// Record a popout's state for its switch-back.
+///
+/// Only an on-screen windowed popout's rect is kept: a minimized one's is the
+/// WM's icon slot (Windows reports -32000,-32000) and a fullscreen one's is the
+/// monitor, so for those the rect taken while it was last windowed stays. A
+/// popout already hidden only ever gains the fullscreen mark, never loses it: a
+/// fullscreen it dropped while parked is exactly what the switch-back restores.
+pub fn record_park(reg: &mut WindowRegistry, label: &str, reading: ParkReading) {
+    if reading.fullscreen {
+        reg.detached_fullscreen.insert(label.to_string());
+    }
+    if !reading.visible {
+        return;
+    }
+    if !reading.fullscreen {
+        reg.detached_fullscreen.remove(label);
+    }
+    if reading.minimized {
+        reg.detached_minimized.insert(label.to_string());
+    } else {
+        reg.detached_minimized.remove(label);
+    }
+    if reading.fullscreen {
+        return;
+    }
+    if let Some((pos, size)) = reading.rect {
+        reg.detached_bounds.insert(
+            label.to_string(),
+            crate::commands::apps::DetachedBounds {
+                x: pos.x,
+                y: pos.y,
+                w: size.width,
+                h: size.height,
+                monitor: None,
+            },
+        );
+    }
+}
+
+/// What a switch-back does with a shown popout's geometry.
+#[derive(Debug, Clone, Copy)]
+pub enum UnparkGeometry {
+    /// It was parked fullscreen: no rect is applied (a fullscreen window's rect
+    /// is its monitor), and a popout that dropped out of fullscreen while hidden
+    /// goes back into it. Applying the monitor rect to a window that had left
+    /// fullscreen left it framed and round-cornered at monitor size on Windows.
+    Fullscreen,
+    /// Re-apply the rect captured at park time, if there is one.
+    Restore(Option<crate::commands::apps::DetachedBounds>),
+}
+
+/// Consume the park record's fullscreen mark for `label`.
+pub fn plan_unpark_geometry(reg: &mut WindowRegistry, label: &str) -> UnparkGeometry {
+    if reg.detached_fullscreen.remove(label) {
+        return UnparkGeometry::Fullscreen;
+    }
+    UnparkGeometry::Restore(reg.detached_bounds.get(label).copied())
 }
 
 /// Un-park the given popouts, back onto the screen they were parked from (#42).
@@ -1507,11 +1563,18 @@ pub fn show_detached_windows(
         // the geometry captured at hide time. Size before position so a resize
         // can't shift the placement. PHYSICAL px → correct monitor regardless of
         // per-monitor scaling (#42).
-        let saved = win_registry
-            .lock_ok()
-            .detached_bounds
-            .get(label)
-            .copied();
+        // Bound first: the registry lock must not be held over the window calls.
+        let geometry = plan_unpark_geometry(&mut win_registry.lock_ok(), label);
+        let saved = match geometry {
+            UnparkGeometry::Fullscreen => {
+                if !minimized && matches!(win.is_fullscreen(), Ok(false)) {
+                    eprintln!("popout {label}: left fullscreen while parked; restoring it");
+                    let _ = win.set_fullscreen(true);
+                }
+                continue;
+            }
+            UnparkGeometry::Restore(saved) => saved,
+        };
         let Some(b) = saved else { continue };
         let monitors = crate::services::window_service::monitor_rects(&win);
         match crate::services::window_state::resolve_detached_geometry(
@@ -3053,6 +3116,74 @@ mod tests {
         assert!(!reg.detached_bounds.contains_key("detached-p1-g-2"));
         // A reused label never inherits a minimized flag.
         assert!(reg.detached_minimized.is_empty());
+    }
+
+    fn park(visible: bool, fullscreen: bool, x: i32, w: u32) -> ParkReading {
+        ParkReading {
+            visible,
+            minimized: false,
+            fullscreen,
+            rect: Some((PhysicalPosition::new(x, 0), PhysicalSize::new(w, 500))),
+        }
+    }
+
+    const POP: &str = "detached-p1-g-1";
+
+    #[test]
+    fn a_windowed_park_keeps_its_rect_for_the_switch_back() {
+        let mut reg = WindowRegistry::default();
+        record_park(&mut reg, POP, park(true, false, 100, 700));
+        let UnparkGeometry::Restore(Some(b)) = plan_unpark_geometry(&mut reg, POP) else {
+            panic!("expected the captured rect");
+        };
+        assert_eq!((b.x, b.w), (100, 700));
+    }
+
+    #[test]
+    fn a_fullscreen_park_keeps_the_windowed_rect_and_comes_back_fullscreen() {
+        let mut reg = WindowRegistry::default();
+        record_park(&mut reg, POP, park(true, false, 100, 700));
+        plan_unpark_geometry(&mut reg, POP);
+        // F11, then a switch away: the monitor rect is never recorded.
+        record_park(&mut reg, POP, park(true, true, 0, 1920));
+        assert_eq!(reg.detached_bounds.get(POP).map(|b| b.w), Some(700));
+        assert!(matches!(plan_unpark_geometry(&mut reg, POP), UnparkGeometry::Fullscreen));
+        // The mark is spent: once the user leaves fullscreen, the next
+        // windowed park restores a rect again.
+        record_park(&mut reg, POP, park(true, false, 50, 640));
+        assert!(matches!(
+            plan_unpark_geometry(&mut reg, POP),
+            UnparkGeometry::Restore(Some(b)) if b.w == 640
+        ));
+    }
+
+    #[test]
+    fn a_popout_already_hidden_still_parks_fullscreen() {
+        // Windows: the project switch's raw `SW_HIDE` can land before the
+        // scope sync, so the sync finds the fullscreen popout hidden.
+        let mut reg = WindowRegistry::default();
+        record_park(&mut reg, POP, park(true, false, 100, 700));
+        plan_unpark_geometry(&mut reg, POP);
+        record_park(&mut reg, POP, park(false, true, 0, 1920));
+        assert!(matches!(plan_unpark_geometry(&mut reg, POP), UnparkGeometry::Fullscreen));
+    }
+
+    #[test]
+    fn a_hidden_reread_never_drops_the_fullscreen_mark() {
+        // A second sync over the parked popout after it fell out of fullscreen
+        // while hidden: that drop is what the switch-back has to undo.
+        let mut reg = WindowRegistry::default();
+        record_park(&mut reg, POP, park(true, true, 0, 1920));
+        record_park(&mut reg, POP, park(false, false, 0, 1920));
+        assert!(matches!(plan_unpark_geometry(&mut reg, POP), UnparkGeometry::Fullscreen));
+    }
+
+    #[test]
+    fn a_released_popout_leaves_no_fullscreen_mark() {
+        let mut reg = WindowRegistry::default();
+        record_park(&mut reg, POP, park(true, true, 0, 1920));
+        release_detached_entry(&mut reg, POP);
+        assert!(reg.detached_fullscreen.is_empty());
     }
 
     fn two_scopes() -> WindowRegistry {
