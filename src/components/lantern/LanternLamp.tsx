@@ -1,4 +1,4 @@
-import { forwardRef, type HTMLAttributes, type Ref } from "react";
+import { forwardRef, type HTMLAttributes, type ReactNode, type Ref } from "react";
 import type { LanternLook } from "../../lib/lantern/look";
 
 /**
@@ -13,6 +13,8 @@ import type { LanternLook } from "../../lib/lantern/look";
  * look (`lanternLook(state, cli)`) and an already translated `label`
  * ("Claude, ch4 figures, asking"). A lamp with no `onClick` and `as` unset is
  * a `span role="img"`, so it can sit inside another button (a tab pill).
+ * A `glyph` takes the monogram's place in the core: the desktop's tab lamps
+ * draw their tab kind's symbol, a project pill its git-coloured folder.
  */
 
 export type LanternLampSize = 20 | 32 | 56;
@@ -28,6 +30,8 @@ export interface LanternLampProps extends Omit<HTMLAttributes<HTMLElement>, "chi
   as?: "button" | "span";
   /** Hold every loop: a hidden pane, a lamp mid-flight. */
   still?: boolean;
+  /** Drawn in the core in place of the look's monogram. */
+  glyph?: ReactNode;
 }
 
 /** Stroke width per size (§5.1: 1.5 px at 20, 2 px above; idle a hairline). */
@@ -40,7 +44,7 @@ function strokeOf(look: LanternLook, size: LanternLampSize): number {
 const SQUARE_RADIUS: Record<LanternLampSize, number> = { 20: 6, 32: 10, 56: 16 };
 
 export const LanternLamp = forwardRef<HTMLElement, LanternLampProps>(function LanternLamp(
-  { look, size = 20, label, as, still, className, onClick, ...rest },
+  { look, size = 20, label, as, still, glyph, className, onClick, ...rest },
   ref,
 ) {
   const stroke = strokeOf(look, size);
@@ -68,7 +72,7 @@ export const LanternLamp = forwardRef<HTMLElement, LanternLampProps>(function La
         {ring}
       </svg>
       <span className="ln-lamp-core" aria-hidden="true">
-        <span className="ln-lamp-monogram">{look.monogram}</span>
+        {glyph ? <span className="ln-lamp-glyph">{glyph}</span> : <span className="ln-lamp-monogram">{look.monogram}</span>}
       </span>
       {look.mark && <span className="ln-lamp-mark" data-mark={look.mark} aria-hidden="true" />}
     </>

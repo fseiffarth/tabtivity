@@ -375,6 +375,26 @@ describe("lamps (B1)", () => {
     expect(lamps[1].getAttribute("data-shape")).toBe("square");
   });
 
+  it("draws a tab's kind as a symbol, not the CLI's letter", () => {
+    setStyle("lantern");
+    const { container } = render(
+      <>
+        <TabLamp scope="p1" tab={agent("a", "codex")} />
+        <TabLamp scope="p1" tab={{ key: "l", label: "l", cmd: "ollama", cwd: "/p", kind: "local_agent" }} />
+        <TabLamp scope="p1" tab={shell("s")} />
+      </>,
+    );
+    const lamps = [...container.querySelectorAll(".ln-lamp")];
+    expect(lamps).toHaveLength(3);
+    for (const lamp of lamps) {
+      expect(lamp.querySelector(".ln-lamp-monogram")).toBeNull();
+      expect(lamp.querySelector(".ln-lamp-glyph svg")).not.toBeNull();
+      expect(lamp.textContent).toBe("");
+    }
+    const drawn = lamps.map((lamp) => lamp.querySelector(".ln-lamp-glyph")!.innerHTML);
+    expect(new Set(drawn).size).toBe(3);
+  });
+
   it("rolls a project's tabs up into its most urgent lamp and follows the store", () => {
     setStyle("lantern");
     useActivityStore.setState({ busyByTab: { "p1:b": true } });
@@ -413,6 +433,30 @@ describe("lamps (B1)", () => {
     setStyle("lantern");
     const { container } = render(<ProjectLamp scope="nope" name="N" />);
     expect(container.innerHTML).toBe("");
+  });
+
+  it("draws the pill's folder in the lamp's core, and alone where there is no lamp", () => {
+    setStyle("lantern");
+    useTabsStore.setState({ tabsByScope: { p1: [agent("a")] } });
+    useActivityStore.setState({ busyByTab: { "p1:a": true } });
+    const folder = <span className="pill-folder-icon" />;
+    const { container } = render(
+      <>
+        <ProjectLamp scope="p1" name="P1" folder={folder} />
+        <ProjectLamp scope="nope" name="N" folder={folder} />
+      </>,
+    );
+    const lamp = container.querySelector(".ln-lamp");
+    expect(lamp?.querySelector(".ln-lamp-core .ln-lamp-glyph .pill-folder-icon")).not.toBeNull();
+    expect(lamp?.querySelector(".ln-lamp-monogram")).toBeNull();
+    expect(container.querySelectorAll(".pill-folder-icon")).toHaveLength(2);
+    expect(container.querySelectorAll(".ln-lamp")).toHaveLength(1);
+  });
+
+  it("shows the bare folder in Classic", () => {
+    setStyle("classic");
+    const { container } = render(<ProjectLamp scope="p1" name="P1" folder={<span className="pill-folder-icon" />} />);
+    expect(container.innerHTML).toBe('<span class="pill-folder-icon"></span>');
   });
 
   it("names the CLI by its registry id", () => {
