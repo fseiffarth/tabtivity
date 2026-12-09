@@ -17,7 +17,7 @@ import { watchedReads } from "../../lib/agents/transcriptWatch";
 import { endedTurnKey, useLocalNextPrompt, usePromptComplete } from "../../lib/agents/nextPrompt";
 import { NO_LIVE, answerKeys, answerTextKeys, freeTextRow, readReaderLive, sameReaderLive, tabStepKeys, UNNUMBERED, type ReaderLive } from "../../lib/agents/readerLive";
 import { isAiOffRefusal } from "../../lib/aiSwitch";
-import { forgetSentPrompts, onSentPrompt, useSentPrompts, type SentPrompt } from "../../lib/agents/sentPrompts";
+import { forgetSentPrompts, onSentPrompt, pendingDueAt, useSentPrompts, type SentPrompt } from "../../lib/agents/sentPrompts";
 import { replaceDictated } from "../../lib/voice/provisionalDraft";
 import { readerDraft, setReaderDraft } from "../../lib/agents/readerDrafts";
 import { DraftUndo, caretAfterSwap } from "../../lib/agents/draftUndo";
@@ -131,11 +131,6 @@ import { projectIdOfScope } from "../../lib/terminal/ptyId";
 /** How long a spoken edit's note ("Removed …") stays on the voice line. */
 const EDIT_NOTE_MS = 4_000;
 
-/** How long a sent prompt shows as sending while the transcript has not
- * recorded it yet — counted from the send, or from the last moment the agent
- * was seen working (a prompt queued behind a long turn is recorded only once
- * the CLI takes it up). */
-const PENDING_MS = 60_000;
 /** How long the agent's question must stay gone before a prompt that waited
  * on it is typed: a question with several steps redraws between them. */
 const QUESTION_GONE_MS = 1_500;
@@ -3030,7 +3025,8 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   useEffect(() => {
     if (pending.length === 0 || !visible || !sendTarget) return;
     const now = Date.now();
-    const waitingSince = (item: SentPrompt) => Math.max(item.sentAt, workingSeenAt.current);
+    // An OpenCode command is let go on its own short clock (`pendingDueAt`).
+    const dueAt = (item: SentPrompt) => pendingDueAt(item, tabFamily, workingSeenAt.current);
     // A bare `/prefix` is recorded as the command the CLI's popup completed
     // it to (`/clea` → `/clear`).
     const recorded = (item: SentPrompt) => {
@@ -3042,18 +3038,19 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
           || recordedRun(entry, pending.map((other) => other.text.trim())).includes(pending.indexOf(item)))
         && (!entry.at || Date.parse(entry.at) >= item.sentAt - 5_000));
     };
-    const left = pending.filter((item) => now - waitingSince(item) < PENDING_MS && !recorded(item));
+    const left = pending.filter((item) => now < dueAt(item) && !recorded(item));
     if (left.length !== pending.length) {
       const gone = pending.filter((item) => !left.includes(item));
-      if (gone.some((item) => !recorded(item))) setUnrecordedAt(entries.length);
+      // An OpenCode command is never recorded: its going says nothing is missing.
+      if (gone.some((item) => !recorded(item) && !(tabFamily === "opencode" && item.text.startsWith("/")))) setUnrecordedAt(entries.length);
       forgetSentPrompts(sendTarget, gone.map((item) => item.id));
       return;
     }
     // Nothing new may come in to look again: let the first one go on time.
-    const due = Math.min(...left.map(waitingSince)) + PENDING_MS - now;
+    const due = Math.min(...left.map(dueAt)) - now;
     const timer = setTimeout(() => setPendingTick((tick) => tick + 1), due);
     return () => clearTimeout(timer);
-  }, [entries, pending, visible, sendTarget, pendingTick]);
+  }, [entries, pending, visible, sendTarget, pendingTick, tabFamily]);
   useEffect(() => {
     if (unrecordedAt !== null && entries.length > unrecordedAt) setUnrecordedAt(null);
   }, [entries.length, unrecordedAt]);
