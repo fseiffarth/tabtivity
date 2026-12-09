@@ -2975,6 +2975,15 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
   max-width: 100%;
   overflow-x: auto;
 }
+/* A displayed formula (KaTeX, `renderMathIn`) wider than the bubble scrolls
+   in place rather than pushing the bubble out. */
+.terminal-reader-md .katex-display {
+  max-width: 100%;
+  margin: 0.5em 0;
+  padding: 2px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
 /* A file path in the chat (`linkPathsInHtml`): the Markdown viewer's
    `a.file-link`, which has no href and so needs the pointer said. */
 .terminal-reader-md a.file-link,

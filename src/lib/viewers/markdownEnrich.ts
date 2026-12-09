@@ -28,9 +28,8 @@
  */
 
 import mermaid from "mermaid";
-import katex from "katex";
-import "katex/dist/katex.min.css";
 import { escapeHtml } from "../textSafety";
+import { renderMathIn } from "./mathRender";
 
 // Initialize mermaid once at module load. `startOnLoad:false` keeps mermaid from
 // scanning the DOM on its own — we drive rendering explicitly per <pre> node.
@@ -88,21 +87,7 @@ export function neutralizeDiagram(root: ParentNode): void {
   }
 }
 
-function renderMath(container: HTMLElement): void {
-  const spans = container.querySelectorAll<HTMLElement>(
-    "span.md-math:not([data-math-done])",
-  );
-  for (const span of Array.from(spans)) {
-    span.setAttribute("data-math-done", "");
-    const tex = span.textContent ?? "";
-    const displayMode = span.dataset.display === "true";
-    // throwOnError:false makes KaTeX render an error indicator inline rather
-    // than throw, so a single bad expression doesn't break the whole preview.
-    katex.render(tex, span, { displayMode, throwOnError: false, trust: false });
-  }
-}
-
 export async function enrichMarkdownDom(container: HTMLElement): Promise<void> {
-  renderMath(container);
+  renderMathIn(container);
   await renderMermaid(container);
 }

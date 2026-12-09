@@ -588,9 +588,23 @@ function CopyCodeButton({ block }: { block: HTMLElement }) {
   </div>;
 }
 
+/** KaTeX over the formulas in `root` (`renderMathIn`, loaded on the first
+ * answer that has one) once `html` is in the DOM. */
+function useChatMath(root: RefObject<HTMLElement | null>, html: string): void {
+  useEffect(() => {
+    if (!html.includes('class="md-math')) return;
+    let cancelled = false;
+    void import("../../lib/viewers/mathRender").then((m) => {
+      if (!cancelled && root.current) m.renderMathIn(root.current);
+    });
+    return () => { cancelled = true; };
+  }, [root, html]);
+}
+
 function AnswerMarkdown({ html }: { html: string }) {
   const root = useRef<HTMLDivElement>(null);
   const [blocks, setBlocks] = useState<HTMLElement[]>([]);
+  useChatMath(root, html);
   const withControls = useMemo(() => html.replace(/<pre(\s[^>]*)?>/g, '<div class="terminal-reader-code-block"><pre$1>')
     .replace(/<\/pre>/g, "</pre></div>"), [html]);
   useLayoutEffect(() => {
@@ -626,7 +640,9 @@ const PromptText = memo(function PromptText({ text, unlinked = false }: { text: 
   const links = useContext(PathLinksContext);
   // Web links need no lookup, so even a prompt still sending has them dressed.
   const html = useMemo(() => linkPathsInHtml(promptHtml(text), unlinked ? NO_PATH_LINKS : links, WEB_LINKS), [text, links, unlinked]);
-  return <div className="markdown-body terminal-reader-md" dangerouslySetInnerHTML={{ __html: html }} />;
+  const root = useRef<HTMLDivElement>(null);
+  useChatMath(root, html);
+  return <div ref={root} className="markdown-body terminal-reader-md" dangerouslySetInnerHTML={{ __html: html }} />;
 });
 
 /** The chat's setting row uses readable labels; command text stays intact
