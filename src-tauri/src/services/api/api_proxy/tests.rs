@@ -1065,14 +1065,17 @@ async fn a_refused_own_key_is_answered_in_the_proxys_words_and_costs_nothing() {
     on_tab_gone("e2e:key-rejected");
 }
 
-/// A base URL nothing answers: the port is bound and never listens, so a
-/// connect is refused and no parallel test can be handed it while the socket
-/// is held. A listener dropped at once let another test's server take it.
-fn unreachable_endpoint() -> (tokio::net::TcpSocket, String) {
-    let socket = tokio::net::TcpSocket::new_v4().unwrap();
-    socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
-    let url = format!("http://{}", socket.local_addr().unwrap());
-    (socket, url)
+/// A base URL nothing answers: the port is the local end of a live loopback
+/// connection, so a new connect matches no listener and is refused at once on
+/// every OS, and no parallel test can be handed the port while it is held.
+/// A listener dropped at once let another test's server take the port; a
+/// socket bound but never listening is silently dropped by macOS, so the
+/// check timed out there instead of being refused.
+fn unreachable_endpoint() -> ((std::net::TcpListener, std::net::TcpStream), String) {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let stream = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let url = format!("http://{}", stream.local_addr().unwrap());
+    ((listener, stream), url)
 }
 
 /// A provider that answers every request with `status` and `body`, and
