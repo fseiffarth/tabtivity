@@ -2216,7 +2216,9 @@ span.files-close { background:transparent; }
 .markup-view.marking .markup-pages { margin-bottom:calc(84px + env(safe-area-inset-bottom)); }
 /* The layer takes pointers while reading too: the pen there switches the markup on. */
 .markup-pages .markup-page { position:absolute; left:0; background:#fff; box-shadow:0 1px 6px rgba(0,0,0,.45); }
-.markup-picture .markup-page { position:relative; background:transparent; }
+/* White behind a picture, as behind a PDF page: dark lines on a transparent
+   background would vanish into the dark viewer. */
+.markup-picture .markup-page { position:relative; background:#fff; }
 .markup-picture img { display:block; width:100%; height:auto; -webkit-user-drag:none; }
 .markup-page-picture, .markup-page-layer { position:absolute; inset:0; width:100%; height:100%; }
 .markup-page-layer { touch-action:inherit; }

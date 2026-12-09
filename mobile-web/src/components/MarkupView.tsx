@@ -1757,7 +1757,9 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     return false;
   };
   const [leaving, setLeaving] = useState(false);
-  const done = (leave = false) => {
+  /** `close`: the head's ✕ while marking — the marks are kept as Done keeps
+   * them, and the viewer closes rather than going back to reading. */
+  const done = (leave = false, close = false) => {
     gesture.current = null;
     // A pen that went up unseen (its pointerup lost) is not still down.
     penDown.current = false;
@@ -1773,9 +1775,10 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       if (note && loaded) void persist(key, next, next === history.present ? history.past : [...history.past, history.present]);
       switchLayer("agent");
       setMarking(false);
+      if (close) onClose();
       return;
     }
-    if (reading) { setMarking(false); return; }
+    if (reading && !close) { setMarking(false); return; }
     // The view goes away before the save effect would run.
     if (note && loaded) void persist(key, next, next === history.present ? history.past : [...history.past, history.present]).finally(onClose);
     else onClose();
@@ -2908,7 +2911,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   return <div className={`outbox-viewer markup-view${reading ? " markup-reader" : ""}${marking ? " marking" : ""}${cardShown && !agentTucked ? " has-questions" : ""}${besideFolder ? " paned" : ""}`} role="dialog" aria-modal={!besideFolder}
     aria-label={marking ? t(redacting ? "mobile.redact.title" : annotating ? "mobile.remarks.title" : "mobile.markup.title", { name: sentName(file) }) : sentName(file)}>
     <div className="outbox-viewer-head">
-      {(reading || !marking) && <button className="sheet-close" onClick={onClose} aria-label={t("mobile.outbox.close")} disabled={sending !== null}><CloseIcon size="1em" /></button>}
+      <button className="sheet-close" onClick={() => (marking ? done(false, true) : onClose())} aria-label={t("mobile.outbox.close")} disabled={sending !== null}><CloseIcon size="1em" /></button>
       <div className="outbox-viewer-title">
         <h2>{sentName(file)}</h2>
         <small>
