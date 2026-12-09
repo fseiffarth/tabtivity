@@ -1,37 +1,24 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDiskReloadPoll } from "../../../lib/useDiskReloadPoll";
 import { escapeHtml } from "../../../lib/textSafety";
 import { printHtmlBody, IMAGE_PRINT_CSS } from "../../../lib/viewers/print";
 import { basename, toFileUri } from "../../../lib/paths";
-import { useFileScope, useFileSource, usePaneVisible, readFileBytes, describeFileErrorKey } from "../../../lib/files/fileAccess";
+import { useFileScope, readFileBytes, describeFileErrorKey } from "../../../lib/files/fileAccess";
 import { useT, type TranslationKey } from "../../../lib/i18n";
-import {
-  claimMarkup,
-  diskChangeAction,
-  markupClaimsVersion,
-  markupGate,
-  markupHolder,
-  releaseMarkup,
-  subscribeMarkupClaims,
-  takeMarkup,
-} from "../../../lib/viewers/pdfMarkup";
-import { useSettingsStore } from "../../../stores/settings";
-import { isDetachedWindow } from "../../../stores/detachedContext";
-import { usePdfMarkupLink } from "../../../stores/viewers/markupLinks";
+import { isEditableTarget } from "../../../hooks/useKeyboard";
 import { UntestedTag } from "../../common/UntestedTag";
 import { PdfMarkupLayer } from "../pdf/PdfMarkupLayer";
-import { markupStripChord, markupStripKey, markupStripKeyUp, PdfMarkupBar, PdfMarkupUndoConfirm } from "../pdf/PdfMarkupBar";
+import { markupEscape, markupKeyDown, MarkupToggle, PdfMarkupBar, PdfMarkupUndoConfirm } from "../pdf/PdfMarkupBar";
 import { PdfMarkupList } from "../pdf/PdfMarkupList";
 import { PdfMarkupDock } from "../pdf/PdfMarkupDock";
 import { PdfMarkupAgentPanel } from "../pdf/PdfMarkupAgentPanel";
-import { PdfTickBadges, tickBadgesByPage } from "../pdf/PdfMarkupTicks";
-import { usePdfMarkup, type PdfMarkup } from "../pdf/usePdfMarkup";
+import { PdfTickBadges } from "../pdf/PdfMarkupTicks";
+import { useMarkupHost } from "../pdf/useMarkupHost";
 import { ImageAnnotator } from "./lazyViewers";
 import { useViewerState } from "./viewerState";
 import { ViewerHeader } from "./ViewerHeader";
 import { PrintButton } from "./toolbar";
 import { useNonPassiveWheel } from "./fontZoom";
-import { PencilIcon } from "../../common/icons/Icon";
 
 /** Pure zoom-to-cursor math for the image viewer (#52): given the current and
  *  next scale, the current top-left offset, and the viewport-local anchor the
@@ -153,16 +140,6 @@ function useBlobUrl(path: string, type: string, onDiskChange?: (reload: () => vo
   return { url, error, size: loaded.size, loads: loaded.loads, reload };
 }
 
-/** Is the key going to somewhere that types (a markup note or comment)? */
-const isTextEntry = (target: EventTarget | null): boolean => {
-  const el = target as HTMLElement | null;
-  if (!el || typeof el.tagName !== "string") return false;
-  const tag = el.tagName.toLowerCase();
-  return tag === "input" || tag === "textarea" || tag === "select" || el.isContentEditable;
-};
-
-let markupSeq = 0;
-
 // Exported so GifView shares the exact zoom behavior (steps, bounds) with the
 // image viewer.
 export const MIN_SCALE = 0.05;
@@ -184,7 +161,7 @@ export const clampScale = (s: number) => Math.min(MAX_SCALE, Math.max(MIN_SCALE,
  *   - double-click   → toggle between Fit and 100%
  *   - header buttons → − / percent / + / Fit / 1:1
  *
- * **Mark up** (`usePdfMarkup`, the PDF viewer's mode on a picture): a layer
+ * **Mark up** (`useMarkupHost`, the PDF viewer's mode on a picture): a layer
  * over the image takes pen, boxes, notes and stamps in its pixels, and Submit
  * sends them with the picture drawn on to an agent tab of the project. Offered
  * where the PDF's is (`markupGate`); a drag off the picture still pans.
@@ -202,28 +179,10 @@ export function ImageView({
 }) {
   const t = useT();
   const viewPos = useViewerState(tabKey);
-  // The markup hook's latest view, for the disk poll's decision (below).
-  const markupRef = useRef<PdfMarkup | null>(null);
-  /** The one door for "the file changed on disk": with marks on it, the new
-   *  picture loads under them on its own (Settings → PDF markup → auto-reload)
-   *  or waits for the strip's Reload — the PDF viewer's rule. */
-  const diskChanged = useCallback((reload: () => void) => {
-    const m = markupRef.current;
-    // No marks on show: the plain reload, as without Mark up.
-    if (!m?.holdsReload) return reload();
-    const action = diskChangeAction({
-      dirty: false,
-      markupHolds: m.holdsReload,
-      autoReload: useSettingsStore.getState().settings?.pdf_markup_auto_reload ?? true,
-      noteOpen: m.edit.note !== null || m.sending,
-    });
-    if (action === "markup") m.markStale();
-    else if (action === "underMarks") {
-      m.beforeReload(true);
-      reload();
-    } else reload();
-  }, []);
-  const { url, error, size, loads, reload } = useBlobUrl(path, "", diskChanged);
+  // Mark up's door for "the file changed on disk" (`useMarkupHost`, below: it
+  // needs this load's size first). Until it is there, the plain reload.
+  const diskDoor = useRef<(reload: () => void) => void>((reload) => reload());
+  const { url, error, size, loads, reload } = useBlobUrl(path, "", (reload) => diskDoor.current(reload));
   // Print the image, fit to the page. The blob URL resolves in the print iframe
   // because a srcdoc iframe shares this document's origin.
   const handlePrint = useCallback(() => {
@@ -245,115 +204,36 @@ export function ImageView({
   /** The image as shown, once loaded: Mark up's Submit draws the marks onto it. */
   const [shown, setShown] = useState<HTMLImageElement | null>(null);
 
-  // ── Mark up ───────────────────────────────────────────────────────────────
-  const scope = useFileScope();
-  const fileSource = useFileSource();
-  const paneVisible = usePaneVisible();
-  const [marking, setMarking] = useState(false);
-  const [markupOwner] = useState(() => `imagemarkup:${tabKey ?? path}:${++markupSeq}`);
-  useSyncExternalStore(subscribeMarkupClaims, markupClaimsVersion);
-  const gateInput = { scope, source: fileSource, detached: isDetachedWindow(), size, pristine: true, dirty: false };
-  const markup = usePdfMarkup({
-    projectId: markupGate({ ...gateInput, claimedElsewhere: false }).show ? scope : null,
-    scope,
+  // ── Mark up (`useMarkupHost`) ─────────────────────────────────────────────
+  const host = useMarkupHost({
+    kind: "image",
     path,
-    active: marking,
-    visible: paneVisible,
+    name: fileName,
+    tabKey,
+    size,
     pageCount: natural ? 1 : 0,
-    docSize: size,
     docVersion: loads,
     picture: shown,
-    isPicture: true,
+    reload,
   });
-  markupRef.current = markup;
-  const holder = markup.key ? markupHolder(markup.key) : undefined;
-  const gate = markupGate({ ...gateInput, claimedElsewhere: holder !== undefined && holder !== markupOwner });
-  const markupAllowed = gate.show && gate.blocked === null;
-  useEffect(() => {
-    const key = markup.key;
-    if (!marking || !key) return;
-    if (!claimMarkup(key, markupOwner)) {
-      setMarking(false);
-      return;
-    }
-    return () => releaseMarkup(key, markupOwner);
-  }, [marking, markup.key, markupOwner]);
-  // Out of the mode when it stops being allowed — another pane took it over
-  // (`takeMarkup`) included; a note still being typed is kept.
-  useEffect(() => {
-    if (!marking || markupAllowed) return;
-    const m = markupRef.current;
-    if (m?.edit.note) m.edit.saveNote(m.edit.note.text);
-    setMarking(false);
-  }, [marking, markupAllowed]);
-  // While a round of these marks is with an agent tab, that tab's prompt strip
-  // offers the way back here (`stores/viewers/markupLinks`).
-  const linkTarget = marking && markup.round && tabKey ? markup.roundTarget : null;
-  usePdfMarkupLink(
-    linkTarget?.ptyId ?? null,
-    linkTarget && tabKey ? { tabKey, name: fileName, owner: markupOwner } : null,
-  );
-  const leaveMarkup = useCallback(() => {
-    const m = markupRef.current;
-    if (m?.edit.note) m.edit.saveNote(m.edit.note.text);
-    setMarking(false);
-    if (m?.stale) {
-      m.clearStale();
-      reload();
-    }
-  }, [reload]);
-  const enterMarkup = useCallback(() => {
-    // Held by another pane (often one out of sight): Mark up moves it here.
-    const key = markupRef.current?.key;
-    if (key) takeMarkup(key, markupOwner);
-    const asking = markupRef.current?.askWaiting;
-    if (asking) markupRef.current?.chooseTarget(asking);
-    setMarking(true);
+  const { marking, markup, gate, leave: leaveMarkup, reloadUnderMarks } = host;
+  diskDoor.current = host.diskChanged;
+  const enterMarkup = () => {
+    host.enter();
+    // The strip's keys reach the viewer from here.
     viewportRef.current?.focus({ preventScroll: true });
-  }, [markupOwner]);
-  const reloadUnderMarks = useCallback(() => {
-    markupRef.current?.beforeReload();
-    reload();
-  }, [reload]);
-  const tickBadges = useMemo(
-    () => tickBadgesByPage(markup.edit.base, markup.ticks.groups, markup.ticks.captions).get(1),
-    [markup.edit.base, markup.ticks.groups, markup.ticks.captions],
-  );
+  };
+  const tickBadges = host.tickBadges.get(1);
   const noPins = useMemo(() => new Set<string>(), []);
-  /** Escape lets selected marks go, then leaves the mode; Ctrl+Z / Ctrl+Y step
-   *  the marks; the strip's bare keys arm its tools (`markupStripKey`). */
+  /** The markup keys while marking (`markupKeyDown`), then Escape's way out
+   *  (`markupEscape`); a note or a comment being typed keeps its keys. */
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (!marking || isTextEntry(e.target)) return;
-    const mod = e.ctrlKey || e.metaKey;
-    const key = e.key.toLowerCase();
-    if (mod && key === "z" && !e.shiftKey) {
+    if (!marking || isEditableTarget(e.target)) return;
+    if (markupKeyDown(markup, e, 1)) e.preventDefault();
+    else if (e.key === "Escape") {
       e.preventDefault();
-      markup.undo();
-    } else if (mod && (key === "y" || (key === "z" && e.shiftKey))) {
-      e.preventDefault();
-      markup.redo();
-    } else if (mod && markupStripChord(markup, e, 1)) {
-      e.preventDefault();
-    } else if (!mod && !e.altKey && markupStripKey(markup, e, 1)) {
-      e.preventDefault();
-    } else if (e.key === "Escape" && (markup.panel || markup.list)) {
-      e.preventDefault();
-      if (markup.panel) markup.setPanel(false);
-      else markup.setList(false);
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      if (markup.edit.selection) markup.edit.clearSelection();
-      else leaveMarkup();
+      markupEscape(markup, leaveMarkup);
     }
-  };
-  /** A held E's quick eraser ends when it is let go. */
-  const onKeyUp = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    // With any modifier, wherever focus is: the hold must end when E does.
-    if (marking && markupStripKeyUp(markup, e)) e.preventDefault();
-  };
-  /** Focus leaving the viewer ends a held E too (its key-up would go elsewhere). */
-  const onBlur = (e: React.FocusEvent<HTMLDivElement>) => {
-    if (marking && !e.currentTarget.contains(e.relatedTarget as Node | null)) markup.endHold();
   };
   const naturalRef = useRef<{ w: number; h: number } | null>(null);
   naturalRef.current = natural;
@@ -528,7 +408,7 @@ export function ImageView({
   const percent = Math.round(scale * 100);
 
   return (
-    <div className="file-viewer" onKeyDown={onKeyDown} onKeyUp={onKeyUp} onBlur={onBlur}>
+    <div className="file-viewer" onKeyDown={onKeyDown} {...host.holdProps}>
       <ViewerHeader onOpenExternally={onOpenExternally}>
         <div className="file-viewer-zoom" role="group" aria-label={t("imageZoom.controlsLabel")}>
           <button
@@ -579,23 +459,13 @@ export function ImageView({
               remote projects, popouts) — see `markupGate`. */}
           {gate.show && (
             <>
-              <button
-                className={`file-viewer-zoom-btn file-viewer-zoom-text file-viewer-mode-toggle${marking ? " active" : ""}${
-                  !marking && (markup.hasUnsent || markup.askWaiting) ? " is-armed" : ""
-                }`}
-                onClick={() => (marking ? leaveMarkup() : enterMarkup())}
+              <MarkupToggle
+                marking={marking}
+                markup={markup}
+                blocked={gate.blocked}
                 disabled={!natural || annotating}
-                title={t(
-                  gate.blocked === "claimed"
-                    ? "pdfMarkup.picture.toggleClaimed"
-                    : !marking && markup.askWaiting
-                      ? "pdfMarkup.picture.toggleAsks"
-                      : "pdfMarkup.picture.toggleTitle",
-                )}
-                aria-pressed={marking}
-              >
-                <PencilIcon /> {t("pdfMarkup.toggle")}
-              </button>
+                onToggle={marking ? leaveMarkup : enterMarkup}
+              />
               <UntestedTag id="desktop.markup.picture" />
             </>
           )}

@@ -457,6 +457,41 @@ describe("a new version of the PDF while marking", () => {
     expect(io.reads).toBe(before);
   });
 
+  it("reads the version held back for the marks when the mode is left, once: back in and out again reads nothing", async () => {
+    byHand();
+    await marking();
+    const before = io.reads;
+    io.mtime = 2_000;
+    await reloadOffered();
+    fireEvent.click(markUp()!);
+    await waitFor(() => expect(io.reads).toBe(before + 1));
+    fireEvent.click(markUp()!);
+    await waitFor(() => expect(markUp()!.getAttribute("aria-pressed")).toBe("true"));
+    expect(screen.queryByText("The PDF changed on disk — Reload to see it under your marks.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(markUp()!.getAttribute("aria-pressed")).toBe("false"));
+    expect(io.reads).toBe(before + 1);
+  });
+
+  it("reads it too when another pane takes the marking over", async () => {
+    byHand();
+    render(<>{viewer()}{viewer()}</>);
+    await waitFor(() => expect(document.querySelectorAll(".file-viewer-pdf-page-wrap").length).toBe(4));
+    const buttons = () => screen.getAllByRole("button", { name: /Mark up/ }) as HTMLButtonElement[];
+    await waitFor(() => expect(buttons().every((button) => !button.disabled)).toBe(true));
+    fireEvent.click(buttons()[0]);
+    await waitFor(() => expect(buttons()[0].getAttribute("aria-pressed")).toBe("true"));
+    fireEvent.click(screen.getByRole("button", { name: /^Agent/ }));
+    const before = io.reads;
+    io.mtime = 2_000;
+    // The marking pane holds the new version back; the other one reads it.
+    await reloadOffered();
+    await waitFor(() => expect(io.reads).toBe(before + 1), { timeout: 5_000 });
+    fireEvent.click(buttons()[1]);
+    await waitFor(() => expect(buttons()[0].getAttribute("aria-pressed")).toBe("false"));
+    await waitFor(() => expect(io.reads).toBe(before + 2));
+  });
+
   it.each([
     ["the mtime poll", () => { io.mtime = 2_000; }],
     ["a compile's re-read request", () => usePdfSyncStore.getState().applyReload(PATH)],
