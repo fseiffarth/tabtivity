@@ -994,3 +994,109 @@ describe("Start, install, download and delete on a runtime's tab", () => {
     });
   });
 });
+
+describe("installing another runtime from the Local models page and the Add dialog", () => {
+  const freshAndMissing = (id: string) => {
+    lists[id] = "not_running";
+    probes[id] = "not_running";
+    processState = { start: { state: "unsupported", value: "not_installed" }, owned: false };
+  };
+  const cardOf = async (name: string) => (await screen.findByRole("heading", { name })).closest("article") as HTMLElement;
+
+  it("Install saves the kind at its usual address, opens its tab and runs the sandboxed install there", async () => {
+    saved = [];
+    offerAnswer = { state: "known", value: { version: "b1234" } };
+    addAnswer = info({ id: "rt-new001", kind: "llama_server", baseUrl: "http://127.0.0.1:8080" });
+    freshAndMissing("rt-new001");
+    render(<RootOverlayHost />);
+    openModels();
+    expect(await screen.findByRole("heading", { name: "Other runtimes" })).toBeTruthy();
+    const card = await cardOf("llama.cpp server");
+    const install = await within(card).findByRole("button", { name: "Install" });
+    await waitFor(() => expect((install as HTMLButtonElement).disabled).toBe(false));
+    expect(within(card).getByText(/Version b1234/)).toBeTruthy();
+    fireEvent.click(install);
+    await waitFor(() => expect(section()).toBe("runtime:rt-new001"));
+    expect(calls("add_local_runtime")[0][1]).toEqual({
+      kind: "llama_server",
+      baseUrl: "http://127.0.0.1:8080",
+      label: null,
+      listenerUid: null,
+    });
+    await waitFor(() => expect(calls("install_local_runtime")).toHaveLength(1));
+    expect(calls("install_local_runtime")[0][1]).toEqual({ id: "rt-new001" });
+  });
+
+  it("a kind already added shows Open, which opens its tab; nothing is installed", async () => {
+    offerAnswer = { state: "known", value: { version: null } };
+    render(<RootOverlayHost />);
+    openModels();
+    const card = await cardOf("LM Studio");
+    expect(within(card).getByText(/Added · http:\/\/127\.0\.0\.1:1234/)).toBeTruthy();
+    fireEvent.click(within(card).getByRole("button", { name: "Open" }));
+    await waitFor(() => expect(section()).toBe("runtime:rt-aaaa11"));
+    expect(calls("add_local_runtime")).toHaveLength(0);
+    expect(calls("install_local_runtime")).toHaveLength(0);
+  });
+
+  it("where no install is offered the card says why and Install stays disabled", async () => {
+    saved = [];
+    offerAnswer = { state: "unsupported", value: "fence_unavailable" };
+    render(<RootOverlayHost />);
+    openModels();
+    const card = await cardOf("Lemonade");
+    expect(await within(card).findByText(/install sandbox .* is not available here/)).toBeTruthy();
+    expect((within(card).getByRole("button", { name: "Install" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("the row is gone once every installable kind is added", async () => {
+    saved = [
+      info(),
+      info({ id: "rt-bbbb22", kind: "llama_server", baseUrl: "http://127.0.0.1:8080" }),
+      info({ id: "rt-cccc33", kind: "lemonade", baseUrl: "http://127.0.0.1:13305" }),
+    ];
+    render(<RootOverlayHost />);
+    openModels();
+    await screen.findByRole("tab", { name: "Lemonade" });
+    expect(screen.queryByRole("heading", { name: "Other runtimes" })).toBeNull();
+  });
+
+  it("Install & add in the dialog saves the typed address and runs the install in the new tab", async () => {
+    saved = [];
+    offerAnswer = { state: "known", value: { version: null } };
+    freshAndMissing("rt-new001");
+    render(<RootOverlayHost />);
+    openModels();
+    fireEvent.click(await screen.findByRole("button", { name: /Add runtime…/ }));
+    const dialog = await screen.findByRole("dialog", { name: /Add a local-model runtime/ });
+    const both = within(dialog).getByRole("button", { name: "Install & add" }) as HTMLButtonElement;
+    await waitFor(() => expect(both.disabled).toBe(false));
+    expect(both.title).toMatch(/installer in the install sandbox/);
+    fireEvent.click(both);
+    await waitFor(() => expect(section()).toBe("runtime:rt-new001"));
+    expect(calls("add_local_runtime")[0][1]).toEqual({
+      kind: "lmstudio",
+      baseUrl: "http://127.0.0.1:1234",
+      label: null,
+      listenerUid: null,
+    });
+    await waitFor(() => expect(calls("install_local_runtime")).toHaveLength(1));
+    expect(calls("install_local_runtime")[0][1]).toEqual({ id: "rt-new001" });
+  });
+
+  it("an install request is used up when the app already has a copy: Start is offered, nothing installs", async () => {
+    saved = [];
+    offerAnswer = { state: "known", value: { version: "b1234" } };
+    addAnswer = info({ id: "rt-new001", kind: "llama_server", baseUrl: "http://127.0.0.1:8080" });
+    lists["rt-new001"] = "not_running";
+    probes["rt-new001"] = "not_running";
+    render(<RootOverlayHost />);
+    openModels();
+    const card = await cardOf("llama.cpp server");
+    const install = await within(card).findByRole("button", { name: "Install" });
+    await waitFor(() => expect((install as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(install);
+    expect(await screen.findByRole("button", { name: "Start" })).toBeTruthy();
+    expect(calls("install_local_runtime")).toHaveLength(0);
+  });
+});

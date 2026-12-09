@@ -863,6 +863,7 @@ export function LocalModelsSection({
   layout,
   onManageModels,
   machine,
+  otherRuntimes,
   runtimes,
   runtimesActive = false,
   onManageRuntime,
@@ -880,6 +881,8 @@ export function LocalModelsSection({
   /** Overlay only: the Machine meters, placed after the status and notices so
    *  "will it fit" is read before the lists (the dropdown keeps them last). */
   machine?: ReactNode;
+  /** Overlay only: the Other runtimes install cards (`RuntimeInstallCards`), after the meters. */
+  otherRuntimes?: ReactNode;
 }) {
   const t = useT();
   // The overlay's cards carry the speed chips.
@@ -1293,6 +1296,7 @@ export function LocalModelsSection({
           )}
         </div>
         {machine}
+        {otherRuntimes}
         {installed && downloadCount > 0 && (
           <section className="lm-section">
             <LmHeading title={t("localModel.ov.downloads")} count={downloadCount} />

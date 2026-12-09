@@ -278,9 +278,10 @@ describe("the Agents and Models views", () => {
     const page = pane("models")!.querySelector(".lm-page")!;
     expect(within(page as HTMLElement).getByText("Ollama running")).toBeTruthy();
     const headings = [...page.querySelectorAll(".lm-heading-title")].map((el) => el.textContent);
-    // Machine first (will it fit?), then what is in memory ("on disk" only
-    // appears once a model is not resident).
-    expect(headings).toEqual(["Machine", "Running models"]);
+    // Machine first (will it fit?), the runtimes that can be installed beside
+    // Ollama, then what is in memory ("on disk" only appears once a model is
+    // not resident).
+    expect(headings).toEqual(["Machine", "Other runtimes", "Running models"]);
     // One card per model; a resident one carries its tasks and an Unload verb.
     const running = page.querySelector(".lm-card.is-running")!;
     expect(within(running as HTMLElement).getByRole("button", { name: "Tabs" })).toBeTruthy();
