@@ -866,6 +866,7 @@ fn listener_refused_text(refusal: crate::services::loopback_owner::Refusal, endp
              stop it, or start your server outside the sandbox"
         ),
         Owner::Unknown => format!("the process listening on {endpoint} could not be identified, so the API key was not sent to it"),
+        Owner::Forwarded => format!("{endpoint} is a port forward (an ssh tunnel) to another machine, so the API key was not sent to it"),
     }
 }
 

@@ -107,9 +107,12 @@ fn plugin_body(live_dir: &str) -> String {
          const TAB = /^[0-9a-fA-F]{{8}}-[0-9a-fA-F]{{4}}-[0-9a-fA-F]{{4}}-[0-9a-fA-F]{{4}}-[0-9a-fA-F]{{12}}$/;\n\
          const SESSION = /^ses_[A-Za-z0-9]{{1,64}}$/;\n\
          const CLAIM = {claim};\n\
-         // The bus events that move the turn: a question waits on the user, an\n\
-         // answer resumes, the end of a run is done.\n\
+         // The bus events that move the turn: a run starting is work — also one\n\
+         // no prompt began (a subagent's report waking the session, a queued\n\
+         // prompt delivered) — a question waits on the user, an answer\n\
+         // resumes, the end of a run is done.\n\
          const TURN = {{\n\
+         \x20 \"session.execution.started\": \"working\",\n\
          \x20 \"permission.asked\": \"decision\", \"form.created\": \"decision\",\n\
          \x20 \"permission.replied\": \"working\", \"form.replied\": \"working\", \"form.cancelled\": \"working\",\n\
          \x20 \"session.execution.succeeded\": \"done\", \"session.execution.failed\": \"done\",\n\
@@ -309,7 +312,7 @@ fn add_plugin(root: &mut Value, url: &str, stale: &[String]) -> bool {
 /// tab's `OPENCODE_CONFIG_CONTENT`, else the app's own (`ambient`) — and the
 /// full TUI starts there. A new session runs on that model over one the TUI
 /// remembers from an earlier run, and a resumed one keeps the model it ran on
-/// (probed 2.4.5, `opencode/queue.py` full). `mini` stays for a line that asks
+/// (probed 2.5.0, `opencode/queue.py` full). `mini` stays for a line that asks
 /// for it (`--mini`), names an `--agent` (the full TUI has no flag for it
 /// either), or whose inline config is not a JSON object to add the model to;
 /// `full` false keeps every model line on `mini` (an assistant chat, whose
@@ -1033,6 +1036,9 @@ mod tests {
                 ['session.execution.succeeded', 'done'],
                 ['form.created', 'decision'], ['form.cancelled', 'working'], ['session.execution.interrupted', 'done'],
                 ['session.execution.failed', 'done'],
+                // A run no prompt began — a subagent's report waking the
+                // session (2.4.5) — is work all the same.
+                ['session.execution.started', 'working'], ['session.execution.succeeded', 'done'],
             ]) {
                 await emit(type, type === 'form.created' ? { form: { sessionID: 'ses_main' } } : { sessionID: 'ses_main' });
                 assert.equal(word(), want, type);
@@ -1042,6 +1048,7 @@ mod tests {
             reset();
             await prompt({ sessionID: 'ses_child' });
             await emit('permission.asked', { sessionID: 'ses_child' });
+            await emit('session.execution.started', { sessionID: 'ses_child' });
             await emit('session.execution.succeeded', { sessionID: 'ses_other' });
             await emit('session.step.started', { sessionID: 'ses_main' });
             assert.equal(word(), null);

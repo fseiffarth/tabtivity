@@ -38,7 +38,9 @@ import { answerMarkupQuestions, dismissMarkupQuestions, listMarkupQuestions, lis
 import { markupErrorCode } from "../../lib/viewers/pdfMarkup";
 import { queuePromptForTab, sendCollectedPrompt, useAgentPromptsStore, type ProjectAgentPrompt, type SentAgentPrompt } from "../../stores/agents/agentPrompts";
 import { isSessionCommand } from "../../lib/agents/prompt/chart";
-import { undoAgentClear } from "../../stores/agents/agentClearUndo";
+import { runsLocally, undoAgentClear } from "../../stores/agents/agentClearUndo";
+import { chatsOffered, findResumeTarget, listChats, resumeAgentChat, type StoredChat } from "../../lib/agents/agentChats";
+import { chatOfToken, phoneChatRows, type MobileChatRow } from "../../lib/mobileChats";
 import { reopenClosedAgentTab, useClosedAgentTabsStore } from "../../stores/agents/closedAgentTabs";
 import { archiveTabs, canArchiveTab, restoreArchivedTab, type ArchivedTab } from "../../stores/tabArchive";
 import { isTabColor } from "../../lib/theme/tabColors";
@@ -343,6 +345,8 @@ type DesktopRequest =
   | { type: "undo_clear"; request_id: string; project_id: string; tmux_session: string }
   | { type: "tab_worktrees"; request_id: string; project_id: string; tmux_session: string }
   | { type: "move_worktree"; request_id: string; project_id: string; tmux_session: string; worktree: string }
+  | { type: "tab_chats"; request_id: string; project_id: string; tmux_session: string; offset?: number | null }
+  | { type: "resume_chat"; request_id: string; project_id: string; tmux_session: string; chat?: string | null; query?: string | null }
   | { type: "move_location"; request_id: string; project_id: string; tmux_session: string; location: string }
   | { type: "assistant_models"; request_id: string; project_id: string; tmux_session: string }
   | { type: "switch_assistant_model"; request_id: string; project_id: string; tmux_session: string; model: string }
@@ -392,6 +396,7 @@ type DesktopResponse =
   | { status: "held"; held_id: string }
   | { status: "desktop_images"; images: DesktopImage[] }
   | { status: "tab_worktrees"; worktrees: MobileWorktree[]; current?: string; carries: boolean }
+  | { status: "tab_chats"; supported: boolean; chats: MobileChatRow[]; next?: number }
   | { status: "assistant_models"; models: string[]; rows: AssistantModelRow[]; current?: string }
   | { status: "worktree_moved"; moved: "carried" | "fresh" }
   | { status: "attached"; attachment: InboxAttachment }
@@ -2986,6 +2991,81 @@ async function undoTabClear(projectId: string, tmuxSession: string): Promise<Des
   }
 }
 
+/** The phone's opaque id of an earlier chat (`lib/mobileChats`). */
+const mintChatId = (value: string) => invoke<string>("mobile_opaque_id", { domain: "chat", value });
+
+/** An agent tab whose folder's earlier chats the phone's resume sheet may
+ * list and resume — the tabs the Reader's Resume menu is offered on
+ * (`chatsOffered`) — with the folder it runs in, or the refusal to answer
+ * with: `remote_tab` for one on a remote host, `chats_unsupported` for any
+ * other (a CLI without chats, a local-model tab, no launch id yet). */
+function chatsTab(projectId: string, tmuxSession: string):
+  | { scope: MobileScope; tab: TabEntry & { sessionId: string }; cwd: string | undefined; ptyId: string }
+  | DesktopResponse {
+  const scope = mobileScope(projectId);
+  if (!scope) {
+    return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
+  }
+  const tab = scheduleTargetTab(scope.id, tmuxSession);
+  if (!tab) return { status: "error", code: "tab_not_found", message: "Tab not found" };
+  if (tab.kind === "agent" && !runsLocally(scope.id, tab)) {
+    return { status: "error", code: "remote_tab", message: "Chats can be resumed only in tabs that run on the desktop" };
+  }
+  if (!chatsOffered(scope.id, tab) || !tab.sessionId) {
+    return { status: "error", code: "chats_unsupported", message: "This tab has no earlier chats to resume" };
+  }
+  return { scope, tab: tab as TabEntry & { sessionId: string }, cwd: tab.cwd || scope.cwd, ptyId: `${scope.id}:${tab.key}` };
+}
+
+/** The phone's resume sheet opened, or asked for older chats: a page of the
+ * folder's earlier chats, as the Reader's Resume menu lists them, each under
+ * an opaque id. */
+async function tabChats(projectId: string, tmuxSession: string, offset: number): Promise<DesktopResponse> {
+  const found = chatsTab(projectId, tmuxSession);
+  if ("status" in found) return found;
+  const { scope, tab, cwd, ptyId } = found;
+  const page = await listChats(scope.id, tab, cwd, Math.max(0, offset));
+  if (!page.supported) return { status: "tab_chats", supported: false, chats: [] };
+  return {
+    status: "tab_chats",
+    supported: true,
+    chats: await phoneChatRows(ptyId, tab.sessionId, page.chats, mintChatId),
+    ...(page.next !== undefined ? { next: page.next } : {}),
+  };
+}
+
+/** The phone picked an earlier chat on its resume sheet (`chat`, an opaque id
+ * the sheet listed) or typed `/resume <words>` (`query`, resolved as the
+ * Reader's composer resolves it, `findResumeTarget`): the tab goes onto it as
+ * the Reader's Resume takes it (`resumeAgentChat`). Refused while the agent
+ * works or waits on a question, as the Reader's Resume is disabled then — a
+ * relaunch would end the turn, a typed `/resume` land in the dialog. */
+async function resumeTabChat(projectId: string, tmuxSession: string, chat: string | undefined, query: string | undefined): Promise<DesktopResponse> {
+  const found = chatsTab(projectId, tmuxSession);
+  if ("status" in found) return found;
+  const { scope, tab, cwd, ptyId } = found;
+  if (agentTabState(ptyId) !== "idle") {
+    return { status: "error", code: "tab_busy", message: "The agent is at work or waiting for an answer" };
+  }
+  const gone: DesktopResponse = { status: "error", code: "chat_not_found", message: "No earlier chat of this folder is that one" };
+  let target: StoredChat | undefined;
+  if (chat) {
+    target = await chatOfToken(ptyId, tab.sessionId, chat, (offset) => listChats(scope.id, tab, cwd, offset), mintChatId);
+  } else if (query?.trim()) {
+    const named = await findResumeTarget(scope.id, tab, cwd, query);
+    if (named.kind === "several") return { status: "error", code: "chat_ambiguous", message: "Several earlier chats match" };
+    if (named.kind === "one") target = named.chat;
+  }
+  if (!target) return gone;
+  if (target.current) return { status: "error", code: "chat_current", message: "The tab is in that chat already" };
+  switch (await resumeAgentChat(scope.id, tab, cwd, target.id)) {
+    case "resumed": return { status: "seen" };
+    case "not_found": return gone;
+    case "remote_tab": return { status: "error", code: "remote_tab", message: "Chats can be resumed only in tabs that run on the desktop" };
+    default: return { status: "error", code: "tab_not_ready", message: "The tab is not ready to resume a chat" };
+  }
+}
+
 /** An agent tab the phone's ⎇ chip may move between worktrees, with the
  * folders it can go to under their opaque ids (`worktreeMoveDir`,
  * `agentSwitchChoices` — the desktop Reader's chip asks the same), or the
@@ -3426,6 +3506,8 @@ async function handleRequest(
     case "edit_held_prompt": return editHeldTabPrompt(request.project_id, request.tmux_session, request.held_id, request.message, request.device_id);
     case "undo_clear": return undoTabClear(request.project_id, request.tmux_session);
     case "tab_worktrees": return tabWorktrees(request.project_id, request.tmux_session);
+    case "tab_chats": return tabChats(request.project_id, request.tmux_session, request.offset ?? 0);
+    case "resume_chat": return resumeTabChat(request.project_id, request.tmux_session, request.chat ?? undefined, request.query ?? undefined);
     case "move_worktree": return moveTabWorktree(request.project_id, request.tmux_session, request.worktree, t);
     case "move_location": return moveTabLocation(request.project_id, request.tmux_session, request.location);
     case "assistant_models": return tabAssistantModels(request.project_id, request.tmux_session);
@@ -3483,7 +3565,7 @@ const mutationQueues = new Map<string, Promise<unknown>>();
  * `MobileMutationList.test.ts` holds the two in step (exported for it). */
 export function mutationDomain(type: DesktopRequest["type"]): string | null {
   switch (type) {
-    case "create": case "activate": case "rename_tab": case "close_tab": case "reopen_tab": case "archive_tab": case "restore_archived_tab": case "color_tab": case "reorder_tab": case "move_worktree": case "move_location": case "switch_assistant_model": return "tabs";
+    case "create": case "activate": case "rename_tab": case "close_tab": case "reopen_tab": case "archive_tab": case "restore_archived_tab": case "color_tab": case "reorder_tab": case "move_worktree": case "resume_chat": case "move_location": case "switch_assistant_model": return "tabs";
     case "todo_mutate": case "alert_resolve": case "calendar_mutate": return "board";
     case "mail_mark": case "mail_reply": return "mail";
     // A markup answer queues its prompt as a phone hold does.

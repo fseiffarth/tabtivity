@@ -212,6 +212,12 @@ struct HeadlessSpawner {
 
 type NewProject = Arc<dyn Fn(&str, &str) -> Result<String, PhoneProjectRefusal> + Send + Sync>;
 
+/// How long the assistant scope's `launch-options` waits for
+/// `assistant_options` before answering `assistant_unavailable`: under the
+/// phone's default request deadline (`REQUEST_TIMEOUT` in `mobile-web/src/api.ts`,
+/// pinned by `MobileApiDeadlines.test.ts`).
+const ASSISTANT_OPTIONS_DEADLINE: std::time::Duration = std::time::Duration::from_secs(8);
+
 type AssistantOptionsSeam = Arc<
     dyn Fn() -> Pin<Box<dyn Future<Output = Result<crate::commands::assistant::AssistantOptions, String>> + Send>>
         + Send
@@ -959,19 +965,31 @@ fn pdf_frame_policy(host: Option<&HeaderValue>, linked: &[String]) -> String {
 /// `GET /pdf-frame.html` — the sealed frame (`PDF_FRAME_PATH`), with its own
 /// framing rules. Only the frame's own bytes: a bundle without it is a 404,
 /// never the app shell under a framable policy.
-async fn pdf_frame(State(state): State<HostState>, headers: HeaderMap) -> Response<Body> {
-    pdf_frame_response(&headers, &linked(&state))
+async fn pdf_frame(State(state): State<HostState>, uri: Uri, headers: HeaderMap) -> Response<Body> {
+    pdf_frame_response(&headers, &linked(&state), versioned_frame(&uri))
 }
 
+/// Whether the phone named the frame by its bundle (`?v=<entry hash>`,
+/// `pdfFrameUrl`): that copy never changes under its name, so the browser may
+/// keep it and bring it up offline for the phone's offline files — a
+/// sandboxed frame's load never reaches the service worker.
+fn versioned_frame(uri: &Uri) -> bool {
+    uri.query()
+        .is_some_and(|query| query.split('&').any(|pair| pair.strip_prefix("v=").is_some_and(|v| !v.is_empty())))
+}
+
+/// How long the browser may keep a versioned frame: as `/assets/`.
+const FRAME_VERSIONED_CACHE: &str = "private, max-age=31536000, immutable";
+
 /// [`pdf_frame`]'s answer for these linked desktops.
-fn pdf_frame_response(headers: &HeaderMap, linked: &[String]) -> Response<Body> {
+fn pdf_frame_response(headers: &HeaderMap, linked: &[String], versioned: bool) -> Response<Body> {
     let Some((bytes, mime)) = embedded_asset(PDF_FRAME_PATH) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let mut response = Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, mime)
-        .header(header::CACHE_CONTROL, "no-cache")
+        .header(header::CACHE_CONTROL, if versioned { FRAME_VERSIONED_CACHE } else { "no-cache" })
         .header(header::CONTENT_SECURITY_POLICY, pdf_frame_policy(headers.get(header::HOST), linked));
     // `SAMEORIGIN` would refuse it under a linked desktop's frame.
     if linked.is_empty() {
@@ -2726,7 +2744,11 @@ async fn launch_options(
         // Answered here, window or not: the options are the desktop's own
         // command run in this process, and the scope has no worktree, cloud
         // session, sign-in tab or local-model agent to ask the window about.
-        return match (state.spawner.assistant_options)().await {
+        // Bounded below the phone's 10 s default: its keychain reads (4 s
+        // each against a stalled keyring) and the Ollama probe (3 s) add up
+        // past it, and the phone then asked whether Tailscale was on.
+        let options = tokio::time::timeout(ASSISTANT_OPTIONS_DEADLINE, (state.spawner.assistant_options)()).await;
+        return match options.unwrap_or_else(|_| Err("assistant_options_timeout".into())) {
             Ok(options) => (
                 StatusCode::OK,
                 Json(json!({
@@ -5962,6 +5984,37 @@ fn mask_waiting_tools(transcript: &mut crate::services::agent_transcript::AgentT
     }
 }
 
+/// A local-model turn's tool calls (`step` entries, `opencode_store::step_facts`)
+/// cross masked too: the subject as its tool names it — a file through
+/// `mask_path`, an address through `mask_url` (the tool's name alone when
+/// nothing is left), a shell's description or a pattern through
+/// `mask_command` — and a shell's command line and every detail (an output
+/// tail, search hits, an error) line by line through `mask_command`, each
+/// cut to the phone's bound.
+fn mask_steps(transcript: &mut crate::services::agent_transcript::AgentTranscript, folders: &[&str]) {
+    for entry in transcript.entries.iter_mut().filter(|entry| entry.kind == "step") {
+        let tool = entry.role.clone().unwrap_or_default();
+        if entry.text != tool {
+            entry.text = match tool.as_str() {
+                "webfetch" | "fetch" => Some(shell_mask::mask_url(&entry.text)).filter(|host| !host.is_empty()).unwrap_or_else(|| tool.clone()),
+                "read" | "edit" | "write" | "patch" | "multiedit" | "apply_patch" | "list" | "ls" | "view" => shell_mask::mask_path(&entry.text, folders),
+                _ => shell_mask::mask_command(&entry.text, folders),
+            };
+        }
+        if let Some(facts) = entry.step.as_mut() {
+            facts.command = facts.command.take().map(|command| shell_mask::mask_command(&command, folders).chars().take(PHONE_STEP_COMMAND_CHARS).collect());
+            facts.detail = facts.detail.take().map(|detail| {
+                let masked: Vec<String> = detail.lines().map(|line| shell_mask::mask_command(line, folders)).collect();
+                masked.join("\n").chars().take(PHONE_STEP_DETAIL_CHARS).collect()
+            });
+        }
+    }
+}
+
+/// The longest masked command line and detail of a step on the phone.
+const PHONE_STEP_COMMAND_CHARS: usize = 600;
+const PHONE_STEP_DETAIL_CHARS: usize = 2000;
+
 /// The folders a phone transcript is made relative to: the catalog's (the
 /// tab's cwd, the project's roots) and the transcript's own newest `cwd` only
 /// when it is one of them or inside one. That `cwd` is written by the agent
@@ -6021,7 +6074,7 @@ fn short_path_name(path: &std::path::Path) -> Option<String> {
 /// subagent's folder in a linked worktree of the tab's project crosses as that
 /// worktree's name and branch instead (`worktree` on its `agent` entry), as the
 /// tab cards name it. The running shells and the waiting tool calls cross
-/// masked ([`mask_shell_commands`], [`mask_waiting_tools`]): no raw command,
+/// masked ([`mask_shell_commands`], [`mask_waiting_tools`], [`mask_steps`]): no raw command,
 /// path or URL reaches `json!(transcript)`.
 async fn phone_transcript(
     state: &HostState,
@@ -6031,7 +6084,8 @@ async fn phone_transcript(
 ) -> serde_json::Value {
     let mut entry_cwds: Vec<String> = transcript.entries.iter_mut().map(|entry| entry.cwd.take().unwrap_or_default()).collect();
     let has_blocking = transcript.entries.iter().any(|entry| entry.blocking);
-    let wants_tab = has_blocking || !transcript.shells.is_empty() || !transcript.shells_run.is_empty() || !transcript.waiting_tools.is_empty() || entry_cwds.iter().any(|cwd| !cwd.is_empty());
+    let has_steps = transcript.entries.iter().any(|entry| entry.kind == "step");
+    let wants_tab = has_blocking || has_steps || !transcript.shells.is_empty() || !transcript.shells_run.is_empty() || !transcript.waiting_tools.is_empty() || entry_cwds.iter().any(|cwd| !cwd.is_empty());
     let found = wants_tab
         .then(|| catalog(state, phone).ok())
         .flatten()
@@ -6060,7 +6114,7 @@ async fn phone_transcript(
             transcript.version = None;
         }
     }
-    if !transcript.shells.is_empty() || !transcript.shells_run.is_empty() || !transcript.waiting_tools.is_empty() {
+    if has_steps || !transcript.shells.is_empty() || !transcript.shells_run.is_empty() || !transcript.waiting_tools.is_empty() {
         let mut folders: Vec<String> = Vec::new();
         if let Some((project, cwd, _)) = &found {
             folders.push(cwd.clone());
@@ -6071,6 +6125,7 @@ async fn phone_transcript(
         let folders: Vec<&str> = folders.iter().map(String::as_str).collect();
         mask_shell_commands(&mut transcript, &folders);
         mask_waiting_tools(&mut transcript, &folders);
+        mask_steps(&mut transcript, &folders);
     }
     transcript.context_card = None;
     transcript.cwd = None;
@@ -6598,6 +6653,174 @@ async fn undo_clear_headless(state: &HostState, phone: &Phone, tab_id: &str) -> 
             eprintln!("mobile: an undo with no window failed: {why}");
             api_error(StatusCode::SERVICE_UNAVAILABLE, "tab_not_ready")
         }
+    }
+}
+
+/// `?offset=` — where the page of earlier chats starts (the `next` of the
+/// page before). Anything else is refused.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct ChatsQuery {
+    offset: Option<usize>,
+}
+
+/// The most chats one page carries to the phone (`agent_chats::MAX_PAGE`).
+const MAX_PHONE_CHATS: usize = 60;
+/// The longest row text (a chat's first or last prompt) that crosses; the
+/// desktop already cuts them to a menu row.
+const MAX_CHAT_ROW_CHARS: usize = 400;
+/// The longest `/resume <words>` the window is asked to resolve.
+const MAX_RESUME_QUERY_CHARS: usize = 200;
+
+/// An opaque chat id as `mobile_opaque_id` mints one (`discovery::key_id`:
+/// 20 bytes, base64url, unpadded). A row whose id is anything else — a raw
+/// session id a window bug let through — never reaches the phone, and a
+/// phone's id of any other shape is not forwarded.
+fn is_chat_token(id: &str) -> bool {
+    id.len() == 27 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// One row text as it crosses: control characters gone, cut to the cap.
+fn chat_row_text(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).take(MAX_CHAT_ROW_CHARS).collect()
+}
+
+/// A page of chats as the phone gets it: opaque-shaped ids only, rows cut.
+fn phone_chats(chats: Vec<super::protocol::MobileChat>) -> Vec<super::protocol::MobileChat> {
+    chats
+        .into_iter()
+        .filter(|chat| is_chat_token(&chat.id))
+        .take(MAX_PHONE_CHATS)
+        .map(|chat| super::protocol::MobileChat {
+            title: chat_row_text(&chat.title),
+            last: chat.last.as_deref().map(chat_row_text).filter(|last| !last.is_empty()),
+            started: chat.started.filter(|at| at.len() <= 40 && !at.chars().any(char::is_control)),
+            ..chat
+        })
+        .collect()
+}
+
+/// The phone's answer to a resume request the desktop refused, or that no
+/// window was there to answer: listing and resuming are the window's (the
+/// pane's folder, the CLI's relaunch), so with none open there is nothing to
+/// do.
+fn chats_desktop_error(response: Result<DesktopResponse, String>) -> (StatusCode, Json<serde_json::Value>) {
+    match response {
+        Ok(DesktopResponse::Error { code, .. }) => api_error(
+            match code.as_str() {
+                "desktop_unavailable" | "tab_not_ready" => StatusCode::SERVICE_UNAVAILABLE,
+                "tab_not_found" | "chat_not_found" => StatusCode::NOT_FOUND,
+                "tab_busy" | "chat_ambiguous" | "chat_current" | "chats_unsupported" | "remote_tab" => StatusCode::CONFLICT,
+                _ => StatusCode::BAD_REQUEST,
+            },
+            &code,
+        ),
+        _ => api_error(StatusCode::SERVICE_UNAVAILABLE, "desktop_unavailable"),
+    }
+}
+
+/// `GET /api/v1/tabs/{id}/chats?offset=` — the phone's resume sheet: a page
+/// of the earlier conversations the tab's CLI keeps for its folder, newest
+/// first (`DesktopRequest::TabChats`, the Reader's Resume menu's list), each
+/// under an opaque id with its first and last prompt and when. No path or
+/// session id crosses. With no window: `503 desktop_unavailable`.
+async fn tab_chats(
+    State(state): State<HostState>,
+    headers: HeaderMap,
+    Path(tab_id): Path<String>,
+    Query(query): Query<ChatsQuery>,
+) -> impl IntoResponse {
+    let phone = match authenticate(&headers, &state) {
+        Ok(phone) => phone,
+        Err(error) => return error,
+    };
+    let (project_id, tmux_session) = match agent_tab_target(&state, &phone, &tab_id) {
+        Ok(target) => target,
+        Err(error) => return error,
+    };
+    let desktop_socket = state.config.control_dir.join("desktop-control.sock");
+    let response = admin::desktop_call(
+        &desktop_socket,
+        &DesktopRequest::TabChats {
+            request_id: new_request_id(),
+            project_id,
+            tmux_session,
+            offset: query.offset,
+        },
+    )
+    .await;
+    match response {
+        Ok(DesktopResponse::TabChats { supported, chats, next }) => (
+            StatusCode::OK,
+            Json(json!({ "supported": supported, "chats": phone_chats(chats), "next": next })),
+        ),
+        other => chats_desktop_error(other),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResumeChatBody {
+    #[serde(default)]
+    chat: Option<String>,
+    #[serde(default)]
+    query: Option<String>,
+}
+
+/// `POST /api/v1/tabs/{id}/resume-chat` with `{ "chat": "<id>" }` (an id
+/// `chats` listed) or `{ "query": "<words>" }` (a `/resume <words>` typed on
+/// the phone) — take the tab onto that earlier chat as the Reader's Resume
+/// does (`DesktopRequest::ResumeChat`): Claude gets the resume typed, the
+/// others are relaunched onto it. Answers `{ "resumed": true }`; `409
+/// tab_busy` while the agent works or asks, `409 chat_ambiguous` when the
+/// words name several chats, `404 chat_not_found` when none.
+async fn resume_tab_chat(
+    State(state): State<HostState>,
+    headers: HeaderMap,
+    Path(tab_id): Path<String>,
+    body: Bytes,
+) -> impl IntoResponse {
+    let phone = match mutation_guard(&headers, &state) {
+        Ok(phone) => phone,
+        Err(error) => return error,
+    };
+    // A resume types into, or relaunches, the agent's CLI.
+    if let Err(error) = ai_off_guard(&state) {
+        return error;
+    }
+    let Ok(ResumeChatBody { chat, query }) = request_body::parse_json::<ResumeChatBody>(&body) else {
+        return api_error(StatusCode::BAD_REQUEST, "invalid_request");
+    };
+    let query = query.map(|words| words.trim().to_string());
+    let shaped = match (&chat, &query) {
+        (Some(chat), None) => is_chat_token(chat),
+        (None, Some(words)) => {
+            !words.is_empty() && words.chars().count() <= MAX_RESUME_QUERY_CHARS && !words.chars().any(char::is_control)
+        }
+        _ => false,
+    };
+    if !shaped {
+        return api_error(StatusCode::BAD_REQUEST, "invalid_request");
+    }
+    let (project_id, tmux_session) = match agent_tab_target(&state, &phone, &tab_id) {
+        Ok(target) => target,
+        Err(error) => return error,
+    };
+    let desktop_socket = state.config.control_dir.join("desktop-control.sock");
+    let response = admin::desktop_call(
+        &desktop_socket,
+        &DesktopRequest::ResumeChat {
+            request_id: new_request_id(),
+            project_id,
+            tmux_session,
+            chat,
+            query,
+        },
+    )
+    .await;
+    match response {
+        Ok(DesktopResponse::Seen) => (StatusCode::OK, Json(json!({ "resumed": true }))),
+        other => chats_desktop_error(other),
     }
 }
 
@@ -9660,6 +9883,8 @@ fn router(state: HostState) -> Router {
         .route("/api/v1/tabs/{tab_id}/held", post(hold_prompt))
         .route("/api/v1/tabs/{tab_id}/held/{held_id}", put(edit_held_prompt))
         .route("/api/v1/tabs/{tab_id}/undo-clear", post(undo_clear))
+        .route("/api/v1/tabs/{tab_id}/chats", get(tab_chats))
+        .route("/api/v1/tabs/{tab_id}/resume-chat", post(resume_tab_chat))
         .route("/api/v1/tabs/{tab_id}/worktrees", get(tab_worktrees))
         .route("/api/v1/tabs/{tab_id}/worktree", post(move_tab_worktree))
         .route("/api/v1/tabs/{tab_id}/locations", get(tab_locations))
@@ -10329,7 +10554,7 @@ mod embedded_bundle_tests {
             assert_eq!(body(asset_response(path)).await, (StatusCode::OK, shell.clone()), "{path}");
         }
         assert_eq!(body(asset_response("/assets/index-planted.js")).await.0, StatusCode::NOT_FOUND);
-        let frame = body(pdf_frame_response(&HeaderMap::new(), &[])).await;
+        let frame = body(pdf_frame_response(&HeaderMap::new(), &[], false)).await;
         match embedded(PDF_FRAME_PATH) {
             Some(bytes) => assert_eq!(frame, (StatusCode::OK, bytes)),
             None => assert_eq!(frame.0, StatusCode::NOT_FOUND),

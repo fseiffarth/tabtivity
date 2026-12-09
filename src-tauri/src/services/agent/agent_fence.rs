@@ -800,7 +800,8 @@ fn normalize_lexically(path: &Path) -> PathBuf {
 
 /// Give a fenced agent the agent PATH (`paths::agent_launch_path`: the shims,
 /// then Tabtivity's own CLI installs) unless the tab set one. It goes into the
-/// tab's environment, not just the spawn's, so a tmux pane (`new-session -e`)
+/// tab's environment, not just the spawn's, so a tmux pane (exported on its
+/// command line, `tmux_local::tab_path`)
 /// and the shim's lookup past itself inside the fence see it too: the host's
 /// own PATH no longer carries the install tree.
 #[cfg(any(target_os = "linux", target_os = "macos", test))]

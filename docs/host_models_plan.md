@@ -2,6 +2,15 @@
 
 > **Status (screened against code 2026-11-22):** Nothing is built: no `host_ollama`, `hostModel`/`hostModelTabSpec` or `host_model_spawn` symbol exists in `src/` or `src-tauri/`, and the named `docs/host_models_handoff.md` and `docs/context/host_models.md` do not exist. Code sites were read on `develop` at a368eeeb3; line numbers are approximate. Not live-tested unless the doc/todo says so.
 
+> **Second engine (2026-12-08):** `docs/remote_runtime_chat_plan.md` (R1)
+> builds this plan's host-model tab first with a different engine, a shared
+> vLLM named by a host-bound runtime record; its spec is
+> `docs/remote_runtime_chat_plan_part2.md`. For that engine three things below
+> differ: the spawn names a runtime id and the backend builds the line (fixed
+> decision 3), the runtime's own key rides the spawn (fixed decision 5), and
+> Phase 4 reuses that plan's runtime forward. The Ollama engine planned here
+> is unchanged and comes later.
+
 ## Context
 
 The user: *"write up a plan how to use local ollama models and tabs on remote

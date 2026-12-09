@@ -68,6 +68,61 @@ export function defaultMarkupInstruction(direct: boolean): string {
   return direct ? DEFAULT_MARKUP_APPLY_INSTRUCTION : DEFAULT_MARKUP_INSTRUCTION;
 }
 
+/** The line a typed message starts with, in the reader's own voice like the
+ * constants around it: the message is about the marks of this round. */
+export const MARKUP_MESSAGE_LEAD = "About these marks, from me:";
+
+/** The line breaks that stand between the lead-in, the message and the
+ * instruction (`withMarkupMessage`): one each. */
+const MESSAGE_BREAKS = 2;
+
+/** The longest message that always fits: lead-in, message and the longest
+ * default instruction together stay within `MAX_MARKUP_INSTRUCTION` (rounded
+ * down to a hundred). A custom instruction longer than a default leaves less
+ * room (`markupMessageRoom`). */
+export const MAX_MARKUP_MESSAGE = Math.floor(
+  (MAX_MARKUP_INSTRUCTION - [...MARKUP_MESSAGE_LEAD].length - MESSAGE_BREAKS
+    - Math.max([...DEFAULT_MARKUP_INSTRUCTION].length, [...DEFAULT_MARKUP_APPLY_INSTRUCTION].length)) / 100,
+) * 100;
+
+/** How many characters a message may have beside `instruction` (the reader's
+ * own, or `null` for the default of `direct`'s mode): `MAX_MARKUP_MESSAGE`, or
+ * less when a long custom instruction leaves less of the desktop's bound. The
+ * instruction is never the part that is cut. */
+export function markupMessageRoom(instruction: string | null, direct: boolean): number {
+  const text = instruction?.trim() || defaultMarkupInstruction(direct);
+  const left = MAX_MARKUP_INSTRUCTION - [...MARKUP_MESSAGE_LEAD].length - MESSAGE_BREAKS - [...text].length;
+  return Math.max(0, Math.min(MAX_MARKUP_MESSAGE, left));
+}
+
+/** A typed message as it is kept: control characters other than line breaks
+ * and tabs dropped (the desktop refuses the whole Submit over one), the ends
+ * trimmed, cut to `room` characters (`MAX_MARKUP_MESSAGE` by default; the
+ * view passes `markupMessageRoom`'s). */
+export function cleanMarkupMessage(text: string, room = MAX_MARKUP_MESSAGE): string {
+  const clean = text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "").trim();
+  return [...clean].slice(0, Math.max(0, room)).join("").trim();
+}
+
+/** The instruction a Submit sends once the reader typed a message with the
+ * marks: the lead-in and the message, then the instruction that would have
+ * applied — `instruction`, or `defaultMarkupInstruction(direct)` — each on its
+ * own line. A blank message gives `instruction` back as it was (`null` stays
+ * `null`, so the desktop words its own), so a round without a message is
+ * unchanged. The whole stays within `MAX_MARKUP_INSTRUCTION`: the message is
+ * what gives way, never the instruction.
+ *
+ * Note for the host: sending the text rather than nothing is not neutral on
+ * one path — an `apply` round that falls back to `list` (no undo snapshot)
+ * puts the desktop's `LIST_FALLBACK_GUARD` after any instruction it is given,
+ * whereas with none it words the plain list default (`markup.rs`). */
+export function withMarkupMessage(instruction: string | null, direct: boolean, message: string): string | null {
+  const own = instruction?.trim() || null;
+  const said = cleanMarkupMessage(message, markupMessageRoom(own, direct));
+  if (!said) return instruction;
+  return `${MARKUP_MESSAGE_LEAD}\n${said}\n${own ?? defaultMarkupInstruction(direct)}`;
+}
+
 /** What goes into the agent's chat once **Undo** put its edits back — a note,
  * not a new round: no marks, nothing to do. `files` are the project-relative
  * names the desktop answered (never a backtick in one), `more` how many it did

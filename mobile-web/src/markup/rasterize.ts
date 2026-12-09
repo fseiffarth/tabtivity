@@ -219,6 +219,10 @@ export function paintLayer(ctx: Paint, page: PageLayer | undefined, sent: PageLa
  * changes; `drop` gives its backing store back as the gesture ends. */
 export class CommittedMarks {
   private held: { sent: PageLayer | undefined; source: readonly Mark[]; count: number; w: number; h: number; canvas: HTMLCanvasElement } | null = null;
+  /** The copy's canvas of the rebuild before: a rebuild draws on it again
+   * (resizing clears it) instead of allocating a new backing store — a long
+   * eraser drag rebuilds on every cut. */
+  private spare: HTMLCanvasElement | null = null;
 
   /** `paintLayer(ctx, page, sent, scale)` onto `canvas`' context `ctx`.
    * `base` is the page as it stood before the gesture: the marks `page`
@@ -227,17 +231,23 @@ export class CommittedMarks {
     const marks = page?.marks ?? [];
     let held = this.held;
     if (!held || held.sent !== sent || held.w !== canvas.width || held.h !== canvas.height || !sharesPrefix(held.source, held.count, marks)) {
-      this.drop();
+      // Keep the old copy's canvas for the rebuild.
+      if (held) this.spare = held.canvas;
+      this.held = null;
       const count = page && base ? commonPrefix(marks, base.marks) : 0;
       if (count === 0 && !sent) {
+        this.drop();
         paintLayer(ctx, page, sent, scale);
         return;
       }
-      const copy = document.createElement("canvas");
+      const copy = this.spare ?? document.createElement("canvas");
+      this.spare = null;
+      // Assigning the size clears the canvas and resets its context.
       copy.width = canvas.width;
       copy.height = canvas.height;
       const copyCtx = copy.getContext("2d");
       if (!copyCtx) {
+        this.release(copy);
         paintLayer(ctx, page, sent, scale);
         return;
       }
@@ -255,14 +265,38 @@ export class CommittedMarks {
     if (page && held.count < marks.length) drawPage(ctx, page, scale, held.count);
   }
 
+  /** Gives the backing store back — the gesture ended. */
   drop(): void {
-    const held = this.held;
-    if (held) {
-      held.canvas.width = 0;
-      held.canvas.height = 0;
-    }
+    if (this.held) this.release(this.held.canvas);
+    if (this.spare) this.release(this.spare);
     this.held = null;
+    this.spare = null;
   }
+
+  private release(canvas: HTMLCanvasElement): void {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
+/** Whether `marks` are what was painted (`painted`, object for object) with
+ * more marks appended at the end — a committed stroke, a note, a paste: the
+ * layer canvas then needs only the new ones drawn over what it shows
+ * (`paintAppended`), not a repaint of the page. Where marks were erased,
+ * changed or inserted, or the painted ones are not all there, `false`. */
+export function onlyAppended(painted: readonly Mark[], marks: readonly Mark[]): boolean {
+  return marks.length > painted.length && sharesPrefix(painted, painted.length, marks);
+}
+
+/** Draws only the marks `page` gained past `painted` onto a canvas that
+ * already shows `painted` — the sent marks dimmed and the marks before — in
+ * the layer's own paint order, so see-through marks come out as a whole
+ * repaint would. `false`, nothing drawn, when `onlyAppended` says the canvas
+ * cannot be patched: the caller repaints it (`paintLayer`). */
+export function paintAppended(ctx: Paint, page: PageLayer, painted: readonly Mark[], scale: number): boolean {
+  if (!onlyAppended(painted, page.marks)) return false;
+  drawPage(ctx, page, scale, painted.length);
+  return true;
 }
 
 /** How many marks `a` and `b` share, object for object, from the first. */

@@ -65,6 +65,11 @@ const APPROVAL = /\b(?:approval|permissions|allow[- ]all|yolo|auto)\b/iu;
  * these is a dialog's or a notice's, not the footer. */
 const HINT = /^(?:←\s*open sidebar|\/\s*comm\S*|\?\s*help|tab next tab|@\s*files\/sessions|#\s*issues|esc esc edit prompt)$/iu;
 const WORKING = /\bctrl\+c interrupt\b|\besc esc edit prompt\b/iu;
+/** The footer's first cell while the turn is over and only background shells
+ * run (`● Waiting for background shells · 65 B`). 1.0.123 stopped printing
+ * `ctrl+c interrupt` there (Ctrl+C does not stop shells; `/tasks` does), so
+ * the row is the footer but not the working one. */
+const WAITING = /^[○◌●◉◎]\s+Waiting for background (?:shells?|agents?)\b/iu;
 const EFFORT = /^(none|minimal|low|medium|high|x-?high|extra[ -]high|max)$/iu;
 /** `(42%)`, the context used. */
 const CONTEXT_USED = /^\(\s*(\d{1,3}(?:\.\d+)?)\s?%\s*\)$/u;
@@ -106,7 +111,7 @@ export function copilotFooter(text: string): CopilotFooter | null {
     } else if (WORKING.test(segment)) {
       facts.working = true;
       known = true;
-    } else if (HINT.test(segment)) {
+    } else if (HINT.test(segment) || WAITING.test(segment)) {
       known = true;
     }
   });

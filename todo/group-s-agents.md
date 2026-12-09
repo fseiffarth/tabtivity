@@ -3899,3 +3899,27 @@ unchanged; the new agents are additive.
   - [ ] ❌ Doesn't work on Windows
   - [ ] ✅ Works on macOS
   - [ ] ❌ Doesn't work on macOS
+
+### Local-model speed test — `docs/context/local_runtimes.md` (Speed test)
+
+- [x] Built 2026-12-08 (uncommitted): `services::model_speed`,
+  `test_local_model_speed` / `local_model_speeds`, Test speed + chip on Ollama
+  cards and runtime rows, speed in the "+" menu's Local Model group.
+- [ ] 🖐️ Manual test — Models view → Ollama: on a running model's card press
+  Test speed. It reads Testing…, every other Test speed is disabled, and after
+  a few seconds a chip like `42 t/s` appears beside the model's facts; hover
+  shows generation and prompt t/s, first token and when it ran. A cloud model's
+  card has no Test speed. Open the "+" menu: the Local Model group reads
+  `Local Model · <model> · 42 t/s`, and the Model: ▾ fly-out shows the rate at
+  the tested model's row end. Restart Tabtivity: the chip and the menu rate are
+  still there. On a llama-server runtime tab, Test speed on a model row gives a
+  chip whose hover has a prompt rate; on LM Studio or Lemonade the hover says
+  the app timed it.
+  - [ ] ✅ Works on Linux (X11)
+  - [ ] ❌ Doesn't work on Linux (X11)
+  - [ ] ✅ Works on Linux (Wayland)
+  - [ ] ❌ Doesn't work on Linux (Wayland)
+  - [ ] ✅ Works on Windows
+  - [ ] ❌ Doesn't work on Windows
+  - [ ] ✅ Works on macOS
+  - [ ] ❌ Doesn't work on macOS

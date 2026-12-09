@@ -1,4 +1,5 @@
 import { useSyncExternalStore, type CSSProperties } from "react";
+import type { TabKind } from "../../stores/tabs/types";
 
 /**
  * How long an agent tab has sat unused, as the length of the thin age bar
@@ -11,6 +12,13 @@ import { useSyncExternalStore, type CSSProperties } from "react";
  * stub at a week and beyond. Length only: the bar has one neutral colour and
  * no thresholds that mean anything of their own.
  */
+/** The tab kinds that keep a last-use mark and draw an age bar: every agent
+ *  tab, a local-model tab (`local_agent`) included — the phone's catalog
+ *  already counts it as an agent (`services::mobile_control::discovery`). */
+export function tabKindHasAge(kind: TabKind): boolean {
+  return kind === "agent" || kind === "local_agent";
+}
+
 export const TAB_AGE_FULL_MS = 60 * 60_000;
 export const TAB_AGE_STUB_MS = 7 * 24 * 60 * 60_000;
 /** The stub a week-old tab keeps, so its bar still reads as "old", not absent. */

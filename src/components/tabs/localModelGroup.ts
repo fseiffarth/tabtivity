@@ -6,6 +6,8 @@ import { initLocalModelEvents, useOllamaActivityStore } from "../../stores/agent
 import type { AddMenuEntry, AddMenuGroup } from "./AddTabMenuList";
 import { TAB_ACCENT } from "../../lib/tabs/newTabItems";
 import { CUT_ONLY_DRIVERS, offeredLocalAgents } from "../../lib/projects/localModelsOnly";
+import { formatTps, speedKey } from "../../lib/agents/modelSpeed";
+import { useModelSpeedsStore } from "../../stores/modelSpeeds";
 
 /**
  * Where the "tabs" local model sits right now, as far as the "+" menu cares:
@@ -71,6 +73,9 @@ export interface LocalModelPlacementState {
   /** The installed models, read by the same probe (empty until it answers or
    *  while Ollama isn't): what the group's model fly-out lists. */
   installed: InstalledLocalModel[];
+  /** An Ollama model's last tested speed, worded (`42 t/s`); undefined when it
+   *  was never tested. Re-read each time the menu opens. */
+  speedOf?: (model: string) => string | undefined;
 }
 
 /**
@@ -95,6 +100,9 @@ export function useLocalModelPlacement(
   const loadKey = model ? Object.keys(loads).find((k) => sameModel(k, model)) : undefined;
   const storeLoading = loadKey !== undefined && loads[loadKey] === "loading";
   const loading = ownLoading || storeLoading;
+  const speeds = useModelSpeedsStore((s) => s.samples);
+  const refreshSpeeds = useModelSpeedsStore((s) => s.refresh);
+  const speedOf = useCallback((m: string) => formatTps(speeds[speedKey(null, m)]?.genTps) ?? undefined, [speeds]);
 
   // The model changes under an open menu now (its fly-out picks one): only the
   // newest probe may answer, or a slow read for the old model would land last.
@@ -115,10 +123,12 @@ export function useLocalModelPlacement(
     if (!active) return;
     setPlacement("probing");
     reprobe();
+    // A test may have run in another window since: the file is the truth.
+    void refreshSpeeds();
     // The store's listeners are ref-counted; a popout has no header menu to
     // have registered them.
     return initLocalModelEvents();
-  }, [active, model, reprobe]);
+  }, [active, model, reprobe, refreshSpeeds]);
 
   // A load that ended (success or error) moved the model: probe again.
   const wasStoreLoading = useRef(false);
@@ -141,7 +151,7 @@ export function useLocalModelPlacement(
       });
   }, [model, reprobe]);
 
-  return { placement, loading, failed, load, installed };
+  return { placement, loading, failed, load, installed, speedOf };
 }
 
 /**
@@ -175,6 +185,7 @@ function modelPickRow(
   installed: InstalledLocalModel[],
   offHere: string[],
   onChoose: (model: string) => void,
+  speedOf: (model: string) => string | undefined,
   t: (key: TranslationKey, vars?: Record<string, string | number>) => string,
 ): AddMenuEntry | undefined {
   const isCurrent = (m: InstalledLocalModel) => !!current && sameModel(m.name, current);
@@ -193,6 +204,8 @@ function modelPickRow(
       key: m.name,
       label: m.name,
       ...(isCurrent(m) ? { dot: "✓" } : {}),
+      // The last speed test's generation rate, where one ran.
+      meta: speedOf(m.name),
       color: TAB_ACCENT["local_agent"],
       // Known to lack tools: no local agent here can run on it.
       caution:
@@ -273,9 +286,12 @@ export function localModelMenuGroup(opts: {
       ]
     : [];
 
+  // The last speed test's rate, in the group label and the model fly-out.
+  const speedOf = gpu.speedOf ?? (() => undefined);
   const pick = opts.onChooseModel
-    ? modelPickRow(localModel ?? localModelOffInRoot, gpu.installed, opts.modelsOffHere ?? [], opts.onChooseModel, t)
+    ? modelPickRow(localModel ?? localModelOffInRoot, gpu.installed, opts.modelsOffHere ?? [], opts.onChooseModel, speedOf, t)
     : undefined;
+  const speed = localModel ? speedOf(localModel) : undefined;
 
   let entries = agents;
   if (agents.length > 0 && gpu.placement !== "ready") {
@@ -300,8 +316,11 @@ export function localModelMenuGroup(opts: {
 
   return {
     label: localModel
-      ? t("newTabMenu.groupLocalModelWithName", { model: localModel })
+      ? speed
+        ? t("newTabMenu.groupLocalModelWithSpeed", { model: localModel, speed })
+        : t("newTabMenu.groupLocalModelWithName", { model: localModel })
       : t("newTabMenu.groupLocalModel"),
+    ...(speed ? { untested: "modelSpeed.menu" } : {}),
     entries: pick ? [pick, ...entries] : entries,
     // The hint explains an empty list; beside the model row it still does.
     ...(pick && entries.length === 0 ? { hintBeside: true } : {}),

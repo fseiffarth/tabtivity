@@ -256,7 +256,7 @@ function matchSent(taken: readonly string[], sent: readonly string[]): { texts: 
 }
 
 /** Reads the screen until `done` holds or the wait is over. */
-async function pollUntil<T>(read: () => T, done: (value: T) => boolean, timing: QueuePullTiming): Promise<T> {
+export async function pollUntil<T>(read: () => T, done: (value: T) => boolean, timing: QueuePullTiming): Promise<T> {
   const deadline = Date.now() + timing.waitMs;
   for (;;) {
     const value = read();

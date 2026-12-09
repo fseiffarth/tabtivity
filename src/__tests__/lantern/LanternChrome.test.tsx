@@ -162,18 +162,45 @@ describe("the Tide (B6)", () => {
     useActivityStore.setState({ busyByTab: { "p1:b": true }, lastDoneByTab: { "p1:a": Date.now() - 3_600_000 } });
     const { container } = await renderSettled(<LanternTide />);
     expect([...container.querySelectorAll(".ln-tide-dot")].map((dot) => dot.getAttribute("data-state"))).toEqual(["done", "working"]);
-    expect(container.querySelector(".ln-tide-chip[data-side='past']")?.textContent).toBe("While you were away · 1");
+    const away = container.querySelector<HTMLButtonElement>(".ln-tide-chip[data-side='past']")!;
+    expect(away.textContent).toBe("1 away");
+    expect(away.title).toBe("While you were away · 1");
+    // The turn still running sits at Now, on the ahead side.
+    expect(container.querySelector(".ln-tide-chip[data-side='ahead']")?.textContent).toBe("1 ahead");
     const range = container.querySelector<HTMLInputElement>(".ln-tide-range")!;
-    const caption = () => container.querySelector(".ln-tide-caption")?.textContent;
-    expect(caption()).toMatch(/^Now · /);
+    const pill = () => container.querySelector<HTMLButtonElement>(".ln-tide-pill");
+    // At rest: no caption on the strip, Now only in the slider's value text.
+    expect(pill()).toBeNull();
+    expect(range.getAttribute("aria-valuetext")).toMatch(/^Now · /);
     fireEvent.keyDown(range, { key: "ArrowLeft" });
-    expect(caption()).toMatch(/ · Turn · a$/);
+    expect(pill()?.textContent).toMatch(/ · Turn · aGo$/);
+    expect(range.getAttribute("aria-valuetext")).toMatch(/ · Turn · a$/);
     fireEvent.keyDown(range, { key: "Enter" });
     expect(jumpToRow).toHaveBeenCalledWith("p1:a");
+    // A jump sends the marker home.
+    expect(pill()).toBeNull();
     fireEvent.keyDown(range, { key: "ArrowRight" });
-    expect(caption()).toMatch(/ · Turn · b$/);
+    expect(pill()?.textContent).toMatch(/ · Turn · bGo$/);
     fireEvent.keyDown(range, { key: "Escape" });
-    expect(caption()).toMatch(/^Now · /);
+    expect(pill()).toBeNull();
+    // The away chip picks the newest past event; a click on the pill goes there.
+    vi.mocked(jumpToRow).mockClear();
+    fireEvent.click(away);
+    expect(pill()?.textContent).toMatch(/ · Turn · aGo$/);
+    expect(document.activeElement).toBe(range);
+    fireEvent.click(pill()!);
+    expect(jumpToRow).toHaveBeenCalledWith("p1:a");
+    // Focus leaving the strip returns to Now.
+    fireEvent.click(away);
+    fireEvent.blur(range, { relatedTarget: document.body });
+    expect(pill()).toBeNull();
+  });
+
+  it("shows no chip for an empty side, never a zero count", async () => {
+    setStyle("lantern");
+    useActivityStore.setState({ lastDoneByTab: { "p1:a": Date.now() - 3_600_000 } });
+    const { container } = await renderSettled(<LanternTide />);
+    expect([...container.querySelectorAll(".ln-tide-chip")].map((chip) => chip.textContent)).toEqual(["1 away"]);
   });
 });
 
@@ -307,6 +334,23 @@ describe("the Quay (B2)", () => {
     expect(jumpToRow).toHaveBeenCalledWith("p1:a");
     expect(cards[1].querySelector(".ln-lamp")?.getAttribute("data-kind")).toBe("asking");
   });
+
+  it("draws each card as a one-line chip whose line opens the whole card, closed by its action", async () => {
+    setStyle("lantern");
+    vi.mocked(jumpToRow).mockClear();
+    useActivityStore.setState({ attentionByTab: { "p1:b": "interrupted" } });
+    const { container } = await renderSettled(<LanternQuay />);
+    const chip = container.querySelector<HTMLElement>(".ln-quay-card[data-chip]")!;
+    expect(chip.querySelector(".ln-quay-body")).toBeNull();
+    expect(chip.querySelector(".ln-quay-who")?.textContent).toBe("b · Thesis");
+    fireEvent.click(chip.querySelector(".ln-quay-who")!);
+    const pop = document.querySelector(".ln-quay-pop");
+    expect(pop?.querySelector(".ln-quay-body")?.textContent).toBe("You stopped this turn. Continue it, or open the tab.");
+    expect(chip.querySelector(".ln-quay-who")?.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click([...pop!.querySelectorAll("button")].find((b) => b.textContent === "Open")!);
+    expect(jumpToRow).toHaveBeenCalledWith("p1:b");
+    expect(document.querySelector(".ln-quay-pop")).toBeNull();
+  });
 });
 
 describe("lamps (B1)", () => {
@@ -325,8 +369,30 @@ describe("lamps (B1)", () => {
     expect(lamps[0].getAttribute("data-kind")).toBe("asking");
     expect(lamps[0].getAttribute("data-ln-pty")).toBe("p1:a");
     expect(lamps[0].getAttribute("aria-label")).toBe("Claude, a, asking");
+    expect(lamps[0].getAttribute("title")).toBe("Claude, a, asking");
     expect(lamps[1].getAttribute("data-kind")).toBe("shell");
+    expect(lamps[1].getAttribute("title")).toBe("Shell, s, running");
     expect(lamps[1].getAttribute("data-shape")).toBe("square");
+  });
+
+  it("draws a tab's kind as a symbol, not the CLI's letter", () => {
+    setStyle("lantern");
+    const { container } = render(
+      <>
+        <TabLamp scope="p1" tab={agent("a", "codex")} />
+        <TabLamp scope="p1" tab={{ key: "l", label: "l", cmd: "ollama", cwd: "/p", kind: "local_agent" }} />
+        <TabLamp scope="p1" tab={shell("s")} />
+      </>,
+    );
+    const lamps = [...container.querySelectorAll(".ln-lamp")];
+    expect(lamps).toHaveLength(3);
+    for (const lamp of lamps) {
+      expect(lamp.querySelector(".ln-lamp-monogram")).toBeNull();
+      expect(lamp.querySelector(".ln-lamp-glyph svg")).not.toBeNull();
+      expect(lamp.textContent).toBe("");
+    }
+    const drawn = lamps.map((lamp) => lamp.querySelector(".ln-lamp-glyph")!.innerHTML);
+    expect(new Set(drawn).size).toBe(3);
   });
 
   it("rolls a project's tabs up into its most urgent lamp and follows the store", () => {
@@ -338,13 +404,59 @@ describe("lamps (B1)", () => {
     expect(lamp()?.textContent).toBe("X");
     act(() => useActivityStore.setState({ attentionByTab: { "p1:a": "decision" } }));
     expect(lamp()?.getAttribute("data-kind")).toBe("asking");
-    expect(lamp()?.getAttribute("aria-label")).toBe("P1, asking");
+    expect(lamp()?.getAttribute("aria-label")).toBe("P1: Claude · asking");
+    expect(lamp()?.getAttribute("title")).toBe("P1: Claude · asking");
+  });
+
+  it("names the CLI behind the monogram, a local model and a shell included", () => {
+    setStyle("lantern");
+    useTabsStore.setState({
+      tabsByScope: {
+        p2: [agent("b", "codex")],
+        p3: [{ key: "l", label: "l", cmd: "ollama", cwd: "/p", kind: "local_agent" }],
+        p4: [shell("s")],
+      },
+    });
+    useActivityStore.setState({ busyByTab: { "p2:b": true, "p3:l": true, "p4:s": true } });
+    const { container } = render(
+      <>
+        <ProjectLamp scope="p2" name="P2" />
+        <ProjectLamp scope="p3" name="P3" />
+        <ProjectLamp scope="p4" name="P4" />
+      </>,
+    );
+    const titles = [...container.querySelectorAll(".ln-lamp")].map((lamp) => lamp.getAttribute("title"));
+    expect(titles).toEqual(["P2: Codex · working", "P3: Local model · working", "P4: Shell · running"]);
   });
 
   it("draws no project lamp for a scope that is not restored", () => {
     setStyle("lantern");
     const { container } = render(<ProjectLamp scope="nope" name="N" />);
     expect(container.innerHTML).toBe("");
+  });
+
+  it("draws the pill's folder in the lamp's core, and alone where there is no lamp", () => {
+    setStyle("lantern");
+    useTabsStore.setState({ tabsByScope: { p1: [agent("a")] } });
+    useActivityStore.setState({ busyByTab: { "p1:a": true } });
+    const folder = <span className="pill-folder-icon" />;
+    const { container } = render(
+      <>
+        <ProjectLamp scope="p1" name="P1" folder={folder} />
+        <ProjectLamp scope="nope" name="N" folder={folder} />
+      </>,
+    );
+    const lamp = container.querySelector(".ln-lamp");
+    expect(lamp?.querySelector(".ln-lamp-core .ln-lamp-glyph .pill-folder-icon")).not.toBeNull();
+    expect(lamp?.querySelector(".ln-lamp-monogram")).toBeNull();
+    expect(container.querySelectorAll(".pill-folder-icon")).toHaveLength(2);
+    expect(container.querySelectorAll(".ln-lamp")).toHaveLength(1);
+  });
+
+  it("shows the bare folder in Classic", () => {
+    setStyle("classic");
+    const { container } = render(<ProjectLamp scope="p1" name="P1" folder={<span className="pill-folder-icon" />} />);
+    expect(container.innerHTML).toBe('<span class="pill-folder-icon"></span>');
   });
 
   it("names the CLI by its registry id", () => {

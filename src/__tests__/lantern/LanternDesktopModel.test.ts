@@ -7,10 +7,10 @@ import { describe, expect, it } from "vitest";
 
 import { beamInput, beamScopes, parseBeam } from "../../lib/lantern/beam";
 import { BLOOM_ORDER, bloomActions, bloomMoved, isBloomKey, petalOffset } from "../../lib/lantern/bloom";
-import { newlySurfaced, quayCards, quayCount, quayVisible } from "../../lib/lantern/quay";
+import { newlySurfaced, quayCards, quayCount, quayHide, quayHideKey, quayPrimary, quayUnhidden, quayVisible } from "../../lib/lantern/quay";
 import { rollupLantern } from "../../lib/lantern/rollup";
 import { centreOf, flipFrom, pointsAlong, threadCurve, visibleBox } from "../../lib/lantern/threadLayout";
-import { tideCounts, tideHourTicks, tidePercent, tideStep } from "../../lib/lantern/tideScrub";
+import { tideChipTarget, tideCounts, tideHourTicks, tidePercent, tidePillAnchor, tideStep } from "../../lib/lantern/tideScrub";
 import { TIDE_AHEAD_MS, TIDE_PAST_MS } from "../../lib/lantern/tide";
 
 describe("rollupLantern", () => {
@@ -63,6 +63,34 @@ describe("the Quay", () => {
   it("shows the first five and counts the rest for +N more", () => {
     expect(quayVisible([1, 2, 3, 4, 5, 6, 7])).toEqual({ shown: [1, 2, 3, 4, 5], more: 2 });
     expect(quayVisible([1, 2])).toEqual({ shown: [1, 2], more: 0 });
+  });
+
+  it("hides a card until it starts waiting again", () => {
+    const hidden = quayHide([], quayHideKey(item("unseen:p", 10)));
+    expect(quayUnhidden([item("unseen:p", 10), item("asking:q", 5)], hidden)).toEqual({ cards: [item("asking:q", 5)], hidden: 1 });
+    // The same tab finishing again later is a new card.
+    expect(quayUnhidden([item("unseen:p", 20)], hidden)).toEqual({ cards: [item("unseen:p", 20)], hidden: 0 });
+    // A card with no time is hidden by its id alone.
+    expect(quayUnhidden([item("alert:x")], quayHide([], quayHideKey(item("alert:x"))))).toEqual({ cards: [], hidden: 1 });
+  });
+
+  it("keeps the hidden keys deduplicated and capped", () => {
+    expect(quayHide(["a", "b"], "a")).toEqual(["b", "a"]);
+    expect(quayHide(["a", "b", "c"], "d", 3)).toEqual(["b", "c", "d"]);
+  });
+
+  it("gives each chip one action, falling back to its whole card", () => {
+    expect(quayPrimary("asking", { tab: true })).toBe("answer");
+    expect(quayPrimary("agentAsks", { tab: true })).toBe("answer");
+    expect(quayPrimary("interrupted", { tab: true, continuable: true })).toBe("continue");
+    expect(quayPrimary("interrupted", { tab: true })).toBe("open");
+    expect(quayPrimary("schedule", { tab: true })).toBe("review");
+    expect(quayPrimary("push", { tab: false })).toBe("review");
+    expect(quayPrimary("markup", { tab: false })).toBe("review");
+    expect(quayPrimary("unseen", { tab: true })).toBe("open");
+    expect(quayPrimary("unseen", { tab: false })).toBeNull();
+    expect(quayPrimary("alerts", { tab: false, openable: true })).toBe("open");
+    expect(quayPrimary("alerts", { tab: false, openable: false })).toBeNull();
   });
 
   it("surfaces only cards that arrived after the first reading", () => {
@@ -165,6 +193,21 @@ describe("the Tide scrub", () => {
 
   it("counts the past and the ahead", () => {
     expect(tideCounts(events)).toEqual({ past: 2, ahead: 1 });
+  });
+
+  it("sends a count chip to the nearest event on its side", () => {
+    expect(tideChipTarget(events, "past", now)).toBe(1);
+    expect(tideChipTarget(events, "ahead", now)).toBe(2);
+    expect(tideChipTarget(events.slice(0, 2), "ahead", now)).toBeNull();
+    expect(tideChipTarget([], "past", now)).toBeNull();
+  });
+
+  it("opens the pick's pill inward at either end of the strip", () => {
+    expect(tidePillAnchor(0)).toBe("start");
+    expect(tidePillAnchor(11.9)).toBe("start");
+    expect(tidePillAnchor(50)).toBe("middle");
+    expect(tidePillAnchor(88)).toBe("middle");
+    expect(tidePillAnchor(100)).toBe("end");
   });
 
   it("ticks whole hours inside the window", () => {

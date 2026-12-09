@@ -1,4 +1,4 @@
-import { ApiError, TAB_CREATE_TIMEOUT, api, closeTab, getLaunchOptions, getProjectDetail, type AssistantLaunchOptions, type ProjectDetail, type TabRow } from "./api";
+import { ApiError, TAB_CREATE_TIMEOUT, activateScope, api, closeTab, getLaunchOptions, getProjectDetail, type AssistantLaunchOptions, type ProjectDetail, type TabRow } from "./api";
 
 /**
  * Tabby on the phone is **one chat**, as in the desktop's side panel: Home's
@@ -45,7 +45,7 @@ async function startFresh(id: string, launch: string): Promise<TabRow> {
 /** Ask the desktop (or the owner, with no window) to start a chat that has no
  * process, then wait for its session to be live. */
 async function start(id: string, tab: TabRow, alive: () => boolean): Promise<TabRow> {
-  await api(`/api/v1/projects/${encodeURIComponent(id)}/activate?tab=${encodeURIComponent(tab.id)}`, { method: "POST" });
+  await activateScope(id, tab.id);
   for (let attempt = 0; attempt < CHAT_START_TRIES && alive(); attempt += 1) {
     await new Promise((resolve) => window.setTimeout(resolve, 1000));
     if (!alive()) break;

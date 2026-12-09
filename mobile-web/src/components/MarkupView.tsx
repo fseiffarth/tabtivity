@@ -4,6 +4,7 @@ import { CloseIcon } from "../glyphs";
 import { useT, type TranslationKey } from "../../../src/lib/i18n";
 import { isUntested } from "../../../src/lib/untested";
 import { ApiError, holdPrompt, listProjectFiles, markupUndoConflict, previewMarkupUndo, runMarkupUndo, saveRemarks, sentName, settleMarkupUndo, submitMarkup, uploadProjectFile, uploadToInbox, viewerFileUrl, type MarkupSource, type MarkupUndoChanges, type OutboxFile, type TabRow, type ViewerScope } from "../api";
+import { pdfFrameUrl } from "../buildInfo";
 import { MAX_RENDER_WIDTH } from "../markup/frameProtocol";
 import { useSealedPdfFrame, type Failure, type Picture, type Size } from "../markup/useSealedPdfFrame";
 import { useFrameRenderQueue } from "../markup/useFrameRenderQueue";
@@ -13,11 +14,12 @@ import type { TextRun } from "../markup/findText";
 import { readFlag, writeFlag } from "../prefs";
 import {
   addMark, approveMarks, approveShown, boxBetween, canAdd, canReplace, cleanNote, clearAll, clearPage, clearSent, commit, eraseAlong, eraseAt, eraseRect, finishStroke, forgetRoundInHistory, stylusErases, hasSent, isEmpty, markAnchors, markBox, markedPages, markKey, noteSize, pagePoint,
-  markSent, mintRound, moveNote, noteAt, redo, replaceMark, round, startHistory, tickBadgeSpot, tickedMarks, tickGroups, undo,
-  addMarks, canAddAll, copyMarks, markAt, marksIn, marksInLoop, MAX_COMMENT, moveMarks, removeMarks, restyleMarks, setComment, snapStroke, stampSize, straightenStroke,
-  type History, type InkMark, type Layer, type Mark, type MarkColor, type PageLayer, type StampMark, type TextMark,
+  markSentSnapshot, mintRound, moveNote, noteAt, redo, replaceMark, round, startHistory, tickBadgeSpot, tickedMarks, tickGroups, undo,
+  addMarks, canAddAll, copyMarks, describeStep, EMPTY_LAYER, marksAt, marksIn, marksInLoop, remarkAround, resizeMarks, MAX_COMMENT, moveMarks, removeMarks, restyleMarks, setComment, snapStroke, stampSize, straightenStroke,
+  type History, type InkMark, type Layer, type Mark, type MarkRow, type MarkColor, type PageLayer, type StampMark, type TextMark,
 } from "../markup/layer";
-import { CommittedMarks, composedPng, drawMark, INK, LAYER_WIDTH, layerPng, pagePng, paintLayer } from "../markup/rasterize";
+import { CommittedMarks, composedPng, drawMark, INK, LAYER_WIDTH, layerPng, pagePng, paintAppended, paintLayer } from "../markup/rasterize";
+import { planPaint, sameMarks, shownOn } from "../markup/layerPaint";
 import { StrokeBuilder, type InkSample } from "../markup/stroke";
 import { WetInk } from "../markup/wetInk";
 import { TapGesture, type TapAction } from "../markup/tapGesture";
@@ -30,9 +32,9 @@ import {
   type DockTool, type PenKind, type PenPreset, type PenPrefs, type PenTool,
 } from "../markup/pen";
 import { openMarkupTab, useOpenedTabAgent } from "../markup/newTab";
-import { REDACT_KEY, REMARKS_KEY, layerKey, loadLayer, moveLayer, saveLayer, stale, type Fingerprint } from "../markup/store";
-import { canApply, canUndo, followRound, holdsUndo, nextCheck, NO_UNDO_KEYS, ROUND_KEYS, startRound, stepRound, undoneRound, undoFailureNote, undoSummary, type AgentSignal, type Round, type RoundPhase } from "../markup/submitState";
-import { DEFAULT_MARKUP_APPLY, DEFAULT_MARKUP_ASK, markupForSubagent, markupUndoNote, readMarkupApply, readMarkupAsk, readMarkupDirect, readMarkupInstruction } from "../markupInstruction";
+import { REDACT_KEY, REMARKS_KEY, clearLayer, layerKey, loadLayer, moveLayer, saveLayer, stale, stampOf, type Fingerprint, type SaveResult, type SaveStamp } from "../markup/store";
+import { canApply, canUndo, followRound, holdsUndo, nextCheck, NO_UNDO_KEYS, pastHoldsUndo, ROUND_KEYS, stackRound, startRound, stepRound, undoLogIds, undonePast, undoneRound, undoFailureNote, undoSummary, type AgentSignal, type PastRound, type Round, type RoundPhase, type RoundUndo } from "../markup/submitState";
+import { DEFAULT_MARKUP_APPLY, DEFAULT_MARKUP_ASK, markupForSubagent, markupMessageRoom, markupUndoNote, readMarkupApply, readMarkupAsk, readMarkupDirect, readMarkupInstruction, withMarkupMessage } from "../markupInstruction";
 import { readMarkupOpen } from "../markupOpen";
 import { keepMarkupTab, type FileTabFile } from "../filesPlace";
 import { formatBytes } from "../../../src/lib/formatBytes";
@@ -43,8 +45,14 @@ import { useMarkupAsks } from "../markup/questions";
 import { MarkupQuestionsCard, type QuestionFocus } from "./MarkupQuestionsCard";
 import { arrivalGuard } from "../../../src/lib/viewers/markupQuestionPicks";
 import { EraserIcon } from "../markup/EraserIcon";
-import { DOCK_LABEL_KEYS, DockIcon, ERASER_MODE_KEYS, PEN_KIND_KEYS, PenKindIcon, PROOF_GLYPHS, proofKey } from "../markup/dock";
+import { DOCK_LABEL_KEYS, DockIcon, ERASER_MODE_KEYS, MessageIcon, PEN_KIND_KEYS, PenKindIcon, PROOF_GLYPHS, proofKey, useNarrow } from "../markup/dock";
+import { redoWords, undoWords } from "../markup/stepWords";
 import { OptionSheet } from "./OptionSheet";
+import { NoteEditor, type NoteDraft } from "./MarkupNoteEditor";
+import { MessageSheet } from "./MarkupMessageSheet";
+import { MarksSheet } from "./MarkupMarksSheet";
+import { RoundsList, roundNumbers } from "./MarkupRoundsList";
+import { noteOutline, stepNoteSize } from "../markup/noteMetrics";
 import { bitmapDataUrl, canPrint, MAX_PRINT_PAGES, PRINT_WIDTH, printContent } from "../print";
 import { useBackLayer } from "../backStack";
 import { openingOutsideStrands } from "../platform";
@@ -108,10 +116,20 @@ const PINCH_SLOP = 10;
 const PINCH_REST_MS = 300;
 /** How long the undo / redo toast of a double tap stays (ms). */
 const TOAST_MS = 1200;
+/** The same when it says where — a tap on it goes there. */
+const TOAST_JUMP_MS = 3000;
+/** Below this width (CSS px) Undo and Redo sit in the head beside Done. */
+const NARROW_PX = 440;
 /** How far, CSS pixels, a mark must lie past where the view is for Previous /
  * Next mark to go to it — so a repeated tap moves on rather than landing on
  * the mark it just showed. */
 const JUMP_SLACK = 4;
+/** How near (CSS px) a second tap must land to the first to be the same spot,
+ * and how soon (ms) to be a double tap — a slower one steps to the mark beneath. */
+const PICK_SAME_PX = 10;
+const DOUBLE_TAP_MS = 350;
+/** The selection's ✕ and resize handle: a touch target, CSS pixels. */
+const SELECTION_HIT = 44;
 /** A ✓ badge's size, CSS pixels. */
 const TICK_BADGE = 26;
 /** How soon after one approve a second tap is taken: a double tap must not
@@ -248,15 +266,34 @@ function LayerCanvas({ size, page, sent, base, baseSent, preview, pixelWidth, re
   useEffect(() => {
     const element = canvas.current;
     if (!element) return;
+    const height = Math.max(1, Math.round(pixelWidth * size[1] / size[0]));
+    const scale = pixelWidth / size[0];
+    const known = shownOn.get(element);
+    const plan = planPaint(known, page, sent, pixelWidth, height, !!preview || repainting);
+    // A page with nothing on it holds no pixels (Safari counts canvas memory).
+    if (plan === "empty") {
+      if (element.width) element.width = 0;
+      if (element.height) element.height = 0;
+      shownOn.delete(element);
+      return;
+    }
+    // Already as the page is (a stroke that lifted drew itself).
+    if (plan === "keep") return;
+    // Only what came after the painted marks.
+    if (plan === "append" && known && page) {
+      const own = element.getContext("2d");
+      if (own && paintAppended(own, page, known.marks, scale)) {
+        shownOn.set(element, { ...known, marks: page.marks });
+        return;
+      }
+    }
     // Setting a size reallocates the backing store even when unchanged: only
     // on a resize, not on every preview move (it is cleared below).
-    const height = Math.max(1, Math.round(pixelWidth * size[1] / size[0]));
     if (element.width !== pixelWidth) element.width = pixelWidth;
     if (element.height !== height) element.height = height;
     const ctx = element.getContext("2d");
     if (!ctx) return;
     ctx.clearRect(0, 0, element.width, element.height);
-    const scale = pixelWidth / size[0];
     if (repainting) {
       committed.current.paint(ctx, element, page, base, sent, scale);
     } else {
@@ -269,6 +306,10 @@ function LayerCanvas({ size, page, sent, base, baseSent, preview, pixelWidth, re
       for (const mark of preview) drawMark(ctx, mark);
       ctx.restore();
     }
+    // What the canvas shows now, for the next change to start from — not a
+    // gesture's scratch or preview, which the next paint replaces whole.
+    if (preview || repainting) shownOn.delete(element);
+    else shownOn.set(element, { marks: page?.marks ?? [], sent, w: pixelWidth, h: height });
     // `base` and `baseSent` only say which mode this paint is in: a gesture
     // starting or ending comes with a change in `page`, `sent` or `preview`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -301,17 +342,17 @@ type Gesture =
   | { kind: "stamp"; n: number; pointerId: number; mark: StampMark }
   /** The select tool: a drag from a selected mark moves the selection
    * (`move`); from elsewhere it draws the selecting rectangle. */
-  | { kind: "select"; n: number; pointerId: number; start: [number, number]; end: [number, number]; clientX: number; clientY: number; move: number[] | null; moved: boolean; loop: [number, number][] | null }
+  | { kind: "select"; n: number; pointerId: number; start: [number, number]; end: [number, number]; clientX: number; clientY: number; move: number[] | null; moved: boolean; loop: [number, number][] | null;
+    /** The press began on the one note already selected: a tap edits it. */ again: boolean }
   | { kind: "box"; n: number; pointerId: number; start: [number, number]; end: [number, number] }
   | { kind: "erase"; n: number; pointerId: number; last: [number, number] }
   /** The area eraser's rectangle, from where it was pressed. */
   | { kind: "area"; n: number; pointerId: number; start: [number, number]; end: [number, number] }
-  /** A tap places or edits a note; a drag from a note (`index`) moves it,
-   * held where it was grabbed (`grab`, page units from its corner). */
-  | { kind: "text"; n: number; pointerId: number; start: [number, number]; clientX: number; clientY: number; index: number; grab: [number, number]; moved: boolean };
-
-/** A note being typed: where it goes, and which existing note it replaces. */
-type NoteDraft = { n: number; at: [number, number]; index: number | null; text: string; color: MarkColor; size: number };
+  /** The note tool: a tap on a note selects it, a drag from a note (`index`)
+   * moves it, held where it was grabbed (`grab`, page units from its corner),
+   * a tap on the note already selected (`again`) edits it; a tap on bare page
+   * places a new note — or only lets the selection go. */
+  | { kind: "text"; n: number; pointerId: number; start: [number, number]; clientX: number; clientY: number; index: number; grab: [number, number]; moved: boolean; again: boolean };
 
 /**
  * **Mark up** — a PDF's pages or a picture with a layer to write on that
@@ -349,7 +390,7 @@ type NoteDraft = { n: number; at: [number, number]; index: number | null; text: 
  * the new marks. Once the agent has finished, **Reload PDF** draws the file
  * as it is now (or its newer copy, `refresh`) under the same layer.
  */
-export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file: givenFile, place, folder, onSend, newTab, agent: givenAgent = "idle", model: givenModel, pickModel, dialog, refresh, onClose, reader, share, adoptFrom, toChat, startMarking = false, paned = false }: {
+export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file: givenFile, place, folder, onSend, newTab, agent: givenAgent = "idle", model: givenModel, pickModel, dialog, refresh, onClose, reader, share, adoptFrom, toChat, startMarking = false, paned = false, offline, onBytes }: {
   tabId?: string;
   /** The project the file belongs to — the phone-side layer's key. */
   projectId?: string;
@@ -385,6 +426,11 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   /** Opens reading: the head's actions (Save, Share), and what went wrong
    * with one of them. */
   reader?: { actions: ReactNode; alert?: string };
+  /** A kept offline file (`offline/store.ts`): its bytes and a `blob:` URL
+   * of them stand in for the host's. */
+  offline?: { bytes: ArrayBuffer; url: string };
+  /** Handed a copy of a PDF's bytes once fetched, for the offline files. */
+  onBytes?: (data: ArrayBuffer) => void;
   /** Share… while marking, in the palette's ⋯ menu: the reader's head (and
    * its Share) gives way to Submit/Done then. The file as stored is shared,
    * not the marks on screen. `OutboxViewer`'s `useOutboxShare` runs it. */
@@ -425,6 +471,10 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     return () => { live = false; };
   }, [isPdf, reading, projectFiles, folder, file.ref]);
   const canAnnotate = remarksOpen && projectFiles !== null && !!file.ref;
+  /** Whether the reader's own layers hold marks (Remarks, Black out): a dot on
+   * their buttons in the reader's head, and the pen reopens the one that does.
+   * Looked at where they can be opened, and again each time marking ends. */
+  const [pending, setPending] = useState({ remarks: false, redact: false });
   /** **Black out** (`pdfFrame/redact.ts`): areas of the PDF to destroy, on a
    * layer of their own (`REDACT_KEY`). Its Make copy gives a new PDF without
    * them — shared, saved, or put beside the original, which stays as it is. */
@@ -435,13 +485,17 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   const own = mode !== "agent";
   /** A layer is drawn and kept: the agent's marks, or the reader's own. */
   const canLayer = canMark || own;
-  const url = viewerFileUrl(scope, file);
+  const url = offline?.url ?? viewerFileUrl(scope, file);
   const source = useMemo<MarkupSource>(() => ("files" in scope ? { files: file.ref ?? "" } : { outbox: file.name }), [scope, file.ref, file.name]);
-  const keyOf = useCallback(
-    (name: string) => layerKey(projectId, "files" in scope ? { files: `${place ?? ""}/${name}` } : { outbox: name }) + LAYER_SUFFIX[mode],
-    [projectId, scope, place, mode],
+  /** The record key of `name`'s layer in mode `of`. */
+  const keyFor = useCallback(
+    (name: string, of: LayerMode) => layerKey(projectId, "files" in scope ? { files: `${place ?? ""}/${name}` } : { outbox: name }) + LAYER_SUFFIX[of],
+    [projectId, scope, place],
   );
+  const keyOf = useCallback((name: string) => keyFor(name, mode), [keyFor, mode]);
   const key = useMemo(() => keyOf(file.name), [keyOf, file.name]);
+  const keyRef = useRef(key);
+  keyRef.current = key;
   /** The file as its card among the project screen's tabs knows it
    * (`filesPlace.ts`) — none for a tab without a project. */
   const cardFile = useMemo<FileTabFile | null>(
@@ -476,6 +530,9 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   const [preview, setPreview] = useState<{ n: number; marks: readonly Mark[] } | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [storage, setStorage] = useState<"saved" | "unsaved">("saved");
+  /** Another view of this file saved its marks after the ones in hand were
+   * read: its record is shown now (`persist`), and the reader is told once. */
+  const [savedElsewhere, setSavedElsewhere] = useState(false);
   const [changed, setChanged] = useState(false);
   /** The pen bar's choices, kept on this phone (`markup/pen.ts`). */
   const [pen, setPen] = useState<PenPrefs>(readPenPrefs);
@@ -528,6 +585,13 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   useEffect(() => () => window.clearTimeout(favouriteTimer.current), []);
   const [note, setNote] = useState<NoteDraft | null>(null);
   const [limitHit, setLimitHit] = useState(false);
+  /** The message that goes with the next round (`withMarkupMessage`): typed in
+   * the head's message sheet, cleared once a round went out, kept when sending
+   * failed. */
+  const [message, setMessage] = useState("");
+  const [messageOpen, setMessageOpen] = useState(false);
+  /** The marks list (⋯ Marks): the open layer's marks by page and round. */
+  const [marksOpen, setMarksOpen] = useState(false);
   const [sending, setSending] = useState<string | null>(null);
   const [sendFailure, setSendFailure] = useState<string | null>(null);
   const [online, setOnline] = useState(() => typeof navigator === "undefined" || navigator.onLine !== false);
@@ -538,15 +602,21 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   const [settledZoom, setSettledZoom] = useState(1);
   /** What a two- or three-finger double tap just did, said a moment
    * (`TOAST_MS`); `at` starts the moment afresh on a repeat. */
-  const [toast, setToast] = useState<{ action: TapAction; at: number } | null>(null);
+  const [toast, setToast] = useState<{ action: TapAction; at: number; text?: string; page?: number } | null>(null);
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), TOAST_MS);
+    const timer = window.setTimeout(() => setToast(null), toast.page ? TOAST_JUMP_MS : TOAST_MS);
     return () => window.clearTimeout(timer);
   }, [toast]);
   /** The last Submit's round, as the agent has taken it; `null` until one
    * went out from this view, or the agent is seen at work over sent marks. */
   const [submitted, setSubmitted] = useState<Round | null>(null);
+  /** The rounds sent before the live one while this view has been open, newest
+   * first (`stackRound`): each with its own Undo in the Agent sheet. In memory,
+   * like the round itself. */
+  const [past, setPast] = useState<PastRound[]>([]);
+  const pastRef = useRef(past);
+  pastRef.current = past;
   /** The tab a `newTab` Submit opened, and the key its create went out with:
    * a retry after a later step failed, and every later round, sends to that
    * tab, not a second one. The ref is read mid-Submit; the state renders. */
@@ -611,7 +681,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   /** The sheet carries the undo id it was read for, and the Submit's round id
    * in the log (`logId`): a new Submit meanwhile replaces the round, never
    * what the sheet's Undo runs or forgets. */
-  const [undoSheet, setUndoSheet] = useState<{ id: string; logId: string; changes: MarkupUndoChanges } | null>(null);
+  const [undoSheet, setUndoSheet] = useState<{ id: string; logIds: string[]; changes: MarkupUndoChanges } | null>(null);
   const [undoBusy, setUndoBusy] = useState(false);
   /** Set at once on a tap, before the render that disables the button — a
    * double tap sends one request. */
@@ -641,6 +711,9 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   const pictureImage = useRef<HTMLImageElement>(null);
   const overlays = useRef(new Map<number, HTMLCanvasElement>());
   const gesture = useRef<Gesture | null>(null);
+  /** The selection's corner handle in hand: the marks, the corner they grow
+   * from (the box's top left) and the diagonal to the handle, page units. */
+  const resizing = useRef<{ n: number; pointerId: number; indices: number[]; origin: [number, number]; d0: [number, number]; base: Layer } | null>(null);
   const penDown = useRef(false);
   const touches = useRef(new Set<number>());
   /** The wet canvases of the pages shown, and the one a stroke drew on last
@@ -659,7 +732,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   const layoutAt = useRef<(element: HTMLDivElement) => PinchLayout | null>(() => null);
   /** The tool armed before the eraser, which Eraser returns gives back. */
   const beforeEraser = useRef<PenTool | null>(null);
-  const sealed = useSealedPdfFrame({ isPdf, url, size: file.size, generation, frame, setReopening });
+  const sealed = useSealedPdfFrame({ isPdf, url, size: file.size, generation, frame, setReopening, given: offline?.bytes, onBytes });
   const { sizes, setSizes, pictures, pageFailures, download, failure, setFailure, found, askFrame, nextCallId, ready: frameOpen, restart: restartFrame } = sealed;
   const pendingScroll = useRef<{ left: number; top: number } | null>(null);
   /** Two fingers down: where they began (`start`, taken up afresh once they
@@ -676,6 +749,13 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   /** The key a Reload moved the layer to: the marks in hand are the ones to
    * keep there, not read back. */
   const movedTo = useRef<string | null>(null);
+  /** The `saved` stamp of the record this view last saw under `key` — what a
+   * save is checked against (`saveLayer`'s `seen`), so a record another view
+   * wrote since is never overwritten. `undefined`: the record could not be
+   * read, and saving stays off for that key. */
+  const seen = useRef<{ key: string; stamp: SaveStamp | undefined } | null>(null);
+  /** Saves go one after another: each one's stamp is the one before it left. */
+  const saving = useRef<Promise<unknown>>(Promise.resolve());
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
   const fileRef = useRef(file);
@@ -757,10 +837,17 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
         if (copy && copy !== "unavailable" && (!isEmpty(copy.layer) || hasSent(copy.layer))) {
           const now = fingerprintRef.current;
           const fingerprint = copy.fingerprint.size === now.size ? now : copy.fingerprint;
-          if (await moveLayer(adoptFrom, key, fingerprint)) stored = { ...copy, fingerprint };
+          if (await moveLayer(adoptFrom, key, fingerprint)) {
+            // Written by the move: its stamp is read back, not guessed.
+            const moved = await loadLayer(key);
+            stored = moved && moved !== "unavailable" ? moved : { ...copy, fingerprint };
+          }
         }
       }
       if (!live) return;
+      // A record read under the other layer's key would be saved blind: the
+      // stamp is this key's own, and a failed read leaves none.
+      seen.current = { key, stamp: stored === "unavailable" ? undefined : stampOf(stored) };
       if (stored === "unavailable") setStorage("unsaved");
       else if (stored) {
         // Not saved straight back: that would stamp the file's new
@@ -779,6 +866,61 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     return () => { live = false; };
   }, [canLayer, key, own, adoptFrom]);
 
+  /** Puts a layer to the store, after the saves before it and checked against
+   * what this view last saw of the key's record (`saveLayer`'s `seen`): `null`
+   * where saving is off for the key (its record could not be read, or the key
+   * moved on), else what the save did. A `newer` record — another view of the
+   * file saved since — is taken in place of the marks in hand, never
+   * overwritten. */
+  const persist = (at: string, layer: Layer, past: Layer[], print: Fingerprint = fingerprintRef.current): Promise<SaveResult | null> => {
+    const run = saving.current.then(async (): Promise<SaveResult | null> => {
+      const was = seen.current;
+      if (!was || was.key !== at || was.stamp === undefined) return null;
+      const result = await saveLayer(at, layer, print, undefined, past, was.stamp);
+      if (seen.current === was) {
+        if (result.status === "saved") seen.current = { key: at, stamp: result.stamp };
+        else if (result.status === "newer") seen.current = { key: at, stamp: result.stored.saved };
+      }
+      return result;
+    });
+    saving.current = run.catch(() => {});
+    return run;
+  };
+  const persistRef = useRef(persist);
+  persistRef.current = persist;
+  /** What a save did, shown: unsaved storage says so; a newer record replaces
+   * the marks in hand and says that once. */
+  const settleSave = (at: string, layer: Layer, result: SaveResult | null) => {
+    if (keyRef.current !== at) return;
+    if (!result || result.status === "failed") { setStorage("unsaved"); return; }
+    setStorage("saved");
+    if (result.status === "saved") {
+      if (!isEmpty(layer) || hasSent(layer)) keepCardRef.current();
+      return;
+    }
+    const first = startHistory(result.stored.layer, result.stored.past);
+    handled.current = { key: at, layer: first.present, past: first.past, fingerprint: fingerprintRef.current };
+    setSelection(null);
+    setNote(null);
+    setHistory(first);
+    setSavedElsewhere(true);
+  };
+
+  // The reader's own layers, looked at while reading: do they hold marks?
+  const canRedactPdf = isPdf && reading && canMark;
+  useEffect(() => {
+    if (marking || own || (!canAnnotate && !canRedactPdf)) return;
+    let live = true;
+    const holds = async (of: LayerMode) => {
+      const stored = await loadLayer(keyFor(file.name, of));
+      return stored !== null && stored !== "unavailable" && !isEmpty(stored.layer);
+    };
+    void Promise.all([canAnnotate ? holds("remarks") : false, canRedactPdf ? holds("redact") : false]).then(([remarks, redact]) => {
+      if (live) setPending({ remarks, redact });
+    }, () => {});
+    return () => { live = false; };
+  }, [marking, own, canAnnotate, canRedactPdf, keyFor, file.name]);
+
   // Saved as each change lands — never before the saved one was read.
   useEffect(() => {
     if (!loaded || !canLayer) return;
@@ -786,10 +928,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     if (last && last.key === key && last.layer === history.present && last.past === history.past && last.fingerprint === fingerprint) return;
     const layer = history.present;
     handled.current = { key, layer, past: history.past, fingerprint };
-    void saveLayer(key, layer, fingerprint, undefined, history.past).then((ok) => {
-      setStorage(ok ? "saved" : "unsaved");
-      if (ok && (!isEmpty(layer) || hasSent(layer))) keepCardRef.current();
-    });
+    void persistRef.current(key, layer, history.past, fingerprint).then((result) => settleSave(key, layer, result));
   }, [loaded, canLayer, key, history.present, history.past, fingerprint]);
 
   useLayoutEffect(() => {
@@ -839,7 +978,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     const isStylus = (event: TouchEvent) => [...event.changedTouches].some((touch) => (touch as Touch & { touchType?: string }).touchType === "stylus");
     // A finger that came down on a note to move it (its pointerdown fires
     // first) must not scroll the page instead — nor one moving a selection.
-    const holdsNote = () => { const g = gesture.current; return (g?.kind === "text" && g.index >= 0) || (g?.kind === "select" && g.move !== null); };
+    const holdsNote = () => { const g = gesture.current; return (g?.kind === "text" && g.index >= 0) || (g?.kind === "select" && g.move !== null) || resizing.current !== null; };
     /** The first two fingers' distance and midpoint (view). */
     const fingers = (event: TouchEvent): { distance: number; mid: Point } => {
       const [a, b] = [event.touches[0], event.touches[1]];
@@ -900,7 +1039,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       }
       // A third finger: no pinch (a three-finger tap, perhaps).
       if (pinch.current) endPinch();
-      if (event.touches.length === 1 && (holdsNote() || (fingerDrawsRef.current && (event.target as Element).closest?.(".markup-page-layer")))) event.preventDefault();
+      if (event.touches.length === 1 && (holdsNote() || !!(event.target as Element).closest?.(".markup-selection-handle") || (fingerDrawsRef.current && (event.target as Element).closest?.(".markup-page-layer")))) event.preventDefault();
     };
     const onTouchMove = (event: TouchEvent) => {
       for (const touch of event.changedTouches) taps.current.move(touch.identifier, touch.clientX, touch.clientY);
@@ -949,6 +1088,10 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
         const action = taps.current.up(touch.identifier, event.timeStamp);
         if (action && markingRef.current && !penDown.current) tapAction.current(action);
       }
+      // No finger left: a pointerup that never came (a page unmounted under
+      // the finger) must not count as a finger still down — the next stroke
+      // would read as a second finger and become a pinch.
+      if (event.touches.length === 0) touches.current.clear();
       if (event.touches.length < 2) endPinch();
       // A third finger lifted: the two left pinch from here.
       else if (event.touches.length === 2) startPinch(event);
@@ -990,8 +1133,20 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     setLimitHit(false);
     setHistory((now) => commit(now, addMarks(now.present, n, size, marks)));
   };
-  /** The selection while it holds (`selection`) and the select tool is armed. */
-  const selected = tool === "select" && selection && selection.layer === history.present ? selection : null;
+  /** Undo, redo and the Clear rows act on the layer as it stands: not while a
+   * Submit goes out, a note is open (its Add finds its mark in the layer), or a
+   * gesture is under way — an undo then would pull the marks out from under it. */
+  const canStep = sending === null && note === null && scratch === null && preview === null && area === null && loop === null;
+  /** The same, read when the tap lands (a gesture a pen began is a ref). */
+  const stepNow = () => canStep && !gesture.current && !penDown.current;
+  /** What the next undo takes back and the next redo puts again, from the two
+   * snapshots (`describeStep`): nothing is stored with a step. */
+  const undoInfo = useMemo(() => (history.past.length ? describeStep(history.past[history.past.length - 1], history.present) : null), [history.past, history.present]);
+  const redoInfo = useMemo(() => (history.future.length ? describeStep(history.present, history.future[0]) : null), [history.future, history.present]);
+  const narrow = useNarrow(NARROW_PX);
+  /** The selection while it holds (`selection`) and the select tool — or the
+   * note tool, for a note — is armed. */
+  const selected = (tool === "select" || tool === "text") && selection && selection.layer === history.present ? selection : null;
   /** A change to the selected marks, one undo step; the selection follows
    * its marks into the layer the change leaves. */
   const changeSelected = (next: Layer) => {
@@ -1026,6 +1181,8 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   }, [dropWet]);
   useEffect(() => { if (!marking) dropWet(); }, [marking, dropWet]);
   useEffect(() => dropWet, [dropWet]);
+  /** A page's layer canvas size in pixels, as `LayerCanvas` gives it marks. */
+  const layerPixels = (size: Size): [number, number] => [pixelWidth, Math.max(1, Math.round(pixelWidth * size[1] / size[0]))];
   /** Page `n`'s wet ink: its wet canvas sized as its layer canvas — the same
    * pixels, so nothing shifts when the stroke moves over at lift — and the
    * one sized: a stroke on another page gives the last page's back first.
@@ -1035,16 +1192,19 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     const canvas = wetCanvases.current.get(n);
     const size = pageSize(n);
     if (!layerCanvas || !canvas || !size) return null;
+    // The pixels the page's layer has when it holds marks — it holds none
+    // (0 × 0) until this stroke lands.
+    const [pixelsW, pixelsH] = layerPixels(size);
     let held = wet.current;
     if (held && held.canvas !== canvas) { dropWet(); held = null; }
-    if (held && (canvas.width !== layerCanvas.width || canvas.height !== layerCanvas.height)) {
+    if (held && (canvas.width !== pixelsW || canvas.height !== pixelsH)) {
       // The page was drawn sharper since: sized afresh, which wipes it.
       held.ink.drop();
       wet.current = held = null;
     }
     if (!held) {
-      if (canvas.width !== layerCanvas.width) canvas.width = layerCanvas.width;
-      if (canvas.height !== layerCanvas.height) canvas.height = layerCanvas.height;
+      if (canvas.width !== pixelsW) canvas.width = pixelsW;
+      if (canvas.height !== pixelsH) canvas.height = pixelsH;
       // A hint for the low-latency path, ignored where unsupported.
       const ctx = canvas.getContext("2d", { desynchronized: true });
       if (!ctx) return null;
@@ -1070,12 +1230,26 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     if (add(n, mark)) {
       const canvas = overlays.current.get(n);
       const size = pageSize(n);
-      const ctx = canvas?.getContext("2d");
-      if (canvas && size && ctx) {
-        ctx.save();
-        ctx.scale(canvas.width / size[0], canvas.width / size[0]);
-        drawMark(ctx, mark);
-        ctx.restore();
+      if (canvas && size) {
+        // A page with no marks had no pixels: they come with its first.
+        const [w, h] = layerPixels(size);
+        const empty = canvas.width === 0;
+        if (empty) { canvas.width = w; canvas.height = h; }
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.save();
+          ctx.scale(canvas.width / size[0], canvas.width / size[0]);
+          drawMark(ctx, mark);
+          ctx.restore();
+          // The canvas shows the page plus this mark: the repaint the commit
+          // brings finds nothing to draw.
+          const was = shownOn.get(canvas);
+          const page = history.present.pages[n]?.marks ?? [];
+          const sentPage = showSent ? history.present.sent?.pages[n] : undefined;
+          if (was ? sameMarks(was.marks, page) && was.sent === sentPage && was.w === canvas.width && was.h === canvas.height : empty && !page.length && !sentPage) {
+            shownOn.set(canvas, { marks: [...page, mark], sent: sentPage, w: canvas.width, h: canvas.height });
+          } else shownOn.delete(canvas);
+        }
       }
     }
     clearWet();
@@ -1099,6 +1273,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   const abandonGesture = () => {
     const abandoned = gesture.current;
     gesture.current = null;
+    penDown.current = false;
     window.clearTimeout(snapTimer.current);
     clearWet();
     hideRing();
@@ -1123,12 +1298,28 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   /** A two- or three-finger double tap: undo or redo, and a word saying so.
    * Not under an open note — its Add replaces a mark by its place in the
    * layer, which an undo would shift — nor in the middle of a gesture. */
-  tapAction.current = (action) => {
-    if (note || gesture.current || sending) return;
-    if (action === "undo" ? !history.past.length : !history.future.length) return;
+  /** One undo or redo, by a button, two fingers or a key: the step is said
+   * (a toast that, tapped, goes to the page it was on), the page is shown
+   * when it is off screen, and marks an undo brought back are selected while
+   * the select tool is armed. */
+  const stepHistory = (action: TapAction) => {
+    if (!stepNow()) return;
+    const target = action === "undo" ? history.past[history.past.length - 1] : history.future[0];
+    if (!target) return;
+    const info = action === "undo" ? undoInfo : redoInfo;
+    // The marks only the layer being stepped to holds.
+    const came = describeStep(history.present, target)?.added ?? [];
     setHistory(action === "undo" ? undo : redo);
-    setToast({ action, at: Date.now() });
+    if (tool === "select" && came.length) {
+      const page = came[0].page;
+      setSelection({ n: page, indices: came.filter((mark) => mark.page === page).map((mark) => mark.index), layer: target });
+    }
+    const page = info?.pages[0];
+    setToast({ action, at: Date.now(), ...(info ? { text: (action === "undo" ? undoWords : redoWords)(info, t, true), page } : {}) });
+    const place = page ? places[page - 1] : undefined;
+    if (place && (place.top + place.height < scrollTop || place.top > scrollTop + viewHeight)) jumpTo(Math.max(0, place.top - GAP));
   };
+  tapAction.current = stepHistory;
   /** How the eraser takes marks (`EraseOptions`): whole strokes unless it
    * rubs (Partial); the area mode's stylus end takes whole strokes too. */
   const eraseHow = () => ({ sent: showSent, whole: pen.eraser !== "partial", highlights: pen.eraseHighlights });
@@ -1164,7 +1355,8 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     for (const i of indices) {
       const mark = page?.marks[i];
       if (!mark) continue;
-      const [x, y, w, h] = markBox(mark);
+      // A note's box is what it draws, measured — not `textBox`'s estimate.
+      const [x, y, w, h] = mark.kind === "text" ? noteOutline(mark) : markBox(mark);
       x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x + w); y1 = Math.max(y1, y + h);
     }
     return x0 <= x1 ? [x0, y0, x1 - x0, y1 - y0] : null;
@@ -1176,11 +1368,18 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     if (!marking) {
       // The pen marks without a Mark up tap first, as in the phone's own
       // Markup and Notes; the stroke it began is kept.
-      if (event.pointerType !== "pen" || !canMark) return;
+      if (event.pointerType !== "pen") return;
+      // The pen opens the layer that has marks waiting — the agent's, else
+      // Remarks', else Black out's — never a new stroke on the wrong one.
+      const waiting = isEmpty(history.present) ? (pending.remarks && canAnnotate ? "remarks" : pending.redact && canRedactPdf ? "redact" : null) : null;
+      if (waiting) { switchLayer(waiting); return; }
+      if (!canMark) return;
       markingRef.current = true;
       setMarking(true);
     }
     setPopover(null);
+    // A tap outside the open note saves it, and does no more.
+    if (note) { saveNote(note.text); return; }
     if (event.pointerType === "pen") {
       penDown.current = true;
       if (penMode === "none") { setPenMode("pen"); rememberPenMode("pen"); }
@@ -1236,21 +1435,27 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       // A press on a selected mark, or inside the selection, moves it; on
       // another mark, picks that one to move; elsewhere, draws a rectangle.
       const page = history.present.pages[n];
-      const hit = markAt(page, at[0], at[1], SELECT_PX * unitsPerPixel(n, canvas));
+      // The first of the marks under the finger, in pick order (`marksAt`).
+      const hit = marksAt(page, at[0], at[1], SELECT_PX * unitsPerPixel(n, canvas))[0] ?? -1;
       const box = selected?.n === n ? selectionBox(page, selected.indices) : null;
       const inside = box !== null && at[0] >= box[0] && at[0] <= box[0] + box[2] && at[1] >= box[1] && at[1] <= box[1] + box[3];
       const move = selected?.n === n && (inside || selected.indices.includes(hit)) ? selected.indices : hit >= 0 ? [hit] : null;
       if (move && move !== selected?.indices) setSelection({ n, indices: move, layer: history.present });
+      // A second tap on the one note selected edits it.
+      const again = hit >= 0 && selected?.n === n && selected.indices.length === 1 && selected.indices[0] === hit && page?.marks[hit]?.kind === "text";
       gesture.current = {
         kind: "select", n, pointerId: event.pointerId, start: at, end: at, clientX: event.clientX, clientY: event.clientY, move, moved: false,
-        loop: !move && pen.lasso === "free" ? [at] : null,
+        loop: !move && pen.lasso === "free" ? [at] : null, again,
       };
     } else {
-      const index = noteAt(history.present.pages[n], at[0], at[1]);
+      // A finger's reach: a note is grabbed a little beside its text too.
+      const index = noteAt(history.present.pages[n], at[0], at[1], SELECT_PX * unitsPerPixel(n, canvas));
       const grabbed = index >= 0 ? (history.present.pages[n].marks[index] as TextMark) : null;
+      const again = index >= 0 && selected?.n === n && selected.indices.length === 1 && selected.indices[0] === index;
+      if (index >= 0 && !again) setSelection({ n, indices: [index], layer: history.present });
       gesture.current = {
         kind: "text", n, pointerId: event.pointerId, start: at, clientX: event.clientX, clientY: event.clientY,
-        index, grab: grabbed ? [at[0] - grabbed.at[0], at[1] - grabbed.at[1]] : [0, 0], moved: false,
+        index, grab: grabbed ? [at[0] - grabbed.at[0], at[1] - grabbed.at[1]] : [0, 0], moved: false, again,
       };
     }
   };
@@ -1261,9 +1466,10 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     const canvas = overlays.current.get(n);
     const size = pageSize(n);
     const ctx = canvas?.getContext("2d");
-    if (!canvas || !size || !ctx) return;
+    if (!canvas || !size || !ctx || canvas.width === 0) return;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     paintLayer(ctx, history.present.pages[n], showSent ? history.present.sent?.pages[n] : undefined, canvas.width / size[0]);
+    shownOn.delete(canvas);
   };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -1372,6 +1578,9 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
           setHistory((now) => commit(now, moved));
           setSelection({ n: g.n, indices: g.move, layer: moved });
         }
+      } else if (g.move && g.again) {
+        const mark = history.present.pages[g.n]?.marks[g.move[0]];
+        if (mark?.kind === "text") openNote(g.n, mark);
       } else if (!g.move && g.moved) {
         setArea(null);
         setLoop(null);
@@ -1382,6 +1591,8 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       } else if (!g.move) {
         // A tap on no mark lets the selection go.
         setSelection(null);
+      } else {
+        pickAgain(g, event.currentTarget, event.clientX, event.clientY);
       }
     } else if (g.kind === "area") {
       setArea(null);
@@ -1402,19 +1613,83 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       const moved = scratchRef.current;
       scratchRef.current = null;
       setScratch(null);
-      if (moved) setHistory((now) => commit(now, moved));
+      if (moved) {
+        setHistory((now) => commit(now, moved));
+        // The moved note stays selected, in the layer the move leaves.
+        if (g.index >= 0) setSelection({ n: g.n, indices: [g.index], layer: moved });
+      }
     } else if (Math.hypot(event.clientX - g.clientX, event.clientY - g.clientY) < 12) {
-      // A tap: edit the note under it, or start a new one there.
+      // A tap on a note: it is selected (at the press); tapped again, edited.
+      // On bare page: a selection lets go first, else a new note starts there.
       const existing = g.index >= 0 ? (history.present.pages[g.n].marks[g.index] as TextMark) : null;
-      const index = g.index;
-      setNote(existing
-        ? { n: g.n, at: existing.at, index, text: existing.text, color: existing.color, size: existing.size }
-        : { n: g.n, at: [round(g.start[0]), round(g.start[1])], index: null, text: "", color, size: noteSize(size[0]) });
+      if (existing) { if (g.again) openNote(g.n, existing); }
+      else if (selected) setSelection(null);
+      else setNote({ n: g.n, at: [round(g.start[0]), round(g.start[1])], mark: null, text: "", color, size: noteSize(size[0]) });
     }
   };
   const handlers = { onPointerDown, onPointerMove, onPointerUp };
 
-  /** `text` null deletes the note being edited. Gives the layer it leaves. */
+  const startResize = (n: number, event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (!selected || selected.n !== n || !stepNow()) return;
+    const canvas = overlays.current.get(n);
+    const box = selectionBox(history.present.pages[n], selected.indices);
+    if (!canvas || !box) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    resizing.current = { n, pointerId: event.pointerId, indices: selected.indices, origin: [box[0], box[1]], d0: [box[2], box[3]], base: history.present };
+  };
+  const moveResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const r = resizing.current;
+    const canvas = r && overlays.current.get(r.n);
+    if (!r || !canvas || r.pointerId !== event.pointerId) return;
+    const at = toPage(r.n, canvas, event.clientX, event.clientY);
+    // How far along the diagonal the handle has been pulled, from the corner.
+    const factor = ((at[0] - r.origin[0]) * r.d0[0] + (at[1] - r.origin[1]) * r.d0[1]) / (r.d0[0] * r.d0[0] + r.d0[1] * r.d0[1]);
+    const next = resizeMarks(r.base, r.n, r.indices, r.origin, factor);
+    // Refused (off the page, no change): the last size that fit stays.
+    if (next !== r.base) { scratchRef.current = next; setScratch(next); }
+  };
+  const endResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const r = resizing.current;
+    if (!r || r.pointerId !== event.pointerId) return;
+    resizing.current = null;
+    const next = scratchRef.current;
+    scratchRef.current = null;
+    setScratch(null);
+    if (next && event.type !== "pointercancel") {
+      setHistory((now) => commit(now, next));
+      setSelection({ n: r.n, indices: r.indices, layer: next });
+    }
+  };
+  /** An unmoved tap on marks: the first of those under the finger is picked;
+   * the same spot again steps to the mark beneath it; a quick second tap
+   * picks the whole handwritten remark (`remarkAround`). */
+  const lastPick = useRef<{ n: number; layer: Layer; x: number; y: number; at: number; picked: number } | null>(null);
+  const pickAgain = (g: Extract<Gesture, { kind: "select" }>, canvas: HTMLCanvasElement, x: number, y: number) => {
+    const page = history.present.pages[g.n];
+    const list = marksAt(page, g.start[0], g.start[1], SELECT_PX * unitsPerPixel(g.n, canvas));
+    if (!list.length) return;
+    const last = lastPick.current;
+    const now = Date.now();
+    const same = !!last && last.n === g.n && last.layer === history.present && Math.hypot(x - last.x, y - last.y) <= PICK_SAME_PX && list.includes(last.picked);
+    let picked = list[0];
+    let indices: number[];
+    if (same && now - last.at <= DOUBLE_TAP_MS) {
+      picked = last.picked;
+      indices = remarkAround(page, picked);
+    } else {
+      if (same) picked = list[(list.indexOf(last.picked) + 1) % list.length];
+      indices = [picked];
+    }
+    lastPick.current = { n: g.n, layer: history.present, x, y, at: now, picked };
+    setSelection({ n: g.n, indices, layer: history.present });
+  };
+  /** Opens the editor on a note that is there. */
+  const openNote = (n: number, mark: TextMark) =>
+    setNote({ n, at: mark.at, mark, text: mark.text, color: mark.color, size: mark.size });
+  /** `text` null deletes the note being edited. Gives the layer it leaves. The
+   * note stays selected (a note just typed too), as the note tool leaves it. */
   const saveNote = (text: string | null): Layer => {
     const draft = note;
     setNote(null);
@@ -1422,10 +1697,19 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     // Every control character but the line break — the desktop refuses them.
     const clean = cleanNote(text);
     const mark: TextMark | null = clean ? { kind: "text", color: draft.color, at: draft.at, size: draft.size, text: clean } : null;
-    if (draft.index !== null) {
-      if (mark && !canReplace(history.present, draft.n, draft.index, mark)) { setLimitHit(true); return history.present; }
-      const next = replaceMark(history.present, draft.n, draft.index, mark);
+    if (draft.mark) {
+      // Found by the mark itself: where it stands in the layer may have moved.
+      const index = history.present.pages[draft.n]?.marks.indexOf(draft.mark) ?? -1;
+      if (index < 0) return history.present;
+      // Nothing changed: no undo step.
+      if (mark && mark.text === draft.mark.text && mark.color === draft.mark.color && mark.size === draft.mark.size) {
+        setSelection({ n: draft.n, indices: [index], layer: history.present });
+        return history.present;
+      }
+      if (mark && !canReplace(history.present, draft.n, index, mark)) { setLimitHit(true); return history.present; }
+      const next = replaceMark(history.present, draft.n, index, mark);
       setHistory((now) => commit(now, next));
+      setSelection(mark ? { n: draft.n, indices: [index], layer: next } : null);
       return next;
     }
     if (!mark) return history.present;
@@ -1434,6 +1718,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     setLimitHit(false);
     const next = addMark(history.present, draft.n, size, mark);
     setHistory((now) => commit(now, next));
+    setSelection({ n: draft.n, indices: [next.pages[draft.n].marks.length - 1], layer: next });
     return next;
   };
 
@@ -1442,6 +1727,8 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
    * new key) — never saved under the other's key in between. */
   const switchLayer = (next: LayerMode) => {
     gesture.current = null;
+    penDown.current = false;
+    touches.current.clear();
     dropWet();
     hideRing();
     setPreview(null);
@@ -1461,27 +1748,103 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   };
 
   /** Done: a note still open is kept, as the phone's own Markup keeps it. */
-  const done = () => {
+  /** The layer in hand, if it is the reader's own, holds marks that are not
+   * where they were meant to go: Remarks not saved into the PDF, Black out
+   * areas no copy was made of. Mark up keeps its marks quietly. */
+  const unsavedIn = (now: Layer): boolean => {
+    if (annotating) return markedPages(now).some((n) => !isPdf || !sizes || n <= sizes.length);
+    if (redacting) return redactPages(now, sizes?.length ?? 0).length > 0 && copy?.layer !== now;
+    return false;
+  };
+  const [leaving, setLeaving] = useState(false);
+  /** `close`: the head's ✕ while marking — the marks are kept as Done keeps
+   * them, and the viewer closes rather than going back to reading. */
+  const done = (leave = false, close = false) => {
     gesture.current = null;
+    // A pen that went up unseen (its pointerup lost) is not still down.
+    penDown.current = false;
     dropWet();
     hideRing();
     setPreview(null);
     setPopover(null);
     const next = note ? saveNote(note.text) : history.present;
     if (own) {
+      // Done with remarks not saved, or areas with no copy: asks first.
+      if (!leave && unsavedIn(next)) { setLeaving(true); return; }
       // The note lands in the remarks layer before the agent's is read back.
-      if (note && loaded) void saveLayer(key, next, fingerprint, undefined, next === history.present ? history.past : [...history.past, history.present]);
+      if (note && loaded) void persist(key, next, next === history.present ? history.past : [...history.past, history.present]);
       switchLayer("agent");
       setMarking(false);
+      if (close) onClose();
       return;
     }
-    if (reading) { setMarking(false); return; }
+    if (reading && !close) { setMarking(false); return; }
     // The view goes away before the save effect would run.
-    if (note && loaded) void saveLayer(key, next, fingerprint, undefined, next === history.present ? history.past : [...history.past, history.present]).finally(onClose);
+    if (note && loaded) void persist(key, next, next === history.present ? history.past : [...history.past, history.present]).finally(onClose);
     else onClose();
   };
+  /** The sheet's choice on Done with marks not saved: save them where they
+   * were meant to go (the view stays), keep them for later, or throw them away. */
+  const leave = async (choice: string) => {
+    setLeaving(false);
+    if (choice === "save") {
+      if (redacting) void makeCopy();
+      else void saveToPdf();
+    } else if (choice === "keep") {
+      done(true);
+    } else if (choice === "discard") {
+      // Whatever a save was still writing lands first; then the record goes.
+      await saving.current;
+      await clearLayer(key);
+      handled.current = { key, layer: EMPTY_LAYER, past: [], fingerprint };
+      setCopy(null);
+      done(true);
+    }
+  };
   // Back is Done, which keeps an open note; a reader not marking closes.
-  useBackLayer(reading && !marking ? onClose : done);
+  /** The one thing on top, closed: a sheet (`sheets`, for Escape — Back's own
+   * layers are the sheets', which sit above this view's), then the palette's
+   * popover and the agent's panel, then the selection, then the mode. */
+  const closeTop = (sheets: boolean) => {
+    if (sheets && leaving) setLeaving(false);
+    else if (sheets && undoSheet) setUndoSheet(null);
+    else if (sheets && messageOpen) setMessageOpen(false);
+    else if (sheets && marksOpen) setMarksOpen(false);
+    else if (popover) setPopover(null);
+    else if (agentOpen && agentTucked) setAgentOpen(false);
+    else if (selected && !note) setSelection(null);
+    else if (reading && !marking) onClose();
+    else done();
+  };
+  useBackLayer(() => closeTop(false));
+  /** Hardware keys while marking (an iPad's keyboard): ⌘/Ctrl+Z undo, ⇧⌘Z or
+   * Ctrl+Y redo, Delete the selection, Enter edits a selected note, Escape
+   * closes the top thing. Never while the reader types in a note, a comment
+   * or the message field. Kept in a ref: the listener is added once. */
+  const keyHandler = useRef<(event: KeyboardEvent) => void>(() => {});
+  keyHandler.current = (event) => {
+    if (!marking || event.defaultPrevented) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest("input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']")) return;
+    const mod = event.metaKey || event.ctrlKey;
+    const key = event.key;
+    if (key === "Escape") { event.preventDefault(); closeTop(true); return; }
+    // A sheet over the view has the keys: the view behind it stands still.
+    if (leaving || undoSheet || messageOpen || marksOpen) return;
+    if (mod && !event.altKey && (key === "z" || key === "Z")) { event.preventDefault(); stepHistory(event.shiftKey ? "redo" : "undo"); }
+    else if (mod && !event.altKey && (key === "y" || key === "Y")) { event.preventDefault(); stepHistory("redo"); }
+    else if ((key === "Delete" || key === "Backspace") && !mod && selected && !note) { event.preventDefault(); deleteSelected(); }
+    else if (key === "Enter" && !mod && selected && selected.indices.length === 1 && !note) {
+      const mark = history.present.pages[selected.n]?.marks[selected.indices[0]];
+      if (mark?.kind === "text") { event.preventDefault(); openNote(selected.n, mark); }
+    }
+  };
+  useEffect(() => {
+    // A key keyboard steering swallowed is not this view's too.
+    const on = (event: KeyboardEvent) => { if (!event.defaultPrevented) keyHandler.current(event); };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, []);
 
   // --- Submit ----------------------------------------------------------------
   /** Print in the reader: every page drawn afresh by the frame at paper
@@ -1611,6 +1974,9 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       setSending(null);
       setSendFailure(text);
     };
+    // An offline file's marks stay on the phone; the file opened online
+    // has them, to submit from there.
+    if (offline) { fail(t("mobile.offline.submitLater")); return; }
     let tabId = givenTabId;
     if (!onSend) {
       if (!newTab) return;
@@ -1716,6 +2082,9 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     const instruction = readMarkupInstruction();
     const ask = readMarkupAsk();
     const direct = readMarkupDirect();
+    // The reader's message rides the instruction; with none, what is sent is
+    // exactly the instruction (or nothing, and the desktop words its own).
+    const worded = withMarkupMessage(instruction, direct, message);
     let answer: Awaited<ReturnType<typeof submitMarkup>>;
     // This Submit's id: the prompt names its marks under it, and the agent's
     // ticks (`markup_done`) come back with it.
@@ -1729,7 +2098,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
           ...(anchors.has(n) ? { anchors: anchors.get(n) } : {}),
         })),
         ...(picture ? { picture } : {}),
-        ...(instruction ? { instruction } : {}),
+        ...(worded ? { instruction: worded } : {}),
         ...(ask !== DEFAULT_MARKUP_ASK ? { ask } : {}),
         mode: direct ? "apply" : "list",
         round: roundId,
@@ -1759,10 +2128,12 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     // keeps the record. The round is logged with the marks as the request
     // listed them, which the agent's ticks index — unless a page changed
     // meanwhile (then its ticks would point at the wrong marks: none kept).
-    setHistory((now) => {
-      const asSent = marked.every((n) => now.present.pages[n]?.marks === present.pages[n].marks);
-      return startHistory(markSent(now.present, marked, asSent ? roundId : undefined, words));
-    });
+    // Only the mark objects the request held move: a stroke that lifted, or a
+    // mark an undo brought back, while it was going out stays unsent.
+    setHistory((now) => startHistory(markSentSnapshot(now.present, present, marked, roundId, words)));
+    // The round is out with its message: the next one starts with none.
+    setMessage("");
+    setMessageOpen(false);
     setShowSent(true);
     setCheck(null);
     setReloadNote(null);
@@ -1774,7 +2145,11 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     setNoUndo(direct && !undo ? answer.noUndo ?? null : null);
     setUndoNote(null);
     setUndoSheet(null);
-    setSubmitted(startRound(sent === "queued", Date.now(), false, undo ? { id: undo, state: "ready", logId: roundId } : undefined));
+    // The round before goes into the list; one still under way hands its undo
+    // on to this one, which then puts both back (`stackRound`).
+    const stacked = stackRound(pastRef.current, submittedRef.current, { logId: roundId, undo: undo ? { id: undo, state: "ready", logId: roundId } : undefined });
+    setPast(stacked.past);
+    setSubmitted(startRound(sent === "queued", Date.now(), false, stacked.undo, roundId));
     setSending(null);
     keepCard(tabId);
   };
@@ -1806,25 +2181,30 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
    * more), or a plain failure — which may have put some files back. */
   const undoFailed = (error: unknown, step: "preview" | "undo", id: string) => {
     const note = undoFailureNote({ code: error instanceof ApiError ? error.code : "", conflict: markupUndoConflict(error) }, step, reason(error), t);
-    if (note.gone) setSubmitted((was) => was && undoneRound(was, id));
+    if (note.gone) {
+      setSubmitted((was) => was && undoneRound(was, id));
+      setPast((was) => undonePast(was, id));
+    }
     setUndoNote({ text: note.text, alert: note.alert });
   };
 
   /** **Undo**: first what it would put back, in the confirm sheet — not when
    * a new Submit replaced the round meanwhile. */
-  const askUndo = async () => {
-    const id = submitted?.undo?.id;
-    const logId = submitted?.undo?.logId;
+  const askUndo = async (row?: PastRound) => {
+    // The live round's undo, or that of a row of the rounds list.
+    const own: RoundUndo | undefined = row ? row.undo : submitted?.undo;
+    const id = own?.id;
     const tab = undoTab.current;
-    if (!id || !logId || undoBusyRef.current || !tab) return;
+    if (!own || !id || undoBusyRef.current || !tab) return;
+    const logIds = undoLogIds(own);
     undoBusyRef.current = true;
     setUndoNote(null);
     setUndoBusy(true);
     try {
       const changes = await previewMarkupUndo(tab, id);
-      if (holdsUndo(submittedRef.current, id)) setUndoSheet({ id, logId, changes });
+      if (holdsUndo(submittedRef.current, id) || pastHoldsUndo(pastRef.current, id)) setUndoSheet({ id, logIds, changes });
     } catch (error) {
-      if (holdsUndo(submittedRef.current, id)) undoFailed(error, "preview", id);
+      if (holdsUndo(submittedRef.current, id) || pastHoldsUndo(pastRef.current, id)) undoFailed(error, "preview", id);
     } finally {
       undoBusyRef.current = false;
       setUndoBusy(false);
@@ -1836,10 +2216,10 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
    * marks stay: only the reader removes marks. */
   const runUndo = async () => {
     const id = undoSheet?.id;
-    const logId = undoSheet?.logId;
+    const logIds = undoSheet?.logIds;
     const tab = undoTab.current;
     setUndoSheet(null);
-    if (!id || !logId || undoBusyRef.current || !tab) return;
+    if (!id || !logIds?.length || undoBusyRef.current || !tab) return;
     undoBusyRef.current = true;
     setUndoBusy(true);
     try {
@@ -1851,8 +2231,10 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
         return;
       }
       setSubmitted((was) => was && undoneRound(was, id));
-      // Its ticks mean nothing now: the round leaves the log (the marks stay).
-      setHistory((now) => forgetRoundInHistory(now, logId));
+      setPast((was) => undonePast(was, id));
+      // Its ticks mean nothing now — nor those of the rounds it covered: they
+      // leave the log (the marks stay).
+      setHistory((now) => logIds.reduce((acc, logId) => forgetRoundInHistory(acc, logId), now));
       // The files went back, whatever else happened since: the agent is told.
       const told = await sendNote(markupUndoNote(done.files.map((file) => file.path), done.more));
       setUndoNote(told ? { text: t("mobile.markup.undo.done"), alert: false } : { text: t("mobile.markup.undo.noteFailed"), alert: true });
@@ -1915,7 +2297,8 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     setReloadNote(null);
     // Why the Submit got no undo is past: this round makes the changes.
     setNoUndo(null);
-    setSubmitted(startRound(sent === "queued", Date.now(), true));
+    // The same round's follow-up: no new row, the log id stays.
+    setSubmitted(startRound(sent === "queued", Date.now(), true, undefined, submitted?.logId));
   };
 
   // --- The round: what the agent does with the last Submit -------------------
@@ -1981,6 +2364,10 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       // Before `file` changes: the save effect then writes the marks in hand
       // under the new key, and the load effect leaves them be.
       await moveLayer(key, nextKey, fingerprintOf(next));
+      // The record the move wrote has its own stamp: read back, so the next
+      // save is checked against it and not refused as another view's.
+      const moved = await loadLayer(nextKey);
+      seen.current = { key: nextKey, stamp: moved === "unavailable" ? undefined : stampOf(moved) };
       movedTo.current = nextKey;
     }
     if (!otherFile(file, next)) {
@@ -2044,6 +2431,8 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     else element.scrollTop = top;
   };
   const empty = isEmpty(history.present);
+  /** Every mark of the open layer, unsent and sent. */
+  const marksTotal = [history.present.pages, history.present.sent?.pages ?? {}].reduce((sum, pages) => sum + Object.values(pages).reduce((n, page) => n + page.marks.length, 0), 0);
   const untested = (reading && isUntested("mobile.outbox.pdf")) || (isPdf && isUntested("mobile.markup.frame"))
     || (canMark && (isUntested("mobile.markup") || isUntested("mobile.markup.send") || isUntested("mobile.markup.native") || isUntested("mobile.markup.anchors")
       || (reading && (isUntested("mobile.markup.penSwitch") || isUntested("mobile.markup.opensIn")))))
@@ -2113,7 +2502,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     dropAsk(askId);
     setCheck(null);
     setReloadNote(null);
-    setSubmitted((was) => startRound(agent !== "idle", Date.now(), was?.applied ?? false, was?.undo));
+    setSubmitted((was) => startRound(agent !== "idle", Date.now(), was?.applied ?? false, was?.undo, was?.logId));
   };
   const pinLayer = (n: number, size: Size) => {
     const pins = pinsByPage.get(n);
@@ -2328,6 +2717,36 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
    * share one. */
   const shownColor: MarkColor | null = tool !== "select" ? color
     : selectedMarks.length && selectedMarks.every((mark) => mark.color === selectedMarks[0].color) ? selectedMarks[0].color : null;
+  /** A marks-list row tapped: the page scrolls to its mark, which is selected
+   * (the select tool armed, where the layer has it) if it is unsent. */
+  const jumpToMark = (row: MarkRow) => {
+    setMarksOpen(false);
+    const mark = (row.sent ? history.present.sent : history.present)?.pages[row.page]?.marks[row.index];
+    const place = places[row.page - 1];
+    const size = sizes?.[row.page - 1];
+    if (place && size && mark) jumpTo(Math.max(0, place.top + markBox(mark)[1] * cssWidth / size[0] - viewHeight / 3));
+    if (row.sent || !mark) return;
+    if (ownTools && !ownTools.includes("select")) return;
+    setPen((was) => armDock(was, "select"));
+    setPopover(null);
+    setSelection({ n: row.page, indices: [row.index], layer: history.present });
+  };
+  /** A marks-list row's ✕: that mark goes, as one undo step. */
+  const removeRow = (row: MarkRow) => {
+    if (row.sent || !stepNow()) return;
+    const next = removeMarks(history.present, row.page, [row.index]);
+    if (next !== history.present) setHistory((now) => commit(now, next));
+    setSelection(null);
+  };
+  /** The words a listed mark is on, where they are known: the Submit's log for
+   * a sent mark, the page's text for an unsent one. */
+  const wordsOfRow = (row: MarkRow): string | undefined => {
+    const mark = (row.sent ? history.present.sent : history.present)?.pages[row.page]?.marks[row.index];
+    if (!mark) return undefined;
+    if (row.sent) return loggedWords.get(mark);
+    const runs = pageRuns[row.page];
+    return (runs && wordsIn(runs, markBox(mark))) || undefined;
+  };
   /** The one selected mark a comment can go on: a stroke, a box or a stamp. */
   const commentable = selectedMarks.length === 1 && selectedMarks[0].kind !== "text" ? selectedMarks[0] : null;
   const saveComment = (text: string | null) => {
@@ -2346,7 +2765,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     setSelection({ n: selected.n, indices: copied.indices, layer: copied.layer });
   };
   const deleteSelected = () => {
-    if (!selected) return;
+    if (!selected || !stepNow()) return;
     const next = removeMarks(history.present, selected.n, selected.indices);
     if (next !== history.present) setHistory((now) => commit(now, next));
     setSelection(null);
@@ -2373,9 +2792,25 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     return marks.map((mark, i) => mark.kind === "box" && <span key={i} className="markup-redact" aria-hidden="true"
       style={{ left: mark.rect[0] * scale, top: mark.rect[1] * scale, width: mark.rect[2] * scale, height: mark.rect[3] * scale }} />);
   };
+  /** The page of the note being edited without that note: the editor draws
+   * it, so the layer must not (kept as one object, so typing repaints nothing). */
+  const editedMark = note?.mark ?? null;
+  const editedPage = note?.n ?? 0;
+  const withoutEdited = useMemo(() => {
+    const page = layer.pages[editedPage];
+    return editedMark && page ? { ...page, marks: page.marks.filter((mark) => mark !== editedMark) } : page;
+  }, [layer.pages, editedMark, editedPage]);
+  /** Undo and Redo, each titled with the step it would take: in the dock, or
+   * — a narrow window — in the head. */
+  const stepButtons = (className: string) => <>
+    <button className={className || undefined} onClick={() => stepHistory("undo")} disabled={!canStep || !history.past.length}
+      aria-label={t("mobile.markup.undo")} title={undoInfo ? undoWords(undoInfo, t) : t("mobile.markup.undo")}><span aria-hidden="true">↶</span></button>
+    <button className={className || undefined} onClick={() => stepHistory("redo")} disabled={!canStep || !history.future.length}
+      aria-label={t("mobile.markup.redo")} title={redoInfo ? redoWords(redoInfo, t) : t("mobile.markup.redo")}><span aria-hidden="true">↷</span></button>
+  </>;
   const layerCanvas = (n: number, size: Size) => canLayer && <>
     {redacting && redactBoxes(n, size)}
-    <LayerCanvas n={n} size={size} page={redacting ? undefined : layer.pages[n]} sent={showSent ? layer.sent?.pages[n] : undefined}
+    <LayerCanvas n={n} size={size} page={redacting ? undefined : note?.mark && note.n === n ? withoutEdited : layer.pages[n]} sent={showSent ? layer.sent?.pages[n] : undefined}
       base={redacting ? undefined : history.present.pages[n]} baseSent={showSent ? history.present.sent?.pages[n] : undefined} preview={!redacting && preview?.n === n ? preview.marks : null}
       pixelWidth={pixelWidth} register={register} registerWet={registerWet} handlers={handlers} />
     {/* What the area eraser will take, or the select tool pick, while it is dragged. */}
@@ -2391,16 +2826,30 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   </>;
   /** A dashed outline around the selection, following it as it is dragged. */
   const selectionOutline = (n: number, size: Size) => {
-    if (selected?.n !== n) return null;
+    // Not over the editor, which sits on the note.
+    if (selected?.n !== n || note) return null;
     const box = selectionBox(layer.pages[n], selected.indices);
     if (!box) return null;
     const scale = cssWidth / size[0];
-    return <span className="markup-selection" aria-hidden="true" style={{
-      left: box[0] * scale - 4, top: box[1] * scale - 4, width: box[2] * scale + 8, height: box[3] * scale + 8,
-    }} />;
+    const x = Math.min(Math.max(0, (box[0] + box[2]) * scale + 4 - SELECTION_HIT / 2), Math.max(0, cssWidth - SELECTION_HIT));
+    return <>
+      <span className="markup-selection" aria-hidden="true" style={{
+        left: box[0] * scale - 4, top: box[1] * scale - 4, width: box[2] * scale + 8, height: box[3] * scale + 8,
+      }} />
+      {/* The corner handle resizes the selection about its top left. */}
+      <button className="markup-selection-handle" aria-label={t("mobile.markup.resizeHandle")} title={t("mobile.markup.resizeHandle")} disabled={sending !== null}
+        style={{ left: Math.min(Math.max(0, (box[0] + box[2]) * scale + 4 - SELECTION_HIT / 2), Math.max(0, cssWidth - SELECTION_HIT)), top: (box[1] + box[3]) * scale + 4 - SELECTION_HIT / 2 }}
+        onPointerDown={(event) => startResize(n, event)} onPointerMove={moveResize} onPointerUp={endResize} onPointerCancel={endResize}>
+        <span aria-hidden="true" />
+      </button>
+      {/* ✕ at the corner takes the selection away — a note, a stroke, a box. */}
+      <button className="markup-selection-x" style={{ left: x, top: Math.max(-SELECTION_HIT / 2, box[1] * scale - 4 - SELECTION_HIT / 2) }}
+        aria-label={t("mobile.markup.selectionRemove")} title={t("mobile.markup.selectionRemove")} onClick={deleteSelected}><span aria-hidden="true">✕</span></button>
+    </>;
   };
   const noteEditor = (n: number, size: Size) => note?.n === n
     && <NoteEditor note={note} size={size} width={cssWidth} onChange={editNote} onColor={(next) => setNote((draft) => draft && { ...draft, color: next })}
+      onSize={(up) => setNote((draft) => draft && { ...draft, size: stepNoteSize(draft.size, up) })}
       onSave={saveNote} onCancel={() => setNote(null)} />;
 
   /** While marking for the agent, the round's pill, the ticks and the
@@ -2408,13 +2857,20 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
    * over the palette, opened by the badge only, never by itself
    * (`docs/done/markup_notes_style_plan.md`). Reading, they show as before. */
   const agentTucked = marking && !own;
-  const agentCount = asks.reduce((sum, ask) => sum + ask.questions.length, 0) + tickedGroups.length;
+  // A listed round waiting for Make these changes is a question to the
+  // reader too: it counts, or the go-ahead hides behind a dot.
+  const agentCount = asks.reduce((sum, ask) => sum + ask.questions.length, 0) + tickedGroups.length + (applyNow ? 1 : 0);
   /** The ✓ badges and `?` pins draw on the pages only while the agent's
    * sheet is open — or always, reading. */
   const agentShown = !agentTucked || agentOpen;
   const agentAttention = !!submitted && (asking || applyNow || undoNow || !!pillReload);
   const questionsCard = cardShown && <MarkupQuestionsCard tabId={askTab} asks={asks} online={online} focus={questionFocus}
     onShowPin={isPdf ? showPin : undefined} onAnswered={questionsAnswered} onClosed={dropAsk} onRefresh={refreshAsks} onBusy={setQuestionBusy} />;
+  /** The live round's number, and the earlier rounds the live round's Undo
+   * (or the sheet's) puts back too. */
+  const roundsNow = history.present.sent?.rounds ?? past.length + 1;
+  const alsoUndone = submitted?.undo ? roundNumbers(undoLogIds(submitted.undo).slice(1), past, submitted, roundsNow) : [];
+  const sheetAlso = undoSheet ? roundNumbers(undoSheet.logIds.slice(1), past, submitted, roundsNow) : [];
   const agentItems = <>
     {submitted && roundWords && <div className={`markup-round ${submitted.phase}`} role="status">
       {glyph && <span className={`agent-status ${glyph}`} aria-hidden="true"><span className="agent-status-glyph">{AGENT_STATUS_GLYPH[glyph]}</span></span>}
@@ -2433,6 +2889,9 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       {pillReload && <button className={reloadPrimary ? "markup-submit markup-reload" : "outbox-action markup-reload"} disabled={reloading || sending !== null}
         onClick={() => void reload()}>{t("mobile.markup.reload")}</button>}
     </div>}
+    {undoNow && alsoUndone.length > 0 && <p className="markup-rounds-note" role="status">{t("markupRounds.undoAlso", { rounds: alsoUndone.join(", ") })}</p>}
+    <RoundsList past={past} live={submitted} current={roundsNow} log={history.present.sent?.log}
+      disabled={undoBusy || reloading || sending !== null || !online} onUndo={(row) => void askUndo(row)} />
     {ticked.length > 0 && <div className="markup-round markup-ticks" role="status">
       <span className="agent-status done" aria-hidden="true"><span className="agent-status-glyph">{AGENT_STATUS_GLYPH.done}</span></span>
       <span className="markup-round-words">{t("mobile.markup.ticks.done", { count: tickedGroups.length })}</span>
@@ -2450,9 +2909,9 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   // whole screen.
   const besideFolder = paned && !marking;
   return <div className={`outbox-viewer markup-view${reading ? " markup-reader" : ""}${marking ? " marking" : ""}${cardShown && !agentTucked ? " has-questions" : ""}${besideFolder ? " paned" : ""}`} role="dialog" aria-modal={!besideFolder}
-    aria-label={marking ? t("mobile.markup.title", { name: sentName(file) }) : sentName(file)}>
+    aria-label={marking ? t(redacting ? "mobile.redact.title" : annotating ? "mobile.remarks.title" : "mobile.markup.title", { name: sentName(file) }) : sentName(file)}>
     <div className="outbox-viewer-head">
-      {(reading || !marking) && <button className="sheet-close" onClick={onClose} aria-label={t("mobile.outbox.close")} disabled={sending !== null}><CloseIcon size="1em" /></button>}
+      <button className="sheet-close" onClick={() => (marking ? done(false, true) : onClose())} aria-label={t("mobile.outbox.close")} disabled={sending !== null}><CloseIcon size="1em" /></button>
       <div className="outbox-viewer-title">
         <h2>{sentName(file)}</h2>
         <small>
@@ -2482,17 +2941,25 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
               {agentCount > 0 && <span className="markup-agent-count">{agentCount}</span>}
               {agentCount === 0 && agentAttention && <span className="markup-agent-dot" aria-hidden="true" />}
             </button>
+            {/* A message goes with the marks: one tap from the main button's side,
+                shown as set once it holds text. */}
+            <button className={`outbox-action markup-message${message.trim() ? " selected" : ""}`} aria-pressed={message.trim() !== ""} disabled={sending !== null}
+              onClick={() => setMessageOpen(true)} title={t(message.trim() ? "markupMessage.added" : "markupMessage.label")} aria-label={t("markupMessage.label")}>
+              <MessageIcon size={16} />
+              {message.trim() && <span className="markup-agent-dot" aria-hidden="true" />}
+            </button>
             <button className="markup-submit" disabled={!sendable.length || sending !== null || reloading || !online} onClick={() => void submit()} title={t("mobile.markup.submitTitle")}>
             {t("mobile.markup.submit")}
           </button>
           </>}
-        <button className="outbox-action markup-done" onClick={done} disabled={sending !== null}>{t("mobile.markup.done")}</button>
+        {narrow && stepButtons("outbox-action markup-step")}
+        <button className="outbox-action markup-done" onClick={() => done()} disabled={sending !== null}>{t("mobile.markup.done")}</button>
       </> : <>
         {canMark && <button className={`outbox-action markup-toggle${empty ? "" : " has-marks"}`} onClick={() => setMarking(true)}
           aria-label={t("mobile.markup.openFile", { name: sentName(file) })}>{t("mobile.markup.open")}</button>}
-        {canAnnotate && <button className="outbox-action markup-toggle" onClick={() => switchLayer("remarks")}
+        {canAnnotate && <button className={`outbox-action markup-toggle${pending.remarks ? " has-marks" : ""}`} onClick={() => switchLayer("remarks")}
           title={t("mobile.remarks.openTitle")} aria-label={t("mobile.remarks.openFile", { name: sentName(file) })}>{t("mobile.remarks.open")}</button>}
-        {canRedact && <button className="outbox-action markup-toggle" onClick={() => switchLayer("redact")}
+        {canRedact && <button className={`outbox-action markup-toggle${pending.redact ? " has-marks" : ""}`} onClick={() => switchLayer("redact")}
           title={t("mobile.redact.openTitle")} aria-label={t("mobile.redact.openFile", { name: sentName(file) })}>{t("mobile.redact.open")}</button>}
         {reader?.actions}
         {printable && <button className="outbox-action" disabled={printing !== null} onClick={() => void print()}
@@ -2502,7 +2969,10 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     </div>
     <div className="markup-notes">
       {!agentTucked && agentItems}
-      {storage === "unsaved" && <p role="status">{t("mobile.markup.unsaved")}</p>}
+      {storage === "unsaved" && <p role="status">{t(redacting ? "mobile.redact.unsaved" : annotating ? "mobile.remarks.unsaved" : "mobile.markup.unsaved")}</p>}
+      {savedElsewhere && <p role="status">{t("mobile.markup.savedElsewhere")}</p>}
+      {marking && !own && message.trim() && <p role="status" className="markup-message-line">{t("markupMessage.added")}
+        <button className="outbox-action" disabled={sending !== null} onClick={() => setMessage("")}>{t("markupMessage.clear")}</button></p>}
       {changed && <p role="status">{t("mobile.markup.changed")}</p>}
       {marking && !own && !onSend && newTab && !openedTab && <p role="status">{t("mobile.markup.newTabNote")}{isUntested("mobile.markup.newTab") && <span className="untested">{t("mobile.outbox.untested")}</span>}</p>}
       {/* The tab the card's earlier rounds went to says so while marking, as
@@ -2536,7 +3006,12 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       {printFailure && <p role="alert">{printFailure}</p>}
     </div>
     <div ref={scroller} className={`markup-scroller${fingerDrawsRef.current ? " finger-draws" : ""}`}
-      onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)} onPointerDown={() => setPopover(null)}>
+      onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+      onPointerDown={(event) => {
+        setPopover(null);
+        // The gap between pages, or the margin: a tap outside the open note saves it.
+        if (note && !(event.target as Element).closest(".markup-note-editor, .markup-page-layer")) saveNote(note.text);
+      }}>
       {isPdf ? <>
         {!sizes && !failure && <p className="markup-loading">{download && download.total > 0
           ? t("mobile.markup.downloading", { got: formatBytes(download.got), size: formatBytes(download.total) })
@@ -2558,7 +3033,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
             </div>;
           })}
         </div>}
-        {!failure && <iframe key={generation} ref={frame} className="markup-frame" title="pdf" sandbox="allow-scripts" src="/pdf-frame.html" />}
+        {!failure && <iframe key={generation} ref={frame} className="markup-frame" title="pdf" sandbox="allow-scripts" src={pdfFrameUrl()} />}
       </> : <div ref={pagesBox} className="markup-pages markup-picture" style={{ width: cssWidth, marginLeft: insetAt(zoom) }}>
         <div className="markup-page" style={sizes ? { width: cssWidth, height: cssWidth * sizes[0][1] / sizes[0][0] } : { width: cssWidth }}>
           <img ref={pictureImage} src={url} alt={sentName(file)} draggable={false}
@@ -2590,7 +3065,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       {agentOpen && agentTucked && <div className="markup-popover markup-agent" role="group" aria-label={t("pdfMarkup.agent")}>
         {agentItems}
         {questionsCard}
-        {!submitted && !ticked.length && !cardShown && !noUndo && !undoNote && !reloadNote && <p className="markup-pen-meaning">{t("pdfMarkup.agentNothing")}</p>}
+        {!submitted && !past.length && !ticked.length && !cardShown && !noUndo && !undoNote && !reloadNote && <p className="markup-pen-meaning">{t("pdfMarkup.agentNothing")}</p>}
         {isUntested("mobile.markup.agentSheet") && <span className="untested">{t("mobile.outbox.untested")}</span>}
       </div>}
       {popover === "colors" && <div className="markup-popover markup-pen" role="group"
@@ -2700,58 +3175,74 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       </div>}
       {popover === "more" && <div className="markup-popover markup-more">
         {/* Not over blackouts: it hands over the file as stored, words and all. */}
+        <button onClick={() => { setPopover(null); setMarksOpen(true); }}>
+          <span aria-hidden="true">☰</span>{t("mobile.markup.marks")}
+          <span className="markup-more-value">{marksTotal}</span>
+        </button>
         {share && !redacting && <button onClick={() => { setPopover(null); share.run(); }} disabled={share.busy}>
           <span aria-hidden="true">⇪</span>{t(share.ready ? "mobile.outbox.shareReady" : "mobile.outbox.share")}
           {isUntested("mobile.markup.share") && <span className="untested">{t("mobile.outbox.untested")}</span>}
         </button>}
-        <button onClick={() => { setHistory((now) => commit(now, clearPage(now.present, current, showSent))); setPopover(null); }}
-          disabled={!history.present.pages[current] && !(showSent && history.present.sent?.pages[current])}>
+        <button onClick={() => { if (!stepNow()) return; setHistory((now) => commit(now, clearPage(now.present, current, showSent))); setPopover(null); }}
+          disabled={!canStep || (!history.present.pages[current] && !(showSent && history.present.sent?.pages[current]))}>
           <span aria-hidden="true">⌧</span>{t("mobile.markup.clearPage", { n: current })}
         </button>
         {/* Every page at once — one step, so Undo brings it all back. */}
-        <button onClick={() => { setHistory((now) => commit(now, clearAll(now.present, showSent))); setPopover(null); }}
-          disabled={isEmpty(history.present) && !(showSent && hasSent(history.present))}>
+        <button onClick={() => { if (!stepNow()) return; setHistory((now) => commit(now, clearAll(now.present, showSent))); setPopover(null); }}
+          disabled={!canStep || (isEmpty(history.present) && !(showSent && hasSent(history.present)))}>
           <span aria-hidden="true">⌧</span>{t("mobile.markup.clearAll")}
           {isUntested("mobile.markup.clearAll") && <span className="untested">{t("mobile.outbox.untested")}</span>}
         </button>
-        <button onClick={() => { setPen(resetPresets); setPopover(null); }}>
+        {/* The pen's rows only where there is a pen. */}
+        {!own && <button onClick={() => { setPen(resetPresets); setPopover(null); }}>
           <span aria-hidden="true">☆</span>{t("mobile.markup.resetPresets")}
-        </button>
-        <button role="switch" aria-checked={pen.snap} onClick={() => setPen((was) => ({ ...was, snap: !was.snap }))}>
+        </button>}
+        {!own && <button role="switch" aria-checked={pen.snap} onClick={() => setPen((was) => ({ ...was, snap: !was.snap }))}>
           <span aria-hidden="true">⌒</span>{t("mobile.markup.snap")}<span className="markup-switch" aria-hidden="true" />
           {isUntested("mobile.markup.tools2") && <span className="untested">{t("mobile.outbox.untested")}</span>}
-        </button>
+        </button>}
         {/* Each tap moves on to the next choice. */}
-        <button onClick={() => setPen((was) => ({ ...was, pressure: cycle(PRESSURE_CURVES, was.pressure) }))}>
+        {!own && <button onClick={() => setPen((was) => ({ ...was, pressure: cycle(PRESSURE_CURVES, was.pressure) }))}>
           <span aria-hidden="true">◍</span>{t("mobile.markup.pressure")}
           <span className="markup-more-value">{t(`mobile.markup.pressure.${pen.pressure}` as TranslationKey)}</span>
-        </button>
+        </button>}
         <button onClick={() => setPen((was) => ({ ...was, palm: cycle(PALM_MODES, was.palm) }))}>
           <span aria-hidden="true">✋</span>{t("mobile.markup.palm")}
           <span className="markup-more-value">{t(`mobile.markup.palm.${pen.palm}` as TranslationKey)}</span>
         </button>
-        <p className="markup-pen-meaning">{t("mobile.markup.gesturesHint")}{isUntested("mobile.markup.gestures") && <span className="untested">{t("mobile.outbox.untested")}</span>}</p>
-        {canReload && <button onClick={() => { setPopover(null); void reload(); }} disabled={reloading || sending !== null}>
+        <p className="markup-pen-meaning">{t("mobile.markup.gesturesHint")}{isUntested("mobile.markup.gestures") && <span className="untested">{t("mobile.outbox.untested")}</span>}{isUntested("mobile.markup.keyboard") && <span className="untested">{t("mobile.outbox.untested")}</span>}</p>
+        {!own && canReload && <button onClick={() => { setPopover(null); void reload(); }} disabled={reloading || sending !== null}>
           <span aria-hidden="true">⟳</span>{t("mobile.markup.reload")}{roundUntested && <span className="untested">{t("mobile.outbox.untested")}</span>}
         </button>}
-        {isPdf && <button role="switch" aria-checked={autoReload} onClick={toggleAutoReload}>
+        {!own && isPdf && <button role="switch" aria-checked={autoReload} onClick={toggleAutoReload}>
           <span aria-hidden="true">⟳</span>{t("mobile.markup.autoReload")}<span className="markup-switch" aria-hidden="true" />
           {isUntested("mobile.markup.autoReload") && <span className="untested">{t("mobile.outbox.untested")}</span>}
         </button>}
-        <button role="switch" aria-checked={subagents} onClick={toggleSubagents}>
+        {!own && <button role="switch" aria-checked={subagents} onClick={toggleSubagents}>
           <span aria-hidden="true">⑂</span>{t("mobile.markup.subagents")}<span className="markup-switch" aria-hidden="true" />
           {isUntested("mobile.markup.subagents") && <span className="untested">{t("mobile.outbox.untested")}</span>}
-        </button>
-        {sentShown && <button role="switch" aria-checked={showSent} onClick={() => setShowSent((shown) => !shown)}>
+        </button>}
+        {!own && sentShown && <button role="switch" aria-checked={showSent} onClick={() => setShowSent((shown) => !shown)}>
           <span aria-hidden="true">◌</span>{t("mobile.markup.showSent")}<span className="markup-switch" aria-hidden="true" />
         </button>}
-        {sentShown && <button onClick={() => { setHistory((now) => commit(now, clearSent(now.present))); setPopover(null); }}>
+        {!own && sentShown && <button disabled={!canStep} onClick={() => { if (!stepNow()) return; setHistory((now) => commit(now, clearSent(now.present))); setPopover(null); }}>
           <span aria-hidden="true">⌧</span>{t("mobile.markup.clearSent")}
         </button>}
       </div>}
+      {/* Where these marks will go, while the layer has none. */}
+      {!popover && loaded && empty && <p className="markup-hint markup-destination">
+        {t(redacting ? "mobile.redact.destination" : annotating ? "mobile.remarks.destination" : "mobile.markup.destination")}
+        {isUntested("mobile.markup.modes") && <span className="untested">{t("mobile.outbox.untested")}</span>}
+      </p>}
       {/* What a two- or three-finger double tap did, a moment. */}
-      {toast && <p className="markup-hint markup-toast" role="status">{t(toast.action === "undo" ? "mobile.markup.undone" : "mobile.markup.redone")}</p>}
-      {!popover && tool === "text" && !note && <p className="markup-hint">{t("mobile.markup.textHint")}</p>}
+      {toast && <p className="markup-hint markup-toast" role="status">
+        {toast.page
+          ? <button className="markup-toast-jump" title={t("mobile.markup.toastJump")}
+            onClick={() => { const place = places[toast.page! - 1]; if (place) jumpTo(Math.max(0, place.top - GAP)); }}>{toast.text}</button>
+          : (toast.text ?? t(toast.action === "undo" ? "mobile.markup.undone" : "mobile.markup.redone"))}
+        {isUntested("mobile.markup.stepUndo") && <span className="untested">{t("mobile.outbox.untested")}</span>}
+      </p>}
+      {!popover && tool === "text" && !note && <p className="markup-hint">{t("mobile.markup.textHint")}{isUntested("mobile.markup.notes") && <span className="untested">{t("mobile.outbox.untested")}</span>}</p>}
       {!popover && redacting && tool !== "eraser" && <p className="markup-hint">
         {t(tool === "box" ? "mobile.redact.boxHint" : pageRuns[current]?.length === 0 ? "mobile.redact.noText" : "mobile.redact.wordsHint")}
       </p>}
@@ -2761,6 +3252,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       {!popover && tool === "stamp" && <p className="markup-hint">{t("mobile.markup.stampHint")}{isUntested("mobile.markup.tools2") && <span className="untested">{t("mobile.outbox.untested")}</span>}</p>}
       {!popover && tool === "select" && <p className="markup-hint">
         {selected ? t("mobile.markup.selected", { count: selectedMarks.length }) : t("mobile.markup.lassoHint")}{isUntested("mobile.markup.tools2") && <span className="untested">{t("mobile.outbox.untested")}</span>}
+        {(selected ? isUntested("mobile.markup.resize") : isUntested("mobile.markup.picking")) && <span className="untested">{t("mobile.outbox.untested")}</span>}
       </p>}
       {!popover && tool === "eraser" && <p className="markup-hint">{t(pen.eraser === "area" ? "mobile.markup.eraserAreaHint" : pen.eraser === "partial" ? "mobile.markup.eraserHint" : "mobile.markup.quickEraseHint")}{isUntested("mobile.markup.eraser") && <span className="untested">{t("mobile.outbox.untested")}</span>}</p>}
       <div className="markup-toolbar" role="toolbar" aria-label={t("mobile.markup.tools")}>
@@ -2785,46 +3277,38 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
             <DockIcon tool={name} size={20} />
           </button>)}
         <span className="markup-toolbar-rule" aria-hidden="true" />
-        <button onClick={() => setHistory(undo)} disabled={!history.past.length} aria-label={t("mobile.markup.undo")} title={t("mobile.markup.undo")}><span aria-hidden="true">↶</span></button>
-        <button onClick={() => setHistory(redo)} disabled={!history.future.length} aria-label={t("mobile.markup.redo")} title={t("mobile.markup.redo")}><span aria-hidden="true">↷</span></button>
+        {!narrow && stepButtons("")}
         <button aria-expanded={popover === "more"} onClick={() => setPopover((open) => (open === "more" ? null : "more"))}
           aria-label={t("mobile.markup.more")} title={t("mobile.markup.more")}><span aria-hidden="true">⋯</span></button>
       </div>
       </>}
     </div>}
+    {marksOpen && marking && <MarksSheet title={t("mobile.markup.marksTitle", { name: sentName(file) })} layer={history.present} wordsOf={wordsOfRow}
+      onJump={jumpToMark} onRemove={removeRow} onClose={() => setMarksOpen(false)} />}
+    {leaving && own && <OptionSheet
+      title={t("mobile.markup.leaveTitle")}
+      note={{ text: t(redacting ? "mobile.redact.leaveNote" : "mobile.remarks.leaveNote") }}
+      options={[
+        { key: "save", label: t(redacting ? "mobile.redact.make" : "mobile.remarks.save"), current: false },
+        { key: "keep", label: t("mobile.markup.leaveKeep"), description: t("mobile.markup.leaveKeepHint"), current: false },
+        { key: "discard", label: t("mobile.markup.leaveDiscard"), description: t("mobile.markup.leaveDiscardHint"), current: false, danger: true },
+      ]}
+      waiting=""
+      busy={false}
+      onPick={(choice) => void leave(choice)}
+      onClose={() => setLeaving(false)}
+    />}
+    {messageOpen && marking && !own && <MessageSheet value={message} room={markupMessageRoom(readMarkupInstruction(), readMarkupDirect())}
+      onChange={setMessage} onClose={() => setMessageOpen(false)} />}
     {undoSheet && <OptionSheet
       title={t("mobile.markup.undo.confirmTitle")}
-      note={{ text: undoSummary(undoSheet.changes, t) }}
+      note={{ text: [undoSummary(undoSheet.changes, t), ...(sheetAlso.length ? [t("markupRounds.undoAlso", { rounds: sheetAlso.join(", ") })] : [])].join("\n") }}
       options={[{ key: "undo", label: t("mobile.markup.undo.confirm"), current: false }]}
       waiting=""
       busy={undoBusy}
       onPick={() => void runUndo()}
       onClose={() => setUndoSheet(null)}
     />}
-  </div>;
-}
-
-/** The typed note, edited where it sits on the page. */
-function NoteEditor({ note, size, width, onChange, onColor, onSave, onCancel }: {
-  note: NoteDraft; size: Size; width: number; onChange: (text: string) => void; onColor: (color: MarkColor) => void; onSave: (text: string | null) => void; onCancel: () => void;
-}) {
-  const t = useT();
-  const text = note.text;
-  const scale = width / size[0];
-  return <div className="markup-note-editor" style={{ left: Math.min(note.at[0] * scale, Math.max(0, width - 220)), top: note.at[1] * scale }}>
-    <textarea autoFocus value={text} maxLength={2000} placeholder={t("mobile.markup.notePlaceholder")} onChange={(event) => onChange(event.target.value)}
-      style={{ color: INK[note.color] }} aria-label={t("mobile.markup.notePlaceholder")} />
-    {/* The note's colour: the prompt names it unless black. */}
-    <div className="markup-note-colors" role="group" aria-label={t("mobile.markup.noteColor")}>
-      {colorsFor("text", "pen").map((name) => <button key={name} className={`markup-color${note.color === name ? " selected" : ""}`} aria-pressed={note.color === name}
-        style={{ background: INK[name], ["--swatch" as string]: INK[name] }} onClick={() => onColor(name)}
-        aria-label={t(`mobile.markup.color.${name}` as TranslationKey)} />)}
-    </div>
-    <div>
-      {note.index !== null && <button onClick={() => onSave(null)}>{t("mobile.markup.noteDelete")}</button>}
-      <button onClick={onCancel}>{t("mobile.markup.noteCancel")}</button>
-      <button onClick={() => onSave(text)} disabled={!text.trim()}>{t("mobile.markup.noteDone")}</button>
-    </div>
   </div>;
 }
 

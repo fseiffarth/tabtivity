@@ -163,6 +163,15 @@ describe("noteAgentTabUsed", () => {
     noteAgentTabUsed(SCOPE, "agent-1", 1_000_000 + LAST_USED_STEP_MS);
     expect(tabNow()?.lastUsedAt).toBe(1_000_000 + LAST_USED_STEP_MS);
   });
+
+  it("marks a local-model tab too, and never a shell", () => {
+    setTab(agent({ kind: "local_agent" }));
+    noteAgentTabUsed(SCOPE, "agent-1", 2_000_000);
+    expect(tabNow()?.lastUsedAt).toBe(2_000_000);
+    setTab(agent({ kind: "shell" }));
+    noteAgentTabUsed(SCOPE, "agent-1", 2_000_000);
+    expect(tabNow()?.lastUsedAt).toBeUndefined();
+  });
 });
 
 describe("promptQueued", () => {

@@ -13,7 +13,8 @@ import {
   withAutoLabel,
 } from "../../lib/agents/autoTabName";
 import { _resetAutoTabNamesForTest, noteAutoNameRoll, startAutoTabNames } from "../../stores/agents/autoTabNames";
-import { useAgentModelsStore } from "../../stores/agents/agentModels";
+import { agentTabLabel, useAgentModelsStore } from "../../stores/agents/agentModels";
+import { envName } from "../../lib/brand";
 import { useSettingsStore } from "../../stores/settings";
 import { useTabsStore, type TabEntry } from "../../stores/tabs";
 import { duplicateSpec, restoreSavedTab } from "../../stores/tabs/tabEntries";
@@ -64,10 +65,24 @@ describe("withAutoLabel", () => {
     expect(withAutoLabel("p1", { ...spec, signIn: true }).autoLabel).toBeUndefined();
     expect(withAutoLabel("assistant", spec).autoLabel).toBeUndefined();
     expect(withAutoLabel("p1", { ...spec, kind: "shell" }).autoLabel).toBeUndefined();
-    // The label names the CLI of a custom command or a local-model tab.
+    // The label names the CLI of a custom command, and of a local-model tab
+    // whose driver is not known.
     expect(withAutoLabel("p1", { ...spec, cmd: "my-agent" }).autoLabel).toBeUndefined();
     expect(withAutoLabel("p1", { ...spec, cmd: "ollama", kind: "local_agent" }).autoLabel).toBeUndefined();
     expect(withAutoLabel("p1", { ...spec, autoLabel: "Old task", autoNamed: true }).autoLabel).toBe("Old task");
+  });
+
+  it("arms a local-model tab its driver's CLI runs, by its model label", () => {
+    const local: Omit<TabEntry, "key"> = {
+      label: "qwen3 · OpenCode", cmd: "ollama", args: ["launch", "opencode", "--model", "qwen3"], cwd: "/p",
+      kind: "local_agent", localDriver: "opencode",
+    };
+    expect(withAutoLabel("p1", local).autoLabel).toBe("qwen3 · OpenCode");
+    // Restored: the driver comes from the saved launch line.
+    const saved = { ...local, localDriver: undefined, localLaunch: { driver: "opencode", model: "qwen3", args: [] } };
+    expect(withAutoLabel("p1", saved).autoLabel).toBe("qwen3 · OpenCode");
+    expect(withAutoLabel("p1", { ...local, cmd: "opencode", localDriver: undefined }).autoLabel).toBe("qwen3 · OpenCode");
+    expect(withAutoLabel("p1", { ...local, localDriver: "no-such-cli" }).autoLabel).toBeUndefined();
   });
 
   it("is dropped by a duplicate and survives a restore, validated", () => {
@@ -166,6 +181,20 @@ describe("autoTabNames", () => {
     read(["Fix phone naming"]);
     stop = startAutoTabNames();
     expect(tab().taskName).toBe("Fix phone naming");
+  });
+
+  it("names an older local OpenCode tab still holding its model label, not a renamed one", () => {
+    const local = { kind: "local_agent", cmd: "ollama", localDriver: "opencode", env: { [envName("LOCAL_MODEL")]: "qwen3" } } as Partial<TabEntry>;
+    seed({ ...local, label: "qwen3 · OpenCode", autoLabel: undefined });
+    read(["Fix phone naming"]);
+    expect(tab()).toMatchObject({ label: "qwen3 · OpenCode", autoLabel: "qwen3 · OpenCode", taskName: "Fix phone naming" });
+    expect(tabDisplayLabel(tab())).toBe("Fix phone naming");
+    // The screen parsers still see OpenCode behind the task name.
+    expect(agentTabLabel(tab())).toBe("OpenCode");
+    seed({ ...local, label: "Mine", autoLabel: undefined });
+    read(["Fix it"]);
+    expect(tab().taskName).toBeUndefined();
+    expect(agentTabLabel(tab())).toBe("OpenCode");
   });
 
   it("never touches a tab the user renamed", () => {

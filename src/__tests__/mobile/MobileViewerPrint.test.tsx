@@ -17,7 +17,7 @@ vi.mock("../../../mobile-web/src/print", async (original) => ({
 vi.mock("../../../mobile-web/src/markup/store", async (original) => ({
   ...(await original<typeof import("../../../mobile-web/src/markup/store")>()),
   loadLayer: vi.fn(async () => null),
-  saveLayer: vi.fn(async () => true),
+  saveLayer: vi.fn(async (..._args: unknown[]) => ({ status: "saved", stamp: 2 })),
 }));
 
 import { canPrint, clearPrint, MAX_PRINT_PAGES, PRINT_WIDTH, printContent } from "../../../mobile-web/src/print";

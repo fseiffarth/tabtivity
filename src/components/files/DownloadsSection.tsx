@@ -8,7 +8,7 @@ import { bindDragRelease } from "../../lib/window/dragPlatform";
 import { fmtModified, fmtSize, type FileEntry } from "../../lib/viewers/fileUtils";
 import { useT, type TranslationKey } from "../../lib/i18n";
 import { FileIcon } from "../common/icons/FileIcon";
-import { ArrowRightIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, InboxIcon, RefreshIcon } from "../common/icons/Icon";
+import { ArrowRightIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, InboxIcon, RefreshIcon, SearchIcon } from "../common/icons/Icon";
 import { useResizableSection } from "./useResizableSection";
 import { ErrorNote } from "../common/ErrorNote";
 import { UntestedTag } from "../common/UntestedTag";
@@ -108,6 +108,19 @@ export function DownloadsSection({
   // section is that one line — the full resizable section is ~190 px of
   // nothing — unless the user opens it; rows arriving open it by themselves.
   const [expanded, setExpanded] = useState(false);
+  // Name filter over the window's rows, folded behind the header's magnifier.
+  // Closing the field drops the query, so a hidden filter never hides rows.
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const closeSearch = () => {
+    setQuery("");
+    setSearchOpen(false);
+  };
+  const needle = query.trim().toLowerCase();
+  const shown = useMemo(
+    () => (needle ? entries.filter((e) => e.name.toLowerCase().includes(needle)) : entries),
+    [entries, needle],
+  );
 
   const refresh = useCallback(async () => {
     if (paths.length === 0) {
@@ -357,6 +370,17 @@ export function DownloadsSection({
         )}
         <UntestedTag id="downloads.remembered" />
         {windowPicker}
+        <button
+          type="button"
+          className={`toolbar-btn toolbar-btn--sm downloads-search-toggle${searchOpen ? " active" : ""}`}
+          aria-pressed={searchOpen}
+          aria-expanded={searchOpen}
+          onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
+          title={searchOpen ? t("fileTree.hideSearch") : t("fileTree.showSearch")}
+          aria-label={searchOpen ? t("fileTree.hideSearch") : t("fileTree.showSearch")}
+        >
+          <SearchIcon />
+        </button>
         {refreshButton}
         <button
           type="button"
@@ -368,6 +392,45 @@ export function DownloadsSection({
           <CloseIcon />
         </button>
       </div>
+
+      {searchOpen && (
+        <div className="file-tree-search downloads-search">
+          <div className="file-tree-search-row">
+            <input
+              type="text"
+              className="file-tree-search-input"
+              value={query}
+              autoFocus
+              placeholder={t("downloads.searchPlaceholder")}
+              aria-label={t("downloads.searchPlaceholder")}
+              spellCheck={false}
+              autoComplete="off"
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                // Escape clears a query, then folds the field away — the
+                // file tree's find box does the same two steps.
+                if (e.key === "Escape") {
+                  if (query) setQuery("");
+                  else closeSearch();
+                }
+              }}
+            />
+            {query && (
+              <button
+                type="button"
+                className="file-tree-search-clear"
+                title={t("fileTree.clearSearch")}
+                aria-label={t("fileTree.clearSearch")}
+                onClick={() => setQuery("")}
+              >
+                <CloseIcon />
+              </button>
+            )}
+            <UntestedTag id="downloads.search" />
+          </div>
+        </div>
+      )}
 
       <div className="downloads-target" title={t("downloads.copiesLandIn", { target: targetLabel })}>
         {isRemote
@@ -386,8 +449,10 @@ export function DownloadsSection({
           <div className="file-tree-empty">
             {t("downloads.noneInWindow", { label: WINDOWS[winIdx].label })}
           </div>
+        ) : shown.length === 0 ? (
+          <div className="file-tree-empty">{t("downloads.noMatch", { query: query.trim() })}</div>
         ) : (
-          entries.map((entry) => {
+          shown.map((entry) => {
             const landed = copied[entry.path];
             return (
               <div

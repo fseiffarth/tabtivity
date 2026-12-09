@@ -28,10 +28,22 @@ export function lanternCliOfTab(tab: Pick<TabEntry, "kind" | "cmd">): string {
   return AGENT_CLI_ROWS.find((row) => row.bin === bin)?.id ?? bin;
 }
 
-/** The CLI's display name ("Claude"); a shell or an unknown CLI gets null. */
-export function lanternCliName(tab: Pick<TabEntry, "kind" | "cmd">): string | null {
-  const cli = lanternCliOfTab(tab);
+/** A lamp's CLI id (`lanternCliOfTab`) as the registry names it ("Claude"),
+ *  or null for a shell, a local model or an unknown CLI. */
+export function lanternCliLabel(cli: string): string | null {
   return AGENT_CLI_ROWS.find((row) => row.id === cli)?.label ?? null;
+}
+
+/** The word a lamp's label says for its CLI: the registry's name, else
+ *  "Local model", "Shell" or "Agent". Also the project lamp's (`ProjectLamp`). */
+export function useLampCliWord(): (cli: string) => string {
+  const t = useT();
+  return useCallback(
+    (cli) =>
+      lanternCliLabel(cli) ??
+      t(cli === SHELL_CLI ? "lantern.lamp.shell" : cli === LOCAL_CLI ? "lantern.lamp.local" : "lantern.lamp.agent"),
+    [t],
+  );
 }
 
 /** One tab's lamp state from the activity readings: a shell is busy or idle,
@@ -66,14 +78,11 @@ export function useTabLanternState(scope: string, tab: Pick<TabEntry, "key" | "k
 /** The translated lamp label, "Claude, ch4 figures, asking". */
 export function useLampLabel(): (look: LanternLook, tab: Pick<TabEntry, "kind" | "cmd">, name: string) => string {
   const t = useT();
+  const cliWord = useLampCliWord();
   return useCallback(
     (look, tab, name) =>
-      t("lantern.lamp.label", {
-        cli: lanternCliName(tab) ?? t(tab.kind === "shell" ? "lantern.lamp.shell" : "lantern.lamp.agent"),
-        name,
-        state: t(look.stateKey),
-      }),
-    [t],
+      t("lantern.lamp.label", { cli: cliWord(lanternCliOfTab(tab)), name, state: t(look.stateKey) }),
+    [t, cliWord],
   );
 }
 

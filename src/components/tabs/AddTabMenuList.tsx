@@ -33,6 +33,9 @@ export interface AddMenuEntry {
   caution?: string;
   /** The row's keyboard twin, shown muted at the row's end (`MenuShortcut`). */
   shortcut?: ShortcutAction | ChordDescriptor;
+  /** A short fact shown muted at the row's end, as a shortcut is (a local
+   *  model's tested speed). Not searched: the label alone is. */
+  meta?: string;
   /** A fly-out list opened by this row rather than an immediate tab choice. */
   moreEntries?: AddMenuEntry[];
   /** The fly-out's heading (defaults to the row's label). */
@@ -116,6 +119,8 @@ export interface AddMenuGroup {
   /** Show `hint` under the entries too: the group's rows are none of them tab
    *  choices (the local-model group's lone "Model: …" row). */
   hintBeside?: boolean;
+  /** The untested pill on the group's label (its id in `lib/untested`). */
+  untested?: UntestedId;
 }
 
 /** One row of a fly-out: no cursor of its own, a click picks it. */
@@ -137,6 +142,7 @@ function flyoutRow(e: AddMenuEntry, onPick: () => void = e.onPick) {
         </span>
       )}
       {e.untested && <UntestedTag id={e.untested} />}
+      {e.meta && <span className="menu-shortcut">{e.meta}</span>}
     </button>
   );
 }
@@ -229,6 +235,7 @@ export function AddTabMenuList({ groups, heading }: { groups: AddMenuGroup[]; he
     ? groups
         .map((g) => ({
           label: g.label,
+          untested: g.untested,
           hint: undefined,
           hintBeside: false,
           entries: g.label.toLowerCase().includes(q)
@@ -452,7 +459,10 @@ export function AddTabMenuList({ groups, heading }: { groups: AddMenuGroup[]; he
       {visible.length === 0 && <div className="tab-new-menu-hint">{t("newTabMenu.noMatches")}</div>}
       {visible.map((g) => (
         <Fragment key={g.label}>
-          <div className="tab-new-menu-group-label">{g.label}</div>
+          <div className="tab-new-menu-group-label">
+            {g.label}
+            {g.untested && <UntestedTag id={g.untested} />}
+          </div>
           {g.entries.map((e) => withMachines(e,
             <button
               key={e.key}
@@ -491,6 +501,7 @@ export function AddTabMenuList({ groups, heading }: { groups: AddMenuGroup[]; he
               )}
               {e.untested && <UntestedTag id={e.untested} />}
               {e.shortcut && <MenuShortcut chord={e.shortcut} />}
+              {e.meta && !e.shortcut && <span className="menu-shortcut">{e.meta}</span>}
             </button>,
           ))}
           {(g.entries.length === 0 || g.hintBeside) && g.hint && (

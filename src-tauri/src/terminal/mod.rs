@@ -2740,8 +2740,9 @@ fn build_command(opts: &PtyOptions) -> CommandBuilder {
         cmd.env("PATH", path);
     }
     for (k, v) in &opts.env {
-        // A tmux client keeps the host PATH: the pane gets the tab's PATH on
-        // its own `new-session` line, and a server this client starts would
+        // A tmux client keeps the host PATH: the pane gets the tab's PATH
+        // exported on its command line (`tmux_local::tab_path`; tmux puts the
+        // client's PATH over `-e PATH=`), and a server this client starts would
         // hand the agent PATH to every later pane.
         if opts.mux_wrapped && k == "PATH" {
             continue;

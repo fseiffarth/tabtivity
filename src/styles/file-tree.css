@@ -146,7 +146,8 @@
    `.active` is the pressed state while the box is open. Collapsed, the row
    holds only those two buttons, so they sit at the edges the expanded row puts
    them at instead of bunching up on the left. */
-.file-tree-search-toggle.active {
+.file-tree-search-toggle.active,
+.downloads-search-toggle.active {
   background-color: var(--pill-hover-bg);
   color: var(--text-primary);
 }

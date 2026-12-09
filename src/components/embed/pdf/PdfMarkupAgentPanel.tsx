@@ -53,7 +53,7 @@ export function PdfMarkupAgentPanel({
   const anything =
     !!round || markup.stale || markup.outdated !== null || markup.autoReloaded || markup.storage === "unsaved" || markup.changed || markup.leftOut > 0
     || !!markup.askElsewhere || !!roundUndo.note || roundUndo.noUndo !== null || markup.ticks.marks.length > 0
-    || markup.questions.asks.length > 0 || !!markup.questions.failure;
+    || markup.questions.asks.length > 0 || !!markup.questions.failure || markup.rounds.length > 0;
   return (
     <aside className="file-viewer-pdf-markup-panel" aria-label={t("pdfMarkup.agent")} style={{ width: AGENT_PANEL_PX }}>
       <div className="file-viewer-pdf-markup-panel-head">
@@ -148,6 +148,9 @@ export function PdfMarkupAgentPanel({
                 {t("mobile.markup.undoRound")} <UntestedTag id="desktop.markup.undo" />
               </button>
             )}
+            {roundUndo.offered && roundUndo.alsoRounds.length > 0 && (
+              <span className="file-viewer-pdf-markup-panel-empty">{t("markupRounds.undoAlso", { rounds: roundUndo.alsoRounds.join(", ") })}</span>
+            )}
             {markup.stale && (
               <button
                 type="button"
@@ -167,6 +170,34 @@ export function PdfMarkupAgentPanel({
           <p className={roundUndo.note.alert ? "file-viewer-pdf-redact-warn" : undefined} role={roundUndo.note.alert ? "alert" : undefined}>
             {roundUndo.note.text}
           </p>
+        )}
+        {markup.rounds.length > 0 && (
+          <section className="file-viewer-pdf-markup-rounds" aria-label={t("markupRounds.title")}>
+            <h3 className="file-viewer-pdf-markup-list-title">
+              {t("markupRounds.title")} <UntestedTag id="desktop.markup.rounds" />
+            </h3>
+            {markup.rounds.map((round, index) => (
+              <div key={round.row.logId ?? `${round.row.sentAt}:${index}`} className="file-viewer-pdf-markup-panel-row">
+                <span>{t("markupRounds.row", { n: round.n })}</span>
+                {round.marks !== null && <span>{t(round.marks === 1 ? "markupRounds.marksOne" : "markupRounds.marks", { count: round.marks })}</span>}
+                <span className="file-viewer-pdf-markup-panel-empty">
+                  {round.state === "joined" ? t("markupRounds.joined", { n: round.n + 1 }) : t(`markupRounds.${round.state}`)}
+                </span>
+                {round.hasUndo && (
+                  <button
+                    type="button"
+                    className="file-viewer-zoom-btn file-viewer-zoom-text"
+                    onClick={() => void roundUndo.askPast(index)}
+                    disabled={!round.canUndo || busy || roundUndo.busy}
+                    title={round.undoFirst !== null ? t("markupRounds.undoFirst", { n: round.undoFirst }) : t("mobile.markup.undoRoundTitle")}
+                    aria-label={`${t("mobile.markup.undoRound")}: ${t("markupRounds.row", { n: round.n })}`}
+                  >
+                    {t("mobile.markup.undoRound")}
+                  </button>
+                )}
+              </div>
+            ))}
+          </section>
         )}
         {markup.askElsewhere && (
           <p>

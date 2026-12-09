@@ -2724,6 +2724,7 @@ button.tab-todo-link {
   align-items: center;
   justify-content: center;
   border: none;
+  border-radius: var(--radius-sm);
   background: var(--bg-panel);
   color: var(--text-muted);
   cursor: var(--cur-pointer, pointer);
@@ -2750,6 +2751,7 @@ button.tab-todo-link {
   align-items: center;
   justify-content: center;
   border: none;
+  border-radius: var(--radius-sm);
   background: var(--bg-panel);
   color: var(--text-muted);
   cursor: var(--cur-pointer, pointer);
@@ -2781,6 +2783,7 @@ button.tab-todo-link {
   align-items: center;
   justify-content: center;
   border: none;
+  border-radius: var(--radius-sm);
   background: var(--bg-panel);
   color: var(--text-muted);
   cursor: var(--cur-pointer, pointer);

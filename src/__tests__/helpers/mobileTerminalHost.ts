@@ -14,7 +14,7 @@ import { act } from "@testing-library/react";
 import { vi } from "vitest";
 import { unmockedFetch } from "./testGuards";
 
-const SIDE_READS = /^\/api\/v1\/tabs\/[^/?]+\/(status|transcript|uncommitted|outbox|markup\/questions|model-rows|next-prompt)(\?|$)/;
+const SIDE_READS = /^\/api\/v1\/tabs\/[^/?]+\/(status|transcript|changes|uncommitted|outbox|markup\/questions|model-rows|next-prompt)(\?|$)/;
 const PROMPT_REPORT = /^\/api\/v1\/tabs\/[^/?]+\/(prompt|model-rows)$/;
 
 function urlOf(input: RequestInfo | URL): string {

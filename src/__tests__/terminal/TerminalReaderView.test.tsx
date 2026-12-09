@@ -1308,7 +1308,8 @@ describe("the Reader's live rows", () => {
     expect(written).toEqual([]);
     const field = screen.getByRole("textbox", { name: "Your answer…" });
     fireEvent.change(field, { target: { value: "a pear" } });
-    fireEvent.submit(field.closest("form")!);
+    // Enter sends by itself: the form's implicit submit never fired in the window.
+    fireEvent.keyDown(field, { key: "Enter" });
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     expect(written).toEqual(["\u001b[B", "\u001b[B", "a pear", "\r"]);
   });
@@ -1381,6 +1382,32 @@ describe("the Reader's live rows", () => {
     expect(group.querySelector(".terminal-reader-question-context")).toBeNull();
     expect(group.textContent).not.toMatch(/☐|My fix is ready|\(Recommended\)/);
     expect(group.querySelector(".terminal-reader-recommended")?.textContent).toBe("Recommended");
+  });
+
+  it("keeps every paragraph of an agent's question under its header as the question", async () => {
+    // Only the paragraph over the rows was read as the question: the header
+    // and the first paragraph landed in the unwrapped context box.
+    term = fakeTerminal([
+      "> done", "",
+      "● Checking how it reaches tmux panes.", "",
+      "☐ PATH", "",
+      "One more capture: please run this in a shell tab, then pick \"Done\". It writes the PATH tmux gave",
+      "tmp/oc-resume/env.txt:", "",
+      "for s in $(tmux list-panes -a); do echo \"== $s\"; done > tmp/oc-resume/env.txt 2>&1", "",
+      "❯ 1. Done", "     env.txt written.",
+      "  2. Error", "     The command failed.",
+      "", "Enter to select · ↑/↓ to navigate · Esc to cancel",
+    ]);
+    registerTerminal("p:agent-1", term);
+    reader(host);
+    const group = await screen.findByRole("group", { name: "Waiting for your answer" });
+    expect(group.querySelector(".terminal-reader-question-tabs")?.textContent).toBe("PATH");
+    expect(group.querySelector(".terminal-reader-question-ask")?.textContent).toBe(
+      "One more capture: please run this in a shell tab, then pick \"Done\". It writes the PATH tmux gave tmp/oc-resume/env.txt:\n\n"
+      + "for s in $(tmux list-panes -a); do echo \"== $s\"; done > tmp/oc-resume/env.txt 2>&1",
+    );
+    expect(group.querySelector(".terminal-reader-question-context")).toBeNull();
+    expect(group.textContent).not.toMatch(/☐|Checking how/);
   });
 
   describe("through the stored session's record of the call", () => {

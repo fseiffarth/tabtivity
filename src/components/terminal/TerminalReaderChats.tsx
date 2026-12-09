@@ -11,6 +11,7 @@ import {
   type ResumeChatResult,
   type StoredChat,
 } from "../../lib/agents/agentChats";
+import { chatHasWords } from "../../../shared/resumeCommand";
 import { useActivityStore } from "../../stores/activity";
 import { useAgentReaderStore } from "../../stores/agents/agentReader";
 import { useProjectsStore } from "../../stores/projects";
@@ -25,6 +26,8 @@ import { UntestedTag } from "../common/UntestedTag";
  * Reader's bar steps through the rest; Resume (Ctrl+Enter) takes the tab onto
  * it. The filter narrows the rows read so far; older chats come a page at a
  * time. Opens over the terminal's top as the prompt trail's drop-down does.
+ * The Chat composer's `/resume` opens it too, filtered by its words
+ * (`useReaderChatsStore.openMenu`).
  */
 
 /** When a chat was last written, on the app's 12/24-hour clock: the time
@@ -44,7 +47,8 @@ export function chatWhen(at: number, use24h: boolean, yesterday: string, now = n
   });
 }
 
-const RESUME_ERROR: Record<Exclude<ResumeChatResult, "resumed">, TranslationKey> = {
+/** Why a resume did not go, for the toast and the Chat composer's note. */
+export const RESUME_ERROR: Record<Exclude<ResumeChatResult, "resumed">, TranslationKey> = {
   not_found: "terminal.chats.resumeGone",
   tab_not_ready: "terminal.chats.resumeNotReady",
   remote_tab: "terminal.chats.resumeRemote",
@@ -89,6 +93,9 @@ export function TerminalReaderChats({ ptyId, scope, tab, cwd, onReturnFocus }: {
   tabRef.current = tab;
   /** The read a newer one replaced is dropped (reopened, or the tab moved). */
   const readSeq = useRef(0);
+  /** The filter an opening starts from: a composer's `/resume <words>`. */
+  const askedFilter = useRef("");
+  const ask = useReaderChatsStore((state) => state.menuAsks[ptyId]);
 
   const load = (offset: number) => {
     const seq = ++readSeq.current;
@@ -101,10 +108,32 @@ export function TerminalReaderChats({ ptyId, scope, tab, cwd, onReturnFocus }: {
     });
   };
 
+  // The composer's `/resume` opens the menu through the store (`openMenu`).
+  useEffect(() => useReaderChatsStore.getState().hostMenu(ptyId), [ptyId]);
+  const askSeq = ask?.seq;
+  /** The ask already answered: one made before this menu mounted is not. */
+  const seenAsk = useRef(askSeq);
+  useEffect(() => {
+    if (askSeq === undefined || askSeq === seenAsk.current) return;
+    seenAsk.current = askSeq;
+    const filter = useReaderChatsStore.getState().menuAsks[ptyId]?.filter ?? "";
+    if (open) {
+      setFilter(filter);
+      setSelected(0);
+      filterRef.current?.focus({ preventScroll: true });
+    } else {
+      askedFilter.current = filter;
+      setOpen(true);
+    }
+    // Only a new ask opens it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [askSeq]);
+
   // Each opening reads the folder afresh: a chat may have been written since.
   useEffect(() => {
     if (!open) return;
-    setFilter("");
+    setFilter(askedFilter.current);
+    askedFilter.current = "";
     setSelected(0);
     load(0);
     filterRef.current?.focus({ preventScroll: true });
@@ -125,10 +154,7 @@ export function TerminalReaderChats({ ptyId, scope, tab, cwd, onReturnFocus }: {
   const shown = useMemo(() => {
     const words = filter.trim().toLowerCase().split(/\s+/u).filter(Boolean);
     if (!chats || words.length === 0) return chats ?? [];
-    return chats.filter((chat) => {
-      const text = `${chat.title}\n${chat.last ?? ""}`.toLowerCase();
-      return words.every((word) => text.includes(word));
-    });
+    return chats.filter((chat) => chatHasWords(chat, words));
   }, [chats, filter]);
   const at = Math.min(selected, Math.max(0, shown.length - 1));
 

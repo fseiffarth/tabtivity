@@ -11,7 +11,7 @@ import { EMPTY_LAYER, addMark } from "../../../mobile-web/src/markup/layer";
 
 const store = vi.hoisted(() => ({
   loadLayer: vi.fn(),
-  saveLayer: vi.fn(async (..._args: unknown[]) => true),
+  saveLayer: vi.fn(async (..._args: unknown[]) => ({ status: "saved", stamp: 2 })),
   layerKeys: vi.fn(async (..._args: unknown[]) => [] as string[]),
 }));
 vi.mock("../../../mobile-web/src/markup/store", async (original) => ({
@@ -84,7 +84,7 @@ function showPicture() {
   fireEvent.load(image);
 }
 
-const submitButton = () => screen.getByRole("button", { name: "Submit" }) as HTMLButtonElement;
+const submitButton = () => screen.getByRole("button", { name: "Send to agent" }) as HTMLButtonElement;
 
 beforeEach(() => {
   localStorage.clear();
@@ -220,7 +220,7 @@ describe("MarkupView · the file's card", () => {
       newTab={{ projectId: "p1", show, linked: (file) => findFileTab("p1", file)?.tab === LINKED.id ? LINKED : undefined }} />);
     showPicture();
     expect(screen.getByText("Marks go to the Paper review tab.")).toBeTruthy();
-    expect(screen.queryByText(/Submit opens a new tab of your default agent/)).toBeNull();
+    expect(screen.queryByText(/Send to agent opens a new tab of your default agent/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open tab" }));
     expect(show).toHaveBeenCalledWith(LINKED, expect.objectContaining({ file: PICTURE }));
     await waitFor(() => expect(submitButton().disabled).toBe(false));
@@ -245,7 +245,7 @@ describe("Project screen · markup cards", () => {
 
     // A picture's card opens it straight in Mark up.
     fireEvent.click(open);
-    expect(await screen.findByRole("button", { name: "Submit" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Send to agent" })).toBeTruthy();
   });
 
   it("forgets a card on ✕ and leaves its marks alone", async () => {

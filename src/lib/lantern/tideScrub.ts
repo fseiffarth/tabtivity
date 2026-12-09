@@ -1,8 +1,8 @@
 /**
  * The Tide strip's scrub (`docs/lantern_ui_concept.md` §3.2, §5.6, plan B6):
  * a stepped slider over the events `tideEvents` returns. The marker rests at
- * Now (`null`); a step moves it event to event; it never re-lights a past
- * state, it only names the event under it and jumps there.
+ * Now (`null`); a step or a count chip moves it event to event; it never
+ * re-lights a past state, it only names the event under it and jumps there.
  *
  * Pure, no store or i18n import.
  */
@@ -36,12 +36,27 @@ export function tideStep(events: readonly Pick<TideEvent, "at">[], index: number
   return Math.min(events.length - 1, Math.max(0, index + delta));
 }
 
-/** The past and ahead counts for the strip's end chips ("While you were away
- *  · 7", "Tonight · 4"). */
+/** The past and ahead counts for the strip's end chips ("7 away", "4
+ *  ahead"). */
 export function tideCounts(events: readonly Pick<TideEvent, "past">[]): { past: number; ahead: number } {
   let past = 0;
   for (const event of events) if (event.past) past += 1;
   return { past, ahead: events.length - past };
+}
+
+/** Where a count chip sends the marker: the away chip to the newest past
+ *  event, the ahead chip to the first one ahead (`null` with nothing on that
+ *  side, so the marker stays at Now). */
+export function tideChipTarget(events: readonly Pick<TideEvent, "at">[], side: "past" | "ahead", now: number): number | null {
+  return tideStep(events, null, side === "past" ? -1 : 1, now);
+}
+
+/** Which edge of the floating Go pill sits on the marker, so a pill near
+ *  either end of the strip opens inward instead of running off the window. */
+export function tidePillAnchor(percent: number): "start" | "middle" | "end" {
+  if (percent < 12) return "start";
+  if (percent > 88) return "end";
+  return "middle";
 }
 
 /** Whole-hour ticks inside the window, as `{at, percent}`. */

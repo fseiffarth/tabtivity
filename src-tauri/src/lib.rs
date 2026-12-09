@@ -2647,6 +2647,8 @@ pub fn run() {
             commands::local_runtime::list_runtime_models,
             commands::local_runtime::load_runtime_model,
             commands::local_runtime::unload_runtime_model,
+            commands::model_speed::test_local_model_speed,
+            commands::model_speed::local_model_speeds,
             commands::local_runtime::local_runtime_process,
             commands::local_runtime::local_runtime_install_offer,
             commands::local_runtime::start_local_runtime,

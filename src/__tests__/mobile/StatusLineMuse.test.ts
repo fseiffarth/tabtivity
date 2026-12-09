@@ -64,6 +64,28 @@ describe("Muse footer", () => {
     expect(inputFrameStart(rows, LABEL)).toBe(7);
   });
 
+  it("reads the row under a queued input and 1.4.28's double-check detail", () => {
+    // Muse 1.4.28, echo provider, 120x40: a message queued behind a running
+    // turn, `esc to send now` on its row, and the right end of the footer
+    // saying what a queued message does.
+    const rows = lines(
+      "",
+      "  Muse Code 1.4.28",
+      "",
+      "❯ queued behind",
+      "◆ echo: queued behind",
+      "◇ Double checking (9s · esc to interrupt)",
+      "└ Checking that the task is finished · send a message to skip",
+      "◆ Queued input · ↑ to edit · esc to send now",
+      "└ !echo hi",
+      "",
+      "❯",
+      "  echo · ~/work · Auto-review                                                                  steering the running turn",
+    );
+    expect(sessionStatus(rows, LABEL)).toEqual({ model: "echo", path: "~/work", mode: "auto-review" });
+    expect(inputFrameStart(rows, LABEL)).toBe(9);
+  });
+
   it("leaves out what the session does not draw", () => {
     const rows = lines("  Muse Code 1.3.0", "", "❯", "  echo · ~/work");
     expect(sessionStatus(rows, LABEL)).toEqual({ model: "echo", path: "~/work" });

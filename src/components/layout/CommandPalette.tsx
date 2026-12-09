@@ -53,6 +53,7 @@ import { useUiStyle } from "../../hooks/useUiStyle";
 import { BEAM_PREFIX, beamInput, beamScopes, parseBeam, type BeamScope } from "../../lib/lantern/beam";
 import { lanternLook } from "../../lib/lantern/look";
 import { LanternLamp } from "../lantern/LanternLamp";
+import { TabLampGlyph } from "../lantern/TabLampGlyph";
 import { askAssistant, assistantChat } from "../lantern/beamAsk";
 import { isLampTab, lanternCliOfTab, tabLanternState } from "../lantern/tabLantern";
 
@@ -622,7 +623,7 @@ function beamLamp(scope: string, tab: TabEntry): ReactNode {
   const activity = useActivityStore.getState();
   const ptyId = `${scope}:${tab.key}`;
   const state = tabLanternState(ptyId, tab.kind, !!activity.busyByTab[ptyId], activity.attentionByTab[ptyId], activity.lastDoneByTab[ptyId]);
-  return <LanternLamp look={lanternLook(state, lanternCliOfTab(tab))} size={20} label={tab.label} className="ln-beam-lamp" />;
+  return <LanternLamp look={lanternLook(state, lanternCliOfTab(tab))} size={20} glyph={<TabLampGlyph kind={tab.kind} />} label={tab.label} className="ln-beam-lamp" />;
 }
 
 function tabRow(scope: string, tab: TabEntry, scopeName: string | null, query: string, run: Row["run"], lantern = false): Row {

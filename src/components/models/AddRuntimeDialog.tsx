@@ -1,15 +1,19 @@
-import { useRef, useState } from "react";
-import type { LocalRuntimeInfo, LocalRuntimeKind, LocalRuntimeProbe } from "../../types";
+import { useEffect, useRef, useState } from "react";
+import type { LocalRuntimeInfo, LocalRuntimeKind, LocalRuntimeProbe, RuntimeAnswer, RuntimeInstallOffer } from "../../types";
 import { useT } from "../../lib/i18n";
 import {
+  INSTALLABLE_KINDS,
   RUNTIME_KINDS,
   SUGGESTED_ADDRESS,
   errorKey,
+  installAddress,
   kindLabelKey,
   knownOf,
+  localRuntimeInstallOffer,
   probeLocalRuntimeUrl,
   runtimeErrorCode,
   runtimeErrorDetail,
+  whyKey,
 } from "../../lib/agents/localRuntimes";
 import { useLocalRuntimesStore } from "../../stores/localRuntimes";
 import { Dropdown } from "../common/Dropdown";
@@ -21,7 +25,9 @@ import { UntestedTag } from "../common/UntestedTag";
  * then Add. The address field is pre-filled with the kind's documented default
  * only while the user has not typed one (plan decision 10): a suggestion, never
  * a rule — the user's value wins and survives a change of kind. Add does not
- * dial; Probe is a separate, optional step.
+ * dial; Probe is a separate, optional step. **Install & add** (a kind the backend
+ * offers an install for here) saves it the same way and asks its tab to run the
+ * sandboxed install (`useRuntimeProcess`), an empty address taking `installAddress`.
  */
 export function AddRuntimeDialog({
   onClose,
@@ -32,6 +38,7 @@ export function AddRuntimeDialog({
 }) {
   const t = useT();
   const add = useLocalRuntimesStore((s) => s.add);
+  const requestInstall = useLocalRuntimesStore((s) => s.requestInstall);
   const [kind, setKind] = useState<LocalRuntimeKind>("lmstudio");
   const [address, setAddress] = useState(SUGGESTED_ADDRESS.lmstudio ?? "");
   const edited = useRef(false);
@@ -40,6 +47,21 @@ export function AddRuntimeDialog({
   const [probe, setProbe] = useState<{ ok: LocalRuntimeProbe } | { error: string } | null>(null);
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
+  const [offer, setOffer] = useState<RuntimeAnswer<RuntimeInstallOffer> | null>(null);
+  const installable = INSTALLABLE_KINDS.includes(kind);
+
+  // The install offer of the picked kind: no network, only what the backend can do here.
+  useEffect(() => {
+    setOffer(null);
+    if (!installable) return;
+    let alive = true;
+    localRuntimeInstallOffer(kind)
+      .then((answer) => alive && setOffer(answer))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [kind, installable]);
 
   const wording = (err: unknown) => {
     const key = errorKey(err);
@@ -66,11 +88,13 @@ export function AddRuntimeDialog({
     }
   };
 
-  const doAdd = async () => {
+  const doAdd = async (install = false) => {
     setAdding(true);
     setAddError(null);
     try {
-      const info = await add({ kind, baseUrl: address.trim(), label: name.trim() || null });
+      const baseUrl = address.trim() || (install ? installAddress(kind) : "");
+      const info = await add({ kind, baseUrl, label: name.trim() || null });
+      if (install) requestInstall(info.id);
       onAdded(info);
     } catch (err) {
       setAddError(wording(err));
@@ -92,6 +116,15 @@ export function AddRuntimeDialog({
   })();
   const busy = probing || adding;
   const canSubmit = address.trim() !== "" && !busy;
+  const kindName = t(kindLabelKey(kind)!);
+  const installTitle =
+    offer?.state === "known"
+      ? offer.value.version
+        ? t("localRuntime.install.title", { kind: kindName, version: offer.value.version })
+        : t("localRuntime.install.titleUnpinned", { kind: kindName })
+      : offer?.state === "unsupported"
+        ? (whyKey(offer.value) ? t(whyKey(offer.value)!) : offer.value)
+        : undefined;
 
   return (
     <DialogShell frame="project-dialog" scroll title={t("localRuntime.add.title")} onDismiss={onClose}>
@@ -168,6 +201,17 @@ export function AddRuntimeDialog({
         <button type="button" disabled={!canSubmit} onClick={() => void doProbe()}>
           {probing ? t("localRuntime.add.probing") : t("localRuntime.add.probe")}
         </button>
+        {installable && (
+          <button
+            type="button"
+            disabled={busy || offer?.state !== "known"}
+            title={installTitle}
+            onClick={() => void doAdd(true)}
+          >
+            {t("localRuntime.add.installAndAdd")}
+          </button>
+        )}
+        {installable && <UntestedTag id="localRuntime.addInstall" />}
         <button type="button" className="btn-primary" disabled={!canSubmit} onClick={() => void doAdd()}>
           {t("common.add")}
         </button>

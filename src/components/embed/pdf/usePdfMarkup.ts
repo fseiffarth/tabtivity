@@ -87,14 +87,18 @@ import {
   clearAll as clearLayerAll,
   clearPage as clearLayerPage,
   clearSent as clearLayerSent,
+  clipMarks,
   commit,
   cleanNote,
+  describeStep,
   forgetRoundInHistory,
   hasSent,
   isEmpty,
   markedPages,
-  markSent,
+  markSentSnapshot,
   mintRound,
+  moveMarks,
+  pasteMarks,
   redo as redoHistory,
   removeMarks,
   replaceMark,
@@ -104,10 +108,13 @@ import {
   tickedMarks,
   tickGroups,
   undo as undoHistory,
+  selectionBox,
   type History,
   type Layer,
   type Mark,
+  type MarkClip,
   type MarkColor,
+  type StepInfo,
   copyMarks,
   type TextMark,
   type TickedMark,
@@ -117,6 +124,7 @@ import type { TextRun } from "../../../../mobile-web/src/markup/findText";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { markupPagePicture } from "./markupPage";
 import { pageTextItemBoxes } from "./pageText";
+import { stepNoteSize } from "./markupEdit";
 import { tickBadgesByPage, tickCaption, type TickCaption } from "./PdfMarkupTicks";
 import {
   afterErase,
@@ -146,19 +154,29 @@ import {
   type PenTool,
   type ProofPick,
 } from "../../../../mobile-web/src/markup/pen";
-import { fingerprintChanged, layerKey, loadLayer, saveLayer, type Fingerprint } from "../../../../mobile-web/src/markup/store";
+import { fingerprintChanged, layerKey, loadLayer, saveLayer, stampOf, type Fingerprint, type SaveStamp, type StoredLayer } from "../../../../mobile-web/src/markup/store";
+import { markupMessageRoom, withMarkupMessage } from "../../../../mobile-web/src/markupInstruction";
 import { composedPng, layerPng } from "../../../../mobile-web/src/markup/rasterize";
 import {
   canApply,
   canUndo,
+  canUndoPast,
   followRound,
   holdsUndo,
   nextCheck,
+  pastHoldsUndo,
+  pastRoundState,
+  stackRound,
   startRound,
   stepRound,
   undoFailureNote,
+  undoLogIds,
   undoneRound,
+  undonePast,
+  type PastRound,
+  type PastRoundState,
   type Round,
+  type RoundUndo,
 } from "../../../../mobile-web/src/markup/submitState";
 
 /** When a tab's dialog is read a second time after its wait began. */
@@ -173,14 +191,20 @@ export type MarkupTool = PenTool;
 /** How long `E` must be held before it is the quick eraser rather than a tap
  * that arms the eraser. */
 const QUICK_ERASE_MS = 250;
+/** How far a duplicate or a repeated paste lands from the marks it copies,
+ *  page units. */
+const DUPLICATE_OFFSET = 12;
 
-/** A note being typed: where it goes, and which existing note it replaces. */
+/** A note being typed: where it goes, and which existing note it replaces —
+ *  by the mark object, not its position, which an edit elsewhere may shift
+ *  (`saveNote` finds it again). */
 export type NoteDraft = {
   n: number;
   /** The page's size, in the units the note is placed in. */
   pageSize: [number, number];
   at: [number, number];
-  index: number | null;
+  /** The note being edited, or null for a new one. */
+  mark: TextMark | null;
   text: string;
   color: MarkColor;
   size: number;
@@ -260,6 +284,21 @@ export type MarkupQuestions = {
 };
 export type QuestionFocus = { askId: string; index: number; on: "card" | "page"; nonce: number };
 
+/** One earlier round of the rounds list (`PastRound`) as the panel shows it. */
+export type MarkupPastRound = {
+  /** The round's number: the live round's is `layer.sent.rounds`. */
+  n: number;
+  row: PastRound;
+  /** Its marks, from the log; null when the log no longer holds the round. */
+  marks: number | null;
+  state: PastRoundState;
+  /** The row has an Undo to offer, and whether it may be pressed now. */
+  hasUndo: boolean;
+  canUndo: boolean;
+  /** The round whose Undo must go first, while this one's may not be pressed. */
+  undoFirst: number | null;
+};
+
 /** The Undo of an `apply` round (`docs/done/pdf_markup_direct_apply_plan.md`):
  *  offered on the pill once the round is done; `ask` reads what it would put
  *  back for the confirm dialog (`preview`), `confirm` runs it and answers
@@ -269,7 +308,14 @@ export type MarkupRoundUndo = {
   offered: boolean;
   busy: boolean;
   preview: PdfMarkupUndoChanges | null;
+  /** The live round's Undo; `askPast(i)` is that of the i-th earlier round. */
   ask: () => Promise<void>;
+  askPast: (index: number) => Promise<void>;
+  /** The numbers of the earlier rounds the live round's Undo also puts back
+   *  (it carries them: they were still under way when it was sent). */
+  alsoRounds: number[];
+  /** The same for the Undo the open confirm is about. */
+  previewAlso: number[];
   confirm: () => Promise<boolean>;
   cancel: () => void;
   note: { text: string; alert: boolean } | null;
@@ -315,8 +361,18 @@ export type MarkupEdit = {
   openNote: (draft: NoteDraft) => void;
   editNote: (text: string) => void;
   editNoteColor: (color: MarkColor) => void;
+  /** The note being typed one step smaller (`-1`) or larger (`1`). */
+  sizeNote: (delta: -1 | 1) => void;
+  /** Keeps the note (its text; `null` deletes it) and leaves it selected. */
   saveNote: (text: string | null) => void;
   cancelNote: () => void;
+  /** Opens the one selected note for editing (Enter); whether there was one. */
+  editSelected: () => boolean;
+  /** A pointer gesture is under way on a page (down: `true`, up: `false`):
+   *  undo, redo and Clear wait for it. */
+  holding: (on: boolean) => void;
+  /** A page layer's size in its own units, for the keys that paste onto it. */
+  pageSize: (n: number, size: [number, number]) => void;
   /** Page `n`'s text runs for the text-mark tool: `undefined` until read
    *  (`wantText` asks), `null` when they could not be, `[]` on a page with
    *  no text. */
@@ -326,8 +382,9 @@ export type MarkupEdit = {
   selection: MarkSelection | null;
   select: (n: number, indices: readonly number[]) => void;
   clearSelection: () => void;
-  /** Commits a change to the selected marks (a move) and keeps them selected. */
-  commitSelection: (next: Layer) => void;
+  /** Commits a change to the selected marks (a move) and keeps them selected;
+   *  with `merge`, a run of changes with that key is one undo step. */
+  commitSelection: (next: Layer, merge?: string) => void;
   /** The selection bar's actions (`PdfMarkupLayer`). */
   restyleSelection: (change: { color?: MarkColor; style?: PenStyle }) => void;
   deleteSelection: () => void;
@@ -382,6 +439,7 @@ export function usePdfMarkup({
   isPicture?: boolean;
 }) {
   const t = useT();
+  const settingsNow = useSettingsStore((s) => s.settings);
   const key = useMemo(() => (projectId ? layerKey(projectId, { files: path }) : null), [projectId, path]);
 
   const [history, setHistory] = useState<History>(() => startHistory());
@@ -402,6 +460,15 @@ export function usePdfMarkup({
   const [limitHit, setLimitHit] = useState(false);
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  /** A message for the agent, typed beside the main button: it rides the next
+   *  Submit's instruction (`withMarkupMessage`) and is cleared once a round
+   *  has gone out. */
+  const [message, setMessage] = useState("");
+  const messageRef = useRef(message);
+  messageRef.current = message;
+  /** An undo, redo or list jump moved the reader's attention to a page: the
+   *  viewer scrolls there when it is off screen (`nonce` repeats it). */
+  const [reveal, setReveal] = useState<{ page: number; nonce: number } | null>(null);
   const [round, setRound] = useState<Round | null>(null);
   const [roundTick, setRoundTick] = useState(0);
   /** The tab the round's last prompt went to. The picker may move on while the
@@ -441,7 +508,12 @@ export function usePdfMarkup({
   /** The preview carries the undo id it was read for, and the Submit's round
    *  id in the log (`logId`): a new Submit meanwhile replaces the round, never
    *  what the dialog's Undo runs or forgets. */
-  const [undoPreview, setUndoPreview] = useState<{ id: string; logId: string; changes: PdfMarkupUndoChanges } | null>(null);
+  const [undoPreview, setUndoPreview] = useState<{ id: string; logIds: string[]; also: number[]; changes: PdfMarkupUndoChanges } | null>(null);
+  /** The earlier rounds sent on this file while the view is open, newest
+   *  first (`stackRound`): in memory, like `round`, each with its own Undo. */
+  const [past, setPast] = useState<PastRound[]>([]);
+  const pastRef = useRef(past);
+  pastRef.current = past;
   const [undoBusy, setUndoBusy] = useState(false);
   /** Set at once on a click, before the render that disables the button — a
    *  double click sends one request. */
@@ -455,6 +527,17 @@ export function usePdfMarkup({
    *  retried until the next change). A `history.present` that is this very
    *  object has nothing to write. */
   const persisted = useRef<Layer | null>(null);
+  /** The `saved` stamp of the record this window last saw for `key`
+   *  (`saveLayer`'s check): a refused save means another window wrote since.
+   *  `seen` undefined: the load failed, nothing is written. */
+  const stamp = useRef<{ key: string; seen: SaveStamp | undefined } | null>(null);
+  /** The newest layer waiting for its write, and whether a write is running —
+   *  one at a time, so each save is checked against the stamp the one before
+   *  it left. */
+  const queued = useRef<{ key: string; layer: Layer; at: Fingerprint; past: Layer[] } | null>(null);
+  const writing = useRef(false);
+  const tRef = useRef(t);
+  tRef.current = t;
   /** A Reload is under way from the file read as `from` (`beforeReload`): the
    *  record waits for the new fingerprint — a different *object*, even one
    *  equal in value, since a Reload of an unchanged file must still end — and
@@ -495,6 +578,7 @@ export function usePdfMarkup({
       setScratchLayer(null);
       setNote(null);
       setRound(null);
+      setPast([]);
       setRoundTargetId(null);
       setChanged(false);
       // The undo steps the record kept come back too (redo never does).
@@ -503,10 +587,15 @@ export function usePdfMarkup({
       // not saved straight back: that would stamp the file's current
       // fingerprint on marks drawn against an older one.
       persisted.current = first.present;
+      // The stamp of the record as read: every save is checked against it, and
+      // a load that came back unavailable has none — saving stays off.
+      stamp.current = { key, seen: stampOf(stored) };
+      queued.current = null;
       setHistory(first);
       if (stored === "unavailable") {
         setStorage("unsaved");
         setStoredFingerprint(null);
+        setFailure(tRef.current("pdfMarkup.loadFailed"));
       } else {
         setStorage("saved");
         setStoredFingerprint(stored ? stored.fingerprint : null);
@@ -527,6 +616,49 @@ export function usePdfMarkup({
     }
   }, [loaded, storedFingerprint, fingerprint, history.present]);
 
+  /** Another window saved this file's layer after the one this window saw:
+   *  its record is shown instead of overwritten, and the reader is told once. */
+  const adoptNewer = useCallback((forKey: string, stored: StoredLayer) => {
+    queued.current = null;
+    stamp.current = { key: forKey, seen: stored.saved };
+    persisted.current = stored.layer;
+    setScratchLayer(null);
+    setNote(null);
+    setSelected(null);
+    setCommentDraft(null);
+    setHistory(startHistory(stored.layer, stored.past));
+    setStoredFingerprint(stored.fingerprint);
+    setStorage("saved");
+    setFailure(tRef.current("pdfMarkup.reloadedNewer"));
+  }, []);
+  /** Writes the queued layers, one at a time, each checked against the stamp
+   *  of the write before it (`saveLayer` with `seen`). */
+  const drainSaves = useCallback(async () => {
+    if (writing.current) return;
+    writing.current = true;
+    try {
+      for (let job = queued.current; job; job = queued.current) {
+        queued.current = null;
+        const held = stamp.current;
+        if (!held || held.key !== job.key || held.seen === undefined) {
+          setStorage("unsaved");
+          continue;
+        }
+        const result = await saveLayer(job.key, job.layer, job.at, undefined, job.past, held.seen);
+        // Another file's layer by now: nothing here is about it.
+        if (stamp.current?.key !== job.key) continue;
+        if (result.status === "saved") {
+          stamp.current = { key: job.key, seen: result.stamp };
+          setStorage("saved");
+          setStoredFingerprint(job.at);
+        } else if (result.status === "newer") adoptNewer(job.key, result.stored);
+        else setStorage("unsaved");
+      }
+    } finally {
+      writing.current = false;
+    }
+  }, [adoptNewer]);
+
   // ── Saved as each change lands, with the file it was drawn on ────────────
   // After the stale check above, which must run first: in the very commit that
   // delivers a Reload's new fingerprint it is still muted by `restamp`, which
@@ -542,13 +674,9 @@ export function usePdfMarkup({
       setChanged(false);
     }
     if (!arrived && history.present === persisted.current) return;
-    const layer = history.present;
-    const at = fingerprint;
-    persisted.current = layer;
-    void saveLayer(key, layer, at, undefined, history.past).then((ok) => {
-      setStorage(ok ? "saved" : "unsaved");
-      if (ok) setStoredFingerprint(at);
-    });
+    persisted.current = history.present;
+    queued.current = { key, layer: history.present, at: fingerprint, past: history.past };
+    void drainSaves();
     // `history.past` moves with `present`: no dependency of its own.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [history.present, fingerprint, loaded, key]);
@@ -776,7 +904,8 @@ export function usePdfMarkup({
       }
       setListed((now) => (now ? { ...now, asks: now.asks.filter((entry) => entry.id !== ask.id) } : now));
       setQuestionFocus(null);
-      beginRound(target, startRound(queued, Date.now(), roundRef.current?.applied ?? false, roundRef.current?.undo));
+      // The same round goes on: its undo and its log id stay with it.
+      beginRound(target, startRound(queued, Date.now(), roundRef.current?.applied ?? false, roundRef.current?.undo, roundRef.current?.logId));
       setAnswering(null);
       return true;
     },
@@ -863,11 +992,12 @@ export function usePdfMarkup({
 
   // ── The select tool's marks: they stand only on the layer they were picked
   // on — an undo, an erase or a Submit renumbers the marks and drops them.
+  // The note tool selects too: a click on a note picks it, a drag moves it.
   const [selected, setSelected] = useState<{ n: number; indices: readonly number[]; layer: Layer } | null>(null);
   const [commentDraft, setCommentDraft] = useState<CommentDraft | null>(null);
   const selection = useMemo<MarkSelection | null>(
     () =>
-      selected && tool === "select" && selected.layer === history.present && selected.indices.length
+      selected && (tool === "select" || tool === "text") && selected.layer === history.present && selected.indices.length
         ? { n: selected.n, indices: selected.indices }
         : null,
     [selected, tool, history.present],
@@ -882,9 +1012,9 @@ export function usePdfMarkup({
     setCommentDraft(null);
     setSelected(null);
   }, []);
-  const commitSelection = useCallback((next: Layer) => {
+  const commitSelection = useCallback((next: Layer, merge?: string) => {
     setScratchLayer(null);
-    setHistory((now) => commit(now, next));
+    setHistory((now) => commit(now, next, merge));
     setSelected((was) => (was ? { ...was, layer: next } : was));
   }, []);
   /** The selection recoloured or restyled — one undo step, still selected. */
@@ -893,7 +1023,8 @@ export function usePdfMarkup({
       const chosen = selectionRef.current;
       if (!chosen) return;
       const next = restyleMarks(historyRef.current.present, chosen.n, chosen.indices, change);
-      if (next !== historyRef.current.present) commitSelection(next);
+      // Colour taps on one selection are one step.
+      if (next !== historyRef.current.present) commitSelection(next, `restyle:${chosen.n}:${chosen.indices.join(",")}`);
     },
     [commitSelection],
   );
@@ -941,7 +1072,8 @@ export function usePdfMarkup({
     },
     [commentDraft, commitSelection],
   );
-  /** `text` null deletes the note being edited. */
+  /** `text` null deletes the note being edited. The note stays selected, so
+   *  the next key or drag is about it. */
   const saveNote = useCallback(
     (text: string | null) => {
       const draft = note;
@@ -952,19 +1084,219 @@ export function usePdfMarkup({
       const mark: TextMark | null = clean
         ? { kind: "text", color: draft.color, at: draft.at, size: draft.size, text: clean }
         : null;
-      if (draft.index === null) {
-        if (mark) add(draft.n, draft.pageSize, mark);
+      const present = historyRef.current.present;
+      // The draft holds the note's object, not its place: an edit elsewhere
+      // may have moved it up the page's list. Gone: the text is kept as a new one.
+      const index = draft.mark ? (present.pages[draft.n]?.marks.indexOf(draft.mark) ?? -1) : -1;
+      if (index < 0) {
+        if (!mark) return;
+        if (!canAdd(present, draft.n, mark)) {
+          setLimitHit(true);
+          return;
+        }
+        setLimitHit(false);
+        const next = addMark(present, draft.n, draft.pageSize, mark);
+        setHistory((now) => commit(now, next));
+        setSelected({ n: draft.n, indices: [next.pages[draft.n].marks.length - 1], layer: next });
         return;
       }
-      if (mark && !canReplace(historyRef.current.present, draft.n, draft.index, mark)) {
+      if (mark && !canReplace(present, draft.n, index, mark)) {
         setLimitHit(true);
         return;
       }
-      const index = draft.index;
-      setHistory((now) => commit(now, replaceMark(now.present, draft.n, index, mark)));
+      const next = replaceMark(present, draft.n, index, mark);
+      setHistory((now) => commit(now, next));
+      setSelected(mark ? { n: draft.n, indices: [index], layer: next } : null);
     },
-    [note, add],
+    [note],
   );
+  /** A note opened for typing: nothing else is selected meanwhile. */
+  const openNote = useCallback((draft: NoteDraft) => {
+    setCommentDraft(null);
+    setSelected(null);
+    setNote(draft);
+  }, []);
+  /** Enter on one selected note: it opens for editing. */
+  const editSelected = useCallback(() => {
+    const chosen = selectionRef.current;
+    if (!chosen || chosen.indices.length !== 1) return false;
+    const page = historyRef.current.present.pages[chosen.n];
+    const mark = page?.marks[chosen.indices[0]];
+    if (!page || mark?.kind !== "text") return false;
+    openNote({ n: chosen.n, pageSize: page.size, at: mark.at, mark, text: mark.text, color: mark.color, size: mark.size });
+    return true;
+  }, [openNote]);
+
+  // ── Stepping: undo, redo and Clear wait while a Submit is out, a note or a
+  // comment is open, or a gesture or its scratch layer is under way — a step
+  // taken then would renumber the marks under the pointer or the editor.
+  const stepBlocked = sending || note !== null || commentDraft !== null || scratchLayer !== null;
+  const stepRef = useRef(stepBlocked);
+  stepRef.current = stepBlocked;
+  /** A pointer gesture is in flight (`MarkupEdit.holding`). */
+  const holdRef = useRef(false);
+  const holding = useCallback((on: boolean) => {
+    holdRef.current = on;
+  }, []);
+  const canStepNow = () => !stepRef.current && !holdRef.current;
+  const toolNow = useRef(tool);
+  toolNow.current = tool;
+  /** What an undo or redo hands the reader back: the page it touched is
+   *  shown, and — with the select or note tool armed — the marks it brought
+   *  back are selected. */
+  const settle = (from: Layer, to: Layer) => {
+    const step = describeStep(from, to);
+    const page = step?.pages[0];
+    if (page !== undefined) setReveal((was) => ({ page, nonce: (was?.nonce ?? 0) + 1 }));
+    return step;
+  };
+  const reselect = (to: Layer, brought: readonly { page: number; index: number }[]) => {
+    const first = brought[0];
+    if (!first || (toolNow.current !== "select" && toolNow.current !== "text")) {
+      setSelected(null);
+      return;
+    }
+    setSelected({ n: first.page, indices: brought.filter((entry) => entry.page === first.page).map((entry) => entry.index), layer: to });
+  };
+  const undo = () => {
+    const now = historyRef.current;
+    const previous = now.past[now.past.length - 1];
+    if (!previous || !canStepNow()) return;
+    // The page of the step taken back, and the marks it brought back.
+    settle(previous, now.present);
+    const brought = describeStep(now.present, previous)?.added ?? [];
+    setHistory(undoHistory);
+    reselect(previous, brought);
+  };
+  const redo = () => {
+    const now = historyRef.current;
+    const next = now.future[0];
+    if (!next || !canStepNow()) return;
+    const step = settle(now.present, next);
+    setHistory(redoHistory);
+    reselect(next, step?.added ?? []);
+  };
+  /** The step Undo would take back, and the one Redo would bring, in the
+   *  words of `describeStep` (the dock's titles, the strip's line). */
+  const undoStep = useMemo<StepInfo | null>(() => {
+    const previous = history.past[history.past.length - 1];
+    return previous ? describeStep(previous, history.present) : null;
+  }, [history.past, history.present]);
+  const redoStep = useMemo<StepInfo | null>(() => {
+    const next = history.future[0];
+    return next ? describeStep(history.present, next) : null;
+  }, [history.future, history.present]);
+
+  // ── The keys that act on the selection ───────────────────────────────────
+  /** Marks cut or copied (Ctrl+C), for Ctrl+V. */
+  const clip = useRef<{ clip: MarkClip; from: number; pasted: number } | null>(null);
+  /** Pages' sizes as their layers report them, for a paste onto a page that
+   *  holds no mark yet. */
+  const pageSizes = useRef<Record<number, [number, number]>>({});
+  const pageSize = useCallback((n: number, size: [number, number]) => {
+    pageSizes.current[n] = size;
+  }, []);
+  /** Arrow keys: the selection moves by `(dx, dy)` page units; a run of them
+   *  is one undo step (`commit`'s merge key). Whether there was a selection. */
+  const nudge = useCallback((dx: number, dy: number) => {
+    const chosen = selectionRef.current;
+    if (!chosen) return false;
+    if (!canStepNow()) return true;
+    const present = historyRef.current.present;
+    const next = moveMarks(present, chosen.n, chosen.indices, dx, dy);
+    if (next !== present) commitSelection(next, `nudge:${chosen.n}:${chosen.indices.join(",")}`);
+    return true;
+  }, [commitSelection]);
+  /** Selects what page `n` holds unsent, arming the select tool if another is. */
+  const selectPage = useCallback((n: number) => {
+    const marks = historyRef.current.present.pages[n]?.marks;
+    if (!marks?.length) return false;
+    if (toolRef.current !== "select" && toolRef.current !== "text") setPen((was) => armDock(was, "select"));
+    setCommentDraft(null);
+    setSelected({ n, indices: marks.map((_, i) => i), layer: historyRef.current.present });
+    return true;
+  }, []);
+  /** Ctrl+D: a copy a little down and right, selected. */
+  const duplicate = useCallback(() => {
+    if (!selectionRef.current || !canStepNow()) return false;
+    copySelection(DUPLICATE_OFFSET);
+    return true;
+  }, [copySelection]);
+  /** Ctrl+C: the selection kept for a paste. */
+  const copyToClip = useCallback(() => {
+    const chosen = selectionRef.current;
+    if (!chosen) return false;
+    const copied = clipMarks(historyRef.current.present, chosen.n, chosen.indices);
+    if (!copied) return false;
+    clip.current = { clip: copied, from: chosen.n, pasted: 0 };
+    return true;
+  }, []);
+  /** Ctrl+V: the kept marks land on page `n`; on the page they came from, a
+   *  step down and right of them each time. Selected after. */
+  const paste = useCallback((n: number) => {
+    const held = clip.current;
+    if (!held || !canStepNow()) return false;
+    const present = historyRef.current.present;
+    const size = present.pages[n]?.size ?? pageSizes.current[n] ?? held.clip.size;
+    let at: [number, number] | undefined;
+    if (held.from === n) {
+      const own = selectionBox({ size: held.clip.size, marks: held.clip.marks }, held.clip.marks.map((_, i) => i));
+      if (own) {
+        held.pasted += 1;
+        at = [own[0] + held.pasted * DUPLICATE_OFFSET, own[1] + held.pasted * DUPLICATE_OFFSET];
+      }
+    }
+    const pasted = pasteMarks(present, n, size, held.clip, at);
+    if (!pasted) {
+      setLimitHit(true);
+      return true;
+    }
+    setLimitHit(false);
+    if (toolRef.current !== "select" && toolRef.current !== "text") setPen((was) => armDock(was, "select"));
+    setCommentDraft(null);
+    setScratchLayer(null);
+    setHistory((now) => commit(now, pasted.layer));
+    setSelected({ n, indices: pasted.indices, layer: pasted.layer });
+    return true;
+  }, []);
+  /** `,` and `.`: the previous or next mark of page `n` (of the selection's
+   *  page, with one) is selected, round the page's marks. */
+  const stepMark = useCallback((n: number, direction: -1 | 1) => {
+    const chosen = selectionRef.current;
+    const page = chosen ? chosen.n : n;
+    const marks = historyRef.current.present.pages[page]?.marks;
+    if (!marks?.length) return false;
+    const at = chosen ? (direction > 0 ? Math.max(...chosen.indices) : Math.min(...chosen.indices)) : direction > 0 ? -1 : marks.length;
+    const next = (at + direction + marks.length) % marks.length;
+    if (toolRef.current !== "select" && toolRef.current !== "text") setPen((was) => armDock(was, "select"));
+    setCommentDraft(null);
+    setSelected({ n: page, indices: [next], layer: historyRef.current.present });
+    setReveal((was) => ({ page, nonce: (was?.nonce ?? 0) + 1 }));
+    return true;
+  }, []);
+
+  // ── The marks list's actions (`PdfMarkupList`)
+  /** A listed unsent mark picked: selected (the select tool armed), its page shown. */
+  const selectMark = useCallback((page: number, index: number) => {
+    if (!historyRef.current.present.pages[page]?.marks[index]) return;
+    if (toolRef.current !== "select" && toolRef.current !== "text") setPen((was) => armDock(was, "select"));
+    setCommentDraft(null);
+    setSelected({ n: page, indices: [index], layer: historyRef.current.present });
+    setReveal((was) => ({ page, nonce: (was?.nonce ?? 0) + 1 }));
+  }, []);
+  /** A listed mark's page shown (a sent mark is never selected). */
+  const showMark = useCallback((page: number) => {
+    setReveal((was) => ({ page, nonce: (was?.nonce ?? 0) + 1 }));
+  }, []);
+  /** A listed mark removed — one undo step; a sent mark goes as an approval does. */
+  const removeMark = useCallback((page: number, index: number, sent: boolean) => {
+    if (!canStepNow()) return;
+    setSelected(null);
+    setCommentDraft(null);
+    setHistory((now) =>
+      commit(now, sent ? approveMarks(now.present, [{ page, index }]) : removeMarks(now.present, page, [index])),
+    );
+  }, []);
 
   /** The quick eraser (`eraserKeyDown`): `E` held past `QUICK_ERASE_MS`
    *  erases until it is let go, then the tool before it is back. */
@@ -995,11 +1327,15 @@ export function usePdfMarkup({
     commit: commitLayer,
     erased,
     addAll,
-    openNote: setNote,
+    openNote,
     editNote: (text) => setNote((draft) => (draft ? { ...draft, text } : draft)),
     editNoteColor: (next) => setNote((draft) => (draft ? { ...draft, color: next } : draft)),
+    sizeNote: (delta) => setNote((draft) => (draft ? { ...draft, size: stepNoteSize(draft.size, delta) } : draft)),
     saveNote,
     cancelNote: () => setNote(null),
+    editSelected,
+    holding,
+    pageSize,
     text: runsOf,
     wantText,
     selection,
@@ -1065,18 +1401,45 @@ export function usePdfMarkup({
       setPen((was) => ({ ...was, tool: "eraser" }));
     }, QUICK_ERASE_MS);
   }, []);
+  /** E let go: a short press was a tap of the eraser slot, a long one ends
+   *  the quick eraser. Whether a press of it was going on. */
   const eraserKeyUp = useCallback(() => {
     const held = quick.current;
     if (held.timer !== null) {
       window.clearTimeout(held.timer);
       held.timer = null;
       pressDock("eraser");
-      return;
+      return true;
     }
     const from = held.from;
     held.from = null;
     if (from) setPen((was) => (was.tool === "eraser" ? { ...was, tool: from } : was));
+    return from !== null;
   }, [pressDock]);
+  /** The hold is over without E's key-up (the window or the viewer lost
+   *  focus, the tab hid): the tool before the eraser is back, nothing tapped. */
+  const endHold = useCallback(() => {
+    const held = quick.current;
+    if (held.timer !== null) {
+      window.clearTimeout(held.timer);
+      held.timer = null;
+    }
+    const from = held.from;
+    held.from = null;
+    if (from) setPen((was) => (was.tool === "eraser" ? { ...was, tool: from } : was));
+  }, []);
+  useEffect(() => {
+    if (!active) return;
+    const onHide = () => {
+      if (document.visibilityState === "hidden") endHold();
+    };
+    window.addEventListener("blur", endHold);
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      window.removeEventListener("blur", endHold);
+      document.removeEventListener("visibilitychange", onHide);
+    };
+  }, [active, endHold]);
   useEffect(() => () => {
     if (quick.current.timer !== null) window.clearTimeout(quick.current.timer);
   }, []);
@@ -1088,10 +1451,21 @@ export function usePdfMarkup({
     if (held.timer !== null) window.clearTimeout(held.timer);
     held.timer = null;
     held.from = null;
+    holdRef.current = false;
   }, [active]);
   /** The agent panel (`PdfMarkupAgentPanel`): opened from the send header's
    *  badge only, never by itself. */
-  const [panel, setPanel] = useState(false);
+  const [panel, setPanelOpen] = useState(false);
+  /** The marks list (`PdfMarkupList`), in the agent panel's place: one at a time. */
+  const [list, setListOpen] = useState(false);
+  const setPanel = useCallback((open: boolean) => {
+    setPanelOpen(open);
+    if (open) setListOpen(false);
+  }, []);
+  const setList = useCallback((open: boolean) => {
+    setListOpen(open);
+    if (open) setPanelOpen(false);
+  }, []);
   /** A colour picked: the armed tool's — or, with marks selected, theirs. */
   const setColor = useCallback(
     (next: MarkColor) => {
@@ -1174,6 +1548,7 @@ export function usePdfMarkup({
     let prompt: string;
     let undo: string | null = null;
     let fellBack: string | null = null;
+    let sentMessage = "";
     const roundId = mintRound();
     /** Per page, the words under each mark at Submit — the round log keeps
      *  them for a ✓ group's before/after caption. */
@@ -1222,8 +1597,11 @@ export function usePdfMarkup({
         for (const result of settled) if (result.status === "fulfilled") body.push(result.value);
       }
       const settings = useSettingsStore.getState().settings;
-      const instruction = pdfMarkupInstruction(settings?.pdf_markup_instruction);
       const direct = settings?.pdf_markup_direct ?? true;
+      // The message typed beside the main button rides the instruction; a
+      // blank one sends exactly what is sent without it.
+      sentMessage = messageRef.current;
+      const instruction = withMarkupMessage(pdfMarkupInstruction(settings?.pdf_markup_instruction), direct, sentMessage);
       const answer = await submitPdfMarkup(projectId, path, body, instruction, pdfMarkupAsk(settings?.pdf_markup_ask), direct ? "apply" : "list", roundId, picturePng);
       prompt = answer.prompt;
       // The mode the backend gave the round decides its follow-up — Undo or
@@ -1249,15 +1627,21 @@ export function usePdfMarkup({
     // the marks as the request listed them, which the agent's ticks index —
     // unless a page changed meanwhile (drawing waits, but not every path).
     setScratchLayer(null);
-    setHistory((now) => {
-      const asSent = pages.every((n) => now.present.pages[n]?.marks === present.pages[n].marks);
-      return startHistory(markSent(now.present, pages, asSent ? roundId : undefined, words));
-    });
+    setSelected(null);
+    // Only the marks the request was built from move to the sent side: one
+    // added, restored or changed since stays unsent (and is sent next time).
+    setHistory((now) => startHistory(markSentSnapshot(now.present, present, pages, roundId, words)));
+    // The message went with its round; one typed since stays.
+    setMessage((now) => (now === sentMessage ? "" : now));
     setShowSent(true);
     setNoUndo(fellBack);
     setUndoNote(null);
     setUndoPreview(null);
-    beginRound(target, startRound(queued, Date.now(), false, undo ? { id: undo, state: "ready", logId: roundId } : undefined));
+    // The round before joins the list (`stackRound`); a new round sent while it
+    // was still under way carries its undo on and puts both back.
+    const stacked = stackRound(pastRef.current, roundRef.current, { logId: roundId, undo: undo ? { id: undo, state: "ready", logId: roundId } : undefined });
+    setPast(stacked.past);
+    beginRound(target, startRound(queued, Date.now(), false, stacked.undo, roundId));
     setSending(false);
   }, [projectId, target, sending, note, pdfStale, outdated, checkTex, history.present, pageCount, path, doc, picture, t, beginRound]);
 
@@ -1289,37 +1673,62 @@ export function usePdfMarkup({
       const failure = pdfMarkupUndoFailure(error);
       const conflict = failure.code === "undo_conflict" ? { files: failure.files, more: failure.more } : null;
       const note = undoFailureNote({ code: failure.code, conflict }, step, t(markupReasonKey(failure.code), { code: failure.code }), t);
-      if (note.gone) setRound((was) => was && undoneRound(was, id));
+      if (note.gone) {
+        setRound((was) => was && undoneRound(was, id));
+        setPast((was) => undonePast(was, id));
+      }
       setUndoNote({ text: note.text, alert: note.alert });
     },
     [t],
   );
-  const askUndo = useCallback(async () => {
-    const id = roundRef.current?.undo?.id;
-    const logId = roundRef.current?.undo?.logId;
-    if (!projectId || !id || !logId || undoBusyRef.current) return;
+  /** The number of the round the log id `logId` names: the live round's is
+   *  `layer.sent.rounds`, each earlier row one less (rows are newest first). */
+  const liveNumber = history.present.sent?.rounds ?? 0;
+  const numberOf = useCallback(
+    (logId: string): number | null => {
+      const at = pastRef.current.findIndex((row) => row.logId === logId);
+      return at < 0 ? null : liveNumber - 1 - at;
+    },
+    [liveNumber],
+  );
+  /** Whether the answer to a call about the undo `id` still speaks to a round
+   *  the view holds — the live one or a listed one (a new Submit meanwhile
+   *  may have replaced it). */
+  const holdsAny = (id: string) => holdsUndo(roundRef.current, id) || pastHoldsUndo(pastRef.current, id);
+  /** The preview of the undo `undo` (the live round's, or a listed round's),
+   *  for the confirm dialog. */
+  const askUndoOf = useCallback(async (undo: RoundUndo | undefined) => {
+    if (!projectId || !undo || undoBusyRef.current) return;
+    const { id } = undo;
+    const logIds = undoLogIds(undo);
     undoBusyRef.current = true;
     setUndoNote(null);
     setUndoBusy(true);
     try {
       const changes = await previewPdfMarkupUndo(projectId, id);
       // Not when a new Submit replaced the round meanwhile.
-      if (holdsUndo(roundRef.current, id)) setUndoPreview({ id, logId, changes });
+      if (holdsAny(id)) {
+        const also = (undo.also ?? []).flatMap((logId) => numberOf(logId) ?? []);
+        setUndoPreview({ id, logIds, also, changes });
+      }
     } catch (error) {
-      if (holdsUndo(roundRef.current, id)) undoFailed(error, "preview", id);
+      if (holdsAny(id)) undoFailed(error, "preview", id);
     } finally {
       undoBusyRef.current = false;
       setUndoBusy(false);
     }
-  }, [projectId, undoFailed]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, undoFailed, numberOf]);
+  const askUndo = useCallback(() => askUndoOf(roundRef.current?.undo), [askUndoOf]);
+  const askPast = useCallback((index: number) => askUndoOf(pastRef.current[index]?.undo), [askUndoOf]);
   /** The dialog's **Undo**: the files go back and the agent is told — a note
    *  queued as **Make these changes** queues its prompt, not a new round. The
    *  sent marks stay: only the reader removes marks. */
   const confirmUndo = useCallback(async () => {
     const id = undoPreview?.id;
-    const logId = undoPreview?.logId;
+    const logIds = undoPreview?.logIds;
     setUndoPreview(null);
-    if (!projectId || !id || !logId || undoBusyRef.current) return false;
+    if (!projectId || !id || !logIds || undoBusyRef.current) return false;
     undoBusyRef.current = true;
     setUndoBusy(true);
     try {
@@ -1331,8 +1740,10 @@ export function usePdfMarkup({
         return false;
       }
       setRound((was) => was && undoneRound(was, id));
-      // Its ticks mean nothing now: the round leaves the log (the marks stay).
-      setHistory((now) => forgetRoundInHistory(now, logId));
+      setPast((was) => undonePast(was, id));
+      // Its ticks mean nothing now — nor those of the rounds it carried: they
+      // leave the log (the marks stay).
+      setHistory((now) => logIds.reduce((layer, logId) => forgetRoundInHistory(layer, logId), now));
       // The files went back, whatever else happened since: the agent is told.
       let told = false;
       if (roundTarget) {
@@ -1355,11 +1766,31 @@ export function usePdfMarkup({
     busy: undoBusy,
     preview: undoPreview?.changes ?? null,
     ask: askUndo,
+    askPast,
+    alsoRounds: (round?.undo?.also ?? []).flatMap((logId) => numberOf(logId) ?? []),
+    previewAlso: undoPreview?.also ?? [],
     confirm: confirmUndo,
     cancel: () => setUndoPreview(null),
     note: undoNote,
     noUndo: round ? noUndo : null,
   };
+  /** The rounds list: the earlier rounds with their marks, how they ended and
+   *  whether their Undo may be pressed (newest first — `canUndoPast`). */
+  const rounds = useMemo<MarkupPastRound[]>(() => {
+    const logged = history.present.sent?.log ?? [];
+    const liveBlocks = round !== null && (round.undo?.state === "ready" || round.phase !== "finished" && round.phase !== "unconfirmed");
+    return past.map((row, index) => {
+      const entry = row.logId ? logged.find((one) => one.id === row.logId) : undefined;
+      const marks = entry ? Object.values(entry.pages).reduce((sum, list) => sum + list.length, 0) : null;
+      const n = liveNumber - 1 - index;
+      const hasUndo = row.undo?.state === "ready";
+      const newer = past.findIndex((one, at) => at < index && one.undo?.state === "ready");
+      const undoFirst = hasUndo && !canUndoPast(past, round, index)
+        ? liveBlocks ? liveNumber : newer >= 0 ? liveNumber - 1 - newer : null
+        : null;
+      return { n, row, marks, state: pastRoundState(row), hasUndo, canUndo: canUndoPast(past, round, index), undoFirst };
+    });
+  }, [past, round, history.present.sent, liveNumber]);
 
   /** **Make these changes**: the agent listed what the marks ask for (the
    *  default instruction edits nothing until told) — one click tells it to go
@@ -1377,7 +1808,8 @@ export function usePdfMarkup({
     }
     // Why the Submit got no undo is past: this round makes the changes.
     setNoUndo(null);
-    beginRound(roundTarget, startRound(queued, Date.now(), true));
+    // The same round's follow-up, never a new row of the list.
+    beginRound(roundTarget, startRound(queued, Date.now(), true, undefined, roundRef.current?.logId));
   }, [projectId, roundTarget, sending, t, beginRound]);
 
   /** About to load the file's new pages under the layer: the sent marks stay
@@ -1484,20 +1916,54 @@ export function usePdfMarkup({
     showSent,
     setShowSent,
     limitHit,
-    canUndo: history.past.length > 0,
-    canRedo: history.future.length > 0,
-    undo: () => setHistory(undoHistory),
-    redo: () => setHistory(redoHistory),
-    clearPage: (n: number) => setHistory((now) => commit(now, clearLayerPage(now.present, n, showSent))),
-    clearSent: () => setHistory((now) => commit(now, clearLayerSent(now.present))),
+    /** Undo, redo and Clear wait while a Submit is out, a note is open or a
+     *  gesture is under way. */
+    canStep: !stepBlocked,
+    canUndo: history.past.length > 0 && !stepBlocked,
+    canRedo: history.future.length > 0 && !stepBlocked,
+    /** The step Undo takes back / Redo brings, as `describeStep` says it. */
+    undoStep,
+    redoStep,
+    undo,
+    redo,
+    clearPage: (n: number) => {
+      if (canStepNow()) setHistory((now) => commit(now, clearLayerPage(now.present, n, showSent)));
+    },
+    clearSent: () => {
+      if (canStepNow()) setHistory((now) => commit(now, clearLayerSent(now.present)));
+    },
     /** Every page's marks at once — one step, so Undo brings them all back. */
-    clearAll: () => setHistory((now) => commit(now, clearLayerAll(now.present, showSent))),
-    canClearAll: !isEmpty(history.present) || (showSent && hasSent(history.present)),
+    clearAll: () => {
+      if (canStepNow()) setHistory((now) => commit(now, clearLayerAll(now.present, showSent)));
+    },
+    canClearAll: (!isEmpty(history.present) || (showSent && hasSent(history.present))) && !stepBlocked,
+    /** A page to show: an undo, redo, step or list jump moved the reader there. */
+    reveal,
+    /** The message beside the main button, and how long it may be. */
+    message,
+    setMessage,
+    messageRoom: markupMessageRoom(pdfMarkupInstruction(settingsNow?.pdf_markup_instruction), settingsNow?.pdf_markup_direct ?? true),
+    /** The keys on the selection (`markupStripKey`). */
+    nudge,
+    selectPage,
+    duplicate,
+    copyToClip,
+    paste,
+    stepMark,
+    /** The marks list (`PdfMarkupList`) and its rows' actions. */
+    list,
+    setList,
+    selectMark,
+    showMark,
+    removeMark,
+    endHold,
     /** **Make these changes** fits: the agent is done with a Submit's marks
      *  and asks nothing more. */
     canApply: roundTarget !== null && canApply(round) && asks.length === 0,
     apply,
     roundUndo,
+    /** The earlier rounds of this view, newest first (`MarkupPastRound`). */
+    rounds,
     hasUnsent: !isEmpty(history.present),
     sentShown,
     /** Marks are on the file, or a round is out: a new version waits for Reload. */

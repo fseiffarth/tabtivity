@@ -23,13 +23,26 @@ interface LocalRuntimesState {
   add: (args: Parameters<typeof addLocalRuntime>[0]) => Promise<LocalRuntimeInfo>;
   /** Remove a saved runtime and drop it from the list. */
   remove: (id: string) => Promise<void>;
+  /** A runtime whose tab starts its install once it has read the install offer
+   *  ("Install" on the Local models page, "Install & add" in the Add dialog). */
+  installOnOpen: string | null;
+  requestInstall: (id: string) => void;
+  /** Whether `id` was asked to install; clears the request either way it matches. */
+  takeInstall: (id: string) => boolean;
 }
 
 let refreshSeq = 0;
 
-export const useLocalRuntimesStore = create<LocalRuntimesState>((set) => ({
+export const useLocalRuntimesStore = create<LocalRuntimesState>((set, get) => ({
   runtimes: [],
   loaded: false,
+  installOnOpen: null,
+  requestInstall: (id) => set({ installOnOpen: id }),
+  takeInstall: (id) => {
+    if (get().installOnOpen !== id) return false;
+    set({ installOnOpen: null });
+    return true;
+  },
   refresh: async () => {
     // The newest request wins: a slow earlier read must not undo an add.
     const seq = ++refreshSeq;
@@ -55,5 +68,5 @@ export const useLocalRuntimesStore = create<LocalRuntimesState>((set) => ({
 
 export function __resetLocalRuntimesForTests(): void {
   refreshSeq += 1;
-  useLocalRuntimesStore.setState({ runtimes: [], loaded: false });
+  useLocalRuntimesStore.setState({ runtimes: [], loaded: false, installOnOpen: null });
 }

@@ -171,6 +171,18 @@ export const SUGGESTED_ADDRESS: Record<LocalRuntimeKind, string | null> = {
   openai_compat: null,
 };
 
+/** The kinds this app can install and start itself (the backend's install offer says whether it can here). */
+export const INSTALLABLE_KINDS: readonly LocalRuntimeKind[] = ["llama_server", "lmstudio", "lemonade"];
+
+/**
+ * The address a runtime installed from the Local models page is saved with. The app starts its own
+ * copy on that port (`--port`), so llama-server, which has no suggestion for a server the user runs,
+ * gets its documented default here.
+ */
+export function installAddress(kind: LocalRuntimeKind): string {
+  return SUGGESTED_ADDRESS[kind] ?? "http://127.0.0.1:8080";
+}
+
 export function isKnownKind(kind: string): kind is LocalRuntimeKind {
   return (RUNTIME_KINDS as readonly string[]).includes(kind);
 }

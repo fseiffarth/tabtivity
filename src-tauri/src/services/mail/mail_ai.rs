@@ -193,7 +193,10 @@ fn chat_with(settings: &Settings, system: &str, user: &str, opts: ChatOptions) -
     // about the model — never re-resolved from `settings.json`, so a change of
     // `ollama_host` between the check and the request cannot send the mail
     // somewhere the check did not look (step 5 review). An unreachable server
-    // comes back as `not_running` from here unchanged.
+    // comes back as `not_running` from here unchanged. Queued with the other
+    // local-model work (`services::model_queue`), after every check.
+    let ticket = crate::services::model_queue::Ticket::new(&addr, &model, crate::services::model_queue::Class::Asked);
+    let _turn = crate::services::model_queue::wait_blocking(&ticket, None)?;
     let raw = ollama::ollama_http_at(&addr, "POST", "/api/chat", Some(&body), std::time::Duration::from_secs(600))?;
     let v: serde_json::Value = serde_json::from_str(&raw)
         .map_err(|e| format!("the local model returned malformed JSON: {e}"))?;

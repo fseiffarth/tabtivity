@@ -37,6 +37,10 @@
  * before the time, a minute after, midnight) and none of them is testable if the
  * clock is ambient.
  *
+ * A second mode, `reset` ({@link AgentCronMode}), sends as soon as an agent's
+ * own window has run out instead of at fixed times; its decision is
+ * `lib/agents/agentCronReset.ts`.
+ *
  * The impure half — asking the backend to run the agent's one-shot print mode
  * as a background process, with no terminal or tab — is `lib/agents/agentCronRun.ts`.
  * The scheduler that calls it is `components/layout/AgentCronHost.tsx`.
@@ -62,6 +66,24 @@ export interface AgentCronAgent {
   times?: string[];
 }
 
+/** When warm-ups go out. `times` (the default, and what an absent value means)
+ *  fires at the configured times. `reset` sends as soon as an agent's own
+ *  5-hour window has run out, for the agents whose usage readout names that
+ *  reset (`lib/agents/agentCronReset.ts`); the rest keep the times. */
+export type AgentCronMode = "times" | "reset";
+
+/** Hours in which reset mode opens no window. Off unless `enabled`; `from` may
+ *  be later than `to`, which wraps over midnight (22:00–06:00). */
+export interface AgentCronQuiet {
+  enabled?: boolean;
+  from?: string;
+  to?: string;
+}
+
+/** The quiet hours shown before the user picks any. */
+export const DEFAULT_QUIET_FROM = "00:00";
+export const DEFAULT_QUIET_TO = "06:00";
+
 /**
  * The whole feature's settings (`Settings.agent_cron`).
  *
@@ -80,6 +102,10 @@ export interface AgentCron {
    *  command is what launches the tab and what a saved schedule has to survive
    *  a rename of the brand. */
   agents?: Record<string, AgentCronAgent>;
+  /** Absent is `times`. */
+  mode?: AgentCronMode;
+  /** Reset mode only. */
+  quiet?: AgentCronQuiet;
 }
 
 /** One run that is due now: which agent, and the slot it belongs to. */
@@ -145,6 +171,61 @@ export function agentCronEnabled(cron: AgentCron | undefined, cmd: string): bool
   return agentCronTimes(cron, cmd).length > 0;
 }
 
+/** Whether reset mode is on (the master switch is checked separately). */
+export function agentCronResetMode(cron: AgentCron | undefined): boolean {
+  return cron?.mode === "reset";
+}
+
+/** Every agent switched on under the master switch, times or not — the agents
+ *  reset mode reads. In a stable order. */
+export function participatingAgentCmds(cron: AgentCron | undefined): string[] {
+  if (!cron?.enabled) return [];
+  return Object.keys(cron.agents ?? {})
+    .filter((cmd) => cron.agents?.[cmd]?.enabled === true)
+    .sort();
+}
+
+/** The quiet hours as minutes since midnight, or null when they are off or not
+ *  a real range (equal ends would be all day or never; neither is asked for). */
+export function quietRange(cron: AgentCron | undefined): { from: number; to: number } | null {
+  const quiet = cron?.quiet;
+  if (!quiet?.enabled) return null;
+  const from = parseTimeOfDay(quiet.from ?? DEFAULT_QUIET_FROM);
+  const to = parseTimeOfDay(quiet.to ?? DEFAULT_QUIET_TO);
+  if (from === null || to === null || from === to) return null;
+  return { from, to };
+}
+
+/** When the quiet hours `now` falls in end, or null when `now` is not quiet. */
+export function quietEndsAt(cron: AgentCron | undefined, now: Date): Date | null {
+  const range = quietRange(cron);
+  if (!range) return null;
+  const m = minutesOfDay(now);
+  const inside = range.from < range.to ? m >= range.from && m < range.to : m >= range.from || m < range.to;
+  if (!inside) return null;
+  const end = new Date(now);
+  end.setSeconds(0, 0);
+  end.setHours(Math.floor(range.to / 60), range.to % 60);
+  if (end.getTime() <= now.getTime()) end.setDate(end.getDate() + 1);
+  return end;
+}
+
+/** The mode, switched. */
+export function withCronMode(cron: AgentCron | undefined, mode: AgentCronMode): AgentCron {
+  return { ...cron, mode };
+}
+
+/** The quiet hours, merged with what is stored; times are normalized. */
+export function withQuiet(cron: AgentCron | undefined, quiet: AgentCronQuiet): AgentCron {
+  const next = { ...cron?.quiet, ...quiet };
+  for (const key of ["from", "to"] as const) {
+    const parsed = next[key] === undefined ? null : parseTimeOfDay(next[key]);
+    if (parsed === null) delete next[key];
+    else next[key] = formatTimeOfDay(parsed);
+  }
+  return { ...cron, quiet: next };
+}
+
 /** Every agent command with a live schedule, in a stable order. */
 export function scheduledAgentCmds(cron: AgentCron | undefined): string[] {
   return Object.keys(cron?.agents ?? {})
@@ -183,11 +264,15 @@ export function dueAgentCronRuns(
   cron: AgentCron | undefined,
   now: Date,
   fired: ReadonlySet<string>,
+  /** Agents that do not run on the times right now — in reset mode, the ones
+   *  chained on their own window (`AgentCronHost`). */
+  skip: ReadonlySet<string> = new Set(),
 ): AgentCronRun[] {
   const day = localDayKey(now);
   const nowMinutes = minutesOfDay(now);
   const due: AgentCronRun[] = [];
   for (const cmd of scheduledAgentCmds(cron)) {
+    if (skip.has(cmd)) continue;
     for (const time of agentCronTimes(cron, cmd)) {
       const at = parseTimeOfDay(time);
       if (at === null) continue;

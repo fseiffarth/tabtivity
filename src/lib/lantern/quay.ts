@@ -1,8 +1,9 @@
 /**
  * The Quay (`docs/lantern_ui_concept.md` §5.4, §5.5): everything waiting on
- * the user as one row of cards under the header. The cards come from the
- * cockpit's Needs-you groups (`lib/cockpit/decisions.ts`, `useDecisionsFor`);
- * this module only decides each card's kind, the order and the count chip.
+ * the user as one row of chips under the header, each opening its full card.
+ * The cards come from the cockpit's Needs-you groups
+ * (`lib/cockpit/decisions.ts`, `useDecisionsFor`); this module only decides
+ * each card's kind, the order, the count chip and a chip's one action.
  *
  * Pure, no store or i18n import. The payload `T` is whatever the surface
  * renders the card from (a roster row, an agent's question, an alert).
@@ -76,6 +77,42 @@ export function quayCount(cards: readonly Pick<QuayCard<unknown>, "kind">[]): Qu
   return count;
 }
 
+/** A Quay chip's one action. The whole card (body, Dismiss, the schedule
+ *  proposal's own buttons) is a click on the chip's title away. */
+export type QuayPrimary = "answer" | "continue" | "open" | "review";
+
+/** What a chip can act on: its agent tab, a Continue for an interrupted turn
+ *  (the tab can take one), an alert's own surface (switched on). */
+export interface QuayAbility {
+  tab: boolean;
+  continuable?: boolean;
+  openable?: boolean;
+}
+
+/** The chip's primary action: Answer a question, Continue an interrupted turn
+ *  that can be continued (else Open its tab), Open a finished tab, a markup ask's
+ *  tab or an alert with a surface, Review (the whole card) for an approval or
+ *  anything that has no tab to go to. `null` when nothing can act: the chip
+ *  still opens its card. */
+export function quayPrimary(group: QuayGroup, can: QuayAbility): QuayPrimary | null {
+  switch (group) {
+    case "asking":
+    case "agentAsks":
+      return can.tab ? "answer" : "review";
+    case "interrupted":
+      return can.continuable && can.tab ? "continue" : can.tab ? "open" : "review";
+    case "push":
+    case "schedule":
+      return "review";
+    case "markup":
+      return can.tab ? "open" : "review";
+    case "unseen":
+      return can.tab ? "open" : null;
+    case "alerts":
+      return can.openable ? "open" : null;
+  }
+}
+
 /** How many cards the band shows before its "+N more" chip. */
 export const QUAY_VISIBLE = 5;
 
@@ -89,4 +126,30 @@ export function quayVisible<T>(cards: readonly T[], limit = QUAY_VISIBLE): { sho
 export function newlySurfaced(previous: ReadonlySet<string> | null, cards: readonly { id: string }[]): string[] {
   if (!previous) return [];
   return cards.filter((card) => !previous.has(card.id)).map((card) => card.id);
+}
+
+/** What the band remembers of a card the user hid: its id and when it began
+ *  waiting, so the same tab asking or finishing again comes back. */
+export function quayHideKey(card: Pick<QuayItem<unknown>, "id" | "at">): string {
+  return `${card.id}@${card.at !== undefined && Number.isFinite(card.at) ? card.at : ""}`;
+}
+
+/** How many hidden keys the band keeps (oldest dropped first). */
+export const QUAY_HIDDEN_CAP = 200;
+
+/** The hidden keys with one more, deduplicated and capped. */
+export function quayHide(hidden: readonly string[], key: string, cap = QUAY_HIDDEN_CAP): string[] {
+  const next = [...hidden.filter((k) => k !== key), key];
+  return next.length > cap ? next.slice(next.length - cap) : next;
+}
+
+/** The cards still on the band, and how many present cards are hidden. */
+export function quayUnhidden<T extends Pick<QuayItem<unknown>, "id" | "at">>(
+  cards: readonly T[],
+  hidden: readonly string[],
+): { cards: T[]; hidden: number } {
+  if (hidden.length === 0) return { cards: [...cards], hidden: 0 };
+  const set = new Set(hidden);
+  const kept = cards.filter((card) => !set.has(quayHideKey(card)));
+  return { cards: kept, hidden: cards.length - kept.length };
 }

@@ -1,6 +1,7 @@
 import type { DocStatus } from "../../src/lib/projects/docStatus";
 import type { Mark, MarkTick } from "./markup/layer";
 import { appleTouchDevice } from "./platform";
+import { noteProjectLabels } from "./offline/labels";
 import { storageKey } from "../../src/lib/brand";
 import type { ModelRows } from "./terminal/modelRows";
 import type { CliOverviewRow } from "../../shared/cliOverview";
@@ -212,7 +213,17 @@ export const PROJECT_DETAIL_POLL = 5_000;
 
 /** `GET /api/v1/projects/{id}` — the project's row, tabs, agents and file sides. */
 export function getProjectDetail(projectId: string, signal?: AbortSignal): Promise<ProjectDetail> {
-  return api<ProjectDetail>(`/api/v1/projects/${encodeURIComponent(projectId)}`, signal ? { signal } : undefined);
+  return api<ProjectDetail>(`/api/v1/projects/${encodeURIComponent(projectId)}`, signal ? { signal } : undefined).then((detail) => {
+    // The offline list's project names (`offline/labels.ts`).
+    if (detail?.project) noteProjectLabels(detail.project, detail.tabs ?? []);
+    return detail;
+  });
+}
+/** `POST /api/v1/projects/{id}/activate`: open the scope on the desktop and,
+ * naming `tabId`, start or wrap that tab ([`ACTIVATE_TIMEOUT`]). */
+export function activateScope<T = unknown>(projectId: string, tabId?: string): Promise<T> {
+  const tab = tabId ? `?tab=${encodeURIComponent(tabId)}` : "";
+  return api<T>(`/api/v1/projects/${encodeURIComponent(projectId)}/activate${tab}`, { method: "POST" }, ACTIVATE_TIMEOUT);
 }
 export type ScheduleRule =
   | { type: "once"; at: string }
@@ -537,6 +548,12 @@ export const HOST_SEARCH_TIMEOUT = 20_000;
  * of the sidecar polling its catalog for the new row (`created_through_desktop`
  * in `host.rs`, 40 × 125 ms plus the reads themselves). */
 export const TAB_CREATE_TIMEOUT = 25_000;
+/** Opening a scope, or a tab in it (`POST …/activate`). With no window, a
+ * Tabby chat that has no process is started right there
+ * (`headless::start_chat`): the whole launch a create runs, so the create's
+ * deadline. At the default the phone gave up while the chat was still coming
+ * up and asked whether Tailscale was on. */
+export const ACTIVATE_TIMEOUT = TAB_CREATE_TIMEOUT;
 /** Opening a mail message, or flagging one: 2 s connect + 35 s
  * (`response_timeout` for `MailMessage`/`MailMark` — a first open may fetch
  * the body over IMAP). */
@@ -918,6 +935,39 @@ export function undoClear(tabId: string): Promise<{ undone: boolean }> {
   return api(`/api/v1/tabs/${encodeURIComponent(tabId)}/undo-clear`, { method: "POST" });
 }
 
+/** One earlier conversation of an agent tab's folder, for the resume sheet:
+ * an opaque id, its first prompt (`title`), its last when that is another,
+ * when it started (ISO) and was last written (epoch ms), and whether it is
+ * the chat the tab is in. No session id or path crosses. */
+export interface EarlierChat { id: string; title: string; last?: string; started?: string; updated: number; current: boolean }
+export interface EarlierChats { supported: boolean; chats: EarlierChat[]; next?: number }
+
+/** `GET /api/v1/tabs/{id}/chats?offset=` — a page of the folder's earlier
+ * chats, newest first, as the desktop Reader's Resume menu lists them.
+ * `next` is where the following page starts. `409 remote_tab` /
+ * `chats_unsupported` for a tab the desktop resumes none in, `503
+ * desktop_unavailable` with no window. */
+export async function getTabChats(tabId: string, offset = 0, signal?: AbortSignal): Promise<EarlierChats> {
+  const body = await api<Partial<EarlierChats>>(`/api/v1/tabs/${encodeURIComponent(tabId)}/chats${offset > 0 ? `?offset=${offset}` : ""}`, signal ? { signal } : undefined, CHATS_TIMEOUT);
+  const chats = Array.isArray(body.chats) ? body.chats.filter((chat): chat is EarlierChat =>
+    !!chat && typeof chat.id === "string" && typeof chat.title === "string") : [];
+  return { supported: body.supported === true, chats, ...(typeof body.next === "number" ? { next: body.next } : {}) };
+}
+
+/** Past the sidecar's 15 s wait on a page of chats. */
+const CHATS_TIMEOUT = 20_000;
+/** Past the sidecar's 25 s wait on a resume (a relaunch waits out the CLI). */
+const RESUME_CHAT_TIMEOUT = 30_000;
+
+/** `POST /api/v1/tabs/{id}/resume-chat` — take the tab onto an earlier chat,
+ * named by the id `getTabChats` listed or by the words of a `/resume <words>`
+ * (`{ query }`), as the desktop Reader's Resume does. `409 tab_busy` while
+ * the agent works, `409 chat_ambiguous` when the words name several chats,
+ * `409 chat_current` for the chat it is in, `404 chat_not_found`. */
+export function resumeTabChat(tabId: string, pick: { chat: string } | { query: string }): Promise<{ resumed: boolean }> {
+  return api(`/api/v1/tabs/${encodeURIComponent(tabId)}/resume-chat`, { method: "POST", body: JSON.stringify(pick) }, RESUME_CHAT_TIMEOUT);
+}
+
 /** `POST /api/v1/tabs/{id}/sign-in-callback` — the address the phone's
  * browser ended on after an agent's sign-in redirected it to `localhost`,
  * for the desktop to deliver to the CLI waiting there. The sidecar does it
@@ -1093,6 +1143,31 @@ export interface AskedQuestion {
  * entry is a subagent the agent spawned: `text` is what it was sent to do,
  * `role` its kind, and `subagent` the handle that reads its own conversation
  * (`getTranscript`) — absent until its CLI has recorded where that lives. */
+/** What one tool call of a local-model turn came to: every field only where
+ * the CLI's record says it. */
+export interface StepFacts {
+  /** How long it ran (ms). */
+  ms?: number;
+  /** The lines an edit or write added and removed. */
+  added?: number;
+  removed?: number;
+  /** A search's hits (matches, or the files a glob listed). */
+  matches?: number;
+  /** A shell call's exit code. */
+  exit?: number;
+  /** A to-do update: how many of how many are done. */
+  done?: number;
+  total?: number;
+  /** A shell call's command line, one line, cut. */
+  command?: string;
+  /** A few lines it gave back: a shell's output tail, a search's first hits,
+   * the error it ended in. */
+  detail?: string;
+  /** On the first step a read kept of a long run: the earlier calls of that
+   * run it left out. */
+  dropped?: number;
+}
+
 export interface TranscriptEntry {
   /** `interrupted`: the user cut the turn off; `text` is the CLI's own words.
    * `thinking`: the model's reasoning, only in the read of a local-model
@@ -1130,6 +1205,10 @@ export interface TranscriptEntry {
   running?: boolean;
   /** On a `step`: the tool call ended in an error. */
   error?: boolean;
+  /** On a `step`: what the call came to, where its store says
+   * (`opencode_store::step_facts`); on the phone its command and detail come
+   * masked (`mask_steps`). */
+  step?: StepFacts;
   /** On an `agent`: it has reported back (Claude's spawn call has its
    * result, or — sent to the background — its task notification came).
    * Absent where the CLI's record does not say. */
@@ -1725,7 +1804,7 @@ export interface ProjectFileEntry {
 /** `uploads`: whether **Upload here** may add files to this folder — the
  * desktop's "Phone may add files to projects" switch is on and no folder on
  * the way down starts with a dot. An older desktop omits it (no uploads).
- * `remarks`: whether the PDF reader's **Annotate** may write into a PDF of the
+ * `remarks`: whether the PDF reader's **Remarks** may write into a PDF of the
  * project ("Phone may write remarks into PDFs"); omitted by an older desktop. */
 export interface ProjectFileListing {
   entries: ProjectFileEntry[]; truncated: boolean; uploads?: boolean; remarks?: boolean
@@ -1892,12 +1971,12 @@ export function refreshProjectFile(projectId: string, folder: string | undefined
   };
 }
 
-/** One page of **Annotate**'s remarks, in the page's displayed units (the
+/** One page of **Remarks**' marks, in the page's displayed units (the
  * markup layer's own): highlights (`box`) and notes (`text`) only. */
 export interface RemarksPageBody { n: number; size: [number, number]; marks: Mark[] }
 
 /** `POST /api/v1/projects/{id}/files/remarks?f=<token>` — the PDF reader's
- * **Annotate → Save**: the remarks go into the project PDF itself, appended as
+ * **Remarks → Save into PDF**: the remarks go into the project PDF itself, appended as
  * the desktop's own remarks are kept (`remarks.rs`). `size` and `modified`
  * are the file as the phone opened it; a PDF changed since is refused with
  * `409 file_changed`, the switch off with `remarks_off`. Answers the file's

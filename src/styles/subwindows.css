@@ -1571,6 +1571,13 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
   flex: 0 0 auto;
   cursor: var(--cur-grab, grab);
 }
+/* The frame's top corners are rounded (--radius-lg, wider in Lantern) and clip
+   the bar, so the tab bar's 5px side inset put the ⤢ / × buttons' hover fill
+   against the curve and cut it square. Inset the top bar by half the radius:
+   the edge buttons then sit clear of the corner in every style and theme. */
+.root-overlay-bar:not(.root-overlay-subbar) {
+  padding-inline: max(5px, calc(var(--radius-lg) / 2));
+}
 .root-overlay-bar button {
   cursor: var(--cur-pointer, pointer);
 }
@@ -2920,39 +2927,187 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-/* A local model's tool calls (`step` turn): like thinking, no bubble — one
-   folded muted line per run (count, the newest call), opened, the list. */
-.terminal-reader-steps {
-  align-self: flex-start;
-  max-width: min(760px, 82%);
+/* A local-model turn's work (`WorkBlockCard`, `workSteps`): one card between
+   prompt and final answer — a summary header and, open, a timeline of its
+   calls, reasoning and the words between them. Static shadowless frame; the
+   running call's spinner stops under software paint. */
+.work-block {
+  align-self: stretch;
+  max-width: min(900px, 100%);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg-elevated) 45%, var(--bg-main));
   color: var(--text-secondary);
   font-size: var(--text-sm);
 }
-.terminal-reader-steps > summary {
+.work-block-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--space-3);
+  padding: 6px 10px;
+  min-width: 0;
+}
+.work-block-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  cursor: var(--cur-pointer, pointer);
+}
+.work-block-toggle > b { font-weight: 600; }
+.work-block-chevron { width: 12px; color: var(--text-muted); }
+.work-block-state {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--success);
+}
+.work-block-state.live { background: var(--accent); }
+.work-block-state.bad { background: var(--danger); }
+.work-block-facts { display: inline-flex; flex-wrap: wrap; gap: 2px var(--space-3); color: var(--text-muted); }
+.work-block .added { color: var(--success); }
+.work-block .removed, .work-block .bad { color: var(--danger); }
+.work-block-fill { flex: 1 1 auto; min-width: 0; }
+.work-block-now {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs, 11px);
+}
+.work-block-all, .work-block-diff {
+  padding: 2px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-xs, 11px);
+  cursor: var(--cur-pointer, pointer);
+}
+.work-block-all:hover, .work-block-diff:hover { color: var(--text-primary); border-color: var(--border-color); }
+.work-block-items {
+  margin: 0;
+  padding: 2px 6px 8px;
+  border-top: 1px solid var(--border-subtle);
+  list-style: none;
+}
+.work-block-item { min-width: 0; }
+.work-block-row {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  padding: 2px 0;
+  padding: 3px 6px;
+  border-radius: 6px;
+  outline: none;
+}
+.work-block-row:hover { background: color-mix(in srgb, var(--bg-elevated) 70%, transparent); }
+.work-block-row:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
+.work-block-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+.work-block-icon svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.work-block-icon.running { color: var(--accent); }
+.work-block-icon.running svg { animation: work-block-spin 1s linear infinite; }
+.work-block-icon.error { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, var(--bg-main)); }
+:root[data-software-paint] .work-block-icon.running svg { animation: none; }
+@keyframes work-block-spin { to { transform: rotate(360deg); } }
+.work-block-verb { flex: none; font-weight: 600; color: var(--text-primary); white-space: nowrap; }
+.work-block-item.running .work-block-verb { color: var(--accent); }
+.work-block-item.error .work-block-verb { color: var(--danger); }
+.work-block-item.thinking .work-block-verb { font-weight: 400; font-style: italic; color: var(--text-muted); }
+.work-block-subject {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs, 11px);
+}
+.work-block-more { color: var(--text-muted); font-family: var(--font-sans); }
+.work-block-meta { flex: none; color: var(--text-muted); font-size: var(--text-xs, 11px); white-space: nowrap; }
+.work-block-caret {
+  flex: none;
+  width: 22px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
   cursor: var(--cur-pointer, pointer);
 }
-.terminal-reader-steps > summary > .terminal-reader-step {
+.work-block-detail {
+  margin: 2px 6px 6px 34px;
+  padding: 6px 8px;
+  max-height: 16em;
+  overflow: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--bg-main);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs, 11px);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.work-block-command { color: var(--text-primary); }
+.work-block-group {
+  margin: 0 6px 6px 34px;
+  padding: 0 0 0 var(--space-3);
+  border-left: 2px solid var(--border-subtle);
+  list-style: none;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs, 11px);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.work-block-thinking {
+  margin: 2px 6px 6px 34px;
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--border-subtle);
+  font-style: italic;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.work-block-text { padding: 4px 6px 4px 34px; color: var(--text-primary); }
+.work-block-dropped { padding: 3px 6px 3px 34px; color: var(--text-muted); font-size: var(--text-xs, 11px); }
+/* The dock's working chip names the call at work; a click opens its block. */
+button.terminal-reader-working-step {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: var(--cur-pointer, pointer);
+}
+button.terminal-reader-working-step:hover { color: var(--text-primary); text-decoration: underline; }
+.terminal-reader-working-step > b { font-weight: 600; }
+.terminal-reader-agent-dock-working > button.terminal-reader-working-step {
+  flex: 0 100 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.terminal-reader-steps > ol {
-  margin: 4px 0 0;
-  padding-left: var(--space-3);
-  border-left: 2px solid var(--border-subtle);
-  list-style: none;
-  line-height: 1.45;
-}
-.terminal-reader-step { overflow-wrap: anywhere; }
-.terminal-reader-working-step > b { font-weight: 600; }
-.terminal-reader-step > b { font-weight: 600; }
-.terminal-reader-step.error { color: var(--danger); }
 .terminal-reader-plan-head {
   display: block;
   margin-bottom: 4px;
@@ -2967,6 +3122,15 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
 .terminal-reader-md pre {
   max-width: 100%;
   overflow-x: auto;
+}
+/* A displayed formula (KaTeX, `renderMathIn`) wider than the bubble scrolls
+   in place rather than pushing the bubble out. */
+.terminal-reader-md .katex-display {
+  max-width: 100%;
+  margin: 0.5em 0;
+  padding: 2px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 /* A file path in the chat (`linkPathsInHtml`): the Markdown viewer's
    `a.file-link`, which has no href and so needs the pointer said. */
@@ -4184,6 +4348,29 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
 .terminal-files-shell-time { flex: none; margin-left: auto; }
 .terminal-changes-files button.terminal-files-shell-member { margin-left: 18px; padding-left: var(--space-2); border-left: 1px solid var(--border-subtle); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
 .terminal-files-shell-member .terminal-files-link-meta { padding-left: 0; }
+/* The trace: one header per kind (Files opened, Searches, …) with its count and,
+   folded, its newest targets; a search field over them filters every kind. */
+.terminal-files-shell-kind { flex: none; font-weight: 600; }
+.terminal-files-shell-preview { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); font-family: var(--font-mono); font-size: var(--text-xs, var(--text-sm)); }
+.terminal-files-shell-args { font-family: var(--font-mono); }
+.terminal-files-shell-search {
+  box-sizing: border-box;
+  width: calc(100% - 2 * var(--space-2));
+  height: 26px;
+  margin: var(--space-1) var(--space-2) 2px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-sm);
+  background-color: var(--control-bg);
+  color: var(--text-primary);
+  font: inherit;
+}
+.terminal-files-shell-search:hover,
+.terminal-files-shell-search:focus { border-color: var(--accent); outline: none; }
+.terminal-files-shell-none { padding: 2px var(--space-2); color: var(--text-muted); }
+.terminal-files-shell-files { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
+.terminal-files-shell-files > small { flex-basis: 100%; color: var(--text-muted); }
+.terminal-files-shell-files > button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
 .terminal-files-shell { display: flex; flex-direction: column; gap: var(--space-2); min-height: 0; padding: var(--space-3); overflow: auto; }
 .terminal-files-shell-head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); min-width: 0; }
 .terminal-files-shell-head > strong { flex: 1 1 auto; min-width: 0; color: var(--text-primary); overflow-wrap: anywhere; }
@@ -5028,6 +5215,8 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
 .terminal-reader-status .terminal-reader-picker-head { flex-wrap: wrap; }
 .terminal-reader-status-model { display: flex; flex-direction: column; gap: 4px; }
 .terminal-reader-status-model > strong { font-family: var(--font-mono); overflow-wrap: anywhere; }
+/* The reset's `small` is 80%: of the card's 11px that is unreadable. */
+.terminal-reader-status small { font-size: inherit; }
 .terminal-reader-status-label,
 .terminal-reader-status-note,
 .terminal-reader-status-model > small { color: var(--text-muted); }
@@ -5059,6 +5248,8 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
 /* Claude's /context, in the status card's box: one stacked bar of the window
    (free space is the track), its legend, the listings folded under it. */
 .terminal-reader-context { overflow-y: auto; }
+/* No card read yet: a line or two, not the full card's empty box. */
+.terminal-reader-picker.terminal-reader-context.empty { height: auto; }
 .terminal-reader-context-total { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
 .terminal-reader-context-total > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .terminal-reader-context-total strong { font-size: var(--text-lg); font-variant-numeric: tabular-nums; }
@@ -5431,6 +5622,13 @@ button.terminal-reader-option:hover:not(:disabled) {
 .terminal-reader-stop:hover {
   background: color-mix(in srgb, var(--danger) 12%, transparent);
 }
+.terminal-reader-stop:disabled {
+  opacity: 0.6;
+  cursor: var(--cur-default, default);
+}
+.terminal-reader-stop:disabled:hover { background: none; }
+/* A subagent stop that did not take: what to do in Terminal instead. */
+.terminal-reader-stop-failed { color: var(--danger); }
 .terminal-reader-stray .terminal-reader-stop,
 .terminal-reader-queued-actions .terminal-reader-stop {
   color: var(--accent);

@@ -1,12 +1,19 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { LanternLamp } from "../../../../src/components/lantern/LanternLamp";
 import type { LanternLook } from "../../../../src/lib/lantern";
 import { useT, type TranslationKey } from "../../../../src/lib/i18n";
 import { isUntested } from "../../../../src/lib/untested";
 import { useBackLayer } from "../../backStack";
 import { useModalFocus } from "../../modalFocus";
+import { describeFailure } from "../../connection";
+import { liftIntoView, useKeyboardInset } from "../../markup/keyboardInset";
+import type { TranscriptEntry } from "../../api";
+import { CloseIcon, OutboxIcon, PencilIcon } from "../../glyphs";
+import { answerHtml, promptHtml } from "../../terminal/answerMarkdown";
+import { CodeMarkdown } from "../CodeCopy";
 import { OptionSheet } from "../OptionSheet";
 import { BLOOM_PETAL, type BloomAction } from "./bloom";
+import { orbitVector, useBloomChat, useBloomOrbit, type OrbitSlot } from "./bloomFeed";
 
 const ACTION_WORD: Record<BloomAction, TranslationKey> = {
   answer: "lantern.phone.bloom.answer",
@@ -20,11 +27,32 @@ const ACTION_WORD: Record<BloomAction, TranslationKey> = {
  * — Answer at 12, Open at 3, Stop at 6, Continue at 9 — each only where the
  * phone offers it (`bloomActions`). Calm draws the same rows, in the same
  * order, as the phone's ordinary option sheet, with no fan.
+ *
+ * With `tabId` the bloom also reads its tab: the tab's name over it, the files
+ * it changed (right) and sent (left) on a ring around the lamp, and the
+ * chat's last turns in a card under it (`bloomFeed`). Calm lists the files
+ * in its sheet instead of the ring.
+ *
+ * `actions` may be empty: the chat header's lamp blooms even with nothing to
+ * answer or stop, for the tab's name and files (`chatCard: false` there —
+ * the reader is already in the chat).
+ *
+ * With `onReply` the chat card ends in a field: what is typed there goes to
+ * the tab as a held prompt (`holdPrompt`), typed at its next idle point, and
+ * the bloom stays open so the chat shows it arrive.
  */
-export function LanternBloom({ look, label, actions, calm, busy = false, note, onAction, onClose }: {
+export function LanternBloom({ look, label, title, tabId, agent = false, chatCard = true, actions, calm, busy = false, note, onAction, onReply, onClose }: {
   look: LanternLook;
   /** The lamp's own name ("Claude, ch4 figures, asking"). */
   label: string;
+  /** The tab's name, shown over the bloom. */
+  title?: string;
+  /** The tab whose files and chat the bloom shows. */
+  tabId?: string;
+  /** An agent tab: it has a chat and changes to read. */
+  agent?: boolean;
+  /** Show the chat's last turns under the bloom (an agent tab only). */
+  chatCard?: boolean;
   actions: readonly BloomAction[];
   calm: boolean;
   /** An act is on its way: the petals wait. */
@@ -32,30 +60,46 @@ export function LanternBloom({ look, label, actions, calm, busy = false, note, o
   /** Why the last act failed, said under the petals. */
   note?: string;
   onAction: (action: BloomAction) => void;
+  /** Send typed words to the tab; the field is drawn only with it. */
+  onReply?: (text: string) => Promise<void>;
   onClose: () => void;
 }) {
   const t = useT();
+  const withChat = agent && chatCard;
+  const chat = useBloomChat(tabId, withChat);
+  const orbit = useBloomOrbit(tabId, agent);
   if (calm) {
+    const files = orbit.length > 0;
     return <OptionSheet
-      title={label}
+      title={title ?? label}
       note={note ? { text: note } : undefined}
       options={actions.map((action) => ({ key: action, label: t(ACTION_WORD[action]), current: false, disabled: busy }))}
       waiting=""
       busy={busy}
       onPick={(key) => onAction(key as BloomAction)}
       onClose={onClose}
-    />;
+    >
+      {files && <ul className="ln-bloom-files" aria-label={t("lantern.phone.bloom.files")}>{orbit.map((slot) => <BloomFileRow key={slot.key} slot={slot} />)}</ul>}
+      {!files && tabId && actions.length === 0 && !withChat && <p className="sheet-note">{t("lantern.phone.bloom.noFiles")}</p>}
+      {withChat && <BloomChat entries={chat} name={title ?? label} onReply={onReply} />}
+    </OptionSheet>;
   }
-  return <BloomFan look={look} label={label} actions={actions} busy={busy} note={note} onAction={onAction} onClose={onClose} />;
+  return <BloomFan look={look} label={label} title={title} tabId={tabId} orbit={orbit} withChat={withChat} chat={chat} actions={actions} busy={busy} note={note} onAction={onAction} onReply={onReply} onClose={onClose} />;
 }
 
-function BloomFan({ look, label, actions, busy, note, onAction, onClose }: {
+function BloomFan({ look, label, title, tabId, orbit, withChat, chat, actions, busy, note, onAction, onReply, onClose }: {
   look: LanternLook;
   label: string;
+  title?: string;
+  tabId?: string;
+  orbit: OrbitSlot[];
+  withChat: boolean;
+  chat: TranscriptEntry[] | null;
   actions: readonly BloomAction[];
   busy: boolean;
   note?: string;
   onAction: (action: BloomAction) => void;
+  onReply?: (text: string) => Promise<void>;
   onClose: () => void;
 }) {
   const t = useT();
@@ -72,7 +116,15 @@ function BloomFan({ look, label, actions, busy, note, onAction, onClose }: {
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
   return <div className="ln-bloom-backdrop" role="presentation" onClick={onClose}>
-    <div ref={dialog} className="ln-bloom" role="dialog" aria-modal="true" aria-label={t("lantern.phone.bloom.title", { label })} onClick={(event) => event.stopPropagation()}>
+    {/* A tap beside the bloom, Back and Escape close it too; this is the one
+        to see. */}
+    <button type="button" className="ln-bloom-close" onClick={(event) => { event.stopPropagation(); onClose(); }} aria-label={t("common.close")} title={t("common.close")}><CloseIcon size="1em" /></button>
+    {title && <h2 className="ln-bloom-name">{title}</h2>}
+    <div ref={dialog} className="ln-bloom" data-orbit={tabId ? "" : undefined} role="dialog" aria-modal="true" aria-label={t("lantern.phone.bloom.title", { label })} onClick={(event) => event.stopPropagation()}>
+      {orbit.length > 0 && <span className="ln-bloom-ring" aria-hidden="true" />}
+      {orbit.length > 0 && <ul className="ln-bloom-orbit" aria-label={t("lantern.phone.bloom.files")}>
+        {orbit.map((slot) => <OrbitChip key={slot.key} slot={slot} />)}
+      </ul>}
       <span className="ln-bloom-lamp"><LanternLamp look={look} size={56} label={label} /></span>
       {actions.map((action) => <button
         key={action}
@@ -83,8 +135,122 @@ function BloomFan({ look, label, actions, busy, note, onAction, onClose }: {
         disabled={busy}
         onClick={() => onAction(action)}
       >{t(ACTION_WORD[action])}</button>)}
-      {isUntested("lantern.phone.bloom") && <span className="untested ln-bloom-untested">{t("mobile.newTab.untested")}</span>}
+      {(isUntested("lantern.phone.bloom") || isUntested("lantern.phone.bloomFeed") || isUntested("lantern.phone.bloomReply") || (actions.length === 0 && isUntested("lantern.phone.chatBloomIdle"))) && <span className="untested ln-bloom-untested">{t("mobile.newTab.untested")}</span>}
     </div>
     {note && <p className="ln-bloom-note" role="alert">{note}</p>}
+    {withChat && <BloomChat entries={chat} name={title ?? label} onReply={onReply} />}
   </div>;
+}
+
+/** What a ring stop says aloud: "Changed ch4.tex", "3 more sent files". */
+function slotWords(t: ReturnType<typeof useT>, slot: OrbitSlot): string {
+  return slot.more !== undefined
+    ? t(slot.from === "changed" ? "lantern.phone.bloom.moreChanged" : "lantern.phone.bloom.moreSent", { count: slot.more })
+    : t(slot.from === "changed" ? "lantern.phone.bloom.changed" : "lantern.phone.bloom.sent", { name: slot.name ?? "" });
+}
+
+/** One stop on the ring: a file the tab changed or sent, or how many more. */
+function OrbitChip({ slot }: { slot: OrbitSlot }) {
+  const t = useT();
+  const { x, y } = orbitVector(slot.angle);
+  const Icon = slot.from === "changed" ? PencilIcon : OutboxIcon;
+  const said = slotWords(t, slot);
+  return <li
+    className="ln-bloom-file"
+    data-from={slot.from}
+    style={{ "--ln-dx": x, "--ln-dy": y } as CSSProperties}
+    aria-label={said}
+    title={said}
+  >
+    <Icon size="1em" />
+    <span aria-hidden="true">{slot.more !== undefined ? t("lantern.phone.bloom.more", { count: slot.more }) : slot.name}</span>
+  </li>;
+}
+
+/** Calm's line for a ring stop: the same file, as a row in the sheet. */
+function BloomFileRow({ slot }: { slot: OrbitSlot }) {
+  const t = useT();
+  const Icon = slot.from === "changed" ? PencilIcon : OutboxIcon;
+  return <li className="ln-bloom-files-row" data-from={slot.from}><Icon size="1em" /><span>{slotWords(t, slot)}</span></li>;
+}
+
+/** The chat's last turns, newest at the bottom and in view, and with
+ *  `onReply` a field to answer in. */
+function BloomChat({ entries, name, onReply }: { entries: TranscriptEntry[] | null; name: string; onReply?: (text: string) => Promise<void> }) {
+  const t = useT();
+  const list = useRef<HTMLDivElement>(null);
+  const turns = useMemo(() => (entries ?? []).map((entry, index) => ({
+    key: `${index}:${entry.at ?? ""}`,
+    kind: entry.kind,
+    html: entry.kind === "prompt" ? promptHtml(entry.text) : answerHtml(entry.text),
+  })), [entries]);
+  useLayoutEffect(() => {
+    const box = list.current;
+    if (box) box.scrollTop = box.scrollHeight;
+  }, [turns]);
+  return <section className="ln-bloom-chat" aria-label={t("lantern.phone.bloom.chat")} onClick={(event) => event.stopPropagation()}>
+    {entries === null && <p className="ln-bloom-chat-note" role="status">{t("lantern.phone.bloom.chatLoading")}</p>}
+    {entries !== null && turns.length === 0 && <p className="ln-bloom-chat-note">{t("lantern.phone.bloom.chatEmpty")}</p>}
+    {turns.length > 0 && <div ref={list} className="ln-bloom-chat-list">
+      {turns.map((turn) => <CodeMarkdown key={turn.key} className="ln-bloom-turn transcript-md" data-kind={turn.kind} html={turn.html} />)}
+    </div>}
+    {onReply && <BloomReply name={name} onReply={onReply} />}
+  </section>;
+}
+
+/** The chat card's field: Enter (or the arrow) sends, Shift+Enter breaks the
+ *  line. A failed send keeps the words. While it is typed in, the card rides
+ *  up above the phone's keyboard. */
+function BloomReply({ name, onReply }: { name: string; onReply: (text: string) => Promise<void> }) {
+  const t = useT();
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [said, setSaid] = useState<{ text: string; error: boolean } | null>(null);
+  const [typing, setTyping] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+  const lift = useKeyboardInset(typing);
+  useLayoutEffect(() => {
+    const box = form.current;
+    if (typing && box) liftIntoView(box, box.closest<HTMLElement>(".ln-bloom-backdrop, .option-sheet"));
+  }, [typing, lift]);
+  const send = (event?: FormEvent) => {
+    event?.preventDefault();
+    const text = draft.trim();
+    if (!text || sending) return;
+    setSending(true);
+    setSaid(null);
+    onReply(text).then(
+      () => {
+        setDraft((now) => (now.trim() === text ? "" : now));
+        setSaid({ text: t("lantern.phone.bloom.replySent"), error: false });
+      },
+      (reason: unknown) => setSaid({ text: t("lantern.phone.bloom.replyFailed", { reason: describeFailure(reason) }), error: true }),
+    ).finally(() => setSending(false));
+  };
+  const words = t("lantern.phone.bloom.reply", { name });
+  return <form ref={form} className="ln-bloom-reply" style={lift ? { marginBottom: lift } : undefined} onSubmit={send}>
+    {said && <p className="ln-bloom-reply-note" data-error={said.error ? "" : undefined} role={said.error ? "alert" : "status"}>{said.text}</p>}
+    <div className="ln-bloom-reply-row">
+      <textarea
+        rows={1}
+        value={draft}
+        maxLength={8000}
+        placeholder={words}
+        aria-label={words}
+        enterKeyHint="send"
+        onChange={(event) => { setDraft(event.target.value); if (said && !said.error) setSaid(null); }}
+        onFocus={() => setTyping(true)}
+        onBlur={() => setTyping(false)}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          send();
+        }}
+      />
+      <button type="submit" className="ln-bloom-reply-send" disabled={sending || !draft.trim()} aria-busy={sending || undefined} aria-label={t("mobile.question.typeSend")}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 4 16 8-16 8 3-8-3-8Z" /><path d="M7 12h13" /></svg>
+      </button>
+    </div>
+    {isUntested("lantern.phone.bloomReply") && <span className="untested">{t("mobile.newTab.untested")}</span>}
+  </form>;
 }

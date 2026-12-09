@@ -168,8 +168,9 @@ Muse (`muse_session/hook.rs`: `UserPromptSubmit` → working, `Stop` and, from
 (`copilot_session/turn.sh`, its own `.copilot/hooks` file: `userPromptSubmitted`
 and `postToolUse` → working, the dialog's `notification` → decision, `agentStop`
 and a failed model call's `errorOccurred` → done, `sessionEnd` → idle) and
-OpenCode (its session plugin: the prompt → working, `permission.asked` or a
-question → decision, V2's `session.execution.*` or V1's `session.idle` → done).
+OpenCode (its session plugin: the prompt or V2's `session.execution.started`
+→ working, `permission.asked` or a question → decision, V2's other
+`session.execution.*` or V1's `session.idle` → done).
 Antigravity and Muse have no approval event a probe could reach, so their
 approval wait is still read off the screen. Each counts only the session the
 tab is in and refuses a nested run of its CLI; the sections below say how.
@@ -324,8 +325,11 @@ rewritten. This port has fixture coverage but has not been checked live.
 The same plugin writes the tab's turn record, `live_sessions/<uid>.turn`
 (2026-11-16; probed offline on 2.2.7 and 2.3.0 with
 `scripts/verify-cli/opencode/hooks.py`, never live): `working` at each
-prompt, `decision` when a permission or a question is asked, `working` when
-it is answered, `done` when the run ends. V2 has no `session.idle`: a run
+prompt and at every run's `session.execution.started` — a run no prompt
+began, as when a subagent's report wakes the session (2.4.5; the tab read
+"finished" through the whole report run, 2026-12-06), `decision` when a
+permission or a question is asked, `working` when it is answered, `done`
+when the run ends. V2 has no `session.idle`: a run
 ends with `session.execution.succeeded`, `.failed` (a failed model call)
 or `.interrupted` (a rejected permission), and a question is a `form`;
 the plugin reads them from `ctx.event.subscribe()`. V1 gets the same words

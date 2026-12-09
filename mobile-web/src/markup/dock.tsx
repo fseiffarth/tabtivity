@@ -5,7 +5,7 @@
  * (`docs/done/markup_notes_style_plan.md`), and the pen's kinds — its three
  * tips, the dashed line, the arrow. Pure drawing and keys, no state.
  */
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { TranslationKey } from "../../../src/lib/i18n";
 import type { DockTool, EraserMode, LassoMode, PenKind, PenTip, ProofPick } from "./pen";
 
@@ -108,4 +108,32 @@ export function PenKindIcon({ kind, size = 18 }: { kind: PenKind; size?: number 
       {KIND_PATHS[kind]}
     </svg>
   );
+}
+
+/** The message button's icon — a speech bubble, stroke-drawn like the dock's. */
+export function MessageIcon({ size = 18 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 5h16v11H9l-5 4z" />
+      <path d="M8 9.5h8M8 12.5h5" />
+    </svg>
+  );
+}
+
+/** Whether the window is narrower than `max` CSS pixels (a phone held upright):
+ * below it Undo and Redo move from the palette into the head, beside Done, so
+ * the dock keeps room for its tools at a thumb's size. Wide where the browser
+ * cannot say. */
+export function useNarrow(max: number): boolean {
+  const query = `(max-width: ${max}px)`;
+  const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(query).matches);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia(query);
+    const update = () => setNarrow(media.matches);
+    update();
+    media.addEventListener?.("change", update);
+    return () => media.removeEventListener?.("change", update);
+  }, [query]);
+  return narrow;
 }

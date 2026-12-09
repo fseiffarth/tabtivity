@@ -15,7 +15,7 @@ export function lampLabel(t: Translate, tab: Pick<TabRow, "label" | "agent_label
 
 /**
  * A lamp the thumb can hit: the lamp itself is drawn at its size (20 on a
- * Quay card, 32 in a mooring, 56 in the chat header) inside a button of at
+ * Quay card, 32 in a mooring and the chat header) inside a button of at
  * least 44 × 44 that carries the name. The lamp is decoration inside it.
  * `caption` sits under the lamp (a mooring's tab label).
  */

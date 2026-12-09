@@ -108,7 +108,7 @@ export function linkPathsInHtml(
   let changed = targeted;
   const made: HTMLElement[] = [];
   for (const node of texts) {
-    if (node.parentElement?.closest("a, .md-link")) continue;
+    if (node.parentElement?.closest("a, .md-link, .md-math")) continue;
     const text = node.data;
     const found = findPathCandidates(text).filter((c) => links.get(c.path));
     if (!found.length) continue;

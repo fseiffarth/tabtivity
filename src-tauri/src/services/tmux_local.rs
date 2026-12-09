@@ -407,13 +407,31 @@ fn command_line(
         for (k, v) in session_env_pairs(env) {
             line.push_str(&format!("export {}={}; ", k, shell_quote(v)));
         }
+    } else if let Some(path) = tab_path(env) {
+        line.push_str(&format!("export PATH={}; ", shell_quote(path)));
     }
-    line.push_str(&shell_quote(target_cmd));
+    line.push_str(&quoted_command(target_cmd, target_args));
+    Some(line)
+}
+
+/// The tab's own PATH, which `new-session -e` cannot carry: tmux gives a new
+/// session's first pane the creating client's PATH over the session's (checked
+/// on 3.6), and the client keeps the host's on purpose (`terminal::build_command`,
+/// so a server it starts never hands the agent PATH to shell tabs). A fenced
+/// agent's PATH (`agent_fence::set_agent_path`) is what leads to Tabtivity's CLI
+/// installs, so it is exported on the pane's own command line instead.
+fn tab_path(env: &HashMap<String, String>) -> Option<&str> {
+    env.get("PATH").map(String::as_str).filter(|p| !p.is_empty())
+}
+
+/// `<cmd> <args>`, each [`shell_quote`]d.
+fn quoted_command(target_cmd: &str, target_args: &[String]) -> String {
+    let mut line = shell_quote(target_cmd);
     for a in target_args {
         line.push(' ');
         line.push_str(&shell_quote(a));
     }
-    Some(line)
+    line
 }
 
 /// A `#!/bin/sh` script that `exec`s the command tab's command — the carrier
@@ -436,11 +454,13 @@ pub(crate) fn launcher_script(
             }
             script.push_str(&format!("export {k}={}\n", shell_quote(v)));
         }
+    } else if let Some(path) = tab_path(env) {
+        // Not carried by `-e` either way (see `tab_path`).
+        script.push_str(&format!("export PATH={}\n", shell_quote(path)));
     }
-    // Exports are lines of their own above, so the command line itself is
-    // rendered without them (`session_env = true`) and `exec`'d as one.
-    let line = command_line(target_cmd, target_args, env, true).unwrap_or_default();
-    script.push_str(&format!("exec {line}\n"));
+    // Exports are lines of their own above, so the command itself is `exec`'d
+    // as one.
+    script.push_str(&format!("exec {}\n", quoted_command(target_cmd, target_args)));
     script
 }
 
@@ -1001,7 +1021,7 @@ pub fn spawn_detached_with(opts: &PtyOptions, socket: Option<&str>) -> Result<()
     }
     for (k, v) in &opts.env {
         // The client keeps the host PATH, as `terminal::build_command`'s does:
-        // the session gets the tab's on its `new-session` line.
+        // the pane gets the tab's exported on its command line (`tab_path`).
         if k == "PATH" {
             continue;
         }
@@ -1227,6 +1247,29 @@ mod tests {
             launcher_script("bwrap", &args, &env, false),
             concat!("#!/bin/sh\nexport ", crate::app_upper!(), "_TAB_UID='tab-uid-1'\nexec 'bwrap' '--bind' '/a b' 'it'\\''s'\n")
         );
+    }
+
+    /// tmux hands a new session's first pane the creating client's PATH, over
+    /// the session's `-e PATH=…` (tmux 3.6, 2026-12-07): a fenced tab's agent
+    /// PATH (`agent_fence::set_agent_path`) then never reached its pane, the
+    /// shim inside found no CLI that lives only in the install tree
+    /// (`opencode: command not found`, status 127). The tab's PATH rides on
+    /// the command line, where nothing overrides it — inline and in the script.
+    #[test]
+    fn the_tabs_path_is_exported_on_its_own_command_line() {
+        let env = env_of(&[(crate::app_env!("AGENT_FENCE"), "1"), ("PATH", "/agent/bin:/usr/bin")]);
+        let args = local_tmux_args_with(concat!(crate::app_slug!(), "-x"), "bwrap", &["--".to_string()], &env, true);
+        let dash_s = args.iter().position(|a| a == "-s").unwrap();
+        assert_eq!(args[dash_s + 2], "export PATH='/agent/bin:/usr/bin'; 'bwrap' '--'");
+        assert_eq!(
+            launcher_script("bwrap", &["--".to_string()], &env, true),
+            "#!/bin/sh\nexport PATH='/agent/bin:/usr/bin'\nexec 'bwrap' '--'\n"
+        );
+        // Without `-e` it is one of the exports already, once.
+        let line = command_line("bwrap", &[], &env, false).unwrap();
+        assert_eq!(line.matches("export PATH=").count(), 1, "{line}");
+        // A tab without a PATH of its own keeps the client's.
+        assert_eq!(command_line("bwrap", &[], &env_of(&[]), true).unwrap(), "'bwrap'");
     }
 
     /// A fenced agent's pane is not followed by a login shell outside the fence

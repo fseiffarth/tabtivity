@@ -19,26 +19,54 @@
   --ln-lamp-bg: var(--ln-surface-1);
   margin-right: 4px;
 }
+/* The pill's git-coloured folder in the lamp's core (`ProjectLamp`): sized
+   to the core, its paused-timer badge shrunk to the ring's edge. Without a
+   lamp the folder stands alone in the lamp's footprint, so the name does
+   not shift when a lamp lights. */
+:root[data-ui="lantern"] .ln-project-lamp .pill-folder-icon > svg {
+  width: 10px;
+  height: 10px;
+}
+:root[data-ui="lantern"] .ln-project-lamp .pill-folder-pause {
+  right: -6px;
+  bottom: -6px;
+  font-size: 8px;
+}
+:root[data-ui="lantern"] .pill-main > .pill-folder-icon {
+  width: 20px;
+  justify-content: center;
+  margin-right: 4px;
+}
 
-/* ── B2 · The Quay band ───────────────────────────────────────────── */
+/* ── B2 · The Quay band: one row on the header's own surface. The header
+   gives up its seam while the band is shown and the band draws it, so the
+   pair reads as one bar. Each item is a chip (ring, wash and lamp per kind,
+   one line, the age, one action); its line opens the whole card as a popover
+   (.ln-quay-pop, the shared menu frame). With nothing waiting only the count
+   chip stays, the rail's way in. ──────────────────────────────────── */
+:root[data-ui="lantern"] .app-header:not(.is-autohide):has(+ .ln-quay:not([data-held])) {
+  box-shadow: none;
+}
 :root[data-ui="lantern"] .ln-quay {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   flex: 0 0 auto;
-  min-height: 40px;
-  padding: 6px 12px;
-  background: var(--ln-ground);
-  border-bottom: 1px solid var(--ln-hairline);
+  min-height: 30px;
+  padding: 2px 12px;
+  background: var(--top-frame-bg);
+  border-bottom: 1px solid var(--top-frame-seam);
   color: var(--ln-text-2);
   font-family: var(--ln-font-ui);
 }
+:root[data-ui="lantern"] .ln-quay[data-empty] {
+  min-height: 24px;
+  padding-block: 1px;
+}
 :root[data-ui="lantern"] .ln-quay[data-held] {
+  min-height: 0;
   padding: 0;
   border-bottom: 0;
-}
-:root[data-ui="lantern"] .ln-quay:not([data-empty]):not([data-held]) {
-  min-height: 92px;
 }
 :root[data-ui="lantern"] .ln-quay-head {
   display: flex;
@@ -47,35 +75,39 @@
   flex: 0 0 auto;
 }
 :root[data-ui="lantern"] .ln-quay-count {
-  padding: 2px 8px;
+  height: 22px;
+  padding: 0 10px;
   border: 0;
-  border-radius: var(--ln-r-sm);
-  background: transparent;
+  border-radius: var(--ln-r-full);
+  background: var(--ln-chip);
   color: var(--ln-text-1);
-  font-family: var(--ln-font-display);
-  font-size: var(--text-lg);
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  font-family: var(--ln-font-ui);
+  font-size: var(--text-md);
+  font-weight: 600;
+  white-space: nowrap;
   cursor: var(--cur-pointer, pointer);
 }
 :root[data-ui="lantern"] .ln-quay[data-empty] .ln-quay-count {
+  height: 20px;
+  background: transparent;
   color: var(--ln-text-3);
-  font-family: var(--ln-font-ui);
-  font-size: var(--text-md);
+  font-size: var(--text-sm);
   font-weight: 500;
-  letter-spacing: 0;
 }
 :root[data-ui="lantern"] .ln-quay-count:hover {
-  background: var(--ln-chip);
+  background: var(--ln-surface-2);
 }
 :root[data-ui="lantern"] .ln-quay-row {
   display: flex;
-  align-items: stretch;
-  gap: 12px;
+  align-items: center;
+  gap: 8px;
   flex: 1 1 auto;
   min-width: 0;
   overflow-x: auto;
-  padding: 2px 0;
+  scrollbar-width: none;
+}
+:root[data-ui="lantern"] .ln-quay-row::-webkit-scrollbar {
+  display: none;
 }
 :root[data-ui="lantern"] .ln-quay-card {
   --ln-card-ring: var(--ln-line);
@@ -84,13 +116,11 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  flex: 0 0 280px;
-  min-height: 76px;
+  min-width: 0;
   padding: 8px 10px;
   border: 1px solid var(--ln-card-ring);
   border-radius: var(--ln-r-md);
   background: var(--ln-surface-2);
-  box-shadow: var(--ln-e2);
 }
 :root[data-ui="lantern"] .ln-quay-card:is([data-kind="question"], [data-kind="approval"], [data-kind="markup"]) {
   --ln-card-ring: color-mix(in srgb, var(--ln-asking) 55%, transparent);
@@ -102,6 +132,63 @@
 }
 :root[data-ui="lantern"] .ln-quay-card[data-kind="finished"] {
   --ln-card-ring: color-mix(in srgb, var(--ln-working) 45%, transparent);
+}
+/* The chip: the card's ring and wash on one 26 px line. */
+:root[data-ui="lantern"] .ln-quay-card[data-chip] {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  max-width: 360px;
+  height: 26px;
+  padding: 0 2px 0 3px;
+  border-radius: var(--ln-r-full);
+  background: linear-gradient(var(--ln-card-wash), var(--ln-card-wash)), var(--ln-surface-2);
+}
+:root[data-ui="lantern"] .ln-quay-card[data-chip] .ln-quay-who {
+  flex: 0 1 auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  cursor: var(--cur-pointer, pointer);
+}
+:root[data-ui="lantern"] .ln-quay-card[data-chip] .ln-quay-who:hover {
+  text-decoration: underline;
+}
+:root[data-ui="lantern"] .ln-quay-card[data-chip] :is(.settings-btn, .tab-continue) {
+  flex: 0 0 auto;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--ln-r-full);
+  line-height: 1;
+  white-space: nowrap;
+}
+:root[data-ui="lantern"] .ln-quay-card[data-chip] .ln-quay-age {
+  margin-right: 4px;
+}
+:root[data-ui="lantern"] .ln-quay-card[data-chip]:has(:is(.settings-btn, .tab-continue)) .ln-quay-age {
+  margin-right: 0;
+}
+/* The chip's ✕: hides the card from the band (it stays in the full rail). */
+:root[data-ui="lantern"] .ln-quay-hide {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ln-r-full);
+  background: transparent;
+  color: var(--ln-text-3);
+  cursor: var(--cur-pointer, pointer);
+}
+:root[data-ui="lantern"] .ln-quay-hide:hover,
+:root[data-ui="lantern"] .ln-quay-hide:focus-visible {
+  background: var(--ln-chip);
+  color: var(--ln-text-1);
 }
 :root[data-ui="lantern"] .ln-quay-card-head {
   display: flex;
@@ -127,9 +214,11 @@
   flex: 0 0 auto;
   color: var(--ln-text-3);
   font-size: var(--text-sm);
+  white-space: nowrap;
 }
 :root[data-ui="lantern"] .ln-quay-mark {
   display: inline-grid;
+  flex: 0 0 auto;
   place-items: center;
   width: 20px;
   height: 20px;
@@ -143,7 +232,7 @@
   font-size: var(--text-base);
   line-height: 1.45;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 6;
 }
 :root[data-ui="lantern"] .ln-quay-actions {
   display: flex;
@@ -153,16 +242,24 @@
   margin-top: auto;
 }
 :root[data-ui="lantern"] .ln-quay-more {
-  align-self: center;
   flex: 0 0 auto;
-  height: 24px;
+  height: 22px;
   padding: 0 10px;
   border: 0;
   border-radius: var(--ln-r-full);
   background: var(--ln-chip);
   color: var(--ln-text-2);
   font-size: var(--text-md);
+  white-space: nowrap;
   cursor: var(--cur-pointer, pointer);
+}
+/* A chip's whole card: one of the shared menu surfaces (the portal owns
+   position, layering and the frame); the card fills it. Portaled to <body>,
+   so its ink is set here. */
+:root[data-ui="lantern"] .ln-quay-pop {
+  width: min(360px, calc(100vw - 16px));
+  padding: 4px;
+  color: var(--ln-text-1);
 }
 
 /* ── B3 · Surfacing: a new card fades in (the lamp's flight is a Web
@@ -367,59 +464,108 @@
   border-top-color: var(--ln-hairline);
 }
 
-/* ── B6 · The Tide: one 36 px strip along the bottom edge. The dots sit on a
-   track between the two count chips; a transparent range input over the
-   track takes the drag and the keys. Nothing here moves on its own. ───── */
+/* ── B6 · The Tide: one fixed 20 px strip along the bottom edge (its height
+   never changes: a reflow would resize every terminal above it). The dots
+   sit on a hairline between two compact count chips, shown only with
+   something on their side; hour labels fade in while the pointer or the
+   focus is on the track; a transparent range input over the track takes the
+   drag and the keys. A pick floats one pill over the marker, absolutely, so
+   the track keeps its width. Nothing here moves on its own. ───────────── */
 :root[data-ui="lantern"] .ln-tide {
+  --ln-tide-y: 13px;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex: 0 0 auto;
-  height: 36px;
-  padding: 0 12px;
+  height: 20px;
+  padding: 0 10px;
   border-top: 1px solid var(--ln-hairline);
   background: var(--ln-ground);
   color: var(--ln-text-2);
   font-family: var(--ln-font-ui);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
 }
 :root[data-ui="lantern"] .ln-tide[data-held] {
   visibility: hidden;
 }
 :root[data-ui="lantern"] .ln-tide-chip {
   flex: none;
-  padding: 2px 8px;
+  height: 16px;
+  padding: 0 7px;
+  border: 0;
   border-radius: var(--ln-r-full);
   background: var(--ln-chip);
   color: var(--ln-text-3);
+  font-family: var(--ln-font-ui);
+  font-size: var(--text-xs);
+  line-height: 16px;
   white-space: nowrap;
+  cursor: var(--cur-pointer, pointer);
+}
+:root[data-ui="lantern"] .ln-tide-chip:hover {
+  color: var(--ln-text-1);
+}
+:root[data-ui="lantern"] .ln-tide-chip:focus-visible {
+  outline: 2px solid var(--ln-accent);
+  outline-offset: 1px;
 }
 :root[data-ui="lantern"] .ln-tide-track {
   position: relative;
   flex: 1 1 auto;
+  align-self: stretch;
   min-width: 120px;
-  height: 24px;
-  border-radius: var(--ln-r-full);
-  background: var(--ln-surface-1);
+  border-radius: var(--ln-r-sm);
+}
+:root[data-ui="lantern"] .ln-tide-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: var(--ln-tide-y);
+  height: 1px;
+  background: var(--ln-line);
+  pointer-events: none;
 }
 :root[data-ui="lantern"] .ln-tide-tick {
   position: absolute;
-  top: 0;
+  top: calc(var(--ln-tide-y) - 2px);
+  width: 1px;
+  height: 5px;
+  background: var(--ln-line);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+:root[data-ui="lantern"] .ln-tide-tick-label {
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
   transform: translateX(-50%);
   color: var(--ln-text-3);
   font-family: var(--ln-font-mono);
   font-size: var(--text-xs);
-  opacity: 0.7;
-  pointer-events: none;
+  line-height: 1;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity var(--ln-t-enter) var(--ln-ease-out);
+}
+:root[data-ui="lantern"] .ln-tide-track:is(:hover, :focus-within) .ln-tide-tick-label {
+  opacity: 0.8;
+}
+:root[data-ui="lantern"]:is([data-calm], [data-software-paint], [data-energy-saver="on"]) .ln-tide-tick-label {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-ui="lantern"] .ln-tide .ln-tide-tick-label {
+    transition: none;
+  }
 }
 :root[data-ui="lantern"] .ln-tide-dot {
   position: absolute;
-  bottom: 4px;
-  width: 8px;
-  height: 8px;
+  top: var(--ln-tide-y);
+  width: 6px;
+  height: 6px;
   border-radius: var(--ln-r-full);
   background: var(--ln-idle);
-  transform: translateX(-50%);
+  transform: translate(-50%, -50%);
   pointer-events: none;
 }
 :root[data-ui="lantern"] .ln-tide-dot[data-past] {
@@ -442,18 +588,19 @@
   background: var(--ln-shell);
 }
 :root[data-ui="lantern"] .ln-tide-dot[data-kind="milestone"] {
-  border-radius: 2px;
-  transform: translateX(-50%) rotate(45deg);
+  border-radius: 1px;
+  transform: translate(-50%, -50%) rotate(45deg);
 }
 :root[data-ui="lantern"] .ln-tide-dot[data-picked] {
-  outline: 2px solid var(--ln-text-1);
+  opacity: 1;
+  outline: 1.5px solid var(--ln-text-1);
   outline-offset: 1px;
 }
 :root[data-ui="lantern"] .ln-tide-now,
 :root[data-ui="lantern"] .ln-tide-marker {
   position: absolute;
-  top: 2px;
-  bottom: 2px;
+  top: calc(var(--ln-tide-y) - 6px);
+  height: 12px;
   width: 2px;
   border-radius: var(--ln-r-full);
   transform: translateX(-50%);
@@ -476,34 +623,73 @@
 }
 :root[data-ui="lantern"] .ln-tide-track:has(.ln-tide-range:focus-visible) {
   outline: 2px solid var(--ln-accent);
-  outline-offset: 2px;
+  outline-offset: -1px;
 }
-:root[data-ui="lantern"] .ln-tide-caption {
-  flex: 0 1 28ch;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: var(--ln-text-1);
-}
-:root[data-ui="lantern"] .ln-tide-btn {
-  flex: none;
+/* The pick's pill: over the marker, above the strip, under hints, dialogs
+   and menus; its inward edge follows `tidePillAnchor`. */
+:root[data-ui="lantern"] .ln-tide-pill {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  z-index: calc(var(--z-hint) - 1);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(60ch, 70vw);
   height: 24px;
-  padding: 0 10px;
+  padding: 0 3px 0 10px;
   border: 1px solid var(--ln-line);
   border-radius: var(--ln-r-full);
-  background: transparent;
-  color: var(--ln-text-2);
+  background: var(--ln-surface-3);
+  box-shadow: var(--ln-e1);
+  color: var(--ln-text-1);
   font-family: var(--ln-font-ui);
   font-size: var(--text-sm);
+  white-space: nowrap;
+  transform: translateX(-50%);
   cursor: var(--cur-pointer, pointer);
 }
-:root[data-ui="lantern"] .ln-tide-btn:hover:not(:disabled) {
-  background: var(--ln-chip);
+:root[data-ui="lantern"] .ln-tide-pill[data-anchor="start"] {
+  transform: translateX(-10px);
 }
-:root[data-ui="lantern"] .ln-tide-btn:disabled {
-  opacity: 0.45;
+:root[data-ui="lantern"] .ln-tide-pill[data-anchor="end"] {
+  transform: translateX(calc(-100% + 10px));
+}
+:root[data-ui="lantern"] .ln-tide-pill[aria-disabled] {
+  padding-right: 10px;
   cursor: var(--cur-default, default);
+}
+:root[data-ui="lantern"] .ln-tide-pill:focus-visible {
+  outline: 2px solid var(--ln-accent);
+  outline-offset: 1px;
+}
+:root[data-ui="lantern"] .ln-tide-caption {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:root[data-ui="lantern"] .ln-tide-go {
+  flex: none;
+  height: 18px;
+  padding: 0 8px;
+  border: 1px solid var(--ln-line);
+  border-radius: var(--ln-r-full);
+  color: var(--ln-text-2);
+  line-height: 16px;
+}
+:root[data-ui="lantern"] .ln-tide-pill:hover:not([aria-disabled]) .ln-tide-go {
+  background: var(--ln-chip);
+  color: var(--ln-text-1);
+}
+:root[data-ui="lantern"] .ln-tide > .untested-tag {
+  line-height: 12px;
+}
+:root[data-ui="lantern"] .ln-tide-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* ── B7 · Threads: thin arcs between lamps, drawn over the window but under

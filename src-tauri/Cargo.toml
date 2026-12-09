@@ -1,6 +1,6 @@
 [package]
 name = "tabtivity"
-version = "0.2.126"
+version = "0.2.130"
 edition = "2021"
 description = "A tab for each project. A tab for everything in it."
 license = "MIT OR Apache-2.0"
@@ -107,6 +107,10 @@ quote = "1"
 # event sink and runtime seams, and the services that have moved out of this
 # crate. This crate is its desktop host; `tauri_host.rs` is the adapter.
 app-core = { path = "../src-core" }
+# Keep tauri's `tracing` feature off: under it tauri-runtime-wry 2.13 still holds
+# an `Rc` (`ActiveTraceSpanStore`) in the context every thread clones, the
+# heap-corruption pattern 2.13 fixed for tao's window target
+# (tauri-apps/tauri#15411; docs/tauri_2_13_plan.md, decision 2).
 tauri = { version = "2", features = [], optional = true }
 tauri-plugin-dialog = { version = "2", optional = true }
 # Desktop notifications for calendar reminders. The in-app alarm popup
@@ -114,9 +118,11 @@ tauri-plugin-dialog = { version = "2", optional = true }
 # this covers the case where it is not — a reminder is worthless if the window
 # has to be open to see it.
 tauri-plugin-notification = { version = "2", optional = true }
-# Native OS drag-OUT of files (Windows OLE / macOS NSDraggingSession / Linux GTK).
-# WebKitGTK's HTML5 drag-out won't render a drag image or reliably export files
-# to other apps, so the Ctrl-drag file export goes through this plugin instead.
+# Native OS drag-OUT of files on Windows (OLE) and macOS (NSDraggingSession):
+# a file dragged out of the window is exported to the app it is dropped on.
+# Linux does not call it: its GTK backend hands external targets an empty
+# payload, so the export there is our own GTK drag (`start_file_drag` in
+# commands/apps.rs). The plugin is still registered on every OS.
 tauri-plugin-drag = { version = "2", optional = true }
 # Encode the drag-preview PNG as a base64 data URL for tauri-plugin-drag's icon
 # field (it only accepts `data:image/png;base64,…`, not a file path).
@@ -295,9 +301,10 @@ getrandom = "0.3"
 # is gated behind `allow-experimental-crypto` + `allow-variable-time-crypto`.
 #
 # KNOWN, ACCEPTED ADVISORY: `pgp` depends on `rsa` unconditionally, and `rsa` is
-# under RUSTSEC-2023-0071 (Marvin timing oracle) with `patched = []`. There is no
-# version that escapes it and no feature that gates it out, so `cargo audit`
-# reports it permanently. The mitigation is a key-algorithm choice, not a crate
+# under RUSTSEC-2023-0071 (Marvin timing oracle). The fix is `rsa` 0.10, but
+# every `pgp` release so far (0.22.0 included) requires `rsa` ^0.9 and no
+# feature gates it out, so `cargo audit` reports it until `pgp` moves to 0.10
+# (`security.yml` ignores it with the same reason). The mitigation is a key-algorithm choice, not a crate
 # choice: key generation defaults to **Curve25519** (Ed25519 signing, X25519
 # encryption), so the vulnerable PKCS#1 v1.5 decryption path is never exercised
 # for our own mail — nobody can encrypt to an RSA key we do not have.
@@ -379,18 +386,19 @@ zbus = "4"
 # `Unlock` call that fixes it — directly. See `keyring_state` / `unlock_keyring`.
 dbus-secret-service = { version = "4", features = ["crypto-rust"], optional = true }
 xcb = { version = "1", features = ["randr"], optional = true }
-# Same crate/version wry uses; needed to hook web-process-terminated on the
-# raw WebKitWebView for the webview crash reporter.
-webkit2gtk = { version = "=2.0.2", features = ["v2_40"], optional = true }
+# Same crate/version wry uses (3.1.0 under wry 0.58.2), exact on purpose
+# (.github/dependabot.yml); needed to hook web-process-terminated on the raw
+# WebKitWebView for the webview crash reporter.
+webkit2gtk = { version = "=3.1.0", features = ["v2_40"], optional = true }
 # GTK3 (the toolkit WebKitGTK 4.1 renders with). Used to inject an app-level CSS
 # provider that recolors the native scrollbars WebKit draws inside the web
 # content — the page's `scrollbar-color` is ignored on this WebKitGTK build.
-# Same major version wry/webkit2gtk already pull in, so it adds nothing new.
-gtk = { version = "0.18", optional = true }
+# Same version wry 0.58/webkit2gtk 3.1 already pull in, so it adds nothing new.
+gtk = { version = "0.19", optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-# Same crate/version wry uses; needed to hook `ProcessFailed` on the raw
-# `ICoreWebView2` for the webview crash reporter (the WebView2 spelling of the
+# Same crate/version wry uses (0.39 / 0.62 under wry 0.58.2); needed to hook
+# `ProcessFailed` on the raw `ICoreWebView2` for the webview crash reporter (the WebView2 spelling of the
 # `web-process-terminated` hook the Linux build takes from `webkit2gtk`).
 webview2-com = "0.39"
 windows = { version = "0.62", features = [

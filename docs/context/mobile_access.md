@@ -349,6 +349,20 @@ The pane's open state is this device's (`chatOverviewPane`, on unset, read once
 from the retired `chatFilesPane`); a portrait iPad and a phone keep the chips,
 the header pills and the drawer.
 
+## Resuming an earlier chat (the resume sheet)
+
+The phone Chat's `/resume` (`docs/chat_resume_plan.md`, Phone) lists the
+earlier chats of the tab's folder and resumes one, through the window only
+(`tab_chats`, `resume_chat`; with no window `503 desktop_unavailable`). What
+crosses is a page of rows — first and last prompt, times, the tab's own
+marked — each under an opaque id (`mobile_opaque_id`, domain `chat`, keyed
+over the tab's launch id and the chat id), never the CLI's session id or a
+path; the sidecar drops a row whose id is not that shape and forwards only an
+id of it or a `/resume`'s words (one line, 200 characters). The window
+resolves both against the folder's own chats (`agent_chats::is_folder_chat`
+behind `agent_tab_resume_chat`), refuses while the agent works or asks, and
+the resume is gated like Undo (mutation guard, AI switch).
+
 ## Known gaps
 
 - **Downgrade.** An older build ignores the list, so after a downgrade every

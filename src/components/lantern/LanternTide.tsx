@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
 
 import { useUiStyle } from "../../hooks/useUiStyle";
 import type { AlertItem } from "../../lib/alerts";
@@ -6,7 +6,7 @@ import { currentMilestones } from "../../lib/cockpit/agentNotes";
 import { scheduleItems, warmupItems } from "../../lib/cockpit/tonight";
 import { useT, type TranslationKey } from "../../lib/i18n";
 import { tideEvents, tideNowIndex, type TideCalendarInput, type TideEvent, type TideComingUpInput, type TideKind, type TideMilestoneInput, type TideTarget, type TideTodoInput, type TideTurnInput } from "../../lib/lantern/tide";
-import { tideCounts, tideHourTicks, tidePercent, tideStep } from "../../lib/lantern/tideScrub";
+import { tideChipTarget, tideCounts, tideHourTicks, tidePercent, tidePillAnchor, tideStep } from "../../lib/lantern/tideScrub";
 import { useActivityStore } from "../../stores/activity";
 import { scheduleCacheKey, useAgentSchedulesStore } from "../../stores/agents/agentSchedules";
 import { useCalendarStore } from "../../stores/calendar/calendar";
@@ -21,13 +21,17 @@ import { lanternCliOfTab, tabLanternState } from "./tabLantern";
 import { useDocumentVisible } from "./useDocumentVisible";
 
 /**
- * The Tide (plan B6, concept §3.2, §5.6): a strip along the window's bottom
- * edge with the last six hours and the next twelve — agent turns, the
+ * The Tide (plan B6, concept §3.2, §5.6): a 20 px strip along the window's
+ * bottom edge with the last six hours and the next twelve — agent turns, the
  * milestones agents reported, schedules and warm-ups ahead, meetings and due
- * to-dos (`tideEvents` over the stores the cockpit's Tonight view reads). A
- * range input scrubs event to event, the caption names the one under the
- * marker, Enter or Go jumps there (the tab, the calendar, the to-do board),
- * Now returns. It lists and jumps; it never re-lights a past state.
+ * to-dos (`tideEvents` over the stores the cockpit's Tonight view reads) as
+ * dots on a hairline. A range input scrubs event to event; the "N away" /
+ * "N ahead" chips (shown only with something on their side) pick the nearest
+ * one. A pick floats one pill over the marker naming the event; Enter or a
+ * click on it jumps there (the tab, the calendar, the to-do board), and a
+ * jump, Escape or focus leaving the strip returns to Now. The strip's height
+ * never changes (a reflow would resize every terminal above it). It lists and
+ * jumps; it never re-lights a past state.
  *
  * Main window only; its minute clock stops while the window is hidden.
  * Nothing in Classic.
@@ -153,6 +157,7 @@ function TideStrip() {
   const now = useMinute();
   const events = useTideEvents(now);
   const [index, setIndex] = useState<number | null>(null);
+  const rangeRef = useRef<HTMLInputElement>(null);
   // A list that shrank under the marker sends it home.
   const picked = index !== null && index < events.length ? events[index] : null;
   const counts = tideCounts(events);
@@ -164,7 +169,14 @@ function TideStrip() {
       ? t("lantern.tide.empty")
       : t("lantern.tide.nowCaption", { time: formatClock(now) });
   const step = (delta: number) => setIndex((current) => tideStep(events, current !== null && current < events.length ? current : null, delta, now));
-  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+  // Every way out of a pick sends the marker home: a jump, Escape/Home, or
+  // focus leaving the strip.
+  const go = () => {
+    if (!picked?.target) return;
+    jumpTo(picked.target);
+    setIndex(null);
+  };
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
       e.preventDefault();
       step(-1);
@@ -173,22 +185,35 @@ function TideStrip() {
       step(1);
     } else if (e.key === "Enter" && picked) {
       e.preventDefault();
-      jumpTo(picked.target);
+      go();
     } else if (e.key === "Escape" || e.key === "Home") {
       e.preventDefault();
       setIndex(null);
     }
   };
+  const pickSide = (side: "past" | "ahead") => {
+    setIndex(tideChipTarget(events, side, now));
+    rangeRef.current?.focus();
+  };
+  const onBlur = (e: FocusEvent<HTMLElement>) => {
+    if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setIndex(null);
+  };
   const restIndex = Math.min(tideNowIndex(events, now), Math.max(0, events.length - 1));
+  const pickedPercent = picked ? tidePercent(picked.at, now) : 0;
+  const awayTitle = t("lantern.tide.away", { count: counts.past });
+  const aheadTitle = t("lantern.tide.ahead", { count: counts.ahead });
   return (
-    <footer className="ln-tide" aria-label={t("lantern.tide.title")}>
-      <span className="ln-tide-chip" data-side="past">
-        {t("lantern.tide.away", { count: counts.past })}
-      </span>
-      <div className="ln-tide-track">
+    <footer className="ln-tide" aria-label={t("lantern.tide.title")} onBlur={onBlur}>
+      {counts.past > 0 && (
+        <button type="button" className="ln-tide-chip" data-side="past" title={awayTitle} onClick={() => pickSide("past")}>
+          {t("lantern.tide.awayShort", { count: counts.past })}
+        </button>
+      )}
+      <div className="ln-tide-track" title={events.length === 0 ? t("lantern.tide.empty") : undefined}>
+        <span className="ln-tide-line" aria-hidden="true" />
         {ticks.map((tick) => (
           <span key={tick.at} className="ln-tide-tick" style={{ left: `${tick.percent}%` }} aria-hidden="true">
-            {formatClock(tick.at)}
+            <span className="ln-tide-tick-label">{formatClock(tick.at)}</span>
           </span>
         ))}
         {events.map((event, i) => (
@@ -205,9 +230,10 @@ function TideStrip() {
           />
         ))}
         <span className="ln-tide-now" style={{ left: `${nowPercent}%` }} aria-hidden="true" />
-        {picked && <span className="ln-tide-marker" style={{ left: `${tidePercent(picked.at, now)}%` }} aria-hidden="true" />}
+        {picked && <span className="ln-tide-marker" style={{ left: `${pickedPercent}%` }} aria-hidden="true" />}
         {events.length > 0 && (
           <input
+            ref={rangeRef}
             type="range"
             className="ln-tide-range"
             min={0}
@@ -220,19 +246,35 @@ function TideStrip() {
             onKeyDown={onKeyDown}
           />
         )}
+        {/* The one control a pick shows: the event's name over the marker,
+            and a click goes there. Absolute, so the track never changes
+            width; mousedown keeps the focus on the range (a macOS button
+            takes none, and the strip's focusout would send the marker home). */}
+        {picked && (
+          <button
+            type="button"
+            className="ln-tide-pill"
+            data-anchor={tidePillAnchor(pickedPercent)}
+            style={{ left: `${pickedPercent}%` }}
+            aria-disabled={picked.target ? undefined : true}
+            title={caption}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={go}
+            onKeyDown={onKeyDown}
+          >
+            <span className="ln-tide-caption">{caption}</span>
+            {picked.target && <span className="ln-tide-go">{t("lantern.tide.go")}</span>}
+          </button>
+        )}
       </div>
-      <span className="ln-tide-caption" aria-live="polite" title={caption}>
-        {caption}
+      <span className="ln-tide-live" aria-live="polite">
+        {picked ? caption : ""}
       </span>
-      <button type="button" className="ln-tide-btn" disabled={!picked?.target} onClick={() => picked && jumpTo(picked.target)}>
-        {t("lantern.tide.go")}
-      </button>
-      <button type="button" className="ln-tide-btn" disabled={!picked} onClick={() => setIndex(null)}>
-        {t("lantern.tide.now")}
-      </button>
-      <span className="ln-tide-chip" data-side="ahead">
-        {t("lantern.tide.ahead", { count: counts.ahead })}
-      </span>
+      {counts.ahead > 0 && (
+        <button type="button" className="ln-tide-chip" data-side="ahead" title={aheadTitle} onClick={() => pickSide("ahead")}>
+          {t("lantern.tide.aheadShort", { count: counts.ahead })}
+        </button>
+      )}
       <UntestedTag id="lantern.tide" />
     </footer>
   );

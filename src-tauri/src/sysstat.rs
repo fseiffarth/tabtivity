@@ -3160,28 +3160,42 @@ M\t44000
         // different root sets (a hovered pill and the renderer watchdog) must
         // BOTH stay warm instead of evicting each other every sample. Seed two
         // synthetic entries; both queries must be served from the cache (the
-        // seeded pids could never come from a real process walk).
-        let gen = PROC_TREE_GEN.load(Ordering::Relaxed);
-        let a = DescendantCache {
-            roots: vec![424242u32],
-            pids: vec![424242u32, 555555u32],
-            generation: gen,
-            computed_at: Instant::now(),
-        };
-        let b = DescendantCache {
-            roots: vec![434343u32],
-            pids: vec![434343u32, 666666u32],
-            generation: gen,
-            computed_at: Instant::now(),
-        };
-        {
-            let mut cache = DESCENDANT_CACHE.lock().unwrap();
-            *cache = vec![a, b];
+        // seeded pids could never come from a real process walk). A PTY spawn or
+        // reap in a parallel test bumps the generation without the cache lock,
+        // so a round whose generation moved proves nothing: seed and ask again.
+        let mut hit = false;
+        for _ in 0..50 {
+            let gen = PROC_TREE_GEN.load(Ordering::Relaxed);
+            let a = DescendantCache {
+                roots: vec![424242u32],
+                pids: vec![424242u32, 555555u32],
+                generation: gen,
+                computed_at: Instant::now(),
+            };
+            let b = DescendantCache {
+                roots: vec![434343u32],
+                pids: vec![434343u32, 666666u32],
+                generation: gen,
+                computed_at: Instant::now(),
+            };
+            {
+                let mut cache = DESCENDANT_CACHE.lock().unwrap();
+                *cache = vec![a, b];
+            }
+            let first = descendant_pids(&[424242]);
+            let second = descendant_pids(&[434343]);
+            // And reading one must not have evicted the other: both still hit.
+            let again = descendant_pids(&[424242]);
+            if PROC_TREE_GEN.load(Ordering::Relaxed) != gen {
+                continue;
+            }
+            assert_eq!(first, vec![424242, 555555]);
+            assert_eq!(second, vec![434343, 666666]);
+            assert_eq!(again, vec![424242, 555555]);
+            hit = true;
+            break;
         }
-        assert_eq!(descendant_pids(&[424242]), vec![424242, 555555]);
-        assert_eq!(descendant_pids(&[434343]), vec![434343, 666666]);
-        // And reading one must not have evicted the other: both still hit.
-        assert_eq!(descendant_pids(&[424242]), vec![424242, 555555]);
+        assert!(hit, "the process-tree generation moved on every attempt");
     }
 
     // The sampling assertions below rely on a real process backend (Linux `/proc`

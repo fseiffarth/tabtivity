@@ -2642,22 +2642,26 @@ export function ProjectPill({
           onClick={onClick}
           title={fastMode ? project.name : undefined}
         >
-          <span
-            className={`pill-folder-icon git-${gitDirty ?? "clean"}`}
-            aria-hidden
-          >
-            {/* The folder + its git color are shown ALWAYS — the git dirty state
-                must never be hidden by an unrelated concern. A paused time-tracking
-                timer is signalled non-destructively: a small ⏸ overlay badge (plus
-                the pill's own `.timer-paused` dimming), never by swapping the icon
-                out, which used to erase every pill's git colour the moment you
-                paused the timer. */}
-            <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor">
-              <path d="M1.75 1A1.75 1.75 0 0 0 0 2.75v10.5C0 14.216.784 15 1.75 15h12.5A1.75 1.75 0 0 0 16 13.25v-8.5A1.75 1.75 0 0 0 14.25 3H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 1.26 5.55 1 5 1H1.75Z" />
-            </svg>
-            {timerPaused && <span className="pill-folder-pause"><PauseIcon /></span>}
-          </span>
-          <ProjectLamp scope={project.id} name={project.name} />
+          {/* The folder + its git color are shown ALWAYS — the git dirty state
+              must never be hidden by an unrelated concern. Under Lantern the
+              project's lamp draws its state ring around it (the folder sits
+              in the lamp's core); Classic shows the folder alone. A paused
+              time-tracking timer is signalled non-destructively: a small ⏸
+              overlay badge (plus the pill's own `.timer-paused` dimming),
+              never by swapping the icon out, which used to erase every pill's
+              git colour the moment you paused the timer. */}
+          <ProjectLamp
+            scope={project.id}
+            name={project.name}
+            folder={
+              <span className={`pill-folder-icon git-${gitDirty ?? "clean"}`} aria-hidden>
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor">
+                  <path d="M1.75 1A1.75 1.75 0 0 0 0 2.75v10.5C0 14.216.784 15 1.75 15h12.5A1.75 1.75 0 0 0 16 13.25v-8.5A1.75 1.75 0 0 0 14.25 3H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 1.26 5.55 1 5 1H1.75Z" />
+                </svg>
+                {timerPaused && <span className="pill-folder-pause"><PauseIcon /></span>}
+              </span>
+            }
+          />
           <span className="project-pill-label">{project.name}</span>
           {boxTags && boxTags.length > 0 && (
             <span

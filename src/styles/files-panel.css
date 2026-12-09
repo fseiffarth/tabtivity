@@ -370,56 +370,78 @@
   border-color: var(--accent);
 }
 
-/* "Set default app" dialog (side-panel file context menu) */
+/* "Set default app" dialog (side-panel file context menu). A `DialogShell`
+   `project-dialog`: fields, buttons and the scope `.seg` come from the frame
+   and the shared classes; this holds size and layout only. */
 .set-default-app-dialog {
-  width: 460px;
-  max-width: 90vw;
+  width: min(560px, calc(100vw - 32px));
 }
 .set-default-app-scope {
   display: flex;
-  gap: 16px;
-  margin: 6px 0;
-  font-size: var(--text-md);
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
 }
-.set-default-app-scope label {
+.set-default-app-current {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+  font-size: var(--text-md);
+  color: var(--text-muted);
+}
+.set-default-app-current code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+.set-default-app-current-label {
+  flex-shrink: 0;
+}
+.set-default-app-search {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 5px;
-  cursor: var(--cur-pointer, pointer);
 }
-.set-default-app-scope label.disabled {
-  opacity: 0.5;
-  cursor: var(--cur-not-allowed, not-allowed);
+.set-default-app-search > svg {
+  position: absolute;
+  left: var(--space-2);
+  color: var(--text-muted);
+  pointer-events: none;
 }
-.set-default-app-search,
-.set-default-app-manual input {
-  width: 100%;
-  box-sizing: border-box;
-  font-size: var(--text-md);
-  background: var(--bg-panel);
-  color: var(--text-primary);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  padding: var(--space-1) 6px;
+.project-dialog .set-default-app-search > input {
+  flex: 1;
+  min-width: 0;
+  padding-left: calc(var(--space-2) + 1.2em + var(--space-2));
 }
 /* Fixed, not max-height: the search filters it, and a shrinking list moved the
    centered dialog with every keystroke. */
 .set-default-app-list {
-  flex: 0 1 auto;
-  margin: 6px 0;
-  height: 220px;
+  flex: 0 0 auto;
+  height: 264px;
   overflow-y: auto;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
+  padding: var(--space-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: var(--bg-subtle);
+}
+.set-default-app-list > .settings-empty {
+  padding: var(--space-3);
 }
 .set-default-app-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   width: 100%;
+  min-height: 34px;
   text-align: left;
   background: transparent;
   border: none;
+  border-radius: var(--radius-sm);
   color: var(--text-primary);
   padding: var(--space-1) var(--space-2);
   cursor: var(--cur-pointer, pointer);
@@ -429,28 +451,32 @@
    works while the two surfaces happen to differ; the achromatic `light`/`dark`
    themes paint main, panel and elevated the same, so a panel-coloured hover on
    a panel-coloured row is no hover at all. --bg-hover is the translucent grey
-   that exists for this and reads on every theme. Same fix below and in
-   viewers.css (`.file-viewer-tex-error-jump`). */
+   that exists for this and reads on every theme. Same fix in viewers.css
+   (`.file-viewer-tex-error-jump`). */
 .set-default-app-row:hover {
   background: var(--bg-hover);
 }
+/* The selection is accent, but soft: a full accent fill on a pale theme washed
+   the row's text and exec out. */
 .set-default-app-row.selected {
-  background: var(--accent);
-  color: var(--accent-contrast);
-}
-.set-default-app-row.selected .set-default-app-exec {
-  color: color-mix(in srgb, var(--accent-contrast) 80%, transparent);
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 .set-default-app-icon {
   flex-shrink: 0;
-  width: 18px;
-  height: 18px;
+  width: 22px;
+  height: 22px;
   object-fit: contain;
-  image-rendering: -webkit-optimize-contrast;
 }
 .set-default-app-icon-placeholder {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--text-muted) 22%, transparent);
+  background: color-mix(in srgb, var(--text-muted) 18%, transparent);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
 }
 .set-default-app-text {
   flex: 1;
@@ -458,7 +484,7 @@
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  gap: 10px;
+  gap: var(--space-3);
 }
 .set-default-app-name {
   flex: 1;
@@ -468,6 +494,7 @@
 }
 .set-default-app-exec {
   color: var(--text-muted);
+  font-family: var(--font-mono);
   font-size: var(--text-sm);
   flex-shrink: 0;
   max-width: 45%;
@@ -477,45 +504,12 @@
 }
 .set-default-app-manual {
   display: flex;
-  gap: 6px;
-  margin-top: 4px;
+  gap: var(--space-2);
 }
-.set-default-app-manual button,
-.set-default-app-actions button {
-  border: 1px solid var(--control-border);
-  border-radius: var(--radius-sm);
-  padding: 5px var(--space-3);
-  background: var(--control-bg);
-  color: var(--text-primary);
-  cursor: var(--cur-pointer, pointer);
-}
-.set-default-app-manual button {
-  flex-shrink: 0;
-}
-.set-default-app-manual button:hover,
-.set-default-app-actions button:not(:disabled):hover {
-  background: var(--control-hover-bg);
-  border-color: var(--accent);
-}
-.set-default-app-actions button:last-child {
-  background: var(--accent);
-  color: var(--bg-main);
-  border-color: var(--accent);
-}
-.set-default-app-actions button.danger {
-  background: var(--danger);
-  border-color: var(--danger);
-  color: var(--bg-main);
-}
-.set-default-app-actions button:disabled {
-  opacity: 0.55;
-  cursor: var(--cur-default, default);
-}
-.set-default-app-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 12px;
+.project-dialog .set-default-app-manual > input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
 }
 
 /* In-app folder-browser popup (FolderPickerDialog) */
@@ -1210,7 +1204,7 @@
   box-sizing: border-box;
   min-height: 96px;
   max-height: 33vh;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: var(--text-md);
   padding: 3px 5px;
   resize: vertical;
@@ -1307,7 +1301,7 @@
 .git-change-stat {
   display: inline-flex;
   gap: 5px;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1430,7 +1424,7 @@
   max-height: 120px;
   overflow-y: auto;
   font-size: var(--text-sm);
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   color: var(--text-primary);
 }
 
@@ -1634,7 +1628,7 @@
   flex-basis: 100%;
   font-size: var(--text-sm);
   color: var(--text-muted);
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1711,7 +1705,7 @@
 }
 
 .git-commit-hash {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: var(--text-sm);
   color: var(--text-muted);
   flex-shrink: 0;

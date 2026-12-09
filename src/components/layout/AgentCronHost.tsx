@@ -1,11 +1,18 @@
 import { useEffect, useRef } from "react";
 import { useSettingsStore } from "../../stores/settings";
 import {
+  agentCronResetMode,
   dueAgentCronRuns,
   localDayKey,
+  participatingAgentCmds,
+  quietEndsAt,
   scheduledAgentCmds,
 } from "../../lib/agents/agentCron";
 import { runAgentCronWarmup } from "../../lib/agents/agentCronRun";
+import { resetChainStep, usageNotCapable, type ResetChainMemory } from "../../lib/agents/agentCronReset";
+import { readAgentUsage } from "../../lib/agents/agentUsage";
+import { parseUsageReport } from "../../../shared/usageReport";
+import { resetChainedCmds, useAgentCronResetStore } from "../../stores/agentCronReset";
 import { holdsTimerLease } from "../../stores/timerLease";
 import { aiIsOff } from "../../lib/aiSwitch";
 import { storageKey } from "../../lib/brand";
@@ -59,6 +66,40 @@ function writeFired(fired: Set<string>, now: Date): Set<string> {
   return new Set(kept);
 }
 
+/** Reset mode's per-agent memory (last send, window seen since): kept across a
+ *  reload so a reload cannot send twice inside the gap. Same storage reasoning
+ *  as `FIRED_KEY`. */
+const RESET_CHAIN_KEY = storageKey("agentCron.resetChain");
+
+function readResetChain(): Record<string, ResetChainMemory> {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(RESET_CHAIN_KEY) ?? "{}");
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, ResetChainMemory>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeResetChain(cmd: string, memory: ResetChainMemory) {
+  try {
+    localStorage.setItem(RESET_CHAIN_KEY, JSON.stringify({ ...readResetChain(), [cmd]: memory }));
+  } catch {
+    // Storage full or blocked: the gap still holds for this page load via the
+    // next-check times the loop keeps in memory.
+  }
+}
+
+/** An agent's memory, with only the fields the step reads and of the right type. */
+function resetMemoryOf(cmd: string): ResetChainMemory {
+  const raw = readResetChain()[cmd];
+  return {
+    lastSentAt: typeof raw?.lastSentAt === "number" ? raw.lastSentAt : undefined,
+    sawWindow: raw?.sawWindow === true,
+  };
+}
+
 /**
  * The agent warm-up cron's scheduler (Manage CLIs → Scheduled warm-up).
  *
@@ -81,6 +122,13 @@ function writeFired(fired: Set<string>, now: Date): Set<string> {
  *     sequence: each is a background CLI process of its own (`agent_warmup`),
  *     and two agent CLIs booting into the same second is a burst nobody asked
  *     for. Nothing is shown: no tab, no terminal, no window.
+ *
+ * Reset mode ("As soon as the window resets", `docs/warmup_on_reset_plan.md`)
+ * is a second loop with the same gates. It reads each switched-on agent's
+ * usage panel when its window should have ended and sends once that panel
+ * shows no window open (`resetChainStep`). It breaks rule 2 on purpose: an
+ * idle window found at launch is opened then, outside the quiet hours. Agents
+ * whose CLI cannot name a reset stay on the times loop.
  */
 export function AgentCronHost() {
   const cron = useSettingsStore((s) => s.settings?.agent_cron);
@@ -90,6 +138,12 @@ export function AgentCronHost() {
   // A stable identity for the live schedule: the timer restarts when what is
   // scheduled changes, and not when an unrelated setting is written.
   const key = scheduledAgentCmds(cron).join("|");
+  // Quiet-hour edits restart the loop too: a wait already set to the old end
+  // must not outlive them. Reading again is free.
+  const resetKey =
+    cron?.enabled && agentCronResetMode(cron)
+      ? [participatingAgentCmds(cron).join(","), JSON.stringify(cron.quiet ?? {})].join("|")
+      : "";
 
   useEffect(() => {
     if (!key) return;
@@ -106,7 +160,13 @@ export function AgentCronHost() {
       const record = fired.current ?? new Set<string>();
       // Re-read the settings rather than closing over `cron`: a schedule edited
       // between ticks must take effect at the next one, not at the next remount.
-      const due = dueAgentCronRuns(useSettingsStore.getState().settings?.agent_cron, now, record);
+      const live = useSettingsStore.getState().settings?.agent_cron;
+      // In reset mode the agents chained on their own window do not also fire
+      // on the times.
+      const skip = agentCronResetMode(live)
+        ? resetChainedCmds(participatingAgentCmds(live), useAgentCronResetStore.getState().agents)
+        : new Set<string>();
+      const due = dueAgentCronRuns(live, now, record, skip);
       if (due.length === 0) return;
 
       // Marked before the send, not after. A run that fails is not retried every
@@ -130,6 +190,65 @@ export function AgentCronHost() {
     const id = setInterval(tick, TICK_MS);
     return () => clearInterval(id);
   }, [key]);
+
+  useEffect(() => {
+    const store = useAgentCronResetStore.getState();
+    if (!resetKey) {
+      store.clear();
+      return;
+    }
+    // When each agent is read next; absent means now. In memory: a reload
+    // reads every agent again, which is free.
+    const nextCheck = new Map<string, number>();
+    let disposed = false;
+
+    const tick = async () => {
+      if (inFlight.current || !holdsTimerLease() || aiIsOff()) return;
+      const live = useSettingsStore.getState().settings?.agent_cron;
+      if (!live?.enabled || !agentCronResetMode(live)) return;
+      const known = useAgentCronResetStore.getState().agents;
+      const due = participatingAgentCmds(live).filter(
+        (cmd) => known[cmd]?.capable !== false && (nextCheck.get(cmd) ?? 0) <= Date.now(),
+      );
+      if (due.length === 0) return;
+      inFlight.current = true;
+      try {
+        for (const cmd of due) {
+          // A forced read: the backend's one-minute cache could still hold the
+          // panel of the window that just ended.
+          const report = await readAgentUsage(cmd, true);
+          if (disposed) return;
+          if (!report.supported && usageNotCapable(report.code)) {
+            nextCheck.set(cmd, Number.POSITIVE_INFINITY);
+            useAgentCronResetStore.getState().patch(cmd, { capable: false, nextCheckAt: undefined, resetAt: null });
+            continue;
+          }
+          const now = new Date();
+          const step = resetChainStep({
+            report: report.raw ? parseUsageReport(report.raw) : null,
+            now,
+            memory: resetMemoryOf(cmd),
+            quietEndsAt: quietEndsAt(useSettingsStore.getState().settings?.agent_cron, now),
+          });
+          writeResetChain(cmd, step.memory);
+          nextCheck.set(cmd, step.nextCheckAt);
+          useAgentCronResetStore
+            .getState()
+            .patch(cmd, { capable: true, nextCheckAt: step.nextCheckAt, resetAt: step.resetAt });
+          if (step.send) await runAgentCronWarmup(cmd);
+        }
+      } finally {
+        inFlight.current = false;
+      }
+    };
+
+    void tick();
+    const id = setInterval(() => void tick(), TICK_MS);
+    return () => {
+      disposed = true;
+      clearInterval(id);
+    };
+  }, [resetKey]);
 
   return null;
 }

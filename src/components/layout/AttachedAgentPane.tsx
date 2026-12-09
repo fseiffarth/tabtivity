@@ -15,6 +15,8 @@ interface Props {
   focused: boolean;
   /** Draw the tab's Reader always, with no on/off toggle (Tabby's chats). */
   readerAlways?: boolean;
+  /** With `readerAlways`, the CLI's own screen instead (Tabby's Terminal switch). */
+  readerHidden?: boolean;
   /** The folder a project's or box's tab falls back to (Files, cwd). */
   scopeDir?: string;
 }
@@ -31,7 +33,7 @@ interface Props {
  * copy stand down — one visible view per PTY, two would take turns resizing
  * it. Two of these for one tab are the same mistake; the caller keeps one.
  */
-export function AttachedAgentPane({ scope, tab, focused, readerAlways = false, scopeDir }: Props) {
+export function AttachedAgentPane({ scope, tab, focused, readerAlways = false, readerHidden = false, scopeDir }: Props) {
   const rootDir = useProjectsStore((s) => s.rootDir) ?? "";
   // A VM or remote-only project's tab runs on its host, as `PaneSlot` resolves
   // it: the pane's Chat reads the conversation from there.
@@ -56,6 +58,7 @@ export function AttachedAgentPane({ scope, tab, focused, readerAlways = false, s
         attachOnly
         hostPinned={hostPinned}
         readerAlways={readerAlways}
+        readerHidden={readerHidden}
         filesProjectDir={cwd}
         terminalCwd={cwd}
       />

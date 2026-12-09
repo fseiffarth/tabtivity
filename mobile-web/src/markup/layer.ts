@@ -266,14 +266,24 @@ export function textBox(mark: TextMark): [number, number, number, number] {
   return [mark.at[0], mark.at[1], widest * mark.size * CHAR_WIDTH, lines.length * mark.size * LEADING];
 }
 
-/** The note under `(x, y)` on a page — the topmost, as drawn last — or -1. */
-export function noteAt(page: PageLayer | undefined, x: number, y: number): number {
+/** The note under `(x, y)` on a page — the topmost, as drawn last — or -1.
+ * `pad` widens every note's box by that many page points on each side, so a
+ * finger or a near miss still grabs the note; 0 is the box itself.
+ *
+ * `textBox` is an estimate (`CHAR_WIDTH` × size per character, the same the
+ * desktop sizes the note by), not the drawn text: `rasterize.ts` draws
+ * Helvetica/Arial at `size` px, whose advance widths average about
+ * 0.42–0.53 em per character in English text — a drawn line is typically
+ * 0.6–0.75 of the box's width (digits 0.77, all capitals 0.71, "iiiiiiii"
+ * 0.31) but "WWWWWWWW" is 1.31 and "mmmmmmmm" 1.16 of it. Heights agree: a
+ * drawn line spans about 0.18–1.11 × size from the top of its `LEADING` row. */
+export function noteAt(page: PageLayer | undefined, x: number, y: number, pad = 0): number {
   const marks = page?.marks ?? [];
   for (let i = marks.length - 1; i >= 0; i--) {
     const mark = marks[i];
     if (mark.kind !== "text") continue;
     const [bx, by, bw, bh] = textBox(mark);
-    if (x >= bx && x <= bx + bw && y >= by && y <= by + bh) return i;
+    if (x >= bx - pad && x <= bx + bw + pad && y >= by - pad && y <= by + bh + pad) return i;
   }
   return -1;
 }
@@ -768,11 +778,60 @@ export function markSent(layer: Layer, only?: readonly number[], roundId?: strin
   const moving = (only ?? markedPages(layer)).filter((n) => (layer.pages[n]?.marks.length ?? 0) > 0);
   if (!moving.length) return layer;
   const rest = { ...layer.pages };
+  const moved: Record<number, PageLayer> = {};
+  const logged: Record<number, Mark[]> = {};
+  for (const n of moving) {
+    delete rest[n];
+    moved[n] = layer.pages[n];
+    logged[n] = layer.pages[n].marks;
+  }
+  return sendPages(layer, rest, moved, logged, roundId, words);
+}
+
+/** `markSent` for a Submit whose request was built from `snapshot` (the layer
+ * at that moment; `only` its pages, every marked one when left out): only the
+ * mark objects the snapshot held, and `layer` still holds, move to the sent
+ * side. A mark added, restored by an undo or changed (a new object) while the
+ * request was in flight stays unsent; one erased meanwhile is not resurrected.
+ * The log still names the snapshot's marks in the order the request sent
+ * them, so the agent's ticks index the same marks as the request did, whether
+ * or not each still exists. The layer itself when the snapshot held no mark. */
+export function markSentSnapshot(layer: Layer, snapshot: Layer, only?: readonly number[], roundId?: string, words?: Record<number, (string | null)[]>): Layer {
+  const pages = (only ?? markedPages(snapshot)).filter((n) => (snapshot.pages[n]?.marks.length ?? 0) > 0);
+  if (!pages.length) return layer;
+  const rest = { ...layer.pages };
+  const moved: Record<number, PageLayer> = {};
+  const logged: Record<number, Mark[]> = {};
+  for (const n of pages) {
+    const sent = new Set<Mark>(snapshot.pages[n].marks);
+    logged[n] = snapshot.pages[n].marks;
+    const now = layer.pages[n];
+    if (!now) continue;
+    const going = now.marks.filter((mark) => sent.has(mark));
+    if (!going.length) continue;
+    moved[n] = { size: now.size, marks: going };
+    const staying = now.marks.filter((mark) => !sent.has(mark));
+    if (staying.length) rest[n] = { ...now, marks: staying };
+    else delete rest[n];
+  }
+  return sendPages(layer, rest, moved, logged, roundId, words);
+}
+
+/** The tail `markSent` and `markSentSnapshot` share: the `moved` pages join
+ * the sent side, `rest` stays unsent, `logged` is what each page's round
+ * entry names. */
+function sendPages(
+  layer: Layer,
+  rest: Record<number, PageLayer>,
+  moved: Record<number, PageLayer>,
+  logged: Record<number, Mark[]>,
+  roundId: string | undefined,
+  words: Record<number, (string | null)[]> | undefined,
+): Layer {
   const merged = { ...(layer.sent?.pages ?? {}) };
   let log = layer.sent?.log ?? [];
-  for (const n of moving) {
-    const now = layer.pages[n];
-    delete rest[n];
+  for (const [key, now] of Object.entries(moved)) {
+    const n = Number(key);
     const before = merged[n];
     if (!before) {
       merged[n] = now;
@@ -783,16 +842,15 @@ export function markSent(layer: Layer, only?: readonly number[], roundId?: strin
     merged[n] = { size: now.size, marks: [...scaled, ...now.marks] };
   }
   if (roundId) {
-    const pages: Record<number, Mark[]> = {};
-    for (const n of moving) pages[n] = layer.pages[n].marks;
-    const entry: SentRound = { id: roundId, pages };
+    const entry: SentRound = { id: roundId, pages: { ...logged } };
     const read: Record<number, (string | null)[]> = {};
-    for (const n of moving) {
+    for (const key of Object.keys(logged)) {
+      const n = Number(key);
       const said = words?.[n];
-      if (Array.isArray(said)) read[n] = said.slice(0, layer.pages[n].marks.length).map((w) => (typeof w === "string" ? w : null));
+      if (Array.isArray(said)) read[n] = said.slice(0, logged[n].length).map((w) => (typeof w === "string" ? w : null));
     }
     if (Object.keys(read).length) entry.words = read;
-    log = trimLog([...log.filter((logged) => logged.id !== roundId), entry]);
+    log = trimLog([...log.filter((earlier) => earlier.id !== roundId), entry]);
   }
   const sent: SentLayer = { pages: merged, rounds: (layer.sent?.rounds ?? 0) + 1 };
   if (log.length) sent.log = log;
@@ -1143,6 +1201,93 @@ export function markAt(page: PageLayer | undefined, x: number, y: number, radius
   return -1;
 }
 
+/** Whether `mark` is a plain pen stroke — handwriting, not a highlighter,
+ * dashed line or arrow. */
+function isHandwriting(mark: Mark): mark is InkMark {
+  return mark.kind === "ink" && (mark.style ?? "pen") === "pen";
+}
+
+/** Every unsent mark of `page` within `radius` of `(x, y)`, in the order a
+ * click picks them (`docs/markup_usability_plan.md`, decision 5): pen ink
+ * within reach first, topmost first; then boxes, notes and stamps, the
+ * smallest box first (a note inside a highlighter box wins over the box) and,
+ * on a tie, the topmost. Clicking the same spot again steps down this list.
+ * `markAt` keeps its meaning — the topmost of them all; `marksAt()[0]` is the
+ * mark a click picks. */
+export function marksAt(page: PageLayer | undefined, x: number, y: number, radius: number): number[] {
+  const marks = page?.marks ?? [];
+  const inks: number[] = [];
+  const shapes: { index: number; area: number }[] = [];
+  for (let i = marks.length - 1; i >= 0; i--) {
+    const mark = marks[i];
+    if (!touches(mark, x, y, radius)) continue;
+    if (mark.kind === "ink") inks.push(i);
+    else {
+      const box = boxOf(mark);
+      shapes.push({ index: i, area: box[2] * box[3] });
+    }
+  }
+  // The scan ran topmost first, and the sort is stable: ties stay topmost first.
+  shapes.sort((a, b) => a.area - b.area);
+  return [...inks, ...shapes.map((shape) => shape.index)];
+}
+
+/** The most strokes one remark takes in (`remarkAround`). */
+export const REMARK_MAX_STROKES = 40;
+/** The widest and tallest a remark grows, as shares of its page's longer
+ * side: a handwritten note, not the page's whole writing. */
+export const REMARK_MAX_SPAN = [0.6, 0.3] as const;
+
+/** The handwritten remark the stroke at `index` belongs to, as positions on
+ * `page` ascending: strokes drawn one after another (neighbours in drawing
+ * order), in the same colour, plain pen, each within `TICK_GROUP_GAP` of the
+ * stroke drawn just before it. Bounded — at most `REMARK_MAX_STROKES` strokes, their
+ * box within `REMARK_MAX_SPAN` of the page — so a dense page of writing does
+ * not chain into one remark; the bound stops the growth where it is reached.
+ * A mark that is no handwriting is its own remark. */
+export function remarkAround(page: PageLayer | undefined, index: number): number[] {
+  const marks = page?.marks ?? [];
+  const seed = marks[index];
+  if (!page || !seed || !isHandwriting(seed)) return seed ? [index] : [];
+  const longer = Math.max(page.size[0], page.size[1]);
+  const gap = TICK_GROUP_GAP * longer;
+  let box = markBox(seed);
+  let low = index;
+  let high = index;
+  const take = (i: number, from: number): boolean => {
+    const mark = marks[i];
+    if (!mark || !isHandwriting(mark) || mark.color !== seed.color) return false;
+    if (high - low + 1 >= REMARK_MAX_STROKES) return false;
+    const next = markBox(mark);
+    // Near the stroke drawn just before it (not the remark's whole box, which
+    // a following line of writing would be near too).
+    const last = markBox(marks[from]);
+    const near = Math.max(last[0], next[0]) - Math.min(last[0] + last[2], next[0] + next[2]) <= gap
+      && Math.max(last[1], next[1]) - Math.min(last[1] + last[3], next[1] + next[3]) <= gap;
+    if (!near) return false;
+    const x0 = Math.min(box[0], next[0]);
+    const y0 = Math.min(box[1], next[1]);
+    const joined: [number, number, number, number] = [x0, y0, Math.max(box[0] + box[2], next[0] + next[2]) - x0, Math.max(box[1] + box[3], next[1] + next[3]) - y0];
+    if (joined[2] > REMARK_MAX_SPAN[0] * longer || joined[3] > REMARK_MAX_SPAN[1] * longer) return false;
+    box = joined;
+    return true;
+  };
+  // Outwards, one stroke each way in turn, so the seed stays in the middle.
+  let before = true;
+  let after = true;
+  while (before || after) {
+    if (before) {
+      if (take(low - 1, low)) low--;
+      else before = false;
+    }
+    if (after) {
+      if (take(high + 1, high)) high++;
+      else after = false;
+    }
+  }
+  return Array.from({ length: high - low + 1 }, (_, i) => low + i);
+}
+
 /** The select tool's dragged rectangle (`[x0, y0, x1, y1]`, either way
  * round): every unsent mark it reaches, ascending — a stroke where its ink
  * runs into the rectangle, anything else where its box overlaps it. */
@@ -1329,6 +1474,50 @@ export function copyMarks(layer: Layer, n: number, indices: readonly number[], d
   if (!canAddAll(layer, n, copies)) return null;
   const marks = [...page.marks, ...copies];
   return { layer: withPage(layer, n, { ...page, marks }), indices: copies.map((_, i) => page.marks.length + i) };
+}
+
+/** Marks taken off a page for pasting elsewhere (Ctrl+C): the marks as they
+ * were, and the size of the page they came from, so a paste onto a page of
+ * another size scales them (`pasteMarks`). */
+export type MarkClip = { size: [number, number]; marks: Mark[] };
+
+/** The marks at `indices` on page `n` as a clip, in page order; `null` when
+ * none is there. The marks are shared, not copied (marks are never changed
+ * in place). */
+export function clipMarks(layer: Layer, n: number, indices: readonly number[]): MarkClip | null {
+  const page = layer.pages[n];
+  if (!page) return null;
+  const chosen = [...picked(page, indices)].sort((a, b) => a - b);
+  if (!chosen.length) return null;
+  return { size: page.size, marks: chosen.map((i) => page.marks[i]) };
+}
+
+/** A clip pasted onto page `n`, whose size is `size` (the page need not hold
+ * marks yet): the copies — comments dropped, as `copyMarks` does — scaled when
+ * `clip.size` differs from `size`, and placed so their box begins at `at`
+ * (kept on the page as far as it fits; `at` left out keeps the clip's own
+ * place). Returns the layer and the copies' positions, or `null` for an empty
+ * clip or when the copies would pass the ceilings (`canAddAll`). */
+export function pasteMarks(layer: Layer, n: number, size: [number, number], clip: MarkClip, at?: readonly [number, number]): { layer: Layer; indices: number[] } | null {
+  if (!clip.marks.length || !(size[0] > 0) || !(size[1] > 0) || !(clip.size[0] > 0) || !(clip.size[1] > 0)) return null;
+  const sx = size[0] / clip.size[0];
+  const sy = size[1] / clip.size[1];
+  const same = sx === 1 && sy === 1;
+  let copies = clip.marks.map((mark) => {
+    const { comment: _comment, ...bare } = mark as Mark & { comment?: string };
+    return same ? (bare as Mark) : scaleMark(bare as Mark, sx, sy);
+  });
+  if (at) {
+    const own = selectionBox({ size, marks: copies }, copies.map((_, i) => i));
+    if (own) {
+      const dx = Math.min(Math.max(0, size[0] - (own[2] - own[0])), Math.max(0, at[0])) - own[0];
+      const dy = Math.min(Math.max(0, size[1] - (own[3] - own[1])), Math.max(0, at[1])) - own[1];
+      if (dx || dy) copies = copies.map((mark) => shifted(mark, dx, dy));
+    }
+  }
+  if (!canAddAll(layer, n, copies)) return null;
+  const before = layer.pages[n]?.marks.length ?? 0;
+  return { layer: addMarks(layer, n, size, copies), indices: copies.map((_, i) => before + i) };
 }
 
 /** A typed note's text as stored: control characters other than line breaks
@@ -1600,9 +1789,220 @@ export function straightenStroke(mark: InkMark): InkMark {
   return { ...mark, points: [[round(first[0]), round(first[1]), 0.5], [round(last[0]), round(last[1]), 0.5]] };
 }
 
+/** One mark as the marks list shows it (`listMarks`). `index` is the mark's
+ * position in `layer.pages[page].marks` for an unsent mark and in
+ * `layer.sent.pages[page].marks` for a sent one. The words under a mark are
+ * the host's (`anchors.ts`). */
+export type MarkRow = {
+  page: number;
+  index: number;
+  kind: Mark["kind"];
+  color: MarkColor;
+  /** A pen stroke's style, when not the plain pen. */
+  style?: PenStyle;
+  /** A stamp's symbol. */
+  symbol?: StampSymbol;
+  /** A typed note's text. */
+  text?: string;
+  /** The reader's comment on the mark. */
+  comment?: string;
+  sent: boolean;
+  /** For a sent mark the logged round that sent it (`SentLayer.log`); `null`
+   * for an unsent mark and for a sent one older than the log ("Sent
+   * earlier"). */
+  round: string | null;
+  /** That round's number among every round sent so far (1 = the first
+   * Submit), `null` with `round`. */
+  roundNumber: number | null;
+  /** The mark's 1-based place in its round's marks on that page — what the
+   * agent's `markup_done` tick (`p<page> m<mark>`) names; `null` with `round`. */
+  position: number | null;
+};
+
+function rowOf(mark: Mark, page: number, index: number, sent: boolean): MarkRow {
+  const row: MarkRow = { page, index, kind: mark.kind, color: mark.color, sent, round: null, roundNumber: null, position: null };
+  if (mark.kind === "ink" && mark.style && mark.style !== "pen") row.style = mark.style;
+  if (mark.kind === "stamp") row.symbol = mark.symbol;
+  if (mark.kind === "text") row.text = mark.text;
+  else if (mark.comment) row.comment = mark.comment;
+  return row;
+}
+
+/** Every mark of the layer as a row for the marks list (decision 6: a list,
+ * not a timeline): the unsent marks first, by page and drawing order; then the
+ * sent ones grouped by the round that sent them, the newest round first, each
+ * round by page and position; then the sent marks no logged round holds
+ * (`round` null), by page and order. Sent marks the log holds by object carry
+ * their round; the log is bounded by `MAX_LOGGED_ROUNDS`. */
+export function listMarks(layer: Layer): MarkRow[] {
+  const rows: MarkRow[] = [];
+  const pageNumbers = (pages: Record<number, PageLayer>) => Object.keys(pages).map(Number).sort((a, b) => a - b);
+  for (const n of pageNumbers(layer.pages)) layer.pages[n].marks.forEach((mark, i) => rows.push(rowOf(mark, n, i, false)));
+  const sent = layer.sent;
+  if (!sent) return rows;
+  const log = sent.log ?? [];
+  const seen = new Set<string>();
+  const logged = new Map<Mark, { round: string; roundNumber: number; position: number }>();
+  log.forEach((entry, at) => {
+    const roundNumber = Math.max(1, sent.rounds - (log.length - 1 - at));
+    for (const [page, marks] of Object.entries(entry.pages)) marks.forEach((mark, i) => {
+      if (!logged.has(mark)) logged.set(mark, { round: entry.id, roundNumber, position: i + 1 });
+      void page;
+    });
+  });
+  const sentRows: { row: MarkRow; round: number }[] = [];
+  for (const n of pageNumbers(sent.pages)) {
+    sent.pages[n].marks.forEach((mark, i) => {
+      const row = rowOf(mark, n, i, true);
+      const found = logged.get(mark);
+      if (found) {
+        row.round = found.round;
+        row.roundNumber = found.roundNumber;
+        row.position = found.position;
+      }
+      sentRows.push({ row, round: found?.roundNumber ?? 0 });
+      seen.add(`${n}:${i}`);
+    });
+  }
+  // Newest round first; within a round by page then position; the rest last.
+  sentRows.sort((a, b) => {
+    if (a.round !== b.round) return a.round === 0 ? 1 : b.round === 0 ? -1 : b.round - a.round;
+    return a.row.page - b.row.page || (a.row.position ?? a.row.index) - (b.row.position ?? b.row.index);
+  });
+  for (const { row } of sentRows) rows.push(row);
+  return rows;
+}
+
+/** What a step did to the layer, in one word. The step is read in the
+ * direction of the two snapshots given to `describeStep`: undoing a `draw`
+ * is described, from the layer before the undo to the one after, as `erase`. */
+export type StepVerb = "draw" | "erase" | "move" | "resize" | "restyle" | "comment" | "edit" | "clear" | "approve" | "send" | "unsend" | "change";
+/** Every verb, for hosts and dictionaries that list them. */
+export const STEP_VERBS: readonly StepVerb[] = ["draw", "erase", "move", "resize", "restyle", "comment", "edit", "clear", "approve", "send", "unsend", "change"];
+
+/** `describeStep`'s answer. */
+export type StepInfo = {
+  verb: StepVerb;
+  /** How many marks the step touched: drawn, erased, moved, sent … */
+  count: number;
+  /** The 1-based pages it touched, ascending. */
+  pages: number[];
+  /** The unsent marks present in `after` and not in `before` — what an undo
+   * brought back, or a step drew — as page and position in `after`, for a host
+   * to select. Sent marks are never listed. */
+  added: { page: number; index: number }[];
+};
+
+function sentMarks(layer: Layer): Set<Mark> {
+  const marks = new Set<Mark>();
+  for (const page of Object.values(layer.sent?.pages ?? {})) for (const mark of page.marks) marks.add(mark);
+  return marks;
+}
+
+/** How one mark became another at the same place in a page: a verb, or `null`
+ * for no visible difference. */
+function changeOf(before: Mark, after: Mark): StepVerb | null {
+  if (before.kind !== after.kind) return "change";
+  if (before.color !== after.color || (before.kind === "ink" && (before.style ?? "pen") !== ((after as InkMark).style ?? "pen"))) return "restyle";
+  if (before.kind === "text" && (after as TextMark).text !== before.text) return "edit";
+  if (before.kind !== "text" && (before.comment ?? "") !== ((after as { comment?: string }).comment ?? "")) return "comment";
+  const a = boxOf(before);
+  const b = boxOf(after);
+  // A move keeps the box's size (up to a tenth of rounding); a resize does not.
+  if (Math.abs(a[2] - b[2]) <= 0.25 && Math.abs(a[3] - b[3]) <= 0.25) return a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3] ? null : "move";
+  return "resize";
+}
+
+/** What the step from the layer `before` to the layer `after` changed — a
+ * verb, how many marks, on which pages, and the unsent marks only `after`
+ * holds (so a host can select what an undo brought back) — read off mark and
+ * page identity: undo snapshots share every object a step did not touch, so
+ * nothing about the step is stored. `null` when nothing a reader could see
+ * changed (the same layer; page sizes, the round log or other bookkeeping
+ * alone). Used both ways: for the step undone, describe `(previous, present)`;
+ * for what the undo brought back, `(present, previous)`'s `added`.
+ *
+ * Verbs: `draw` marks only added; `erase` marks only gone — or cut, an eraser
+ * stroke splitting one into pieces; `clear` every mark of the page(s) gone at
+ * once (two or more), or the sent marks and their log dropped; `move`,
+ * `resize`, `restyle` (colour or pen style), `comment`, `edit` (a note's text)
+ * the same marks changed in place, `change` when they differ in several ways;
+ * `send` unsent marks moved to the sent side by a Submit; `approve` sent marks
+ * removed alone — ticked marks approved or sent marks erased by hand. */
+export function describeStep(before: Layer, after: Layer): StepInfo | null {
+  if (before === after) return null;
+  const pages = new Set<number>();
+  const added: { page: number; index: number }[] = [];
+  const sentBefore = sentMarks(before);
+  const sentAfter = sentMarks(after);
+  let drawn = 0;
+  let gone = 0;
+  let partial = false;
+  let returned = 0;
+  const kinds: StepVerb[] = [];
+  const numbers = new Set([...Object.keys(before.pages), ...Object.keys(after.pages)].map(Number));
+  for (const n of numbers) {
+    const was = before.pages[n];
+    const now = after.pages[n];
+    if (was === now) continue;
+    const oldMarks = was?.marks ?? [];
+    const newMarks = now?.marks ?? [];
+    const kept = new Set<Mark>(oldMarks);
+    const still = new Set<Mark>(newMarks);
+    const fresh: number[] = [];
+    newMarks.forEach((mark, i) => { if (!kept.has(mark)) fresh.push(i); });
+    const lost = oldMarks.filter((mark) => !still.has(mark));
+    if (!fresh.length && !lost.length) continue;
+    pages.add(n);
+    for (const i of fresh) added.push({ page: n, index: i });
+    if (fresh.length && lost.length && fresh.length === lost.length && oldMarks.length === newMarks.length) {
+      // The same marks changed in place: positions line up.
+      for (const i of fresh) {
+        const verb = changeOf(oldMarks[i], newMarks[i]);
+        if (verb) kinds.push(verb);
+      }
+      continue;
+    }
+    if (!lost.length) {
+      drawn += fresh.length;
+      for (const i of fresh) if (sentBefore.has(newMarks[i])) returned++;
+    } else {
+      // Lost, with new pieces in their place: a stroke cut by the eraser.
+      gone += lost.length;
+      if (newMarks.length) partial = true;
+    }
+  }
+  let approved = 0;
+  for (const mark of sentBefore) if (!sentAfter.has(mark)) approved++;
+  if (approved) {
+    for (const [n, page] of Object.entries(before.sent?.pages ?? {})) {
+      if (page.marks.some((mark) => !sentAfter.has(mark))) pages.add(Number(n));
+    }
+  }
+  // The log of the rounds went with the sent marks: Clear sent marks.
+  const unlogged = (before.sent?.log?.length ?? 0) > 0 && !after.sent?.log?.length;
+  const rounds = (after.sent?.rounds ?? 0) > (before.sent?.rounds ?? 0);
+  const sorted = [...pages].sort((a, b) => a - b);
+  const result = (verb: StepVerb, count: number): StepInfo => ({ verb, count, pages: sorted, added });
+  if (!pages.size) return null;
+  if (returned && returned === drawn && approved && !gone && !kinds.length) return result("unsend", returned);
+  if (rounds && gone && !drawn && !kinds.length && !approved) return result("send", gone);
+  if (approved && unlogged) return result("clear", gone + approved);
+  if (approved && !drawn && !gone && !kinds.length) return result("approve", approved);
+  if (drawn && !gone && !kinds.length && !approved) return result("draw", drawn);
+  if (gone && !drawn && !kinds.length && !approved) return result(gone >= 2 && !partial ? "clear" : "erase", gone);
+  if (!drawn && !gone && !approved && kinds.length) {
+    const first = kinds[0];
+    return result(kinds.every((verb) => verb === first) ? first : "change", kinds.length);
+  }
+  return result("change", drawn + gone + approved + kinds.length);
+}
+
 /** Undo and redo over whole layers: each change keeps the one before it. The
- * marks themselves are shared between snapshots, never copied. */
-export type History = { past: Layer[]; present: Layer; future: Layer[] };
+ * marks themselves are shared between snapshots, never copied. `run`: the
+ * merge key of the last commit, while a run of merged commits goes on
+ * (`commit`). */
+export type History = { past: Layer[]; present: Layer; future: Layer[]; run?: string };
 const MAX_UNDO = 200;
 
 /** A fresh history over `layer` — with `past`, the undo steps a stored
@@ -1616,12 +2016,25 @@ export function startHistory(layer: Layer = EMPTY_LAYER, past?: readonly Layer[]
  * nothing on any of them (the marks stay). */
 export function forgetRoundInHistory(history: History, roundId: string): History {
   const forget = (entry: Layer) => forgetRound(entry, roundId);
-  return { past: history.past.map(forget), present: forget(history.present), future: history.future.map(forget) };
+  const forgotten: History = { past: history.past.map(forget), present: forget(history.present), future: history.future.map(forget) };
+  if (history.run !== undefined) forgotten.run = history.run;
+  return forgotten;
 }
 
-export function commit(history: History, next: Layer): History {
+/** `next` becomes the present, the layer before it one undo step. With a
+ * `merge` key, a commit whose key equals the last commit's replaces the
+ * present without a new step: a run of nudges, or colour taps on one
+ * selection, undoes as one. The run goes on only through commits with the
+ * same key; any undo, redo or commit without a key (or with another) ends it.
+ * Without a key the call behaves as it always did. */
+export function commit(history: History, next: Layer, merge?: string): History {
   if (next === history.present) return history;
-  return { past: [...history.past, history.present].slice(-MAX_UNDO), present: next, future: [] };
+  if (merge !== undefined && history.run === merge && history.past.length > 0) {
+    return { past: history.past, present: next, future: [], run: merge };
+  }
+  const stepped: History = { past: [...history.past, history.present].slice(-MAX_UNDO), present: next, future: [] };
+  if (merge !== undefined) stepped.run = merge;
+  return stepped;
 }
 
 export function undo(history: History): History {

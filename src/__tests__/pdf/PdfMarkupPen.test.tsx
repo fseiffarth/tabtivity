@@ -316,6 +316,10 @@ function stubEdit(over: Partial<MarkupEdit> = {}, base: Layer = EMPTY_LAYER): Ma
     editComment: vi.fn(),
     saveComment: vi.fn(),
     cancelComment: vi.fn(),
+    sizeNote: vi.fn(),
+    editSelected: vi.fn(() => false),
+    holding: vi.fn(),
+    pageSize: vi.fn(),
     ...over,
   };
 }

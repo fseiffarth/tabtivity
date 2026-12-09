@@ -89,4 +89,22 @@ describe("Downloads section", () => {
     expect(act.querySelector(".dl-copy-btn")).not.toBeNull();
     expect(main.querySelector(".file-name")?.textContent).toBe("paper.pdf");
   });
+
+  it("filters the rows by name from the header's search, Escape clearing then folding", async () => {
+    mockInvoke.mockResolvedValue([download("paper.pdf"), download("Invoice-17.pdf"), download("photo.png")]);
+    const container = await renderSection();
+    await screen.findByText("paper.pdf");
+    expect(container.querySelector(".downloads-search")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show search" }));
+    const input = screen.getByRole("textbox", { name: "Filter downloads by name" });
+    fireEvent.change(input, { target: { value: "INVOICE" } });
+    const names = () => Array.from(container.querySelectorAll(".downloads-row .file-name")).map((n) => n.textContent);
+    expect(names()).toEqual(["Invoice-17.pdf"]);
+    fireEvent.change(input, { target: { value: "nothing" } });
+    expect(screen.getByText("No downloads match “nothing”.")).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(names()).toHaveLength(3);
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(container.querySelector(".downloads-search")).toBeNull();
+  });
 });

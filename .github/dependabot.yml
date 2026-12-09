@@ -8,9 +8,12 @@
 #
 # Left to a hand update (docs/third_party_update_checklist.md §19), so never
 # proposed here:
-#   - Tauri and its runtime: tauri-runtime-wry is a patched copy
-#     (src-tauri/patches/, root Cargo.toml [patch.crates-io]) that a bump has
-#     to re-copy and re-patch, and the Rust and JS halves move together.
+#   - Tauri and its runtime: the Rust and JS halves move together (`tauri
+#     build` refuses a crate/npm pair on different minors), and the JS half
+#     needs the wsInternals.ts diff below.
+#   - drag: a patched copy (src-tauri/patches/drag, root Cargo.toml
+#     [patch.crates-io]) until drag 2.2.0 is on crates.io; then drop the patch
+#     and this ignore by hand. tauri-plugin-drag is covered by "tauri-*".
 #   - @tauri-apps/*: src/lib/transport/wsInternals.ts re-implements their
 #     internals, to be diffed against each new version.
 #   - webkit2gtk: pinned exactly (`=`), on purpose.
@@ -48,6 +51,7 @@ updates:
       - dependency-name: "wry"
       - dependency-name: "tao"
       - dependency-name: "webkit2gtk"
+      - dependency-name: "drag"
       # Every rand call hands rand_core 0.6's OsRng to rPGP or the RustCrypto
       # 0.13 curve crates (p256, elliptic-curve); rand 0.9 is rand_core 0.9, a
       # type error at each call (src-tauri/Cargo.toml). It moves with the

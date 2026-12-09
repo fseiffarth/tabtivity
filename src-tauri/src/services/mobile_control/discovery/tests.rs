@@ -133,7 +133,7 @@ fn opaque_ids_are_domain_separated_and_stable() {
 fn mobile_protocol_domains_are_accepted_but_arbitrary_ones_are_not() {
     for domain in [
         "agent", "request", "task", "mail", "calendar", "event", "project", "subtask",
-        "worktree", "alert",
+        "worktree", "alert", "chat",
     ] {
         assert!(valid_opaque_control_domain(domain), "{domain}");
     }
@@ -164,7 +164,7 @@ fn every_domain_the_bridge_mints_is_allowed() {
         let literal = &source[at + "opaqueId(\"".len()..];
         seen.push(literal[..literal.find('"').expect("closed literal")].to_string());
     }
-    for domain in ["worktree", "alert", "request", "task", "agent"] {
+    for domain in ["worktree", "alert", "request", "task", "agent", "chat"] {
         assert!(seen.iter().any(|d| d == domain), "scan found no {domain:?} call: {seen:?}");
     }
     for domain in &seen {

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   addMark, EMPTY_LAYER, eraseAt, moveMarks, type InkMark, type Layer, type Mark,
 } from "../../../mobile-web/src/markup/layer";
-import { CommittedMarks, paintLayer } from "../../../mobile-web/src/markup/rasterize";
+import { CommittedMarks, onlyAppended, paintAppended, paintLayer } from "../../../mobile-web/src/markup/rasterize";
 
 const SIZE: [number, number] = [600, 800];
 const K = 1.5;
@@ -86,6 +86,36 @@ function direct(page: Layer["pages"][number] | undefined, sent: Layer["pages"][n
   return logs.get(canvas)!.filter((line) => !/^(save|restore|scale|clearRect)\b/.test(line));
 }
 
+describe("appended marks", () => {
+  const base = layerOf(MARKS, SENT);
+  const grown = addMark(base, 1, SIZE, pen(300, "blue"));
+
+  it("knows a page that is the painted marks plus more at the end", () => {
+    expect(onlyAppended(base.pages[1].marks, grown.pages[1].marks)).toBe(true);
+    // Nothing new, a mark gone, a mark changed or one put in the middle: repaint.
+    expect(onlyAppended(base.pages[1].marks, base.pages[1].marks)).toBe(false);
+    expect(onlyAppended(base.pages[1].marks, base.pages[1].marks.slice(0, 3))).toBe(false);
+    expect(onlyAppended(base.pages[1].marks, moveMarks(grown, 1, [1], 4, 4).pages[1].marks)).toBe(false);
+    expect(onlyAppended(base.pages[1].marks, [MARKS[0], pen(1), ...MARKS.slice(1)])).toBe(false);
+    expect(onlyAppended([], grown.pages[1].marks)).toBe(true);
+  });
+
+  it("paints just the new marks, as the tail of a whole repaint", () => {
+    const canvas = canvasOf();
+    const ctx = canvas.getContext("2d") as never;
+    expect(paintAppended(ctx, grown.pages[1], base.pages[1].marks, K)).toBe(true);
+    const tail = logs.get(canvas)!.filter((line) => !/^(save|restore|scale|clearRect)\b/.test(line));
+    const whole = direct(grown.pages[1], grown.sent!.pages[1]);
+    const solo = direct({ size: SIZE, marks: [grown.pages[1].marks[5]] }, undefined);
+    expect(tail).toEqual(solo);
+    expect(whole.slice(-solo.length)).toEqual(solo);
+    const other = canvasOf();
+    const otherCtx = other.getContext("2d") as never;
+    expect(paintAppended(otherCtx, base.pages[1], base.pages[1].marks, K)).toBe(false);
+    expect(logs.get(other)).toEqual([]);
+  });
+});
+
 describe("CommittedMarks", () => {
   it("draws a moved selection over the unchanged marks exactly as a whole repaint does", () => {
     const base = layerOf(MARKS, SENT);
@@ -110,7 +140,7 @@ describe("CommittedMarks", () => {
     held.drop();
   });
 
-  it("rebuilds the copy when the unchanged prefix shrinks, and gives it back on drop", () => {
+  it("rebuilds the copy on the same canvas when the unchanged prefix shrinks, and gives it back on drop", () => {
     const base = layerOf(MARKS);
     // The eraser takes the note first, then a mark further down.
     const first = eraseAt(base, 1, 90, 205, 4, { whole: true });
@@ -120,16 +150,22 @@ describe("CommittedMarks", () => {
     held.paint(ctx, canvas, first.pages[1], base.pages[1], undefined, K);
     const copyOne = order[1];
     expect(copyOne.width).toBe(400);
+    const built = logs.get(copyOne)!.length;
     const next = eraseAt(first, 1, 100, 100, 4, { whole: true });
     expect(next.pages[1].marks.length).toBeLessThan(first.pages[1].marks.length);
     const second = canvasOf();
     held.paint(second.getContext("2d") as never, second, next.pages[1], base.pages[1], undefined, K);
-    // order: canvas, copy one, second, copy two.
-    expect(order).toHaveLength(4);
-    expect(copyOne.width).toBe(0);
-    expect(flatten(second, order[3])).toEqual(direct(next.pages[1], undefined));
+    // order: canvas, copy one, second — the rebuilt copy is copy one again,
+    // given its size afresh (which clears it), not a new backing store.
+    expect(order).toHaveLength(3);
+    expect(copyOne.width).toBe(400);
+    expect(logs.get(copyOne)!.length).toBeGreaterThan(built);
+    const noise = /^(save|restore|scale|clearRect)\b/;
+    const rebuilt = logs.get(copyOne)!.slice(built).filter((l) => !noise.test(l));
+    const shown = logs.get(second)!.flatMap((l) => (l === "drawImage" ? rebuilt : noise.test(l) ? [] : [l]));
+    expect(shown).toEqual(direct(next.pages[1], undefined));
     held.drop();
-    expect(order[3].width).toBe(0);
+    expect(copyOne.width).toBe(0);
   });
 
   it("makes no copy when nothing is unchanged and nothing is sent", () => {

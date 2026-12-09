@@ -392,6 +392,48 @@ pub fn security_alerts(target: &CiRepo, project: &str, reference: Option<&str>, 
     Ok(json!({"repository": format!("{owner}/{repo}"), "alerts": rows}))
 }
 
+/// What a 403 or 404 from the Dependabot alerts endpoint means. Without a
+/// token the shared no-token wording stands.
+fn dependabot_failure(failure: Failure, have_token: bool) -> Failure {
+    match failure.category {
+        Category::NotFound => Failure::new(Category::NotAvailable, "Dependabot alerts are not enabled for this repository."),
+        Category::NotAvailable if have_token => Failure::new(Category::NotAvailable, "GitHub refused Dependabot alerts for the stored token. Ask the user to give it \"Dependabot alerts: Read-only\" (fine-grained token; a classic token needs `repo`) in Settings → Git Hosting."),
+        _ => failure,
+    }
+}
+
+/// One Dependabot alert, as short redacted fields.
+fn dependabot_row(a: &Value, tok: Option<&str>) -> Value {
+    let dep = &a["dependency"];
+    let vuln = &a["security_vulnerability"];
+    let advisory = &a["security_advisory"];
+    let scope = dep["scope"].as_str().filter(|s| matches!(*s, "runtime" | "development"));
+    let severity = vuln["severity"].as_str().or(advisory["severity"].as_str())
+        .filter(|s| matches!(*s, "critical" | "high" | "medium" | "low"));
+    json!({
+        "number": a["number"], "severity": severity,
+        "ecosystem": short(&dep["package"]["ecosystem"], tok), "package": short(&dep["package"]["name"], tok),
+        "manifest": short(&dep["manifest_path"], tok), "scope": scope,
+        "vulnerable": short(&vuln["vulnerable_version_range"], tok), "patched": short(&vuln["first_patched_version"]["identifier"], tok),
+        "ghsa": short(&advisory["ghsa_id"], tok), "cve": short(&advisory["cve_id"], tok),
+        "summary": short(&advisory["summary"], tok), "url": a["html_url"],
+    })
+}
+
+/// Open Dependabot alerts, most recent first as GitHub sorts them. GitHub
+/// raises them on the default branch only, so a fix already on another branch
+/// still shows here until it is merged.
+pub fn dependabot_alerts(target: &CiRepo, project: &str, limit: Option<u64>) -> Result<Value, Failure> {
+    let (owner, repo) = (&target.owner, &target.repo);
+    let limit = limit.unwrap_or(30).clamp(1, 100);
+    let token = api_token(project);
+    let tok = token.as_deref();
+    let path = format!("/repos/{owner}/{repo}/dependabot/alerts?state=open&per_page={limit}");
+    let body = block_on(async { get_json(&client()?, &path, tok).await })?.map_err(|f| dependabot_failure(f, tok.is_some()))?;
+    let rows: Vec<Value> = body.as_array().into_iter().flatten().map(|a| dependabot_row(a, tok)).collect();
+    Ok(json!({"repository": format!("{owner}/{repo}"), "branch": "default", "alerts": rows}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -438,6 +480,40 @@ mod tests {
         let fake = format!("gh{}_{}", "p", "abcdefghijklmnop1234");
         assert_eq!(short(&json!(format!("fix\n\tthe{} thing  {fake}", '\u{200b}')), None), json!("fix the thing [redacted]"));
         assert_eq!(short(&Value::Null, None), Value::Null);
+    }
+
+    #[test]
+    fn a_dependabot_alert_becomes_one_short_row() {
+        let fake = format!("gh{}_{}", "p", "abcdefghijklmnop1234");
+        let alert = json!({
+            "number": 11, "state": "open", "html_url": "https://github.com/o/r/security/dependabot/11",
+            "dependency": {"package": {"ecosystem": "npm", "name": "cross-spawn"}, "manifest_path": "package-lock.json", "scope": "development"},
+            "security_vulnerability": {"severity": "critical", "vulnerable_version_range": ">= 7.0.0, < 7.1.0", "first_patched_version": {"identifier": "7.1.0"}},
+            "security_advisory": {"ghsa_id": "GHSA-aaaa-bbbb-cccc", "cve_id": null, "severity": "critical", "summary": format!("Command\ninjection {fake}")},
+        });
+        assert_eq!(dependabot_row(&alert, None), json!({
+            "number": 11, "severity": "critical", "ecosystem": "npm", "package": "cross-spawn", "manifest": "package-lock.json",
+            "scope": "development", "vulnerable": ">= 7.0.0, < 7.1.0", "patched": "7.1.0", "ghsa": "GHSA-aaaa-bbbb-cccc", "cve": null,
+            "summary": "Command injection [redacted]", "url": "https://github.com/o/r/security/dependabot/11",
+        }));
+        // No patched version yet, an unknown scope and severity: nulls, never a guess.
+        let open = json!({"number": 14, "dependency": {"scope": "weird"}, "security_vulnerability": {"severity": "urgent", "first_patched_version": null}});
+        let row = dependabot_row(&open, None);
+        assert_eq!((row["patched"].clone(), row["scope"].clone(), row["severity"].clone()), (Value::Null, Value::Null, Value::Null));
+    }
+
+    #[test]
+    fn dependabot_refusals_name_what_to_fix() {
+        let off = dependabot_failure(Failure::new(Category::NotFound, "x"), true);
+        assert_eq!(off.category, Category::NotAvailable);
+        assert!(off.message.contains("not enabled"), "{}", off.message);
+        let scope = dependabot_failure(Failure::new(Category::NotAvailable, "x"), true);
+        assert!(scope.message.contains("Dependabot alerts: Read-only"), "{}", scope.message);
+        // Without a token the shared no-token wording is kept.
+        let anon = dependabot_failure(Failure::new(Category::NotAvailable, "no token"), false);
+        assert_eq!(anon.message, "no token");
+        let other = dependabot_failure(Failure::new(Category::RateLimited, "later"), true);
+        assert_eq!(other.category, Category::RateLimited);
     }
 
     #[test]

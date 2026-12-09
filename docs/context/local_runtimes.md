@@ -12,6 +12,29 @@ runtime's section before changing its adapter. The raw response bodies were
 recorded outside the repository; the ones the tests replay are in
 `src-tauri/src/services/local_runtime/fixtures/`.
 
+## Speed test
+
+`services::model_speed` (commands `test_local_model_speed` admin,
+`local_model_speeds` core; UI `models/ModelSpeed.tsx`, `stores/modelSpeeds.ts`).
+What a reader would get wrong:
+
+- **Engine numbers where there are any.** Ollama's `/api/generate` (non-streamed)
+  answers `eval_*`, `prompt_eval_*` and `load_duration`; llama-server ends its
+  stream with `timings`. Other runtimes are timed from the stream
+  (`source: measured`): generation from the first text chunk to the last, and
+  **no prompt rate**, since the wait before the first token holds a JIT load too.
+  Reasoning chunks count as output.
+- **A nonce leads the prompt** so no KV cache or checkpoint holds any of it: a
+  cached prefix would report thousands of prompt tokens per second.
+- **No keep-alive is sent**: the server's own applies, a test pins nothing. A
+  held (user-unloaded) model is not released by a test.
+- **Only a listed model**: Ollama's `installed_match` (a cloud model is
+  `model_not_local`), a runtime's `list_models`. One test at a time per process
+  (`model_speed_busy`). `stream_options.include_usage` is dropped and the
+  request sent once more when a strict server answers it with a 4xx.
+- Results: `<state_dir>/model-speeds.json`, one per (runtime, model), newest
+  200. The "+" menu re-reads them each time it opens (a popout has its own store).
+
 ## Agent tabs on a runtime (step C1)
 
 What a later reader would get wrong (code: `local_runtime/launch.rs`,

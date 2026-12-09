@@ -28,6 +28,7 @@ import { relativeToNow } from "../../lib/agents/agentSchedule";
 import { describeTabCost, tabCost } from "../../lib/tabCost";
 import { UntestedTag } from "../common/UntestedTag";
 import { tabTaskName } from "../../lib/agents/autoTabName";
+import { tabKindHasAge } from "../../lib/agents/tabAge";
 import { DotIcon } from "../common/icons/Icon";
 import { tabMemberInfo, tabMemberTitle, useScopeMemberTable, type MemberTable } from "./TabMemberChip";
 import { unreadFor, useTabMessages } from "../../stores/tabMessages";
@@ -243,7 +244,7 @@ export function TabHoverCard({
   // When the agent tab was last used, in words: what its age bar
   // (`TabAgeBar`) draws as a length. Read at hover, which is when it is read.
   const lang = useI18nStore((s) => s.lang);
-  const lastUsed = tab.kind === "agent" && tab.lastUsedAt !== undefined
+  const lastUsed = tabKindHasAge(tab.kind) && tab.lastUsedAt !== undefined
     ? relativeToNow(new Date(Math.min(tab.lastUsedAt, Date.now())), new Date(), lang)
     : null;
   // Viewer file-source (remote-native vs local mirror), published by the file

@@ -49,6 +49,9 @@ another pane, or pop that pane out to a second screen.
 - **Ctrl+Click** in the PDF jumps to the source line that produced it, and
   puts the caret on the word you clicked when that word is found once in the
   paragraph there (otherwise it lands on the line).
+- **Ctrl+Click** inside a formula puts the caret on that letter, digit or
+  command (`\alpha`, `\sum`), on its own line of an `equation` or `align`.
+  An equation number goes to the end of its row.
 
 This works across tiled and popped-out panes, and inside an agent tab's
 **Data** view: there Compile, **Open PDF** and both Ctrl+Clicks switch the

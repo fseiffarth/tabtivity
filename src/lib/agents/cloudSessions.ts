@@ -7,13 +7,14 @@
  * prefix, Gemini's `/jules`, Copilot's `/delegate`) or have no cloud at all;
  * those need no tab of their own and are left out. Checked 2026-09-26 against
  * the installed `--help` (Claude 2.1.283, Copilot 1.0.88) and the vendors'
- * docs (Codex `codex cloud`, Kiro `--cloud`, Mistral `vibe --remote`).
+ * docs (Codex `--cloud`, Kiro `--cloud`, Mistral `vibe --remote`). Codex 0.175.0
+ * removed its `cloud` subcommand; the top-level `--cloud` (0.174.0 on) is its TUI.
  *
  * Two actions:
  *   - `new`  starts a cloud session. Some CLIs take the task on the command
  *            line and need it up front (`needsTask`).
  *   - `open` picks an existing one (Claude's `--teleport` pulls it into this
- *            terminal; Copilot's `--connect` attaches; Codex's `cloud` TUI lists
+ *            terminal; Copilot's `--connect` attaches; Codex's `--cloud` TUI lists
  *            and starts tasks).
  *
  * A cloud tab is deliberately **not** resumable: restore rebuilds an agent's
@@ -43,7 +44,7 @@ const CLOUD_LAUNCHES: Readonly<Record<string, readonly CloudLaunch[]>> = {
     { action: "new", needsTask: true, args: (task) => ["--cloud", task] },
     { action: "open", needsTask: false, args: () => ["--teleport"], session: (id) => ["--teleport", id] },
   ],
-  codex: [{ action: "open", needsTask: false, args: () => ["cloud"] }],
+  codex: [{ action: "open", needsTask: false, args: () => ["--cloud"] }],
   "kiro-cli": [{ action: "new", needsTask: false, args: () => ["--cloud"] }],
   vibe: [{ action: "new", needsTask: true, args: (task) => ["--remote", task] }],
   copilot: [{ action: "open", needsTask: false, args: () => ["--connect"] }],

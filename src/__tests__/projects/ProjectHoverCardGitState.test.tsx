@@ -21,7 +21,8 @@ import { ProjectSwitcher } from "../../components/layout/ProjectSwitcher";
 import { useGitDirtyStore } from "../../stores/gitDirty";
 import { useProjectsStore } from "../../stores/projects";
 import { useBoxesStore } from "../../stores/boxes";
-import type { ProjectEntry } from "../../types";
+import { useSettingsStore } from "../../stores/settings";
+import type { ProjectEntry, Settings } from "../../types";
 
 const project: ProjectEntry = {
   id: "a",
@@ -108,5 +109,26 @@ describe("project hover card git state", () => {
     const icon = container!.querySelector(".pill-folder-icon");
     expect(icon).not.toBeNull();
     expect(icon!.hasAttribute("title")).toBe(false);
+  });
+
+  // Lantern keeps the git-coloured folder too: the lamp draws around it.
+  it("keeps the git-coloured folder under Lantern, and the card still names the git state", async () => {
+    useBoxesStore.setState({ boxes: [] });
+    useProjectsStore.setState({ projects: [project], activeId: "a", loaded: true });
+    useGitDirtyStore.setState({ byId: { a: "dirty" } });
+    useSettingsStore.setState({ settings: { ui_style: "lantern" } as Settings, loaded: true });
+    try {
+      let container: HTMLElement;
+      await act(async () => {
+        ({ container } = render(<ProjectSwitcher open />));
+      });
+      expect(container!.querySelector(".project-pill-label")).not.toBeNull();
+      expect(container!.querySelector(".pill-folder-icon")?.classList.contains("git-dirty")).toBe(true);
+      const card = render(<ProjectHoverCard project={project} state={openState} showTags={false} />);
+      expect(gitLine()?.textContent).toBe("Uncommitted changes — not yet added");
+      card.unmount();
+    } finally {
+      useSettingsStore.setState({ settings: null, loaded: false });
+    }
   });
 });

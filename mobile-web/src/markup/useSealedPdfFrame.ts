@@ -17,6 +17,8 @@ export type Failure = FrameFailure | "tooLarge" | "fetch" | "timeout" | "picture
 const OPEN_TIMEOUT = 45_000;
 export const RENDER_TIMEOUT = 20_000;
 const STALL_TIMEOUT = 30_000;
+/** How long an offline file's frame may take to come up and open it. */
+const OFFLINE_OPEN_TIMEOUT = 12_000;
 
 /** `response`'s body as it comes in, `onChunk` told the bytes so far (and the
  * declared length, 0 when there is none) after each piece; `null` once it
@@ -59,9 +61,15 @@ export type SealedPdfFrame = ReturnType<typeof useSealedPdfFrame>;
  * file); the frame's `meta` answer clears it. A picture (not a PDF) sets
  * `sizes` / `failure` from its own load handlers.
  */
-export function useSealedPdfFrame({ isPdf, url, size, generation, frame, setReopening }: {
+export function useSealedPdfFrame({ isPdf, url, size, generation, frame, setReopening, given, onBytes }: {
   isPdf: boolean;
   url: string;
+  /** The document's bytes already on the phone (an offline file,
+   * `offline/store.ts`): nothing is fetched. */
+  given?: ArrayBuffer;
+  /** Handed a copy of the bytes once they are in, before the frame takes
+   * them (the offline files keep it). */
+  onBytes?: (data: ArrayBuffer) => void;
   /** The file's declared size, bytes. */
   size: number;
   /** Bumped by Reload: the frame is remounted and the bytes fetched again. */
@@ -95,6 +103,8 @@ export function useSealedPdfFrame({ isPdf, url, size, generation, frame, setReop
   const renderTimer = useRef<number | undefined>(undefined);
   const picturesRef = useRef(pictures);
   picturesRef.current = pictures;
+  const onBytesRef = useRef(onBytes);
+  onBytesRef.current = onBytes;
 
   const post = useCallback((message: unknown, transfer: Transferable[] = []) => {
     frame.current?.contentWindow?.postMessage(message, "*", transfer);
@@ -173,6 +183,16 @@ export function useSealedPdfFrame({ isPdf, url, size, generation, frame, setReop
   useEffect(() => {
     if (!isPdf) return;
     if (size > MAX_INBOX_FILE) { setFailure("tooLarge"); return; }
+    if (given) {
+      // A copy: the frame takes the bytes it is handed, and a Reload hands
+      // them again.
+      bytes.current = given.slice(0);
+      openIfReady();
+      // Offline, a frame the browser could not load never says ready: say so
+      // soon rather than after the online open's long wait.
+      const offlineTimer = window.setTimeout(() => { if (awaitingMeta.current) setFailure((was) => was ?? "timeout"); }, OFFLINE_OPEN_TIMEOUT);
+      return () => window.clearTimeout(offlineTimer);
+    }
     const controller = new AbortController();
     let stalled = false;
     let stallTimer: number | undefined;
@@ -197,6 +217,7 @@ export function useSealedPdfFrame({ isPdf, url, size, generation, frame, setReop
         window.clearTimeout(stallTimer);
         setDownload(null);
         if (!data) { setFailure("tooLarge"); return; }
+        try { onBytesRef.current?.(data.slice(0)); } catch { /* keeping a copy is a convenience */ }
         bytes.current = data;
         openIfReady();
         openTimer = window.setTimeout(() => { if (awaitingMeta.current) setFailure((was) => was ?? "timeout"); }, OPEN_TIMEOUT);
@@ -206,7 +227,7 @@ export function useSealedPdfFrame({ isPdf, url, size, generation, frame, setReop
       });
     return () => { controller.abort(); window.clearTimeout(stallTimer); window.clearTimeout(openTimer); };
     // `generation`: a Reload fetches the bytes again, for the new frame.
-  }, [isPdf, url, size, openIfReady, generation]);
+  }, [isPdf, url, size, openIfReady, generation, given]);
 
   useEffect(() => {
     if (!isPdf) return;

@@ -191,6 +191,7 @@ const SEARCH_INDEX: Record<NavEntry, SearchPage> = {
       { key: "agentCron.title", open: true, aliases: "settings.searchAlias.agentCron" },
       { key: "agentCron.enable", within: ["agentCron.title"] },
       { key: "agentCron.allAgents", within: ["agentCron.title"] },
+      { key: "agentCron.quiet", within: ["agentCron.title"] },
       { key: "agents.groupTools", open: true, aliases: "settings.searchAlias.agentTools" },
       { key: "cockpitMcp.title", within: ["agents.groupTools"] },
       { key: "intro.ask.toggle", within: ["agents.groupTools"] },

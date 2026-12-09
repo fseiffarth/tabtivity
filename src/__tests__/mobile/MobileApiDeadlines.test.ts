@@ -13,6 +13,8 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  ACTIVATE_TIMEOUT,
+  activateScope,
   MAIL_COMPLETE_TIMEOUT,
   MAIL_MESSAGE_TIMEOUT,
   MAIL_REPLY_TIMEOUT,
@@ -182,6 +184,32 @@ describe(`${BRAND.display} Mobile request deadlines`, () => {
     expect(armed.mock.calls).toEqual([[deadline]]);
     expect(deadline).toBeGreaterThan(10_000);
     armed.mockRestore();
+  });
+
+  it("gives every activate the create's deadline: with no window it may launch a Tabby chat", async () => {
+    // `activate_project`'s no-window arm runs `headless::start_chat`, the
+    // launch a create runs; the default 10 s gave up while it was coming up.
+    expect(between(HOST, "async fn activate_project(", "async fn todo(")).toContain("headless::start_chat(");
+    expect(ACTIVATE_TIMEOUT).toBe(TAB_CREATE_TIMEOUT);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ status: "activated" }), { status: 200 })));
+    const armed = vi.spyOn(AbortSignal, "timeout");
+    await activateScope("assistant", "tab-1");
+    expect(armed.mock.calls).toEqual([[ACTIVATE_TIMEOUT]]);
+    armed.mockRestore();
+    // Every caller goes through it, none with a hand-built URL.
+    for (const file of ["mobile-web/src/screens/Project.tsx", "mobile-web/src/assistantChat.ts"]) {
+      expect(read(file)).not.toMatch(/\/activate/);
+    }
+  });
+
+  it("answers the assistant's launch options inside the phone's default deadline", () => {
+    const api = read("mobile-web/src/api.ts");
+    const phone = /const REQUEST_TIMEOUT = (\d+)_?(\d*);/.exec(api);
+    const host = /const ASSISTANT_OPTIONS_DEADLINE: std::time::Duration = std::time::Duration::from_secs\((\d+)\);/.exec(HOST);
+    expect(phone).not.toBeNull();
+    expect(host).not.toBeNull();
+    expect(Number(host![1]) * 1000).toBeLessThan(Number(`${phone![1]}${phone![2]}`));
+    expect(between(HOST, "async fn launch_options(", "async fn activate_project(")).toContain("tokio::time::timeout(ASSISTANT_OPTIONS_DEADLINE");
   });
 
   it("outwaits a remote host's search, whose walk the sidecar bounds", () => {

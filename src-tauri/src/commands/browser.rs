@@ -16,7 +16,8 @@
 //! # Two surfaces, because a third is not buildable
 //!
 //! An in-pane embedded child webview does not work on Linux —
-//! `tauri-runtime-wry` packs child webviews into a `GtkBox`, where
+//! `tauri-runtime-wry` packs child webviews into a `GtkBox` (since 2.13 into
+//! the window's `gtk::Fixed` when it has one; we create none), where
 //! `set_bounds` is a documented no-op, so N webviews render as a vertical
 //! stack. Instead:
 //!
@@ -80,7 +81,7 @@ const EV_LIVE_CLOSED: &str = "browser:live-closed";
 /// **Linux is refused** because the live window's renderer runs unsandboxed:
 /// on the GTK3 API (`webkit2gtk-4.1`) WebKit's bubblewrap sandbox is off
 /// unless the app calls `webkit_web_context_set_sandbox_enabled` before the
-/// context's first web process, and wry 0.57 never does — it builds the
+/// context's first web process, and wry 0.58 never does — it builds the
 /// incognito context function-locally (`webkitgtk/mod.rs`, `new_gtk`), so
 /// there is no point at which we could, and flipping it after a web process
 /// exists aborts the process. A renderer RCE on a browsed page would run as

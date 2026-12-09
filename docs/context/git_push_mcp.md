@@ -19,7 +19,8 @@ setting, so the agent can tell the user where to turn it on.
 
 Tools: `git_push_status` (read-only), `git_push { branch?, note? }`,
 `git_push_cancel { id }`, `git_release { tag?, note? }` (below), and the
-read-only CI reads `ci_runs`, `ci_run`, `ci_security_alerts` (below). No
+read-only CI reads `ci_runs`, `ci_run`, `ci_security_alerts`,
+`ci_dependabot_alerts` (below). No
 remote, URL, refspec or force selector
 exists. Every failure is a normal tool result with a fixed `category`, one
 `message` saying what to do next, capped and redacted `output`, and `state`.
@@ -259,7 +260,12 @@ the signing reminder; the release job refuses unsigned anyway).
 
 `ci_runs { ref?, limit?, failedOnly? }`, `ci_run { id }` and
 `ci_security_alerts { ref?, limit? }` let a fenced agent read why the build,
-the tests or the security workflow failed. Tabtivity calls api.github.com from
+the tests or the security workflow failed. `ci_dependabot_alerts { limit? }`
+reads the open Dependabot alerts; GitHub raises those on the default branch
+only, so the description tells the agent to compare with its own branch's
+lockfiles. A 403 with a token names the fine-grained "Dependabot alerts:
+Read-only" permission (`git_ci::dependabot_failure`); the token-scope guide
+(`GitTokenScopes.tsx`) lists it and "Code scanning alerts: Read-only". Tabtivity calls api.github.com from
 the host; the repo is the checked-out branch's upstream URL (else `origin`),
 github.com only (`not_github`), never an argument, resolved once per call
 (`git_ci::resolve`). The token goes to the API
@@ -341,7 +347,9 @@ the app.
 9. Ask the agent to `git_release`: a Release card appears; press Release.
 10. Ask the agent why the last CI run failed: `ci_runs { failedOnly: true }`
     then `ci_run { id }` should quote the failing step's log and annotations.
-    `ci_security_alerts` lists open CodeQL alerts (or says it is not set up).
+    `ci_security_alerts` lists open CodeQL alerts (or says it is not set up);
+    `ci_dependabot_alerts` lists open Dependabot alerts (or names the missing
+    token permission).
 11. CI repo gate (gap 19): in a project whose push URL is confirmed, CI reads
     go without a card. Set `origin` to another github.com repo and ask for
     `ci_runs`: expect `ci_repo_unconfirmed` and an "Allow CI for

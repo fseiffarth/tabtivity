@@ -16,7 +16,7 @@ import { readPenPrefs } from "../../../mobile-web/src/markup/pen";
 
 const store = vi.hoisted(() => ({
   loadLayer: vi.fn(),
-  saveLayer: vi.fn(async () => true),
+  saveLayer: vi.fn(async (..._args: unknown[]) => ({ status: "saved", stamp: 2 })),
   clearLayer: vi.fn(async () => true),
   moveLayer: vi.fn(async () => true),
 }));
@@ -102,16 +102,19 @@ describe("MarkupView · the stroke in flight", () => {
     fireEvent.pointerDown(layer, { ...init, clientX: px(raw[0][0]), clientY: px(raw[0][1]) });
     for (const [x, y] of raw.slice(1)) fireEvent.pointerMove(layer, { ...init, clientX: px(x), clientY: px(y) });
     await frames();
-    // In flight: the wet canvas is the layer's size and draws the stroke;
-    // nothing is kept yet.
-    expect(wet.width).toBe(layer.width);
-    expect(wet.height).toBe(layer.height);
+    // In flight: the wet canvas is sized as the page's layer will be (the
+    // empty page's layer holds no pixels until the stroke lands) and draws the
+    // stroke; nothing is kept yet.
+    expect(layer.width).toBe(0);
+    expect(wet.width).toBe(336);
+    expect(wet.height).toBe(252);
     expect(callsOf(wet).some(([name]) => name === "stroke")).toBe(true);
     expect(lastMarks()).toEqual([]);
     const wetBefore = callsOf(wet).length;
     const layerBefore = callsOf(layer).length;
     fireEvent.pointerUp(layer, { ...init, clientX: px(500), clientY: px(300) });
-    // At lift the layer draws the stroke and the wet canvas is wiped.
+    // At lift the layer gets its pixels, draws the stroke and the wet canvas is wiped.
+    expect(layer.width).toBe(wet.width);
     expect(callsOf(layer).slice(layerBefore).some(([name]) => name === "stroke")).toBe(true);
     expect(callsOf(wet).slice(wetBefore).some(([name]) => name === "clearRect")).toBe(true);
     await waitFor(() => expect(lastMarks()).toHaveLength(1));
@@ -226,10 +229,10 @@ describe("MarkupView · double taps", () => {
     await waitFor(() => expect((screen.getByRole("button", { name: "Undo" }) as HTMLButtonElement).disabled).toBe(false));
     doubleTap(scroller, 2);
     await waitFor(() => expect(lastSaved()).toEqual(EMPTY_LAYER));
-    expect(screen.getByText("Undone").getAttribute("role")).toBe("status");
+    expect(screen.getByText("Undo draw · page 1").closest("p")!.getAttribute("role")).toBe("status");
     doubleTap(scroller, 3);
     await waitFor(() => expect(lastSaved()).toEqual(LAYER));
-    expect(screen.getByText("Redone")).toBeTruthy();
+    expect(screen.getByText("Redo draw · page 1")).toBeTruthy();
   });
 
   it("leaves the layer alone while a note is being written", async () => {
@@ -243,7 +246,7 @@ describe("MarkupView · double taps", () => {
     doubleTap(scroller, 2);
     await act(async () => {});
     expect(store.saveLayer).not.toHaveBeenCalled();
-    expect(screen.queryByText("Undone")).toBeNull();
+    expect(screen.queryByText(/^Undo draw/)).toBeNull();
   });
 
   it("does nothing for fingers that moved", async () => {
@@ -252,6 +255,6 @@ describe("MarkupView · double taps", () => {
     doubleTap(scroller, 2, 30);
     await act(async () => {});
     expect(store.saveLayer).not.toHaveBeenCalled();
-    expect(screen.queryByText("Undone")).toBeNull();
+    expect(screen.queryByText(/^Undo draw/)).toBeNull();
   });
 });

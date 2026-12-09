@@ -149,9 +149,17 @@ gives its usage.
   the way the Chat does (Ctrl+X Enter) and reads the full TUI's `N queued` row
   or the mini's footer, the `ctrl+x q` panel, ctrl+d deleting, a stop leaving
   the queue, and the panel's Enter releasing it.
+  `subagent_stop.py <label> <bin> <port> [case…]` holds two subagents and
+  reads what the Chat's subagent Stop relies on: 2.5 runs them in the
+  background (`↓ N subagents`, the children's `time_busy` without
+  `time_idle`, also while a failed call retries), the full TUI's ctrl+x ↓
+  panel (Terminals first, ← to Subagents, newest first, top row selected),
+  ctrl+d interrupting the selected one only, Esc on the session leaving them
+  running, and `mini`'s picker that cannot stop one; `walk` runs the app's own
+  `stopOpenCodeSubagent` over the pane (`parsers/subagentStop.probe.ts`).
   `scrollback.py <label> <bin> <port> [--standalone]` captures what `mini`
   writes into the terminal mid-turn and after a shell + read turn
-  (`VERBOSITY=`, `NO_PLUGIN=1` vary it). 2.3.2–2.4.5 print no tool lines at all.
+  (`VERBOSITY=`, `NO_PLUGIN=1` vary it). 2.3.2–2.5.0 print no tool lines at all.
   `takeback.py <label> <bin> <port> full|mini [case…]` holds an answer
   (`STUB:SLOW`), presses the Chat's Stop on it before the first token and
   reads what 2.4.2 hands back into the box, whether the session still stores
@@ -163,6 +171,9 @@ gives its usage.
   `RESET` equal to what `agentInputWrites` writes.
   Get a binary without installing it:
   `npm pack @opencode/cli-linux-x64@<v>`, unpack, `package/bin/opencode`.
+  A bare `opencode models` starts a managed `serve --service` that outlives
+  the call (and blocks the next version's with "port already in use"): run it
+  as the app does, `models --standalone`, with a scratch HOME.
 - **Antigravity** (`antigravity/`): `main.py <label> <bin> <port> [cols]`
   covers first run, `/model`, `/effort`, turns, a second `--continue`,
   resume flags and `agy models`. `second.py` checks two windows on one
@@ -199,6 +210,9 @@ gives its usage.
   `limit.py <label> <bin> <port> [status] [body.json]` ends a turn on a quota
   error (default 429) and prints the rows it leaves, what `limitHandoff.ts`
   must read as an exhaustion notice (1.5.25).
+  `effort.py <label> <bin> <port> [word …]` launches with `--effort <word>`
+  (default `none low high`) and prints the footer row and `/model`'s slider,
+  for what a new `--effort` word does (1.5.27's `none`).
   `rewind.py <label> <bin> <port> [cols]` presses Esc once and twice on an idle
   box and on a held turn, then the Chat's send, for 1.5.19's rewind picker, and
   runs `agy conversations compact`/`--undo` on the store it leaves.
@@ -253,6 +267,10 @@ gives its usage.
   turn held by a command: where Tab and Enter put them, what takes them back,
   what Esc costs and what an async question does beside them (`queue/`,
   `turns.txt` is when the model got what).
+  `config_keys.py <label> <bin> [key=value…]` runs each `-c` override the app
+  passes through `codex features list` (no model): `ok`, `rejected` (0.175.0's
+  `unknown configuration field`, where 0.174.0 ignored the key) or `error`
+  (a provider key alone fails on every version; the proxy probe covers the set).
   `title.py <label> <bin> <port>` polls the pane title (tmux `#{pane_title}`)
   at idle, at a stub-forced approval dialog and after the answer: the
   decision lamp relies on a blocked tab painting only `[ ! ]`/`[ . ] Action
@@ -265,7 +283,9 @@ gives its usage.
   fixed tab id makes two runs see each other's processes), and diff the logs.
   `screens.sh <label> <bin> [port]` walks the folder
   trust question, idle, a stub-forced `create` approval at 110 and 60 columns
-  and the Esc after it, BYOK against `stub_openai.py`, for `frames.probe.ts`;
+  and the Esc after it, then a 30-line `create` at 110x14 (`long`, and
+  `longenter` after an Enter without scrolling), BYOK against
+  `stub_openai.py`, for `frames.probe.ts`;
   it waits for each screen (up to 60 s), so a loaded machine only slows it.
   `chat_send.py <label> <bin> [port] [case…]` sends prompts with the Chat's and
   the phone's exact writes (one bracketed paste, Enter 200 ms later) — fresh,
@@ -288,6 +308,15 @@ gives its usage.
   marker, the store with `COPILOT_HOME` unset and with `XDG_*` set, and a
   second launch on the same `--session-id` (cases `pinned`, `unpinned`,
   `homeonly`, `nested`, `resume`).
+  `stop.py <label> <bin> [port] [case…]` (cases `ctrlc`, `shells`, `esc1`)
+  is what stops a turn: Ctrl+C on a running shell call, Ctrl+C on the footer
+  that waits for background shells (1.0.123 prints no `ctrl+c interrupt` there,
+  and Ctrl+C does nothing on either version), and one Esc on an approval.
+  `pathaccess.sh <label> <bin> [port]` draws the `Allow path access` prompt
+  (a shell call reading outside the folder, all tools allowed) for the frame
+  replay; 1.0.123 adds the command and its description above the path.
+  Run a probe through its script: a bare `copilot` in your shell loads the
+  user's cached update from `~/.cache/copilot/pkg`, whatever binary it was.
   Get a binary without installing it: `npm pack @github/copilot-linux-x64@<v>`,
   unpack, `package/copilot`.
 
@@ -321,7 +350,11 @@ gives its usage.
   processes carrying each tab's launch id, the `session.jsonl` they hold
   open (and across `/clear` and `resume <id>`), the log's `route_facts` pid,
   and the log's growth while a turn writes.
-  `turns.py shared` checks one command on all the app's events. Fetch a binary from the public
+  `turns.py shared` checks one command on all the app's events. The busy row and a
+  queued input come from `tui.py muse <label> busy --home <a trusted home> --step
+  'enter:slow turn' --step cap:busy --step 'enter:queued' --step cap:queued … -- <bin>
+  --provider echo --echo-delay-ms 6000` (the trust question needs `key:Enter` first in
+  a fresh home). Fetch a binary from the public
   channel manifest (checklist §1.5, Meta Muse Code). Run the binary, not the
   launcher, and drive other checks with `tui.py … -- <bin> --provider echo`,
   which answers offline. Don't use its `meta` provider from a probe: with

@@ -4,6 +4,7 @@ import { useT } from "../../../src/lib/i18n";
 import { isUntested } from "../../../src/lib/untested";
 import { getArtifact } from "../api";
 import { answerHtml } from "../terminal/answerMarkdown";
+import { CodeMarkdown } from "./CodeCopy";
 import { useBackLayer } from "../backStack";
 
 /**
@@ -37,7 +38,7 @@ export function ArtifactSheet({ tabId, target, onClose }: { tabId: string; targe
       </header>
       {state === "loading" && <p className="sheet-note" role="status">{t("mobile.artifact.loading")}</p>}
       {state === "failed" && <p className="sheet-note error" role="status">{t("mobile.artifact.failed")}</p>}
-      {typeof state === "object" && <div className="transcript-md artifact-body" dangerouslySetInnerHTML={{ __html: html }} />}
+      {typeof state === "object" && <CodeMarkdown className="transcript-md artifact-body" html={html} />}
     </section>
   </div>;
 }

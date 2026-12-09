@@ -15,7 +15,7 @@ import { writeFlag } from "../../../mobile-web/src/prefs";
 
 const store = vi.hoisted(() => ({
   loadLayer: vi.fn(),
-  saveLayer: vi.fn(async () => true),
+  saveLayer: vi.fn(async (..._args: unknown[]) => ({ status: "saved", stamp: 2 })),
   clearLayer: vi.fn(async () => true),
   moveLayer: vi.fn(async () => true),
 }));
@@ -104,7 +104,7 @@ function showPicture() {
 }
 
 const markupBodies = (calls: Call[]) => calls.filter((call) => call.url.endsWith("/markup")).map((call) => JSON.parse(String(call.body)));
-const submitButton = () => screen.getByRole("button", { name: "Submit" }) as HTMLButtonElement;
+const submitButton = () => screen.getByRole("button", { name: "Send to agent" }) as HTMLButtonElement;
 
 beforeEach(() => {
   localStorage.clear();
@@ -172,7 +172,7 @@ describe("MarkupView · rounds", () => {
     openAgent();
     showPicture();
     fireEvent.click(screen.getByRole("button", { name: "More" }));
-    const toggle = screen.getByRole("switch", { name: /Each Submit to a new subagent/ });
+    const toggle = screen.getByRole("switch", { name: /Each send to a new subagent/ });
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-checked")).toBe("true");
@@ -469,7 +469,9 @@ describe("MarkupView · rounds", () => {
     // A new frame for the new bytes; the layer is not read back over itself.
     await waitFor(() => expect(screen.getByTitle("pdf")).not.toBe(frame));
     await waitFor(() => expect(calls.some((call) => call.url.includes(`/outbox/${NEWER.name}?`))).toBe(true));
-    expect(store.loadLayer).toHaveBeenCalledTimes(1);
+    // Read once more for the moved record's stamp (the next save is checked
+    // against it); the marks in hand are the ones kept, not read back.
+    expect(store.loadLayer.mock.calls.map((call) => call[0])).toEqual([`p1:outbox:${PDF.name}`, `p1:outbox:${NEWER.name}`]);
     expect(screen.queryByText("This file changed since you marked it.")).toBeNull();
     await waitFor(() => {
       const saves = store.saveLayer.mock.calls as unknown as [string, Layer, { size: number; modified: number }][];

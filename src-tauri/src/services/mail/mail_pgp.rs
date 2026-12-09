@@ -10,9 +10,10 @@
 //! # Curve25519 by default, and why that is a security decision
 //!
 //! `pgp` depends on `rsa` unconditionally, and `rsa` is under
-//! **RUSTSEC-2023-0071** (Marvin timing oracle) with `patched = []`. No version
-//! escapes it and no feature gates it out; the `cargo audit` finding is
-//! permanent. What *can* be avoided is ever running the vulnerable code.
+//! **RUSTSEC-2023-0071** (Marvin timing oracle). `rsa` 0.10 fixes it, but every
+//! `pgp` release so far (0.22.0 included) requires `rsa` ^0.9 and no feature
+//! gates it out, so the `cargo audit` finding stays until `pgp` moves. What
+//! *can* be avoided is ever running the vulnerable code.
 //!
 //! The oracle is in RSA PKCS#1 v1.5 **decryption**. Nobody can encrypt to a key
 //! we do not have — so if our own key is Curve25519, that path is never

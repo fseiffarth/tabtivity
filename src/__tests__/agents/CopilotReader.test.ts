@@ -75,6 +75,10 @@ describe("Copilot's screen in the Reader", () => {
     // 1.0.106 on: the hint is `ctrl+c interrupt`, after what the turn received.
     expect(busyRow(" ○ Working · 49 B ctrl+c interrupt                                       stub")).toBe(true);
     expect(busyRow("Press ctrl+c interrupt to leave")).toBe(false);
+    // Only background shells run: 1.0.122 still drew the hint (a Stop that did nothing),
+    // 1.0.123 does not, so the pane reads idle.
+    expect(busyRow(" ● Waiting for background shells · 65 B ctrl+c interrupt                                 stub")).toBe(true);
+    expect(busyRow(" ● Waiting for background shells · 65 B                                                  stub")).toBe(false);
     expect(busyRow(" ← open sidebar · Interactive · Manual Approval · / commands · ? help")).toBe(false);
     expect(readReaderLive(plainBuffer(WORKING), "Copilot", 120).working).not.toBeNull();
     const idle = readReaderLive(plainBuffer(IDLE), "Copilot", 120);

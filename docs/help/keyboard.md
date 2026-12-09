@@ -225,6 +225,17 @@ Keys inside a suggestion, the find bar or a dialog stay as they are.
   word, Shift+Tab cycles the length (sentence → block → scope), Esc dismisses.
 - TeX workspace: Ctrl+Shift+B saves and compiles; Alt+Shift+↑ goes up to the
   parent document; Alt+Shift+↓ goes back to the previous file.
+- **Mark up** (a PDF or a picture, while marking; never while you type in a
+  note, a comment or the message field): P H E L T K pick the pen, highlighter,
+  eraser, lasso, text and proofreading tools (a held E erases until you let go
+  of it), 1–6 pick a colour, **[** and **]** change the size, Ctrl+Z / Ctrl+Y
+  undo and redo (the dock says what: *Undo draw · 2 marks · page 3*). With
+  marks selected: the arrow keys nudge them (Shift: ten times as far, a run of
+  nudges is one undo step), **Delete** removes them, Ctrl+D duplicates, Ctrl+C
+  and Ctrl+V copy and paste onto the page on screen, Enter edits a selected
+  note, **,** and **.** select the previous and the next mark. Ctrl+A selects
+  the page's marks, Ctrl+Enter in the message field sends, Esc closes the
+  panel, then lets go of the selection, then leaves the mode.
 
 ## In terminals
 

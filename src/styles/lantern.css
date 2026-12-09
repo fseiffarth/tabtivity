@@ -85,3 +85,15 @@
   --font-sans: var(--ln-font-ui);
   --font-mono: var(--ln-font-mono);
 }
+
+/* The fullscreen header floats over the Quay band when it slides in
+   (`.app-header.is-autohide`, shell.css). On the same surface with a hairline
+   seam it melted into the band's cards, so the floating bar takes the raised
+   surface and a firmer edge: a --ln-line seam over a short accent wash.
+   Unblurred shadows only — the bar moves on reveal (Lantern: static elevation). */
+:root[data-ui="lantern"] .app-header.is-autohide {
+  --top-frame-bg: var(--ln-surface-2);
+  box-shadow:
+    0 1px 0 var(--ln-line),
+    0 3px 0 var(--ln-accent-soft);
+}

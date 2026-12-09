@@ -88,6 +88,7 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | agents | Scheduled warm-up | tabtivity://settings/agents/agentCron.title |
 | agents | Send scheduled warm-up messages | tabtivity://settings/agents/agentCron.enable |
 | agents | All agents | tabtivity://settings/agents/agentCron.allAgents |
+| agents | Quiet hours | tabtivity://settings/agents/agentCron.quiet |
 | agents | Tabtivity tools | tabtivity://settings/agents/agents.groupTools |
 | agents | Let agents rename their own tab and leave notes (Cockpit MCP) | tabtivity://settings/agents/cockpitMcp.title |
 | agents | Offer Tabtivity's help to agent tabs | tabtivity://settings/agents/intro.ask.toggle |
@@ -113,7 +114,7 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | pdfMarkup | Questions about your marks | tabtivity://settings/pdfMarkup/markup.ask.label |
 | pdfMarkup | “Make these changes” prompt | tabtivity://settings/pdfMarkup/settings.pdfMarkupApply |
 | pdfMarkup | Reload the PDF under your marks when it changes | tabtivity://settings/pdfMarkup/settings.pdfMarkupAutoReload |
-| pdfMarkup | Hand each Submit to a new subagent | tabtivity://settings/pdfMarkup/settings.pdfMarkupSubagents |
+| pdfMarkup | Hand each send to a new subagent | tabtivity://settings/pdfMarkup/settings.pdfMarkupSubagents |
 | rootConsole | Root console and MCPs | tabtivity://settings/rootConsole |
 | rootConsole | Tabtivity's tools (MCP) for root-console agents | tabtivity://settings/rootConsole/settings.rootMcp |
 | rootConsole | Only local models get these tools | tabtivity://settings/rootConsole/settings.rootMcpLocalOnly |
