@@ -26,6 +26,7 @@ import { useAutoloadNotice, type HubAgentInfo, type ModelsHub } from "./useModel
 import { CloseIcon, DotIcon } from "../common/icons/Icon";
 import type { LocalRuntimeInfo } from "../../types";
 import { RuntimeLamp, RuntimeModelsBlock } from "./RuntimeModelRows";
+import { SpeedChip, SpeedTestButton, useModelSpeedsOnShow } from "./ModelSpeed";
 
 /**
  * The Models & agents sections, rendered by both surfaces: the header's hover
@@ -604,6 +605,7 @@ function ModelFacts({ m, t, resident }: { m: LocalModelInfo; t: TFn; resident: b
           {t("localModel.thinkingChip")}
         </span>
       )}
+      <SpeedChip model={m.name} className="lm-fact" />
     </div>
   );
 }
@@ -744,6 +746,8 @@ export function RunningModelCard({ m, hub, t }: { m: LocalModelInfo; hub: Models
             {t("localModel.ov.clear")}
           </button>
           <UntestedTag id="localModelMenu.clearConversations" />
+          {/* A cloud model runs on ollama.com: nothing here to time. */}
+          {!m.remote && <SpeedTestButton model={m.name} className="lm-ghost" />}
           <button
             type="button"
             className="settings-btn sm"
@@ -878,6 +882,8 @@ export function LocalModelsSection({
   machine?: ReactNode;
 }) {
   const t = useT();
+  // The overlay's cards carry the speed chips.
+  useModelSpeedsOnShow(layout === "overlay");
   const {
     installed,
     status,

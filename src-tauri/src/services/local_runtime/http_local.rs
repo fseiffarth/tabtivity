@@ -166,8 +166,14 @@ impl Lines {
 /// framing is removed. The request is sent before this returns, so an event
 /// the server sends after a later request is not missed.
 pub fn open_lines(target: &Target, path: &str, idle: Duration) -> Result<Lines, String> {
+    open_lines_with(target, "GET", path, None, idle)
+}
+
+/// [`open_lines`] for any method and an optional JSON body: a `POST` whose
+/// answer streams (a chat completion with `stream: true`, the speed test's).
+pub fn open_lines_with(target: &Target, method: &str, path: &str, json_body: Option<&str>, idle: Duration) -> Result<Lines, String> {
     #[cfg(test)]
-    if let Some(answer) = test_http::answer(&target.addr, "GET", path, None) {
+    if let Some(answer) = test_http::answer(&target.addr, method, path, json_body) {
         let response = answer?;
         if !response.is_success() {
             return Err(format!("{BAD_RESPONSE}: HTTP {}", response.status));
@@ -178,7 +184,7 @@ pub fn open_lines(target: &Target, path: &str, idle: Duration) -> Result<Lines, 
     let mut stream = connect(&target.addr, CONNECT_TIMEOUT)?;
     owner_gate(target)?;
     stream.set_read_timeout(Some(idle)).map_err(|e| format!("set timeout: {e}"))?;
-    write_request(&mut stream, &target.addr, "GET", path, None)?;
+    write_request(&mut stream, &target.addr, method, path, json_body)?;
     let mut reader = std::io::BufReader::new(stream);
     let bad = |why: &str| format!("{BAD_RESPONSE}: {why}");
     let mut status_line = String::new();

@@ -42,6 +42,7 @@ pub mod local_runtime;
 pub mod mail;
 pub mod markdown;
 pub mod markup_mcp;
+pub mod model_speed;
 pub mod mobile_control;
 pub mod monitor;
 pub mod net_usage;

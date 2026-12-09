@@ -16,6 +16,7 @@ import {
 import { UntestedTag } from "../common/UntestedTag";
 import { useRuntimeLoadControls } from "./RuntimeLoadControls";
 import { useRuntimeOpenWith } from "./RuntimeOpenWith";
+import { SpeedChip, useModelSpeedsOnShow } from "./ModelSpeed";
 
 /**
  * The model rows of a saved local-model runtime besides Ollama
@@ -194,11 +195,14 @@ export function RuntimeModelRow({
   resident,
   layout,
   renderActions,
+  runtimeId,
 }: {
   model: RuntimeModel;
   resident: boolean | null;
   layout: "menu" | "panel";
   renderActions?: RuntimeRowActions;
+  /** The runtime the row's model is on: its speed-test result shows as a chip. */
+  runtimeId?: string;
 }) {
   const t = useT();
   const actions = renderActions?.(model, resident);
@@ -220,6 +224,7 @@ export function RuntimeModelRow({
               {t("localRuntime.contextChip", { n: model.contextLength })}
             </span>
           )}
+          {runtimeId && <SpeedChip model={model.id} runtimeId={runtimeId} className="local-model-chip" />}
         </span>
       </div>
       {actions && (
@@ -241,15 +246,25 @@ export function RuntimeModelRows({
   resident,
   layout,
   renderActions,
+  runtimeId,
 }: {
   models: RuntimeModel[];
   resident: string[] | null;
   layout: "menu" | "panel";
   renderActions?: RuntimeRowActions;
+  /** The runtime the models are on, for their speed chips. */
+  runtimeId?: string;
 }) {
   const t = useT();
   const row = (m: RuntimeModel, isResident: boolean | null) => (
-    <RuntimeModelRow key={m.id} model={m} resident={isResident} layout={layout} renderActions={renderActions} />
+    <RuntimeModelRow
+      key={m.id}
+      model={m}
+      resident={isResident}
+      layout={layout}
+      renderActions={renderActions}
+      runtimeId={runtimeId}
+    />
   );
   const heading = (label: string) =>
     layout === "menu" ? (
@@ -293,6 +308,7 @@ export function RuntimeModelsBlock({
 }) {
   const t = useT();
   const snap = useRuntimeSnapshot(runtime, active, false);
+  useModelSpeedsOnShow(active);
   const label = runtimeLabel(runtime, t);
   const openWith = useRuntimeOpenWith(runtime, snap, "menu", label, renderActions);
   const actions = useRuntimeLoadControls(runtime, snap, "menu", openWith);
@@ -308,7 +324,13 @@ export function RuntimeModelsBlock({
         {t("localRuntime.manage", { label })} <UntestedTag id="localRuntime.block" />
       </button>
       {snap.phase === "up" ? (
-        <RuntimeModelRows models={snap.models} resident={snap.resident} layout="menu" renderActions={actions} />
+        <RuntimeModelRows
+          models={snap.models}
+          resident={snap.resident}
+          layout="menu"
+          renderActions={actions}
+          runtimeId={runtime.id}
+        />
       ) : (
         <div className="tab-new-menu-hint" title={phaseDetail(snap, runtime)}>
           {sentence}
