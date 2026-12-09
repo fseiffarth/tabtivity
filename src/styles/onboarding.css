@@ -385,6 +385,12 @@
   }
 }
 
+/* A target inside the console window (itself a .modal-backdrop): the bubble
+   sits just above that backdrop. Any dialog opened over the console holds the
+   hint instead (hintAnchor `hintLayer`), so nothing is pierced. */
+.hint-bubble--raised {
+  z-index: calc(var(--z-modal) + 1);
+}
 .hint-bubble--banner {
   left: 50%;
   top: 16px;

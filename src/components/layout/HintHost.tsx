@@ -19,7 +19,7 @@ import {
   openCodexHooksTab,
   type CodexHookState,
 } from "../../lib/agents/codexHooks";
-import { anchorOnScreen, firstVisibleAnchor } from "../../lib/shortcuts/hintAnchor";
+import { anchorOnScreen, hintLayer, hintTarget } from "../../lib/shortcuts/hintAnchor";
 import { HintBubble } from "../common/HintBubble";
 import { UntestedTag } from "../common/UntestedTag";
 import { useT } from "../../lib/i18n";
@@ -106,6 +106,8 @@ export function HintHost() {
   const featureShown = useHintsStore((s) => s.featureShown);
   const lastClosedAt = useHintsStore((s) => s.lastClosedAt);
   const [rect, setRect] = useState<DOMRect | null>(null);
+  // The target sits inside the console window: the bubble is raised above it.
+  const [inConsole, setInConsole] = useState(false);
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
@@ -177,8 +179,9 @@ export function HintHost() {
       return;
     }
     const measure = () => {
-      const el = firstVisibleAnchor(def.anchor as string);
+      const el = hintTarget(def.anchor as string);
       setRect(el ? el.getBoundingClientRect() : null);
+      setInConsole(el !== null && hintLayer().within !== null);
     };
     measure();
     window.addEventListener("resize", measure, true);
@@ -194,7 +197,7 @@ export function HintHost() {
   // dismissal/change so the class never lingers on stale chrome.
   useEffect(() => {
     if (!def?.anchor) return;
-    const el = firstVisibleAnchor(def.anchor);
+    const el = hintTarget(def.anchor);
     if (!el) return;
     el.classList.add("hint-target");
     return () => el.classList.remove("hint-target");
@@ -245,6 +248,7 @@ export function HintHost() {
   return (
     <HintBubble
       rect={rect}
+      raised={inConsole}
       placement={def.placement}
       title={t(def.titleKey)}
       body={resolveHintBody(def, t)}

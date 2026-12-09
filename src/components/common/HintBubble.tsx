@@ -15,6 +15,7 @@ import { CloseIcon } from "./icons/Icon";
  */
 export function HintBubble({
   rect,
+  raised = false,
   placement,
   title,
   body,
@@ -25,6 +26,8 @@ export function HintBubble({
   onDisableAll,
 }: {
   rect: DOMRect | null;
+  /** The target is inside the console window: paint above its backdrop. */
+  raised?: boolean;
   placement: "top" | "bottom";
   title: string;
   body: string;
@@ -56,7 +59,7 @@ export function HintBubble({
 
   return createPortal(
     <div
-      className={`hint-bubble${banner ? " hint-bubble--banner" : ""}`}
+      className={`hint-bubble${banner ? " hint-bubble--banner" : ""}${raised ? " hint-bubble--raised" : ""}`}
       role="dialog"
       aria-label={title}
       style={{ ...style, width: banner ? undefined : BUBBLE_W }}
