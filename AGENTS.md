@@ -148,6 +148,10 @@ says how; main always runs every OS.
   item is tested: `npm run untested -- tested <id-or-prefix>` stamps the row and
   the pills stop rendering; `-- sweep` later deletes the markup. `-- list` shows
   what is still tagged and where.
+- A new user-visible feature carries its `docs/help/` paragraph, and a new
+  setting its `SEARCH_INDEX` row, in the same change. Hints, phone tips,
+  lessons and the Feature Guide are swept periodically:
+  `docs/context/onboarding_refresh.md` (surfaces, rules, last swept commit).
 - Prefer local state and existing Zustand stores over new global state.
 - Tauri command payloads use the frontend's camelCase keys.
 - Keep `services/` modules `AppHandle`-free and unit-testable.
