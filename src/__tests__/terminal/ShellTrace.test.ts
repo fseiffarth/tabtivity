@@ -30,7 +30,7 @@ describe("shellActsOf: a command read as what it did", () => {
       { kind: "read", target: "a.ts", path: true, cwd: "/home/x/proj" },
     ]);
     expect(brief("RUST_LOG=debug timeout 30 cargo test -q")).toEqual(["run cargo test"]);
-    expect(brief("ps aux | grep tabtivity | wc -l")).toEqual(["other ps aux"]);
+    expect(brief("ps aux | grep needle | wc -l")).toEqual(["other ps aux"]);
   });
 
   it("names what was searched for and where", () => {
@@ -50,7 +50,7 @@ describe("shellActsOf: a command read as what it did", () => {
     expect(one("python3 -m pytest -q")).toMatchObject({ kind: "run", target: "python3 -m pytest", more: "-q" });
     expect(one("npm run build 2>&1 | tail -40")).toMatchObject({ kind: "run", target: "npm run build" });
     expect(one("npx vitest run src/x.test.ts")).toMatchObject({ kind: "run", target: "npx vitest", more: "run src/x.test.ts" });
-    expect(one("cargo test -p tabtivity --lib")).toMatchObject({ kind: "run", target: "cargo test", more: "-p tabtivity --lib" });
+    expect(one("cargo test -p mycrate --lib")).toMatchObject({ kind: "run", target: "cargo test", more: "-p mycrate --lib" });
     // A heredoc's body is the script's text, not commands.
     expect(brief("python3 - <<'EOF'\nimport os\nprint(open('a').read())\nEOF")).toEqual(["run python3 -"]);
   });
