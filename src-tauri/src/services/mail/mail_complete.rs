@@ -723,7 +723,9 @@ impl Slots {
             return MailComplete::status(Status::Skipped);
         }
         // Its turn among the other local-model work (`services::model_queue`):
-        // a newer request's abort ends the wait too.
+        // a newer request's abort ends the wait too. A warm-up waits while
+        // the user types anywhere on this endpoint, and the queue ends a
+        // running one with this `abort` when typing begins.
         let class = if ready.is_warm() { model_queue::Class::Background } else { model_queue::Class::Typing };
         let sent = model_queue::wait_blocking(&model_queue::Ticket::new(&ready.addr, &ready.model, class), Some(&abort))
             .and_then(|_turn| (backend.chat)(&ready.addr, &body, timeout, &abort));

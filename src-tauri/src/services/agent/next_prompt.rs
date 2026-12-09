@@ -1026,7 +1026,9 @@ fn run(settings: &Settings, ask: &Ask<'_>, turn: Option<Turn<'_>>, backend: &Oll
         Err(ollama::ABORTED.to_string())
     } else {
         // Its turn among the other local-model work (`services::model_queue`);
-        // what ends the run in flight ends the wait as well.
+        // what ends the run in flight ends the wait as well. The queue holds
+        // a warm-up back while the user types anywhere on this endpoint, and
+        // ends a running one with this `abort` when typing begins.
         let class = match ask.phase {
             Phase::Warm => model_queue::Class::Background,
             Phase::Final => model_queue::Class::Asked,
@@ -1040,8 +1042,8 @@ fn run(settings: &Settings, ask: &Ask<'_>, turn: Option<Turn<'_>>, backend: &Oll
     }
     let raw = match sent {
         Ok(raw) => raw,
-        // A final or a newer completion ended it; what Ollama read of the
-        // turn so far stays cached.
+        // A final, a newer completion or (a warm-up) typing elsewhere ended
+        // it; what Ollama read of the turn so far stays cached.
         Err(error) if error == ollama::ABORTED => return Some(NextPrompt::keyed(Status::Skipped, &key)),
         Err(error) if error == ollama::MODEL_NOT_RUNNING => return Some(NextPrompt::keyed(Status::NotRunning, &key)),
         // Another model held the endpoint for the whole wait.
