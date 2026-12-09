@@ -445,7 +445,12 @@ export function usePdfMarkup({
   isPicture?: boolean;
 }) {
   const t = useT();
-  const settingsNow = useSettingsStore((s) => s.settings);
+  const instructionSetting = useSettingsStore((s) => s.settings?.pdf_markup_instruction);
+  const directSetting = useSettingsStore((s) => s.settings?.pdf_markup_direct);
+  const messageRoom = useMemo(
+    () => markupMessageRoom(pdfMarkupInstruction(instructionSetting), directSetting ?? true),
+    [instructionSetting, directSetting],
+  );
   const key = useMemo(() => (projectId ? layerKey(projectId, { files: path }) : null), [projectId, path]);
 
   const [history, setHistory] = useState<History>(() => startHistory());
@@ -575,43 +580,48 @@ export function usePdfMarkup({
     };
   }, [projectId, path, scope, docVersion]);
 
+  /** Shows the record of `forKey` as just read (`null`: there is none) in
+   *  place of what is on screen; drafts and the selection were about the old
+   *  marks and go. */
+  const showRecord = useCallback((forKey: string, stored: StoredLayer | null | "unavailable") => {
+    const unavailable = stored === "unavailable";
+    // The undo steps the record kept come back too (redo never does).
+    const next = stored && !unavailable ? startHistory(stored.layer, stored.past) : startHistory();
+    // Nothing to write back until the first change — and a record read is
+    // not saved straight back: that would stamp the file's current
+    // fingerprint on marks drawn against an older one.
+    persisted.current = next.present;
+    // The stamp of the record as read: every save is checked against it, and
+    // a load that came back unavailable has none — saving stays off.
+    stamp.current = { key: forKey, seen: stampOf(stored) };
+    queued.current = null;
+    setScratchLayer(null);
+    setNote(null);
+    setSelected(null);
+    setCommentDraft(null);
+    setHistory(next);
+    setStoredFingerprint(stored && !unavailable ? stored.fingerprint : null);
+    setStorage(unavailable ? "unsaved" : "saved");
+  }, []);
+
   // ── The stored layer, once per file, read while the pane is on screen ────
   useEffect(() => {
     if (!key || !visible || loadedKey === key) return;
     let live = true;
     void loadLayer(key).then((stored) => {
       if (!live) return;
-      setScratchLayer(null);
-      setNote(null);
+      showRecord(key, stored);
       setRound(null);
       setPast([]);
       setRoundTargetId(null);
       setChanged(false);
-      // The undo steps the record kept come back too (redo never does).
-      const first = stored && stored !== "unavailable" ? startHistory(stored.layer, stored.past) : startHistory();
-      // Nothing to write back until the first change — and a record read is
-      // not saved straight back: that would stamp the file's current
-      // fingerprint on marks drawn against an older one.
-      persisted.current = first.present;
-      // The stamp of the record as read: every save is checked against it, and
-      // a load that came back unavailable has none — saving stays off.
-      stamp.current = { key, seen: stampOf(stored) };
-      queued.current = null;
-      setHistory(first);
-      if (stored === "unavailable") {
-        setStorage("unsaved");
-        setStoredFingerprint(null);
-        setFailure(tRef.current("pdfMarkup.loadFailed"));
-      } else {
-        setStorage("saved");
-        setStoredFingerprint(stored ? stored.fingerprint : null);
-      }
+      if (stored === "unavailable") setFailure(tRef.current("pdfMarkup.loadFailed"));
       setLoadedKey(key);
     });
     return () => {
       live = false;
     };
-  }, [key, visible, loadedKey]);
+  }, [key, visible, loadedKey, showRecord]);
 
   // Marks drawn against another version of the file say so until a Reload.
   useEffect(() => {
@@ -623,21 +633,11 @@ export function usePdfMarkup({
   }, [loaded, storedFingerprint, fingerprint, history.present]);
 
   /** Another window saved this file's layer after the one this window saw:
-   *  its record is shown instead of overwritten, and the reader is told once
-   *  (`say` false: another pane of this window, whose marks these were). */
-  const adoptNewer = useCallback((forKey: string, stored: StoredLayer, say = true) => {
-    queued.current = null;
-    stamp.current = { key: forKey, seen: stored.saved };
-    persisted.current = stored.layer;
-    setScratchLayer(null);
-    setNote(null);
-    setSelected(null);
-    setCommentDraft(null);
-    setHistory(startHistory(stored.layer, stored.past));
-    setStoredFingerprint(stored.fingerprint);
-    setStorage("saved");
-    if (say) setFailure(tRef.current("pdfMarkup.reloadedNewer"));
-  }, []);
+   *  its record is shown instead of overwritten, and the reader is told once. */
+  const adoptNewer = useCallback((forKey: string, stored: StoredLayer) => {
+    showRecord(forKey, stored);
+    setFailure(tRef.current("pdfMarkup.reloadedNewer"));
+  }, [showRecord]);
   // Marking starts again in a pane that loaded the layer earlier: another pane
   // of this window may have marked it meanwhile (a Mark up taken over from it,
   // `takeMarkup`), so the record is read again and shown when it moved on.
@@ -650,26 +650,13 @@ export function usePdfMarkup({
       // Anything this pane wrote, or is about to, since the read began wins.
       if (!live || stored === "unavailable" || stamp.current !== before || writing.current || queued.current) return;
       if (historyRef.current.present !== persisted.current) return;
-      if (stampOf(stored) === before.seen) return;
-      if (stored) {
-        adoptNewer(key, stored, false);
-        return;
-      }
-      // The other pane emptied it.
-      stamp.current = { key, seen: null };
-      const empty = startHistory();
-      persisted.current = empty.present;
-      setScratchLayer(null);
-      setNote(null);
-      setSelected(null);
-      setCommentDraft(null);
-      setHistory(empty);
-      setStoredFingerprint(null);
+      // Said nowhere: these were this window's own marks, or it emptied them.
+      if (stampOf(stored) !== before.seen) showRecord(key, stored);
     });
     return () => {
       live = false;
     };
-  }, [active, loaded, key, adoptNewer]);
+  }, [active, loaded, key, showRecord]);
 
   /** Writes the queued layers, one at a time, each checked against the stamp
    *  of the write before it (`saveLayer` with `seen`). */
@@ -1082,10 +1069,9 @@ export function usePdfMarkup({
   const deleteSelection = useCallback(() => {
     const chosen = selectionRef.current;
     if (!chosen) return;
-    setCommentDraft(null);
-    setSelected(null);
+    clearSelection();
     setHistory((now) => commit(now, removeMarks(now.present, chosen.n, chosen.indices)));
-  }, []);
+  }, [clearSelection]);
   const copySelection = useCallback((offset: number) => {
     const chosen = selectionRef.current;
     if (!chosen) return;
@@ -1095,10 +1081,9 @@ export function usePdfMarkup({
       return;
     }
     setCommentDraft(null);
-    setScratchLayer(null);
-    setHistory((now) => commit(now, copied.layer));
+    commitLayer(copied.layer);
     setSelected({ n: chosen.n, indices: copied.indices, layer: copied.layer });
-  }, []);
+  }, [commitLayer]);
   /** A comment card is open only for one selected ink, box or stamp mark. */
   const comment =
     commentDraft && selection && selection.n === commentDraft.n && selection.indices.length === 1 && selection.indices[0] === commentDraft.index
@@ -1163,10 +1148,9 @@ export function usePdfMarkup({
   );
   /** A note opened for typing: nothing else is selected meanwhile. */
   const openNote = useCallback((draft: NoteDraft) => {
-    setCommentDraft(null);
-    setSelected(null);
+    clearSelection();
     setNote(draft);
-  }, []);
+  }, [clearSelection]);
   /** Enter on one selected note: it opens for editing. */
   const editSelected = useCallback(() => {
     const chosen = selectionRef.current;
@@ -1305,11 +1289,10 @@ export function usePdfMarkup({
     setLimitHit(false);
     if (toolRef.current !== "select" && toolRef.current !== "text") setPen((was) => armDock(was, "select"));
     setCommentDraft(null);
-    setScratchLayer(null);
-    setHistory((now) => commit(now, pasted.layer));
+    commitLayer(pasted.layer);
     setSelected({ n, indices: pasted.indices, layer: pasted.layer });
     return true;
-  }, []);
+  }, [commitLayer]);
   /** `,` and `.`: the previous or next mark of page `n` (of the selection's
    *  page, with one) is selected, round the page's marks. */
   const stepMark = useCallback((n: number, direction: -1 | 1) => {
@@ -1348,13 +1331,12 @@ export function usePdfMarkup({
   /** A listed mark removed — one undo step; a sent mark goes as an approval does. */
   const removeMark = useCallback((page: number, index: number, sent: boolean) => {
     if (!canStepNow()) return;
-    setSelected(null);
+    clearSelection();
     setSpot(null);
-    setCommentDraft(null);
     setHistory((now) =>
       commit(now, sent ? approveMarks(now.present, [{ page, index }]) : removeMarks(now.present, page, [index])),
     );
-  }, []);
+  }, [clearSelection]);
 
   /** The quick eraser (`eraserKeyDown`): `E` held past `QUICK_ERASE_MS`
    *  erases until it is let go, then the tool before it is back. */
@@ -1489,6 +1471,7 @@ export function usePdfMarkup({
   }, []);
   useEffect(() => {
     if (!active) return;
+    const held = quick.current;
     const onHide = () => {
       if (document.visibilityState === "hidden") endHold();
     };
@@ -1497,37 +1480,35 @@ export function usePdfMarkup({
     return () => {
       window.removeEventListener("blur", endHold);
       document.removeEventListener("visibilitychange", onHide);
+      // Leaving the mode (or the viewer going) puts away what was open over
+      // the marks, so coming back starts clean: the options, the agent panel
+      // or the marks list, the selection with its comment card, a gesture
+      // caught half-way, a held E. The marks, the message and the rounds stay.
+      setOptions(false);
+      setSide(null);
+      setSpot(null);
+      setSelected(null);
+      setCommentDraft(null);
+      setScratchLayer(null);
+      if (held.timer !== null) window.clearTimeout(held.timer);
+      held.timer = null;
+      held.from = null;
+      holdRef.current = false;
     };
   }, [active, endHold]);
-  useEffect(() => () => {
-    if (quick.current.timer !== null) window.clearTimeout(quick.current.timer);
-  }, []);
-  // Leaving the mode closes the popover and drops a held E.
-  useEffect(() => {
-    if (active) return;
-    setOptions(false);
-    const held = quick.current;
-    if (held.timer !== null) window.clearTimeout(held.timer);
-    held.timer = null;
-    held.from = null;
-    holdRef.current = false;
-  }, [active]);
-  /** The agent panel (`PdfMarkupAgentPanel`): opened from the send header's
-   *  badge only, never by itself. */
-  const [panel, setPanelOpen] = useState(false);
-  /** The marks list (`PdfMarkupList`), in the agent panel's place: one at a time. */
-  const [list, setListOpen] = useState(false);
+  /** What stands beside the pages, one at a time: the agent panel
+   *  (`PdfMarkupAgentPanel`, opened from the send header's badge only, never
+   *  by itself) or the marks list (`PdfMarkupList`) in its place. */
+  const [side, setSide] = useState<"panel" | "list" | null>(null);
+  const panel = side === "panel";
+  const list = side === "list";
   const setPanel = useCallback((open: boolean) => {
-    setPanelOpen(open);
-    if (open) {
-      setListOpen(false);
-      setSpot(null);
-    }
+    setSide((was) => (open ? "panel" : was === "panel" ? null : was));
+    if (open) setSpot(null);
   }, []);
   const setList = useCallback((open: boolean) => {
-    setListOpen(open);
-    if (open) setPanelOpen(false);
-    else setSpot(null);
+    setSide((was) => (open ? "list" : was === "list" ? null : was));
+    if (!open) setSpot(null);
   }, []);
   /** A colour picked: the armed tool's — or, with marks selected, theirs. */
   const setColor = useCallback(
@@ -2005,7 +1986,7 @@ export function usePdfMarkup({
     /** The message beside the main button, and how long it may be. */
     message,
     setMessage,
-    messageRoom: markupMessageRoom(pdfMarkupInstruction(settingsNow?.pdf_markup_instruction), settingsNow?.pdf_markup_direct ?? true),
+    messageRoom,
     /** The keys on the selection (`markupStripKey`). */
     nudge,
     selectPage,

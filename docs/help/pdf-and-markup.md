@@ -114,7 +114,10 @@ folder. When the agent rebuilds the PDF, Tabtivity loads the new pages under
 your marks (or offers **Reload PDF**, if you turned that off). Marking works
 on local projects in the main window, on the PDF as saved (save page changes
 first), one pane per file: **Mark up** in a second pane moves the marking
-there, and the first pane leaves the mode.
+there, and the first pane leaves the mode. Leaving the mode (**Done**, the
+**Mark up** button or Escape) keeps your marks, the message and the rounds;
+the agent panel, the marks list and a selection are put away, so coming back
+starts with the pages and the tools only.
 
 **Marks** in the bar lists every mark of the file: the ones not sent yet by
 page, then the sent ones by round. Click a row to jump to its page; the mark

@@ -346,6 +346,28 @@ describe("Mark up in the PDF viewer", () => {
     localStorage.clear();
   });
 
+  it("starts clean when it is entered again: what was open over the marks is put away", async () => {
+    const { container } = render(viewer());
+    await loaded();
+    await waitFor(() => expect(markUp()!.disabled).toBe(false));
+    const panels = () => container.querySelectorAll(".file-viewer-pdf-markup-panel").length;
+    for (const open of [/^Agent/, /^Marks/]) {
+      fireEvent.click(markUp()!);
+      await waitFor(() => expect(container.querySelectorAll(".file-viewer-pdf-markup-layer").length).toBe(2));
+      expect(panels()).toBe(0);
+      fireEvent.click(screen.getByRole("button", { name: open }));
+      expect(panels()).toBe(1);
+      fireEvent.click(screen.getByRole("button", { name: "Done" }));
+      await waitFor(() => expect(markUp()!.getAttribute("aria-pressed")).toBe("false"));
+    }
+    // One Escape leaves again: nothing is left open to close first.
+    fireEvent.click(markUp()!);
+    await waitFor(() => expect(markUp()!.getAttribute("aria-pressed")).toBe("true"));
+    expect(panels()).toBe(0);
+    fireEvent.keyDown(container.querySelector(".file-viewer-pdf-scroll")!, { key: "Escape" });
+    await waitFor(() => expect(markUp()!.getAttribute("aria-pressed")).toBe("false"));
+  });
+
   it("is held back on a document with unsaved edits", async () => {
     render(viewer());
     await loaded();
