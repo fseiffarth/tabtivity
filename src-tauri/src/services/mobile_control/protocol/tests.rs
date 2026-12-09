@@ -381,6 +381,54 @@ fn worktree_moves_name_the_tab_pair_and_an_opaque_worktree_only() {
 }
 
 #[test]
+fn chat_resumes_name_the_tab_pair_and_an_opaque_chat_or_words_only() {
+    let list = DesktopRequest::TabChats {
+        request_id: "request-chats".into(),
+        project_id: "raw-project".into(),
+        tmux_session: "raw-tmux".into(),
+        offset: Some(30),
+    };
+    assert_eq!(list.request_id(), "request-chats");
+    assert!(!list.is_mutation());
+    assert!(list.desktop_timeout() < list.response_timeout());
+    let json = serde_json::to_value(&list).expect("serialize list");
+    assert_eq!(json["type"], "tab_chats");
+    assert_eq!(json["offset"], 30);
+    let mut hostile = json.clone();
+    hostile["tab_dir"] = "/must/not/cross".into();
+    assert!(serde_json::from_value::<DesktopRequest>(hostile).is_err());
+
+    let resume = DesktopRequest::ResumeChat {
+        request_id: "request-resume".into(),
+        project_id: "raw-project".into(),
+        tmux_session: "raw-tmux".into(),
+        chat: Some("c".repeat(27)),
+        query: None,
+    };
+    assert_eq!(resume.request_id(), "request-resume");
+    assert!(resume.is_mutation());
+    assert!(resume.desktop_timeout() < resume.response_timeout());
+    let json = serde_json::to_value(&resume).expect("serialize resume");
+    assert_eq!(json["type"], "resume_chat");
+    assert!(json.get("query").is_none(), "{json}");
+    let mut hostile = json.clone();
+    hostile["session_id"] = "must-not-cross".into();
+    assert!(serde_json::from_value::<DesktopRequest>(hostile).is_err());
+
+    let listed: DesktopResponse = serde_json::from_value(serde_json::json!({
+        "status": "tab_chats",
+        "supported": true,
+        "chats": [{ "id": "c".repeat(27), "title": "fix the tests", "last": "and the lint", "updated": 5, "current": true }],
+        "next": 30,
+    }))
+    .expect("parse list answer");
+    assert!(matches!(listed, DesktopResponse::TabChats { supported: true, ref chats, next: Some(30) } if chats.len() == 1 && chats[0].current));
+    // An older desktop's bare answer still parses.
+    let bare: DesktopResponse = serde_json::from_value(serde_json::json!({ "status": "tab_chats" })).expect("parse bare");
+    assert!(matches!(bare, DesktopResponse::TabChats { supported: false, ref chats, next: None } if chats.is_empty()));
+}
+
+#[test]
 fn held_prompts_carry_the_tab_pair_the_words_and_nothing_else() {
     let request = DesktopRequest::EditHeldPrompt {
         request_id: "request-held".into(),
@@ -523,6 +571,68 @@ fn local_model_requests_round_trip_and_a_pull_cannot_cross() {
     assert_eq!(back["status"], "local_models");
     let restored: DesktopResponse = serde_json::from_value(back).expect("round-trip answer");
     assert!(matches!(restored, DesktopResponse::LocalModels { ref models, .. } if models.len() == 2));
+}
+
+/// A runtime's load and unload ride the same request as Ollama's, with the
+/// runtime's id; the answer's `runtimes` and the ＋ sheet's `local_runtimes`
+/// default to none, so an answer from a window that predates them reads as
+/// Ollama's alone. Pull, delete, install, start and stop have no variant.
+#[test]
+fn local_runtime_actions_and_answers_round_trip_and_default() {
+    use super::{LocalModelAction, MobileLocalRuntime, MobileRuntimeLaunch};
+    for (action, wire) in [
+        (
+            LocalModelAction::RuntimeLoad { runtime: "rt-abcd1234".into(), model: "qwen3-4b".into() },
+            serde_json::json!({ "type": "runtime_load", "runtime": "rt-abcd1234", "model": "qwen3-4b" }),
+        ),
+        (
+            LocalModelAction::RuntimeUnload { runtime: "rt-abcd1234".into(), model: "qwen3-4b".into() },
+            serde_json::json!({ "type": "runtime_unload", "runtime": "rt-abcd1234", "model": "qwen3-4b" }),
+        ),
+    ] {
+        let request = DesktopRequest::LocalModelMutate { request_id: "r".into(), action: action.clone() };
+        let json = serde_json::to_value(&request).expect("serialize");
+        assert_eq!(json["action"], wire);
+        let restored: DesktopRequest = serde_json::from_value(json).expect("round trip");
+        assert!(restored.is_mutation());
+        assert!(matches!(restored, DesktopRequest::LocalModelMutate { action: ref back, .. } if *back == action));
+    }
+    for hostile in [
+        serde_json::json!({ "type": "runtime_pull", "runtime": "rt-abcd1234", "model": "x" }),
+        serde_json::json!({ "type": "runtime_delete", "runtime": "rt-abcd1234", "model": "x" }),
+        serde_json::json!({ "type": "runtime_start", "runtime": "rt-abcd1234" }),
+        serde_json::json!({ "type": "runtime_stop", "runtime": "rt-abcd1234" }),
+        serde_json::json!({ "type": "runtime_load", "runtime": "rt-abcd1234", "model": "x", "url": "http://x" }),
+        serde_json::json!({ "type": "runtime_load", "model": "x" }),
+    ] {
+        let wrapped = serde_json::json!({ "type": "local_model_mutate", "request_id": "r", "action": hostile });
+        assert!(serde_json::from_value::<DesktopRequest>(wrapped).is_err(), "accepted {hostile}");
+    }
+
+    let plain: DesktopResponse = serde_json::from_value(serde_json::json!({ "status": "local_models", "server": "running" })).expect("ollama only");
+    let DesktopResponse::LocalModels { runtimes, .. } = &plain else { panic!("{plain:?}") };
+    assert!(runtimes.is_empty());
+    assert!(serde_json::to_value(&plain).unwrap().get("runtimes").is_none(), "none saved, nothing on the wire");
+    let with: DesktopResponse = serde_json::from_value(serde_json::json!({
+        "status": "local_models",
+        "server": "stopped",
+        "runtimes": [{ "id": "rt-abcd1234", "label": "Studio", "kind": "lmstudio", "state": "running", "can_load": true,
+                       "base_url": "http://127.0.0.1:1234", "models": [{ "name": "m", "state": "idle", "path": "/x" }] },
+                     { "id": "rt-bbbb2222" }],
+    }))
+    .expect("with runtimes");
+    let DesktopResponse::LocalModels { runtimes, .. } = &with else { panic!("{with:?}") };
+    assert_eq!(runtimes.len(), 2);
+    assert_eq!(runtimes[0].models[0].name, "m");
+    assert_eq!(runtimes[1], MobileLocalRuntime { id: "rt-bbbb2222".into(), ..Default::default() });
+    let echoed = serde_json::to_string(&with).unwrap();
+    assert!(!echoed.contains("127.0.0.1") && !echoed.contains("/x\""), "an address or path the window sent is not kept: {echoed}");
+
+    let options: DesktopResponse = serde_json::from_value(serde_json::json!({ "status": "launch_options" })).expect("empty");
+    let DesktopResponse::LaunchOptions { local_runtimes, .. } = &options else { panic!("{options:?}") };
+    assert!(local_runtimes.is_empty());
+    let group: MobileRuntimeLaunch = serde_json::from_value(serde_json::json!({ "id": "rt-abcd1234", "model": "m" })).expect("group");
+    assert!(group.ready, "no word about memory is no reason to say it loads first");
 }
 
 #[test]
@@ -1095,6 +1205,20 @@ fn create_request_launch_shape() {
         body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
         assert!(!ok(body), "{extra}");
     }
+    // A local runtime besides Ollama rides with `local` and nothing else, and
+    // only as an `rt-…` id: never a URL, a path, `ollama` or a reserved scope.
+    assert!(ok(json!({"project_id": "p", "kind": "agent", "local": "l1", "local_runtime": "rt-abcd1234", "idempotency_key": key})));
+    assert!(ok(json!({"project_id": "p", "kind": "agent", "local": "l1", "local_runtime": "rt-abcd1234", "place": "m1", "idempotency_key": key})));
+    for runtime in [json!("ollama"), json!("root"), json!(""), json!("rt-"), json!("rt-ABCD1234"), json!("http://127.0.0.1:1234"), json!("../rt-abcd1234"), json!("rt-abcd1234/x")] {
+        assert!(!ok(json!({"project_id": "p", "kind": "agent", "local": "l1", "local_runtime": runtime, "idempotency_key": key})), "{runtime}");
+    }
+    assert!(!ok(json!({"project_id": "p", "kind": "agent", "local_runtime": "rt-abcd1234", "idempotency_key": key})), "no runtime without a local agent");
+    assert!(!ok(json!({"project_id": "p", "kind": "agent", "agent_id": "a", "local_runtime": "rt-abcd1234", "idempotency_key": key})));
+    assert!(!ok(json!({"project_id": "p", "kind": "agent", "local": "l1", "local_runtime": "rt-abcd1234", "worktree": "w1", "idempotency_key": key})));
+    assert!(!ok(json!({"project_id": "p", "kind": "agent", "local": "l1", "local_runtime": "rt-abcd1234", "api_key": true, "idempotency_key": key})));
+    // Unset it is not echoed (an older window never sees the key).
+    let plain = create(json!({"project_id": "p", "kind": "agent", "local": "l1", "idempotency_key": key}));
+    assert!(serde_json::to_value(&plain).unwrap().get("local_runtime").is_none());
     // An API-key agent: a named agent, in a worktree at most.
     assert!(ok(json!({"project_id": "p", "kind": "agent", "agent_id": "a", "api_key": true, "idempotency_key": key})));
     assert!(ok(json!({"project_id": "p", "kind": "agent", "agent_id": "a", "worktree": "w1", "api_key": true, "idempotency_key": key})));
@@ -1156,10 +1280,10 @@ fn create_request_launch_shape() {
 fn launch_options_round_trip_and_default() {
     let response: DesktopResponse = serde_json::from_value(json!({"status": "launch_options"}))
         .expect("empty launch options");
-    let DesktopResponse::LaunchOptions { worktrees, cloud, sign_in, local, api_key } = response else {
+    let DesktopResponse::LaunchOptions { worktrees, cloud, sign_in, local, api_key, local_runtimes } = response else {
         panic!("launch options");
     };
-    assert!(worktrees.is_empty() && cloud.is_empty() && sign_in.is_empty() && local.is_none() && api_key.is_empty());
+    assert!(worktrees.is_empty() && cloud.is_empty() && sign_in.is_empty() && local.is_none() && api_key.is_empty() && local_runtimes.is_empty());
     let request = DesktopRequest::LaunchOptions {
         request_id: "r".into(),
         project_id: "p".into(),

@@ -27,6 +27,8 @@ import { useT, type TranslationKey } from "../../lib/i18n";
 import { ErrorNote } from "../common/ErrorNote";
 import { copyText } from "../../lib/terminal/copyText";
 import { runWithProgress } from "../../lib/runWithProgress";
+import { LocalAgentClisList } from "../models/LocalAgentClisList";
+import { useLocalAgentClis } from "../models/useLocalAgentClis";
 import type { SubPanelProps } from "./subPanelProps";
 
 interface OllamaModelInfo {
@@ -161,19 +163,6 @@ type SortKey = (typeof SORT_OPTIONS)[number]["key"];
 // Windows, the install script on Linux/macOS).
 const OLLAMA_INSTALL_CMD_FALLBACK = "curl -fsSL https://ollama.com/install.sh | sh";
 const OLLAMA_DOWNLOAD_URL = "https://ollama.com/download";
-// Fallback Vibe install command shown before the OS-specific strategy loads from
-// the backend. The real command comes from `vibe_install_strategy` (a uv-based
-// PowerShell command on Windows, the install script on Linux/macOS).
-const VIBE_INSTALL_CMD = "curl -LsSf https://mistral.ai/vibe/install.sh | bash";
-
-/** OS-dependent Vibe install guidance (mirrors backend `VibeInstallStrategy`). */
-interface VibeInstallStrategy {
-  os: string; // "windows" | "macos" | "linux" | "unknown"
-  command: string;
-  auto: boolean;
-  docs: string;
-}
-
 /** OS-dependent Ollama install guidance (mirrors backend `OllamaInstallStrategy`). */
 interface OllamaInstallStrategy {
   os: string; // "windows" | "macos" | "linux" | "unknown"
@@ -228,13 +217,9 @@ export function OllamaPanel({ onBack, onClose }: SubPanelProps) {
   // OS-dependent install strategy (command + whether one-click install works).
   const [strategy, setStrategy] = useState<OllamaInstallStrategy | null>(null);
   const installLogRef = useRef<HTMLPreElement>(null);
-  // Vibe (local-model agent runtime) — required to launch Local Model tabs.
-  const [vibeInstalled, setVibeInstalled] = useState<boolean | null>(null);
-  // OS-dependent Vibe install command (uv/PowerShell on Windows, script elsewhere).
-  const [vibeStrategy, setVibeStrategy] = useState<VibeInstallStrategy | null>(null);
-  const [vibeInstalling, setVibeInstalling] = useState(false);
-  const [vibeInstallLog, setVibeInstallLog] = useState<string | null>(null);
-  const vibeInstallLogRef = useRef<HTMLPreElement>(null);
+  // The CLIs that can drive a local model (OpenCode, Pi, …, Mistral Vibe): one
+  // list, each installed through Manage CLIs' installer.
+  const localClis = useLocalAgentClis();
   const [models, setModels] = useState<OllamaModelInfo[]>([]);
   const [serverRunning, setServerRunning] = useState<boolean | null>(null);
   // The update check shared with the header dropdown (`lib/agents/
@@ -376,10 +361,6 @@ export function OllamaPanel({ onBack, onClose }: SubPanelProps) {
     })();
     // OS-dependent install command/wording for the install panel below.
     invoke<OllamaInstallStrategy>("ollama_install_strategy").then(setStrategy).catch(() => {});
-    // Vibe is independent of Ollama; check it regardless so its status shows in
-    // both the install-Ollama and main panels.
-    invoke<boolean>("vibe_is_installed").then(setVibeInstalled).catch(() => setVibeInstalled(false));
-    invoke<VibeInstallStrategy>("vibe_install_strategy").then(setVibeStrategy).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -500,29 +481,6 @@ export function OllamaPanel({ onBack, onClose }: SubPanelProps) {
       .then(() => refresh())
       .catch((e) => setError(String(e)));
   };
-
-  const installVibe = async () => {
-    setVibeInstalling(true);
-    setVibeInstallLog("");
-    try {
-      await runWithProgress<{ line: string }, string>(
-        "vibe-install-progress",
-        (p) => setVibeInstallLog((prev) => (prev ? `${prev}\n${p.line}` : p.line)),
-        () => invoke<string>("install_vibe"),
-      );
-      setVibeInstalled(true);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setVibeInstalling(false);
-    }
-  };
-
-  // Keep the live Vibe install log pinned to the latest line.
-  useEffect(() => {
-    const el = vibeInstallLogRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [vibeInstallLog]);
 
   const installOllama = async () => {
     setInstalling(true);
@@ -825,89 +783,6 @@ export function OllamaPanel({ onBack, onClose }: SubPanelProps) {
         : t("ollama.noLoadedModel")
       : t("ollama.loadedModels", { names: runningModels.map((m) => m.name).join(", ") });
 
-  // Vibe runtime — required to launch Local Model tabs. Its install steps (shown
-  // only while it is missing) are shared by the install-Ollama page's card and
-  // the running page's status card, where a ready runtime is a single line.
-  const vibeInstallBlock = (
-    <>
-      <p className="settings-help">
-        {t("ollama.vibeMissing1")} <code>vibe</code> {t("ollama.vibeMissing2")}
-      </p>
-      <div className="ollama-install-cmd-row">
-        <button
-          type="button"
-          className="ollama-action-btn primary"
-          disabled={vibeInstalling}
-          onClick={() => void installVibe()}
-        >
-          {vibeInstalling ? t("ollama.installingEllipsis") : t("ollama.installVibe")}
-        </button>
-        {vibeInstalling && <span className="ollama-status-text">{t("ollama.runningInstaller")}</span>}
-      </div>
-      {vibeInstallLog !== null && (
-        <pre className="ollama-install-log" ref={vibeInstallLogRef}>
-          {vibeInstallLog || t("ollama.startingEllipsis")}
-        </pre>
-      )}
-      <p className="settings-help">
-        {t("ollama.orInstallInShellPre")} {vibeStrategy?.os === "windows" ? "PowerShell" : "terminal"}{" "}
-        {t("ollama.orInstallInShellPost")}
-      </p>
-      <div className="ollama-install-cmd-row">
-        <code className="ollama-install-cmd">{vibeStrategy?.command ?? VIBE_INSTALL_CMD}</code>
-        <button
-          type="button"
-          className="ollama-action-btn primary"
-          onClick={() =>
-            runInstallInTab(
-              t("install.vibeTabLabel"),
-              vibeStrategy?.command ?? VIBE_INSTALL_CMD,
-              vibeStrategy?.os === "windows" ? "powershell" : "bash",
-            )
-          }
-        >
-          {t("ollama.runInTerminal")}
-        </button>
-        <button
-          type="button"
-          className="ollama-action-btn"
-          disabled={vibeInstalling}
-          onClick={() =>
-            void invoke<boolean>("vibe_is_installed")
-              .then((ok) => {
-                setVibeInstalled(ok);
-                if (!ok)
-                  setError(
-                    vibeStrategy?.os === "windows"
-                      ? t("ollama.vibeStillNotDetectedWindows")
-                      : t("ollama.vibeStillNotDetectedOther"),
-                  );
-              })
-              .catch(() => {})
-          }
-        >
-          {t("common.recheck")}
-        </button>
-      </div>
-    </>
-  );
-
-  // The install-Ollama page's runtime card.
-  const vibeSection = (
-    <SettingsCard className="ollama-vibe-section">
-      <div className="settings-subheader">{t("ollama.vibeTitle")}</div>
-      {vibeInstalled === null ? (
-        <p className="settings-help">{t("ollama.vibeChecking")}</p>
-      ) : vibeInstalled ? (
-        <p className="settings-help">
-          <span className="ollama-status-dot running" /> {t("ollama.vibeInstalled")}
-        </p>
-      ) : (
-        vibeInstallBlock
-      )}
-    </SettingsCard>
-  );
-
   // ── Not installed: show the (semi-)automated installer + manual steps ──────
   if (installed === false) {
     // OS-dependent install guidance from the backend (winget on Windows, the
@@ -995,7 +870,9 @@ export function OllamaPanel({ onBack, onClose }: SubPanelProps) {
           {t("common.recheck")}
         </button>
 
-        {vibeSection}
+        <SettingsCard>
+          <LocalAgentClisList clis={localClis} />
+        </SettingsCard>
         </div>
       </>
     );
@@ -1255,17 +1132,7 @@ export function OllamaPanel({ onBack, onClose }: SubPanelProps) {
             </span>
           </div>
         )}
-        <div className="ollama-runtime-row">
-          <span className="ollama-runtime-name">{t("ollama.vibeTitle")}</span>
-          <span className={`ollama-runtime-state${vibeInstalled ? " ok" : ""}`}>
-            {vibeInstalled === null
-              ? t("ollama.checkingEllipsis")
-              : vibeInstalled
-                ? t("ollama.vibeReady")
-                : t("ollama.vibeNotInstalled")}
-          </span>
-        </div>
-        {vibeInstalled === false && <div className="ollama-runtime-install">{vibeInstallBlock}</div>}
+        <LocalAgentClisList clis={localClis} />
       </div>
 
       {serverRunning === true && <OllamaContextCard restarting={restarting} onRestart={() => void restartOllama()} />}

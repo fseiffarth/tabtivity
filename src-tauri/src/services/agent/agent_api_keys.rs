@@ -444,9 +444,12 @@ fn routes_of(id: &str) -> &'static [Route] {
 /// Whether a spawn is a local-model tab: one Tabtivity pointed at Ollama. Those
 /// can run the real `vibe` (its own `VIBE_HOME`) or `opencode` binary, so the
 /// command alone does not say it; the tab's host-bound marker, the model label
-/// the frontend sets on every such tab, or Vibe's model alias do.
+/// the frontend sets on every such tab, or Vibe's model alias do. A tab on
+/// another local runtime (`PtyOptions::local_runtime`) is one too: it gets no
+/// key, and its OpenCode provider is the runtime's.
 pub fn is_local_model(opts: &crate::terminal::PtyOptions) -> bool {
-    opts.host_bound_uid.is_some()
+    opts.local_runtime.is_some()
+        || opts.host_bound_uid.is_some()
         || opts.env.contains_key(crate::app_env!("LOCAL_MODEL"))
         || opts.env.contains_key("VIBE_ACTIVE_MODEL")
 }

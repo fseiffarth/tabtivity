@@ -35,6 +35,8 @@ const GITHUB_FINE: Scope[] = [
   { name: "Metadata: Read-only", descKey: "gitScopes.ghf.metadata" },
   { name: "Administration: Read and write", descKey: "gitScopes.ghf.administration" },
   { name: "Workflows: Read and write", descKey: "gitScopes.ghf.workflows" },
+  { name: "Code scanning alerts: Read-only", descKey: "gitScopes.ghf.codeScanning" },
+  { name: "Dependabot alerts: Read-only", descKey: "gitScopes.ghf.dependabot" },
 ];
 
 const GITLAB: Scope[] = [
@@ -49,7 +51,9 @@ const GITLAB: Scope[] = [
  *
  * The four things Tabtivity does with the token (clone/push over https, create the
  * repo on publish, flip its visibility, fork) are what the lists are derived
- * from; nothing here asks for more than those. Deleting a hosted repo is
+ * from, plus the two read-only alert permissions the agent git lane's
+ * `ci_security_alerts` / `ci_dependabot_alerts` need on a fine-grained token (a
+ * classic token's `repo` already covers them). Deleting a hosted repo is
  * deliberately absent — unpublishing only drops the `origin` remote.
  */
 export function GitTokenScopes({ provider }: { provider: GitProvider }) {

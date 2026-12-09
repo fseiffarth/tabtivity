@@ -17,7 +17,7 @@ import { watchedReads } from "../../lib/agents/transcriptWatch";
 import { endedTurnKey, useLocalNextPrompt, usePromptComplete } from "../../lib/agents/nextPrompt";
 import { NO_LIVE, answerKeys, answerTextKeys, freeTextRow, readReaderLive, sameReaderLive, tabStepKeys, UNNUMBERED, type ReaderLive } from "../../lib/agents/readerLive";
 import { isAiOffRefusal } from "../../lib/aiSwitch";
-import { forgetSentPrompts, onSentPrompt, useSentPrompts, type SentPrompt } from "../../lib/agents/sentPrompts";
+import { forgetSentPrompts, onSentPrompt, pendingDueAt, useSentPrompts, type SentPrompt } from "../../lib/agents/sentPrompts";
 import { replaceDictated } from "../../lib/voice/provisionalDraft";
 import { readerDraft, setReaderDraft } from "../../lib/agents/readerDrafts";
 import { DraftUndo, caretAfterSwap } from "../../lib/agents/draftUndo";
@@ -27,7 +27,7 @@ import { clearAgentTab, ledDraft, sendSteeringPrompt, type SteeringAgentCommand 
 import { isNewConversationCommand } from "../../lib/agents/typedClear";
 import { SessionPickerOpenError, submitScheduledAgentMessage } from "../../lib/agents/scheduledAgentInput";
 import { agentFamily, agentInputWrites, bracketsAgentMessage } from "../../../shared/agentComposer";
-import { writePtyInput } from "../../lib/terminal/terminalInput";
+import { writeAppInput } from "../../lib/terminal/terminalInput";
 import { copyText } from "../../lib/terminal/copyText";
 import { isClaudeCommand } from "../../lib/terminal/terminalControl";
 import { terminalFor, watchTerminal } from "../../lib/terminal/terminalRegistry";
@@ -37,7 +37,11 @@ import { dialogOnScreen } from "../../lib/agents/dialogOnScreen";
 import { withWaitingEntry } from "../../lib/agents/liveCardGate";
 import { dialogSeenFor, entryStands, waitingQuestion } from "../../../mobile-web/src/terminal/askedQuestion";
 import { isPermissionDialog, permissionSubject, permissionSubjectLabel, type PermissionSubject } from "../../../mobile-web/src/terminal/permissionSubject";
-import { CheckboxIcon, SquareIcon } from "../common/icons/Icon";
+import { CheckboxIcon, DesktopIcon, PhoneIcon, SquareIcon } from "../common/icons/Icon";
+import { promptOrigins, type PromptOrigin } from "../../lib/agents/prompt/origin";
+import { listen } from "@tauri-apps/api/event";
+import { subscribeTauri } from "../../hooks/useTauriListener";
+import { useAgentPromptsStore, type SentAgentPrompt } from "../../stores/agents/agentPrompts";
 import { noteInputFrom } from "../../lib/agents/inputFrom";
 import { useUse24h } from "../../lib/timeFormat";
 import { registerQuestionField, registerQueueMoves, registerReaderComposer } from "../../lib/agents/readerSteering";
@@ -59,6 +63,7 @@ import { ReaderSelectionMenu } from "./ReaderSelectionMenu";
 import { TerminalReaderFacts } from "./TerminalReaderFacts";
 import { ReaderDockStatus } from "./ReaderDockStatus";
 import { ReaderSubagentDock } from "./ReaderSubagentDock";
+import { FloatingBanners } from "../common/FloatingBanners";
 import type { DockAgent } from "../../lib/agents/subagentDock";
 import { STATUS_AGENTS, type ReaderPanel } from "./TerminalReaderStatus";
 import { CONTEXT_AGENTS } from "./TerminalReaderContext";
@@ -71,8 +76,9 @@ import { setLinkDragData } from "../../lib/terminal/linkDrag";
 import { inboxLeaves } from "../../../mobile-web/src/terminal/inboxRefs";
 import { stopKey, stopWouldRewind } from "../../../mobile-web/src/terminal/agentBusy";
 import { useEditorJumpStore } from "../../stores/viewers/editorJump";
-import { chatWhen, resumeChatWithToast } from "./TerminalReaderChats";
-import { chatPosition, stepChat, useReaderChatsStore } from "../../lib/agents/agentChats";
+import { chatWhen, RESUME_ERROR, resumeChatWithToast } from "./TerminalReaderChats";
+import { chatPosition, chatsOffered, findResumeTarget, RESUME_REREAD_MS, resumeAgentChat, stepChat, useReaderChatsStore, withResumeRow } from "../../lib/agents/agentChats";
+import { resumeCommandOf } from "../../../shared/resumeCommand";
 import { UntestedTag } from "../common/UntestedTag";
 import { SuggestionSourceChip } from "./SuggestionSourceChip";
 import { PromptGhost } from "./PromptGhost";
@@ -90,10 +96,11 @@ import { parseAppLink } from "../../lib/navigation/appLinks";
 import { ReaderArtifactDialog } from "./ReaderArtifactDialog";
 import { chatDayLabel, chatMoment, chatTime, dayOpeners } from "../../../mobile-web/src/terminal/chatTimes";
 import { bufferRows, isViewedSubagent, sendToSubagent, viewedSubagent, viewSession, viewSubagent, type SubagentSendFailure } from "../../../mobile-web/src/terminal/subagentInput";
+import { stopOpenCodeSubagents, type OpenCodeSubagentTarget } from "../../../mobile-web/src/terminal/openCodeSubagents";
 import { finishStop, pullQueuedPrompts, queueFamily, queuedHintShown, sendQueuedNow, steerCodexQueue, stopBoxWords, takeBackStopped, takenPrompts, takesBackStopped, type QueuePullDriver } from "../../../mobile-web/src/terminal/queuePull";
 import { completedSlashCommand, draftPrefix, draftPrefixes, forgetSlashCommand, leadDraft, readSlashCommands, rememberSlashCommand, slashSuggestions, toggleDraftPrefix, type SlashSuggestion } from "../../../mobile-web/src/slashCommands";
 import { COMMIT_PROMPTS, type CommitChoice } from "../../../mobile-web/src/terminal/commitPrompts";
-import { ReaderSlashMenu, slashMenuKey } from "./ReaderSlashMenu";
+import { ReaderSlashMenu, slashMenuKey, type SlashRowFlag } from "./ReaderSlashMenu";
 import { ReaderComposerChips } from "./ReaderComposerChips";
 import { useLiveDictation } from "./useLiveDictation";
 import { useReaderVoice } from "./ReaderVoice";
@@ -114,7 +121,9 @@ import { sanitizeVoiceTranscript, spokenSend } from "../../../shared/voice";
 import { insertIntoReader, onReaderInsert, pasteIntoAgentBox, spliceSpaced } from "../../lib/terminal/terminalDrop";
 import { compactTokens, inWorkflow, openSubagent, openSubagentRunning, siblingPosition, splitByWork, stepSibling, subagentAtWork, workingElapsed, workingModelName, type SubagentStep } from "../../../mobile-web/src/terminal/subagents";
 import { chatLinksOf, type ChatLink } from "../../../mobile-web/src/terminal/chatLinks";
-import { COMMAND_SEPARATOR, commandArgsInline, commandRuns, commandSettingKey, pinnedPromptText, readableCommandLabel, slashCommand, transcriptTurns, type TranscriptTurn } from "../../../mobile-web/src/terminal/transcriptTurns";
+import { COMMAND_SEPARATOR, commandArgsInline, commandRuns, commandSettingKey, pinnedPromptText, readableCommandLabel, slashCommand, stepText, transcriptTurns, type TranscriptTurn, type TurnStep } from "../../../mobile-web/src/terminal/transcriptTurns";
+import { blockIndex, blockLive, workBlocks } from "../../../mobile-web/src/terminal/workSteps";
+import { WorkBlockCard } from "../../../mobile-web/src/components/WorkBlockCard";
 import { afterClear, clearMark } from "../../../mobile-web/src/terminal/clearedSession";
 import { recordedRun, recordsPrompt } from "../../../mobile-web/src/terminal/pendingPrompts";
 import { limitWarnings } from "../../../mobile-web/src/terminal/sessionUsage";
@@ -126,11 +135,6 @@ import { projectIdOfScope } from "../../lib/terminal/ptyId";
 /** How long a spoken edit's note ("Removed …") stays on the voice line. */
 const EDIT_NOTE_MS = 4_000;
 
-/** How long a sent prompt shows as sending while the transcript has not
- * recorded it yet — counted from the send, or from the last moment the agent
- * was seen working (a prompt queued behind a long turn is recorded only once
- * the CLI takes it up). */
-const PENDING_MS = 60_000;
 /** How long the agent's question must stay gone before a prompt that waited
  * on it is typed: a question with several steps redraws between them. */
 const QUESTION_GONE_MS = 1_500;
@@ -192,13 +196,22 @@ function RunningShellLine({ shell }: { shell: RunningShell }) {
  * shown as a tag beside the label (the phone's `QuestionList` does the same). */
 const RECOMMENDED = /\s+\(Recommended\)$/u;
 
+/** Enter in a typed answer's field: it sends by itself, never left to the
+ * form's implicit submit (WebKitGTK's did not fire there). Shift+Enter and
+ * an IME's Enter stay the field's. */
+function enterSends(event: KeyboardEvent<HTMLInputElement>): boolean {
+  return event.key === "Enter" && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
+    && !event.nativeEvent.isComposing;
+}
+
 /** The reader's answer rows that can be picked right now. */
+const OPTION_BUTTONS_ROOT = ".terminal-reader, .reader-side-chat-body";
 const OPTION_BUTTONS = "button.terminal-reader-option:not(:disabled)";
 
 /** Moves the keyboard from the composer onto the open question's rows: the
  * row the CLI has highlighted, else the first. False when none can be picked. */
 function focusQuestionOption(from: Element): boolean {
-  const root = from.closest(".terminal-reader");
+  const root = from.closest(OPTION_BUTTONS_ROOT);
   const rows = root ? Array.from(root.querySelectorAll<HTMLButtonElement>(OPTION_BUTTONS)) : [];
   const row = rows.find((candidate) => candidate.classList.contains("current")) ?? rows[0];
   row?.focus();
@@ -220,7 +233,7 @@ function walkQuestionOptions(event: KeyboardEvent<HTMLElement>) {
     : event.key === "End" ? rows.length - 1
     : at + (event.key === "ArrowUp" ? -1 : 1);
   if (next < 0) {
-    event.currentTarget.closest(".terminal-reader")?.querySelector<HTMLTextAreaElement>(".terminal-reader-composer textarea")?.focus();
+    event.currentTarget.closest(OPTION_BUTTONS_ROOT)?.querySelector<HTMLTextAreaElement>(".terminal-reader-composer textarea")?.focus();
     return;
   }
   rows[Math.min(next, rows.length - 1)]?.focus();
@@ -406,6 +419,14 @@ function LiveQuestion({ ptyId, live, subject, answered, failure, busy, onAnswer,
                     onChange={(event) => setTyped(event.target.value)}
                     onPaste={onTypedPaste}
                     onKeyDown={(event) => {
+                      // Enter sends by itself, as the composer's does: the
+                      // form's implicit submit never fired in the window.
+                      if (enterSends(event)) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        sendTyped(option.index);
+                        return;
+                      }
                       if (event.key !== "Escape") return;
                       event.preventDefault();
                       event.stopPropagation();
@@ -423,7 +444,9 @@ function LiveQuestion({ ptyId, live, subject, answered, failure, busy, onAnswer,
           );
         })}
       </div>
-      {question.options.some((option) => option.keys) && <UntestedTag id="terminal.reader.codexHooksPage" />}
+      {question.options.some((option) => option.toggle)
+        ? <UntestedTag id="terminal.reader.toggleForm" />
+        : question.options.some((option) => option.keys) && <UntestedTag id="terminal.reader.codexHooksPage" />}
       {!!question.hidden && <small className="terminal-reader-question-more">{t("terminal.reader.moreChoices")}</small>}
       {question.readOnly && <small className="terminal-reader-question-more" role="status">{t("terminal.reader.questionWaiting")}</small>}
       {answered && <small className="terminal-reader-question-more" role="status">{t("terminal.reader.answering")}</small>}
@@ -438,14 +461,17 @@ function LiveQuestion({ ptyId, live, subject, answered, failure, busy, onAnswer,
 function AsyncAnswerBox({ busy, onSend }: { busy?: boolean; onSend: (text: string) => void }) {
   const t = useT();
   const [typed, setTyped] = useState("");
+  const send = () => {
+    if (busy || !typed.trim()) return;
+    onSend(typed);
+    setTyped("");
+  };
   return (
     <form
       className="terminal-reader-question-type"
       onSubmit={(event) => {
         event.preventDefault();
-        if (busy || !typed.trim()) return;
-        onSend(typed);
-        setTyped("");
+        send();
       }}
     >
       <input
@@ -455,6 +481,12 @@ function AsyncAnswerBox({ busy, onSend }: { busy?: boolean; onSend: (text: strin
         placeholder={t("mobile.question.typePlaceholder")}
         aria-label={t("mobile.question.typePlaceholder")}
         onChange={(event) => setTyped(event.target.value)}
+        onKeyDown={(event) => {
+          if (!enterSends(event)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          send();
+        }}
       />
       <button type="submit" className="file-viewer-zoom-btn file-viewer-zoom-text active" disabled={busy || !typed.trim()}>
         {t("mobile.question.typeSend")}
@@ -555,9 +587,23 @@ function CopyCodeButton({ block }: { block: HTMLElement }) {
   </div>;
 }
 
+/** KaTeX over the formulas in `root` (`renderMathIn`, loaded on the first
+ * answer that has one) once `html` is in the DOM. */
+function useChatMath(root: RefObject<HTMLElement | null>, html: string): void {
+  useEffect(() => {
+    if (!html.includes('class="md-math')) return;
+    let cancelled = false;
+    void import("../../lib/viewers/mathRender").then((m) => {
+      if (!cancelled && root.current) m.renderMathIn(root.current);
+    });
+    return () => { cancelled = true; };
+  }, [root, html]);
+}
+
 function AnswerMarkdown({ html }: { html: string }) {
   const root = useRef<HTMLDivElement>(null);
   const [blocks, setBlocks] = useState<HTMLElement[]>([]);
+  useChatMath(root, html);
   const withControls = useMemo(() => html.replace(/<pre(\s[^>]*)?>/g, '<div class="terminal-reader-code-block"><pre$1>')
     .replace(/<\/pre>/g, "</pre></div>"), [html]);
   useLayoutEffect(() => {
@@ -568,6 +614,17 @@ function AnswerMarkdown({ html }: { html: string }) {
     {blocks.map((block, index) => createPortal(<CopyCodeButton block={block} />, block, String(index)))}
   </>;
 }
+
+/** A tool call's subject in a work block: a file link (`linkPathsInHtml`'s
+ * `a.file-link`, which the chat's one click handler opens in Data) when the
+ * chat resolved its path, else the words. */
+function WorkSubject({ text }: { text: string }) {
+  const links = useContext(PathLinksContext);
+  if (!links.get(text)) return <>{text}</>;
+  return <a className="file-link" {...{ [PATH_LINK_ATTR]: text }} role="link" tabIndex={0}>{text}</a>;
+}
+const workSubject = (_step: TurnStep, text: string) => <WorkSubject text={text} />;
+const workText = (text: string, cut: boolean) => <><AnswerText text={text} />{cut && "…"}</>;
 
 /** One answer as formatted text (`answerHtml`, the phone's: formatting only,
  * nothing in it opens or loads), its file paths made links and the pictures
@@ -593,7 +650,9 @@ const PromptText = memo(function PromptText({ text, unlinked = false }: { text: 
   const links = useContext(PathLinksContext);
   // Web links need no lookup, so even a prompt still sending has them dressed.
   const html = useMemo(() => linkPathsInHtml(promptHtml(text), unlinked ? NO_PATH_LINKS : links, WEB_LINKS), [text, links, unlinked]);
-  return <div className="markdown-body terminal-reader-md" dangerouslySetInnerHTML={{ __html: html }} />;
+  const root = useRef<HTMLDivElement>(null);
+  useChatMath(root, html);
+  return <div ref={root} className="markdown-body terminal-reader-md" dangerouslySetInnerHTML={{ __html: html }} />;
 });
 
 /** The chat's setting row uses readable labels; command text stays intact
@@ -602,12 +661,32 @@ function readerCommandLabel(command: NonNullable<TranscriptTurn["command"]>, t: 
   return readableCommandLabel(command, { model: t("terminal.reader.model"), effort: t("terminal.reader.effortUnknown") });
 }
 
+/** Where a prompt bubble was sent from (`lib/agents/prompt/origin`): a
+ * desktop or a phone icon beside its time, the phone's name on hover. */
+function PromptOriginMark({ from, phone }: { from: PromptOrigin["from"]; phone?: string }) {
+  const t = useT();
+  const title = from === "desktop" ? t("terminal.reader.sentFromDesktop")
+    : phone ? t("terminal.reader.sentFromPhone", { name: phone }) : t("terminal.reader.sentFromAPhone");
+  return <>
+    <span className="terminal-reader-origin" role="img" title={title} aria-label={title}>
+      {from === "desktop" ? <DesktopIcon size={11} /> : <PhoneIcon size={11} />}
+    </span>
+    <UntestedTag id="terminal.reader.promptOrigin" />
+  </>;
+}
+
+const NO_HISTORY: readonly SentAgentPrompt[] = [];
+const phoneNameOf = (origin: PromptOrigin | undefined): string | undefined => (origin?.from === "phone" ? origin.name : undefined);
+
 /** What a subagent's card or list row opens: its handle and what it says. */
 type SubagentPick = Pick<TranscriptTurn, "subagent" | "text" | "role" | "workflow">;
 
 /** Memoised: the Reader re-renders on every live-screen tick while an agent
  * streams, and a turn already drawn has nothing new to say then. */
-const Turn = memo(function Turn({ turn, lead, cutLabel, planLabel, interruptedLabel, agentLabel, use24h, onOpenAgent, action, restore, pickAsync, asyncBusy, asyncSending, atWork = false }: {
+const Turn = memo(function Turn({ turn, lead, cutLabel, planLabel, interruptedLabel, agentLabel, use24h, onOpenAgent, action, restore, sentFrom, phoneName, pickAsync, asyncBusy, asyncSending, atWork = false }: {
+  /** On a prompt: where it was sent from, and the phone's name (`PromptOriginMark`). */
+  sentFrom?: PromptOrigin["from"];
+  phoneName?: string;
   /** On a command: the commands sent just before it, drawn on its rule (`commandRuns`). */
   lead?: string;
   /** A prompt bubble's "Restore files to before this" (`ReaderCheckpoints`). */
@@ -691,13 +770,21 @@ const Turn = memo(function Turn({ turn, lead, cutLabel, planLabel, interruptedLa
     </>;
   }
   if (turn.kind === "prompt") {
+    const stamped = sentFrom ? (
+      <small className="terminal-reader-time">
+        <PromptOriginMark from={sentFrom} phone={phoneName} />{moment && chatTime(moment, use24h)}
+      </small>
+    ) : time;
     return (
       <div className={withFiles ? "terminal-reader-turn user with-files" : "terminal-reader-turn user"} data-prompt={turn.text}>
         <ReaderPromptBody text={turn.text}>{(words) => <PromptText text={words} />}</ReaderPromptBody>
-        {cut}{time}{restore}
+        {cut}{stamped}{restore}
       </div>
     );
   }
+  // A local model's tool calls are drawn in their turn's work block
+  // (`ReaderWorkBlock`), never one by one.
+  if (turn.kind === "step") return null;
   if (turn.kind === "thinking") {
     // A local model's reasoning (only a local-model tab's read carries it):
     // folded under one muted line in its place in the turn, a click opens it.
@@ -778,6 +865,12 @@ interface ReaderVoiceLoop {
   markRead: (keys: readonly string[]) => void;
 }
 
+/** How long a failed subagent stop's note stays under its Stop. */
+const SUBAGENT_STOP_NOTE_MS = 8000;
+/** After the session's stop, before the Subagents panel's keys: longer than
+ * tmux's `escape-time`, as `queuePull`'s gap between OpenCode's Escs. */
+const SUBAGENT_STOP_GAP_MS = 600;
+
 /** `entries` without the prompt Claude handed back on a stop, while it is
  * still the newest one and nothing answered it; the same array when that no
  * longer holds, which is what lets the mark go. */
@@ -792,7 +885,10 @@ function withoutTakenBack(entries: TranscriptEntry[], text: string | null): Tran
   return [...entries.slice(0, at), ...entries.slice(at + 1)];
 }
 
-function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, subagent, history, queued, focused, visible, docked, resting, onBusy, steering, questionOpen, inputBlocked, suggestion, suggestionLocal = false, suggestionModel = "", onDraftEmpty, chipSlot, actionSlot, voiceLoop, onEscape, onStatus, onPulled, pullRef, takeBackRef }: {
+/** The `/` menu's `/resume` row is the Resume menu's (`resumeFromComposer`). */
+const RESUME_ROW_FLAGS: readonly SlashRowFlag[] = [{ line: "/resume", untested: "terminal.reader.slashResume" }];
+
+function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, subagent, history, queued, focused, visible, docked, beside = false, resting, onBusy, steering, questionOpen, inputBlocked, suggestion, suggestionLocal = false, suggestionModel = "", onDraftEmpty, chipSlot, actionSlot, voiceLoop, onEscape, onStatus, onPulled, pullRef, takeBackRef }: {
   scope: string;
   tabKey: string;
   tabRef: RefObject<TabEntry | undefined>;
@@ -814,6 +910,8 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
   visible: boolean;
   /** Docked under Diffs or Data rather than under the chat. */
   docked: boolean;
+  /** Under the chat in the side panel, Diffs or Data in the tab. */
+  beside?: boolean;
   /** Docked and at rest: one line, no chips (`dockOpen` in the Reader). */
   resting: boolean;
   /** Told when the box starts or stops holding something that keeps the
@@ -930,11 +1028,16 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
   useEffect(() => setUsedSlash(readSlashCommands(cli)), [cli]);
   const [slashAt, setSlashAt] = useState<number | null>(null);
   const [slashClosed, setSlashClosed] = useState(false);
+  /** The tab's `/resume` is the Resume menu's (`shared/resumeCommand`): a
+   * Claude, Codex, OpenCode, Copilot, Antigravity, Muse or Cursor tab here. */
+  const resumeOffered = !assistantChat && chatsOffered(scope, tabRef.current ?? undefined);
+  const resumeRow = t("terminal.chats.slashRow");
   // Not over a recalled prompt: ↑/↓ there walk the history, not the menu.
-  const slashMenu = useMemo(
-    () => (slashClosed || historyAt.current !== null ? [] : slashSuggestions(draft, cli, usedSlash)),
-    [slashClosed, draft, cli, usedSlash],
-  );
+  const slashMenu = useMemo(() => {
+    if (slashClosed || historyAt.current !== null) return [];
+    const rows = slashSuggestions(draft, cli, usedSlash);
+    return resumeOffered ? withResumeRow(rows, draft, resumeRow) : rows;
+  }, [slashClosed, draft, cli, usedSlash, resumeOffered, resumeRow]);
   const editDraft = (next: string, typing = false) => {
     const before = dictation.settledDraft();
     draftRef.current = next;
@@ -1075,7 +1178,7 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
       const active = document.activeElement;
       const fromNowhere = !active || active === document.body;
       // The Reader holds Diffs/Data too, but `focused` is false under them.
-      const fromThisPane = !!box.closest(".terminal-reader")?.contains(active)
+      const fromThisPane = !!box.closest(OPTION_BUTTONS_ROOT)?.contains(active)
         || !!terminalFor(ptyId)?.element?.contains(active);
       if (!fromNowhere && !fromThisPane) return;
     }
@@ -1117,7 +1220,7 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
   };
   const paneKey = (key: string) => {
     noteUserInput(ptyId);
-    return writePtyInput(ptyId, ENCODER.encode(key)).then(() => true, () => false);
+    return writeAppInput(ptyId, ENCODER.encode(key)).then(() => true, () => false);
   };
   /** Claude's TUI on the session again before words meant for it go in: left
    * on a subagent (by hand in the terminal), its box sends there instead, and
@@ -1263,6 +1366,15 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
       return;
     }
     setWaitingOnQuestion(false);
+    // The CLI's resume command is the Resume menu's here: its own picker
+    // draws only on the terminal.
+    const resumeWords = !assistantChat && chatsOffered(scope, current)
+      ? resumeCommandOf(current.cmd, completedSlashCommand(text, cli, usedSlash) ?? text)
+      : null;
+    if (resumeWords !== null) {
+      await resumeFromComposer(current, resumeWords);
+      return;
+    }
     setSending(true);
     setSendError("");
     noteInputFrom(ptyId, "desktop");
@@ -1324,6 +1436,46 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
     const timer = setTimeout(() => void sendRef.current(), QUESTION_GONE_MS);
     return () => clearTimeout(timer);
   }, [holding, questionOpen]);
+
+  /** A `/resume` sent from the box (`shared/resumeCommand`): bare, the
+   * strip's Resume menu opens; with words, the one earlier chat they name is
+   * resumed as the menu resumes it, several open the menu filtered by them,
+   * none is said under the box. Nothing goes to the CLI. */
+  const resumeFromComposer = async (current: TabEntry, words: string) => {
+    const done = () => {
+      setDraft("");
+      undo.current.clear();
+      setSendError("");
+      historyAt.current = null;
+    };
+    const chats = useReaderChatsStore.getState();
+    if (!words) {
+      if (chats.openMenu(ptyId)) done();
+      else setSendError(t("terminal.chats.slashNoMenu"));
+      return;
+    }
+    setSending(true);
+    setSendError("");
+    try {
+      const target = await findResumeTarget(scope, current, cwd, words);
+      if (target.kind === "several") {
+        if (useReaderChatsStore.getState().openMenu(ptyId, words)) done();
+        else setSendError(t("terminal.chats.slashSeveral", { words }));
+      } else if (target.kind === "none") {
+        setSendError(t("terminal.chats.slashNoMatch", { words }));
+      } else if (target.chat.current) {
+        setSendError(t("terminal.chats.slashCurrent"));
+      } else if (useActivityStore.getState().busyByTab[ptyId]) {
+        setSendError(t("terminal.chats.resumeBusy"));
+      } else {
+        const result = await resumeAgentChat(scope, current, cwd, target.chat.id);
+        if (result === "resumed") done();
+        else setSendError(t(RESUME_ERROR[result]));
+      }
+    } finally {
+      setSending(false);
+    }
+  };
 
   /** `/clear` into the tab; false, with the reason said, when it did not go in. */
   const startNewConversation = async (current: TabEntry): Promise<boolean> => {
@@ -1494,7 +1646,7 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
       return true;
     }
     clearArmed.current = false;
-    const button = box.closest(".terminal-reader")?.querySelector<HTMLButtonElement>(`[data-reader-fact="${fact}"]`);
+    const button = box.closest(OPTION_BUTTONS_ROOT)?.querySelector<HTMLButtonElement>(`[data-reader-fact="${fact}"]`);
     if (button && !button.disabled) button.click();
     return true;
   };
@@ -1551,8 +1703,23 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
     extra={voice.button ? voiceLoop.chips : null}
   />;
   return <>
+    {/* Float over the composer's top edge: a question arriving or a send
+        failing must not move the field the user is typing in. */}
+    <FloatingBanners placement="bottom">
+      {holding && !sendError && (
+        <div key="waiting" className="terminal-reader-waiting" role="status">
+          {t("terminal.reader.waitsForQuestion")} <UntestedTag id="terminal.reader.waitsForQuestion" />
+        </div>
+      )}
+      {sendError && !(actionSlot && !visible) && (
+        <div key="error" className="terminal-reader-error" role="alert">
+          {sendError}
+          {sendError === t("terminal.reader.takenBack") && <UntestedTag id="terminal.reader.takenBack" />}
+        </div>
+      )}
+    </FloatingBanners>
     <div className="terminal-reader-composer">
-      {slashMenu.length > 0 && <ReaderSlashMenu suggestions={slashMenu} at={slashAt} onPick={pickSlash} onForget={forgetSlash} />}
+      {slashMenu.length > 0 && <ReaderSlashMenu suggestions={slashMenu} at={slashAt} onPick={pickSlash} onForget={forgetSlash} flags={resumeOffered ? RESUME_ROW_FLAGS : undefined} />}
       {chipSlot ? createPortal(chips, chipSlot) : chips}
       {voice.strip}
       <div className={voice.button ? "terminal-reader-input with-mic" : "terminal-reader-input"}>
@@ -1616,18 +1783,10 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
       {subagent && <UntestedTag id="terminal.reader.subagentInput" />}
       {assistantChat && <UntestedTag id="assistant.clear" />}
       {steerOpen !== null && <UntestedTag id="steering.promptComposer" />}
+      {beside && <UntestedTag id="terminal.reader.sideChatComposer" />}
     </div>
-    {holding && !sendError && (
-      <div className="terminal-reader-waiting" role="status">
-        {t("terminal.reader.waitsForQuestion")} <UntestedTag id="terminal.reader.waitsForQuestion" />
-      </div>
-    )}
-    {sendError && (actionSlot && !visible
-      ? createPortal(<span className="reader-toolbar-error" role="alert">{sendError}</span>, actionSlot)
-      : <div className="terminal-reader-error" role="alert">
-        {sendError}
-        {sendError === t("terminal.reader.takenBack") && <UntestedTag id="terminal.reader.takenBack" />}
-      </div>)}
+    {sendError && actionSlot && !visible
+      && createPortal(<span className="reader-toolbar-error" role="alert">{sendError}</span>, actionSlot)}
   </>;
 }
 
@@ -1663,7 +1822,7 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
  * newest one, and a remounted Reader must not offer it again. */
 const continuedOnToken = new Map<string, string>();
 
-export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly = false, visible, focused, paneFocused = false, sideChatOffered = false, shown = true, changesOpen = false, filesOpen = false, probeChanges = false, onChangesKnown, onShowChat, onShowFiles, onFilesKnown, onOpenUrl, navigationSlot, actionSlot }: {
+export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly = false, visible, focused, paneFocused = false, sideChatOffered = false, shown = true, changesOpen = false, filesOpen = false, probeChanges = false, onChangesKnown, onShowChat, onShowFiles, onShowChanges, onFilesKnown, onOpenUrl, navigationSlot, actionSlot }: {
   host: HTMLElement;
   /** The pane's PTY: its live screen is read, answers and Stop typed into it. */
   ptyId: string;
@@ -1701,6 +1860,9 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
    * bar): a click on a file in the chat then shows it there instead of in a
    * viewer tab. */
   onShowFiles?: () => void;
+  /** Select this pane's Diffs tab, given where the pane has one: a work
+   * block's edited file opens there (`TerminalReaderChanges`' `pick`). */
+  onShowChanges?: () => void;
   /** Whether the conversation on screen names any file, for the Files tab to
    * grey out when it has nothing to show. */
   onFilesKnown?: (has: boolean) => void;
@@ -1787,6 +1949,8 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   /** The earlier chat shown instead of the session's, if one is. */
   const browsed = useReaderChatsStore((state) => state.byPty[ptyId]);
   const chatId = browsed?.chat.id;
+  /** How many resumes took the tab onto another chat (`lib/agents/agentChats`). */
+  const resumedSeq = useReaderChatsStore((state) => state.resumedByPty[ptyId] ?? 0);
   const regionRef = useRef<HTMLDivElement>(null);
 
   const [screenLive, setLive] = useState<ReaderLive>(NO_LIVE);
@@ -1864,6 +2028,36 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     if (list) list.scrollTop = stuck.current || top === null ? list.scrollHeight : top;
   }, [sideSlot, streamAnchor, streamHost]);
   useEffect(() => () => streamHost.remove(), [streamHost]);
+  /** Under Diffs, Data or Terminal with the chat beside them, the composer
+   * goes with it: the dock (and its status line) has a detached host element
+   * of its own too, moved under the stream in the panel's slot and back to its
+   * anchor here, so the draft, undo and voice are the one composer's. There it
+   * is Chat's whole dock, never the resting line. On Terminal the Reader is
+   * hidden, so the panel's is the only box on show; the keyboard stays the
+   * xterm's until the user picks the box (`focused` is off there). */
+  const dockSide = sideSent;
+  const [dockHost] = useState(() => {
+    const el = document.createElement("div");
+    el.className = "terminal-reader-dock-host";
+    return el;
+  });
+  const [dockAnchor, setDockAnchor] = useState<HTMLDivElement | null>(null);
+  const attachDockAnchor = useCallback((el: HTMLDivElement | null) => {
+    if (el && !dockHost.parentNode) el.appendChild(dockHost);
+    setDockAnchor(el);
+  }, [dockHost]);
+  useLayoutEffect(() => {
+    const target = dockSide ? sideSlot : dockAnchor;
+    if (!target) return;
+    // In the slot, under the stream: the stream may have moved in after it.
+    if (dockHost.parentNode === target && (!dockSide || dockHost.previousSibling === streamHost)) return;
+    target.appendChild(dockHost);
+    const list = listRef.current;
+    if (list && stuck.current) list.scrollTop = list.scrollHeight;
+  }, [dockSide, sideSlot, dockAnchor, dockHost, streamHost]);
+  useEffect(() => () => dockHost.remove(), [dockHost]);
+  /** The composer docked under a panel, the one-line dock: not beside it. */
+  const dockUnder = panelShown && !dockSide;
   const [composerBusy, setComposerBusy] = useState(false);
   const [dockEngaged, setDockEngaged] = useState(false);
   /** The press or focus that engaged the dock, which its own document
@@ -1873,7 +2067,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
    * to nowhere then is WebKit's press on a button, not the dock left. */
   const dockPressed = useRef(false);
   const engageDock = (event: SyntheticEvent) => {
-    if (!panelShown) return;
+    if (!dockUnder) return;
     dockEvent.current = event.nativeEvent;
     if (event.type === "pointerdown") {
       dockPressed.current = true;
@@ -1895,17 +2089,17 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
    * box locked or hidden) with no press in the dock: nothing holds it open.
    * Not the window losing focus: the field still has it, and gets it back. */
   const leaveDock = (event: ReactFocusEvent) => {
-    if (!panelShown || event.relatedTarget !== null || dockPressed.current) return;
+    if (!dockUnder || event.relatedTarget !== null || dockPressed.current) return;
     if (document.activeElement === event.target) return;
     setDockEngaged(false);
   };
   useEffect(() => {
-    if (!panelShown) setDockEngaged(false);
-  }, [panelShown]);
+    if (!dockUnder) setDockEngaged(false);
+  }, [dockUnder]);
   // Bubble phase: React's own listener, nearer the target, records the dock's
   // event first; a menu portaled out of the dock still bubbles through it.
   useEffect(() => {
-    if (!panelShown || !dockEngaged) return;
+    if (!dockUnder || !dockEngaged) return;
     const away = (event: Event) => {
       if (event !== dockEvent.current) setDockEngaged(false);
     };
@@ -1915,7 +2109,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       document.removeEventListener("pointerdown", away);
       document.removeEventListener("focusin", away);
     };
-  }, [panelShown, dockEngaged]);
+  }, [dockUnder, dockEngaged]);
   const closeStatus = () => setStatusOpen(null);
   /** Steering holds the keyboard (or its prompt box does): a composer on show
    * would take typing that goes to steering, so it stands aside — steering's
@@ -2021,12 +2215,11 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
    * a lone Esc would not send it: Codex would drop it into a box the chat
    * does not show, OpenCode asks for a second press — as it does to stop a
    * turn at all (`finishStop`). */
-  const pressEscape = useCallback(() => {
+  const pressEscape = useCallback((): Promise<void> => {
     const driver = paneDriver();
-    if (stopWouldRewind(agentFamily(tab?.cmd ?? ""), driver.rows())) return;
+    if (stopWouldRewind(agentFamily(tab?.cmd ?? ""), driver.rows())) return Promise.resolve();
     if (tabFamily && tabFamily !== "claude" && queuedHintShown(driver.rows(), tabFamily)) {
-      void sendQueuedNow(driver, tabFamily);
-      return;
+      return sendQueuedNow(driver, tabFamily).then(() => {}, () => {});
     }
     // Claude, and OpenCode 2.4.2's full TUI, hand a prompt back, unsent, when
     // the stop lands before the turn answered: it comes back into the
@@ -2034,7 +2227,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     const family = takesBackStopped(tabFamily) ? tabFamily : null;
     const sent = family && workingRef.current ? stoppableRef.current() : [];
     const before = family && sent.length > 0 ? stopBoxWords(driver.rows(), family) : "";
-    void typeIntoPane([stopWith]).then(async () => {
+    return typeIntoPane([stopWith]).then(async () => {
       await finishStop(driver, tabFamily);
       if (!family || sent.length === 0) return;
       const back = await takeBackStopped(driver, sent.map((item) => item.text), before, undefined, family);
@@ -2172,7 +2365,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   const inputBlocked = questionOpen || (!!terminalFor(ptyId) && !shownLive.status && !shownLive.working);
   /** The docked composer opens to Chat's whole dock (`dock-open`). Never
    * while a question locks it: it rests, a draft kept. */
-  const dockOpen = panelShown && !browsed && !inputBlocked && (dockEngaged || composerBusy || statusOpen !== null || picking);
+  const dockOpen = dockUnder && !browsed && !inputBlocked && (dockEngaged || composerBusy || statusOpen !== null || picking);
   /** The call a permission dialog on screen waits on, named in full from the
    * stored session — only while the lamp says the agent asks: a running,
    * approved `Bash` call has no result either. */
@@ -2385,7 +2578,8 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     if (el && pathLinkAt(event.relatedTarget) !== el) setPathHover(null);
   };
   // A new session (a restart, a `/clear` the hook followed) is a new chat,
-  // with subagents of its own — and so is an earlier chat opened, or left.
+  // with subagents of its own — and so is an earlier chat opened, or left,
+  // or resumed in the tab (`resumedByPty`).
   useEffect(() => {
     version.current = undefined;
     setTranscript(null);
@@ -2393,7 +2587,18 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     setSubagentListOpen(false);
     setLimit(READER_STEP);
     stuck.current = true;
-  }, [sessionId, chatId]);
+  }, [sessionId, chatId, resumedSeq]);
+  // A resume moves the record the read follows only once the CLI took it
+  // (Claude's hook after its typed `/resume`, a relaunch's spawn): read again
+  // a few times, as the watch is still on the old chat's file.
+  const seenResume = useRef(resumedSeq);
+  useEffect(() => {
+    // Not for a resume made before this Reader mounted: its first read is fresh.
+    if (resumedSeq === seenResume.current) return;
+    seenResume.current = resumedSeq;
+    const timers = RESUME_REREAD_MS.map((ms) => setTimeout(() => setReadTick((tick) => tick + 1), ms));
+    return () => timers.forEach(clearTimeout);
+  }, [resumedSeq]);
   // An earlier chat takes the keyboard for its bar (Esc goes back): the
   // composer is not there to hold it. Not over Diffs or Data: they hold it.
   useEffect(() => {
@@ -2419,7 +2624,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
         setReadSinceShown(true);
         return false;
       }
-      // A local model's reasoning is shown in the chat (`thinking`); no other read asks for it.
+      // A local model's reasoning is shown in the chat (`thinking`), here and on the phone.
       const next = await invoke<SessionTranscript>("agent_tab_transcript", { ...args, watch, thinking: args.localModel === true })
         .catch((): SessionTranscript => ({ available: false, reason: "read_failed", entries: [], truncated: false }));
       await learnPaths(next.entries);
@@ -2433,7 +2638,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       cancelled = true;
       stop();
     };
-  }, [visible, scope, cwd, limit, sessionId, chatId, readTick, learnPaths, remoteHost]);
+  }, [visible, scope, cwd, limit, sessionId, chatId, resumedSeq, readTick, learnPaths, remoteHost]);
 
   // The open subagent's conversation, read as the session is: at once, then
   // on each change while shown — a subagent still at work keeps writing.
@@ -2516,6 +2721,17 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   useEffect(() => {
     if (takenBack !== null && entries === (sinceClear ?? storedEntries)) setTakenBack(null);
   }, [takenBack, entries, sinceClear, storedEntries]);
+  /** The tool call the turn at work is on, or made last: a local-model
+   * OpenCode tab's read has them (`step`), and its footer names no activity,
+   * so the working row says it. Only a call after the newest prompt. */
+  const workingStep = useMemo(() => {
+    for (let at = entries.length - 1; at >= 0; at -= 1) {
+      const entry = entries[at];
+      if (entry.kind === "prompt") return null;
+      if (entry.kind === "step") return { tool: entry.role ?? entry.text, text: entry.text, running: entry.running === true, error: entry.error === true };
+    }
+    return null;
+  }, [entries]);
   /** Codex's own "less than N% of your limit left" heads-up, off the limits
    * its rollout records (no other CLI's transcript carries them). */
   const lowLimits = transcript?.available && !sinceClear && !chatId ? limitWarnings(transcript.usage, new Date()) : [];
@@ -2591,12 +2807,46 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       },
       key: (key) => {
         noteUserInput(ptyId);
-        return writePtyInput(ptyId, ENCODER.encode(key)).then(() => true, () => false);
+        return writeAppInput(ptyId, ENCODER.encode(key)).then(() => true, () => false);
       },
       command: (command) => typePaneKeys(ptyId, agentInputWrites(command)).then(() => true, () => false),
     }, target).catch(() => {});
   }, [shown, visible, ptyId]);
   const turns = useMemo(() => transcriptTurns(levelEntries), [levelEntries]);
+  /** A local-model turn's calls, reasoning and words between them, one card
+   * each (`workSteps`); the turns they cover are drawn inside it. */
+  const blocks = useMemo(() => workBlocks(turns), [turns]);
+  const blockAt = useMemo(() => blockIndex(blocks), [blocks]);
+  /** Bumped by the working chip: the live block opens on its running call. */
+  const [workJump, setWorkJump] = useState(0);
+  /** The file a work block's Diff asked Diffs to show. */
+  const [changesPick, setChangesPick] = useState<{ path: string; at: number } | null>(null);
+  const showChangesOf = onShowChanges ? (path: string) => {
+    setChangesPick({ path, at: Date.now() });
+    onShowChanges();
+  } : undefined;
+  // Each prompt's sender, off the project's prompt history (which the phone's
+  // sends, the composer's and adopted terminal prompts all reach). Not on a
+  // subagent's conversation: its brief was the agent's, not a screen's.
+  const promptHistory = useAgentPromptsStore((state) => state.historyByProject[scope]);
+  const historyLoaded = promptHistory !== undefined;
+  useEffect(() => {
+    if (!visible || historyLoaded || scope === ASSISTANT_SCOPE) return;
+    void useAgentPromptsStore.getState().loadHistory(scope).catch(() => []);
+  }, [visible, historyLoaded, scope]);
+  // This window's own sends update the store as they write; a write from
+  // another window (a popout's composer, the main window's phone bridge)
+  // reaches this one's store only through the backend's change event.
+  useEffect(() => {
+    if (!visible || scope === ASSISTANT_SCOPE) return;
+    return subscribeTauri(() => listen("agent-prompts-changed", () => {
+      void useAgentPromptsStore.getState().loadHistory(scope).catch(() => []);
+    }));
+  }, [visible, scope]);
+  const origins = useMemo(
+    () => (tab && !openStep ? promptOrigins(promptHistory ?? NO_HISTORY, turns.filter((turn) => turn.kind === "prompt" && !turn.command), tab) : null),
+    [tab, openStep, promptHistory, turns],
+  );
   const transcriptWriteFailed = !browsed && !openStep && live.transcriptWriteFailed;
   const lastEntry = entries[entries.length - 1];
   const unsavedReply = transcriptWriteFailed && live.unsavedReply && lastEntry?.kind === "prompt"
@@ -2859,7 +3109,8 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   useEffect(() => {
     if (pending.length === 0 || !visible || !sendTarget) return;
     const now = Date.now();
-    const waitingSince = (item: SentPrompt) => Math.max(item.sentAt, workingSeenAt.current);
+    // An OpenCode command is let go on its own short clock (`pendingDueAt`).
+    const dueAt = (item: SentPrompt) => pendingDueAt(item, tabFamily, workingSeenAt.current);
     // A bare `/prefix` is recorded as the command the CLI's popup completed
     // it to (`/clea` → `/clear`).
     const recorded = (item: SentPrompt) => {
@@ -2871,18 +3122,19 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
           || recordedRun(entry, pending.map((other) => other.text.trim())).includes(pending.indexOf(item)))
         && (!entry.at || Date.parse(entry.at) >= item.sentAt - 5_000));
     };
-    const left = pending.filter((item) => now - waitingSince(item) < PENDING_MS && !recorded(item));
+    const left = pending.filter((item) => now < dueAt(item) && !recorded(item));
     if (left.length !== pending.length) {
       const gone = pending.filter((item) => !left.includes(item));
-      if (gone.some((item) => !recorded(item))) setUnrecordedAt(entries.length);
+      // An OpenCode command is never recorded: its going says nothing is missing.
+      if (gone.some((item) => !recorded(item) && !(tabFamily === "opencode" && item.text.startsWith("/")))) setUnrecordedAt(entries.length);
       forgetSentPrompts(sendTarget, gone.map((item) => item.id));
       return;
     }
     // Nothing new may come in to look again: let the first one go on time.
-    const due = Math.min(...left.map(waitingSince)) + PENDING_MS - now;
+    const due = Math.min(...left.map(dueAt)) - now;
     const timer = setTimeout(() => setPendingTick((tick) => tick + 1), due);
     return () => clearTimeout(timer);
-  }, [entries, pending, visible, sendTarget, pendingTick]);
+  }, [entries, pending, visible, sendTarget, pendingTick, tabFamily]);
   useEffect(() => {
     if (unrecordedAt !== null && entries.length > unrecordedAt) setUnrecordedAt(null);
   }, [entries.length, unrecordedAt]);
@@ -3070,6 +3322,51 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   /** A workflow run's agents are labelled by phase: the run open, or one of
    * its agents. */
   const dockPhases = !!openStep && (openStep.workflow === true || parentStep?.workflow === true);
+  /** OpenCode runs its subagents in the background, past the session's turn
+   * and out of its Esc's reach: each is stopped through the full TUI's own
+   * Subagents panel (`openCodeSubagents.ts`). These are the ones at work. */
+  const openCodeTab = tabFamily === "opencode";
+  const subagentsAtWork: OpenCodeSubagentTarget[] = openCodeTab && !browsed
+    ? entries.flatMap((entry) => entry.kind === "agent" && subagentAtWork(entry, sessionBusy)
+      ? [{ role: entry.role, task: entry.text, cut: entry.cut }]
+      : [])
+    : [];
+  /** A subagent stop under way, or one that failed (its note shown a while):
+   * `open` for the open subagent's Stop, `all` for every one at work. */
+  const [subagentStop, setSubagentStop] = useState<{ what: "open" | "all"; failed: boolean } | null>(null);
+  useEffect(() => {
+    if (!subagentStop?.failed) return;
+    const timer = window.setTimeout(() => setSubagentStop(null), SUBAGENT_STOP_NOTE_MS);
+    return () => window.clearTimeout(timer);
+  }, [subagentStop]);
+  const stopSubagents = useCallback((what: "open" | "all", targets: readonly OpenCodeSubagentTarget[], session: boolean) => {
+    setSubagentStop({ what, failed: false });
+    void (async () => {
+      // The session's own turn first: its second Esc must be in before the
+      // panel's keys, or tmux joins them into an Alt chord.
+      if (session) {
+        await pressEscape();
+        await new Promise((resolve) => window.setTimeout(resolve, SUBAGENT_STOP_GAP_MS));
+      }
+      const results = targets.length > 0 ? await stopOpenCodeSubagents(paneDriver(), targets) : [];
+      const failed = results.some((result) => result === "no_panel" || result === "not_stopped");
+      setSubagentStop(failed ? { what, failed: true } : null);
+    })().catch(() => setSubagentStop({ what, failed: true }));
+  }, [paneDriver, pressEscape]);
+  /** The open subagent as a stop names it: its own entry where the session
+   * lists it (its task may be cut there), else its step. */
+  const openSubagentTarget: OpenCodeSubagentTarget | null = openCodeTab && openStep ? (() => {
+    const entry = entries.find((item) => item.kind === "agent" && item.subagent === openStep.token);
+    return entry ? { role: entry.role, task: entry.text, cut: entry.cut } : { role: openStep.role, task: openStep.task };
+  })() : null;
+  const stopOpenSubagent = openSubagentTarget ? () => stopSubagents("open", [openSubagentTarget], false) : undefined;
+  const stopAllSubagents = subagentsAtWork.length > 0 ? () => stopSubagents("all", subagentsAtWork, false) : undefined;
+  /** The session's Stop: on OpenCode with subagents at work, those too. */
+  const sessionStop = subagentsAtWork.length > 0 ? () => stopSubagents("all", subagentsAtWork, true) : stop;
+  const subagentStopping = !!subagentStop && !subagentStop.failed;
+  const subagentStopNote = subagentStop?.failed ? (
+    <small className="terminal-reader-stop-failed" role="alert" title={t("terminal.reader.subagentStopFailed")}>{t("terminal.reader.subagentStopFailed")}</small>
+  ) : null;
   /** A pill or list row picked in the dock: a sibling of the open subagent is
    * stepped to (the way up still lands where the parent was scrolled), any
    * other one opened from the conversation on screen. */
@@ -3125,7 +3422,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     // so is one in a dialog they portal out (React still bubbles it here).
     const target = event.target as Element;
     if (target.closest?.(".terminal-changes")) return;
-    if (panelShown && !regionRef.current?.contains(target)) return;
+    if (panelShown && !regionRef.current?.contains(target) && !streamHost.contains(target) && !dockHost.contains(target)) return;
     event.preventDefault();
     if (openStep) subagentUp();
     else chatBack();
@@ -3280,29 +3577,35 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   useEffect(() => { onFilesKnownRef.current?.(hasItems); }, [hasItems]);
   const shownFile = filePicked ?? readerFiles[0]?.entry ?? null;
 
-  const dockStatus = panelShown && !browsed && (questionOpen ? (
+  const dockStatus = (panelShown || dockSide) && !browsed && (questionOpen ? (
     <ReaderDockStatus kind="question" draftKept={!composerEmpty} onAnswerInChat={onShowChat ? answerInChat : undefined} />
   ) : openStep ? subagentWorking && (
     <ReaderDockStatus
       kind="working"
       line={subagentModel ? t("terminal.reader.workingModel", { model: subagentModel }) : t("terminal.reader.working")}
       facts={subagentFacts}
-      onStop={live.working ? stop : undefined}
+      onStop={stopOpenSubagent ?? (live.working ? stop : undefined)}
     />
-  ) : live.working && (
+  ) : live.working ? (
     <ReaderDockStatus
       kind="working"
       line={workingLine}
       facts={[live.working.elapsed, live.working.tokens && t("terminal.reader.workingTokens", { count: live.working.tokens })].filter(Boolean).join(" · ")}
       queued={queuedPrompts.length}
-      onStop={stop}
+      onStop={sessionStop}
+    />
+  ) : stopAllSubagents && (
+    <ReaderDockStatus
+      kind="working"
+      line={t("terminal.reader.subagentsAtWork", { count: subagentsAtWork.length })}
+      onStop={stopAllSubagents}
     />
   ));
 
   return createPortal(<>
     <ReaderSelectionMenu
       root={listRef}
-      enabled={visible && shown && ((!changesOpen && !filesOpen) || sideSent)}
+      enabled={visible && ((shown && !changesOpen && !filesOpen) || sideSent)}
       onInsert={browsed ? undefined : (text) => { insertIntoReader(ptyId, text); }}
     />
     <div
@@ -3400,20 +3703,36 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
             {empty && <div className="terminal-reader-empty">{t("terminal.reader.empty")}</div>}
           </>}
           {turns.map((turn, index) => {
+            if (blockAt.inside.has(index)) return null;
             const moment = chatMoment(turn.stamp);
+            const block = blockAt.starts.get(index);
             return (
-              <Fragment key={turn.key}>
+              <Fragment key={block ? block.key : turn.key}>
                 {openers.has(index) && moment && (
                   <div className="terminal-reader-day" role="separator">
                     <span>{chatDayLabel(moment, now, dayLabels)}</span>
                   </div>
                 )}
-                {!runs.folded.has(index) && <Turn turn={turn} lead={runs.lead.get(index)} cutLabel={cutLabel} planLabel={planLabel} interruptedLabel={t("tabBar.statusInterrupted")} agentLabel={subagentLabel} use24h={use24h} onOpenAgent={openAgent}
+                {block ? (
+                  <WorkBlockCard
+                    block={block}
+                    live={!browsed && blockLive(block, turns, openStep ? subagentWorking : sessionBusy)}
+                    now={now.getTime()}
+                    renderText={workText}
+                    renderSubject={workSubject}
+                    onDiff={!openStep ? showChangesOf : undefined}
+                    keys
+                    onLeave={() => listRef.current?.closest(OPTION_BUTTONS_ROOT)?.querySelector<HTMLTextAreaElement>(".terminal-reader-composer textarea")?.focus()}
+                    jump={workJump}
+                    untested={<UntestedTag id="terminal.reader.workBlock" />}
+                  />
+                ) : !runs.folded.has(index) && <Turn turn={turn} lead={runs.lead.get(index)} cutLabel={cutLabel} planLabel={planLabel} interruptedLabel={t("tabBar.statusInterrupted")} agentLabel={subagentLabel} use24h={use24h} onOpenAgent={openAgent}
                   pickAsync={turn.asking && canAnswerAsync ? asyncAsk.pick : undefined}
                   asyncBusy={turn.asking && (!!asyncAsk.sending || !!answered || held)}
                   asyncSending={turn.asking && asyncAsk.sending === turn.key}
                   atWork={turn.kind === "agent" && subagentAtWork(turn, openStep ? subagentWorking : sessionBusy)}
-                  restore={turn.kind === "prompt" ? checkpoints.restoreFor(turn.stamp) : undefined} action={
+                  restore={turn.kind === "prompt" ? checkpoints.restoreFor(turn.stamp) : undefined}
+                  sentFrom={origins?.get(turn.key)?.from} phoneName={phoneNameOf(origins?.get(turn.key))} action={
                   loginOver && index === turns.length - 1 && (canLogIn || offerToken) ? (
                     <>
                       {offerToken && (
@@ -3536,39 +3855,67 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
           </button>
         )}
       </div>
-      {/* In the side panel, the working line goes with the chat; a question
-          is answered there, in the chat itself. */}
-      {sideSent && !questionOpen && dockStatus}
       </>, streamHost)}
       {/* Pinned under the chat, outside its scroller: the working row and the
           subagents at work (`ReaderSubagentDock`). Over Chat only: under
           Diffs or Data the dock status line and the top bar's menus stand
-          for it. */}
-      {!panelShown && <ReaderSubagentDock
+          for it. It floats over the chat's bottom edge from a zero-height
+          anchor (the turns keep room for it at their end), so a turn starting
+          or ending never shrinks the chat and moves what the user reads. */}
+      {!panelShown && <div className="terminal-reader-agent-dock-anchor"><ReaderSubagentDock
         working={openStep ? !browsed && subagentWorking && (
           <div className="terminal-reader-working terminal-reader-agent-dock-working" role="status">
             <span className="terminal-reader-working-dots" aria-hidden="true"><i /><i /><i /></span>
             <span>{subagentModel ? t("terminal.reader.workingModel", { model: subagentModel }) : t("terminal.reader.working")}</span>
             {subagentFacts && <small>{subagentFacts} <UntestedTag id="terminal.reader.subagentWorkingFacts" /></small>}
             <UntestedTag id="terminal.reader.subagentWorking" />
-            {/* Esc stops the session's turn: nothing to stop while only a
-                background subagent works on. */}
-            {live.working && (
+            {/* OpenCode stops the one subagent through its Subagents panel.
+                Elsewhere Esc stops the session's turn: nothing to stop while
+                only a background subagent works on. */}
+            {stopOpenSubagent ? (
+              <button type="button" className="terminal-reader-stop" onClick={stopOpenSubagent} disabled={subagentStopping} title={t("terminal.reader.subagentStopHint")}>
+                {subagentStopping ? t("terminal.reader.subagentStopping") : t("terminal.reader.stop")}
+                <UntestedTag id="terminal.reader.openCodeSubagentStop" />
+              </button>
+            ) : live.working && (
               <button type="button" className="terminal-reader-stop" onClick={stop} title={t("terminal.reader.stopHint")}>
                 {t("terminal.reader.stop")}
               </button>
             )}
+            {subagentStopNote}
+          </div>
+        ) : !browsed && !live.working && stopAllSubagents ? (
+          <div className="terminal-reader-working terminal-reader-agent-dock-working" role="status">
+            <span className="terminal-reader-working-dots" aria-hidden="true"><i /><i /><i /></span>
+            <span>{t("terminal.reader.subagentsAtWork", { count: subagentsAtWork.length })}</span>
+            <button type="button" className="terminal-reader-stop" onClick={stopAllSubagents} disabled={subagentStopping} title={t("terminal.reader.stopAllSubagentsHint")}>
+              {subagentStopping ? t("terminal.reader.subagentStopping") : t("terminal.reader.stopAllSubagents")}
+            </button>
+            <UntestedTag id="terminal.reader.openCodeSubagentStop" />
+            {subagentStopNote}
           </div>
         ) : !browsed && live.working && (
           <div className="terminal-reader-working terminal-reader-agent-dock-working" role="status">
             <span className="terminal-reader-working-dots" aria-hidden="true"><i /><i /><i /></span>
             <span>{workingLine}</span>
+            {workingStep && (
+              <button type="button" className="terminal-reader-working-step" title={t("terminal.reader.work.jump")} onClick={() => setWorkJump((n) => n + 1)}>
+                <b>{workingStep.tool}</b> {stepText(workingStep)} <UntestedTag id="terminal.reader.workBlock" />
+              </button>
+            )}
             {(live.working.elapsed || live.working.tokens) && (
               <small>{[live.working.elapsed, live.working.tokens && t("terminal.reader.workingTokens", { count: live.working.tokens })].filter(Boolean).join(" · ")}</small>
             )}
-            <button type="button" className="terminal-reader-stop" onClick={stop} title={t("terminal.reader.stopHint")}>
-              {t("terminal.reader.stop")}
+            <button
+              type="button"
+              className="terminal-reader-stop"
+              onClick={sessionStop}
+              disabled={subagentStopping}
+              title={t(subagentsAtWork.length > 0 ? "terminal.reader.stopWithSubagentsHint" : "terminal.reader.stopHint")}
+            >
+              {subagentStopping ? t("terminal.reader.subagentStopping") : t("terminal.reader.stop")}
             </button>
+            {subagentStopNote}
           </div>
         )}
         agents={dockAgents}
@@ -3581,7 +3928,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
         onPick={pickDocked}
         onEarlier={showEarlier}
         main={openStep ? { label: upName, title: backLabel, onUp: subagentUp } : undefined}
-      />}
+      /></div>}
       {/* Diffs or Data in place of the chat, which `.panel-open` hides without
           unmounting it: inside the Reader, so the composer under them is the
           same one. Beside the stream, never in it: none of the chat's
@@ -3598,6 +3945,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
           chat={chatId}
           chatTitle={browsed?.chat.title}
           steerId={ptyId}
+          pick={changesPick}
           onClose={() => onShowChat?.()}
         />
       )}
@@ -3623,10 +3971,15 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
           onClose={() => onShowChat?.()}
         />
       )}
-      {/* Under a panel only, one line on what the chat would show: the agent
-          at work (Chat's working row) or asking. A question outranks work.
-          With the chat in the side panel, that line is drawn there. */}
-      {!sideSent && dockStatus}
+      {/* The dock's place; the dock itself is in `dockHost`, here or under
+          the chat in the side panel (`dockSide`). */}
+      <div ref={attachDockAnchor} className="terminal-reader-dock-anchor" />
+      {createPortal(<>
+      {/* Under a panel, or under the chat in the side panel (Terminal too), one
+          line on what the chat would show: the agent at work (Chat's working
+          row) or asking. A question outranks work. With the chat in the side
+          panel the question is answered in it. */}
+      {!(sideSent && questionOpen) && dockStatus}
       {/* The dock: no box of its own (`display: contents`), only where a press
           or focus inside it engages it (`engageDock`). */}
       <div className="terminal-reader-dock" onPointerDown={engageDock} onClick={engageDock} onFocus={engageDock} onBlur={leaveDock}>
@@ -3674,9 +4027,10 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
         history={history}
         queued={queuedPrompts}
         focused={focused}
-        visible={visible && shown}
-        docked={panelShown}
-        resting={panelShown && !dockOpen}
+        visible={visible && (shown || dockSide)}
+        docked={dockUnder}
+        beside={dockSide}
+        resting={dockUnder && !dockOpen}
         onBusy={setComposerBusy}
         steering={steering}
         questionOpen={questionOpen}
@@ -3695,6 +4049,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
         takeBackRef={takeBackRef}
       />}
       </div>
+      </>, dockHost)}
     </div>
     {/* The conversation's menus only over Diffs or Data (`toolbarMenus`):
         over Chat the dock stands for them, and in Terminal the transcript and

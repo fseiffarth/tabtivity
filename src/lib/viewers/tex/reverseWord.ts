@@ -1,8 +1,12 @@
 import type { CaretPhrase } from "./tex";
+import { locateSourceGlyph, type PdfGlyphs } from "./reverseMath";
 
 /** The PDF word under the pointer and a short reading-order context. Only this
- * snippet crosses windows. The destination matches against its own live draft. */
-export type PdfWordPhrase = Pick<CaretPhrase, "words" | "index">;
+ * snippet crosses windows. The destination matches against its own live draft.
+ * `glyphs` is the same click read letter by letter, which is what places it
+ * inside a formula; with no word under the pointer (an operator, a symbol)
+ * `words` is empty. */
+export type PdfWordPhrase = Pick<CaretPhrase, "words" | "index"> & { glyphs?: PdfGlyphs };
 
 export const proseWord = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:[-'’][\p{L}\p{N}][\p{L}\p{N}\p{M}]*)*/gu;
 
@@ -87,4 +91,14 @@ export function locateSourceWord(source: string, line: number, phrase: PdfWordPh
     }
   }
   return undefined;
+}
+
+/** Where a PDF click belongs in the draft: its glyph when it is in a formula
+ * of the paragraph around `line` (`math`), else its word. Undefined keeps the
+ * line SyncTeX named. */
+export function locateSourceSpot(source: string, line: number, phrase: PdfWordPhrase) {
+  const glyph = phrase.glyphs && locateSourceGlyph(source, line, phrase.glyphs);
+  if (glyph) return { ...glyph, math: true };
+  const word = locateSourceWord(source, line, phrase);
+  return word && { line: word.line, column: word.column, length: word.length, math: false };
 }

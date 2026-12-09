@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useSettingsStore } from "../stores/settings";
 import { useOllamaActivityStore } from "../stores/agents/ollamaActivity";
+import type { LocalRuntimeInfo, RuntimeModelList } from "../types";
+import { listLocalRuntimes, listRuntimeModels, loadRuntimeModel, unloadRuntimeModel, isKnownKind, knownOf, runtimeErrorCode } from "./agents/localRuntimes";
 import { MOBILE_HOST_KEY } from "./brand";
 
 /**
@@ -15,6 +17,13 @@ import { MOBILE_HOST_KEY } from "./brand";
  * through `load_installed_ollama_model`, which refuses any name `/api/tags`
  * does not list (the real no-download guarantee). Only error **codes** leave
  * here, never an error's text.
+ *
+ * The saved runtimes besides Ollama (`docs/local_runtimes_plan.md`, Phase 5)
+ * ride the same two requests: the list gains a `runtimes` array, and a load or
+ * unload with a `runtime` id goes through `load_runtime_model` /
+ * `unload_runtime_model`. The phone gets a runtime's id and name, its kind and
+ * state as codes and its model ids — never an address, a path or what a
+ * runtime said. Start, stop, pull, delete and install are not named here.
  */
 
 export type LocalServerState = "running" | "starting" | "stopped" | "unreachable" | "not_installed";
@@ -40,14 +49,50 @@ export interface MobileLocalModel {
   remote: boolean;
 }
 
+/** How a saved runtime reads: `down` is "not running" (it can be started on the
+ *  desktop only), `refused` the owner gate's refusal, `unavailable` anything
+ *  else (an unsupported kind, a record that does not validate, no answer). */
+export type MobileRuntimeState = "running" | "down" | "refused" | "unavailable";
+/** `unknown`: the runtime does not report what is in memory. */
+export type MobileRuntimeModelState = "unknown" | "idle" | "loading" | "loaded" | "failed";
+
+export interface MobileRuntimeModel {
+  name: string;
+  /** Bytes on disk, only when the runtime says (never a made-up zero). */
+  size?: number;
+  /** The context window the runtime reports for it, only when it does. */
+  context_length?: number;
+  state: MobileRuntimeModelState;
+}
+
+export interface MobileLocalRuntime {
+  /** The `rt-…` id; the only handle the phone has on a runtime. */
+  id: string;
+  /** The user's name for it; "" when it has none (the phone names the kind). */
+  label: string;
+  /** `llama_server`, `lmstudio`, `lemonade`, `openai_compat`, else `other`. */
+  kind: string;
+  state: MobileRuntimeState;
+  /** Load and unload work on this runtime from here. */
+  can_load: boolean;
+  /** Why not (a code), while `running` and not `can_load`. */
+  load_why?: string;
+  models: MobileRuntimeModel[];
+}
+
 export interface MobileLocalModelList {
   server: LocalServerState;
   can_start: boolean;
   start_failed: boolean;
   models: MobileLocalModel[];
+  /** The saved runtimes besides Ollama; absent when none is saved. */
+  runtimes?: MobileLocalRuntime[];
 }
 
-export type LocalModelAction = { type: "load" | "unload"; model: string } | { type: "start" };
+export type LocalModelAction =
+  | { type: "load" | "unload"; model: string }
+  | { type: "runtime_load" | "runtime_unload"; runtime: string; model: string }
+  | { type: "start" };
 
 export type LocalModelsResponse =
   | ({ status: "local_models" } & MobileLocalModelList)
@@ -85,6 +130,11 @@ const MESSAGES: Record<string, string> = {
   model_loading: "That model is still loading",
   start_unavailable: "Ollama cannot be started from the phone",
   unreachable: "Ollama did not answer",
+  runtime_not_found: "That runtime is not saved on the desktop",
+  runtime_not_running: "That runtime is not running",
+  runtime_refused: "The desktop refused to talk to that runtime",
+  runtime_unsupported: "That runtime cannot load or unload models from here",
+  runtime_failed: "That runtime did not answer",
 };
 
 function refusal(code: string): LocalModelsResponse {
@@ -186,8 +236,196 @@ function listFrom(snap: Snapshot): MobileLocalModelList {
   return { server: "running", can_start: false, start_failed: false, models };
 }
 
-async function answer(): Promise<LocalModelsResponse> {
-  return { status: "local_models", ...listFrom(await snapshot()) };
+// ── Saved runtimes besides Ollama ───────────────────────────────────────────
+
+/** A runtime id's shape (`local_runtime::id_ok`): checked again before one is
+ *  looked up, so nothing else is ever handed to a command. */
+const RUNTIME_ID = /^rt-[a-z0-9]{4,32}$/;
+
+/** The desktop's model-name charset (`validate_model_name`) with the sidecar's
+ *  cap (`MAX_MODEL_REF`): a runtime's id outside it is hidden, never admitted. */
+export function modelRefOk(model: unknown): model is string {
+  return typeof model === "string"
+    && model.length >= 1 && model.length <= 200
+    && !model.startsWith("/") && !model.includes("..")
+    && /^[A-Za-z0-9._:/@-]+$/.test(model);
+}
+
+/** One runtime's reading may take this long before it counts as not answering,
+ *  so a runtime that hangs never holds the phone's whole list up (the window
+ *  answers within 8 s). */
+const RUNTIME_READ_MS = 5_000;
+/** An unload answers the phone at this point at the latest and runs on. */
+const UNLOAD_WAIT_MS = 6_000;
+
+/** What the phone's own loads are doing, by runtime and model: `loading` while
+ *  `load_runtime_model` is out (it blocks until the model is in memory, which
+ *  can take minutes), `failed` after one ended without a model in memory. A
+ *  resident model needs neither. A window reload loses it — accepted, as for
+ *  Ollama's start. */
+const runtimeLoads = new Map<string, "loading" | "failed">();
+const loadKey = (runtime: string, model: string) => `${runtime}\n${model}`;
+
+/** Resolve with `promise`, or reject once `ms` has passed. */
+function within<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("timeout")), ms);
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (reason: unknown) => { clearTimeout(timer); reject(reason); },
+    );
+  });
+}
+
+/** `promise`'s value, or `null` once `ms` has passed with it still pending (it
+ *  runs on); a rejection rejects. */
+function waitAtMost<T>(promise: Promise<T>, ms: number): Promise<{ value: T } | null> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(null), ms);
+    promise.then(
+      (value) => { clearTimeout(timer); resolve({ value }); },
+      (reason: unknown) => { clearTimeout(timer); reject(reason); },
+    );
+  });
+}
+
+/** Why a runtime's Load/Unload is withheld, as the codes the phone words. */
+const LOAD_WHY = new Set(["no_load_api", "not_router", "not_built_yet", "engine_unidentified"]);
+
+/** A backend error of a runtime call as the code the phone may see — never its text. */
+function runtimeCodeOf(error: unknown): string {
+  switch (runtimeErrorCode(error)) {
+    case "not_running": return "runtime_not_running";
+    case "local_runtime_listener_refused": return "runtime_refused";
+    case "local_runtime_unknown": return "runtime_not_found";
+    case "local_runtime_model_not_listed": return "model_not_installed";
+    default: return "runtime_failed";
+  }
+}
+
+/** The state a failed reading puts a runtime in. */
+function stateOfError(error: unknown): MobileRuntimeState {
+  const code = runtimeErrorCode(error);
+  if (code === "not_running") return "down";
+  if (code === "local_runtime_listener_refused") return "refused";
+  return "unavailable";
+}
+
+/** The saved runtimes; none where the command refuses (a hosted server) or fails. */
+async function savedRuntimes(): Promise<LocalRuntimeInfo[]> {
+  try {
+    const rows = await listLocalRuntimes();
+    return Array.isArray(rows) ? rows.filter((row) => typeof row?.id === "string" && RUNTIME_ID.test(row.id)) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function runtimeGroup(info: LocalRuntimeInfo): Promise<MobileLocalRuntime> {
+  const base = {
+    id: info.id,
+    label: (info.label ?? "").slice(0, 48),
+    kind: isKnownKind(info.kind) ? info.kind : "other",
+  };
+  // A kind this build does not know, or a record that does not validate, is
+  // listed and never dialled.
+  if (info.status !== "ok") return { ...base, state: "unavailable", can_load: false, models: [] };
+  let list: RuntimeModelList;
+  try {
+    list = await within(listRuntimeModels(info.id), RUNTIME_READ_MS);
+  } catch (error) {
+    return { ...base, state: stateOfError(error), can_load: false, models: [] };
+  }
+  const resident = knownOf(list.resident);
+  const models = (knownOf(list.models) ?? [])
+    .filter((row) => modelRefOk(row?.id))
+    .slice(0, MAX_ROWS)
+    .map((row): MobileRuntimeModel => {
+      const key = loadKey(info.id, row.id);
+      const here = resident ? resident.includes(row.id) : null;
+      // Resident wins over the load map, which can be stale.
+      if (here === true) runtimeLoads.delete(key);
+      const mark = here === true ? undefined : runtimeLoads.get(key);
+      const state: MobileRuntimeModelState = here === true ? "loaded" : mark ?? (here === false ? "idle" : "unknown");
+      return {
+        name: row.id,
+        ...(typeof row.size === "number" && row.size > 0 ? { size: row.size } : {}),
+        ...(typeof row.contextLength === "number" && row.contextLength > 0 ? { context_length: row.contextLength } : {}),
+        state,
+      };
+    });
+  const canLoad = list.load?.state === "known";
+  const why = list.load?.state === "unsupported" ? list.load.value : null;
+  return {
+    ...base,
+    state: "running",
+    can_load: canLoad,
+    ...(!canLoad ? { load_why: why && LOAD_WHY.has(why) ? why : "unsupported" } : {}),
+    models,
+  };
+}
+
+/** Every saved runtime, in the order the desktop lists them; a runtime that is
+ *  down is still there. Forgets the load marks of runtimes that are gone. */
+async function runtimeGroups(): Promise<MobileLocalRuntime[]> {
+  const saved = await savedRuntimes();
+  const groups = await Promise.all(saved.map(runtimeGroup));
+  const ids = new Set(saved.map((row) => row.id));
+  for (const key of [...runtimeLoads.keys()]) if (!ids.has(key.slice(0, key.indexOf("\n")))) runtimeLoads.delete(key);
+  return groups;
+}
+
+/** The answer: Ollama's list, and the runtimes' beside it when any is saved. */
+async function answer(snap?: Snapshot): Promise<LocalModelsResponse> {
+  const [read, runtimes] = await Promise.all([snap ?? snapshot(), runtimeGroups()]);
+  return { status: "local_models", ...listFrom(read), ...(runtimes.length > 0 ? { runtimes } : {}) };
+}
+
+/** `runtime_load` / `runtime_unload`: a model the runtime lists, on a runtime
+ *  that is saved and says it can. A load answers at once and runs on; an unload
+ *  answers when the runtime has (or after a few seconds, still running). */
+async function runtimeMutate(action: { type: "runtime_load" | "runtime_unload"; runtime: string; model: string }): Promise<LocalModelsResponse> {
+  const { runtime: id, model } = action;
+  if (typeof id !== "string" || !RUNTIME_ID.test(id)) return refusal("runtime_not_found");
+  if (!modelRefOk(model)) return refusal("model_not_installed");
+  const info = (await savedRuntimes()).find((row) => row.id === id);
+  if (!info) return refusal("runtime_not_found");
+  if (info.status !== "ok") return refusal("runtime_failed");
+  let list: RuntimeModelList;
+  try {
+    list = await within(listRuntimeModels(id), RUNTIME_READ_MS);
+  } catch (error) {
+    return refusal(runtimeCodeOf(error));
+  }
+  // The runtime's own spelling, exactly: no `:latest` guess as for Ollama.
+  if (!knownOf(list.models)?.some((row) => row.id === model)) return refusal("model_not_installed");
+  if (list.load?.state !== "known") return refusal("runtime_unsupported");
+  const key = loadKey(id, model);
+  const resident = knownOf(list.resident)?.includes(model) ?? null;
+  if (action.type === "runtime_load") {
+    if (resident === true || runtimeLoads.get(key) === "loading") return answer();
+    runtimeLoads.set(key, "loading");
+    // Not awaited: the call returns when the model is in memory (minutes for a
+    // big one). The phone follows it by reading the list.
+    void loadRuntimeModel(id, model).then(
+      (done) => { if (done.state === "known") runtimeLoads.delete(key); else runtimeLoads.set(key, "failed"); },
+      () => { runtimeLoads.set(key, "failed"); },
+    );
+    return answer();
+  }
+  // A load in flight is not cut short; a model that is not in memory has
+  // nothing to unload.
+  if (runtimeLoads.get(key) === "loading") return refusal("model_loading");
+  if (resident === false) return answer();
+  try {
+    // `null`: still unloading when the phone's answer is due; the list says when it ends.
+    const done = await waitAtMost(unloadRuntimeModel(id, model), UNLOAD_WAIT_MS);
+    if (done && done.value.state !== "known") return refusal("runtime_unsupported");
+  } catch (error) {
+    return refusal(runtimeCodeOf(error));
+  }
+  runtimeLoads.delete(key);
+  return answer();
 }
 
 /** `DesktopRequest::LocalModels`. */
@@ -208,10 +446,11 @@ function codeOf(error: unknown): string {
  */
 export async function localModelMutate(action: LocalModelAction): Promise<LocalModelsResponse> {
   if (!localModelsAllowed()) return refusal("local_models_disabled");
+  if (action.type === "runtime_load" || action.type === "runtime_unload") return runtimeMutate(action);
   const snap = await snapshot();
   if (action.type === "start") {
     // Already running or already starting: nothing to do.
-    if (startPending || snap.ok) return { status: "local_models", ...listFrom(snap) };
+    if (startPending || snap.ok) return answer(snap);
     if (snap.server !== "stopped") return refusal("start_unavailable");
     startFailed = false;
     startPending = invoke("ensure_ollama_running_unattended")
@@ -220,7 +459,7 @@ export async function localModelMutate(action: LocalModelAction): Promise<LocalM
         startPending = null;
         void useOllamaActivityStore.getState().fetchModels();
       });
-    return { status: "local_models", ...listFrom(snap) };
+    return answer(snap);
   }
   if (!snap.ok) return refusal("ollama_not_running");
   const row = snap.rows.find((r) => r.name === action.model) ?? snap.rows.find((r) => isListedModel(r.name, action.model));
@@ -270,4 +509,5 @@ export async function localModelMutate(action: LocalModelAction): Promise<LocalM
 export function __resetMobileLocalModelsForTests(): void {
   startPending = null;
   startFailed = false;
+  runtimeLoads.clear();
 }

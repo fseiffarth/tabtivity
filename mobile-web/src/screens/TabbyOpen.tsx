@@ -30,6 +30,8 @@ export function TabbyOpen({ id, ready, back }: { id: string; ready: (tab: TabRow
           if (!options) setFailure([t("mobile.assistant.failed")]);
           else if (options.launches.length === 0) setFailure([options.ollama_reachable ? t("mobile.assistant.none") : t("mobile.assistant.ollamaDown")]);
           else setFailure([...new Set(options.launches.map((row) => row.label))].map((label) => t("mobile.assistant.notReady", { label })));
+        } else if (reason instanceof ApiError && reason.code === "assistant_unavailable") {
+          setFailure([t("mobile.assistant.failed")]);
         } else if (reason instanceof ApiError && reason.code === "session_gone") {
           setFailure([t("mobile.assistant.startFailed")]);
         } else {

@@ -1,6 +1,6 @@
 import { IS_MAC } from "../platform";
 import { livePanelToggleLabel, liveShortcutChord, liveShortcutLabel } from "./shortcutHint";
-import { chordLabel, isUnbound } from "./shortcuts";
+import { chordLabel, isUnbound, type ShortcutAction } from "./shortcuts";
 import type { TranslationKey } from "../i18n";
 import { FEATURE_HINTS, featureBodyKey, featureTitleKey, type FeatureHintId, type FeatureHintSpec } from "./featureHints";
 
@@ -167,6 +167,16 @@ export const HINTS: HintDef[] = [
   ),
 ];
 
+/** Feature hints whose body names a rebindable shortcut, read live: `.body`
+ *  with `{shortcut}` while it has a key, `.unbound` (naming the action and the
+ *  Keyboard Shortcuts page) once the user cleared it. */
+const SHORTCUT_BODIES: Partial<Record<HintId, ShortcutAction>> = {
+  "steering-stations": "steeringMode",
+  "steering-enter": "steeringMode",
+  "header-settings": "shortcutHelp",
+  "tab-search": "searchTabs",
+};
+
 /** Resolve the hint with the shortcuts currently assigned in settings. */
 export function resolveHintBody(
   def: HintDef,
@@ -175,14 +185,15 @@ export function resolveHintBody(
   if (def.id === "editor-autocomplete") {
     return t("hint.f.editor-autocomplete.body", { shortcut: liveShortcutLabel("editorAutocomplete") });
   }
-  if (def.id === "steering-stations") {
-    const chord = liveShortcutChord("steeringMode");
+  const action = SHORTCUT_BODIES[def.id];
+  if (action) {
+    const chord = liveShortcutChord(action);
     return isUnbound(chord)
-      ? t("hint.f.steering-stations.unbound", {
-          action: t("shortcut.steeringMode"),
+      ? t(`hint.f.${def.id}.unbound` as TranslationKey, {
+          action: t(`shortcut.${action}` as TranslationKey),
           settings: t("nav.shortcuts.title"),
         })
-      : t("hint.f.steering-stations.body", { shortcut: chordLabel(chord) });
+      : t(featureBodyKey(def.id), { shortcut: chordLabel(chord) });
   }
   return def.bodyKey ? t(def.bodyKey) : focusModeTip(t);
 }

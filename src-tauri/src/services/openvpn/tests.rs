@@ -1394,10 +1394,51 @@ fn a_phone_connect_script_leaves_no_secret_behind() {
         std::fs::write(&secret, "u\np\n").unwrap();
         let launch: Vec<String> =
             ["/bin/sh", "-c", launch, "sh", &log.to_string_lossy()].map(str::to_string).to_vec();
-        std::fs::write(&script, phone_script(&launch, &[secret.clone(), script.clone()], &log)).unwrap();
+        let script_text = phone_script(Path::new("/bin/true"), &launch, &[secret.clone(), script.clone()], &log);
+        std::fs::write(&script, script_text).unwrap();
         let out = std::process::Command::new("/bin/sh").arg(&script).output().unwrap();
         assert_eq!(out.status.code(), Some(code), "{name}: {out:?}");
         assert!(!secret.exists() && !script.exists(), "{name} left a file");
+    }
+}
+
+/// #2488: every end of a phone connect drops sudo's cached credential, through
+/// the same `sudo` the launch runs, after the launch: the tab is a shell again
+/// afterwards, and a ticket left on it would make whoever types there root.
+#[cfg(unix)]
+#[test]
+fn a_phone_connect_script_drops_the_sudo_ticket_on_every_way_out() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let record = dir.path().join("sudo calls");
+    // A stand-in `sudo` that notes each call and runs what follows `--`.
+    let sudo = dir.path().join("sudo");
+    std::fs::write(
+        &sudo,
+        format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> {}\n[ \"$1\" = -- ] && shift && exec \"$@\"\nexit 0\n", shell_quote(&record.to_string_lossy())),
+    )
+    .unwrap();
+    std::fs::set_permissions(&sudo, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(phone_script(&sudo, &["x".to_string()], &[], &dir.path().join("l")).contains(&format!("{} -k", shell_quote(&sudo.to_string_lossy()))));
+    for (name, body, code) in [
+        ("up", "printf '%s\\n' 'Initialization Sequence Completed' > \"$1\"", 0),
+        ("refused", "exit 1", 1),
+        ("terminated", "kill -TERM $PPID", 130),
+    ] {
+        let _ = std::fs::remove_file(&record);
+        let log = dir.path().join(format!("{name}.log"));
+        let script = dir.path().join(format!("{name}.sh"));
+        std::fs::write(&log, "").unwrap();
+        let launch: Vec<String> = [&*sudo.to_string_lossy(), "--", "/bin/sh", "-c", body, "sh", &log.to_string_lossy()]
+            .map(str::to_string)
+            .to_vec();
+        std::fs::write(&script, phone_script(&sudo, &launch, std::slice::from_ref(&script), &log)).unwrap();
+        let out = std::process::Command::new("/bin/sh").arg(&script).output().unwrap();
+        assert_eq!(out.status.code(), Some(code), "{name}: {out:?}");
+        let calls = std::fs::read_to_string(&record).unwrap();
+        let calls: Vec<&str> = calls.lines().collect();
+        assert!(calls.first().is_some_and(|c| c.starts_with("-- /bin/sh")), "{name}: {calls:?}");
+        assert_eq!(calls.last(), Some(&"-k"), "{name}: the ticket outlived the script: {calls:?}");
     }
 }
 
@@ -1436,6 +1477,7 @@ fn a_phone_connect_is_sudo_daemonized_and_claimed() {
     let text = std::fs::read_to_string(&script).unwrap();
     assert!(text.contains("'/usr/bin/sudo' '--' '/usr/sbin/openvpn' '--config'"), "{text}");
     assert!(text.contains("'--daemon' '--log'"), "{text}");
+    assert!(text.contains("'/usr/bin/sudo' -k"), "the ticket is dropped by the same sudo: {text}");
     assert!(text.contains(&*interactive_pidfile(&cfg).to_string_lossy()), "{text}");
     assert!(!text.contains("s3cret"), "a secret is never in the command line");
     assert_eq!(std::fs::read_to_string(&auth).unwrap(), "u\ns3cret\n");

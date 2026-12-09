@@ -1,4 +1,4 @@
-import { writePtyInput } from "../terminal/terminalInput";
+import { leavePtyCopyMode, writePtyInput } from "../terminal/terminalInput";
 import { isDialogNavigationInput, isInterruptInput, noteUserInput } from "../../stores/activity";
 import { noteInputFrom } from "./inputFrom";
 
@@ -17,6 +17,7 @@ const ENCODER = new TextEncoder();
  * `canWrite` lets a caller recheck the target before each paced press.
  */
 export async function typePaneKeys(ptyId: string, keys: string[], stillAsking?: () => boolean | null, canWrite?: (key: string) => boolean): Promise<void> {
+  if (keys.length > 0) await leavePtyCopyMode(ptyId);
   for (let index = 0; index < keys.length; index += 1) {
     if (canWrite && !canWrite(keys[index])) throw new Error("The terminal picker changed before the answer was sent");
     const bytes = ENCODER.encode(keys[index]);

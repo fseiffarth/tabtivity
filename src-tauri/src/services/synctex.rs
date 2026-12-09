@@ -32,9 +32,9 @@
 //!
 //! So this resolver distrusts the box tag and reads the leaves:
 //!
-//! * pick the innermost hbox for the click's **vertical** band (a click in the
-//!   margin still belongs to the line beside it — horizontal distance only
-//!   breaks ties between nested boxes);
+//! * pick the hbox by the click's **vertical** band first (a click in the
+//!   margin still belongs to the line beside it), then the innermost of the
+//!   boxes that cover it horizontally ({@link pick_hbox});
 //! * drop the **line fill**, the glue/kern stretched out to the right margin: it
 //!   is nearer to a click in a short line's trailing slack than the last real
 //!   word is, and it carries the box's tag ({@link trim_line_fill});
@@ -484,21 +484,27 @@ fn drop_backgrounds(boxes: Vec<HBox>) -> Vec<HBox> {
 ///
 /// Ranked by **vertical** distance first: a click in the left margin, in the
 /// gutter, or past the end of a short line still means "this line" — that is the
-/// whole reason the CLI's answer is wrong there. Depth breaks the tie so a
-/// nested box (a section number) wins over the line box enclosing it, and
-/// horizontal distance breaks what remains.
+/// whole reason the CLI's answer is wrong there. Horizontal distance comes next,
+/// so a nested box wins only where it covers the click: a row's nested boxes (a
+/// subscript, a `\sum` with its limits, the zero-width strut amsmath puts in
+/// every `align` cell) share the row's vertical band, and ranked by depth alone
+/// one of them took every click on the row — a click on the words after an
+/// inline formula answered the formula's line, and one anywhere in an `align`
+/// row answered the strut's rule (`\end{document}`). Depth breaks what remains,
+/// so the innermost of the boxes covering the click (a section number, a math
+/// atom) outranks the line box around it.
 fn pick_hbox(boxes: &[HBox], cx: f64, cy: f64) -> Option<&HBox> {
     boxes.iter().min_by(|a, b| {
         let key = |bx: &HBox| {
             let v = interval_distance(cy, bx.rec.y - bx.rec.h, bx.rec.y + bx.rec.d);
             let h = interval_distance(cx, bx.rec.x, bx.rec.x + bx.rec.w);
-            (v, bx.depth, h)
+            (v, h, bx.depth)
         };
-        let (av, ad, ah) = key(a);
-        let (bv, bd, bh) = key(b);
+        let (av, ah, ad) = key(a);
+        let (bv, bh, bd) = key(b);
         av.total_cmp(&bv)
-            .then(bd.cmp(&ad)) // deeper (more specific) box wins
             .then(ah.total_cmp(&bh))
+            .then(bd.cmp(&ad)) // deeper (more specific) box wins
     })
 }
 
@@ -590,11 +596,20 @@ fn resolve_in_hbox(bx: &HBox, cx: f64) -> (u32, u32) {
     };
 
     // Nearest by horizontal distance; ties keep the earlier (left) record,
-    // matching reading order.
+    // matching reading order. A leaf is a point; a nested box is its whole
+    // width, so a click over the right half of a fraction stays with the
+    // fraction instead of going to the next record's left edge.
+    let reach = |r: &Rec| {
+        if r.is_box {
+            interval_distance(cx, r.x, r.x + r.w.max(0.0))
+        } else {
+            (r.x - cx).abs()
+        }
+    };
     let chosen = pool
         .iter()
         .copied()
-        .min_by(|a, b| (a.x - cx).abs().total_cmp(&(b.x - cx).abs()))
+        .min_by(|a, b| reach(a).total_cmp(&reach(b)))
         .expect("pool is non-empty");
     (chosen.tag, chosen.line)
 }

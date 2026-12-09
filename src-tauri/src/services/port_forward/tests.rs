@@ -76,6 +76,10 @@ fn request<'a>(spec: &'a RemoteSpec, path: &Path, owner: &'a str, host: &'a str,
     }
 }
 
+fn request_of<'a>(project: &'a str, spec: &'a RemoteSpec, path: &Path, owner: &'a str, host: &'a str, port: u16) -> OpenRequest<'a> {
+    OpenRequest { project_id: project, ..request(spec, path, owner, host, port) }
+}
+
 /// A fixed picker: the preferred port, or 40000 for "any".
 fn fixed(preferred: u16) -> Option<u16> {
     Some(if preferred == 0 { 40000 } else { preferred })
@@ -156,6 +160,63 @@ fn the_local_port_picked_is_free_and_prefers_the_remotes_number() {
 }
 
 #[test]
+fn a_forward_never_takes_a_reserved_local_port() {
+    // Free everywhere: the preferred number is taken unless it is reserved.
+    let free = |port: u16| Some(if port == 0 { 40000 } else { port });
+    assert_eq!(choose_port(8888, &[11434], free), Some(8888));
+    assert_eq!(choose_port(11434, &[11434], free), Some(40000), "a remote 11434 goes elsewhere");
+    assert_eq!(choose_port(11500, &[11434, 11500], free), Some(40000), "so does the configured port");
+    // The system handing out a reserved port for "any" is skipped.
+    let calls = std::cell::Cell::new(0);
+    let reserved_first = |port: u16| {
+        calls.set(calls.get() + 1);
+        Some(if port != 0 { port } else if calls.get() == 1 { 11434 } else { 40001 })
+    };
+    assert_eq!(choose_port(0, &[11434], reserved_first), Some(40001));
+    // Only reserved answers: no port rather than the reserved one.
+    assert_eq!(choose_port(0, &[11434], |_| Some(11434)), None);
+}
+
+#[test]
+fn pick_local_port_keeps_off_ollamas_port() {
+    for _ in 0..4 {
+        let port = pick_local_port(crate::services::ollama_client::DEFAULT_OLLAMA_PORT).unwrap();
+        assert_ne!(port, crate::services::ollama_client::DEFAULT_OLLAMA_PORT);
+    }
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_forwards_local_port_reads_as_held_from_before_the_bind_until_it_ends() {
+    let reg = Mutex::new(Registry::new());
+    assert!(!reg.lock().unwrap().holds_local_port(8888));
+    // While ssh binds the port (the row is not pushed yet) it already counts.
+    struct Peek<'a>(&'a Mutex<Registry>, std::cell::Cell<bool>);
+    impl Mux for Peek<'_> {
+        fn alive(&self, _: &Path) -> bool {
+            true
+        }
+        fn run(&self, _: Vec<String>) -> Result<(), String> {
+            self.1.set(self.0.lock().unwrap().holds_local_port(8888));
+            Ok(())
+        }
+    }
+    let mux = Peek(&reg, std::cell::Cell::new(false));
+    let s = spec(None, None);
+    open_via(&reg, &mux, &request(&s, &socket("cm-abc"), "p1:t", "localhost", 8888), &fixed).unwrap();
+    assert!(mux.1.get(), "held while the master binds it");
+    assert!(reg.lock().unwrap().holds_local_port(8888));
+    assert!(reg.lock().unwrap().pending.is_empty());
+    close_all_via(&reg, &FakeMux::new());
+    assert!(!reg.lock().unwrap().holds_local_port(8888), "free again once the forward is gone");
+    // A failed open leaves nothing pending.
+    let failing = FakeMux::new();
+    *failing.answers.borrow_mut() = vec![Err("no".into()), Err("no".into())];
+    assert!(open_via(&reg, &failing, &request(&s, &socket("cm-abc"), "p1:t", "localhost", 9999), &fixed).is_err());
+    assert!(reg.lock().unwrap().pending.is_empty() && !reg.lock().unwrap().holds_local_port(9999));
+}
+
+#[test]
 fn bind_address_is_the_loopback_constant() {
     assert_eq!(BIND_ADDRESS, "127.0.0.1");
     let src = include_str!("../port_forward.rs");
@@ -229,6 +290,76 @@ fn stop_a_master_teardown_and_quit_each_cancel_what_they_own() {
     assert!(reg.lock().unwrap().rows().is_empty());
     let cancels = mux.ops().iter().filter(|o| *o == "cancel").count();
     assert_eq!(cancels, 3, "every forward was cancelled exactly once");
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_projects_teardown_leaves_the_forwards_another_project_uses_on_the_shared_master() {
+    let reg = Mutex::new(Registry::new());
+    let mux = FakeMux::new();
+    let s = spec(None, None);
+    let path = socket("cm-shared");
+    // A forwards 1111 and 2222; B (same machine, same master) joins 2222 and
+    // makes 3333; B's Ports list holds 4444.
+    open_via(&reg, &mux, &request_of("pA", &s, &path, "pA:tab", "localhost", 1111), &fixed).unwrap();
+    open_via(&reg, &mux, &request_of("pA", &s, &path, "pA:tab", "localhost", 2222), &fixed).unwrap();
+    open_via(&reg, &mux, &request_of("pB", &s, &path, "pB:tab", "localhost", 2222), &fixed).unwrap();
+    open_via(&reg, &mux, &request_of("pB", &s, &path, "pB:tab", "localhost", 3333), &fixed).unwrap();
+    open_via(&reg, &mux, &request_of("pB", &s, &path, "ports:pB:primary", "localhost", 4444), &fixed).unwrap();
+    assert_eq!(mux.ops(), vec!["forward"; 4], "the join ran no ssh");
+
+    // A is deactivated while B rides the same master.
+    close_for_connection_via(&reg, &mux, &path, "pA", "primary", true);
+    let mut left: Vec<(u16, String)> = reg.lock().unwrap().rows().into_iter().map(|r| (r.remote_port, r.project_id)).collect();
+    left.sort();
+    assert_eq!(
+        left,
+        vec![(2222, "pB".to_string()), (3333, "pB".to_string()), (4444, "pB".to_string())],
+        "only A's own forward went; the joined one is B's now"
+    );
+    assert_eq!(mux.ops(), vec!["forward", "forward", "forward", "forward", "cancel"]);
+    let cancelled = mux.runs.borrow().last().unwrap().join(" ");
+    assert!(cancelled.contains("127.0.0.1:1111:localhost:1111"), "{cancelled}");
+
+    // B was the last rider: the master goes with it and takes everything.
+    close_for_connection_via(&reg, &mux, &path, "pB", "primary", false);
+    assert!(reg.lock().unwrap().rows().is_empty());
+    assert_eq!(mux.ops().iter().filter(|o| *o == "cancel").count(), 4);
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_shared_master_teardown_touches_only_forwards_on_its_own_socket_and_host() {
+    let reg = Mutex::new(Registry::new());
+    let mux = FakeMux::new();
+    let s = spec(None, None);
+    let (shared, other) = (socket("cm-shared"), socket("cm-other"));
+    open_via(&reg, &mux, &request_of("pA", &s, &shared, "pA:tab", "localhost", 1111), &fixed).unwrap();
+    open_via(&reg, &mux, &request_of("pA", &s, &other, "pA:tab", "localhost", 2222), &fixed).unwrap();
+    let mut worker = request_of("pA", &s, &shared, "pA:wtab", "localhost", 3333);
+    worker.host_id = "worker";
+    open_via(&reg, &mux, &worker, &fixed).unwrap();
+    // Primary host of A leaves a master the worker host of A still rides.
+    close_for_connection_via(&reg, &mux, &shared, "pA", "primary", true);
+    let ports: Vec<u16> = reg.lock().unwrap().rows().into_iter().map(|r| r.remote_port).collect();
+    assert_eq!(ports, vec![2222, 3333], "the other socket's and the other host's forwards stay");
+    // Releasing a rider that owns nothing changes nothing.
+    close_for_connection_via(&reg, &mux, &shared, "pZ", "primary", true);
+    assert_eq!(reg.lock().unwrap().rows().len(), 2);
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_departure_with_no_other_rider_cancels_everything_on_the_master_as_before() {
+    let reg = Mutex::new(Registry::new());
+    let mux = FakeMux::new();
+    let s = spec(None, None);
+    let path = socket("cm-solo");
+    open_via(&reg, &mux, &request_of("pA", &s, &path, "pA:tab", "localhost", 1111), &fixed).unwrap();
+    open_via(&reg, &mux, &request_of("pA", &s, &path, "ports:pA:primary", "localhost", 2222), &fixed).unwrap();
+    close_for_connection_via(&reg, &mux, &path, "pA", "primary", false);
+    assert!(reg.lock().unwrap().rows().is_empty());
+    assert_eq!(mux.ops().iter().filter(|o| *o == "cancel").count(), 2);
 }
 
 #[cfg(not(windows))]

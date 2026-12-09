@@ -143,6 +143,15 @@ its own and installs nothing. Inside an agent tab's
 sandbox a CLI cannot update itself, so Cursor's own updater is switched off
 there: update it from Manage CLIs.
 
+**Default model and effort.** Each installed CLI's card in Manage CLIs has a
+**Default model and effort** fold: pick (or type) the model ID or alias and an
+effort level, then **Save defaults**; **Use CLI defaults** resets. It applies to
+new sessions in every project and the root console, including tabs opened from
+your phone; resumed conversations, a model you chose in the tab and local
+models keep their own. A CLI that picks its own model, or has no startup option
+for it, says so. (The Chat's model list has the same setting under **Default
+for new tabs**.)
+
 ## Prerequisite: Node.js for npm-based agents
 
 Claude, Codex, Antigravity, Mistral, Kiro, Cursor, OpenCode (Linux/macOS),
@@ -355,8 +364,8 @@ read as an option. The vendor's cloud needs a plan that includes it.
 ## Talk to an agent as a chat
 
 Claude, Codex, OpenCode, Antigravity, Copilot, Meta Muse Code and Cursor tabs can be
-used as a chat instead of the terminal — the same chat view the phone's Focus uses. Click **Chat** at the
-right end of the prompt row above the terminal:
+used as a chat instead of the terminal — the same chat view the phone's Focus uses. The prompt row above
+the terminal ends in a view strip: one **Chat ⇄ Terminal** switch, then **Data** and **Diffs**. Click **Chat**:
 your prompts show on the right, the agent's answers on the left as
 formatted text, and slash commands as thin rules (a picture from the inbox
 named in a command, such as `/design`, shows under its rule). Type into the box at the
@@ -375,7 +384,61 @@ open Claude tab, and new Claude tabs open the same way, while each other
 agent's tabs keep their own choice. Agents without a chat view keep their
 terminal: the chat is offered only for the CLIs above, whose screens and
 stores have been checked; Gemini and the other CLIs stay terminal-only, on
-the phone too.
+the phone too. On a remote project's host the chat is offered for Claude, Codex,
+Antigravity, Muse, Copilot and OpenCode (not Cursor). A local-model tab has a
+Chat when OpenCode or Claude Code drives it.
+
+**Chat top bar and answers.**
+- **Resume** (Claude, Codex, OpenCode, Copilot, Antigravity, Muse and Cursor
+  tabs on this computer) lists the folder's earlier chats of that CLI, newest
+  first, each by its first and last prompt, with a filter. Click one to read it
+  read-only in the Chat; **Resume** (Ctrl+Enter) puts the tab on it, once the
+  agent is not working. Typing `/resume` in the Chat's box opens the same list,
+  narrowed by the words after it.
+- **Schedule** opens the tab's scheduled prompts; a count shows how many are
+  enabled (see `scheduled-prompts`).
+- Right-click selected text in the chat for **Copy**, **Add to draft** or
+  **Quote in reply** (the text, quoted, in your box). Code blocks have a
+  **Copy** button. A chat answer's `$…$` math is typeset. File and web links
+  in answers look like links; a file opens in the **Data** view, a web link
+  shows its exact address and asks first.
+- Each of your prompts says where it was sent from (this desktop or a named
+  phone), and a finished turn ends in a **Finished · took …** line. A
+  slash command shows as a thin rule marked **Session** (it applies to the
+  prompts after it) or **Once**.
+- For a local-model OpenCode tab, the turn's reasoning, tool calls and the words
+  between them sit in one **work block** with time, calls, files edited and
+  failures; each call has a verb, its subject and expand and **Diff** buttons.
+- A prompt still queued behind a busy turn shows **Send now** (Claude sends
+  it into the turn with its own Ctrl+X Ctrl+S, so a running command moves to
+  the background; Codex takes it in at its next step; OpenCode stops the turn)
+  and **Cancel and edit** (takes it back into the box); ↑ in the empty box
+  does the latter too. Text you send while the agent asks a question waits
+  under the question and goes in once you answer it.
+- Subagents: while Claude or OpenCode subagents work, pills under the chat
+  (**Main**, each subagent, **+N**, **N done**) switch the Chat between the
+  main conversation and one subagent's. In a Claude subagent's view the box
+  messages that subagent. An OpenCode subagent has a **Stop** button, and
+  **Stop all** stops every one at work.
+- A permission dialog names what it waits on ("Waiting for approval to run
+  …", "to change …"). The free-text answer to a question takes pasted
+  pictures and files like the main box does.
+
+**The row above the box.** Chips show the model, permission mode, reasoning
+effort and, in a git worktree, its name. Click the model or effort chip to
+change it from a list the CLI prints itself (OpenCode and Codex lists have a
+search field); a pick changes this session, and the list's **Default for new
+tabs** part changes what new sessions of the CLI start on. **Status** and
+**Context** (Claude and Codex show /status, Claude /context) open the session's
+meters. A remaining-percent chip says how much context is left, and limit chips
+show the 5-hour, weekly and, for Claude, Fable weekly allowance with the time
+to the reset; click one to switch between percent and bar. Codex tabs show the
+account's 5-hour and weekly limits too.
+
+**What's next.** With a local model loaded for the **Suggestions** role (see
+`local-models`), the Chat's box (and the navigation prompt box) offers a dimmed
+one-line next prompt after each turn, labelled with its source ("Suggested by
+the local model …"); Tab or → takes it, like Claude's own suggestion.
 
 **Cache cold.** The provider keeps a conversation's prompt cache only for a
 while after each answer: Claude for 1 hour on a subscription (5 minutes on an
@@ -408,6 +471,22 @@ Web links the conversation names (the ones you can click in the chat, including
 ones you pasted) are listed under the files, with the address's host and path,
 who wrote it and when. Clicking one asks first, naming the exact address, and
 only opens your browser once you confirm; Tabtivity never loads the page itself.
+
+Data also lists **Shell commands** the conversation ran, grouped by program and
+by kind (files opened, searches, scripts and tools run, files changed, git,
+other), with a search box; pick one to read it whole, copy it, or open a file
+it named. A file no viewer shows (an STL or `.blend`, say) offers **Open with its
+app…** and **Show in folder**. The previous / next arrows above the viewer
+step through the list's files. Drag a file row or link onto a tab bar or pane
+to open it, or out of the window to copy it into another app. When you follow
+an agent's file link to a tab of its own, that tab has a **Back to <agent>**
+button; it returns to the agent and closes the file tab if the link opened it
+(Shift+click keeps it open).
+
+**Chat in the side panel.** With a view other than Chat showing, the switch
+beside the view strip puts the agent's conversation in the side panel
+(**Conversation in the side panel**; its **‹ Chat** button returns), so you can read
+the answer beside the diff, file or terminal. The setting is remembered.
 
 **Prompts** (beside Resume) lists the prompts you sent in the tab. At its
 bottom, **Export session…** saves the whole conversation (your prompts, the

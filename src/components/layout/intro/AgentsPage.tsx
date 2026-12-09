@@ -17,6 +17,8 @@ import type { TranslationKey } from "../../../lib/i18n";
 import { useProjectsStore } from "../../../stores/projects";
 import { openTabInRootConsole, useRootOverlayStore } from "../../../stores/rootOverlay";
 import { useAgentInstaller } from "../../../hooks/useAgentInstaller";
+import { installFenceRefusal } from "../../../lib/agents/agentFence";
+import { InstallError } from "../../common/InstallError";
 import { UntestedTag } from "../../common/UntestedTag";
 import { ErrorNote } from "../../common/ErrorNote";
 import { CheckIcon } from "../../common/icons/Icon";
@@ -329,7 +331,18 @@ export function AgentsPage({ onClose }: { onClose: () => void }) {
                     {agentLog}
                   </pre>
                 )}
-                {agentError && !running && (
+                {agentError && !running && installFenceRefusal(agentError) !== null && (
+                  // The sandbox cannot start: its reason and the terminal tab,
+                  // not Settings' plain terminal commands, which would run unfenced.
+                  <InstallError
+                    error={agentError}
+                    agentId={agent.id}
+                    label={agent.label}
+                    shellKind={agent.shell_kind}
+                    onOpened={onClose}
+                  />
+                )}
+                {agentError && !running && installFenceRefusal(agentError) === null && (
                   <>
                     <ErrorNote className="project-dialog-error" error={agentError} role="alert" />
                     {agent.install_cmd && (

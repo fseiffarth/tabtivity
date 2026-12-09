@@ -168,8 +168,9 @@ Muse (`muse_session/hook.rs`: `UserPromptSubmit` → working, `Stop` and, from
 (`copilot_session/turn.sh`, its own `.copilot/hooks` file: `userPromptSubmitted`
 and `postToolUse` → working, the dialog's `notification` → decision, `agentStop`
 and a failed model call's `errorOccurred` → done, `sessionEnd` → idle) and
-OpenCode (its session plugin: the prompt → working, `permission.asked` or a
-question → decision, V2's `session.execution.*` or V1's `session.idle` → done).
+OpenCode (its session plugin: the prompt or V2's `session.execution.started`
+→ working, `permission.asked` or a question → decision, V2's other
+`session.execution.*` or V1's `session.idle` → done).
 Antigravity and Muse have no approval event a probe could reach, so their
 approval wait is still read off the screen. Each counts only the session the
 tab is in and refuses a nested run of its CLI; the sections below say how.
@@ -300,11 +301,15 @@ prompt and starts fresh; a tab from before the plugin keeps `--continue`. The
 Reader reads the same record (`opencode_store`), else the folder's newest
 since the last fresh launch. Remote OpenCode tabs are as before.
 
-A local-model OpenCode tab (`local_agent`, 2.x `mini`) resumes the same way
+A local-model OpenCode tab (`local_agent`) resumes the same way
 against its local-model home's store and record: it mints the key in every
 scope, keeps its launch line (`localLaunch`) and restores on that line plus
 the resume flag (`tabKinds.resumeArgsOf`), because `--model ollama/<m>` picks
-both the provider and `mini`. A tab saved before it had a key mints one at
+the provider. OpenCode 2's full TUI takes no `--model`: at spawn
+`opencode_session::v2_launch_args` moves it into the inline config's `model`
+and starts the full TUI (since 2026-12-06; `mini` before, whose stopped
+footer and missing mode/`/model` the user ran into); only `--mini`, `--agent`
+and assistant chats still go through `mini`. A tab saved before it had a key mints one at
 restore and goes through `--continue` once. Assistant chats stay out of
 `resolve`: `assistant::launch_line` decides theirs.
 
@@ -320,8 +325,11 @@ rewritten. This port has fixture coverage but has not been checked live.
 The same plugin writes the tab's turn record, `live_sessions/<uid>.turn`
 (2026-11-16; probed offline on 2.2.7 and 2.3.0 with
 `scripts/verify-cli/opencode/hooks.py`, never live): `working` at each
-prompt, `decision` when a permission or a question is asked, `working` when
-it is answered, `done` when the run ends. V2 has no `session.idle`: a run
+prompt and at every run's `session.execution.started` — a run no prompt
+began, as when a subagent's report wakes the session (2.4.5; the tab read
+"finished" through the whole report run, 2026-12-06), `decision` when a
+permission or a question is asked, `working` when it is answered, `done`
+when the run ends. V2 has no `session.idle`: a run
 ends with `session.execution.succeeded`, `.failed` (a failed model call)
 or `.interrupted` (a rejected permission), and a question is a `form`;
 the plugin reads them from `ctx.event.subscribe()`. V1 gets the same words
@@ -607,6 +615,12 @@ saved, so a relaunch ranks which tabs come back running.
   tabs store does not import projects); once the launch's restore settles the
   host wakes those whose tmux session survived a crash
   (`local_tmux_app_sessions`), then the most recently used up to the cap.
+- **Auto-continue tabs** stop like any other when their continue needs no
+  screen: Claude's arms off its transcript, Codex's off its usage panel, and
+  the due continue wakes the tab (`AgentContinueHost`, hold `waking`). Every
+  other CLI's arms off a limit notice on screen, so its switch is a static
+  guard (`CONTINUES_OFF_SCREEN`); a Codex tab whose panel failed, one not read
+  yet, or a due one holds through the moment guard `continueNeedsScreen`.
 - **Not knowable cheaply, approximated**: a phone attached (a `tab_seen` /
   `tab_input` within 15 min blocks); a pending push/release card (not guarded:
   the request lives in the backend and the agent polls it); Codex/other

@@ -6,6 +6,7 @@ import { useT } from "../../lib/i18n";
 import { useAssistantViewStore } from "../../stores/assistantView";
 import {
   ensureAssistantScopeHydrated,
+  isAssistantScopeHydrated,
   replaceAssistantChat,
   startAssistantChat,
   switchAssistantModel,
@@ -36,8 +37,10 @@ interface Launch {
  *
  * **One chat.** On top, the panel's toolbar row (`.sp-toolbar`): the CLI it
  * runs and its model as dropdowns, Relaunch at its end; below, the chat — an attach-only view of its tab
- * (`AttachedAgentPane` with `readerAlways`: the Reader is always on here, and
- * the agent's own terminal one toggle away). The PTY belongs to the tab's pane
+ * (`AttachedAgentPane` with `readerAlways`: the Reader is always on here; the
+ * head's Terminal switch shows the CLI's own screen instead, to answer or fix
+ * what the chat cannot, and is the view's own, never the per-CLI Chat
+ * preference). The PTY belongs to the tab's pane
  * in `CenterPanel`; closing the panel or switching views ends nothing.
  *
  * Opening the view shows the last chat, started again if its CLI is not
@@ -50,10 +53,12 @@ interface Launch {
 export function AssistantView() {
   const t = useT();
   const handle = useAssistantOptions(true);
-  const { options } = handle;
+  const { options, fresh } = handle;
   const settings = useSettingsStore((s) => s.settings);
   const stored = settings?.assistant_settings;
-  const [hydrated, setHydrated] = useState(false);
+  // A scope restored earlier (the warm-up, an earlier open) draws on the first
+  // frame; the async check below settles a first open.
+  const [hydrated, setHydrated] = useState(isAssistantScopeHydrated);
   useEffect(() => {
     let alive = true;
     void ensureAssistantScopeHydrated().then((ok) => {
@@ -71,12 +76,15 @@ export function AssistantView() {
 
   // A launch asked for and not made yet: the default on a first open, or the
   // dropdown's pick. It waits here while its CLI is blocked (the card says
-  // why) and goes once the poll sees the block cleared.
+  // why) and goes once the poll sees the block cleared. Never on the cached
+  // options alone: a sign-out since would go unseen (`fresh`).
   const [want, setWant] = useState<Launch | null>(null);
   const [busy, setBusy] = useState(false);
   /** A model switch of the shown chat is under way (the chat stays shown). */
   const [switching, setSwitching] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** The head's Terminal switch: the CLI's own screen in place of the chat. */
+  const [terminal, setTerminal] = useState(false);
 
   const defaultLaunch = (): Launch | null => {
     if (!options) return null;
@@ -99,6 +107,8 @@ export function AssistantView() {
   const chatKey = chat?.key;
   useEffect(() => {
     if (chatKey) startAssistantChat(chatKey);
+    // A new chat opens on its Chat.
+    setTerminal(false);
   }, [chatKey]);
 
   const wantCli = want ? options?.clis.find((c) => c.id === want.cli) : undefined;
@@ -121,12 +131,12 @@ export function AssistantView() {
   };
 
   useEffect(() => {
-    if (!want || busy || !wantCli || wantBlock !== null || (wantCli.local && !want.model)) return;
+    if (!want || busy || !fresh || !wantCli || wantBlock !== null || (wantCli.local && !want.model)) return;
     setWant(null);
     void launch(want);
     // `launch` is a fresh closure each render; `want` is what triggers it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [want, busy, wantCli, wantBlock]);
+  }, [want, busy, fresh, wantCli, wantBlock]);
 
   const current: Launch | null = want
     ?? (chat?.assistant ? { cli: chat.assistant.cli, model: chat.assistant.model ?? null } : null)
@@ -205,7 +215,7 @@ export function AssistantView() {
       </div>
     );
   } else {
-    body = <ChatView chat={chat} handle={handle} />;
+    body = <ChatView chat={chat} handle={handle} terminal={terminal} />;
   }
 
   return (
@@ -241,6 +251,17 @@ export function AssistantView() {
           <UntestedTag id="assistant.view" />
           <button
             type="button"
+            className="settings-btn sm assistant-terminal"
+            title={t(terminal ? "terminal.reader.showReaderHint" : "assistant.terminalHint")}
+            aria-pressed={terminal}
+            disabled={!chat || busy || !!want}
+            onClick={() => setTerminal((on) => !on)}
+          >
+            {t(terminal ? "terminal.reader.showReader" : "terminal.reader.showTerminal")}
+          </button>
+          <UntestedTag id="assistant.terminal" />
+          <button
+            type="button"
             className="settings-btn sm assistant-relaunch"
             title={t("assistant.relaunchHint")}
             disabled={!chat || busy || switching || !!want}
@@ -256,7 +277,7 @@ export function AssistantView() {
 }
 
 /** One chat: the cards its CLI may need above, the attach-only view below. */
-function ChatView({ chat, handle }: { chat: TabEntry; handle: AssistantOptionsHandle }) {
+function ChatView({ chat, handle, terminal }: { chat: TabEntry; handle: AssistantOptionsHandle; terminal: boolean }) {
   const { options, refresh } = handle;
   const t = useT();
   const started = useOverlayAgentStore((s) => s.assistantStartedKeys.has(chat.key));
@@ -312,6 +333,7 @@ function ChatView({ chat, handle }: { chat: TabEntry; handle: AssistantOptionsHa
             tab={chat}
             focused={inside && !rootConsoleOpen}
             readerAlways
+            readerHidden={terminal}
           />
         )}
       </div>

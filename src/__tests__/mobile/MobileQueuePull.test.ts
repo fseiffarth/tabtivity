@@ -277,7 +277,11 @@ function fakeOpenCode(queue: string[], options: { full?: boolean; refuse?: boole
     }
     return state.panel
       ? ["› first", `  Pending prompts ${state.queue.length}                      esc`, "  Search", ...state.queue.map((line) => `  ${line}          steering`), "▀▀▀▀▀▀▀▀▀▀"]
-      : ["› first", "┃", `🯦 ${busy() ? "esc stop" : "Build"}${state.queue.length ? ` · ctrl+x q ${state.queue.length} pending` : ""} · Build · stub`];
+      // Stopped, the count opens the footer: `esc stop · ` goes and nothing
+      // takes its place (2.4.x, seen live 2026-12-06).
+      : ["› first", "┃", busy()
+        ? `🯦 esc stop${state.queue.length ? ` · ctrl+x q ${state.queue.length} pending` : ""} · Build · stub`
+        : `${state.queue.length ? `ctrl+x q ${state.queue.length} pending · ` : ""}Build · stub`];
   };
   const key = async (pressed: string) => {
     state.keys.push(pressed);
@@ -305,6 +309,11 @@ describe("queuePull on OpenCode", () => {
   it("reads the mini footer's count and the panel's rows", () => {
     expect(queuedHintShown(fakeOpenCode(["one"]).driver.rows(), "opencode")).toBe(true);
     expect(queuedHintShown(fakeOpenCode([]).driver.rows(), "opencode")).toBe(false);
+    const stopped = fakeOpenCode(["one"]);
+    stopped.state.escs = 2;
+    expect(queuedHintShown(stopped.driver.rows(), "opencode")).toBe(true);
+    // Mid-sentence, with no `· ` before it, the words are chat, not the count.
+    expect(queuedHintShown(["it said ctrl+x q 1 pending here"], "opencode")).toBe(false);
     expect(openCodePanelRows(fakeOpenCode([]).driver.rows())).toBeNull();
     expect(openCodePanelRows(["  Pending prompts 2   esc", "  Search", "  one two     steering", "  three     queue", "▀▀▀▀"])).toEqual(["one two", "three"]);
   });
@@ -409,14 +418,22 @@ describe("queueFamily", () => {
 
   describe("a stop Claude answers by handing the prompt back (2.1.318)", () => {
     /** Esc before the turn answered: the queue goes, the stopped prompt
-     * comes back into the box a moment later, unsent. */
+     * comes back into the box a moment later, unsent. "A moment" is one
+     * screen read, not a timer: a loaded CI runner can fire a timer past the
+     * poll's whole window. */
     function stopped(back: string, queue: string[] = []) {
       const fake = fakeClaude(queue);
       const key = fake.driver.key;
+      const rows = fake.driver.rows;
+      let handBackIn = 0;
+      fake.driver.rows = () => {
+        if (handBackIn > 0 && --handBackIn === 0) fake.state.box = back;
+        return rows();
+      };
       fake.driver.key = async (pressed: string) => {
         if (pressed === "\u001b") {
           fake.state.queue = [];
-          setTimeout(() => { fake.state.box = back; }, 5);
+          handBackIn = 2;
           return true;
         }
         return key(pressed);
@@ -483,14 +500,19 @@ function openCodeFullRows(box: string[], footer = OPENCODE_IDLE): string[] {
 /** OpenCode's box with the cursor at its end, as after a stop handed a prompt
  * back: Ctrl-E there stays, Ctrl-U empties the line, Backspace on an empty
  * line joins it onto the one above (else takes a character), Ctrl-A Ctrl-K
- * empties the line. A stop's Esc hands `back` over a moment later. */
+ * empties the line. A stop's Esc hands `back` over a moment later: on the
+ * second screen read, not on a timer a loaded CI runner can fire late. */
 function fakeOpenCodeFull(back: string) {
   const state = { lines: [] as string[], keys: [] as string[] };
-  const rows = () => openCodeFullRows(state.lines);
+  let handBackIn = 0;
+  const rows = () => {
+    if (handBackIn > 0 && --handBackIn === 0) state.lines = back.split("\n");
+    return openCodeFullRows(state.lines);
+  };
   const key = async (pressed: string) => {
     state.keys.push(pressed);
     if (pressed === "\u001b") {
-      setTimeout(() => { state.lines = back.split("\n"); }, 5);
+      handBackIn = 2;
       return true;
     }
     for (const char of pressed) {

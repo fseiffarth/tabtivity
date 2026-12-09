@@ -12,7 +12,7 @@ import { addMark, EMPTY_LAYER, markBox, markSent, tickBadgeSpot, type Layer } fr
 
 const store = vi.hoisted(() => ({
   loadLayer: vi.fn(),
-  saveLayer: vi.fn(async () => true),
+  saveLayer: vi.fn(async (..._args: unknown[]) => ({ status: "saved", stamp: 2 })),
   clearLayer: vi.fn(async () => true),
   moveLayer: vi.fn(async () => true),
 }));
@@ -154,7 +154,7 @@ describe("MarkupView · the agent's ticks", () => {
     const { rerender } = render(view("idle"));
     openAgent();
     showPicture();
-    const submit = screen.getByRole("button", { name: "Submit" }) as HTMLButtonElement;
+    const submit = screen.getByRole("button", { name: "Send to agent" }) as HTMLButtonElement;
     await waitFor(() => expect(submit.disabled).toBe(false));
     fireEvent.click(submit);
     await waitFor(() => expect(onSend).toHaveBeenCalledWith("Round 1"));
@@ -264,7 +264,7 @@ describe("MarkupView · the agent's ticks", () => {
     const { rerender } = render(view("idle"));
     openAgent();
     showPicture();
-    const submit = screen.getByRole("button", { name: "Submit" }) as HTMLButtonElement;
+    const submit = screen.getByRole("button", { name: "Send to agent" }) as HTMLButtonElement;
     await waitFor(() => expect(submit.disabled).toBe(false));
     fireEvent.click(submit);
     await waitFor(() => expect(onSend).toHaveBeenCalledWith("Round 1"));

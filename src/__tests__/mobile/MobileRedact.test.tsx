@@ -16,7 +16,7 @@ import { redactedCopy } from "../../../mobile-web/src/pdfFrame/redact";
 
 const store = vi.hoisted(() => ({
   loadLayer: vi.fn(),
-  saveLayer: vi.fn(async () => true),
+  saveLayer: vi.fn(async (..._args: unknown[]) => ({ status: "saved", stamp: 2 })),
   clearLayer: vi.fn(async () => true),
   moveLayer: vi.fn(async () => true),
 }));
@@ -86,6 +86,14 @@ describe("the blacked-out copy", () => {
     const [secret, open] = doc.getPages();
     const link = doc.context.register(doc.context.obj({ Type: "Annot", Subtype: "Link", Rect: [0, 0, 9, 9], Dest: [secret.ref, "Fit"] }));
     open.node.set(PDFName.of("Annots"), doc.context.obj([link]));
+    const out = await redactedCopy(await doc.save(), 2, new Set([1]), raster) as Uint8Array;
+    expect(await holds(out, "SECRETWORD")).toBe(false);
+    expect(await holds(out, "PUBLICWORD")).toBe(true);
+  });
+
+  it("drops a kept page's thumbnail, which can show the marked page", async () => {
+    const doc = await textPdf(["SECRETWORD", "PUBLICWORD"]);
+    doc.getPages()[1].node.set(PDFName.of("Thumb"), doc.context.register(doc.context.flateStream("thumb SECRETWORD")));
     const out = await redactedCopy(await doc.save(), 2, new Set([1]), raster) as Uint8Array;
     expect(await holds(out, "SECRETWORD")).toBe(false);
     expect(await holds(out, "PUBLICWORD")).toBe(true);

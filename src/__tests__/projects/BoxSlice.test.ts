@@ -96,6 +96,28 @@ describe("boxSlice", () => {
     expect(useBoxSliceStore.getState().sliceBoxId).toBe("b1");
   });
 
+  it("enterBox lands on the member last open in the box, not on the box's tab", async () => {
+    useBoxesStore.setState({ boxes: [{ ...box("b1"), member_ids: ["p1", "p2"] }] });
+    const s = useBoxSliceStore.getState();
+    s.setSlice("b1");
+    useBoxSliceStore.getState().noteScope("p2");
+    expect(useBoxSliceStore.getState().lastMemberByBox).toEqual({ b1: "p2" });
+    useBoxSliceStore.getState().setSlice(null);
+    useTabsStore.setState({ scope: "root" });
+    await useBoxSliceStore.getState().enterBox("b1");
+    expect(useBoxSliceStore.getState().sliceBoxId).toBe("b1");
+    expect(setActive).toHaveBeenCalledWith("p2");
+    expect(openBox).not.toHaveBeenCalled();
+  });
+
+  it("enterBox falls back to the first member, and to the box's tab without one", async () => {
+    useBoxesStore.setState({ boxes: [{ ...box("b1"), member_ids: ["gone", "p1"] }, box("b2")] });
+    await useBoxSliceStore.getState().enterBox("b1");
+    expect(setActive).toHaveBeenCalledWith("p1");
+    await useBoxSliceStore.getState().enterBox("b2");
+    expect(openBox).toHaveBeenCalledWith("b2");
+  });
+
   it("dropIfGone clears the slice of a dissolved box only", () => {
     useBoxSliceStore.getState().setSlice("b1");
     useBoxSliceStore.getState().dropIfGone(["b1", "b2"]);

@@ -34,7 +34,9 @@ export function useModalFocus(dialog: RefObject<HTMLElement | null>): void {
     // stays up and the field keeps the focus — moving it, or making the
     // field inert, would put the keyboard away under the reader's fingers.
     if (opener?.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return;
-    const outer = node.closest<HTMLElement>(".sheet-backdrop") ?? node;
+    // The lamp bloom's backdrop holds more than the dialog (the tab's name,
+    // its chat card): those stay live, the screen behind goes quiet.
+    const outer = node.closest<HTMLElement>(".sheet-backdrop, .ln-bloom-backdrop") ?? node;
     const quieted = [...(outer.parentElement?.children ?? [])].filter(
       (sibling): sibling is HTMLElement => sibling !== outer && sibling instanceof HTMLElement && !sibling.hasAttribute("inert"),
     );

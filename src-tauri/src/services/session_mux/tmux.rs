@@ -371,6 +371,17 @@ pub fn send_keys_argvs(name: &str, keys: &[Key]) -> Vec<Vec<String>> {
     calls
 }
 
+/// The one call that takes `name`'s pane out of copy mode (or any other pane
+/// mode) and leaves a pane in none alone: `if-shell -F` reads
+/// `#{pane_in_mode}` for that pane inside the server, so nothing runs between
+/// the check and the `cancel`. The target is built from a session name the
+/// app minted (letters, digits, `-`, `_`), so it needs no quoting inside the
+/// command string.
+pub fn leave_mode_argv(name: &str) -> Vec<String> {
+    let t = target(name);
+    ["if-shell", "-F", "-t", &t, "#{pane_in_mode}", &format!("send-keys -t {t} -X cancel")].map(String::from).to_vec()
+}
+
 /// `load-buffer` of the staged `file`, then `paste-buffer` into `name`: `-r`
 /// keeps newlines as newlines (the default turns each into a submit), `-d`
 /// drops the buffer, `-p` asks for the pane's bracketed paste.
@@ -557,13 +568,19 @@ impl SessionMux for TmuxMux {
     }
 
     fn send_keys(&self, name: &str, keys: &[Key]) -> Result<(), MuxError> {
-        for call in send_keys_argvs(name, keys) {
+        let calls = send_keys_argvs(name, keys);
+        if !calls.is_empty() {
+            // Best effort: a pane that is gone fails the keys below anyway.
+            let _ = self.leave_mode(name);
+        }
+        for call in calls {
             self.run(&call)?;
         }
         Ok(())
     }
 
     fn paste(&self, name: &str, text: &str, bracketed: bool) -> Result<(), MuxError> {
+        let _ = self.leave_mode(name);
         let file = self.paste_file();
         let staged = |e: std::io::Error| MuxError::Io(format!("stage submission: {e}"));
         if let Some(dir) = file.parent() {
@@ -574,6 +591,10 @@ impl SessionMux for TmuxMux {
         let pasted = self.run(&load).and_then(|()| self.run(&paste));
         let _ = std::fs::remove_file(&file);
         pasted
+    }
+
+    fn leave_mode(&self, name: &str) -> Result<(), MuxError> {
+        self.run(&leave_mode_argv(name))
     }
 
     fn env_text(&self, name: &str) -> Option<String> {
@@ -770,6 +791,60 @@ mod tests {
             vec![vec!["send-keys".to_string(), "-t".into(), t, "C-x".into(), "C-s".into()]]
         );
         assert!(send_keys_argvs(NAME, &[]).is_empty());
+    }
+
+    #[test]
+    fn leaving_a_mode_checks_the_pane_inside_the_server() {
+        let t = format!("={NAME}:");
+        assert_eq!(leave_mode_argv(NAME), ["if-shell", "-F", "-t", &t, "#{pane_in_mode}", &format!("send-keys -t {t} -X cancel")]);
+    }
+
+    /// A pane a mouse wheel left in copy mode (frozen, taking keys as copy-mode
+    /// commands): what the app types on the user's behalf leaves the mode
+    /// first and reaches the program; a pane in no mode is left alone.
+    #[cfg(unix)]
+    #[test]
+    fn keys_and_pastes_reach_the_program_through_copy_mode() {
+        if !tmux_local::tmux_available() {
+            crate::test_util::skip_or_fail("tmux", "tmux not installed");
+            return;
+        }
+        let socket = format!(concat!(crate::app_slug!(), "-test-copymode-{}"), std::process::id());
+        let dir = tempfile::tempdir().unwrap();
+        let mux = TmuxMux::isolated(socket.clone()).with_paste_file(dir.path().join("paste.txt"));
+        let tmux = |args: &[&str]| mux.command_with(args).output().expect("tmux runs");
+        let in_mode = || String::from_utf8_lossy(&tmux(&["display-message", "-p", "-t", &target(NAME), "#{pane_in_mode}"]).stdout).trim().to_string();
+        let seen = |text: &str| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while std::time::Instant::now() < deadline {
+                if mux.screen(NAME).is_ok_and(|screen| screen.contains(text)) {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            false
+        };
+        let created = tmux(&["new-session", "-d", "-s", NAME, "-x", "80", "-y", "20", "cat"]);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            assert!(created.status.success(), "{}", String::from_utf8_lossy(&created.stderr));
+            // No mode: nothing changes, and it is not an error.
+            mux.leave_mode(NAME).expect("no mode is fine");
+            assert_eq!(in_mode(), "0");
+            tmux(&["copy-mode", "-t", &target(NAME)]);
+            assert_eq!(in_mode(), "1");
+            mux.send_keys(NAME, &[Key::Literal("keyed-through".into()), Key::Named("Enter".into())]).expect("keys");
+            assert_eq!(in_mode(), "0");
+            assert!(seen("keyed-through"), "the keys reached the program");
+            tmux(&["copy-mode", "-t", &target(NAME)]);
+            assert_eq!(in_mode(), "1");
+            mux.paste(NAME, "pasted-through\n", false).expect("paste");
+            assert_eq!(in_mode(), "0");
+            assert!(seen("pasted-through"), "the paste reached the program");
+        }));
+        let _ = tmux(&["kill-server"]);
+        if let Err(panic) = result {
+            std::panic::resume_unwind(panic);
+        }
     }
 
     #[test]

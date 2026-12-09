@@ -12,8 +12,13 @@ const EDGE = 8;
 
 /** First element matching `selector` that has a box on screen, or null. The
  *  first match alone is not enough: a selector like `.tab-bar` hits every
- *  subwindow, and hidden panes (`display:none`) keep their DOM. */
-export function firstVisibleAnchor(selector: string, doc: Document = document): Element | null {
+ *  subwindow, and hidden panes (`display:none`) keep their DOM. With `within`,
+ *  only matches inside that element count. */
+export function firstVisibleAnchor(
+  selector: string,
+  doc: Document = document,
+  within: Element | null = null,
+): Element | null {
   let nodes: NodeListOf<Element>;
   try {
     nodes = doc.querySelectorAll(selector);
@@ -24,6 +29,7 @@ export function firstVisibleAnchor(selector: string, doc: Document = document): 
   const vw = win?.innerWidth ?? 0;
   const vh = win?.innerHeight ?? 0;
   for (const el of Array.from(nodes)) {
+    if (within && !within.contains(el)) continue;
     const r = el.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) continue;
     if (r.bottom <= 0 || r.right <= 0 || r.top >= vh || r.left >= vw) continue;
@@ -32,16 +38,44 @@ export function firstVisibleAnchor(selector: string, doc: Document = document): 
   return null;
 }
 
+/** The console window (`RootOverlay`: Root, Mail, Calendar, To-do, Agents,
+ *  Models) is a `.modal-backdrop` too, but it is a workspace, not a passing
+ *  dialog: hints may point inside it. */
+const CONSOLE_BACKDROP = "root-console-backdrop";
+
+/** Where a hint may point right now. `blocked`: a dialog covers everything.
+ *  `within`: only the console window is open, so only targets inside it are
+ *  in reach (and the bubble is raised above it). A backdrop kept in the DOM but
+ *  hidden (the console while an unsent mail waits) covers nothing. */
+export function hintLayer(doc: Document = document): { blocked: boolean; within: Element | null } {
+  const win = doc.defaultView;
+  const open = Array.from(doc.querySelectorAll(".modal-backdrop")).filter(
+    (el) => win?.getComputedStyle(el).display !== "none",
+  );
+  if (open.length === 0) return { blocked: false, within: null };
+  if (open.length === 1 && open[0].classList.contains(CONSOLE_BACKDROP)) {
+    return { blocked: false, within: open[0] };
+  }
+  return { blocked: true, within: null };
+}
+
 /** A dialog is open: the hint layer sits below `.modal-backdrop`, so a bubble
- *  would be painted behind it. */
+ *  would be painted behind it. The console window alone does not count. */
 export function modalOpen(doc: Document = document): boolean {
-  return doc.querySelector(".modal-backdrop") !== null;
+  return hintLayer(doc).blocked;
+}
+
+/** The element a hint's bubble points at: the first visible match in the layer
+ *  the user can reach, or null. */
+export function hintTarget(selector: string, doc: Document = document): Element | null {
+  const layer = hintLayer(doc);
+  return layer.blocked ? null : firstVisibleAnchor(selector, doc, layer.within);
 }
 
 /** True while the user can actually see the hint's target and nothing covers it
  *  with a dialog. */
 export function anchorOnScreen(selector: string, doc: Document = document): boolean {
-  return !modalOpen(doc) && firstVisibleAnchor(selector, doc) !== null;
+  return hintTarget(selector, doc) !== null;
 }
 
 export interface BubblePlacement {

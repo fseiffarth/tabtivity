@@ -147,6 +147,12 @@ struct SavedTab {
     /// so be one the phone can come back to (`terminal_service::local_launch_ok`).
     #[serde(default)]
     local_launch: Option<Value>,
+    /// The local runtime other than Ollama the tab runs on
+    /// (`TabEntry.localRuntime`), on every runtime tab — Mistral's too, which
+    /// has no `localLaunch`. Such a tab is listed only while that runtime is
+    /// saved ([`runtime_tab_eligible`]). Loose, so an odd shape never drops the file.
+    #[serde(default)]
+    local_runtime: Option<Value>,
     /// The tab's binding into `agent_tasks.json` — what its schedules are
     /// filed under. Read here so the sidecar can list them with no window.
     #[serde(default)]
@@ -181,6 +187,21 @@ struct SavedTab {
     auto_label: Option<Value>,
     #[serde(default)]
     task_name: Option<Value>,
+    /// When the agent tab was last used (`TabEntry.lastUsedAt`, epoch ms,
+    /// moved in 10-minute steps): what the phone's age bar is drawn from.
+    /// Loose, so an odd shape never drops the file ([`saved_last_used_at`]).
+    #[serde(default)]
+    last_used_at: Option<Value>,
+}
+
+/// A saved last-use mark the phone may be shown: a positive whole number of
+/// milliseconds, else nothing (the bar is then not drawn, never drawn as old).
+fn saved_last_used_at(tab: &SavedTab) -> Option<u64> {
+    let value = tab.last_used_at.as_ref()?;
+    value
+        .as_u64()
+        .or_else(|| value.as_f64().filter(|at| at.is_finite() && *at >= 1.0).map(|at| at as u64))
+        .filter(|at| *at > 0)
 }
 
 /// The name the phone shows for a tab: the name its first prompt gave an
@@ -263,6 +284,11 @@ pub struct PublicProject {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub cut_network: bool,
     pub live_sessions: usize,
+    /// The listed tabs whose session is not running (`available` false): open
+    /// on the desktop, ended or not yet started. Home shows it beside
+    /// `live_sessions` on a tap of the count. Absent at zero.
+    #[serde(skip_serializing_if = "is_zero_usize")]
+    pub inactive_sessions: usize,
     pub last_activity: Option<u64>,
     /// Root only: how many staged root-agent proposals wait for a decision.
     /// A count and nothing else — deciding them is the desktop's alone.
@@ -423,6 +449,12 @@ pub struct PublicTab {
     pub available: bool,
     pub viewer_busy: bool,
     pub last_activity: Option<u64>,
+    /// Desktop wall clock (ms) of when the agent tab was last used — shown,
+    /// typed into, a turn worked — as its saved layout records it
+    /// (`TabEntry.lastUsedAt`). The phone's tab card draws the desktop tab's
+    /// age bar from it. Absent for a shell tab and a tab with no mark.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_used_at: Option<u64>,
     /// The tab's user-set colour as a palette id, absent when it has none. The
     /// phone resolves the id to the same hex the desktop does, so a tab reads
     /// as one colour on both surfaces; an id this build does not know is
@@ -1038,6 +1070,9 @@ fn valid_opaque_control_domain(domain: &str) -> bool {
             | "subtask"
             | "worktree"
             | "alert"
+            // An earlier chat of one agent tab's folder (the phone's resume
+            // sheet): the tab's launch id and the CLI's chat id.
+            | "chat"
     )
 }
 
@@ -1252,6 +1287,25 @@ pub(super) fn resumable_builtins() -> Vec<&'static str> {
         .into_iter()
         .filter(|bin| crate::services::agent_registry::is_resumable_bin(bin))
         .collect()
+}
+
+/// Whether a tab on the local runtime `runtime` (other than Ollama) is one the
+/// phone can come back to: a local-model tab on a runtime `saved` still finds,
+/// with the launch line Tabtivity builds for that runtime (naming it itself),
+/// or — Mistral, which has no line — a resumable `vibe` tab. Never through
+/// the agent-tab rule alone: a `claude` tab with a session id is resumable,
+/// and its runtime gone it would come back on the cloud.
+fn runtime_tab_eligible(tab: &SavedTab, runtime: &str, saved: &dyn Fn(&str) -> bool) -> bool {
+    if tab.kind != "local_agent" || !saved(runtime) {
+        return false;
+    }
+    match &tab.local_launch {
+        Some(launch) => {
+            launch.get(crate::services::terminal_service::LOCAL_LAUNCH_RUNTIME_KEY).and_then(Value::as_str) == Some(runtime)
+                && crate::services::terminal_service::local_launch_ok(launch, &tab.cmd, saved)
+        }
+        None => tab.cmd == "vibe" && resumable(tab),
+    }
 }
 
 fn resumable(tab: &SavedTab) -> bool {
@@ -2119,6 +2173,7 @@ impl Catalog {
                     project.tabs.retain(|tab| tab.public.kind != "shell");
                     // The row's counts were the shells' too.
                     project.public.live_sessions = project.tabs.iter().filter(|t| t.public.available).count();
+                    project.public.inactive_sessions = project.tabs.len() - project.public.live_sessions;
                     project.public.last_activity = project.tabs.iter().filter_map(|t| t.public.last_activity).max();
                 }
             }
@@ -2166,6 +2221,7 @@ pub(super) fn fixture_scope(tab_id: &str, tmux_name: &str, devices: Option<Vec<S
         available: true,
         viewer_busy: false,
         last_activity: None,
+        last_used_at: None,
         color: None,
         sign_in: false,
         cloud: false,
@@ -2193,6 +2249,7 @@ pub(super) fn fixture_scope(tab_id: &str, tmux_name: &str, devices: Option<Vec<S
             local_models_only: false,
             cut_network: false,
             live_sessions: 1,
+            inactive_sessions: 0,
             last_activity: None,
             pending_reviews: None,
             git: None,
@@ -2370,12 +2427,19 @@ fn resolve_scope(
         } else {
             None
         };
-        let eligible_kind = (shells && tab.kind == "shell")
-            || (agent && (resumable(&tab) || tab.sign_in || tab.cloud))
-            || (local_agent
-                && tab.local_launch.as_ref().is_some_and(|launch| {
-                    crate::services::terminal_service::local_launch_ok(launch, &tab.cmd)
-                }));
+        let eligible_kind = match crate::services::terminal_service::record_runtime(tab.local_runtime.as_ref(), tab.local_launch.as_ref()) {
+            Ok(None) => {
+                (shells && tab.kind == "shell")
+                    || (agent && (resumable(&tab) || tab.sign_in || tab.cloud))
+                    || (local_agent
+                        && tab
+                            .local_launch
+                            .as_ref()
+                            .is_some_and(|launch| crate::services::terminal_service::local_launch_ok(launch, &tab.cmd, &|_| false)))
+            }
+            Ok(Some(runtime)) => runtime_tab_eligible(&tab, runtime, &|id| crate::services::local_runtime::saved_in(state_dir, id)),
+            Err(()) => false,
+        };
         // A remote project's tab is saved with the project's state-dir
         // `directory` as its cwd, though the agent runs in the mirror (the
         // window swaps it in at spawn): read it as the mirror, so it is below
@@ -2441,6 +2505,7 @@ fn resolve_scope(
             available,
             viewer_busy: false,
             last_activity: live_row.map(|r| r.activity),
+            last_used_at: if agent { saved_last_used_at(&tab) } else { None },
             color: tab
                 .color
                 .as_deref()
@@ -2509,6 +2574,7 @@ fn resolve_scope(
         local_models_only: source.privacy.local_models_only,
         cut_network: source.privacy.local_models_only && source.privacy.cut_network,
         live_sessions: tabs.iter().filter(|t| t.public.available).count(),
+        inactive_sessions: tabs.iter().filter(|t| !t.public.available).count(),
         last_activity,
         pending_reviews: (source.kind == ScopeKind::Root)
             .then(|| crate::services::root_mcp_review::pending_count(state_dir)),

@@ -1,6 +1,6 @@
 /**
- * Pure, dependency-free fuzzy matcher + ranker (Dev B), used by the Ctrl/Cmd+P
- * quick-open palette. Case-insensitive subsequence matching with a heuristic
+ * Pure, dependency-free fuzzy matcher + ranker (Dev B), used by the command
+ * palette's quick open (`#`). Case-insensitive subsequence matching with a heuristic
  * score that rewards consecutive runs, matches at separators / word /
  * camelCase boundaries, and matches near the basename — so an exact basename
  * hit ranks above a path-scattered one.

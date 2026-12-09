@@ -131,8 +131,10 @@ pub struct TranscriptEntry {
     /// `prompt` (the user's), `answer` (the agent's text), `agent` (a
     /// subagent it spawned; `text` is what it was sent to do),
     /// `interrupted` (the user cut the turn off; `text` is the CLI's own words)
-    /// or `thinking` (the model's reasoning, only in a read that asks for it:
-    /// a local-model OpenCode tab's desktop Chat, [`local_opencode_transcript`]).
+    /// `thinking` (the model's reasoning, only in a read that asks for it:
+    /// a local-model OpenCode tab's Chat, [`local_opencode_transcript`]) or
+    /// `step` (one tool call of such a read: `role` the tool, `text` what it
+    /// worked on, `running`/`error` its state).
     pub kind: String,
     pub text: String,
     /// The record's own timestamp, as written (RFC 3339), when it has one.
@@ -164,6 +166,9 @@ pub struct TranscriptEntry {
     /// "unknown", never "done".
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub finished: bool,
+    /// On a `step` entry: the tool call ended in an error.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub error: bool,
     /// On an `agent` entry: it runs in the background (Claude's async
     /// `Agent` launch), so it can be at work while the session's turn is over.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -209,6 +214,53 @@ pub struct TranscriptEntry {
     /// say what was chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setting: Option<String>,
+    /// On a `step` entry: what the call came to, where its store says
+    /// (`opencode_store::step_facts`). Its command line and detail are raw:
+    /// the phone's API masks them (`mobile_control::host::mask_steps`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<StepFacts>,
+}
+
+/// What one tool call came to (a `step` entry's [`step`](TranscriptEntry::step)):
+/// every field only where the CLI's record says it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StepFacts {
+    /// How long it ran, in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ms: Option<u64>,
+    /// The lines an edit or write added and removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed: Option<u64>,
+    /// How many hits a search found (matches, or files a glob listed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matches: Option<u64>,
+    /// A shell call's exit code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit: Option<i64>,
+    /// A to-do update: how many of how many are done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u64>,
+    /// A shell call's command line, one line, cut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// A few lines of what it gave back: a shell's output tail, a search's
+    /// first hits, or the error it ended in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// On the first step a read kept of a long run: how many earlier calls of
+    /// that run it left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dropped: Option<u64>,
+}
+
+impl StepFacts {
+    pub fn is_empty(&self) -> bool {
+        *self == StepFacts::default()
+    }
 }
 
 /// One question the agent asked, as answered.
@@ -324,8 +376,9 @@ pub struct AgentTranscript {
     pub waiting_tools: Vec<WaitingTool>,
     /// Every shell call the read covers, running or done, oldest first — the
     /// newest [`MAX_SHELLS_RUN`], within [`MAX_SHELLS_RUN_CHARS`] together.
-    /// The desktop Reader's Data tab lists them. Desktop Reader only: the
-    /// phone's API strips it, a command line does not cross to the browser.
+    /// The desktop Reader's Data tab lists them, the phone's chat its
+    /// Commands list: the phone's API masks each like `shells`
+    /// (`mobile_control::shell_mask`) and keeps a tighter bound.
     #[serde(default, rename = "shellsRun", skip_serializing_if = "Vec::is_empty")]
     pub shells_run: Vec<RunningShell>,
     /// The newest `/context` card Claude printed (its `local_command` stdout,
@@ -919,9 +972,33 @@ pub fn watch_targets(
         return Vec::new();
     }
     match conversation_file(cmd, project_id, launch_id, subagent) {
-        Some(file) => conversation_targets(cmd, &file, subagent.is_some()),
+        Some(file) => {
+            let mut targets = conversation_targets(cmd, &file, subagent.is_some());
+            if subagent.is_none() {
+                let mut dirs = vec![crate::services::agent_session::live_sessions_dir()];
+                dirs.extend(project_id.map(crate::services::agent_session::project_live_sessions_dir));
+                targets.extend(record_targets(&dirs, launch_id));
+            }
+            targets
+        }
         None => Vec::new(),
     }
+}
+
+/// The tab's live-session record in each of `dirs` that exists (the shared
+/// root, the project's slice): a resume — in the CLI's own picker, or the
+/// Resume menu's typed `/resume <id>` — moves the record onto another
+/// conversation's file without writing the one watched, so the move itself is
+/// what tells the Reader to read the tab's chat again.
+fn record_targets(dirs: &[PathBuf], uid: &str) -> Vec<crate::services::transcript_watch::Target> {
+    use crate::services::transcript_watch::{Rule, Target};
+    if !crate::services::agent_session::is_uuid_shaped(uid) {
+        return Vec::new();
+    }
+    dirs.iter()
+        .filter(|dir| dir.is_dir())
+        .map(|dir| Target { dir: dir.clone(), rule: Rule::Exact(uid.into()) })
+        .collect()
 }
 
 /// [`watch_targets`] for the tab launched as `cmd` working in `tab_dir`: the

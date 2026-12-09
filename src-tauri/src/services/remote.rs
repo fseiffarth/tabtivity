@@ -78,6 +78,38 @@ fn project_of_key(key: &str) -> &str {
     key.split('\u{1}').next().unwrap_or(key)
 }
 
+/// The host id embedded in a [`conn_key`] (everything after the separator).
+fn host_of_key(key: &str) -> &str {
+    key.split_once('\u{1}').map_or("", |(_, host)| host)
+}
+
+/// Whether any of the `remaining` pooled connections' control paths is `path`:
+/// another `(project, host)` still rides the master the departing one used.
+/// The master is keyed by SSH target (`cm-%C`), the pool by `(project, host)`.
+fn master_shared<'a>(remaining: impl IntoIterator<Item = Option<&'a std::path::Path>>, path: &std::path::Path) -> bool {
+    remaining.into_iter().flatten().any(|p| p == path)
+}
+
+/// A connection leaving the pool, for the port forwards on its master
+/// ([`crate::services::port_forward::close_for_connection`]).
+struct Leaving {
+    project: String,
+    host: String,
+    /// Another pooled connection still rides the same master.
+    shared: bool,
+}
+
+impl PooledRemote {
+    /// What `conn` (just removed under `key`) leaves behind on `pool`.
+    fn leaving(&self, key: &str, pool: &RemotePool) -> Leaving {
+        let shared = self
+            .control_path
+            .as_deref()
+            .is_some_and(|path| master_shared(pool.conns.values().map(|c| c.control_path.as_deref()), path));
+        Leaving { project: project_of_key(key).to_string(), host: host_of_key(key).to_string(), shared }
+    }
+}
+
 /// A resolved remote project: its [`RemoteSpec`] plus the owning project id.
 /// The explicit replacement for inferring remoteness from a mountpoint path.
 #[derive(Debug, Clone)]
@@ -610,7 +642,7 @@ pub async fn connect_host(
     // teardown's own socket check now sees the master we just opened at the same
     // path and so leaves the *new* socket alone.
     if let Some(prev) = replaced {
-        teardown_pooled(prev).await;
+        teardown_pooled(prev, None).await;
     }
     Ok(())
 }
@@ -622,20 +654,23 @@ pub async fn disconnect(pool: &RemotePoolState, project_id: &str) {
 
 /// Close and remove the pooled connection for a specific `(project, host)`.
 pub async fn disconnect_host(pool: &RemotePoolState, project_id: &str, host_id: &str) {
-    let removed = pool
-        .lock()
-        .await
-        .conns
-        .remove(&conn_key(project_id, host_id));
-    if let Some(conn) = removed {
-        teardown_pooled(conn).await;
+    let key = conn_key(project_id, host_id);
+    let removed = {
+        let mut guard = pool.lock().await;
+        guard.conns.remove(&key).map(|conn| {
+            let leaving = conn.leaving(&key, &guard);
+            (conn, leaving)
+        })
+    };
+    if let Some((conn, leaving)) = removed {
+        teardown_pooled(conn, Some(leaving)).await;
     }
 }
 
 /// Close and remove **every** pooled connection for `project_id` — its primary and
 /// all worker hosts. Used on project deactivation so no host outlives the view.
 pub async fn disconnect_project(pool: &RemotePoolState, project_id: &str) {
-    let removed: Vec<PooledRemote> = {
+    let removed: Vec<(PooledRemote, Option<Leaving>)> = {
         let mut guard = pool.lock().await;
         let keys: Vec<String> = guard
             .conns
@@ -643,12 +678,19 @@ pub async fn disconnect_project(pool: &RemotePoolState, project_id: &str) {
             .filter(|k| project_of_key(k) == project_id)
             .cloned()
             .collect();
-        keys.into_iter()
-            .filter_map(|k| guard.conns.remove(&k))
+        let gone: Vec<(String, PooledRemote)> =
+            keys.into_iter().filter_map(|k| guard.conns.remove(&k).map(|c| (k, c))).collect();
+        // Judged once all of the project's connections are out, so only another
+        // project's still-pooled connection counts as riding the master.
+        gone.into_iter()
+            .map(|(key, conn)| {
+                let leaving = conn.leaving(&key, &guard);
+                (conn, Some(leaving))
+            })
             .collect()
     };
-    for conn in removed {
-        teardown_pooled(conn).await;
+    for (conn, leaving) in removed {
+        teardown_pooled(conn, leaving).await;
     }
 }
 
@@ -659,8 +701,9 @@ pub async fn disconnect_all(pool: &RemotePoolState) {
         let mut guard = pool.lock().await;
         guard.conns.drain().map(|(_, c)| c).collect()
     };
+    // Nothing stays pooled: every master goes, so every forward on it does.
     for conn in conns {
-        teardown_pooled(conn).await;
+        teardown_pooled(conn, None).await;
     }
 }
 
@@ -808,7 +851,7 @@ pub async fn connected_targets(pool: &RemotePoolState) -> Vec<(String, String)> 
 /// after which every command that was supposed to ride one authenticated master
 /// opens its own login instead. On a host with a saved password that is silent; on
 /// a cluster login node it is a login per file read.
-async fn teardown_pooled(conn: PooledRemote) {
+async fn teardown_pooled(conn: PooledRemote, leaving: Option<Leaving>) {
     // `_dial` is dropped with the rest of the struct at the end of this function,
     // releasing the standing authorization — the same thing that happens when a
     // dead entry is reaped without ever reaching here.
@@ -827,8 +870,15 @@ async fn teardown_pooled(conn: PooledRemote) {
     }
     // The master's port forwards end with its connection (`ssh -O cancel` needs
     // the master, so before the client goes). Blocking: off the async worker.
+    // With `leaving` set and another pooled connection on the same master
+    // (`Leaving::shared`), only what this connection alone owned ends: a forward
+    // another project still uses on that machine stays.
     if let Some(path) = control_path.clone() {
-        let _ = tokio::task::spawn_blocking(move || crate::services::port_forward::close_for_master(&path)).await;
+        let _ = tokio::task::spawn_blocking(move || match leaving {
+            Some(l) => crate::services::port_forward::close_for_connection(&path, &l.project, &l.host, l.shared),
+            None => crate::services::port_forward::close_for_master(&path),
+        })
+        .await;
     }
     let _ = child.kill().await;
     // The socket is NOT this entry's to delete just because this entry is going
@@ -1021,6 +1071,18 @@ mod tests {
                 extra: HashMap::new(),
             },
         }
+    }
+
+    #[test]
+    fn a_master_is_shared_while_another_pooled_connection_rides_its_socket() {
+        let a = std::env::temp_dir().join("cm-a");
+        let b = std::env::temp_dir().join("cm-b");
+        assert!(master_shared([Some(b.as_path()), Some(a.as_path())], &a));
+        assert!(!master_shared([Some(b.as_path()), None], &a), "another socket, or none, does not count");
+        assert!(!master_shared(std::iter::empty(), &a), "nobody left");
+        let key = conn_key("p1", "h1");
+        assert_eq!((project_of_key(&key), host_of_key(&key)), ("p1", "h1"));
+        assert_eq!(host_of_key("no-separator"), "");
     }
 
     #[test]

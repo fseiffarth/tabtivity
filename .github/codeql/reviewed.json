@@ -8,22 +8,6 @@
     "reason": "MOBILE_FILES_SALT is a public HKDF domain label, not a password salt. files::token_key_with derives from the random host key and uses a fresh XChaCha20 nonce per token. The label must remain stable for existing tokens."
   },
   {
-    "path": "src-tauri/src/commands/assistant.rs",
-    "line": 430,
-    "source": "assert!(crate::services::agent_session::is_uuid_shaped(&chat.uid), \"{}\", chat.uid);",
-    "rule": "rust/cleartext-logging",
-    "sha256": "11a1a9641cf8a66f25f7cc25f55b5e15c7b4be84cb1acfc59a896d1b1dcb78a5",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Prints a freshly generated chat uid when the uuid-shape assertion fails; a uid is not a credential."
-  },
-  {
-    "path": "src-tauri/src/services/agent/agent_tasks.rs",
-    "line": 63,
-    "source": "if !path.exists() {",
-    "rule": "rust/path-injection",
-    "sha256": "856b4f505c43a9e34fff52f31764a2286dd1073f13857456ef02c40c5674a0db",
-    "reason": "read_at receives only the schedule file under the startup-selected state directory, through file_path or trusted scheduler paths. The environment override belongs to the process owner; phone input never selects this path."
-  },
-  {
     "path": "src-tauri/src/services/agent/codex_bind.rs",
     "line": 630,
     "source": "eprintln!(\"codex_bind: record session for {uid}: {e}\");",
@@ -38,54 +22,6 @@
     "rule": "rust/cleartext-logging",
     "sha256": "7e73efe7144a961df4a0395fa3c8d244ec98179c18d181d6fc66e76c950ff7df",
     "reason": "Logs the tab uid (the opaque tab id that names the live-session file) and an io error; no credential is logged."
-  },
-  {
-    "path": "src-tauri/src/services/api/api_meter.rs",
-    "line": 2074,
-    "source": "assert!((m.worst_case(MONTH) - expect).abs() < 1e-12, \"{}\", m.worst_case(MONTH));",
-    "rule": "rust/cleartext-logging",
-    "sha256": "70e7a29566d819604f6e4ac73c42e2a5605c504cd62fcdad4a44df340c9110cd",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Prints a computed cost estimate in dollars; no API key is involved."
-  },
-  {
-    "path": "src-tauri/src/services/api/api_meter.rs",
-    "line": 2088,
-    "source": "assert!((base - (input as f64 * 1.50 + GEMINI_MAX_OUTPUT as f64 * 9.0) / 1e6).abs() < 1e-12, \"{base}\");",
-    "rule": "rust/cleartext-logging",
-    "sha256": "70e7a29566d819604f6e4ac73c42e2a5605c504cd62fcdad4a44df340c9110cd",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Prints a computed cost estimate in dollars; no API key is involved."
-  },
-  {
-    "path": "src-tauri/src/services/api/api_meter.rs",
-    "line": 2094,
-    "source": "assert!((m.worst_case(MONTH) - expect).abs() < 1e-9, \"{}\", m.worst_case(MONTH));",
-    "rule": "rust/cleartext-logging",
-    "sha256": "70e7a29566d819604f6e4ac73c42e2a5605c504cd62fcdad4a44df340c9110cd",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Prints a computed cost estimate in dollars; no API key is involved."
-  },
-  {
-    "path": "src-tauri/src/services/api/api_meter.rs",
-    "line": 2157,
-    "source": "assert!((m.worst_case(MONTH) - expect).abs() < 1e-9, \"{}\", m.worst_case(MONTH));",
-    "rule": "rust/cleartext-logging",
-    "sha256": "70e7a29566d819604f6e4ac73c42e2a5605c504cd62fcdad4a44df340c9110cd",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Prints a computed cost estimate in dollars; no API key is involved."
-  },
-  {
-    "path": "src-tauri/src/services/api/api_meter.rs",
-    "line": 2162,
-    "source": "assert!((m.worst_case(MONTH) - expect).abs() < 1e-9, \"{}\", m.worst_case(MONTH));",
-    "rule": "rust/cleartext-logging",
-    "sha256": "70e7a29566d819604f6e4ac73c42e2a5605c504cd62fcdad4a44df340c9110cd",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Prints a computed cost estimate in dollars; no API key is involved."
-  },
-  {
-    "path": "src-tauri/src/services/api/api_meter.rs",
-    "line": 2174,
-    "source": "assert!((m.worst_case(MONTH) - expect).abs() < 1e-9, \"{}\", m.worst_case(MONTH));",
-    "rule": "rust/cleartext-logging",
-    "sha256": "70e7a29566d819604f6e4ac73c42e2a5605c504cd62fcdad4a44df340c9110cd",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Prints a computed cost estimate in dollars; no API key is involved."
   },
   {
     "path": "src-tauri/src/services/calendar/caldav/tests.rs",
@@ -110,14 +46,6 @@
     "rule": "rust/hard-coded-cryptographic-value",
     "sha256": "99feddd28687803c8ef8969e333cb3ce5daa1e67b6d528e6b4139f73d940b73c",
     "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Fixture password for caldav Credentials; it reaches no network."
-  },
-  {
-    "path": "src-tauri/src/services/home_io.rs",
-    "line": 936,
-    "source": "assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0, \"mkfifo {}\", path.display());",
-    "rule": "rust/cleartext-logging",
-    "sha256": "8254db5f8c3dee96f21af927c966ead40175d7a8d02e5b964f9fea5725e51a60",
-    "reason": "#[cfg(all(test, unix))] helper: the mkfifo assertion prints the temp path of the FIFO it plants; no credential is involved."
   },
   {
     "path": "src-tauri/src/services/mail/mail_authres.rs",
@@ -232,286 +160,6 @@
     "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Prints IMAP UID-set chunks (message numbers); a mail UID is not a credential."
   },
   {
-    "path": "src-tauri/src/services/mail/mail_store.rs",
-    "line": 2997,
-    "source": "return Ok(false);",
-    "rule": "rust/hard-coded-cryptographic-value",
-    "sha256": "b540edcd463fa8dab7302c8241690f942aec477975f7eee1dd993834fc72e3e2",
-    "reason": "The flagged constant is a bool or count the cleartext-store migration returns (Ok(false), Ok(0), changed = 0); no hard-coded value reaches a key: seal_text seals with the account's derived keys."
-  },
-  {
-    "path": "src-tauri/src/services/mail/mail_store.rs",
-    "line": 3010,
-    "source": "return Ok(false);",
-    "rule": "rust/hard-coded-cryptographic-value",
-    "sha256": "b540edcd463fa8dab7302c8241690f942aec477975f7eee1dd993834fc72e3e2",
-    "reason": "The flagged constant is a bool or count the cleartext-store migration returns (Ok(false), Ok(0), changed = 0); no hard-coded value reaches a key: seal_text seals with the account's derived keys."
-  },
-  {
-    "path": "src-tauri/src/services/mail/mail_store.rs",
-    "line": 3109,
-    "source": "return Ok(0);",
-    "rule": "rust/hard-coded-cryptographic-value",
-    "sha256": "b540edcd463fa8dab7302c8241690f942aec477975f7eee1dd993834fc72e3e2",
-    "reason": "The flagged constant is a bool or count the cleartext-store migration returns (Ok(false), Ok(0), changed = 0); no hard-coded value reaches a key: seal_text seals with the account's derived keys."
-  },
-  {
-    "path": "src-tauri/src/services/mail/mail_store.rs",
-    "line": 3155,
-    "source": "return Ok(0);",
-    "rule": "rust/hard-coded-cryptographic-value",
-    "sha256": "b540edcd463fa8dab7302c8241690f942aec477975f7eee1dd993834fc72e3e2",
-    "reason": "The flagged constant is a bool or count the cleartext-store migration returns (Ok(false), Ok(0), changed = 0); no hard-coded value reaches a key: seal_text seals with the account's derived keys."
-  },
-  {
-    "path": "src-tauri/src/services/mail/mail_store.rs",
-    "line": 3164,
-    "source": "let mut changed = 0usize;",
-    "rule": "rust/hard-coded-cryptographic-value",
-    "sha256": "b540edcd463fa8dab7302c8241690f942aec477975f7eee1dd993834fc72e3e2",
-    "reason": "The flagged constant is a bool or count the cleartext-store migration returns (Ok(false), Ok(0), changed = 0); no hard-coded value reaches a key: seal_text seals with the account's derived keys."
-  },
-  {
-    "path": "src-tauri/src/services/mobile_control/discovery.rs",
-    "line": 1053,
-    "source": "let Some(settings) = fs::read(state_dir.join(\"settings.json\"))",
-    "rule": "rust/path-injection",
-    "sha256": "6d8e961ac0ce8a9c402c4f0527c13a3bda5fbcea733f27793a137b45cfd8f5bc",
-    "reason": "state_dir comes from HostConfig at startup, not from HTTP input. assistant_open reads only the fixed settings.json leaf to check the assistant opt-in."
-  },
-  {
-    "path": "src-tauri/src/services/mobile_control/discovery.rs",
-    "line": 1092,
-    "source": "let Some(settings) = fs::read(state_dir.join(\"settings.json\"))",
-    "rule": "rust/path-injection",
-    "sha256": "6d8e961ac0ce8a9c402c4f0527c13a3bda5fbcea733f27793a137b45cfd8f5bc",
-    "reason": "state_dir comes from HostConfig at startup, not from HTTP input. assistant_devices reads only the fixed settings.json leaf for the assistant's per-phone list."
-  },
-  {
-    "path": "src-tauri/src/services/mobile_control/discovery.rs",
-    "line": 1345,
-    "source": "let projects: Vec<ProjectRecord> = match fs::read(state_dir.join(\"projects.json\")) {",
-    "rule": "rust/path-injection",
-    "sha256": "6d8e961ac0ce8a9c402c4f0527c13a3bda5fbcea733f27793a137b45cfd8f5bc",
-    "reason": "state_dir comes from HostConfig at startup, not from HTTP input. launch_place reads only the fixed projects.json registry, never a project-folder file."
-  },
-  {
-    "path": "src-tauri/src/services/mobile_control/discovery.rs",
-    "line": 1486,
-    "source": "fs::read(state_dir.join(\"settings.json\"))",
-    "rule": "rust/path-injection",
-    "sha256": "6d8e961ac0ce8a9c402c4f0527c13a3bda5fbcea733f27793a137b45cfd8f5bc",
-    "reason": "state_dir comes from HostConfig at startup, not from HTTP input: shells_open is called with state.config.state_dir (host.rs) or the headless state_dir. It reads only the fixed settings.json leaf for the shells switch."
-  },
-  {
-    "path": "src-tauri/src/services/mobile_control/discovery.rs",
-    "line": 1609,
-    "source": "fs::read(&path)",
-    "rule": "rust/path-injection",
-    "sha256": "6d8e961ac0ce8a9c402c4f0527c13a3bda5fbcea733f27793a137b45cfd8f5bc",
-    "reason": "state_dir comes from HostConfig at startup, not from HTTP input. read_session reads <state_dir>/sessions/<key>/terminals.json, where project_key maps every character outside [A-Za-z0-9_-] to '_' (and empty to 'x'), so no id can climb out of sessions/."
-  },
-  {
-    "path": "src-tauri/src/services/mobile_control/headless.rs",
-    "line": 372,
-    "source": "std::fs::read(state_dir.join(\"settings.json\"))",
-    "rule": "rust/path-injection",
-    "sha256": "f10d15171b4aee92b224127df3791d6cac4d8828e702d05dc6302953a6537a92",
-    "reason": "state_dir comes from HostConfig at startup, not from HTTP input. This reads only settings.json to filter installed agent choices."
-  },
-  {
-    "path": "src-tauri/src/services/mobile_control/headless.rs",
-    "line": 387,
-    "source": "std::fs::read(state_dir.join(\"settings.json\"))",
-    "rule": "rust/path-injection",
-    "sha256": "f10d15171b4aee92b224127df3791d6cac4d8828e702d05dc6302953a6537a92",
-    "reason": "state_dir comes from HostConfig at startup, not from HTTP input. This reads only settings.json for the default agent."
-  },
-  {
-    "path": "src-tauri/src/services/mobile_control/headless.rs",
-    "line": 1541,
-    "source": "std::fs::read_to_string(state_dir.join(\"mobile-control\").join(\"seen\").join(uid))",
-    "rule": "rust/path-injection",
-    "sha256": "f10d15171b4aee92b224127df3791d6cac4d8828e702d05dc6302953a6537a92",
-    "reason": "state_dir is startup configuration. uid is rejected unless nonempty and every character is ASCII alphanumeric or hyphen, so it cannot contain separators, dots, drive prefixes or traversal. It names a stamp under mobile-control/seen only."
-  },
-  {
-    "path": "src-tauri/src/services/mobile_control/web_client.rs",
-    "line": 1793,
-    "source": "let url = login_url_at(8742, token, now, \"n1\");",
-    "rule": "rust/hard-coded-cryptographic-value",
-    "sha256": "678ffb3adc17a7613eef3b2427385f3bd50c668ff22ffe68a66454ee583c974b",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. A fixed nonce in a login-link test; production nonces are random."
-  },
-  {
-    "path": "src-tauri/src/services/mobile_control/web_client.rs",
-    "line": 1802,
-    "source": "assert!(!sessions.redeem_link(token, exp, \"n2\", sig, now), \"a changed nonce breaks the signature\");",
-    "rule": "rust/hard-coded-cryptographic-value",
-    "sha256": "678ffb3adc17a7613eef3b2427385f3bd50c668ff22ffe68a66454ee583c974b",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. A changed fixed nonce proves the signature breaks; production nonces are random."
-  },
-  {
-    "path": "src-tauri/src/services/mobile_control/web_client.rs",
-    "line": 1806,
-    "source": "assert!(!sessions.redeem_link(token, far, \"n\", &login_signature(token, far, \"n\"), now), \"a link cannot be minted longer than the TTL\");",
-    "rule": "rust/hard-coded-cryptographic-value",
-    "sha256": "678ffb3adc17a7613eef3b2427385f3bd50c668ff22ffe68a66454ee583c974b",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. A fixed nonce in the over-TTL link test; production nonces are random."
-  },
-  {
-    "path": "src-tauri/src/services/mobile_control/web_client.rs",
-    "line": 1810,
-    "source": "let url2 = login_url_at(8742, token, now, \"n2\");",
-    "rule": "rust/hard-coded-cryptographic-value",
-    "sha256": "678ffb3adc17a7613eef3b2427385f3bd50c668ff22ffe68a66454ee583c974b",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. A fixed nonce in a login-link test; production nonces are random."
-  },
-  {
-    "path": "src-tauri/src/services/mobile_control/web_client.rs",
-    "line": 1812,
-    "source": "assert!(sessions.redeem_link(token, exp, \"n2\", sig2, now + 6));",
-    "rule": "rust/hard-coded-cryptographic-value",
-    "sha256": "678ffb3adc17a7613eef3b2427385f3bd50c668ff22ffe68a66454ee583c974b",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. A fixed nonce in a login-link test; production nonces are random."
-  },
-  {
-    "path": "src-tauri/src/services/openvpn/tests.rs",
-    "line": 383,
-    "source": "assert_eq!(write_userpass(&stem, \"alice\", \"pw\").unwrap(), auth);",
-    "rule": "rust/hard-coded-cryptographic-value",
-    "sha256": "46b498de930a1b7ef1a63041311dfed78a49ecd6376b10eb0968155d949cd958",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Fixture management password or auth-user-pass value, used against a local test listener or a temp file."
-  },
-  {
-    "path": "src-tauri/src/services/openvpn/tests.rs",
-    "line": 385,
-    "source": "let pass = write_askpass(&stem, \"secret\").unwrap();",
-    "rule": "rust/hard-coded-cryptographic-value",
-    "sha256": "46b498de930a1b7ef1a63041311dfed78a49ecd6376b10eb0968155d949cd958",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Fixture management password or auth-user-pass value, used against a local test listener or a temp file."
-  },
-  {
-    "path": "src-tauri/src/services/openvpn/tests.rs",
-    "line": 458,
-    "source": "assert!(management_send_sigterm(port, \"s3cret\"));",
-    "rule": "rust/hard-coded-cryptographic-value",
-    "sha256": "46b498de930a1b7ef1a63041311dfed78a49ecd6376b10eb0968155d949cd958",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Fixture management password or auth-user-pass value, used against a local test listener or a temp file."
-  },
-  {
-    "path": "src-tauri/src/services/openvpn/tests.rs",
-    "line": 482,
-    "source": "assert!(!management_send_sigterm(port, \"wrong\"));",
-    "rule": "rust/hard-coded-cryptographic-value",
-    "sha256": "46b498de930a1b7ef1a63041311dfed78a49ecd6376b10eb0968155d949cd958",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Fixture management password or auth-user-pass value, used against a local test listener or a temp file."
-  },
-  {
-    "path": "src-tauri/src/services/openvpn/tests.rs",
-    "line": 493,
-    "source": "assert!(!management_send_sigterm(port, \"whatever\"));",
-    "rule": "rust/hard-coded-cryptographic-value",
-    "sha256": "46b498de930a1b7ef1a63041311dfed78a49ecd6376b10eb0968155d949cd958",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Fixture management password or auth-user-pass value, used against a local test listener or a temp file."
-  },
-  {
-    "path": "src-tauri/src/services/remote/ssh_common.rs",
-    "line": 2341,
-    "source": "\"missing accept-new in {args:?}\"",
-    "rule": "rust/cleartext-logging",
-    "sha256": "517b610d2987f7bea96361a4801132b214e44805a81232643d9b3bbe3bae9551",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Prints the ssh argv built for a fixture host when the accept-new check fails; the password builders put no password in argv (it goes through askpass)."
-  },
-  {
-    "path": "src-tauri/src/services/remote/ssh_common.rs",
-    "line": 2400,
-    "source": "let ap = make_askpass(\"hunter2\", &vetted_args()).unwrap();",
-    "rule": "rust/hard-coded-cryptographic-value",
-    "sha256": "517b610d2987f7bea96361a4801132b214e44805a81232643d9b3bbe3bae9551",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Fixture secret fed to make_askpass/make_askpass_for to test the askpass helper; never a real credential."
-  },
-  {
-    "path": "src-tauri/src/services/remote/ssh_common.rs",
-    "line": 2505,
-    "source": "let ap = make_askpass(\"hunter2\", &vetted_args()).unwrap();",
-    "rule": "rust/hard-coded-cryptographic-value",
-    "sha256": "517b610d2987f7bea96361a4801132b214e44805a81232643d9b3bbe3bae9551",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Fixture secret fed to make_askpass/make_askpass_for to test the askpass helper; never a real credential."
-  },
-  {
-    "path": "src-tauri/src/services/remote/ssh_common.rs",
-    "line": 2647,
-    "source": "let ap = make_askpass_for(SecretKind::KeyPassphrase, \"hunter2\", &args).unwrap();",
-    "rule": "rust/hard-coded-cryptographic-value",
-    "sha256": "517b610d2987f7bea96361a4801132b214e44805a81232643d9b3bbe3bae9551",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Fixture secret fed to make_askpass/make_askpass_for to test the askpass helper; never a real credential."
-  },
-  {
-    "path": "src-tauri/src/services/remote/ssh_common.rs",
-    "line": 2674,
-    "source": "let ap = make_askpass_for(SecretKind::KeyPassphrase, \"hunter2\", &args).unwrap();",
-    "rule": "rust/hard-coded-cryptographic-value",
-    "sha256": "517b610d2987f7bea96361a4801132b214e44805a81232643d9b3bbe3bae9551",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Fixture secret fed to make_askpass/make_askpass_for to test the askpass helper; never a real credential."
-  },
-  {
-    "path": "src-tauri/src/services/remote/ssh_common.rs",
-    "line": 2848,
-    "source": "match make_askpass(\"hunter2\", &args) {",
-    "rule": "rust/hard-coded-cryptographic-value",
-    "sha256": "517b610d2987f7bea96361a4801132b214e44805a81232643d9b3bbe3bae9551",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Fixture secret fed to make_askpass/make_askpass_for to test the askpass helper; never a real credential."
-  },
-  {
-    "path": "src-tauri/src/services/remote/ssh_common.rs",
-    "line": 2855,
-    "source": "assert!(make_askpass(\"hunter2\", &key_args).is_err());",
-    "rule": "rust/hard-coded-cryptographic-value",
-    "sha256": "517b610d2987f7bea96361a4801132b214e44805a81232643d9b3bbe3bae9551",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Fixture secret fed to make_askpass/make_askpass_for to test the askpass helper; never a real credential."
-  },
-  {
-    "path": "src-tauri/src/services/remote/ssh_common.rs",
-    "line": 2858,
-    "source": "assert!(make_askpass(\"hunter2\", &vetted_args()).is_ok());",
-    "rule": "rust/hard-coded-cryptographic-value",
-    "sha256": "517b610d2987f7bea96361a4801132b214e44805a81232643d9b3bbe3bae9551",
-    "reason": "Test-only code: a fixture literal or an assertion message inside #[cfg(test)], never compiled into a shipped build. Fixture secret fed to make_askpass/make_askpass_for to test the askpass helper; never a real credential."
-  },
-  {
-    "path": "src-tauri/src/services/root_mcp/root_mcp_review.rs",
-    "line": 102,
-    "source": "if !path.exists() {",
-    "rule": "rust/path-injection",
-    "sha256": "9cee1c529611653a05cc1dc8af0680b177af504d2ce3f85d87f4dcebd1cb3849",
-    "reason": "load receives the startup-selected state directory (storage::state_dir) joined with the fixed root_mcp/proposals.json leaf; no agent- or phone-supplied part."
-  },
-  {
-    "path": "src-tauri/src/services/root_mcp/root_mcp_review.rs",
-    "line": 105,
-    "source": "if std::fs::metadata(&path).map_err(|e| e.to_string())?.len() > security::MAX_LOG_BYTES as u64 {",
-    "rule": "rust/path-injection",
-    "sha256": "9cee1c529611653a05cc1dc8af0680b177af504d2ce3f85d87f4dcebd1cb3849",
-    "reason": "load receives the startup-selected state directory (storage::state_dir) joined with the fixed root_mcp/proposals.json leaf; no agent- or phone-supplied part."
-  },
-  {
-    "path": "src-tauri/src/services/terminal_service.rs",
-    "line": 690,
-    "source": "eprintln!(\"terminal_service: persisted tab '{}' set {keys} in its env — dropped\", tab.label);",
-    "rule": "rust/cleartext-logging",
-    "sha256": "b9bee63cf22a6e65f3207756b21b2e13871428c045760fb121e613e333e88dbf",
-    "reason": "Logs the tab label and the names of the denied env keys it dropped, never their values. The finding's \"uid\" source is the tab id, not a credential."
-  },
-  {
-    "path": "src-tauri/src/services/tmux_local.rs",
-    "line": 826,
-    "source": "eprintln!(\"tmux_local: could not write launcher for '{session}': {e}\");",
-    "rule": "rust/cleartext-logging",
-    "sha256": "5c19676068b1e14c853de9fa283dbf0d8d879e2c157d0eaec5e111bb7764ae3c",
-    "reason": "Logs the tmux session name and an io::Error from writing the launcher script. The session name is a tab-derived identifier, not a credential; the script (which may hold env values) is never logged."
-  },
-  {
     "path": "src/__tests__/helpers/pdfFixture.ts",
     "line": 69,
     "source": "for (const p of parts) h.update(p);",
@@ -536,14 +184,6 @@
     "reason": "state_dir comes from HostConfig at startup, not from HTTP input: all four sync_open callers pass state.config.state_dir. This reads only the fixed settings.json leaf for the project_sync switch."
   },
   {
-    "path": "src-tauri/src/storage.rs",
-    "line": 14,
-    "source": "let content = fs::read_to_string(path)?;",
-    "rule": "rust/path-injection",
-    "sha256": "32aaaf6b4a31ec25f3033f34829ad5b0bc0820462010c535cc7aec3df6e6c4bb",
-    "reason": "Generic sink: read_json opens the path its caller built. Every non-test caller was audited: a fixed file under the startup state dir; sessions/<project_key(id)>/ (project_key allows only [A-Za-z0-9_-]); an archive folder after validate_project_id; remote-projects/<id>/ through remote_project_dir_in, which keeps an id to one path component; a projects.json record's local_file; or a listing inside the state dir. CodeQL's flow source was not visible for this review, so a new caller needs its own check."
-  },
-  {
     "path": "src/__tests__/terminal/ChatLinks.test.ts",
     "line": 18,
     "source": "const [link] = chatLinksOf([answer(\"[x](https://www.example.com/a/b?q=1#frag)\")]);",
@@ -558,5 +198,485 @@
     "rule": "rust/unsafe-deserialization",
     "sha256": "d3f7f2ddb1a128ba665f115240392e8248ae85a13a266c851761f0bf381ee09a",
     "reason": "The phone API's single body parse (every mobile_control/host.rs route calls it). serde_json builds only the concrete type the caller names: no type tag in the input selects a type and no code runs during the parse, so there is nothing to reach beyond a typed struct (most with deny_unknown_fields) or a serde_json::Value whose fields the route checks. Bodies are capped by the router's body limit; every route authenticates before parsing."
+  },
+  {
+    "path": "src-tauri/src/services/api/api_proxy.rs",
+    "line": 1855,
+    "source": "\"[api-proxy] {}\",",
+    "rule": "rust/cleartext-logging",
+    "sha256": "ac876ee9800517825c200ab77ca9a598a92e586aa0410e0a6b836fc41dacb75a",
+    "reason": "Logs the refusal text for a loopback listener owned by another Unix user: a numeric uid and the upstream's host, neither a credential."
+  },
+  {
+    "path": "src-tauri/src/services/local_runtime/tests.rs",
+    "line": 489,
+    "source": "assert!(!err.to_ascii_lowercase().contains(\"ollama\"), \"a runtime's refusal names no Ollama setting: {err}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "84786d6148a4b806a32b4b1921bf11c45f10f5c92b8e89413d4deadd75ede953",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints the runtime's refusal or error text when the assertion fails; the 'uid' CodeQL follows is a test listener's owner uid, not a credential."
+  },
+  {
+    "path": "src-tauri/src/services/local_runtime/tests.rs",
+    "line": 488,
+    "source": "assert!(err.starts_with(LISTENER_REFUSED) && err.contains(&addr), \"{err}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "0f5c1d6fb9298cc77d31b692a20cfb46f449fd2e6d138e2180471193f3afd7c9",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints the runtime's refusal or error text when the assertion fails; the 'uid' CodeQL follows is a test listener's owner uid, not a credential."
+  },
+  {
+    "path": "src-tauri/src/services/loopback_owner.rs",
+    "line": 845,
+    "source": "assert!(!text.to_ascii_lowercase().contains(\"ollama\"), \"{text}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "64dc7193946e5807a01a56535094f77cc1f51a984e19c430d82522d51f9fad1e",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints the refusal wording for a fixture address; the uid in it is a fixture Unix uid (1002), not a credential."
+  },
+  {
+    "path": "src-tauri/src/services/loopback_owner.rs",
+    "line": 844,
+    "source": "assert!(text.contains(\"127.0.0.1:1234\"), \"{text}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "0326f74a48a9e0d15a4178645e44b48e758c3a793005c49f0cf01988d04c9c54",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints the refusal wording for a fixture address; the uid in it is a fixture Unix uid (1002), not a credential."
+  },
+  {
+    "path": "src-tauri/src/services/local_runtime/native_tests.rs",
+    "line": 810,
+    "source": "assert!(err.starts_with(PULL_FAILED) && !err.contains(\"disk full\"), \"{err}: the server's own text is not repeated\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "dd2b3cb63f1f40c31b51b35b56894d17a892fca8acaae8cc6e81677ca87e5e43",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints the runtime's refusal or error text when the assertion fails; the 'uid' CodeQL follows is a test listener's owner uid, not a credential."
+  },
+  {
+    "path": "src-tauri/src/services/local_runtime/native_tests.rs",
+    "line": 803,
+    "source": "assert!(err.starts_with(NOT_SETTLED), \"{err}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "ed22b8c097d744976eb286dae0fc0462de91abfb2b0823aac48401840a5b07f9",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints the runtime's refusal or error text when the assertion fails; the 'uid' CodeQL follows is a test listener's owner uid, not a credential."
+  },
+  {
+    "path": "src-tauri/src/services/local_runtime/launch/tests.rs",
+    "line": 726,
+    "source": "assert!(err.starts_with(super::super::LISTENER_REFUSED), \"{err}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "e7b4097ff1ec5d3a1947aa11244fcd4e3bc131015a39c627a366aa6f43f82a65",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints the runtime's refusal or error text when the assertion fails; the 'uid' CodeQL follows is a test listener's owner uid, not a credential."
+  },
+  {
+    "path": "src-tauri/src/services/root_mcp/tests.rs",
+    "line": 81,
+    "source": "assert!(lanes(\"ollama\", args, true).is_empty(), \"{args:?}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "25d9a8aa1aa9070e6c1622741904f2b76938c2044df2916ffa895aa554acca54",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints the MCP lane argv for a fixture tab; the uuid CodeQL follows is a test tab id, not a credential."
+  },
+  {
+    "path": "src/components/projects/projectDialogMemory.ts",
+    "line": 58,
+    "source": "localStorage.setItem(keyOf(kind), JSON.stringify(memory));",
+    "rule": "js/clear-text-storage-of-sensitive-data",
+    "sha256": "3dda4a42aa13a2e501fb0242766ea8a897b47e23563f26f40c7dd40b9c312a1c",
+    "reason": "Remembers the New/Import project dialog's last choices (projects folder, git type, publish provider, tier, name, description) in this browser's localStorage, a convenience the user can clear; no credential or token is among them."
+  },
+  {
+    "path": "src-gateway/src/server.rs",
+    "line": 897,
+    "source": "let Ok(RenewBody { user }) = serde_json::from_slice::<RenewBody>(&body) else {",
+    "rule": "rust/unsafe-deserialization",
+    "sha256": "14bb778dbbeb900977c4774945cf01b85dfe05257d9048770c7e4a802ada9bda",
+    "reason": "serde_json parses the request body into the concrete type named here (or a Value whose fields the handler checks): no type tag in the input selects a type and no code runs during the parse. Bodies are capped at MAX_OWN_BODY (64 KiB); the deep-nesting stack overflow (RUSTSEC-2026-0650) is fixed by serde_json 1.0.157."
+  },
+  {
+    "path": "src-gateway/src/server.rs",
+    "line": 873,
+    "source": "let Ok(BudgetBody { user, tokens }) = serde_json::from_slice::<BudgetBody>(&body) else {",
+    "rule": "rust/unsafe-deserialization",
+    "sha256": "14bb778dbbeb900977c4774945cf01b85dfe05257d9048770c7e4a802ada9bda",
+    "reason": "serde_json parses the request body into the concrete type named here (or a Value whose fields the handler checks): no type tag in the input selects a type and no code runs during the parse. Bodies are capped at MAX_OWN_BODY (64 KiB); the deep-nesting stack overflow (RUSTSEC-2026-0650) is fixed by serde_json 1.0.157."
+  },
+  {
+    "path": "src-gateway/src/server.rs",
+    "line": 850,
+    "source": "let Ok(DeliveryBody { broker }) = serde_json::from_slice::<DeliveryBody>(&body) else {",
+    "rule": "rust/unsafe-deserialization",
+    "sha256": "14bb778dbbeb900977c4774945cf01b85dfe05257d9048770c7e4a802ada9bda",
+    "reason": "serde_json parses the request body into the concrete type named here (or a Value whose fields the handler checks): no type tag in the input selects a type and no code runs during the parse. Bodies are capped at MAX_OWN_BODY (64 KiB); the deep-nesting stack overflow (RUSTSEC-2026-0650) is fixed by serde_json 1.0.157."
+  },
+  {
+    "path": "src-gateway/src/server.rs",
+    "line": 754,
+    "source": "let Ok(UsersBody { users }) = serde_json::from_slice::<UsersBody>(&body) else {",
+    "rule": "rust/unsafe-deserialization",
+    "sha256": "14bb778dbbeb900977c4774945cf01b85dfe05257d9048770c7e4a802ada9bda",
+    "reason": "serde_json parses the request body into the concrete type named here (or a Value whose fields the handler checks): no type tag in the input selects a type and no code runs during the parse. Bodies are capped at MAX_OWN_BODY (64 KiB); the deep-nesting stack overflow (RUSTSEC-2026-0650) is fixed by serde_json 1.0.157."
+  },
+  {
+    "path": "src-gateway/src/server.rs",
+    "line": 694,
+    "source": "let Ok(KeyBody { key }) = serde_json::from_slice::<KeyBody>(&body) else {",
+    "rule": "rust/unsafe-deserialization",
+    "sha256": "14bb778dbbeb900977c4774945cf01b85dfe05257d9048770c7e4a802ada9bda",
+    "reason": "serde_json parses the request body into the concrete type named here (or a Value whose fields the handler checks): no type tag in the input selects a type and no code runs during the parse. Bodies are capped at MAX_OWN_BODY (64 KiB); the deep-nesting stack overflow (RUSTSEC-2026-0650) is fixed by serde_json 1.0.157."
+  },
+  {
+    "path": "src-gateway/src/server.rs",
+    "line": 627,
+    "source": "let Ok(policy) = serde_json::from_slice::<Policy>(&body) else {",
+    "rule": "rust/unsafe-deserialization",
+    "sha256": "14bb778dbbeb900977c4774945cf01b85dfe05257d9048770c7e4a802ada9bda",
+    "reason": "serde_json parses the request body into the concrete type named here (or a Value whose fields the handler checks): no type tag in the input selects a type and no code runs during the parse. Bodies are capped at MAX_OWN_BODY (64 KiB); the deep-nesting stack overflow (RUSTSEC-2026-0650) is fixed by serde_json 1.0.157."
+  },
+  {
+    "path": "src-gateway/src/server.rs",
+    "line": 455,
+    "source": "let Ok(OidcStartBody { public_key, device_name }) = serde_json::from_slice::<OidcStartBody>(&body) else {",
+    "rule": "rust/unsafe-deserialization",
+    "sha256": "14bb778dbbeb900977c4774945cf01b85dfe05257d9048770c7e4a802ada9bda",
+    "reason": "serde_json parses the request body into the concrete type named here (or a Value whose fields the handler checks): no type tag in the input selects a type and no code runs during the parse. Bodies are capped at MAX_OWN_BODY (64 KiB); the deep-nesting stack overflow (RUSTSEC-2026-0650) is fixed by serde_json 1.0.157."
+  },
+  {
+    "path": "src-gateway/src/server.rs",
+    "line": 322,
+    "source": "let Ok(Value::Object(mut fields)) = serde_json::from_slice::<Value>(&body) else {",
+    "rule": "rust/unsafe-deserialization",
+    "sha256": "14bb778dbbeb900977c4774945cf01b85dfe05257d9048770c7e4a802ada9bda",
+    "reason": "serde_json parses the request body into the concrete type named here (or a Value whose fields the handler checks): no type tag in the input selects a type and no code runs during the parse. Bodies are capped at MAX_OWN_BODY (64 KiB); the deep-nesting stack overflow (RUSTSEC-2026-0650) is fixed by serde_json 1.0.157."
+  },
+  {
+    "path": "src-gateway/src/server.rs",
+    "line": 379,
+    "source": "let device = serde_json::from_slice::<Value>(body).ok().and_then(|v| v.get(\"device_id\").and_then(Value::as_str).map(str::to_string));",
+    "rule": "rust/unsafe-deserialization",
+    "sha256": "14bb778dbbeb900977c4774945cf01b85dfe05257d9048770c7e4a802ada9bda",
+    "reason": "serde_json parses the request body into the concrete type named here (or a Value whose fields the handler checks): no type tag in the input selects a type and no code runs during the parse. Bodies are capped at MAX_OWN_BODY (64 KiB); the deep-nesting stack overflow (RUSTSEC-2026-0650) is fixed by serde_json 1.0.157."
+  },
+  {
+    "path": "src-tauri/src/services/remote/ssh_common.rs",
+    "line": 2662,
+    "source": "assert!(has(\"BatchMode=no\"), \"{args:?}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "035d5495d2087ae06372b03c2fc295f17241d167bd96ff916344efefc7c8c649",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints the ssh argv built for a fixture host; the password builders put no password in argv (it goes through askpass)."
+  },
+  {
+    "path": "src-tauri/src/services/remote/ssh_common.rs",
+    "line": 2659,
+    "source": "assert!(has(\"StrictHostKeyChecking=accept-new\"), \"{args:?}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "eeb9a3be936eade8fd28e0bb84a38aa0543830bce774ab692c100e94ae768850",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints the ssh argv built for a fixture host; the password builders put no password in argv (it goes through askpass)."
+  },
+  {
+    "path": "src-tauri/src/services/remote/ssh_common.rs",
+    "line": 2658,
+    "source": "assert!(has(\"KbdInteractiveAuthentication=no\"), \"{args:?}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "c25e1d246da7eccbefe7e3e11ecae1bd6608492ce88547d4b0f88ca31c74ba1c",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints the ssh argv built for a fixture host; the password builders put no password in argv (it goes through askpass)."
+  },
+  {
+    "path": "src-tauri/src/services/remote/ssh_common.rs",
+    "line": 2657,
+    "source": "assert!(has(\"PasswordAuthentication=no\"), \"{args:?}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "a86b8f682755e44d18362a8ef98694a3a4fff9a492e73e02b7c78e0f3d5e542d",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints the ssh argv built for a fixture host; the password builders put no password in argv (it goes through askpass)."
+  },
+  {
+    "path": "src-tauri/src/services/remote/ssh_common.rs",
+    "line": 2656,
+    "source": "assert!(has(\"PreferredAuthentications=publickey\"), \"{args:?}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "1bd21c222688e9814912146f7b311d58d72d59a422961b27a77127dda684b50d",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints the ssh argv built for a fixture host; the password builders put no password in argv (it goes through askpass)."
+  },
+  {
+    "path": "src-tauri/src/services/remote/ssh_common.rs",
+    "line": 2540,
+    "source": "assert!(has(\"NumberOfPasswordPrompts=1\"), \"{args:?}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "f8494991f19642b294236ca623c8739572902c7e19a3343292ef1c829e8c4ffc",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints the ssh argv built for a fixture host; the password builders put no password in argv (it goes through askpass)."
+  },
+  {
+    "path": "src-tauri/src/services/remote/ssh_common.rs",
+    "line": 2538,
+    "source": "assert!(has(\"StrictHostKeyChecking=accept-new\"), \"{args:?}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "b0fbc10ee3011f69ee81cf6fe4e5545f6e1883a2b55bcbdc1b11700ae2f358d1",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints the ssh argv built for a fixture host; the password builders put no password in argv (it goes through askpass)."
+  },
+  {
+    "path": "src-tauri/src/services/remote/ssh_common.rs",
+    "line": 2536,
+    "source": "assert!(has(\"PreferredAuthentications=password\"), \"{args:?}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "dee7612df773206b0e4b3d132e68cc13cf61b804264cb717ce64c6d265eafce0",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints the ssh argv built for a fixture host; the password builders put no password in argv (it goes through askpass)."
+  },
+  {
+    "path": "src-tauri/src/services/remote/ssh_common.rs",
+    "line": 2534,
+    "source": "assert!(has(\"PubkeyAuthentication=no\"), \"{args:?}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "ebc280cb50f698a0564309a55a6f5719f12f4c70be08541dbd2a3ea454fefb5e",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints the ssh argv built for a fixture host; the password builders put no password in argv (it goes through askpass)."
+  },
+  {
+    "path": "src-tauri/src/services/remote/ssh_common.rs",
+    "line": 2386,
+    "source": "\"missing accept-new in {args:?}\"",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "a1bd788b2bd9cf5c1de56eb13d6a34691e1a82594dfbd4f47813f8d476354d04",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints the ssh argv built for a fixture host; the password builders put no password in argv (it goes through askpass)."
+  },
+  {
+    "path": "src-tauri/src/services/tmux_local.rs",
+    "line": 926,
+    "source": "eprintln!(\"tmux_local: could not write launcher for '{session}': {e}\");",
+    "rule": "rust/cleartext-logging",
+    "sha256": "6575c3ee7b991c4091b64c7d34c49d41d997423047845fbff202161229f22c78",
+    "reason": "Logs the tmux session name and an io::Error from writing the launcher script. The session name is a tab-derived identifier, not a credential; the script (which may hold env values) is never logged."
+  },
+  {
+    "path": "src-tauri/src/services/launch_prep.rs",
+    "line": 3385,
+    "source": "const OTHER: &str = \"fedcba9876543210fedcba9876543210\";",
+    "rule": "rust/hard-coded-cryptographic-value",
+    "context_sha256": "c45fc3dcbb420c9306a0cdaef6bb612d76a74b0da19ff319be7907aa90db9b70",
+    "reason": "Test-only code: a fixture literal inside #[cfg(test)] or a tests module, never compiled into a shipped build. Fixture nonce and grant strings for the MCP reattach tests; production values are random."
+  },
+  {
+    "path": "src-tauri/src/services/launch_prep.rs",
+    "line": 3384,
+    "source": "const NONCE: &str = \"0123456789abcdef0123456789abcdef\";",
+    "rule": "rust/hard-coded-cryptographic-value",
+    "context_sha256": "fea261d4302ffb46422bd74fd8dfa7ea521752457ec029d0eaed774f719f2f26",
+    "reason": "Test-only code: a fixture literal inside #[cfg(test)] or a tests module, never compiled into a shipped build. Fixture nonce and grant strings for the MCP reattach tests; production values are random."
+  },
+  {
+    "path": "src-tauri/src/services/root_mcp/root_mcp_reattach/tests.rs",
+    "line": 9,
+    "source": "const OLDER: &str = \"33333333333333333333333333333333\";",
+    "rule": "rust/hard-coded-cryptographic-value",
+    "context_sha256": "a77375f71dd7bf080ec853ceb28b1c0b7b3b018b613c3e6993f0830ed4934b8b",
+    "reason": "Test-only code: a fixture literal inside #[cfg(test)] or a tests module, never compiled into a shipped build. Fixture generation ids for the MCP reattach tests; production ids are random."
+  },
+  {
+    "path": "src-tauri/src/services/root_mcp/root_mcp_reattach/tests.rs",
+    "line": 8,
+    "source": "const THIS: &str = \"22222222222222222222222222222222\";",
+    "rule": "rust/hard-coded-cryptographic-value",
+    "context_sha256": "d8b4af15bd063a6ce70bee68abd7a8b7925b08adb4547cffcbbd85513cf5d0a0",
+    "reason": "Test-only code: a fixture literal inside #[cfg(test)] or a tests module, never compiled into a shipped build. Fixture generation ids for the MCP reattach tests; production ids are random."
+  },
+  {
+    "path": "src-tauri/src/services/root_mcp/root_mcp_reattach/tests.rs",
+    "line": 7,
+    "source": "const PREV: &str = \"11111111111111111111111111111111\";",
+    "rule": "rust/hard-coded-cryptographic-value",
+    "context_sha256": "ea6967abdf42d419ac157d0e9df421b474eef348edbed1d9f0cb4e644d3e4fc7",
+    "reason": "Test-only code: a fixture literal inside #[cfg(test)] or a tests module, never compiled into a shipped build. Fixture generation ids for the MCP reattach tests; production ids are random."
+  },
+  {
+    "path": "src-tauri/src/services/root_mcp/root_mcp_mark.rs",
+    "line": 197,
+    "source": "const OTHER: &str = \"fedcba9876543210fedcba9876543210\";",
+    "rule": "rust/hard-coded-cryptographic-value",
+    "context_sha256": "c029671815e54746e7fd8e7481bd8028e588be4da53947d674ea84a59c390ec0",
+    "reason": "Test-only code: a fixture literal inside #[cfg(test)] or a tests module, never compiled into a shipped build. Fixture nonce and grant strings for the MCP stamp tests; production values are random."
+  },
+  {
+    "path": "src-tauri/src/services/root_mcp/root_mcp_mark.rs",
+    "line": 196,
+    "source": "const NONCE: &str = \"0123456789abcdef0123456789abcdef\";",
+    "rule": "rust/hard-coded-cryptographic-value",
+    "context_sha256": "ff48d67b650dad55a326ce4a9b2b10d5366e44987c64f2e209b2ce05b250aa12",
+    "reason": "Test-only code: a fixture literal inside #[cfg(test)] or a tests module, never compiled into a shipped build. Fixture nonce and grant strings for the MCP stamp tests; production values are random."
+  },
+  {
+    "path": "src/__tests__/shell/SettingsLinkCatalog.test.ts",
+    "line": 22,
+    "source": "...targets.map((target) => `| ${target.entry} | ${target.label.replace(/\\|/g, \"\\\\|\")} | ${target.url} |`), \"\",",
+    "rule": "js/incomplete-sanitization",
+    "context_sha256": "598037b797be78413658c7a6af779f3cc11feed586d7c6e4024432030204e599",
+    "reason": "Test-only code: builds an expected Markdown table in a vitest test to compare with the generated settings-link catalog; nothing is sanitized for output, so backslash escaping is irrelevant."
+  },
+  {
+    "path": "src-tauri/src/services/mcp/tabs_mcp/tests.rs",
+    "line": 465,
+    "source": "assert!(!text.contains(secret), \"{secret} in {text}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "7b1220b333a4d1c5a1d9e15e1d00b2a72e872a7481a52b6e823efc9053425ef4",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Asserts a fixture secret is absent from the rendered text and prints both on failure; the secret is a test literal."
+  },
+  {
+    "path": "mobile-web/src/markup/useSealedPdfFrame.ts",
+    "line": 238,
+    "source": "return { ...known, [message.n]: { bitmap: message.bitmap, width: message.width } };",
+    "rule": "js/remote-property-injection",
+    "sha256": "07c5d0b730cf86c874467fd721fc6fa4686e7d539e2be7053ba941dd238445e5",
+    "reason": "message.n is validated by frameProtocol.acceptFrameMessage: the event's source must be our own sandboxed frame with an opaque origin, and n must be an integer page index below the page count (isCount), so it can never name __proto__ or another property."
+  },
+  {
+    "path": "mobile-web/src/markup/useSealedPdfFrame.ts",
+    "line": 243,
+    "source": "if (answer) answer(message);",
+    "rule": "js/unvalidated-dynamic-method-call",
+    "sha256": "07c5d0b730cf86c874467fd721fc6fa4686e7d539e2be7053ba941dd238445e5",
+    "reason": "frameCalls is a Map keyed by request id; answer is a callback this hook stored, never a method looked up by a message-supplied name. The message passed acceptFrameMessage first."
+  },
+  {
+    "path": "src-tauri/src/services/remote/ssh_common.rs",
+    "line": 2903,
+    "source": "assert!(make_askpass(\"hunter2\", &vetted_args()).is_ok());",
+    "rule": "rust/hard-coded-cryptographic-value",
+    "context_sha256": "37d9332eaed3b74ca8385c03c068ce861eca021243f7a481e7e1f624150d7077",
+    "reason": "Test-only code: a fixture literal inside #[cfg(test)] or a tests module, never compiled into a shipped build. Fixture secret fed to make_askpass/make_askpass_for to test the askpass helper; never a real credential."
+  },
+  {
+    "path": "src-tauri/src/services/remote/ssh_common.rs",
+    "line": 2900,
+    "source": "assert!(make_askpass(\"hunter2\", &key_args).is_err());",
+    "rule": "rust/hard-coded-cryptographic-value",
+    "context_sha256": "a6a76b9d4bdf74fc5906ac9037112f05c1ee4b6b3afaef07504c86dfe503c4b5",
+    "reason": "Test-only code: a fixture literal inside #[cfg(test)] or a tests module, never compiled into a shipped build. Fixture secret fed to make_askpass/make_askpass_for to test the askpass helper; never a real credential."
+  },
+  {
+    "path": "src-tauri/src/services/remote/ssh_common.rs",
+    "line": 2893,
+    "source": "match make_askpass(\"hunter2\", &args) {",
+    "rule": "rust/hard-coded-cryptographic-value",
+    "context_sha256": "5b41111b8b8d9dc62c8eb35bde7cd3311e6561d1e73640acd3ac6d6bb571f429",
+    "reason": "Test-only code: a fixture literal inside #[cfg(test)] or a tests module, never compiled into a shipped build. Fixture secret fed to make_askpass/make_askpass_for to test the askpass helper; never a real credential."
+  },
+  {
+    "path": "src-tauri/src/services/remote/ssh_common.rs",
+    "line": 2719,
+    "source": "let ap = make_askpass_for(SecretKind::KeyPassphrase, \"hunter2\", &args).unwrap();",
+    "rule": "rust/hard-coded-cryptographic-value",
+    "context_sha256": "845c2ee5d9c8db20bcbf335e7ef4557777c971dec9cefe123cc9a54835396b45",
+    "reason": "Test-only code: a fixture literal inside #[cfg(test)] or a tests module, never compiled into a shipped build. Fixture secret fed to make_askpass/make_askpass_for to test the askpass helper; never a real credential."
+  },
+  {
+    "path": "src-tauri/src/services/remote/ssh_common.rs",
+    "line": 2692,
+    "source": "let ap = make_askpass_for(SecretKind::KeyPassphrase, \"hunter2\", &args).unwrap();",
+    "rule": "rust/hard-coded-cryptographic-value",
+    "context_sha256": "d60f5c23461e17e79a3f56c5343afb1cc1ef2865eca441a4bfc4830cfe647c7c",
+    "reason": "Test-only code: a fixture literal inside #[cfg(test)] or a tests module, never compiled into a shipped build. Fixture secret fed to make_askpass/make_askpass_for to test the askpass helper; never a real credential."
+  },
+  {
+    "path": "src-tauri/src/services/remote/ssh_common.rs",
+    "line": 2550,
+    "source": "let ap = make_askpass(\"hunter2\", &vetted_args()).unwrap();",
+    "rule": "rust/hard-coded-cryptographic-value",
+    "context_sha256": "766d87f4909764cb334ff04978e63b2b7de4c84ccf96cf5a7e5a039eff3d956f",
+    "reason": "Test-only code: a fixture literal inside #[cfg(test)] or a tests module, never compiled into a shipped build. Fixture secret fed to make_askpass/make_askpass_for to test the askpass helper; never a real credential."
+  },
+  {
+    "path": "src-tauri/src/services/remote/ssh_common.rs",
+    "line": 2445,
+    "source": "let ap = make_askpass(\"hunter2\", &vetted_args()).unwrap();",
+    "rule": "rust/hard-coded-cryptographic-value",
+    "context_sha256": "f0bcc1e368f24f2deef439fad16605b44375153c8811c9b2ebce38e0375966e5",
+    "reason": "Test-only code: a fixture literal inside #[cfg(test)] or a tests module, never compiled into a shipped build. Fixture secret fed to make_askpass/make_askpass_for to test the askpass helper; never a real credential."
+  },
+  {
+    "path": "src-tauri/src/services/openvpn/tests.rs",
+    "line": 491,
+    "source": "assert!(!management_send_sigterm(port, \"whatever\"));",
+    "rule": "rust/hard-coded-cryptographic-value",
+    "context_sha256": "fe723835b1e848682176d9fe1d398198faf96e6a306a026993707e2dc07a027b",
+    "reason": "Test-only code: a fixture literal inside #[cfg(test)] or a tests module, never compiled into a shipped build. Fixture management password or auth-user-pass value, used against a local test listener or a temp file."
+  },
+  {
+    "path": "src-tauri/src/services/openvpn/tests.rs",
+    "line": 480,
+    "source": "assert!(!management_send_sigterm(port, \"wrong\"));",
+    "rule": "rust/hard-coded-cryptographic-value",
+    "context_sha256": "c06fab07e98dcc2d6da082450813dccc9c6aa2f1f8a39d4511002e0fbc7ab9f7",
+    "reason": "Test-only code: a fixture literal inside #[cfg(test)] or a tests module, never compiled into a shipped build. Fixture management password or auth-user-pass value, used against a local test listener or a temp file."
+  },
+  {
+    "path": "src-tauri/src/services/openvpn/tests.rs",
+    "line": 456,
+    "source": "assert!(management_send_sigterm(port, \"s3cret\"));",
+    "rule": "rust/hard-coded-cryptographic-value",
+    "context_sha256": "2e17791c519eac0cfcfe80aa1b852aab49aa45833a23776ac8b257f2fb4a9c91",
+    "reason": "Test-only code: a fixture literal inside #[cfg(test)] or a tests module, never compiled into a shipped build. Fixture management password or auth-user-pass value, used against a local test listener or a temp file."
+  },
+  {
+    "path": "src-tauri/src/services/openvpn/tests.rs",
+    "line": 383,
+    "source": "let pass = write_askpass(&stem, \"secret\").unwrap();",
+    "rule": "rust/hard-coded-cryptographic-value",
+    "context_sha256": "d2d42a16cef7e4a8cca74d6a46f7514a702b6b8fbf55dba96fc8aeda50387c11",
+    "reason": "Test-only code: a fixture literal inside #[cfg(test)] or a tests module, never compiled into a shipped build. Fixture management password or auth-user-pass value, used against a local test listener or a temp file."
+  },
+  {
+    "path": "src-tauri/src/services/openvpn/tests.rs",
+    "line": 381,
+    "source": "assert_eq!(write_userpass(&stem, \"alice\", \"pw\").unwrap(), auth);",
+    "rule": "rust/hard-coded-cryptographic-value",
+    "context_sha256": "5713721850d9726a3d82ec5483cd8d8a46d8dc90ba03498780bc612475f38a47",
+    "reason": "Test-only code: a fixture literal inside #[cfg(test)] or a tests module, never compiled into a shipped build. Fixture management password or auth-user-pass value, used against a local test listener or a temp file."
+  },
+  {
+    "path": "src-tauri/src/services/api/api_meter.rs",
+    "line": 2443,
+    "source": "assert!((m.worst_case(MONTH) - expect).abs() < 1e-9, \"{}\", m.worst_case(MONTH));",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "12d7b34df197e11c07b346d11dd78364ffbc2b07117f776bf8afd6e3630603cd",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints a computed cost estimate in dollars; no API key is involved."
+  },
+  {
+    "path": "src-tauri/src/services/api/api_meter.rs",
+    "line": 2431,
+    "source": "assert!((m.worst_case(MONTH) - expect).abs() < 1e-9, \"{}\", m.worst_case(MONTH));",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "e839eaab81354f6b2128c63ecf2e4efea81a66d5500a445544386ad070de4267",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints a computed cost estimate in dollars; no API key is involved."
+  },
+  {
+    "path": "src-tauri/src/services/api/api_meter.rs",
+    "line": 2426,
+    "source": "assert!((m.worst_case(MONTH) - expect).abs() < 1e-9, \"{}\", m.worst_case(MONTH));",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "2711d9c5416f149ad84c8ad3f3ea760dbd0cf7e937b687da61c44d2162d2ce46",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints a computed cost estimate in dollars; no API key is involved."
+  },
+  {
+    "path": "src-tauri/src/services/api/api_meter.rs",
+    "line": 2363,
+    "source": "assert!((m.worst_case(MONTH) - expect).abs() < 1e-9, \"{}\", m.worst_case(MONTH));",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "8cc17a46337bc6f78103d6223ac440f714045d1b4d06f86685fa86ffaad2149a",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints a computed cost estimate in dollars; no API key is involved."
+  },
+  {
+    "path": "src-tauri/src/services/api/api_meter.rs",
+    "line": 2343,
+    "source": "assert!((m.worst_case(MONTH) - expect).abs() < 1e-12, \"{}\", m.worst_case(MONTH));",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "f42d1e391e18d8efb212917e30231979bfbb10f8d710afa324647cc8e23d75a2",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints a computed cost estimate in dollars; no API key is involved."
+  },
+  {
+    "path": "src-tauri/src/services/api/api_meter.rs",
+    "line": 2357,
+    "source": "assert!((base - (input as f64 * 1.50 + GEMINI_MAX_OUTPUT as f64 * 9.0) / 1e6).abs() < 1e-12, \"{base}\");",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "f405b9dc93683c6fb35d97b2f8ead1c5f35c71716ccfa041119d737ef2a25b5a",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints a computed cost estimate in dollars; no API key is involved."
+  },
+  {
+    "path": "src-tauri/src/commands/assistant.rs",
+    "line": 438,
+    "source": "assert!(crate::services::agent_session::is_uuid_shaped(&chat.uid), \"{}\", chat.uid);",
+    "rule": "rust/cleartext-logging",
+    "context_sha256": "a6aab4cc44df810792eb24dee86bcd57dd3224bad15f5d9cdb1dacf51b332cf1",
+    "reason": "Test-only code: an assertion message inside #[cfg(test)] or a tests module, never compiled into a shipped build. Prints a freshly generated chat uid when the uuid-shape assertion fails; a uid is not a credential."
   }
 ]

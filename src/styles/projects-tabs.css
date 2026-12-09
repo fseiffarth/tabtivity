@@ -433,7 +433,7 @@
 /* The logo is the window's move handle (BoxScopeChip's onLogoMouseDown); a
    click on it is still "All projects", so the grab cursor shows only while
    pressed. */
-.box-chip:not(.box-scope-pill):not(.box-ghost-pill) .box-chip-main:active {
+.box-chip:not(.box-scope-pill):not(.box-ghost-pill):not(.box-all-pill) .box-chip-main:active {
   cursor: var(--cur-grabbing, grabbing);
 }
 
@@ -590,6 +590,22 @@
   box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--slice-color, var(--accent)) 55%, transparent);
 }
 
+/* "‹ All projects", ahead of the box pills while a box is sliced: a box pill
+   in shape (its inset and label cap), muted like an unselected one, with a
+   back chevron. Not `.box-scope-pill`: that class means a box. */
+.box-all-pill {
+  padding: 0 var(--space-2) 0 var(--space-3);
+}
+.box-all-pill .box-chip-main {
+  gap: 4px;
+  max-width: 140px;
+}
+.box-all-pill-back {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
 /* The ghost "+ Box" pill, while there is no box: dashed, quiet, solid on hover. */
 .box-ghost-pill {
   padding: 0 var(--space-2);
@@ -619,6 +635,10 @@
 }
 .app-header[data-width-tier="3"] .box-scope-pill .box-chip-main {
   max-width: 80px;
+}
+/* Narrowest: "‹ All projects" keeps only its chevron (the tooltip names it). */
+.app-header[data-width-tier="3"] .box-all-pill .box-chip-label {
+  display: none;
 }
 
 /* The hairline after the leading segment (★ · 🗑 · ⬡ chip), before the scrolling
@@ -1900,6 +1920,39 @@
   opacity: 0.7;
 }
 
+/* An agent tab's age bar (`TabAgeBar`, `lib/agents/tabAge`): a 2px hairline
+   across the label room just above the bottom rule, a faint track with a
+   fill whose length is how recently the tab was used — the whole track
+   within the hour, down to a stub at a week. It sits in the gap between the
+   label and the 3px active / colour rule, so the rule keeps its meaning and
+   the bar never touches it. One neutral tone (the theme foreground, thinned):
+   length is the only reading, no colours to learn. Static: nothing animates,
+   the fill moves at most once a minute. The tab becomes its containing block
+   only when it carries a bar; a status ring already makes it one. */
+.tab:has(> .tab-age-bar) {
+  position: relative;
+}
+.tab-age-bar {
+  position: absolute;
+  left: var(--space-3);
+  right: var(--space-3);
+  bottom: 2px;
+  height: 2px;
+  border-radius: 1px;
+  pointer-events: none;
+  --tab-age-fill: color-mix(in srgb, var(--text-primary) 30%, transparent);
+  --tab-age-track: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  background: linear-gradient(
+    to right,
+    var(--tab-age-fill) 0 calc(var(--tab-age, 1) * 100%),
+    var(--tab-age-track) 0
+  );
+}
+.tab:hover > .tab-age-bar,
+.tab.active > .tab-age-bar {
+  --tab-age-fill: color-mix(in srgb, var(--text-primary) 50%, transparent);
+}
+
 /* A stopped agent tab (docs/done/agent_tab_stop_plan.md): its process was ended to
    free memory and it resumes when shown. The label dims further and a small
    pause mark, two static bars, sits before it. Static: nothing animates. */
@@ -2671,6 +2724,7 @@ button.tab-todo-link {
   align-items: center;
   justify-content: center;
   border: none;
+  border-radius: var(--radius-sm);
   background: var(--bg-panel);
   color: var(--text-muted);
   cursor: var(--cur-pointer, pointer);
@@ -2697,6 +2751,7 @@ button.tab-todo-link {
   align-items: center;
   justify-content: center;
   border: none;
+  border-radius: var(--radius-sm);
   background: var(--bg-panel);
   color: var(--text-muted);
   cursor: var(--cur-pointer, pointer);
@@ -2728,6 +2783,7 @@ button.tab-todo-link {
   align-items: center;
   justify-content: center;
   border: none;
+  border-radius: var(--radius-sm);
   background: var(--bg-panel);
   color: var(--text-muted);
   cursor: var(--cur-pointer, pointer);
@@ -4583,6 +4639,7 @@ html:not(.show-untested-tags) .untested-tag {
 /* The chart's error line and its Dismiss: `.mail-error-strip`'s row layout. */
 .agent-prompt-chart-error { display: flex; align-items: center; gap: 10px; }
 .agent-prompt-chart-error > span { flex: 1; word-break: break-word; }
+.float-banners-item > .agent-prompt-chart-error { padding: 5px 10px; }
 
 .agent-prompt-card {
   position: relative;

@@ -149,8 +149,9 @@ function RootRailChip() {
   );
 }
 
-/** The chip's popover: the full rail with its reads, mounted only while open. */
-function RootRailPopover({ anchor, onClose }: { anchor: NeedsYouAnchor; onClose: () => void }) {
+/** The chip's popover: the full rail with its reads, mounted only while open
+ *  (also the Lantern Quay's "everything that waits" popover). */
+export function RootRailPopover({ anchor, onClose }: { anchor: NeedsYouAnchor; onClose: () => void }) {
   const scopes = useCockpitScopes();
   useLoadSchedules(scopes);
   const push = usePushRequests(scopes);

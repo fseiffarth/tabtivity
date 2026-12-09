@@ -17,7 +17,7 @@ vi.mock("@tauri-apps/api/window", () => ({
     setFullscreen: vi.fn(),
   }),
 }));
-vi.mock("../../lib/terminal/terminalInput", () => ({
+vi.mock("../../lib/terminal/terminalInput", async () => (await import("../helpers/terminalInputMock")).withAppInput({
   writePtyInput: vi.fn(() => Promise.resolve()),
 }));
 
@@ -32,6 +32,7 @@ vi.mock("../../hooks/useSessionPicker", async (importOriginal) => ({
     step: picker,
     shownStep: picker,
     remembered: false,
+    fromCatalog: false,
     busy: false,
     listing: false,
     open: vi.fn(),

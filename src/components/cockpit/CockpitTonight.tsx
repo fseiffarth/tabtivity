@@ -24,6 +24,7 @@ import { useCockpitStore } from "../../stores/cockpit";
 import { useRootOverlayStore } from "../../stores/rootOverlay";
 import { useRootReviewStore } from "../../stores/rootReview";
 import { useSettingsStore } from "../../stores/settings";
+import { useAgentCronResetStore } from "../../stores/agentCronReset";
 import { useAlertsFeed } from "../files/useAlertsFeed";
 import { CockpitUntested } from "./CockpitUntested";
 import { formatAgo, formatClock, formatTurn } from "./cockpitFormat";
@@ -88,6 +89,7 @@ export function CockpitTonight() {
   const history = useAgentPromptsStore((s) => s.historyByProject);
   const root = useRootReviewStore((s) => s.proposals);
   const cron = useSettingsStore((s) => s.settings?.agent_cron);
+  const warmupReset = useAgentCronResetStore((s) => s.agents);
   const lastClosedAt = useCockpitStore((s) => s.lastClosedAt);
   const alerts = useAlertsFeed();
   const [error, setError] = useState("");
@@ -115,7 +117,7 @@ export function CockpitTonight() {
         items.push({ id: `chart:${scope.id}:${card.key}`, kind: "chart", at: card.at ? card.at.getTime() : null, title: card.message, scope: scope.id, scopeName: scope.name, state: card.state });
       }
     }
-    items.push(...warmupItems(cron, now));
+    items.push(...warmupItems(cron, now, warmupReset));
     if (alerts.enabled) {
       for (const alert of alerts.items) {
         if (alert.kind !== "event" || !alert.at || alert.allDay) continue;
@@ -124,7 +126,7 @@ export function CockpitTonight() {
       }
     }
     return buildComingUp(items, now);
-  }, [scopes, schedules, prompts, links, history, cron, alerts.enabled, alerts.items, now]);
+  }, [scopes, schedules, prompts, links, history, cron, warmupReset, alerts.enabled, alerts.items, now]);
 
   const rows = useMemo(
     () => buildRoster(inputs, { stateFilter: "all", sort: "lastDone", mode: "flat", query: "", boxFilter: null, scopeFilter: null }).rows,

@@ -316,6 +316,20 @@ pub fn transcript(
     version: Option<&str>,
     limit: Option<usize>,
 ) -> AgentTranscript {
+    transcript_with(project_id, tab, subagent, version, limit, false)
+}
+
+/// [`transcript`], with a local-model OpenCode tab's reasoning as `thinking`
+/// entries when `thinking` is set — the phone chat's read, as the window's
+/// bridge asks for it; a next-prompt suggestion reads without.
+pub fn transcript_with(
+    project_id: &str,
+    tab: &ResolvedTab,
+    subagent: Option<&str>,
+    version: Option<&str>,
+    limit: Option<usize>,
+    thinking: bool,
+) -> AgentTranscript {
     // A host tab's transcript is on the host: nothing here describes it, and
     // its `cwd` is empty (`discovery::TabPlace`).
     if tab.place.on_host() {
@@ -333,7 +347,7 @@ pub fn transcript(
             subagent,
             version,
             limit.unwrap_or(DEFAULT_LIMIT),
-            false,
+            thinking,
         );
     }
     let session_id = tab.session_id.as_deref().filter(|id| !id.is_empty());
@@ -872,7 +886,7 @@ pub(super) struct CloudLaunch {
 pub(super) const CLOUD_LAUNCHES: &[CloudLaunch] = &[
     CloudLaunch { bin: "claude", action: "new", args: &["--cloud"], task: true },
     CloudLaunch { bin: "claude", action: "open", args: &["--teleport"], task: false },
-    CloudLaunch { bin: "codex", action: "open", args: &["cloud"], task: false },
+    CloudLaunch { bin: "codex", action: "open", args: &["--cloud"], task: false },
     CloudLaunch { bin: "kiro-cli", action: "new", args: &["--cloud"], task: false },
     CloudLaunch { bin: "vibe", action: "new", args: &["--remote"], task: true },
     CloudLaunch { bin: "copilot", action: "open", args: &["--connect"], task: false },
@@ -987,6 +1001,20 @@ fn options_for(state_dir: &Path, project_id: &str, tab: &TabEntry, restart: bool
     if super::discovery::is_assistant_scope_id(project_id) {
         return Ok(assistant_launch_options(tab));
     }
+    // A tab on a local runtime other than Ollama (`localRuntime`,
+    // `localLaunch.runtimeId`) starts only in the window, which turns the id
+    // into the runtime's address, env and config at spawn
+    // (`PtyOptions::local_runtime`). Rebuilt from the record here it would run
+    // its CLI with none of that — a Claude Code resumed on the cloud with the
+    // home's login — so it is never started without a window: not reopened,
+    // not relaunched, not offered as closed.
+    if crate::services::terminal_service::record_runtime(
+        tab.extra.get(crate::services::terminal_service::LOCAL_RUNTIME_KEY),
+        tab.extra.get(crate::services::terminal_service::LOCAL_LAUNCH_KEY),
+    ) != Ok(None)
+    {
+        return Err(NotAttachable);
+    }
     let mut filtered = tab.clone();
     crate::services::terminal_service::strip_persisted_env(
         &mut filtered,
@@ -1046,6 +1074,7 @@ fn options_for(state_dir: &Path, project_id: &str, tab: &TabEntry, restart: bool
         // looks up in the state dir, so a record cannot invent one.
         host_bound_uid: tab.extra.get("hostBoundUid").and_then(serde_json::Value::as_str).map(str::to_string),
         local_model: kind == Some("local_agent"),
+        local_runtime: None,
         host_session: false,
         // The ＋ menu's login-or-key pick, as the window would pass it.
         api_key: tab.extra.get(crate::services::terminal_service::API_KEY_KEY).and_then(serde_json::Value::as_bool),
@@ -1094,6 +1123,7 @@ fn assistant_launch_options(tab: &TabEntry) -> PtyOptions {
         tmux_attach: None,
         host_bound_uid: None,
         local_model: false,
+        local_runtime: None,
         host_session: false,
         api_key: None,
         assistant: launch,
@@ -2258,6 +2288,7 @@ mod tests {
                 available: false,
                 viewer_busy: false,
                 last_activity: None,
+                last_used_at: None,
                 color: None,
                 sign_in: false,
                 cloud: false,
@@ -2503,6 +2534,7 @@ mod tests {
                 local_models_only: false,
                 cut_network: false,
                 live_sessions: 0,
+                inactive_sessions: 0,
                 last_activity: None,
                 pending_reviews: None,
                 git: None,
@@ -2736,6 +2768,7 @@ mod tests {
                 local_models_only: false,
                 cut_network: false,
                 live_sessions: 0,
+                inactive_sessions: 0,
                 last_activity: None,
                 pending_reviews: None,
                 git: None,
@@ -2984,6 +3017,80 @@ mod tests {
 
     fn record_session(tab: &TabEntry) -> Option<&str> {
         tab.session_id.as_deref()
+    }
+
+    /// A closed `local_agent` Claude Code record of a runtime other than
+    /// Ollama: keyed, its line saved with the runtime, and the runtime named
+    /// on the tab.
+    fn runtime_claude(root: &Path, tmux: &str, launch_names_it: bool, tab_names_it: bool) -> TabEntry {
+        let mut record = stored("local_agent", None, root);
+        record.session_id = Some("11111111-2222-4333-8444-555555555555".into());
+        record.extra.insert("args".into(), json!(["--model", "qwen3:8b", "--session-id", "11111111-2222-4333-8444-555555555555"]));
+        record.extra.insert("tmuxSession".into(), json!(tmux));
+        let mut launch = json!({ "driver": "claude", "model": "qwen3:8b", "args": ["--model", "qwen3:8b"] });
+        if launch_names_it {
+            launch["runtimeId"] = json!("rt-abcd1234");
+        }
+        record.extra.insert("localLaunch".into(), launch);
+        if tab_names_it {
+            record.extra.insert("localRuntime".into(), json!("rt-abcd1234"));
+        }
+        record
+    }
+
+    /// A tab on a local runtime other than Ollama never starts without a
+    /// window, which alone turns the runtime id into its address and env: not
+    /// offered as closed, not reopened (the record stays closed), not
+    /// relaunched by an undo-clear (nothing is killed). Rebuilt from the
+    /// record it would be a `claude --resume` on the cloud.
+    #[tokio::test]
+    async fn a_runtime_tab_is_never_started_without_a_window() {
+        let state = state_dir();
+        write_projects(state.path());
+        let root = state.path().join("local1");
+        std::fs::create_dir_all(&root).unwrap();
+        let project = scope_of(ProjectHost::Local, "local1", &root, CreateVerdict::All);
+        let path = session_file(state.path(), "local1");
+        let close = |record: TabEntry, key: &str| {
+            let created = crate::services::workspace::create_tab_in(&path, "local1", record, Some(key)).expect("create");
+            let tmux = crate::services::workspace::tmux_of(&created.tab).expect("tmux").to_string();
+            crate::services::workspace::close_tab_in(&path, "local1", &tmux, 1).expect("close");
+        };
+        for (n, (launch_names_it, tab_names_it)) in [(true, true), (true, false), (false, true)].into_iter().enumerate() {
+            let record = runtime_claude(&root, &format!("t-{n}"), launch_names_it, tab_names_it);
+            assert_eq!(launch_options(state.path(), "local1", &record).unwrap_err(), NotAttachable);
+            assert_eq!(restart_options(state.path(), "local1", &record).unwrap_err(), NotAttachable);
+            close(record, &format!("t-{n}"));
+        }
+        // The same record on Ollama (no runtime named) is one the phone may reopen.
+        let control = runtime_claude(&root, "t-x", false, false);
+        assert!(launch_options(state.path(), "local1", &control).is_ok());
+
+        assert!(closed_tabs(state.path(), "local1").is_empty(), "no runtime tab is offered as closed");
+        let (launcher, seen) = recording_launcher();
+        assert_eq!(reopen_tab(state.path(), &project, None, &launcher).await.unwrap_err(), CreateRefusal::NotAttachable);
+        let session: crate::schema::session::TerminalSession = storage::read_json(&path).unwrap();
+        let closed = crate::services::workspace::closed_tabs(&session);
+        assert_eq!(closed.len(), 3, "every record is still closed");
+        for c in &closed {
+            assert_eq!(reopen_tab(state.path(), &project, Some(&c.id), &launcher).await.unwrap_err(), CreateRefusal::NotAttachable);
+        }
+        let session: crate::schema::session::TerminalSession = storage::read_json(&path).unwrap();
+        assert_eq!(crate::services::workspace::closed_tabs(&session).len(), 3);
+        // project-tree-read: ok — the state-dir session file a test just wrote, keyed by scope id.
+        assert!(session.tab_layout.is_empty());
+
+        // An undo-clear relaunch of a running one ends nothing.
+        let created = crate::services::workspace::create_tab_in(&path, "local1", runtime_claude(&root, "t-run", true, true), Some("t-run")).expect("create");
+        let mut resolved = tab("claude", record_session(&created.tab));
+        resolved.tmux_name = crate::services::workspace::tmux_of(&created.tab).unwrap().to_string();
+        resolved.local_model = true;
+        let runner = Arc::new(CountingRunner(std::sync::atomic::AtomicUsize::new(0)));
+        let plan = Some(agent_session::UndoClearPlan::Relaunch);
+        let refused = apply_undo_plan(state.path(), &project, &resolved, plan, runner.clone(), &launcher).await.unwrap_err();
+        assert!(refused.starts_with("not_attachable"), "{refused}");
+        assert_eq!(runner.0.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(seen.lock().unwrap().is_empty(), "nothing was launched");
     }
 
     #[test]

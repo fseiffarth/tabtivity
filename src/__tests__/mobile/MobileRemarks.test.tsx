@@ -13,7 +13,7 @@ import { EMPTY_LAYER, addMark, type Layer } from "../../../mobile-web/src/markup
 
 const store = vi.hoisted(() => ({
   loadLayer: vi.fn(),
-  saveLayer: vi.fn(async () => true),
+  saveLayer: vi.fn(async (..._args: unknown[]) => ({ status: "saved", stamp: 2 })),
   clearLayer: vi.fn(async () => true),
   moveLayer: vi.fn(async () => true),
 }));
@@ -24,6 +24,7 @@ vi.mock("../../../mobile-web/src/markup/store", async (original) => ({
 
 import { MarkupView } from "../../../mobile-web/src/components/MarkupView";
 import { writeMarkupOpen } from "../../../mobile-web/src/markupOpen";
+import { DEFAULT_PEN_PREFS, readPenPrefs, writePenPrefs } from "../../../mobile-web/src/markup/pen";
 
 const PDF = { name: "paper.pdf", kind: "application/pdf", size: 9_000, modified: 1_790_000_000, ref: "sealed-paper" };
 const HIGHLIGHT = { kind: "box" as const, color: "yellow" as const, rect: [50, 60, 200, 14] as [number, number, number, number], comment: "check this" };
@@ -77,7 +78,7 @@ describe("Annotate", () => {
   it("saves the remarks into the PDF, then clears its layer and loads the file again", async () => {
     const calls = desktop();
     open();
-    fireEvent.click(await screen.findByRole("button", { name: "Annotate paper.pdf" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remarks on paper.pdf" }));
     // Its own layer, and only the tools that become remarks.
     await waitFor(() => expect(store.loadLayer).toHaveBeenCalledWith("p1:files:docs/paper.pdf#remarks"));
     expect(screen.queryByRole("button", { name: /^Pen/ })).toBeNull();
@@ -100,13 +101,13 @@ describe("Annotate", () => {
     // Done goes back to reading.
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.queryByRole("toolbar")).toBeNull();
-    expect(await screen.findByRole("button", { name: "Annotate paper.pdf" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Remarks on paper.pdf" })).toBeTruthy();
   });
 
   it("keeps the remarks when the PDF changed since it was opened", async () => {
     desktop({ refuse: "file_changed" });
     open();
-    fireEvent.click(await screen.findByRole("button", { name: "Annotate paper.pdf" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remarks on paper.pdf" }));
     const save = screen.getByRole("button", { name: /^Save/ }) as HTMLButtonElement;
     await waitFor(() => expect(save.disabled).toBe(false));
     store.saveLayer.mockClear();
@@ -133,12 +134,19 @@ describe("Annotate", () => {
       window.dispatchEvent(new MessageEvent("message", { data: { type: "meta", pages: [{ w: 600, h: 800 }] }, origin: "null", source: frame }));
     });
     await waitFor(() => expect(store.loadLayer).toHaveBeenCalledWith("p1:files:docs/paper.pdf"));
-    fireEvent.click(await screen.findByRole("button", { name: "Annotate paper.pdf" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remarks on paper.pdf" }));
     await waitFor(() => expect(store.loadLayer).toHaveBeenCalledWith("p1:files:docs/paper.pdf#remarks"));
     expect(screen.getByRole("button", { name: /^Save/ })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Submit" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send to agent" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    await waitFor(() => expect(store.loadLayer).toHaveBeenLastCalledWith("p1:files:docs/paper.pdf"));
+    // Remarks not saved into the PDF: Done asks first; keeping them leaves.
+    fireEvent.click(await screen.findByRole("button", { name: /^Keep for later/ }));
+    // The agent's layer is read back after the remarks' (then the reader looks
+    // at the other layers for their dots).
+    await waitFor(() => {
+      const keys = store.loadLayer.mock.calls.map((call) => call[0]);
+      expect(keys.lastIndexOf("p1:files:docs/paper.pdf")).toBeGreaterThan(keys.indexOf("p1:files:docs/paper.pdf#remarks"));
+    });
     await act(async () => {});
     for (const [key, layer] of store.saveLayer.mock.calls as unknown as [string, Layer][]) {
       const marks = layer.pages[1]?.marks ?? [];
@@ -147,11 +155,39 @@ describe("Annotate", () => {
     }
   });
 
+  it("gives back after an erase only a tool Annotate has (Eraser returns)", async () => {
+    desktop();
+    writePenPrefs({ ...DEFAULT_PEN_PREFS, tool: "ink", eraserReturns: true });
+    const { container } = render(<MarkupView tabId="t1" projectId="p1" scope={{ files: "p1" }} file={PDF} place="docs" folder="sealed-docs"
+      onSend={() => "sent"} onClose={() => {}} reader={{ actions: null }} />);
+    const frame = (container.querySelector("iframe.markup-frame") as HTMLIFrameElement).contentWindow!;
+    vi.spyOn(frame, "postMessage").mockImplementation(() => {});
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", { data: { type: "ready" }, origin: "null", source: frame }));
+      window.dispatchEvent(new MessageEvent("message", { data: { type: "meta", pages: [{ w: 600, h: 800 }] }, origin: "null", source: frame }));
+    });
+    // The pen, then the eraser, in the agent's marks; Done; then Annotate,
+    // which keeps the eraser it has too.
+    fireEvent.click(await screen.findByRole("button", { name: "Mark up paper.pdf" }));
+    fireEvent.click(screen.getByRole("button", { name: "Eraser" }));
+    expect(readPenPrefs().tool).toBe("eraser");
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remarks on paper.pdf" }));
+    await waitFor(() => expect(store.loadLayer).toHaveBeenCalledWith("p1:files:docs/paper.pdf#remarks"));
+    await act(async () => {});
+    expect(readPenPrefs().tool).toBe("eraser");
+    const layer = container.querySelector(".markup-page-layer") as HTMLCanvasElement;
+    fireEvent.pointerDown(layer, { pointerId: 1, pointerType: "mouse", clientX: 10, clientY: 10 });
+    fireEvent.pointerUp(layer, { pointerId: 1, pointerType: "mouse", clientX: 10, clientY: 10 });
+    // Not the pen, which would draw ink Annotate cannot save.
+    expect(readPenPrefs().tool).toBe("eraser");
+  });
+
   it("is not offered while the desktop keeps PDFs read-only", async () => {
     const calls = desktop({ remarks: false });
     open();
     await waitFor(() => expect(calls.some((call) => /\/files(\?|$)/.test(call.url))).toBe(true));
     await act(async () => {});
-    expect(screen.queryByRole("button", { name: "Annotate paper.pdf" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remarks on paper.pdf" })).toBeNull();
   });
 });

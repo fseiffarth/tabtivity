@@ -39,7 +39,7 @@ pub const CONTRACT: &str = concat!("Pushes the branch checked out in this tab's 
 const CI_REPO_RULE: &str = "Only for the repository the user confirmed for this project's pushes or allowed on a card; any other answers ci_repo_unconfirmed and puts an \"Allow CI\" card in front of the user — ask again once they allowed it.";
 /// The server's `instructions`: the push contract plus the release and CI
 /// tools that share the lane.
-pub const INSTRUCTIONS: &str = concat!("Pushes, release tags and CI for the project this tab works in, done by ", crate::app_name!(), " outside your sandbox with the user's stored token (you never see it). git_push pushes the checked-out branch fast-forward to its existing upstream (never a tag, force-push, delete, new remote branch or a branch the user protected; a push to the remote's default branch, to main or master, or to a branch a release workflow runs on always waits for the user's approval on a card); the repo's pre-push hook runs first inside your sandbox without a token. Your sandbox holds no git credentials, so a plain `git push` from the shell fails: push with git_push instead, and never ask the user to push for you before trying it. git_release proposes an annotated release tag on the checked-out branch's tip once that tip is on the remote; it always waits for the user to press Release on the card. Staged requests: poll git_push_status for the outcome. ci_runs, ci_run and ci_security_alerts read GitHub Actions runs, failed-job logs and annotations, and open code-scanning alerts of this repo — read-only, sixty reads per tab per hour, and only for the repo the user confirmed for pushes or allowed on a card (ci_repo_unconfirmed otherwise: a card is waiting, ask again once the user allowed it). A repository created or swapped after this tab started is never used (repo_changed: ask the user to restart the tab). Every refusal is a normal result with a fixed `category` and a `message` saying what to do next. Budget: six push or release requests per hour and two pending per tab.");
+pub const INSTRUCTIONS: &str = concat!("Pushes, release tags and CI for the project this tab works in, done by ", crate::app_name!(), " outside your sandbox with the user's stored token (you never see it). git_push pushes the checked-out branch fast-forward to its existing upstream (never a tag, force-push, delete, new remote branch or a branch the user protected; a push to the remote's default branch, to main or master, or to a branch a release workflow runs on always waits for the user's approval on a card); the repo's pre-push hook runs first inside your sandbox without a token. Your sandbox holds no git credentials, so a plain `git push` from the shell fails: push with git_push instead, and never ask the user to push for you before trying it. git_release proposes an annotated release tag on the checked-out branch's tip once that tip is on the remote; it always waits for the user to press Release on the card. Staged requests: poll git_push_status for the outcome. ci_runs, ci_run, ci_security_alerts and ci_dependabot_alerts read GitHub Actions runs, failed-job logs and annotations, and open code-scanning and Dependabot alerts of this repo — read-only, sixty reads per tab per hour, and only for the repo the user confirmed for pushes or allowed on a card (ci_repo_unconfirmed otherwise: a card is waiting, ask again once the user allowed it). A repository created or swapped after this tab started is never used (repo_changed: ask the user to restart the tab). Every refusal is a normal result with a fixed `category` and a `message` saying what to do next. Budget: six push or release requests per hour and two pending per tab.");
 
 /// How long the whole request may block the tool call before it answers
 /// `running` and lets the agent poll — inside the listener's 30 s socket life.
@@ -1657,12 +1657,15 @@ struct CiRunArgs { id: u64 }
 struct CiAlertsArgs { #[serde(rename = "ref")] reference: Option<String>, limit: Option<u64> }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct CiDependabotArgs { limit: Option<u64> }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Cancel { id: String }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Empty {}
 
-pub fn tool_names() -> &'static [&'static str] { &["git_push_status", "git_push", "git_push_cancel", "git_release", "ci_runs", "ci_run", "ci_security_alerts"] }
+pub fn tool_names() -> &'static [&'static str] { &["git_push_status", "git_push", "git_push_cancel", "git_release", "ci_runs", "ci_run", "ci_security_alerts", "ci_dependabot_alerts"] }
 
 pub fn tools() -> Value {
     let object = |properties: Value, required: Value| json!({"type":"object","properties":properties,"required":required,"additionalProperties":false});
@@ -1692,6 +1695,10 @@ pub fn tools() -> Value {
         {"name":"ci_security_alerts","description":format!("Open code-scanning alerts of this repository (CodeQL and other SARIF uploads): rule, severity, file and line, message and link. Read-only; needs code scanning set up and a token that may read it. {CI_REPO_RULE}"),
          "inputSchema":object(json!({
             "ref":{"type":"string","maxLength":200,"description":"Only alerts on this branch (or refs/… ref). Optional."},
+            "limit":{"type":"integer","minimum":1,"maximum":100,"description":"How many alerts (default 30)."}
+         }),json!([])),"annotations":{"readOnlyHint":true}},
+        {"name":"ci_dependabot_alerts","description":format!("Open Dependabot alerts of this repository: package, ecosystem, manifest, runtime or development scope, severity, vulnerable range, first patched version, advisory id, summary and link. GitHub raises them on the default branch only, so compare with this branch's lockfiles before calling one open here. Read-only; needs Dependabot alerts enabled and a token that may read them. {CI_REPO_RULE}"),
+         "inputSchema":object(json!({
             "limit":{"type":"integer","minimum":1,"maximum":100,"description":"How many alerts (default 30)."}
          }),json!([])),"annotations":{"readOnlyHint":true}}
     ])
@@ -1745,10 +1752,11 @@ pub fn admit(session: &Session, message: &Value) -> Result<(), String> {
             if !session.admit_push_rate() { return Err("rate_limited: six push or release requests per tab per hour".into()); }
             Ok(())
         }
-        "ci_runs" | "ci_run" | "ci_security_alerts" => {
+        "ci_runs" | "ci_run" | "ci_security_alerts" | "ci_dependabot_alerts" => {
             let parsed = match name {
                 "ci_runs" => serde_json::from_value::<CiRunsArgs>(args).map(|_| ()),
                 "ci_run" => serde_json::from_value::<CiRunArgs>(args).map(|_| ()),
+                "ci_dependabot_alerts" => serde_json::from_value::<CiDependabotArgs>(args).map(|_| ()),
                 _ => serde_json::from_value::<CiAlertsArgs>(args).map(|_| ()),
             };
             parsed.map_err(|e| format!("invalid_arguments: {e}"))?;
@@ -1889,6 +1897,8 @@ fn call_ci(name: &str, target: &crate::services::git_ci::CiRepo, project: &str, 
             .map(|a| ci_result(crate::services::git_ci::runs(target, project, a.reference.as_deref(), a.limit, a.failed_only.unwrap_or(false)))),
         "ci_run" => serde_json::from_value::<CiRunArgs>(args).map_err(|e| e.to_string())
             .map(|a| ci_result(crate::services::git_ci::run(target, project, a.id))),
+        "ci_dependabot_alerts" => serde_json::from_value::<CiDependabotArgs>(args).map_err(|e| e.to_string())
+            .map(|a| ci_result(crate::services::git_ci::dependabot_alerts(target, project, a.limit))),
         _ => serde_json::from_value::<CiAlertsArgs>(args).map_err(|e| e.to_string())
             .map(|a| ci_result(crate::services::git_ci::security_alerts(target, project, a.reference.as_deref(), a.limit))),
     }
@@ -1977,7 +1987,7 @@ pub fn handle_admitted(session: &Session, message: &Value, admission: Result<(),
     }
     // Gap 19: only the git dir that was there at spawn is pushed or
     // read CI for — never one an agent made or swapped in since.
-    if admission.is_ok() && matches!(name, "git_push" | "git_release" | "ci_runs" | "ci_run" | "ci_security_alerts") {
+    if admission.is_ok() && matches!(name, "git_push" | "git_release" | "ci_runs" | "ci_run" | "ci_security_alerts" | "ci_dependabot_alerts") {
         if let Some(value) = repo_changed(binding) {
             return (Some(rpc_result(id, tool_ok(value))), false);
         }
@@ -1988,7 +1998,7 @@ pub fn handle_admitted(session: &Session, message: &Value, admission: Result<(),
         Ok(()) => match name {
             "git_push" => serde_json::from_value(args).map_err(|e| e.to_string()).and_then(|args| call_push(session, project, &binding.dir, policy.level(), args)),
             "git_release" => serde_json::from_value(args).map_err(|e| e.to_string()).and_then(|args| call_release(session, project, &binding.dir, policy.level(), args)),
-            "ci_runs" | "ci_run" | "ci_security_alerts" => match ci_target(session, project, &binding.dir, &policy, &ci_repos(project)) {
+            "ci_runs" | "ci_run" | "ci_security_alerts" | "ci_dependabot_alerts" => match ci_target(session, project, &binding.dir, &policy, &ci_repos(project)) {
                 Err(refusal) => Ok(refusal),
                 Ok(target) => call_ci(name, &target, project, args),
             },
@@ -3262,7 +3272,7 @@ mod tests {
         sh(&project, &["remote", "add", "origin", "https://github.com/someone/private"]);
         assert_ne!(binding.git_at_spawn, git_entry_identity(&project), "the new .git is another entry");
         let call = |name: &str, args: Value| json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}});
-        for (name, args) in [("git_push", json!({})), ("git_release", json!({})), ("ci_runs", json!({})), ("ci_run", json!({"id":1})), ("ci_security_alerts", json!({}))] {
+        for (name, args) in [("git_push", json!({})), ("git_release", json!({})), ("ci_runs", json!({})), ("ci_run", json!({"id":1})), ("ci_security_alerts", json!({})), ("ci_dependabot_alerts", json!({}))] {
             let (reply, changed) = handle_message(&s, &call(name, args));
             let reply = reply.unwrap();
             assert!(!changed);

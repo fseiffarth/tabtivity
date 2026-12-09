@@ -156,11 +156,11 @@ pub enum SignerTrust {
 ///
 /// Coarse on purpose. Every failure mode that could distinguish "wrong key"
 /// from "malformed packet" from "bad padding" is an oracle, and the padding
-/// oracle in RSA PKCS#1 v1.5 (RUSTSEC-2023-0071, unpatched, and inherited by
-/// `pgp` through its unconditional `rsa` dependency) is exactly the shape of
-/// attack that feeds on such a distinction. There is one failure state, it is
-/// reached only on an explicit user click, and it is never observable over the
-/// wire.
+/// oracle in RSA PKCS#1 v1.5 (RUSTSEC-2023-0071, fixed only in `rsa` 0.10,
+/// which no `pgp` release reaches yet; inherited by `pgp` through its
+/// unconditional `rsa` dependency) is exactly the shape of attack that feeds
+/// on such a distinction. There is one failure state, it is reached only on an
+/// explicit user click, and it is never observable over the wire.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DecryptError {
     /// One indistinguishable failure. The message text is fixed.

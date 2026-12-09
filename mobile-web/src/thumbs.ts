@@ -22,6 +22,7 @@ import { useEffect, useState, type RefObject } from "react";
 import { storageDashKey } from "../../src/lib/brand";
 import { viewerFileUrl, type FilesSide, type ProjectFileEntry } from "./api";
 import { acceptFrameMessage, MAX_FRAME_PAGES } from "./markup/frameProtocol";
+import { pdfFrameUrl } from "./buildInfo";
 
 /** A cover's width in pixels; the tile is ~104 CSS px wide on a 2–3× screen. */
 export const THUMB_WIDTH = 240;
@@ -410,7 +411,7 @@ function firstPage(bytes: ArrayBuffer, signal: AbortSignal): Promise<ImageBitmap
       }
     };
     window.addEventListener("message", onMessage);
-    frame.src = "/pdf-frame.html";
+    frame.src = pdfFrameUrl();
     document.body.appendChild(frame);
   }));
   frameTurn = turn.catch(() => null);

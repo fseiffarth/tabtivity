@@ -280,6 +280,49 @@ describe("#28p git lockstep hardening UI", () => {
     expect(mockInvoke).not.toHaveBeenCalledWith("git_peer_pair_confirm", expect.anything());
   });
 
+  it("untracked blockers: Back up and replace names the files, then stashes them", async () => {
+    const BLOCKED = {
+      ...ENABLED,
+      status: "desynchronized",
+      detail: "'develop' can't fast-forward: untracked file(s) on the peer differ from the incoming commit: bench/main.cpp",
+      untrackedBlock: { onHost: true, branch: "develop", paths: ["bench/main.cpp", "bench/CMakeLists.txt"] },
+    };
+    setup(BLOCKED);
+    const user = userEvent.setup();
+    await renderRemote(BLOCKED);
+
+    await user.click(await screen.findByRole("button", { name: /Back up and replace 2 file/ }));
+    const box = await screen.findByRole("dialog");
+    expect(box.textContent).toContain("bench/main.cpp");
+    expect(box.textContent).toContain("remote host");
+    await answerDialog(user, "Back up and replace");
+    expect(mockInvoke).toHaveBeenCalledWith("git_peer_replace_untracked", { projectId: "proj1" });
+  });
+
+  it("untracked blockers: dismissing the confirm moves nothing", async () => {
+    const BLOCKED = {
+      ...ENABLED,
+      status: "desynchronized",
+      detail: "blocked",
+      untrackedBlock: { onHost: false, branch: "main", paths: ["a.txt"] },
+    };
+    setup(BLOCKED);
+    const user = userEvent.setup();
+    await renderRemote(BLOCKED);
+
+    await user.click(await screen.findByRole("button", { name: /Back up and replace 1 file/ }));
+    await answerDialog(user, "Cancel");
+    expect(mockInvoke).not.toHaveBeenCalledWith("git_peer_replace_untracked", expect.anything());
+  });
+
+  it("no Back up and replace without untracked blockers", async () => {
+    const DESYNC = { ...ENABLED, status: "desynchronized", detail: "Diverged: main" };
+    setup(DESYNC);
+    await renderRemote(DESYNC);
+    await screen.findByRole("button", { name: "Use local" });
+    expect(screen.queryByRole("button", { name: /Back up and replace/ })).toBeNull();
+  });
+
   it("D6: Backups lists the safety refs and routes Restore to the backend", async () => {
     const DESYNC = { ...ENABLED, status: "desynchronized", detail: "Diverged: main" };
     setup(DESYNC);

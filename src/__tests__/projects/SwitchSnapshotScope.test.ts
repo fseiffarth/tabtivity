@@ -136,4 +136,45 @@ describe("setActive — snapshots the PREVIOUS scope, not the drifted current on
     expect(shell.ephemeral).toBe(true);
     expect(attach.tmuxAttach).toBe("train");
   });
+
+  it("moves the tabs scope in the same turn as the active project", () => {
+    // One commit, not two: a render with the new project and the OLD scope
+    // remounted the side panel's file view against the wrong scope.
+    useTabsStore.setState({
+      scope: "a",
+      tabs: [shellTab("ta1", "a", "A-shell")],
+      tabsByScope: { a: [shellTab("ta1", "a", "A-shell")], b: [shellTab("tb1", "b", "B-shell")] },
+      layoutByScope: { a: group("ga", ["ta1"]), b: group("gb", ["tb1"]) },
+      focusedGroupByScope: { a: "ga", b: "gb" },
+    });
+
+    const switched = useProjectsStore.getState().setActive("b");
+
+    expect(useProjectsStore.getState().activeId).toBe("b");
+    expect(useTabsStore.getState().scope).toBe("b");
+    expect(useTabsStore.getState().activeKey).toBe("tb1");
+    return switched;
+  });
+
+  it("starts the backend switch without waiting for the project list save", async () => {
+    let finishSave: () => void = () => {};
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "save_projects" ? new Promise<void>((resolve) => (finishSave = resolve)) : Promise.resolve(undefined),
+    );
+    useTabsStore.setState({ scope: "a", tabsByScope: { a: [] }, layoutByScope: { a: null }, focusedGroupByScope: {} });
+
+    const switched = useProjectsStore.getState().setActive("b");
+
+    // The save is still pending, and the switch is already on its way.
+    expect(invoke.mock.calls.some((c) => c[0] === "switch_project_runtime")).toBe(true);
+    finishSave();
+    await switched;
+  });
+
+  it("keeps the project list's identity when no status moved", async () => {
+    // Re-selecting the project already in front (the way out of a box).
+    const before = useProjectsStore.getState().projects;
+    await useProjectsStore.getState().setActive("a");
+    expect(useProjectsStore.getState().projects).toBe(before);
+  });
 });

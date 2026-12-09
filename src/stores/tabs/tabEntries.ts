@@ -140,6 +140,12 @@ export function movedCwd(cwd: string | undefined, moves: readonly CwdMove[] | un
   return moves.find(({ from, to }) => from && to && same(cwd, from))?.to ?? cwd;
 }
 
+/** A saved runtime id, taken only as a short non-empty string: the layout is a
+ *  file on disk, and the backend looks the id up in the saved runtimes anyway. */
+function savedRuntimeId(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 && value.length <= 128 ? value : undefined;
+}
+
 /** The live entry a saved tab restores as — THE one place a `SavedTabEntry`
  * becomes a `TabEntry`: `loadFromLayout` maps every saved tab through it,
  * and `adoptSyncOutcome` a tab another client of this backend created
@@ -172,6 +178,11 @@ export function restoreSavedTab(
     kind === "local_agent" && isRelaunchableLocalTab({ kind, localLaunch: t.localLaunch })
       ? t.localLaunch
       : undefined;
+  // The runtime other than Ollama the tab runs on: the launch line's own, else
+  // the tab's top-level mark (Mistral has no line, and the backend drops a line
+  // whose runtime was removed — the tab then still says where it ran, and the
+  // pane holds instead of spawning, `RuntimeGate`).
+  const localRuntime = kind === "local_agent" ? savedRuntimeId(localLaunch?.runtimeId ?? t.localRuntime) : undefined;
   // A local-model OpenCode tab saved before it had a key gets one now, and
   // the `--continue` that gives it takes it back to its folder's newest
   // session once (`opencode_session::resolve`), until a prompt records its own.
@@ -282,6 +293,7 @@ export function restoreSavedTab(
     hostBoundUid: t.hostBoundUid,
     mobileRequestHash: t.mobileRequestHash,
     localLaunch,
+    ...(localRuntime ? { localRuntime } : {}),
     // The login-or-key pick: only a boolean is taken from disk.
     ...(typeof t.apiKey !== "boolean"
       ? {}

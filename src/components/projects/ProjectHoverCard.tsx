@@ -19,6 +19,20 @@ import { useHoverAnchorGuard } from "../../lib/useHoverAnchorGuard";
 
 const POPUP_GAP = 6;
 const POPUP_MARGIN = 8;
+/** How long the card keeps following its anchor after opening: longer than
+ *  the fullscreen header's 140 ms slide-in (shell.css `.app-header.is-autohide`). */
+export const ANCHOR_SETTLE_MS = 300;
+
+type PopupPos = { x: number; y: number; alignment: "center" | "start" };
+
+function anchorPos(el: HTMLElement, alignment: PopupPos["alignment"]): PopupPos {
+  const rect = el.getBoundingClientRect();
+  return {
+    x: alignment === "start" ? rect.left : rect.left + rect.width / 2,
+    y: rect.bottom,
+    alignment,
+  };
+}
 
 type Translator = (key: TranslationKey, params?: Record<string, string | number>) => string;
 
@@ -70,20 +84,18 @@ export function formatGitRemote(url?: string): string | null {
  *  away under it): it used to hang on screen until the pill was hovered again. */
 export function useProjectHoverCard(project: ProjectEntry | undefined) {
   const projectId = project?.id;
-  const [popupPos, setPopupPos] = useState<{
-    x: number;
-    y: number;
-    alignment: "center" | "start";
-  } | null>(null);
+  const [popupPos, setPopupPos] = useState<PopupPos | null>(null);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [timeToday, setTimeToday] = useState<number | null>(null);
   const [cpu, setCpu] = useState<number | null>(null);
   // Resolved once per hover (cheap local-FS stat, no SFTP).
   const [scaffoldMissing, setScaffoldMissing] = useState(false);
   const timerPaused = useTimerStore((s) => s.paused);
-  const timerActiveId = useTimerStore((s) => s.activeProjectId);
+  // A boolean, not the id: every pill mounts this hook, and the id moves on
+  // each project switch — selecting it re-rendered every pill for a change
+  // only two of them show.
+  const isLiveProject = useTimerStore((s) => !!projectId && s.activeProjectId === projectId);
   const getProjectSecs = useTimerStore((s) => s.getProjectSecs);
-  const isLiveProject = !!projectId && timerActiveId === projectId;
 
   // Live per-project CPU%: polled only while the hover popup is open. Keyed on
   // the project's PTY ids (the backend resolves them to child PIDs + descendants).
@@ -139,13 +151,8 @@ export function useProjectHoverCard(project: ProjectEntry | undefined) {
   const open = useCallback(
     async (el: HTMLElement, alignment: "center" | "start" = "center") => {
       if (!projectId) return;
-      const rect = el.getBoundingClientRect();
       setAnchor(el);
-      setPopupPos({
-        x: alignment === "start" ? rect.left : rect.left + rect.width / 2,
-        y: rect.bottom,
-        alignment,
-      });
+      setPopupPos(anchorPos(el, alignment));
       try {
         if (isLiveProject) {
           setTimeToday(getProjectSecs());
@@ -167,6 +174,25 @@ export function useProjectHoverCard(project: ProjectEntry | undefined) {
   }, []);
 
   useHoverAnchorGuard(popupPos ? anchor : null, close);
+
+  // In fullscreen the header slides in under the pointer, so a pill is hovered
+  // mid-slide and its first measure sits up to 40 px too high: the card covered
+  // the pill. Follow the anchor for a moment after opening, then stop.
+  useEffect(() => {
+    if (!anchor) return;
+    let raf = 0;
+    const until = performance.now() + ANCHOR_SETTLE_MS;
+    const step = () => {
+      setPopupPos((prev) => {
+        if (!prev) return prev;
+        const next = anchorPos(anchor, prev.alignment);
+        return next.x === prev.x && next.y === prev.y ? prev : next;
+      });
+      if (performance.now() < until) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [anchor]);
 
   return { popupPos, timeToday, cpu, scaffoldMissing, isLiveProject, timerPaused, open, close };
 }

@@ -38,9 +38,14 @@ as `NN-<event>.json`, plus `events.txt` (the order they fired). Cases:
 
 Default: every case. The tab variables are unset (common.Tui / clean_environ);
 the hooks are a dumper only, never the app's session hook.
+
+Events a release added (`LATER_EVENTS`: 2.1.335's `Interrupt`) are registered
+only when the binary's `--version` is that release or later: an older binary
+given an event it does not know opens a settings dialog in front of the TUI.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -54,6 +59,9 @@ EVENTS = ["SessionStart", "Stop", "StopFailure", "UserPromptSubmit", "PreToolUse
           "PostToolUseFailure", "PermissionRequest", "PermissionDenied", "Notification", "Elicitation",
           "ElicitationResult", "SubagentStart", "SubagentStop", "PreCompact", "PostCompact", "CwdChanged",
           "SessionEnd"]
+# Events a release added, with the first version that has them: registering an event an older
+# binary does not know puts a settings-error dialog in front of its TUI (2.1.332's PreSkillShellCommand).
+LATER_EVENTS = {"Interrupt": (2, 1, 335)}
 CASES = ["err400", "err401", "err429", "toolok", "toolfail", "subagent", "compact", "cwd", "denied", "auto",
          "tui_deny", "tui_elicit", "tui_interrupt", "tui_err", "tui_ask", "tui_ask_esc", "tui_ask_multi", "tui_bash",
          "tui_edit", "tui_write", "tui_fetch", "tui_ask_chat", "tui_bash_no"]
@@ -94,7 +102,20 @@ ASK1 = json.dumps({"questions": [{"header": "Pick", "question": "Which one shoul
                                    "options": [{"label": "Alpha", "description": "first"}, {"label": "Beta", "description": "second"}]}]})
 
 
-def setup(base, case, port):
+def version_of(binary):
+    """The binary's `--version` as a tuple of ints, () when it prints none."""
+    out = subprocess.run([binary, "--version"], capture_output=True, text=True,
+                         env=common.clean_environ()).stdout
+    m = re.search(r"(\d+)\.(\d+)\.(\d+)", out)
+    return tuple(int(x) for x in m.groups()) if m else ()
+
+
+def events_for(binary):
+    have = version_of(binary)
+    return EVENTS + [e for e, since in LATER_EVENTS.items() if have >= since]
+
+
+def setup(base, case, port, events):
     out = os.path.join(base, case)
     if os.path.isdir(out):
         shutil.rmtree(out)
@@ -109,7 +130,7 @@ def setup(base, case, port):
     with open(hook, "w", newline="\n") as f:
         f.write(f"#!/bin/sh\nf=\"{dump.replace(os.sep, '/')}/$(date +%s%N).json\"; cat > \"$f\"\n")
     os.chmod(hook, 0o755)
-    settings = {"hooks": {e: [{"hooks": [{"type": "command", "command": hook}]}] for e in EVENTS},
+    settings = {"hooks": {e: [{"hooks": [{"type": "command", "command": hook}]}] for e in events},
                 "apiKeyHelper": "echo sk-ant-stub-key"}
     common.write_json(os.path.join(home, ".claude", "settings.json"), settings)
     common.write_json(os.path.join(home, ".claude.json"), {
@@ -278,7 +299,8 @@ def summarize(out, dump):
         ev = v.get("hook_event_name", "?")
         keys = sorted(k for k in v if k not in ("session_id", "transcript_path", "cwd", "hook_event_name"))
         extra = {k: v[k] for k in ("source", "reason", "notification_type", "tool_name", "error", "error_details",
-                                   "agent_type", "trigger", "old_cwd", "new_cwd", "mcp_server_name", "mode", "action")
+                                   "agent_type", "trigger", "old_cwd", "new_cwd", "mcp_server_name", "mode", "action",
+                                   "interrupted_by", "source", "via")
                  if k in v}
         rows.append(f"{ev:20} sid={str(v.get('session_id'))[:8]} keys={keys} {json.dumps(extra)[:300]}")
         os.rename(path, os.path.join(dump, f"{len(rows):02d}-{ev}.json"))
@@ -293,10 +315,11 @@ def main():
     label, binary, port = sys.argv[1], common.binary(sys.argv[2]), int(sys.argv[3])
     cases = sys.argv[4:] or CASES
     base = common.out_dir("claude", label, "turn")
+    events = events_for(binary)
     stub = common.start_stub("stub_anthropic.py", port, os.path.join(base, "stub.jsonl"))
     try:
         for case in cases:
-            out, home, work, dump, env = setup(base, case, port)
+            out, home, work, dump, env = setup(base, case, port, events)
             sid = str(uuid.uuid4())
             base_args = ["--model", "claude-stub", "--session-id", sid]
             if case.startswith("tui"):

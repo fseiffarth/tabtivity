@@ -9,6 +9,7 @@ import {
   MIN_UI_ZOOM,
   MAX_UI_ZOOM,
   ZOOM_STEPS,
+  normalizeUiStyle,
 } from "../../stores/settings";
 import { RootMcpSecurity } from "./RootMcpSecurity";
 import { CopilotCompletionCard } from "./CopilotCompletionCard";
@@ -43,7 +44,7 @@ import type {
   UnsyncedReport,
   VmDoctorReport,
 } from "../../types";
-import { THEMES } from "../../types";
+import { THEMES, UI_STYLES } from "../../types";
 import type { LinkOpenTarget } from "../../types/browser";
 import { summarizeScaffoldRepair, type ProjectScaffoldRepair } from "../../lib/projects/scaffold";
 import { providerName } from "../projects/projectTypeTags";
@@ -317,8 +318,10 @@ interface HelpSection {
 
 /**
  * The Feature Guide's contents, in reading order: the window itself, then
- * projects, then what runs in a tab, then the surfaces that are their own
- * applications, then everything that leaves this machine, then the rest.
+ * projects, then what runs in a tab and an agent tab's Chat, then the surfaces
+ * that are their own applications, then everything that leaves this machine
+ * (remote hosts, then the phone), then the rest. One row per capability, not
+ * per button.
  * Terms and descriptions are i18n keys (`help.<section>.item<N>.term|desc`) —
  * add a row here and its two keys in every language block.
  */
@@ -331,6 +334,8 @@ const HELP_SECTIONS: HelpSection[] = [
       { termKey: "help.workspaceLayout.item2.term", descKey: "help.workspaceLayout.item2.desc" },
       { termKey: "help.workspaceLayout.item3.term", descKey: "help.workspaceLayout.item3.desc" },
       { termKey: "help.workspaceLayout.item4.term", descKey: "help.workspaceLayout.item4.desc" },
+      { termKey: "help.workspaceLayout.item5.term", descKey: "help.workspaceLayout.item5.desc" },
+      { termKey: "help.workspaceLayout.item6.term", descKey: "help.workspaceLayout.item6.desc" },
     ],
   },
   {
@@ -341,6 +346,7 @@ const HELP_SECTIONS: HelpSection[] = [
       { termKey: "help.projects.item3.term", descKey: "help.projects.item3.desc" },
       { termKey: "help.projects.item4.term", descKey: "help.projects.item4.desc" },
       { termKey: "help.projects.item5.term", descKey: "help.projects.item5.desc" },
+      { termKey: "help.projects.item6.term", descKey: "help.projects.item6.desc" },
     ],
   },
   {
@@ -350,6 +356,23 @@ const HELP_SECTIONS: HelpSection[] = [
       { termKey: "help.aiTerminals.item2.term", descKey: "help.aiTerminals.item2.desc" },
       { termKey: "help.aiTerminals.item3.term", descKey: "help.aiTerminals.item3.desc" },
       { termKey: "help.aiTerminals.item4.term", descKey: "help.aiTerminals.item4.desc" },
+      { termKey: "help.aiTerminals.item5.term", descKey: "help.aiTerminals.item5.desc" },
+      { termKey: "help.aiTerminals.item6.term", descKey: "help.aiTerminals.item6.desc" },
+      { termKey: "help.aiTerminals.item7.term", descKey: "help.aiTerminals.item7.desc" },
+      { termKey: "help.aiTerminals.item8.term", descKey: "help.aiTerminals.item8.desc" },
+    ],
+  },
+  {
+    titleKey: "help.agentChat.title",
+    items: [
+      { termKey: "help.agentChat.item1.term", descKey: "help.agentChat.item1.desc" },
+      { termKey: "help.agentChat.item2.term", descKey: "help.agentChat.item2.desc" },
+      { termKey: "help.agentChat.item3.term", descKey: "help.agentChat.item3.desc" },
+      { termKey: "help.agentChat.item4.term", descKey: "help.agentChat.item4.desc" },
+      { termKey: "help.agentChat.item5.term", descKey: "help.agentChat.item5.desc" },
+      { termKey: "help.agentChat.item6.term", descKey: "help.agentChat.item6.desc" },
+      { termKey: "help.agentChat.item7.term", descKey: "help.agentChat.item7.desc" },
+      { termKey: "help.agentChat.item8.term", descKey: "help.agentChat.item8.desc" },
     ],
   },
   {
@@ -360,6 +383,7 @@ const HELP_SECTIONS: HelpSection[] = [
       { termKey: "help.filesViewers.item3.term", descKey: "help.filesViewers.item3.desc" },
       { termKey: "help.filesViewers.item4.term", descKey: "help.filesViewers.item4.desc" },
       { termKey: "help.filesViewers.item5.term", descKey: "help.filesViewers.item5.desc" },
+      { termKey: "help.filesViewers.item6.term", descKey: "help.filesViewers.item6.desc" },
     ],
   },
   {
@@ -379,6 +403,19 @@ const HELP_SECTIONS: HelpSection[] = [
       { termKey: "help.remoteMachines.item3.term", descKey: "help.remoteMachines.item3.desc" },
       { termKey: "help.remoteMachines.item4.term", descKey: "help.remoteMachines.item4.desc" },
       { termKey: "help.remoteMachines.item5.term", descKey: "help.remoteMachines.item5.desc" },
+      { termKey: "help.remoteMachines.item6.term", descKey: "help.remoteMachines.item6.desc" },
+    ],
+  },
+  {
+    titleKey: "help.phone.title",
+    items: [
+      { termKey: "help.phone.item1.term", descKey: "help.phone.item1.desc" },
+      { termKey: "help.phone.item2.term", descKey: "help.phone.item2.desc" },
+      { termKey: "help.phone.item3.term", descKey: "help.phone.item3.desc" },
+      { termKey: "help.phone.item4.term", descKey: "help.phone.item4.desc" },
+      { termKey: "help.phone.item5.term", descKey: "help.phone.item5.desc" },
+      { termKey: "help.phone.item6.term", descKey: "help.phone.item6.desc" },
+      { termKey: "help.phone.item7.term", descKey: "help.phone.item7.desc" },
     ],
   },
   {
@@ -1355,6 +1392,7 @@ export function SettingsDialog({
 
   const currentTheme = (settings?.color_scheme ?? "light_lavender") as Theme;
   const currentLang = (settings?.language ?? "en") as Language;
+  const uiStyle = normalizeUiStyle(settings?.ui_style);
   // Through the hook, never off `settings`: unset means "not chosen", and only
   // `resolveUse24h` knows that it then follows the OS. Reading the raw key with a
   // `?? false` would show the switch off for a user whose desktop clock is in
@@ -1460,6 +1498,35 @@ export function SettingsDialog({
                 />
               }
             />
+
+            <SettingRow
+              label={<>{t("settings.uiStyle")} <UntestedTag id="lantern.interface" /></>}
+              help={t("settings.uiStyle.help")}
+              control={
+                <div className="seg" role="group" aria-label={t("settings.uiStyle")}>
+                  {UI_STYLES.map((style) => (
+                    <button
+                      key={style}
+                      type="button"
+                      className={uiStyle === style ? "active" : ""}
+                      aria-pressed={uiStyle === style}
+                      onClick={() => void updateSettings({ ui_style: style })}
+                    >
+                      {t(style === "lantern" ? "settings.uiStyle.lantern" : "settings.uiStyle.classic")}
+                    </button>
+                  ))}
+                </div>
+              }
+            />
+
+            {uiStyle === "lantern" && (
+              <ToggleCard
+                label={<>{t("settings.lanternCalm")} <UntestedTag id="lantern.calm" /></>}
+                help={t("settings.lanternCalm.help")}
+                checked={settings?.lantern_calm === true}
+                onChange={(e) => void updateSettings({ lantern_calm: e.target.checked })}
+              />
+            )}
 
             <p className="settings-help">
               {t("settings.desktopPass")}{" "}
@@ -2089,20 +2156,19 @@ export function SettingsDialog({
             </>)}
 
             {section === "remoteFeatures" && (<>
-            <SettingsSection anchor="settings-anchor-remoteFeatures" title={t("settings.remoteFeatures")} />
-            <SettingsCard>
-              <ToggleRow
-                label={t("settings.vpnEnabled")}
-                checked={settings?.vpn_enabled ?? true}
-                onChange={(e) => void updateSettings({ vpn_enabled: e.target.checked })}
-              />
-              <ToggleRow
-                label={t("settings.machinesEnabled")}
-                checked={settings?.machines_enabled ?? true}
-                onChange={(e) => void updateSettings({ machines_enabled: e.target.checked })}
-              />
-              <p className="settings-help">{t("settings.remoteFeaturesHelp")}</p>
-            </SettingsCard>
+            <SettingsSection anchor="settings-anchor-remoteFeatures" title={t("settings.remoteFeatures")} help={t("settings.remoteFeaturesHelp")} />
+            <ToggleCard
+              label={t("settings.vpnEnabled")}
+              checked={settings?.vpn_enabled ?? true}
+              onChange={(e) => void updateSettings({ vpn_enabled: e.target.checked })}
+              help={t("remoteFeatures.vpnDesc")}
+            />
+            <ToggleCard
+              label={t("settings.machinesEnabled")}
+              checked={settings?.machines_enabled ?? true}
+              onChange={(e) => void updateSettings({ machines_enabled: e.target.checked })}
+              help={t("remoteFeatures.machinesDesc")}
+            />
 
             <ToggleCard
               label={<>{t("settings.headlessRemote")} <UntestedTag id="settings.headlessRemote" /></>}

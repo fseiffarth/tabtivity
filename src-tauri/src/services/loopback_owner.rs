@@ -13,6 +13,9 @@
 //! * the phone's OAuth-callback relay (`mobile_control::sign_in`), through
 //!   [`own_targets`];
 //! * the API proxy's remembered-port start (`api_proxy`), through [`check`];
+//! * the API proxy's plain-HTTP custom endpoints on this computer (forward
+//!   and `/models` check, gap 156), through [`pick`]: which literal address
+//!   to connect to, so a squatter on the other family never gets the key;
 //! * the MCP listener's check of who presents a revived token
 //!   (`root_mcp_reattach`), through [`peer_descends_from`]: the *client* end
 //!   of an accepted connection, mapped to the processes holding it.
@@ -300,6 +303,9 @@ pub enum Placement {
     Elsewhere,
     /// Not found, or not readable.
     Unknown,
+    /// A holder is an `ssh` process: a port forward, whose far end is another
+    /// machine's server ([`held_by_ssh`]).
+    Forwarded,
 }
 
 /// Why a listener was not accepted.
@@ -311,15 +317,22 @@ pub enum Refusal {
     Fenced,
     /// This account's, and its process could not be found to judge.
     Unknown,
+    /// A tunnel to another machine holds the port: an `ssh` process (a port
+    /// forward, a clicked `localhost` link of a remote tab), or a local port
+    /// this app's own forwards bound ([`forward_refusal`]). What answers there
+    /// is another computer's server, never this one's.
+    Forwarded,
 }
 
 impl Refusal {
-    /// A sentence for the user, naming `endpoint` (`host:port`).
+    /// A sentence for the user, naming `endpoint` (`host:port`). It names no
+    /// server or setting: Ollama's gate and every other local runtime's word it
+    /// alike, and a caller adds the name of its own uid setting.
     pub fn describe(&self, endpoint: &str) -> String {
         match self {
             Refusal::Other { uid } => format!(
                 "another account (uid {uid}) is listening on {endpoint}, not this account, root or a system service, so nothing is sent to it. \
-                 If that is your server, name its uid in the settings (ollama_listener_uid)."
+                 If that is your server, name its uid as the server's listener uid in the settings."
             ),
             Refusal::Fenced => format!(
                 "a sandboxed process (an agent's, not a service you started) is listening on {endpoint}, so nothing is sent to it. \
@@ -328,8 +341,40 @@ impl Refusal {
             Refusal::Unknown => format!(
                 "the process listening on {endpoint} could not be identified, so nothing is sent to it."
             ),
+            Refusal::Forwarded => format!(
+                "{endpoint} is a port forward (an ssh tunnel) to another machine, not a server on this computer, so nothing is sent to it. \
+                 Stop the forward, or start the server here on another port."
+            ),
         }
     }
+}
+
+/// Whether a program file name is OpenSSH's client: the stem is `ssh`
+/// (`ssh.exe` on Windows; compared by stem, never by a path, and any case).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn is_ssh_exe(name: &str) -> bool {
+    std::path::Path::new(name).file_stem().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case("ssh"))
+}
+
+/// Whether any holder of a listening socket runs `ssh`, given the file names of
+/// the holders' executables (`None`: unreadable). An `ssh` ControlMaster binds
+/// a `-L` forward's local end, so a loopback port it holds is another
+/// machine's server — however plainly this account owns the socket.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn held_by_ssh<'a>(exes: impl IntoIterator<Item = Option<&'a str>>) -> bool {
+    exes.into_iter().flatten().any(is_ssh_exe)
+}
+
+/// The refusal for a loopback `port` this app's own port forwards bound,
+/// where `forwarded` says whether one holds it
+/// ([`crate::services::port_forward::is_forward_local_port`]). It needs no
+/// `/proc`, so it holds on every OS. A host that is not a loopback name or
+/// literal is not judged. Pure.
+pub fn forward_refusal(host: &str, port: u16, forwarded: impl Fn(u16) -> bool) -> Result<(), Refusal> {
+    if targets_of(host).iter().any(IpAddr::is_loopback) && forwarded(port) {
+        return Err(Refusal::Forwarded);
+    }
+    Ok(())
 }
 
 /// Judge one listener owner. `placement` is asked only for the account's own
@@ -340,6 +385,7 @@ pub fn judge(uid: u32, placement: impl FnOnce() -> Placement, policy: &Policy) -
             Placement::Here => Ok(()),
             Placement::Elsewhere => Err(Refusal::Fenced),
             Placement::Unknown => Err(Refusal::Unknown),
+            Placement::Forwarded => Err(Refusal::Forwarded),
         };
     }
     if uid == 0 || uid <= policy.system_max || policy.named_uid == Some(uid) {
@@ -351,7 +397,8 @@ pub fn judge(uid: u32, placement: impl FnOnce() -> Placement, policy: &Policy) -
 
 /// The loopback addresses a connection to `host` may reach. `localhost` and
 /// `*.localhost` are both families, as the system's resolver may pick either.
-fn targets_of(host: &str) -> Vec<IpAddr> {
+/// IPv4 first: the order [`pick_in`] prefers them in.
+pub(crate) fn targets_of(host: &str) -> Vec<IpAddr> {
     match host.trim_matches(['[', ']']).parse::<IpAddr>() {
         Ok(ip) if ip.is_unspecified() => vec![if ip.is_ipv4() { Ipv4Addr::LOCALHOST.into() } else { Ipv6Addr::LOCALHOST.into() }],
         Ok(ip) => vec![ip],
@@ -380,8 +427,10 @@ pub fn check_in(
 /// Whether every listener a connection to `host:port` could reach is
 /// acceptable under `policy`. `trusted_pids` are processes this app started
 /// itself (an `ollama serve` it spawned): a listener they hold passes even
-/// where the pid-namespace test would not. Accepts everywhere but Linux.
+/// where the pid-namespace test would not. A port the app's own port forwards
+/// hold is refused on every OS ([`forward_refusal`]); the owner test is Linux only.
 pub fn check(host: &str, port: u16, policy: &Policy, trusted_pids: &[u32]) -> Result<(), Refusal> {
+    forward_refusal(host, port, crate::services::port_forward::is_forward_local_port)?;
     #[cfg(target_os = "linux")]
     {
         check_in(&read_tables(), host, port, policy, &|inode| proc::placement_of(inode, trusted_pids))
@@ -390,6 +439,62 @@ pub fn check(host: &str, port: u16, policy: &Policy, trusted_pids: &[u32]) -> Re
     {
         let _ = (host, port, policy, trusted_pids);
         Ok(())
+    }
+}
+
+/// Which literal loopback address a connection should be made to, so that
+/// the listener judged is the listener reached (gap 156): a caller that hands
+/// the name `localhost` to a resolver lets it pick the family, and a squatter
+/// on the family the real server left free (`[::1]:P` beside a server bound
+/// to `127.0.0.1:P` only) wins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    /// The first candidate something listens on with every listener that
+    /// reaches it acceptable. Connect to this address, not to the name.
+    At(IpAddr),
+    /// Something listens, but no candidate's listeners all pass: the first
+    /// refusal met.
+    Refused(Refusal),
+    /// Nothing listens on any candidate.
+    Nobody,
+}
+
+/// [`pick`] against given tables, with `placement` standing in for the
+/// `/proc` walk. `candidates` in the caller's order of preference
+/// ([`targets_of`]). Pure.
+pub fn pick_in(tables: &[String], candidates: &[IpAddr], port: u16, policy: &Policy, placement: &dyn Fn(u64) -> Placement) -> Pick {
+    let listening: Vec<Listener> = tables.iter().flat_map(|t| listeners(t)).filter(|l| l.port == port).collect();
+    let mut refused = None;
+    for target in candidates {
+        let reaching: Vec<&Listener> = listening.iter().filter(|l| covers(l.ip, *target)).collect();
+        if reaching.is_empty() {
+            continue;
+        }
+        match reaching.iter().try_for_each(|l| judge(l.uid, || placement(l.inode), policy)) {
+            Ok(()) => return Pick::At(*target),
+            Err(refusal) => {
+                refused.get_or_insert(refusal);
+            }
+        }
+    }
+    refused.map_or(Pick::Nobody, Pick::Refused)
+}
+
+/// Which of `candidates` to connect to on `port` ([`Pick`]). `None` where the
+/// owner cannot be told — everywhere but Linux: the caller then falls back to
+/// address-only trust, as [`check`] does there.
+pub fn pick(candidates: &[IpAddr], port: u16, policy: &Policy, trusted_pids: &[u32]) -> Option<Pick> {
+    if candidates.iter().any(IpAddr::is_loopback) && crate::services::port_forward::is_forward_local_port(port) {
+        return Some(Pick::Refused(Refusal::Forwarded));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Some(pick_in(&read_tables(), candidates, port, policy, &|inode| proc::placement_of(inode, trusted_pids)))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (candidates, port, policy, trusted_pids);
+        None
     }
 }
 
@@ -477,9 +582,16 @@ mod proc {
     }
 
     pub fn placement_of(inode: u64, trusted_pids: &[u32]) -> Placement {
-        let holders = holders_of(inode);
+        placement_in(&holders_of(inode), trusted_pids)
+    }
+
+    /// Where `holders` run. A holder that is `ssh` outranks the rest: the
+    /// socket is a forward's local end, however it is placed.
+    pub fn placement_in(holders: &[Held], trusted_pids: &[u32]) -> Placement {
         if holders.is_empty() {
             Placement::Unknown
+        } else if super::held_by_ssh(holders.iter().map(|h| h.exe.as_deref())) {
+            Placement::Forwarded
         } else if holders.iter().all(|h| h.here || trusted_pids.contains(&h.pid)) {
             Placement::Here
         } else {
@@ -631,6 +743,108 @@ mod tests {
         assert_eq!(check_in(&tables, "0.0.0.0", 8085, &p, &here), Ok(()), "a system account's wildcard listener");
         assert_eq!(check_in(&tables, "127.0.0.1", 9, &p, &here), Ok(()), "no listener, nothing to refuse");
         assert!(Refusal::Fenced.describe("127.0.0.1:11434").contains("127.0.0.1:11434"));
+    }
+
+    /// Gap 156: `localhost` names both families. The address picked is one
+    /// whose every listener passes, so a squatter on the family the real
+    /// server left free receives nothing, whichever family that is.
+    #[test]
+    fn picks_the_family_whose_listener_passes() {
+        let v4: IpAddr = Ipv4Addr::LOCALHOST.into();
+        let v6: IpAddr = Ipv6Addr::LOCALHOST.into();
+        let both = targets_of("localhost");
+        assert_eq!(both, [v4, v6]);
+        // 11434: 127.0.0.1 is own (inode 5001), ::1 another account's.
+        let tables = [V4.to_string(), V6.to_string()];
+        let p = policy();
+        let here = |_: u64| Placement::Here;
+        assert_eq!(pick_in(&tables, &both, 11434, &p, &here), Pick::At(v4));
+        assert_eq!(pick_in(&tables, &[v6], 11434, &p, &here), Pick::Refused(Refusal::Other { uid: 1002 }));
+        // The own listener on 127.0.0.1 is a fenced squatter: the other
+        // account's is no better, so nothing is picked.
+        assert_eq!(pick_in(&tables, &both, 11434, &p, &|_| Placement::Elsewhere), Pick::Refused(Refusal::Fenced));
+        // Real server on ::1, fenced squatter on 127.0.0.1 (both own uid).
+        let squat = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\
+   0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1001        0 7001 1 0000000000000000 100 0 0 10 0\n";
+        let real = "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\
+   0: 00000000000000000000000001000000:1F90 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1001        0 7002 1 0000000000000000 100 0 0 10 0\n";
+        let tables = [squat.to_string(), real.to_string()];
+        let fenced_v4 = |inode: u64| if inode == 7001 { Placement::Elsewhere } else { Placement::Here };
+        assert_eq!(pick_in(&tables, &both, 8080, &p, &fenced_v4), Pick::At(v6), "the squatter on 127.0.0.1 is passed over");
+        let fenced_v6 = |inode: u64| if inode == 7002 { Placement::Elsewhere } else { Placement::Here };
+        assert_eq!(pick_in(&tables, &both, 8080, &p, &fenced_v6), Pick::At(v4), "and the one on ::1");
+        assert_eq!(pick_in(&tables, &[v4], 8080, &p, &fenced_v4), Pick::Refused(Refusal::Fenced), "a literal address has no other");
+        assert_eq!(pick_in(&tables, &both, 9, &p, &here), Pick::Nobody);
+        // A dual-stack wildcard reaches both; a second (SO_REUSEPORT)
+        // listener on the same address is judged too.
+        let shared = format!("{squat}   1: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1001        0 7003 1 0000000000000000 100 0 0 10 0\n");
+        let one_fenced = |inode: u64| if inode == 7003 { Placement::Elsewhere } else { Placement::Here };
+        assert_eq!(pick_in(&[shared], &[v4], 8080, &p, &one_fenced), Pick::Refused(Refusal::Fenced));
+    }
+
+    #[test]
+    fn an_ssh_holder_is_found_by_the_files_stem() {
+        for name in ["ssh", "ssh.exe", "SSH.EXE"] {
+            assert!(is_ssh_exe(name), "{name}");
+        }
+        for name in ["ollama", "sshd", "ssh-agent", "autossh", "mosh", "sshuttle", ""] {
+            assert!(!is_ssh_exe(name), "{name}");
+        }
+        assert!(held_by_ssh([Some("ollama"), None, Some("ssh")]), "any holder is enough");
+        assert!(!held_by_ssh([Some("ollama"), None]));
+        assert!(!held_by_ssh(std::iter::empty::<Option<&str>>()));
+    }
+
+    #[test]
+    fn a_forwarded_listener_is_refused_even_as_this_accounts_own() {
+        // The regression: an `ssh` master of this uid, in this pid namespace,
+        // holding 127.0.0.1:11434 as a `-L` forward's local end.
+        let tables = [V4.to_string()];
+        let p = policy();
+        assert_eq!(check_in(&tables, "127.0.0.1", 11434, &p, &|_| Placement::Forwarded), Err(Refusal::Forwarded));
+        assert_eq!(check_in(&tables, "localhost", 11434, &p, &|_| Placement::Forwarded), Err(Refusal::Forwarded));
+        assert_eq!(check_in(&tables, "127.0.0.1", 11434, &p, &|_| Placement::Here), Ok(()), "a real local server still passes");
+        assert_eq!(judge(1001, || Placement::Forwarded, &p), Err(Refusal::Forwarded));
+        let v4: IpAddr = Ipv4Addr::LOCALHOST.into();
+        assert_eq!(pick_in(&tables, &[v4], 11434, &p, &|_| Placement::Forwarded), Pick::Refused(Refusal::Forwarded));
+        // Naming the own uid as the listener uid does not lift it.
+        let named = Policy { named_uid: Some(1001), ..p };
+        assert_eq!(judge(1001, || Placement::Forwarded, &named), Err(Refusal::Forwarded));
+    }
+
+    #[test]
+    fn a_port_of_this_apps_own_forwards_is_refused_on_loopback_only() {
+        let held = |port: u16| port == 11434;
+        for host in ["127.0.0.1", "localhost", "[::1]", "0.0.0.0", "model.localhost"] {
+            assert_eq!(forward_refusal(host, 11434, held), Err(Refusal::Forwarded), "{host}");
+        }
+        assert_eq!(forward_refusal("127.0.0.1", 11500, held), Ok(()), "another port");
+        assert_eq!(forward_refusal("192.0.2.7", 11434, held), Ok(()), "not a loopback address");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn holders_running_ssh_place_the_listener_as_forwarded() {
+        let held = |pid, here, exe: Option<&str>| proc::Held { pid, here, exe: exe.map(str::to_string) };
+        assert_eq!(proc::placement_in(&[held(1, true, Some("ssh"))], &[]), Placement::Forwarded);
+        assert_eq!(proc::placement_in(&[held(1, true, Some("ollama")), held(2, true, Some("ssh"))], &[]), Placement::Forwarded);
+        assert_eq!(proc::placement_in(&[held(1, false, Some("ssh"))], &[1]), Placement::Forwarded, "trust does not lift it");
+        assert_eq!(proc::placement_in(&[held(1, true, Some("ollama"))], &[]), Placement::Here);
+        assert_eq!(proc::placement_in(&[held(1, true, None)], &[]), Placement::Here);
+        assert_eq!(proc::placement_in(&[held(1, false, Some("ollama"))], &[]), Placement::Elsewhere);
+        assert_eq!(proc::placement_in(&[], &[]), Placement::Unknown);
+    }
+
+    /// The wording names the endpoint and no particular server or setting:
+    /// Ollama and every other local runtime share it.
+    #[test]
+    fn a_refusal_is_worded_for_any_server() {
+        for refusal in [Refusal::Other { uid: 1002 }, Refusal::Fenced, Refusal::Unknown, Refusal::Forwarded] {
+            let text = refusal.describe("127.0.0.1:1234");
+            assert!(text.contains("127.0.0.1:1234"), "{text}");
+            assert!(!text.to_ascii_lowercase().contains("ollama"), "{text}");
+        }
+        assert!(Refusal::Other { uid: 1002 }.describe("127.0.0.1:1234").contains("uid 1002"));
     }
 
     #[cfg(target_os = "linux")]

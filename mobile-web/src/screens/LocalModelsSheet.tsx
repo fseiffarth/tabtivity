@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { CloseIcon } from "../glyphs";
-import { ApiError, getLocalModels, localModelAction, wasApplied, type LocalModelAction, type LocalModelList, type LocalModelRow } from "../api";
-import { keepAliveKey, loadedNames, placementKey, pollDelay, shortModelName, sortModels, summary } from "../localModels";
+import { ApiError, getLocalModels, localModelAction, wasApplied, type LocalModelAction, type LocalModelList, type LocalModelRow, type LocalRuntimeRow } from "../api";
+import { keepAliveKey, loadedNames, placementKey, pollDelay, runtimeKindKey, runtimeName, runtimesOf, shortModelName, sortModels, sortRuntimeModels, summary } from "../localModels";
 import { useVisiblePoll } from "../visiblePoll";
 import { formatBytes } from "../../../src/lib/formatBytes";
 import { isUntested } from "../../../src/lib/untested";
@@ -42,6 +42,7 @@ export function localModelsCaption(list: LocalModelList | null, failure: string 
   if (failure) return t(failureKey(failure));
   if (!list) return t("mobile.localModels.row");
   const line = summary(list);
+  if (line.key === "runtimesOnly") return t("mobile.localModels.runtimesOnly", { count: line.runtimes, loaded: line.loaded });
   if (line.key === "summaryNamed") {
     return t("mobile.localModels.summaryNamed", { names: line.names.map(shortModelName).join(", "), installed: line.installed });
   }
@@ -76,6 +77,11 @@ function rowState(row: LocalModelRow, loading: boolean, t: Translate): ReactNode
 function rowErrorKey(code: string): TranslationKey {
   if (code === "model_loading") return "mobile.localModels.busyLoading";
   if (code === "model_not_installed") return "mobile.localModels.goneModel";
+  if (code === "runtime_not_found") return "mobile.localModels.runtimeGone";
+  if (code === "runtime_not_running") return "mobile.localModels.runtimeNotRunning";
+  if (code === "runtime_refused") return "mobile.localModels.runtimeRefusedAction";
+  if (code === "runtime_unsupported") return "mobile.localModels.runtimeUnsupported";
+  if (code === "runtime_failed") return "mobile.localModels.runtimeFailed";
   return "mobile.localModels.actionFailed";
 }
 
@@ -174,15 +180,17 @@ export function LocalModelsSheet({ onClose, onChange }: {
     return () => window.clearTimeout(timer);
   }, [visible, stamp, delay, load]);
 
-  const act = async (action: LocalModelAction, model = "") => {
-    if (pending[model]) return;
-    setPending((current) => ({ ...current, [model]: action }));
+  const act = async (action: LocalModelAction, model = "", runtime?: string) => {
+    // A runtime's model is keyed by both, so two runtimes' same-named models are two rows.
+    const slot = runtime ? `${runtime}\n${model}` : model;
+    if (pending[slot]) return;
+    setPending((current) => ({ ...current, [slot]: action }));
     setRowError(null);
     // A read on its way — started before or during the write — would land
     // after this answer with the list from before it.
     reading.current?.abort();
     try {
-      const next = await localModelAction(action, model || undefined);
+      const next = await localModelAction(action, model || undefined, runtime);
       reading.current?.abort();
       show(next, null);
     } catch (reason) {
@@ -198,14 +206,14 @@ export function LocalModelsSheet({ onClose, onChange }: {
       } else {
         // A refused Start says so under its button, as a refused Load does
         // under its row.
-        setRowError({ model, key: rowErrorKey(code) });
+        setRowError({ model: slot, key: rowErrorKey(code) });
         // The list may have moved under the phone (stopped, uninstalled).
         void load();
       }
     } finally {
       setPending((current) => {
         const next = { ...current };
-        delete next[model];
+        delete next[slot];
         return next;
       });
     }
@@ -214,6 +222,7 @@ export function LocalModelsSheet({ onClose, onChange }: {
   const blocked = failure === "desktop_unavailable" || failure === "local_models_disabled" || failure === "unknown_request";
   const running = list?.server === "running" && !failure;
   const models = list && !blocked ? sortModels(list.models) : [];
+  const runtimes = list && !blocked ? runtimesOf(list) : [];
 
   const status = (() => {
     if (failure) return <p className="sheet-note error" role="alert">{t(failureKey(failure))}</p>;
@@ -233,7 +242,8 @@ export function LocalModelsSheet({ onClose, onChange }: {
           {rowError?.model === "" && <p className="sheet-note error" role="alert">{t(rowError.key)}</p>}
         </>;
       case "not_installed":
-        return <p className="sheet-note">{t("mobile.localModels.notInstalled")}</p>;
+        // With runtimes saved, Ollama's absence is not the sheet's news.
+        return runtimes.length > 0 ? null : <p className="sheet-note">{t("mobile.localModels.notInstalled")}</p>;
       default:
         return <p className="sheet-note">{t("mobile.localModels.unreachable")}</p>;
     }
@@ -247,6 +257,7 @@ export function LocalModelsSheet({ onClose, onChange }: {
         <h2>{t("mobile.localModels.title")}{isUntested("mobile.localModels") && <small>{t("mobile.newTab.untested")}</small>}</h2>
         <span className="sheet-close" aria-hidden="true" />
       </header>
+      {runtimes.length > 0 && list?.server !== "not_installed" && <h3 className="local-runtime-title">{t("mobile.localModels.ollama")}</h3>}
       {status}
       {models.length > 0 && <ul className="option-list files-list local-models-list">{models.map((row) => {
         const asked = pending[row.name];
@@ -269,9 +280,85 @@ export function LocalModelsSheet({ onClose, onChange }: {
           {rowError?.model === row.name && <p className="files-share-error" role="alert">{t(rowError.key)}</p>}
         </li>;
       })}</ul>}
+      {runtimes.map((runtime) => <RuntimeGroup key={runtime.id} runtime={runtime} pending={pending} rowError={rowError} onAct={(action, model) => void act(action, model, runtime.id)} t={t} />)}
       <p className="sheet-note">{t("mobile.localModels.noDownloads")}</p>
     </section>
   </div>;
+}
+
+/** Why a runtime that is up cannot load or unload, in the desktop's words for the code. */
+function noLoadKey(why: string | undefined): TranslationKey {
+  return (why && ["no_load_api", "not_router", "not_built_yet", "engine_unidentified"].includes(why)
+    ? `localRuntime.why.${why}`
+    : "mobile.localModels.runtimeUnsupported") as TranslationKey;
+}
+
+/** The note under a runtime that is not up: it is listed, never left out. */
+function downKey(state: LocalRuntimeRow["state"]): TranslationKey {
+  if (state === "down") return "mobile.localModels.runtimeDown";
+  if (state === "refused") return "mobile.localModels.runtimeRefused";
+  return "mobile.localModels.runtimeUnavailable";
+}
+
+/** The "not verified local" caution of the generic kind, as on the desktop. */
+function runtimeCaption(runtime: LocalRuntimeRow, t: Translate): ReactNode {
+  return runtime.kind === "openai_compat" && <small className="local-runtime-unverified" title={t("localRuntime.notVerifiedLocalTitle")}>{t("localRuntime.notVerifiedLocal")}</small>;
+}
+
+/** What a runtime model's row says about memory. Absent readings are left out. */
+function runtimeRowState(model: LocalRuntimeRow["models"][number], loading: boolean, t: Translate): ReactNode {
+  if (loading) {
+    return <><span className="transcript-working-dots" aria-hidden="true"><i /><i /><i /></span> {t("mobile.localModels.loading")}</>;
+  }
+  if (model.state === "failed") return t("mobile.localModels.loadFailed");
+  if (model.state === "loaded") return t("mobile.localModels.inMemory");
+  return null;
+}
+
+/**
+ * One saved runtime besides Ollama: its name, whether it is up, its models
+ * with their memory state, and Load / Unload where it says it can. A runtime
+ * that is down is still here, with the line that says so. Starting, stopping,
+ * downloading and deleting are the desktop's alone.
+ */
+function RuntimeGroup({ runtime, pending, rowError, onAct, t }: {
+  runtime: LocalRuntimeRow;
+  pending: Record<string, LocalModelAction>;
+  rowError: { model: string; key: TranslationKey } | null;
+  onAct: (action: LocalModelAction, model: string) => void;
+  t: Translate;
+}) {
+  const name = runtimeName(runtime, t);
+  const kind = t(runtimeKindKey(runtime.kind));
+  const up = runtime.state === "running";
+  return <section className="local-runtime-group" aria-label={name}>
+    <h3 className="local-runtime-title">{name}{runtime.label && <small>{kind}</small>}{runtimeCaption(runtime, t)}{isUntested("mobile.localModels.runtimes") && <small className="untested">{t("mobile.newTab.untested")}</small>}</h3>
+    {!up && <p className="sheet-note" role="status">{t(downKey(runtime.state))}</p>}
+    {up && runtime.models.length === 0 && <p className="sheet-note">{t("mobile.localModels.runtimeEmpty")}</p>}
+    {up && !runtime.can_load && runtime.models.length > 0 && <p className="sheet-note">{t(noLoadKey(runtime.load_why))}</p>}
+    {runtime.models.length > 0 && <ul className="option-list files-list local-models-list">{sortRuntimeModels(runtime.models).map((row) => {
+      const slot = `${runtime.id}\n${row.name}`;
+      const asked = pending[slot];
+      const loading = row.state === "loading" || asked === "load";
+      const loaded = row.state === "loaded";
+      const state = runtimeRowState(row, loading, t);
+      const meta = [row.size ? formatBytes(row.size) : null, row.context_length ? t("mobile.localModels.runtimeContext", { tokens: row.context_length.toLocaleString() }) : null].filter(Boolean).join(" · ");
+      return <li key={row.name}>
+        <div className="local-model-info">
+          <strong>{row.name}</strong>
+          {meta && <small>{meta}</small>}
+          {state && <small>{state}</small>}
+        </div>
+        <button
+          className="files-share"
+          disabled={!runtime.can_load || !!asked || row.state === "loading"}
+          aria-label={t(loaded ? "mobile.localModels.unloadModel" : "mobile.localModels.loadModel", { name: row.name })}
+          onClick={() => onAct(loaded ? "unload" : "load", row.name)}
+        >{t(loaded ? "mobile.localModels.unload" : "mobile.localModels.load")}</button>
+        {rowError?.model === slot && <p className="files-share-error" role="alert">{t(rowError.key)}</p>}
+      </li>;
+    })}</ul>}
+  </section>;
 }
 
 /**
@@ -313,7 +400,7 @@ export function LocalModelsSection({ onLoaded, onOffered, openRequest = 0 }: {
   const take = useCallback((next: LocalModelList | null, code: string | null) => {
     setList(next);
     setFailure(code);
-    setHidden(code === "local_models_disabled" || code === "not_found" || next?.server === "not_installed");
+    setHidden(code === "local_models_disabled" || code === "not_found" || (next?.server === "not_installed" && !next.runtimes?.length));
   }, []);
 
   const read = useCallback(() => {
@@ -357,7 +444,7 @@ export function LocalModelsSection({ onLoaded, onOffered, openRequest = 0 }: {
   }, []);
   const close = () => {
     setOpen(false);
-    setHidden(failure === "local_models_disabled" || list?.server === "not_installed");
+    setHidden(failure === "local_models_disabled" || (list?.server === "not_installed" && !list.runtimes?.length));
   };
 
   if (hidden && !open) return null;

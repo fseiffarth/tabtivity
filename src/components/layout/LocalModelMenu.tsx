@@ -13,6 +13,8 @@ import { UntestedTag } from "../common/UntestedTag";
 import { useT } from "../../lib/i18n";
 import { headerMenuCloseDelay, useHeaderHoverMenuStore } from "../../stores/headerHoverMenu";
 import { useModelsOverlayStore } from "../../stores/modelsOverlay";
+import { useLocalRuntimesStore } from "../../stores/localRuntimes";
+import { runtimeSection } from "../../lib/agents/localRuntimes";
 import { isViewShown, useRootOverlayStore, useViewShown } from "../../stores/rootOverlay";
 import { BrainGlyph } from "../header/HeaderGlyphs";
 import { LOCAL_MODEL_MENU_ID, useAutoloadNotice, useModelsHub } from "../models/useModelsHub";
@@ -77,6 +79,9 @@ export function LocalModelMenu() {
   // Everything the menu lists and does, shared with the overlay's Local models
   // tab (`models/useModelsHub`); its polls run while the menu is open.
   const hub = useModelsHub(open);
+  // The saved runtimes besides Ollama: sibling blocks in the Local Models
+  // section, re-read on each reveal (never on a timer).
+  const runtimes = useLocalRuntimesStore((s) => s.runtimes);
   const closeTimer = useRef<number | null>(null);
   // The click's surface: the console window's Models view (`models/ModelsView`).
   const overlayOpen = useViewShown("models");
@@ -133,6 +138,7 @@ export function LocalModelMenu() {
     // Agents, the model list and the installed Ollama version — read on every
     // reveal (`useModelsHub`'s `refresh`).
     hub.refresh();
+    void useLocalRuntimesStore.getState().refresh();
     void useAgentVersionNoticeStore.getState().load();
     checkInstalled();
   };
@@ -168,6 +174,12 @@ export function LocalModelMenu() {
   const openOllama = () => {
     setOpen(false);
     useModelsOverlayStore.getState().openOverlay("ollama");
+  };
+
+  // A runtime block's door → that runtime's tab of the Models view.
+  const openRuntime = (id: string) => {
+    setOpen(false);
+    useModelsOverlayStore.getState().openOverlay(runtimeSection(id));
   };
 
   // "Manage CLIs…" → the Agents & CLIs tab, to install AI coding-agent CLIs
@@ -466,7 +478,14 @@ export function LocalModelMenu() {
               </div>
             );
           })}
-          <LocalModelsSection hub={hub} layout="menu" onManageModels={openOllama} />
+          <LocalModelsSection
+            hub={hub}
+            layout="menu"
+            onManageModels={openOllama}
+            runtimes={runtimes}
+            runtimesActive={open}
+            onManageRuntime={openRuntime}
+          />
           <MachineMeters hub={hub} />
           </div>
         </div>

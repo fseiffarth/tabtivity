@@ -51,6 +51,7 @@ import {
   SubwindowFilesSidebar,
 } from "../files/SubwindowFilesSidebar";
 import { useWindowFocused } from "../../hooks/useWindowFocused";
+import { usePrintChord } from "../../hooks/usePrintChord";
 import { subscribeTauri, useTauriListener } from "../../hooks/useTauriListener";
 import { usePaneRects } from "./usePaneRects";
 import { useDividerDrag } from "./useDividerDrag";
@@ -113,6 +114,10 @@ import { dividerFraction, stepOrderedTab } from "../../stores/tabs/layoutTree";
 import { attentionStateClass, busyStateClass, useActivityStore } from "../../stores/activity";
 import { resolveLocalMirror, resolveProjectDirectory } from "../../types";
 import { detachedNewTabCwd, detachedNewTabTarget, type DetachedRemoteInfo } from "../../stores/detached";
+import { TabAgeBar } from "../tabs/TabAgeBar";
+import { useUiStyle } from "../../hooks/useUiStyle";
+import { TabLamp } from "../lantern/TabLamp";
+import { isLampTab } from "../lantern/tabLantern";
 import {
   TabAgentModeMarks,
   TabSourceBadge,
@@ -248,6 +253,8 @@ export function DetachedCenterPanel({
 }: Props) {
   // The popout's "+" add-tab menu: which group opened it + where to anchor it.
   const t = useT();
+  // Lantern draws a tab lamp where Classic draws its status mark.
+  const lantern = useUiStyle() === "lantern";
   // Rename / tab-group names ask in the app's own prompt, the main window's
   // `TabBar` questions word for word. Mounted in this window's own tree, so the
   // portal lands in the popout's document, not the main window's.
@@ -392,6 +399,8 @@ export function DetachedCenterPanel({
   // Only paint this popout's active subwindow while the popout itself owns OS
   // focus, so it and the main window never both highlight one at once (#42).
   const windowFocused = useWindowFocused();
+  // Ctrl/Cmd+P prints the focused viewer here as in the main window.
+  usePrintChord();
 
   // Per-tab lamps (#234), mirrored from the main window's classifier — the same
   // two maps `TabBar` reads, keyed by the composed PTY id.
@@ -1594,7 +1603,8 @@ export function DetachedCenterPanel({
                       : undefined
                   }
                 >
-                  <TabStatusMark stateClass={stateClass} />
+                  {lantern && isLampTab(tab.kind) ? <TabLamp scope={scope} tab={tab} /> : <TabStatusMark stateClass={stateClass} />}
+                  <TabAgeBar tab={tab} />
                   <span className="tab-label">{tab.label}</span>
                   <TabMemberChip info={tabMemberInfo(tab, memberTable)} label={tab.label} />
                   <TabMarkBadge tab={tab} inPopout />

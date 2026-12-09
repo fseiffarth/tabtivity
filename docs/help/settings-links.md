@@ -15,6 +15,8 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 |---|---|---|
 | general | General | tabtivity://settings/general |
 | general | Theme | tabtivity://settings/general/settings.theme |
+| general | Interface | tabtivity://settings/general/settings.uiStyle |
+| general | Calm motion | tabtivity://settings/general/settings.lanternCalm |
 | general | Theme colors | tabtivity://settings/general/settings.themeVars |
 | general | Language | tabtivity://settings/general/settings.language |
 | general | Show untested tags | tabtivity://settings/general/settings.showUntestedTags |
@@ -67,7 +69,10 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | archive | Archived Projects | tabtivity://settings/archive |
 | scaffoldRepair | Repair Project Scaffold | tabtivity://settings/scaffoldRepair |
 | agents | Manage CLIs | tabtivity://settings/agents |
+| agents | Check for new releases daily | tabtivity://settings/agents/agents.dailyReleaseCheck |
+| agents | Name agent tabs after their first prompt | tabtivity://settings/agents/agents.autoTabName |
 | agents | Installed | tabtivity://settings/agents/agents.installedGroup |
+| agents | Check all for updates | tabtivity://settings/agents/agents.checkAllUpdates |
 | agents | Available to install | tabtivity://settings/agents/agents.availableGroup |
 | agents | Accounts & keys | tabtivity://settings/agents/agents.groupAccounts |
 | agents | Agent logins | tabtivity://settings/agents/settings.agentLogins |
@@ -75,6 +80,8 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | agents | Anthropic API key | tabtivity://settings/agents/settings.searchProviderKey.anthropic |
 | agents | OpenAI API key | tabtivity://settings/agents/settings.searchProviderKey.openai |
 | agents | Google Gemini API key | tabtivity://settings/agents/settings.searchProviderKey.google-gemini |
+| agents | Custom endpoints | tabtivity://settings/agents/settings.agentCustomHeading |
+| agents | Credential per CLI | tabtivity://settings/agents/agents.credHeading |
 | agents | Global agent config | tabtivity://settings/agents/settings.agentGlobal |
 | agents | Copilot sign-in for sandboxed tabs | tabtivity://settings/agents/settings.copilotFenceAuth |
 | agents | Claude long-lived token | tabtivity://settings/agents/settings.claudeToken |
@@ -85,7 +92,9 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | agents | Root agent reads projects | tabtivity://settings/agents/settings.rootFenceProjects |
 | agents | Scheduled warm-up | tabtivity://settings/agents/agentCron.title |
 | agents | Send scheduled warm-up messages | tabtivity://settings/agents/agentCron.enable |
+| agents | When | tabtivity://settings/agents/agentCron.mode |
 | agents | All agents | tabtivity://settings/agents/agentCron.allAgents |
+| agents | Quiet hours | tabtivity://settings/agents/agentCron.quiet |
 | agents | Tabtivity tools | tabtivity://settings/agents/agents.groupTools |
 | agents | Let agents rename their own tab and leave notes (Cockpit MCP) | tabtivity://settings/agents/cockpitMcp.title |
 | agents | Offer Tabtivity's help to agent tabs | tabtivity://settings/agents/intro.ask.toggle |
@@ -102,7 +111,10 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | ollama | Ollama Models | tabtivity://settings/ollama |
 | ollama | Load on Tabtivity start | tabtivity://settings/ollama/ollama.autostartTitle |
 | ollama | Load even in Energy Saver mode | tabtivity://settings/ollama/ollama.autostartInSaver |
-| ollama | Local model runtime (Vibe) | tabtivity://settings/ollama/ollama.vibeTitle |
+| ollama | Local-model CLIs | tabtivity://settings/ollama/localClis.title |
+| ollama | Context window | tabtivity://settings/ollama/ollama.contextTitle |
+| ollama | Keep a model loaded after its last use | tabtivity://settings/ollama/ollama.keepAliveTitle |
+| ollama | Context and prompt cache precision | tabtivity://settings/ollama/ollama.kvCacheTitle |
 | ollama | Storage | tabtivity://settings/ollama/ollama.storageTitle |
 | ollama | Model download location | tabtivity://settings/ollama/ollama.modelLocationTitle |
 | pdfMarkup | PDF markup | tabtivity://settings/pdfMarkup |
@@ -111,7 +123,7 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | pdfMarkup | Questions about your marks | tabtivity://settings/pdfMarkup/markup.ask.label |
 | pdfMarkup | “Make these changes” prompt | tabtivity://settings/pdfMarkup/settings.pdfMarkupApply |
 | pdfMarkup | Reload the PDF under your marks when it changes | tabtivity://settings/pdfMarkup/settings.pdfMarkupAutoReload |
-| pdfMarkup | Hand each Submit to a new subagent | tabtivity://settings/pdfMarkup/settings.pdfMarkupSubagents |
+| pdfMarkup | Hand each send to a new subagent | tabtivity://settings/pdfMarkup/settings.pdfMarkupSubagents |
 | rootConsole | Root console and MCPs | tabtivity://settings/rootConsole |
 | rootConsole | Tabtivity's tools (MCP) for root-console agents | tabtivity://settings/rootConsole/settings.rootMcp |
 | rootConsole | Only local models get these tools | tabtivity://settings/rootConsole/settings.rootMcpLocalOnly |
@@ -122,6 +134,7 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | rootConsole | MCP session access | tabtivity://settings/rootConsole/mcpSecurity.title |
 | assistant | Tabby, the chat assistant | tabtivity://settings/assistant |
 | assistant | Use Tabby | tabtivity://settings/assistant/settings.assistantSwitch |
+| assistant | Start Tabby in the background | tabtivity://settings/assistant/assistant.settings.preload |
 | assistant | Default CLI | tabtivity://settings/assistant/assistant.settings.defaultCli |
 | assistant | Default model | tabtivity://settings/assistant/assistant.settings.defaultModel |
 | assistant | Web search | tabtivity://settings/assistant/assistant.settings.search |
@@ -152,10 +165,36 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | mobile | Only these phones | tabtivity://settings/mobile/mobile.phones.only |
 | mobile | Sections on this phone | tabtivity://settings/mobile/mobile.device.sections |
 | mobile | Projects on this phone | tabtivity://settings/mobile/mobile.device.projects |
+| mobile | Lock down now | tabtivity://settings/mobile/mobile.lockdownNow |
+| mobile | Read mail on the phone | tabtivity://settings/mobile/mobile.mailRead |
+| mobile | Mark read and star from the phone | tabtivity://settings/mobile/mobile.mailActions |
+| mobile | Reply from the phone | tabtivity://settings/mobile/mobile.mailReply |
+| mobile | Root console on the phone | tabtivity://settings/mobile/mobile.rootAccess |
+| mobile | Project files on the phone | tabtivity://settings/mobile/mobile.projectFiles |
+| mobile | Phone may add files to projects | tabtivity://settings/mobile/mobile.projectUploads |
+| mobile | Phone may resolve diverged files | tabtivity://settings/mobile/mobile.projectSync |
+| mobile | Phone may write remarks into PDFs | tabtivity://settings/mobile/mobile.projectRemarks |
+| mobile | Local models from the phone | tabtivity://settings/mobile/mobile.localModelsGate |
+| mobile | Tabby from the phone | tabtivity://settings/mobile/mobile.assistantGate |
+| mobile | Project access | tabtivity://settings/mobile/mobile.projectAccess |
+| mobile | Box access | tabtivity://settings/mobile/mobile.boxAccess |
+| mobile | Paired devices | tabtivity://settings/mobile/mobile.pairedDevices |
+| mobile | Tabtivity Mobile | tabtivity://settings/mobile/mobile.title |
+| mobile | Add device | tabtivity://settings/mobile/mobile.addDevice |
+| mobile | No shells on the phone | tabtivity://settings/mobile/mobile.noShells |
+| mobile | Shell tabs on this phone | tabtivity://settings/mobile/mobile.device.shells |
+| mobile | Desktop pictures on the phone | tabtivity://settings/mobile/mobile.desktopImagesGate |
+| mobile | Keep running when Tabtivity is closed | tabtivity://settings/mobile/mobile.stayAfterQuit |
+| mobile | Serve Tabtivity to a browser on this computer | tabtivity://settings/mobile/mobile.browserClient |
+| mobile | Linked desktops | tabtivity://settings/mobile/mobile.linkedDesktops |
+| mobile | Connect to a server | tabtivity://settings/mobile/connect.header |
 | performance | Power & performance | tabtivity://settings/performance |
 | performance | Energy saver | tabtivity://settings/performance/settings.energySaver |
 | performance | Fast mode | tabtivity://settings/performance/settings.fastMode |
 | performance | Unload hidden tabs after | tabtivity://settings/performance/settings.sleepTabs |
+| performance | Stop agent tabs beyond | tabtivity://settings/performance/settings.stopAgentTabsCap |
+| performance | Stop agent tabs unused for | tabtivity://settings/performance/settings.stopAgentTabsIdle |
+| performance | Stop agent tabs while free memory is under | tabtivity://settings/performance/settings.stopAgentTabsMemory |
 | performance | Shell scrollback | tabtivity://settings/performance/settings.shellScrollback |
 | performance | What open tabs hold | tabtivity://settings/performance/settings.tabCosts |
 | resourceMonitor | Resource monitor | tabtivity://settings/resourceMonitor |
@@ -171,9 +210,11 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | experimental | Markdown link graph | tabtivity://settings/experimental/settings.mdGraph |
 | experimental | Project file remarks | tabtivity://settings/experimental/settings.projectRemarks |
 | experimental | GitHub Copilot autocomplete | tabtivity://settings/experimental/settings.copilotCompletion |
+| experimental | Stay signed in (OS keychain) | tabtivity://settings/experimental/settings.copilotStaySignedIn |
 | experimental | In-app browser | tabtivity://settings/experimental/settings.webBrowser |
 | experimental | Python Run/Debug in the code viewer | tabtivity://settings/experimental/settings.pythonRunDebug |
 | experimental | Deck presenter | tabtivity://settings/experimental/settings.deckPresenter |
 | experimental | Hands-free voice in the Chat | tabtivity://settings/experimental/settings.voiceHandsFree |
 | experimental | Per-turn checkpoints | tabtivity://settings/experimental/settings.turnCheckpoints |
 | experimental | Claude token counts from trace spans | tabtivity://settings/experimental/settings.claudeOtelTokens |
+| experimental | Code autocomplete provider | tabtivity://settings/experimental/settings.copilotProvider |

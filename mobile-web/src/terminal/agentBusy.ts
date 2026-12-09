@@ -48,17 +48,24 @@ const BUSY_WINDOW = 24;
  * status row's column (`⬝⬝■■  esc interrupt`) with no sentence stop after it —
  * the row's end in `opencode --mini`, the full TUI's context and key hint
  * further over (`⬝⬝■■ esc interrupt    12.3K (5%)  ctrl+p commands`), and
- * `esc again to interrupt` after one press. A bare "esc to cancel" is a
+ * `esc again to interrupt` after one press. The column form follows the row's
+ * start, a spinner's glyphs (`⬝⬝■■`, `🯦`) or a `·`/`|` column separator, never a
+ * word: an answer that quotes OpenCode's row (`the line reads esc interrupt ·
+ * ctrl+x q 1 pending`) is prose, and read as work it held a finished Claude
+ * turn at "working". A bare "esc to cancel" is a
  * dialog's footer — a question, not work — so the cancel form needs its
  * elapsed time. Copilot CLI's footer row while it works is a cycling glyph,
  * the verb and its own key hint (`◎ Working  esc esc edit prompt`, 1.0.102 to
  * 1.0.105; `○ Working · 49 B ctrl+c interrupt` from 1.0.106); idle, the same
- * row reads `← open sidebar · Interactive · …`.
+ * row reads `← open sidebar · Interactive · …`. While only background shells
+ * run it reads `● Waiting for background shells · 65 B`, with the hint up to
+ * 1.0.122 and without it from 1.0.123 (Ctrl+C stops nothing there on either):
+ * not a busy row now, so the pane reads idle and gets no Stop.
  * OpenCode 2's `mini` joins its status row's groups with ` · ` behind a
  * spinner glyph (`🯦 esc interrupt · Build · …`), and says `esc stop` where the
  * pane is narrow. */
 const BUSY_HINT =
-  /\((?:[^()]*[·•,]\s*)?esc to interrupt\b[^()]*\)|\(esc to cancel, \d+s\)|(?:^|\s)esc (?:again to |to )?interrupt(?:\s*$|\s{2,}|\s·\s)|^\s*[^\p{L}\p{N}\s]\s+esc (?:again: )?stop(?:\s·\s|\s*$)|^\s*[○◌●◉◎]\s+\S.*?\s+(?:esc esc edit prompt|ctrl\+c interrupt)\b/iu;
+  /\((?:[^()]*[·•,]\s*)?esc to interrupt\b[^()]*\)|\(esc to cancel, \d+s\)|(?:^\s*|(?:^|\s)[^\p{L}\p{N}\s]+\s+)esc (?:again to |to )?interrupt(?:\s*$|\s{2,}|\s·\s)|^\s*[^\p{L}\p{N}\s]\s+esc (?:again: )?stop(?:\s·\s|\s*$)|^\s*[○◌●◉◎]\s+\S.*?\s+(?:esc esc edit prompt|ctrl\+c interrupt)\b/iu;
 
 /** Claude Code's spinner row without the hint: a spinner glyph, the verb with
  * its ellipsis, then the elapsed time in the parentheses — opening them, or
@@ -100,6 +107,18 @@ const EFFORT = /\bwith\s+([a-z][a-z-]*)\s+effort\b/iu;
  * heading. */
 export function busyRow(text: string): boolean {
   return genericBusyRow(text) || cursorStopHint(text);
+}
+
+/** Claude Code's row for a finished turn (`✻ Sautéed for 2m 34s · done
+ * 15:18`). Not a busy row, but the session's too: a dialog Claude Code opens
+ * when a turn ends (2.1.33x's "Teach auto mode about your environment?") is
+ * drawn right under it, and read as the dialog's text it headed the card. */
+const CLAUDE_TURN_DONE = /^\s*[·✢✳✶✻✽*]\s+\S.*\sfor\s+\d.*\s·\s+done\b/u;
+
+/** Whether one row is the session's rather than a dialog's: a busy row
+ * (`busyRow`) or Claude Code's finished-turn row. */
+export function sessionRow(text: string): boolean {
+  return busyRow(text) || CLAUDE_TURN_DONE.test(text);
 }
 
 /** The rows `agentWork` counts by themselves, anywhere near the bottom. Not

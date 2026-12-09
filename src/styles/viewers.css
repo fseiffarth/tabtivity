@@ -877,6 +877,23 @@ select.file-viewer-run-args-input {
   border-color: var(--text-muted);
 }
 
+/* A pressed toolbar button (a panel or tool that is open): accent-tinted, kept
+   on hover. Swatches ring themselves in their own colour instead. */
+.file-viewer-zoom-btn.active:not(.file-viewer-pdf-markup-swatch) {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+/* The mode the viewer is in (Mark up, Annotate): a solid accent button, so
+   which mode is on reads at a glance from across the toolbar. */
+.file-viewer-zoom-btn.file-viewer-mode-toggle.active,
+.file-viewer-zoom-btn.file-viewer-mode-toggle.active:not(:disabled):hover {
+  color: var(--accent-contrast);
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
 .file-viewer-zoom-level {
   flex-shrink: 0;
   min-width: 38px;
@@ -1009,6 +1026,11 @@ select.file-viewer-run-args-input {
   color: var(--danger);
   white-space: pre-wrap;
   word-break: break-word;
+}
+/* A save failure floated over the editor (FloatingBanners) is a notice line,
+   not a page-sized error state. */
+.float-banners-item > .file-viewer-error {
+  padding: 5px 10px;
 }
 
 /* YAML structure tree (#yaml) — the editable half of the YAML viewer. Rows are
@@ -4107,10 +4129,13 @@ select.file-viewer-run-args-input {
   border-color: var(--text-muted);
 }
 
-/* #43 external-change reconcile banner (non-destructive). */
+/* #43 external-change reconcile banner (non-destructive). Editors float it
+   over the body through FloatingBanners (base.css), so it never pushes the
+   text; the Markdown preview's remote-images line wears it in flow. */
 .file-viewer-reload-banner {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 4px 10px;
   font-size: 11px;
@@ -4803,6 +4828,11 @@ select.file-viewer-run-args-input {
   font-size: var(--text-sm);
   color: var(--text-secondary);
 }
+/* The pen's five kinds, icons only (named in their tooltips and the hint
+   under them): narrower than a text segment, so the row keeps its pill. */
+.context-menu.file-viewer-pdf-markup-pop .file-viewer-pdf-markup-kinds .seg > button {
+  padding: 0 7px;
+}
 .context-menu.file-viewer-pdf-markup-pop button.file-viewer-pdf-markup-pop-save {
   align-self: flex-start;
 }
@@ -4951,6 +4981,120 @@ select.file-viewer-run-args-input {
   padding: 0;
   background: none;
   border-bottom: 0;
+}
+/* The agent panel's rounds list: the panel's own rows, under a small title. */
+.file-viewer-pdf-markup-rounds {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+/* The marks list (`PdfMarkupList`) in the agent panel's frame: sections of
+   rows, a row = one jump button (colour, kind, the words) and its remove. */
+.file-viewer-pdf-markup-list-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.file-viewer-pdf-markup-list-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.file-viewer-pdf-markup-list-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.file-viewer-pdf-markup-list-page {
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+.file-viewer-pdf-markup-list-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  border-radius: var(--radius-sm);
+}
+.file-viewer-pdf-markup-list-row.is-selected {
+  background: var(--accent-soft);
+}
+.file-viewer-pdf-markup-list-row.is-sent .file-viewer-pdf-markup-list-jump {
+  opacity: 0.7;
+}
+.file-viewer-pdf-markup-list-jump {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: 2px var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: var(--cur-pointer, pointer);
+}
+.file-viewer-pdf-markup-list-jump:hover {
+  background: var(--bg-hover);
+}
+.file-viewer-pdf-markup-list-kind {
+  flex: 0 0 auto;
+}
+.file-viewer-pdf-markup-list-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+/* A typed note edited where it is drawn (`MarkupNoteEditor`): a bare text box
+   in the note's own size and colour, outlined; its bar is the selection bar. */
+.file-viewer-pdf-markup-notetext {
+  position: absolute;
+  z-index: 8;
+  box-sizing: content-box;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 1px dashed var(--accent);
+  outline-offset: 2px;
+  background: transparent;
+  resize: none;
+  overflow: hidden;
+  white-space: pre;
+}
+/* The message beside Send to agent: one line that grows. */
+.file-viewer-pdf-markup-message {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+.file-viewer-pdf-markup-message-input {
+  box-sizing: border-box;
+  width: 16em;
+  max-width: 40vw;
+  min-height: 0;
+  padding: 2px var(--space-2);
+  resize: none;
+  font: inherit;
+  line-height: 1.4;
+  /* The find field's surface: a bare textarea is the engine's white box,
+     and the strip's light text on it cannot be read. */
+  background: var(--bg-main);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+}
+.file-viewer-pdf-markup-message-input::placeholder {
+  color: var(--text-secondary);
+  opacity: 0.7;
 }
 /* The send header's Agent badge: a count, or a dot when something waits
    without one. */
@@ -5856,6 +6000,25 @@ select.file-viewer-run-args-input {
   to { transform: rotate(360deg); }
 }
 
+/* Between builds the spinner keeps its room, still (see TexView). */
+.file-viewer-tex-spinner.is-idle {
+  visibility: hidden;
+  animation: none;
+}
+
+/* The Compile button's two labels in one grid cell: the button is as wide as
+   the longer one in both states, so a build never rewraps the toolbar. */
+.file-viewer-tex-compile-label {
+  display: inline-grid;
+}
+.file-viewer-tex-compile-label > * {
+  grid-area: 1 / 1;
+  text-align: center;
+}
+.file-viewer-tex-compile-label > .is-off {
+  visibility: hidden;
+}
+
 /* Compile run animation: while a build is in flight the button shows an
    indeterminate sliding sheen and a thin progress strip animates under the
    header, so a multi-second parent build reads as live. Both derive purely from
@@ -5880,6 +6043,11 @@ select.file-viewer-run-args-input {
 .file-viewer-tex-progress {
   flex-shrink: 0;
   height: 2px;
+  /* Takes no room: it lies over the top edge of whatever follows, so a
+     compile starting or ending never moves the text by its 2 px. */
+  margin-bottom: -2px;
+  position: relative;
+  z-index: 7;
   overflow: hidden;
   background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
@@ -6218,8 +6386,9 @@ select.file-viewer-run-args-input {
   border-bottom: 1px solid var(--border-color);
 }
 
-/* Compile-error card (#tex): a light-red panel floated at the top of the
-   viewer — a distinct card, not the neutral notices above it — carrying the
+/* Compile-error card (#tex): a light-red panel under the editor (below it, so
+   a build's result never moves the text) — a distinct card, not the neutral
+   notices floating over the editor's top — carrying the
    title + count, the jump-to-error list and the expandable full log. The
    light-red tint is theme-aware (mixed from --danger), so it stays legible in
    both light and dark themes rather than washing out. */

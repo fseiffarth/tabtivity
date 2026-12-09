@@ -10,7 +10,14 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import "./style.css";
 import "./themes.css";
 import "./steering/steering.css";
+// Last: Lantern (`uiStyle.ts`), all of it scoped to [data-ui="lantern"]. The
+// shared tokens and lamp are their own modules, outside the colour rewrite
+// (see lantern.css).
+import "../../src/styles/lantern-tokens.css";
+import "../../src/styles/lantern-lamp.css";
+import "./lantern.css";
 import { applyPhoneTheme } from "./theme";
+import { applyPhoneUiStyle } from "./uiStyle";
 import { rememberPushLanguage } from "./pushTitles";
 import { hardenPrototype } from "../../src/lib/hardenPrototype";
 import { traceConnect } from "./api";
@@ -40,6 +47,7 @@ const traceFailure = (kind: string, cause: unknown) => {
 window.addEventListener("error", (event) => traceFailure("error", event.error ?? event.message));
 window.addEventListener("unhandledrejection", (event) => traceFailure("unhandled rejection", event.reason));
 applyPhoneTheme();
+applyPhoneUiStyle();
 rememberPushLanguage();
 if ("serviceWorker" in navigator) window.addEventListener("load", () => void navigator.serviceWorker.register("/sw.js"));
 const page = voiceProbeWanted() ? <React.Suspense fallback={null}><VoiceProbe /></React.Suspense> : <DesktopShell />;

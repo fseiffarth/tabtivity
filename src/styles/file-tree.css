@@ -146,7 +146,8 @@
    `.active` is the pressed state while the box is open. Collapsed, the row
    holds only those two buttons, so they sit at the edges the expanded row puts
    them at instead of bunching up on the left. */
-.file-tree-search-toggle.active {
+.file-tree-search-toggle.active,
+.downloads-search-toggle.active {
   background-color: var(--pill-hover-bg);
   color: var(--text-primary);
 }
@@ -650,6 +651,13 @@
     font-size: var(--text-md);
     color: var(--text-secondary);
     font-variant-numeric: tabular-nums;
+  }
+
+  /* The Git column says the state here, so the chip would say it twice. Its
+     track stays (column indexes in useFileTreeColumns count it); only the
+     letter goes. */
+  .file-grid > .file-state > * {
+    display: none;
   }
 
   .file-grid > .file-size {
@@ -2006,6 +2014,10 @@
   color: var(--accent);
   border-bottom: 1px solid var(--border-subtle);
   padding-bottom: 10px;
+  /* Titles quote file names ("Open <name> with…?", "Delete <name>?"): a long
+     unbroken one ran past the box's edge. Words still wrap whole; only a word
+     wider than the box breaks. */
+  overflow-wrap: anywhere;
 }
 
 .file-delete-dialog p {

@@ -337,7 +337,7 @@ mod tests {
         assert_eq!(fs::metadata(root.join("docs/draft.pdf")).unwrap().modified().unwrap(), before);
         assert!(done.prompt.starts_with("I marked these changes by hand on `docs/draft.pdf`."));
         assert!(done.prompt.contains("- p3: blue note \"use the 2024 numbers\""));
-        assert!(done.prompt.ends_with(&format!("{}\n{}", markup::DEFAULT_INSTRUCTION, markup::ask_line(None, markup::Origin::Viewer))), "desktop: default instruction and its viewer asking line, no send-back line");
+        assert!(done.prompt.ends_with(&format!("{}\n{}\n{}", markup::DEFAULT_INSTRUCTION, markup::ask_line(None, markup::Origin::Viewer), markup::LIST_GO_AHEAD)), "desktop list round: default instruction, its viewer asking line and the go-ahead line, no send-back line");
         assert!(done.prompt.contains(markup::VIEWER_ASK_ONLY) && !done.prompt.contains("if you have it"), "the desktop viewer is never the chat");
         assert!(!done.prompt.contains(&root.to_string_lossy().to_string()), "no absolute path in the prompt");
     }
@@ -347,10 +347,10 @@ mod tests {
         let (_dir, root, _pdf) = project();
         let path = path_of(&root, "docs/draft.pdf");
         let done = submit_in_with(&root, &path, vec![page(1)], Some("Fix only the typos.".into()), Some(4), None).unwrap();
-        assert!(done.prompt.ends_with(&format!("Fix only the typos.\n{}", markup::ASK_LINES[4])));
+        assert!(done.prompt.ends_with(&format!("Fix only the typos.\n{}\n{}", markup::ASK_LINES[4], markup::LIST_GO_AHEAD)));
         assert!(!done.prompt.contains(markup::DEFAULT_INSTRUCTION));
         let blank = submit_in_with(&root, &path, vec![page(1)], Some("  \n ".into()), None, None).unwrap();
-        assert!(blank.prompt.ends_with(&format!("{}\n{}", markup::DEFAULT_INSTRUCTION, markup::ask_line(None, markup::Origin::Viewer))));
+        assert!(blank.prompt.ends_with(&format!("{}\n{}\n{}", markup::DEFAULT_INSTRUCTION, markup::ask_line(None, markup::Origin::Viewer), markup::LIST_GO_AHEAD)));
         let before = inbox_names(&root).len();
         let long = "x".repeat(markup::MAX_INSTRUCTION + 1);
         assert_eq!(submit_in_with(&root, &path, vec![page(1)], Some(long), None, None), Err("invalid_markup".into()));
@@ -493,6 +493,7 @@ mod tests {
             ask: None,
             origin: markup::Origin::Chat,
             round: None,
+            list_round: false,
             send_back: true,
         });
         assert!(text.len() <= MAX_PROMPT_BYTES, "{} bytes", text.len());

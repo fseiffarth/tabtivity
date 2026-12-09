@@ -30,6 +30,14 @@ export interface LocalDriverInfo {
    * ran away past 4100 tokens behind Codex's 5128-token harness.
    */
   heavy_harness: boolean;
+  /**
+   * Why the row is not available, as a stable code — only on a runtime other
+   * than Ollama (`runtimeId`): `not_offered_on_runtime`, `not_wired_yet`,
+   * `not_installed`, `needs_chat_api`/`needs_responses_api`/`needs_messages_api`,
+   * `model_lacks_tools`, or the runtime's own error code (`not_running`,
+   * `local_runtime_unknown`, …). `lib/agents/localRuntimes.driverReasonKey` words it.
+   */
+  reason?: string;
 }
 
 /**
@@ -55,8 +63,14 @@ export interface LocalDriverInfo {
  * `model` may be null — the backend then skips the filter rather than guessing,
  * and so does a build whose Ollama is down or too old to report capabilities.
  */
-export function listLocalDrivers(model: string | null | undefined): Promise<LocalDriverInfo[]> {
-  return invoke<LocalDriverInfo[]>("list_local_drivers", { model: model ?? null });
+export function listLocalDrivers(model: string | null | undefined, runtimeId?: string): Promise<LocalDriverInfo[]> {
+  // `runtimeId` names a saved runtime other than Ollama: the rows are then that
+  // runtime's (every driver plus Mistral as the `vibe` row, each with its
+  // `reason` when withheld). Absent, the call is exactly what it always was.
+  return invoke<LocalDriverInfo[]>("list_local_drivers", {
+    model: model ?? null,
+    ...(runtimeId ? { runtimeId } : {}),
+  });
 }
 
 /** What an update check found for one installed model (backend `OllamaModelUpdate`). */

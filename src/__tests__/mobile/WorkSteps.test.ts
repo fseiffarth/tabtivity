@@ -1,0 +1,96 @@
+import { describe, expect, it } from "vitest";
+import type { TranscriptEntry } from "../../../mobile-web/src/api";
+import { transcriptTurns } from "../../../mobile-web/src/terminal/transcriptTurns";
+import { blockIndex, blockLive, callSubject, stepDuration, stepKind, workBlocks } from "../../../mobile-web/src/terminal/workSteps";
+
+const at = (second: number) => `2026-12-09T10:00:${String(second).padStart(2, "0")}Z`;
+const prompt = (text: string, second: number, more: Partial<TranscriptEntry> = {}): TranscriptEntry => ({ kind: "prompt", text, at: at(second), ...more });
+const answer = (text: string, second: number, more: Partial<TranscriptEntry> = {}): TranscriptEntry => ({ kind: "answer", text, at: at(second), ...more });
+const thinking = (text: string, second: number): TranscriptEntry => ({ kind: "thinking", text, at: at(second) });
+const step = (role: string, text: string, second: number, more: Partial<TranscriptEntry> = {}): TranscriptEntry => ({ kind: "step", role, text, at: at(second), ...more });
+
+describe("a local-model turn's work block", () => {
+  it("gathers the calls, reasoning and words between them, and leaves the final answer a bubble", () => {
+    const turns = transcriptTurns([
+      prompt("fix the tests", 0),
+      thinking("Look at the parser.", 1),
+      step("read", "src/parser.ts", 2),
+      step("read", "src/parser.test.ts", 3),
+      answer("The trailing comma leaves an empty part.", 4),
+      step("edit", "src/parser.ts", 5, { step: { added: 6, removed: 2 } }),
+      step("shell", "Run the tests", 6, { step: { exit: 0, ms: 2900 } }),
+      answer("Fixed.", 10),
+    ]);
+    const blocks = workBlocks(turns);
+    expect(blocks).toHaveLength(1);
+    const [block] = blocks;
+    expect(turns[block.first].kind).toBe("thinking");
+    expect(turns[block.last].kind).toBe("step");
+    expect(turns[block.last + 1].text).toBe("Fixed.");
+    expect(block.items.map((item) => item.kind === "calls" ? `${item.stepKind}×${item.steps.length}` : item.kind)).toEqual([
+      "thinking", "read×2", "text", "edit×1", "shell×1",
+    ]);
+    expect(block.summary).toMatchObject({ calls: 4, failed: 0, files: 1, added: 6, removed: 2, running: null });
+    expect(block.summary.lastShell?.facts?.exit).toBe(0);
+    // From its first record to the last call's end.
+    expect(block.summary.startedAt).toBe(Date.parse(at(1)));
+    expect(block.summary.endedAt).toBe(Date.parse(at(6)) + 2900);
+    const { starts, inside } = blockIndex(blocks);
+    expect(starts.get(block.first)).toBe(block);
+    expect([...inside]).toEqual([2, 3, 4]);
+  });
+
+  it("keeps its key while calls join it and its oldest are left out", () => {
+    const early = workBlocks(transcriptTurns([prompt("go", 0), step("read", "a", 1), step("read", "b", 2)]));
+    const later = workBlocks(transcriptTurns([prompt("go", 0), step("read", "b", 2, { step: { dropped: 1 } }), step("grep", "x", 3, { running: true })]));
+    expect(later[0].key).toBe(early[0].key);
+    expect(later[0].items[0]).toMatchObject({ kind: "dropped", count: 1 });
+    expect(later[0].summary.calls).toBe(3);
+    expect(later[0].summary.running?.tool).toBe("grep");
+  });
+
+  it("folds back-to-back reads but never edits, a running call or a failed one", () => {
+    const [block] = workBlocks(transcriptTurns([
+      prompt("go", 0),
+      step("read", "a", 1), step("read", "b", 2), step("read", "c", 3, { error: true }),
+      step("edit", "a", 4), step("edit", "b", 5),
+      step("grep", "x", 6), step("grep", "y", 7, { running: true }),
+    ]));
+    expect(block.items.map((item) => item.kind === "calls" ? `${item.stepKind}×${item.steps.length}` : item.kind)).toEqual([
+      "read×2", "read×1", "edit×1", "edit×1", "search×1", "search×1",
+    ]);
+    expect(block.summary).toMatchObject({ failed: 1, files: 2 });
+  });
+
+  it("is ended by a prompt, a subagent or a question, and needs a call", () => {
+    const turns = transcriptTurns([
+      prompt("one", 0), step("read", "a", 1), answer("Done.", 2),
+      prompt("two", 3), thinking("Hm.", 4), answer("Just words.", 5),
+      prompt("three", 6), step("read", "b", 7), { kind: "agent", text: "Explore", at: at(8) }, step("read", "c", 9),
+    ]);
+    const blocks = workBlocks(turns);
+    expect(blocks.map((block) => [block.first, block.last])).toEqual([[1, 1], [7, 7], [9, 9]]);
+    // A new prompt starts the count again; a second block after one prompt is #1.
+    expect(blocks[1].key).not.toBe(blocks[2].key);
+    expect(blocks[2].key.endsWith("#1")).toBe(true);
+  });
+
+  it("is live while the agent works and nothing but answers came after it", () => {
+    const turns = transcriptTurns([prompt("go", 0), step("read", "a", 1), answer("Reading.", 2), prompt("more", 3, { pending: 1 })]);
+    const [block] = workBlocks(turns);
+    expect(blockLive(block, turns, true)).toBe(true);
+    expect(blockLive(block, turns, false)).toBe(false);
+    const asked = transcriptTurns([prompt("go", 0), step("read", "a", 1), prompt("next", 3)]);
+    expect(blockLive(workBlocks(asked)[0], asked, true)).toBe(false);
+  });
+
+  it("names kinds, subjects and durations as the rows show them", () => {
+    expect(["read", "grep", "glob", "bash", "shell", "edit", "write", "webfetch", "todowrite", "question", "lsp"].map(stepKind)).toEqual([
+      "read", "search", "search", "shell", "shell", "edit", "edit", "web", "todo", "ask", "other",
+    ]);
+    const steps = ["a.ts", "b.ts", "c.ts", "d.ts"].map((text) => ({ tool: "read", text, running: false, error: false }));
+    expect(callSubject(steps)).toEqual({ text: "a.ts, b.ts", more: 2 });
+    expect(callSubject([{ tool: "todowrite", text: "todowrite", running: false, error: false }])).toEqual({ text: "", more: 0 });
+    expect([undefined, 850, 3200, 12_400, 65_000].map(stepDuration)).toEqual(["", "850ms", "3.2s", "12s", "1m 05s"]);
+  });
+});

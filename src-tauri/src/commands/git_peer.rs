@@ -27,10 +27,11 @@ fn lockstep_target(project_id: &str) -> Result<RemoteTarget, String> {
     }
 }
 
-/// Read a project's persisted lockstep state (disabled/never-synced default).
+/// Read a project's persisted lockstep state (disabled/never-synced default), with
+/// a pass the running loop holds back on a host tagged HPC (`ShownState`).
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn git_peer_status(project_id: String) -> Result<GitPeerState, String> {
-    Ok(git_peer::load_state(&project_id))
+pub async fn git_peer_status(project_id: String) -> Result<git_peer::ShownState, String> {
+    Ok(git_peer::shown(&project_id, git_peer::load_state(&project_id)))
 }
 
 /// What the local copy holds that the host's last seen checkout does not, read from
@@ -190,6 +191,25 @@ pub async fn git_peer_pair_confirm(
         },
     )
     .await;
+    git_peer::emit_status(&ctx, &project_id, &state);
+    Ok(state)
+}
+
+/// Back up and replace: stash the untracked files the state's `untrackedBlock` names
+/// on the side that holds them, then retry the fast-forward they block. Only reachable
+/// from that state, whose files the UI has named and the user confirmed.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn git_peer_replace_untracked(
+    ctx: Ctx,
+    project_id: String,
+) -> Result<GitPeerState, String> {
+    let op = crate::services::sync_op::acquire_manual(&project_id).await?;
+    let pool = ctx.get::<RemotePoolState>();
+    let manifest = ctx.get::<SyncManifestState>();
+    let auto = ctx.get::<AutoSyncState>();
+    let rt = lockstep_target(&project_id)?;
+    let state =
+        git_peer::replace_untracked(op, pool, manifest, auto, &project_id, &rt.spec).await?;
     git_peer::emit_status(&ctx, &project_id, &state);
     Ok(state)
 }

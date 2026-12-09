@@ -80,14 +80,25 @@ but backend-owned.*
         tauri-runtime-wry `Context` (~490 copies on the heap).
         `Context: Clone` clones that target on every thread that clones an
         `AppHandle`/`Window` (`DispatcherMainThreadContext` is `unsafe impl
-        Send + Sync`), so non-atomic `Rc` counts raced to 0. Fixed by a
-        vendored tauri-runtime-wry 2.11.3 (`src-tauri/patches/`, root
-        `[patch.crates-io]`) holding it behind an `Arc`; upstream `dev` still
-        has it. 🖐️ Run the patched build for a few days of normal use; close
-        this bullet if no heap abort recurs.
+        Send + Sync`), so non-atomic `Rc` counts raced to 0. Fixed first by a
+        vendored tauri-runtime-wry (2.11.3–2.12.1) holding it behind an `Arc`;
+        since Tauri 2.13 (2026-12-06) fixed upstream (tauri-apps/tauri#15411:
+        `Arc` owned by `Wry`, the context holds a `Weak` upgraded on the main
+        thread) and the patch is gone (`docs/tauri_2_13_plan.md`). 🖐️ Run the
+        2.13 build for a few days of normal use; close this bullet if no heap
+        abort recurs.
         - [ ] ✅ Works on Linux (X11)
         - [ ] ❌ Doesn't work on Linux (X11)
         - [ ] ✅ Works on Linux (Wayland)
         - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] **Drop the vendored `drag` once drag 2.2.0 is on crates.io.**
+      `src-tauri/patches/drag` is drag 2.1.1 with upstream's merged, unreleased
+      gtk 0.19 change (crabnebula-dev/drag-rs#110), needed since Tauri 2.13
+      (gtk-sys `links`). Then: bump `tauri-plugin-drag` to the release on drag
+      2.2, remove the root `[patch.crates-io]` line and the directory, drop
+      the `drag` ignore in `.github/dependabot.yml`, and update
+      `docs/third_party_update_checklist.md` §19, `docs/filemap_backend.md` and
+      `docs/threat_model.md`. Check: `curl -sS -A cargo-client
+      https://crates.io/api/v1/crates/drag`.
 
 ---

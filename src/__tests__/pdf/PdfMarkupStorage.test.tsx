@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   loadLayer: vi.fn(),
-  saveLayer: vi.fn(async () => true),
+  saveLayer: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ status: "saved", stamp: 2 })),
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
@@ -83,7 +83,7 @@ beforeEach(() => {
   mocks.loadLayer.mockReset();
   mocks.loadLayer.mockResolvedValue(record(LAYER));
   mocks.saveLayer.mockReset();
-  mocks.saveLayer.mockResolvedValue(true);
+  mocks.saveLayer.mockResolvedValue({ status: "saved", stamp: 2 });
   useTabsStore.setState({ tabsByScope: { p1: [] } });
   useActivityStore.setState({ busyByTab: {}, attentionByTab: {} });
   useSettingsStore.setState({ settings: null });
@@ -209,7 +209,7 @@ describe("desktop markup storage", () => {
   });
 
   it("shows 'unsaved' for a failed save and does not retry it until the next change", async () => {
-    mocks.saveLayer.mockResolvedValueOnce(false);
+    mocks.saveLayer.mockResolvedValueOnce({ status: "failed", reason: "storage" });
     const view = mount();
     await ready(view);
     draw(view, BOX);

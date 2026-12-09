@@ -134,7 +134,12 @@ A subject spawn is allowed only when `vet` accepts it:
   `ollama_client::tab_model_is_local_at` passes: a listed model without a remote,
   no other model sharing its alias, the listener owner check
   (`LISTENER_REFUSED`). Ollama down, an unreadable list or a foreign listener
-  refuse.
+  refuse. The owner check also refuses a *forwarded* listener
+  (`Refusal::Forwarded`): a loopback port held by an `ssh` process, or the
+  local end of one of the app's own port forwards (`port_forward::is_forward_local_port`,
+  every OS), answers with another machine's models, so they are never "local".
+  A forward never takes Ollama's port (`port_forward::pick_local_port`). The gate
+  is the one `ollama_http` uses, so the Models view refuses a forwarded listener too.
 
 On success `apply` scrubs the renderer's env down to the two variables the frontend
 sets itself (`<APP>_TAB_UID`, `<APP>_LOCAL_MODEL`; a list of keys and base URLs cannot

@@ -121,6 +121,12 @@ pub struct CreateTabRequest {
     /// sign-in rides with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local: Option<String>,
+    /// With `local`: the saved local runtime besides Ollama the agent drives
+    /// (`rt-…`, the id `launch-options` listed under `local_runtimes`).
+    /// Absent is Ollama. Only the id: the address is rebuilt from the
+    /// desktop's settings, and an id that is not saved is refused there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_runtime: Option<String>,
     /// A chat of the assistant scope (`docs/done/assistant_plan.md`, decision 12):
     /// the opaque launch id `launch-options` listed, which stands for a CLI
     /// and, for a local one, a model. The scope takes this and nothing else —
@@ -242,6 +248,11 @@ impl CreateTabRequest {
                 return false;
             }
         }
+        if let Some(runtime) = &self.local_runtime {
+            if self.local.is_none() || !crate::services::local_runtime::id_ok(runtime) {
+                return false;
+            }
+        }
         if let Some(id) = &self.assistant {
             if !agent
                 || id.is_empty()
@@ -330,6 +341,29 @@ pub struct MobileWorktree {
     pub main: bool,
 }
 
+/// One earlier conversation of an agent tab's folder, for the phone's resume
+/// sheet (`agent_chats::StoredChat`). `id` is opaque (`mobile_opaque_id`,
+/// domain `chat`, over the tab's launch id and the CLI's own id): the session
+/// id stays on the desktop.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MobileChat {
+    pub id: String,
+    /// Its first prompt, one row.
+    pub title: String,
+    /// Its last prompt, when that is another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last: Option<String>,
+    /// When its first prompt went (ISO), when recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<String>,
+    /// When it was last written (epoch ms).
+    #[serde(default)]
+    pub updated: u64,
+    /// The conversation the tab is in now.
+    #[serde(default)]
+    pub current: bool,
+}
+
 /// One cloud launch an agent offers on the phone's ＋ (`agent_id` is the
 /// catalog's opaque agent id). `task` → the phone asks for the task first.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -366,6 +400,10 @@ pub enum LocalModelAction {
     Load { model: String },
     Unload { model: String },
     Start,
+    /// Load or unload a model of a saved runtime besides Ollama (`rt-…`).
+    /// Still no pull, delete, start or stop: those stay on the desktop.
+    RuntimeLoad { runtime: String, model: String },
+    RuntimeUnload { runtime: String, model: String },
 }
 
 /// One installed Ollama model as the desktop window reports it (a
@@ -396,6 +434,83 @@ pub struct MobileLocalModel {
     pub for_tabs: bool,
     #[serde(default)]
     pub remote: bool,
+}
+
+/// One saved local runtime besides Ollama, as the window reports it
+/// (`DesktopResponse::LocalModels.runtimes`): its `rt-…` id and name, its kind
+/// and state as codes, and its models. Never an address, a port, a path or a
+/// backend's text. `state` is `running`, `down`, `refused` or `unavailable`;
+/// `load_why` is the code of why Load/Unload is not offered (only while
+/// `can_load` is false). The sidecar re-checks all of it
+/// (`local_models::sanitize`) before a row reaches the phone.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MobileLocalRuntime {
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub can_load: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load_why: Option<String>,
+    #[serde(default)]
+    pub models: Vec<MobileRuntimeModel>,
+}
+
+/// One model of a runtime. `state` is `unknown` (the runtime does not report
+/// what is in memory), `idle`, `loading`, `loaded` or `failed`; an absent size
+/// or window is unknown, never zero.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MobileRuntimeModel {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_length: Option<u64>,
+    #[serde(default)]
+    pub state: String,
+}
+
+/// A saved runtime's group in the phone's ＋ sheet (`DesktopResponse::
+/// LaunchOptions.local_runtimes`): the model its agents would drive and the
+/// agents, each under an opaque id (`CreateTabRequest.local` with
+/// `local_runtime` naming this group's `id`). `blocked` is `locked` in a
+/// Local models only project, which takes no other runtime.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MobileRuntimeLaunch {
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<String>,
+    #[serde(default)]
+    pub model: String,
+    /// Whether the model is in memory now; `false` means a start loads it first.
+    #[serde(default = "default_true")]
+    pub ready: bool,
+    #[serde(default)]
+    pub agents: Vec<MobileRuntimeAgent>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// One agent of a runtime group. `why` is the code of why it cannot start
+/// here (the row is then shown disabled); absent means it can.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MobileRuntimeAgent {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub caution: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 /// What a phone may do to the desktop's OpenVPN tunnel (`mobile_control::vpn`).
@@ -1411,6 +1526,32 @@ pub enum DesktopRequest {
         tmux_session: String,
         worktree: String,
     },
+    /// A page of the earlier conversations this agent tab's CLI keeps for its
+    /// folder — the phone's resume sheet, as the desktop Reader's Resume menu
+    /// lists them (`agent_tab_chats`), from the `offset`-th stored session on.
+    /// Answered with `TabChats`, each chat under an opaque id.
+    TabChats {
+        request_id: String,
+        project_id: String,
+        tmux_session: String,
+        #[serde(default)]
+        offset: Option<usize>,
+    },
+    /// Take this agent tab onto an earlier chat of its folder, as the Reader's
+    /// Resume does (`agent_tab_resume_chat`): `chat` is an opaque id
+    /// `TabChats` listed, or `query` the words of a `/resume <words>` the
+    /// window resolves (`findResumeTarget`). Exactly one of the two. Answered
+    /// `Seen`; refused with `tab_busy`, `chat_not_found`, `chat_ambiguous`,
+    /// `chat_current`, `chats_unsupported`, `remote_tab` or `tab_not_ready`.
+    ResumeChat {
+        request_id: String,
+        project_id: String,
+        tmux_session: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chat: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        query: Option<String>,
+    },
     /// Move this agent tab of a remote project to `location` — the window's
     /// location word (`"local"`, `"remote"`, `"host:<id>"`), which the sidecar
     /// resolved from an opaque id the facts row's locality chip listed: the
@@ -1777,6 +1918,8 @@ impl DesktopRequest {
             | Self::UndoClear { request_id, .. }
             | Self::TabWorktrees { request_id, .. }
             | Self::MoveWorktree { request_id, .. }
+            | Self::TabChats { request_id, .. }
+            | Self::ResumeChat { request_id, .. }
             | Self::MoveLocation { request_id, .. }
             | Self::AssistantModels { request_id, .. }
             | Self::SwitchAssistantModel { request_id, .. }
@@ -1820,6 +1963,11 @@ impl DesktopRequest {
             // Waits for the old CLI to exit (`switchAgentWorktree`, up to
             // 3 s) before the move and the respawn.
             Self::MoveWorktree { .. } => 20,
+            // A page reads up to 200 session files and names each chat.
+            Self::TabChats { .. } => 15,
+            // Up to four pages read for a `/resume <words>`, then a typed
+            // command or a relaunch (the old CLI's exit waited for).
+            Self::ResumeChat { .. } => 25,
             // The same wait, then the conversation copied over ssh
             // (`agent_tab_move_host`) before the respawn.
             Self::MoveLocation { .. } => 35,
@@ -1857,6 +2005,8 @@ impl DesktopRequest {
             Self::MailComplete { .. } => 16,
             Self::AgentStatus { .. } | Self::CliOverview { .. } => 20,
             Self::MoveWorktree { .. } | Self::SwitchAssistantModel { .. } => 15,
+            Self::TabChats { .. } => 12,
+            Self::ResumeChat { .. } => 20,
             Self::MoveLocation { .. } => 30,
             Self::AssistantModels { .. } => 28,
             Self::GitStates { .. } | Self::MarkupQuestions { .. } => 2,
@@ -1897,6 +2047,7 @@ impl DesktopRequest {
             | Self::MarkupAnswer { .. }
             | Self::MarkupDismiss { .. }
             | Self::MoveWorktree { .. }
+            | Self::ResumeChat { .. }
             | Self::MoveLocation { .. }
             | Self::SwitchAssistantModel { .. }
             | Self::LocalModelMutate { .. }
@@ -1923,6 +2074,7 @@ impl DesktopRequest {
             | Self::TabPrompt { .. }
             | Self::UndoClear { .. }
             | Self::TabWorktrees { .. }
+            | Self::TabChats { .. }
             | Self::AssistantModels { .. }
             | Self::AgentStatus { .. }
             | Self::AgentTranscript { .. }
@@ -2273,6 +2425,9 @@ pub enum DesktopResponse {
         local: Option<MobileLocalLaunch>,
         #[serde(default)]
         api_key: Vec<MobileApiKeyLaunch>,
+        /// The saved runtimes besides Ollama and the agents each would drive.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        local_runtimes: Vec<MobileRuntimeLaunch>,
     },
     Todo {
         board: TodoBoardSnapshot,
@@ -2368,6 +2523,17 @@ pub enum DesktopResponse {
         #[serde(default)]
         carries: bool,
     },
+    /// Answers [`DesktopRequest::TabChats`]: a page of the folder's earlier
+    /// chats under opaque ids, newest first; `supported` false for a tab whose
+    /// CLI lists none; `next` where the following page starts.
+    TabChats {
+        #[serde(default)]
+        supported: bool,
+        #[serde(default)]
+        chats: Vec<MobileChat>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        next: Option<usize>,
+    },
     /// Answers [`DesktopRequest::MoveWorktree`] and
     /// [`DesktopRequest::MoveLocation`]: `carried` (the conversation goes on
     /// there) or `fresh` (the CLI started a new one there). A move that
@@ -2432,6 +2598,10 @@ pub enum DesktopResponse {
         start_failed: bool,
         #[serde(default)]
         models: Vec<MobileLocalModel>,
+        /// The saved runtimes besides Ollama, each with its models. Empty (and
+        /// absent on the wire) when none is saved.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        runtimes: Vec<MobileLocalRuntime>,
     },
     /// Answer to [`DesktopRequest::SyncDiverged`]. `connected`: this pass
     /// reached the host, so the rows are current and the actions can run.

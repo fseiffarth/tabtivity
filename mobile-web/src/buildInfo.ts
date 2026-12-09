@@ -33,3 +33,12 @@ function pageEntryHash(): string {
 /** The bundle this phone is running, as the splash, the lock sheet and Home's
  * header all show it. */
 export const BUNDLE_VERSION = formatBundleVersion(APP_VERSION, pageEntryHash());
+
+/** Where the sealed PDF frame is loaded from: named by this bundle's entry
+ * hash, which the host answers as immutable, so the browser's own cache can
+ * bring it up offline. The service worker never sees a sandboxed frame's
+ * load; the browser's cache does (`docs/mobile_offline_files_plan.md`). The
+ * vite dev server has no hash: the plain path. */
+export function pdfFrameUrl(hash = pageEntryHash()): string {
+  return hash ? `/pdf-frame.html?v=${hash}` : "/pdf-frame.html";
+}

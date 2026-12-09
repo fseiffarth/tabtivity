@@ -15,9 +15,12 @@ import { SpeechLangSheet, speechLangSummary } from "../components/SpeechLangPick
 import { ReadAloudSheet, readAloudSummary } from "../components/ReadAloudSheet";
 import { readBrief, readingRate } from "../speechOutput";
 import { ThemeRow, ThemeSheet } from "../components/ThemePicker";
+import { UiStyleRow, UiStyleSheet } from "../components/UiStylePicker";
 import { TipsRow, TipsSheet, tipsOff } from "../components/TipsPicker";
 import { LanguageRow, LanguageSheet } from "../components/LanguagePicker";
+import { OfflineFiles, OfflineFilesRow } from "./OfflineFiles";
 import { readPhoneTheme, type PhoneTheme } from "../theme";
+import { readLanternCalm, readPhoneUiStyle, type PhoneUiStyle } from "../uiStyle";
 import { SendToDesktop } from "../components/SendToDesktop";
 import { NewProjectSheet } from "./NewProjectSheet";
 import { LocalModelsSection } from "./LocalModelsSheet";
@@ -26,6 +29,8 @@ import { shortModelName } from "../localModels";
 import { CliOverviewSection } from "./CliOverviewSheet";
 import { AGENT_STATUS_GLYPH } from "../components/AgentStatusPill";
 import { DesktopSwitchButton } from "../shell/DesktopFrame";
+import { useDesktopShell } from "../shell/shellContext";
+import { HintQueue, type HintKey } from "../components/HintMessage";
 import { listScrollKey, useRestoreListScroll } from "../listScroll";
 import { readSpeechLang, type SpeechLang } from "../speechLang";
 import { NotificationsSheet, pushSummary } from "../components/NotificationsSheet";
@@ -51,6 +56,15 @@ import { useBackLayer } from "../backStack";
 import { useVisiblePoll } from "../visiblePoll";
 import { effectiveLayout, readChosenLayout, writeLayout, type HomeLayout } from "../homeLayout";
 import { useTier } from "../useTier";
+import { holdPrompt } from "../api";
+import { describeFailure } from "../connection";
+import { usePhoneLantern, tabLook } from "../components/lantern/phoneLantern";
+import { MooringLamps } from "../components/lantern/MooringLamps";
+import { TidePill } from "../components/lantern/TidePill";
+import { LanternBloom } from "../components/lantern/LanternBloom";
+import { lampLabel } from "../components/lantern/LampButton";
+import { bloomActions, type BloomAction } from "../components/lantern/bloom";
+import type { TideTarget } from "../../../src/lib/lantern";
 
 /** A reorder hint with the drag grip drawn where its `{grip}` stands, so the
  * sentence stays one translatable string. The project screen's hint too. */
@@ -77,6 +91,17 @@ function AgentCounts({ counts, tagged }: { counts: AgentCountsRow; tagged: boole
   })}</>;
 }
 
+/** A project row's open-tab count: the tabs whose session runs, and on a
+ * tap a bubble beside it with those and the listed tabs that are not running
+ * (ended, or not started yet). The tap is the count's own — it opens no
+ * project and starts no hold; a press anywhere else shuts the bubble. */
+function TabCount({ project, open, onToggle }: { project: ProjectRow; open: boolean; onToggle: () => void }) {
+  const t = useT();
+  const inactive = project.inactive_sessions ?? 0;
+  const label = t("mobile.home.tabCounts", { running: project.live_sessions, inactive });
+  return <span className="count" role="button" aria-expanded={open} aria-label={label} title={label} onPointerDown={(event) => event.stopPropagation()} onContextMenu={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); event.preventDefault(); onToggle(); }}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20h16a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1h-7l-2-3H4a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1Z" /><path d="M3 10h18" /></svg><span>{project.live_sessions}</span>{open && <span className="home-count-pop" role="status">{isUntested("mobile.home.inactiveTabs") && <span className="untested">{t("mobile.newTab.untested")}</span>}<span>{t("mobile.home.runningTabs", { count: project.live_sessions })}</span><span>{t("mobile.home.inactiveTabs", { count: inactive })}</span></span>}</span>;
+}
+
 /** A project row's tile: the name's first letter, ⬡ for a box and `>_` for
  * the root console. One accent tint for all of them — a hue per project
  * would be a second colour code beside the tab colours. */
@@ -100,8 +125,10 @@ const HOME_LAYOUTS: [HomeLayout, TranslationKey, ComponentType<IconProps>][] = [
  *  agent tiles lead into them, and ‹ (or the phone's back) comes home. */
 const SUBVIEW_TITLE: Record<Exclude<HomeView, "active">, TranslationKey> = { agents: "mobile.home.agentsTitle", favorites: "mobile.home.viewFavorites", search: "mobile.home.viewSearch" };
 
-export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
+export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, vpn }: {
   open: (id: string) => void;
+  /** The Calendar section, for a meeting the Lantern Tide jumps to. */
+  calendar?: () => void;
   /** The desktop machine's OpenVPN tunnel, for the header's pill; null where
    * it has no VPN config or no status has said yet. */
   vpn?: "up" | "down" | null;
@@ -152,6 +179,8 @@ export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
   const [reading, setReading] = useState(() => ({ brief: readBrief(), rate: readingRate() }));
   const [readingSheet, setReadingSheet] = useState(false);
   const [languageSheet, setLanguageSheet] = useState(false);
+  /** This device → Offline files, full screen over Home. */
+  const [offlineFiles, setOfflineFiles] = useState(false);
   /** What a Mark up Submit tells the agent — worded here and nowhere else. */
   const [markupInstruction, setMarkupInstruction] = useState(() => customMarkupPrompts());
   const [markupInstructionSheet, setMarkupInstructionSheet] = useState(false);
@@ -161,6 +190,8 @@ export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
   /** The phone's own theme (`theme.ts`); unset, it follows the desktop's. */
   const [theme, setTheme] = useState<PhoneTheme>(() => readPhoneTheme());
   const [themeSheet, setThemeSheet] = useState(false);
+  const [uiStyle, setUiStyle] = useState<{ choice: PhoneUiStyle; calm: boolean }>(() => ({ choice: readPhoneUiStyle(), calm: readLanternCalm() }));
+  const [uiStyleSheet, setUiStyleSheet] = useState(false);
   /** The tip cards' Turn off tips, undone here (`TipsPicker`). */
   const [tipsAreOff, setTipsAreOff] = useState(tipsOff);
   const [tipsSheet, setTipsSheet] = useState(false);
@@ -171,7 +202,7 @@ export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
   /** The Projects heading's ＋: a new project, made by name in the desktop's
    * projects folder (`NewProjectSheet`). */
   const [newProject, setNewProject] = useState(false);
-  const rowSheetOpen = languageSheet || themeSheet || tipsSheet || speechLangSheet || readingSheet || pushSheet || markupInstructionSheet || markupOpenSheet;
+  const rowSheetOpen = languageSheet || themeSheet || uiStyleSheet || tipsSheet || speechLangSheet || readingSheet || pushSheet || markupInstructionSheet || markupOpenSheet;
   const [push, setPush] = useState<HostPushState | null>(null);
   useEffect(() => {
     if (pushSupport() !== "supported") return;
@@ -224,6 +255,14 @@ export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
   /** The Hidden fold at the list's end, shut until asked for. */
   const [hiddenOpen, setHiddenOpen] = useState(false);
   const press = useTapHolds();
+  /** The project whose open-tab count shows its running/inactive bubble. */
+  const [countOpen, setCountOpen] = useState<string | null>(null);
+  useEffect(() => {
+    if (countOpen === null) return;
+    const shut = () => setCountOpen(null);
+    document.addEventListener("pointerdown", shut);
+    return () => document.removeEventListener("pointerdown", shut);
+  }, [countOpen]);
   /** Only the agents mode is remembered: the other two differ by a query the
    * reader has to type anyway, and a Projects tab that opened on an empty
    * search box would be a worse landing than the active list. */
@@ -377,17 +416,52 @@ export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
     if (!tab.available) open(projectId);
     else openTab(projectId, tab);
   };
+  /** Lantern (`components/lantern/`): the Quay deck, moorings' lamps, the
+   *  Tide and the bloom are drawn only while the phone paints Lantern. */
+  const { lantern, calm } = usePhoneLantern();
+  const { canSwitch } = useDesktopShell();
+  /** The desktop's AI switch as Needs you's poll read it: off, the bloom
+   *  offers no ▶ Continue. */
+  const [aiOff, setAiOff] = useState(false);
+  /** The Tide's Now, taken at each activity poll so its clock moves with it. */
+  const [tideNow, setTideNow] = useState(() => Date.now());
+  /** The lamp whose bloom is open, and the Continue it may be sending. */
+  const [bloom, setBloom] = useState<{ tab: ActivityTab; sending: boolean; note?: string } | null>(null);
+  const bloomAct = (action: BloomAction) => {
+    if (!bloom || bloom.sending) return;
+    const { tab } = bloom;
+    if (action !== "continue") {
+      setBloom(null);
+      openAgentTab(tab.project_id, tab);
+      return;
+    }
+    setBloom({ ...bloom, sending: true, note: undefined });
+    // Needs you's ▶: held, the desktop types it at the tab's next idle point.
+    holdPrompt(tab.id, "continue")
+      .then(() => setBloom(null))
+      .catch((reason: unknown) => setBloom((now) => (now && now.tab.id === tab.id ? { ...now, sending: false, note: t("lantern.phone.bloom.failed", { reason: describeFailure(reason) }) } : now)));
+  };
+  const jumpTide = (target: NonNullable<TideTarget>) => {
+    if (target.kind === "todo") todo(target.cardId);
+    else if (target.kind === "calendar") calendar?.();
+    else {
+      const tab = activityTabs.find((row) => row.id === target.ptyId);
+      if (tab) openAgentTab(tab.project_id, tab);
+    }
+  };
+  const firstMoored = lantern ? listed.find((project) => activityTabs.some((tab) => tab.project_id === project.id))?.id : undefined;
   /** One project row's opener — tile, name and caption, agent counts, open
    *  tabs — the same in every layout. `caption` replaces the scope line (a
-   *  box head says how many projects it holds). */
-  const projectCard = (project: ProjectRow, caption?: string) => <button className="card" data-steer-row={project.id} aria-current={project.id === selectedId ? "true" : undefined} {...press(() => open(project.id), () => holdProject(project))}><span className="home-tile" aria-hidden="true">{projectTile(project)}</span><span><strong>{isFavorite(sorting, project.id) && <span className="home-fav-mark" role="img" aria-label={t("mobile.home.favoriteMark")} title={t("mobile.home.favoriteMark")}><StarIcon size="0.85em" /></span>}{project.label}</strong><small>{caption ?? scopeCaption(project)}</small></span><span className="card-trailing"><span className="home-agent-counts">{project.agents && <AgentCounts counts={project.agents} tagged={project.id === firstCounted} />}</span><span className="count" title={t("mobile.home.openTabs", { count: project.live_sessions })} aria-label={t("mobile.home.openTabs", { count: project.live_sessions })}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20h16a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1h-7l-2-3H4a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1Z" /><path d="M3 10h18" /></svg><span>{project.live_sessions}</span></span></span></button>;
+   *  box head says how many projects it holds). `star: false` drops the
+   *  favourite mark where the Favorites heading above already says it. */
+  const projectCard = (project: ProjectRow, caption?: string, star = true) => <button className="card" data-steer-row={project.id} aria-current={project.id === selectedId ? "true" : undefined} {...press(() => open(project.id), () => holdProject(project))}><span className="home-tile" aria-hidden="true">{projectTile(project)}</span><span><strong>{star && isFavorite(sorting, project.id) && <span className="home-fav-mark" role="img" aria-label={t("mobile.home.favoriteMark")} title={t("mobile.home.favoriteMark")}><StarIcon size="0.85em" /></span>}{project.label}</strong><small>{caption ?? scopeCaption(project)}</small></span><span className="card-trailing"><span className="home-agent-counts">{project.agents && <AgentCounts counts={project.agents} tagged={project.id === firstCounted} />}</span><TabCount project={project} open={countOpen === project.id} onToggle={() => setCountOpen((at) => (at === project.id ? null : project.id))} /></span></button>;
   /** One section's rows as an inset group: a row per project — its tile,
    *  name and caption, the agent counts and the open tabs — with the grip in
    *  its own column beside the opener (a press anywhere else opens the
    *  project, a hold opens its sheet, and neither may be the drag). A box row
    *  says it is one where a project row says its status: a "Paper" box
    *  beside a "Paper" project must be tellable apart. */
-  const projectRows = (members: ProjectRow[], key: string) => <section key={key} className={`cards home-projects${layout === "grid" ? " home-projects-grid" : ""}`}>{members.map((project) => {
+  const projectRows = (members: ProjectRow[], key: string, star = true) => <section key={key} className={`cards home-projects${layout === "grid" ? " home-projects-grid" : ""}`}>{members.map((project) => {
     const first = project.id === drawnKeys[0];
     return <div
       className={`tab-card one-row home-project-card${project.id === selectedId ? " is-current" : ""}${drag.rowClass(project.id)}`}
@@ -395,7 +469,7 @@ export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
       ref={drag.rowRef(project.id)}
     >
       <div className="tab-card-head">
-        {projectCard(project)}
+        {projectCard(project, undefined, star)}
         {first && isUntested("mobile.home.agentOrder") && <span className="untested">{t("mobile.newTab.untested")}</span>}
         {canReorder && first && isUntested("mobile.home.reorder") && <span className="untested">{t("mobile.newTab.untested")}</span>}
         {canReorder && <button
@@ -405,6 +479,7 @@ export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
           {...drag.gripProps(project.id)}
         ><GripIcon size="1em" /></button>}
       </div>
+      {lantern && <MooringLamps projectLabel={project.label} tabs={activityTabs.filter((tab) => tab.project_id === project.id)} onLamp={(tab) => setBloom({ tab, sending: false })} tagged={project.id === firstMoored} />}
     </div>;
   })}</section>;
   const rootWaiting = rootRow?.pending_reviews ?? 0;
@@ -420,6 +495,16 @@ export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
     {isUntested("mobile.home.projectGrid") && <span className="untested">{t("mobile.newTab.untested")}</span>}
     {isUntested("mobile.home.boxLayout") && <span className="untested">{t("mobile.newTab.untested")}</span>}
   </button>;
+  /** The start page's tips: the desktop switch only where there is one to
+   *  switch to, the lamps' bloom only under Lantern, the layout only where
+   *  its button is (not beside an open project on a tablet). */
+  const homeTips: HintKey[] = [
+    ...(canSwitch ? ["desktopSwitch" as const] : []),
+    "homeGlance",
+    ...(lantern ? ["lanternBloom" as const] : []),
+    ...(shown.length > 0 ? ["homeTabCount" as const] : []),
+    ...(split ? [] : ["homeLayout" as const]),
+  ];
   /** The status line under the bar: the link's lamp, then the loaded
    *  model's name — or the link's word when none is loaded — then the
    *  tunnel. A dead link says nothing about the model or the tunnel, so
@@ -483,6 +568,8 @@ export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
       </button>
     </header>
     {statusLine}
+    {/* The start page's tips, one card at a time over the glance bar. */}
+    {view === "active" && <HintQueue hints={homeTips} />}
     {view !== "active" && <div className="home-subview-head">
       <button className="home-back" onClick={() => choose("active")} aria-label={t("common.back")} title={t("common.back")}><ChevronLeftIcon size="22px" /></button>
       <h1>{t(SUBVIEW_TITLE[view])}</h1>
@@ -498,7 +585,8 @@ export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
         <span>{rows.length ? t("mobile.home.showingLast") : t("mobile.home.neverCached")}</span>
         {isUntested("mobile.home.recover") && <span className="untested">{t("mobile.newTab.untested")}</span>}
       </p>}
-      {view === "active" && <NeedsYou onTabs={setActivityTabs} alerts={alerts} onAlerts={setAlerts} seen={seen} open={openAgentTab} todo={todo} mail={mail} showAgents={() => choose("agents")} />}
+      {view === "active" && <NeedsYou onTabs={setActivityTabs} alerts={alerts} onAlerts={setAlerts} seen={seen} open={openAgentTab} todo={todo} mail={mail} showAgents={() => choose("agents")} {...(lantern ? { onTabs: (tabs: ActivityTab[]) => { setActivityTabs(tabs); setTideNow(Date.now()); }, onAiOff: setAiOff, lantern: { calm, onLamp: (tab: ActivityTab) => setBloom({ tab, sending: false }) } } : {})} />}
+      {view === "active" && lantern && <TidePill tabs={activityTabs} alerts={alerts?.enabled ? alerts.items : []} now={tideNow} jump={jumpTide} />}
       {view === "active" && <div className="projects-row">
         <h1>{t("mobile.home.projectsTitle")}{tier !== "phone" && isUntested("mobile.tablet") && <span className="untested">{t("mobile.newTab.untested")}</span>}</h1>
         {/* Favorites — the files starred in any project's library — beside
@@ -535,7 +623,7 @@ export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
           headed only when something stands above it. A search result is
           one plain section: it is an answer, not the arranged list. */}
       {sections && sections.favorites.length > 0 && <h2 className="home-group-head home-favorites-head"><StarIcon size="0.95em" /><span>{t("mobile.home.favorites")}</span><span className="home-group-count">{sections.favorites.length}</span>{isUntested("mobile.home.projectGroups") && <span className="untested">{t("mobile.newTab.untested")}</span>}</h2>}
-      {sections && sections.favorites.length > 0 && projectRows(sections.favorites, "favorites")}
+      {sections && sections.favorites.length > 0 && projectRows(sections.favorites, "favorites", false)}
       {sections && sections.groups.map(({ group, rows: members }) => {
         const folded = sorting.folded.includes(group.id);
         return <Fragment key={group.id}>
@@ -619,7 +707,9 @@ export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
         <header><button className="sheet-close" onClick={() => setDeviceSheet(false)} aria-label={t("common.close")}>✕</button><h2>{t("mobile.home.thisDevice")} {isUntested("mobile.home.thisDevice") && <small>{t("mobile.newTab.untested")}</small>}</h2><span className="sheet-close" aria-hidden="true" /></header>
         <ul className="option-list">
           <LanguageRow open={() => setLanguageSheet(true)} expanded={languageSheet} />
+          <OfflineFilesRow open={() => { setDeviceSheet(false); setOfflineFiles(true); }} expanded={offlineFiles} />
           <ThemeRow choice={theme} open={() => setThemeSheet(true)} expanded={themeSheet} />
+          <UiStyleRow choice={uiStyle.choice} calm={uiStyle.calm} open={() => setUiStyleSheet(true)} expanded={uiStyleSheet} />
           <TipsRow off={tipsAreOff} open={() => setTipsSheet(true)} expanded={tipsSheet} />
           <li><button aria-haspopup="dialog" aria-expanded={speechLangSheet} onClick={() => setSpeechLangSheet(true)}>
             <span><strong>{t("mobile.speech.language")}{isUntested("mobile.speech.language") && <span className="untested">{t("mobile.newTab.untested")}</span>}</strong><small>{speechLangSummary(speechLang, t)}</small></span>
@@ -741,9 +831,31 @@ export function Home({ open, openTab, tabby, todo, mail, selectedId, vpn }: {
       onSave={(name) => { updateSorting(renameGroup(sorting, groupMenu.group.id, name)); setGroupMenu(null); }}
       onClose={() => setGroupMenu(null)}
     />}
+    {lantern && bloom && (() => {
+      const look = tabLook(bloom.tab);
+      return <LanternBloom
+        look={look}
+        label={lampLabel(t, bloom.tab, look)}
+        title={bloom.tab.label}
+        tabId={bloom.tab.id}
+        agent={bloom.tab.kind === "agent"}
+        actions={bloomActions({ place: "home", kind: bloom.tab.kind, status: bloom.tab.agent_status, available: bloom.tab.available, aiOff })}
+        calm={calm}
+        busy={bloom.sending}
+        note={bloom.note}
+        onAction={bloomAct}
+        // Typed words go as Needs you's ▶ does: held, typed at the tab's next
+        // idle point. Not while the AI switch is off, nor to a tab with no
+        // live session here.
+        onReply={bloom.tab.kind === "agent" && bloom.tab.available && !aiOff ? async (text) => { await holdPrompt(bloom.tab.id, text); } : undefined}
+        onClose={() => setBloom(null)}
+      />;
+    })()}
     {newProject && <NewProjectSheet onClose={() => setNewProject(false)} onCreated={(project) => { setNewProject(false); open(project.id); }} />}
     {languageSheet && <LanguageSheet onClose={() => setLanguageSheet(false)} />}
+    {offlineFiles && <OfflineFiles onClose={() => setOfflineFiles(false)} />}
     {themeSheet && <ThemeSheet chosen={theme} onChoose={setTheme} onClose={() => setThemeSheet(false)} />}
+    {uiStyleSheet && <UiStyleSheet chosen={uiStyle.choice} onChange={(choice, calm) => setUiStyle({ choice, calm })} onClose={() => setUiStyleSheet(false)} />}
     {tipsSheet && <TipsSheet off={tipsAreOff} onChange={setTipsAreOff} onClose={() => setTipsSheet(false)} />}
     {speechLangSheet && <SpeechLangSheet chosen={speechLang} onChoose={setSpeechLang} onClose={() => setSpeechLangSheet(false)} />}
     {readingSheet && <ReadAloudSheet onChange={(brief, rate) => setReading({ brief, rate })} onClose={() => setReadingSheet(false)} />}

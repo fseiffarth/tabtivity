@@ -58,6 +58,7 @@ import { useTabsStore, type TabEntry } from "../../stores/tabs";
 import { resolveProjectDirectory } from "../../types";
 import { ContextMenuPortal } from "../common/ContextMenuPortal";
 import { useDialogs } from "../common/PromptDialogs";
+import { FloatingBanners } from "../common/FloatingBanners";
 import { AgentScheduleDialog } from "./AgentScheduleDialog";
 import { PromptCard } from "./PromptCard";
 import { PromptInspector } from "./PromptInspector";
@@ -1253,12 +1254,16 @@ export function PromptChart({ scope, active, tabs, stateOf }: Props) {
         onSubmit={submitCompose}
         onPreview={setPreview}
       />
-      {error && (
-        <div className="project-dialog-error agent-prompt-chart-error" role="alert" data-testid="prompt-chart-error">
-          <span>{error}</span>
-          <button type="button" className="settings-btn sm" onClick={() => setError("")}>{t("promptChart.dismissError")}</button>
-        </div>
-      )}
+      {/* Floats over the chart's top edge: a stale card or a failed move must
+          not shift the chart under a drag. */}
+      <FloatingBanners>
+        {error && (
+          <div key="error" className="project-dialog-error agent-prompt-chart-error" role="alert" data-testid="prompt-chart-error">
+            <span>{error}</span>
+            <button type="button" className="settings-btn sm" onClick={() => setError("")}>{t("promptChart.dismissError")}</button>
+          </div>
+        )}
+      </FloatingBanners>
       <div className="agent-prompt-chart" ref={rootRef}>
         <PromptChartLinks
           rootRef={rootRef}

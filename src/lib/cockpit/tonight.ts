@@ -1,5 +1,14 @@
 import { nextScheduleOccurrence, type ScheduledAgentPrompt } from "../agents/agentSchedule";
-import { agentCronTimes, parseTimeOfDay, scheduledAgentCmds, type AgentCron } from "../agents/agentCron";
+import {
+  agentCronResetMode,
+  agentCronTimes,
+  parseTimeOfDay,
+  participatingAgentCmds,
+  scheduledAgentCmds,
+  type AgentCron,
+} from "../agents/agentCron";
+import { RESET_SETTLE_MS } from "../agents/agentCronReset";
+import { resetChainedCmds, type AgentCronResetInfo } from "../../stores/agentCronReset";
 import type { RootProposal } from "../../stores/rootReview";
 import type { PushRequestRef } from "./decisions";
 import type { RosterRow } from "./roster";
@@ -112,9 +121,23 @@ export function scheduleItems(
 }
 
 /** The scheduled warm-ups (`AgentCronSection`): each participating agent's next
- *  slot today, or tomorrow once today's has passed. */
-export function warmupItems(cron: AgentCron | undefined, now: number): ComingUpItem[] {
-  return scheduledAgentCmds(cron).flatMap((cmd) =>
+ *  slot today, or tomorrow once today's has passed. In reset mode an agent
+ *  chained on its own window shows one item, just after the reset the host
+ *  read (`AgentCronHost`), and none while no reset is known. */
+export function warmupItems(
+  cron: AgentCron | undefined,
+  now: number,
+  reset: Record<string, AgentCronResetInfo> = {},
+): ComingUpItem[] {
+  const chained = agentCronResetMode(cron)
+    ? resetChainedCmds(participatingAgentCmds(cron), reset)
+    : new Set<string>();
+  const chainedItems = [...chained].flatMap((cmd) => {
+    const at = reset[cmd]?.resetAt;
+    if (at === null || at === undefined) return [];
+    return [{ id: `warmup:${cmd}:reset`, kind: "warmup" as const, at: at + RESET_SETTLE_MS, title: cmd, recurring: true }];
+  });
+  return chainedItems.concat(scheduledAgentCmds(cron).filter((cmd) => !chained.has(cmd)).flatMap((cmd) =>
     agentCronTimes(cron, cmd).flatMap((time) => {
       const minutes = parseTimeOfDay(time);
       if (minutes === null) return [];
@@ -123,7 +146,7 @@ export function warmupItems(cron: AgentCron | undefined, now: number): ComingUpI
       if (d.getTime() < now) d.setDate(d.getDate() + 1);
       return [{ id: `warmup:${cmd}:${time}`, kind: "warmup" as const, at: d.getTime(), title: cmd, recurring: true }];
     }),
-  );
+  ));
 }
 
 /** When the away window starts: the later of the cockpit's last close and the

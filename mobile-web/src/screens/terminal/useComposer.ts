@@ -35,6 +35,8 @@ import {
   rememberSlashCommand, slashSuggestions, toggleDraftPrefix, type SlashSuggestion,
 } from "../../slashCommands";
 import { DICTATION_START, settleDictation, type DictationProgress } from "../../voiceInput";
+import { resumeIntent, withResumeRow } from "../../terminal/resumeChats";
+import { type ResumeAsk } from "./useResumeSheet";
 import { type DictationSession } from "../../voiceSession";
 import { paintMicLevel } from "../../../../shared/voice";
 import { type SendGuard } from "../../../../shared/handsFree";
@@ -156,7 +158,8 @@ export function useComposerSend({
   setEditNote, editNote, setSubagentSending, subagentSending, setSubagentNote, setQueueNote,
   queuePulling, setQueuePulling, setUndoNote, setUndoing, undoRun, setTranscriptReload,
   setClearRefused, liveBusy, setSendNowWaiting, sendNowWaiting, agentAtWork, subagentPath, openStep,
-  transcriptCurrent, transcriptVersion, storedEntries, queuedShown, onSubagentSent,
+  transcriptCurrent, transcriptVersion, storedEntries, queuedShown, passwordPrompt, onSubagentSent,
+  resumeOffered, openResumeSheet,
 }: {
   tab: TabRow;
   bare: boolean;
@@ -240,7 +243,13 @@ export function useComposerSend({
   transcriptVersion: MutableRefObject<string | undefined>;
   storedEntries: TranscriptEntry[];
   queuedShown: boolean;
+  /** The screen asks for a password: a spoken send would type into it. */
+  passwordPrompt: boolean;
   onSubagentSent: (token: string, text: string) => void;
+  /** The tab's `/resume` opens the resume sheet (`resumeChats`) instead of
+   * reaching the CLI. */
+  resumeOffered: boolean;
+  openResumeSheet: (ask: ResumeAsk) => void;
 }) {
   /** The tab's CLI where its queue can be read off the screen. */
   const queueCli = queueFamily(agentKey);
@@ -463,6 +472,19 @@ export function useComposerSend({
     // so a bubble for it would wait forever. `/clear` also ends the chat the
     // earlier bubbles were waiting in.
     const slash = /^\s*\//u.test(text);
+    // The CLI's resume command (`/resume`, OpenCode's `/sessions`) opens a
+    // picker only the desktop's terminal draws: the phone's resume sheet takes
+    // it over, and nothing reaches the CLI.
+    const resume = slash && resumeOffered
+      ? resumeIntent(tab.agent_label ?? tab.label, completedSlashCommand(text, slashCliKey, usedSlash) ?? text)
+      : null;
+    if (resume) {
+      rememberSlashCommand(slashCliKey, resume.line);
+      setUsedSlash(readSlashCommands(slashCliKey));
+      openResumeSheet(resume);
+      if (fromComposer) clearSentDraft();
+      return true;
+    }
     // Words go to the open subagent; a command stays the session's.
     if (subagentTarget && !slash) {
       if (subagentSending) return false;
@@ -545,8 +567,12 @@ export function useComposerSend({
    * that started them. */
   const submitDraftRef = useRef(submitDraft);
   submitDraftRef.current = submitDraft;
-  /** Dictation's spoken send: the draft goes, the mic stays open. */
+  const passwordPromptRef = useRef(passwordPrompt);
+  passwordPromptRef.current = passwordPrompt;
+  /** Dictation's spoken send: the draft goes, the mic stays open. Never into
+   * a password prompt: hands-free does not feed one. */
   const submitSpokenRef = useRef((text: string) => {
+    if (passwordPromptRef.current) return false;
     keepMicOnSend.current = true;
     try {
       return submitDraftRef.current(text);
@@ -971,7 +997,7 @@ export function useComposerSend({
  * prefixes, the ✕) and the draft kept on the phone. */
 export function useComposerTools({
   tab, t, composerInput, connected, draft, setDraft, savedDraft, slashCliKey, usedSlash,
-  setUsedSlash, setCommitSheet, uploads, forgetDictation, submitDraft,
+  setUsedSlash, setCommitSheet, uploads, forgetDictation, submitDraft, resumeOffered,
 }: {
   tab: TabRow;
   t: ReturnType<typeof useT>;
@@ -987,6 +1013,8 @@ export function useComposerTools({
   uploads: InboxUpload[];
   forgetDictation: (discardLive?: boolean) => void;
   submitDraft: (text?: string, fromComposer?: boolean, interrupt?: boolean) => boolean;
+  /** The tab's `/resume` is the resume sheet's: the menu names it so. */
+  resumeOffered: boolean;
 }) {
   /** The Commit chip's pick: its prompt goes as the reader's own would —
    * a bubble at once, held while the agent works — and the draft stays. */
@@ -1005,11 +1033,12 @@ export function useComposerTools({
    * sends it, so a stray tap never runs `/clear` on a session. Its rows,
    * like the mode sheet's, are worded in the language live when read. */
   const lang = useI18nStore((state) => state.lang);
-  const slashMenu = useMemo(
-    () => (tab.kind === "agent" && connected ? slashSuggestions(draft, slashCliKey, usedSlash) : []),
+  const slashMenu = useMemo(() => {
+    if (tab.kind !== "agent" || !connected) return [];
+    const rows = slashSuggestions(draft, slashCliKey, usedSlash);
+    return resumeOffered ? withResumeRow(rows, draft, t("terminal.chats.slashRow")) : rows;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `lang` re-words the rows
-    [tab.kind, connected, draft, slashCliKey, usedSlash, lang],
-  );
+  }, [tab.kind, connected, draft, slashCliKey, usedSlash, lang, resumeOffered]);
   const pickSlash = (suggestion: SlashSuggestion) => {
     setDraft(suggestion.args ? `${suggestion.line} ` : suggestion.line);
     composerInput.current?.focus();

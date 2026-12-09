@@ -8,6 +8,7 @@ import {
   type Settings,
   type Theme,
   type ThemePreset,
+  type UiStyle,
   type WindowState,
 } from "../types";
 import { applyLanguage, type Language } from "../lib/i18n";
@@ -145,6 +146,46 @@ export function applyTheme(scheme: string) {
   // The cursor art is painted from this theme's colors, so a scheme change is a
   // cursor change. See `refreshCursors`.
   refreshCursors();
+}
+
+/** Like THEME_CHANGED_EVENT, for the interface (`ui_style`) and Lantern's
+ *  calm switch: broadcast so every live window re-applies `data-ui` /
+ *  `data-calm` on its own `<html>`. See `useCrossWindowAppearance`. */
+export const UI_STYLE_CHANGED_EVENT = "app:ui-style-changed";
+
+export interface UiStylePayload {
+  style: UiStyle;
+  calm: boolean;
+}
+
+/** `Settings.ui_style` as one of the two interfaces: anything but `"lantern"`
+ *  (unset, a typo, a newer build's value) is Classic. */
+export function normalizeUiStyle(style: unknown): UiStyle {
+  return style === "lantern" ? "lantern" : "classic";
+}
+
+/** Apply the interface on THIS window's root: `data-ui="lantern"` and, with
+ *  the calm switch on, `data-calm="on"`. Classic removes both, so a Classic
+ *  window's `<html>` carries exactly the attributes it did before Lantern
+ *  existed. The calm attribute is the user's switch only; reduced motion and
+ *  the CPU paint path are folded in by `useLanternCalm` and the CSS. */
+export function applyUiStyle(style: unknown, calm: boolean | null | undefined) {
+  const root = document.documentElement;
+  const lantern = normalizeUiStyle(style) === "lantern";
+  if (lantern) root.setAttribute("data-ui", "lantern");
+  else root.removeAttribute("data-ui");
+  if (lantern && calm === true) root.setAttribute("data-calm", "on");
+  else root.removeAttribute("data-calm");
+  // Pre-paint cache, applyTheme's bargain: index.html sets both attributes
+  // before first paint, so a Lantern launch does not flash Classic.
+  try {
+    if (lantern) localStorage.setItem(storageDashKey("ui"), "lantern");
+    else localStorage.removeItem(storageDashKey("ui"));
+    if (lantern && calm === true) localStorage.setItem(storageDashKey("calm"), "on");
+    else localStorage.removeItem(storageDashKey("calm"));
+  } catch {
+    // localStorage unavailable — worst case is a one-frame Classic flash.
+  }
 }
 
 /** Like THEME_CHANGED_EVENT, for the appearance overrides (accent color,
@@ -574,6 +615,7 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
     applyAccent(settings.ui_accent);
     applyThemeVars(settings.ui_theme_vars);
     applyCorners(settings.ui_corners);
+    applyUiStyle(settings.ui_style, settings.lantern_calm);
     // After the colour appliers: the art is drawn from the palette they set.
     applyCursor(settings.ui_cursor);
     applyLanguage(settings.language);
@@ -642,6 +684,14 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
         cursor: updated.ui_cursor ?? null,
       };
       void emit(APPEARANCE_CHANGED_EVENT, payload);
+    }
+    if ("ui_style" in patch || "lantern_calm" in patch) {
+      applyUiStyle(updated.ui_style, updated.lantern_calm);
+      const payload: UiStylePayload = {
+        style: normalizeUiStyle(updated.ui_style),
+        calm: updated.lantern_calm === true,
+      };
+      void emit(UI_STYLE_CHANGED_EVENT, payload);
     }
     if ("ui_zoom" in patch) {
       applyZoom(updated.ui_zoom);

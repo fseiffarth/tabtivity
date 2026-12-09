@@ -5,22 +5,31 @@ Moved out of the [README](../../README.md).
 ## Building from source
 
 - Linux desktop (X11 or KDE Wayland), Windows 10/11, or macOS
-- Rust toolchain (`rustup`) and a current Node.js LTS release (matching CI)
+- Rust through `rustup` (`rust-toolchain.toml` pins the version), Node.js 24
+  LTS (`.nvmrc`; 22.13+ also works), CMake, and libclang: the default `voice`
+  feature builds whisper.cpp with CMake, and `whisper-rs-sys` runs bindgen,
+  which panics when it cannot load libclang
 
 ```bash
 # Install Rust (all platforms): https://rustup.rs
 
-# Linux: Tauri system dependencies (Debian / Ubuntu)
-sudo apt install libwebkit2gtk-4.1-dev libssl-dev libgtk-3-dev \
-    libayatana-appindicator3-dev librsvg2-dev libasound2-dev cmake
+# Linux (Debian / Ubuntu): compiler, Tauri system libraries, voice deps
+sudo apt install build-essential pkg-config cmake libclang-dev \
+    libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+    librsvg2-dev libssl-dev libasound2-dev
 
-# Install JS deps
-npm install
+# Install JS deps (from the lockfile)
+npm ci
 ```
 
-On Windows the Tauri webview uses the system WebView2 runtime (preinstalled on
-Windows 11); no GTK/WebKit packages are needed.
-On macOS, install the Xcode command-line tools; the webview uses WKWebView.
+On Windows install Visual Studio Build Tools with the *Desktop development with
+C++* workload, CMake and LLVM (`winget install Kitware.CMake LLVM.LLVM`). The
+Tauri webview uses the system WebView2 runtime (preinstalled on Windows 11); no
+GTK/WebKit packages are needed. `npm run tauri:dev`'s `pretauri:dev` hook is a
+bash script, which npm's default `cmd` shell cannot run: start with
+`npx tauri dev --no-watch` instead.
+On macOS, install the Xcode command-line tools (they carry libclang) and CMake
+(`brew install cmake`); the webview uses WKWebView.
 
 ## Running a development build
 

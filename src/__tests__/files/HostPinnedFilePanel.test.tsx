@@ -28,6 +28,7 @@ vi.mock("../../lib/files/openFileEntry", () => ({ openFileEntry: mockOpenFileEnt
 import { SidePanel } from "../../components/layout/SidePanel";
 import { GitHistory } from "../../components/files/GitHistory";
 import { QuickOpen } from "../../components/files/QuickOpen";
+import { FILE_FILTER, openPalette } from "../../lib/shortcuts/paletteEvent";
 import { ContextFilePicker } from "../../components/embed/ContextFilePicker";
 import { useProjectsStore } from "../../stores/projects";
 import { useTabsStore } from "../../stores/tabs";
@@ -164,7 +165,7 @@ describe("the file panel of a host-pinned project", () => {
       render(<QuickOpen />);
     });
     await act(async () => {
-      fireEvent.keyDown(window, { key: "p", ctrlKey: true });
+      openPalette(FILE_FILTER);
     });
     expect(await screen.findByText("data/run.log")).toBeTruthy();
     // The stored directory: the backend resolves it to the host.
@@ -177,7 +178,7 @@ describe("the file panel of a host-pinned project", () => {
       render(<QuickOpen />);
     });
     await act(async () => {
-      fireEvent.keyDown(window, { key: "p", ctrlKey: true });
+      openPalette(FILE_FILTER);
     });
     expect(await screen.findByText(/The files live only on lab-box/)).toBeTruthy();
     expect(calls("list_project_paths")).toHaveLength(0);

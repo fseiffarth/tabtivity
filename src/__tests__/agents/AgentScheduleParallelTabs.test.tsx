@@ -11,7 +11,7 @@ vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
   emit: vi.fn(() => Promise.resolve()),
 }));
-vi.mock("../../lib/terminal/terminalInput", () => ({
+vi.mock("../../lib/terminal/terminalInput", async () => (await import("../helpers/terminalInputMock")).withAppInput({
   writePtyInput: vi.fn(() => Promise.resolve()),
 }));
 

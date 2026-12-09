@@ -20,7 +20,12 @@ export function ReaderScheduleButton({ scope, tab }: { scope: string; tab: TabEn
       : t("agentSchedule.indicator", { count: schedule.count });
   return (
     <>
+      {/* Keyed on the count: a new button per count. When the last schedule
+          went, WebKitGTK repainted the removed count badge but not the strip
+          the narrower, no longer blue pill gave up, so a blue sliver stayed
+          beside the button; a removed element always repaints its old box. */}
       <button
+        key={schedule.count}
         type="button"
         className={schedule.count > 0 ? "prompt-strip-reader reader-schedule active" : "prompt-strip-reader reader-schedule"}
         onClick={() => setOpen(true)}

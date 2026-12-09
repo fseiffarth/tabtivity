@@ -47,6 +47,10 @@ File sync will not carry tracked files. This is by design.
   `refs/tabtivity/peer/<branch>`, so `git merge` or a rebase works). Overwritten
   tips are backed up under `refs/tabtivity/backup/…` and can be restored from
   **Backups**.
+- When a fast-forward is blocked because the other side holds untracked files
+  that differ from the commit about to arrive, Git sync stops and names them.
+  **Back up and replace** moves those untracked copies into a git stash on that
+  side (nothing is deleted) and lets the commit write its version.
 
 ## File sync
 
@@ -74,6 +78,33 @@ your local copy" report as *overwritten locally* or *overwritten on the host*.
 It only touches files auto-sync covers; a file deleted on one side or two equal
 times stay in the diverged list. It trusts both machines' clocks, so check
 them before relying on it.
+
+**Take the newer copy for all** (a button on the **± diverged** list) settles every
+diverged file in one go: the remote copy where the host is newer, the local one
+where the mirror is; a file deleted on one side is skipped.
+
+**Which side is newer.** The merge viewer for a diverged file shows each side's
+modification time (or, for a tracked change, its commit or save time) and marks
+the newer side, saying whether that is because only that side changed since the
+last sync or because it was modified later. The two machines' clocks may differ a
+little.
+
+**Hand a conflict to an agent.** **Hand to an agent** (one file in the viewer,
+or **Hand N to an agent** for the list) exports both versions of each
+conflicting file, and a `CONFLICTS.md` that says which is which and which side is
+newer, into a folder in the project's agent home, outside the project; the
+project and the host are not touched. Then pick an open local agent tab to
+receive the prompt, open a new agent tab with it (choose its agent), or **Copy
+prompt**; **Show folder** opens the export. The agent writes each merged file to
+`resolved/` there. Back in the viewer, **Load resolved** puts the agent's
+version into the Result column for you to review; nothing is saved or synced
+until you press **Resolve**. If the copies changed since the hand-over, the
+viewer says so.
+
+Git-tracked files are Git sync's job: when a transfer would only have tracked
+files, the sync dialog says they reach the other side as commits (committed
+ones with the next Git sync, local edits once you commit them) and offers
+**Sync Git now**.
 
 ## Colours in the file tree
 

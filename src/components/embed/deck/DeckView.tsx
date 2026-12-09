@@ -133,6 +133,7 @@ import { usePaneSleepHold } from "../../../lib/sleepWhenHidden";
 import { useDiskReloadPoll } from "../../../lib/useDiskReloadPoll";
 import { ArrowUpRightIcon, PlayIcon, WindowIcon } from "../../common/icons/Icon";
 import { useDialogs } from "../../common/PromptDialogs";
+import { FloatingBanners } from "../../common/FloatingBanners";
 
 /** Bounds for the rail's user-resizable width (px). Wide enough at the max that
  *  a thumbnail is actually legible, narrow enough at the min to stay a rail. */
@@ -1723,8 +1724,11 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
 
       {/* The write is held. Blocking-ish rather than a passing notice, because
           the alternative to reading it is losing part of the file (TODO V #94). */}
+      {/* Floated over the slide area's top edge: a poll's reload or a typed
+          character the font can't draw must not move or rescale the stage. */}
+      <FloatingBanners>
       {hold && (
-        <div className="file-viewer-banner deck-hold-banner">
+        <div key="hold" className="file-viewer-banner deck-hold-banner">
           <span>{hold}</span>
           <button
             className="deck-inspector-btn"
@@ -1739,9 +1743,9 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
         </div>
       )}
 
-      {notice && <div className="file-viewer-banner">{notice}</div>}
-
-      {fontWarning && <div className="file-viewer-banner deck-font-banner">{fontWarning}</div>}
+      {notice && <div key="notice" className="file-viewer-banner">{notice}</div>}
+      {fontWarning && <div key="font" className="file-viewer-banner deck-font-banner">{fontWarning}</div>}
+      </FloatingBanners>
 
       <div className="deck-body">
         <div
@@ -2000,8 +2004,9 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
         />
       )}
 
+      <FloatingBanners placement="bottom">
       {deck.detached.length > 0 && (
-        <div className="file-viewer-banner deck-detached-banner">
+        <div key="detached" className="file-viewer-banner deck-detached-banner">
           <span>
             {t(
               deck.detached.length === 1 ? "deckView.detachedBannerOne" : "deckView.detachedBannerMany",
@@ -2024,6 +2029,7 @@ export function DeckView({ path, onOpenExternally, tabKey, groupId }: DeckViewPr
           ))}
         </div>
       )}
+      </FloatingBanners>
       {/* `tabKey`/`groupId` are threaded for the presenter and per-tab state that
           Phases 6–7 add; referenced here so the props are not silently dropped. */}
       <span hidden data-tab-key={tabKey ?? ""} data-group-id={groupId ?? ""} />

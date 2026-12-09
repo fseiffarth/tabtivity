@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { IS_MAC } from "../../lib/platform";
 import { startWindowDrag } from "../../lib/window/startWindowDrag";
 import { useFullscreenMode } from "../../lib/window/fullscreenMode";
@@ -49,7 +49,7 @@ function barBusy(header: HTMLElement | null): boolean {
   );
 }
 
-export function HeaderBar() {
+function HeaderBarImpl() {
   // In the window's own fullscreen mode the bar steps out of the layout (the
   // content takes the whole screen) and slides down while the pointer is at the
   // top edge. Windowed, it is the ordinary always-visible bar.
@@ -189,3 +189,8 @@ export function HeaderBar() {
     </>
   );
 }
+
+/** Memoised: it takes no props, so the shell's own re-renders (a panel resize,
+ *  a toast) no longer run the whole bar and every project pill with it. What
+ *  the bar shows it subscribes to itself. */
+export const HeaderBar = memo(HeaderBarImpl);

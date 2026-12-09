@@ -1006,6 +1006,30 @@ pub fn refresh_box_agent_docs(box_id: String) -> Result<(), String> {
     write_box_agent_docs(folder, &b.name, &members.reachable, &members.unreachable).map_err(|e| e.to_string())
 }
 
+/// The `box:<id>` tab scopes of every box that holds `project_id`: their tabs
+/// may work in the project's folder, and their agent homes file those
+/// conversations under it. Empty when the boxes cannot be read.
+pub(crate) fn box_scopes_with_member(project_id: &str) -> Vec<String> {
+    read_boxes()
+        .unwrap_or_default()
+        .iter()
+        .filter(|b| b.member_ids.iter().any(|m| m == project_id))
+        .map(|b| format!("{BOX_SCOPE_PREFIX}{}", b.id))
+        .collect()
+}
+
+/// Refresh the docs and member links of every opened box that holds
+/// `project_id`, after that project's folder moved: the links name the old
+/// path until the box is next opened otherwise. Best effort, each box alone.
+pub(crate) fn refresh_boxes_with_member(project_id: &str) {
+    let Ok(boxes) = read_boxes() else { return };
+    for b in boxes.iter().filter(|b| b.folder.is_some() && b.member_ids.iter().any(|m| m == project_id)) {
+        if let Err(e) = refresh_box_agent_docs(b.id.clone()) {
+            eprintln!("[boxes] box '{}' not refreshed after a member moved: {e}", b.id);
+        }
+    }
+}
+
 // ── Tests ─────────────────────────────────────────────────────────────────
 
 #[cfg(test)]

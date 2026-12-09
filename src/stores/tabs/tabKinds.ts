@@ -345,6 +345,16 @@ export function localSessionTail(driver: string | undefined, sessionId: string):
   return driver === "claude" ? ["--", "--session-id", sessionId] : [];
 }
 
+/**
+ * The key of a Claude Code tab on a runtime other than Ollama: there Claude is
+ * `claude --model <m>` itself, so its key is a plain `--session-id <uuid>` after
+ * the line (the backend accepts exactly that or `--resume <uuid>` there, never
+ * behind a `--`). Like `localSessionTail`, never part of the persisted line.
+ */
+export function runtimeSessionTail(sessionId: string): string[] {
+  return ["--session-id", sessionId];
+}
+
 /** Whether a local-model tab on `driver` gets a key of its own: OpenCode
  * (its session is bound to it) and Claude Code (`localSessionTail`). */
 export function localDriverKeyed(driver: string | undefined): boolean {
@@ -356,7 +366,9 @@ export function localDriverKeyed(driver: string | undefined): boolean {
  * load, a reopen, a relaunch and a move. A local-model tab that also resumes
  * keeps its launch line in front: OpenCode's model picks its provider and its
  * interface, and the backend turns the flag behind it into the tab's session;
- * Claude Code's key follows the line (`localSessionTail`).
+ * Claude Code's key follows the line (`localSessionTail`). On a runtime other
+ * than Ollama Claude Code is `claude` itself and takes the generic path below:
+ * its line, then `--resume <key>`; Codex there has no key and resumes nothing.
  */
 export function resumeArgsOf(
   tab: { kind: TabKind; cmd: string; sessionId?: string; resumeArgs?: string[]; localLaunch?: LocalLaunch },

@@ -1,11 +1,14 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { ToggleRow } from "../layout/settingsUi";
 import { Dropdown } from "../common/Dropdown";
 import { useSettingsStore } from "../../stores/settings";
 import { useT } from "../../lib/i18n";
 import {
   AGENT_CRON_MESSAGE,
+  DEFAULT_QUIET_FROM,
+  DEFAULT_QUIET_TO,
   addTime,
+  agentCronResetMode,
   agentCronTimes,
   allAgentsEnabled,
   nextAgentCronRun,
@@ -15,14 +18,58 @@ import {
   withAgentCronTimes,
   withAllAgentsEnabled,
   withCronEnabled,
+  withCronMode,
   withGlobalTimes,
+  withQuiet,
   type AgentCron,
+  type AgentCronMode,
 } from "../../lib/agents/agentCron";
+import { useAgentCronResetStore } from "../../stores/agentCronReset";
+import { UntestedTag } from "../common/UntestedTag";
 import { formatTime } from "../../lib/calendar/calendarTime";
 import { useUse24h } from "../../lib/timeFormat";
 import type { AgentInfo } from "./agentTypes";
 import { AgentsFold } from "./agentsUi";
 import { CloseIcon } from "../common/icons/Icon";
+
+const HOURS = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, "0")).map((v) => ({ value: v, label: v }));
+const MINUTES = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, "0")).map((v) => ({ value: v, label: v }));
+
+/** One local time ("HH:MM") as an hour and a minute dropdown — the picker the
+ *  time list adds from and the quiet hours are set with. */
+function TimeOfDayPicker({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  disabled?: boolean;
+}) {
+  const t = useT();
+  const [hour, minute] = value.split(":");
+  return (
+    <>
+      <Dropdown
+        className="agent-cron-unit"
+        title={t("agentCron.hourAria")}
+        value={hour}
+        options={HOURS}
+        disabled={disabled}
+        onChange={(h) => onChange(`${h}:${minute}`)}
+      />
+      <span className="agent-cron-colon">:</span>
+      <Dropdown
+        className="agent-cron-unit"
+        title={t("agentCron.minuteAria")}
+        value={minute}
+        options={MINUTES}
+        disabled={disabled}
+        onChange={(m) => onChange(`${hour}:${m}`)}
+      />
+    </>
+  );
+}
 
 /**
  * A list of local times ("HH:MM"), edited as chips plus an hour/minute picker.
@@ -53,18 +100,7 @@ function TimeListEditor({
 }) {
   const t = useT();
   const use24h = useUse24h();
-  const [hour, setHour] = useState("09");
-  const [minute, setMinute] = useState("00");
-
-  const hours = useMemo(
-    () => Array.from({ length: 24 }, (_, i) => String(i).padStart(2, "0")).map((v) => ({ value: v, label: v })),
-    [],
-  );
-  const minutes = useMemo(
-    () => Array.from({ length: 60 }, (_, i) => String(i).padStart(2, "0")).map((v) => ({ value: v, label: v })),
-    [],
-  );
-  const pending = `${hour}:${minute}`;
+  const [pending, setPending] = useState("09:00");
 
   return (
     <div className="agent-cron-times">
@@ -90,23 +126,7 @@ function TimeListEditor({
         )}
       </div>
       <div className="agent-cron-add">
-        <Dropdown
-          className="agent-cron-unit"
-          title={t("agentCron.hourAria")}
-          value={hour}
-          options={hours}
-          disabled={disabled}
-          onChange={setHour}
-        />
-        <span className="agent-cron-colon">:</span>
-        <Dropdown
-          className="agent-cron-unit"
-          title={t("agentCron.minuteAria")}
-          value={minute}
-          options={minutes}
-          disabled={disabled}
-          onChange={setMinute}
-        />
+        <TimeOfDayPicker value={pending} onChange={setPending} disabled={disabled} />
         <button
           type="button"
           className="settings-btn sm"
@@ -142,6 +162,23 @@ function NextRunLabel({ cron, cmd }: { cron: AgentCron | undefined; cmd: string 
   );
 }
 
+/** Where a reset-chained agent stands: the open window's reset, else when the
+ *  host reads it again, else that it has not been read yet. */
+function ResetChainLabel({ resetAt, nextCheckAt }: { resetAt: number | null; nextCheckAt?: number }) {
+  const t = useT();
+  const use24h = useUse24h();
+  const clock = (ms: number) => {
+    const d = new Date(ms);
+    return formatTime(`${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`, use24h);
+  };
+  const text =
+    resetAt !== null
+      ? t("agentCron.resetAt", { time: clock(resetAt) })
+      : nextCheckAt !== undefined && Number.isFinite(nextCheckAt)
+        ? t("agentCron.checksAt", { time: clock(nextCheckAt) })
+        : t("agentCron.notReadYet");
+  return <span className="agent-cron-next">{text}</span>;
+}
 
 /**
  * The scheduled warm-up's global half: the master switch and the time list every
@@ -165,6 +202,10 @@ export function AgentCronSection({ agents }: { agents: AgentInfo[] | null }) {
   const installed = (agents ?? []).filter((a) => a.installed);
   const capable = installed.filter((a) => a.warmup === true).map((a) => a.id);
   const all = allAgentsEnabled(cron, capable);
+  const resetMode = agentCronResetMode(cron);
+  const quietOn = cron?.quiet?.enabled === true;
+  const quietFrom = normalizeTimes([cron?.quiet?.from ?? DEFAULT_QUIET_FROM])[0] ?? DEFAULT_QUIET_FROM;
+  const quietTo = normalizeTimes([cron?.quiet?.to ?? DEFAULT_QUIET_TO])[0] ?? DEFAULT_QUIET_TO;
 
   return (
     <div className="agents-stack">
@@ -178,6 +219,52 @@ export function AgentCronSection({ agents }: { agents: AgentInfo[] | null }) {
         onChange={(e) => void updateSettings({ agent_cron: withCronEnabled(cron, e.target.checked) })}
       />
       <div className="agent-cron-block">
+        <span className="agent-cron-label">
+          {t("agentCron.mode")} <UntestedTag id="agentCron.resetMode" />
+        </span>
+        <Dropdown
+          value={resetMode ? "reset" : "times"}
+          options={[
+            { value: "times", label: t("agentCron.modeTimes") },
+            { value: "reset", label: t("agentCron.modeReset") },
+          ]}
+          disabled={!enabled}
+          onChange={(mode) => void updateSettings({ agent_cron: withCronMode(cron, mode as AgentCronMode) })}
+        />
+      </div>
+      {resetMode && (
+        <>
+          <p className="settings-help">{t("agentCron.resetHelp", { message: AGENT_CRON_MESSAGE })}</p>
+          <ToggleRow
+            label={t("agentCron.quiet")}
+            checked={quietOn}
+            disabled={!enabled}
+            onChange={(e) => void updateSettings({ agent_cron: withQuiet(cron, { enabled: e.target.checked }) })}
+          />
+          {quietOn && (
+            <div className="agent-cron-block">
+              <span className="agent-cron-label">{t("agentCron.quietFrom")}</span>
+              <div className="agent-cron-add">
+                <TimeOfDayPicker
+                  value={quietFrom}
+                  disabled={!enabled}
+                  onChange={(from) => void updateSettings({ agent_cron: withQuiet(cron, { from }) })}
+                />
+              </div>
+              <span className="agent-cron-label">{t("agentCron.quietTo")}</span>
+              <div className="agent-cron-add">
+                <TimeOfDayPicker
+                  value={quietTo}
+                  disabled={!enabled}
+                  onChange={(to) => void updateSettings({ agent_cron: withQuiet(cron, { to }) })}
+                />
+              </div>
+            </div>
+          )}
+          {quietOn && <p className="settings-help">{t("agentCron.quietHelp")}</p>}
+        </>
+      )}
+      <div className="agent-cron-block">
         <span className="agent-cron-label">{t("agentCron.globalTimes")}</span>
         <TimeListEditor
           times={times}
@@ -186,7 +273,7 @@ export function AgentCronSection({ agents }: { agents: AgentInfo[] | null }) {
           onChange={(next) => void updateSettings({ agent_cron: withGlobalTimes(cron, next) })}
         />
       </div>
-      <p className="settings-help">{t("agentCron.globalTimesHelp")}</p>
+      <p className="settings-help">{t(resetMode ? "agentCron.resetTimesHelp" : "agentCron.globalTimesHelp")}</p>
       <div className="agent-cron-agents">
         <span className="agent-cron-label">{t("agentCron.agentsTitle")}</span>
         {/* One switch for everyone, default off: a bulk flip of the same
@@ -257,6 +344,19 @@ function AgentCronRow({ cmd, label }: { cmd: string; label: string }) {
   const master = cron?.enabled === true;
   const own = normalizeTimes(cron?.agents?.[cmd]?.times);
   const effective = agentCronTimes(cron, cmd);
+  const reset = useAgentCronResetStore((s) => s.agents[cmd]);
+  const resetMode = master && agentCronResetMode(cron);
+
+  // Reset mode, and this CLI can (or may yet) say when its window resets: it
+  // follows that, not the times, so the row says where the chain stands.
+  if (resetMode && reset?.capable !== false) {
+    return (
+      <div className="agent-cron-row">
+        <span className="agent-cron-name">{label}</span>
+        <ResetChainLabel resetAt={reset?.resetAt ?? null} nextCheckAt={reset?.nextCheckAt} />
+      </div>
+    );
+  }
 
   return (
     <div className="agent-cron-row">
@@ -270,6 +370,7 @@ function AgentCronRow({ cmd, label }: { cmd: string; label: string }) {
       {/* An agent ticked on with no times anywhere is armed and can never
           fire — the one state the schedule cannot express as a "next run",
           and therefore the one that has to be said out loud. */}
+      {resetMode && <span className="agent-cron-next">{t("agentCron.noResetReadout")}</span>}
       {effective.length === 0 ? (
         <span className="agent-cron-warn">{t("agentCron.needsTimes")}</span>
       ) : (

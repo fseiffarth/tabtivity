@@ -24,6 +24,9 @@ import { UntestedTag } from "../common/UntestedTag";
 import { DEFAULT_COMPACT_AGENT_IDS } from "../../lib/tabs/newTabItems";
 import { useAutoloadNotice, type HubAgentInfo, type ModelsHub } from "./useModelsHub";
 import { CloseIcon, DotIcon } from "../common/icons/Icon";
+import type { LocalRuntimeInfo } from "../../types";
+import { RuntimeLamp, RuntimeModelsBlock } from "./RuntimeModelRows";
+import { SpeedChip, SpeedTestButton, useModelSpeedsOnShow } from "./ModelSpeed";
 
 /**
  * The Models & agents sections, rendered by both surfaces: the header's hover
@@ -602,6 +605,7 @@ function ModelFacts({ m, t, resident }: { m: LocalModelInfo; t: TFn; resident: b
           {t("localModel.thinkingChip")}
         </span>
       )}
+      <SpeedChip model={m.name} className="lm-fact" />
     </div>
   );
 }
@@ -742,6 +746,8 @@ export function RunningModelCard({ m, hub, t }: { m: LocalModelInfo; hub: Models
             {t("localModel.ov.clear")}
           </button>
           <UntestedTag id="localModelMenu.clearConversations" />
+          {/* A cloud model runs on ollama.com: nothing here to time. */}
+          {!m.remote && <SpeedTestButton model={m.name} className="lm-ghost" />}
           <button
             type="button"
             className="settings-btn sm"
@@ -857,15 +863,30 @@ export function LocalModelsSection({
   layout,
   onManageModels,
   machine,
+  otherRuntimes,
+  runtimes,
+  runtimesActive = false,
+  onManageRuntime,
 }: {
   hub: ModelsHub;
   layout: "menu" | "overlay";
   onManageModels: () => void;
+  /** Dropdown only: the saved runtimes besides Ollama (`stores/localRuntimes`),
+   *  each drawn as a sibling block after Ollama's (`RuntimeModelsBlock`). */
+  runtimes?: LocalRuntimeInfo[];
+  /** Whether the dropdown is open: a runtime block reads its models only then. */
+  runtimesActive?: boolean;
+  /** A runtime block's door: opens that runtime's Models-view tab. */
+  onManageRuntime?: (id: string) => void;
   /** Overlay only: the Machine meters, placed after the status and notices so
    *  "will it fit" is read before the lists (the dropdown keeps them last). */
   machine?: ReactNode;
+  /** Overlay only: the Other runtimes install cards (`RuntimeInstallCards`), after the meters. */
+  otherRuntimes?: ReactNode;
 }) {
   const t = useT();
+  // The overlay's cards carry the speed chips.
+  useModelSpeedsOnShow(layout === "overlay");
   const {
     installed,
     status,
@@ -1275,6 +1296,7 @@ export function LocalModelsSection({
           )}
         </div>
         {machine}
+        {otherRuntimes}
         {installed && downloadCount > 0 && (
           <section className="lm-section">
             <LmHeading title={t("localModel.ov.downloads")} count={downloadCount} />
@@ -1340,6 +1362,14 @@ export function LocalModelsSection({
       {/* In both layouts: in the overlay the band repeats the tab's name, but
           it is what makes Running / On disk (`is-sub`) read as its parts. */}
       <div className="tab-new-menu-group-label">{t("localModel.localModelsGroup")}</div>
+      {/* With runtimes beside it Ollama's block gets its provider sub-label (the
+          plan's U3b); without, the section is exactly what it always was. */}
+      {layout === "menu" && runtimes && runtimes.length > 0 && (
+        <div className="tab-new-menu-group-label local-model-provider-label">
+          {installed && <RuntimeLamp phase={status === "stopped" ? "down" : "up"} />}
+          <span>{t("modelsView.tab.ollama")}</span>
+        </div>
+      )}
       <button className="tab-new-menu-item" onClick={onManageModels}>
         {installed ? t("localModel.manageLocalModels") : t("localModel.installOllamaEllipsis")}
         {/* The dropdown's door now opens the overlay's Ollama tab, not Settings;
@@ -1790,6 +1820,10 @@ export function LocalModelsSection({
           )}
         </>
       )}
+      {layout === "menu" &&
+        runtimes?.map((r) => (
+          <RuntimeModelsBlock key={r.id} runtime={r} active={runtimesActive} onManage={() => onManageRuntime?.(r.id)} />
+        ))}
     </>
   );
 }

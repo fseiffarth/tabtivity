@@ -112,6 +112,38 @@ describe("the model list remembered for the CLI's build", () => {
     }
   });
 
+  it("lists the list the CLI printed on its own where this scope kept none, and answers a row of it by its words", async () => {
+    vi.useFakeTimers();
+    try {
+      const catalog = { fetched: 1, title: "Select model", rows: [{ label: "opus-5.5", description: "anthropic" }, { label: "sonnet-5.5" }] };
+      vi.mocked(invoke).mockImplementation(async (command: string) => (command === "model_catalog" ? catalog : null));
+      const typeKeys = vi.fn(async (_keys: string[]) => {});
+      const { result } = renderHook(() => useSessionPicker({ tab: TAB, ptyId: "p1:t1", agentLabel: "Claude", typeKeys }));
+      act(() => result.current.open());
+      expect(vi.mocked(invoke)).toHaveBeenCalledWith("model_catalog", { agent: "claude" });
+      await elapse(0);
+      expect(result.current.shownStep?.options.map((option) => option.label)).toEqual(["opus-5.5", "sonnet-5.5"]);
+      expect(result.current.remembered).toBe(true);
+
+      act(() => result.current.choose(0));
+      mocks.rows = PICKER;
+      await elapse(POLL_MS * 2);
+      // `opus-5.5` is the live picker's third row, `Opus 5.5`.
+      expect(typeKeys).toHaveBeenCalledWith([UP, "\r"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("prefers the rows this scope's picker drew over the CLI's own list", async () => {
+    const catalog = { fetched: 1, rows: [{ label: "opus-5.5" }] };
+    vi.mocked(invoke).mockImplementation(async (command: string) => (command === "model_catalog" ? catalog : command === "remembered_model_rows" ? REMEMBERED : undefined));
+    const { result } = renderHook(() => useSessionPicker({ tab: TAB, ptyId: "p1:t1", agentLabel: "Claude", typeKeys: vi.fn(async () => {}) }));
+    act(() => result.current.open());
+    await waitFor(() => expect(result.current.remembered).toBe(true));
+    expect(result.current.shownStep?.options.map((option) => option.label)).toEqual(["Default (recommended)", "Opus 5.5", "Opus 4.1", "Sonnet 5.5"]);
+  });
+
   it("asks for and keeps the rows under the tab's own scope, a box's included (gap 95)", async () => {
     const { result } = mount(REMEMBERED, "box:b7:t1");
     act(() => result.current.open());

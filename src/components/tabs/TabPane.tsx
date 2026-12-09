@@ -6,6 +6,7 @@ import { EmbedPane } from "../embed/EmbedPane";
 import { FileViewerPane } from "../embed/FileViewerPane";
 import { RemotePaneHold } from "../projects/RemotePaneHold";
 import { HostSessionHold } from "./HostSessionHold";
+import { RuntimeGate } from "./RuntimeGate";
 import { TabCloseGuard } from "./TabCloseGuard";
 import { tabTerminalSpawn } from "../../lib/terminal/terminalSpawn";
 import { LoginTabPasteBar } from "../projects/CredentialPasteBar";
@@ -131,6 +132,8 @@ export interface TabPaneProps {
   /** A terminal pane shows its Reader always, with no toggle (the Tabby
    *  overlay's chats; see `TerminalView.readerAlways`). */
   readerAlways?: boolean;
+  /** With `readerAlways`, the CLI's own screen instead (`TerminalView.readerHidden`). */
+  readerHidden?: boolean;
 }
 
 function TabPaneImpl({
@@ -149,6 +152,7 @@ function TabPaneImpl({
   tmuxSession,
   hostPinned = false,
   readerAlways = false,
+  readerHidden = false,
 }: TabPaneProps) {
   // Identical in both windows: null for the root scope, else the scope id.
   const projectId = projectIdOfScope(scope);
@@ -291,15 +295,24 @@ function TabPaneImpl({
       // The spawn inputs, mapped once (`tabTerminalSpawn`): the pane layer
       // reads the same identity to tell when a sleeping tab must wake.
       const spawn = tabTerminalSpawn(tab, scope, { terminalCwd, sandbox, tmuxSession, hostPinned, attachOnly });
-      return (
-        <PaneTabContext.Provider value={{ scope, tab }}>
+      const terminal = (
         <TerminalView
           {...spawn}
           visible={visible}
           focused={focused}
           attachOnly={attachOnly}
           readerAlways={readerAlways}
+          readerHidden={readerHidden}
         />
+      );
+      return (
+        <PaneTabContext.Provider value={{ scope, tab }}>
+        {/* A local-model tab on a saved runtime besides Ollama spawns only while that runtime is still saved. */}
+        {tab.localRuntime && !attachOnly ? (
+          <RuntimeGate runtimeId={tab.localRuntime}>{terminal}</RuntimeGate>
+        ) : (
+          terminal
+        )}
         {/* A login tab's "Type it for me" row, when its target has a saved
             credential. After the terminal in the DOM (the pane's first child
             stays its xterm host), drawn above it by `order` in the stylesheet. */}

@@ -222,7 +222,7 @@ fn registered_execs(project_id: &str) -> HashSet<String> {
     for exec in crate::commands::apps::project_apps_for_id(Some(project_id)).values() {
         add(exec);
     }
-    for app in crate::commands::apps::list_installed_apps() {
+    for app in crate::commands::apps::installed_apps() {
         add(&app.exec);
     }
     out

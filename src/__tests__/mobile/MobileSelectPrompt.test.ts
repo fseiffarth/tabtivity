@@ -867,6 +867,67 @@ describe(`${BRAND.display} Mobile select dialog`, () => {
     expect(screen[prompt?.context ?? -1].text).toBe(" Bash command");
   });
 
+  it("reads past a fenced command set off with blanks to the tool and its description", () => {
+    // Claude Code 2.1.337's Bash prompt (stub turn, 120 columns), after
+    // readableScreen dropped the solid rule over the dialog and the dashed
+    // fence around the command: a blank now stands on each side of the fence,
+    // so the command is a block of its own and the walk stopped at it.
+    const screen = [
+      { text: "● Probing" },
+      { text: "  ⎿  $ python3 -c \"print(1)\"" },
+      { text: "" },
+      { text: " Bash command", afterRule: true },
+      { text: " probe" },
+      { text: "" },
+      { text: " python3 -c \"print(1)\"", afterRule: true, afterFence: true },
+      { text: "" },
+      { text: " Do you want to proceed?" },
+      { text: " ❯ 1. Yes" },
+      { text: "   2. Yes, and don’t ask again for: python3 *" },
+      { text: "   3. No" },
+    ];
+    const prompt = readSelectPrompt(screen, "Claude Code");
+    expect(prompt?.title).toBe("Do you want to proceed?");
+    expect(prompt?.question).toBe(8);
+    expect(screen[prompt?.context ?? -1].text).toBe(" Bash command");
+  });
+
+  it("keeps a long fenced command and its heading when blanks set the fence off", () => {
+    const command = Array.from({ length: 14 }, (_, line) => ({ text: ` step ${line} &&` }));
+    const screen = [
+      { text: "● Running the steps" },
+      { text: "" },
+      { text: " Bash command", afterRule: true },
+      { text: " Run every step" },
+      { text: "" },
+      { ...command[0], afterRule: true, afterFence: true },
+      ...command.slice(1),
+      { text: "" },
+      { text: " Do you want to proceed?" },
+      { text: " ❯ 1. Yes" },
+      { text: "   2. No" },
+    ];
+    const prompt = readSelectPrompt(screen, "Claude Code");
+    expect(screen[prompt?.context ?? -1].text).toBe(" Bash command");
+  });
+
+  it("still stops at output above a block under a solid rule", () => {
+    // No fence: a ruled block over the question is where the dialog begins,
+    // and the output above it stays out.
+    const output = Array.from({ length: 4 }, (_, line) => ({ text: `output ${line}` }));
+    const screen = [
+      ...output,
+      { text: "" },
+      { text: " Pick a colour", afterRule: true },
+      { text: "" },
+      { text: " Which one?" },
+      { text: " ❯ 1. Red" },
+      { text: "   2. Blue" },
+    ];
+    const prompt = readSelectPrompt(screen, "Claude Code");
+    expect(screen[prompt?.context ?? -1].text).toBe(" Pick a colour");
+  });
+
   it("still bounds a block of plain output above a question", () => {
     const output = Array.from({ length: 15 }, (_, line) => ({ text: `output ${line}` }));
     const prompt = readSelectPrompt([...output, { text: "" }, { text: "Pick one?" }, { text: "❯ 1. A" }, { text: "  2. B" }]);

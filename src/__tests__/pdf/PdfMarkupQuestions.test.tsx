@@ -30,7 +30,7 @@ vi.mock("../../lib/agents/phoneHolds", () => ({ holdPhonePrompt: mocks.holdPhone
 vi.mock("../../../mobile-web/src/markup/store", async (original) => ({
   ...(await original<typeof import("../../../mobile-web/src/markup/store")>()),
   loadLayer: mocks.loadLayer,
-  saveLayer: vi.fn(async () => true),
+  saveLayer: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ status: "saved", stamp: 2 })),
 }));
 
 import { PdfMarkupBar, PdfMarkupUndoConfirm } from "../../components/embed/pdf/PdfMarkupBar";

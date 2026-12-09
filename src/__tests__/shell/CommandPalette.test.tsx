@@ -1,7 +1,7 @@
 /**
  * The command palette: what it lists, in what order, and what a pick does. The
- * doors are the chord, Quick open's chord on the `#` filter, and the window
- * event the menus fire. It must leave Ctrl+K to a focused field or terminal.
+ * doors are the chord and the window event the menus fire (Quick open is the
+ * palette on the `#` filter). It must leave Ctrl+K to a focused field or terminal.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -28,6 +28,7 @@ import { useBoxesStore } from "../../stores/boxes";
 import { resetBoxSlice, useBoxSliceStore } from "../../stores/boxSlice";
 import type { TabEntry } from "../../stores/tabs/types";
 import { useSettingsStore } from "../../stores/settings";
+import { useRootOverlayStore } from "../../stores/rootOverlay";
 import type { Settings } from "../../types";
 
 const tab = (key: string, label: string): TabEntry => ({ key, label, cmd: "", cwd: "/p", kind: "shell", scope: "p1" });
@@ -65,11 +66,9 @@ describe("CommandPalette", () => {
     expect(groups()).toContain("Settings");
   });
 
-  it("opens on the file filter from Quick open's chord and lists files alone", async () => {
+  it("opens on the file filter as Quick open and lists files alone", async () => {
     render(<QuickOpen />);
-    await act(async () => {
-      fireEvent.keyDown(window, { key: "p", ctrlKey: true });
-    });
+    await openPalette({ filter: "#" });
     expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("#");
     expect(groups()).toEqual(["Files in Alpha"]);
     expect(rows().map((row) => row.textContent)).toEqual(["src/main.rs"]);
@@ -102,6 +101,71 @@ describe("CommandPalette", () => {
     type("close tab");
     const row = rows().find((el) => el.textContent?.includes("Close"));
     expect(row?.querySelector("kbd")?.textContent).toMatch(/W$/i);
+  });
+
+  it("offers Open / close Tabby only while its experiment is on", async () => {
+    const before = useSettingsStore.getState().settings;
+    try {
+      useSettingsStore.setState({ settings: { assistant: false, experimental_explicit: true } as Settings });
+      const view = render(<CommandPalette />);
+      await openPalette();
+      type("Tabby");
+      expect(rows().some((el) => el.textContent?.includes("Open / close Tabby"))).toBe(false);
+      view.unmount();
+
+      useSettingsStore.setState({ settings: { assistant: true, experimental_explicit: true } as Settings });
+      render(<CommandPalette />);
+      await openPalette();
+      type("Tabby");
+      const row = rows().find((el) => el.textContent?.includes("Open / close Tabby"));
+      expect(row?.querySelector("kbd")?.textContent).toMatch(/Y$/i);
+    } finally {
+      useSettingsStore.setState({ settings: before });
+    }
+  });
+
+  it("opens a console view by name once something is typed, and hides a gated one", async () => {
+    const before = useSettingsStore.getState().settings;
+    try {
+      useSettingsStore.setState({ settings: { machines_enabled: false } as Settings });
+      render(<CommandPalette />);
+      await openPalette();
+      expect(rows().some((el) => el.textContent?.includes("Open the Agents view"))).toBe(false);
+      type("machines");
+      expect(rows().some((el) => el.textContent?.includes("Open the Machines view"))).toBe(false);
+      type("cockpit");
+      expect(rows().some((el) => el.textContent?.startsWith("Open the Now view"))).toBe(true);
+      type("agents view");
+      const row = rows().find((el) => el.textContent?.includes("Open the Agents view"));
+      expect(row).toBeDefined();
+      fireEvent.mouseDown(row!);
+      expect(useRootOverlayStore.getState()).toMatchObject({ open: true, view: "agents" });
+    } finally {
+      useRootOverlayStore.getState().close();
+      useSettingsStore.setState({ settings: before });
+    }
+  });
+
+  it("offers the other interface and Settings as actions", async () => {
+    const updateSettings = vi.fn<(patch: Partial<Settings>) => Promise<void>>(async () => {});
+    const before = useSettingsStore.getState();
+    const opened = vi.fn();
+    window.addEventListener("app:open-settings", opened);
+    try {
+      useSettingsStore.setState({ settings: { ui_style: "classic" } as Settings, updateSettings });
+      render(<CommandPalette />);
+      await openPalette();
+      type("lantern");
+      fireEvent.mouseDown(rows().find((el) => el.textContent?.includes("Switch to the Lantern interface"))!);
+      expect(updateSettings).toHaveBeenCalledWith({ ui_style: "lantern" });
+      await openPalette();
+      type("settings");
+      fireEvent.mouseDown(rows().find((el) => el.textContent === "Settings")!);
+      expect((opened.mock.calls[0][0] as CustomEvent).detail).toBe("main");
+    } finally {
+      window.removeEventListener("app:open-settings", opened);
+      useSettingsStore.setState({ settings: before.settings, updateSettings: before.updateSettings });
+    }
   });
 
   it("takes the chord from the page, and leaves it to a focused field", async () => {

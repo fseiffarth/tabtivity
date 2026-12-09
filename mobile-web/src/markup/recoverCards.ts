@@ -19,7 +19,7 @@ type KeyedFile = { from: "files"; folders: string[]; name: string } | { from: "o
  * asked about again on every visit to the project. */
 const missing = new Set<string>();
 
-/** The file `key` (`layerKey`) is the layer of, `null` for Annotate's or
+/** The file `key` (`layerKey`) is the layer of, `null` for Remarks' or
  * Black out's layer or a key of another shape. */
 export function keyedFile(projectId: string, key: string): KeyedFile | null {
   if (key.endsWith(REMARKS_KEY) || key.endsWith(REDACT_KEY)) return null;

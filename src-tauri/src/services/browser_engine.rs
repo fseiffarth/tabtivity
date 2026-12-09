@@ -5,7 +5,8 @@
 //!
 //! Planner C established that an in-pane embedded child webview is not
 //! buildable on Linux: `tauri-runtime-wry` packs a child webview into the
-//! window's `default_vbox()` (a `GtkBox`), where wry sets `is_in_fixed_parent =
+//! window's `default_vbox()` (a `GtkBox`; since 2.13 the window's `gtk::Fixed`
+//! when it has one, and ours have none), where wry sets `is_in_fixed_parent =
 //! false` and `WebView::set_bounds` becomes a no-op. A GtkBox stacks its
 //! children vertically and ignores x/y. So there are two surfaces and neither
 //! is an embedded pane:

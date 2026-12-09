@@ -211,6 +211,15 @@ const FAILURE_TEXT: Record<string, TranslationKey> = {
   applied_reload_failed: "mobile.failure.appliedReloadFailed",
   launch_failed: "mobile.failure.launchFailed",
   unknown_agent: "mobile.failure.unknownAgent",
+  // A saved local runtime besides Ollama (`local_models.rs`, the bridge's
+  // `runtimeTabSpec`): gone since the sheet listed it, a project that takes
+  // none, down, refused, unable to load, or failing.
+  runtime_not_found: "mobile.failure.runtimeNotFound",
+  runtime_locked: "mobile.failure.runtimeLocked",
+  runtime_not_running: "mobile.localModels.runtimeNotRunning",
+  runtime_refused: "mobile.localModels.runtimeRefusedAction",
+  runtime_unsupported: "mobile.localModels.runtimeUnsupported",
+  runtime_failed: "mobile.localModels.runtimeFailed",
   unsupported_sign_in: "mobile.failure.unsupportedSignIn",
   // A cloud session's teleport (`POST /api/v1/tabs/{id}/teleport`).
   cloud_tab_required: "mobile.failure.cloudTabRequired",

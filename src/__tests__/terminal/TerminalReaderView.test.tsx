@@ -18,7 +18,7 @@ vi.mock("../../lib/agents/scheduledAgentInput", async (importOriginal) => ({
 const written: string[] = [];
 /** Lets a fake pane answer what is typed into it. */
 const onWritten = new Set<(text: string) => void>();
-vi.mock("../../lib/terminal/terminalInput", () => ({
+vi.mock("../../lib/terminal/terminalInput", async () => (await import("../helpers/terminalInputMock")).withAppInput({
   writePtyInput: (_id: string, bytes: Uint8Array) => {
     const text = new TextDecoder().decode(bytes);
     written.push(text);
@@ -1308,7 +1308,8 @@ describe("the Reader's live rows", () => {
     expect(written).toEqual([]);
     const field = screen.getByRole("textbox", { name: "Your answer…" });
     fireEvent.change(field, { target: { value: "a pear" } });
-    fireEvent.submit(field.closest("form")!);
+    // Enter sends by itself: the form's implicit submit never fired in the window.
+    fireEvent.keyDown(field, { key: "Enter" });
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     expect(written).toEqual(["\u001b[B", "\u001b[B", "a pear", "\r"]);
   });
@@ -1381,6 +1382,32 @@ describe("the Reader's live rows", () => {
     expect(group.querySelector(".terminal-reader-question-context")).toBeNull();
     expect(group.textContent).not.toMatch(/☐|My fix is ready|\(Recommended\)/);
     expect(group.querySelector(".terminal-reader-recommended")?.textContent).toBe("Recommended");
+  });
+
+  it("keeps every paragraph of an agent's question under its header as the question", async () => {
+    // Only the paragraph over the rows was read as the question: the header
+    // and the first paragraph landed in the unwrapped context box.
+    term = fakeTerminal([
+      "> done", "",
+      "● Checking how it reaches tmux panes.", "",
+      "☐ PATH", "",
+      "One more capture: please run this in a shell tab, then pick \"Done\". It writes the PATH tmux gave",
+      "tmp/oc-resume/env.txt:", "",
+      "for s in $(tmux list-panes -a); do echo \"== $s\"; done > tmp/oc-resume/env.txt 2>&1", "",
+      "❯ 1. Done", "     env.txt written.",
+      "  2. Error", "     The command failed.",
+      "", "Enter to select · ↑/↓ to navigate · Esc to cancel",
+    ]);
+    registerTerminal("p:agent-1", term);
+    reader(host);
+    const group = await screen.findByRole("group", { name: "Waiting for your answer" });
+    expect(group.querySelector(".terminal-reader-question-tabs")?.textContent).toBe("PATH");
+    expect(group.querySelector(".terminal-reader-question-ask")?.textContent).toBe(
+      "One more capture: please run this in a shell tab, then pick \"Done\". It writes the PATH tmux gave tmp/oc-resume/env.txt:\n\n"
+      + "for s in $(tmux list-panes -a); do echo \"== $s\"; done > tmp/oc-resume/env.txt 2>&1",
+    );
+    expect(group.querySelector(".terminal-reader-question-context")).toBeNull();
+    expect(group.textContent).not.toMatch(/☐|Checking how/);
   });
 
   describe("through the stored session's record of the call", () => {
@@ -1686,6 +1713,54 @@ describe("the Reader's live rows", () => {
     }
   });
 
+  it("lists Codex's kept reasoning levels at once and answers a tapped one once Codex draws its own", async () => {
+    submitCommand.mockClear();
+    invoke.mockImplementation((command: string) => Promise.resolve(command === "model_catalog"
+      ? { fetched: 1, rows: [{ label: "GPT-5.6-Sol" }], efforts: [{ id: "gpt-5.6-sol", label: "GPT-5.6-Sol", levels: [{ label: "Low" }, { label: "Medium" }, { label: "High" }] }] }
+      : command === "agent_tab_transcript" ? transcript : []));
+    useTabsStore.setState((state) => ({ ...state, tabsByScope: { p: [{ ...tab, cmd: "codex", label: "Codex", scheduleTargetId: "st-1" }] } }));
+    const idle = ["›", "gpt-5.6-sol medium · ~/p"];
+    const models = (highlightCurrent: boolean) => [
+      "  Select Model and Effort", "", "",
+      `${highlightCurrent ? " " : "›"} 1. GPT-6-Astra   Frontier intelligence for demanding work`,
+      `${highlightCurrent ? "›" : " "} 2. GPT-5.6-Sol (current)   Reliable agentic workhorse`,
+      "", "  enter select · esc back",
+    ];
+    const levels = [
+      "  Select Reasoning Level for GPT-5.6-Sol", "", "",
+      "  1. Low   Lightweight reasoning", "› 2. Medium (current)   Balanced reasoning", "  3. High   Deeper reasoning",
+      "", "  enter default · s session · esc back",
+    ];
+    const rows = [...idle];
+    term = fakeTerminal(rows);
+    registerTerminal("p:agent-1", term);
+    reader(host);
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: /medium effort/ })); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    // Listed before Codex has drawn anything.
+    const kept = screen.getByRole("dialog", { name: "Select Reasoning Level for GPT-5.6-Sol" });
+    expect(written).toEqual([]);
+
+    let enters = 0;
+    const redraw = (key: string) => {
+      if (key === "\u001b[B") rows.splice(0, rows.length, ...(rows[0] === levels[0] ? levels : models(true)));
+      if (key === "\r") rows.splice(0, rows.length, ...(++enters === 1 ? levels : idle));
+    };
+    onWritten.add(redraw);
+    try {
+      await act(async () => { fireEvent.click(within(kept).getByRole("button", { name: /High/ })); });
+      expect(written).toEqual([]);
+      rows.splice(0, rows.length, ...models(false));
+      for (let step = 0; step < 6; step += 1) await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+      // Codex's model list went by to its levels, where High was answered.
+      expect(written.slice(0, 2)).toEqual(["\u001b[B", "\r"]);
+      expect(written[written.length - 1]).toBe("\r");
+      expect(enters).toBe(2);
+    } finally {
+      onWritten.delete(redraw);
+    }
+  });
+
   it("switches the mode from its list by walking Shift+Tab until the session shows it", async () => {
     const rows = [">", "⏵⏵ accept edits on (shift+tab to cycle)"];
     term = fakeTerminal(rows);
@@ -1827,6 +1902,33 @@ describe("the Reader's live rows", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("button", { name: "Haiku 4.5" })).toBeTruthy();
+  });
+
+  it("searches a long model list and picks the first row found with Enter", async () => {
+    submitCommand.mockClear();
+    useTabsStore.setState((state) => ({ ...state, tabsByScope: { p: [{ ...tab, scheduleTargetId: "st-1" }] } }));
+    const rows = [">", "~/p (develop) · Opus 4.1 · 85% context left"];
+    term = fakeTerminal(rows);
+    registerTerminal("p:agent-1", term);
+    reader(host);
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Opus 4.1" })); });
+    const names = ["Default (recommended)", "Sonnet", "Haiku", "Opus 4.1", "Opus 4.5", "Sonnet 4.5", "Haiku 4.5", "Opus Plan", "Sonnet 1M", "Haiku Fast"];
+    rows.splice(0, rows.length,
+      "> /model", "", "Select model", "Switch between Claude models.", "",
+      ...names.map((name, at) => `${at === 0 ? "❯" : " "} ${at + 1}. ${name.padEnd(24)}Note ${at + 1}`),
+      "", "Enter to confirm · Esc to exit");
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    const list = screen.getByRole("dialog", { name: "Select model" });
+    const search = within(list).getByRole("searchbox", { name: "Search models" });
+    fireEvent.change(search, { target: { value: "haiku 4" } });
+    expect(within(list).getAllByRole("button", { name: /Haiku|Opus|Sonnet|Default/ }).map((b) => b.textContent)).toEqual(["7Haiku 4.5Note 7"]);
+    fireEvent.change(search, { target: { value: "gemini" } });
+    expect(within(list).getByText("No model matches “gemini”.")).toBeTruthy();
+    fireEvent.change(search, { target: { value: "haiku" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    // Haiku is row 3: two steps down from the highlighted first row.
+    expect(written).toEqual(["\u001b[B", "\u001b[B", "\r"]);
   });
 
   it("visualizes Codex /status with remaining meters and the CLI's details", async () => {

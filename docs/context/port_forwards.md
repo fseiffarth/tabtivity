@@ -27,7 +27,12 @@ out (CSP perimeter, no site isolation, `frame-ancestors 'self'`).
    never sends a bind address; the local port is the remote's number when free,
    else a free one (`pick_local_port`), retried once on any first failure (the
    master does the bind, and the mux client reports a taken port only as
-   "forwarding request failed").
+   "forwarding request failed"). **Never Ollama's port** (11434 and the one
+   `ollama_host` names): a remote `11434` gets another local port, since a
+   forward there would pass for this machine's own server. The local-model
+   gates also refuse any loopback port a forward holds
+   (`is_forward_local_port`, pending binds included) or an `ssh` process holds
+   (`loopback_owner::Refusal::Forwarded`; `docs/context/local_models_only.md`).
 4. **The remote end** is a loopback address or a plain host name
    (`normalize_remote_host`: `validate_arg`, no `:`/`/`/space, `0.0.0.0`/`::` →
    `127.0.0.1`, IPv6 bracketed in `-L`). The confirmation names both ends and is
@@ -38,7 +43,10 @@ out (CSP perimeter, no site isolation, `frame-ancestors 'self'`).
 6. **Nothing outlives a clean quit.** `close_all` runs in `RunEvent::Exit`
    before the pooled connections go (a source-scan test pins the order).
    `close_for_tab` runs from PTY teardown and from the child's own exit;
-   `close_for_master` from `remote::teardown_pooled`.
+   `close_for_connection` from `remote::teardown_pooled`: the master is per ssh
+   target and shared by projects, so when another pooled `(project, host)` still
+   rides it only the leaving connection's owners are released (a forward another
+   project joined or made stays); with no other rider the master's forwards all go.
 7. **Desktop window only.** The three commands are `Off(DaemonLoopback)` in
    `command_class` (a daemon's loopback is not the browser user's); there is no
    `mobile_control` route.
@@ -58,8 +66,8 @@ out (CSP perimeter, no site isolation, `frame-ancestors 'self'`).
   into the Ports list are owned by `ports:<project>:<host>` and live until Stop,
   a disconnect or quit.
 - **Disconnect.** `teardown_pooled` runs on every project deactivation too, so
-  switching away from a remote project ends its forwards even while a persistent
-  tab lives on. Re-click the chip to forward again.
+  switching away from a remote project ends its forwards (those no other project
+  on the same machine's master still uses) even while a persistent tab lives on. Re-click the chip to forward again.
 - **Windows (phase 1b).** No ControlMaster: `SUPPORTED` is false, the command
   answers `port-forward:unsupported-os`, and the UI says so before it asks. A
   loopback link in a remote tab still never opens the local port there; it shows

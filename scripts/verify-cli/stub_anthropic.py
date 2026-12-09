@@ -11,6 +11,7 @@
 #   STUB:SEQ <tool> <json> ;; <tool> <json>  calls them one per step;
 #   STUB:ERR <status> <error-type>           answers that HTTP error instead (400 invalid_request_error,
 #                                            401 authentication_error, 429 rate_limit_error, ...).
+# STUB_MODELS=<n> makes GET /v1/models list n models (the /model picker's search box needs more than 25).
 # Every request is logged: offered tools, the directive's prompt, tool results.
 import json,os,re,sys,time
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
@@ -29,7 +30,9 @@ class H(BaseHTTPRequestHandler):
         b=json.dumps(o).encode(); self.send_response(code); self.send_header('content-type','application/json'); self.send_header('content-length',str(len(b))); self.end_headers(); self.wfile.write(b)
     def do_GET(self):
         log.write(json.dumps({'GET':self.path})+'\n')
-        self._json({'data':[{'id':'claude-stub','type':'model','display_name':'stub'}],'has_more':False})
+        n=int(os.environ.get('STUB_MODELS','1') or 1)  # /v1/models lists n models: a long /model picker
+        ms=[{'id':'claude-stub' if i==0 else f'claude-stub-{i+1}','type':'model','display_name':'stub' if i==0 else f'stub {i+1}'} for i in range(n)]
+        self._json({'data':ms,'has_more':False})
     def do_HEAD(self):
         self.send_response(200); self.send_header('content-length','0'); self.end_headers()
     def do_POST(self):

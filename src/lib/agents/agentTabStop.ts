@@ -75,6 +75,12 @@ export function isStoppableCli(cmd: string): boolean {
   return ID_RESUME_CLIS.has(cmd) || PINNED_ONLY_CLIS.has(cmd);
 }
 
+/** CLIs whose auto-continue arms without the tab's screen — Claude off its
+ *  transcript, Codex off its usage panel — so a stopped tab of theirs still
+ *  gets its continue (it is woken for it). Any other CLI's arms off a limit
+ *  notice on screen, which a stopped tab has none of. */
+export const CONTINUES_OFF_SCREEN: ReadonlySet<string> = new Set(["claude", "codex"]);
+
 /** Why a tab is not stopped now. The static ones hold for the tab's life
  *  (the restore reads only those); the rest are its state of the moment. */
 export type StopBlocker =
@@ -151,7 +157,7 @@ export function staticStopBlockers(tab: StopTab, place: StopPlace): StopBlocker[
   if (tab.hostSession) out.push("host_session");
   if (!place.local) out.push("remote");
   if (place.inContainer) out.push("container");
-  if (tab.autoContinue) out.push("auto_continue");
+  if (tab.autoContinue && !CONTINUES_OFF_SCREEN.has(tab.cmd)) out.push("auto_continue");
   if (tab.signIn || tab.cloud || tab.login) out.push("sign_in");
   if (tab.tmuxAttach) out.push("attach");
   return out;
@@ -203,6 +209,9 @@ export interface StopSignals {
   markupAsk?: boolean;
   /** The backend: a respawn resumes the tab's own recorded conversation. */
   resumePinned?: boolean;
+  /** The tab's auto-continue needs its live screen now: armed off a notice
+   *  on it, with no panel to fall back to, not read yet, or due. */
+  continueNeedsScreen?: boolean;
 }
 
 /** Every reason the tab may not be stopped now; empty means it may. */
@@ -224,6 +233,7 @@ export function stopBlockers(tab: StopTab, place: StopPlace, signals: StopSignal
   if ((signals.runningSubagents ?? 0) > 0) out.push("subagents");
   if (signals.markupAsk) out.push("markup");
   if (signals.resumePinned === false) out.push("no_conversation");
+  if (signals.continueNeedsScreen && !out.includes("auto_continue")) out.push("auto_continue");
   return out;
 }
 

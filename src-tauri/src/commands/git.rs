@@ -489,11 +489,21 @@ fn git_commit_blocking_selected(
     message: String,
     worktree: Option<GitWorktreeSelection>,
 ) -> Result<String, String> {
+    // A commit in a remote project's local copy is the user's own act: lockstep
+    // carries it at once, even on a host tagged HPC (`git_peer::note_user_commit`).
+    let mirror_of = worktree
+        .as_ref()
+        .filter(|w| w.site == "mirror")
+        .and_then(|_| remote_target_for_dir(&project_dir))
+        .map(|t| t.project_id);
     let (project_dir, target) = selected_git_context(project_dir, worktree.as_ref())?;
     require_hook_trust(target.as_ref(), &project_dir)?;
     let out = run_git_hooked(target.as_ref(), &project_dir, &["commit", "-m", &message])?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).to_string());
+    }
+    if let Some(project_id) = mirror_of {
+        crate::services::git_peer::note_user_commit(&project_id);
     }
     // Git's commit summary identifies the branch and abbreviated commit
     // that this operation recorded, even if another checkout follows.

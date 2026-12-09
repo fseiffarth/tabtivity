@@ -79,14 +79,14 @@ export const INTRO_GOAL_DEFS: Record<IntroGoal, IntroGoalDef> = {
     titleKey: "intro.goal.code.title",
     blurbKey: "intro.goal.code.blurb",
     pages: ["projects", "agents"],
-    lessons: ["install-agent", "add-tab", "skills-library", "run-python"],
+    lessons: ["install-agent", "agent-chat", "add-tab", "review-changes", "skills-library", "usage-limits", "run-python"],
   },
   localAi: {
     icon: "🔒",
     titleKey: "intro.goal.localAi.title",
     blurbKey: "intro.goal.localAi.blurb",
     pages: ["localModels"],
-    lessons: ["local-model", "add-local-model"],
+    lessons: ["local-model", "add-local-model", "local-runtimes"],
   },
   write: {
     icon: "📝",
@@ -129,7 +129,7 @@ export const INTRO_GOAL_DEFS: Record<IntroGoal, IntroGoalDef> = {
     blurbKey: "intro.goal.explore.blurb",
     pages: ["projects", "agents", "localModels"],
     // "tour" is `TOUR_LESSON_ID` (lessons.ts), spelled out to keep this module pure.
-    lessons: ["tour", "arrange-tabs", "keyboard-steering", "file-search"],
+    lessons: ["tour", "arrange-tabs", "tabs-tidy", "keyboard-steering", "file-search"],
   },
 };
 

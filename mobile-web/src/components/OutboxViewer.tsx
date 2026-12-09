@@ -13,6 +13,7 @@ import type { FileTabFile } from "../filesPlace";
 import { openingOutsideStrands } from "../platform";
 import { canPrint, clearPrint, printContent } from "../print";
 import { useBackLayer } from "../backStack";
+import { keepOpened, useKeepOpened } from "../offline/keep";
 
 /** How a markup prompt left: into the agent's queue (it was working), typed
  * straight in, or not at all. */
@@ -58,6 +59,9 @@ export type MarkupTarget = {
  * went to: the tab's chat opens with that view tucked away under its bar,
  * so the way back to the marks is there (`Terminal`'s `markupBack`). */
 export type MarkupBack = { scope: ViewerScope; file: OutboxFile; place?: string; folder?: string };
+
+/** A kept offline file's bytes and where its marks are kept (`OfflineMeta`). */
+export type OfflineSource = { bytes: ArrayBuffer; layerProject?: string; place?: string; folder?: string };
 
 export type MarkupNewTab = {
   projectId: string;
@@ -155,7 +159,7 @@ const UNSURE_PICTURES = new Set(["image/heic", "image/heif", "image/avif"]);
  * zooms the whole page and then cannot pan it. A swipe steps only while the
  * picture is at its fitted size; zoomed in, a drag moves the picture.
  */
-export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, newTab, startMarking = false, paned = false }: {
+export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, newTab, startMarking = false, paned = false, offline }: {
   /** Where the bytes come from: the outbox, or the project's own tree (the
    * read-only file browser, `ProjectFiles`) — the same viewer for both. */
   scope: ViewerScope;
@@ -180,10 +184,19 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
    * over it: not modal, and drawn in the pane's part of the screen. Marking
    * up still takes the whole screen. */
   paned?: boolean;
+  /** A kept offline file (`offline/store.ts`): shown from its bytes, with
+   * nothing asked of the host. Its marks are kept under the project and
+   * folder the online view keys them by, and sent from there. */
+  offline?: OfflineSource;
 }) {
   const t = useT();
   const [marking, setMarking] = useState(startMarking);
-  const url = viewerFileUrl(scope, file);
+  /** The offline bytes as a `blob:` URL, for a picture, Save and the reader. */
+  const offlineUrl = useMemo(() => offline ? URL.createObjectURL(new Blob([offline.bytes], { type: file.kind })) : null, [offline, file.kind]);
+  useEffect(() => () => { if (offlineUrl) URL.revokeObjectURL(offlineUrl); }, [offlineUrl]);
+  const url = offlineUrl ?? viewerFileUrl(scope, file);
+  /** Save's link: the host's download, or the offline bytes. */
+  const saveUrl = offlineUrl ?? viewerFileUrl(scope, file, true);
   const isImage = file.kind.startsWith("image/");
   const steps = isImage && onStep ? pictures ?? [] : [];
   const index = steps.findIndex((picture) => (picture.ref ?? picture.name) === (file.ref ?? file.name));
@@ -233,7 +246,7 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
   const [wholeOf, setWholeOf] = useState<string | null>(null);
   const whole = wholeOf === url;
   const strands = openingOutsideStrands();
-  const sharing = useOutboxShare(scope);
+  const sharing = useOutboxShare(scope, offline?.bytes);
   const { prepare } = sharing;
   // Sharing hands the phone's share sheet the whole file in memory: past
   // `MAX_VIEW_FILE` the tap asks first (`ShareSizeSheet`), never zips.
@@ -243,12 +256,17 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
     const controller = new AbortController();
     setText(null);
     setFailure("");
+    if (isText && offline) {
+      // `connect-src` has no `blob:`: the kept bytes are read as they are.
+      setText(new TextDecoder().decode(offline.bytes.slice(0, whole ? WHOLE_LIMIT : INLINE_LIMIT)));
+      return;
+    }
     if (isText) void fetch(url, { signal: controller.signal }).then((response) => readTextPreview(response, whole ? WHOLE_LIMIT : INLINE_LIMIT)).then(
       (body) => { if (!controller.signal.aborted) setText(body); },
       () => { if (!controller.signal.aborted) setFailure(t("mobile.outbox.error")); },
     );
     return () => controller.abort();
-  }, [url, isText, whole, t]);
+  }, [url, isText, whole, t, offline]);
   // A print still up when the viewer goes is taken down with it.
   useEffect(() => clearPrint, []);
   // Fetch the bytes on opening, so a tap on Share shares at once rather than
@@ -367,11 +385,15 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
   /** A PDF the pdf.js frame can be handed; one past the cap is named only. */
   const isPdf = file.kind === "application/pdf" && limits.show;
   /** Without an agent tab, the new-tab Submit (`newTab`). */
-  const fresh = markup ? undefined : newTab;
-  const markable = (markup || fresh) && showsImage && markablePicture(file.kind);
+  const fresh = markup || offline ? undefined : newTab;
   /** The project the marks are kept under — a real one, not the `tab:<id>`
    * stand-in a tab without a project gets. */
-  const target = markup?.projectId ?? fresh?.projectId;
+  const target = markup?.projectId ?? fresh?.projectId ?? offline?.layerProject;
+  /** Offline, marks are made and kept where the online view finds them;
+   * Submit waits for the host (`MarkupView` `offline`). */
+  const offlineMarks = !!offline && !!target && !target.startsWith("tab:");
+  const canMarkHere = !!(markup || fresh || offlineMarks);
+  const markable = canMarkHere && showsImage && markablePicture(file.kind);
   const row = file.file_row;
   /** An outbox copy of a project file the drawer would list (`file_row`):
    * the PDF reader and Mark up open that file itself, through the drawer's
@@ -395,9 +417,16 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the row's fields, not its object: a listing poll hands a new one
   }, [row?.token, row?.name, row?.kind, row?.size, row?.modified, row?.place, row?.folder, inFiles, target, file.name]);
   /** What Mark up (and a PDF's reader) shows: the project file, or the file. */
-  const marked = shared ?? { scope, file, place: markup?.place ?? fresh?.place, folder: markup?.folder ?? fresh?.folder, refresh: markup?.refresh ?? fresh?.refresh, adoptFrom: undefined };
+  const marked = shared ?? { scope, file, place: markup?.place ?? fresh?.place ?? offline?.place, folder: markup?.folder ?? fresh?.folder ?? offline?.folder, refresh: markup?.refresh ?? fresh?.refresh, adoptFrom: undefined };
   // Mark up and a PDF's reader are a `MarkupView`, which takes Back itself.
-  useBackLayer(onClose, !(marking && (markup || fresh)) && !isPdf);
+  useBackLayer(onClose, !(marking && canMarkHere) && !isPdf);
+  // Everything opened is kept for offline (`offline/keep.ts`): a picture or
+  // text once on screen; a PDF from its reader's own fetch.
+  const keepContext = { layerProject: target, place: marked.place, folder: marked.folder };
+  useKeepOpened(scope, file, !offline && !isPdf && settled && limits.save, keepContext);
+  const keepPdf = offline ? undefined : (bytes: ArrayBuffer) => keepOpened(marked.scope, marked.file, bytes, keepContext);
+  const offlineSource = offline && offlineUrl ? { bytes: offline.bytes, url: offlineUrl } : undefined;
+  const offlineSend = offlineMarks ? () => false as const : undefined;
   /** Share… inside marking, where the head's actions are not shown. */
   const shareWhileMarking = shareable ? {
     run: () => void sharing.share(file),
@@ -405,9 +434,9 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
     ready: sharing.ready === file.name,
     failed: sharing.failed === file.name,
   } : undefined;
-  if (marking && (markup || fresh)) {
+  if (marking && canMarkHere) {
     return <><MarkupView tabId={markup?.tabId} projectId={target} scope={marked.scope} file={marked.file} place={marked.place} folder={marked.folder}
-      onSend={markup?.onSend} newTab={fresh} agent={markup?.agent} model={markup?.model} pickModel={markup?.pickModel} dialog={markup?.dialog} refresh={marked.refresh} adoptFrom={marked.adoptFrom} toChat={markup?.toChat} onClose={() => setMarking(false)} share={shareWhileMarking} />{sizeAsk}</>;
+      offline={offlineSource} onSend={markup?.onSend ?? offlineSend} newTab={fresh} agent={markup?.agent} model={markup?.model} pickModel={markup?.pickModel} dialog={markup?.dialog} refresh={marked.refresh} adoptFrom={marked.adoptFrom} toChat={markup?.toChat} onClose={() => setMarking(false)} share={shareWhileMarking} />{sizeAsk}</>;
   }
   /** Print: a picture, or a text once the whole of it is read in; a PDF's
    * pages are the reader's to print (`MarkupView`). */
@@ -422,7 +451,7 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
   </button>;
   const actions = <>
     {markable && <button className="outbox-action" onClick={() => setMarking(true)} aria-label={t("mobile.markup.openFile", { name: sentName(file) })}>{t("mobile.markup.open")}</button>}
-    {!tooLarge && !strands && <a className="outbox-action" href={viewerFileUrl(scope, file, true)} download={sentName(file)}>{t("mobile.outbox.save")}</a>}
+    {!tooLarge && !strands && <a className="outbox-action" href={saveUrl} download={sentName(file)}>{t("mobile.outbox.save")}</a>}
     {shareable && shareButton}
     {shareable && isUntested("mobile.outbox.share") && <span className="untested">{t("mobile.outbox.untested")}</span>}
     {printable && <button className="outbox-action" onClick={print} aria-label={t("mobile.outbox.printFile", { name: sentName(file) })}>{t("mobile.outbox.print")}</button>}
@@ -431,7 +460,8 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
   // A PDF's pages are drawn here, by the sealed pdf.js frame, and Mark up
   // switches on in that same view.
   if (isPdf) {
-    return <><MarkupView tabId={markup?.tabId} projectId={target} place={marked.place} folder={marked.folder} onSend={markup?.onSend}
+    return <><MarkupView tabId={markup?.tabId} projectId={target} place={marked.place} folder={marked.folder} onSend={markup?.onSend ?? offlineSend}
+      offline={offlineSource} onBytes={keepPdf}
       newTab={fresh} agent={markup?.agent} model={markup?.model} pickModel={markup?.pickModel} dialog={markup?.dialog} toChat={markup?.toChat} refresh={marked.refresh} scope={marked.scope} file={marked.file} adoptFrom={marked.adoptFrom} onClose={onClose}
       startMarking={startMarking} paned={paned} reader={{ actions, alert: sharing.failed === file.name ? t("mobile.outbox.shareError") : undefined }} share={shareWhileMarking} />{sizeAsk}</>;
   }
@@ -455,7 +485,7 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
     {isText ? <div className="outbox-text-body">
       <pre>{text ?? (failure ? "" : t("mobile.outbox.loading"))}</pre>
       {file.size > INLINE_LIMIT && !whole && (file.size <= WHOLE_LIMIT || !strands) && <button className="outbox-open"
-        onClick={() => { if (file.size <= WHOLE_LIMIT) setWholeOf(url); else void openOutside(url).then((opened) => { if (opened === "host_outdated") setFailure(t("mobile.open.hostOutdated")); }); }}>{t("mobile.outbox.whole")}</button>}
+        onClick={() => { if (offline || file.size <= WHOLE_LIMIT) setWholeOf(url); else void openOutside(url).then((opened) => { if (opened === "host_outdated") setFailure(t("mobile.open.hostOutdated")); }); }}>{t("mobile.outbox.whole")}</button>}
     </div> : showsImage ? <div ref={stage} className={`outbox-viewer-stage${zoomed ? " zoomed" : ""}`}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}>
       <img key={attempt} ref={image} src={url} alt={sentName(file)} draggable={false}
@@ -486,7 +516,7 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
         : (isImage || file.kind === "application/pdf") && !limits.show ? t("mobile.outbox.tooLargeToShow")
         : t("mobile.outbox.noPreview")}</p>
       {!tooLarge && (strands ? shareable && shareButton
-        : <a className="outbox-action" href={viewerFileUrl(scope, file, true)} download={sentName(file)}>{t("mobile.outbox.save")}</a>)}
+        : <a className="outbox-action" href={saveUrl} download={sentName(file)}>{t("mobile.outbox.save")}</a>)}
     </div>}
     {sizeAsk}
   </div>;

@@ -5,10 +5,10 @@ pub mod agent;
 pub use agent::{
     agent_api_keys, agent_artifacts, agent_auth, agent_bin, agent_changes, agent_cli_handoff, agent_chats, agent_defaults, agent_exec,
     agent_features, agent_fence, agent_global, agent_hint, agent_history, agent_home,
-    agent_import_offer, agent_install, agent_latest, agent_privacy, agent_prompts, agent_registry, agent_relocate, agent_resume_pinned, agent_session, agent_shim,
+    agent_import_offer, agent_install, install_fence, agent_latest, agent_privacy, agent_prompts, agent_registry, agent_relocate, agent_resume_pinned, agent_session, agent_shim,
     agent_sqlite, agent_tasks, agent_transcript, agent_turn, agent_versions, antigravity_session, assistant,
     assistant_attach, assistant_model_probe, claude_doctor, claude_otel, claude_token, cli_overview, codex_bind, codex_store, copilot_auth, copilot_session, cursor_session, google_chat,
-    model_rows, muse_session, next_prompt, opencode_models, opencode_session, opencode_store, transcript_watch,
+    model_catalog, model_rows, muse_session, next_prompt, opencode_models, opencode_session, opencode_store, transcript_watch,
 };
 #[cfg(unix)]
 pub use agent::codex_package;
@@ -98,6 +98,7 @@ pub mod core_dispatch;
 // Hosted plan §3.3: the admin-allowed model list a browser client's
 // completion / local-model requests are held to before they reach Ollama.
 pub mod model_allowlist;
+pub mod model_speed;
 // Hosted plan §3.5: a picked server file as a single-use grant, so the mail
 // commands never take a frontend path even in the browser client.
 pub mod pick_grants;
@@ -119,8 +120,14 @@ pub mod ollama_client;
 // The loopback-only + no-cloud-model gate of the local-model jobs whose input
 // is private (the mail assistant, the agent next-prompt suggestion).
 pub mod ollama_local;
+// One queue for Tabtivity's own local-model requests: grouped by model, typing
+// first (agent tabs never pass through it).
+pub mod model_queue;
 // The local-model coding agents and the launch lines a local-model tab runs.
 pub mod local_drivers;
+// Local-model runtimes besides Ollama: the seam, the saved runtimes and the
+// bounded transport they share with Ollama (`docs/local_runtimes_plan.md`).
+pub mod local_runtime;
 pub mod openvpn;
 pub mod process_lease;
 pub mod project_runtime;

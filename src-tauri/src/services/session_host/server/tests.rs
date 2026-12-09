@@ -600,6 +600,13 @@ async fn osc_cwd_reaches_the_listing() {
     assert_eq!(c.list().await.unwrap()[0].cwd, None);
     fake.last().emit(b"\x1b]7;file://h/work/tree\x07ready");
     capture_until(&mut c, "cwd", "ready").await;
+    // The screen shows the output before the table records the folder.
+    for _ in 0..1000 {
+        if c.list().await.unwrap()[0].cwd.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
     assert_eq!(c.list().await.unwrap()[0].cwd.as_deref(), Some("/work/tree"));
     let info = c.info("cwd").await.unwrap();
     assert_eq!(info.pid, Some(4242));

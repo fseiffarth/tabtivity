@@ -1,7 +1,8 @@
 /**
  * A window that is its own runtime (popout, PDF present window, deck audience)
  * follows the main window's whole appearance broadcast — theme, accent / token
- * overrides / corners / cursor, and language — not just the theme.
+ * overrides / corners / cursor, the interface (Classic / Lantern) and
+ * language — not just the theme.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderHook, waitFor } from "@testing-library/react";
@@ -15,6 +16,7 @@ vi.mock("../../stores/settings", async (importActual) => ({
   applyThemeVars: vi.fn(),
   applyCorners: vi.fn(),
   applyCursor: vi.fn(),
+  applyUiStyle: vi.fn(),
 }));
 vi.mock("../../lib/i18n", async (importActual) => ({
   ...(await importActual<typeof import("../../lib/i18n")>()),
@@ -26,11 +28,13 @@ import {
   APPEARANCE_CHANGED_EVENT,
   LANGUAGE_CHANGED_EVENT,
   THEME_CHANGED_EVENT,
+  UI_STYLE_CHANGED_EVENT,
   applyAccent,
   applyCorners,
   applyCursor,
   applyTheme,
   applyThemeVars,
+  applyUiStyle,
 } from "../../stores/settings";
 import { applyLanguage } from "../../lib/i18n";
 
@@ -47,7 +51,7 @@ describe("useCrossWindowAppearance", () => {
       return unlisten;
     });
     const { unmount } = renderHook(() => useCrossWindowAppearance());
-    await waitFor(() => expect(handlers.size).toBe(3));
+    await waitFor(() => expect(handlers.size).toBe(4));
 
     handlers.get(THEME_CHANGED_EVENT)!({ payload: "dark" });
     expect(applyTheme).toHaveBeenCalledWith("dark");
@@ -60,10 +64,13 @@ describe("useCrossWindowAppearance", () => {
     expect(applyCorners).toHaveBeenCalledWith("sharp");
     expect(applyCursor).toHaveBeenCalledWith("pack");
 
+    handlers.get(UI_STYLE_CHANGED_EVENT)!({ payload: { style: "lantern", calm: true } });
+    expect(applyUiStyle).toHaveBeenCalledWith("lantern", true);
+
     handlers.get(LANGUAGE_CHANGED_EVENT)!({ payload: "de" });
     expect(applyLanguage).toHaveBeenCalledWith("de");
 
     unmount();
-    expect(unlisten).toHaveBeenCalledTimes(3);
+    expect(unlisten).toHaveBeenCalledTimes(4);
   });
 });

@@ -1026,3 +1026,31 @@ describe("readReaderLive on OpenCode's What's new notice", () => {
     expect(picker.question).toBeNull();
   });
 });
+
+// OpenCode 2.4.4's full TUI holding two prompts the Chat queued (Ctrl+X Enter)
+// behind a running turn, 120×40 (`scripts/verify-cli/opencode/queue.py`). The
+// readable lines drop the box's `┃`, so the queued row was once read off them
+// and never found: the sending bubble lost Send now / Cancel and edit.
+it("reads OpenCode's full-TUI queued row off the raw screen, box bar and all", () => {
+  const rows = [
+    "  ┃  STUB:CALL bash {\"command\":\"sleep 25\",\"description\":\"hold\"}",
+    "",
+    "     ⠏ Running command…",
+    "",
+    "     Press ctrl+b to move running work to the background",
+    "",
+    "  ┃",
+    "  ┃  2 queued · Say QA1.",
+    "  ┃",
+    "",
+    "  ┃",
+    "  ┃  Build · stub Ollama (local)",
+    `  ╹${"▀".repeat(114)}`,
+    "   ⬝⬝⬝⬝⬝⬝⬝⬝ esc interrupt                                        ↓ 1 shell  ctrl+p commands",
+  ];
+  const live = readReaderLive(plainBuffer(rows), "OpenCode", 120);
+  expect(live.working).not.toBeNull();
+  expect(live.openCodeQueued).toBe(true);
+  // Output that only says it, outside the box, is no queue.
+  expect(readReaderLive(plainBuffer(rows.map((row) => row.replace("┃  2 queued", "   2 queued"))), "OpenCode", 120).openCodeQueued).toBe(false);
+});

@@ -1,0 +1,1 @@
+{"code":"unknown_model","error":"When registering a new model, the model name must include the `user` namespace, for example `user.Phi-4-Mini-GGUF`. Received: nope"}

@@ -25,7 +25,7 @@ and the new version through the same probe, then compare the two labels.
 | `hookdump.py <log> <event>` | A hook command that appends its event, pid, environment names (and the tab, Copilot and hook-depth values) and stdin payload to a JSONL log. Register it for every event to see which fire, with what. |
 | `stub_anthropic.py <port> <log>` | Anthropic Messages API (`ANTHROPIC_BASE_URL=http://127.0.0.1:<port>`), streaming or not. `STUB:CALL`/`STUB:SEQ` as above (only in a request that offers tools), `STUB:ERR <status> <type>` answers that API error. Lets Claude run with no login and no paid turn. |
 | `stub_gemini.py <port> <log>` | Gemini streaming endpoint (`GOOGLE_GEMINI_BASE_URL`), answers `stub answer done`. A prompt `STUB:CALL <tool> <json>` anywhere in the current user turn (agy's `-p`
-adds a system message after the prompt) makes it call that tool once first, `STUB:FAIL` answers HTTP 500, `STUB:SLOW <secs>` waits first, `STUB:HOLD <secs>` beside a `STUB:CALL` waits before answering the tool's result (a screen mid-turn). `STUB_DECLS=<file>` writes the first request's tool declarations there. Each request's log line lists the tools offered and every `STUBMARK-<WORD>` the request carries (what a hook injected). |
+adds a system message after the prompt) makes it call that tool once first, `STUB:FAIL` answers HTTP 500 (`STUB:FAIL <status>` that status, 429 a `RESOURCE_EXHAUSTED` quota answer; `STUB_FAIL_BODY=<file>` replaces its `error` object), `STUB:SLOW <secs>` waits first, `STUB:HOLD <secs>` beside a `STUB:CALL` waits before answering the tool's result (a screen mid-turn). `STUB_DECLS=<file>` writes the first request's tool declarations there. Each request's log line lists the tools offered and every `STUBMARK-<WORD>` the request carries (what a hook injected). |
 | `parsers/frames.probe.ts` | Replays every frame of two labels through the app's own readers (Reader live view, model pickers, decision lamp, cold-resume dialog, Antigravity picker/effort, phone sign-in) and lists the frames and fields that read differently. See below. |
 
 Replay two labels:
@@ -75,6 +75,14 @@ gives its usage.
   columns for the frame replay's `signIn` (2.1.330 shortened the link);
   `login.sh <label> <bin> console` draws `--console`'s (shortened in 2.1.331).
   Binaries come from the agent install's `.local/share/claude/versions/<v>`.
+  `stubbed.py <port> <script.py> <label> <bin> [args]` runs `prompt.py`, `chat_send.py` or
+  `model.py` against `stub_anthropic.py` in a scratch HOME (no login, no paid turn); label it
+  `<version>-stub`. `pins.py <label> <bin> <port> [off]` plants 2.1.337's
+  program-pin flag in a scratch home and plays a first start, a newly
+  installed and a moved program on a tab-shaped PATH, and `accept-program`:
+  what the Bash tool runs and what `storedPrograms` keeps. `STUB_MODELS=<n>` makes the stub list n models; `VERIFY_CLAUDE_PROMPT` swaps
+  `prompt.py`'s prompt for a `STUB:CALL` line. An npm tarball also carries the binary:
+  `npm pack @anthropic-ai/claude-code-linux-x64@<v>`, `package/claude`.
   `turn_hooks.py <label> <bin> <port> [case…]` needs no login: a scratch
   HOME, `stub_anthropic.py`, a dumping hook on every turn-relevant event. It
   answers which event ends or opens a turn — an API error (`StopFailure`, no
@@ -83,7 +91,9 @@ gives its usage.
   script), a subagent, `/compact`, a `cd`, auto mode's classifier, an
   `AskUserQuestion` answered page by page or declined (`tui_ask`,
   `tui_ask_esc`: payloads plus `timing.json`, i.e. hook vs transcript vs
-  screen). Its
+  screen). An
+  event a release added (`LATER_EVENTS`, 2.1.335's `Interrupt`) is registered
+  only for a binary of that release or later. Its
   scratch work dir sits under the repo, so the TUI cases answer the repo
   `CLAUDE.md`'s external-imports question with its default.
   `otel.py <label> <bin> <stub-port> <otlp-port> [case…]` needs no login
@@ -139,6 +149,17 @@ gives its usage.
   the way the Chat does (Ctrl+X Enter) and reads the full TUI's `N queued` row
   or the mini's footer, the `ctrl+x q` panel, ctrl+d deleting, a stop leaving
   the queue, and the panel's Enter releasing it.
+  `subagent_stop.py <label> <bin> <port> [case…]` holds two subagents and
+  reads what the Chat's subagent Stop relies on: 2.5 runs them in the
+  background (`↓ N subagents`, the children's `time_busy` without
+  `time_idle`, also while a failed call retries), the full TUI's ctrl+x ↓
+  panel (Terminals first, ← to Subagents, newest first, top row selected),
+  ctrl+d interrupting the selected one only, Esc on the session leaving them
+  running, and `mini`'s picker that cannot stop one; `walk` runs the app's own
+  `stopOpenCodeSubagent` over the pane (`parsers/subagentStop.probe.ts`).
+  `scrollback.py <label> <bin> <port> [--standalone]` captures what `mini`
+  writes into the terminal mid-turn and after a shell + read turn
+  (`VERBOSITY=`, `NO_PLUGIN=1` vary it). 2.3.2–2.5.0 print no tool lines at all.
   `takeback.py <label> <bin> <port> full|mini [case…]` holds an answer
   (`STUB:SLOW`), presses the Chat's Stop on it before the first token and
   reads what 2.4.2 hands back into the box, whether the session still stores
@@ -150,6 +171,9 @@ gives its usage.
   `RESET` equal to what `agentInputWrites` writes.
   Get a binary without installing it:
   `npm pack @opencode/cli-linux-x64@<v>`, unpack, `package/bin/opencode`.
+  A bare `opencode models` starts a managed `serve --service` that outlives
+  the call (and blocks the next version's with "port already in use"): run it
+  as the app does, `models --standalone`, with a scratch HOME.
 - **Antigravity** (`antigravity/`): `main.py <label> <bin> <port> [cols]`
   covers first run, `/model`, `/effort`, turns, a second `--continue`,
   resume flags and `agy models`. `second.py` checks two windows on one
@@ -183,6 +207,12 @@ gives its usage.
   processes carrying the tab's launch id, the `presence/<id>.lock` they hold,
   the database and WAL across turns, a copy taken while a turn writes, the WAL
   salts across a checkpoint, a subagent and `/clear`.
+  `limit.py <label> <bin> <port> [status] [body.json]` ends a turn on a quota
+  error (default 429) and prints the rows it leaves, what `limitHandoff.ts`
+  must read as an exhaustion notice (1.5.25).
+  `effort.py <label> <bin> <port> [word …]` launches with `--effort <word>`
+  (default `none low high`) and prints the footer row and `/model`'s slider,
+  for what a new `--effort` word does (1.5.27's `none`).
   `rewind.py <label> <bin> <port> [cols]` presses Esc once and twice on an idle
   box and on a held turn, then the Chat's send, for 1.5.19's rewind picker, and
   runs `agy conversations compact`/`--undo` on the store it leaves.
@@ -237,6 +267,15 @@ gives its usage.
   turn held by a command: where Tab and Enter put them, what takes them back,
   what Esc costs and what an async question does beside them (`queue/`,
   `turns.txt` is when the model got what).
+  `config_keys.py <label> <bin> [key=value…]` runs each `-c` override the app
+  passes through `codex features list` (no model): `ok`, `rejected` (0.175.0's
+  `unknown configuration field`, where 0.174.0 ignored the key) or `error`
+  (a provider key alone fails on every version; the proxy probe covers the set).
+  `title.py <label> <bin> <port>` polls the pane title (tmux `#{pane_title}`)
+  at idle, at a stub-forced approval dialog and after the answer: the
+  decision lamp relies on a blocked tab painting only `[ ! ]`/`[ . ] Action
+  Required | <thread> | <dir>` repaints (`titles.txt`, plus how often the
+  screen text changed meanwhile).
 
 - **Copilot** (`copilot/`): `round.sh <label> <bin> <port>` runs every probe
   below for one binary into `probe-<label>.log` (five ports from `<port>`);
@@ -244,7 +283,10 @@ gives its usage.
   fixed tab id makes two runs see each other's processes), and diff the logs.
   `screens.sh <label> <bin> [port]` walks the folder
   trust question, idle, a stub-forced `create` approval at 110 and 60 columns
-  and the Esc after it, BYOK against `stub_openai.py`, for `frames.probe.ts`.
+  and the Esc after it, then a 30-line `create` at 110x14 (`long`, and
+  `longenter` after an Enter without scrolling), BYOK against
+  `stub_openai.py`, for `frames.probe.ts`;
+  it waits for each screen (up to 60 s), so a loaded machine only slows it.
   `chat_send.py <label> <bin> [port] [case…]` sends prompts with the Chat's and
   the phone's exact writes (one bracketed paste, Enter 200 ms later) — fresh,
   idle, two-line, long, while a shell call runs — and reads the stub's request
@@ -266,6 +308,15 @@ gives its usage.
   marker, the store with `COPILOT_HOME` unset and with `XDG_*` set, and a
   second launch on the same `--session-id` (cases `pinned`, `unpinned`,
   `homeonly`, `nested`, `resume`).
+  `stop.py <label> <bin> [port] [case…]` (cases `ctrlc`, `shells`, `esc1`)
+  is what stops a turn: Ctrl+C on a running shell call, Ctrl+C on the footer
+  that waits for background shells (1.0.123 prints no `ctrl+c interrupt` there,
+  and Ctrl+C does nothing on either version), and one Esc on an approval.
+  `pathaccess.sh <label> <bin> [port]` draws the `Allow path access` prompt
+  (a shell call reading outside the folder, all tools allowed) for the frame
+  replay; 1.0.123 adds the command and its description above the path.
+  Run a probe through its script: a bare `copilot` in your shell loads the
+  user's cached update from `~/.cache/copilot/pkg`, whatever binary it was.
   Get a binary without installing it: `npm pack @github/copilot-linux-x64@<v>`,
   unpack, `package/copilot`.
 
@@ -299,7 +350,11 @@ gives its usage.
   processes carrying each tab's launch id, the `session.jsonl` they hold
   open (and across `/clear` and `resume <id>`), the log's `route_facts` pid,
   and the log's growth while a turn writes.
-  `turns.py shared` checks one command on all the app's events. Fetch a binary from the public
+  `turns.py shared` checks one command on all the app's events. The busy row and a
+  queued input come from `tui.py muse <label> busy --home <a trusted home> --step
+  'enter:slow turn' --step cap:busy --step 'enter:queued' --step cap:queued … -- <bin>
+  --provider echo --echo-delay-ms 6000` (the trust question needs `key:Enter` first in
+  a fresh home). Fetch a binary from the public
   channel manifest (checklist §1.5, Meta Muse Code). Run the binary, not the
   launcher, and drive other checks with `tui.py … -- <bin> --provider echo`,
   which answers offline. Don't use its `meta` provider from a probe: with

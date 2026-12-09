@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   assistantErrorCode,
   assistantOptions,
+  cachedAssistantOptions,
+  cliBlock,
+  rememberAssistantOptions,
   type AssistantCliOption,
   type AssistantOptions,
 } from "../../lib/assistant";
@@ -14,11 +17,20 @@ import type { Settings } from "../../types";
  *  A sign-in or an Ollama start changes them; nothing else does. */
 const OPTIONS_POLL_MS = 15_000;
 
+// The block rule (and the options cache) live in `lib/assistant` (the warm-up,
+// `lib/assistantWarm`, uses them too); the view and its cards take it here.
+export { cliBlock, type CliBlock } from "../../lib/assistant";
+
 export interface AssistantOptionsHandle {
-  /** `null` until the first answer (or after a refusal). */
+  /** The cached answer until the first read, `null` with none (a refusal
+   *  keeps the last good one). */
   options: AssistantOptions | null;
   /** The last read failed: the wire code, or the raw text. */
   error: string | null;
+  /** A read of this mount has answered (or failed): until then `options` may
+   *  be the cache's, fine to draw from but not to launch a chat on (a block
+   *  that appeared since would be missed). */
+  fresh: boolean;
   /** Read now, outside the cadence (after a sign-in, a saved search). */
   refresh: () => Promise<void>;
 }
@@ -28,10 +40,13 @@ export interface AssistantOptionsHandle {
  * (`usePoll`: it stops while the window is blurred or the pane hidden) — and
  * only while `active`, so a closed overlay or an unopened Settings page costs
  * nothing. The caller passes the surface's own visibility as `active`.
+ * It starts from the window's last good answer (`cachedAssistantOptions`), so
+ * a reopen draws on its first frame; the mount still reads afresh.
  */
 export function useAssistantOptions(active: boolean): AssistantOptionsHandle {
-  const [options, setOptions] = useState<AssistantOptions | null>(null);
+  const [options, setOptions] = useState<AssistantOptions | null>(cachedAssistantOptions);
   const [error, setError] = useState<string | null>(null);
+  const [fresh, setFresh] = useState(false);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -43,6 +58,7 @@ export function useAssistantOptions(active: boolean): AssistantOptionsHandle {
   const read = useCallback(async () => {
     try {
       const next = await assistantOptions();
+      rememberAssistantOptions(next);
       if (!alive.current) return;
       setOptions(next);
       setError(null);
@@ -50,23 +66,11 @@ export function useAssistantOptions(active: boolean): AssistantOptionsHandle {
       if (!alive.current) return;
       setError(assistantErrorCode(err) || String(err));
     }
+    setFresh(true);
   }, []);
 
   usePoll(read, OPTIONS_POLL_MS, { enabled: active });
-  return { options, error, refresh: read };
-}
-
-/** What stands between a CLI and a first chat, for the cards the overlay shows. */
-export type CliBlock = "notInstalled" | "signIn" | "ollamaDown" | "noModel" | null;
-
-export function cliBlock(cli: AssistantCliOption, options: AssistantOptions): CliBlock {
-  if (!cli.installed) return "notInstalled";
-  if (cli.local) {
-    if (!options.ollamaReachable) return "ollamaDown";
-    if (options.localModels.length === 0) return "noModel";
-    return null;
-  }
-  return cli.signedIn === false ? "signIn" : null;
+  return { options, error, fresh, refresh: read };
 }
 
 /** The CLI a new chat preselects: the user's default if it is offered, else

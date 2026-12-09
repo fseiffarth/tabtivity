@@ -232,6 +232,7 @@ export function AgentCustomEndpointsRows({
         );
       })}
       {status.readable && endpoints.length < MAX_CUSTOM_ENDPOINTS && (
+        <>
         <div className="agents-row agents-key-row">
           <div className="agents-row-main">
             <span className="agents-row-name">{t("settings.agentCustomAdd")}</span>
@@ -298,6 +299,8 @@ export function AgentCustomEndpointsRows({
             </button>
           </div>
         </div>
+        <p className="settings-help">{t("settings.agentCustomPlainHttpNote")}</p>
+        </>
       )}
       {error && <p className="settings-help">{error}</p>}
       {dialogs}

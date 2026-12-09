@@ -222,6 +222,17 @@ describe(`${BRAND.display} Mobile — Antigravity's model and effort`, () => {
     // The gauge's own label row is not a model called "max".
     expect(antigravityFooter("            low       medium       high       xhigh       max")).toBeNull();
   });
+
+  it("reads `none`, the word 1.5.27's `--effort` help added", () => {
+    // 1.5.27 on a model with low and high only clamps `--effort none` to
+    // `low` (the footer row below, captured); a model with a `none` stop would
+    // print the word, and a footer naming it still names the model.
+    expect(antigravityFooter("? for shortcuts                                             Gemini 3.1 Pro · low"))
+      .toEqual({ model: "Gemini 3.1 Pro", effort: "low" });
+    expect(antigravityFooter("? for shortcuts                                             Gemini 3.1 Pro · none"))
+      .toEqual({ model: "Gemini 3.1 Pro", effort: "none" });
+    expect(antigravityFooter("            none       low       high")).toBeNull();
+  });
 });
 
 /** Raw rows as tmux's `capture-pane` printed them, fed through the phone's

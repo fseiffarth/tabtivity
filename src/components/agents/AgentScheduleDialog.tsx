@@ -1,5 +1,5 @@
 import { useModalFocus } from "../../hooks/useModalFocus";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   agentModelsFor,
@@ -23,11 +23,13 @@ import {
   type ScheduleStatusKind,
   type ScheduledAgentPrompt,
 } from "../../lib/agents/agentSchedule";
+import { afterResetDefault, AFTER_RESET_MINUTES, limitResetWithPanel, readTabScreen } from "../../lib/agents/limitResetDefault";
 import { formatTime, todayStr } from "../../lib/calendar/calendarTime";
 import { delayMinutes } from "../../../shared/scheduleDelay";
 import { useI18nStore, useT } from "../../lib/i18n";
 import { useUse24h } from "../../lib/timeFormat";
 import { scheduleCacheKey, useAgentSchedulesStore } from "../../stores/agents/agentSchedules";
+import { continueKey, useAgentContinueStore } from "../../stores/agents/agentContinue";
 import { AgentScheduleProposal } from "./AgentScheduleProposal";
 import { useSettingsStore } from "../../stores/settings";
 import { isResumableAgentTab, type TabEntry } from "../../stores/tabs";
@@ -118,6 +120,13 @@ export function AgentScheduleDialog({ scope, tab, onClose, initialMessage, initi
   // chips of their own so editing a schedule cannot silently drop one.
   const [extraCommands, setExtraCommands] = useState<string[]>([]);
   const [now, setNow] = useState(() => new Date());
+  // Set while the "In …" form is the prefill for a usage limit the tab has hit:
+  // the absolute instant (reset + `AFTER_RESET_MINUTES`) Save stores, so the
+  // form does not drift away from it while the dialog sits open. Editing either
+  // box drops it and the form is the ordinary "from when you save" again.
+  const [afterReset, setAfterReset] = useState<{ at: Date; resetAt: Date; resets?: string } | null>(null);
+  // Bumped by anything that makes a pending panel read stale (an edit, a new form).
+  const afterResetRun = useRef(0);
   const settings = useSettingsStore((state) => state.settings);
   const baseOffered = useMemo(
     () => prefaceCommandsFor(tab.cmd, settings?.agent_preface_commands),
@@ -144,6 +153,34 @@ export function AgentScheduleDialog({ scope, tab, onClose, initialMessage, initi
   useEffect(() => {
     if (targetId) void load(scope, targetId).catch((cause) => setError(String(cause)));
   }, [load, scope, targetId]);
+
+  const dropPendingResetDefault = useCallback(() => { afterResetRun.current++; }, []);
+
+  /** Prefill "In …" with reset + 10 min when this tab's CLI has hit its usage
+   *  limit and the reset is known; otherwise leave the form as it is. */
+  const applyResetDefault = useCallback(() => {
+    if (!targetId) return;
+    const run = ++afterResetRun.current;
+    const at = new Date();
+    void limitResetWithPanel({
+      screen: readTabScreen(scope, tab.key),
+      continueStatus: useAgentContinueStore.getState().byTarget[continueKey(scope, targetId)],
+      now: at,
+      cmd: tab.cmd,
+    }).then((found) => {
+      if (!found || run !== afterResetRun.current) return;
+      const preset = afterResetDefault(found.at, new Date());
+      if (!preset) return;
+      setInHours(preset.hours);
+      setInMinutes(preset.minutes);
+      setAfterReset({ at: preset.at, resetAt: found.at, resets: found.resets });
+    }, () => {});
+  }, [scope, tab.key, tab.cmd, targetId]);
+
+  useEffect(() => {
+    applyResetDefault();
+    return dropPendingResetDefault;
+  }, [applyResetDefault, dropPendingResetDefault]);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), CLOCK_MS);
@@ -175,14 +212,27 @@ export function AgentScheduleDialog({ scope, tab, onClose, initialMessage, initi
     setOnce(defaultOnce());
     setInHours("1");
     setInMinutes("0");
+    setAfterReset(null);
     setWeekdays([1, 2, 3, 4, 5]);
     setSelected([]);
     setModel("");
     setExtraCommands([]);
     setError("");
+    applyResetDefault();
+  };
+
+  /** Typing in either box makes the delay the user's own: the anchor goes. */
+  const editInDelay = (set: (value: string) => void, value: string) => {
+    afterResetRun.current++;
+    setAfterReset(null);
+    set(value);
   };
 
   const beginEdit = (schedule: ScheduledAgentPrompt) => {
+    // A saved rule keeps its own time: the anchor must not follow the form into
+    // an edit (picking "In …" there would otherwise still save the old reset).
+    afterResetRun.current++;
+    setAfterReset(null);
     setPromptId(undefined);
     setEditing(schedule.id);
     setMessage(schedule.message);
@@ -202,11 +252,14 @@ export function AgentScheduleDialog({ scope, tab, onClose, initialMessage, initi
     let rule: ScheduleRule;
     if (kind === "in") {
       const delay = delayMinutes(inHours, inMinutes);
-      if (delay === null) {
+      if (afterReset && afterReset.at.getTime() > Date.now()) {
+        rule = { type: "once", at: localOccurrenceKey(afterReset.at) };
+      } else if (delay === null) {
         setError(t("agentSchedule.invalidRule"));
         return;
+      } else {
+        rule = { type: "once", at: localOccurrenceKey(new Date(Date.now() + delay * 60_000)) };
       }
-      rule = { type: "once", at: localOccurrenceKey(new Date(Date.now() + delay * 60_000)) };
     } else {
       rule = kind === "once"
         ? { type: "once", at: once }
@@ -476,7 +529,7 @@ export function AgentScheduleDialog({ scope, tab, onClose, initialMessage, initi
                       step={1}
                       className="cal-input cal-input-num"
                       value={inHours}
-                      onChange={(event) => setInHours(event.target.value)}
+                      onChange={(event) => editInDelay(setInHours, event.target.value)}
                       aria-label={t("agentSchedule.inHours")}
                     />
                     <span>{t("agentSchedule.inHoursUnit")}</span>
@@ -486,12 +539,20 @@ export function AgentScheduleDialog({ scope, tab, onClose, initialMessage, initi
                       step={1}
                       className="cal-input cal-input-num"
                       value={inMinutes}
-                      onChange={(event) => setInMinutes(event.target.value)}
+                      onChange={(event) => editInDelay(setInMinutes, event.target.value)}
                       aria-label={t("agentSchedule.inMinutes")}
                     />
                     <span>{t("agentSchedule.inMinutesUnit")}</span>
                   </div>
-                  {inAt && (
+                  {afterReset && afterReset.at.getTime() > now.getTime() ? (
+                    <small className="settings-help" data-testid="agent-schedule-in-after-reset">
+                      {t("agentSchedule.inAfterReset", {
+                        value: whenLabel(afterReset.at),
+                        minutes: String(AFTER_RESET_MINUTES),
+                        resets: afterReset.resets ?? whenLabel(afterReset.resetAt),
+                      })} <UntestedTag id="agentSchedule.inAfterReset" />
+                    </small>
+                  ) : inAt && (
                     <small className="settings-help" data-testid="agent-schedule-in-at">
                       {t("agentSchedule.inAt", { value: whenLabel(inAt) })}
                     </small>

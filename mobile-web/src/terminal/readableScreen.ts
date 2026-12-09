@@ -38,6 +38,10 @@ export interface ReadableLine {
    * stands in for it, so this is what still says the program drew a divider
    * here (`selectPrompt`'s heading stops at one). */
   afterRule?: boolean;
+  /** …and that row was a dashed rule (`╌╌╌`): Claude Code fences the thing a
+   * permission dialog asks about with those, inside the dialog's solid top
+   * rule, so a block under one is the dialog's own, not the output above it. */
+  afterFence?: boolean;
 }
 
 export interface ReadableScreen {
@@ -188,6 +192,8 @@ const RULE_RIGHT = /\s+[─━═]+[╮┐┓╗]?\s*$/u;
 const LABELLED_DIALOG_EDGE = /^\s*(?:▔{3,}\s+)?\S.*?\s+▔+\s*$/u;
 /** How a rule goes on when it really did wrap: more of its strokes. */
 const RULE_CONTINUES = /^[─━═▔]/u;
+/** A rule drawn in dashes (`╌`, `┄`, `┈`, light or heavy), not a solid one. */
+const DASHED_RULE = /^\s*[╌╍┄┅┈┉]{3,}\s*$/u;
 /** How a row ends that its program filled with blanks: text that really ran
  * over the edge leaves one blank there at most. */
 const PADDED_END = / {2,}$/u;
@@ -520,14 +526,18 @@ export function readableRange(
 
   const lines: ReadableLine[] = [];
   let ruled = false;
+  let fenced = false;
   for (const line of joined) {
     const undecorated = undecorate(line.spans);
     if (undecorated === "border") {
       ruled = true;
+      fenced = DASHED_RULE.test(line.text);
       continue;
     }
     const afterRule = ruled;
+    const afterFence = fenced;
     ruled = false;
+    fenced = false;
     if (undecorated === "blank") {
       // Collapse a run of blank rows — a repainting TUI leaves plenty — into a
       // single paragraph break, and never open the range with one unless the
@@ -543,9 +553,9 @@ export function readableRange(
     if (LABELLED_RULE.test(text)) {
       trimSpansRight(spans, RULE_RIGHT.exec(text)![0].length);
       trimSpansLeft(spans, RULE_LEFT.exec(text)![0].length);
-      lines.push(capLine({ key: line.key, text: spanText(spans), spans, frameText: text, ...(afterRule && { afterRule }) }));
+      lines.push(capLine({ key: line.key, text: spanText(spans), spans, frameText: text, ...(afterRule && { afterRule }), ...(afterFence && { afterFence }) }));
     } else {
-      lines.push(capLine({ key: line.key, text, spans, ...(afterRule && { afterRule }), ...(edge > 0 && { edge }) }));
+      lines.push(capLine({ key: line.key, text, spans, ...(afterRule && { afterRule }), ...(afterFence && { afterFence }), ...(edge > 0 && { edge }) }));
     }
   }
   return lines;

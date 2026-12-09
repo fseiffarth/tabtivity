@@ -1,0 +1,733 @@
+/* lantern-chrome.css — the desktop's Lantern chrome (plan step B;
+   docs/context/lantern_ui.md): lamps on tabs and project pills, the Quay band,
+   the bloom, the Beam's look, the Tide strip and the Threads overlay.
+   Imported last from styles/index.css.
+
+   Same rules as the rest of Lantern: every selector starts at
+   :root[data-ui="lantern"], so Classic sees none of it; only transform and
+   opacity animate; a glow is a sibling's opacity, never a blurred shadow;
+   every entry or loop stops under calm ([data-calm]), the CPU paint path
+   ([data-software-paint]), Energy Saver and prefers-reduced-motion. Sizes come
+   from the type tokens (--text-*) and the --ln-* tokens. */
+
+/* ── B1 · Lamps on tabs and project pills ─────────────────────────── */
+:root[data-ui="lantern"] .ln-tab-lamp {
+  --ln-lamp-bg: var(--ln-surface-1);
+  margin-right: 6px;
+}
+:root[data-ui="lantern"] .ln-project-lamp {
+  --ln-lamp-bg: var(--ln-surface-1);
+  margin-right: 4px;
+}
+/* The pill's git-coloured folder in the lamp's core (`ProjectLamp`): sized
+   to the core, its paused-timer badge shrunk to the ring's edge. Without a
+   lamp the folder stands alone in the lamp's footprint, so the name does
+   not shift when a lamp lights. */
+:root[data-ui="lantern"] .ln-project-lamp .pill-folder-icon > svg {
+  width: 10px;
+  height: 10px;
+}
+:root[data-ui="lantern"] .ln-project-lamp .pill-folder-pause {
+  right: -6px;
+  bottom: -6px;
+  font-size: 8px;
+}
+:root[data-ui="lantern"] .pill-main > .pill-folder-icon {
+  width: 20px;
+  justify-content: center;
+  margin-right: 4px;
+}
+
+/* ── B2 · The Quay band: one row on the header's own surface. The header
+   gives up its seam while the band is shown and the band draws it, so the
+   pair reads as one bar. Each item is a chip (ring, wash and lamp per kind,
+   one line, the age, one action); its line opens the whole card as a popover
+   (.ln-quay-pop, the shared menu frame). With nothing waiting only the count
+   chip stays, the rail's way in. ──────────────────────────────────── */
+:root[data-ui="lantern"] .app-header:not(.is-autohide):has(+ .ln-quay:not([data-held])) {
+  box-shadow: none;
+}
+:root[data-ui="lantern"] .ln-quay {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  min-height: 30px;
+  padding: 2px 12px;
+  background: var(--top-frame-bg);
+  border-bottom: 1px solid var(--top-frame-seam);
+  color: var(--ln-text-2);
+  font-family: var(--ln-font-ui);
+}
+:root[data-ui="lantern"] .ln-quay[data-empty] {
+  min-height: 24px;
+  padding-block: 1px;
+}
+:root[data-ui="lantern"] .ln-quay[data-held] {
+  min-height: 0;
+  padding: 0;
+  border-bottom: 0;
+}
+:root[data-ui="lantern"] .ln-quay-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+:root[data-ui="lantern"] .ln-quay-count {
+  height: 22px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--ln-r-full);
+  background: var(--ln-chip);
+  color: var(--ln-text-1);
+  font-family: var(--ln-font-ui);
+  font-size: var(--text-md);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: var(--cur-pointer, pointer);
+}
+:root[data-ui="lantern"] .ln-quay[data-empty] .ln-quay-count {
+  height: 20px;
+  background: transparent;
+  color: var(--ln-text-3);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+:root[data-ui="lantern"] .ln-quay-count:hover {
+  background: var(--ln-surface-2);
+}
+:root[data-ui="lantern"] .ln-quay-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+:root[data-ui="lantern"] .ln-quay-row::-webkit-scrollbar {
+  display: none;
+}
+:root[data-ui="lantern"] .ln-quay-card {
+  --ln-card-ring: var(--ln-line);
+  --ln-card-wash: transparent;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--ln-card-ring);
+  border-radius: var(--ln-r-md);
+  background: var(--ln-surface-2);
+}
+:root[data-ui="lantern"] .ln-quay-card:is([data-kind="question"], [data-kind="approval"], [data-kind="markup"]) {
+  --ln-card-ring: color-mix(in srgb, var(--ln-asking) 55%, transparent);
+  --ln-card-wash: var(--ln-asking-soft);
+}
+:root[data-ui="lantern"] .ln-quay-card[data-kind="alert"] {
+  --ln-card-ring: color-mix(in srgb, var(--ln-error) 55%, transparent);
+  --ln-card-wash: var(--ln-error-soft);
+}
+:root[data-ui="lantern"] .ln-quay-card[data-kind="finished"] {
+  --ln-card-ring: color-mix(in srgb, var(--ln-working) 45%, transparent);
+}
+/* The chip: the card's ring and wash on one 26 px line. */
+:root[data-ui="lantern"] .ln-quay-card[data-chip] {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  max-width: 360px;
+  height: 26px;
+  padding: 0 2px 0 3px;
+  border-radius: var(--ln-r-full);
+  background: linear-gradient(var(--ln-card-wash), var(--ln-card-wash)), var(--ln-surface-2);
+}
+:root[data-ui="lantern"] .ln-quay-card[data-chip] .ln-quay-who {
+  flex: 0 1 auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  cursor: var(--cur-pointer, pointer);
+}
+:root[data-ui="lantern"] .ln-quay-card[data-chip] .ln-quay-who:hover {
+  text-decoration: underline;
+}
+:root[data-ui="lantern"] .ln-quay-card[data-chip] :is(.settings-btn, .tab-continue) {
+  flex: 0 0 auto;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--ln-r-full);
+  line-height: 1;
+  white-space: nowrap;
+}
+:root[data-ui="lantern"] .ln-quay-card[data-chip] .ln-quay-age {
+  margin-right: 4px;
+}
+:root[data-ui="lantern"] .ln-quay-card[data-chip]:has(:is(.settings-btn, .tab-continue)) .ln-quay-age {
+  margin-right: 0;
+}
+/* The chip's ✕: hides the card from the band (it stays in the full rail). */
+:root[data-ui="lantern"] .ln-quay-hide {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ln-r-full);
+  background: transparent;
+  color: var(--ln-text-3);
+  cursor: var(--cur-pointer, pointer);
+}
+:root[data-ui="lantern"] .ln-quay-hide:hover,
+:root[data-ui="lantern"] .ln-quay-hide:focus-visible {
+  background: var(--ln-chip);
+  color: var(--ln-text-1);
+}
+:root[data-ui="lantern"] .ln-quay-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -8px -10px 0;
+  padding: 6px 10px 4px;
+  border-radius: var(--ln-r-md) var(--ln-r-md) 0 0;
+  background: var(--ln-card-wash);
+  min-width: 0;
+}
+:root[data-ui="lantern"] .ln-quay-who {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ln-text-1);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+:root[data-ui="lantern"] .ln-quay-age {
+  flex: 0 0 auto;
+  color: var(--ln-text-3);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+:root[data-ui="lantern"] .ln-quay-mark {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  color: var(--ln-error);
+}
+:root[data-ui="lantern"] .ln-quay-body {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: var(--ln-text-1);
+  font-size: var(--text-base);
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+}
+:root[data-ui="lantern"] .ln-quay-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+}
+:root[data-ui="lantern"] .ln-quay-more {
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--ln-r-full);
+  background: var(--ln-chip);
+  color: var(--ln-text-2);
+  font-size: var(--text-md);
+  white-space: nowrap;
+  cursor: var(--cur-pointer, pointer);
+}
+/* A chip's whole card: one of the shared menu surfaces (the portal owns
+   position, layering and the frame); the card fills it. Portaled to <body>,
+   so its ink is set here. */
+:root[data-ui="lantern"] .ln-quay-pop {
+  width: min(360px, calc(100vw - 16px));
+  padding: 4px;
+  color: var(--ln-text-1);
+}
+
+/* ── B3 · Surfacing: a new card fades in (the lamp's flight is a Web
+   Animations transform in useSurfacing, skipped under calm). Calm keeps the
+   fade without the rise; the CPU paint path, Energy Saver and reduced motion
+   land the card in one paint. ──────────────────────────────────────── */
+@keyframes ln-quay-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes ln-quay-arrive-calm {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+:root[data-ui="lantern"] .ln-quay-card[data-arriving] {
+  animation: ln-quay-arrive var(--ln-t-enter) var(--ln-ease-out) both;
+}
+:root[data-ui="lantern"][data-calm] .ln-quay-card[data-arriving] {
+  animation: ln-quay-arrive-calm 120ms linear both;
+}
+:root[data-ui="lantern"]:is([data-software-paint], [data-energy-saver="on"]) .ln-quay-card[data-arriving] {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-ui="lantern"] .ln-quay-card[data-arriving][data-kind] {
+    animation: none;
+  }
+}
+
+/* ── B4 · The bloom: four petals around a 56 px lamp. The portal owns
+   position and layering (.context-menu-portal); the field lets clicks
+   between the petals through to the catcher, which closes it. The calm and
+   keyboard form is the shared .tab-new-menu and needs nothing here. ──── */
+:root[data-ui="lantern"] .ln-bloom-host {
+  display: contents;
+}
+:root[data-ui="lantern"] .ln-bloom {
+  width: 224px;
+  height: 224px;
+  pointer-events: none;
+}
+:root[data-ui="lantern"] .ln-bloom-field {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+:root[data-ui="lantern"] .ln-bloom-centre {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+}
+:root[data-ui="lantern"] .ln-bloom-petal {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--ln-line);
+  border-radius: var(--ln-r-full);
+  background: var(--ln-surface-3);
+  box-shadow: var(--ln-e2);
+  color: var(--ln-text-1);
+  font-family: var(--ln-font-ui);
+  font-size: var(--text-md);
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: var(--cur-pointer, pointer);
+  transform: translate(calc(-50% + var(--ln-petal-x)), calc(-50% + var(--ln-petal-y)));
+  animation: ln-bloom-petal var(--ln-t-sheet) var(--ln-ease-out) both;
+  animation-delay: calc(var(--ln-petal-i) * 24ms);
+}
+:root[data-ui="lantern"] .ln-bloom-petal:hover:not(:disabled) {
+  background: var(--ln-chip);
+}
+:root[data-ui="lantern"] .ln-bloom-petal:disabled {
+  opacity: 0.45;
+  cursor: var(--cur-default, default);
+}
+:root[data-ui="lantern"] .ln-bloom-petal[data-bloom="answer"]:not(:disabled) {
+  border-color: color-mix(in srgb, var(--ln-asking) 55%, transparent);
+}
+:root[data-ui="lantern"] .ln-bloom-petal[data-bloom="stop"]:not(:disabled) {
+  color: var(--ln-error);
+}
+:root[data-ui="lantern"] .ln-bloom-tag {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  pointer-events: auto;
+}
+@keyframes ln-bloom-petal {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: translate(calc(-50% + var(--ln-petal-x)), calc(-50% + var(--ln-petal-y)));
+  }
+}
+:root[data-ui="lantern"]:is([data-calm], [data-software-paint], [data-energy-saver="on"]) .ln-bloom-petal {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-ui="lantern"] .ln-bloom .ln-bloom-petal {
+    animation: none;
+  }
+}
+
+/* ── B5 · The Beam: the command palette's Lantern look. The surface, its
+   entry and its calm forms stay the floating recipe's (apps.css); this sets
+   the column's size, the big input line, the scope chips and the rows. ── */
+:root[data-ui="lantern"] .modal-backdrop.command-palette-backdrop:has(.ln-beam) {
+  padding-top: 10vh;
+}
+:root[data-ui="lantern"] .project-dialog.command-palette.ln-beam {
+  width: min(640px, calc(100vw - 32px));
+  border-radius: var(--ln-r-lg);
+  box-shadow: var(--ln-e3);
+}
+:root[data-ui="lantern"] .ln-beam .command-palette-input {
+  height: 52px;
+  padding: 0 18px;
+  border-bottom: 0;
+  font-family: var(--ln-font-display);
+  font-size: var(--text-xl);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+:root[data-ui="lantern"] .ln-beam-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 0 14px 10px;
+  border-bottom: 1px solid var(--ln-hairline);
+}
+:root[data-ui="lantern"] .ln-beam-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--ln-r-full);
+  background: var(--ln-chip);
+  color: var(--ln-text-2);
+  font-family: var(--ln-font-ui);
+  font-size: var(--text-md);
+  cursor: var(--cur-pointer, pointer);
+}
+:root[data-ui="lantern"] .ln-beam-chip[aria-checked="true"] {
+  background: var(--ln-accent-soft);
+  color: var(--ln-accent);
+}
+:root[data-ui="lantern"] .ln-beam-chip kbd {
+  padding: 0 4px;
+  border: 1px solid var(--ln-line);
+  border-radius: var(--ln-r-xs);
+  font-family: var(--ln-font-mono);
+  font-size: var(--text-xs);
+}
+:root[data-ui="lantern"] .ln-beam .command-palette-group {
+  padding: 10px 18px 4px;
+  color: var(--ln-text-3);
+  font-size: var(--text-sm);
+  letter-spacing: 0.02em;
+}
+:root[data-ui="lantern"] .ln-beam .command-palette-row {
+  min-height: 40px;
+  margin: 0 6px;
+  padding: 2px 12px;
+  border-radius: var(--ln-r-sm);
+}
+:root[data-ui="lantern"] .ln-beam .command-palette-row.selected {
+  background: var(--ln-accent-soft);
+}
+:root[data-ui="lantern"] .ln-beam .command-palette-label {
+  gap: 8px;
+}
+:root[data-ui="lantern"] .ln-beam-lamp {
+  --ln-lamp-bg: var(--ln-surface-3);
+}
+:root[data-ui="lantern"] .ln-beam .command-palette-footer {
+  border-top-color: var(--ln-hairline);
+}
+
+/* ── B6 · The Tide: one fixed 20 px strip along the bottom edge (its height
+   never changes: a reflow would resize every terminal above it). The dots
+   sit on a hairline between two compact count chips, shown only with
+   something on their side; hour labels fade in while the pointer or the
+   focus is on the track; a transparent range input over the track takes the
+   drag and the keys. A pick floats one pill over the marker, absolutely, so
+   the track keeps its width. Nothing here moves on its own. ───────────── */
+:root[data-ui="lantern"] .ln-tide {
+  --ln-tide-y: 13px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  height: 20px;
+  padding: 0 10px;
+  border-top: 1px solid var(--ln-hairline);
+  background: var(--ln-ground);
+  color: var(--ln-text-2);
+  font-family: var(--ln-font-ui);
+  font-size: var(--text-xs);
+}
+:root[data-ui="lantern"] .ln-tide[data-held] {
+  visibility: hidden;
+}
+:root[data-ui="lantern"] .ln-tide-chip {
+  flex: none;
+  height: 16px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: var(--ln-r-full);
+  background: var(--ln-chip);
+  color: var(--ln-text-3);
+  font-family: var(--ln-font-ui);
+  font-size: var(--text-xs);
+  line-height: 16px;
+  white-space: nowrap;
+  cursor: var(--cur-pointer, pointer);
+}
+:root[data-ui="lantern"] .ln-tide-chip:hover {
+  color: var(--ln-text-1);
+}
+:root[data-ui="lantern"] .ln-tide-chip:focus-visible {
+  outline: 2px solid var(--ln-accent);
+  outline-offset: 1px;
+}
+:root[data-ui="lantern"] .ln-tide-track {
+  position: relative;
+  flex: 1 1 auto;
+  align-self: stretch;
+  min-width: 120px;
+  border-radius: var(--ln-r-sm);
+}
+:root[data-ui="lantern"] .ln-tide-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: var(--ln-tide-y);
+  height: 1px;
+  background: var(--ln-line);
+  pointer-events: none;
+}
+:root[data-ui="lantern"] .ln-tide-tick {
+  position: absolute;
+  top: calc(var(--ln-tide-y) - 2px);
+  width: 1px;
+  height: 5px;
+  background: var(--ln-line);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+:root[data-ui="lantern"] .ln-tide-tick-label {
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: var(--ln-text-3);
+  font-family: var(--ln-font-mono);
+  font-size: var(--text-xs);
+  line-height: 1;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity var(--ln-t-enter) var(--ln-ease-out);
+}
+:root[data-ui="lantern"] .ln-tide-track:is(:hover, :focus-within) .ln-tide-tick-label {
+  opacity: 0.8;
+}
+:root[data-ui="lantern"]:is([data-calm], [data-software-paint], [data-energy-saver="on"]) .ln-tide-tick-label {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-ui="lantern"] .ln-tide .ln-tide-tick-label {
+    transition: none;
+  }
+}
+:root[data-ui="lantern"] .ln-tide-dot {
+  position: absolute;
+  top: var(--ln-tide-y);
+  width: 6px;
+  height: 6px;
+  border-radius: var(--ln-r-full);
+  background: var(--ln-idle);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+:root[data-ui="lantern"] .ln-tide-dot[data-past] {
+  opacity: 0.6;
+}
+:root[data-ui="lantern"] .ln-tide-dot[data-state="working"] {
+  background: var(--ln-working);
+}
+:root[data-ui="lantern"] .ln-tide-dot[data-state="question"] {
+  background: var(--ln-asking);
+}
+:root[data-ui="lantern"] .ln-tide-dot[data-state="interrupted"],
+:root[data-ui="lantern"] .ln-tide-dot[data-overdue] {
+  background: var(--ln-error);
+}
+:root[data-ui="lantern"] .ln-tide-dot:is([data-kind="schedule"], [data-kind="warmup"], [data-kind="chart"]) {
+  background: var(--ln-accent);
+}
+:root[data-ui="lantern"] .ln-tide-dot:is([data-kind="event"], [data-kind="todo"]):not([data-overdue]) {
+  background: var(--ln-shell);
+}
+:root[data-ui="lantern"] .ln-tide-dot[data-kind="milestone"] {
+  border-radius: 1px;
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+:root[data-ui="lantern"] .ln-tide-dot[data-picked] {
+  opacity: 1;
+  outline: 1.5px solid var(--ln-text-1);
+  outline-offset: 1px;
+}
+:root[data-ui="lantern"] .ln-tide-now,
+:root[data-ui="lantern"] .ln-tide-marker {
+  position: absolute;
+  top: calc(var(--ln-tide-y) - 6px);
+  height: 12px;
+  width: 2px;
+  border-radius: var(--ln-r-full);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+:root[data-ui="lantern"] .ln-tide-now {
+  background: var(--ln-accent);
+}
+:root[data-ui="lantern"] .ln-tide-marker {
+  background: var(--ln-text-1);
+}
+:root[data-ui="lantern"] .ln-tide-range {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: var(--cur-pointer, pointer);
+}
+:root[data-ui="lantern"] .ln-tide-track:has(.ln-tide-range:focus-visible) {
+  outline: 2px solid var(--ln-accent);
+  outline-offset: -1px;
+}
+/* The pick's pill: over the marker, above the strip, under hints, dialogs
+   and menus; its inward edge follows `tidePillAnchor`. */
+:root[data-ui="lantern"] .ln-tide-pill {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  z-index: calc(var(--z-hint) - 1);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(60ch, 70vw);
+  height: 24px;
+  padding: 0 3px 0 10px;
+  border: 1px solid var(--ln-line);
+  border-radius: var(--ln-r-full);
+  background: var(--ln-surface-3);
+  box-shadow: var(--ln-e1);
+  color: var(--ln-text-1);
+  font-family: var(--ln-font-ui);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  transform: translateX(-50%);
+  cursor: var(--cur-pointer, pointer);
+}
+:root[data-ui="lantern"] .ln-tide-pill[data-anchor="start"] {
+  transform: translateX(-10px);
+}
+:root[data-ui="lantern"] .ln-tide-pill[data-anchor="end"] {
+  transform: translateX(calc(-100% + 10px));
+}
+:root[data-ui="lantern"] .ln-tide-pill[aria-disabled] {
+  padding-right: 10px;
+  cursor: var(--cur-default, default);
+}
+:root[data-ui="lantern"] .ln-tide-pill:focus-visible {
+  outline: 2px solid var(--ln-accent);
+  outline-offset: 1px;
+}
+:root[data-ui="lantern"] .ln-tide-caption {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:root[data-ui="lantern"] .ln-tide-go {
+  flex: none;
+  height: 18px;
+  padding: 0 8px;
+  border: 1px solid var(--ln-line);
+  border-radius: var(--ln-r-full);
+  color: var(--ln-text-2);
+  line-height: 16px;
+}
+:root[data-ui="lantern"] .ln-tide-pill:hover:not([aria-disabled]) .ln-tide-go {
+  background: var(--ln-chip);
+  color: var(--ln-text-1);
+}
+:root[data-ui="lantern"] .ln-tide > .untested-tag {
+  line-height: 12px;
+}
+:root[data-ui="lantern"] .ln-tide-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ── B7 · Threads: thin arcs between lamps, drawn over the window but under
+   hints, dialogs and menus, never taking a click. The one dot per fresh
+   message moves by transform (Web Animations) and rests invisible. ────── */
+:root[data-ui="lantern"] .ln-threads {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-hint) - 1);
+  overflow: visible;
+  pointer-events: none;
+}
+:root[data-ui="lantern"] .ln-thread path {
+  fill: none;
+  stroke: var(--ln-accent);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  opacity: 0.55;
+}
+:root[data-ui="lantern"] .ln-thread[data-kind="handoff"] path {
+  stroke-dasharray: 4 4;
+}
+:root[data-ui="lantern"] .ln-thread-dot {
+  fill: var(--ln-accent);
+  opacity: 0;
+}
+:root[data-ui="lantern"] .ln-quay-from {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0 6px;
+  border-radius: var(--ln-r-full);
+  background: var(--ln-accent-soft);
+  color: var(--ln-accent);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

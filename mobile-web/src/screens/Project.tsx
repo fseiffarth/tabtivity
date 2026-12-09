@@ -5,7 +5,7 @@ import { ArchiveIcon, BranchIcon, ChevronLeftIcon, ClockIcon, DiffIcon, PlusIcon
 import { AGENT_SORTS, DEFAULT_AGENT_SORT, isAgentSort, sortAgentTabs, type AgentSort } from "../../../shared/agentSort";
 import { DivergedSheet } from "./DivergedSheet";
 import { GitSheet } from "./GitSheet";
-import { ApiError, TAB_CREATE_TIMEOUT, api, archiveTab, clearOutbox, closeTab, restoreArchivedTab, deleteOutboxFile, getProjectDetail, PROJECT_DETAIL_POLL, listOutbox, lookUpFileRow, reopenTab, reorderTab, type AgentRow, type ArchivedTabRow, type ClosedTabRow, type CreateVerdict, type ProjectHost, type OutboxFile, type ProjectDetail, type TabPlace, type TabRow, type ViewerScope } from "../api";
+import { ApiError, TAB_CREATE_TIMEOUT, activateScope, api, archiveTab, clearOutbox, closeTab, restoreArchivedTab, deleteOutboxFile, getProjectDetail, PROJECT_DETAIL_POLL, listOutbox, lookUpFileRow, reopenTab, reorderTab, type AgentRow, type ArchivedTabRow, type ClosedTabRow, type CreateVerdict, type ProjectHost, type OutboxFile, type ProjectDetail, type TabPlace, type TabRow, type ViewerScope } from "../api";
 import { OUTBOX_POLL, sameOutbox } from "../outbox";
 import { readChoice, readFlag, writeChoice, writeFlag, type MobileFlag } from "../prefs";
 import { useRowDrag } from "../rowDrag";
@@ -576,7 +576,7 @@ export function Project({ id, back, splitList, terminal }: {
   const startTab = async (tab: TabRow) => {
     setStartingId(tab.id); setError("");
     try {
-      const started = await api<{ desktop_available?: boolean }>(`/api/v1/projects/${encodeURIComponent(id)}/activate?tab=${encodeURIComponent(tab.id)}`, { method: "POST" });
+      const started = await activateScope<{ desktop_available?: boolean }>(id, tab.id);
       // No window: nothing is left running outside tmux to bring back.
       if (started.desktop_available === false) throw new ApiError(410, "session_gone");
       for (let attempt = 0; attempt < CHAT_START_TRIES && alive.current; attempt += 1) {
@@ -663,7 +663,9 @@ export function Project({ id, back, splitList, terminal }: {
         ? t("mobile.project.reopenGone")
         : cause instanceof ApiError && (cause.status === 503 || cause.code === "desktop_unavailable")
           ? t("mobile.project.reopenFailed")
-          : describeFailure(cause));
+          : cause instanceof ApiError && cause.code === "not_attachable"
+            ? t("mobile.project.reopenNeedsDesktop")
+            : describeFailure(cause));
       void load();
     } finally {
       setReopeningId(null);
@@ -749,7 +751,7 @@ export function Project({ id, back, splitList, terminal }: {
   const activate = async () => {
     setActivating(true); setError("");
     try {
-      await api(`/api/v1/projects/${encodeURIComponent(id)}/activate`, { method: "POST" });
+      await activateScope(id);
       void load();
     } catch (reason) { setError(describeFailure(reason)); void load(); } finally { setActivating(false); }
   };

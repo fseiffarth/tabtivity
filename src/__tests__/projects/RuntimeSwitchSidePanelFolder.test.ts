@@ -1,16 +1,19 @@
 /**
- * `project-runtime-switched` for a remote project whose SSH link is down defers
- * the tab restore (restoring would spawn ssh PTYs against a dead pool), but the
- * side-panel folder is a stored path, not a listing — it needs no connection.
- * It used to sit after the early return, so a remote project opened offline
- * came back with its side panel at the project root.
+ * `project-runtime-switched` carries a project's stored side-panel folder — a
+ * stored path, not a listing, so it needs no connection: a remote project
+ * opened offline used to come back with its side panel at the project root.
+ *
+ * The event restores no tabs (a scope's one restore is `restoreProjectScope`),
+ * never replaces a folder this session already holds, and never writes the
+ * value it just read back to the file it came from.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 type Handler = (ev: { payload: unknown }) => void;
 const handlers = new Map<string, Handler>();
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
+const { invoke } = vi.hoisted(() => ({ invoke: vi.fn(() => Promise.resolve()) }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn((name: string, handler: Handler) => {
     handlers.set(name, handler);
@@ -55,7 +58,7 @@ beforeEach(async () => {
 });
 
 describe("runtime switch of a disconnected remote project", () => {
-  it("restores the side-panel folder but defers the tabs", () => {
+  it("restores the side-panel folder and no tabs", () => {
     switched("rp", "src/sub");
     expect(useProjectsStore.getState().sidePanelFolderByProject.rp).toBe("src/sub");
     expect(useTabsStore.getState().tabsByScope.rp).toBeUndefined();
@@ -64,5 +67,17 @@ describe("runtime switch of a disconnected remote project", () => {
   it("leaves the folder alone when none was saved", () => {
     switched("rp", null);
     expect(useProjectsStore.getState().sidePanelFolderByProject.rp).toBeUndefined();
+  });
+
+  it("does not save the folder it just read", () => {
+    invoke.mockClear();
+    switched("rp", "src/sub");
+    expect(invoke).not.toHaveBeenCalledWith("save_side_panel_folder", expect.anything());
+  });
+
+  it("keeps a folder this session already holds", () => {
+    useProjectsStore.setState({ sidePanelFolderByProject: { rp: "docs" } });
+    switched("rp", "src/sub");
+    expect(useProjectsStore.getState().sidePanelFolderByProject.rp).toBe("docs");
   });
 });

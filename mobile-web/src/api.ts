@@ -1,6 +1,7 @@
 import type { DocStatus } from "../../src/lib/projects/docStatus";
 import type { Mark, MarkTick } from "./markup/layer";
 import { appleTouchDevice } from "./platform";
+import { noteProjectLabels } from "./offline/labels";
 import { storageKey } from "../../src/lib/brand";
 import type { ModelRows } from "./terminal/modelRows";
 import type { CliOverviewRow } from "../../shared/cliOverview";
@@ -22,7 +23,7 @@ export type ProjectHost = "local" | "remote" | "container" | "vm";
  * agents alone (a remote project's shell would run on the remote host), or
  * nothing. Absent from an older desktop is `all`. */
 export type CreateVerdict = "all" | "agents" | "none";
-export interface ProjectRow { id: string; label: string; status: string; kind?: ScopeKind; host?: ProjectHost; /** A `remote` project that keeps no copy on the desktop: its tabs run and its files live on its machines alone. Absent otherwise. */ remote_only?: boolean; /** The project is set to Local models only: the ＋ sheet offers the local model's agents and shells, no cloud rows. Absent otherwise (and from an older host). */ local_models_only?: boolean; /** With `local_models_only`: Cut network is on. Absent otherwise. */ cut_network?: boolean; live_sessions: number; /** How many of its agent tabs are working, waiting on a decision, or done; absent when none is. */ agents?: AgentCounts; last_activity?: number; /** Root only: staged root-agent proposals awaiting a decision — which is made at the desk, never here. */ pending_reviews?: number; git?: GitDot; /** A box row only: the row ids of its member projects this phone may list, in the box's order (Home's box layout); absent from an older host. */ members?: string[]; /** A box's detail only: the members a tab can start in (`places` — the opaque id a create names back as `place`, the member's name, `copy` for a local copy of a remote project), and how many other members are no place. Absent from the list, from a box with none and from an older host. */ places?: PlaceRow[]; places_hidden?: number }
+export interface ProjectRow { id: string; label: string; status: string; kind?: ScopeKind; host?: ProjectHost; /** A `remote` project that keeps no copy on the desktop: its tabs run and its files live on its machines alone. Absent otherwise. */ remote_only?: boolean; /** The project is set to Local models only: the ＋ sheet offers the local model's agents and shells, no cloud rows. Absent otherwise (and from an older host). */ local_models_only?: boolean; /** With `local_models_only`: Cut network is on. Absent otherwise. */ cut_network?: boolean; live_sessions: number; /** Its listed tabs whose session is not running (open on the desktop, ended or not started); absent at zero and from an older host. */ inactive_sessions?: number; /** How many of its agent tabs are working, waiting on a decision, or done; absent when none is. */ agents?: AgentCounts; last_activity?: number; /** Root only: staged root-agent proposals awaiting a decision — which is made at the desk, never here. */ pending_reviews?: number; git?: GitDot; /** A box row only: the row ids of its member projects this phone may list, in the box's order (Home's box layout); absent from an older host. */ members?: string[]; /** A box's detail only: the members a tab can start in (`places` — the opaque id a create names back as `place`, the member's name, `copy` for a local copy of a remote project), and how many other members are no place. Absent from the list, from a box with none and from an older host. */ places?: PlaceRow[]; places_hidden?: number }
 /** One member of a box a tab can start in (`ProjectRow.places`). */
 export interface PlaceRow { id: string; name: string; copy?: true }
 export type AgentStatus = "working" | "question" | "interrupted" | "done";
@@ -46,7 +47,7 @@ export interface TabSchedules { total: number; enabled: number; next?: string; u
  * formats in its own zone; a record that carried none arrives without one, and
  * so does the one line a transcript-less agent leaves on its own screen. */
 export interface TabPrompt { text: string; at?: string }
-export interface TabRow { id: string; label: string; kind: "shell" | "agent"; agent_label?: string; agent_status?: AgentStatus; agent_model?: string; /** The session is in plan mode / running a `/goal`, as the desktop's PLAN and GOAL tab pills read its status line; absent while off or unknown. */ agent_plan?: boolean; agent_goal?: boolean; /** How many subagents the session has at work right now, as the desktop reads its transcript; absent at zero. */ agent_subagents?: number; working_at?: number; done_at?: number; /** Desktop wall clock (ms) of when the current or last turn began; with `working_at`/`done_at` it says how long the tab has been, or was, at work. */ turn_started_at?: number; schedules?: TabSchedules; prompts?: TabPrompt[]; available: boolean; viewer_busy: boolean; last_activity?: number; /** The tab's colour as a palette id (see `tabColors.ts`); absent when it has none. */ color?: string; /** A sign-in tab (`src/lib/agents/signInLaunch.ts`): it opens on its sign-in sheet. */ sign_in?: boolean; /** A vendor cloud session (`src/lib/agents/cloudSessions.ts`): Focus shows its screen and the session's link, never a wait for a local session. */ cloud?: boolean; /** The tab drives a local Ollama model: its model is shown, never picked from the driver's list. */ local_model?: boolean; /** The linked worktree an agent tab's agent works in now — its folder's leaf name and branch; absent in the project folder's own checkout. */ worktree?: TabWorktree; /** The other linked worktrees its subagents at work run in, with how many of them each. */ subagent_worktrees?: SubagentWorktree[]; /** A chat of the assistant scope: the opaque id of the launch it runs — one of `launch-options`' `assistant.launches` ids. */ assistant_launch?: string; /** The facts row's ⎇ chip can move this agent to another worktree of its project (`getTabWorktrees`, `moveTabWorktree`), as the desktop Reader's can. */ worktree_movable?: boolean; /** The facts row's locality chip can move this agent of a remote project between the desktop's copy and the project's machines (`getTabLocations`, `moveTabLocation`), as the desktop tab's ⌂/☁ badge can. */ location_movable?: boolean; /** An agent tab whose CLI has no chat view (not one of the verified chat CLIs): it opens in, and stays in, Terminal, and its view list offers no Chat. Absent on an older desktop, whose `unsupported` transcript answer still hands Chat over to Terminal. */ no_chat?: boolean; /** The tab runs on its remote project's host (or a worker), reached over the desktop's SSH connection: `available` only while that connection is up; files, Mark up, sign-in and (with no window) schedules cannot reach it. Absent on an older host. */ on_host?: boolean; /** The machine an `on_host` tab runs on: its display name, else its host name. Absent on an older host, which leaves the chip's generic word. */ host_label?: string; /** An `on_host` tab whose host the desktop holds no connection to: it reads "connect on the desktop". Without it, an unavailable `on_host` tab is a session that ended on the host. */ host_down?: boolean; /** A box tab running in one of the box's members: that member's name. Absent for a tab in the box folder and in every project. */ member?: string }
+export interface TabRow { id: string; label: string; kind: "shell" | "agent"; agent_label?: string; agent_status?: AgentStatus; agent_model?: string; /** The session is in plan mode / running a `/goal`, as the desktop's PLAN and GOAL tab pills read its status line; absent while off or unknown. */ agent_plan?: boolean; agent_goal?: boolean; /** How many subagents the session has at work right now, as the desktop reads its transcript; absent at zero. */ agent_subagents?: number; working_at?: number; done_at?: number; /** Desktop wall clock (ms) of when the current or last turn began; with `working_at`/`done_at` it says how long the tab has been, or was, at work. */ turn_started_at?: number; schedules?: TabSchedules; prompts?: TabPrompt[]; available: boolean; viewer_busy: boolean; last_activity?: number; /** Desktop wall clock (ms) of when the agent tab was last used on the desktop, as its saved layout records it (10-minute steps); the card's age bar is drawn from it. Absent for a shell tab, a tab with no mark and an older host. */ last_used_at?: number; /** The tab's colour as a palette id (see `tabColors.ts`); absent when it has none. */ color?: string; /** A sign-in tab (`src/lib/agents/signInLaunch.ts`): it opens on its sign-in sheet. */ sign_in?: boolean; /** A vendor cloud session (`src/lib/agents/cloudSessions.ts`): Focus shows its screen and the session's link, never a wait for a local session. */ cloud?: boolean; /** The tab drives a local Ollama model: its model is shown, never picked from the driver's list. */ local_model?: boolean; /** The linked worktree an agent tab's agent works in now — its folder's leaf name and branch; absent in the project folder's own checkout. */ worktree?: TabWorktree; /** The other linked worktrees its subagents at work run in, with how many of them each. */ subagent_worktrees?: SubagentWorktree[]; /** A chat of the assistant scope: the opaque id of the launch it runs — one of `launch-options`' `assistant.launches` ids. */ assistant_launch?: string; /** The facts row's ⎇ chip can move this agent to another worktree of its project (`getTabWorktrees`, `moveTabWorktree`), as the desktop Reader's can. */ worktree_movable?: boolean; /** The facts row's locality chip can move this agent of a remote project between the desktop's copy and the project's machines (`getTabLocations`, `moveTabLocation`), as the desktop tab's ⌂/☁ badge can. */ location_movable?: boolean; /** An agent tab whose CLI has no chat view (not one of the verified chat CLIs): it opens in, and stays in, Terminal, and its view list offers no Chat. Absent on an older desktop, whose `unsupported` transcript answer still hands Chat over to Terminal. */ no_chat?: boolean; /** The tab runs on its remote project's host (or a worker), reached over the desktop's SSH connection: `available` only while that connection is up; files, Mark up, sign-in and (with no window) schedules cannot reach it. Absent on an older host. */ on_host?: boolean; /** The machine an `on_host` tab runs on: its display name, else its host name. Absent on an older host, which leaves the chip's generic word. */ host_label?: string; /** An `on_host` tab whose host the desktop holds no connection to: it reads "connect on the desktop". Without it, an unavailable `on_host` tab is a session that ended on the host. */ host_down?: boolean; /** A box tab running in one of the box's members: that member's name. Absent for a tab in the box folder and in every project. */ member?: string }
 export interface TabWorktree { label: string; branch?: string }
 export interface SubagentWorktree extends TabWorktree { count: number }
 /** `default`: the desktop's default agent (`default_agent_cmd`), the one
@@ -69,6 +70,9 @@ export interface SignInRow { agent_id: string; signed_in?: boolean; account?: st
  * frontier models, which a local model may answer badly. */
 export interface LocalAgentRow { id: string; label: string; caution: boolean }
 export interface LocalLaunchRow { model: string; ready: boolean; agents: LocalAgentRow[] }
+/** A saved runtime besides Ollama in the ＋ sheet: its `rt-…` id and name, the model its agents drive, and the agents; `why` is the code of why one cannot start here, `blocked` says the project takes no other runtime. */
+export interface LocalRuntimeAgentRow { id: string; label: string; caution: boolean; why?: string }
+export interface LocalRuntimeLaunchRow { id: string; label: string; kind: string; blocked?: "locked"; model: string; ready: boolean; agents: LocalRuntimeAgentRow[] }
 /** One way to start a chat of the assistant scope, under an opaque id the host
  * derived: a CLI, and for a local one the Ollama model it drives. `ready` false
  * is a CLI that is not signed in; `default` the desktop's own preselection. */
@@ -83,7 +87,7 @@ export interface ApiKeyLaunchRow { agent_id: string; budget_reached?: boolean }
  * `connected`: the desktop holds a connection to it now — the only way the
  * agent can start there, since the phone never dials a host itself. */
 export interface HostMachineRow { id: string; label: string; primary: boolean; connected: boolean }
-export interface LaunchOptions { worktrees: WorktreeRow[]; cloud: CloudLaunchRow[]; sign_in: SignInRow[]; local?: LocalLaunchRow; assistant?: AssistantLaunchOptions; api_key?: ApiKeyLaunchRow[]; hosts?: HostMachineRow[]; /** False for a project with nothing on the desktop (remote-only): an agent starts on one of `hosts` or not at all. Absent (an older desktop) is true. */ here?: boolean }
+export interface LaunchOptions { worktrees: WorktreeRow[]; cloud: CloudLaunchRow[]; sign_in: SignInRow[]; local?: LocalLaunchRow; local_runtimes?: LocalRuntimeLaunchRow[]; assistant?: AssistantLaunchOptions; api_key?: ApiKeyLaunchRow[]; hosts?: HostMachineRow[]; /** False for a project with nothing on the desktop (remote-only): an agent starts on one of `hosts` or not at all. Absent (an older desktop) is true. */ here?: boolean }
 
 /** `GET /api/v1/projects/{id}/launch-options` — asked when the ＋ sheet opens.
  * A desktop that predates the route answers 404; that reads as "project folder
@@ -91,7 +95,7 @@ export interface LaunchOptions { worktrees: WorktreeRow[]; cloud: CloudLaunchRow
 export async function getLaunchOptions(projectId: string, signal?: AbortSignal): Promise<LaunchOptions> {
   try {
     const body = await api<Partial<LaunchOptions>>(`/api/v1/projects/${encodeURIComponent(projectId)}/launch-options`, { signal });
-    return { worktrees: body.worktrees ?? [], cloud: body.cloud ?? [], sign_in: body.sign_in ?? [], ...(body.local?.agents?.length ? { local: body.local } : {}), ...(body.assistant && Array.isArray(body.assistant.launches) ? { assistant: body.assistant } : {}), ...(Array.isArray(body.api_key) && body.api_key.length ? { api_key: body.api_key } : {}), ...(Array.isArray(body.hosts) && body.hosts.length ? { hosts: body.hosts } : {}), ...(body.here === false ? { here: false } : {}) };
+    return { worktrees: body.worktrees ?? [], cloud: body.cloud ?? [], sign_in: body.sign_in ?? [], ...(body.local?.agents?.length ? { local: body.local } : {}), ...(Array.isArray(body.local_runtimes) && body.local_runtimes.length ? { local_runtimes: body.local_runtimes } : {}), ...(body.assistant && Array.isArray(body.assistant.launches) ? { assistant: body.assistant } : {}), ...(Array.isArray(body.api_key) && body.api_key.length ? { api_key: body.api_key } : {}), ...(Array.isArray(body.hosts) && body.hosts.length ? { hosts: body.hosts } : {}), ...(body.here === false ? { here: false } : {}) };
   } catch (reason) {
     if (reason instanceof ApiError && reason.status === 404) return { worktrees: [], cloud: [], sign_in: [] };
     throw reason;
@@ -209,7 +213,17 @@ export const PROJECT_DETAIL_POLL = 5_000;
 
 /** `GET /api/v1/projects/{id}` — the project's row, tabs, agents and file sides. */
 export function getProjectDetail(projectId: string, signal?: AbortSignal): Promise<ProjectDetail> {
-  return api<ProjectDetail>(`/api/v1/projects/${encodeURIComponent(projectId)}`, signal ? { signal } : undefined);
+  return api<ProjectDetail>(`/api/v1/projects/${encodeURIComponent(projectId)}`, signal ? { signal } : undefined).then((detail) => {
+    // The offline list's project names (`offline/labels.ts`).
+    if (detail?.project) noteProjectLabels(detail.project, detail.tabs ?? []);
+    return detail;
+  });
+}
+/** `POST /api/v1/projects/{id}/activate`: open the scope on the desktop and,
+ * naming `tabId`, start or wrap that tab ([`ACTIVATE_TIMEOUT`]). */
+export function activateScope<T = unknown>(projectId: string, tabId?: string): Promise<T> {
+  const tab = tabId ? `?tab=${encodeURIComponent(tabId)}` : "";
+  return api<T>(`/api/v1/projects/${encodeURIComponent(projectId)}/activate${tab}`, { method: "POST" }, ACTIVATE_TIMEOUT);
 }
 export type ScheduleRule =
   | { type: "once"; at: string }
@@ -450,7 +464,7 @@ export interface MobileMailAttachment { filename: string; mime: string; size: nu
  * host: none) and the desktop's AI switch (`ai_off`, absent: on); the
  * desktop's name and the desktops it is linked with, for the switcher
  * (`shell/linkedDesktops.ts` checks every entry; absent from an older host). */
-export function getMobileStatus(): Promise<{ show_untested_tags?: boolean; color_scheme?: string; hidden_sections?: string[]; ai_off?: boolean; host?: string; linked_desktops?: unknown; /** The desktop machine's OpenVPN tunnel, `"up"` or `"down"`; null or absent when it has no VPN config (or from an older host). */ vpn?: unknown }> {
+export function getMobileStatus(): Promise<{ show_untested_tags?: boolean; color_scheme?: string; /** The desktop's interface, `"classic"` or `"lantern"`; absent from an older host. */ ui_style?: string; hidden_sections?: string[]; ai_off?: boolean; host?: string; linked_desktops?: unknown; /** The desktop machine's OpenVPN tunnel, `"up"` or `"down"`; null or absent when it has no VPN config (or from an older host). */ vpn?: unknown }> {
   return api("/api/v1/status");
 }
 /** The only flag writes the phone may ask for. Delete and move do not exist here. */
@@ -532,6 +546,12 @@ export const HOST_SEARCH_TIMEOUT = 20_000;
  * of the sidecar polling its catalog for the new row (`created_through_desktop`
  * in `host.rs`, 40 × 125 ms plus the reads themselves). */
 export const TAB_CREATE_TIMEOUT = 25_000;
+/** Opening a scope, or a tab in it (`POST …/activate`). With no window, a
+ * Tabby chat that has no process is started right there
+ * (`headless::start_chat`): the whole launch a create runs, so the create's
+ * deadline. At the default the phone gave up while the chat was still coming
+ * up and asked whether Tailscale was on. */
+export const ACTIVATE_TIMEOUT = TAB_CREATE_TIMEOUT;
 /** Opening a mail message, or flagging one: 2 s connect + 35 s
  * (`response_timeout` for `MailMessage`/`MailMark` — a first open may fetch
  * the body over IMAP). */
@@ -913,6 +933,39 @@ export function undoClear(tabId: string): Promise<{ undone: boolean }> {
   return api(`/api/v1/tabs/${encodeURIComponent(tabId)}/undo-clear`, { method: "POST" });
 }
 
+/** One earlier conversation of an agent tab's folder, for the resume sheet:
+ * an opaque id, its first prompt (`title`), its last when that is another,
+ * when it started (ISO) and was last written (epoch ms), and whether it is
+ * the chat the tab is in. No session id or path crosses. */
+export interface EarlierChat { id: string; title: string; last?: string; started?: string; updated: number; current: boolean }
+export interface EarlierChats { supported: boolean; chats: EarlierChat[]; next?: number }
+
+/** `GET /api/v1/tabs/{id}/chats?offset=` — a page of the folder's earlier
+ * chats, newest first, as the desktop Reader's Resume menu lists them.
+ * `next` is where the following page starts. `409 remote_tab` /
+ * `chats_unsupported` for a tab the desktop resumes none in, `503
+ * desktop_unavailable` with no window. */
+export async function getTabChats(tabId: string, offset = 0, signal?: AbortSignal): Promise<EarlierChats> {
+  const body = await api<Partial<EarlierChats>>(`/api/v1/tabs/${encodeURIComponent(tabId)}/chats${offset > 0 ? `?offset=${offset}` : ""}`, signal ? { signal } : undefined, CHATS_TIMEOUT);
+  const chats = Array.isArray(body.chats) ? body.chats.filter((chat): chat is EarlierChat =>
+    !!chat && typeof chat.id === "string" && typeof chat.title === "string") : [];
+  return { supported: body.supported === true, chats, ...(typeof body.next === "number" ? { next: body.next } : {}) };
+}
+
+/** Past the sidecar's 15 s wait on a page of chats. */
+const CHATS_TIMEOUT = 20_000;
+/** Past the sidecar's 25 s wait on a resume (a relaunch waits out the CLI). */
+const RESUME_CHAT_TIMEOUT = 30_000;
+
+/** `POST /api/v1/tabs/{id}/resume-chat` — take the tab onto an earlier chat,
+ * named by the id `getTabChats` listed or by the words of a `/resume <words>`
+ * (`{ query }`), as the desktop Reader's Resume does. `409 tab_busy` while
+ * the agent works, `409 chat_ambiguous` when the words name several chats,
+ * `409 chat_current` for the chat it is in, `404 chat_not_found`. */
+export function resumeTabChat(tabId: string, pick: { chat: string } | { query: string }): Promise<{ resumed: boolean }> {
+  return api(`/api/v1/tabs/${encodeURIComponent(tabId)}/resume-chat`, { method: "POST", body: JSON.stringify(pick) }, RESUME_CHAT_TIMEOUT);
+}
+
 /** `POST /api/v1/tabs/{id}/sign-in-callback` — the address the phone's
  * browser ended on after an agent's sign-in redirected it to `localhost`,
  * for the desktop to deliver to the CLI waiting there. The sidecar does it
@@ -1088,11 +1141,39 @@ export interface AskedQuestion {
  * entry is a subagent the agent spawned: `text` is what it was sent to do,
  * `role` its kind, and `subagent` the handle that reads its own conversation
  * (`getTranscript`) — absent until its CLI has recorded where that lives. */
+/** What one tool call of a local-model turn came to: every field only where
+ * the CLI's record says it. */
+export interface StepFacts {
+  /** How long it ran (ms). */
+  ms?: number;
+  /** The lines an edit or write added and removed. */
+  added?: number;
+  removed?: number;
+  /** A search's hits (matches, or the files a glob listed). */
+  matches?: number;
+  /** A shell call's exit code. */
+  exit?: number;
+  /** A to-do update: how many of how many are done. */
+  done?: number;
+  total?: number;
+  /** A shell call's command line, one line, cut. */
+  command?: string;
+  /** A few lines it gave back: a shell's output tail, a search's first hits,
+   * the error it ended in. */
+  detail?: string;
+  /** On the first step a read kept of a long run: the earlier calls of that
+   * run it left out. */
+  dropped?: number;
+}
+
 export interface TranscriptEntry {
   /** `interrupted`: the user cut the turn off; `text` is the CLI's own words.
-   * `thinking`: the model's reasoning, only in the desktop Chat's read of a
-   * local-model tab (`agent_tab_transcript`'s `thinking`); the phone never gets one. */
-  kind: "prompt" | "answer" | "agent" | "interrupted" | "thinking";
+   * `thinking`: the model's reasoning, only in the read of a local-model
+   * OpenCode tab (`agent_tab_transcript`'s `thinking`), drawn folded.
+   * `step`: one tool call of that same read — `role` the tool, `text` what it
+   * worked on (a project-relative path, a pattern, a shell call's own
+   * description, never its command), `running`/`error` its state. */
+  kind: "prompt" | "answer" | "agent" | "interrupted" | "thinking" | "step";
   text: string;
   /** On a slash-command `prompt`: what it left set, as the CLI confirmed it
    * (Claude's `/model` → `Fable 5.2`, `/effort` → `high`). */
@@ -1118,8 +1199,14 @@ export interface TranscriptEntry {
    * (Codex's queue). */
   blocking?: boolean;
   /** On an `agent`: it has not reported back yet (Claude's spawn call has
-   * no result in the transcript). */
+   * no result in the transcript). On a `step`: the call has no result yet. */
   running?: boolean;
+  /** On a `step`: the tool call ended in an error. */
+  error?: boolean;
+  /** On a `step`: what the call came to, where its store says
+   * (`opencode_store::step_facts`); on the phone its command and detail come
+   * masked (`mask_steps`). */
+  step?: StepFacts;
   /** On an `agent`: it has reported back (Claude's spawn call has its
    * result, or — sent to the background — its task notification came).
    * Absent where the CLI's record does not say. */
@@ -1715,7 +1802,7 @@ export interface ProjectFileEntry {
 /** `uploads`: whether **Upload here** may add files to this folder — the
  * desktop's "Phone may add files to projects" switch is on and no folder on
  * the way down starts with a dot. An older desktop omits it (no uploads).
- * `remarks`: whether the PDF reader's **Annotate** may write into a PDF of the
+ * `remarks`: whether the PDF reader's **Remarks** may write into a PDF of the
  * project ("Phone may write remarks into PDFs"); omitted by an older desktop. */
 export interface ProjectFileListing {
   entries: ProjectFileEntry[]; truncated: boolean; uploads?: boolean; remarks?: boolean
@@ -1882,12 +1969,12 @@ export function refreshProjectFile(projectId: string, folder: string | undefined
   };
 }
 
-/** One page of **Annotate**'s remarks, in the page's displayed units (the
+/** One page of **Remarks**' marks, in the page's displayed units (the
  * markup layer's own): highlights (`box`) and notes (`text`) only. */
 export interface RemarksPageBody { n: number; size: [number, number]; marks: Mark[] }
 
 /** `POST /api/v1/projects/{id}/files/remarks?f=<token>` — the PDF reader's
- * **Annotate → Save**: the remarks go into the project PDF itself, appended as
+ * **Remarks → Save into PDF**: the remarks go into the project PDF itself, appended as
  * the desktop's own remarks are kept (`remarks.rs`). `size` and `modified`
  * are the file as the phone opened it; a PDF changed since is refused with
  * `409 file_changed`, the switch off with `remarks_off`. Answers the file's
@@ -2181,11 +2268,57 @@ export interface LocalModelList {
   can_start: boolean;
   start_failed: boolean;
   models: LocalModelRow[];
+  /** The desktop's saved runtimes besides Ollama; absent when it has none. */
+  runtimes?: LocalRuntimeRow[];
 }
+export type LocalRuntimeState = "running" | "down" | "refused" | "unavailable";
+/** `unknown`: the runtime does not say what is in memory. */
+export type LocalRuntimeModelState = "unknown" | "idle" | "loading" | "loaded" | "failed";
+export interface LocalRuntimeModelRow { name: string; size?: number; context_length?: number; state: LocalRuntimeModelState }
+/** A runtime by its `rt-…` id and name (empty: name its kind), with its kind and state as codes. `can_load` / `load_why`: whether Load and Unload work, and why not. */
+export interface LocalRuntimeRow { id: string; label: string; kind: string; state: LocalRuntimeState; can_load: boolean; load_why?: string; models: LocalRuntimeModelRow[] }
 export type LocalModelAction = "load" | "unload" | "start";
 
 const LOCAL_MODEL_SERVERS: readonly string[] = ["running", "starting", "stopped", "unreachable", "not_installed"];
 const LOCAL_MODEL_STATES: readonly string[] = ["idle", "loading", "loaded", "failed"];
+const LOCAL_RUNTIME_STATES: readonly string[] = ["running", "down", "refused", "unavailable"];
+const LOCAL_RUNTIME_MODEL_STATES: readonly string[] = ["unknown", "idle", "loading", "loaded", "failed"];
+
+/** The runtimes of a list answer, rebuilt field by field; a malformed entry is dropped. */
+function normalizeRuntimes(value: unknown): LocalRuntimeRow[] {
+  if (!Array.isArray(value)) return [];
+  const rows: LocalRuntimeRow[] = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object") continue;
+    const raw = entry as Record<string, unknown>;
+    if (typeof raw.id !== "string" || !/^rt-[a-z0-9]{4,32}$/.test(raw.id)) continue;
+    const state = (LOCAL_RUNTIME_STATES.includes(raw.state as string) ? raw.state : "unavailable") as LocalRuntimeState;
+    const models: LocalRuntimeModelRow[] = [];
+    for (const model of Array.isArray(raw.models) ? raw.models : []) {
+      const row = (model ?? {}) as Record<string, unknown>;
+      if (typeof row.name !== "string" || !row.name) continue;
+      const size = finiteNumber(row.size);
+      const context = finiteNumber(row.context_length);
+      models.push({
+        name: row.name,
+        ...(size ? { size } : {}),
+        ...(context ? { context_length: context } : {}),
+        state: (LOCAL_RUNTIME_MODEL_STATES.includes(row.state as string) ? row.state : "unknown") as LocalRuntimeModelState,
+      });
+    }
+    const canLoad = state === "running" && raw.can_load === true;
+    rows.push({
+      id: raw.id,
+      label: typeof raw.label === "string" ? raw.label : "",
+      kind: typeof raw.kind === "string" ? raw.kind : "other",
+      state,
+      can_load: canLoad,
+      ...(state === "running" && !canLoad ? { load_why: typeof raw.load_why === "string" ? raw.load_why : "unsupported" } : {}),
+      models: state === "running" ? models : [],
+    });
+  }
+  return rows;
+}
 
 const finiteNumber = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
@@ -2223,7 +2356,8 @@ export function normalizeLocalModels(body: unknown): LocalModelList | null {
     models.push(model);
   }
   const server = (LOCAL_MODEL_SERVERS.includes(raw.server) ? raw.server : "unreachable") as LocalModelServer;
-  return { server, can_start: raw.can_start === true && server === "stopped", start_failed: raw.start_failed === true, models };
+  const runtimes = normalizeRuntimes(raw.runtimes);
+  return { server, can_start: raw.can_start === true && server === "stopped", start_failed: raw.start_failed === true, models, ...(runtimes.length ? { runtimes } : {}) };
 }
 
 /** The local-models routes wait on the window, which may first ask Ollama
@@ -2315,13 +2449,14 @@ export function getLocalModels(signal?: AbortSignal): Promise<LocalModelList> {
   return localModelsBody(api("/api/v1/local-models", { signal }, LOCAL_MODELS_TIMEOUT));
 }
 
-/** `POST /api/v1/local-models` — load or unload one model, or start Ollama.
- * There is no download, update or delete: the sidecar refuses any other
- * action. Answers the fresh list; a load or start then runs on in the
+/** `POST /api/v1/local-models` — load or unload one model (of a saved runtime
+ * besides Ollama, with its `runtime` id), or start Ollama. There is no
+ * download, update, delete, start or stop of a runtime: the sidecar refuses any
+ * other action. Answers the fresh list; a load or start then runs on in the
  * desktop window, followed by polling. A write the window made whose list
  * could not be relayed reads the list again (`reloadIfApplied`). */
-export function localModelAction(action: LocalModelAction, model?: string): Promise<LocalModelList> {
-  const body = action === "start" ? { action } : { action, model };
+export function localModelAction(action: LocalModelAction, model?: string, runtime?: string): Promise<LocalModelList> {
+  const body = action === "start" ? { action } : runtime ? { action, model, runtime } : { action, model };
   return reloadIfApplied(
     localModelsBody(api("/api/v1/local-models", { method: "POST", body: JSON.stringify(body) }, LOCAL_MODELS_TIMEOUT)),
     () => getLocalModels(),

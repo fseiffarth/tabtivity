@@ -17,7 +17,7 @@ import { agentDeliveryTurn, isDialogNavigationInput, isInterruptInput, lastPtyOu
 import { useAgentTaskStore } from "../../stores/agents/agentTask";
 import { noteAgentSubmit } from "../../stores/agents/agentModels";
 import { agentLabelOfCmd, dialogOnScreen } from "../../lib/agents/dialogOnScreen";
-import { noteInput } from "../../lib/agents/promptCount";
+import { noteDraftInput, noteInput } from "../../lib/agents/promptCount";
 import { forgetInputFrom, noteInputFrom } from "../../lib/agents/inputFrom";
 import { METRIC, agentPromptLeaf, sub } from "../../lib/usageMetrics";
 import { bumpUsage, markAgentActive } from "../../stores/usage";
@@ -196,6 +196,8 @@ interface Props {
   tmuxAttach?: string | null;
   /** Host-bound marker id (#150) — see `lib/remote/hostBound.ts`. */
   hostBoundUid?: string | null;
+  /** The saved runtime other than Ollama this local-model tab runs on (`TabEntry.localRuntime`). */
+  localRuntime?: string | null;
   /** The root console's Host session: spawned unfenced in Tabtivity's `host`
    *  home (`PtyOptions.host_session`). Honoured by the backend only with no
    *  project id. */
@@ -241,6 +243,9 @@ interface Props {
   /** Show the Reader always, without its on/off toggle (the Tabby overlay's
    *  chats). Not the per-CLI preference: that one is left as it is. */
   readerAlways?: boolean;
+  /** With `readerAlways`, the CLI's own screen instead of the Reader: the
+   *  Tabby head's Terminal switch, to answer or fix what the chat cannot. */
+  readerHidden?: boolean;
 }
 
 function terminalTheme(scheme: string | undefined) {
@@ -341,7 +346,7 @@ function sweepXtermElements(container: HTMLElement) {
   }
 }
 
-export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login = null, cwd, localOnly = false, sandbox = false, projectId = null, remoteHostId = null, tmuxSession = null, tmuxAttach = null, hostBoundUid = null, hostSession = false, apiKey = null, assistant = null, visible, focused, attachOnly = false, zoomable = false, persistOnUnmount = false, kind: declaredKind, scheduleTargetId, promptTargetId, relaunchSeq = 0, readerAlways = false }: Props) {
+export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login = null, cwd, localOnly = false, sandbox = false, projectId = null, remoteHostId = null, tmuxSession = null, tmuxAttach = null, hostBoundUid = null, localRuntime = null, hostSession = false, apiKey = null, assistant = null, visible, focused, attachOnly = false, zoomable = false, persistOnUnmount = false, kind: declaredKind, scheduleTargetId, promptTargetId, relaunchSeq = 0, readerAlways = false, readerHidden = false }: Props) {
   // The id the pane's prompt input is registered under (scheduler, Reader).
   const inputTargetId = promptTargetId ?? scheduleTargetId;
   const viewerId = useRef(crypto.randomUUID()).current;
@@ -431,7 +436,18 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
   // never from the cwd. A loopback link or server chip means the tab's own
   // loopback: forwarded for a remote host, refused for a container, opened as
   // is for a local tab (`lib/terminal/linkRoute`).
-  const projectEntry = useProjectsStore((s) => (projectId ? s.projects.find((p) => p.id === projectId) : undefined));
+  // The two facts locality needs, as scalars. Selecting the whole entry
+  // re-rendered every terminal of a project — hidden ones included — whenever
+  // an unrelated field of it moved, and each project switch flips `status` on
+  // two entries. `null` = no such project; the worker ids ride as one string.
+  const projectRemote = useProjectsStore((s) => {
+    const entry = projectId ? s.projects.find((p) => p.id === projectId) : undefined;
+    return entry ? !!entry.remote : null;
+  });
+  const projectWorkerIds = useProjectsStore((s) => {
+    const entry = projectId ? s.projects.find((p) => p.id === projectId) : undefined;
+    return (entry?.compute_hosts ?? []).map((h) => h.id).join("\n");
+  });
   const locality = tabLocality({
     projectId,
     localOnly,
@@ -439,9 +455,10 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
     remoteHostId,
     login: !!login,
     hostSession,
-    project: projectEntry
-      ? { remote: !!projectEntry.remote, workerIds: (projectEntry.compute_hosts ?? []).map((h) => h.id) }
-      : null,
+    project:
+      projectRemote === null
+        ? null
+        : { remote: projectRemote, workerIds: projectWorkerIds ? projectWorkerIds.split("\n") : [] },
   });
   const localityRef = useRef(locality);
   localityRef.current = locality;
@@ -452,6 +469,9 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
     () => Promise.resolve(null),
   );
   forwardServerRef.current = (forward, open, viaLink = false) => {
+    const projectEntry = projectId
+      ? useProjectsStore.getState().projects.find((p) => p.id === projectId)
+      : undefined;
     const hostLabel = hostLabelOf(projectEntry, forward.hostId);
     const loopback = isLoopbackServerHost(forward.remoteHost);
     return forwardAndOpen({
@@ -608,7 +628,7 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
     // Mode's synthetic cleanup, which therefore still sees the PTY parked.
     const spawnKey = attachOnly
       ? null
-      : terminalSpawnKey({ id, cmd, args, env, initialInput, login: JSON.parse(loginKey) as LoginTarget | null, cwd, localOnly, projectId, remoteHostId, sandbox, tmuxSession, tmuxAttach, hostBoundUid, hostSession, apiKey, assistant: JSON.parse(assistantKey) as AssistantLaunch | null, kind: declaredKind, scheduleTargetId, relaunchSeq, zoomable });
+      : terminalSpawnKey({ id, cmd, args, env, initialInput, login: JSON.parse(loginKey) as LoginTarget | null, cwd, localOnly, projectId, remoteHostId, sandbox, tmuxSession, tmuxAttach, hostBoundUid, localRuntime, hostSession, apiKey, assistant: JSON.parse(assistantKey) as AssistantLaunch | null, kind: declaredKind, scheduleTargetId, relaunchSeq, zoomable });
     // Ends a spawn waiting on the AI switch when this lifecycle does.
     const aiWait = new AbortController();
     const parked = attachOnly ? undefined : asleepPty(id);
@@ -1221,6 +1241,9 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
         } : undefined);
         noteInputFrom(id, "desktop");
         if (noteInput(id, data) > 0) countSubmit();
+        // What sits unsent in the input box holds Tabtivity's own deliveries
+        // back (`AgentScheduleHost`), whose line reset would wipe it.
+        if (agentPane && !deciding) noteDraftInput(id, data);
         // A typed `/clear` (or `/new`) offers "Undo clear" and empties the
         // Reader — the one way the window learns of it at once (Codex's hook
         // waits for the next prompt). One picked in the CLI's slash popup is
@@ -1906,7 +1929,7 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
         const spawned = await invoke<{ named?: boolean; interrupted?: boolean; attached?: boolean; resting?: boolean; turn?: "working" | "decision"; checkpointKey?: string; mcpStale?: boolean } | null>("pty_spawn", {
           // A pane not shown yet has no terminal: xterm's own default size, the
           // one an unfitted terminal reported here before; the first fit resizes.
-          opts: { id, cmd, args, env, cwd, cols: term?.cols ?? 80, rows: term?.rows ?? 24, local_only: localOnly, sandbox, agent: kind === "agent" || kind === "local_agent", project_id: projectId ?? null, schedule_target_id: scheduleTargetId ?? null, remote_host_id: remoteHostId ?? null, tmux_session: tmuxSession ?? null, tmux_attach: tmuxAttach ?? null, host_bound_uid: hostBoundUid ?? null, local_model: kind === "local_agent", host_session: hostSession, api_key: apiKey, assistant: JSON.parse(assistantKey) as AssistantLaunch | null, login: JSON.parse(loginKey) as LoginTarget | null },
+          opts: { id, cmd, args, env, cwd, cols: term?.cols ?? 80, rows: term?.rows ?? 24, local_only: localOnly, sandbox, agent: kind === "agent" || kind === "local_agent", project_id: projectId ?? null, schedule_target_id: scheduleTargetId ?? null, remote_host_id: remoteHostId ?? null, tmux_session: tmuxSession ?? null, tmux_attach: tmuxAttach ?? null, host_bound_uid: hostBoundUid ?? null, local_model: kind === "local_agent", local_runtime: localRuntime, host_session: hostSession, api_key: apiKey, assistant: JSON.parse(assistantKey) as AssistantLaunch | null, login: JSON.parse(loginKey) as LoginTarget | null },
           sessionName: launchName,
         });
         // The view went while `pty_spawn` was out. Its cleanup's `pty_kill` ran
@@ -2476,7 +2499,7 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
       fitRef.current = null;
       openedRef.current = false;
     };
-  }, [id, cmd, cwd, initialInput, loginKey, argsKey, envKey, localOnly, sandbox, projectId, remoteHostId, tmuxSession, tmuxAttach, hostBoundUid, hostSession, apiKey, assistantKey, attachOnly, zoomable, persistOnUnmount, declaredKind, scheduleTargetId, inputTargetId, relaunchSeq]);
+  }, [id, cmd, cwd, initialInput, loginKey, argsKey, envKey, localOnly, sandbox, projectId, remoteHostId, tmuxSession, tmuxAttach, hostBoundUid, localRuntime, hostSession, apiKey, assistantKey, attachOnly, zoomable, persistOnUnmount, declaredKind, scheduleTargetId, inputTargetId, relaunchSeq]);
 
   // Re-theme a LIVE, OPEN terminal. Both halves of that guard are load-bearing,
   // and `termRef.current` alone was neither: assigning `options.theme` makes
@@ -2574,7 +2597,13 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
   const [filesKnown, setFilesKnown] = useState(false);
   const filesOn = panelPicked === "files" && readerTopBar;
   const panelOn = changesOn || filesOn;
-  const readerOn = readerAlways ? readerAvailable : readerAvailable && (readerPreferred || panelOn);
+  const readerOn = readerAlways ? readerAvailable && !readerHidden : readerAvailable && (readerPreferred || panelOn);
+  // The host's Terminal switch hands the keys to the CLI's screen.
+  useEffect(() => {
+    if (!readerAlways || !readerHidden) return;
+    const timer = setTimeout(() => termRef.current?.focus(), 0);
+    return () => clearTimeout(timer);
+  }, [readerAlways, readerHidden]);
   /** The chat in the side panel (`reader_side_chat`, the top bar's switch
    * beside the views): only the main window's own panes have its side panel;
    * an attach-only view (cockpit, root, Tabby) would pull the chat out from
@@ -2603,8 +2632,8 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
   // visible; the target reads the latest render through a ref.
   const readerViewNow: ReaderViewId = !readerOn ? "terminal" : changesOn ? "changes" : filesOn ? "files" : "chat";
   const readerViewsOffered: ReaderViewId[] = ["chat"];
-  if (changesOffered(readerAgent) && !readerOnHost && (changesOn || changesKnown)) readerViewsOffered.push("changes");
   if (readerTopBar && (filesOn || filesKnown)) readerViewsOffered.push("files");
+  if (changesOffered(readerAgent) && !readerOnHost && (changesOn || changesKnown)) readerViewsOffered.push("changes");
   if (readerTopBar) readerViewsOffered.push("terminal");
   /** Put the keys where `view` takes them: the chat's text box, a panel's own
    * root, else the terminal. */
@@ -2881,6 +2910,7 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
         onChangesKnown={setChangesKnown}
         onShowChat={showReaderChat}
         onShowFiles={readerTopBar ? () => setPanelPicked("files") : undefined}
+        onShowChanges={readerTopBar && changesOffered(readerAgent) && !readerOnHost ? () => setPanelPicked("changes") : undefined}
         onFilesKnown={setFilesKnown}
         onOpenUrl={(url) => {
           void openLinkRef.current(url).catch(() => {});

@@ -6,7 +6,8 @@ import { CloseIcon } from "../glyphs";
 import { readFlag, readHintReads, readHintShown, readTipShownAt, writeFlag, writeHintReads, writeHintShown, writeTipShownAt, type MobileFlag } from "../prefs";
 
 /** Every phone tip: one short thing each. A tip split from a longer one keeps
- * that one's old per-tip flag, so a "never again" on it still holds. */
+ * that one's old per-tip flag, so a "never again" on it still holds; a tip
+ * newer than that checkbox has none. */
 const HINTS = {
   agentHold: { flag: "hintAgentHold", text: "mobile.project.fabHoldHint" },
   agentDefault: { flag: "hintAgentDefault", text: "mobile.hints.agentDefault" },
@@ -41,7 +42,20 @@ const HINTS = {
   calendarEvents: { flag: "hintCalendarManage", text: "mobile.hints.calendarEvents" },
   calendarCalendars: { flag: "hintCalendarManage", text: "mobile.hints.calendarCalendars" },
   calendarReminders: { flag: "hintCalendarManage", text: "mobile.hints.calendarReminders" },
-} as const satisfies Record<string, { flag: MobileFlag; text: TranslationKey }>;
+  fileHold: { text: "mobile.hints.fileHold" },
+  codeCopy: { text: "mobile.hints.codeCopy" },
+  resumeChat: { text: "mobile.hints.resumeChat" },
+  handsFree: { text: "mobile.hints.handsFree" },
+  voiceNavigate: { text: "mobile.hints.voiceNavigate" },
+  pdfBlackOut: { text: "mobile.hints.pdfBlackOut" },
+  homeGlance: { text: "mobile.hints.homeGlance" },
+  homeTabCount: { text: "mobile.hints.homeTabCount" },
+  homeLayout: { text: "mobile.hints.homeLayout" },
+  desktopSwitch: { text: "mobile.hints.desktopSwitch" },
+  lanternBloom: { text: "mobile.hints.lanternBloom" },
+} as const satisfies Record<string, Tip>;
+
+type Tip = { flag?: MobileFlag; text: TranslationKey };
 
 export type HintKey = keyof typeof HINTS;
 
@@ -64,7 +78,16 @@ const TARGETS: Partial<Record<HintKey, string>> = {
   calendarEvents: ".mobile-calendar-event",
   calendarCalendars: ".mobile-calendar-more",
   calendarReminders: ".mobile-calendar-more",
+  fileHold: ".outbox-post-file, .outbox-post-picture", codeCopy: ".code-copy",
+  resumeChat: ".prompt-composer textarea", handsFree: ".view-pill",
+  voiceNavigate: ".composer-dictate", pdfBlackOut: ".terminal-gallery",
+  homeGlance: ".home-glance", homeTabCount: ".home-project-card .count",
+  homeLayout: ".home-layout-button", desktopSwitch: '[data-phone-hint="desktops"]',
+  lanternBloom: ".ln-mooring-lamp",
 };
+
+/** The tips of the 2026-12-09 sweep, tagged until tried on a phone. */
+const NEW_TIPS: ReadonlySet<HintKey> = new Set(["fileHold", "codeCopy", "resumeChat", "handsFree", "voiceNavigate", "pdfBlackOut", "homeGlance", "homeTabCount", "homeLayout", "desktopSwitch", "lanternBloom"]);
 
 /** Tips about a gesture on their target, not a tap: a tap there keeps them. */
 const TAP_KEEPS_TIP: ReadonlySet<HintKey> = new Set(["chatSwipe"]);
@@ -176,7 +199,8 @@ let holder: HintKey | undefined;
  * tip is unseen, the half hour is over, or it holds the slot; and it won
  * this launch's draw. A stored time ahead of the clock counts as over. */
 function tipShows(hint: HintKey): boolean {
-  if (readFlag("hintsOff") || readFlag(HINTS[hint].flag)) return false;
+  const { flag }: Tip = HINTS[hint];
+  if (readFlag("hintsOff") || (flag && readFlag(flag))) return false;
   const since = Date.now() - readTipShownAt();
   if (readHintShown()[hint] !== undefined && hint !== holder && since >= 0 && since < TIP_GAP_MS) return false;
   let drawn = draws.get(hint);
@@ -225,7 +249,7 @@ export function resetTips(): void {
   writeHintReads(undefined);
   writeHintShown(undefined);
   writeTipShownAt(undefined);
-  for (const { flag } of Object.values(HINTS)) writeFlag(flag, false);
+  for (const { flag } of Object.values<Tip>(HINTS)) if (flag) writeFlag(flag, false);
   writeFlag("hintSteering", false);
   draws.clear();
   holder = undefined;
@@ -267,7 +291,7 @@ export function HintMessage({ hint, floating = false, vars, onClose }: { hint: H
   return <aside ref={card} className={`hint-message${floating ? " hint-message-floating" : ""}`} aria-label={t("mobile.hints.title")}>
     {view === "tip" && <HintPointer card={card} hint={hint} />}
     <div className="hint-message-head">
-      <strong>{t("mobile.hints.title")}{(isUntested("mobile.hints") || isUntested("mobile.hints.pace") || isUntested("mobile.hints.pointer") || isUntested("mobile.hints.read") || isUntested("mobile.design.tips")) && <span className="untested">{t("mobile.newTab.untested")}</span>}</strong>
+      <strong>{t("mobile.hints.title")}{(isUntested("mobile.hints") || isUntested("mobile.hints.pace") || isUntested("mobile.hints.pointer") || isUntested("mobile.hints.read") || isUntested("mobile.design.tips") || (NEW_TIPS.has(hint) && isUntested("mobile.hints.sweep1209"))) && <span className="untested">{t("mobile.newTab.untested")}</span>}</strong>
       <button onClick={close} aria-label={t("mobile.hints.close")}><CloseIcon size="1em" /></button>
     </div>
     {view === "off"

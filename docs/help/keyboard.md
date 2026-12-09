@@ -31,7 +31,10 @@ place of Ctrl. **F1** opens the cheat sheet with every effective binding.
 | Ctrl+K | The command palette (left to a focused terminal or text field, where Ctrl+K is the shell's or the prompt's own) |
 | Ctrl+Shift+R | Open / close the root console |
 | Ctrl+Shift+S | The root console with a shell at the project's root — from a focused terminal too |
+| Ctrl+Shift+Y | Open / close Tabby in the side panel (like its edge-bar icon) — from a focused terminal too; over the root console it closes the console and shows Tabby |
 | Ctrl+Shift+A | Search tabs: every project's tabs in one list (the command palette on `@`) — from a focused terminal too |
+| Ctrl+Shift+P | Quick open: the project's files by name (the command palette on `#`) — from a focused terminal too |
+| Ctrl+P | Print the viewer you are in (Markdown, text, TeX source, image, PDF); a terminal keeps the key |
 | Shift+Space | Enter Tabtivity navigation |
 | F1 | Shortcut help |
 
@@ -99,7 +102,7 @@ current project's tabs; **E S D F** work like **↑ ← ↓ →** throughout.
 | + | The new-tab menu, walked with E/D; **/** types into its search |
 | , | Jump to a project: before you type, your other open and recently used projects sit round the field (1 = the one you came from); type a name to narrow them. With ten or fewer on the wheel, their digit (1–9, 0) opens one at once |
 | V | Toggle the pane's file viewer |
-| Tab / Shift+Tab | On an agent tab with a view strip: the next / previous view, Chat → Diffs → Data → Terminal (wraps; views with nothing to show are skipped). Works on the subwindow, tab and Inside levels and keeps the level |
+| Tab / Shift+Tab | On an agent tab with a view strip: the next / previous view, Chat → Data → Diffs → Terminal (wraps; views with nothing to show are skipped). Works on the subwindow, tab and Inside levels and keeps the level |
 | W | Close the active tab: it asks first; W again (or Y, Enter) closes, Esc keeps it |
 | A | Walk the card over the active tab (Undo clear, a sign-in link) |
 | G | On an agent tab whose Chat lists subagents: open its Subagents list and walk it — E D move, Enter opens a subagent's conversation and the highlight moves to its bar (‹ back, ‹ › previous / next); with one already open, G lands on its bar. Esc closes the list |
@@ -222,6 +225,17 @@ Keys inside a suggestion, the find bar or a dialog stay as they are.
   word, Shift+Tab cycles the length (sentence → block → scope), Esc dismisses.
 - TeX workspace: Ctrl+Shift+B saves and compiles; Alt+Shift+↑ goes up to the
   parent document; Alt+Shift+↓ goes back to the previous file.
+- **Mark up** (a PDF or a picture, while marking; never while you type in a
+  note, a comment or the message field): P H E L T K pick the pen, highlighter,
+  eraser, lasso, text and proofreading tools (a held E erases until you let go
+  of it), 1–6 pick a colour, **[** and **]** change the size, Ctrl+Z / Ctrl+Y
+  undo and redo (the dock says what: *Undo draw · 2 marks · page 3*). With
+  marks selected: the arrow keys nudge them (Shift: ten times as far, a run of
+  nudges is one undo step), **Delete** removes them, Ctrl+D duplicates, Ctrl+C
+  and Ctrl+V copy and paste onto the page on screen, Enter edits a selected
+  note, **,** and **.** select the previous and the next mark. Ctrl+A selects
+  the page's marks, Ctrl+Enter in the message field sends, Esc closes the
+  panel, then lets go of the selection, then leaves the mode.
 
 ## In terminals
 

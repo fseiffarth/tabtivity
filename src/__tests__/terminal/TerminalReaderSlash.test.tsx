@@ -9,7 +9,7 @@ vi.mock("../../lib/shortcuts/steeringAgent", () => ({
   sendSteeringPrompt: (...args: unknown[]) => sendSteeringPrompt(...args),
   clearAgentTab: vi.fn(() => Promise.resolve(true)),
 }));
-vi.mock("../../lib/terminal/terminalInput", () => ({ writePtyInput: () => Promise.resolve() }));
+vi.mock("../../lib/terminal/terminalInput", async () => (await import("../helpers/terminalInputMock")).withAppInput({ writePtyInput: () => Promise.resolve() }));
 
 import { TerminalReaderView } from "../../components/terminal/TerminalReaderView";
 import { useAgentReaderStore } from "../../stores/agents/agentReader";

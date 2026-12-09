@@ -36,6 +36,9 @@ import { useRendererWatchdog } from "../../lib/window/rendererWatchdog";
 import { livePanelToggleLabel } from "../../lib/shortcuts/shortcutHint";
 import { CenterPanel } from "./CenterPanel";
 import { HeaderBar } from "./HeaderBar";
+import { LanternQuay } from "../lantern/LanternQuay";
+import { LanternThreads } from "../lantern/LanternThreads";
+import { LanternTide } from "../lantern/LanternTide";
 import { SidePanel } from "./SidePanel";
 import { LogoIcon } from "./LogoIcon";
 import { MobileBridgeHost } from "../mobile/MobileBridgeHost";
@@ -69,6 +72,7 @@ import { WorkspacePatchHost } from "./WorkspacePatchHost";
 import { CalDavConflictDialog } from "../calendar/CalDavConflictDialog";
 import { RootOverlayHost } from "./RootOverlay";
 import { AssistantScopeHost } from "./AssistantScopeHost";
+import { TOGGLE_ASSISTANT_EVENT } from "../../stores/assistantView";
 import { LocalLossDialog } from "../common/LocalLossDialog";
 import {
   RailChevronIcon,
@@ -124,6 +128,7 @@ import { subscribeTauri, useTauriListener } from "../../hooks/useTauriListener";
 import { useT, useI18nStore, translate } from "../../lib/i18n";
 import { ContextMenuPortal } from "../common/ContextMenuPortal";
 import { UntestedTag } from "../common/UntestedTag";
+import { ProjectSwitchToast } from "./ProjectSwitchToast";
 import { RailAiSwitch } from "./RailAiSwitch";
 import { sidePanelViewKey, sidePanelViewPatch } from "../../lib/projects/sidePanelView";
 import type { FilesPanelView } from "../../types";
@@ -378,11 +383,6 @@ export function AppShell() {
   });
   const panelTarget =
     activeId !== null || scope.startsWith(BOX_SCOPE_PREFIX) || (scope === ROOT_SCOPE && !!rootDir);
-  const switchToast = useProjectsStore((s) => s.switchToast);
-  const clearSwitchToast = useProjectsStore((s) => s.clearSwitchToast);
-  const switchToastAction = useProjectsStore((s) =>
-    s.switchToastAction && s.switchToastAction.text === s.switchToast ? s.switchToastAction : null,
-  );
   const connToast = useProjectsStore((s) => s.connToast);
   const clearConnToast = useProjectsStore((s) => s.clearConnToast);
   const initTimer = useTimerStore((s) => s.init);
@@ -403,6 +403,8 @@ export function AppShell() {
   const setSidePanelOpenRef = useRef<(open: boolean) => void>(() => {});
   // Latest `openPanelOnView`, for the same listeners.
   const openPanelOnViewRef = useRef<(view: FilesPanelView) => void>(() => {});
+  // Latest `onRailActivate`, for the same listeners (`app:toggle-assistant`).
+  const railActivateRef = useRef<(view?: FilesPanelView) => void>(() => {});
   const [panelWidth, setPanelWidth] = useState(SIDE_PANEL_DEFAULT);
   const [resizingPanel, setResizingPanel] = useState(false);
   const latestPanelWidth = useRef(SIDE_PANEL_DEFAULT);
@@ -593,11 +595,15 @@ export function AppShell() {
       if (view) openPanelOnViewRef.current(view);
       else setSidePanelOpenRef.current(true);
     };
+    // The Open Tabby chord (`useSteering`): the Tabby rail icon's own toggle.
+    const toggleAssistant = () => railActivateRef.current("assistant");
     window.addEventListener("app:open-lessons", openLessons);
     window.addEventListener("app:reveal-side-panel", revealPanel);
+    window.addEventListener(TOGGLE_ASSISTANT_EVENT, toggleAssistant);
     return () => {
       window.removeEventListener("app:open-lessons", openLessons);
       window.removeEventListener("app:reveal-side-panel", revealPanel);
+      window.removeEventListener(TOGGLE_ASSISTANT_EVENT, toggleAssistant);
     };
   }, []);
 
@@ -1004,13 +1010,6 @@ export function AppShell() {
   }, [projectsLoaded]);
 
   useEffect(() => {
-    if (!switchToast) return;
-    // A toast that offers an action stays long enough to be clicked.
-    const t = setTimeout(clearSwitchToast, switchToastAction ? 6000 : 2200);
-    return () => clearTimeout(t);
-  }, [switchToast, switchToastAction, clearSwitchToast]);
-
-  useEffect(() => {
     if (!connToast) return;
     const t = setTimeout(clearConnToast, 3200);
     return () => clearTimeout(t);
@@ -1292,36 +1291,15 @@ export function AppShell() {
     }
     setSidePanelOpen(false);
   };
+  railActivateRef.current = onRailActivate;
 
   return (
     <div className="app-shell">
       <StartupSplash ready={settingsLoaded && projectsLoaded} />
       <MobileBridgeHost />
       <HeaderBar />
-      {switchToast != null && (
-        <div
-          key={switchToast}
-          className={`project-switch-toast${switchToast.includes("\n") ? " multiline" : ""}${
-            switchToastAction ? " has-action" : ""
-          }`}
-        >
-          {switchToast}
-          {switchToastAction && (
-            <button
-              type="button"
-              className="btn-quiet"
-              onClick={() => {
-                const { run } = switchToastAction;
-                clearSwitchToast();
-                run();
-              }}
-            >
-              {switchToastAction.label}
-              {switchToastAction.untested && <UntestedTag id={switchToastAction.untested} />}
-            </button>
-          )}
-        </div>
-      )}
+      <LanternQuay />
+      <ProjectSwitchToast />
       {connToast != null && (
         <div key={connToast} className="project-switch-toast conn-toast">{connToast}</div>
       )}
@@ -1499,6 +1477,8 @@ export function AppShell() {
           </ContextMenuPortal>
         )}
       </div>
+      <LanternTide />
+      <LanternThreads />
       <VpnPasswordPrompt />
       {/* Windows: the once-per-machine "agents run with your full rights"
           acceptance a refused agent spawn asks for; same host rule as above. */}

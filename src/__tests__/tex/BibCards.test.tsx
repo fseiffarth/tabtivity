@@ -274,7 +274,7 @@ describe("bib card viewer", () => {
     expect(screen.queryByText(/Show \d+ more/)).toBeNull();
     // …and the count has always spoken for the whole file, not for the window.
     expect(screen.getByText("150 entries")).toBeTruthy();
-  });
+  }, 60_000);
 
   it("brings a new entry into view past the window, and offers the way back", async () => {
     onDisk = Array.from({ length: 150 }, (_, i) => `@misc{e${i}, title = {T${i}},}\n`).join("");

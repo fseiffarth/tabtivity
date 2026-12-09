@@ -17,6 +17,11 @@ export function openPalette(filter?: string) {
   window.dispatchEvent(new CustomEvent(OPEN_PALETTE_EVENT, { detail: filter ? { filter } : undefined }));
 }
 
+/** Open the palette as quick open (the active project's files). */
+export function openQuickOpen() {
+  openPalette(FILE_FILTER);
+}
+
 /** Open the palette as the tab search. */
 export function openTabSearch() {
   openPalette(TAB_FILTER);

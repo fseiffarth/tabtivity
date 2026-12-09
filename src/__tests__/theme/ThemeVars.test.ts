@@ -188,10 +188,12 @@ describe("the token catalog", () => {
   it("remaps a text tier only in a scope that undoes it for its menus", () => {
     const css = readAppStylesheet();
     // Theme blocks declare the tiers outright; a rule that points one at
-    // another token is a subtree remap and owes the undo above.
+    // another token is a subtree remap and owes the undo above. Lantern's map
+    // (`styles/lantern.css`) is not one: it sets the tiers on the root from its
+    // raw `--ln-*` tokens, the way a theme block declares them.
     const remaps = [...css.matchAll(/--text-(?:primary|secondary|muted): var\(--(.+?)\);/g)]
       .map((m) => m[1])
-      .filter((source) => !source.endsWith("-base"));
+      .filter((source) => !source.endsWith("-base") && !source.startsWith("ln-"));
     expect([...new Set(remaps)].sort()).toEqual([
       "subwindow-header-text",
       "subwindow-header-text-muted",

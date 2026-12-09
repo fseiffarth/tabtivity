@@ -4,6 +4,7 @@ import { useT, type TranslationKey } from "../../lib/i18n";
 import { useSettingsStore } from "../../stores/settings";
 import { useTabsStore, type TabEntry } from "../../stores/tabs";
 import { useActivityStore } from "../../stores/activity";
+import { useLanternHandoffs } from "../../stores/lanternHandoffs";
 import { nextLimitCli, type HandoffCli } from "../../lib/agents/limitHandoff";
 import {
   cliHandoffErrorIsFinal,
@@ -199,10 +200,12 @@ export function CliHandoffDialog({
         agent: pick.bin, customAgents: useSettingsStore.getState().settings?.custom_agents,
         cwd: source.cwd || cwd, projectName: "", t,
       });
-      useTabsStore.getState().addTabToScope(scope, {
+      const continued = useTabsStore.getState().addTabToScope(scope, {
         ...spec, location: source.location,
         initialInput: t(pick.bin === source.cmd ? "cliHandoff.promptSame" : "cliHandoff.prompt", { agent: sourceLabel, file: prepared.file }),
       });
+      // Lantern's Threads draw the hand-off between the two lamps (in memory only).
+      useLanternHandoffs.getState().note(`${scope}:${source.key}`, `${scope}:${continued.key}`);
       onClose();
     } catch (failure) {
       setError(cliHandoffErrorKey(failure));

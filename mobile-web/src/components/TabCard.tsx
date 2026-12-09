@@ -6,8 +6,10 @@ import type { TabRow, TabSchedules } from "../api";
 import { type FileTab } from "../filesPlace";
 import type { RowDrag } from "../rowDrag";
 import { tabColorCss } from "../../../src/lib/theme/tabColors";
-import { useT, type TranslationKey } from "../../../src/lib/i18n";
+import { useI18nStore, useT, type TranslationKey } from "../../../src/lib/i18n";
 import { isUntested } from "../../../src/lib/untested";
+import { relativeToNow } from "../../../src/lib/agents/agentSchedule";
+import { tabAgeFraction, tabAgeStyle, useMinuteNow } from "../../../src/lib/agents/tabAge";
 import { AgentStatusMark } from "./AgentStatusPill";
 import { AgentModeMarks, SubagentCount, SubagentWorktreeMarks, TurnDuration, WorktreeMark, agentModeClass } from "./AgentModeMarks";
 import { FileGlyph } from "./ProjectFiles";
@@ -190,6 +192,7 @@ export function TabCard({ tab, draft, statusShown, drag, canReorder, schedulesOf
             {tab.on_host && <small className="agent-mode-mark host" title={t("mobile.project.onHostTitle")}>{tab.host_label || t("mobile.project.onHost")}</small>}
             {tab.on_host && isUntested("mobile.project.onHost") && <span className="untested">{t("mobile.newTab.untested")}</span>}
             {agent && <TurnDuration tab={tab} />}
+            {agent && tab.last_used_at !== undefined && isUntested("mobile.project.ageBar") && <span className="untested">{t("mobile.newTab.untested")}</span>}
             <AgentModeMarks tab={tab} />
             <WorktreeMark tab={tab} />
             <SubagentWorktreeMarks tab={tab} />
@@ -220,10 +223,25 @@ export function TabCard({ tab, draft, statusShown, drag, canReorder, schedulesOf
         host; it never restarts for the phone, so the card says what to do. */}
     {tab.on_host && !tab.available && <div className="tab-card-foot"><small className="tab-card-when">{t(tab.host_down ? "mobile.project.hostOffline" : "mobile.project.hostSessionEnded")}</small></div>}
     {restart?.starting && !tab.available && <div className="tab-card-foot"><small className="tab-card-when">{t("mobile.project.restarting")}</small>{isUntested("mobile.project.restartForPhone") && <span className="untested">{t("mobile.newTab.untested")}</span>}</div>}
+    {agent && tab.last_used_at !== undefined && <TabCardAgeBar at={tab.last_used_at} />}
     {/* Last, so it lies over the whole card: a tap anywhere the controls
         above have not claimed opens the session. */}
     <button className="tab-card-open" data-steer-row={tab.id} disabled={restart && !tab.available ? restart.busy : !tab.available} onClick={onOpen} aria-label={t("mobile.project.openTab", { label: tab.label })} />
   </div>;
+}
+
+/** The desktop tab's age bar (`src/lib/agents/tabAge`), along the card's
+ * bottom edge: the whole track when the tab was used on the desktop within the
+ * hour, shorter the longer it sat unused. The desktop's clock against the
+ * phone's: a few minutes of skew is nothing on a bar whose steps are hours. */
+function TabCardAgeBar({ at }: { at: number }) {
+  const t = useT();
+  const lang = useI18nStore((s) => s.lang);
+  const now = useMinuteNow();
+  const fraction = tabAgeFraction(at, now);
+  if (fraction === undefined) return null;
+  const label = t("tabAge.lastUsed", { when: relativeToNow(new Date(Math.min(at, now)), new Date(now), lang) });
+  return <span className="tab-card-age" style={tabAgeStyle(fraction)} role="img" aria-label={label} title={label} />;
 }
 
 /** The ⋯ sheet's rows for one tab. Their names differ from the card's own

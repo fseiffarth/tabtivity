@@ -422,10 +422,14 @@ fn fallback_path_dirs() -> Vec<PathBuf> {
 
 /// Directories prepended to every child process PATH. GUI-launched applications
 /// commonly miss per-user package directories on every supported OS.
+///
+/// Never the launcher dirs of Tabtivity's own CLI installs
+/// (`agent_install::bin_dirs`): whatever an installer leaves there would
+/// otherwise shadow `git`, `sh` or `curl` for every spawn of the app and every
+/// shell tab. They lead only an agent's PATH ([`agent_launch_path`]) and the
+/// lookup of an agent CLI's own name ([`with_agent_install_dirs`]).
 pub fn extra_path_dirs() -> Vec<PathBuf> {
     let mut dirs = vec![crate::services::agent_bin::bin_dir()];
-    // CLIs Tabtivity installed itself, ahead of any host copy of the same name.
-    dirs.extend(crate::services::agent_install::bin_dirs());
     dirs.extend(supplemental_path_dirs_for(
         OsKind::current(),
         &home_dir(),
@@ -556,11 +560,62 @@ pub fn augment_command_path(cmd: &mut std::process::Command) {
 }
 
 pub fn effective_path() -> Option<std::ffi::OsString> {
-    let current = std::env::var_os("PATH").unwrap_or_default();
     let mut paths = extra_path_dirs();
-    paths.extend(std::env::split_paths(&current));
+    paths.extend(inherited_path_dirs());
     paths.extend(fallback_path_dirs());
     std::env::join_paths(&paths).ok()
+}
+
+/// This process's own PATH, minus any dir inside the CLI install tree: an app
+/// started from one of its own agent tabs (a dev build, a Host session's
+/// shell) inherits the agent PATH, and the host's must not carry it on.
+fn inherited_path_dirs() -> Vec<PathBuf> {
+    let current = std::env::var_os("PATH").unwrap_or_default();
+    without_install_tree(std::env::split_paths(&current), &crate::services::agent_install::install_root())
+}
+
+/// `dirs` minus every dir inside `install_root`. Pure.
+fn without_install_tree(dirs: impl IntoIterator<Item = PathBuf>, install_root: &Path) -> Vec<PathBuf> {
+    dirs.into_iter().filter(|dir| !dir.starts_with(install_root)).collect()
+}
+
+/// The PATH an agent CLI runs with: the agent shims, then the launcher dirs of
+/// Tabtivity's own CLI installs (ahead of any host copy of the same name), then
+/// [`effective_path`]'s. Only for a spawn that is an agent: inside a fence the
+/// install tree is read-only, and the Host session trusts the CLI it runs
+/// anyway. Never for the app's own helpers or a shell tab.
+pub fn agent_launch_path() -> Option<std::ffi::OsString> {
+    let mut paths = extra_path_dirs();
+    let at = usize::from(!paths.is_empty());
+    paths.splice(at..at, crate::services::agent_install::bin_dirs());
+    paths.extend(inherited_path_dirs());
+    paths.extend(fallback_path_dirs());
+    std::env::join_paths(&paths).ok()
+}
+
+/// Whether `bin` (a bare name, Windows' launcher extension allowed) is an agent
+/// CLI of the registry: the only names looked up in the install tree's
+/// launcher dirs.
+fn is_agent_cli_name(bin: &str) -> bool {
+    let stem = bin
+        .rsplit_once('.')
+        .filter(|(_, ext)| ["exe", "cmd", "bat", "ps1"].contains(&ext.to_ascii_lowercase().as_str()))
+        .map_or(bin, |(stem, _)| stem);
+    crate::services::agent_registry::is_agent_bin(stem)
+}
+
+/// `dirs` with the install tree's launcher dirs in front when `bin` is an agent
+/// CLI's name ([`is_agent_cli_name`]), else `dirs` alone: a `git` or `sh` an
+/// installer left there is never what the app resolves.
+fn with_agent_install_dirs(bin: &str, dirs: &[PathBuf]) -> Vec<PathBuf> {
+    with_install_dirs_if(is_agent_cli_name(bin), crate::services::agent_install::bin_dirs, dirs)
+}
+
+/// Pure core of [`with_agent_install_dirs`]: `install` is only read for an agent.
+fn with_install_dirs_if(agent: bool, install: impl FnOnce() -> Vec<PathBuf>, dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut all = if agent { install() } else { Vec::new() };
+    all.extend(dirs.iter().cloned());
+    all
 }
 
 /// Where an off-PATH launch looks: the extra dirs minus the agent shims,
@@ -641,15 +696,16 @@ fn resolve_executable_in_dirs(
     resolve_in_dirs(dirs, bin, &refs, exists)
 }
 
-/// The directories [`resolve_executable`] walks, in order.
+/// The directories [`resolve_executable`] walks, in order, for a name that is
+/// not an agent CLI's (an agent CLI's name has the install tree's launcher
+/// dirs in front, [`with_agent_install_dirs`]).
 fn executable_search_dirs() -> Vec<PathBuf> {
-    let current = std::env::var_os("PATH").unwrap_or_default();
     // Never the agent shims in `<state_dir>/bin`: a resolver wants the CLI
     // itself (to probe its version, to bind its install into a fence), and
     // the shim is only a door back to it for shell tabs.
     let shims = crate::services::agent_bin::bin_dir();
     let mut dirs: Vec<PathBuf> = extra_path_dirs().into_iter().filter(|d| *d != shims).collect();
-    dirs.extend(std::env::split_paths(&current).filter(|d| *d != shims));
+    dirs.extend(inherited_path_dirs().into_iter().filter(|d| *d != shims));
     dirs.extend(fallback_path_dirs());
     dirs
 }
@@ -659,7 +715,7 @@ fn executable_search_dirs() -> Vec<PathBuf> {
 pub fn resolve_executable(bin: &str) -> Option<PathBuf> {
     resolve_executable_in_dirs(
         OsKind::current(),
-        &executable_search_dirs(),
+        &with_agent_install_dirs(bin, &executable_search_dirs()),
         bin,
         std::env::var_os("PATHEXT").as_deref(),
         &|path| path.is_file(),
@@ -698,6 +754,9 @@ pub(crate) fn resolve_on_path_skipping(
 /// moment later has to be seen.
 pub struct PathLookup {
     dirs: Vec<PathBuf>,
+    /// The install tree's launcher dirs, searched first for an agent CLI's
+    /// name only ([`with_agent_install_dirs`]).
+    agent_dirs: Vec<PathBuf>,
     pathext: Option<OsString>,
     /// By directory, its names through [`listed_name`]; `None` when it can't be
     /// listed, which says nothing (a Unix directory can be searchable and
@@ -707,11 +766,14 @@ pub struct PathLookup {
 
 impl PathLookup {
     pub fn current() -> Self {
-        Self::over(executable_search_dirs(), std::env::var_os("PATHEXT"))
+        Self {
+            agent_dirs: crate::services::agent_install::bin_dirs(),
+            ..Self::over(executable_search_dirs(), std::env::var_os("PATHEXT"))
+        }
     }
 
     fn over(dirs: Vec<PathBuf>, pathext: Option<OsString>) -> Self {
-        Self { dirs, pathext, listings: RefCell::default() }
+        Self { dirs, agent_dirs: Vec::new(), pathext, listings: RefCell::default() }
     }
 
     /// [`resolve_executable`], same dirs and precedence.
@@ -725,7 +787,8 @@ impl PathLookup {
         bin: &str,
         is_file: &impl Fn(&Path) -> bool,
     ) -> Option<PathBuf> {
-        resolve_executable_in_dirs(os, &self.dirs, bin, self.pathext.as_deref(), &|path| {
+        let dirs = with_install_dirs_if(is_agent_cli_name(bin), || self.agent_dirs.clone(), &self.dirs);
+        resolve_executable_in_dirs(os, &dirs, bin, self.pathext.as_deref(), &|path| {
             self.may_exist(path) && is_file(path)
         })
     }
@@ -840,7 +903,7 @@ pub fn resolve_offpath_binary(bin: &str) -> Option<PathBuf> {
     }
     resolve_executable_in_dirs(
         OsKind::current(),
-        &launch_search_dirs(),
+        &with_agent_install_dirs(bin, &launch_search_dirs()),
         bin,
         std::env::var_os("PATHEXT").as_deref(),
         &|p| p.is_file(),
@@ -1361,6 +1424,69 @@ pub(crate) mod tests {
         assert_eq!(path_finder(OsKind::Windows), "where");
         assert_eq!(path_finder(OsKind::Macos), "which");
         assert_eq!(path_finder(OsKind::Unix), "which");
+    }
+
+    /// The install tree's launcher dirs (`agent_install::bin_dirs`) are never
+    /// on the host PATH: an installer that left a `git` there would otherwise
+    /// run at the app's next `git` (gap 1's class). They lead only an agent's.
+    #[test]
+    fn the_install_tree_is_on_the_agent_path_only() {
+        let state = crate::storage::state_dir();
+        let install = crate::services::agent_install::bin_dirs_in(&state);
+        let host = extra_path_dirs();
+        assert!(install.iter().all(|dir| !host.contains(dir)), "{host:?}");
+        let host_path = effective_path().unwrap_or_default();
+        assert!(std::env::split_paths(&host_path).all(|dir| !install.contains(&dir)));
+        // The agent PATH: the shims first, then every install dir that exists.
+        let agent: Vec<PathBuf> = std::env::split_paths(&agent_launch_path().unwrap_or_default()).collect();
+        assert_eq!(agent.first(), Some(&crate::services::agent_bin::bin_dir()));
+        for (at, dir) in crate::services::agent_install::bin_dirs().iter().enumerate() {
+            assert_eq!(agent.get(at + 1), Some(dir));
+        }
+    }
+
+    /// Only an agent CLI's own name is looked up in the install tree: a planted
+    /// `git` there is not what a host lookup finds, the CLI is.
+    #[test]
+    fn only_an_agent_name_resolves_into_the_install_tree() {
+        let install = tempfile::tempdir().unwrap();
+        let host = tempfile::tempdir().unwrap();
+        for name in ["git", "claude"] {
+            fs::write(install.path().join(name), "").unwrap();
+        }
+        fs::write(host.path().join("git"), "").unwrap();
+        let host_dirs = [host.path().to_path_buf()];
+        let install_dirs = || vec![install.path().to_path_buf()];
+        let resolve = |bin: &str| {
+            let dirs = with_install_dirs_if(is_agent_cli_name(bin), install_dirs, &host_dirs);
+            resolve_executable_in_dirs(OsKind::Unix, &dirs, bin, None, &|p| p.is_file())
+        };
+        assert_eq!(resolve("git"), Some(host.path().join("git")));
+        assert_eq!(resolve("claude"), Some(install.path().join("claude")));
+        assert_eq!(resolve("sh"), None);
+        // Not even read for a name that is no agent's.
+        let dirs = with_install_dirs_if(false, || panic!("read for a host tool"), &host_dirs);
+        assert_eq!(dirs, host_dirs);
+    }
+
+    /// An app started from its own agent tab inherits the agent PATH; the host
+    /// PATH drops every dir inside the install tree from it.
+    #[test]
+    fn the_inherited_path_loses_the_install_tree() {
+        let root = Path::new("/state").join("agents").join("install");
+        let dirs = [root.join(".local").join("bin"), PathBuf::from("/usr/bin"), root.join("npm").join("bin"), PathBuf::from("/state/bin")];
+        assert_eq!(without_install_tree(dirs, &root), [PathBuf::from("/usr/bin"), PathBuf::from("/state/bin")]);
+    }
+
+    #[test]
+    fn agent_cli_names_take_a_windows_launcher_extension() {
+        assert!(is_agent_cli_name("claude"));
+        assert!(is_agent_cli_name("claude.exe"));
+        assert!(is_agent_cli_name("codex.CMD"));
+        assert!(!is_agent_cli_name("git"));
+        assert!(!is_agent_cli_name("git.exe"));
+        assert!(!is_agent_cli_name("claude.sh"));
+        assert!(!is_agent_cli_name(""));
     }
 
     #[test]

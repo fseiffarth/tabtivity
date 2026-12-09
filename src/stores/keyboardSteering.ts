@@ -219,3 +219,54 @@ export function projectStations(): (string | null)[] {
   const hidden = box ? new Set<string>() : barHiddenIdsNow(strip.map((p) => p.id));
   return [null, ...strip.filter((p) => !hidden.has(p.id) || p.id === scope || p.id === activeId).map((p) => p.id)];
 }
+
+let pendingSliceLeave: (() => void) | null = null;
+
+/**
+ * Steering's jumps that can land outside the box slice the strip shows — the
+ * project jump, a status jump, Back — leave the box when they land on a
+ * project that is not one of its members. Without this the slice stayed and
+ * the project showed up as a guest pill in the box's tinted strip, as if it
+ * were inside the box. The ←/→ ring and the digits never leave a slice: they
+ * walk its own pills.
+ *
+ * Call it before the switch is asked for. The slice is cleared the moment the
+ * tabs store reaches the project (synchronously with the scope change, so the
+ * guest pill is never painted, and after it, so leaving the slice stops the
+ * box-reopened members the way leaving a box does — the one on screen is no
+ * longer a member). A jump that never lands, or a newer one, drops the wait.
+ */
+export function leaveSliceOnLanding(projectId: string): void {
+  pendingSliceLeave?.();
+  pendingSliceLeave = null;
+  const sliceId = useBoxSliceStore.getState().sliceBoxId;
+  // The root, Tabby and a box's own scope are no project: they leave the
+  // slice alone (a box scope selects its own slice, `followScope`).
+  if (!sliceId || !useProjectsStore.getState().projects.some((p) => p.id === projectId)) return;
+  const box = useBoxesStore.getState().boxes.find((b) => b.id === sliceId);
+  if (box?.member_ids.includes(projectId)) return;
+  const leave = () => {
+    if (useBoxSliceStore.getState().sliceBoxId === sliceId) useBoxSliceStore.getState().setSlice(null);
+  };
+  if (useTabsStore.getState().scope === projectId) {
+    leave();
+    return;
+  }
+  const stopTabs = useTabsStore.subscribe((state, prev) => {
+    if (state.scope === prev.scope) return;
+    cancel();
+    if (state.scope === projectId) leave();
+  });
+  // Another box picked meanwhile: that is where the user went.
+  const stopSlice = useBoxSliceStore.subscribe((state) => {
+    if (state.sliceBoxId !== sliceId) cancel();
+  });
+  const timer = setTimeout(() => cancel(), 30_000);
+  const cancel = () => {
+    stopTabs();
+    stopSlice();
+    clearTimeout(timer);
+    if (pendingSliceLeave === cancel) pendingSliceLeave = null;
+  };
+  pendingSliceLeave = cancel;
+}

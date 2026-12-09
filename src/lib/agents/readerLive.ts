@@ -25,6 +25,7 @@ import { isAntigravityTab, readAntigravityEffort, readAntigravityPicker, type An
 import { isOpenCodeTab, openCodePickKeys, readOpenCodeNotice, readOpenCodePicker, readOpenCodePickerPage, type OpenCodePickerPage } from "../../../mobile-web/src/terminal/openCodeMini";
 import { readPromptSuggestion } from "../../../mobile-web/src/terminal/promptSuggestion";
 import { queuedHintShown } from "../../../mobile-web/src/terminal/queuePull";
+import { bufferRows } from "../../../mobile-web/src/terminal/subagentInput";
 import { agentFamily } from "../../../shared/agentComposer";
 import { codexComposerFrame, inputFrameStart, sessionStatus, type SessionStatus } from "../../../mobile-web/src/terminal/statusLine";
 
@@ -200,7 +201,10 @@ export function readReaderLive(
     ...NO_LIVE, working, status, stray, screen: stray ? strayScreen(lines.map((line) => line.text)) : [],
     transcriptWriteFailed: transcriptWriteFailed || undefined,
     unsavedReply: transcriptWriteFailed && !working ? readUnsavedReply(screen[start - 1], tail, agentLabel) : undefined,
-    openCodeQueued: agentFamily(agentLabel) === "opencode" && queuedHintShown(lines.map((line) => line.text), "opencode"),
+    // Off the raw rows, as Send now and the pull read them: readable lines
+    // drop the box's `┃`, which is what tells the full TUI's queued row from
+    // output (OpenCode 2.4.4, 2026-12-03).
+    openCodeQueued: agentFamily(agentLabel) === "opencode" && queuedHintShown(bufferRows(buffer), "opencode"),
     // Only an idle box holds one; a busy row means a turn is running.
     suggestion: working ? "" : readPromptSuggestion(lines, agentLabel),
   };

@@ -148,6 +148,10 @@ says how; main always runs every OS.
   item is tested: `npm run untested -- tested <id-or-prefix>` stamps the row and
   the pills stop rendering; `-- sweep` later deletes the markup. `-- list` shows
   what is still tagged and where.
+- A new user-visible feature carries its `docs/help/` paragraph, and a new
+  setting its `SEARCH_INDEX` row, in the same change. Hints, phone tips,
+  lessons and the Feature Guide are swept periodically:
+  `docs/context/onboarding_refresh.md` (surfaces, rules, last swept commit).
 - Prefer local state and existing Zustand stores over new global state.
 - Tauri command payloads use the frontend's camelCase keys.
 - Keep `services/` modules `AppHandle`-free and unit-testable.
@@ -180,6 +184,11 @@ Security / data loss:
   or global "off"); the one unfenced local agent is the root console's explicit
   Host session (`PtyOptions.host_session`, its own `agent-homes/host`). A CLI
   typed into a shell tab runs through the `agent_bin` shim, fenced.
+- Agent CLI installers, updates, removals and probes (version, usage, warm-up,
+  model list, `claude doctor`) run only through `services::install_fence`
+  (`wrap`; `wrap_probe` via `into_probe_fence`) and fail closed on Linux/macOS.
+  The install root's bin dirs are only on `paths::agent_launch_path`, never on
+  `effective_path`: no host spawn or shell tab resolves a file from that tree.
 - Agents live only in Tabtivity: every local agent tab's `$HOME` is its scope's
   `<state_dir>/agent-homes/<key>` (`services::agent_home`), never the user's.
   Logins are shared per CLI through `services::agent_auth` (credential files
@@ -190,9 +199,11 @@ Security / data loss:
   able to write it. Tabtivity registers its session hooks in those homes, not in
   the user's own CLI config.
 - `services::mobile_control`: raw project ids, paths, commands, tmux targets
-  never cross the browser API. One exception: a running shell's command line
-  crosses masked (`shell_mask`: project-relative, other paths cut to the leaf,
-  secrets hidden) — never send one past it.
+  never cross the browser API. One exception: an agent's shell command lines
+  (running ones and the session's history) and a local-model turn's tool-call
+  details (output tails, hits, errors: `mask_steps`) cross masked
+  (`shell_mask`: project-relative, other paths cut to the leaf, secrets
+  hidden) — never send one past it.
 - Terminal `kill`/`kill_all` reap the whole child subtree.
 - A project's `.gitignore`/`project.json`/`info/exclude` is opened only
   through the guarded helpers, never raw `fs::*`. A store never pairs

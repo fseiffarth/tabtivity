@@ -211,6 +211,40 @@ export function assistantOptions(): Promise<AssistantOptions> {
   return invoke<AssistantOptions>("assistant_options");
 }
 
+/** The last good `assistant_options` answer, shared by every surface that
+ *  shows them (`useAssistantOptions`) and the warm-up (`lib/assistantWarm`):
+ *  a surface that mounts again starts from it and draws at once, then reads
+ *  afresh as before. Module-level, so it lives as long as the window. */
+let cachedOptions: AssistantOptions | null = null;
+
+/** The last good `assistant_options` answer this window saw, if any. */
+export function cachedAssistantOptions(): AssistantOptions | null {
+  return cachedOptions;
+}
+
+/** Keep `next` as the last good answer. */
+export function rememberAssistantOptions(next: AssistantOptions): void {
+  cachedOptions = next;
+}
+
+/** Tests: forget the cached answer between cases. */
+export function _resetAssistantOptionsCacheForTest(): void {
+  cachedOptions = null;
+}
+
+/** What stands between a CLI and a first chat, for the cards the view shows. */
+export type CliBlock = "notInstalled" | "signIn" | "ollamaDown" | "noModel" | null;
+
+export function cliBlock(cli: AssistantCliOption, options: AssistantOptions): CliBlock {
+  if (!cli.installed) return "notInstalled";
+  if (cli.local) {
+    if (!options.ollamaReachable) return "ollamaDown";
+    if (options.localModels.length === 0) return "noModel";
+    return null;
+  }
+  return cli.signedIn === false ? "signIn" : null;
+}
+
 /** `model` is required for a local CLI. */
 export function assistantNewChat(cli: string, model?: string | null): Promise<AssistantNewChat> {
   return invoke<AssistantNewChat>("assistant_new_chat", { cli, model: model ?? null });

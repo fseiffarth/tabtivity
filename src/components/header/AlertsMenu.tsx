@@ -81,6 +81,27 @@ const alertDeltaKey = (d: DueDelta): TranslationKey => {
   return d.unit === "h" ? "filesAlerts.inHours" : "filesAlerts.inMinutes";
 };
 
+/**
+ * Raise the surface an alert row stands for: the mail at its message, the
+ * calendar overlay, the to-do board at its card. The caller checks that the
+ * surface is switched on first (`AlertsMenu`'s `canOpen`). Shared with the
+ * Lantern Quay's alert cards (`components/lantern/LanternQuay`).
+ */
+export async function openAlertTarget(item: AlertItem): Promise<void> {
+  if (item.kind === "mail") {
+    const mail = useMailStore.getState();
+    await mail.openPriority(item.source.mailPriority ?? "urgent").catch(() => {});
+    mail.openInbox();
+    if (item.source.mailId) mail.openMessage(item.source.mailId);
+    return;
+  }
+  if (item.kind === "event") {
+    useCalendarStore.getState().openOverlay();
+    return;
+  }
+  if (item.source.taskId) useTodoStore.getState().openCard(item.source.taskId);
+}
+
 export function AlertsMenu({ feed, onNavigate, bare = false }: AlertsMenuProps) {
   const t = useT();
   const { enabled, items, loading, error, refresh, mutedItems, mute, unmute, unmuteAll } = feed;
@@ -164,18 +185,7 @@ export function AlertsMenu({ feed, onNavigate, bare = false }: AlertsMenuProps) 
   const openItem = async (item: AlertItem) => {
     if (!canOpen(item.kind)) return;
     onNavigate();
-    if (item.kind === "mail") {
-      const mail = useMailStore.getState();
-      await mail.openPriority(item.source.mailPriority ?? "urgent").catch(() => {});
-      mail.openInbox();
-      if (item.source.mailId) mail.openMessage(item.source.mailId);
-      return;
-    }
-    if (item.kind === "event") {
-      useCalendarStore.getState().openOverlay();
-      return;
-    }
-    if (item.source.taskId) useTodoStore.getState().openCard(item.source.taskId);
+    await openAlertTarget(item);
   };
 
   const openLabel = (kind: AlertKind): string =>

@@ -99,6 +99,11 @@ explained by byte-sync's own prior push — nothing has touched it since — so 
 disposable regardless of differing from the incoming commit; a genuine post-push
 edit on that peer changes the stat and is never treated as safe. Cleared paths have
 their manifest base dropped (`forget_synced_paths`) since lockstep now owns them.
+(Since #28p D10 the proof is by content: the copy must already be a git object on
+that side. A v1 never committed anywhere fails it.) For that case the refused ff
+records `GitPeerState::untracked_block`, and **Back up and replace**
+(`replace_untracked`) moves the named files into a `git stash` on that side, files
+the move in `local_loss` with its `git show <stash>^3:<path>` hint, and retries.
 
 **#5/#7 — tracked-file sync model change was undocumented.** Enabling lockstep
 silently converts tracked files from *continuous byte mirror* to *commit-gated*:

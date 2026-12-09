@@ -473,8 +473,8 @@ describe("How to start intro wizard", () => {
     backend({
       ollama_is_installed: () => false,
       ollama_install_strategy: () => ({ os: "linux", command: "curl -fsSL https://ollama.com/install.sh | sh", auto: true, download_url: "" }),
-      vibe_is_installed: () => false,
-      vibe_install_strategy: () => ({ os: "linux", command: "curl vibe | bash" }),
+      list_agents: () => [],
+      list_local_drivers: () => [],
       machine_load_snapshot: () => ({ mem_total_bytes: 16 * GB }),
       gpu_memory_snapshot: () => [],
       ollama_status: () => "stopped",
@@ -494,13 +494,15 @@ describe("How to start intro wizard", () => {
     backend({
       ollama_is_installed: () => true,
       ollama_install_strategy: () => ({ os: "linux", command: "x", auto: true, download_url: "" }),
-      vibe_is_installed: () => true,
-      vibe_install_strategy: () => ({ os: "linux", command: "x" }),
+      list_agents: () => [
+        { id: "opencode", installed: true, shell_kind: "bash" },
+        { id: "vibe", installed: true, shell_kind: "bash" },
+      ],
       machine_load_snapshot: () => ({ mem_total_bytes: 8 * GB }),
       gpu_memory_snapshot: () => [],
       ollama_status: () => "idle",
       list_ollama_models_detailed: () => models,
-      list_local_drivers: () => [],
+      list_local_drivers: () => [{ id: "opencode", label: "OpenCode", available: true, needs_tools_unsupported: false, heavy_harness: false }],
       ensure_ollama_running: () => undefined,
       load_ollama_model: () => {
         models = [{ name: "qwen2.5-coder:3b", running: true, size_vram: 2 * GB }];
@@ -519,7 +521,8 @@ describe("How to start intro wizard", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Use qwen2.5-coder:3b for Local Model tabs" }));
     expect(updateSettings).toHaveBeenCalledWith({ ollama_model: "qwen2.5-coder:3b" });
-    expect(screen.getByText("Runners available: Mistral (Vibe)")).toBeTruthy();
+    // The runners are the installed rows of the local-model CLIs list.
+    expect(await screen.findByText("Runners available: OpenCode, Mistral Vibe")).toBeTruthy();
   });
 
   it(`Ask ${BRAND.display}: status from root_mcp_status, a plain sentence on an older backend, and search`, async () => {

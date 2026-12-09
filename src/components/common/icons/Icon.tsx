@@ -618,6 +618,16 @@ export function PhoneIcon(p: IconProps) {
   );
 }
 
+/** A monitor on its stand — the desktop, as against a paired phone. */
+export function DesktopIcon(p: IconProps) {
+  return (
+    <Frame {...p}>
+      <rect x="3" y="4" width="18" height="12" rx="1.5" />
+      <path d="M9 20h6M12 16v4" />
+    </Frame>
+  );
+}
+
 /** A house — this machine, the local mirror. */
 export function HomeIcon(p: IconProps) {
   return (
@@ -632,6 +642,16 @@ export function CheckIcon(p: IconProps) {
   return (
     <Frame {...p}>
       <path d="M5 12.5l4.5 4.5L19 7" />
+    </Frame>
+  );
+}
+
+/** Two stacked sheets — copy to the clipboard. */
+export function CopyIcon(p: IconProps) {
+  return (
+    <Frame {...p}>
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M5 15V6a2 2 0 0 1 2-2h8" />
     </Frame>
   );
 }

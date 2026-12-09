@@ -72,19 +72,23 @@ export function ProjectFilesTab({
   injectedProject,
 }: Props) {
   const t = useT();
-  const projects = useProjectsStore((s) => s.projects);
   // Prefer the store (authoritative in the main window); fall back to the streamed
   // project a detached popout injects, which is inert to the projects store. In a
   // BOX scope (`box:<id>`) a "Files — ⟨member⟩" tab carries the member's root as
   // its cwd, so the member is resolved by that root — the tab then gets the
   // member's full identity (git bar, remote switch) inside the box scope.
-  const project =
-    projects.find((p) => p.id === scope) ??
-    (scope.startsWith(BOX_SCOPE_PREFIX)
-      ? projects.find((p) => resolveProjectDirectory(p) === cwd)
-      : null) ??
-    injectedProject ??
-    null;
+  // Selected as the ENTRY, not the list: the list is replaced on every project
+  // switch, and every mounted Files tab — hidden ones included — re-rendered
+  // its whole file view for it. An entry keeps its identity until it changes.
+  const storeProject = useProjectsStore(
+    (s) =>
+      s.projects.find((p) => p.id === scope) ??
+      (scope.startsWith(BOX_SCOPE_PREFIX)
+        ? s.projects.find((p) => resolveProjectDirectory(p) === cwd)
+        : undefined) ??
+      null,
+  );
+  const project = storeProject ?? injectedProject ?? null;
   const projectDir = project ? resolveProjectDirectory(project) : cwd;
 
   // The browsed folder is meaningless without the root it is relative to, so it

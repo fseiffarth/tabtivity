@@ -20,6 +20,7 @@ import {
 } from "../../lib/agents/scheduledAgentInput";
 import { confirmFreshSubmit, freshStart } from "../../lib/agents/freshSubmit";
 import { forgetPhoneHold, onPhoneHoldDue, phoneHoldDue } from "../../lib/agents/phoneHolds";
+import { draftTyped } from "../../lib/agents/promptCount";
 import { agentDeliveryReady, agentDeliveryTurn, asksOnlyAsync, lastPtyOutputAt, noteScheduleProposal, useActivityStore } from "../../stores/activity";
 import { recordScheduledDelivery, sendCollectedPrompt, useAgentPromptsStore } from "../../stores/agents/agentPrompts";
 import { persistScopeLayout, useAgentSchedulesStore } from "../../stores/agents/agentSchedules";
@@ -275,10 +276,12 @@ async function retireCollected(projectId: string, schedule: { id: string; messag
   if (prompt) await store.remove(projectId, prompt.id).catch(() => {});
 }
 
-/** The tab may take a scheduled prompt now: the pane is up and settled, and
- * the agent has stably finished its turn and is not asking anything. */
+/** The tab may take a scheduled prompt now: the pane is up and settled, the
+ * agent has stably finished its turn and is not asking anything, and nothing
+ * the user typed waits unsent in its input box — a delivery starts with the
+ * line reset, which would wipe it (`draftTyped`). */
 function idleForDelivery(input: ScheduledAgentInput): boolean {
-  if (!input.ready() || !agentDeliveryReady(input.ptyId, COMPLETION_STABLE_MS)) return false;
+  if (!input.ready() || !agentDeliveryReady(input.ptyId, COMPLETION_STABLE_MS) || draftTyped(input.ptyId)) return false;
   const activity = useActivityStore.getState();
   // `?? 0`, not `?? Date.now()`: a PTY that has produced no output this
   // session has nothing to settle after, and reading "no output" as "output
@@ -304,7 +307,7 @@ function confirmScheduledSubmit(scheduleTargetId: string, input: ScheduledAgentI
  * line would answer. Codex's async one waits in its queue, off the pane, until
  * its picker is opened. */
 function queueableWhileBusy(input: ScheduledAgentInput): boolean {
-  if (!(input.started ?? input.ready)()) return false;
+  if (!(input.started ?? input.ready)() || draftTyped(input.ptyId)) return false;
   if (useActivityStore.getState().attentionByTab[input.ptyId] !== "decision") return true;
   if (!asksOnlyAsync(input.ptyId)) return false;
   const term = terminalFor(input.ptyId);
@@ -521,7 +524,7 @@ export function AgentScheduleHost() {
               // Claiming crosses IPC. Recheck before the first keystroke in
               // case the human or another input path started a turn meanwhile.
               if (!input.ready() || scheduledAgentInput(binding.scheduleTargetId) !== input
-                  || !agentDeliveryReady(input.ptyId, COMPLETION_STABLE_MS)
+                  || !agentDeliveryReady(input.ptyId, COMPLETION_STABLE_MS) || draftTyped(input.ptyId)
                   || useActivityStore.getState().busyByTab[input.ptyId]
                   || useActivityStore.getState().attentionByTab[input.ptyId] === "decision") throw new Error("agent readiness changed");
               const fresh = freshStart(input.agent, input.ptyId);

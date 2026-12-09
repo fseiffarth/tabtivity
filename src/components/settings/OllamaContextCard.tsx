@@ -54,15 +54,25 @@ export function OllamaContextCard({
 
   const fmt = (n: number) => n.toLocaleString();
   const overridden = !!plan?.env || !!plan?.systemd;
-  const options = [
-    {
-      value: "",
-      label: plan?.auto ? t("ollama.contextAuto", { size: fmt(plan.auto) }) : t("ollama.contextAutoDefault"),
-    },
-    ...SIZES.map((n) => ({ value: String(n), label: t("ollama.contextTokens", { size: fmt(n) }) })),
-  ];
+  // When something else decides the size, the disabled dropdown names who, not
+  // the automatic size a server the app starts would get: that size is not in
+  // force, and beside the loaded size it reads as a contradiction.
+  const options = overridden
+    ? [
+        {
+          value: "",
+          label: plan?.env ? t("ollama.contextByEnv", { value: plan.env }) : t("ollama.contextByService"),
+        },
+      ]
+    : [
+        {
+          value: "",
+          label: plan?.auto ? t("ollama.contextAuto", { size: fmt(plan.auto) }) : t("ollama.contextAutoDefault"),
+        },
+        ...SIZES.map((n) => ({ value: String(n), label: t("ollama.contextTokens", { size: fmt(n) }) })),
+      ];
   // A value set by hand in settings.json that is not a preset still shows.
-  if (setting != null && !SIZES.includes(setting)) {
+  if (!overridden && setting != null && !SIZES.includes(setting)) {
     options.push({ value: String(setting), label: t("ollama.contextTokens", { size: fmt(setting) }) });
   }
 
@@ -79,7 +89,7 @@ export function OllamaContextCard({
       </div>
       <div className="ollama-path-row">
         <Dropdown
-          value={setting == null ? "" : String(setting)}
+          value={overridden || setting == null ? "" : String(setting)}
           options={options}
           disabled={overridden}
           ariaLabel={t("ollama.contextLabel")}

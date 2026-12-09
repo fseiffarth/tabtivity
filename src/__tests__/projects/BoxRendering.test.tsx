@@ -683,6 +683,96 @@ describe("box chip rendering (slice model)", () => {
     expect(document.querySelector(".box-chip-menu")).toBeNull();
   });
 
+  it("inside a box an All projects pill leads the row and leaves the box", async () => {
+    useBoxesStore.setState({ boxes: [box("boxA", ["p1"])], openBox: vi.fn(openBoxScope) });
+    useProjectsStore.setState({
+      projects: [proj("p1", 10), proj("p2", 20)],
+      activeId: null,
+      loaded: true,
+    });
+
+    const container = await renderSwitcher();
+    expect(container.querySelector(".box-all-pill")).toBeNull();
+    await act(async () => {
+      fireEvent.click(boxPill(container)!.querySelector(".box-chip-main") as HTMLElement);
+    });
+    const allPill = container.querySelector(".box-pill-row > .box-all-pill");
+    expect(allPill).toBeTruthy();
+    expect(container.querySelector(".box-pill-row")!.firstElementChild).toBe(allPill);
+
+    await act(async () => {
+      fireEvent.click(allPill!.querySelector(".box-chip-main") as HTMLElement);
+    });
+
+    expect(useBoxSliceStore.getState().sliceBoxId).toBeNull();
+    expect(container.querySelector(".box-all-pill")).toBeNull();
+  });
+
+  it("clicking the box pill from outside lands on the member last open in it", async () => {
+    const openBox = vi.fn(openBoxScope);
+    const setActive = vi.fn(async (id: string | null) => {
+      useTabsStore.setState({ scope: id ?? "root" });
+    });
+    useBoxesStore.setState({ boxes: [box("boxA", ["p1", "p2"])], openBox });
+    useProjectsStore.setState({
+      projects: [proj("p1", 10), proj("p2", 20), proj("p3", 30)],
+      activeId: null,
+      loaded: true,
+      setActive,
+    });
+
+    const container = await renderSwitcher();
+    const menu = await openChipMenu(container);
+    await act(async () => {
+      fireEvent.click(menuRow(menu, "boxA"));
+    });
+    await act(async () => {
+      useTabsStore.setState({ scope: "p2" });
+    });
+    await act(async () => {
+      fireEvent.click(container.querySelector(".box-all-pill .box-chip-main") as HTMLElement);
+    });
+    await act(async () => {
+      useTabsStore.setState({ scope: "p3" });
+    });
+    openBox.mockClear();
+    setActive.mockClear();
+
+    await act(async () => {
+      fireEvent.click(boxPill(container)!.querySelector(".box-chip-main") as HTMLElement);
+    });
+
+    expect(useBoxSliceStore.getState().sliceBoxId).toBe("boxA");
+    expect(setActive).toHaveBeenCalledWith("p2");
+    expect(openBox).not.toHaveBeenCalled();
+  });
+
+  it("a second click on the lit box pill goes back to All projects", async () => {
+    const openBox = vi.fn(openBoxScope);
+    useBoxesStore.setState({ boxes: [box("boxA", ["p1"])], openBox });
+    useProjectsStore.setState({
+      projects: [proj("p1", 10), proj("p2", 20)],
+      activeId: null,
+      loaded: true,
+    });
+
+    const container = await renderSwitcher();
+    const menu = await openChipMenu(container);
+    await act(async () => {
+      fireEvent.click(menuRow(menu, "boxA"));
+    });
+    expect(boxPill(container)!.className).toContain("active");
+    openBox.mockClear();
+
+    await act(async () => {
+      fireEvent.click(boxPill(container)!.querySelector(".box-chip-main") as HTMLElement);
+    });
+
+    expect(openBox).not.toHaveBeenCalled();
+    expect(useBoxSliceStore.getState().sliceBoxId).toBeNull();
+    expect(container.querySelector(".box-scope-pill.is-selected")).toBeNull();
+  });
+
   it("the box pill carries the box's own menu and drop target", async () => {
     useBoxesStore.setState({ boxes: [box("boxA", ["p1"])], openBox: vi.fn(openBoxScope) });
     useProjectsStore.setState({

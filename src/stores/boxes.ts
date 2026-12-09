@@ -4,7 +4,8 @@ import { create } from "zustand";
 import type { ProjectBox } from "../types";
 import { resolveProjectDirectory } from "../types";
 import { restoreProjectScope, useProjectsStore } from "./projects";
-import { cmdToKind, hydrateScopeFromDisk, ROOT_SCOPE, useTabsStore } from "./tabs";
+import { cmdToKind, effectiveTabLocation, hydrateScopeFromDisk, isPtyTabKind, ROOT_SCOPE, useTabsStore } from "./tabs";
+import { useStopProjectStore } from "./stopProjectPrompt";
 import { BOX_SCOPE_PREFIX } from "../lib/terminal/ptyId";
 import { isBoxColor } from "../lib/theme/boxColor";
 import { isPathWithin } from "../lib/paths";
@@ -12,7 +13,7 @@ import { isLocalModelsOnly } from "../lib/projects/localModelsOnly";
 import { isHostPinned } from "../lib/projectTabHost";
 import { localMirrorRootFor } from "../lib/remote/fileSide";
 import type { CwdMove } from "./tabs/types";
-import type { useT } from "../lib/i18n";
+import { translateNow, type useT } from "../lib/i18n";
 
 // Re-exported, not redeclared: the PTY-id parser needs the same constant and
 // cannot import this module (it would be a cycle through stores/tabs), so the
@@ -589,16 +590,7 @@ export const useBoxesStore = create<BoxesStore>((set, get) => ({
     // `restoreProjectScope` is idempotent (existing scope key and in-flight
     // claims both no-op), sequential and fire-and-forget: nothing about
     // entering the box waits on a member's pty_spawns.
-    {
-      const closed = useProjectsStore
-        .getState()
-        .projects.filter((p) => p.status === "inactive" && box.member_ids.includes(p.id));
-      if (closed.length > 0) {
-        void (async () => {
-          for (const p of closed) await restoreProjectScope(p).catch(() => {});
-        })();
-      }
-    }
+    reopenClosedMembers(box);
     // Flush the OUTGOING scope's layout before the switch: entering a box
     // cancels CenterPanel's 300 ms persist debounce (its cleanup clears the
     // timer and re-schedules for the box scope), so a tab opened/closed/moved
@@ -644,6 +636,97 @@ export const useBoxesStore = create<BoxesStore>((set, get) => ({
     useTabsStore.getState().setScope(boxScopeId(boxId));
   },
 }));
+
+/**
+ * The loaded `box:<id>` scopes of boxes holding `projectId` with a tab working
+ * inside `dir` (the project's folder): what a move of that folder must close
+ * first, since those tabs and their agents hold the old path.
+ */
+export function boxScopesWorkingIn(projectId: string, dir: string): { scope: string; name: string }[] {
+  const { tabsByScope } = useTabsStore.getState();
+  return useBoxesStore
+    .getState()
+    .boxes.filter((box) => box.member_ids.includes(projectId))
+    .map((box) => ({ scope: boxScopeId(box.id), name: box.name }))
+    .filter(({ scope }) => (tabsByScope[scope] ?? []).some((tab) => isPathWithin(tab.cwd, dir)));
+}
+
+/**
+ * Close the box scopes {@link boxScopesWorkingIn} names before `dir` moves, as
+ * closing a project does: the stop prompt lists each box's tabs, then the
+ * layout is saved (the backend re-points it), its local sessions and PTYs end
+ * and the scope unloads. Returns the scopes closed; a declined prompt throws
+ * after the boxes already closed are reopened. Reopen with
+ * {@link reopenBoxScopes}.
+ */
+export async function closeBoxScopesWorkingIn(projectId: string, dir: string): Promise<string[]> {
+  const closed: string[] = [];
+  for (const { scope, name } of boxScopesWorkingIn(projectId, dir)) {
+    const tabsStore = useTabsStore.getState();
+    const tabs = tabsStore.tabsByScope[scope] ?? [];
+    const ptyTabs = tabs.filter((tab) => isPtyTabKind(tab.kind));
+    // The sessions the box's own tabs minted (deleteBox's rule): never one
+    // they only attached to.
+    const sessions = tabs
+      .filter((tab) => tab.tmuxSession && !tab.tmuxAttach)
+      .map((tab) => tab.tmuxSession as string);
+    if (ptyTabs.length > 0 || sessions.length > 0) {
+      const ok = await useStopProjectStore.getState().request(
+        name,
+        ptyTabs.map((tab) => ({
+          key: tab.key,
+          label: tab.label,
+          kind: tab.kind,
+          location: effectiveTabLocation(tab, { hostPinned: false }),
+        })),
+        sessions.length,
+        0,
+      );
+      if (!ok) {
+        await reopenBoxScopes(closed, null);
+        throw new Error(translateNow("pill.folderMoveBoxStillOpen", { box: name }));
+      }
+    }
+    // The saved layout must hold these tabs: it is what reopens them.
+    await tabsStore.persistScopeStrict(scope, "");
+    await Promise.allSettled(sessions.map((session) => invoke<void>("local_tmux_kill", { session })));
+    await invoke<string[]>("pty_kill_scope", { scope }).catch(() => {});
+    await tabsStore.unloadScope(scope);
+    closed.push(scope);
+  }
+  return closed;
+}
+
+/**
+ * Bring back box scopes {@link closeBoxScopesWorkingIn} closed: `current`, if
+ * it is one of them, is entered again (`openBox`); the rest restore their saved
+ * tabs in the background. Best effort.
+ */
+export async function reopenBoxScopes(scopes: string[], current: string | null): Promise<void> {
+  for (const scope of scopes) {
+    if (scope === current) {
+      await useBoxesStore.getState().openBox(scope.slice(BOX_SCOPE_PREFIX.length)).catch(() => {});
+    } else {
+      await hydrateBoxScopeFromDisk(scope).catch(() => false);
+    }
+  }
+}
+
+/**
+ * Restore the tabs of a box's members that are closed in the general strip,
+ * box-locally (their persisted status stays closed): what entering a box does
+ * for them, by its own tab (`openBox`) or straight onto a member
+ * (`boxSlice.enterBox`). Fire-and-forget; `restoreProjectScope` is idempotent.
+ */
+export function reopenClosedMembers(box: ProjectBox): void {
+  const closed = useProjectsStore
+    .getState()
+    .projects.filter((p) => p.status === "inactive" && box.member_ids.includes(p.id));
+  if (closed.length === 0) return;
+  void (async () => {
+    for (const p of closed) await restoreProjectScope(p).catch(() => {});
+  })();
+}
 
 /**
  * Build the search-result rows for the switcher: inactive projects matching the

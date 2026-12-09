@@ -11,7 +11,7 @@
  */
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { keysSent, stubTerminalSideChannels } from "../helpers/mobileTerminalHost";
+import { keysSent, keysSentThrough, stubTerminalSideChannels } from "../helpers/mobileTerminalHost";
 
 const terminalState = vi.hoisted(() => ({ lines: [] as string[] }));
 
@@ -238,7 +238,7 @@ describe(`${BRAND.display} Mobile — a multi-step /model picker`, () => {
     // A status line too narrow to name the model: the chip says the last one
     // the tab answered with, not "Model".
     fireEvent.click(screen.getByRole("button", { name: "Fable 5.1" }));
-    expect((await keysSent(() => FakeWebSocket.sent, 2, 400)).slice(-2)).toEqual(["/model", "\r"]);
+    expect((await keysSentThrough(() => FakeWebSocket.sent, "\r", 400)).slice(-2)).toEqual(["/model", "\r"]);
     FakeWebSocket.sent = [];
     await paint(claudeWindow([`     ${DEFAULT}`, `     ${OPUS}`, `   ❯ ${FABLE}`], 2));
     // The highlight is walked to the last hidden row in one run — arrows only.

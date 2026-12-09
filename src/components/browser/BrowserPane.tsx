@@ -6,6 +6,7 @@ import { useSettingsStore } from "../../stores/settings";
 import { useTabsStore, type TabEntry } from "../../stores/tabs";
 import { UntestedTag } from "../common/UntestedTag";
 import { ContextMenuPortal } from "../common/ContextMenuPortal";
+import { FloatingBanners } from "../common/FloatingBanners";
 import { BrowserAddressBar } from "./BrowserAddressBar";
 import { BrowserBlockedNotice } from "./BrowserBlockedNotice";
 import { BrowserReaderView } from "./BrowserReaderView";
@@ -223,8 +224,11 @@ export function BrowserPane({ tab, visible }: BrowserPaneProps) {
           `fetch-failed: …`) and its live-window refusals are bare reason tokens
           (`scheme:file`). `errorPhrase` is what keeps either from reaching the
           user as an identifier. */}
+      {/* Every strip floats over the page's top edge: a refused live window or
+          a finished download must not move the page being read. */}
+      <FloatingBanners>
       {liveError && (
-        <div className="browser-error-strip">
+        <div key="liveError" className="browser-error-strip">
           <span>{t(errorPhrase(liveError).key, errorPhrase(liveError).vars)}</span>
           <button type="button" className="browser-btn" onClick={() => setLiveError(null)}>
             {t("browser.dismiss")}
@@ -232,7 +236,7 @@ export function BrowserPane({ tab, visible }: BrowserPaneProps) {
         </div>
       )}
       {state.error && (
-        <div className="browser-error-strip">
+        <div key="error" className="browser-error-strip">
           <span>{t(errorPhrase(state.error).key, errorPhrase(state.error).vars)}</span>
           <button
             type="button"
@@ -247,7 +251,7 @@ export function BrowserPane({ tab, visible }: BrowserPaneProps) {
           a strip naming the window rather than a page state that would replace
           whatever this tab is showing. */}
       {Object.entries(liveBlocked).map(([label, blk]) => (
-        <div key={label} className="browser-error-strip">
+        <div key={`blocked:${label}`} className="browser-error-strip">
           <span>{t("browser.liveBlocked", { url: blk.display_url })}</span>
           <span className="browser-live-reason">
             {t(errorPhrase(blk.reason).key, errorPhrase(blk.reason).vars)}
@@ -262,7 +266,7 @@ export function BrowserPane({ tab, visible }: BrowserPaneProps) {
         </div>
       ))}
       {downloadNote != null && (
-        <div className="browser-note-strip">
+        <div key="download" className="browser-note-strip">
           <span>{t("browser.downloadSaved", { name: downloadNote })}</span>
           <button
             type="button"
@@ -273,6 +277,7 @@ export function BrowserPane({ tab, visible }: BrowserPaneProps) {
           </button>
         </div>
       )}
+      </FloatingBanners>
       {!liveAvailable && capabilities?.platform_note && (
         /* Not an alarm and not a disabled button: a plain sentence saying why
            live pages are not offered on this build, in place of the control. */

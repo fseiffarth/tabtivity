@@ -6,7 +6,7 @@ const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})), emit: vi.fn(() => Promise.resolve()) }));
 vi.mock("../../lib/shortcuts/steeringAgent", () => ({ sendSteeringPrompt: vi.fn(() => Promise.resolve()), clearAgentTab: vi.fn(() => Promise.resolve(true)) }));
-vi.mock("../../lib/terminal/terminalInput", () => ({ writePtyInput: () => Promise.resolve() }));
+vi.mock("../../lib/terminal/terminalInput", async () => (await import("../helpers/terminalInputMock")).withAppInput({ writePtyInput: () => Promise.resolve() }));
 vi.mock("../../components/embed/FileViewerPane", () => ({ FileViewerPane: ({ path }: { path: string }) => <div data-testid="file-viewer">{path}</div> }));
 
 import { TerminalPromptStrip } from "../../components/terminal/TerminalPromptStrip";
@@ -96,6 +96,41 @@ describe("the chat in the side panel under Diffs and Data", () => {
     expect(stream()).toBe(chat);
     expect(useReaderSideChatStore.getState().claims).toEqual([]);
     expect(panel().querySelector(".reader-side-chat")).toBeNull();
+  });
+
+  it("moves the composer under the chat in the panel on Data, its draft kept, and back on ‹ Chat", async () => {
+    settings({ reader_side_chat: true });
+    render(<Pane host={host} start="files" />);
+    await waitFor(() => expect(panel().textContent).toContain("fix the parser"));
+    const box = document.querySelector<HTMLTextAreaElement>(".terminal-reader-composer textarea")!;
+    await waitFor(() => expect(panel().contains(box)).toBe(true));
+    expect(host.contains(box)).toBe(false);
+    // Under the chat, Chat's whole box: never the resting line.
+    expect(stream().compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(host.querySelector(".terminal-reader")!.classList.contains("dock-open")).toBe(false);
+    expect(box.rows).toBe(3);
+    fireEvent.change(box, { target: { value: "and the lexer" } });
+    fireEvent.click(within(panel()).getByRole("button", { name: /Chat/ }));
+    await waitFor(() => expect(host.contains(box)).toBe(true));
+    expect(document.querySelector<HTMLTextAreaElement>(".terminal-reader-composer textarea")).toBe(box);
+    expect(box.value).toBe("and the lexer");
+  });
+
+  it("moves the composer under the chat in the panel on Terminal too, without taking the keyboard", async () => {
+    settings({ reader_side_chat: true });
+    render(<Pane host={host} start="terminal" />);
+    await waitFor(() => expect(panel().textContent).toContain("fix the parser"));
+    const box = document.querySelector<HTMLTextAreaElement>(".terminal-reader-composer textarea")!;
+    await waitFor(() => expect(panel().contains(box)).toBe(true));
+    expect(host.contains(box)).toBe(false);
+    expect(stream().compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(box.rows).toBe(3);
+    // The xterm keeps the keyboard until the user picks the box.
+    expect(document.activeElement).not.toBe(box);
+    fireEvent.change(box, { target: { value: "and the lexer" } });
+    fireEvent.click(within(panel()).getByRole("button", { name: /Chat/ }));
+    await waitFor(() => expect(host.contains(box)).toBe(true));
+    expect(box.value).toBe("and the lexer");
   });
 
   it("keeps the chat in the tab with the switch off, and the top bar's switch turns it on", async () => {

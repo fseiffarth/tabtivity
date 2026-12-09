@@ -33,6 +33,19 @@ export function unfencedPlatformRefusal(e: unknown): boolean {
   return text.includes(FENCE_PLATFORM_UNACCEPTED);
 }
 
+/** The marker an install, update or removal's refusal starts with when the
+ *  install sandbox cannot start (Linux/macOS: no bubblewrap / `sandbox-exec`).
+ *  Mirrors `install_fence::INSTALL_FENCE_UNAVAILABLE`. */
+export const INSTALL_FENCE_UNAVAILABLE = envName("INSTALL_FENCE_UNAVAILABLE");
+
+/** The reason behind an install error that is the sandbox's refusal (the text
+ *  after the marker), else `null`: an ordinary failure is shown as it is. */
+export function installFenceRefusal(error: unknown): string | null {
+  const text = error instanceof Error ? error.message : String(error ?? "");
+  const at = text.indexOf(INSTALL_FENCE_UNAVAILABLE);
+  return at < 0 ? null : text.slice(at + INSTALL_FENCE_UNAVAILABLE.length).trim();
+}
+
 export const AGENT_FENCE_DEFAULT_PATHS = [
   "~/.local/bin",
   "~/.local/share/claude",

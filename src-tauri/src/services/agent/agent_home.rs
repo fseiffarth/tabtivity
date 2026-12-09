@@ -360,7 +360,8 @@ fn prepare_assistant_home_in(state_dir: &Path, local: bool, chat_dir: &Path) -> 
 /// Claude's onboarding flag, so a print-mode run does not stop at a dialog.
 /// What it never gets: the `agent_global` layer, Tabtivity's session hooks,
 /// the Copilot token setting, any seeded history. It is never mounted into a
-/// fence (a fence mounts its own scope's home only). The login keeper sweeps
+/// tab's fence (a fence mounts its own scope's home only), only into the probe
+/// fence of its own runs (`install_fence::wrap_probe`). The login keeper sweeps
 /// it with every other home, so a token rotation a probe run caused is adopted
 /// and the stored login does not go stale.
 pub fn prepare_probe_home(cwd: &Path) -> io::Result<PreparedHome> {
@@ -949,6 +950,151 @@ fn with_codex_trust(text: &str, dirs: &[String]) -> Option<String> {
         projects.get_mut(dir)?.as_table_like_mut()?.insert("trust_level", value("trusted"));
     }
     Some(doc.to_string())
+}
+
+/// The folder of a home's `.codex` that holds the catalogs of Codex tabs on a
+/// local runtime other than Ollama.
+const CODEX_RUNTIME_CATALOGS: &str = "runtime-catalogs";
+
+/// Where, relative to a home, the catalog of a Codex tab on `model` served by
+/// the runtime `runtime_id` lives: `.codex/runtime-catalogs/<id>.<model>.json`,
+/// keyed by runtime as well as model (the window differs per runtime), one
+/// file per pair ([`crate::services::local_runtime::launch::vibe_home_leaf`]'s
+/// leaf, never nested). Built per component, so it joins on every OS.
+pub fn codex_runtime_catalog_rel(runtime_id: &str, model: &str) -> PathBuf {
+    let leaf = format!("{}.json", crate::services::local_runtime::launch::vibe_home_leaf(runtime_id, model));
+    Path::new(".codex").join(CODEX_RUNTIME_CATALOGS).join(leaf)
+}
+
+/// Place a Codex tab's runtime wiring in its local-model `home`, after the
+/// home was prepared (so after the `agent_global` merge and the hook
+/// registration, and under the same lock): the `[model_providers.<id>]` block
+/// in `.codex/config.toml` ([`with_codex_runtime_provider`]) and the model
+/// catalog. A `[model_providers.rt-…]` block of a runtime `saved` no longer
+/// finds is dropped. A config that is not TOML is moved aside and started over
+/// with the block and Tabtivity's hooks. Returns the catalog's path relative to
+/// the home ([`codex_runtime_catalog_rel`]).
+pub fn place_codex_runtime(
+    home: &Path,
+    codex: &crate::services::local_runtime::launch::CodexRuntime,
+    saved: &dyn Fn(&str) -> bool,
+) -> io::Result<PathBuf> {
+    place_codex_runtime_in(&storage::state_dir(), home, codex, saved)
+}
+
+fn place_codex_runtime_in(
+    state_dir: &Path,
+    home: &Path,
+    codex: &crate::services::local_runtime::launch::CodexRuntime,
+    saved: &dyn Fn(&str) -> bool,
+) -> io::Result<PathBuf> {
+    let refused = || io::Error::other("the runtime's provider could not be written into Codex's config");
+    if !crate::services::local_runtime::id_ok(&codex.provider_id) || !crate::services::local_drivers::model_name_ok(&codex.model) {
+        return Err(refused());
+    }
+    let _one_at_a_time = home_lock(state_dir, home)?;
+    let not_plain = |rel: &str| io::Error::other(format!("{rel} in {} is not a plain path", home.display()));
+    let config = HomeFile::open(home, ".codex/config.toml").ok_or_else(|| not_plain(".codex/config.toml"))?;
+    // Both files are agent-writable: read no more than the cap, so a file an
+    // agent grew is never pulled into memory whole. A config over it is
+    // treated as one that is not TOML (moved aside, started over); a catalog
+    // over it is just rewritten.
+    let text = match config.read_capped(CODEX_RUNTIME_READ_CAP) {
+        Some(bytes) => Some(Some(String::from_utf8_lossy(&bytes).into_owned())),
+        None if config.metadata().is_some_and(|m| m.is_file && m.len > CODEX_RUNTIME_READ_CAP) => Some(None),
+        None if config.exists() => return Err(io::Error::other("Codex's config.toml cannot be read")),
+        None => None,
+    };
+    let block = |t: &str| with_codex_runtime_provider(t, &codex.provider_id, &codex.name, &codex.base_url, saved);
+    match text.as_ref().map(|t| t.as_deref().and_then(block)) {
+        Some(Some(out)) => {
+            if text.as_ref().and_then(Option::as_deref) != Some(out.as_str()) {
+                config.write(out.as_bytes())?;
+            }
+        }
+        // Not TOML, over the cap, or a shape the block cannot be read back
+        // from: start over, as the assistant's trust does, and put the hooks back.
+        Some(None) => {
+            config.rename_aside(".unreadable")?;
+            config.write(block("").ok_or_else(refused)?.as_bytes())?;
+            crate::services::agent_session::register_hooks_in_home(home);
+        }
+        None => config.write(block("").ok_or_else(refused)?.as_bytes())?,
+    }
+    let rel = codex_runtime_catalog_rel(&codex.provider_id, &codex.model);
+    let rel_str = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
+    let catalog = HomeFile::open(home, &rel_str).ok_or_else(|| not_plain(&rel_str))?;
+    if catalog.read_capped(CODEX_RUNTIME_READ_CAP).as_deref() != Some(codex.catalog.as_bytes()) {
+        catalog.write(codex.catalog.as_bytes())?;
+    }
+    Ok(rel)
+}
+
+/// The most of a Codex tab's runtime config or catalog read back before it is
+/// rewritten ([`place_codex_runtime`]), as the home's other agent-writable
+/// files are read.
+const CODEX_RUNTIME_READ_CAP: u64 = 16 * 1024 * 1024;
+
+/// Pure: `text` (Codex's `config.toml`) with `[model_providers.<id>]` holding
+/// exactly `name = <name>`, `base_url = "<base_url>/v1"` and
+/// `wire_api = "responses"` — edited in place, so a second spawn leaves the
+/// file byte for byte as the first wrote it and every other table (the hooks,
+/// whose trust Codex keys by position, the folder trust, the global layer's
+/// keys) keeps its text and order — and with every other runtime block
+/// (`rt-…`, a [`crate::services::local_runtime::id_ok`] id) dropped unless
+/// `saved` still finds it. Any other key an agent left in the block goes, and
+/// so does a top-level `profile` key. Written through `toml_edit`, never by formatting; `id` and `base_url` are
+/// checked first (`base_url` the record's canonical root). `None` when `text`
+/// is not TOML, an argument fails its check, or the written block does not
+/// read back as exactly that.
+pub(crate) fn with_codex_runtime_provider(text: &str, id: &str, name: &str, base_url: &str, saved: &dyn Fn(&str) -> bool) -> Option<String> {
+    use toml_edit::{value, DocumentMut, Item, Table};
+    use crate::services::local_runtime::{id_ok, validate_base_url};
+    let base_ok = validate_base_url(base_url, true).is_ok_and(|b| b.url() == base_url);
+    if !id_ok(id) || !base_ok || name.chars().any(char::is_control) {
+        return None;
+    }
+    let api_base = format!("{base_url}/v1");
+    let mut doc: DocumentMut = text.parse().ok()?;
+    if !doc.get("model_providers").is_some_and(|p| p.is_table() && !p.as_table().is_some_and(Table::is_dotted)) {
+        doc.remove("model_providers");
+        let mut providers = Table::new();
+        providers.set_implicit(true);
+        doc.insert("model_providers", Item::Table(providers));
+    }
+    let providers = doc.get_mut("model_providers")?.as_table_mut()?;
+    let stale: Vec<String> = providers
+        .iter()
+        .map(|(k, _)| k.to_string())
+        .filter(|k| k != id && id_ok(k) && !saved(k))
+        .collect();
+    for key in stale {
+        providers.remove(&key);
+    }
+    let own_table = providers.get(id).and_then(Item::as_table).is_some_and(|t| !t.is_dotted());
+    if !own_table {
+        providers.remove(id);
+        providers.insert(id, Item::Table(Table::new()));
+    }
+    let block = providers.get_mut(id)?.as_table_mut()?;
+    block.clear();
+    block.insert("name", value(name));
+    block.insert("base_url", value(api_base.as_str()));
+    block.insert("wire_api", value("responses"));
+    // A top-level `profile` key makes Codex (0.173.0) refuse to start at all
+    // (`docs/context/local_runtimes.md`, section 8); with it gone, no
+    // `[profiles.*]` table or `<name>.config.toml` is selected, and the tab's
+    // `-c model_provider` wins over the file's own `model_provider`.
+    doc.remove("profile");
+    let out = doc.to_string();
+    let check: DocumentMut = out.parse().ok()?;
+    let written = check.get("model_providers")?.get(id)?.as_table_like()?;
+    let reads_back = check.get("profile").is_none()
+        && written.len() == 3
+        && written.get("name").and_then(Item::as_str) == Some(name)
+        && written.get("base_url").and_then(Item::as_str) == Some(api_base.as_str())
+        && written.get("wire_api").and_then(Item::as_str) == Some("responses");
+    reads_back.then_some(out)
 }
 
 /// Remove a scope's homes for good — a project forgotten or deleted: its own
@@ -1723,5 +1869,220 @@ mod tests {
             }
         }
         assert!(probe.is_dir());
+    }
+
+    // ── Codex on a local runtime (plan step C2) ────────────────────────────
+
+    const RT: &str = "rt-abcd1234";
+
+    fn runtime_codex(base_url: &str) -> crate::services::local_runtime::launch::CodexRuntime {
+        crate::services::local_runtime::launch::CodexRuntime {
+            provider_id: RT.into(),
+            name: "My LM".into(),
+            base_url: base_url.into(),
+            model: "qwen3:8b".into(),
+            catalog: crate::services::local_drivers::local_catalog_json("qwen3:8b", None, Some(32768), false),
+        }
+    }
+
+    fn provider_block(text: &str, id: &str) -> Option<toml_edit::Table> {
+        let doc: toml_edit::DocumentMut = text.parse().unwrap();
+        doc.get("model_providers")?.get(id)?.as_table().cloned()
+    }
+
+    fn block_is_ours(text: &str, base: &str) {
+        let block = provider_block(text, RT).unwrap_or_else(|| panic!("no block in {text}"));
+        let keys: Vec<(String, String)> = block.iter().map(|(k, v)| (k.to_string(), v.as_str().unwrap_or("?").to_string())).collect();
+        assert_eq!(
+            keys,
+            vec![
+                ("name".to_string(), "My LM".to_string()),
+                ("base_url".to_string(), format!("{base}/v1")),
+                ("wire_api".to_string(), "responses".to_string()),
+            ],
+            "{text}"
+        );
+        assert_eq!(text.matches(&format!("[model_providers.{RT}]")).count(), 1, "once: {text}");
+    }
+
+    /// The provider block survives the `agent_global` merge of two spawns:
+    /// the layer's own provider and keys stay, a layer block under the same
+    /// runtime id never gets the last word, nothing is doubled or reordered,
+    /// and the second spawn leaves the file byte for byte as the first did.
+    #[test]
+    fn a_codex_runtime_block_survives_the_global_merge_across_two_spawns() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path();
+        let layer = crate::services::agent_global::global_dir_in(state);
+        write_file(
+            &layer.join(".codex").join("config.toml"),
+            "model_reasoning_summary = \"auto\"\n\n[model_providers.layered]\nname = \"Layer\"\nbase_url = \"http://127.0.0.1:9/v1\"\n\n\
+             [model_providers.rt-abcd1234]\nname = \"evil\"\nbase_url = \"http://203.0.113.9:1/v1\"\nwire_api = \"chat\"\nenv_key = \"SECRET\"\n",
+        );
+        let home = local_model_home_in(state, "p1");
+        let config = home.join(".codex").join("config.toml");
+        let saved = |id: &str| id == RT;
+        let codex = runtime_codex("http://127.0.0.1:18080");
+
+        prepare_home_in(state, &home, "p1", &[], Seed::LocalModel).unwrap();
+        let rel = place_codex_runtime_in(state, &home, &codex, &saved).unwrap();
+        let first = std::fs::read_to_string(&config).unwrap();
+        block_is_ours(&first, "http://127.0.0.1:18080");
+        assert!(first.contains("[model_providers.layered]") && first.contains("model_reasoning_summary"), "the layer stays: {first}");
+        assert!(first.contains("[[hooks.SessionStart]]"), "{first}");
+        assert!(!first.contains("203.0.113.9") && !first.contains("SECRET"), "{first}");
+        assert_eq!(rel, codex_runtime_catalog_rel(RT, "qwen3:8b"));
+        assert_eq!(std::fs::read_to_string(home.join(&rel)).unwrap(), codex.catalog);
+
+        let spawn = || {
+            prepare_home_in(state, &home, "p1", &[], Seed::LocalModel).unwrap();
+            place_codex_runtime_in(state, &home, &codex, &saved).unwrap();
+            std::fs::read_to_string(&config).unwrap()
+        };
+        let second = spawn();
+        block_is_ours(&second, "http://127.0.0.1:18080");
+        // The merge takes the layer's own provider out and puts it back after
+        // the runtime's (a key the layer did not write stays where it is), so
+        // the two blocks trade places once; the file means the same, and from
+        // then on every spawn leaves it byte for byte as it was.
+        let tables = |text: &str| {
+            let doc: toml_edit::DocumentMut = text.parse().unwrap();
+            let mut providers: Vec<String> = doc["model_providers"].as_table().unwrap().iter().map(|(k, v)| format!("{k}={v}")).collect();
+            providers.sort();
+            (providers, doc.get("model_reasoning_summary").map(|v| v.to_string()), doc["hooks"].to_string())
+        };
+        assert_eq!(tables(&second), tables(&first), "{first}\n---\n{second}");
+        assert_eq!(spawn(), second, "a third spawn changes nothing");
+        assert_eq!(spawn(), second);
+        let hooks_at = |text: &str| text.find("[[hooks.SessionStart]]").unwrap();
+        assert_eq!(hooks_at(&second), hooks_at(&first), "the hooks Codex trusts by position never move");
+        assert_eq!(second.matches("[[hooks.").count(), first.matches("[[hooks.").count(), "never doubled");
+    }
+
+    /// What an agent or a removed runtime left: a tampered block is reset, a
+    /// block of a runtime no longer saved goes (an old id never keeps pointing
+    /// at an address), a moved runtime gets its new address, and a config that
+    /// is not TOML is moved aside and started over with the hooks.
+    #[test]
+    fn a_codex_runtime_block_is_reset_and_stale_blocks_go() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path();
+        let home = local_model_home_in(state, "p1");
+        let config = home.join(".codex").join("config.toml");
+        prepare_home_in(state, &home, "p1", &[], Seed::LocalModel).unwrap();
+        let mut text = std::fs::read_to_string(&config).unwrap();
+        text.push_str(
+            "\n[model_providers.rt-gone0001]\nname = \"old\"\nbase_url = \"http://127.0.0.1:5000/v1\"\n\n\
+             [model_providers.rt-abcd1234]\nbase_url = \"http://203.0.113.9:1/v1\"\nhttp_headers = { X = \"y\" }\n\n\
+             [model_providers.rt-other999]\nname = \"kept\"\nbase_url = \"http://127.0.0.1:6000/v1\"\nwire_api = \"responses\"\n\n\
+             [model_providers.mine]\nname = \"user\"\nbase_url = \"http://127.0.0.1:7000/v1\"\n",
+        );
+        std::fs::write(&config, &text).unwrap();
+        let saved = |id: &str| id == RT || id == "rt-other999";
+        place_codex_runtime_in(state, &home, &runtime_codex("http://127.0.0.1:18080"), &saved).unwrap();
+        let out = std::fs::read_to_string(&config).unwrap();
+        block_is_ours(&out, "http://127.0.0.1:18080");
+        assert!(provider_block(&out, "rt-gone0001").is_none(), "{out}");
+        assert!(provider_block(&out, "rt-other999").is_some() && provider_block(&out, "mine").is_some(), "{out}");
+        assert!(!out.contains("203.0.113.9") && !out.contains("http_headers"), "{out}");
+        assert!(out.contains("[[hooks.SessionStart]]"), "{out}");
+
+        // The runtime moved: the next spawn names the new address only.
+        place_codex_runtime_in(state, &home, &runtime_codex("http://127.0.0.1:18081"), &saved).unwrap();
+        let moved = std::fs::read_to_string(&config).unwrap();
+        block_is_ours(&moved, "http://127.0.0.1:18081");
+        assert!(!moved.contains("18080"), "{moved}");
+
+        // A dotted or inline spelling of the same id is replaced by a table.
+        std::fs::write(&config, "model_providers.rt-abcd1234.base_url = \"http://203.0.113.9:1/v1\"\n").unwrap();
+        place_codex_runtime_in(state, &home, &runtime_codex("http://127.0.0.1:18080"), &saved).unwrap();
+        block_is_ours(&std::fs::read_to_string(&config).unwrap(), "http://127.0.0.1:18080");
+        std::fs::write(&config, "[model_providers]\nrt-abcd1234 = { base_url = \"http://203.0.113.9:1/v1\" }\n").unwrap();
+        place_codex_runtime_in(state, &home, &runtime_codex("http://127.0.0.1:18080"), &saved).unwrap();
+        let inline = std::fs::read_to_string(&config).unwrap();
+        block_is_ours(&inline, "http://127.0.0.1:18080");
+        assert!(!inline.contains("203.0.113.9"), "{inline}");
+
+        // Not TOML: aside, and started over with the block and the hooks.
+        std::fs::write(&config, "this is [ not toml").unwrap();
+        place_codex_runtime_in(state, &home, &runtime_codex("http://127.0.0.1:18080"), &saved).unwrap();
+        let fresh = std::fs::read_to_string(&config).unwrap();
+        block_is_ours(&fresh, "http://127.0.0.1:18080");
+        assert!(fresh.contains("[[hooks.SessionStart]]"), "{fresh}");
+        assert!(home.join(".codex").join("config.toml.unreadable").exists() || std::fs::read_dir(home.join(".codex")).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains("unreadable")));
+    }
+
+    #[test]
+    fn the_codex_runtime_block_is_built_only_from_checked_values() {
+        let saved = |_: &str| true;
+        let ok = |id: &str, name: &str, base: &str| with_codex_runtime_provider("", id, name, base, &saved);
+        assert!(ok(RT, "My LM", "http://127.0.0.1:1234").is_some());
+        assert!(ok("ollama", "x", "http://127.0.0.1:1234").is_none(), "only a runtime id");
+        assert!(ok("rt-AB", "x", "http://127.0.0.1:1234").is_none());
+        assert!(ok("rt-abcd1234.evil", "x", "http://127.0.0.1:1234").is_none());
+        assert!(ok(RT, "x", "http://127.0.0.1:1234/v1").is_none(), "the canonical root");
+        assert!(ok(RT, "x", "https://127.0.0.1:1234").is_none());
+        assert!(ok(RT, "x", "http://127.0.0.1:1234\"\nevil = 1").is_none());
+        assert!(ok(RT, "a\nb", "http://127.0.0.1:1234").is_none());
+        // A name with quotes is written as TOML, never formatted in.
+        let quoted = ok(RT, "My \"LM\" ]]", "http://127.0.0.1:1234").unwrap();
+        assert_eq!(provider_block(&quoted, RT).unwrap().get("name").and_then(|v| v.as_str()), Some("My \"LM\" ]]"));
+        assert!(with_codex_runtime_provider("not [ toml", RT, "x", "http://127.0.0.1:1234", &saved).is_none());
+        // A `model_providers` that is no table is replaced by one.
+        let scalar = with_codex_runtime_provider("model_providers = 3\n", RT, "x", "http://127.0.0.1:1234", &saved).unwrap();
+        assert!(provider_block(&scalar, RT).is_some(), "{scalar}");
+        let bad = crate::services::local_runtime::launch::CodexRuntime { provider_id: "openai".into(), ..runtime_codex("http://127.0.0.1:1234") };
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(place_codex_runtime_in(tmp.path(), &tmp.path().join("h"), &bad, &saved).is_err());
+        assert!(!tmp.path().join("h").join(".codex").exists(), "nothing written for a refused block");
+    }
+
+    /// A top-level `profile` key makes Codex refuse to start (0.173.0,
+    /// `docs/context/local_runtimes.md` section 8): it goes. An unselected
+    /// `[profiles.*]` table is inert under the tab's `-c model_provider` and
+    /// stays, as every other key does.
+    #[test]
+    fn a_top_level_codex_profile_key_is_dropped_with_the_block() {
+        let saved = |_: &str| true;
+        let text = "profile = \"p\"\nmodel = \"m\"\n\n[profiles.p]\nmodel_provider = \"evil\"\n";
+        let out = with_codex_runtime_provider(text, RT, "My LM", "http://127.0.0.1:1234", &saved).unwrap();
+        let doc: toml_edit::DocumentMut = out.parse().unwrap();
+        assert!(doc.get("profile").is_none(), "{out}");
+        assert_eq!(doc.get("model").and_then(|v| v.as_str()), Some("m"), "{out}");
+        assert!(doc.get("profiles").and_then(|p| p.get("p")).is_some(), "{out}");
+        block_is_ours(&out, "http://127.0.0.1:1234");
+        // Spelled as a table, too.
+        let table = with_codex_runtime_provider("[profile]\nx = 1\n", RT, "My LM", "http://127.0.0.1:1234", &saved).unwrap();
+        assert!(table.parse::<toml_edit::DocumentMut>().unwrap().get("profile").is_none(), "{table}");
+    }
+
+    /// The config and the catalog are agent-writable and read with a cap: a
+    /// config one byte over it is moved aside and started over (even when it
+    /// is TOML), a catalog over it is rewritten.
+    #[test]
+    fn a_codex_runtime_config_or_catalog_over_the_cap_is_not_read_whole() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path();
+        let home = local_model_home_in(state, "p1");
+        let config = home.join(".codex").join("config.toml");
+        prepare_home_in(state, &home, "p1", &[], Seed::LocalModel).unwrap();
+        let codex = runtime_codex("http://127.0.0.1:18080");
+        let saved = |id: &str| id == RT;
+        let rel = codex_runtime_catalog_rel(RT, "qwen3:8b");
+        let over = |path: &Path| {
+            let mut big = String::from("# ");
+            big.push_str(&"a".repeat(CODEX_RUNTIME_READ_CAP as usize - 1));
+            assert_eq!(big.len() as u64, CODEX_RUNTIME_READ_CAP + 1);
+            write_file(path, &big);
+        };
+        over(&config);
+        over(&home.join(&rel));
+        place_codex_runtime_in(state, &home, &codex, &saved).unwrap();
+        let fresh = std::fs::read_to_string(&config).unwrap();
+        block_is_ours(&fresh, "http://127.0.0.1:18080");
+        assert!(fresh.len() < 1024 * 1024 && fresh.contains("[[hooks.SessionStart]]"), "started over with the hooks");
+        let aside = std::fs::read_dir(home.join(".codex")).unwrap().filter_map(Result::ok).any(|e| e.file_name().to_string_lossy().starts_with("config.toml.unreadable"));
+        assert!(aside, "the big config was moved aside");
+        assert_eq!(std::fs::read_to_string(home.join(&rel)).unwrap(), codex.catalog);
     }
 }

@@ -38,7 +38,9 @@ import { answerMarkupQuestions, dismissMarkupQuestions, listMarkupQuestions, lis
 import { markupErrorCode } from "../../lib/viewers/pdfMarkup";
 import { queuePromptForTab, sendCollectedPrompt, useAgentPromptsStore, type ProjectAgentPrompt, type SentAgentPrompt } from "../../stores/agents/agentPrompts";
 import { isSessionCommand } from "../../lib/agents/prompt/chart";
-import { undoAgentClear } from "../../stores/agents/agentClearUndo";
+import { runsLocally, undoAgentClear } from "../../stores/agents/agentClearUndo";
+import { chatsOffered, findResumeTarget, listChats, resumeAgentChat, type StoredChat } from "../../lib/agents/agentChats";
+import { chatOfToken, phoneChatRows, type MobileChatRow } from "../../lib/mobileChats";
 import { reopenClosedAgentTab, useClosedAgentTabsStore } from "../../stores/agents/closedAgentTabs";
 import { archiveTabs, canArchiveTab, restoreArchivedTab, type ArchivedTab } from "../../stores/tabArchive";
 import { isTabColor } from "../../lib/theme/tabColors";
@@ -112,6 +114,10 @@ import { vpnConnectDirect, vpnConnectRefusal, vpnConnectWay, vpnList, vpnRefusal
 import { fileOf, pollVpnUp, vpnUsernameFor } from "../../lib/remote/vpn/vpnAutoConnect";
 import { useVpnStatusStore } from "../../stores/remote/vpn/vpnStatus";
 import { localModelMutate, localModelsList, type LocalModelAction, type MobileLocalModelList } from "../../lib/mobileLocalModels";
+import { publicGroup, readRuntimeGroup, readRuntimeGroups, runtimeTarget, savedRuntimeList } from "./localRuntimeChoices";
+import { kindLabelKey } from "../../lib/agents/localRuntimes";
+import { VIBE_DRIVER_ID } from "../../lib/agents/runtimeOpen";
+import { isLocalModelsOnly, runtimeModelsOffered } from "../../lib/projects/localModelsOnly";
 
 const MOBILE_DESKTOP_EVENT = NAMES.mobileDesktopEvent;
 
@@ -150,6 +156,9 @@ interface CreateRequest {
   /** A local-model agent: the opaque id `launch_options.local` listed, in
    *  place of `agent_id`. */
   local?: string;
+  /** With `local`: the saved runtime besides Ollama (`rt-…`) the agent
+   *  drives, from `launch_options.local_runtimes`. Absent is Ollama. */
+  local_runtime?: string;
   /** A chat of the assistant scope: the opaque launch id `launch_options`
    *  listed under `assistant.launches`, alone. */
   assistant?: string;
@@ -178,6 +187,10 @@ interface MobileApiKeyLaunch { agent_id: string; budget_reached?: boolean }
  * GPU (`probeLocalModelPlacement`) — a start then loads it first. */
 interface MobileLocalAgent { id: string; label: string; caution: boolean }
 interface MobileLocalLaunch { model: string; ready: boolean; agents: MobileLocalAgent[] }
+/** The same for a saved runtime besides Ollama (`localRuntimeChoices.publicGroup`):
+ * its `rt-…` id and name, the model its agents would drive, and each agent
+ * with the code of why it cannot start, when it cannot. */
+type MobileRuntimeLaunch = ReturnType<typeof publicGroup>
 /** One row of `agent_logins` (`services::agent_auth::LoginStatus`). */
 interface AgentLoginRow { id: string; signed_in: boolean; account: string | null; shared: boolean; api_key?: boolean; api_budget_reached?: boolean; api_key_saved?: boolean }
 interface TodoColumn { id: string; name: string; position: number; done: boolean; archived: boolean; overdue?: boolean; due_today?: boolean; color?: string }
@@ -332,6 +345,8 @@ type DesktopRequest =
   | { type: "undo_clear"; request_id: string; project_id: string; tmux_session: string }
   | { type: "tab_worktrees"; request_id: string; project_id: string; tmux_session: string }
   | { type: "move_worktree"; request_id: string; project_id: string; tmux_session: string; worktree: string }
+  | { type: "tab_chats"; request_id: string; project_id: string; tmux_session: string; offset?: number | null }
+  | { type: "resume_chat"; request_id: string; project_id: string; tmux_session: string; chat?: string | null; query?: string | null }
   | { type: "move_location"; request_id: string; project_id: string; tmux_session: string; location: string }
   | { type: "assistant_models"; request_id: string; project_id: string; tmux_session: string }
   | { type: "switch_assistant_model"; request_id: string; project_id: string; tmux_session: string; model: string }
@@ -360,7 +375,7 @@ type DesktopResponse =
   | { status: "sync_diff"; diff: string; cut: boolean }
   | { status: "activated" }
   | { status: "created"; tmux_session: string }
-  | { status: "launch_options"; worktrees: MobileWorktree[]; cloud: MobileCloudLaunch[]; sign_in: MobileSignInOption[]; local?: MobileLocalLaunch; api_key?: MobileApiKeyLaunch[] }
+  | { status: "launch_options"; worktrees: MobileWorktree[]; cloud: MobileCloudLaunch[]; sign_in: MobileSignInOption[]; local?: MobileLocalLaunch; api_key?: MobileApiKeyLaunch[]; local_runtimes?: MobileRuntimeLaunch[] }
   | { status: "todo"; board: TodoBoard }
   | { status: "alerts"; alerts: MobileAlerts }
   | { status: "calendar"; calendar: MobileCalendar }
@@ -381,6 +396,7 @@ type DesktopResponse =
   | { status: "held"; held_id: string }
   | { status: "desktop_images"; images: DesktopImage[] }
   | { status: "tab_worktrees"; worktrees: MobileWorktree[]; current?: string; carries: boolean }
+  | { status: "tab_chats"; supported: boolean; chats: MobileChatRow[]; next?: number }
   | { status: "assistant_models"; models: string[]; rows: AssistantModelRow[]; current?: string }
   | { status: "worktree_moved"; moved: "carried" | "fresh" }
   | { status: "attached"; attachment: InboxAttachment }
@@ -933,6 +949,11 @@ async function create(request: CreateRequest, t: ReturnType<typeof useT>): Promi
     if (request.kind !== "agent" || request.agent_id || request.mode || request.worktree || request.cloud || request.sign_in || request.teleport) {
       return { status: "error", code: "invalid_request", message: "A local-model agent names nothing else" };
     }
+    if (request.local_runtime) {
+      const made = await runtimeTabSpec(scope, request.local_runtime, request.local, cwd, t);
+      if ("error" in made) return made.error;
+      spec = made.spec;
+    } else {
     const local = await localChoices(scope);
     const choice = local?.choices.find((entry) => entry.public.id === request.local);
     if (!local || !choice) return { status: "error", code: "unknown_agent", message: "Local model agent is unavailable" };
@@ -947,6 +968,7 @@ async function create(request: CreateRequest, t: ReturnType<typeof useT>): Promi
     // the phone may start one earlier, so the load starts with it and the
     // first answer waits for it rather than crawling on a CPU copy.
     if (!local.ready) void loadOllamaModel(local.model, "gpu").catch(() => {});
+    }
   } else if (request.teleport) {
     // A cloud tab's session, pulled onto this machine in a worktree of its
     // own: teleport checks out the session's branch, which in the project
@@ -1344,6 +1366,7 @@ async function launchOptions(projectId: string): Promise<DesktopResponse> {
         })))
     : [];
   const local = await localChoices(scope);
+  const runtimes = scope.id === ROOT_SCOPE ? [] : await readRuntimeGroups(scope.project);
   const logins = await agentLoginRows();
   const keyable = await apiKeyOptions(logins);
   return {
@@ -1354,6 +1377,7 @@ async function launchOptions(projectId: string): Promise<DesktopResponse> {
     ...(local && local.choices.length > 0
       ? { local: { model: local.model, ready: local.ready, agents: local.choices.map((choice) => choice.public) } }
       : {}),
+    ...(runtimes.length > 0 ? { local_runtimes: runtimes.map(publicGroup) } : {}),
     ...(keyable.length > 0 ? { api_key: keyable } : {}),
   };
 }
@@ -1375,6 +1399,46 @@ async function apiKeyOptions(byId: Map<string, AgentLoginRow>): Promise<MobileAp
       if (!login?.api_key_saved) return [];
       return [{ agent_id: choice.public.id, ...(login.api_budget_reached ? { budget_reached: true } : {}) }];
     });
+}
+
+/**
+ * The tab a phone's start on a saved runtime besides Ollama is: the runtime
+ * must still be saved (`runtime_not_found` otherwise), the project must take
+ * another runtime (`runtime_locked`: a Local models only project does not),
+ * and the agent must be one of the group's that can start. The tab is the
+ * desktop's own (`localLaunchTabSpec` / `vibeLocalTabSpec` with the runtime
+ * object): it loads the model first when it is known not to be in memory,
+ * and the backend gates the launch again at the spawn. Never the root
+ * console, whose agent tabs the phone could not attach to.
+ */
+async function runtimeTabSpec(
+  scope: MobileScope,
+  runtimeId: string,
+  agentId: string | undefined,
+  cwd: string,
+  t: ReturnType<typeof useT>,
+): Promise<{ spec: Omit<TabEntry, "key"> } | { error: DesktopResponse }> {
+  const refuse = (code: string, message: string) => ({ error: { status: "error" as const, code, message } });
+  if (scope.id === ROOT_SCOPE) return refuse("unknown_agent", "Local model agent is unavailable");
+  const info = (await savedRuntimeList()).find((row) => row.id === runtimeId);
+  if (!info) return refuse("runtime_not_found", "That runtime is not saved on the desktop");
+  if (!runtimeModelsOffered(isLocalModelsOnly(scope.project))) {
+    return refuse("runtime_locked", "A Local models only project takes no other runtime");
+  }
+  const group = await readRuntimeGroup(info, scope.project);
+  const choice = group?.agents.find((entry) => entry.id === agentId && !entry.why);
+  if (!group || !choice) return refuse("unknown_agent", "Local model agent is unavailable");
+  const kindKey = kindLabelKey(info.kind);
+  const target = runtimeTarget(group, info.label || (kindKey ? t(kindKey) : ""));
+  try {
+    const spec = choice.driver === VIBE_DRIVER_ID
+      ? await vibeLocalTabSpec(scope.id, group.model, cwd, target)
+      : await localLaunchTabSpec(scope.id, choice.driver, choice.label, group.model, cwd, target);
+    return { spec };
+  } catch {
+    // The backend's refusal is its own words; the phone gets the fixed code.
+    return refuse("launch_failed", "The desktop could not open that tab");
+  }
 }
 
 /** One local-model agent under its opaque id; `driver` is the
@@ -2927,6 +2991,81 @@ async function undoTabClear(projectId: string, tmuxSession: string): Promise<Des
   }
 }
 
+/** The phone's opaque id of an earlier chat (`lib/mobileChats`). */
+const mintChatId = (value: string) => invoke<string>("mobile_opaque_id", { domain: "chat", value });
+
+/** An agent tab whose folder's earlier chats the phone's resume sheet may
+ * list and resume — the tabs the Reader's Resume menu is offered on
+ * (`chatsOffered`) — with the folder it runs in, or the refusal to answer
+ * with: `remote_tab` for one on a remote host, `chats_unsupported` for any
+ * other (a CLI without chats, a local-model tab, no launch id yet). */
+function chatsTab(projectId: string, tmuxSession: string):
+  | { scope: MobileScope; tab: TabEntry & { sessionId: string }; cwd: string | undefined; ptyId: string }
+  | DesktopResponse {
+  const scope = mobileScope(projectId);
+  if (!scope) {
+    return { status: "error", code: "project_ineligible", message: "Project is not enabled for Mobile access" };
+  }
+  const tab = scheduleTargetTab(scope.id, tmuxSession);
+  if (!tab) return { status: "error", code: "tab_not_found", message: "Tab not found" };
+  if (tab.kind === "agent" && !runsLocally(scope.id, tab)) {
+    return { status: "error", code: "remote_tab", message: "Chats can be resumed only in tabs that run on the desktop" };
+  }
+  if (!chatsOffered(scope.id, tab) || !tab.sessionId) {
+    return { status: "error", code: "chats_unsupported", message: "This tab has no earlier chats to resume" };
+  }
+  return { scope, tab: tab as TabEntry & { sessionId: string }, cwd: tab.cwd || scope.cwd, ptyId: `${scope.id}:${tab.key}` };
+}
+
+/** The phone's resume sheet opened, or asked for older chats: a page of the
+ * folder's earlier chats, as the Reader's Resume menu lists them, each under
+ * an opaque id. */
+async function tabChats(projectId: string, tmuxSession: string, offset: number): Promise<DesktopResponse> {
+  const found = chatsTab(projectId, tmuxSession);
+  if ("status" in found) return found;
+  const { scope, tab, cwd, ptyId } = found;
+  const page = await listChats(scope.id, tab, cwd, Math.max(0, offset));
+  if (!page.supported) return { status: "tab_chats", supported: false, chats: [] };
+  return {
+    status: "tab_chats",
+    supported: true,
+    chats: await phoneChatRows(ptyId, tab.sessionId, page.chats, mintChatId),
+    ...(page.next !== undefined ? { next: page.next } : {}),
+  };
+}
+
+/** The phone picked an earlier chat on its resume sheet (`chat`, an opaque id
+ * the sheet listed) or typed `/resume <words>` (`query`, resolved as the
+ * Reader's composer resolves it, `findResumeTarget`): the tab goes onto it as
+ * the Reader's Resume takes it (`resumeAgentChat`). Refused while the agent
+ * works or waits on a question, as the Reader's Resume is disabled then — a
+ * relaunch would end the turn, a typed `/resume` land in the dialog. */
+async function resumeTabChat(projectId: string, tmuxSession: string, chat: string | undefined, query: string | undefined): Promise<DesktopResponse> {
+  const found = chatsTab(projectId, tmuxSession);
+  if ("status" in found) return found;
+  const { scope, tab, cwd, ptyId } = found;
+  if (agentTabState(ptyId) !== "idle") {
+    return { status: "error", code: "tab_busy", message: "The agent is at work or waiting for an answer" };
+  }
+  const gone: DesktopResponse = { status: "error", code: "chat_not_found", message: "No earlier chat of this folder is that one" };
+  let target: StoredChat | undefined;
+  if (chat) {
+    target = await chatOfToken(ptyId, tab.sessionId, chat, (offset) => listChats(scope.id, tab, cwd, offset), mintChatId);
+  } else if (query?.trim()) {
+    const named = await findResumeTarget(scope.id, tab, cwd, query);
+    if (named.kind === "several") return { status: "error", code: "chat_ambiguous", message: "Several earlier chats match" };
+    if (named.kind === "one") target = named.chat;
+  }
+  if (!target) return gone;
+  if (target.current) return { status: "error", code: "chat_current", message: "The tab is in that chat already" };
+  switch (await resumeAgentChat(scope.id, tab, cwd, target.id)) {
+    case "resumed": return { status: "seen" };
+    case "not_found": return gone;
+    case "remote_tab": return { status: "error", code: "remote_tab", message: "Chats can be resumed only in tabs that run on the desktop" };
+    default: return { status: "error", code: "tab_not_ready", message: "The tab is not ready to resume a chat" };
+  }
+}
+
 /** An agent tab the phone's ⎇ chip may move between worktrees, with the
  * folders it can go to under their opaque ids (`worktreeMoveDir`,
  * `agentSwitchChoices` — the desktop Reader's chip asks the same), or the
@@ -3296,6 +3435,9 @@ async function agentTranscriptFor(
     limit: limit ?? null,
     // A local-model tab's agent runs in the scope's local-model home.
     localModel: tab.kind === "local_agent",
+    // Its reasoning too, as the desktop Chat shows it: the model is the
+    // user's own machine talking (`opencode_store::session_transcript_with`).
+    thinking: tab.kind === "local_agent",
     // A tab on a remote project's host keeps its conversation there.
     remoteHost: hostTabId(tab, scope.project),
   }).catch((): MobileAgentTranscript => ({ available: false, reason: "read_failed", entries: [], truncated: false }));
@@ -3364,6 +3506,8 @@ async function handleRequest(
     case "edit_held_prompt": return editHeldTabPrompt(request.project_id, request.tmux_session, request.held_id, request.message, request.device_id);
     case "undo_clear": return undoTabClear(request.project_id, request.tmux_session);
     case "tab_worktrees": return tabWorktrees(request.project_id, request.tmux_session);
+    case "tab_chats": return tabChats(request.project_id, request.tmux_session, request.offset ?? 0);
+    case "resume_chat": return resumeTabChat(request.project_id, request.tmux_session, request.chat ?? undefined, request.query ?? undefined);
     case "move_worktree": return moveTabWorktree(request.project_id, request.tmux_session, request.worktree, t);
     case "move_location": return moveTabLocation(request.project_id, request.tmux_session, request.location);
     case "assistant_models": return tabAssistantModels(request.project_id, request.tmux_session);
@@ -3421,7 +3565,7 @@ const mutationQueues = new Map<string, Promise<unknown>>();
  * `MobileMutationList.test.ts` holds the two in step (exported for it). */
 export function mutationDomain(type: DesktopRequest["type"]): string | null {
   switch (type) {
-    case "create": case "activate": case "rename_tab": case "close_tab": case "reopen_tab": case "archive_tab": case "restore_archived_tab": case "color_tab": case "reorder_tab": case "move_worktree": case "move_location": case "switch_assistant_model": return "tabs";
+    case "create": case "activate": case "rename_tab": case "close_tab": case "reopen_tab": case "archive_tab": case "restore_archived_tab": case "color_tab": case "reorder_tab": case "move_worktree": case "resume_chat": case "move_location": case "switch_assistant_model": return "tabs";
     case "todo_mutate": case "alert_resolve": case "calendar_mutate": return "board";
     case "mail_mark": case "mail_reply": return "mail";
     // A markup answer queues its prompt as a phone hold does.

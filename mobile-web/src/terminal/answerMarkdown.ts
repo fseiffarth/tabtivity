@@ -29,7 +29,7 @@ import { parseAppLink } from "../../../src/lib/navigation/appLinks";
  * reach the markup could still not open, load, run or restyle anything.
  */
 export function answerHtml(text: string): string {
-  return inert(renderMarkdown(withoutLoneTags(text)));
+  return inert(renderMarkdown(dollarMath(withoutLoneTags(text))));
 }
 
 /** A line that is nothing but a tag with no text of its own: an agent's stray
@@ -53,13 +53,34 @@ function withoutLoneTags(text: string): string {
   }).join("\n");
 }
 
+/** `text` with LaTeX's own math delimiters — `\(…\)` inline, `\[…\]`
+ * displayed, on one line or with `\[` and `\]` each alone on theirs — spelled
+ * as the `$…$` / `$$…$$` the renderer reads as math (`md-math`), outside
+ * fenced code and code spans. Many models answer in that form. */
+export function dollarMath(text: string): string {
+  if (!/\\[([]/.test(text)) return text;
+  let fence: string | null = null;
+  return text.split("\n").map((line) => {
+    const open = FENCE.exec(line)?.[1];
+    if (open && (fence === null || (open[0] === fence[0] && open.length >= fence.length))) {
+      fence = fence === null ? open : null;
+      return line;
+    }
+    if (fence !== null) return line;
+    if (/^\s*\\[[\]]\s*$/.test(line)) return line.replace(/\\[[\]]/, () => "$$");
+    return line.split(/(`+[^`]*`+)/).map((part, index) => index % 2 === 1 ? part : part
+      .replace(/\\\[(.+?)\\\]/g, (m, tex: string) => tex.trim() ? `$$${tex.trim()}$$` : m)
+      .replace(/\\\((.+?)\\\)/g, (m, tex: string) => tex.trim() ? `$${tex.trim()}$` : m)).join("");
+  }).join("\n");
+}
+
 /**
  * A prompt in the chat — the reader's own, or one an agent wrote for a
  * subagent — formatted as an answer is (`answerHtml`, same rewrites and
  * allowlist), with single line breaks and leading plus signs kept as typed.
  */
 export function promptHtml(text: string): string {
-  return inert(renderMarkdown(text, { breaks: true, literalPlus: true }));
+  return inert(renderMarkdown(dollarMath(text), { breaks: true, literalPlus: true }));
 }
 
 /**
@@ -178,7 +199,9 @@ function copyChildren(from: Node, to: Node, inLink = false): void {
     const style = element.getAttribute("style")?.trim();
     if (style && CELL_ALIGN.test(style)) copy.setAttribute("style", style);
     if (element.getAttribute("aria-hidden") === "true") copy.setAttribute("aria-hidden", "true");
-    const link = tag === "span" && classes.includes("md-link");
+    // A formula's one flag for the chat's KaTeX pass (`renderMathIn`).
+    if (classes.includes("md-math") && element.getAttribute("data-display") === "true") copy.setAttribute("data-display", "true");
+    const link =tag === "span" && classes.includes("md-link");
     const appHref = link && !inLink ? element.getAttribute("data-app-link") : null;
     if (appHref && parseAppLink(appHref)) {
       copy.setAttribute("data-app-link", appHref);

@@ -28,6 +28,7 @@ import { useViewerState } from "./viewerState";
 import { openLinkedFile, openMarkdownTarget, viewerForPath } from "./openLinked";
 import { ViewerHeader } from "./ViewerHeader";
 import { type EditorApi, useEditableFile, ExternalChangeBanner } from "./editableFile";
+import { FloatingBanners } from "../../common/FloatingBanners";
 import { LinkOpenHint, CodeEditor } from "./CodeEditor";
 import { SaveButton, PrintButton, UndoRedoButtons, useFormatter, FormatButton, CompareButton } from "./toolbar";
 import { useTabAiPrefs, EditorAiControls } from "./editorPrefs";
@@ -487,11 +488,13 @@ export function MarkdownView({
         <SaveButton isDirty={isDirty} saving={saving} save={() => void save()} />
         <PrintButton onPrint={handlePrint} disabled={!loaded} />
       </ViewerHeader>
-      {externalChange && <ExternalChangeBanner onReload={reloadFromDisk} onKeep={keepMine} />}
-      {saveError && <ErrorNote className="file-viewer-error" error={saveError} />}
-      {mode === "edit" && fmt.status && (
-        <div className="file-viewer-status-line">{fmt.status}</div>
-      )}
+      <FloatingBanners>
+        {externalChange && <ExternalChangeBanner key="external" onReload={reloadFromDisk} onKeep={keepMine} />}
+        {saveError && <ErrorNote key="save" className="file-viewer-error" error={saveError} />}
+        {mode === "edit" && fmt.status && (
+          <div key="format" className="file-viewer-status-line">{fmt.status}</div>
+        )}
+      </FloatingBanners>
       {mode === "preview" && loaded && remoteUrls.length > 0 && !remoteAllowed && (
         <div className="file-viewer-reload-banner" role="status">
           <span>

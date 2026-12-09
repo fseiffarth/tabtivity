@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { nextUsageReset, parseUsageReport } from "../../../shared/usageReport";
 import { readAgentUsage } from "../../lib/agents/agentUsage";
 import { localOccurrenceKey } from "../../lib/agents/agentSchedule";
@@ -7,10 +8,15 @@ import { lastPtyOutputAt, useActivityStore } from "../../stores/activity";
 import { recordScheduledDelivery } from "../../stores/agents/agentPrompts";
 import { continueKey, useAgentContinueStore, type ContinueHold } from "../../stores/agents/agentContinue";
 import { useTabsStore, type TabEntry } from "../../stores/tabs";
+import { hostTabId } from "../../stores/tabs/tabLocation";
+import { useProjectsStore } from "../../stores/projects";
+import { wakeAgentTab } from "../../stores/agents/agentTabStop";
+import { projectIdOfScope } from "../../lib/terminal/ptyId";
 import { scheduleCacheKey, useAgentSchedulesStore } from "../../stores/agents/agentSchedules";
 import { holdsTimerLease } from "../../stores/timerLease";
 import { aiIsOff } from "../../lib/aiSwitch";
 import { limitNoticeReset } from "../../lib/agents/limitHandoff";
+import { CONTINUE_DELAY_MS } from "../../lib/agents/limitResetDefault";
 import { terminalFor } from "../../lib/terminal/terminalRegistry";
 import { readableScreen } from "../../../mobile-web/src/terminal/readableScreen";
 
@@ -40,6 +46,20 @@ import { readableScreen } from "../../../mobile-web/src/terminal/readableScreen"
  * retries every `NOTICE_RETRY_MS` while the notice stays the last word. Reading
  * the screen spawns nothing, so it is checked every tick.
  *
+ * A Claude tab arms off its own transcript instead (`agent_tab_limit`): only
+ * when its last turn ended on Claude's usage-limit error, at the reset that
+ * error names — the 5-hour, weekly or per-model limit, whichever it was — plus
+ * {@link TRANSCRIPT_HEAD_START_MS}. Claude has its own auto-resume ("set to
+ * continue automatically at …"); that one dies with the process, does not
+ * re-arm when its resume hits the limit again, and sometimes does not fire.
+ * So this one goes in after it, and only if the transcript still ends on the
+ * same limit: anything that went in since (that resume, the user) stands it
+ * down. A tab that never hit a limit gets nothing. The panel is the fallback,
+ * for a backend that predates the read.
+ *
+ * A due continue for a stopped tab (`TabEntry.stopped`, the tab-stop cap)
+ * wakes it, and goes in once it is up.
+ *
  * It reuses the scheduler's delivery path and its gate (`lib/agents/scheduledAgentInput`
  * plus the idle/decision/settle checks): a continue typed into a tab that is
  * mid-turn or sitting on an approval prompt is at best ignored and at worst
@@ -57,7 +77,7 @@ const TICK_MS = 30_000;
 
 /** How long after the window rolls over the continue goes in. The user's minute:
  *  a CLI that has just reset can still refuse a request racing the boundary. */
-export const CONTINUE_DELAY_MS = 60_000;
+export { CONTINUE_DELAY_MS };
 
 /** After a send, the panel is left alone this long before being read again. It
  *  is asked with `refresh`, but a CLI polled the instant it was written to still
@@ -89,6 +109,19 @@ const OUTPUT_SETTLE_MS = 1_200;
  *  of dozen refused prompts rather than one per tick. */
 export const NOTICE_RETRY_MS = 30 * 60_000;
 
+/** Head start for Claude's own auto-resume, which fires at the reset itself:
+ *  a transcript-armed continue goes in this long after the reset, and only if
+ *  the transcript still ends on that limit. */
+export const TRANSCRIPT_HEAD_START_MS = 2 * 60_000;
+
+/** How often a Claude tab's transcript is looked at while it stands on no
+ *  limit. A tail read, spawn-free. */
+export const WATCH_MS = 60_000;
+
+/** A transcript limit still standing this long after a continue went in for
+ *  it gets another: that one did not land. */
+export const RESEND_AFTER_MS = 10 * 60_000;
+
 /** The phases that mean the panel gave nothing to arm off — the only ones the
  *  screen is consulted in. A readable panel always wins over the screen. */
 const NO_PANEL = new Set(["unsupported", "unreadable", "error"]);
@@ -97,6 +130,43 @@ interface Binding {
   projectId: string;
   scheduleTargetId: string;
   tab: TabEntry;
+}
+
+/** Mirrors `services::agent_session::TranscriptLimit`. */
+interface TranscriptLimit {
+  text: string;
+  resetsAt?: number | null;
+  at?: number | null;
+}
+
+/** Whether the tab's limits are read off its transcript (Claude's). */
+function readsTranscript(tab: TabEntry): boolean {
+  return tab.kind === "agent" && tab.cmd === "claude" && !!tab.sessionId;
+}
+
+/** The usage limit the tab's conversation stands on: the limit, `null` for
+ *  none, `undefined` when the transcript could not be asked (a backend that
+ *  predates the read) — the panel then arms as it always did. */
+async function readTabLimit(binding: Binding): Promise<TranscriptLimit | null | undefined> {
+  const projectId = projectIdOfScope(binding.projectId);
+  const project = projectId ? useProjectsStore.getState().projects.find((entry) => entry.id === projectId) : undefined;
+  try {
+    const limit = await invoke<unknown>("agent_tab_limit", {
+      agent: binding.tab.cmd,
+      projectId,
+      sessionId: binding.tab.sessionId,
+      remoteHost: hostTabId(binding.tab, project),
+    });
+    if (limit === null || limit === undefined) return null;
+    return typeof limit === "object" && typeof (limit as TranscriptLimit).text === "string" ? limit as TranscriptLimit : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** One limit, told from the next one the same tab hits. */
+function limitKeyOf(limit: TranscriptLimit): string {
+  return `${limit.at ?? ""}|${limit.resetsAt ?? limit.text}`;
 }
 
 /** Every agent tab whose auto-continue switch is on, across every loaded scope —
@@ -231,15 +301,69 @@ export function AgentContinueHost() {
       return true;
     };
 
+    /** For a Claude tab: arm off the limit its transcript ends on, or watch
+     *  while there is none. False when the transcript could not be asked. */
+    const armFromTranscript = async (binding: Binding, key: string): Promise<boolean> => {
+      const limit = await readTabLimit(binding);
+      if (disposed) return true;
+      if (limit === undefined) return false;
+      const store = useAgentContinueStore.getState();
+      const now = Date.now();
+      const previous = store.byTarget[key];
+      const limitKey = limit ? limitKeyOf(limit) : undefined;
+      const answered = limitKey !== undefined && limitKey === previous?.sentFor
+        && previous.lastSentAt !== undefined && now - previous.lastSentAt < RESEND_AFTER_MS;
+      if (!limit || answered) {
+        store.patch(key, {
+          phase: "watching",
+          source: undefined,
+          armedAt: undefined,
+          resetAt: undefined,
+          limitKey: undefined,
+          window: undefined,
+          resets: undefined,
+          error: undefined,
+          holding: undefined,
+          checkAt: now + WATCH_MS,
+        });
+        return true;
+      }
+      // The record's own reset time; an older release's only in its words,
+      // read against the moment it was written rather than now.
+      const notice = limitNoticeReset(limit.text, new Date(limit.at ?? now));
+      const resetAt = limit.resetsAt ?? notice?.at?.getTime();
+      store.patch(key, {
+        phase: "armed",
+        source: "transcript",
+        limitKey,
+        holding: undefined,
+        // A reset already past (Tabtivity was closed, or the tab stopped) is due now.
+        armedAt: resetAt !== undefined ? Math.max(resetAt + TRANSCRIPT_HEAD_START_MS, now) : now + NOTICE_RETRY_MS,
+        resetAt,
+        window: limit.text,
+        resets: notice?.resets,
+        error: undefined,
+        checkAt: undefined,
+      });
+      return true;
+    };
+
     /** Submit one continue, once the tab is in a state to take it. */
     const send = async (binding: Binding, key: string, armedAt: number): Promise<void> => {
       const store = useAgentContinueStore.getState();
+      const armed = store.byTarget[key];
       const input = scheduledAgentInput(binding.scheduleTargetId);
+      // A stopped tab registers no input: the due continue wakes it, and a
+      // later tick delivers once it is up (as a due scheduled prompt does).
+      if (!input && binding.tab.stopped) wakeAgentTab(binding.projectId, binding.tab.key);
+      // A transcript-armed continue was just re-read as still standing on its
+      // limit: that outweighs a "working" verdict as a notice on screen does.
+      const limited = armed?.source === "transcript" || screenNotice(binding, new Date()) !== null;
       const hold: ContinueHold | null = !input
-        ? "noInput"
+        ? binding.tab.stopped ? "waking" : "noInput"
         : !input.ready()
           ? "notReady"
-          : holdOf(input.ptyId, screenNotice(binding, new Date()) !== null);
+          : holdOf(input.ptyId, limited);
       if (hold) {
         // Not yet — stay armed and try again next tick, until the occurrence is
         // too old to be worth answering. Either way the row says what held it:
@@ -269,6 +393,7 @@ export function AgentContinueHost() {
         armedAt: undefined,
         error,
         lastSentAt: result === "delivered" ? sentAt : previous?.lastSentAt,
+        sentFor: result === "delivered" ? previous?.limitKey : previous?.sentFor,
         missed: result === "delivered" ? undefined : previous?.missed,
         sent: (previous?.sent ?? 0) + (result === "delivered" ? 1 : 0),
         checkAt: sentAt + (result === "delivered" ? REARM_AFTER_SEND_MS : RETRY_MS),
@@ -326,6 +451,20 @@ export function AgentContinueHost() {
               useAgentContinueStore.getState().patch(key, { phase: "reading", source: undefined, armedAt: undefined, resets: undefined, checkAt: undefined });
               continue;
             }
+            // A continue armed off the transcript is checked against it again
+            // when due: anything that went in since — Claude's own resume, the
+            // user — stands it down, and a newer limit re-arms it.
+            if (status.source === "transcript") {
+              if (now < status.armedAt) continue;
+              const limit = await readTabLimit(binding);
+              if (disposed) break;
+              if (limit === undefined || (limit !== null && limitKeyOf(limit) === status.limitKey)) {
+                await send(binding, key, status.armedAt);
+              } else {
+                await armFromTranscript(binding, key);
+              }
+              continue;
+            }
             if (now >= status.armedAt) await send(binding, key, status.armedAt);
             continue;
           }
@@ -333,6 +472,8 @@ export function AgentContinueHost() {
           // every tick rather than only when the panel is asked again.
           if (status && NO_PANEL.has(status.phase) && armFromScreen(binding, key)) continue;
           if (status?.checkAt !== undefined && now < status.checkAt) continue;
+          if (readsTranscript(binding.tab) && await armFromTranscript(binding, key)) continue;
+          if (disposed) break;
           // A read that follows a send asks the CLI again rather than taking the
           // cached panel, which still describes the window that has just ended.
           await arm(binding, key, status?.lastSentAt !== undefined);

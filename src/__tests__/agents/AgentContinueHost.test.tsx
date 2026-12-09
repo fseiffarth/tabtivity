@@ -30,7 +30,17 @@ vi.mock("../../../mobile-web/src/terminal/readableScreen", async (original) => (
   readableScreen: () => ({ lines: (screen.lines ?? []).map((text, i) => ({ key: String(i), text, spans: [] })), clipped: false }),
 }));
 
-import { AgentContinueHost, NOTICE_RETRY_MS } from "../../components/layout/AgentContinueHost";
+/** Waking a stopped tab respawns it; here it only notes the call. */
+const woken = vi.hoisted(() => ({ calls: [] as [string, string][] }));
+vi.mock("../../stores/agents/agentTabStop", async (original) => ({
+  ...(await original<typeof import("../../stores/agents/agentTabStop")>()),
+  wakeAgentTab: (scope: string, key: string) => {
+    woken.calls.push([scope, key]);
+    return true;
+  },
+}));
+
+import { AgentContinueHost, NOTICE_RETRY_MS, RESEND_AFTER_MS, TRANSCRIPT_HEAD_START_MS } from "../../components/layout/AgentContinueHost";
 import {
   _clearScheduledAgentInputsForTest,
   registerScheduledAgentInput,
@@ -89,6 +99,8 @@ function seedReadyTerminal(): { writes: string[] } {
   });
   invokeMock.mockImplementation((command, args) => {
     if (command === "agent_usage") return Promise.resolve(usageAnswer);
+    // `undefined`: a backend that predates the transcript read (the panel arms).
+    if (command === "agent_tab_limit") return limitAnswer === undefined ? Promise.reject(new Error("unknown command")) : Promise.resolve(limitAnswer);
     if (command === "pty_write") {
       writes.push(new TextDecoder().decode(Uint8Array.from((args as { data: number[] }).data)));
       return Promise.resolve(null);
@@ -99,6 +111,8 @@ function seedReadyTerminal(): { writes: string[] } {
 }
 
 let usageAnswer: unknown = { agent: "claude", label: "Claude Code", supported: true, raw: PANEL, cached: false };
+/** What `agent_tab_limit` answers: a limit, `null` for none, `undefined` to reject. */
+let limitAnswer: unknown = undefined;
 
 beforeEach(() => {
   _grantTimerLeaseForTest();
@@ -113,6 +127,8 @@ beforeEach(() => {
   useAgentPromptsStore.setState({ byProject: {}, historyByProject: {}, loading: {} });
   seedTabs(tab());
   screen.lines = null;
+  limitAnswer = undefined;
+  woken.calls = [];
 });
 
 afterEach(() => {
@@ -406,6 +422,146 @@ describe("auto-continue", () => {
       expect(writes.join("")).not.toContain("continue");
       expect(useAgentContinueStore.getState().byTarget[KEY]?.holding).toBe("decision");
     });
+  });
+
+  describe("a Claude tab, by the limit its transcript ends on", () => {
+    /** What `agent_tab_limit` reads off a turn that ended on the 5-hour limit. */
+    const LIMIT = {
+      text: "You've hit your 5-hour limit · resets 4:30pm (Europe/Berlin)",
+      resetsAt: new Date(2026, 8, 1, 16, 30).getTime(),
+      at: new Date(2026, 8, 1, 13, 0).getTime(),
+    };
+    const DUE = new Date(2026, 8, 1, 16, 30).getTime() + TRANSCRIPT_HEAD_START_MS;
+
+    const tickAt = async (at: number) => {
+      vi.setSystemTime(at);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+        await vi.advanceTimersByTimeAsync(1_000);
+      });
+    };
+
+    it("sends nothing to a tab that hit no limit, at any rollover", async () => {
+      limitAnswer = null;
+      const { writes } = seedReadyTerminal();
+      await act(async () => {
+        render(<AgentContinueHost />);
+      });
+      expect(useAgentContinueStore.getState().byTarget[KEY]?.phase).toBe("watching");
+      // Past the panel's rollover: the panel is not what arms a Claude tab.
+      await tickAt(new Date(2026, 8, 1, 18, 22).getTime());
+      expect(writes.join("")).not.toContain("continue");
+      expect(invokeMock.mock.calls.some(([name]) => name === "agent_usage")).toBe(false);
+    });
+
+    it("arms at the reset the limit names, after Claude's own resume, and sends while it stands", async () => {
+      limitAnswer = LIMIT;
+      const { writes } = seedReadyTerminal();
+      await act(async () => {
+        render(<AgentContinueHost />);
+      });
+      const armed = useAgentContinueStore.getState().byTarget[KEY];
+      expect(armed?.phase).toBe("armed");
+      expect(armed?.source).toBe("transcript");
+      expect(armed?.armedAt).toBe(DUE);
+      expect(armed?.resetAt).toBe(LIMIT.resetsAt);
+
+      await tickAt(DUE - 60_000);
+      expect(writes.join("")).not.toContain("continue");
+      await tickAt(DUE + 1_000);
+      expect(writes.join("")).toContain("continue");
+      const sent = useAgentContinueStore.getState().byTarget[KEY];
+      expect(sent?.sent).toBe(1);
+      expect(sent?.sentFor).toBe(armed?.limitKey);
+    });
+
+    it("stands down when Claude's own resume, or the user, went in first", async () => {
+      limitAnswer = LIMIT;
+      const { writes } = seedReadyTerminal();
+      await act(async () => {
+        render(<AgentContinueHost />);
+      });
+      limitAnswer = null;
+      await tickAt(DUE + 1_000);
+      expect(writes.join("")).not.toContain("continue");
+      expect(useAgentContinueStore.getState().byTarget[KEY]?.phase).toBe("watching");
+    });
+
+    it("re-arms off a newer limit the resume ran into", async () => {
+      limitAnswer = LIMIT;
+      const { writes } = seedReadyTerminal();
+      await act(async () => {
+        render(<AgentContinueHost />);
+      });
+      const later = { text: "You've hit your weekly limit · resets 9pm (Europe/Berlin)", resetsAt: new Date(2026, 8, 1, 21, 0).getTime(), at: DUE - 30_000 };
+      limitAnswer = later;
+      await tickAt(DUE + 1_000);
+      expect(writes.join("")).not.toContain("continue");
+      expect(useAgentContinueStore.getState().byTarget[KEY]?.armedAt).toBe(later.resetsAt + TRANSCRIPT_HEAD_START_MS);
+    });
+
+    it("does not answer the same limit twice unless the first continue did not land", async () => {
+      limitAnswer = LIMIT;
+      const { writes } = seedReadyTerminal();
+      await act(async () => {
+        render(<AgentContinueHost />);
+      });
+      await tickAt(DUE + 1_000);
+      expect(writes.join("").match(/continue/g)?.length).toBe(1);
+      // Read again after the send, the transcript still ends on that limit.
+      await tickAt(DUE + 3 * 60_000);
+      expect(useAgentContinueStore.getState().byTarget[KEY]?.phase).toBe("watching");
+      expect(writes.join("").match(/continue/g)?.length).toBe(1);
+      await tickAt(DUE + RESEND_AFTER_MS + 2 * 60_000);
+      await tickAt(DUE + RESEND_AFTER_MS + 3 * 60_000);
+      expect(writes.join("").match(/continue/g)?.length).toBe(2);
+    });
+
+    it("sends at once for a reset that passed while nobody was watching", async () => {
+      limitAnswer = { ...LIMIT, resetsAt: NOW.getTime() - 3 * 60 * 60_000 };
+      const { writes } = seedReadyTerminal();
+      await act(async () => {
+        render(<AgentContinueHost />);
+      });
+      expect(useAgentContinueStore.getState().byTarget[KEY]?.armedAt).toBe(NOW.getTime());
+      await tickAt(NOW.getTime() + 30_000);
+      expect(writes.join("")).toContain("continue");
+    });
+
+    it("falls back to the panel on a backend without the read", async () => {
+      limitAnswer = undefined;
+      seedReadyTerminal();
+      await act(async () => {
+        render(<AgentContinueHost />);
+      });
+      expect(useAgentContinueStore.getState().byTarget[KEY]?.source).toBe("panel");
+    });
+  });
+
+  it("wakes a stopped tab for its due continue, and sends once it is up", async () => {
+    seedTabs(tab({ stopped: true }));
+    limitAnswer = { text: "You've hit your 5-hour limit · resets 4:30pm", resetsAt: new Date(2026, 8, 1, 16, 30).getTime(), at: NOW.getTime() };
+    invokeMock.mockImplementation((command) => command === "agent_tab_limit" ? Promise.resolve(limitAnswer) : Promise.resolve(null));
+    await act(async () => {
+      render(<AgentContinueHost />);
+    });
+    expect(woken.calls).toEqual([]);
+
+    vi.setSystemTime(new Date(2026, 8, 1, 16, 33));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(woken.calls).toEqual([["p", "agent-1"]]);
+    expect(useAgentContinueStore.getState().byTarget[KEY]?.holding).toBe("waking");
+
+    // Up again: the wake cleared `stopped` and the pane registered its input.
+    seedTabs(tab());
+    const { writes } = seedReadyTerminal();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    expect(writes.join("")).toContain("continue");
   });
 
   it("forgets a target whose switch went off", async () => {

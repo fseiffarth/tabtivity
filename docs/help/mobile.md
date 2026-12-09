@@ -1,7 +1,7 @@
 ---
 id: mobile
 title: Tabtivity Mobile (phone companion)
-keywords: [mobile, phone, linked desktops, several computers, project docs, send now, files, project files, read-only, upload, search files, markup, annotate, pdf, markup_ask, questions about marks, markup_done, tailscale, pair, pairing, remote control, pwa, revoke, push, notifications, reminders, agent, question, not connecting, stuck, force stop, version]
+keywords: [mobile, phone, linked desktops, several computers, project docs, send now, files, project files, read-only, upload, search files, markup, remarks, pdf, markup_ask, questions about marks, markup_done, tailscale, pair, pairing, remote control, pwa, revoke, push, notifications, reminders, agent, question, not connecting, stuck, force stop, version]
 related: [pdf-and-markup, scheduled-prompts, server, local-models]
 ---
 
@@ -92,7 +92,7 @@ password. While the desktop is not connected, such a tab says "Connect this
 project on the desktop to open it", and an open one closes with that line.
 Shell tabs on the host follow the **shell tabs** switch, as local ones do. A
 host tab is only typed into: sending a file from the phone or the desktop,
-**Submit** of a markup and **Sign in** are not offered on it (they work through
+**Send to agent** of a markup and **Sign in** are not offered on it (they work through
 the project's inbox and this computer, which the host cannot see), and with no
 window open its schedules are not offered either. Recaps fall back to the
 screen for it, and its Chat on the phone has no conversation to show — use
@@ -135,6 +135,17 @@ member folders too; a member's list is about the member's own tabs.
 
 At least one phone stays ticked; to reach no phone, turn the project's access
 off.
+
+### The root console on a phone
+
+**Root console on the phone** (Settings → Mobile) lets a paired phone open
+root-console tabs and start shells and agents there; the console opens from the
+logo at the top left of the phone's start page. It is off for every phone until
+you pick the phones with the button beside the switch. Approving or rejecting
+what a root agent proposes stays on the desktop. In the list of paired phones,
+each has a **Shells** button (that phone may list and open shell tabs; shells
+stay off for every phone while **No shells on the phone** is on) and can be
+renamed.
 
 ### Boxes
 
@@ -215,6 +226,34 @@ is refused. Works with the desktop window closed.
   running turn and is taken in at the agent's next step, nothing is stopped. On
   OpenCode it stops the turn so the queue goes at once. It does nothing once the
   agent has already taken the queue up.
+- In the chat's box, **＋** adds a photo, a file or an `@` project file (hold an
+  added one to look at it before you send). **Clear** starts a new
+  conversation, with **Undo** for a moment afterwards; while the agent is still
+  working the new conversation starts when its turn ends. A plain tap on send
+  queues the message while the agent works; **hold** send to stop the agent's
+  turn and send at once. A suggestion for the next message (Claude's own, or
+  one a local model wrote for the **Suggestions** role) is filled into the box
+  greyed, with a chip naming its source: send it as it is, or tap the box (the
+  suggestion is then selected) and type over it. Tap the model to switch it; for a CLI that
+  supports it, the effort is set in the same sheet. While the terminal asks for
+  a password, the box becomes a password field that hides it and keeps no draft.
+- Sending **/resume** (with a few words to find the one you mean) opens **Resume
+  a chat**: the earlier conversations of this folder, newest first, to continue
+  in this tab. Desktop Tabtivity has to be open; where the sheet cannot list
+  them it offers to send the CLI's own command instead.
+- **Hold** a file card in the chat to **Save** or **Share** the file (a file
+  sent in this chat can be deleted there too). Every code block and shell
+  command in the chat has a copy button in its top bar. Math in answers is
+  typeset like on the desktop. A tab card's ⋯ also has **Files** (every file the
+  conversation named or changed), and the chat's index lists the
+  session's shell commands, running and done, with paths cut to their last part
+  and secrets hidden. A card's colour shows as a stripe on its edge.
+- The chat menu's **Hands-free** sends your dictation when you pause and opens
+  the mic again once the answer is over. With the mic open, say "Tabby
+  navigate" (your assistant's name), then a project, a tab or "the done tab":
+  the phone moves there. The words you speak appear live in the box, and a
+  spoken "scratch that", "replace", "correction" or "clear" edits the draft (see
+  `talking-to-an-agent`).
 - A question Codex asks while it works on is a card you can answer at any time:
   tap an option, or **Your answer…** to type one. A prompt you send meanwhile
   makes Codex take the question out of its own list; the card's answer then goes
@@ -228,12 +267,12 @@ is refused. Works with the desktop window closed.
 - A file the agent sends shows in the chat at the end of the turn it was sent
   in, after the agent's last answer, not between its steps.
 - A PDF or picture in an agent tab's viewer has **Mark up**: draw on it and
-  **Submit** sends the marks to that tab. Marked from the project screen's
-  files, Submit opens a new tab of your default agent; its **Open tab** shows
+  **Send to agent** sends the marks to that tab. Marked from the project screen's
+  files, Send to agent opens a new tab of your default agent; its **Open tab** shows
   that tab's chat with a bar over the text box that brings your marks back.
   The view stays open — the sent marks
   dim, a pill says what the agent is doing, you can keep marking (the next
-  Submit sends only the new marks), and once the agent is done and the PDF
+  send sends only the new marks), and once the agent is done and the PDF
   changed, the rebuilt file loads under your marks on its own (turn that off
   in the palette's ⋯ → **Reload when the agent finishes**; then **Reload PDF**
   does it). Each marked page goes to the agent as a picture with your marks
@@ -259,17 +298,17 @@ is refused. Works with the desktop window closed.
   on the phone** is on, so it shows the same marks wherever you open it —
   the chat, the 🖼 gallery or the 📁 drawer. The palette's ⋯ has **Clear
   page** and **Clear all marks** (Undo brings them back), and ↑ ↓ at the
-  right edge jump to the previous or next mark of a PDF. ⋯ → **Each Submit
+  right edge jump to the previous or next mark of a PDF. ⋯ → **Each send
   to a new subagent** (off by default) has the agent pass every round to a
   new subagent of its own and be free again at once, so rounds run side by
   side instead of one after the other — for agents that can start subagents,
   such as Claude Code; others do the round themselves. Home → ⚙ This device →
   **PDFs open in** picks how a PDF opens: **Automatic** (marking once you draw
-  with a pen only, or while marks wait to be submitted; reading otherwise),
+  with a pen only, or while marks wait to be sent; reading otherwise),
   **Reading** or **Mark up**. The desktop's PDF viewer has the same **Mark up**
   for local projects, with its own prompts in Settings → Agents → **PDF markup**
   (and the switches for loading a rebuilt PDF under your marks by itself and
-  for handing each Submit to a new subagent).
+  for handing each send to a new subagent).
   When a mark leaves the agent a choice it can ask you right there (see
   "The agent's questions about your marks" below).
 - **No shells on the phone** (under **Project access**, on by default) keeps
@@ -283,6 +322,22 @@ is refused. Works with the desktop window closed.
   one into the project's inbox, where the project's agents can read it. Off,
   the phone shows no **Desktop** tile. These are your folders, not the
   project's, so a lost phone does not reach them unless you switch this on.
+
+## On an iPad or a wide screen
+
+From 700 px wide the phone app switches to a tablet layout: rounded cards,
+Home's **Needs you** as a row of tiles and the projects in a two-column grid
+(until you pick a layout yourself), and a project screen with its agents and
+files as sections. In landscape (1000 px and wider) Home's project list stays on
+the left and the chosen project opens on the right. The agent chat gets a
+centred column with a floating composer; in a project with two or more tabs
+(not Tabby's chat), landscape adds a **Tabs** rail on the left (a tap opens
+that tab; fold it to small tiles, and it is folded under 1120 px) and, upright,
+a row of tab chips under the header. In landscape a session overview on the
+right (opened by the header's panel button) lists the running subagents, the
+prompt queue, the conversation's files and links, and a file opens in a pane
+beside the chat instead of over it. A phone, even on its side, shows none of
+this.
 
 ## Steering with a keyboard
 
@@ -372,11 +427,16 @@ all**. Tap (or click) a **✓** to approve that remark: its marks leave your
 marks. **Approve all** approves every ticked one. Nothing is removed without
 that tap — a tick only offers it — and **Undo** brings approved marks back.
 
-While you write, the marks that sit together form one remark, and each remark
-gets its own small **Submit** just outside it — never over anything you wrote.
-It sends that remark alone; your other marks stay unsent. A remark you are
-still writing ignores the button for a moment, so the pen cannot send it by
-accident.
+On the phone, **Send to agent** sends every unsent mark of the file at once.
+The speech bubble beside it adds a **message** to that round (it is shown as set
+once it holds text, cleared when the round is out, and kept if sending fails).
+**⋯ → Marks** lists the marks by page and, for the sent ones, by round: a row
+scrolls to its mark and selects it, ✕ removes it. Undo and Redo name the step
+(**Undo draw · page 3**), and a tap on the toast that follows goes to that page.
+A typed note is selected by a tap, moved by a drag and edited by a tap on the
+selected note, right where it is drawn. Every round you send on a file stays listed under **Agent → Rounds**
+(newest first, each with its marks, how it ended and its own **Undo**, offered newest first); a round sent while
+the one before was still at work joins it, and one **Undo** puts both back.
 
 To run the next round on another model, tap the model chip (**Opus ▾**) beside
 the agent: in the desktop's markup strip, or in the phone's header while
@@ -389,7 +449,7 @@ marking. It opens that tab's own model list.
   the **✓** goes, never the mark. Undoing a round's changes clears its ticks.
 - Each device shows the **✓**s for the marks it sent itself. On the phone
   they show in the markup view of the agent's own chat (or while the view
-  still follows the tab its Submit opened); a PDF opened again from the
+  still follows the tab its send opened); a PDF opened again from the
   file browser shows none — open it from that agent's chat.
 
 ## Project files on the phone
@@ -408,7 +468,7 @@ open a file —
 pictures and text full screen, PDFs in the browser, with Save and Share. Nothing
 can be changed, moved or deleted from there. The only writes are adding a new
 file with **Upload here** (below), making a **New folder…** (same switch), and
-**Annotate** on a PDF (below), each behind a switch of its own.
+**Remarks** on a PDF (below), each behind a switch of its own.
 
 A project that lives on a remote computer shows a **Which computer's files**
 choice, **This computer** (its local copy) or **Remote computer**. The remote
@@ -447,10 +507,10 @@ the group read-only.
 - Files up to 24 MiB open; a longer text file shows its first 24 MiB.
 - Switching it off closes the drawer within seconds, without restarting the host.
 
-**Annotate.** With **Phone may write remarks into PDFs** on (Settings → Mobile,
+**Remarks.** With **Phone may write remarks into PDFs** on (Settings → Mobile,
 off by default, needs **Project files on the phone**), a project PDF opened from
-the files offers **Annotate**: highlights and sticky-note remarks are written
-into the PDF itself when you press **Save**, the way the desktop's Remarks do.
+the files offers **Remarks**: highlights and sticky-note remarks are written
+into the PDF itself when you press **Save into PDF**, the way the desktop's Remarks do.
 They are appended, so the file before stays as it was; a PDF that changed since
 you opened it is refused, and you reload it first. The phone shows saved notes
 as icons only; their words show on the desktop.

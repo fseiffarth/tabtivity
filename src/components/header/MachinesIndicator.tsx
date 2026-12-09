@@ -17,7 +17,7 @@ import { machineKey, useRemoteUsageStore, type RemoteUsageReport } from "../../s
 import { useHostBusyStore, busyReading, busyLabel } from "../../stores/remote/hostBusy";
 import { parseSshAddress } from "../../lib/projects/scaffold";
 import { TerminalSignInToggle } from "../projects/TerminalSignInToggle";
-import { openConnectionInRoot } from "../../lib/remote/remoteConnect";
+import { openConnectionInRoot, openMachineShell } from "../../lib/remote/remoteConnect";
 import { loginDedupeKey, sshLogin } from "../../lib/remote/loginTarget";
 import { isHpcHost, mayAutoTouch, setHpcPatch, targetOfSpec } from "../../lib/remote/hpc/hpcHost";
 import { isCarefulHost } from "../../lib/remote/carefulHost";
@@ -26,7 +26,7 @@ import { hpcGuardRefusal } from "../../lib/remote/hpc/hpcGuard";
 import { useT, type TranslationKey } from "../../lib/i18n";
 import { headerMenuCloseDelay, useHeaderHoverMenuStore } from "../../stores/headerHoverMenu";
 import { useHeaderStatusReport } from "../../stores/headerStatus";
-import type { ConnState } from "../../stores/remote/remoteStatus";
+import { PRIMARY_HOST, type ConnState } from "../../stores/remote/remoteStatus";
 import type { GlobalMachine, MachineImportEntry, ProjectEntry } from "../../types";
 import { ErrorNote } from "../common/ErrorNote";
 import { isViewShown, useRootOverlayStore } from "../../stores/rootOverlay";
@@ -37,7 +37,7 @@ import { machineGroupOf, type MachineRow } from "../../lib/cockpit/machines";
 import { MachinesGlyph } from "./HeaderGlyphs";
 import { BRAND } from "../../lib/brand";
 import { usePoll } from "../../lib/usePoll";
-import { CloseIcon, GripIcon, MoreIcon, PencilIcon, PlusIcon, RefreshIcon } from "../common/icons/Icon";
+import { CloseIcon, GripIcon, MoreIcon, PencilIcon, PlusIcon, RefreshIcon, TerminalIcon } from "../common/icons/Icon";
 
 const MENU_ID = "machines";
 
@@ -2249,6 +2249,18 @@ function MachinesSurface({ surface }: { surface: "menu" | "view" }) {
     </>
   );
 
+  /** The shell button of a host only projects use: the first of its projects
+   *  whose own entry says how to log in (primary `remote` or a compute host). */
+  const projectHostShell = (row: MachineRow): (() => void) | undefined => {
+    const projects = useProjectsStore.getState().projects;
+    for (const p of row.projects) {
+      const project = projects.find((x) => x.id === p.projectId);
+      const spec = p.hostId === PRIMARY_HOST ? project?.remote : project?.compute_hosts?.find((h) => h.id === p.hostId);
+      if (spec?.host) return () => openMachineShell(spec);
+    }
+    return undefined;
+  };
+
   /** A row of the view's list (`MachinesTable`). A global machine brings its
    *  state, actions, ⋯ menu and forms; a host only projects use offers their
    *  connection hubs. */
@@ -2268,6 +2280,7 @@ function MachinesSurface({ surface }: { surface: "menu" | "view" }) {
         projects: row.projects,
         activity: row.sessions > 0 ? sessionsText(row.sessions) : null,
         primary: <ProjectConnectButton row={row} />,
+        onShell: projectHostShell(row),
         menu: [],
       };
     }
@@ -2371,6 +2384,7 @@ function MachinesSurface({ surface }: { surface: "menu" | "view" }) {
       projects: row.projects,
       activity,
       primary,
+      onShell: () => openMachineShell(m),
       onMonitor: () => openMonitor({ id: m.id, user: m.user, host: m.host, port: m.port, label: m.label }),
       menu,
       error: rowFormOpen ? undefined : rowError,
@@ -2698,6 +2712,19 @@ function MachinesSurface({ surface }: { surface: "menu" | "view" }) {
                   }}
                 >
                   {checking.has(m.id) ? <MoreIcon /> : "◎"}
+                </button>
+                {/* A new shell on this machine, in the root console. */}
+                <button
+                  type="button"
+                  className="machines-row-action"
+                  aria-label={t("machinesView.shellAria", { name })}
+                  title={t("machinesView.shellTitle")}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openMachineShell(m);
+                  }}
+                >
+                  <TerminalIcon />
                 </button>
                 {st === "connected" && (
                   <button

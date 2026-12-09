@@ -12,7 +12,7 @@ import { EMPTY_LAYER, addMark, hasSent, type Layer } from "../../../mobile-web/s
 
 const store = vi.hoisted(() => ({
   loadLayer: vi.fn(),
-  saveLayer: vi.fn(async (..._args: unknown[]) => true),
+  saveLayer: vi.fn(async (..._args: unknown[]) => ({ status: "saved", stamp: 2 })),
 }));
 vi.mock("../../../mobile-web/src/markup/store", async (original) => ({
   ...(await original<typeof import("../../../mobile-web/src/markup/store")>()),
@@ -91,7 +91,7 @@ function showPicture() {
   fireEvent.load(image);
 }
 
-const submitButton = () => screen.getByRole("button", { name: "Submit" }) as HTMLButtonElement;
+const submitButton = () => screen.getByRole("button", { name: "Send to agent" }) as HTMLButtonElement;
 
 beforeEach(() => {
   localStorage.clear();
@@ -129,12 +129,12 @@ describe("MarkupView · Submit with no agent tab", () => {
     render(<MarkupView projectId="p1" scope={{ project: "p1" }} file={PICTURE} newTab={{ projectId: "p1", show }} onClose={onClose} />);
     openAgent();
     showPicture();
-    expect(screen.getByText(/Submit opens a new tab of your default agent/)).toBeTruthy();
+    expect(screen.getByText(/Send to agent opens a new tab of your default agent/)).toBeTruthy();
     await waitFor(() => expect(submitButton().disabled).toBe(false));
     fireEvent.click(submitButton());
     await screen.findByText("Sent to a new Claude Code tab.");
     expect(screen.getByText("Sent — waiting for the agent")).toBeTruthy();
-    expect(screen.queryByText(/Submit opens a new tab of your default agent/)).toBeNull();
+    expect(screen.queryByText(/Send to agent opens a new tab of your default agent/)).toBeNull();
     expect(show).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
 

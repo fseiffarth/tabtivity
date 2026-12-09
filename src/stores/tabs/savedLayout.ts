@@ -230,6 +230,7 @@ export function isSavedTabEntry(value: unknown): value is SavedTabEntry {
     optString(t.type) &&
     optString(t.sessionId) &&
     optString(t.viewer) &&
+    optString(t.localRuntime) &&
     (t.localLaunch === undefined || t.localLaunch === null ||
       (typeof t.localLaunch === "object" && !Array.isArray(t.localLaunch))) &&
     (t.resumeArgs === undefined || t.resumeArgs === null ||

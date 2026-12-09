@@ -7,9 +7,9 @@
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { normalizeLocalModels, type LocalModelList, type LocalModelRow } from "../../../mobile-web/src/api";
+import { normalizeLocalModels, type LocalModelList, type LocalModelRow, type LocalRuntimeRow } from "../../../mobile-web/src/api";
 import { formatBytes } from "../../lib/formatBytes";
-import { FAST_POLL, SLOW_POLL, keepAliveKey, loadedNames, placementKey, pollDelay, shortModelName, sortModels, summary } from "../../../mobile-web/src/localModels";
+import { FAST_POLL, SLOW_POLL, keepAliveKey, loadedNames, placementKey, pollDelay, runtimeName, shortModelName, sortModels, sortRuntimeModels, summary } from "../../../mobile-web/src/localModels";
 import { LocalModelsSection, LocalModelsSheet } from "../../../mobile-web/src/screens/LocalModelsSheet";
 import { BRAND } from "../../lib/brand";
 
@@ -471,5 +471,112 @@ describe("local models — the Home row", () => {
     expect(await screen.findByRole("dialog", { name: "Local models" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("local models — saved runtimes besides Ollama", () => {
+  const STUDIO: LocalRuntimeRow = {
+    id: "rt-abcd1234", label: "Studio", kind: "lmstudio", state: "running", can_load: true,
+    models: [
+      { name: "zeta", state: "idle" },
+      { name: "qwen3-4b", size: 2_500_000_000, context_length: 32768, state: "loaded" },
+    ],
+  };
+  const DOWN: LocalRuntimeRow = { id: "rt-down0001", label: "", kind: "llama_server", state: "down", can_load: false, models: [] };
+  const GENERIC: LocalRuntimeRow = { id: "rt-gen00001", label: "Proxy", kind: "openai_compat", state: "running", can_load: false, load_why: "no_load_api", models: [{ name: "gpt-x", state: "unknown" }] };
+
+  it("reads a runtime strictly: a foreign id, a made-up state and a nameless model are dropped", () => {
+    const list = normalizeLocalModels({
+      server: "running", can_start: false, start_failed: false, models: [],
+      runtimes: [
+        { id: "http://127.0.0.1:1234", label: "x", kind: "lmstudio", state: "running", can_load: true, models: [] },
+        { id: "rt-abcd1234", label: "Studio", kind: "lmstudio", state: "bogus", can_load: true, models: [{ name: "m", state: "loaded" }] },
+        { id: "rt-wxyz5678", kind: "lmstudio", state: "running", can_load: true, models: [{ size: 1 }, { name: "m", state: "weird", size: 0 }] },
+      ],
+    });
+    // An unknown state reads "unavailable": nothing to load, no models shown.
+    expect(list?.runtimes).toEqual([
+      { id: "rt-abcd1234", label: "Studio", kind: "lmstudio", state: "unavailable", can_load: false, models: [] },
+      { id: "rt-wxyz5678", label: "", kind: "lmstudio", state: "running", can_load: true, models: [{ name: "m", state: "unknown" }] },
+    ]);
+    expect(normalizeLocalModels({ server: "running", models: [] })).not.toHaveProperty("runtimes");
+  });
+
+  it("names a runtime by its label, else by its kind, and sorts its models like Ollama's", () => {
+    const t = (key: string) => key === "localRuntime.kind.llama_server" ? "llama.cpp server" : key;
+    expect(runtimeName(STUDIO, t as never)).toBe("Studio");
+    expect(runtimeName(DOWN, t as never)).toBe("llama.cpp server");
+    expect(sortRuntimeModels(STUDIO.models).map((model) => model.name)).toEqual(["qwen3-4b", "zeta"]);
+    // Polls fast while a runtime's model loads.
+    expect(pollDelay(listOf([], { runtimes: [{ ...STUDIO, models: [{ name: "zeta", state: "loading" }] }] }), false)).toBe(FAST_POLL);
+    expect(summary(listOf([], { server: "not_installed", runtimes: [STUDIO] }))).toEqual({ key: "runtimesOnly", runtimes: 1, loaded: 1 });
+  });
+
+  it("groups the runtimes under Ollama's list, a down one with its line, and keeps Ollama's rows as they were", async () => {
+    serve(() => json(listOf([IDLE], { runtimes: [STUDIO, DOWN, GENERIC] })));
+    render(<LocalModelsSheet onClose={() => {}} />);
+    const dialog = await screen.findByRole("dialog", { name: "Local models" });
+    await within(dialog).findByText("qwen3-4b");
+    const studio = within(dialog).getByRole("region", { name: "Studio" });
+    const down = within(dialog).getByRole("region", { name: "llama.cpp server" });
+    const generic = within(dialog).getByRole("region", { name: "Proxy" });
+
+    expect(within(dialog).getByRole("button", { name: "Load llama3:latest" })).toBeTruthy();
+    expect(studio.textContent).toContain("LM Studio");
+    const card = (name: string) => within(studio).getByText(name).closest("li") as HTMLElement;
+    expect(card("qwen3-4b").textContent).toContain("2.3 GB · 32,768 tokens of context");
+    expect(card("qwen3-4b").textContent).toContain("In memory");
+    expect(within(card("qwen3-4b")).getByRole("button", { name: "Unload qwen3-4b" })).toBeTruthy();
+    expect(within(card("zeta")).getByRole("button", { name: "Load zeta" })).toBeTruthy();
+    // In memory first.
+    expect(within(studio).getAllByRole("listitem").map((item) => item.querySelector("strong")?.textContent)).toEqual(["qwen3-4b", "zeta"]);
+
+    // A runtime that is down is listed, with the line, and no button.
+    expect(down.textContent).toContain("Not running. Start it on the desktop.");
+    expect(within(down).queryByRole("button")).toBeNull();
+
+    // The generic kind carries its caution, and its load is disabled with the reason.
+    expect(generic.textContent).toContain("not verified local");
+    expect(generic.textContent).toContain("This runtime cannot load or unload models from here.");
+    expect((within(generic).getByRole("button", { name: "Load gpt-x" }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Nothing that starts, stops, downloads or deletes a runtime.
+    for (const button of within(dialog).getAllByRole("button")) {
+      expect(`${button.textContent} ${button.getAttribute("aria-label")}`).not.toMatch(/start|stop|download|delete|pull|remove|update|install/i);
+    }
+  });
+
+  it("loads on a runtime with its id and unloads at once, each model keyed by runtime", async () => {
+    serve(
+      () => json(listOf([], { runtimes: [STUDIO, { ...STUDIO, id: "rt-other001", label: "Second" }] })),
+      () => new Promise<Response>(() => {}),
+    );
+    render(<LocalModelsSheet onClose={() => {}} />);
+    const studio = await screen.findByRole("region", { name: "Studio" });
+    fireEvent.click(within(studio).getByRole("button", { name: "Load zeta" }));
+    expect(posts()).toEqual([{ action: "load", model: "zeta", runtime: "rt-abcd1234" }]);
+    // Only that runtime's row is busy; the same name on another runtime is not.
+    expect(within(studio).getByText("zeta").closest("li")?.textContent).toContain("Loading into memory…");
+    const second = screen.getByRole("region", { name: "Second" });
+    expect((within(second).getByRole("button", { name: "Load zeta" }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(within(second).getByRole("button", { name: "Unload qwen3-4b" }));
+    expect(posts()[1]).toEqual({ action: "unload", model: "qwen3-4b", runtime: "rt-other001" });
+  });
+
+  it("words a runtime's refusal from its code, under its row", async () => {
+    serve(() => json(listOf([], { runtimes: [STUDIO] })), () => json({ error: "runtime_not_running" }, 409));
+    render(<LocalModelsSheet onClose={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Unload qwen3-4b" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("That runtime isn\u2019t running. Start it on the desktop.");
+    expect(alert.closest("li")?.textContent).toContain("qwen3-4b");
+  });
+
+  it("keeps the sheet when Ollama is not installed but a runtime is saved", async () => {
+    serve(() => json(listOf([], { server: "not_installed", runtimes: [STUDIO] })));
+    render(<LocalModelsSheet onClose={() => {}} />);
+    const dialog = await screen.findByRole("dialog", { name: "Local models" });
+    await within(dialog).findByRole("region", { name: "Studio" });
+    expect(dialog.textContent).not.toContain("Ollama isn");
   });
 });

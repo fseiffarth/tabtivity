@@ -33,7 +33,10 @@ import { usePopoutViewStore, type PopoutSteeringStatus } from "../stores/popoutV
 import { reopenClosedAgentTab } from "../stores/agents/closedAgentTabs";
 import { useProjectsStore } from "../stores/projects";
 import { useSettingsStore } from "../stores/settings";
+import { showAssistant, toggleAssistant } from "../stores/assistantView";
+import { experimentalEnabled } from "../lib/experimental";
 import {
+  leaveSliceOnLanding,
   projectStations,
   useKeyboardSteeringStore,
   type SteeringHandoff,
@@ -128,7 +131,7 @@ import { terminalFor } from "../lib/terminal/terminalRegistry";
 import { releaseTerminalScroll, scrollTerminal, scrollTerminalToLive } from "../lib/terminal/terminalScroll";
 import { documentScroller, focusDocumentEditor, focusDocumentEditorWhenReady, scrollDocument, scrollDocumentToEnd } from "../lib/shortcuts/documentScroll";
 import { chordMatches, isLoneModifier, resolveChord, type ShortcutMap } from "../lib/shortcuts/shortcuts";
-import { openTabSearch } from "../lib/shortcuts/paletteEvent";
+import { openQuickOpen, openTabSearch } from "../lib/shortcuts/paletteEvent";
 
 export type SteeringSurface = "main" | "popout";
 
@@ -997,6 +1000,7 @@ export function useSteering({ surface, onTogglePanels, onSidePanel }: SteeringOp
     // for the jump — a tab here then brings this window forward too.
     const goToTab = (target: StatusTab, asker?: string) => {
       if (target.scope !== ROOT_SCOPE && steeringInRoot()) useRootOverlayStore.getState().close();
+      leaveSliceOnLanding(target.scope);
       const home = jumpToTab(target.scope, target.key);
       if (home && home !== MAIN_TAB_HOME) {
         sendSteer(detachedSteerEvent(home), { act: { kind: "tab", key: target.key } } satisfies DetachedSteerRequest);
@@ -1703,11 +1707,36 @@ export function useSteering({ surface, onTogglePanels, onSidePanel }: SteeringOp
         openProjectShellInRootConsole();
         return;
       }
+      // Tabby in the side panel, toggled like its rail icon. Over the root
+      // console it closes the console and shows Tabby (a toggle could close a
+      // panel the console hid). With the experiment off the key passes on.
+      if (
+        !popout &&
+        !modalUp &&
+        chordMatches(resolveChord("openAssistant", overrides), e) &&
+        experimentalEnabled(useSettingsStore.getState().settings, "assistant")
+      ) {
+        swallow();
+        const overlay = useRootOverlayStore.getState();
+        if (overlay.open) {
+          overlay.close();
+          showAssistant();
+        } else {
+          toggleAssistant();
+        }
+        return;
+      }
       // The tab search (the palette on `@`), from a focused terminal too and
       // in a popout, whose palette lists that window's tabs.
       if (!modalUp && chordMatches(resolveChord("searchTabs", overrides), e)) {
         swallow();
         openTabSearch();
+        return;
+      }
+      // Quick open (the palette on `#`), the same way.
+      if (!modalUp && chordMatches(resolveChord("quickOpen", overrides), e)) {
+        swallow();
+        openQuickOpen();
         return;
       }
       // A new tab in the focused pane, keyboard focus and all — from a focused

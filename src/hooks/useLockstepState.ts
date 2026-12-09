@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState } from "react";
 
-import type { LockstepStatus } from "../lib/gitLockstep";
+import type { LockstepStatus, UntrackedBlock } from "../lib/gitLockstep";
 import { useTauriListener } from "./useTauriListener";
 
 /** The slice of `services::git_peer::GitPeerState` a non-Git view needs. */
@@ -11,6 +11,8 @@ export interface LockstepSummary {
   status: LockstepStatus;
   /** Why, when `status` is `desynchronized`. */
   detail: string | null;
+  /** Untracked files blocking a fast-forward, which Back up and replace can clear. */
+  untrackedBlock?: UntrackedBlock | null;
 }
 
 /**

@@ -18,13 +18,21 @@
 //! request variant or bridge path for them; a `pull` is refused here as
 //! `unsupported_action` and cannot be deserialized as a
 //! [`LocalModelAction`] on either side.
+//!
+//! The saved runtimes besides Ollama (`docs/local_runtimes_plan.md`, Phase 5)
+//! ride the same answer as a `runtimes` list and the same route with a
+//! `runtime` id on a load or unload. The phone sees a runtime's `rt-…` id,
+//! its name, its kind and state as codes and its model ids — never an address,
+//! a port, a path or what a runtime said when it failed. Pull, delete,
+//! install, start and stop have no variant here either; a server daemon has no
+//! runtimes at all (the hosted plan keeps one shared Ollama).
 
 use std::{fs, path::Path};
 
 use axum::http::StatusCode;
 use serde_json::{json, Map, Value};
 
-use super::protocol::{LocalModelAction, MobileLocalModel};
+use super::protocol::{LocalModelAction, MobileLocalModel, MobileLocalRuntime, MobileRuntimeLaunch, MobileRuntimeModel};
 
 /// Most rows one answer carries (the window caps it too).
 pub const MAX_MODELS: usize = 64;
@@ -35,6 +43,34 @@ const MAX_LABEL: usize = 32;
 
 const SERVER_STATES: [&str; 5] = ["running", "starting", "stopped", "unreachable", "not_installed"];
 const MODEL_STATES: [&str; 4] = ["idle", "loading", "loaded", "failed"];
+
+/// Most runtimes one answer carries (the desktop saves at most 16).
+pub const MAX_RUNTIMES: usize = 16;
+/// Most agents one runtime group of the ＋ sheet lists.
+const MAX_RUNTIME_AGENTS: usize = 16;
+/// Longest runtime name passed on, in characters (the desktop's label cap).
+const MAX_RUNTIME_LABEL: usize = 48;
+const RUNTIME_STATES: [&str; 4] = ["running", "down", "refused", "unavailable"];
+const RUNTIME_MODEL_STATES: [&str; 5] = ["unknown", "idle", "loading", "loaded", "failed"];
+/// The kinds a saved runtime can have, as the desktop writes them; anything
+/// else reads `other` (a record this build does not know).
+const RUNTIME_KINDS: [&str; 4] = ["llama_server", "lmstudio", "lemonade", "openai_compat"];
+/// Why Load/Unload is not offered on a runtime, as the desktop words them;
+/// anything else reads `unsupported`.
+const LOAD_WHY: [&str; 4] = ["no_load_api", "not_router", "not_built_yet", "engine_unidentified"];
+/// Why an agent of a runtime group cannot start, as codes; anything else
+/// reads `unavailable`. (A driver that is never offered on a runtime is not
+/// listed at all.)
+const AGENT_WHY: [&str; 8] = [
+    "not_installed",
+    "needs_chat_api",
+    "needs_responses_api",
+    "needs_messages_api",
+    "model_lacks_tools",
+    "not_running",
+    "refused",
+    "unavailable",
+];
 
 /// Whether the host-wide switch is on: `[MOBILE_HOST_KEY].local_models` in
 /// `settings.json`, read per request like `files::files_open` so turning it
@@ -68,27 +104,32 @@ pub fn valid_model_ref(model: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b':' | b'/' | b'@'))
 }
 
-/// The phone's `{ "action": "load" | "unload" | "start", "model"?: string }`.
+/// The phone's `{ "action": "load" | "unload" | "start", "model"?: string,
+/// "runtime"?: string }`.
 ///
 /// Any other action — `pull`, `delete`, `copy`, an empty string — is
 /// `unsupported_action`, decided before anything else is looked at. A load or
-/// unload without a valid model, a start carrying a `model` (serde would let
-/// that through on the unit variant), any other key, or a body that is not an
-/// object with a string `action` is `invalid_request`.
+/// unload without a valid model, a start carrying a `model` or a `runtime`
+/// (serde would let that through on the unit variant), any other key, or a body
+/// that is not an object with a string `action` is `invalid_request`. A
+/// `runtime` must be a saved-runtime id's shape (`rt-…`, `local_runtime::id_ok`)
+/// and turns the load or unload into the runtime's; whether it is saved is the
+/// window's to say.
 pub fn parse_action(body: &Value) -> Result<LocalModelAction, &'static str> {
     let fields = body.as_object().ok_or("invalid_request")?;
     let action = fields.get("action").and_then(Value::as_str).ok_or("invalid_request")?;
     if !matches!(action, "load" | "unload" | "start") {
         return Err("unsupported_action");
     }
-    if fields.keys().any(|key| key != "action" && key != "model") {
+    if fields.keys().any(|key| key != "action" && key != "model" && key != "runtime") {
         return Err("invalid_request");
     }
     let model = fields.get("model");
+    let runtime = fields.get("runtime");
     if action == "start" {
-        return match model {
-            None => Ok(LocalModelAction::Start),
-            Some(_) => Err("invalid_request"),
+        return match (model, runtime) {
+            (None, None) => Ok(LocalModelAction::Start),
+            _ => Err("invalid_request"),
         };
     }
     let model = model
@@ -96,10 +137,15 @@ pub fn parse_action(body: &Value) -> Result<LocalModelAction, &'static str> {
         .filter(|model| valid_model_ref(model))
         .ok_or("invalid_request")?
         .to_string();
-    Ok(if action == "load" {
-        LocalModelAction::Load { model }
-    } else {
-        LocalModelAction::Unload { model }
+    let runtime = match runtime {
+        None => None,
+        Some(id) => Some(id.as_str().filter(|id| crate::services::local_runtime::id_ok(id)).ok_or("invalid_request")?.to_string()),
+    };
+    Ok(match (action, runtime) {
+        ("load", None) => LocalModelAction::Load { model },
+        ("load", Some(runtime)) => LocalModelAction::RuntimeLoad { runtime, model },
+        (_, None) => LocalModelAction::Unload { model },
+        (_, Some(runtime)) => LocalModelAction::RuntimeUnload { runtime, model },
     })
 }
 
@@ -149,6 +195,22 @@ fn row(model: &MobileLocalModel) -> Value {
 /// else is `idle`), its labels clamped, and its residency fields kept only
 /// while `loaded`. Unknown fields never come through: the rows are rebuilt.
 pub fn sanitize(server: &str, can_start: bool, start_failed: bool, models: &[MobileLocalModel]) -> Value {
+    sanitize_with(server, can_start, start_failed, models, &[])
+}
+
+/// [`sanitize`] with the saved runtimes besides Ollama: a `runtimes` list is
+/// added only when one is saved, so a desktop without any answers as it always
+/// did. Each runtime is rebuilt by [`runtime_row`].
+pub fn sanitize_with(server: &str, can_start: bool, start_failed: bool, models: &[MobileLocalModel], runtimes: &[MobileLocalRuntime]) -> Value {
+    let mut out = sanitize_ollama(server, can_start, start_failed, models);
+    let runtimes: Vec<Value> = runtimes.iter().filter_map(runtime_row).take(MAX_RUNTIMES).collect();
+    if !runtimes.is_empty() {
+        out["runtimes"] = Value::Array(runtimes);
+    }
+    out
+}
+
+fn sanitize_ollama(server: &str, can_start: bool, start_failed: bool, models: &[MobileLocalModel]) -> Value {
     let server = if SERVER_STATES.contains(&server) { server } else { "unreachable" };
     let models: Vec<Value> = models
         .iter()
@@ -164,6 +226,135 @@ pub fn sanitize(server: &str, can_start: bool, start_failed: bool, models: &[Mob
     })
 }
 
+/// A runtime's display name: no control characters, cut to
+/// [`MAX_RUNTIME_LABEL`] characters, trimmed (an empty one stays empty: the
+/// phone then names the kind).
+fn runtime_label(value: &str) -> String {
+    let text: String = value.chars().filter(|c| !c.is_control()).take(MAX_RUNTIME_LABEL).collect();
+    let text = text.trim();
+    // The name is the user's own words, but an address typed into it must not
+    // ride to a browser: such a name reads as none, and the phone names the kind.
+    if text.contains("://") {
+        return String::new();
+    }
+    text.to_string()
+}
+
+fn runtime_kind(kind: &str) -> &str {
+    if RUNTIME_KINDS.contains(&kind) { kind } else { "other" }
+}
+
+/// One saved runtime as the phone gets it, or `None` for an id that is not a
+/// saved-runtime id's shape. `state` is forced into its four values (anything
+/// else is `unavailable`); only a running runtime carries models, at most
+/// [`MAX_MODELS`], every name a valid model reference and a duplicate dropped;
+/// `can_load` only while running, with the reason code (or `unsupported`)
+/// when it is false.
+pub fn runtime_row(runtime: &MobileLocalRuntime) -> Option<Value> {
+    if !crate::services::local_runtime::id_ok(&runtime.id) {
+        return None;
+    }
+    let state = if RUNTIME_STATES.contains(&runtime.state.as_str()) { runtime.state.as_str() } else { "unavailable" };
+    let running = state == "running";
+    let mut out = Map::new();
+    out.insert("id".into(), json!(runtime.id));
+    out.insert("label".into(), json!(runtime_label(&runtime.label)));
+    out.insert("kind".into(), json!(runtime_kind(&runtime.kind)));
+    out.insert("state".into(), json!(state));
+    let can_load = running && runtime.can_load;
+    out.insert("can_load".into(), json!(can_load));
+    if running && !can_load {
+        let why = runtime.load_why.as_deref().filter(|why| LOAD_WHY.contains(why)).unwrap_or("unsupported");
+        out.insert("load_why".into(), json!(why));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let models: Vec<Value> = if running {
+        runtime
+            .models
+            .iter()
+            .filter(|model| valid_model_ref(&model.name) && seen.insert(model.name.as_str()))
+            .take(MAX_MODELS)
+            .map(runtime_model_row)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    out.insert("models".into(), Value::Array(models));
+    Some(Value::Object(out))
+}
+
+fn runtime_model_row(model: &MobileRuntimeModel) -> Value {
+    let state = if RUNTIME_MODEL_STATES.contains(&model.state.as_str()) { model.state.as_str() } else { "unknown" };
+    let mut out = Map::new();
+    out.insert("name".into(), json!(model.name));
+    // An absent reading is unknown, never zero: omit it.
+    if let Some(size) = model.size.filter(|size| *size > 0) {
+        out.insert("size".into(), json!(size));
+    }
+    if let Some(window) = model.context_length.filter(|window| *window > 0) {
+        out.insert("context_length".into(), json!(window));
+    }
+    out.insert("state".into(), json!(state));
+    Value::Object(out)
+}
+
+/// The ＋ sheet's runtime groups as the phone gets them. A group is kept only
+/// with a saved-runtime id's shape and either `blocked: locked` or a valid
+/// model and at least one agent; agent ids are the desktop's opaque ones
+/// (1–128 bytes), names cut like a model label, and a `why` outside the known
+/// codes reads `unavailable`. At most [`MAX_RUNTIMES`] groups of
+/// [`MAX_RUNTIME_AGENTS`] agents.
+pub fn sanitize_launch(runtimes: &[MobileRuntimeLaunch]) -> Vec<Value> {
+    runtimes
+        .iter()
+        .filter(|group| crate::services::local_runtime::id_ok(&group.id))
+        .filter_map(|group| {
+            let mut out = Map::new();
+            out.insert("id".into(), json!(group.id));
+            out.insert("label".into(), json!(runtime_label(&group.label)));
+            out.insert("kind".into(), json!(runtime_kind(&group.kind)));
+            if group.blocked.as_deref() == Some("locked") {
+                out.insert("blocked".into(), json!("locked"));
+                out.insert("model".into(), json!(""));
+                out.insert("ready".into(), json!(true));
+                out.insert("agents".into(), json!([]));
+                return Some(Value::Object(out));
+            }
+            if !valid_model_ref(&group.model) {
+                return None;
+            }
+            let agents: Vec<Value> = group
+                .agents
+                .iter()
+                .filter(|agent| (1..=128).contains(&agent.id.len()) && !agent.id.chars().any(char::is_control))
+                .take(MAX_RUNTIME_AGENTS)
+                .filter_map(|agent| {
+                    let name = label(Some(&agent.label));
+                    if name.is_null() {
+                        return None;
+                    }
+                    let mut item = Map::new();
+                    item.insert("id".into(), json!(agent.id));
+                    item.insert("label".into(), name);
+                    item.insert("caution".into(), json!(agent.caution));
+                    if let Some(why) = &agent.why {
+                        item.insert("why".into(), json!(if AGENT_WHY.contains(&why.as_str()) { why.as_str() } else { "unavailable" }));
+                    }
+                    Some(Value::Object(item))
+                })
+                .collect();
+            if agents.is_empty() {
+                return None;
+            }
+            out.insert("model".into(), json!(group.model));
+            out.insert("ready".into(), json!(group.ready));
+            out.insert("agents".into(), Value::Array(agents));
+            Some(Value::Object(out))
+        })
+        .take(MAX_RUNTIMES)
+        .collect()
+}
+
 /// The HTTP status and the code the phone gets for the window's refusal.
 /// Only the codes this feature defines (and the bridge's own) cross as they
 /// are; anything else becomes `desktop_error`, so no desktop text ever does.
@@ -176,6 +367,15 @@ pub fn refusal(code: &str) -> (StatusCode, &'static str) {
         "model_loading" => (StatusCode::CONFLICT, "model_loading"),
         "ollama_not_running" => (StatusCode::CONFLICT, "ollama_not_running"),
         "start_unavailable" => (StatusCode::CONFLICT, "start_unavailable"),
+        // A saved runtime besides Ollama (`docs/local_runtimes_plan.md`): not
+        // saved (any more), down, refused by the owner gate, unable to load
+        // or unload, or failing — the desktop's words for these stay on the
+        // desktop.
+        "runtime_not_found" => (StatusCode::NOT_FOUND, "runtime_not_found"),
+        "runtime_not_running" => (StatusCode::CONFLICT, "runtime_not_running"),
+        "runtime_refused" => (StatusCode::CONFLICT, "runtime_refused"),
+        "runtime_unsupported" => (StatusCode::CONFLICT, "runtime_unsupported"),
+        "runtime_failed" => (StatusCode::BAD_GATEWAY, "runtime_failed"),
         // Ollama on the desktop did not answer the window.
         "unreachable" => (StatusCode::BAD_GATEWAY, "unreachable"),
         // A window whose page lacks the request. (A build older than this
@@ -251,6 +451,7 @@ pub fn list_from(
                 can_start: server == "stopped",
                 start_failed: start_failed && server != "starting",
                 models: Vec::new(),
+                runtimes: Vec::new(),
             };
         }
         Snapshot::Rows(rows) => rows,
@@ -283,7 +484,7 @@ pub fn list_from(
             }
         })
         .collect();
-    DesktopResponse::LocalModels { server: "running".into(), can_start: false, start_failed: false, models }
+    DesktopResponse::LocalModels { server: "running".into(), can_start: false, start_failed: false, models, runtimes: Vec::new() }
 }
 
 fn refused(code: &str) -> super::protocol::DesktopResponse {
@@ -322,6 +523,11 @@ pub async fn answer_here(ctx: app_core::CoreCtx, state_dir: &Path, action: Optio
     use crate::commands::ollama;
     use std::sync::atomic::Ordering;
     let Some(action) = action else { return answer(state_dir).await };
+    // A server daemon keeps one shared Ollama and no other runtime
+    // (`local_runtime::runtime_for` refuses there): nothing to load or unload.
+    if matches!(action, LocalModelAction::RuntimeLoad { .. } | LocalModelAction::RuntimeUnload { .. }) {
+        return refused("runtime_not_found");
+    }
     let snap = snapshot().await;
     let rows = match (&action, &snap) {
         (LocalModelAction::Start, Snapshot::Rows(_)) => return answer_from(&snap, state_dir),
@@ -368,7 +574,7 @@ pub async fn answer_here(ctx: app_core::CoreCtx, state_dir: &Path, action: Optio
                 return refused(if error == "not_running" { "ollama_not_running" } else { "unreachable" });
             }
         }
-        LocalModelAction::Start => {}
+        LocalModelAction::Start | LocalModelAction::RuntimeLoad { .. } | LocalModelAction::RuntimeUnload { .. } => {}
     }
     answer(state_dir).await
 }
@@ -544,7 +750,206 @@ mod tests {
     }
 
     #[test]
+    fn a_runtime_load_or_unload_names_a_saved_runtime_id_and_nothing_else_changes() {
+        assert_eq!(
+            parse_action(&json!({ "action": "load", "model": "qwen3-4b", "runtime": "rt-abcd1234" })),
+            Ok(LocalModelAction::RuntimeLoad { runtime: "rt-abcd1234".into(), model: "qwen3-4b".into() })
+        );
+        assert_eq!(
+            parse_action(&json!({ "action": "unload", "model": "ggml-org/m:Q4_K_M", "runtime": "rt-abcd1234" })),
+            Ok(LocalModelAction::RuntimeUnload { runtime: "rt-abcd1234".into(), model: "ggml-org/m:Q4_K_M".into() })
+        );
+        // Without a runtime they are Ollama's, as before.
+        assert_eq!(parse_action(&json!({ "action": "load", "model": "m" })), Ok(LocalModelAction::Load { model: "m".into() }));
+        // A runtime id has one shape: `rt-` and 4-32 of [a-z0-9]; never `ollama`,
+        // a reserved scope, a URL, a path or a number.
+        for bad in [
+            json!("ollama"),
+            json!("root"),
+            json!("rt-"),
+            json!("rt-ab"),
+            json!("rt-ABCD1234"),
+            json!("rt-abcd/../x"),
+            json!("http://127.0.0.1:1234"),
+            json!("rt-abcd1234 "),
+            json!("rt-".to_string() + &"a".repeat(33)),
+            json!(7),
+            Value::Null,
+        ] {
+            assert_eq!(parse_action(&json!({ "action": "load", "model": "m", "runtime": bad })), Err("invalid_request"), "{bad}");
+        }
+        // The model check is the desktop's charset on a runtime's load too.
+        for model in ["", "a b", "../x", "/abs", "m\n"] {
+            assert_eq!(parse_action(&json!({ "action": "load", "model": model, "runtime": "rt-abcd1234" })), Err("invalid_request"), "{model:?}");
+        }
+        // A start names no runtime (a runtime is started on the desktop only),
+        // and what stays desktop-only still has no verb, runtime or not.
+        assert_eq!(parse_action(&json!({ "action": "start", "runtime": "rt-abcd1234" })), Err("invalid_request"));
+        for action in ["pull", "delete", "install", "stop", "download", "remove"] {
+            assert_eq!(
+                parse_action(&json!({ "action": action, "model": "m", "runtime": "rt-abcd1234" })),
+                Err("unsupported_action"),
+                "{action}"
+            );
+        }
+        assert_eq!(parse_action(&json!({ "action": "load", "model": "m", "runtime": "rt-abcd1234", "url": "http://x" })), Err("invalid_request"));
+    }
+
+    fn runtime(id: &str, state: &str) -> MobileLocalRuntime {
+        MobileLocalRuntime {
+            id: id.into(),
+            label: "Studio".into(),
+            kind: "lmstudio".into(),
+            state: state.into(),
+            can_load: true,
+            load_why: None,
+            models: vec![
+                MobileRuntimeModel { name: "qwen3-4b".into(), size: Some(2_500_000_000), context_length: Some(32_768), state: "loaded".into() },
+                MobileRuntimeModel { name: "gemma-3".into(), size: None, context_length: None, state: "unknown".into() },
+            ],
+        }
+    }
+
+    #[test]
+    fn a_runtime_crosses_as_id_label_kind_state_and_its_models_only() {
+        // No runtime saved: the answer is Ollama's alone, key for key.
+        let plain = sanitize("running", false, false, &[model("a:1", "idle")]);
+        assert_eq!(sanitize_with("running", false, false, &[model("a:1", "idle")], &[]), plain);
+        assert!(plain.get("runtimes").is_none());
+
+        let out = sanitize_with("running", false, false, &[], &[runtime("rt-abcd1234", "running")]);
+        let group = &out["runtimes"][0];
+        assert_eq!(
+            group,
+            &json!({
+                "id": "rt-abcd1234", "label": "Studio", "kind": "lmstudio", "state": "running", "can_load": true,
+                "models": [
+                    { "name": "qwen3-4b", "size": 2_500_000_000u64, "context_length": 32_768, "state": "loaded" },
+                    { "name": "gemma-3", "state": "unknown" },
+                ],
+            }),
+            "an absent size or window is left out, never zero"
+        );
+        let keys: Vec<&String> = group.as_object().unwrap().keys().collect();
+        assert_eq!(keys.len(), 6, "only the listed fields: {keys:?}");
+    }
+
+    #[test]
+    fn a_runtime_is_rebuilt_never_trusted() {
+        // A foreign id, a path, an address or a bare word is not a runtime.
+        for id in ["", "ollama", "rt-", "../x", "http://127.0.0.1:1234", "rt-ABCD1234", "root"] {
+            assert!(runtime_row(&runtime(id, "running")).is_none(), "{id:?}");
+        }
+        // Kind, state and model state are forced into their sets.
+        let mut odd = runtime("rt-abcd1234", "on_fire");
+        odd.kind = "http://runtime.example.test:8080".into();
+        odd.models[0].state = "warming".into();
+        let row = runtime_row(&odd).expect("kept");
+        assert_eq!((row["kind"].as_str(), row["state"].as_str()), (Some("other"), Some("unavailable")));
+        assert_eq!(row["models"], json!([]), "only a running runtime lists models");
+        assert_eq!(row["can_load"], false, "nor loads");
+        odd.state = "running".into();
+        assert_eq!(runtime_row(&odd).unwrap()["models"][0]["state"], "unknown");
+        // A down runtime stays listed, with nothing else.
+        let down = runtime_row(&runtime("rt-abcd1234", "down")).unwrap();
+        assert_eq!((down["state"].as_str(), down["can_load"].clone(), down["models"].clone()), (Some("down"), json!(false), json!([])));
+        // A name carrying an address reads as none; control characters go; the length is cut.
+        for (label, want) in [("http://127.0.0.1:1234", ""), ("My\u{7} GPU", "My GPU"), ("  ", ""), (&"x".repeat(80), &"x".repeat(MAX_RUNTIME_LABEL))] {
+            let mut named = runtime("rt-abcd1234", "running");
+            named.label = label.to_string();
+            assert_eq!(runtime_row(&named).unwrap()["label"], *want, "{label:?}");
+        }
+        // Model ids: the desktop's charset, duplicates once, at most MAX_MODELS.
+        let mut many = runtime("rt-abcd1234", "running");
+        many.models = (0..70).map(|n| MobileRuntimeModel { name: format!("m{n}"), state: "idle".into(), ..Default::default() }).collect();
+        many.models.insert(0, MobileRuntimeModel { name: "../etc/passwd".into(), ..Default::default() });
+        many.models.insert(1, MobileRuntimeModel { name: "has space".into(), ..Default::default() });
+        many.models.insert(2, MobileRuntimeModel { name: "m0".into(), ..Default::default() });
+        many.models.insert(3, MobileRuntimeModel { name: "C:\\models\\x.gguf".into(), ..Default::default() });
+        let models = runtime_row(&many).unwrap()["models"].as_array().unwrap().clone();
+        assert_eq!(models.len(), MAX_MODELS);
+        assert_eq!(models[0]["name"], "m0", "hidden names are dropped before the cap, a duplicate once");
+        assert_eq!(models[1]["name"], "m1");
+        // Why a load is not offered: a known code, else `unsupported`; nothing when it is.
+        let mut no_load = runtime("rt-abcd1234", "running");
+        no_load.can_load = false;
+        no_load.load_why = Some("not_router".into());
+        assert_eq!(runtime_row(&no_load).unwrap()["load_why"], "not_router");
+        no_load.load_why = Some("connect ECONNREFUSED 127.0.0.1:8080".into());
+        assert_eq!(runtime_row(&no_load).unwrap()["load_why"], "unsupported");
+        assert!(runtime_row(&runtime("rt-abcd1234", "running")).unwrap().get("load_why").is_none());
+        // Sixteen runtimes at most.
+        let crowd: Vec<MobileLocalRuntime> = (0..20).map(|n| runtime(&format!("rt-abcd{n:04}"), "down")).collect();
+        assert_eq!(sanitize_with("running", false, false, &[], &crowd)["runtimes"].as_array().unwrap().len(), MAX_RUNTIMES);
+    }
+
+    #[test]
+    fn the_new_tab_groups_cross_as_opaque_ids_labels_and_codes() {
+        let agent = |id: &str, label: &str, why: Option<&str>| super::super::protocol::MobileRuntimeAgent {
+            id: id.into(),
+            label: label.into(),
+            caution: false,
+            why: why.map(str::to_string),
+        };
+        let group = |id: &str, model: &str, agents: Vec<super::super::protocol::MobileRuntimeAgent>| MobileRuntimeLaunch {
+            id: id.into(),
+            label: "Studio".into(),
+            kind: "lmstudio".into(),
+            blocked: None,
+            model: model.into(),
+            ready: false,
+            agents,
+        };
+        let out = sanitize_launch(&[
+            group("rt-abcd1234", "qwen3-4b", vec![agent("a-1", "Mistral", None), agent("a-2", "Claude Code", Some("needs_messages_api")), agent("a-3", "Codex", Some("connect ECONNREFUSED 127.0.0.1:1234")), agent("", "No id", None), agent("a-4", "  ", None)]),
+            group("not-an-id", "m", vec![agent("a-1", "Mistral", None)]),
+            group("rt-bad00001", "../escape", vec![agent("a-1", "Mistral", None)]),
+            group("rt-nothing01", "m", vec![]),
+        ]);
+        assert_eq!(out.len(), 1, "{out:?}");
+        let group = &out[0];
+        assert_eq!((group["model"].as_str(), group["ready"].as_bool()), (Some("qwen3-4b"), Some(false)));
+        let agents = group["agents"].as_array().unwrap();
+        assert_eq!(agents.len(), 3, "an agent with no id or no name is dropped");
+        assert!(agents[0].get("why").is_none());
+        assert_eq!(agents[1]["why"], "needs_messages_api");
+        assert_eq!(agents[2]["why"], "unavailable", "a reason outside the known codes never crosses as text");
+        assert!(!group.to_string().contains("ECONNREFUSED") && !group.to_string().contains("127.0.0.1"));
+        // A locked project's group names no model and no agent.
+        let locked = sanitize_launch(&[MobileRuntimeLaunch { blocked: Some("locked".into()), model: "leak:1".into(), ..group_of("rt-abcd1234") }]);
+        assert_eq!(locked[0], json!({ "id": "rt-abcd1234", "label": "Studio", "kind": "lmstudio", "blocked": "locked", "model": "", "ready": true, "agents": [] }));
+        // A blocked word the phone does not know blocks nothing it did not ask for.
+        assert!(sanitize_launch(&[MobileRuntimeLaunch { blocked: Some("whatever".into()), ..group_of("rt-abcd1234") }]).is_empty());
+        let crowd: Vec<MobileRuntimeLaunch> = (0..20).map(|n| MobileRuntimeLaunch { blocked: Some("locked".into()), ..group_of(&format!("rt-abcd{n:04}")) }).collect();
+        assert_eq!(sanitize_launch(&crowd).len(), MAX_RUNTIMES);
+    }
+
+    fn group_of(id: &str) -> MobileRuntimeLaunch {
+        MobileRuntimeLaunch { id: id.into(), label: "Studio".into(), kind: "lmstudio".into(), ..Default::default() }
+    }
+
+    #[test]
     fn only_known_refusals_cross_as_themselves() {
+        for (code, status) in [
+            ("runtime_not_found", StatusCode::NOT_FOUND),
+            ("runtime_not_running", StatusCode::CONFLICT),
+            ("runtime_refused", StatusCode::CONFLICT),
+            ("runtime_unsupported", StatusCode::CONFLICT),
+            ("runtime_failed", StatusCode::BAD_GATEWAY),
+        ] {
+            assert_eq!(refusal(code), (status, code));
+        }
+        // What a runtime or the backend said never does: an address, a path and a
+        // backend error string are each only `desktop_error`.
+        for text in [
+            "local_runtime_bad_response: HTTP 500 (http://127.0.0.1:1234/v1/models)",
+            "local_runtime_listener_refused: port 1234 is owned by uid 0 (/usr/bin/x)",
+            "not_running",
+            "local_runtime_load_failed",
+        ] {
+            assert_eq!(refusal(text), (StatusCode::BAD_GATEWAY, "desktop_error"), "{text}");
+        }
+        // The Ollama ones, unchanged.
         assert_eq!(refusal("desktop_unavailable"), (StatusCode::SERVICE_UNAVAILABLE, "desktop_unavailable"));
         assert_eq!(refusal("local_models_disabled"), (StatusCode::FORBIDDEN, "local_models_disabled"));
         assert_eq!(refusal("model_not_installed"), (StatusCode::NOT_FOUND, "model_not_installed"));
@@ -604,7 +1009,7 @@ mod tests {
         assert_eq!(models[2].state, "idle");
 
         let down = |server, pending, failed| match list_from(&Snapshot::Down(server), None, |_| false, pending, failed) {
-            DesktopResponse::LocalModels { server, can_start, start_failed, models } => (server, can_start, start_failed, models.len()),
+            DesktopResponse::LocalModels { server, can_start, start_failed, models, .. } => (server, can_start, start_failed, models.len()),
             _ => panic!("a list"),
         };
         assert_eq!(down("stopped", false, false), ("stopped".into(), true, false, 0));

@@ -10,7 +10,9 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const terminalState = vi.hoisted(() => ({ lines: [] as string[] }));
+/** `reads` counts the screen's reads of the buffer (`renderReadable` is the
+ * one reader of its `type`), so `paint` can wait for the read itself. */
+const terminalState = vi.hoisted(() => ({ lines: [] as string[], reads: 0 }));
 
 /** Marks a row whose cells after the `❯ ` are dim, as Claude Code paints its
  * suggestion. */
@@ -24,7 +26,7 @@ vi.mock("@xterm/xterm", () => ({
     textarea = document.createElement("textarea");
     buffer = {
       active: {
-        type: "normal",
+        get type() { terminalState.reads += 1; return "normal"; },
         get length() { return terminalState.lines.length; },
         getLine(row: number) {
           const value = terminalState.lines[row];
@@ -100,16 +102,27 @@ function jsonResponse(status: number, body: unknown) {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
+const pass = async (ms: number) => {
+  await act(async () => {
+    // Under a fake clock the time is advanced, not slept.
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(ms);
+    else await new Promise((resolve) => window.setTimeout(resolve, ms));
+  });
+};
+
+/** Paints `text` and returns once the screen has read it (and the field has
+ * caught up): 200 ms, then on until the read (up to 5 s). The read is on a
+ * timer and a frame, which a starved runner (macOS CI) ran past a fixed
+ * 200 ms — and a fill landing late, after the test had emptied the field,
+ * read as the suggestion coming back. */
 const paint = async (text: string) => {
   const bytes = new TextEncoder().encode(text);
   const payload = new ArrayBuffer(bytes.byteLength);
   new Uint8Array(payload).set(bytes);
+  const read = terminalState.reads;
   act(() => FakeWebSocket.instances[0].onmessage?.({ data: payload } as MessageEvent));
-  await act(async () => {
-    // Under a fake clock the 200 ms are advanced, not slept.
-    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(200);
-    else await new Promise((resolve) => window.setTimeout(resolve, 200));
-  });
+  await pass(200);
+  for (let waited = 0; terminalState.reads === read && waited < 5000; waited += 50) await pass(50);
 };
 
 const hint = () => (field().classList.contains("suggested") ? field() : null);
@@ -119,6 +132,7 @@ const SUGGESTION = "make it ask for my name";
 describe(`${BRAND.display} Mobile composer — Claude's prompt suggestion`, () => {
   beforeEach(() => {
     terminalState.lines = [];
+    terminalState.reads = 0;
     FakeWebSocket.instances = [];
     FakeWebSocket.sent = [];
     localStorage.clear();
@@ -166,6 +180,7 @@ describe(`${BRAND.display} Mobile composer — Claude's prompt suggestion`, () =
 
   it("does not fill it again once the reader has emptied the field", async () => {
     await open(`${DIM}❯ ${SUGGESTION}`);
+    expect(field().value).toBe(SUGGESTION);
     fireEvent.change(field(), { target: { value: "" } });
     await paint(idle(`${DIM}❯ ${SUGGESTION}`));
     expect(field().value).toBe("");

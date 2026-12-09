@@ -70,6 +70,14 @@ describe(`${BRAND.display} Copilot CLI status line`, () => {
       .toEqual({ working: true, model: "stub" });
   });
 
+  it("keeps the model when only background shells run: 1.0.123 prints no ctrl+c hint there", () => {
+    // Real 1.0.123 footer (chat_send busy case); 1.0.122 added ` ctrl+c interrupt` after `65 B`.
+    const waiting = " ● Waiting for background shells · 65 B                                                                  stub";
+    expect(copilotFooter(waiting)).toEqual({ model: "stub" });
+    expect(sessionStatus(rows(" ● stub answer done", " ~/work [⎇ master]", "❯", waiting), LABEL))
+      .toEqual({ path: "~/work", branch: "master", model: "stub" });
+  });
+
   it("reads Plan and Autopilot, the Shift+Tab cycle, and the approval beside them", () => {
     const footer = (hints: string) => copilotFooter(` ← open sidebar · ${hints} · / commands · ? help · tab next tab                            stub`);
     expect(footer("Plan · Manual Approval")).toMatchObject({ mode: "plan", approval: "Manual Approval", model: "stub" });

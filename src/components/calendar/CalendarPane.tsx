@@ -9,6 +9,7 @@ import {
 } from "../../stores/calendar/calendar";
 import { useDialogs } from "../common/PromptDialogs";
 import { UntestedTag } from "../common/UntestedTag";
+import { FloatingBanners } from "../common/FloatingBanners";
 import { useSettingsStore } from "../../stores/settings";
 import type {
   CalendarEvent,
@@ -722,14 +723,17 @@ export function CalendarPane({ visible }: Props) {
         </div>
       </div>
 
+      {/* A drop's or an import's result floats over the grid's top edge: the
+          grid must not move under the pointer that just dropped. */}
+      <FloatingBanners>
       {notice ? (
-        <div className="cal-notice" onClick={() => setNotice(null)} title={t("calendarPane.dismissNoticeTitle")}>
+        <div key="notice" className="cal-notice" onClick={() => setNotice(null)} title={t("calendarPane.dismissNoticeTitle")}>
           {notice}
         </div>
       ) : null}
 
       {undoDelete ? (
-        <div className="cal-notice cal-notice-undo">
+        <div key="undo" className="cal-notice cal-notice-undo">
           <span>{t("calendarPane.calendarDeleted", { name: undoDelete.calendar.name })}</span>
           <button className="cal-link-btn" onClick={() => void undoDeleteCalendar()}>
             {t("calendarPane.undoDeleteCalendar")}
@@ -744,6 +748,7 @@ export function CalendarPane({ visible }: Props) {
           </button>
         </div>
       ) : null}
+      </FloatingBanners>
 
       <div className="cal-body">
         <CalendarSidebar

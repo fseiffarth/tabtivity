@@ -1,0 +1,108 @@
+/* lantern-tokens.css — Lantern's raw tokens (docs/lantern_ui_concept.md §4),
+   imported by both builds: the desktop through styles/index.css, the phone
+   through mobile-web/src/lantern.css. Every rule is scoped under
+   [data-ui="lantern"], so a Classic window or phone carries none of them.
+
+   Night when the active theme paints dark, Day when it paints light (Fixed
+   decision 6): the Day list is lib/lantern/look.ts LANTERN_DAY_THEMES, the
+   resolved `data-theme` ("system" never reaches the attribute).
+
+   These are raw values only. styles/lantern.css (desktop) and
+   mobile-web/src/lantern.css (phone) map the builds' own tokens onto them;
+   Lantern components may read the --ln-* names directly. */
+
+/* ── Night (dark themes, the default) ───────────────────────────────── */
+:root[data-ui="lantern"] {
+  --ln-ground: #0d1014;
+  --ln-surface-1: #141920;
+  --ln-surface-2: #1b222b;
+  --ln-surface-3: #242d38;
+  --ln-chip: #242d38;
+  --ln-hairline: #28313d;
+  --ln-line: #3a4655;
+  --ln-text-1: #eef2f6;
+  --ln-text-2: #b7c1cd;
+  --ln-text-3: #8b97a5;
+  --ln-accent: #9d8cff;
+  --ln-accent-ink: #0d1014;
+  --ln-accent-soft: rgba(157, 140, 255, 0.16);
+  --ln-working: #3ed6b0;
+  --ln-working-soft: rgba(62, 214, 176, 0.16);
+  --ln-asking: #ffb43c;
+  /* Amber as text: Night's fill is readable as ink, Day's is not. */
+  --ln-asking-text: #ffb43c;
+  --ln-asking-ink: #1c1300;
+  --ln-asking-soft: rgba(255, 180, 60, 0.16);
+  --ln-error: #ff6b6b;
+  --ln-error-soft: rgba(255, 107, 107, 0.16);
+  --ln-shell: #5ab8ff;
+  --ln-shell-soft: rgba(90, 184, 255, 0.16);
+  --ln-idle: #6b7685;
+  --ln-scrim: rgba(5, 7, 10, 0.62);
+
+  /* Elevation: static shadows only, never animated (§4.4). */
+  --ln-e1: 0 1px 0 rgba(0, 0, 0, 0.28);
+  --ln-e2: 0 10px 28px -14px rgba(0, 0, 0, 0.65);
+  --ln-e3: 0 28px 70px -28px rgba(0, 0, 0, 0.75);
+
+  /* Radii: rounded only, never cut (§4.4). */
+  --ln-r-xs: 6px;
+  --ln-r-sm: 10px;
+  --ln-r-md: 14px;
+  --ln-r-lg: 20px;
+  --ln-r-xl: 28px;
+  --ln-r-full: 999px;
+
+  /* Motion (§4.5). Only transform and opacity animate. */
+  --ln-t-press: 90ms;
+  --ln-t-enter: 140ms;
+  --ln-t-sheet: 220ms;
+  --ln-t-dock: 420ms;
+  --ln-t-return: 280ms;
+  --ln-t-breath: 2400ms;
+  --ln-t-orbit: 8000ms;
+  --ln-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ln-ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ln-ease-dock: cubic-bezier(0.34, 1.36, 0.64, 1);
+
+  /* Type (§4.3, Fixed decision 7): the bundled Inter Variable stands in for
+     the concept's display and UI faces, JetBrains Mono for code and
+     monograms. Never a network font. */
+  --ln-font-ui: "Inter Variable", Inter, ui-sans-serif, system-ui, sans-serif;
+  --ln-font-display: "Inter Variable", Inter, ui-sans-serif, system-ui, sans-serif;
+  --ln-font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace;
+  --ln-display-weight: 700;
+  --ln-display-tracking: -0.02em;
+}
+
+/* ── Day (light themes) ─────────────────────────────────────────────── */
+:root[data-ui="lantern"]:is([data-theme="light"], [data-theme="fancy_light"], [data-theme="light_lavender"]) {
+  --ln-ground: #f3f0e8;
+  --ln-surface-1: #faf8f3;
+  --ln-surface-2: #ffffff;
+  --ln-surface-3: #ffffff;
+  --ln-chip: #eeeae1;
+  --ln-hairline: #e5dfd3;
+  --ln-line: #cec6b6;
+  --ln-text-1: #1a1d22;
+  --ln-text-2: #454b55;
+  --ln-text-3: #5f6672;
+  --ln-accent: #5b47e0;
+  --ln-accent-ink: #ffffff;
+  --ln-accent-soft: rgba(91, 71, 224, 0.12);
+  --ln-working: #0b7f66;
+  --ln-working-soft: rgba(11, 127, 102, 0.12);
+  --ln-asking: #e89a1c;
+  --ln-asking-text: #8f5300;
+  --ln-asking-ink: #1c1300;
+  --ln-asking-soft: rgba(232, 154, 28, 0.16);
+  --ln-error: #c8302f;
+  --ln-error-soft: rgba(200, 48, 47, 0.1);
+  --ln-shell: #1f6fc8;
+  --ln-shell-soft: rgba(31, 111, 200, 0.12);
+  --ln-idle: #9aa0a8;
+  --ln-scrim: rgba(30, 26, 20, 0.38);
+  --ln-e1: 0 1px 0 rgba(60, 45, 20, 0.08);
+  --ln-e2: 0 10px 28px -14px rgba(60, 45, 20, 0.22);
+  --ln-e3: 0 28px 70px -28px rgba(60, 45, 20, 0.3);
+}

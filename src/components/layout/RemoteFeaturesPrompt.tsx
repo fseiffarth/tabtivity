@@ -9,7 +9,9 @@ import { CloseIcon } from "../common/icons/Icon";
  * First-run ask for the two machine-wide remote surfaces that live in the
  * header — OpenVPN tunnel control and the global SSH machines list. Both
  * default ON, so this is what lets someone who does not use them switch them
- * off once instead of hunting for the toggles in Settings. Shown once (`Settings.remote_features_prompted`, marked seen
+ * off once instead of hunting for the toggles in Settings. Each switch is a
+ * `toggle-card` with a worked example, so the choice can be made without
+ * knowing what "global machines" means. Shown once (`Settings.remote_features_prompted`, marked seen
  * by the caller before this ever mounts); re-toggleable any time from
  * Settings' main panel. Reuses the `.modal-backdrop` + `.settings-dialog`
  * chrome, like `HowToStart`.
@@ -46,15 +48,19 @@ export function RemoteFeaturesPrompt({ onClose }: { onClose: () => void }) {
         </div>
         <p className="settings-help">{t("remoteFeatures.help")}</p>
 
-        <div className="settings-toggle-card">
-          <label className="settings-toggle-card-row">
-            <span>{t("settings.vpnEnabled")}</span>
-            <Toggle checked={vpn} onChange={(e) => setVpn(e.target.checked)} />
-          </label>
-          <label className="settings-toggle-card-row">
-            <span>{t("settings.machinesEnabled")}</span>
-            <Toggle checked={machines} onChange={(e) => setMachines(e.target.checked)} />
-          </label>
+        <div className="remote-features-choices">
+          <FeatureCard
+            title={t("settings.vpnEnabled")}
+            desc={t("remoteFeatures.vpnDesc")}
+            checked={vpn}
+            onChange={setVpn}
+          />
+          <FeatureCard
+            title={t("settings.machinesEnabled")}
+            desc={t("remoteFeatures.machinesDesc")}
+            checked={machines}
+            onChange={setMachines}
+          />
         </div>
 
         <div className="settings-link-row">
@@ -64,5 +70,23 @@ export function RemoteFeaturesPrompt({ onClose }: { onClose: () => void }) {
         </div>
       </div>
     </div>
+  );
+}
+
+/** One switch as a `toggle-card`: what it is, an example of who wants it. */
+function FeatureCard({ title, desc, checked, onChange }: {
+  title: string;
+  desc: string;
+  checked: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  return (
+    <label className={`toggle-card${checked ? " is-on" : ""}`}>
+      <span className="toggle-card-body">
+        <span className="toggle-card-title">{title}</span>
+        <span className="toggle-card-desc">{desc}</span>
+      </span>
+      <Toggle checked={checked} onChange={(e) => onChange(e.target.checked)} />
+    </label>
   );
 }

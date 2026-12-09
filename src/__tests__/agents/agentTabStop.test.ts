@@ -65,6 +65,13 @@ describe("stopBlockers", () => {
     expect(stopBlockers(tab(), place(), quiet({ resumePinned: true, runningSubagents: 0, markupAsk: false }))).toEqual([]);
   });
 
+  it("lets a Claude or Codex auto-continue tab go while its continue needs no screen", () => {
+    for (const cmd of ["claude", "codex"]) {
+      expect(staticStopBlockers(tab({ cmd, autoContinue: true }), place())).toEqual([]);
+      expect(stopBlockers(tab({ cmd, autoContinue: true }), place(), quiet({ resumePinned: true, continueNeedsScreen: false }))).toEqual([]);
+    }
+  });
+
   it.each([
     ["not_agent", tab({ kind: "local_agent" }), place()],
     ["cli", tab({ cmd: "gemini" }), place()],
@@ -74,7 +81,8 @@ describe("stopBlockers", () => {
     ["host_session", tab({ hostSession: true }), place()],
     ["remote", tab(), place({ local: false })],
     ["container", tab(), place({ inContainer: true })],
-    ["auto_continue", tab({ autoContinue: true }), place()],
+    // Auto-continue holds only a CLI whose continue arms off its screen.
+    ["auto_continue", tab({ cmd: "opencode", autoContinue: true }), place()],
     ["sign_in", tab({ signIn: {} }), place()],
     ["sign_in", tab({ cloud: true }), place()],
     ["sign_in", tab({ login: {} }), place()],
@@ -106,6 +114,7 @@ describe("stopBlockers", () => {
     ["subagents", tab(), quiet({ runningSubagents: 2 })],
     ["markup", tab(), quiet({ markupAsk: true })],
     ["no_conversation", tab(), quiet({ resumePinned: false })],
+    ["auto_continue", tab({ autoContinue: true }), quiet({ continueNeedsScreen: true })],
   ] as const)("the moment: %s", (blocker, t, s) => {
     expect(stopBlockers(t, place(), s)).toEqual([blocker]);
   });

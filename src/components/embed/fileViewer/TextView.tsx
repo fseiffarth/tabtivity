@@ -54,6 +54,7 @@ import { useViewerState } from "./viewerState";
 import { usePythonLinks } from "./pythonLinks";
 import { localMirrorRootFor, ViewerHeader } from "./ViewerHeader";
 import { useEditableFile, ExternalChangeBanner } from "./editableFile";
+import { FloatingBanners } from "../../common/FloatingBanners";
 import { CodeEditor } from "./CodeEditor";
 import {
   SaveButton,
@@ -702,10 +703,12 @@ export function TextView({
         <SaveButton isDirty={isDirty} saving={saving} save={() => void save()} />
         <PrintButton onPrint={handlePrint} disabled={!loaded} />
       </ViewerHeader>
-      {externalChange && <ExternalChangeBanner onReload={reloadFromDisk} onKeep={keepMine} />}
-      {saveError && <ErrorNote className="file-viewer-error" error={saveError} />}
-      {fmt.status && <div className="file-viewer-status-line">{fmt.status}</div>}
-      {(showEditor || structured) && <ValidationBanner issue={issue} onJump={jumpToLine} />}
+      <FloatingBanners>
+        {externalChange && <ExternalChangeBanner key="external" onReload={reloadFromDisk} onKeep={keepMine} />}
+        {saveError && <ErrorNote key="save" className="file-viewer-error" error={saveError} />}
+        {fmt.status && <div key="format" className="file-viewer-status-line">{fmt.status}</div>}
+        {(showEditor || structured) && issue && <ValidationBanner key="syntax" issue={issue} onJump={jumpToLine} />}
+      </FloatingBanners>
       <div
         className={`file-viewer-body${showEditor ? " file-viewer-code-body" : ""}`}
         ref={bodyRef}

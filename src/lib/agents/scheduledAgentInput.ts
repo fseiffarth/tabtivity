@@ -1,5 +1,5 @@
 import { agentInputWrites, agentQueueWrites, bracketsAgentMessage } from "../../../shared/agentComposer";
-import { writePtyInput } from "../terminal/terminalInput";
+import { leavePtyCopyMode, writeAppInput, writePtyInput } from "../terminal/terminalInput";
 
 const ENCODER = new TextEncoder();
 const WRITE_GAP_MS = 24;
@@ -120,8 +120,10 @@ function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Each write of `writes` in turn, the last (the Enter) {@link SUBMIT_GAP_MS} after the rest. */
+/** Each write of `writes` in turn, the last (the Enter) {@link SUBMIT_GAP_MS} after the rest,
+ *  once the pane is out of tmux's copy mode. */
 async function typeWrites(ptyId: string, writes: readonly string[]): Promise<void> {
+  await leavePtyCopyMode(ptyId);
   for (let index = 0; index < writes.length; index += 1) {
     await writePtyInput(ptyId, ENCODER.encode(writes[index]));
     if (index + 1 < writes.length) await wait(index + 2 === writes.length ? SUBMIT_GAP_MS : WRITE_GAP_MS);
@@ -190,7 +192,7 @@ export async function submitScheduledAgentCommand(scheduleTargetId: string, comm
 export async function pressScheduledAgentSubmit(scheduleTargetId: string): Promise<boolean> {
   const input = inputs.get(scheduleTargetId);
   if (!input) return false;
-  await writePtyInput(input.ptyId, ENCODER.encode("\r"));
+  await writeAppInput(input.ptyId, ENCODER.encode("\r"));
   return true;
 }
 

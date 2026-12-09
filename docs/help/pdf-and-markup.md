@@ -23,6 +23,18 @@ Drag over the page's text to select it, across lines, columns and the gaps
 between them. A small bar offers highlight colours, **Highlight and write a
 remark**, and a switch for copying the selection to the clipboard by itself.
 
+## Filling in a form
+
+A PDF with form fields shows a **Fields** switch in the toolbar that tints
+them. Click a text field to type (Enter, Tab or clicking away keeps it, Esc
+cancels), tick check boxes and radio buttons, and pick from drop-downs and
+lists; Tab and Shift+Tab walk every field across pages, and a field shown on
+two pages takes the value on both. Filled-in values are saved with the
+remarks switch on, or with **Save**; the saved file keeps its form, bookmarks
+and links and opens filled in in other readers. A save that rebuilds the PDF
+(pages moved, merged or blacked out) cannot keep the form: it asks first and
+keeps every value as part of the page.
+
 ## Arranging pages
 
 **Arrange pages** lets you reorder and delete pages, and **Insert PDF** adds
@@ -67,7 +79,27 @@ edge, click it to fold the dock away) with a pen, highlighter, eraser, lasso,
 text note and proofreading marks, plus Undo and Redo. Click the active tool
 again for its options (size, colour, favourites); hold **E** to erase while
 held. Write what should change, as you would on paper, then **Submit** in the
-bar at the top:
+bar at the top (the steps below).
+
+Drawing works like a handwriting app, with a mouse, a pen tablet or a touch
+screen: the pen and the highlighter smooth what you draw (a mouse's jagged
+steps come out as a clean line, a pen keeps its pressure), and the line
+follows the pointer right up to its tip. The pen's options offer five kinds:
+
+- **Ballpoint** — one even width.
+- **Fountain pen** (the default) — follows a pen's pressure; with a mouse or
+  a finger a little wider when slow, with soft ends.
+- **Brush pen** — from a hairline to a wide stroke.
+- **Dashed** and **Arrow**.
+
+With the pen's options open, **P** steps through the kinds; a favourite keeps
+its kind. Hold a stroke still at its end and it becomes a straight line, an
+ellipse, a rectangle or a triangle (**⋯ → Straighten a held stroke** turns this
+off). In the eraser's options, **Return to the pen after erasing** gives back
+the tool you had once one erasing stroke ends (a held **E** always gives it
+back when you let go, and a pen's eraser end never takes it).
+
+What Submit does:
 
 1. Tabtivity saves a marked copy, `<name>-marked.pdf`, into the project's
    `.tabtivity/inbox/` folder.
@@ -81,7 +113,16 @@ Your marks live only in this window until you submit — never in the project
 folder. When the agent rebuilds the PDF, Tabtivity loads the new pages under
 your marks (or offers **Reload PDF**, if you turned that off). Marking works
 on local projects in the main window, on the PDF as saved (save page changes
-first), one pane per file.
+first), one pane per file: **Mark up** in a second pane moves the marking
+there, and the first pane leaves the mode. Leaving the mode (**Done**, the
+**Mark up** button or Escape) keeps your marks, the message and the rounds;
+the agent panel, the marks list and a selection are put away, so coming back
+starts with the pages and the tools only.
+
+**Marks** in the bar lists every mark of the file: the ones not sent yet by
+page, then the sent ones by round. Click a row to jump to its page; the mark
+is outlined there in the accent colour (a mark not sent yet is selected, too),
+so you can see which one the row means. **×** on a row removes that mark.
 
 Marks that belong together form one **remark**; the agent ticks them off as a
 group (see below). The model chip beside the agent opens that tab's own model
@@ -121,3 +162,21 @@ done").
 
 The same markup — finger or Apple Pencil — is in Tabtivity Mobile, with the
 same rounds, questions and ticks. See `mobile`.
+
+Drawing on the phone:
+
+- **Pen kinds**: tap the armed Pen again for its options. One row picks the
+  pen: **Ballpoint** (one even width), **Fountain pen** (the default: follows
+  the Pencil's pressure, or a finger's speed a little, with short tapered
+  ends), **Brush pen** (the same over a wider range, with longer tapers),
+  **Dashed** or **Arrow**. A saved favourite keeps the pen kind and shows its
+  icon.
+- **Shapes on hold**: draw a line, rectangle, triangle or circle and hold the
+  pen still at the end; the stroke snaps to the clean shape. Lift there to
+  keep it, or move on to keep the stroke as drawn.
+- **Eraser returns**: in the Eraser's options. When it is on, the tool you
+  had before comes back as soon as you lift the eraser. While you rub, a ring
+  shows how far the eraser reaches.
+- **Gestures**: pinch with two fingers to zoom. Tap twice with two fingers to
+  undo, and twice with three fingers to redo; a short note says what
+  happened. The ⋯ menu lists these gestures.

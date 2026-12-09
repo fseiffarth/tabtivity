@@ -37,6 +37,9 @@ pub mod agent_home;
 // agent logins and config are copied.
 pub mod agent_import_offer;
 pub mod agent_install;
+// The sandbox an agent CLI's installer, update and uninstall run in: writes only the
+// install root, sees neither the home nor the state dir (docs/install_fence_plan.md).
+pub mod install_fence;
 pub mod agent_latest;
 pub mod agent_privacy;
 pub mod agent_prompts;
@@ -118,3 +121,5 @@ pub mod assistant_attach;
 pub mod assistant_model_probe;
 // The rows each CLI's own model picker last drew, per installed build.
 pub mod model_rows;
+// Each CLI's model list as it prints it outside a session, refreshed as tabs open.
+pub mod model_catalog;

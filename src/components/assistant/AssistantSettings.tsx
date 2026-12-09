@@ -3,13 +3,16 @@ import { useT } from "../../lib/i18n";
 import { useSettingsStore } from "../../stores/settings";
 import type { AssistantSettings as AssistantSettingsBlock } from "../../types";
 import { Dropdown } from "../common/Dropdown";
-import { SettingRow, SettingsCard } from "../layout/settingsUi";
+import { UntestedTag } from "../common/UntestedTag";
+import { SettingRow, SettingsCard, ToggleCard } from "../layout/settingsUi";
 import { AssistantSearchSetup } from "./AssistantSearchSetup";
 import { orderedClis, useAssistantOptions } from "./useAssistantOptions";
 
 /**
  * Settings → the assistant's page (below the section title the panel draws):
- * the CLI and model a new chat starts with, and the web lane's search backend
+ * whether its chat starts in the background (the warm start,
+ * `lib/assistantWarm`), the CLI and model a new chat starts with, and the web
+ * lane's search backend
  * (`AssistantSearchSetup`, the form the overlay's setup card shares). The
  * switch itself is the toggle the panel draws above this, and the phone's is
  * in the Mobile section.
@@ -33,6 +36,8 @@ export function AssistantSettings() {
   const write = (patch: Partial<AssistantSettingsBlock>) => {
     const next: AssistantSettingsBlock = { ...(stored ?? {}), ...patch };
     for (const k of ["default_cli", "default_model"] as const) if (!next[k]) delete next[k];
+    // Absent is on: only an off is written.
+    if (next.preload !== false) delete next.preload;
     void updateSettings({ assistant_settings: next });
   };
 
@@ -43,6 +48,12 @@ export function AssistantSettings() {
 
   return (
     <>
+      <ToggleCard
+        label={<>{t("assistant.settings.preload")} <UntestedTag id="assistant.warmStart" /></>}
+        checked={stored?.preload !== false}
+        onChange={(e) => write({ preload: e.target.checked })}
+        help={t("assistant.settings.preloadHelp")}
+      />
       <SettingsCard>
         <SettingRow
           label={t("assistant.settings.defaultCli")}

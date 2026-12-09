@@ -97,8 +97,8 @@ describe("TerminalView — steering's view registry", () => {
       readerProps.current.onChangesKnown?.(true);
       readerProps.current.onFilesKnown?.(true);
     });
-    expect(readerViewFor(ID)!.offered()).toEqual(["chat", "changes", "files", "terminal"]);
-    expect(readerViewFacts(ID)?.offered).toEqual(["chat", "changes", "files", "terminal"]);
+    expect(readerViewFor(ID)!.offered()).toEqual(["chat", "files", "changes", "terminal"]);
+    expect(readerViewFacts(ID)?.offered).toEqual(["chat", "files", "changes", "terminal"]);
     view.unmount();
   });
 

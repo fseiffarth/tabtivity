@@ -277,6 +277,7 @@ fn shim_pty_options(
         tmux_attach: None,
         host_bound_uid: None,
         local_model: false,
+        local_runtime: None,
         schedule_target_id: None,
         host_session: false,
         api_key: None,
@@ -312,8 +313,12 @@ pub fn command(cli: &str, args: &[String]) -> Result<std::process::Command, Stri
     for (k, v) in &opts.env {
         command.env(k, v);
     }
-    if let Some(path) = crate::paths::effective_path() {
-        command.env("PATH", path);
+    // The fence wrapper set the agent PATH (`agent_fence::set_agent_path`);
+    // the host's own PATH would drop Tabtivity's CLI installs from it.
+    if !opts.env.contains_key("PATH") {
+        if let Some(path) = crate::paths::agent_launch_path() {
+            command.env("PATH", path);
+        }
     }
     Ok(command)
 }

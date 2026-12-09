@@ -361,6 +361,7 @@ export function ProjectSwitcher({
   const boxFilter = useBoxSliceStore((s) => s.sliceBoxId);
   const selectBox = useBoxSliceStore((s) => s.selectBox);
   const leaveBox = useBoxSliceStore((s) => s.leaveBox);
+  const enterBox = useBoxSliceStore((s) => s.enterBox);
 
   // Entering a box scope by any other door (the search popover, a restored
   // scope at launch, a popout's stream) selects its slice. One-way: leaving the
@@ -705,6 +706,7 @@ export function ProjectSwitcher({
             boxes={boxes}
             selectedId={boxFilter}
             onSelect={(id) => void selectBox(id)}
+            onEnter={(id) => void enterBox(id).catch(() => {})}
             onLeave={() => void leaveBox()}
             widthTier={widthTier}
             onRename={(boxId, name) => void renameBox(boxId, name).catch(toastFailure)}

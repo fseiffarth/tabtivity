@@ -6,7 +6,6 @@
 //! Moved down from `commands::ollama` (S5), which keeps the Tauri commands and
 //! re-exports these names.
 
-use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
@@ -252,16 +251,11 @@ pub(crate) const OLLAMA_CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// Open a connection to an already-resolved `host:port`, bounded.
 pub(crate) fn connect_ollama(addr: &str) -> Result<TcpStream, String> {
-    use std::net::ToSocketAddrs;
     // `not_running` for every failure, resolution included: it is the sentinel
     // the whole 🧠 surface already branches on, and "the name does not resolve"
     // and "nothing answers" are the same thing to a caller that wants a model.
-    addr.to_socket_addrs()
-        .ok()
-        .and_then(|mut it| {
-            it.find_map(|sa| TcpStream::connect_timeout(&sa, OLLAMA_CONNECT_TIMEOUT).ok())
-        })
-        .ok_or_else(|| "not_running".to_string())
+    // The connect itself is the runtime-neutral one (`local_runtime::http_local`).
+    crate::services::local_runtime::http_local::connect(addr, OLLAMA_CONNECT_TIMEOUT)
 }
 
 /// Whether a host *literal* names this machine. Deliberately no DNS: see
@@ -301,14 +295,35 @@ pub(crate) fn named_listener_uid() -> Option<u32> {
 /// the model is local. No listener, or an address on another machine: nothing
 /// to judge. Linux only; elsewhere address-only trust remains.
 pub(crate) fn owner_gate(addr: &str) -> Result<(), String> {
-    let Some((host, port)) = split_host_port(addr).filter(|(host, _)| host_is_loopback(host)) else { return Ok(()) };
-    let policy = crate::services::loopback_owner::Policy::current(named_listener_uid());
     let ours: Vec<u32> = match OWNED_SERVER.lock().ok().as_deref() {
         Some(Some(OwnedServer::Process(pid))) => vec![*pid],
         _ => Vec::new(),
     };
-    crate::services::loopback_owner::check(host, port, &policy, &ours)
-        .map_err(|refusal| format!("{LISTENER_REFUSED}: {}", refusal.describe(addr)))
+    owner_gate_for(addr, named_listener_uid(), &ours).map_err(|refusal| {
+        let why = refusal.describe(addr);
+        match refusal {
+            crate::services::loopback_owner::Refusal::Other { .. } => {
+                format!("{LISTENER_REFUSED}: {why} Ollama's setting is ollama_listener_uid.")
+            }
+            _ => format!("{LISTENER_REFUSED}: {why}"),
+        }
+    })
+}
+
+/// The owner gate for any loopback server (`docs/local_runtimes_plan.md`,
+/// decision 3): `named_uid` is the uid the user named as running it, and
+/// `trusted_pids` the processes this app started itself. [`owner_gate`] is
+/// Ollama's; `local_runtime::http_local` asks it with a runtime's own
+/// `listener_uid`. No listener, or an address on another machine: nothing to
+/// judge. Linux only; elsewhere address-only trust remains.
+pub(crate) fn owner_gate_for(
+    addr: &str,
+    named_uid: Option<u32>,
+    trusted_pids: &[u32],
+) -> Result<(), crate::services::loopback_owner::Refusal> {
+    let Some((host, port)) = split_host_port(addr).filter(|(host, _)| host_is_loopback(host)) else { return Ok(()) };
+    let policy = crate::services::loopback_owner::Policy::current(named_uid);
+    crate::services::loopback_owner::check(host, port, &policy, trusted_pids)
 }
 
 // ── HTTP helper ───────────────────────────────────────────────────────────
@@ -437,23 +452,9 @@ fn ollama_http_inner(
 }
 
 fn ollama_http_send(stream: &mut TcpStream, addr: &str, method: &str, path: &str, json_body: Option<&str>) -> Result<String, String> {
-
-    let req = match json_body {
-        Some(body) => format!(
-            "{method} {path} HTTP/1.0\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-            body.len()
-        ),
-        None => format!("{method} {path} HTTP/1.0\r\nHost: {addr}\r\n\r\n"),
-    };
-
-    stream
-        .write_all(req.as_bytes())
-        .map_err(|e| format!("write: {e}"))?;
-
-    let mut raw = String::new();
-    stream
-        .read_to_string(&mut raw)
-        .map_err(|e| format!("read: {e}"))?;
+    // The request and the uncapped read are the runtime-neutral transport's;
+    // the parsing below (and its "assume 200") stays Ollama's own.
+    let raw = crate::services::local_runtime::http_local::send_raw(stream, addr, method, path, json_body)?;
 
     let status: u16 = raw
         .lines()

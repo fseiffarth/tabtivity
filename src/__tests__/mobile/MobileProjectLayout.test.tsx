@@ -108,6 +108,26 @@ describe("Mobile project screen — layout", () => {
     expect(screen.getByRole("button", { name: /^Reopen old claude/ })).toBeTruthy();
   });
 
+  it("says a closed runtime tab cannot be reopened without a desktop window, in its own words", async () => {
+    fetchMock.mockImplementation(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/outbox")) return new Response(JSON.stringify({ files: [] }), { status: 200 });
+      if (url.endsWith("/tabs/reopen")) return new Response(JSON.stringify({ error: "not_attachable" }), { status: 409 });
+      void init;
+      return new Response(JSON.stringify({
+        project: { id: "p1", label: "Alpha", status: "active", live_sessions: 1 },
+        desktop_available: true,
+        tabs: [agent("a", "claude 1")],
+        agents: [],
+        closed: [{ id: "c1", label: "qwen3-4b \u00b7 OpenCode \u00b7 Studio", agent: "opencode", closed_at: 1 }],
+      }), { status: 200 });
+    });
+    render(<Project id="p1" back={() => {}} terminal={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Recently closed \(1\)/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Reopen qwen3-4b/ }));
+    expect((await screen.findByText(/can only be started again from the desktop/)).textContent).toContain("local runtime");
+  });
+
   it("says once that a project has no tabs, and draws no second New tab", async () => {
     serve([]);
     render(<Project id="p1" back={() => {}} terminal={() => {}} />);

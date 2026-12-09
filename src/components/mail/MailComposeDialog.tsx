@@ -514,12 +514,20 @@ export function MailComposeDialog({
                 {t(draft.origin === "reader" ? "mail.agentDraftReaderBanner" : "mail.agentDraftBanner")}
               </strong>{" "}
               {t("mail.agentDraftBannerHint")}
-              {parseRecipients(to).length === 0 && <div>{t("mail.agentDraftNoRecipient")}</div>}
+              {/* Each origin's line keeps its room while hidden: typing the
+                  first recipient must not move the To field under the caret. */}
+              {draft.origin !== "reader" && (
+                <div className={parseRecipients(to).length === 0 ? undefined : "mail-agent-banner-off"}>
+                  {t("mail.agentDraftNoRecipient")}
+                </div>
+              )}
               {/* A reader's recipients are the people on the replied-to mail —
                   the sender of a hostile message among them. The one thing Send
                   cannot check is whose text the body carries. */}
-              {draft.origin === "reader" && parseRecipients(to).length > 0 && (
-                <div><WarningIcon /> {t("mail.agentDraftReaderRecipients")}</div>
+              {draft.origin === "reader" && (
+                <div className={parseRecipients(to).length > 0 ? undefined : "mail-agent-banner-off"}>
+                  <WarningIcon /> {t("mail.agentDraftReaderRecipients")}
+                </div>
               )}
             </div>
           )}

@@ -99,6 +99,108 @@ export interface CustomEndpoint {
   models: string[];
 }
 
+/** A saved local-model runtime as `settings.json` holds it
+ *  (`Settings::local_runtimes`, backend `schema::settings::LocalRuntimeSetting`).
+ *  Unvalidated: the UI reads `list_local_runtimes` instead. */
+export interface LocalRuntimeSetting {
+  id: string;
+  kind: string;
+  base_url: string;
+  listener_uid?: number;
+  label?: string;
+}
+
+/** The runtime kinds (`services::local_runtime::RuntimeKind`). */
+export type LocalRuntimeKind = "llama_server" | "lmstudio" | "lemonade" | "openai_compat";
+
+/** One answer of the runtime seam: known, or a reason code (`WHY_*` in
+ *  `services::local_runtime`) the UI words. */
+export type RuntimeAnswer<T> = { state: "known"; value: T } | { state: "unsupported"; value: string };
+
+/** `list_local_runtimes` / `add_local_runtime` row. `kind` is as saved (a
+ *  kind this build does not know arrives as written, status `unsupported_kind`). */
+export interface LocalRuntimeInfo {
+  id: string;
+  kind: string;
+  label: string | null;
+  /** Canonical `http://host:port[/prefix]`; null unless status is `ok`. */
+  baseUrl: string | null;
+  listenerUid: number | null;
+  remote: boolean;
+  status: "ok" | "unsupported_kind" | "invalid";
+  /** The error string (`local_runtime_*` code, `: ` detail) unless `ok`. */
+  problem: string | null;
+}
+
+export type RuntimeEndpointState = "present" | "absent" | "unknown";
+
+/** `probe_local_runtime` / `probe_local_runtime_url`. */
+export interface LocalRuntimeProbe {
+  engine: RuntimeAnswer<{ engine: string; version: string | null }>;
+  endpoints: RuntimeAnswer<{ chat: RuntimeEndpointState; responses: RuntimeEndpointState; messages: RuntimeEndpointState; infill: RuntimeEndpointState }>;
+  modelCount: RuntimeAnswer<number>;
+}
+
+/** One model of a runtime (`services::local_runtime::RuntimeModel`). */
+export interface RuntimeModel {
+  id: string;
+  size: number | null;
+  contextLength: number | null;
+}
+
+/** `list_runtime_models`. */
+export interface RuntimeModelList {
+  models: RuntimeAnswer<RuntimeModel[]>;
+  resident: RuntimeAnswer<string[]>;
+  /** `known` when a model can be loaded and unloaded from here, else the reason code. */
+  load: RuntimeAnswer<null>;
+  /** The ids Delete works on, or why the runtime has no delete (`no_delete_api`, `not_router`).
+   *  A listed model missing from a `known` list is one the runtime will not remove. */
+  removable: RuntimeAnswer<string[]>;
+}
+
+/** `local_runtime_process`: what the panel can offer for starting the runtime. */
+export interface RuntimeProcessState {
+  /** `known` when this app can start it from here, else the reason code (`not_installed`
+   *  turns into an install offer). */
+  start: RuntimeAnswer<null>;
+  /** This run started it and still holds it, so Stop works. */
+  owned: boolean;
+}
+
+/** `local_runtime_install_offer`: an install the backend runs in the install sandbox
+ *  (the command and its address never leave it). */
+export interface RuntimeInstallOffer {
+  /** The pinned upstream version, when the install pins one. */
+  version: string | null;
+}
+
+/** `local_runtime_update_offer`: a newer program than the app's own copy. A pinned kind (llama.cpp,
+ *  Lemonade) names both versions; LM Studio has no pin, so both are null: the update reruns the
+ *  vendor's installer, and nobody knows beforehand whether a newer one exists. */
+export interface RuntimeUpdateOffer {
+  /** The version folder the app's copy sits in, null for an unpinned kind. */
+  installed: string | null;
+  /** The version this app release pins, null for an unpinned kind. */
+  target: string | null;
+}
+
+/** The `local-runtime-install-progress` event of an install (or an update): one output line. */
+export interface RuntimeInstallEvent {
+  id: string;
+  line: string;
+}
+
+/** The `local-runtime-pull-progress` event of a download. */
+export interface RuntimePullEvent {
+  id: string;
+  model: string;
+  /** `starting`, `downloading` or `done`. */
+  status: string;
+  completed: number | null;
+  total: number | null;
+}
+
 /**
  * A user-defined "custom agent" — an arbitrary CLI the user wants offered in the
  * add-tab menu's Agents group alongside the built-in agents (Claude, Codex, …).
@@ -159,6 +261,11 @@ export interface AssistantSettings {
   default_cli?: string;
   /** The model a new chat starts with. */
   default_model?: string;
+  /** Warm start (`lib/assistantWarm`): start the saved cloud-CLI chat in the
+   *  background once the window has settled. Absent is on; only `false` is
+   *  written. Frontend-only: the Rust struct keeps it in its flattened
+   *  `extra`, so it round-trips without a backend field. */
+  preload?: boolean;
   /** Where the web lane's `web_search` looks (plan decision 7). Unset: none. */
   search?: {
     /** `"searxng"` or `"ollama"`. */
@@ -317,6 +424,13 @@ export interface Settings {
   /** Corner style override: `"square"` or `"rounded"`; unset = the active
    *  theme's own radius tokens. Applied by `stores/settings.applyCorners`. */
   ui_corners?: CornerStyle;
+  /** The interface (`docs/context/lantern_ui.md`): unset or `"classic"` = the
+   *  Classic UI, `"lantern"` = Lantern. Applied as `data-ui` on `<html>` by
+   *  `stores/settings.applyUiStyle`; read in components through `useUiStyle()`. */
+  ui_style?: UiStyle;
+  /** Lantern's "Calm motion" switch; unset = off. `useLanternCalm()` folds in
+   *  `prefers-reduced-motion` and the CPU paint path as well. */
+  lantern_calm?: boolean;
   /** Custom mouse-cursor pack (`lib/theme/cursorPacks`); unset = the system cursors.
    *  Applied by `stores/settings.applyCursor`, which draws the art from the
    *  LIVE theme — so the pointer follows the theme, the custom accent and the
@@ -597,6 +711,11 @@ export interface Settings {
    *  commands (`agent_api_custom_endpoint_*`): a settings patch cannot change
    *  them. Never a key. */
   agent_api_custom_endpoints?: CustomEndpoint[];
+  /** Local-model runtimes besides Ollama (Ollama is implicit, never listed).
+   *  Written by `add_local_runtime`/`remove_local_runtime`; read through
+   *  `list_local_runtimes`, which validates every entry. An entry may be of a
+   *  kind or shape this build does not know: never read it from here. */
+  local_runtimes?: LocalRuntimeSetting[];
   /** The order of the Agents group's rows, which is the order Ctrl+1–9 number
    *  them: row keys (a built-in's command, `"claude"`; a custom agent's
    *  `"custom:<id>"`). Set by Manage CLIs' ↑/↓. Unset = the default agent
@@ -2329,6 +2448,11 @@ export function resolveLocalMirror(project: ProjectEntry | null | undefined): st
 /** Corner-style override for the whole app (`Settings.ui_corners`). Unset in
  *  settings = the active theme's own radius tokens. */
 export type CornerStyle = "square" | "rounded";
+
+/** The interface (`Settings.ui_style`): Classic, or Lantern beside it. */
+export type UiStyle = "classic" | "lantern";
+/** The interfaces in the Settings row's order. */
+export const UI_STYLES: readonly UiStyle[] = ["classic", "lantern"];
 
 export type Theme =
   | "system"

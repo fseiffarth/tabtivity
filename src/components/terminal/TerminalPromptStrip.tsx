@@ -28,7 +28,7 @@ import { hostTabId } from "../../stores/tabs/tabLocation";
 const EXPORT_LIMIT = 1000;
 
 /** Prompt history under a terminal; readable agents use the same controls
- * as a top toolbar with resource/action slots and Chat / Diffs / Terminal tabs.
+ * as a top toolbar with resource/action slots and Chat / Data / Diffs / Terminal tabs.
  * Popups remain local to the pane and never resize the running terminal. */
 
 /** Scopes whose history this window already asked for. */
@@ -413,7 +413,7 @@ export function TerminalPromptStrip({
             tabs[next]?.click();
           }}>
             {/* Chat and Terminal share one pill: picked, a click flips it to
-                the other; from Diffs or Data, a click comes back to it. */}
+                the other; from Data or Diffs, a click comes back to it. */}
             <button type="button" role="tab" className="reader-view-flip"
               aria-selected={!reader.changes?.open && !reader.files?.open}
               tabIndex={!reader.changes?.open && !reader.files?.open ? 0 : -1}
@@ -432,13 +432,6 @@ export function TerminalPromptStrip({
               </span>
               <span className="reader-view-flip-mark" aria-hidden="true">⇄</span>
             </button>
-            {reader.changes && <button type="button" role="tab" aria-selected={reader.changes.open}
-              tabIndex={reader.changes.open ? 0 : -1}
-              disabled={!reader.changes.open && reader.changes.empty}
-              title={!reader.changes.open && reader.changes.empty ? t("terminal.reader.changesNone") : undefined}
-              onClick={() => { if (!reader.changes?.open) reader.changes?.onToggle(); }}>
-              {t("terminal.reader.changes")}
-            </button>}
             {reader.files && <button type="button" role="tab" aria-selected={reader.files.open}
               tabIndex={reader.files.open ? 0 : -1}
               disabled={!reader.files.open && reader.files.empty}
@@ -446,6 +439,13 @@ export function TerminalPromptStrip({
               onClick={() => { if (!reader.files?.open) reader.files?.onToggle(); }}>
               {t("terminal.reader.filesTab")}
               <UntestedTag id="terminal.reader.files" />
+            </button>}
+            {reader.changes && <button type="button" role="tab" aria-selected={reader.changes.open}
+              tabIndex={reader.changes.open ? 0 : -1}
+              disabled={!reader.changes.open && reader.changes.empty}
+              title={!reader.changes.open && reader.changes.empty ? t("terminal.reader.changesNone") : undefined}
+              onClick={() => { if (!reader.changes?.open) reader.changes?.onToggle(); }}>
+              {t("terminal.reader.changes")}
             </button>}
             <UntestedTag id="terminal.reader.topbar" />
             <UntestedTag id="terminal.reader.flipPill" />

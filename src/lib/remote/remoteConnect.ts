@@ -6,7 +6,7 @@ import { onTerminalExit } from "../terminal/terminalBus";
 import { onTerminalSpawnFailed } from "../terminal/terminalSpawnFailed";
 import { useRemoteStatusStore } from "../../stores/remote/remoteStatus";
 import { withHostKeyConfirm } from "./hostKey";
-import type { LoginTarget } from "./loginTarget";
+import { sshLogin, type LoginTarget } from "./loginTarget";
 import { translateNow } from "../i18n";
 
 /**
@@ -153,6 +153,24 @@ export function openConnectionInRoot(opts: {
       const offSpawnFailed = onTerminalSpawnFailed(ptyId, release);
     },
   );
+}
+
+/**
+ * A fresh interactive shell on a machine, as a tab in the root console (the
+ * Machines list's shell button). It is an ssh login PTY like the ones above, so
+ * it rides the host's shared master when one is up and otherwise asks for the
+ * password in the tab itself. Never deduped: every press is a new shell, and no
+ * toast, since the console comes to the front with the tab in it.
+ */
+export function openMachineShell(target: { user?: string | null; host: string; port?: number | null }): void {
+  const rootDir = useProjectsStore.getState().rootDir ?? "";
+  openTabInRootConsole({
+    label: `ssh · ${target.user ? `${target.user}@` : ""}${target.host}`,
+    cmd: "",
+    cwd: rootDir,
+    kind: "shell",
+    login: sshLogin(target.user, target.host, target.port),
+  });
 }
 
 /**

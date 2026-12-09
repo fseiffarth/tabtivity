@@ -201,31 +201,54 @@ function distanceToSegment(p: readonly number[], a: readonly number[], b: readon
   return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
 }
 
+/** How far a sample's pressure may stray from the straight run between the
+ * kept samples around it before `simplify` keeps it: 0.06 is about a twelfth
+ * of the base width (`inkWidth`: 1.4 × base per unit of pressure), below what
+ * the eye tells apart between two neighbouring pieces. */
+export const PRESSURE_TOLERANCE = 0.06;
+
 /** Ramer–Douglas–Peucker on a stroke's samples, keeping each kept sample's
- * pressure: handwriting stays handwriting at a fraction of the points. */
-export function simplify(points: [number, number, number][], tolerance: number): [number, number, number][] {
+ * pressure: handwriting stays handwriting at a fraction of the points. A
+ * sample goes only when both its place lies within `tolerance` of the line
+ * between the kept samples around it and its pressure within
+ * `pressureTolerance` of the straight run between theirs (measured along the
+ * stroke's length) — so a stroke that thins out keeps its taper, and an
+ * evenly pressed one simplifies by place alone, as it always has. */
+export function simplify(points: [number, number, number][], tolerance: number, pressureTolerance = PRESSURE_TOLERANCE): [number, number, number][] {
   if (points.length <= 2) return points.slice();
   const keep = new Array<boolean>(points.length).fill(false);
   keep[0] = true;
   keep[points.length - 1] = true;
+  // Arc length to each sample: where a sample sits between two kept ones.
+  const along = new Array<number>(points.length).fill(0);
+  for (let i = 1; i < points.length; i++) along[i] = along[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]);
   const stack: [number, number][] = [[0, points.length - 1]];
   while (stack.length) {
     const [first, last] = stack.pop()!;
     let worst = -1;
     let at = -1;
+    let worstPressure = -1;
+    let pressureAt = -1;
+    const run = along[last] - along[first];
     for (let i = first + 1; i < last; i++) {
       const d = distanceToSegment(points[i], points[first], points[last]);
       if (d > worst) { worst = d; at = i; }
+      const t = run > 0 ? (along[i] - along[first]) / run : (i - first) / (last - first);
+      const off = Math.abs(points[i][2] - (points[first][2] + (points[last][2] - points[first][2]) * t));
+      if (off > worstPressure) { worstPressure = off; pressureAt = i; }
     }
-    if (at > 0 && worst > tolerance) {
-      keep[at] = true;
-      stack.push([first, at], [at, last]);
+    // Place first, as before; pressure only where the place would let go.
+    const split = at > 0 && worst > tolerance ? at : pressureAt > 0 && worstPressure > pressureTolerance + 1e-9 ? pressureAt : -1;
+    if (split > 0) {
+      keep[split] = true;
+      stack.push([first, split], [split, last]);
     }
   }
   return points.filter((_, i) => keep[i]);
 }
 
-/** A finished stroke as stored: rounded, simplified, on the page. */
+/** A finished stroke as stored: rounded, simplified (place and pressure,
+ * `simplify`), on the page. */
 export function finishStroke(mark: InkMark, size: [number, number]): InkMark {
   const placed = mark.points.map(([x, y, p]): [number, number, number] => {
     const [cx, cy] = clampToPage(x, y, size);
@@ -243,14 +266,24 @@ export function textBox(mark: TextMark): [number, number, number, number] {
   return [mark.at[0], mark.at[1], widest * mark.size * CHAR_WIDTH, lines.length * mark.size * LEADING];
 }
 
-/** The note under `(x, y)` on a page — the topmost, as drawn last — or -1. */
-export function noteAt(page: PageLayer | undefined, x: number, y: number): number {
+/** The note under `(x, y)` on a page — the topmost, as drawn last — or -1.
+ * `pad` widens every note's box by that many page points on each side, so a
+ * finger or a near miss still grabs the note; 0 is the box itself.
+ *
+ * `textBox` is an estimate (`CHAR_WIDTH` × size per character, the same the
+ * desktop sizes the note by), not the drawn text: `rasterize.ts` draws
+ * Helvetica/Arial at `size` px, whose advance widths average about
+ * 0.42–0.53 em per character in English text — a drawn line is typically
+ * 0.6–0.75 of the box's width (digits 0.77, all capitals 0.71, "iiiiiiii"
+ * 0.31) but "WWWWWWWW" is 1.31 and "mmmmmmmm" 1.16 of it. Heights agree: a
+ * drawn line spans about 0.18–1.11 × size from the top of its `LEADING` row. */
+export function noteAt(page: PageLayer | undefined, x: number, y: number, pad = 0): number {
   const marks = page?.marks ?? [];
   for (let i = marks.length - 1; i >= 0; i--) {
     const mark = marks[i];
     if (mark.kind !== "text") continue;
     const [bx, by, bw, bh] = textBox(mark);
-    if (x >= bx && x <= bx + bw && y >= by && y <= by + bh) return i;
+    if (x >= bx - pad && x <= bx + bw + pad && y >= by - pad && y <= by + bh + pad) return i;
   }
   return -1;
 }
@@ -745,11 +778,60 @@ export function markSent(layer: Layer, only?: readonly number[], roundId?: strin
   const moving = (only ?? markedPages(layer)).filter((n) => (layer.pages[n]?.marks.length ?? 0) > 0);
   if (!moving.length) return layer;
   const rest = { ...layer.pages };
+  const moved: Record<number, PageLayer> = {};
+  const logged: Record<number, Mark[]> = {};
+  for (const n of moving) {
+    delete rest[n];
+    moved[n] = layer.pages[n];
+    logged[n] = layer.pages[n].marks;
+  }
+  return sendPages(layer, rest, moved, logged, roundId, words);
+}
+
+/** `markSent` for a Submit whose request was built from `snapshot` (the layer
+ * at that moment; `only` its pages, every marked one when left out): only the
+ * mark objects the snapshot held, and `layer` still holds, move to the sent
+ * side. A mark added, restored by an undo or changed (a new object) while the
+ * request was in flight stays unsent; one erased meanwhile is not resurrected.
+ * The log still names the snapshot's marks in the order the request sent
+ * them, so the agent's ticks index the same marks as the request did, whether
+ * or not each still exists. The layer itself when the snapshot held no mark. */
+export function markSentSnapshot(layer: Layer, snapshot: Layer, only?: readonly number[], roundId?: string, words?: Record<number, (string | null)[]>): Layer {
+  const pages = (only ?? markedPages(snapshot)).filter((n) => (snapshot.pages[n]?.marks.length ?? 0) > 0);
+  if (!pages.length) return layer;
+  const rest = { ...layer.pages };
+  const moved: Record<number, PageLayer> = {};
+  const logged: Record<number, Mark[]> = {};
+  for (const n of pages) {
+    const sent = new Set<Mark>(snapshot.pages[n].marks);
+    logged[n] = snapshot.pages[n].marks;
+    const now = layer.pages[n];
+    if (!now) continue;
+    const going = now.marks.filter((mark) => sent.has(mark));
+    if (!going.length) continue;
+    moved[n] = { size: now.size, marks: going };
+    const staying = now.marks.filter((mark) => !sent.has(mark));
+    if (staying.length) rest[n] = { ...now, marks: staying };
+    else delete rest[n];
+  }
+  return sendPages(layer, rest, moved, logged, roundId, words);
+}
+
+/** The tail `markSent` and `markSentSnapshot` share: the `moved` pages join
+ * the sent side, `rest` stays unsent, `logged` is what each page's round
+ * entry names. */
+function sendPages(
+  layer: Layer,
+  rest: Record<number, PageLayer>,
+  moved: Record<number, PageLayer>,
+  logged: Record<number, Mark[]>,
+  roundId: string | undefined,
+  words: Record<number, (string | null)[]> | undefined,
+): Layer {
   const merged = { ...(layer.sent?.pages ?? {}) };
   let log = layer.sent?.log ?? [];
-  for (const n of moving) {
-    const now = layer.pages[n];
-    delete rest[n];
+  for (const [key, now] of Object.entries(moved)) {
+    const n = Number(key);
     const before = merged[n];
     if (!before) {
       merged[n] = now;
@@ -760,16 +842,15 @@ export function markSent(layer: Layer, only?: readonly number[], roundId?: strin
     merged[n] = { size: now.size, marks: [...scaled, ...now.marks] };
   }
   if (roundId) {
-    const pages: Record<number, Mark[]> = {};
-    for (const n of moving) pages[n] = layer.pages[n].marks;
-    const entry: SentRound = { id: roundId, pages };
+    const entry: SentRound = { id: roundId, pages: { ...logged } };
     const read: Record<number, (string | null)[]> = {};
-    for (const n of moving) {
+    for (const key of Object.keys(logged)) {
+      const n = Number(key);
       const said = words?.[n];
-      if (Array.isArray(said)) read[n] = said.slice(0, layer.pages[n].marks.length).map((w) => (typeof w === "string" ? w : null));
+      if (Array.isArray(said)) read[n] = said.slice(0, logged[n].length).map((w) => (typeof w === "string" ? w : null));
     }
     if (Object.keys(read).length) entry.words = read;
-    log = trimLog([...log.filter((logged) => logged.id !== roundId), entry]);
+    log = trimLog([...log.filter((earlier) => earlier.id !== roundId), entry]);
   }
   const sent: SentLayer = { pages: merged, rounds: (layer.sent?.rounds ?? 0) + 1 };
   if (log.length) sent.log = log;
@@ -1120,6 +1201,93 @@ export function markAt(page: PageLayer | undefined, x: number, y: number, radius
   return -1;
 }
 
+/** Whether `mark` is a plain pen stroke — handwriting, not a highlighter,
+ * dashed line or arrow. */
+function isHandwriting(mark: Mark): mark is InkMark {
+  return mark.kind === "ink" && (mark.style ?? "pen") === "pen";
+}
+
+/** Every unsent mark of `page` within `radius` of `(x, y)`, in the order a
+ * click picks them (`docs/markup_usability_plan.md`, decision 5): pen ink
+ * within reach first, topmost first; then boxes, notes and stamps, the
+ * smallest box first (a note inside a highlighter box wins over the box) and,
+ * on a tie, the topmost. Clicking the same spot again steps down this list.
+ * `markAt` keeps its meaning — the topmost of them all; `marksAt()[0]` is the
+ * mark a click picks. */
+export function marksAt(page: PageLayer | undefined, x: number, y: number, radius: number): number[] {
+  const marks = page?.marks ?? [];
+  const inks: number[] = [];
+  const shapes: { index: number; area: number }[] = [];
+  for (let i = marks.length - 1; i >= 0; i--) {
+    const mark = marks[i];
+    if (!touches(mark, x, y, radius)) continue;
+    if (mark.kind === "ink") inks.push(i);
+    else {
+      const box = boxOf(mark);
+      shapes.push({ index: i, area: box[2] * box[3] });
+    }
+  }
+  // The scan ran topmost first, and the sort is stable: ties stay topmost first.
+  shapes.sort((a, b) => a.area - b.area);
+  return [...inks, ...shapes.map((shape) => shape.index)];
+}
+
+/** The most strokes one remark takes in (`remarkAround`). */
+export const REMARK_MAX_STROKES = 40;
+/** The widest and tallest a remark grows, as shares of its page's longer
+ * side: a handwritten note, not the page's whole writing. */
+export const REMARK_MAX_SPAN = [0.6, 0.3] as const;
+
+/** The handwritten remark the stroke at `index` belongs to, as positions on
+ * `page` ascending: strokes drawn one after another (neighbours in drawing
+ * order), in the same colour, plain pen, each within `TICK_GROUP_GAP` of the
+ * stroke drawn just before it. Bounded — at most `REMARK_MAX_STROKES` strokes, their
+ * box within `REMARK_MAX_SPAN` of the page — so a dense page of writing does
+ * not chain into one remark; the bound stops the growth where it is reached.
+ * A mark that is no handwriting is its own remark. */
+export function remarkAround(page: PageLayer | undefined, index: number): number[] {
+  const marks = page?.marks ?? [];
+  const seed = marks[index];
+  if (!page || !seed || !isHandwriting(seed)) return seed ? [index] : [];
+  const longer = Math.max(page.size[0], page.size[1]);
+  const gap = TICK_GROUP_GAP * longer;
+  let box = markBox(seed);
+  let low = index;
+  let high = index;
+  const take = (i: number, from: number): boolean => {
+    const mark = marks[i];
+    if (!mark || !isHandwriting(mark) || mark.color !== seed.color) return false;
+    if (high - low + 1 >= REMARK_MAX_STROKES) return false;
+    const next = markBox(mark);
+    // Near the stroke drawn just before it (not the remark's whole box, which
+    // a following line of writing would be near too).
+    const last = markBox(marks[from]);
+    const near = Math.max(last[0], next[0]) - Math.min(last[0] + last[2], next[0] + next[2]) <= gap
+      && Math.max(last[1], next[1]) - Math.min(last[1] + last[3], next[1] + next[3]) <= gap;
+    if (!near) return false;
+    const x0 = Math.min(box[0], next[0]);
+    const y0 = Math.min(box[1], next[1]);
+    const joined: [number, number, number, number] = [x0, y0, Math.max(box[0] + box[2], next[0] + next[2]) - x0, Math.max(box[1] + box[3], next[1] + next[3]) - y0];
+    if (joined[2] > REMARK_MAX_SPAN[0] * longer || joined[3] > REMARK_MAX_SPAN[1] * longer) return false;
+    box = joined;
+    return true;
+  };
+  // Outwards, one stroke each way in turn, so the seed stays in the middle.
+  let before = true;
+  let after = true;
+  while (before || after) {
+    if (before) {
+      if (take(low - 1, low)) low--;
+      else before = false;
+    }
+    if (after) {
+      if (take(high + 1, high)) high++;
+      else after = false;
+    }
+  }
+  return Array.from({ length: high - low + 1 }, (_, i) => low + i);
+}
+
 /** The select tool's dragged rectangle (`[x0, y0, x1, y1]`, either way
  * round): every unsent mark it reaches, ascending — a stroke where its ink
  * runs into the rectangle, anything else where its box overlaps it. */
@@ -1308,6 +1476,50 @@ export function copyMarks(layer: Layer, n: number, indices: readonly number[], d
   return { layer: withPage(layer, n, { ...page, marks }), indices: copies.map((_, i) => page.marks.length + i) };
 }
 
+/** Marks taken off a page for pasting elsewhere (Ctrl+C): the marks as they
+ * were, and the size of the page they came from, so a paste onto a page of
+ * another size scales them (`pasteMarks`). */
+export type MarkClip = { size: [number, number]; marks: Mark[] };
+
+/** The marks at `indices` on page `n` as a clip, in page order; `null` when
+ * none is there. The marks are shared, not copied (marks are never changed
+ * in place). */
+export function clipMarks(layer: Layer, n: number, indices: readonly number[]): MarkClip | null {
+  const page = layer.pages[n];
+  if (!page) return null;
+  const chosen = [...picked(page, indices)].sort((a, b) => a - b);
+  if (!chosen.length) return null;
+  return { size: page.size, marks: chosen.map((i) => page.marks[i]) };
+}
+
+/** A clip pasted onto page `n`, whose size is `size` (the page need not hold
+ * marks yet): the copies — comments dropped, as `copyMarks` does — scaled when
+ * `clip.size` differs from `size`, and placed so their box begins at `at`
+ * (kept on the page as far as it fits; `at` left out keeps the clip's own
+ * place). Returns the layer and the copies' positions, or `null` for an empty
+ * clip or when the copies would pass the ceilings (`canAddAll`). */
+export function pasteMarks(layer: Layer, n: number, size: [number, number], clip: MarkClip, at?: readonly [number, number]): { layer: Layer; indices: number[] } | null {
+  if (!clip.marks.length || !(size[0] > 0) || !(size[1] > 0) || !(clip.size[0] > 0) || !(clip.size[1] > 0)) return null;
+  const sx = size[0] / clip.size[0];
+  const sy = size[1] / clip.size[1];
+  const same = sx === 1 && sy === 1;
+  let copies = clip.marks.map((mark) => {
+    const { comment: _comment, ...bare } = mark as Mark & { comment?: string };
+    return same ? (bare as Mark) : scaleMark(bare as Mark, sx, sy);
+  });
+  if (at) {
+    const own = selectionBox({ size, marks: copies }, copies.map((_, i) => i));
+    if (own) {
+      const dx = Math.min(Math.max(0, size[0] - (own[2] - own[0])), Math.max(0, at[0])) - own[0];
+      const dy = Math.min(Math.max(0, size[1] - (own[3] - own[1])), Math.max(0, at[1])) - own[1];
+      if (dx || dy) copies = copies.map((mark) => shifted(mark, dx, dy));
+    }
+  }
+  if (!canAddAll(layer, n, copies)) return null;
+  const before = layer.pages[n]?.marks.length ?? 0;
+  return { layer: addMarks(layer, n, size, copies), indices: copies.map((_, i) => before + i) };
+}
+
 /** A typed note's text as stored: control characters other than line breaks
  * dropped, the ends trimmed — the desktop refuses the rest. */
 export function cleanNote(text: string | null | undefined): string {
@@ -1337,13 +1549,192 @@ export function setComment(layer: Layer, n: number, index: number, comment: stri
 /** How many samples a snapped ellipse is drawn with. */
 const ELLIPSE_SAMPLES = 48;
 
+/** A closed held stroke is a polygon when its corners, found at this share
+ * of its span (Ramer–Douglas–Peucker), leave every sample this close to a
+ * side: a hand-drawn side wobbles by a few hundredths of the shape, while a
+ * circle strays from the square through its corners by 0.15 of its span. */
+const POLYGON_TOLERANCE = 0.07;
+/** …and its samples sit, on average, within this share of its span of the
+ * sides — an ellipse's samples bow away from any polygon's sides much more. */
+const POLYGON_MEAN_OFF = 0.03;
+/** The least a polygon's corner turns, in radians (about 55°): a triangle's
+ * turn 120°, a rectangle's 90°; the vertices a round stroke leaves after
+ * corner finding turn less, or are too many. */
+const CORNER_TURN = 0.95;
+/** A quadrilateral whose corners all turn within this of a right angle
+ * (radians, about 20°) is squared up into a rectangle. */
+const RIGHT_ANGLE_SLACK = 0.35;
+/** A rectangle within this of the page's axes (radians, about 8°) is set
+ * straight on them. */
+const AXIS_SLACK = 0.14;
+
+/** The positions Ramer–Douglas–Peucker keeps of `points` at `tolerance`, in
+ * order. */
+function cornerIndices(points: readonly (readonly number[])[], tolerance: number): number[] {
+  const keep = new Array<boolean>(points.length).fill(false);
+  keep[0] = true;
+  keep[points.length - 1] = true;
+  const stack: [number, number][] = [[0, points.length - 1]];
+  while (stack.length) {
+    const [first, last] = stack.pop()!;
+    let worst = -1;
+    let at = -1;
+    for (let i = first + 1; i < last; i++) {
+      const d = distanceToSegment(points[i], points[first], points[last]);
+      if (d > worst) { worst = d; at = i; }
+    }
+    if (at > 0 && worst > tolerance) {
+      keep[at] = true;
+      stack.push([first, at], [at, last]);
+    }
+  }
+  return keep.flatMap((kept, i) => (kept ? [i] : []));
+}
+
+/** The signed turn at `b` going `a` → `b` → `c`, in radians (−π…π). */
+function turnAt(a: readonly number[], b: readonly number[], c: readonly number[]): number {
+  const t = Math.atan2(c[1] - b[1], c[0] - b[0]) - Math.atan2(b[1] - a[1], b[0] - a[0]);
+  return Math.atan2(Math.sin(t), Math.cos(t));
+}
+
+/** The least-squares line through `points`: a point on it and its direction;
+ * `null` for fewer than two distinct points. */
+function fitLine(points: readonly (readonly number[])[]): { at: [number, number]; dir: [number, number] } | null {
+  if (points.length < 2) return null;
+  let mx = 0, my = 0;
+  for (const p of points) { mx += p[0]; my += p[1]; }
+  mx /= points.length; my /= points.length;
+  let sxx = 0, syy = 0, sxy = 0;
+  for (const p of points) {
+    sxx += (p[0] - mx) ** 2; syy += (p[1] - my) ** 2; sxy += (p[0] - mx) * (p[1] - my);
+  }
+  if (sxx + syy === 0) return null;
+  const angle = Math.atan2(2 * sxy, sxx - syy) / 2;
+  return { at: [mx, my], dir: [Math.cos(angle), Math.sin(angle)] };
+}
+
+/** Where two lines cross; `null` when they run (nearly) parallel. */
+function crossing(a: { at: [number, number]; dir: [number, number] }, b: { at: [number, number]; dir: [number, number] }): [number, number] | null {
+  const det = a.dir[0] * b.dir[1] - a.dir[1] * b.dir[0];
+  if (Math.abs(det) < 0.2) return null;
+  const s = ((b.at[0] - a.at[0]) * b.dir[1] - (b.at[1] - a.at[1]) * b.dir[0]) / det;
+  return [a.at[0] + s * a.dir[0], a.at[1] + s * a.dir[1]];
+}
+
+/** The corners of the triangle or quadrilateral a closed stroke almost is,
+ * in drawing order from the one nearest where it began — a near-rectangle
+ * squared up — or `null` when it is no such polygon: a round stroke, a
+ * scribble, handwriting. */
+function polygonOf(points: [number, number, number][], span: number): [number, number][] | null {
+  const tolerance = POLYGON_TOLERANCE * span;
+  // The loop's vertices; its last sample is (almost) its first.
+  let ring = cornerIndices(points, tolerance).slice(0, -1).map((i) => points[i]);
+  // Drop the gentlest bend until every vertex left is a corner.
+  while (ring.length > 3) {
+    let gentlest = -1;
+    let least = Infinity;
+    ring.forEach((p, i) => {
+      const turn = Math.abs(turnAt(ring[(i + ring.length - 1) % ring.length], p, ring[(i + 1) % ring.length]));
+      if (turn < least) { least = turn; gentlest = i; }
+    });
+    if (least >= CORNER_TURN) break;
+    ring = ring.filter((_, i) => i !== gentlest);
+  }
+  if (ring.length !== 3 && ring.length !== 4) return null;
+  const turns = ring.map((p, i) => turnAt(ring[(i + ring.length - 1) % ring.length], p, ring[(i + 1) % ring.length]));
+  // Every corner clear and bending the same way: a convex outline, gone round once.
+  if (turns.some((turn) => Math.abs(turn) < CORNER_TURN) || !(turns.every((turn) => turn > 0) || turns.every((turn) => turn < 0))) return null;
+  const sides = ring.map((p, i) => [p, ring[(i + 1) % ring.length]] as const);
+  const perimeter = sides.reduce((sum, [a, b]) => sum + Math.hypot(b[0] - a[0], b[1] - a[1]), 0);
+  let length = 0;
+  for (let i = 1; i < points.length; i++) length += Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]);
+  if (length > 1.4 * perimeter) return null;
+  // Every sample near a side, and on average close to one.
+  const nearest = points.map((p) => {
+    let best = Infinity;
+    let side = 0;
+    sides.forEach(([a, b], i) => {
+      const d = distanceToSegment(p, a, b);
+      if (d < best) { best = d; side = i; }
+    });
+    return { d: best, side };
+  });
+  if (nearest.some(({ d }) => d > tolerance * 1.3) || nearest.reduce((sum, { d }) => sum + d, 0) / points.length > POLYGON_MEAN_OFF * span) return null;
+  // Each corner where the lines fitted through its two sides cross — a hand
+  // rounds its corners; the sides tell where it meant them — off their ends.
+  const lines = sides.map(([a, b], i) => fitLine(points.filter((p, j) => {
+    if (nearest[j].side !== i) return false;
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1);
+    return t > 0.15 && t < 0.85;
+  })) ?? fitLine([a, b]));
+  let corners = ring.map((p, i): [number, number] => {
+    const before = lines[(i + ring.length - 1) % ring.length];
+    const after = lines[i];
+    const cross = before && after ? crossing(before, after) : null;
+    return cross && Math.hypot(cross[0] - p[0], cross[1] - p[1]) <= 0.25 * span ? cross : [p[0], p[1]];
+  });
+  if (corners.length === 4 && turns.every((turn) => Math.abs(Math.abs(turn) - Math.PI / 2) <= RIGHT_ANGLE_SLACK)) corners = squaredUp(corners);
+  // Begin at the corner nearest the stroke's start, the way it was drawn.
+  const start = corners.reduce((best, c, i) => (Math.hypot(c[0] - points[0][0], c[1] - points[0][1]) < Math.hypot(corners[best][0] - points[0][0], corners[best][1] - points[0][1]) ? i : best), 0);
+  return [...corners.slice(start), ...corners.slice(0, start)];
+}
+
+/** A near-rectangle's four corners as the rectangle they almost are: turned
+ * by its sides' mean angle — none within `AXIS_SLACK` of the page's axes —
+ * about their centre, each corner kept on its own side. */
+function squaredUp(corners: [number, number][]): [number, number][] {
+  // Sides' angles averaged modulo a right angle (as four times the angle).
+  let sx = 0, sy = 0;
+  corners.forEach((a, i) => {
+    const b = corners[(i + 1) % 4];
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const angle = Math.atan2(b[1] - a[1], b[0] - a[0]) * 4;
+    sx += length * Math.cos(angle);
+    sy += length * Math.sin(angle);
+  });
+  let theta = Math.atan2(sy, sx) / 4;
+  if (Math.abs(theta) < AXIS_SLACK) theta = 0;
+  const cx = corners.reduce((sum, c) => sum + c[0], 0) / 4;
+  const cy = corners.reduce((sum, c) => sum + c[1], 0) / 4;
+  const cos = Math.cos(theta);
+  const sin = Math.sin(theta);
+  const local = corners.map(([x, y]) => [(x - cx) * cos + (y - cy) * sin, -(x - cx) * sin + (y - cy) * cos]);
+  const hw = local.reduce((sum, [u]) => sum + Math.abs(u), 0) / 4;
+  const hh = local.reduce((sum, [, v]) => sum + Math.abs(v), 0) / 4;
+  // One corner per quadrant, or the outline is no rectangle to square up.
+  if (new Set(local.map(([u, v]) => `${Math.sign(u)}${Math.sign(v)}`)).size !== 4) return corners;
+  return local.map(([u, v]) => {
+    const su = Math.sign(u) * hw;
+    const sv = Math.sign(v) * hh;
+    return [cx + su * cos - sv * sin, cy + su * sin + sv * cos];
+  });
+}
+
+/** A polygon's outline as a stroke's samples: from its first corner round to
+ * it again, every corner between doubled, so the midpoint curves the stroke
+ * is drawn with (`rasterize.ts` `strokePieces`) run straight into each corner
+ * and straight out of it — a sharp corner, not a rounded one. */
+function outline(corners: [number, number][], pressure: number): [number, number, number][] {
+  const at = (c: [number, number]): [number, number, number] => [round(c[0]), round(c[1]), pressure];
+  return [at(corners[0]), ...corners.slice(1).flatMap((c) => [at(c), at(c)]), at(corners[0])];
+}
+
 /** A held stroke straightened into the shape it almost is (`SNAP_HOLD_MS`
  * in `pen.ts`): an almost-straight one becomes the line from its first to its
- * last sample, an almost-closed round one the ellipse its samples span; an
- * arrow always becomes straight. `null` when it is neither — handwriting, a
- * tick, a scribble — or too small to tell. A pen stroke keeps its mean
- * pressure, evenly; the other styles draw evenly anyway. */
-export function snapStroke(mark: InkMark): InkMark | null {
+ * last sample; an almost-closed one with three or four clear corners and
+ * straight sides the triangle or quadrilateral they make (a near-rectangle
+ * squared up), its corners doubled to stay sharp (`outline`); an
+ * almost-closed round one the ellipse its samples span; an arrow always
+ * becomes straight. `null` when it is none of these — handwriting, a tick, a
+ * scribble — or too small to tell. A pen stroke keeps its mean pressure,
+ * evenly; the other styles draw evenly anyway. A snapped stroke is stored as
+ * it is: never through `finishStroke` again, which would drop the doubled
+ * corners — so, given the page's `size`, a polygon's corners are kept on the
+ * page here (the sides' crossing can lie past a rounded corner drawn at the
+ * edge, and the desktop refuses a sample off the page). */
+export function snapStroke(mark: InkMark, size?: [number, number]): InkMark | null {
   const points = mark.points;
   if (points.length < 2) return null;
   const first = points[0];
@@ -1364,7 +1755,10 @@ export function snapStroke(mark: InkMark): InkMark | null {
   const smallest = Math.max(4, 3 * mark.width);
   if (span < smallest) return null;
   if (chord <= 0.2 * span) {
-    // Closed: round enough when its samples sit near the ellipse they span.
+    // Closed: a polygon when it has clear corners and straight sides…
+    const corners = points.length >= 4 ? polygonOf(points, span) : null;
+    if (corners) return { ...mark, points: outline(size ? corners.map(([x, y]) => clampToPage(x, y, size)) : corners, pressure) };
+    // …else round enough when its samples sit near the ellipse they span.
     const rx = (x1 - x0) / 2;
     const ry = (y1 - y0) / 2;
     if (points.length < 6 || length < 2.2 * span || Math.min(rx, ry) * 2 < smallest / 2) return null;
@@ -1395,9 +1789,220 @@ export function straightenStroke(mark: InkMark): InkMark {
   return { ...mark, points: [[round(first[0]), round(first[1]), 0.5], [round(last[0]), round(last[1]), 0.5]] };
 }
 
+/** One mark as the marks list shows it (`listMarks`). `index` is the mark's
+ * position in `layer.pages[page].marks` for an unsent mark and in
+ * `layer.sent.pages[page].marks` for a sent one. The words under a mark are
+ * the host's (`anchors.ts`). */
+export type MarkRow = {
+  page: number;
+  index: number;
+  kind: Mark["kind"];
+  color: MarkColor;
+  /** A pen stroke's style, when not the plain pen. */
+  style?: PenStyle;
+  /** A stamp's symbol. */
+  symbol?: StampSymbol;
+  /** A typed note's text. */
+  text?: string;
+  /** The reader's comment on the mark. */
+  comment?: string;
+  sent: boolean;
+  /** For a sent mark the logged round that sent it (`SentLayer.log`); `null`
+   * for an unsent mark and for a sent one older than the log ("Sent
+   * earlier"). */
+  round: string | null;
+  /** That round's number among every round sent so far (1 = the first
+   * Submit), `null` with `round`. */
+  roundNumber: number | null;
+  /** The mark's 1-based place in its round's marks on that page — what the
+   * agent's `markup_done` tick (`p<page> m<mark>`) names; `null` with `round`. */
+  position: number | null;
+};
+
+function rowOf(mark: Mark, page: number, index: number, sent: boolean): MarkRow {
+  const row: MarkRow = { page, index, kind: mark.kind, color: mark.color, sent, round: null, roundNumber: null, position: null };
+  if (mark.kind === "ink" && mark.style && mark.style !== "pen") row.style = mark.style;
+  if (mark.kind === "stamp") row.symbol = mark.symbol;
+  if (mark.kind === "text") row.text = mark.text;
+  else if (mark.comment) row.comment = mark.comment;
+  return row;
+}
+
+/** Every mark of the layer as a row for the marks list (decision 6: a list,
+ * not a timeline): the unsent marks first, by page and drawing order; then the
+ * sent ones grouped by the round that sent them, the newest round first, each
+ * round by page and position; then the sent marks no logged round holds
+ * (`round` null), by page and order. Sent marks the log holds by object carry
+ * their round; the log is bounded by `MAX_LOGGED_ROUNDS`. */
+export function listMarks(layer: Layer): MarkRow[] {
+  const rows: MarkRow[] = [];
+  const pageNumbers = (pages: Record<number, PageLayer>) => Object.keys(pages).map(Number).sort((a, b) => a - b);
+  for (const n of pageNumbers(layer.pages)) layer.pages[n].marks.forEach((mark, i) => rows.push(rowOf(mark, n, i, false)));
+  const sent = layer.sent;
+  if (!sent) return rows;
+  const log = sent.log ?? [];
+  const seen = new Set<string>();
+  const logged = new Map<Mark, { round: string; roundNumber: number; position: number }>();
+  log.forEach((entry, at) => {
+    const roundNumber = Math.max(1, sent.rounds - (log.length - 1 - at));
+    for (const [page, marks] of Object.entries(entry.pages)) marks.forEach((mark, i) => {
+      if (!logged.has(mark)) logged.set(mark, { round: entry.id, roundNumber, position: i + 1 });
+      void page;
+    });
+  });
+  const sentRows: { row: MarkRow; round: number }[] = [];
+  for (const n of pageNumbers(sent.pages)) {
+    sent.pages[n].marks.forEach((mark, i) => {
+      const row = rowOf(mark, n, i, true);
+      const found = logged.get(mark);
+      if (found) {
+        row.round = found.round;
+        row.roundNumber = found.roundNumber;
+        row.position = found.position;
+      }
+      sentRows.push({ row, round: found?.roundNumber ?? 0 });
+      seen.add(`${n}:${i}`);
+    });
+  }
+  // Newest round first; within a round by page then position; the rest last.
+  sentRows.sort((a, b) => {
+    if (a.round !== b.round) return a.round === 0 ? 1 : b.round === 0 ? -1 : b.round - a.round;
+    return a.row.page - b.row.page || (a.row.position ?? a.row.index) - (b.row.position ?? b.row.index);
+  });
+  for (const { row } of sentRows) rows.push(row);
+  return rows;
+}
+
+/** What a step did to the layer, in one word. The step is read in the
+ * direction of the two snapshots given to `describeStep`: undoing a `draw`
+ * is described, from the layer before the undo to the one after, as `erase`. */
+export type StepVerb = "draw" | "erase" | "move" | "resize" | "restyle" | "comment" | "edit" | "clear" | "approve" | "send" | "unsend" | "change";
+/** Every verb, for hosts and dictionaries that list them. */
+export const STEP_VERBS: readonly StepVerb[] = ["draw", "erase", "move", "resize", "restyle", "comment", "edit", "clear", "approve", "send", "unsend", "change"];
+
+/** `describeStep`'s answer. */
+export type StepInfo = {
+  verb: StepVerb;
+  /** How many marks the step touched: drawn, erased, moved, sent … */
+  count: number;
+  /** The 1-based pages it touched, ascending. */
+  pages: number[];
+  /** The unsent marks present in `after` and not in `before` — what an undo
+   * brought back, or a step drew — as page and position in `after`, for a host
+   * to select. Sent marks are never listed. */
+  added: { page: number; index: number }[];
+};
+
+function sentMarks(layer: Layer): Set<Mark> {
+  const marks = new Set<Mark>();
+  for (const page of Object.values(layer.sent?.pages ?? {})) for (const mark of page.marks) marks.add(mark);
+  return marks;
+}
+
+/** How one mark became another at the same place in a page: a verb, or `null`
+ * for no visible difference. */
+function changeOf(before: Mark, after: Mark): StepVerb | null {
+  if (before.kind !== after.kind) return "change";
+  if (before.color !== after.color || (before.kind === "ink" && (before.style ?? "pen") !== ((after as InkMark).style ?? "pen"))) return "restyle";
+  if (before.kind === "text" && (after as TextMark).text !== before.text) return "edit";
+  if (before.kind !== "text" && (before.comment ?? "") !== ((after as { comment?: string }).comment ?? "")) return "comment";
+  const a = boxOf(before);
+  const b = boxOf(after);
+  // A move keeps the box's size (up to a tenth of rounding); a resize does not.
+  if (Math.abs(a[2] - b[2]) <= 0.25 && Math.abs(a[3] - b[3]) <= 0.25) return a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3] ? null : "move";
+  return "resize";
+}
+
+/** What the step from the layer `before` to the layer `after` changed — a
+ * verb, how many marks, on which pages, and the unsent marks only `after`
+ * holds (so a host can select what an undo brought back) — read off mark and
+ * page identity: undo snapshots share every object a step did not touch, so
+ * nothing about the step is stored. `null` when nothing a reader could see
+ * changed (the same layer; page sizes, the round log or other bookkeeping
+ * alone). Used both ways: for the step undone, describe `(previous, present)`;
+ * for what the undo brought back, `(present, previous)`'s `added`.
+ *
+ * Verbs: `draw` marks only added; `erase` marks only gone — or cut, an eraser
+ * stroke splitting one into pieces; `clear` every mark of the page(s) gone at
+ * once (two or more), or the sent marks and their log dropped; `move`,
+ * `resize`, `restyle` (colour or pen style), `comment`, `edit` (a note's text)
+ * the same marks changed in place, `change` when they differ in several ways;
+ * `send` unsent marks moved to the sent side by a Submit; `approve` sent marks
+ * removed alone — ticked marks approved or sent marks erased by hand. */
+export function describeStep(before: Layer, after: Layer): StepInfo | null {
+  if (before === after) return null;
+  const pages = new Set<number>();
+  const added: { page: number; index: number }[] = [];
+  const sentBefore = sentMarks(before);
+  const sentAfter = sentMarks(after);
+  let drawn = 0;
+  let gone = 0;
+  let partial = false;
+  let returned = 0;
+  const kinds: StepVerb[] = [];
+  const numbers = new Set([...Object.keys(before.pages), ...Object.keys(after.pages)].map(Number));
+  for (const n of numbers) {
+    const was = before.pages[n];
+    const now = after.pages[n];
+    if (was === now) continue;
+    const oldMarks = was?.marks ?? [];
+    const newMarks = now?.marks ?? [];
+    const kept = new Set<Mark>(oldMarks);
+    const still = new Set<Mark>(newMarks);
+    const fresh: number[] = [];
+    newMarks.forEach((mark, i) => { if (!kept.has(mark)) fresh.push(i); });
+    const lost = oldMarks.filter((mark) => !still.has(mark));
+    if (!fresh.length && !lost.length) continue;
+    pages.add(n);
+    for (const i of fresh) added.push({ page: n, index: i });
+    if (fresh.length && lost.length && fresh.length === lost.length && oldMarks.length === newMarks.length) {
+      // The same marks changed in place: positions line up.
+      for (const i of fresh) {
+        const verb = changeOf(oldMarks[i], newMarks[i]);
+        if (verb) kinds.push(verb);
+      }
+      continue;
+    }
+    if (!lost.length) {
+      drawn += fresh.length;
+      for (const i of fresh) if (sentBefore.has(newMarks[i])) returned++;
+    } else {
+      // Lost, with new pieces in their place: a stroke cut by the eraser.
+      gone += lost.length;
+      if (newMarks.length) partial = true;
+    }
+  }
+  let approved = 0;
+  for (const mark of sentBefore) if (!sentAfter.has(mark)) approved++;
+  if (approved) {
+    for (const [n, page] of Object.entries(before.sent?.pages ?? {})) {
+      if (page.marks.some((mark) => !sentAfter.has(mark))) pages.add(Number(n));
+    }
+  }
+  // The log of the rounds went with the sent marks: Clear sent marks.
+  const unlogged = (before.sent?.log?.length ?? 0) > 0 && !after.sent?.log?.length;
+  const rounds = (after.sent?.rounds ?? 0) > (before.sent?.rounds ?? 0);
+  const sorted = [...pages].sort((a, b) => a - b);
+  const result = (verb: StepVerb, count: number): StepInfo => ({ verb, count, pages: sorted, added });
+  if (!pages.size) return null;
+  if (returned && returned === drawn && approved && !gone && !kinds.length) return result("unsend", returned);
+  if (rounds && gone && !drawn && !kinds.length && !approved) return result("send", gone);
+  if (approved && unlogged) return result("clear", gone + approved);
+  if (approved && !drawn && !gone && !kinds.length) return result("approve", approved);
+  if (drawn && !gone && !kinds.length && !approved) return result("draw", drawn);
+  if (gone && !drawn && !kinds.length && !approved) return result(gone >= 2 && !partial ? "clear" : "erase", gone);
+  if (!drawn && !gone && !approved && kinds.length) {
+    const first = kinds[0];
+    return result(kinds.every((verb) => verb === first) ? first : "change", kinds.length);
+  }
+  return result("change", drawn + gone + approved + kinds.length);
+}
+
 /** Undo and redo over whole layers: each change keeps the one before it. The
- * marks themselves are shared between snapshots, never copied. */
-export type History = { past: Layer[]; present: Layer; future: Layer[] };
+ * marks themselves are shared between snapshots, never copied. `run`: the
+ * merge key of the last commit, while a run of merged commits goes on
+ * (`commit`). */
+export type History = { past: Layer[]; present: Layer; future: Layer[]; run?: string };
 const MAX_UNDO = 200;
 
 /** A fresh history over `layer` — with `past`, the undo steps a stored
@@ -1411,12 +2016,25 @@ export function startHistory(layer: Layer = EMPTY_LAYER, past?: readonly Layer[]
  * nothing on any of them (the marks stay). */
 export function forgetRoundInHistory(history: History, roundId: string): History {
   const forget = (entry: Layer) => forgetRound(entry, roundId);
-  return { past: history.past.map(forget), present: forget(history.present), future: history.future.map(forget) };
+  const forgotten: History = { past: history.past.map(forget), present: forget(history.present), future: history.future.map(forget) };
+  if (history.run !== undefined) forgotten.run = history.run;
+  return forgotten;
 }
 
-export function commit(history: History, next: Layer): History {
+/** `next` becomes the present, the layer before it one undo step. With a
+ * `merge` key, a commit whose key equals the last commit's replaces the
+ * present without a new step: a run of nudges, or colour taps on one
+ * selection, undoes as one. The run goes on only through commits with the
+ * same key; any undo, redo or commit without a key (or with another) ends it.
+ * Without a key the call behaves as it always did. */
+export function commit(history: History, next: Layer, merge?: string): History {
   if (next === history.present) return history;
-  return { past: [...history.past, history.present].slice(-MAX_UNDO), present: next, future: [] };
+  if (merge !== undefined && history.run === merge && history.past.length > 0) {
+    return { past: history.past, present: next, future: [], run: merge };
+  }
+  const stepped: History = { past: [...history.past, history.present].slice(-MAX_UNDO), present: next, future: [] };
+  if (merge !== undefined) stepped.run = merge;
+  return stepped;
 }
 
 export function undo(history: History): History {
