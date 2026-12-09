@@ -2424,6 +2424,29 @@ no longer exiting before a background agent's final reply, Ctrl+C/SIGTERM
 during startup exiting 130/143. Real sign-in, model pickers and a model's own
 output were not exercised.
 
+Re-checked **1.0.122** (2026-12-08, `npm pack @github/copilot-linux-x64`,
+beside a 1.0.121 rerun, offline against the stub, `round.sh`, one version after
+the other; the only release since 1.0.121): all 12 checks pass on both;
+`chat_send.py` all five word for word; `hooks.py events` and `turn`,
+`remote_store.py` and the session store print the same with ids, pids and
+times masked (the `modelfail` step sampled `done` without a `working` in
+between, as 1.0.121 did in an earlier run; every step ends where it should).
+`--help` and `--version` differ only in the version; the runtime names
+`authTokens`, `storeTokenPlaintext`, `lastLoggedInUser` and
+`COPILOT_GITHUB_TOKEN` as often as 1.0.121's. Frame replay: 46 the same; the
+rest the trust box's and the approval's path wrapped at another column (the
+label is longer) — every ask, option and lamp reads the same. New in
+1.0.122: a permission box taller than the terminal draws `↓ N more lines below
+· pgdn/space to scroll` above its question. `screens.sh` now also walks a
+30-line `create` at 110x14 (`long`, `longenter`): both versions draw only
+`❯ 1. Yes`, so the Reader's dialog reader finds no question there (an old gap
+at that height, not a regression), and Enter approves on both without a
+scroll. Changelog items near what Tabtivity reads, not exercised: `Waiting for
+background shells` status, `/resume` with a short session id before a first
+message, numbered checklist rows, `/restart` keeping `/limits` credit caps,
+a reconnecting notice. Real sign-in, model pickers and a model's own output
+were not exercised.
+
 The `tabtivity-send` hint (`services/agent_hint.rs`, 2026-10-01) leans on each
 CLI's session-start context channel; re-check it on update. Gemini, Qwen,
 Auggie, CodeBuddy: `settings.json` `hooks.SessionStart[].hooks[]`, stdout JSON
@@ -2972,6 +2995,31 @@ the last session's model (the warm-up passes none), `@file#7`, a
 provider.
 [OpenCode release notes](https://github.com/anomalyco/opencode/releases/tag/v2.4.5)
 
+**2.4.6** (2026-12-08, Linux, local stub, npm `@opencode/cli-linux-x64` beside
+2.4.5, both run at once). No code change needed. `round.sh` gives the same
+PASS verdicts on both and the plugin's events match 2.4.5's (the subagent's
+`working` word is sampled by a poll and shows on either version); `--help` and
+every subcommand's help are unchanged. The store reader reads 18 entries, the
+subagent and two changes; `remote_store.py` passes 12 of 12 snapshots. One
+store change: 2.4.6 bundles the models.dev catalogs, so a fresh home's
+database file stays 4 KiB with no WAL restart (2.4.5 wrote 14.8 MiB at
+start); the whole store sits in the WAL until a checkpoint. The snapshot
+code and its `quick_check` already take that (`verify_cli_follows_a_live_store`
+followed it: 21 rows of 21). `chat_send.py`, `queue.py` and `takeback.py`
+(full and mini) print the same on both (`mention_bare` fails on both),
+`scrollback.py` too. Frame replay: 74 the same, two differ in the binary's
+path inside a permission prompt; the send frames all the same but one mini
+dialog's raw text. Changelog items checked: `/usage` still opens its
+"Sign in to OpenCode Console" screen when signed out; the slash list now
+shows each command once (`/auth` and `/continue` are aliases and still match
+typed; `/new`, `/clear` and `/exit` unchanged); `prompt.hints` (`Shortcut
+hints`) is on by default, the footer reads as before; the CLI strips
+`OSC7577_TOKEN` from children (Tabtivity uses neither); the binary is 215 MB
+against 272 MB. Not exercised: Go allowance windows in `/usage` (needs a
+Console login), media-limit and password-PDF recovery, bare `--server` hosts
+(the app adds `--standalone`; a `--server` is the user's own), a real provider.
+[OpenCode release notes](https://github.com/anomalyco/opencode/releases/tag/v2.4.6)
+
 Since 2026-10-22 (the user's call) install, Update and the remote bootstrap
 run `opencode.ai/v2/install` (Windows: `npm uninstall -g opencode-ai && npm
 install -g @opencode/cli`, as both link `opencode`), and the update check
@@ -3493,6 +3541,29 @@ neither), user `PreToolUse` hooks fail open (Tabtivity registers none for agy),
 `/theme` live preview. Not reached: a Google sign-in, a real limit, the window,
 the phone.
 [Antigravity release notes](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.25)
+
+**1.5.26 (2026-12-08, Linux).** The updater manifest's tarball (sha512
+checked), read-only, beside the 1.5.25 captures from 2026-12-06; sha512
+unchanged after `round.sh`, `rewind.py` and `limit.py`. `--help` and every
+subcommand's help identical. `round.sh` the same with ids masked: hook payload
+keys identical per event, the subagent's `SessionStart` still fires, the parent
+fires the `Stop` with `fullyIdle: false` while it runs (as 1.5.24; 1.5.25's run
+lacked it) and the turn record ends `done`; `remote.py` sees the same files
+held. Frame replay: 96 the same; the sign-in frames differ only in the PKCE
+challenge; `rewind.py`'s frames the same as the 1.5.25 ones. `limit.py` the
+same on a plain 429 (eleven requests, the `⚠ agent executor error` row) and on
+an `ErrorInfo` `QUOTA_EXHAUSTED` (three requests); both stay unread by
+`limitHandoff.ts`, as decided 2026-12-06. `AGY_CLI_DISABLE_AUTO_UPDATE`,
+`ANTIGRAVITY_AGENT` and `You have exhausted your quota` still in the binary;
+the 5-hour strings are unchanged (the new match is only the changelog text
+embedded in the binary). Changelog items near what Tabtivity reads, not
+exercised: `transcript.jsonl` failed appends roll back (the artifact-link
+check reads it), OSC 8 hyperlinks no longer split across wrapped lines and
+plain path tokens no longer linked, the model stream idle timeout back to
+5 minutes, `/logout` clearing the account's overrides, the rest `agy acp` and
+`--remote-agent` only. Not reached: a Google sign-in, a real limit, the window,
+the phone.
+[Antigravity release notes](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.26)
 
 `--version` alone updated nothing, which the daily probe relies on: a writable
 1.4.5 stayed 1.4.5 for 90 s after one, in an empty home and a configured one

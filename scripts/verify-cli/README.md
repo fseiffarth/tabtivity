@@ -151,7 +151,7 @@ gives its usage.
   the queue, and the panel's Enter releasing it.
   `scrollback.py <label> <bin> <port> [--standalone]` captures what `mini`
   writes into the terminal mid-turn and after a shell + read turn
-  (`VERBOSITY=`, `NO_PLUGIN=1` vary it). 2.3.2–2.4.5 print no tool lines at all.
+  (`VERBOSITY=`, `NO_PLUGIN=1` vary it). 2.3.2–2.4.6 print no tool lines at all.
   `takeback.py <label> <bin> <port> full|mini [case…]` holds an answer
   (`STUB:SLOW`), presses the Chat's Stop on it before the first token and
   reads what 2.4.2 hands back into the box, whether the session still stores
@@ -265,7 +265,9 @@ gives its usage.
   fixed tab id makes two runs see each other's processes), and diff the logs.
   `screens.sh <label> <bin> [port]` walks the folder
   trust question, idle, a stub-forced `create` approval at 110 and 60 columns
-  and the Esc after it, BYOK against `stub_openai.py`, for `frames.probe.ts`;
+  and the Esc after it, then a 30-line `create` at 110x14 (`long`, and
+  `longenter` after an Enter without scrolling), BYOK against
+  `stub_openai.py`, for `frames.probe.ts`;
   it waits for each screen (up to 60 s), so a loaded machine only slows it.
   `chat_send.py <label> <bin> [port] [case…]` sends prompts with the Chat's and
   the phone's exact writes (one bracketed paste, Enter 200 ms later) — fresh,

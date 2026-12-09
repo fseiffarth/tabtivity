@@ -14,7 +14,7 @@ printed: whether each block (`$ …` shell, its output, `→ Read`, the answer,
 the turn footer) is in the scrollback mid-turn and after. The marks also
 match the prompt's own echo: read the saved text, not only the flags.
 
-Found 2026-12-06 on 2.3.2–2.4.5 (stub, standalone, any verbosity, with or
+Found 2026-12-06 on 2.3.2–2.4.6 (stub, standalone, any verbosity, with or
 without the plugin): mini prints the prompt echo, then nothing until the
 turn ends, then only the answer and the `Build · … · 10.4s` footer — no
 tool line, no shell output.
