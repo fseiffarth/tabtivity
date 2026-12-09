@@ -243,6 +243,9 @@ interface Props {
   /** Show the Reader always, without its on/off toggle (the Tabby overlay's
    *  chats). Not the per-CLI preference: that one is left as it is. */
   readerAlways?: boolean;
+  /** With `readerAlways`, the CLI's own screen instead of the Reader: the
+   *  Tabby head's Terminal switch, to answer or fix what the chat cannot. */
+  readerHidden?: boolean;
 }
 
 function terminalTheme(scheme: string | undefined) {
@@ -343,7 +346,7 @@ function sweepXtermElements(container: HTMLElement) {
   }
 }
 
-export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login = null, cwd, localOnly = false, sandbox = false, projectId = null, remoteHostId = null, tmuxSession = null, tmuxAttach = null, hostBoundUid = null, localRuntime = null, hostSession = false, apiKey = null, assistant = null, visible, focused, attachOnly = false, zoomable = false, persistOnUnmount = false, kind: declaredKind, scheduleTargetId, promptTargetId, relaunchSeq = 0, readerAlways = false }: Props) {
+export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login = null, cwd, localOnly = false, sandbox = false, projectId = null, remoteHostId = null, tmuxSession = null, tmuxAttach = null, hostBoundUid = null, localRuntime = null, hostSession = false, apiKey = null, assistant = null, visible, focused, attachOnly = false, zoomable = false, persistOnUnmount = false, kind: declaredKind, scheduleTargetId, promptTargetId, relaunchSeq = 0, readerAlways = false, readerHidden = false }: Props) {
   // The id the pane's prompt input is registered under (scheduler, Reader).
   const inputTargetId = promptTargetId ?? scheduleTargetId;
   const viewerId = useRef(crypto.randomUUID()).current;
@@ -2591,7 +2594,13 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
   const [filesKnown, setFilesKnown] = useState(false);
   const filesOn = panelPicked === "files" && readerTopBar;
   const panelOn = changesOn || filesOn;
-  const readerOn = readerAlways ? readerAvailable : readerAvailable && (readerPreferred || panelOn);
+  const readerOn = readerAlways ? readerAvailable && !readerHidden : readerAvailable && (readerPreferred || panelOn);
+  // The host's Terminal switch hands the keys to the CLI's screen.
+  useEffect(() => {
+    if (!readerAlways || !readerHidden) return;
+    const timer = setTimeout(() => termRef.current?.focus(), 0);
+    return () => clearTimeout(timer);
+  }, [readerAlways, readerHidden]);
   /** The chat in the side panel (`reader_side_chat`, the top bar's switch
    * beside the views): only the main window's own panes have its side panel;
    * an attach-only view (cockpit, root, Tabby) would pull the chat out from

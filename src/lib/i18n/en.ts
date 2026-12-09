@@ -12839,6 +12839,7 @@ export const enSource = {
   "assistant.restartChat": "Restart chat",
   "assistant.relaunch": "Relaunch",
   "assistant.relaunchHint": "Start a fresh session of this CLI (the current chat ends)",
+  "assistant.terminalHint": "Show this CLI's own terminal, to answer or fix what the chat cannot",
   "assistant.optionsFailed": "Couldn't read the available CLIs: {reason}",
   "assistant.recheck": "Check again",
   "assistant.openAgents": "Open Manage CLIs",

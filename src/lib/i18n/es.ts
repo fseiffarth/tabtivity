@@ -12742,6 +12742,7 @@ export const dict: Dict = {
   "assistant.restartChat": "Reiniciar el chat",
   "assistant.relaunch": "Reiniciar",
   "assistant.relaunchHint": "Iniciar una sesión nueva de esta CLI (el chat actual termina)",
+  "assistant.terminalHint": "Mostrar el terminal de esta CLI, para responder o arreglar lo que el chat no puede",
   "assistant.optionsFailed": "No se pudieron leer las CLI disponibles: {reason}",
   "assistant.recheck": "Comprobar de nuevo",
   "assistant.openAgents": "Abrir Gestionar CLI",

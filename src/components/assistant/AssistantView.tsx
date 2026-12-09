@@ -37,8 +37,10 @@ interface Launch {
  *
  * **One chat.** On top, the panel's toolbar row (`.sp-toolbar`): the CLI it
  * runs and its model as dropdowns, Relaunch at its end; below, the chat — an attach-only view of its tab
- * (`AttachedAgentPane` with `readerAlways`: the Reader is always on here, and
- * the agent's own terminal one toggle away). The PTY belongs to the tab's pane
+ * (`AttachedAgentPane` with `readerAlways`: the Reader is always on here; the
+ * head's Terminal switch shows the CLI's own screen instead, to answer or fix
+ * what the chat cannot, and is the view's own, never the per-CLI Chat
+ * preference). The PTY belongs to the tab's pane
  * in `CenterPanel`; closing the panel or switching views ends nothing.
  *
  * Opening the view shows the last chat, started again if its CLI is not
@@ -81,6 +83,8 @@ export function AssistantView() {
   /** A model switch of the shown chat is under way (the chat stays shown). */
   const [switching, setSwitching] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** The head's Terminal switch: the CLI's own screen in place of the chat. */
+  const [terminal, setTerminal] = useState(false);
 
   const defaultLaunch = (): Launch | null => {
     if (!options) return null;
@@ -103,6 +107,8 @@ export function AssistantView() {
   const chatKey = chat?.key;
   useEffect(() => {
     if (chatKey) startAssistantChat(chatKey);
+    // A new chat opens on its Chat.
+    setTerminal(false);
   }, [chatKey]);
 
   const wantCli = want ? options?.clis.find((c) => c.id === want.cli) : undefined;
@@ -209,7 +215,7 @@ export function AssistantView() {
       </div>
     );
   } else {
-    body = <ChatView chat={chat} handle={handle} />;
+    body = <ChatView chat={chat} handle={handle} terminal={terminal} />;
   }
 
   return (
@@ -245,6 +251,17 @@ export function AssistantView() {
           <UntestedTag id="assistant.view" />
           <button
             type="button"
+            className="settings-btn sm assistant-terminal"
+            title={t(terminal ? "terminal.reader.showReaderHint" : "assistant.terminalHint")}
+            aria-pressed={terminal}
+            disabled={!chat || busy || !!want}
+            onClick={() => setTerminal((on) => !on)}
+          >
+            {t(terminal ? "terminal.reader.showReader" : "terminal.reader.showTerminal")}
+          </button>
+          <UntestedTag id="assistant.terminal" />
+          <button
+            type="button"
             className="settings-btn sm assistant-relaunch"
             title={t("assistant.relaunchHint")}
             disabled={!chat || busy || switching || !!want}
@@ -260,7 +277,7 @@ export function AssistantView() {
 }
 
 /** One chat: the cards its CLI may need above, the attach-only view below. */
-function ChatView({ chat, handle }: { chat: TabEntry; handle: AssistantOptionsHandle }) {
+function ChatView({ chat, handle, terminal }: { chat: TabEntry; handle: AssistantOptionsHandle; terminal: boolean }) {
   const { options, refresh } = handle;
   const t = useT();
   const started = useOverlayAgentStore((s) => s.assistantStartedKeys.has(chat.key));
@@ -316,6 +333,7 @@ function ChatView({ chat, handle }: { chat: TabEntry; handle: AssistantOptionsHa
             tab={chat}
             focused={inside && !rootConsoleOpen}
             readerAlways
+            readerHidden={terminal}
           />
         )}
       </div>
