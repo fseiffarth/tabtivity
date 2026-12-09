@@ -8,6 +8,7 @@ import { useModalFocus } from "../../modalFocus";
 import type { TranscriptEntry } from "../../api";
 import { OutboxIcon, PencilIcon } from "../../glyphs";
 import { answerHtml, promptHtml } from "../../terminal/answerMarkdown";
+import { CodeMarkdown } from "../CodeCopy";
 import { OptionSheet } from "../OptionSheet";
 import { BLOOM_PETAL, type BloomAction } from "./bloom";
 import { orbitVector, useBloomChat, useBloomOrbit, type OrbitSlot } from "./bloomFeed";
@@ -178,7 +179,7 @@ function BloomChat({ entries }: { entries: TranscriptEntry[] | null }) {
     {entries === null && <p className="ln-bloom-chat-note" role="status">{t("lantern.phone.bloom.chatLoading")}</p>}
     {entries !== null && turns.length === 0 && <p className="ln-bloom-chat-note">{t("lantern.phone.bloom.chatEmpty")}</p>}
     {turns.length > 0 && <div ref={list} className="ln-bloom-chat-list">
-      {turns.map((turn) => <div key={turn.key} className="ln-bloom-turn transcript-md" data-kind={turn.kind} dangerouslySetInnerHTML={{ __html: turn.html }} />)}
+      {turns.map((turn) => <CodeMarkdown key={turn.key} className="ln-bloom-turn transcript-md" data-kind={turn.kind} html={turn.html} />)}
     </div>}
   </section>;
 }

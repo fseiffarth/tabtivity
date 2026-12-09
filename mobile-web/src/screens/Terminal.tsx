@@ -8,6 +8,7 @@ import { WorktreeChip, worktreeTitle } from "../components/AgentModeMarks";
 import { useMessageMenu, type TapHandlers } from "../components/MessageMenu";
 import { ArtifactSheet } from "../components/ArtifactSheet";
 import { useChatLinks, type LinkHandlers } from "../components/LinkSheet";
+import { CodeMarkdown } from "../components/CodeCopy";
 import { ChatLinksIndex } from "../components/ChatLinksIndex";
 import { ChatShellsIndex, shellHistory } from "../components/ChatShellsIndex";
 import { chatLinksOf } from "../terminal/chatLinks";
@@ -311,14 +312,14 @@ function CommandDivider({ command, text, label, press, inbox, links }: {
  * the project among its words (`useNamedFiles`), which become links to them. */
 const AnswerText = memo(function AnswerText({ text, links, paths }: { text: string; links: LinkHandlers; paths?: ReadonlyMap<string, unknown> }) {
   const html = useMemo(() => (paths ? linkPathsInHtml(answerHtml(text), paths) : answerHtml(text)), [text, paths]);
-  return <div className="transcript-md" {...links} dangerouslySetInnerHTML={{ __html: html }} />;
+  return <CodeMarkdown className="transcript-md" {...links} html={html} />;
 });
 
 /** A prompt of the stored session, formatted the same way (`promptHtml`:
  * an answer's formatting, its single line breaks kept). */
 const PromptText = memo(function PromptText({ text, links }: { text: string; links: LinkHandlers }) {
   const html = useMemo(() => promptHtml(text), [text]);
-  return <div className="transcript-md" {...links} dangerouslySetInnerHTML={{ __html: html }} />;
+  return <CodeMarkdown className="transcript-md" {...links} html={html} />;
 });
 
 /** Per tab, the markup view tucked away behind its chat (`markupAway`): the

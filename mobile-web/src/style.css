@@ -1117,6 +1117,18 @@ body.terminal-open { min-height:0; overflow:hidden; }
 .transcript-md code { padding:.08em .35em; border-radius:5px; background:#2a2e42; color:#dcd6ff; font:400 .82rem/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; overflow-wrap:anywhere; }
 .transcript-md pre { margin:0 0 .6em; padding:8px 10px; overflow-x:auto; border-radius:8px; background:#12141c; -webkit-overflow-scrolling:touch; }
 .transcript-md pre code { padding:0; background:none; color:#e3e6f2; white-space:pre; overflow-wrap:normal; }
+/* Copy on a code block or a shell command (`CodeCopy`): in the block's own top
+   bar, outside its horizontal scroll, so it never covers the code. */
+.code-copy-block { position:relative; }
+.code-copy-block > pre { padding-top:30px; }
+.code-copy { position:absolute; top:3px; right:3px; display:inline-flex; align-items:center; gap:5px; min-width:32px; min-height:26px; padding:0 7px; border:0; border-radius:6px; background:transparent; color:#9aa0b8; font:500 .7rem/1.2 system-ui,sans-serif; }
+.code-copy:active { background:#2a2e42; }
+.code-copy[data-state="copied"] { color:#8fe3b0; }
+.code-copy[data-state="failed"] { color:#ff9a9a; }
+.code-copy span { max-width:70vw; text-align:right; }
+.code-copy small { font-size:.62rem; opacity:.8; }
+.shell-copy-block .code-copy { right:13px; }
+.chat-shell-index-list .shell-copy-block .code-copy { top:5px; right:3px; }
 .transcript-md blockquote { margin:0 0 .6em; padding:2px 0 2px 10px; border-left:3px solid #4a4f68; color:#b9bdcc; }
 .transcript-md hr { margin:.8em 0; border:0; border-top:1px solid #34384a; }
 /* A link that goes nowhere (no web address, no file found for it) is drawn as
