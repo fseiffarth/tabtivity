@@ -90,8 +90,15 @@ fn open_store(db: &Path) -> Option<Connection> {
 
 /// The scope's OpenCode database: `.local/share/opencode/opencode.db` of its
 /// Tabtivity-owned agent home — where OpenCode's `xdg-basedir` puts it under the
-/// `$HOME` the tab runs with.
+/// `$HOME` the tab runs with. The chat assistant's OpenCode is only ever the
+/// local-model profile (`assistant::AssistantCli::OpenCodeLocal`), which runs
+/// in the scope's local-model home (`assistant.local`), so its store is
+/// [`local_model_db_path_for`]: reading the cloud home's left a Tabby chat's
+/// Chat at "not found" and its sent prompt at "Sending…" for good.
 pub fn db_path_for(scope_id: Option<&str>) -> PathBuf {
+    if scope_id.is_some_and(crate::storage::is_assistant_scope) {
+        return local_model_db_path_for(scope_id);
+    }
     db_in_home(&crate::services::agent_home::scope_home(scope_id))
 }
 
@@ -763,6 +770,15 @@ mod tests {
 
     fn kinds(t: &AgentTranscript) -> Vec<(&str, &str)> {
         t.entries.iter().map(|e| (e.kind.as_str(), e.text.as_str())).collect()
+    }
+
+    #[test]
+    fn the_assistant_scope_reads_its_local_model_store() {
+        let assistant = Some(crate::storage::ASSISTANT_SCOPE);
+        assert_eq!(db_path_for(assistant), local_model_db_path_for(assistant));
+        assert_eq!(db_path_for(Some("Assistant")), local_model_db_path_for(Some("Assistant")));
+        assert_ne!(db_path_for(Some("p1")), local_model_db_path_for(Some("p1")));
+        assert_ne!(db_path_for(None), local_model_db_path_for(None));
     }
 
     #[test]
