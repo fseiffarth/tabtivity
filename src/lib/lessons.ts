@@ -1,6 +1,10 @@
 import { ADVANCED_TOUR_STEPS, TOUR_STEPS, type TourStep } from "./tour";
 import type { TranslationKey } from "./i18n";
-import { modifierLabel, projectCycleLabels } from "./shortcuts/shortcuts";
+import { chordLabel, modifierLabel, projectCycleLabels, resolveChord, type ShortcutAction } from "./shortcuts/shortcuts";
+
+/** A shortcut's default chord as prose names it ("Ctrl+Shift+A", "⇧⌘A"),
+ *  for lesson copy that names one (`projectCycleLabels` does the same). */
+const chord = (action: ShortcutAction) => chordLabel(resolveChord(action, undefined));
 
 /**
  * Task "lessons" — short, replayable narrated walkthroughs for specific jobs
@@ -363,6 +367,57 @@ export const LESSONS: Lesson[] = [
     ],
   },
   {
+    // The + menu is on every tab bar, so the task sits there; the search,
+    // archive and stop rows are read as centered cards.
+    id: "tabs-tidy",
+    category: "basics",
+    titleKey: "lessons.tabsTidy.title",
+    blurbKey: "lessons.tabsTidy.blurb",
+    steps: [
+      {
+        id: "open-menu",
+        anchor: '[data-hint-anchor="tab-add"]',
+        placement: "left",
+        titleKey: "lessons.tabsTidy.openMenuTitle",
+        bodyKey: "lessons.tabsTidy.openMenuBody",
+        task: {
+          promptKey: "lessons.tabsTidy.openMenuTask",
+          hintKey: "lessons.tabsTidy.openMenuTaskHint",
+          appear: ".tab-new-menu",
+        },
+      },
+      {
+        id: "search-tabs",
+        anchor: null,
+        placement: "bottom",
+        titleKey: "lessons.tabsTidy.searchTabsTitle",
+        bodyKey: "lessons.tabsTidy.searchTabsBody",
+        bodyParams: () => ({ tabs: chord("searchTabs"), palette: chord("commandPalette") }),
+      },
+      {
+        id: "archive",
+        anchor: null,
+        placement: "bottom",
+        titleKey: "lessons.tabsTidy.archiveTitle",
+        bodyKey: "lessons.tabsTidy.archiveBody",
+      },
+      {
+        id: "restore",
+        anchor: null,
+        placement: "bottom",
+        titleKey: "lessons.tabsTidy.restoreTitle",
+        bodyKey: "lessons.tabsTidy.restoreBody",
+      },
+      {
+        id: "stop-idle",
+        anchor: null,
+        placement: "bottom",
+        titleKey: "lessons.tabsTidy.stopIdleTitle",
+        bodyKey: "lessons.tabsTidy.stopIdleBody",
+      },
+    ],
+  },
+  {
     id: "keyboard-steering",
     category: "basics",
     titleKey: "lessons.keyboardSteering.title",
@@ -417,6 +472,13 @@ export const LESSONS: Lesson[] = [
         placement: "bottom",
         titleKey: "lessons.keyboardSteering.agentKeysTitle",
         bodyKey: "lessons.keyboardSteering.agentKeysBody",
+      },
+      {
+        id: "reader-views",
+        anchor: null,
+        placement: "bottom",
+        titleKey: "lessons.keyboardSteering.readerViewsTitle",
+        bodyKey: "lessons.keyboardSteering.readerViewsBody",
       },
       {
         id: "panels",
@@ -1150,6 +1212,56 @@ export const LESSONS: Lesson[] = [
     ],
   },
   {
+    // The Chat's controls only exist on an agent tab, so the one task is the
+    // + menu that starts one; the views are read as centered cards.
+    id: "agent-chat",
+    category: "agentsModels",
+    titleKey: "lessons.agentChat.title",
+    blurbKey: "lessons.agentChat.blurb",
+    steps: [
+      {
+        id: "open-agent",
+        anchor: '[data-hint-anchor="tab-add"]',
+        placement: "left",
+        titleKey: "lessons.agentChat.openAgentTitle",
+        bodyKey: "lessons.agentChat.openAgentBody",
+        task: {
+          promptKey: "lessons.agentChat.openAgentTask",
+          hintKey: "lessons.agentChat.openAgentTaskHint",
+          appear: ".tab-new-menu",
+        },
+      },
+      {
+        id: "view-strip",
+        anchor: null,
+        placement: "bottom",
+        titleKey: "lessons.agentChat.viewStripTitle",
+        bodyKey: "lessons.agentChat.viewStripBody",
+      },
+      {
+        id: "composer",
+        anchor: null,
+        placement: "bottom",
+        titleKey: "lessons.agentChat.composerTitle",
+        bodyKey: "lessons.agentChat.composerBody",
+      },
+      {
+        id: "data-tab",
+        anchor: null,
+        placement: "bottom",
+        titleKey: "lessons.agentChat.dataTabTitle",
+        bodyKey: "lessons.agentChat.dataTabBody",
+      },
+      {
+        id: "top-bar",
+        anchor: null,
+        placement: "bottom",
+        titleKey: "lessons.agentChat.topBarTitle",
+        bodyKey: "lessons.agentChat.topBarBody",
+      },
+    ],
+  },
+  {
     id: "local-model",
     category: "agentsModels",
     titleKey: "lessons.localModel.title",
@@ -1250,6 +1362,164 @@ export const LESSONS: Lesson[] = [
         placement: "bottom",
         titleKey: "lessons.addLocalModel.manageAgentsTitle",
         bodyKey: "lessons.addLocalModel.manageAgentsBody",
+      },
+    ],
+  },
+  {
+    // The chip button's click opens the Models view (its hover, the menu the
+    // other model lessons use), so the task waits for the view itself.
+    id: "local-runtimes",
+    category: "agentsModels",
+    titleKey: "lessons.localRuntimes.title",
+    blurbKey: "lessons.localRuntimes.blurb",
+    steps: [
+      {
+        id: "open-models",
+        anchor: ".local-model-btn",
+        placement: "left",
+        titleKey: "lessons.localRuntimes.openModelsTitle",
+        bodyKey: "lessons.localRuntimes.openModelsBody",
+        task: {
+          promptKey: "lessons.localRuntimes.openModelsTask",
+          hintKey: "lessons.localRuntimes.openModelsTaskHint",
+          appear: ".app-view-models",
+        },
+      },
+      {
+        id: "add-runtime",
+        anchor: null,
+        placement: "bottom",
+        titleKey: "lessons.localRuntimes.addRuntimeTitle",
+        bodyKey: "lessons.localRuntimes.addRuntimeBody",
+      },
+      {
+        id: "runtime-tab",
+        anchor: null,
+        placement: "bottom",
+        titleKey: "lessons.localRuntimes.runtimeTabTitle",
+        bodyKey: "lessons.localRuntimes.runtimeTabBody",
+      },
+      {
+        id: "open-with",
+        anchor: null,
+        placement: "bottom",
+        titleKey: "lessons.localRuntimes.openWithTitle",
+        bodyKey: "lessons.localRuntimes.openWithBody",
+      },
+      {
+        id: "not-local",
+        anchor: null,
+        placement: "bottom",
+        titleKey: "lessons.localRuntimes.notLocalTitle",
+        bodyKey: "lessons.localRuntimes.notLocalBody",
+      },
+    ],
+  },
+  {
+    // Starts from the side panel (always there): its tree and Git view lead
+    // to the diff viewer; an agent's Diffs view and its notes are cards.
+    id: "review-changes",
+    category: "agentsModels",
+    titleKey: "lessons.reviewChanges.title",
+    blurbKey: "lessons.reviewChanges.blurb",
+    steps: [
+      {
+        id: "reveal-tree",
+        anchor: '[data-hint-anchor="file-tree-edge"]',
+        placement: "left",
+        titleKey: "lessons.reviewChanges.revealTreeTitle",
+        bodyKey: "lessons.reviewChanges.revealTreeBody",
+        task: {
+          promptKey: "lessons.reviewChanges.revealTreeTask",
+          hintKey: "lessons.reviewChanges.revealTreeTaskHint",
+          appear: ".side-panel.open",
+        },
+      },
+      {
+        id: "show-diff",
+        anchor: null,
+        placement: "bottom",
+        titleKey: "lessons.reviewChanges.showDiffTitle",
+        bodyKey: "lessons.reviewChanges.showDiffBody",
+      },
+      {
+        id: "diff-viewer",
+        anchor: null,
+        placement: "bottom",
+        titleKey: "lessons.reviewChanges.diffViewerTitle",
+        bodyKey: "lessons.reviewChanges.diffViewerBody",
+      },
+      {
+        id: "agent-diffs",
+        anchor: null,
+        placement: "bottom",
+        titleKey: "lessons.reviewChanges.agentDiffsTitle",
+        bodyKey: "lessons.reviewChanges.agentDiffsBody",
+      },
+      {
+        id: "notes",
+        anchor: null,
+        placement: "bottom",
+        titleKey: "lessons.reviewChanges.notesTitle",
+        bodyKey: "lessons.reviewChanges.notesBody",
+      },
+      {
+        id: "checkpoints",
+        anchor: null,
+        placement: "bottom",
+        titleKey: "lessons.reviewChanges.checkpointsTitle",
+        bodyKey: "lessons.reviewChanges.checkpointsBody",
+      },
+    ],
+  },
+  {
+    // A limit notice, a tab menu and the Chat's Schedule only exist on an
+    // agent tab: they are cards. The task is the side panel, whose Agents
+    // view holds each tab's Continue switch.
+    id: "usage-limits",
+    category: "agentsModels",
+    titleKey: "lessons.usageLimits.title",
+    blurbKey: "lessons.usageLimits.blurb",
+    steps: [
+      {
+        id: "limit-bar",
+        anchor: null,
+        placement: "bottom",
+        titleKey: "lessons.usageLimits.limitBarTitle",
+        bodyKey: "lessons.usageLimits.limitBarBody",
+      },
+      {
+        id: "limit-notice",
+        anchor: null,
+        placement: "bottom",
+        titleKey: "lessons.usageLimits.limitNoticeTitle",
+        bodyKey: "lessons.usageLimits.limitNoticeBody",
+      },
+      {
+        id: "new-session",
+        anchor: null,
+        placement: "bottom",
+        titleKey: "lessons.usageLimits.newSessionTitle",
+        bodyKey: "lessons.usageLimits.newSessionBody",
+      },
+      {
+        id: "after-reset",
+        anchor: null,
+        placement: "bottom",
+        titleKey: "lessons.usageLimits.afterResetTitle",
+        bodyKey: "lessons.usageLimits.afterResetBody",
+      },
+      {
+        id: "auto-continue",
+        anchor: '[data-hint-anchor="file-tree-edge"]',
+        placement: "left",
+        titleKey: "lessons.usageLimits.autoContinueTitle",
+        bodyKey: "lessons.usageLimits.autoContinueBody",
+        task: {
+          promptKey: "lessons.usageLimits.autoContinueTask",
+          hintKey: "lessons.usageLimits.autoContinueTaskHint",
+          appear: ".side-panel.open",
+        },
       },
     ],
   },
@@ -1362,6 +1632,13 @@ export const LESSONS: Lesson[] = [
         placement: "bottom",
         titleKey: "lessons.projectBoxes.boxScopeTitle",
         bodyKey: "lessons.projectBoxes.boxScopeBody",
+      },
+      {
+        id: "hide-projects",
+        anchor: ".project-pills-region",
+        placement: "top",
+        titleKey: "lessons.projectBoxes.hideProjectsTitle",
+        bodyKey: "lessons.projectBoxes.hideProjectsBody",
       },
       {
         id: "member-chip",

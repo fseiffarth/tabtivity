@@ -29,6 +29,8 @@ import { shortModelName } from "../localModels";
 import { CliOverviewSection } from "./CliOverviewSheet";
 import { AGENT_STATUS_GLYPH } from "../components/AgentStatusPill";
 import { DesktopSwitchButton } from "../shell/DesktopFrame";
+import { useDesktopShell } from "../shell/shellContext";
+import { HintQueue, type HintKey } from "../components/HintMessage";
 import { listScrollKey, useRestoreListScroll } from "../listScroll";
 import { readSpeechLang, type SpeechLang } from "../speechLang";
 import { NotificationsSheet, pushSummary } from "../components/NotificationsSheet";
@@ -417,6 +419,7 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
   /** Lantern (`components/lantern/`): the Quay deck, moorings' lamps, the
    *  Tide and the bloom are drawn only while the phone paints Lantern. */
   const { lantern, calm } = usePhoneLantern();
+  const { canSwitch } = useDesktopShell();
   /** The desktop's AI switch as Needs you's poll read it: off, the bloom
    *  offers no ▶ Continue. */
   const [aiOff, setAiOff] = useState(false);
@@ -492,6 +495,16 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
     {isUntested("mobile.home.projectGrid") && <span className="untested">{t("mobile.newTab.untested")}</span>}
     {isUntested("mobile.home.boxLayout") && <span className="untested">{t("mobile.newTab.untested")}</span>}
   </button>;
+  /** The start page's tips: the desktop switch only where there is one to
+   *  switch to, the lamps' bloom only under Lantern, the layout only where
+   *  its button is (not beside an open project on a tablet). */
+  const homeTips: HintKey[] = [
+    ...(canSwitch ? ["desktopSwitch" as const] : []),
+    "homeGlance",
+    ...(lantern ? ["lanternBloom" as const] : []),
+    ...(shown.length > 0 ? ["homeTabCount" as const] : []),
+    ...(split ? [] : ["homeLayout" as const]),
+  ];
   /** The status line under the bar: the link's lamp, then the loaded
    *  model's name — or the link's word when none is loaded — then the
    *  tunnel. A dead link says nothing about the model or the tunnel, so
@@ -555,6 +568,8 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
       </button>
     </header>
     {statusLine}
+    {/* The start page's tips, one card at a time over the glance bar. */}
+    {view === "active" && <HintQueue hints={homeTips} />}
     {view !== "active" && <div className="home-subview-head">
       <button className="home-back" onClick={() => choose("active")} aria-label={t("common.back")} title={t("common.back")}><ChevronLeftIcon size="22px" /></button>
       <h1>{t(SUBVIEW_TITLE[view])}</h1>

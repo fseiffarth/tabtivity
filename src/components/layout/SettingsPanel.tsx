@@ -318,8 +318,10 @@ interface HelpSection {
 
 /**
  * The Feature Guide's contents, in reading order: the window itself, then
- * projects, then what runs in a tab, then the surfaces that are their own
- * applications, then everything that leaves this machine, then the rest.
+ * projects, then what runs in a tab and an agent tab's Chat, then the surfaces
+ * that are their own applications, then everything that leaves this machine
+ * (remote hosts, then the phone), then the rest. One row per capability, not
+ * per button.
  * Terms and descriptions are i18n keys (`help.<section>.item<N>.term|desc`) —
  * add a row here and its two keys in every language block.
  */
@@ -332,6 +334,8 @@ const HELP_SECTIONS: HelpSection[] = [
       { termKey: "help.workspaceLayout.item2.term", descKey: "help.workspaceLayout.item2.desc" },
       { termKey: "help.workspaceLayout.item3.term", descKey: "help.workspaceLayout.item3.desc" },
       { termKey: "help.workspaceLayout.item4.term", descKey: "help.workspaceLayout.item4.desc" },
+      { termKey: "help.workspaceLayout.item5.term", descKey: "help.workspaceLayout.item5.desc" },
+      { termKey: "help.workspaceLayout.item6.term", descKey: "help.workspaceLayout.item6.desc" },
     ],
   },
   {
@@ -342,6 +346,7 @@ const HELP_SECTIONS: HelpSection[] = [
       { termKey: "help.projects.item3.term", descKey: "help.projects.item3.desc" },
       { termKey: "help.projects.item4.term", descKey: "help.projects.item4.desc" },
       { termKey: "help.projects.item5.term", descKey: "help.projects.item5.desc" },
+      { termKey: "help.projects.item6.term", descKey: "help.projects.item6.desc" },
     ],
   },
   {
@@ -351,6 +356,23 @@ const HELP_SECTIONS: HelpSection[] = [
       { termKey: "help.aiTerminals.item2.term", descKey: "help.aiTerminals.item2.desc" },
       { termKey: "help.aiTerminals.item3.term", descKey: "help.aiTerminals.item3.desc" },
       { termKey: "help.aiTerminals.item4.term", descKey: "help.aiTerminals.item4.desc" },
+      { termKey: "help.aiTerminals.item5.term", descKey: "help.aiTerminals.item5.desc" },
+      { termKey: "help.aiTerminals.item6.term", descKey: "help.aiTerminals.item6.desc" },
+      { termKey: "help.aiTerminals.item7.term", descKey: "help.aiTerminals.item7.desc" },
+      { termKey: "help.aiTerminals.item8.term", descKey: "help.aiTerminals.item8.desc" },
+    ],
+  },
+  {
+    titleKey: "help.agentChat.title",
+    items: [
+      { termKey: "help.agentChat.item1.term", descKey: "help.agentChat.item1.desc" },
+      { termKey: "help.agentChat.item2.term", descKey: "help.agentChat.item2.desc" },
+      { termKey: "help.agentChat.item3.term", descKey: "help.agentChat.item3.desc" },
+      { termKey: "help.agentChat.item4.term", descKey: "help.agentChat.item4.desc" },
+      { termKey: "help.agentChat.item5.term", descKey: "help.agentChat.item5.desc" },
+      { termKey: "help.agentChat.item6.term", descKey: "help.agentChat.item6.desc" },
+      { termKey: "help.agentChat.item7.term", descKey: "help.agentChat.item7.desc" },
+      { termKey: "help.agentChat.item8.term", descKey: "help.agentChat.item8.desc" },
     ],
   },
   {
@@ -361,6 +383,7 @@ const HELP_SECTIONS: HelpSection[] = [
       { termKey: "help.filesViewers.item3.term", descKey: "help.filesViewers.item3.desc" },
       { termKey: "help.filesViewers.item4.term", descKey: "help.filesViewers.item4.desc" },
       { termKey: "help.filesViewers.item5.term", descKey: "help.filesViewers.item5.desc" },
+      { termKey: "help.filesViewers.item6.term", descKey: "help.filesViewers.item6.desc" },
     ],
   },
   {
@@ -380,6 +403,19 @@ const HELP_SECTIONS: HelpSection[] = [
       { termKey: "help.remoteMachines.item3.term", descKey: "help.remoteMachines.item3.desc" },
       { termKey: "help.remoteMachines.item4.term", descKey: "help.remoteMachines.item4.desc" },
       { termKey: "help.remoteMachines.item5.term", descKey: "help.remoteMachines.item5.desc" },
+      { termKey: "help.remoteMachines.item6.term", descKey: "help.remoteMachines.item6.desc" },
+    ],
+  },
+  {
+    titleKey: "help.phone.title",
+    items: [
+      { termKey: "help.phone.item1.term", descKey: "help.phone.item1.desc" },
+      { termKey: "help.phone.item2.term", descKey: "help.phone.item2.desc" },
+      { termKey: "help.phone.item3.term", descKey: "help.phone.item3.desc" },
+      { termKey: "help.phone.item4.term", descKey: "help.phone.item4.desc" },
+      { termKey: "help.phone.item5.term", descKey: "help.phone.item5.desc" },
+      { termKey: "help.phone.item6.term", descKey: "help.phone.item6.desc" },
+      { termKey: "help.phone.item7.term", descKey: "help.phone.item7.desc" },
     ],
   },
   {

@@ -676,7 +676,7 @@ function QuestionList({ prompt, tabs, tabFocus, tabSubmit, question, sent, sendi
  * and never changes.
  */
 /** An agent chat's tips, in the order they come (`HintQueue`). */
-const CHAT_TIPS: readonly HintKey[] = ["statusModel", "composerAttach", "composerKeys", "composerPlanGoal", "composerClear", "composerCommit", "composerMic", "statusLamp", "statusMode", "statusWorktree", "sendHold", "chatMenu", "sentFiles", "markup", "chatSwipe"];
+const CHAT_TIPS: readonly HintKey[] = ["statusModel", "composerAttach", "composerKeys", "composerPlanGoal", "composerClear", "composerCommit", "composerMic", "statusLamp", "statusMode", "statusWorktree", "sendHold", "chatMenu", "sentFiles", "fileHold", "markup", "pdfBlackOut", "codeCopy", "resumeChat", "handsFree", "voiceNavigate", "chatSwipe"];
 const TABBY_TIPS: readonly HintKey[] = ["sendHold", "chatMenu", "chatSwipe"];
 
 function AskedCard({ questions, label, notAnswered, untested, time, press, answer }: {
@@ -3403,7 +3403,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       {/* The chat's tips, each its own card, one at a time right over the
           composer (the cards' ⋯ and ＋ have theirs on the tab list). A Tabby
           chat has no files, markup, Commit or status line. */}
-      {tab.kind === "agent" && <HintQueue hints={bare ? TABBY_TIPS : CHAT_TIPS} />}
+      {tab.kind === "agent" && <HintQueue hints={bare ? TABBY_TIPS : resumeOffered ? CHAT_TIPS : CHAT_TIPS.filter((hint) => hint !== "resumeChat")} />}
       <div className={`prompt-composer${penWriting ? " pen-writing" : ""}`}>
         {slashMenu.length > 0 && <div className="slash-menu" role="group" aria-label={t("mobile.slash.title")}>
           <div className="slash-menu-head">{t("mobile.slash.title")} {isUntested("mobile.composer.slash") && <em>{t("mobile.focus.untested")}</em>}</div>

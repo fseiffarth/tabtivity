@@ -19,6 +19,7 @@ describe("LESSONS catalog", () => {
       "add-tab",
       "native-viewer",
       "arrange-tabs",
+      "tabs-tidy",
       "keyboard-steering",
       "yaml-viewer",
       "pdf-viewer",
@@ -34,8 +35,12 @@ describe("LESSONS catalog", () => {
       "usage-recap",
       // Agents & models
       "install-agent",
+      "agent-chat",
       "local-model",
       "add-local-model",
+      "local-runtimes",
+      "review-changes",
+      "usage-limits",
       "skills-library",
       // Advanced
       "tour-remote",
