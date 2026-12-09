@@ -1,15 +1,15 @@
 import type { TabEntry } from "../../stores/tabs/types";
-import { tabAgeFraction, tabAgeStyle, useMinuteNow } from "../../lib/agents/tabAge";
+import { tabAgeFraction, tabAgeStyle, tabKindHasAge, useMinuteNow } from "../../lib/agents/tabAge";
 
 /**
  * The thin age bar along an agent tab's lower edge (`lib/agents/tabAge`): as
  * long as the tab's label room while the tab was used within the hour,
  * shorter the longer it has sat unused. Drawn only for an agent tab with a
- * last-use mark. Decorative: the hover card says the same in words.
+ * last-use mark (a local-model tab too). Decorative: the hover card says the same in words.
  * Shared by the main strip (`TabBar`), the popout strip and the root console.
  */
 export function TabAgeBar({ tab }: { tab: TabEntry }) {
-  if (tab.kind !== "agent" || tab.lastUsedAt === undefined) return null;
+  if (!tabKindHasAge(tab.kind) || tab.lastUsedAt === undefined) return null;
   return <TabAgeBarFill lastUsedAt={tab.lastUsedAt} />;
 }
 
