@@ -57,7 +57,10 @@ const BUSY_WINDOW = 24;
  * elapsed time. Copilot CLI's footer row while it works is a cycling glyph,
  * the verb and its own key hint (`◎ Working  esc esc edit prompt`, 1.0.102 to
  * 1.0.105; `○ Working · 49 B ctrl+c interrupt` from 1.0.106); idle, the same
- * row reads `← open sidebar · Interactive · …`.
+ * row reads `← open sidebar · Interactive · …`. While only background shells
+ * run it reads `● Waiting for background shells · 65 B`, with the hint up to
+ * 1.0.122 and without it from 1.0.123 (Ctrl+C stops nothing there on either):
+ * not a busy row now, so the pane reads idle and gets no Stop.
  * OpenCode 2's `mini` joins its status row's groups with ` · ` behind a
  * spinner glyph (`🯦 esc interrupt · Build · …`), and says `esc stop` where the
  * pane is narrow. */

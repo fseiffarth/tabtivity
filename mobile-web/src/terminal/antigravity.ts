@@ -317,10 +317,11 @@ const FOOTER = /^(?:.*\S)? {4,}(\S.*)$/u;
  * model after it is told by that and not by the width of the gap. */
 const FOOTER_HINT = /^\s*(?:\? for shortcuts|esc to cancel|Press up to edit queued messages)(?:\s{2,}(\S.*))?$/u;
 /** The effort levels `agy --effort` takes. `max` has its own gauge colour
- * since at least 1.2.14 and 1.3 added `xhigh`; a footer naming either is
- * still the session's model, and a gauge label row ending in one is still not
- * a model called "max". */
-const EFFORT_WORD = /^(?:low|medium|high|xhigh|max)$/iu;
+ * since at least 1.2.14, 1.3 added `xhigh` and 1.5.27's `--help` added `none`
+ * (a model without that stop clamps it to its lowest, so a footer says `low`);
+ * a footer naming any is still the session's model, and a gauge label row
+ * ending in one is still not a model called "max". */
+const EFFORT_WORD = /^(?:none|low|medium|high|xhigh|max)$/iu;
 /** A model as this CLI names one: `Gemini 3.8 Flash`, `Claude Sonnet 4.6
  * (Thinking)`, `GPT-OSS 120B (Medium)`. Deliberately narrow — the same row
  * shape carries the account line of the banner above. */

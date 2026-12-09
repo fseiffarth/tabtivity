@@ -2,14 +2,16 @@
 //! in and its turn state, and its registration in an agent home's
 //! `.config/muse/settings.json`.
 //!
-//! Probed offline on 1.3.0, 1.4.15, 1.4.23, 1.4.24 and 1.4.25 (`scripts/verify-cli/muse/resume.py`,
+//! Probed offline on 1.3.0, 1.4.15, 1.4.23, 1.4.24, 1.4.25 and 1.4.28 (`scripts/verify-cli/muse/resume.py`,
 //! `turns.py`): the settings take Claude-shaped `hooks` from 1.3.0 on, and
 //! Muse exits at launch on a settings file it cannot read, so the file is
 //! merged only when it is plain JSON with `schema_version` 1 (or new) and
 //! written atomically. One command serves every event ([`EVENTS`]):
 //!
 //! - `UserPromptSubmit`, whose `session_id` is the session the prompt went
-//!   into — never a subagent's (theirs fire `SubagentStart`), and a session
+//!   into — never a subagent's (theirs fire `SubagentStart`; from 1.4.28 those
+//!   and their LLM-call events carry the parent's `session_id`, the subagent's
+//!   id only in `child_session_id`, and none is registered), and a session
 //!   that took no prompt fires nothing at all: the record, and `working`.
 //! - `Stop` at a turn's end (before the reminder subagents' "Double checking",
 //!   which takes queued input) and `Interrupt` at an Esc: `done`. `Interrupt`

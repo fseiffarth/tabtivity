@@ -886,7 +886,7 @@ pub(super) struct CloudLaunch {
 pub(super) const CLOUD_LAUNCHES: &[CloudLaunch] = &[
     CloudLaunch { bin: "claude", action: "new", args: &["--cloud"], task: true },
     CloudLaunch { bin: "claude", action: "open", args: &["--teleport"], task: false },
-    CloudLaunch { bin: "codex", action: "open", args: &["cloud"], task: false },
+    CloudLaunch { bin: "codex", action: "open", args: &["--cloud"], task: false },
     CloudLaunch { bin: "kiro-cli", action: "new", args: &["--cloud"], task: false },
     CloudLaunch { bin: "vibe", action: "new", args: &["--remote"], task: true },
     CloudLaunch { bin: "copilot", action: "open", args: &["--connect"], task: false },

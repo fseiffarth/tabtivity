@@ -941,7 +941,9 @@ const CODEX_NO_DAEMON_OVERRIDE: &str = "features.daemon_auto_start=false";
 /// conversation in another (Codex 0.171.0, `scripts/verify-cli/codex/rollout_fd.py`).
 /// A `-c` override rather than the flag: the host's Codex version is not
 /// known here, and a build too old for the flag exits on it, while an unknown
-/// feature key is ignored (0.170.0 checked).
+/// feature key is ignored (0.170.0 checked). 0.175.0 deprecated `-c` and exits
+/// on an unknown key (`unknown configuration field …`), `daemon_auto_start`
+/// still being known there: if a release drops it, this override must go.
 fn keep_remote_codex_in_process(opts: &mut crate::terminal::PtyOptions) {
     if opts.cmd != "codex" || !crate::services::agent_versions::codex_runs_tui(&opts.args) {
         return;

@@ -312,7 +312,7 @@ fn add_plugin(root: &mut Value, url: &str, stale: &[String]) -> bool {
 /// tab's `OPENCODE_CONFIG_CONTENT`, else the app's own (`ambient`) — and the
 /// full TUI starts there. A new session runs on that model over one the TUI
 /// remembers from an earlier run, and a resumed one keeps the model it ran on
-/// (probed 2.4.6, `opencode/queue.py` full). `mini` stays for a line that asks
+/// (probed 2.5.0, `opencode/queue.py` full). `mini` stays for a line that asks
 /// for it (`--mini`), names an `--agent` (the full TUI has no flag for it
 /// either), or whose inline config is not a JSON object to add the model to;
 /// `full` false keeps every model line on `mini` (an assistant chat, whose

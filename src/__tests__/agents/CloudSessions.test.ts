@@ -18,7 +18,7 @@ describe("cloud launches", () => {
   it("are the launch-time entry points each CLI has", () => {
     expect(cloudLaunch("claude", "new")!.args("fix it")).toEqual(["--cloud", "fix it"]);
     expect(cloudLaunch("claude", "open")!.args("")).toEqual(["--teleport"]);
-    expect(cloudLaunch("codex", "open")!.args("")).toEqual(["cloud"]);
+    expect(cloudLaunch("codex", "open")!.args("")).toEqual(["--cloud"]);
     expect(cloudLaunch("kiro-cli", "new")!.args("")).toEqual(["--cloud"]);
     expect(cloudLaunch("vibe", "new")!.args("x")).toEqual(["--remote", "x"]);
     expect(cloudLaunch("copilot", "open")!.args("")).toEqual(["--connect"]);
