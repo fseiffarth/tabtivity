@@ -1659,6 +1659,9 @@ label.settings-toggle-card-row {
   color: var(--accent);
   padding-bottom: 10px;
   border-bottom: 1px solid var(--border-subtle);
+  /* A quoted file or project name wider than the box breaks instead of
+     running past its edge (file-tree.css, .file-delete-dialog h2). */
+  overflow-wrap: anywhere;
 }
 
 /* `.menu-form` is the ONE canonical form context reused wherever fields appear
