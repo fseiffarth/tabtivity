@@ -77,6 +77,7 @@ import {
   markupGate,
   markupHolder,
   releaseMarkup,
+  takeMarkup,
   subscribeMarkupClaims,
 } from "../../../lib/viewers/pdfMarkup";
 import { isDetachedWindow } from "../../../stores/detachedContext";
@@ -670,9 +671,14 @@ function PdfCanvas({
     linkTarget?.ptyId ?? null,
     linkTarget && tabKey ? { tabKey, name: basename(path), owner: markupOwner } : null,
   );
-  // Anything that makes the sheets stop being the file's pages ends the mode.
+  // Anything that makes the sheets stop being the file's pages ends the mode,
+  // and so does another pane taking it over (`takeMarkup`); a note still being
+  // typed is kept.
   useEffect(() => {
-    if (marking && !markupAllowed) setMarking(false);
+    if (!marking || markupAllowed) return;
+    const m = markupRef.current;
+    if (m.edit.note) m.edit.saveNote(m.edit.note.text);
+    setMarking(false);
   }, [marking, markupAllowed]);
   /** Leave markup mode. A note still being typed is kept; a new version of the
    *  file held back for the marks loads now, as it would have without them. */
@@ -686,13 +692,16 @@ function PdfCanvas({
     }
   }, []);
   const enterMarkup = useCallback(() => {
+    // Held by another pane (often one out of sight): Mark up moves it here.
+    const key = markupRef.current.key;
+    if (key) takeMarkup(key, markupOwner);
     // An agent tab asks about this file: the strip opens on that tab.
     const asking = markupRef.current.askWaiting;
     if (asking) markupRef.current.chooseTarget(asking);
     setRedacting(false);
     setRailOpen(false);
     setMarking(true);
-  }, []);
+  }, [markupOwner]);
   /** Take the file's current mtime as the poll's baseline: the viewer is about
    *  to read these bytes itself, so the poll must not notice the same write
    *  afterwards and reload a second time. */
@@ -2120,7 +2129,7 @@ function PdfCanvas({
                 !marking && (markup.hasUnsent || markup.askWaiting) ? " is-armed" : ""
               }`}
               onClick={() => (marking ? leaveMarkup() : enterMarkup())}
-              disabled={!doc || (!marking && gate.blocked !== null)}
+              disabled={!doc || (!marking && gate.blocked === "arranged")}
               title={t(
                 gate.blocked === "arranged"
                   ? "pdfMarkup.toggleArranged"

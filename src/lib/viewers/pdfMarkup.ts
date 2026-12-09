@@ -96,6 +96,17 @@ export function claimMarkup(key: string, owner: string): boolean {
   return true;
 }
 
+/** Takes `key` for `owner` even from another viewer: Mark up pressed in a pane
+ *  held back by a claim (the holder may be a hidden pane, or one left long
+ *  ago). The holder sees its claim gone and leaves the mode (`markupGate`
+ *  then says `claimed` to it); the store's save stamp (`saveLayer` with
+ *  `seen`) keeps its last write from landing over the taker's. */
+export function takeMarkup(key: string, owner: string): void {
+  if (claims.get(key) === owner) return;
+  claims.set(key, owner);
+  claimsChanged();
+}
+
 /** Gives `key` back — only by the viewer that holds it. */
 export function releaseMarkup(key: string, owner: string): void {
   if (claims.get(key) !== owner) return;

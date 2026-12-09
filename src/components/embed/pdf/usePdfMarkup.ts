@@ -617,8 +617,9 @@ export function usePdfMarkup({
   }, [loaded, storedFingerprint, fingerprint, history.present]);
 
   /** Another window saved this file's layer after the one this window saw:
-   *  its record is shown instead of overwritten, and the reader is told once. */
-  const adoptNewer = useCallback((forKey: string, stored: StoredLayer) => {
+   *  its record is shown instead of overwritten, and the reader is told once
+   *  (`say` false: another pane of this window, whose marks these were). */
+  const adoptNewer = useCallback((forKey: string, stored: StoredLayer, say = true) => {
     queued.current = null;
     stamp.current = { key: forKey, seen: stored.saved };
     persisted.current = stored.layer;
@@ -629,7 +630,7 @@ export function usePdfMarkup({
     setHistory(startHistory(stored.layer, stored.past));
     setStoredFingerprint(stored.fingerprint);
     setStorage("saved");
-    setFailure(tRef.current("pdfMarkup.reloadedNewer"));
+    if (say) setFailure(tRef.current("pdfMarkup.reloadedNewer"));
   }, []);
   /** Writes the queued layers, one at a time, each checked against the stamp
    *  of the write before it (`saveLayer` with `seen`). */
@@ -637,6 +638,39 @@ export function usePdfMarkup({
     if (writing.current) return;
     writing.current = true;
     try {
+  // Marking starts again in a pane that loaded the layer earlier: another pane
+  // of this window may have marked it meanwhile (a Mark up taken over from it,
+  // `takeMarkup`), so the record is read again and shown when it moved on.
+  useEffect(() => {
+    if (!active || !loaded || !key) return;
+    const before = stamp.current;
+    if (!before || before.key !== key || before.seen === undefined) return;
+    let live = true;
+    void loadLayer(key).then((stored) => {
+      // Anything this pane wrote, or is about to, since the read began wins.
+      if (!live || stored === "unavailable" || stamp.current !== before || writing.current || queued.current) return;
+      if (historyRef.current.present !== persisted.current) return;
+      if (stampOf(stored) === before.seen) return;
+      if (stored) {
+        adoptNewer(key, stored, false);
+        return;
+      }
+      // The other pane emptied it.
+      stamp.current = { key, seen: null };
+      const empty = startHistory();
+      persisted.current = empty.present;
+      setScratchLayer(null);
+      setNote(null);
+      setSelected(null);
+      setCommentDraft(null);
+      setHistory(empty);
+      setStoredFingerprint(null);
+    });
+    return () => {
+      live = false;
+    };
+  }, [active, loaded, key, adoptNewer]);
+
       for (let job = queued.current; job; job = queued.current) {
         queued.current = null;
         const held = stamp.current;
@@ -1278,7 +1312,8 @@ export function usePdfMarkup({
   // ── The marks list's actions (`PdfMarkupList`)
   /** A listed unsent mark picked: selected (the select tool armed), its page shown. */
   const selectMark = useCallback((page: number, index: number) => {
-    if (!historyRef.current.present.pages[page]?.marks[index]) return;
+    const mark = historyRef.current.present.pages[page]?.marks[index];
+    if (!mark) return;
     if (toolRef.current !== "select" && toolRef.current !== "text") setPen((was) => armDock(was, "select"));
     setCommentDraft(null);
     setSelected({ n: page, indices: [index], layer: historyRef.current.present });

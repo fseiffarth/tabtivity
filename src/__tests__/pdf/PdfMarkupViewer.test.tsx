@@ -357,14 +357,18 @@ describe("Mark up in the PDF viewer", () => {
     expect(markUp()!.title).toBe("Mark up works on the PDF as saved — save or undo the page edits first");
   });
 
-  it("lets only one pane mark the same file", async () => {
+  it("lets only one pane mark the same file, and Mark up in the other moves it there", async () => {
     render(<>{viewer()}{viewer()}</>);
     await waitFor(() => expect(document.querySelectorAll(".file-viewer-pdf-page-wrap").length).toBe(4));
     const buttons = () => screen.getAllByRole("button", { name: /Mark up/ }) as HTMLButtonElement[];
     await waitFor(() => expect(buttons().every((button) => !button.disabled)).toBe(true));
     fireEvent.click(buttons()[0]);
-    await waitFor(() => expect(buttons()[1].disabled).toBe(true));
-    expect(buttons()[1].title).toBe("This PDF is being marked up in another pane");
+    await waitFor(() => expect(buttons()[1].title).toBe("This PDF is being marked up in another pane — Mark up here to move it to this one"));
+    expect(buttons()[1].disabled).toBe(false);
+    fireEvent.click(buttons()[1]);
+    await waitFor(() => expect(buttons()[1].getAttribute("aria-pressed")).toBe("true"));
+    await waitFor(() => expect(buttons()[0].getAttribute("aria-pressed")).toBe("false"));
+    expect(buttons()[0].title).toBe("This PDF is being marked up in another pane — Mark up here to move it to this one");
   });
 });
 

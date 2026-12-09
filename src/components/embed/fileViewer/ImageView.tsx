@@ -13,6 +13,7 @@ import {
   markupHolder,
   releaseMarkup,
   subscribeMarkupClaims,
+  takeMarkup,
 } from "../../../lib/viewers/pdfMarkup";
 import { useSettingsStore } from "../../../stores/settings";
 import { isDetachedWindow } from "../../../stores/detachedContext";
@@ -277,8 +278,13 @@ export function ImageView({
     }
     return () => releaseMarkup(key, markupOwner);
   }, [marking, markup.key, markupOwner]);
+  // Out of the mode when it stops being allowed — another pane took it over
+  // (`takeMarkup`) included; a note still being typed is kept.
   useEffect(() => {
-    if (marking && !markupAllowed) setMarking(false);
+    if (!marking || markupAllowed) return;
+    const m = markupRef.current;
+    if (m?.edit.note) m.edit.saveNote(m.edit.note.text);
+    setMarking(false);
   }, [marking, markupAllowed]);
   // While a round of these marks is with an agent tab, that tab's prompt strip
   // offers the way back here (`stores/viewers/markupLinks`).
@@ -297,11 +303,14 @@ export function ImageView({
     }
   }, [reload]);
   const enterMarkup = useCallback(() => {
+    // Held by another pane (often one out of sight): Mark up moves it here.
+    const key = markupRef.current?.key;
+    if (key) takeMarkup(key, markupOwner);
     const asking = markupRef.current?.askWaiting;
     if (asking) markupRef.current?.chooseTarget(asking);
     setMarking(true);
     viewportRef.current?.focus({ preventScroll: true });
-  }, []);
+  }, [markupOwner]);
   const reloadUnderMarks = useCallback(() => {
     markupRef.current?.beforeReload();
     reload();
@@ -575,7 +584,7 @@ export function ImageView({
                   !marking && (markup.hasUnsent || markup.askWaiting) ? " is-armed" : ""
                 }`}
                 onClick={() => (marking ? leaveMarkup() : enterMarkup())}
-                disabled={!natural || annotating || (!marking && gate.blocked !== null)}
+                disabled={!natural || annotating}
                 title={t(
                   gate.blocked === "claimed"
                     ? "pdfMarkup.picture.toggleClaimed"
