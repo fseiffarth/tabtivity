@@ -51,6 +51,7 @@ import { useDesktopShell } from "./shell/shellContext";
 import { DesktopStage, DesktopSwitchButton } from "./shell/DesktopFrame";
 import { isFramed, postToShell } from "./shell/frameBridge";
 import { linkedSnapshot, noteHomeStatus } from "./shell/linkedDesktops";
+import { OfflineFiles, OfflineFilesButton } from "./screens/OfflineFiles";
 
 /**
  * The four top-level sections. To-do, Calendar and Mail used to be pushed on
@@ -267,6 +268,10 @@ export function App() {
   /** The desktop machine's OpenVPN tunnel (`status.vpn`), for Home's pill;
    * null until a status says, and where the desktop has no VPN config. */
   const [vpn, setVpn] = useState<"up" | "down" | null>(null);
+  /** The kept files, opened from the failure splash (`OfflineFiles`). */
+  const [offlineOpen, setOfflineOpen] = useState(false);
+  // Back online, the next failure starts at its splash again.
+  useEffect(() => { if (auth !== "unavailable") setOfflineOpen(false); }, [auth]);
   const shellUnlocked = pastLock && (auth === "loading" || auth === "unavailable" || auth === "paired");
   /** A linked desktop is on screen instead of this one (`DesktopStage`). */
   const framedShown = shell.selected !== null && shellUnlocked;
@@ -786,6 +791,7 @@ export function App() {
   const floatingSwitch = framedPage || shellUnlocked ? <DesktopSwitchButton floating /> : null;
   if (auth === "loading") return <><Splash message={t("mobile.app.connecting")} progress><SlowConnectHint /></Splash>{floatingSwitch}</>;
   if (auth === "unavailable") {
+    if (offlineOpen) return <OfflineFiles onClose={() => setOfflineOpen(false)} />;
     const { title, hint } = describeUnavailable(unavailable.reason);
     return (<>
       <Splash message={title} tone="error">
@@ -796,6 +802,9 @@ export function App() {
         {unavailable.detail && <p className="splash-detail">{unavailable.detail}</p>}
         <ConnectTrace />
         <button className="primary" onClick={retry}>{t("mobile.app.retry")}</button>
+        {/* The files kept on this phone, behind the PIN; not for a browser
+            that refused its own key store. */}
+        {unavailable.reason !== "storage_blocked" && <OfflineFilesButton open={() => setOfflineOpen(true)} />}
         {isUntested("mobile.link.unlockRetry") && <p className="splash-hint muted"><span className="untested">{t("mobile.newTab.untested")}</span></p>}
         {isUntested("mobile.link.keepUnlock") && <p className="splash-hint muted"><span className="untested">{t("mobile.newTab.untested")}</span></p>}
         {suspectsTunnel(unavailable.reason) && isUntested("mobile.link.connectReload") && <p className="splash-hint muted"><span className="untested">{t("mobile.newTab.untested")}</span></p>}

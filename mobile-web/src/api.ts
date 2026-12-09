@@ -1,6 +1,7 @@
 import type { DocStatus } from "../../src/lib/projects/docStatus";
 import type { Mark, MarkTick } from "./markup/layer";
 import { appleTouchDevice } from "./platform";
+import { noteProjectLabels } from "./offline/labels";
 import { storageKey } from "../../src/lib/brand";
 import type { ModelRows } from "./terminal/modelRows";
 import type { CliOverviewRow } from "../../shared/cliOverview";
@@ -212,7 +213,11 @@ export const PROJECT_DETAIL_POLL = 5_000;
 
 /** `GET /api/v1/projects/{id}` — the project's row, tabs, agents and file sides. */
 export function getProjectDetail(projectId: string, signal?: AbortSignal): Promise<ProjectDetail> {
-  return api<ProjectDetail>(`/api/v1/projects/${encodeURIComponent(projectId)}`, signal ? { signal } : undefined);
+  return api<ProjectDetail>(`/api/v1/projects/${encodeURIComponent(projectId)}`, signal ? { signal } : undefined).then((detail) => {
+    // The offline list's project names (`offline/labels.ts`).
+    if (detail?.project) noteProjectLabels(detail.project, detail.tabs ?? []);
+    return detail;
+  });
 }
 /** `POST /api/v1/projects/{id}/activate`: open the scope on the desktop and,
  * naming `tabId`, start or wrap that tab ([`ACTIVATE_TIMEOUT`]). */

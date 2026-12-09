@@ -954,19 +954,31 @@ fn pdf_frame_policy(host: Option<&HeaderValue>, linked: &[String]) -> String {
 /// `GET /pdf-frame.html` — the sealed frame (`PDF_FRAME_PATH`), with its own
 /// framing rules. Only the frame's own bytes: a bundle without it is a 404,
 /// never the app shell under a framable policy.
-async fn pdf_frame(State(state): State<HostState>, headers: HeaderMap) -> Response<Body> {
-    pdf_frame_response(&headers, &linked(&state))
+async fn pdf_frame(State(state): State<HostState>, uri: Uri, headers: HeaderMap) -> Response<Body> {
+    pdf_frame_response(&headers, &linked(&state), versioned_frame(&uri))
 }
 
+/// Whether the phone named the frame by its bundle (`?v=<entry hash>`,
+/// `pdfFrameUrl`): that copy never changes under its name, so the browser may
+/// keep it and bring it up offline for the phone's offline files — a
+/// sandboxed frame's load never reaches the service worker.
+fn versioned_frame(uri: &Uri) -> bool {
+    uri.query()
+        .is_some_and(|query| query.split('&').any(|pair| pair.strip_prefix("v=").is_some_and(|v| !v.is_empty())))
+}
+
+/// How long the browser may keep a versioned frame: as `/assets/`.
+const FRAME_VERSIONED_CACHE: &str = "private, max-age=31536000, immutable";
+
 /// [`pdf_frame`]'s answer for these linked desktops.
-fn pdf_frame_response(headers: &HeaderMap, linked: &[String]) -> Response<Body> {
+fn pdf_frame_response(headers: &HeaderMap, linked: &[String], versioned: bool) -> Response<Body> {
     let Some((bytes, mime)) = embedded_asset(PDF_FRAME_PATH) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let mut response = Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, mime)
-        .header(header::CACHE_CONTROL, "no-cache")
+        .header(header::CACHE_CONTROL, if versioned { FRAME_VERSIONED_CACHE } else { "no-cache" })
         .header(header::CONTENT_SECURITY_POLICY, pdf_frame_policy(headers.get(header::HOST), linked));
     // `SAMEORIGIN` would refuse it under a linked desktop's frame.
     if linked.is_empty() {
@@ -10255,7 +10267,7 @@ mod embedded_bundle_tests {
             assert_eq!(body(asset_response(path)).await, (StatusCode::OK, shell.clone()), "{path}");
         }
         assert_eq!(body(asset_response("/assets/index-planted.js")).await.0, StatusCode::NOT_FOUND);
-        let frame = body(pdf_frame_response(&HeaderMap::new(), &[])).await;
+        let frame = body(pdf_frame_response(&HeaderMap::new(), &[], false)).await;
         match embedded(PDF_FRAME_PATH) {
             Some(bytes) => assert_eq!(frame, (StatusCode::OK, bytes)),
             None => assert_eq!(frame.0, StatusCode::NOT_FOUND),

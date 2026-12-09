@@ -9,7 +9,8 @@
  * stood in, all by file and folder name), and the slash commands typed into the
  * composer (with their arguments), the Projects list's group names, in
  * IndexedDB and localStorage — and the
- * desktop switcher's list of linked desktops and their names (`shell/`).
+ * desktop switcher's list of linked desktops and their names (`shell/`), and
+ * the sealed offline files with their key pair (`offline/store.ts`).
  *
  * Never for an offline or timed-out phone: that one is still paired, and only
  * a rejection of the device's own identity is an answer. Each store is emptied
@@ -23,6 +24,7 @@ import { forgetNewTabPlaces } from "./newTabDefault";
 import { forgetSlashCommands } from "./slashCommands";
 import { forgetHeld } from "./terminal/heldPrompts";
 import { forgetCovers } from "./thumbs";
+import { forgetOffline } from "./offline/store";
 import { forgetLinkedDesktops } from "./shell/linkedDesktops";
 import { forgetProjectSorting } from "./projectGroups";
 
@@ -35,5 +37,5 @@ export async function forgetDeviceData(): Promise<void> {
   forgetLinkedDesktops();
   forgetProjectSorting();
   forgetNewTabPlaces();
-  await Promise.allSettled([forgetCovers(), forgetLayers()]);
+  await Promise.allSettled([forgetCovers(), forgetLayers(), forgetOffline()]);
 }

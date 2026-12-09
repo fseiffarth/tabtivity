@@ -2624,6 +2624,21 @@ ul.option-list:not(.files-list) > li:not(.option-list-group) { overflow:hidden; 
 .home-projects-grid .tab-card-grip { position:absolute; right:0; bottom:0; height:var(--hit); }
 .home-projects-grid .tab-card-head > .untested { position:absolute; top:40px; right:4px; }
 
+/* Offline files (`screens/OfflineFiles.tsx`): full screen, as the viewer. */
+.offline-files { position:fixed; inset:0; z-index:13; display:grid; grid-template-rows:auto minmax(0,1fr); background:rgba(4,5,9,.97); color:#e6e9f2; }
+.offline-files-head { display:flex; align-items:center; gap:8px; padding:calc(8px + env(safe-area-inset-top)) 10px 8px; }
+.offline-files-head h2 { flex:1; min-width:0; margin:0; font-size:1rem; text-align:center; }
+.offline-files-pin { display:grid; gap:12px; align-content:start; max-width:30rem; width:100%; margin:0 auto; padding:16px; overflow:auto; }
+.offline-files-pin label { display:grid; gap:6px; }
+.offline-files-list { overflow:auto; padding:0 12px calc(16px + env(safe-area-inset-bottom)); }
+.offline-files-list h3 { margin:14px 4px 6px; font-size:.8rem; color:#a9afc2; text-transform:uppercase; letter-spacing:.04em; }
+.offline-files-row { display:flex; align-items:stretch; }
+.offline-files-row > button:first-child { flex:1; min-width:0; }
+.offline-files-row strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.offline-files-delete { flex:none; width:44px; display:grid; place-items:center; background:none; border:0; color:inherit; }
+.offline-files-empty { color:#c8ccdb; line-height:1.5; padding:8px 4px; }
+.offline-files-open { margin-top:8px; }
+
 /* ---- Tablet tiers -------------------------------------------------------
    The one place the iPad layout lives; a phone matches neither query below and
    keeps every rule above unchanged. The two queries are `TABLET_QUERY` and

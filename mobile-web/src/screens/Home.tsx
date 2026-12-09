@@ -18,6 +18,7 @@ import { ThemeRow, ThemeSheet } from "../components/ThemePicker";
 import { UiStyleRow, UiStyleSheet } from "../components/UiStylePicker";
 import { TipsRow, TipsSheet, tipsOff } from "../components/TipsPicker";
 import { LanguageRow, LanguageSheet } from "../components/LanguagePicker";
+import { OfflineFiles, OfflineFilesRow } from "./OfflineFiles";
 import { readPhoneTheme, type PhoneTheme } from "../theme";
 import { readLanternCalm, readPhoneUiStyle, type PhoneUiStyle } from "../uiStyle";
 import { SendToDesktop } from "../components/SendToDesktop";
@@ -176,6 +177,8 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
   const [reading, setReading] = useState(() => ({ brief: readBrief(), rate: readingRate() }));
   const [readingSheet, setReadingSheet] = useState(false);
   const [languageSheet, setLanguageSheet] = useState(false);
+  /** This device → Offline files, full screen over Home. */
+  const [offlineFiles, setOfflineFiles] = useState(false);
   /** What a Mark up Submit tells the agent — worded here and nowhere else. */
   const [markupInstruction, setMarkupInstruction] = useState(() => customMarkupPrompts());
   const [markupInstructionSheet, setMarkupInstructionSheet] = useState(false);
@@ -689,6 +692,7 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
         <header><button className="sheet-close" onClick={() => setDeviceSheet(false)} aria-label={t("common.close")}>✕</button><h2>{t("mobile.home.thisDevice")} {isUntested("mobile.home.thisDevice") && <small>{t("mobile.newTab.untested")}</small>}</h2><span className="sheet-close" aria-hidden="true" /></header>
         <ul className="option-list">
           <LanguageRow open={() => setLanguageSheet(true)} expanded={languageSheet} />
+          <OfflineFilesRow open={() => { setDeviceSheet(false); setOfflineFiles(true); }} expanded={offlineFiles} />
           <ThemeRow choice={theme} open={() => setThemeSheet(true)} expanded={themeSheet} />
           <UiStyleRow choice={uiStyle.choice} calm={uiStyle.calm} open={() => setUiStyleSheet(true)} expanded={uiStyleSheet} />
           <TipsRow off={tipsAreOff} open={() => setTipsSheet(true)} expanded={tipsSheet} />
@@ -830,6 +834,7 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
     })()}
     {newProject && <NewProjectSheet onClose={() => setNewProject(false)} onCreated={(project) => { setNewProject(false); open(project.id); }} />}
     {languageSheet && <LanguageSheet onClose={() => setLanguageSheet(false)} />}
+    {offlineFiles && <OfflineFiles onClose={() => setOfflineFiles(false)} />}
     {themeSheet && <ThemeSheet chosen={theme} onChoose={setTheme} onClose={() => setThemeSheet(false)} />}
     {uiStyleSheet && <UiStyleSheet chosen={uiStyle.choice} onChange={(choice, calm) => setUiStyle({ choice, calm })} onClose={() => setUiStyleSheet(false)} />}
     {tipsSheet && <TipsSheet off={tipsAreOff} onChange={setTipsAreOff} onClose={() => setTipsSheet(false)} />}

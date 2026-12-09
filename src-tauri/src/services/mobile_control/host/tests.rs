@@ -6664,6 +6664,22 @@ async fn only_the_pdf_frame_may_be_framed_and_only_by_the_pwa() {
 }
 
 #[tokio::test]
+async fn only_the_versioned_pdf_frame_may_be_kept_for_offline() {
+    let host = Fixture::bare();
+    let (status, headers, _) = host.send(get_request(&format!("{PDF_FRAME_PATH}?v=abc123"))).await;
+    if status == StatusCode::OK {
+        assert_eq!(headers[header::CACHE_CONTROL], FRAME_VERSIONED_CACHE);
+        let (_, plain, _) = host.send(get_request(PDF_FRAME_PATH)).await;
+        assert_eq!(plain[header::CACHE_CONTROL], "no-cache");
+    }
+    assert!(versioned_frame(&"/pdf-frame.html?v=abc".parse().unwrap()));
+    assert!(versioned_frame(&"/pdf-frame.html?x=1&v=abc".parse().unwrap()));
+    assert!(!versioned_frame(&"/pdf-frame.html?v=".parse().unwrap()));
+    assert!(!versioned_frame(&"/pdf-frame.html?vv=1".parse().unwrap()));
+    assert!(!versioned_frame(&"/pdf-frame.html".parse().unwrap()));
+}
+
+#[tokio::test]
 async fn a_markup_submit_bakes_a_copy_into_the_inbox_and_answers_a_prompt() {
     let host = Fixture::with_project();
     let cookie = host.pair_device(&signing_key(63)).await.0;
