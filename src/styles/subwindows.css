@@ -5624,7 +5624,7 @@ button.terminal-reader-option:hover:not(:disabled) {
 }
 .terminal-reader-stop:disabled {
   opacity: 0.6;
-  cursor: default;
+  cursor: var(--cur-default, default);
 }
 .terminal-reader-stop:disabled:hover { background: none; }
 /* A subagent stop that did not take: what to do in Terminal instead. */
