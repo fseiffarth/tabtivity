@@ -119,6 +119,9 @@ pub mod ollama_client;
 // The loopback-only + no-cloud-model gate of the local-model jobs whose input
 // is private (the mail assistant, the agent next-prompt suggestion).
 pub mod ollama_local;
+// One queue for Tabtivity's own local-model requests: grouped by model, typing
+// first (agent tabs never pass through it).
+pub mod model_queue;
 // The local-model coding agents and the launch lines a local-model tab runs.
 pub mod local_drivers;
 // Local-model runtimes besides Ollama: the seam, the saved runtimes and the

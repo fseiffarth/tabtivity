@@ -858,7 +858,13 @@ fn run_load(ctx: &CoreCtx, model: &str, device: LoadDevice) -> Result<(), String
         payload["options"] = serde_json::json!({ "num_gpu": n });
     }
     let body = payload.to_string();
-    let result = ollama_http("POST", "/api/generate", Some(&body));
+    // A load is a request for its model like any other: it waits for another
+    // model's work to finish instead of evicting it mid-answer.
+    let result = ollama_addr().and_then(|addr| {
+        let ticket = crate::services::model_queue::Ticket::new(&addr, model, crate::services::model_queue::Class::Asked);
+        let _turn = crate::services::model_queue::wait_blocking(&ticket, None)?;
+        ollama_http_at(&addr, "POST", "/api/generate", Some(&body), Duration::from_secs(600))
+    });
     ctx.emit(
         "ollama-load-progress",
         match &result {
@@ -3963,6 +3969,10 @@ pub async fn complete_text(
             let started = Instant::now();
             let mut first_token: Option<Duration> = None;
             let mut over_budget = false;
+            // Its turn among the other local-model work (`services::model_queue`):
+            // a cancelled completion drops its wait with the future.
+            let ticket = crate::services::model_queue::Ticket::new(&addr, &model, crate::services::model_queue::Class::Typing);
+            let _turn = crate::services::model_queue::wait(&ticket).await?;
             let result = text_completion::stream(
                 &client,
                 &format!("http://{addr}/api/{endpoint}"),

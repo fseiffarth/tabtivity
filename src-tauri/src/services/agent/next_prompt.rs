@@ -92,6 +92,7 @@ use serde::Serialize;
 
 use crate::schema::Settings;
 use crate::services::agent_transcript::{AgentTranscript, TranscriptEntry};
+use crate::services::model_queue;
 use crate::services::ollama_client as ollama;
 use crate::services::ollama_local::{self, LocalRefusal};
 
@@ -1024,7 +1025,15 @@ fn run(settings: &Settings, ask: &Ask<'_>, turn: Option<Turn<'_>>, backend: &Oll
     let sent = if ask.phase == Phase::Complete && slot.waiting.load(Ordering::SeqCst) > 0 {
         Err(ollama::ABORTED.to_string())
     } else {
-        (backend.chat)(&addr, &body, timeout, &abort)
+        // Its turn among the other local-model work (`services::model_queue`);
+        // what ends the run in flight ends the wait as well.
+        let class = match ask.phase {
+            Phase::Warm => model_queue::Class::Background,
+            Phase::Final => model_queue::Class::Asked,
+            Phase::Complete => model_queue::Class::Typing,
+        };
+        model_queue::wait_blocking(&model_queue::Ticket::new(&addr, &model, class), Some(&abort))
+            .and_then(|_turn| (backend.chat)(&addr, &body, timeout, &abort))
     };
     if abortable {
         slot.running.lock_ok().take();
@@ -1035,6 +1044,8 @@ fn run(settings: &Settings, ask: &Ask<'_>, turn: Option<Turn<'_>>, backend: &Oll
         // turn so far stays cached.
         Err(error) if error == ollama::ABORTED => return Some(NextPrompt::keyed(Status::Skipped, &key)),
         Err(error) if error == ollama::MODEL_NOT_RUNNING => return Some(NextPrompt::keyed(Status::NotRunning, &key)),
+        // Another model held the endpoint for the whole wait.
+        Err(error) if error == model_queue::BUSY => return Some(NextPrompt::keyed(Status::Busy, &key)),
         Err(_) => return Some(NextPrompt::keyed(Status::Unavailable, &key)),
     };
     if ask.phase == Phase::Warm {
