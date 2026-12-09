@@ -8250,6 +8250,8 @@ export const dict: Dict = {
   "downloads.projectRoot": "Projektwurzel",
   "downloads.searchPlaceholder": "Downloads nach Namen filtern",
   "downloads.noMatch": "Keine Downloads passen zu „{query}“.",
+  "palette.action.openView": "Ansicht {view} öffnen",
+  "palette.action.uiStyle": "Zur Oberfläche {style} wechseln",
   "projectSettings.title": "Projekteinstellungen",
   "projectSettings.fileHiding": "Dateien ausblenden",
   "projectSettings.fileHidingHelp": "Klicke auf eine Endung, um passende Dateien in den Projektdateiansichten auszublenden. Abgeblendete Endungen sind ausgeblendet.",

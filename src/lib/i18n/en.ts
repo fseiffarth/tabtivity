@@ -8588,6 +8588,8 @@ export const enSource = {
   "projectSettings.debug": "Debug",
   "projectSettings.clearSessionStorage": "Clear session storage",
   "projectSettings.migration": "Migration",
+  "palette.action.openView": "Open the {view} view",
+  "palette.action.uiStyle": "Switch to the {style} interface",
   "projectSettings.migrationHelp": "Update an older project to the current {app} state — new scaffold files, agent-doc templates, .gitignore defaults, and project-entry fields (which the type tags derive from).",
   "projectSettings.migrateProject": "Migrate project…",
   "projectSettings.gitHosting": "Git hosting",

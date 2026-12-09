@@ -8244,6 +8244,8 @@ export const dict: Dict = {
   "downloads.projectRoot": "raíz del proyecto",
   "downloads.searchPlaceholder": "Filtrar descargas por nombre",
   "downloads.noMatch": "Ninguna descarga coincide con «{query}».",
+  "palette.action.openView": "Abrir la vista {view}",
+  "palette.action.uiStyle": "Cambiar a la interfaz {style}",
   "projectSettings.title": "Configuración del proyecto",
   "projectSettings.fileHiding": "Ocultación de archivos",
   "projectSettings.fileHidingHelp": "Haz clic en una extensión para ocultar los archivos coincidentes en las vistas de archivos del proyecto. Las extensiones atenuadas están ocultas.",
