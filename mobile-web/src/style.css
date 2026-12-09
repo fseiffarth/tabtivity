@@ -1088,11 +1088,49 @@ body.terminal-open { min-height:0; overflow:hidden; }
 .transcript-thinking > summary { padding:4px 0; font-style:italic; cursor:pointer; }
 .transcript-thinking > summary em { font-style:normal; opacity:.75; }
 .transcript-thinking > p { margin:4px 0 0; padding-left:10px; border-left:2px solid #3a3f52; white-space:pre-wrap; overflow-wrap:anywhere; }
-.transcript-steps { justify-self:start; max-width:100%; min-width:0; color:#9aa0b4; font:400 .82rem/1.45 Inter,ui-sans-serif,system-ui,sans-serif; }
-.transcript-steps > summary { padding:4px 0; cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.transcript-steps > summary em { font-style:normal; opacity:.75; }
-.transcript-steps > ol { margin:4px 0 0; padding-left:10px; border-left:2px solid #3a3f52; list-style:none; overflow-wrap:anywhere; }
-.transcript-steps li.error { color:#ff8a8a; }
+/* A local-model turn's work (`WorkBlockCard`): one card between prompt and
+   final answer, as on the desktop Chat — a summary header and, open, its
+   calls, reasoning and words; 44px rows for the thumb. */
+.work-block { justify-self:stretch; min-width:0; border:1px solid #2c3142; border-radius:10px; background:#141826; color:#9aa0b4; font:400 .82rem/1.45 Inter,ui-sans-serif,system-ui,sans-serif; }
+.work-block-head { display:flex; flex-wrap:wrap; align-items:center; gap:2px 10px; min-height:44px; padding:4px 10px; }
+.work-block-toggle { display:inline-flex; align-items:center; gap:8px; min-height:36px; padding:0; border:0; background:none; color:#e3e6f2; font:inherit; }
+.work-block-toggle > b { font-weight:600; }
+.work-block-chevron { width:12px; color:#7d8399; }
+.work-block-state { width:8px; height:8px; border-radius:50%; background:#7ee787; }
+.work-block-state.live { background:#8f86ff; }
+.work-block-state.bad { background:#ff8a8a; }
+.work-block-facts { display:inline-flex; flex-wrap:wrap; gap:2px 10px; color:#8a90a6; }
+.work-block .added { color:#7ee787; }
+.work-block .removed,.work-block .bad { color:#ff8a8a; }
+.work-block-fill { flex:1 1 auto; min-width:0; }
+.work-block-untested { font-style:normal; opacity:.75; }
+.work-block-now { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#b8b1ff; font-size:.78rem; }
+.work-block-all { min-height:32px; padding:2px 10px; border:1px solid #2c3142; border-radius:8px; background:#1b2031; color:#c9cde0; font:inherit; font-size:.76rem; }
+.work-block-items { margin:0; padding:2px 4px 6px; border-top:1px solid #23283a; list-style:none; }
+.work-block-item { min-width:0; }
+.work-block-row { display:flex; align-items:center; gap:10px; min-width:0; min-height:44px; padding:0 6px; }
+.work-block-icon { flex:none; display:inline-flex; align-items:center; justify-content:center; width:24px; height:24px; border-radius:6px; background:#1d2233; color:#c3c8da; }
+.work-block-icon svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.work-block-icon.running { color:#b8b1ff; }
+.work-block-icon.running svg { animation:work-block-spin 1s linear infinite; }
+.work-block-icon.error { color:#ff8a8a; background:#2a1722; }
+@keyframes work-block-spin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .work-block-icon.running svg { animation:none; } }
+.work-block-verb { flex:none; font-weight:600; color:#e3e6f2; white-space:nowrap; }
+.work-block-item.running .work-block-verb { color:#b8b1ff; }
+.work-block-item.error .work-block-verb { color:#ff8a8a; }
+.work-block-item.thinking .work-block-verb { font-weight:400; font-style:italic; color:#8a90a6; }
+.work-block-subject { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:ui-monospace,"JetBrains Mono",monospace; font-size:.76rem; }
+.work-block-more { color:#7d8399; font-family:Inter,ui-sans-serif,system-ui,sans-serif; }
+.work-block-path { padding:0; border:0; background:none; color:#b8b1ff; font:inherit; text-decoration:underline; text-underline-offset:2px; }
+.work-block-meta { flex:none; color:#8a90a6; font-size:.74rem; white-space:nowrap; }
+.work-block-caret { flex:none; width:36px; min-height:36px; padding:0; border:0; background:none; color:#8a90a6; font:inherit; }
+.work-block-detail { margin:0 6px 6px 40px; padding:6px 8px; max-height:14em; overflow:auto; border:1px solid #23283a; border-radius:6px; background:#0d1019; color:#c3c8da; font:400 .72rem/1.5 ui-monospace,"JetBrains Mono",monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
+.work-block-command { color:#e3e6f2; }
+.work-block-group { margin:0 6px 6px 40px; padding-left:10px; border-left:2px solid #3a3f52; list-style:none; font:400 .74rem/1.7 ui-monospace,"JetBrains Mono",monospace; overflow-wrap:anywhere; }
+.work-block-thinking { margin:0 6px 6px 40px; padding-left:10px; border-left:2px solid #3a3f52; font-style:italic; white-space:pre-wrap; overflow-wrap:anywhere; }
+.work-block-text { padding:4px 6px 4px 40px; color:#e3e6f2; }
+.work-block-dropped { padding:6px 6px 6px 40px; color:#7d8399; font-size:.74rem; }
 .transcript-text { margin:0; min-width:0; white-space:pre-wrap; overflow-wrap:break-word; }
 /* An answer's Markdown (`answerHtml`): formatting only, in the chat's own
    palette — nothing in it loads anything; a web link asks before opening. */

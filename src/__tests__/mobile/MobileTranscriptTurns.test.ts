@@ -30,8 +30,11 @@ describe(`${BRAND.display} Mobile stored-session turns`, () => {
     expect(later.map((turn) => [turn.kind, turn.steps?.length ?? 0])).toEqual([["prompt", 0], ["step", 3], ["answer", 0], ["step", 1]]);
     // Calls joining the run never re-key it: the line stays where it is.
     expect(later[1].key).toBe(first[1].key);
-    expect(later[1].steps?.[2]).toEqual({ tool: "edit", text: "b.txt", running: false, error: true });
-    expect(later[3].steps?.[0]).toEqual({ tool: "grep", text: "grep", running: true, error: false });
+    expect(later[1].steps?.[2]).toEqual({ tool: "edit", text: "b.txt", running: false, error: true, at: "4" });
+    expect(later[3].steps?.[0]).toEqual({ tool: "grep", text: "grep", running: true, error: false, at: "6" });
+    // What the call came to rides along.
+    const faceted = transcriptTurns([step("bash", "Run tests", "7", { step: { exit: 1, ms: 3200 } })]);
+    expect(faceted[0].steps?.[0].facts).toEqual({ exit: 1, ms: 3200 });
     expect(stepText(later[3].steps![0])).toBe("");
   });
 

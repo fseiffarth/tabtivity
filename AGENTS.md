@@ -196,9 +196,10 @@ Security / data loss:
   the user's own CLI config.
 - `services::mobile_control`: raw project ids, paths, commands, tmux targets
   never cross the browser API. One exception: an agent's shell command lines
-  (running ones and the session's history) cross masked (`shell_mask`:
-  project-relative, other paths cut to the leaf, secrets hidden) — never send
-  one past it.
+  (running ones and the session's history) and a local-model turn's tool-call
+  details (output tails, hits, errors: `mask_steps`) cross masked
+  (`shell_mask`: project-relative, other paths cut to the leaf, secrets
+  hidden) — never send one past it.
 - Terminal `kill`/`kill_all` reap the whole child subtree.
 - A project's `.gitignore`/`project.json`/`info/exclude` is opened only
   through the guarded helpers, never raw `fs::*`. A store never pairs

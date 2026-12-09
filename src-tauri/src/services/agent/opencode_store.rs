@@ -51,7 +51,7 @@ use serde_json::Value;
 use crate::services::agent_chats::FolderChat;
 use crate::services::agent_changes::{opencode_v2_tool_changes, AgentChanges};
 use crate::services::agent_transcript::{
-    agent_entry, agents_unlisted, insert_by_time, prompt_cut_off, running_agents, subagent_token, transcript_entry, AgentTranscript, TranscriptEntry, MAX_SUBAGENT_DEPTH,
+    agent_entry, agents_unlisted, insert_by_time, prompt_cut_off, running_agents, subagent_token, transcript_entry, AgentTranscript, StepFacts, TranscriptEntry, MAX_SUBAGENT_DEPTH,
 };
 use crate::services::prompt_blame::epoch_ms_to_iso;
 
@@ -553,6 +553,7 @@ fn read_entries(conn: &Connection, session: &str, directory: &str, thinking: boo
     let (messages, truncated) = v2_messages(conn, session, MESSAGE_TAIL)?;
     let mut entries: Vec<TranscriptEntry> = messages.iter().flat_map(|(created, message)| v2_message_entries(message, *created, directory, thinking)).collect();
     keep_last_steps(&mut entries, MAX_STEPS_RUN);
+    bound_step_details(&mut entries, STEP_DETAILS_CHARS);
     Some((entries, truncated))
 }
 
@@ -561,20 +562,51 @@ fn read_entries(conn: &Connection, session: &str, directory: &str, thinking: boo
 /// limit is the conversation's, not theirs.
 const MAX_STEPS_RUN: usize = 40;
 
-/// Drop all but the newest `keep` of each run of consecutive `step` entries.
+/// Drop all but the newest `keep` of each run of consecutive `step` entries;
+/// the first one a run keeps says how many it left out (`dropped`), so the
+/// chat can say so rather than lose them silently.
 fn keep_last_steps(entries: &mut Vec<TranscriptEntry>, keep: usize) {
     let mut run = 0usize;
     let mut drop = vec![false; entries.len()];
+    // (index of the run's first kept step, how many were left out)
+    let mut dropped: Vec<(usize, u64)> = Vec::new();
     for at in (0..entries.len()).rev() {
         if entries[at].kind == "step" {
             run += 1;
             drop[at] = run > keep;
         } else {
+            if run > keep {
+                dropped.push((at + 1 + (run - keep), (run - keep) as u64));
+            }
             run = 0;
         }
     }
+    if run > keep {
+        dropped.push((run - keep, (run - keep) as u64));
+    }
+    for (first, count) in dropped {
+        entries[first].step.get_or_insert_with(StepFacts::default).dropped = Some(count);
+    }
     let mut flags = drop.into_iter();
     entries.retain(|_| !flags.next().unwrap_or(false));
+}
+
+/// The most characters the steps' details and command lines of one read carry
+/// together: the newest keep theirs, older ones lose them (a local turn can
+/// make hundreds of calls, and the read is polled while it works).
+const STEP_DETAILS_CHARS: usize = 48 * 1024;
+
+fn bound_step_details(entries: &mut [TranscriptEntry], budget: usize) {
+    let mut used = 0usize;
+    for facts in entries.iter_mut().rev().filter_map(|entry| entry.step.as_mut()) {
+        let size = facts.detail.as_deref().map_or(0, str::len) + facts.command.as_deref().map_or(0, str::len);
+        if used + size > budget {
+            facts.detail = None;
+            facts.command = None;
+        } else {
+            used += size;
+        }
+    }
 }
 
 /// Public V2 message shapes: user text is direct, assistant content is typed.
@@ -656,7 +688,8 @@ fn v2_message_entries(message: &Value, created: i64, directory: &str, thinking: 
 /// A `task` call is left out: its subagent is an `agent` entry.
 fn step_entry(part: &Value, created: i64, directory: &str) -> Option<TranscriptEntry> {
     let tool = part["name"].as_str().or_else(|| part["tool"].as_str())?.trim();
-    if tool.is_empty() || tool == "task" {
+    // A subagent is its `agent` entry (`children`), not a step.
+    if tool.is_empty() || tool == "task" || tool == "subagent" {
         return None;
     }
     let state = &part["state"];
@@ -670,7 +703,7 @@ fn step_entry(part: &Value, created: i64, directory: &str) -> Option<TranscriptE
             .or_else(|| input("url").or_else(|| input("query")).map(str::to_string))
             .or_else(|| state["title"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(|t| step_path(t, directory)))
     };
-    let at = part.pointer("/time/start").or_else(|| state.pointer("/time/start")).and_then(Value::as_i64).unwrap_or(created);
+    let at = part.pointer("/time/start").or_else(|| part.pointer("/time/created")).or_else(|| state.pointer("/time/start")).and_then(Value::as_i64).unwrap_or(created);
     let subject = subject.filter(|text| !text.is_empty());
     let mut entry = transcript_entry("step", subject.as_deref().unwrap_or(tool), Some(epoch_ms_to_iso(at)))?;
     entry.text = entry.text.lines().next().unwrap_or_default().chars().take(STEP_CHARS).collect();
@@ -680,7 +713,172 @@ fn step_entry(part: &Value, created: i64, directory: &str) -> Option<TranscriptE
         Some("error") => entry.error = true,
         _ => entry.running = true,
     }
+    entry.step = Some(step_facts(part, tool)).filter(|facts| !facts.is_empty());
     Some(entry)
+}
+
+/// What a tool part came to, as far as it says: how long it ran, the lines an
+/// edit or write added and removed, a search's hits, a shell's exit code and
+/// command line, the to-dos done, and a few lines of detail — a shell's output
+/// tail, a search's first hits, or the error. OpenCode 2 keeps the call's
+/// times on the part (`time.ran`/`created` → `completed`) and its output as
+/// `state.content` text items; 1.x kept `state.time.start/end` and
+/// `state.output`. Raw here: the phone's API masks the command and detail.
+fn step_facts(part: &Value, tool: &str) -> StepFacts {
+    let state = &part["state"];
+    let meta = &state["metadata"];
+    let mut facts = StepFacts::default();
+    let start = part.pointer("/time/ran").or_else(|| part.pointer("/time/created")).or_else(|| state.pointer("/time/start")).and_then(Value::as_i64);
+    let end = part.pointer("/time/completed").or_else(|| state.pointer("/time/end")).and_then(Value::as_i64);
+    if let (Some(start), Some(end)) = (start, end) {
+        facts.ms = u64::try_from(end - start).ok();
+    }
+    let input = |key: &str| state.pointer(&format!("/input/{key}")).and_then(Value::as_str);
+    match tool {
+        "bash" | "shell" => {
+            facts.exit = meta["exit"].as_i64();
+            facts.command = input("command").and_then(|command| command.lines().map(str::trim).find(|line| !line.is_empty()))
+                .map(|line| line.chars().take(STEP_COMMAND_CHARS).collect());
+        }
+        "edit" | "write" | "patch" | "multiedit" | "apply_patch" => {
+            if let Some((added, removed)) = edit_counts(state, tool) {
+                facts.added = Some(added);
+                facts.removed = Some(removed);
+            }
+        }
+        "grep" | "glob" | "codesearch" => facts.matches = meta["matches"].as_u64().or_else(|| meta["count"].as_u64()),
+        "todowrite" => {
+            if let Some(todos) = meta["todos"].as_array().or_else(|| state.pointer("/input/todos").and_then(Value::as_array)) {
+                facts.total = Some(todos.len() as u64);
+                facts.done = Some(todos.iter().filter(|todo| todo["status"] == "completed").count() as u64);
+            }
+        }
+        _ => {}
+    }
+    let error = state["error"].as_str().or_else(|| state.pointer("/error/message").and_then(Value::as_str));
+    facts.detail = match (error, tool) {
+        (Some(error), _) => Some(head_lines(error, STEP_DETAIL_LINES)),
+        (None, "bash" | "shell") => tool_output(state).map(|output| tail_lines(&output, STEP_DETAIL_LINES)),
+        (None, "grep" | "glob" | "codesearch") => tool_output(state).map(|output| head_lines(&output, STEP_DETAIL_LINES)),
+        _ => None,
+    }
+    .filter(|detail| !detail.trim().is_empty());
+    facts
+}
+
+/// The longest command line a step keeps.
+const STEP_COMMAND_CHARS: usize = 400;
+/// The most lines and characters of a step's detail.
+const STEP_DETAIL_LINES: usize = 12;
+const STEP_DETAIL_CHARS: usize = 1500;
+
+/// What a tool call gave back as text: OpenCode 2's `content` text items
+/// (without the `<tool-repair>` note it puts before a renamed call's
+/// output), else 1.x's `output`, else the shell's `metadata.output`.
+fn tool_output(state: &Value) -> Option<String> {
+    if let Some(items) = state["content"].as_array() {
+        let text: Vec<&str> = items.iter()
+            .filter(|item| item["type"] == "text")
+            .filter_map(|item| item["text"].as_str())
+            .filter(|text| !text.trim_start().starts_with("<tool-repair>"))
+            .collect();
+        if !text.is_empty() {
+            return Some(text.join("\n"));
+        }
+    }
+    state["output"].as_str().or_else(|| state.pointer("/metadata/output").and_then(Value::as_str)).map(str::to_string)
+}
+
+/// The lines an edit added and removed: OpenCode 2's per-file `additions` /
+/// `deletions` (or its patch counted), 1.x's `filediff`/`diff`, and for a
+/// write with no diff the lines of a new file it wrote.
+fn edit_counts(state: &Value, tool: &str) -> Option<(u64, u64)> {
+    let meta = &state["metadata"];
+    let files: Vec<&Value> = match meta["files"].as_array() {
+        Some(files) => files.iter().collect(),
+        None => meta.get("filediff").filter(|diff| diff.is_object()).into_iter().collect(),
+    };
+    let counted: Vec<(u64, u64)> = files.iter().filter_map(|file| match (file["additions"].as_u64(), file["deletions"].as_u64()) {
+        (Some(added), Some(removed)) => Some((added, removed)),
+        _ => file["patch"].as_str().map(patch_counts),
+    }).collect();
+    if !counted.is_empty() {
+        return Some(counted.iter().fold((0, 0), |(a, r), (added, removed)| (a + added, r + removed)));
+    }
+    if let Some(diff) = meta["diff"].as_str() {
+        return Some(patch_counts(diff));
+    }
+    if tool == "write" && meta["exists"] != true {
+        let content = state.pointer("/input/content").and_then(Value::as_str)?;
+        return Some((content.lines().count() as u64, 0));
+    }
+    None
+}
+
+/// The `+` and `-` lines of a unified diff, its `+++`/`---` headers left out.
+fn patch_counts(patch: &str) -> (u64, u64) {
+    patch.lines().fold((0, 0), |(added, removed), line| {
+        if line.starts_with('+') && !line.starts_with("+++") {
+            (added + 1, removed)
+        } else if line.starts_with('-') && !line.starts_with("---") {
+            (added, removed + 1)
+        } else {
+            (added, removed)
+        }
+    })
+}
+
+/// The first `lines` lines of `text` (terminal escapes taken out), within
+/// [`STEP_DETAIL_CHARS`].
+fn head_lines(text: &str, lines: usize) -> String {
+    let plain = strip_escapes(text);
+    let kept: Vec<&str> = plain.lines().take(lines).collect();
+    kept.join("\n").chars().take(STEP_DETAIL_CHARS).collect()
+}
+
+/// The last `lines` lines of `text` (terminal escapes taken out), within
+/// [`STEP_DETAIL_CHARS`] counted from the end.
+fn tail_lines(text: &str, lines: usize) -> String {
+    let plain = strip_escapes(text);
+    let all: Vec<&str> = plain.trim_end().lines().collect();
+    let tail = all[all.len().saturating_sub(lines)..].join("\n");
+    let skip = tail.chars().count().saturating_sub(STEP_DETAIL_CHARS);
+    tail.chars().skip(skip).collect()
+}
+
+/// `text` without CSI/OSC terminal escapes and other control characters
+/// (tabs and newlines stay).
+fn strip_escapes(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\u{1b}' => match chars.peek() {
+                Some('[') => {
+                    chars.next();
+                    for c in chars.by_ref() {
+                        if ('@'..='~').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    chars.next();
+                    while let Some(c) = chars.next() {
+                        if c == '\u{7}' || (c == '\u{1b}' && chars.next_if_eq(&'\\').is_some()) {
+                            break;
+                        }
+                    }
+                }
+                _ => {
+                    chars.next();
+                }
+            },
+            c if c.is_control() && c != '\n' && c != '\t' => {}
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// The most characters of a step's text, one line.
@@ -931,6 +1129,68 @@ mod tests {
         keep_last_steps(&mut entries, 2);
         let texts: Vec<_> = entries.iter().map(|e| e.text.as_str()).collect();
         assert_eq!(texts, ["prompt", "b", "c", "answer", "d"]);
+        // The first step kept says how many earlier ones were left out.
+        let dropped: Vec<_> = entries.iter().map(|e| e.step.as_ref().and_then(|f| f.dropped)).collect();
+        assert_eq!(dropped, [None, Some(1), None, None, None]);
+        let mut leading = vec![step("a"), step("b"), step("c"), other("answer")];
+        keep_last_steps(&mut leading, 1);
+        assert_eq!(leading[0].text, "c");
+        assert_eq!(leading[0].step.as_ref().and_then(|f| f.dropped), Some(2));
+    }
+
+    #[test]
+    fn a_steps_facts_come_from_opencode_2s_stored_part() {
+        use serde_json::json;
+        let facts = |part: Value| step_facts(&part, part["name"].as_str().unwrap());
+        // Shapes as OpenCode 2.4 stores them (`session_part`).
+        let shell = facts(json!({"type": "tool", "name": "shell", "time": {"created": 1000, "ran": 1100, "completed": 4300},
+            "state": {"status": "completed", "input": {"command": "  \nnpx vitest run src/a.test.ts\necho done", "description": "Run the tests"},
+                "content": [{"type": "text", "text": "<tool-repair>\nThere is no \"bash\" tool.\n</tool-repair>"},
+                            {"type": "text", "text": "\u{1b}[31m FAIL\u{1b}[0m a.test.ts\n Tests 1 failed\n"}],
+                "metadata": {"status": "completed", "exit": 1, "truncated": false}}}));
+        assert_eq!(shell.ms, Some(3200));
+        assert_eq!(shell.exit, Some(1));
+        assert_eq!(shell.command.as_deref(), Some("npx vitest run src/a.test.ts"));
+        assert_eq!(shell.detail.as_deref(), Some(" FAIL a.test.ts\n Tests 1 failed"));
+
+        let edit = facts(json!({"type": "tool", "name": "edit", "state": {"status": "completed", "input": {"path": "a.rs"},
+            "metadata": {"files": [{"file": "a.rs", "patch": "", "additions": 29, "deletions": 15}, {"file": "b.rs", "patch": "--- b.rs\n+++ b.rs\n@@\n-x\n+y\n+z"}]}}}));
+        assert_eq!((edit.added, edit.removed), (Some(31), Some(16)));
+        let old_edit = facts(json!({"type": "tool", "name": "edit", "state": {"status": "completed", "metadata": {"diff": "--- a\n+++ a\n@@ -1 +1 @@\n-a\n+b\n"}}}));
+        assert_eq!((old_edit.added, old_edit.removed), (Some(1), Some(1)));
+        let new_file = facts(json!({"type": "tool", "name": "write", "state": {"status": "completed", "input": {"path": "n.txt", "content": "one\ntwo\n"}, "metadata": {"exists": false}}}));
+        assert_eq!((new_file.added, new_file.removed), (Some(2), Some(0)));
+
+        let grep = facts(json!({"type": "tool", "name": "grep", "state": {"status": "completed", "input": {"pattern": "x"},
+            "content": [{"type": "text", "text": "Found 9 matches\na.rs:\n  Line 1: x"}], "metadata": {"matches": 9}}}));
+        assert_eq!(grep.matches, Some(9));
+        assert_eq!(grep.detail.as_deref(), Some("Found 9 matches\na.rs:\n  Line 1: x"));
+        assert_eq!(facts(json!({"type": "tool", "name": "glob", "state": {"status": "completed", "metadata": {"count": 2}}})).matches, Some(2));
+
+        let todos = facts(json!({"type": "tool", "name": "todowrite", "state": {"status": "completed",
+            "metadata": {"todos": [{"status": "completed"}, {"status": "in_progress"}, {"status": "pending"}]}}}));
+        assert_eq!((todos.done, todos.total), (Some(1), Some(3)));
+
+        let failed = facts(json!({"type": "tool", "name": "edit", "time": {"created": 5, "completed": 9}, "state": {"status": "error", "input": {"path": "w.txt"},
+            "error": {"type": "tool.execution", "message": "Could not find oldString in w.txt.\n\nThe closest lines"}}}));
+        assert_eq!(failed.detail.as_deref(), Some("Could not find oldString in w.txt.\n\nThe closest lines"));
+        assert_eq!(failed.ms, Some(4));
+        // A read says nothing more than its path: no facts, no field.
+        assert!(facts(json!({"type": "tool", "name": "read", "state": {"status": "completed", "input": {"path": "a"}, "content": [{"type": "text", "text": "file body"}]}})).is_empty());
+    }
+
+    #[test]
+    fn a_shells_output_keeps_its_tail_and_the_reads_details_stay_within_their_budget() {
+        let long: String = (1..=40).map(|n| format!("line {n}\n")).collect();
+        let tail = tail_lines(&long, STEP_DETAIL_LINES);
+        assert_eq!(tail.lines().count(), STEP_DETAIL_LINES);
+        assert!(tail.ends_with("line 40"));
+        assert_eq!(strip_escapes("a\u{1b}]0;title\u{7}b\u{1b}[1;32mc\rd"), "abcd");
+        let with = |detail: &str| TranscriptEntry { kind: "step".into(), step: Some(StepFacts { detail: Some(detail.into()), ..Default::default() }), ..Default::default() };
+        let mut entries = vec![with("old one"), with("newer"), with("newest")];
+        bound_step_details(&mut entries, 12);
+        let kept: Vec<_> = entries.iter().map(|e| e.step.as_ref().unwrap().detail.as_deref()).collect();
+        assert_eq!(kept, [None, Some("newer"), Some("newest")]);
     }
 
     #[test]

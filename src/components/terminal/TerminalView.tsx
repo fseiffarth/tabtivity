@@ -2907,6 +2907,7 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
         onChangesKnown={setChangesKnown}
         onShowChat={showReaderChat}
         onShowFiles={readerTopBar ? () => setPanelPicked("files") : undefined}
+        onShowChanges={readerTopBar && changesOffered(readerAgent) && !readerOnHost ? () => setPanelPicked("changes") : undefined}
         onFilesKnown={setFilesKnown}
         onOpenUrl={(url) => {
           void openLinkRef.current(url).catch(() => {});

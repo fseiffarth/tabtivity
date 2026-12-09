@@ -1008,6 +1008,50 @@ async fn a_phone_transcript_masks_the_running_shells_command_lines() {
     }
 }
 
+/// A local-model turn's tool calls (`step` entries) cross masked like the
+/// shells: the subject by its tool (a path relative or cut to its leaf, an
+/// address to its host), and a shell's command line and every detail line by
+/// line — the tab's folder relative, other host paths to their leaf, secrets
+/// hidden. The counts cross as they are.
+#[tokio::test]
+async fn a_phone_transcript_masks_the_local_turns_steps() {
+    use crate::services::agent_transcript::{AgentTranscript, StepFacts, TranscriptEntry};
+    let host = Fixture::with_project();
+    let (cookie, device) = host.pair_device(&signing_key(54)).await;
+    let (_, tab_id) = project_and_tab(&host, &cookie).await;
+    let root = host.root.to_string_lossy().into_owned();
+    let step = |tool: &str, text: String, facts: StepFacts| TranscriptEntry { kind: "step".into(), role: Some(tool.into()), text, step: Some(facts), ..Default::default() };
+    let transcript = AgentTranscript {
+        entries: vec![
+            step("shell", format!("Run the tests in {root}"), StepFacts {
+                exit: Some(1),
+                ms: Some(3200),
+                command: Some(format!("API_TOKEN=ghp_0123456789abcdef0123456789abcdef0123 npx vitest run {root}/src/a.test.ts")), // privacy-check: ok — a made-up token for the mask test
+                detail: Some(format!(" FAIL {root}/src/a.test.ts\n at /var/tmp/deep/run.js:3")),
+                ..Default::default()
+            }),
+            step("read", "/home/someone/private dir/notes.md".into(), StepFacts::default()),
+            step("webfetch", "https://user:hunter2@docs.example.org/api?token=abc123".into(), StepFacts::default()),
+            step("edit", "src/a.rs".into(), StepFacts { added: Some(6), removed: Some(2), ..Default::default() }),
+        ],
+        ..Default::default()
+    };
+    let wire = phone_transcript(&host.state, &Phone(device), &tab_id, transcript).await;
+    let entries = &wire["entries"];
+    assert_eq!(entries[0]["text"], "Run the tests in .", "{wire}");
+    assert!(entries[0]["step"]["command"].as_str().is_some_and(|c| c.ends_with("npx vitest run src/a.test.ts") && c.contains("•••")), "{wire}");
+    assert_eq!(entries[0]["step"]["detail"], " FAIL src/a.test.ts\n at …/run.js:3", "{wire}");
+    assert_eq!(entries[0]["step"]["exit"], 1);
+    assert_eq!(entries[1]["text"], "…/notes.md");
+    assert_eq!(entries[2]["text"], "https://docs.example.org");
+    assert_eq!(entries[3]["text"], "src/a.rs");
+    assert_eq!(entries[3]["step"]["added"], 6);
+    let text = wire.to_string();
+    for leaked in [root.as_str(), "ghp_0123", "/var/tmp", "someone", "private dir", "hunter2", "abc123", "/api"] { // privacy-check: ok — a made-up token for the mask test
+        assert!(!text.contains(leaked), "{leaked}: {wire}");
+    }
+}
+
 /// The phone's shell history is bounded tighter than the desktop's, since a
 /// changed poll sends it whole: a long command is cut and marked, and only
 /// the newest fit within the total, oldest first.

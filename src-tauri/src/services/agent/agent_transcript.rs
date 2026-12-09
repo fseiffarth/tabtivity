@@ -214,6 +214,53 @@ pub struct TranscriptEntry {
     /// say what was chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setting: Option<String>,
+    /// On a `step` entry: what the call came to, where its store says
+    /// (`opencode_store::step_facts`). Its command line and detail are raw:
+    /// the phone's API masks them (`mobile_control::host::mask_steps`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<StepFacts>,
+}
+
+/// What one tool call came to (a `step` entry's [`step`](TranscriptEntry::step)):
+/// every field only where the CLI's record says it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StepFacts {
+    /// How long it ran, in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ms: Option<u64>,
+    /// The lines an edit or write added and removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed: Option<u64>,
+    /// How many hits a search found (matches, or files a glob listed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matches: Option<u64>,
+    /// A shell call's exit code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit: Option<i64>,
+    /// A to-do update: how many of how many are done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u64>,
+    /// A shell call's command line, one line, cut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// A few lines of what it gave back: a shell's output tail, a search's
+    /// first hits, or the error it ended in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// On the first step a read kept of a long run: how many earlier calls of
+    /// that run it left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dropped: Option<u64>,
+}
+
+impl StepFacts {
+    pub fn is_empty(&self) -> bool {
+        *self == StepFacts::default()
+    }
 }
 
 /// One question the agent asked, as answered.

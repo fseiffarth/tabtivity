@@ -120,7 +120,9 @@ import { useTapOutside } from "../tapOutside";
 import { fileKey, useViewableNamed } from "../terminal/chatFiles";
 import { linkPathsInHtml } from "../../../src/lib/terminal/pathCandidates";
 import { chatDayLabel, chatMoment, chatTime, dayOpeners } from "../terminal/chatTimes";
-import { COMMAND_SEPARATOR, commandArgsInline, commandRuns, pinnedPromptText, readableCommandLabel, slashCommand, stepText, transcriptTurns, type SlashCommand, type TranscriptTurn } from "../terminal/transcriptTurns";
+import { COMMAND_SEPARATOR, commandArgsInline, commandRuns, pinnedPromptText, readableCommandLabel, slashCommand, transcriptTurns, type SlashCommand, type TranscriptTurn } from "../terminal/transcriptTurns";
+import { blockIndex, blockLive, workBlocks } from "../terminal/workSteps";
+import { WorkBlockCard } from "../components/WorkBlockCard";
 import { waitingQuestion } from "../terminal/askedQuestion";
 import { useAskedCard } from "./terminal/useAskedCard";
 import { isPermissionDialog, permissionSubject, permissionSubjectLabel } from "../terminal/permissionSubject";
@@ -441,6 +443,9 @@ const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel,
 }) {
   // One bubble per record, keyed by its time (`transcriptTurns`).
   const turns = useMemo(() => transcriptTurns(entries), [entries]);
+  // A local-model turn's calls, reasoning and words between them: one card
+  // each (`workSteps`), the turns they cover drawn inside it.
+  const blockAt = useMemo(() => blockIndex(workBlocks(turns)), [turns]);
   const { tap, menu } = useMessageMenu();
   const openPath = useCallback((path: string) => {
     const file = answerFiles?.links.get(path);
@@ -458,8 +463,28 @@ const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel,
   const timesUntested = isUntested("mobile.transcript.times");
   return <>{turns.map((turn, index) => {
     if (part && (part === "queued") !== (turn.queued === true)) return null;
+    if (blockAt.inside.has(index)) return null;
+    const block = blockAt.starts.get(index);
     const moment = chatMoment(turn.stamp);
     const time = moment && <small className="transcript-time">{chatTime(moment)}</small>;
+    if (block) {
+      return <Fragment key={block.key}>
+        {openers.has(index) && moment && <div className="transcript-day" role="separator">
+          <span>{chatDayLabel(moment, now, dayLabels)}{timesUntested && <em> · {t("mobile.focus.untested")}</em>}</span>
+        </div>}
+        <WorkBlockCard
+          block={block}
+          live={blockLive(block, turns, busy)}
+          now={now.getTime()}
+          renderText={(text, cut) => <><AnswerText text={text} links={links} paths={answerFiles?.links} />{cut && <small className="transcript-cut">{cutLabel}</small>}</>}
+          renderSubject={(_step, text) => answerFiles?.links.get(text)
+            ? <button type="button" className="work-block-path" onClick={() => openPath(text)}>{text}</button>
+            : text}
+          untested={isUntested("mobile.transcript.workBlock") ? <em className="work-block-untested">{t("mobile.focus.untested")}</em> : undefined}
+        />
+        {renderPost && turns.slice(block.first, block.last + 1).flatMap((covered) => posts?.get(covered.index) ?? []).map((post) => <Fragment key={post.key}>{renderPost(post)}</Fragment>)}
+      </Fragment>;
+    }
     return <Fragment key={turn.key}>
     {openers.has(index) && moment && <div className="transcript-day" role="separator">
       <span>{chatDayLabel(moment, now, dayLabels)}{timesUntested && <em> · {t("mobile.focus.untested")}</em>}</span>
@@ -480,20 +505,9 @@ const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel,
           <summary>{t("terminal.reader.thinking")}{isUntested("mobile.transcript.thinking") && <em> · {t("mobile.focus.untested")}</em>}</summary>
           <p>{turn.text}{turn.cut && "…"}</p>
         </details>
-      // The same read's tool calls: one folded muted line per run, the count
-      // and the newest call; a tap lists them.
-      : turn.kind === "step" && turn.steps?.length
-      ? <details className="transcript-steps">
-          <summary>
-            {t("terminal.reader.steps", { count: turn.steps.length })} · <b>{turn.steps[turn.steps.length - 1].tool}</b> {stepText(turn.steps[turn.steps.length - 1])}
-            {isUntested("mobile.transcript.steps") && <em> · {t("mobile.focus.untested")}</em>}
-          </summary>
-          <ol>
-            {turn.steps.map((step, at) => (
-              <li key={at} className={step.error ? "error" : undefined}><b>{step.tool}</b> {stepText(step)}{step.error && ` · ${t("terminal.reader.stepFailed")}`}</li>
-            ))}
-          </ol>
-        </details>
+      // A step outside a work block cannot be: every run starts one.
+      : turn.kind === "step"
+      ? null
       : turn.questions
       ? <AskedCard questions={turn.questions} label={t("mobile.transcript.asked")} notAnswered={t(turn.asking ? "mobile.transcript.asyncWaiting" : "mobile.transcript.notAnswered")} untested={(turn.asking ? isUntested("mobile.transcript.asyncAsk") : isUntested("mobile.focus.askedCard")) ? t("mobile.focus.untested") : ""} time={time} press={tap(turn.key, () => turn.text)}
           answer={turn.asking && asyncAsk ? { sending: asyncAsk.sending?.key === turn.key ? asyncAsk.sending : null, label: t("mobile.transcript.answering"), pick: (question, given) => (turn.questions?.[question] && asyncAsk.pick(turn.key, turn.questions[question], question, given)) } : undefined} />

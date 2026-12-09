@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
@@ -53,34 +53,45 @@ describe("the Chat's thinking of a local model", () => {
     return render(<TerminalReaderView host={host} ptyId="p:agent-1" scope="p" tabKey="agent-1" cwd="/p" visible focused />);
   };
 
-  it("asks for a local-model tab's thinking and folds it above the answer", async () => {
+  it("asks for a local-model tab's thinking and keeps it in the turn's work block, above the answer", async () => {
     mount(localTab);
     await screen.findByText("Because.");
     expect(invoke).toHaveBeenCalledWith("agent_tab_transcript", expect.objectContaining({ localModel: true, thinking: true }));
-    const block = document.querySelector("details.terminal-reader-thinking");
+    const block = document.querySelector("section.work-block");
     expect(block).not.toBeNull();
-    expect(block?.hasAttribute("open")).toBe(false);
-    expect(block?.querySelector("summary")?.textContent).toContain("Thinking");
-    expect(block?.textContent).toContain("The user asks why.");
-    // In its place in the turn: after the prompt, before the answer.
+    // Done: folded to its header.
+    expect(block?.classList.contains("open")).toBe(false);
+    fireEvent.click(within(block as HTMLElement).getByRole("button", { name: /Worked/u }));
+    const thought = within(block as HTMLElement).getByText("Thought").closest("li");
+    expect(thought?.textContent).not.toContain("The user asks why.");
+    fireEvent.click(within(thought as HTMLElement).getByRole("button", { name: "Show detail" }));
+    expect(thought?.textContent).toContain("The user asks why.");
+    // In its place in the turn: after the prompt, before the answer, which
+    // stays a bubble of its own.
     const answer = screen.getByText("Because.").closest(".terminal-reader-turn");
     expect(answer && block && (block.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
-    // Not an answer bubble of its own.
     expect(block?.closest(".terminal-reader-turn")).toBeNull();
   });
 
-  it("folds the turn's tool calls into one line naming the newest", async () => {
+  it("sums the turn's tool calls up in the block's header and lists them when opened", async () => {
     mount(localTab);
     await screen.findByText("Because.");
-    const runs = document.querySelectorAll("details.terminal-reader-steps");
-    expect(runs).toHaveLength(1);
-    const run = runs[0];
-    expect(run.hasAttribute("open")).toBe(false);
-    expect(run.querySelector("summary")?.textContent).toContain("2 tool calls");
-    expect(run.querySelector("summary")?.textContent).toContain("edit comments.txt");
-    expect([...run.querySelectorAll("li")].map((row) => row.textContent)).toEqual(["read slides/a.tex", "edit comments.txt · failed"]);
-    expect(run.querySelector("li.error")).not.toBeNull();
-    expect(run.closest(".terminal-reader-turn")).toBeNull();
+    const blocks = document.querySelectorAll("section.work-block");
+    expect(blocks).toHaveLength(1);
+    const block = blocks[0] as HTMLElement;
+    const head = block.querySelector(".work-block-head")?.textContent ?? "";
+    expect(head).toContain("Worked 2s");
+    expect(head).toContain("2 tool calls");
+    expect(head).toContain("1 failed");
+    fireEvent.click(within(block).getByRole("button", { name: /Worked/u }));
+    const rows = [...block.querySelectorAll(".work-block-item:not(.thinking) .work-block-row")].map((row) => row.textContent);
+    expect(rows).toEqual(["Readslides/a.tex", "Editedcomments.txtfailed"]);
+    expect(block.querySelector(".work-block-item.error")).not.toBeNull();
+    // Expand all opens the reasoning too; Collapse all folds it again.
+    fireEvent.click(within(block).getByRole("button", { name: "Expand all" }));
+    expect(block.textContent).toContain("The user asks why.");
+    fireEvent.click(within(block).getByRole("button", { name: "Collapse all" }));
+    expect(block.textContent).not.toContain("The user asks why.");
   });
 
   it("does not ask a cloud tab's read for thinking", async () => {

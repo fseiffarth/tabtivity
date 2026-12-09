@@ -119,7 +119,9 @@ import { sanitizeVoiceTranscript, spokenSend } from "../../../shared/voice";
 import { insertIntoReader, onReaderInsert, pasteIntoAgentBox, spliceSpaced } from "../../lib/terminal/terminalDrop";
 import { compactTokens, inWorkflow, openSubagent, openSubagentRunning, siblingPosition, splitByWork, stepSibling, subagentAtWork, workingElapsed, workingModelName, type SubagentStep } from "../../../mobile-web/src/terminal/subagents";
 import { chatLinksOf, type ChatLink } from "../../../mobile-web/src/terminal/chatLinks";
-import { COMMAND_SEPARATOR, commandArgsInline, commandRuns, commandSettingKey, pinnedPromptText, readableCommandLabel, slashCommand, stepText, transcriptTurns, type TranscriptTurn } from "../../../mobile-web/src/terminal/transcriptTurns";
+import { COMMAND_SEPARATOR, commandArgsInline, commandRuns, commandSettingKey, pinnedPromptText, readableCommandLabel, slashCommand, stepText, transcriptTurns, type TranscriptTurn, type TurnStep } from "../../../mobile-web/src/terminal/transcriptTurns";
+import { blockIndex, blockLive, workBlocks } from "../../../mobile-web/src/terminal/workSteps";
+import { WorkBlockCard } from "../../../mobile-web/src/components/WorkBlockCard";
 import { afterClear, clearMark } from "../../../mobile-web/src/terminal/clearedSession";
 import { recordedRun, recordsPrompt } from "../../../mobile-web/src/terminal/pendingPrompts";
 import { limitWarnings } from "../../../mobile-web/src/terminal/sessionUsage";
@@ -611,6 +613,17 @@ function AnswerMarkdown({ html }: { html: string }) {
   </>;
 }
 
+/** A tool call's subject in a work block: a file link (`linkPathsInHtml`'s
+ * `a.file-link`, which the chat's one click handler opens in Data) when the
+ * chat resolved its path, else the words. */
+function WorkSubject({ text }: { text: string }) {
+  const links = useContext(PathLinksContext);
+  if (!links.get(text)) return <>{text}</>;
+  return <a className="file-link" {...{ [PATH_LINK_ATTR]: text }} role="link" tabIndex={0}>{text}</a>;
+}
+const workSubject = (_step: TurnStep, text: string) => <WorkSubject text={text} />;
+const workText = (text: string, cut: boolean) => <><AnswerText text={text} />{cut && "…"}</>;
+
 /** One answer as formatted text (`answerHtml`, the phone's: formatting only,
  * nothing in it opens or loads), its file paths made links and the pictures
  * and PDFs among them drawn under it (`ReaderAnswerFiles`). Memoized on the
@@ -767,31 +780,9 @@ const Turn = memo(function Turn({ turn, lead, cutLabel, planLabel, interruptedLa
       </div>
     );
   }
-  if (turn.kind === "step" && turn.steps?.length) {
-    // A local model's tool calls (only a local-model tab's read carries them):
-    // one folded muted line per unbroken run, saying how many and the newest,
-    // so a long turn shows what it is doing; a click lists them all.
-    const steps = turn.steps;
-    const last = steps[steps.length - 1];
-    return (
-      <details className="terminal-reader-steps">
-        <summary>
-          <span>{t("terminal.reader.steps", { count: steps.length })}</span>
-          <span className={last.error ? "terminal-reader-step error" : "terminal-reader-step"}><b>{last.tool}</b> {stepText(last)}</span>
-          {last.running && <span className="terminal-reader-working-dots" role="img" aria-label={t("terminal.reader.working")}><i /><i /><i /></span>}
-          <UntestedTag id="terminal.reader.steps" />
-        </summary>
-        <ol>
-          {steps.map((step, index) => (
-            <li key={index} className={step.error ? "terminal-reader-step error" : "terminal-reader-step"}>
-              <b>{step.tool}</b> {stepText(step)}
-              {step.error && <small> · {t("terminal.reader.stepFailed")}</small>}
-            </li>
-          ))}
-        </ol>
-      </details>
-    );
-  }
+  // A local model's tool calls are drawn in their turn's work block
+  // (`ReaderWorkBlock`), never one by one.
+  if (turn.kind === "step") return null;
   if (turn.kind === "thinking") {
     // A local model's reasoning (only a local-model tab's read carries it):
     // folded under one muted line in its place in the turn, a click opens it.
@@ -1766,7 +1757,7 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
  * newest one, and a remounted Reader must not offer it again. */
 const continuedOnToken = new Map<string, string>();
 
-export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly = false, visible, focused, paneFocused = false, sideChatOffered = false, shown = true, changesOpen = false, filesOpen = false, probeChanges = false, onChangesKnown, onShowChat, onShowFiles, onFilesKnown, onOpenUrl, navigationSlot, actionSlot }: {
+export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly = false, visible, focused, paneFocused = false, sideChatOffered = false, shown = true, changesOpen = false, filesOpen = false, probeChanges = false, onChangesKnown, onShowChat, onShowFiles, onShowChanges, onFilesKnown, onOpenUrl, navigationSlot, actionSlot }: {
   host: HTMLElement;
   /** The pane's PTY: its live screen is read, answers and Stop typed into it. */
   ptyId: string;
@@ -1804,6 +1795,9 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
    * bar): a click on a file in the chat then shows it there instead of in a
    * viewer tab. */
   onShowFiles?: () => void;
+  /** Select this pane's Diffs tab, given where the pane has one: a work
+   * block's edited file opens there (`TerminalReaderChanges`' `pick`). */
+  onShowChanges?: () => void;
   /** Whether the conversation on screen names any file, for the Files tab to
    * grey out when it has nothing to show. */
   onFilesKnown?: (has: boolean) => void;
@@ -2741,6 +2735,18 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     }, target).catch(() => {});
   }, [shown, visible, ptyId]);
   const turns = useMemo(() => transcriptTurns(levelEntries), [levelEntries]);
+  /** A local-model turn's calls, reasoning and words between them, one card
+   * each (`workSteps`); the turns they cover are drawn inside it. */
+  const blocks = useMemo(() => workBlocks(turns), [turns]);
+  const blockAt = useMemo(() => blockIndex(blocks), [blocks]);
+  /** Bumped by the working chip: the live block opens on its running call. */
+  const [workJump, setWorkJump] = useState(0);
+  /** The file a work block's Diff asked Diffs to show. */
+  const [changesPick, setChangesPick] = useState<{ path: string; at: number } | null>(null);
+  const showChangesOf = onShowChanges ? (path: string) => {
+    setChangesPick({ path, at: Date.now() });
+    onShowChanges();
+  } : undefined;
   // Each prompt's sender, off the project's prompt history (which the phone's
   // sends, the composer's and adopted terminal prompts all reach). Not on a
   // subagent's conversation: its brief was the agent's, not a screen's.
@@ -3568,15 +3574,30 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
             {empty && <div className="terminal-reader-empty">{t("terminal.reader.empty")}</div>}
           </>}
           {turns.map((turn, index) => {
+            if (blockAt.inside.has(index)) return null;
             const moment = chatMoment(turn.stamp);
+            const block = blockAt.starts.get(index);
             return (
-              <Fragment key={turn.key}>
+              <Fragment key={block ? block.key : turn.key}>
                 {openers.has(index) && moment && (
                   <div className="terminal-reader-day" role="separator">
                     <span>{chatDayLabel(moment, now, dayLabels)}</span>
                   </div>
                 )}
-                {!runs.folded.has(index) && <Turn turn={turn} lead={runs.lead.get(index)} cutLabel={cutLabel} planLabel={planLabel} interruptedLabel={t("tabBar.statusInterrupted")} agentLabel={subagentLabel} use24h={use24h} onOpenAgent={openAgent}
+                {block ? (
+                  <WorkBlockCard
+                    block={block}
+                    live={!browsed && blockLive(block, turns, openStep ? subagentWorking : sessionBusy)}
+                    now={now.getTime()}
+                    renderText={workText}
+                    renderSubject={workSubject}
+                    onDiff={!openStep ? showChangesOf : undefined}
+                    keys
+                    onLeave={() => listRef.current?.closest(OPTION_BUTTONS_ROOT)?.querySelector<HTMLTextAreaElement>(".terminal-reader-composer textarea")?.focus()}
+                    jump={workJump}
+                    untested={<UntestedTag id="terminal.reader.workBlock" />}
+                  />
+                ) : !runs.folded.has(index) && <Turn turn={turn} lead={runs.lead.get(index)} cutLabel={cutLabel} planLabel={planLabel} interruptedLabel={t("tabBar.statusInterrupted")} agentLabel={subagentLabel} use24h={use24h} onOpenAgent={openAgent}
                   pickAsync={turn.asking && canAnswerAsync ? asyncAsk.pick : undefined}
                   asyncBusy={turn.asking && (!!asyncAsk.sending || !!answered || held)}
                   asyncSending={turn.asking && asyncAsk.sending === turn.key}
@@ -3732,7 +3753,9 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
             <span className="terminal-reader-working-dots" aria-hidden="true"><i /><i /><i /></span>
             <span>{workingLine}</span>
             {workingStep && (
-              <small className="terminal-reader-working-step"><b>{workingStep.tool}</b> {stepText(workingStep)} <UntestedTag id="terminal.reader.steps" /></small>
+              <button type="button" className="terminal-reader-working-step" title={t("terminal.reader.work.jump")} onClick={() => setWorkJump((n) => n + 1)}>
+                <b>{workingStep.tool}</b> {stepText(workingStep)} <UntestedTag id="terminal.reader.workBlock" />
+              </button>
             )}
             {(live.working.elapsed || live.working.tokens) && (
               <small>{[live.working.elapsed, live.working.tokens && t("terminal.reader.workingTokens", { count: live.working.tokens })].filter(Boolean).join(" · ")}</small>
@@ -3769,6 +3792,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
           chat={chatId}
           chatTitle={browsed?.chat.title}
           steerId={ptyId}
+          pick={changesPick}
           onClose={() => onShowChat?.()}
         />
       )}

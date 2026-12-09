@@ -1108,6 +1108,31 @@ export interface AskedQuestion {
  * entry is a subagent the agent spawned: `text` is what it was sent to do,
  * `role` its kind, and `subagent` the handle that reads its own conversation
  * (`getTranscript`) — absent until its CLI has recorded where that lives. */
+/** What one tool call of a local-model turn came to: every field only where
+ * the CLI's record says it. */
+export interface StepFacts {
+  /** How long it ran (ms). */
+  ms?: number;
+  /** The lines an edit or write added and removed. */
+  added?: number;
+  removed?: number;
+  /** A search's hits (matches, or the files a glob listed). */
+  matches?: number;
+  /** A shell call's exit code. */
+  exit?: number;
+  /** A to-do update: how many of how many are done. */
+  done?: number;
+  total?: number;
+  /** A shell call's command line, one line, cut. */
+  command?: string;
+  /** A few lines it gave back: a shell's output tail, a search's first hits,
+   * the error it ended in. */
+  detail?: string;
+  /** On the first step a read kept of a long run: the earlier calls of that
+   * run it left out. */
+  dropped?: number;
+}
+
 export interface TranscriptEntry {
   /** `interrupted`: the user cut the turn off; `text` is the CLI's own words.
    * `thinking`: the model's reasoning, only in the read of a local-model
@@ -1145,6 +1170,10 @@ export interface TranscriptEntry {
   running?: boolean;
   /** On a `step`: the tool call ended in an error. */
   error?: boolean;
+  /** On a `step`: what the call came to, where its store says
+   * (`opencode_store::step_facts`); on the phone its command and detail come
+   * masked (`mask_steps`). */
+  step?: StepFacts;
   /** On an `agent`: it has reported back (Claude's spawn call has its
    * result, or — sent to the background — its task notification came).
    * Absent where the CLI's record does not say. */

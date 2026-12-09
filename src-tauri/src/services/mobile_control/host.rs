@@ -5946,6 +5946,37 @@ fn mask_waiting_tools(transcript: &mut crate::services::agent_transcript::AgentT
     }
 }
 
+/// A local-model turn's tool calls (`step` entries, `opencode_store::step_facts`)
+/// cross masked too: the subject as its tool names it — a file through
+/// `mask_path`, an address through `mask_url` (the tool's name alone when
+/// nothing is left), a shell's description or a pattern through
+/// `mask_command` — and a shell's command line and every detail (an output
+/// tail, search hits, an error) line by line through `mask_command`, each
+/// cut to the phone's bound.
+fn mask_steps(transcript: &mut crate::services::agent_transcript::AgentTranscript, folders: &[&str]) {
+    for entry in transcript.entries.iter_mut().filter(|entry| entry.kind == "step") {
+        let tool = entry.role.clone().unwrap_or_default();
+        if entry.text != tool {
+            entry.text = match tool.as_str() {
+                "webfetch" | "fetch" => Some(shell_mask::mask_url(&entry.text)).filter(|host| !host.is_empty()).unwrap_or_else(|| tool.clone()),
+                "read" | "edit" | "write" | "patch" | "multiedit" | "apply_patch" | "list" | "ls" | "view" => shell_mask::mask_path(&entry.text, folders),
+                _ => shell_mask::mask_command(&entry.text, folders),
+            };
+        }
+        if let Some(facts) = entry.step.as_mut() {
+            facts.command = facts.command.take().map(|command| shell_mask::mask_command(&command, folders).chars().take(PHONE_STEP_COMMAND_CHARS).collect());
+            facts.detail = facts.detail.take().map(|detail| {
+                let masked: Vec<String> = detail.lines().map(|line| shell_mask::mask_command(line, folders)).collect();
+                masked.join("\n").chars().take(PHONE_STEP_DETAIL_CHARS).collect()
+            });
+        }
+    }
+}
+
+/// The longest masked command line and detail of a step on the phone.
+const PHONE_STEP_COMMAND_CHARS: usize = 600;
+const PHONE_STEP_DETAIL_CHARS: usize = 2000;
+
 /// The folders a phone transcript is made relative to: the catalog's (the
 /// tab's cwd, the project's roots) and the transcript's own newest `cwd` only
 /// when it is one of them or inside one. That `cwd` is written by the agent
@@ -6005,7 +6036,7 @@ fn short_path_name(path: &std::path::Path) -> Option<String> {
 /// subagent's folder in a linked worktree of the tab's project crosses as that
 /// worktree's name and branch instead (`worktree` on its `agent` entry), as the
 /// tab cards name it. The running shells and the waiting tool calls cross
-/// masked ([`mask_shell_commands`], [`mask_waiting_tools`]): no raw command,
+/// masked ([`mask_shell_commands`], [`mask_waiting_tools`], [`mask_steps`]): no raw command,
 /// path or URL reaches `json!(transcript)`.
 async fn phone_transcript(
     state: &HostState,
@@ -6015,7 +6046,8 @@ async fn phone_transcript(
 ) -> serde_json::Value {
     let mut entry_cwds: Vec<String> = transcript.entries.iter_mut().map(|entry| entry.cwd.take().unwrap_or_default()).collect();
     let has_blocking = transcript.entries.iter().any(|entry| entry.blocking);
-    let wants_tab = has_blocking || !transcript.shells.is_empty() || !transcript.shells_run.is_empty() || !transcript.waiting_tools.is_empty() || entry_cwds.iter().any(|cwd| !cwd.is_empty());
+    let has_steps = transcript.entries.iter().any(|entry| entry.kind == "step");
+    let wants_tab = has_blocking || has_steps || !transcript.shells.is_empty() || !transcript.shells_run.is_empty() || !transcript.waiting_tools.is_empty() || entry_cwds.iter().any(|cwd| !cwd.is_empty());
     let found = wants_tab
         .then(|| catalog(state, phone).ok())
         .flatten()
@@ -6044,7 +6076,7 @@ async fn phone_transcript(
             transcript.version = None;
         }
     }
-    if !transcript.shells.is_empty() || !transcript.shells_run.is_empty() || !transcript.waiting_tools.is_empty() {
+    if has_steps || !transcript.shells.is_empty() || !transcript.shells_run.is_empty() || !transcript.waiting_tools.is_empty() {
         let mut folders: Vec<String> = Vec::new();
         if let Some((project, cwd, _)) = &found {
             folders.push(cwd.clone());
@@ -6055,6 +6087,7 @@ async fn phone_transcript(
         let folders: Vec<&str> = folders.iter().map(String::as_str).collect();
         mask_shell_commands(&mut transcript, &folders);
         mask_waiting_tools(&mut transcript, &folders);
+        mask_steps(&mut transcript, &folders);
     }
     transcript.context_card = None;
     transcript.cwd = None;
