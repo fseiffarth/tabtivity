@@ -214,6 +214,10 @@ export type NoteDraft = {
  *  marks only — so a sent mark is never selected. */
 export type MarkSelection = { n: number; indices: readonly number[] };
 
+/** The mark picked in the marks list (`PdfMarkupList`), highlighted on its
+ *  page: the mark itself, so a renumbering or a change to it drops it. */
+export type MarkSpot = { page: number; mark: Mark; sent: boolean };
+
 /** A comment being typed for the one selected ink, box or stamp mark. */
 export type CommentDraft = { n: number; index: number; text: string };
 
@@ -380,6 +384,8 @@ export type MarkupEdit = {
   wantText: (n: number) => void;
   /** The select tool's marks, while they stand on the committed layer. */
   selection: MarkSelection | null;
+  /** The mark picked in the marks list, highlighted on its page. */
+  spot: MarkSpot | null;
   select: (n: number, indices: readonly number[]) => void;
   clearSelection: () => void;
   /** Commits a change to the selected marks (a move) and keeps them selected;
@@ -632,12 +638,6 @@ export function usePdfMarkup({
     setStorage("saved");
     if (say) setFailure(tRef.current("pdfMarkup.reloadedNewer"));
   }, []);
-  /** Writes the queued layers, one at a time, each checked against the stamp
-   *  of the write before it (`saveLayer` with `seen`). */
-  const drainSaves = useCallback(async () => {
-    if (writing.current) return;
-    writing.current = true;
-    try {
   // Marking starts again in a pane that loaded the layer earlier: another pane
   // of this window may have marked it meanwhile (a Mark up taken over from it,
   // `takeMarkup`), so the record is read again and shown when it moved on.
@@ -671,6 +671,12 @@ export function usePdfMarkup({
     };
   }, [active, loaded, key, adoptNewer]);
 
+  /** Writes the queued layers, one at a time, each checked against the stamp
+   *  of the write before it (`saveLayer` with `seen`). */
+  const drainSaves = useCallback(async () => {
+    if (writing.current) return;
+    writing.current = true;
+    try {
       for (let job = queued.current; job; job = queued.current) {
         queued.current = null;
         const held = stamp.current;
@@ -1038,6 +1044,17 @@ export function usePdfMarkup({
   );
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
+  // ── The mark picked in the marks list: a sent one while it is still sent,
+  // an unsent one while it is the selection (picking another mark, moving it
+  // or an undo drops its highlight; the selection's outline stays).
+  const [picked, setSpot] = useState<MarkSpot | null>(null);
+  const spot = useMemo<MarkSpot | null>(() => {
+    if (!picked) return null;
+    const { page, mark } = picked;
+    if (picked.sent) return history.present.sent?.pages[page]?.marks.includes(mark) ? picked : null;
+    const marks = history.present.pages[page]?.marks;
+    return selection?.n === page && selection.indices.some((i) => marks?.[i] === mark) ? picked : null;
+  }, [picked, history.present, selection]);
   const select = useCallback((n: number, indices: readonly number[]) => {
     setCommentDraft(null);
     setSelected(indices.length ? { n, indices, layer: historyRef.current.present } : null);
@@ -1310,23 +1327,29 @@ export function usePdfMarkup({
   }, []);
 
   // ── The marks list's actions (`PdfMarkupList`)
-  /** A listed unsent mark picked: selected (the select tool armed), its page shown. */
+  /** A listed unsent mark picked: selected (the select tool armed), its page
+   *  shown, the mark highlighted. */
   const selectMark = useCallback((page: number, index: number) => {
     const mark = historyRef.current.present.pages[page]?.marks[index];
     if (!mark) return;
     if (toolRef.current !== "select" && toolRef.current !== "text") setPen((was) => armDock(was, "select"));
     setCommentDraft(null);
     setSelected({ n: page, indices: [index], layer: historyRef.current.present });
+    setSpot({ page, mark, sent: false });
     setReveal((was) => ({ page, nonce: (was?.nonce ?? 0) + 1 }));
   }, []);
-  /** A listed mark's page shown (a sent mark is never selected). */
-  const showMark = useCallback((page: number) => {
+  /** A listed sent mark picked: its page shown and the mark highlighted
+   *  (a sent mark is never selected). */
+  const showMark = useCallback((page: number, index: number) => {
+    const mark = historyRef.current.present.sent?.pages[page]?.marks[index];
+    setSpot(mark ? { page, mark, sent: true } : null);
     setReveal((was) => ({ page, nonce: (was?.nonce ?? 0) + 1 }));
   }, []);
   /** A listed mark removed — one undo step; a sent mark goes as an approval does. */
   const removeMark = useCallback((page: number, index: number, sent: boolean) => {
     if (!canStepNow()) return;
     setSelected(null);
+    setSpot(null);
     setCommentDraft(null);
     setHistory((now) =>
       commit(now, sent ? approveMarks(now.present, [{ page, index }]) : removeMarks(now.present, page, [index])),
@@ -1374,6 +1397,7 @@ export function usePdfMarkup({
     text: runsOf,
     wantText,
     selection,
+    spot,
     select,
     clearSelection,
     commitSelection,
@@ -1495,11 +1519,15 @@ export function usePdfMarkup({
   const [list, setListOpen] = useState(false);
   const setPanel = useCallback((open: boolean) => {
     setPanelOpen(open);
-    if (open) setListOpen(false);
+    if (open) {
+      setListOpen(false);
+      setSpot(null);
+    }
   }, []);
   const setList = useCallback((open: boolean) => {
     setListOpen(open);
     if (open) setPanelOpen(false);
+    else setSpot(null);
   }, []);
   /** A colour picked: the armed tool's — or, with marks selected, theirs. */
   const setColor = useCallback(
