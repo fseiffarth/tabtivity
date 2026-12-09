@@ -829,6 +829,10 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
         busy={bloom.sending}
         note={bloom.note}
         onAction={bloomAct}
+        // Typed words go as Needs you's ▶ does: held, typed at the tab's next
+        // idle point. Not while the AI switch is off, nor to a tab with no
+        // live session here.
+        onReply={bloom.tab.kind === "agent" && bloom.tab.available && !aiOff ? async (text) => { await holdPrompt(bloom.tab.id, text); } : undefined}
         onClose={() => setBloom(null)}
       />;
     })()}

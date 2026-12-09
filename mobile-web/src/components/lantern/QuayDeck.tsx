@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ComponentType, type KeyboardEvent, type PointerEvent, type Ref, type WheelEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type KeyboardEvent, type PointerEvent, type Ref, type WheelEvent } from "react";
 import type { IconProps } from "../../../../src/components/common/icons/Icon";
 import { useT } from "../../../../src/lib/i18n";
 import { isUntested } from "../../../../src/lib/untested";
@@ -15,8 +15,21 @@ import { deckOrder, pruneLater, sendLater, surfacingKey, type QuayCard } from ".
  *  back remounts Home, and the cards sent back should still be at the back. */
 let laterMemory: string[] = [];
 
-/** A vertical drag this long turns the drum one card. */
+/** A vertical drag this long turns the drum one card on release. */
 const SWIPE_PX = 32;
+/** While the finger is down the drum follows it, and every this much of the
+ *  drag turns it one card on the spot, as a picker wheel does. */
+const STEP_PX = 64;
+/** A drag past this is a drag: the drum takes the pointer, so it is no tap. */
+const SLOP_PX = 8;
+/** A flick this fast (px/ms) spins on past the release; each further multiple
+ *  of it one card more, up to FLING_MAX. */
+const FLING_V = 0.7;
+const FLING_MAX = 3;
+/** The pause before each card a fling spins on, slowing as it runs out. */
+const FLING_GAPS_MS = [90, 130, 190];
+/** Only moves this recent count toward the release speed. */
+const FLING_WINDOW_MS = 90;
 /** One wheel notch turns one card; the rest of a fling inside this is dropped. */
 const WHEEL_GAP_MS = 260;
 /** A click this soon after a swipe is the swipe's own, not a tap. */
@@ -140,7 +153,12 @@ export function QuayDeck(props: QuayDeckProps) {
   const turnBy = (step: number) => {
     if (count < 2) return;
     turned.current = step;
-    setTurnKey(deck[(at + step + count) % count].key);
+    // From the latest turn, not this render's: a drag or a fling can turn
+    // twice before the drum draws again.
+    setTurnKey((was) => {
+      const from = was === null ? -1 : deck.findIndex((card) => card.key === was);
+      return deck[((from < 0 ? 0 : from) + step + count) % count].key;
+    });
   };
   const laterAt = (key: string) => {
     // The drum stays where it is: the card after this one comes to the front.
@@ -150,6 +168,13 @@ export function QuayDeck(props: QuayDeckProps) {
     }
     pushBack(key);
   };
+  // The drum under a finger (see the drag below) and a fling running on.
+  const drum = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ id: number; y: number; origin: number; held: boolean; samples: { y: number; t: number }[] } | null>(null);
+  const swipedAt = useRef(0);
+  const lastWheel = useRef(0);
+  const spinning = useRef<number | null>(null);
+  const still = () => calm || Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
   // The turn's motion: the new front card rolls in from the side it came
   // from. Calm (and reduced motion) only fades it.
   const lastCentre = useRef(centreKey);
@@ -161,8 +186,7 @@ export function QuayDeck(props: QuayDeckProps) {
     turned.current = 0;
     if (!had || !step || spread) return;
     const card = frontCard.current;
-    const still = calm || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    if (still) {
+    if (still()) {
       card?.animate?.([{ opacity: 0.4 }, { opacity: 1 }], { duration: 140, easing: EASE_OUT });
       return;
     }
@@ -170,28 +194,97 @@ export function QuayDeck(props: QuayDeckProps) {
     card?.animate?.([
       { opacity: 0.3, transform: `perspective(800px) translateY(${from * 44}px) rotateX(${from * -48}deg) scale(0.92)` },
       { opacity: 1, transform: "none" },
-    ], { duration: 260, easing: EASE_DOCK });
+    ], { duration: drag.current || spinning.current ? 180 : 260, easing: EASE_DOCK });
+    // `still` reads `calm`, which is watched.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [centreKey, calm, spread]);
 
-  // A vertical swipe turns the drum; a swipe that turned it is not also a tap
-  // on the button it ended on.
-  const drag = useRef<{ id: number; y: number } | null>(null);
-  const swipedAt = useRef(0);
-  const lastWheel = useRef(0);
+  // A vertical drag turns the drum under the finger: the cards follow it, every
+  // STEP_PX turns one card on the spot, and the release turns one more past
+  // SWIPE_PX — or spins on, when flicked. A drag that turned it is not also a
+  // tap on the button it ended on.
+  /** How far the drum leans toward the next turn, -1..1 (negative: up). */
+  const lean = (pull: number) => {
+    const el = drum.current;
+    if (!el) return;
+    if (pull === 0) el.style.removeProperty("--ln-drum-pull");
+    else el.style.setProperty("--ln-drum-pull", pull.toFixed(3));
+  };
+  const stopSpin = () => {
+    if (spinning.current !== null) window.clearTimeout(spinning.current);
+    spinning.current = null;
+  };
+  useEffect(() => stopSpin, []);
+  const spin = (step: number, left: number, gap = 0) => {
+    if (left <= 0) {
+      spinning.current = null;
+      return;
+    }
+    spinning.current = window.setTimeout(() => {
+      turnBy(step);
+      spin(step, left - 1, gap + 1);
+    }, FLING_GAPS_MS[Math.min(gap, FLING_GAPS_MS.length - 1)]);
+  };
+  const letGo = () => {
+    drag.current = null;
+    const el = drum.current;
+    if (el) delete el.dataset.dragging;
+    lean(0);
+  };
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.pointerType === "mouse" && event.button !== 0) return;
-    drag.current = { id: event.pointerId, y: event.clientY };
+    stopSpin();
+    drag.current = { id: event.pointerId, y: event.clientY, origin: event.clientY, held: false, samples: [] };
     swipedAt.current = 0;
   };
+  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    const now = drag.current;
+    if (!now || now.id !== event.pointerId || count < 2) return;
+    const y = event.clientY;
+    const t = performance.now();
+    now.samples.push({ y, t });
+    while (now.samples.length > 2 && t - now.samples[0].t > FLING_WINDOW_MS) now.samples.shift();
+    if (!now.held) {
+      if (Math.abs(y - now.y) < SLOP_PX) return;
+      // A drag now, not a tap: keep the pointer even off the drum, and draw
+      // the lean without easing.
+      now.held = true;
+      const el = drum.current;
+      if (el) {
+        el.dataset.dragging = "";
+        try { el.setPointerCapture?.(event.pointerId); } catch { /* already gone */ }
+      }
+    }
+    let dy = y - now.origin;
+    while (Math.abs(dy) >= STEP_PX) {
+      const step = dy < 0 ? 1 : -1;
+      // Up brings the next card, as a wheel turned by the thumb does.
+      turnBy(step);
+      swipedAt.current = performance.now();
+      now.origin -= step * STEP_PX;
+      dy = y - now.origin;
+    }
+    if (!still()) lean(dy / STEP_PX);
+  };
   const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
-    const start = drag.current;
-    drag.current = null;
-    if (!start || start.id !== event.pointerId) return;
-    const dy = event.clientY - start.y;
-    if (Math.abs(dy) < SWIPE_PX) return;
+    const now = drag.current;
+    if (!now || now.id !== event.pointerId) return;
+    letGo();
+    const dy = event.clientY - now.origin;
+    // The speed of the last stretch of the drag; a finger that stopped before
+    // it let go flicked nothing.
+    const stamp = performance.now();
+    const recent = now.samples.filter((sample) => stamp - sample.t <= FLING_WINDOW_MS);
+    const first = recent[0];
+    const last = recent[recent.length - 1];
+    const dt = first && last ? last.t - first.t : 0;
+    const speed = dt >= 16 ? (last.y - first.y) / dt : 0;
+    const flung = Math.abs(speed) >= FLING_V;
+    if (Math.abs(dy) < SWIPE_PX && !flung) return;
+    const step = flung ? (speed < 0 ? 1 : -1) : dy < 0 ? 1 : -1;
     swipedAt.current = performance.now();
-    // Up brings the next card, as a wheel turned by the thumb does.
-    turnBy(dy < 0 ? 1 : -1);
+    turnBy(step);
+    if (flung && !still()) spin(step, Math.min(FLING_MAX, Math.floor(Math.abs(speed) / FLING_V), count - 2));
   };
   const onWheel = (event: WheelEvent<HTMLDivElement>) => {
     if (count < 2 || Math.abs(event.deltaY) < Math.abs(event.deltaX) || event.deltaY === 0) return;
@@ -260,9 +353,11 @@ export function QuayDeck(props: QuayDeckProps) {
           aria-roledescription={t("lantern.phone.quay.drum")}
           aria-label={t("lantern.phone.quay.position", { index: at + 1, count })}
           tabIndex={count > 1 ? 0 : undefined}
+          ref={drum}
           onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
-          onPointerCancel={() => { drag.current = null; }}
+          onPointerCancel={letGo}
           onClickCapture={(event) => {
             const swiped = swipedAt.current;
             swipedAt.current = 0;

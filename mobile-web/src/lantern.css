@@ -258,6 +258,37 @@ html:root[data-ui="lantern"] {
   transform: rotateX(-34deg) scale(0.94);
   transform-origin: 50% 0;
 }
+:root[data-ui="lantern"] .ln-quay-drum[data-dragging] {
+  cursor: grabbing;
+  user-select: none;
+}
+/* Under a finger the drum leans by --ln-drum-pull (-1..1, set per move; up is
+   negative): the front card slides and tips away, the neighbour it turns
+   toward flattens and brightens, the other tips further. Drawn through
+   translate/rotate so the turn's own transform animation composes with it;
+   eased back on release, unbound while dragging. */
+:root[data-ui="lantern"] .ln-quay-drum > .ln-quay-card,
+:root[data-ui="lantern"] .ln-quay-drum > .ln-quay-ghost {
+  transition: translate 240ms var(--ln-ease-out, ease-out), rotate 240ms var(--ln-ease-out, ease-out), opacity 240ms ease-out;
+}
+:root[data-ui="lantern"] .ln-quay-drum[data-dragging] > .ln-quay-card,
+:root[data-ui="lantern"] .ln-quay-drum[data-dragging] > .ln-quay-ghost {
+  transition: none;
+}
+:root[data-ui="lantern"] .ln-quay-drum > .ln-quay-card {
+  translate: 0 calc(var(--ln-drum-pull, 0) * 26px);
+  rotate: x calc(var(--ln-drum-pull, 0) * -22deg);
+}
+:root[data-ui="lantern"] .ln-quay-drum > .ln-quay-ghost {
+  translate: 0 calc(var(--ln-drum-pull, 0) * 14px);
+  rotate: x calc(var(--ln-drum-pull, 0) * -26deg);
+}
+:root[data-ui="lantern"] .ln-quay-drum > .ln-quay-ghost[data-side="above"] {
+  opacity: clamp(0.3, calc(0.62 + var(--ln-drum-pull, 0) * 0.34), 0.96);
+}
+:root[data-ui="lantern"] .ln-quay-drum > .ln-quay-ghost[data-side="below"] {
+  opacity: clamp(0.3, calc(0.62 - var(--ln-drum-pull, 0) * 0.34), 0.96);
+}
 :root[data-ui="lantern"] .ln-quay-ghost[data-kind="asking"] {
   border-color: var(--ln-asking);
 }
@@ -581,6 +612,23 @@ html:root[data-ui="lantern"] {
    (changed right, sent left, clear of the petals), and its chat's last turns
    under it. The ring's radius shrinks with a narrow phone so the side stops
    stay on screen. */
+:root[data-ui="lantern"] .ln-bloom-close {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  right: 12px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--ln-hairline);
+  border-radius: 50%;
+  background: var(--ln-surface-3);
+  box-shadow: var(--ln-e2);
+  color: var(--ln-text-1);
+  font-size: 1.25rem;
+}
 :root[data-ui="lantern"] .ln-bloom-name {
   max-width: min(92vw, 420px);
   margin: 0 0 8px;
@@ -708,6 +756,76 @@ html:root[data-ui="lantern"] {
 }
 :root[data-ui="lantern"] .ln-bloom-turn[data-kind="answer"] {
   align-self: flex-start;
+}
+/* The chat card's field: one line that grows with what is typed, the arrow in
+   the accent beside it. */
+:root[data-ui="lantern"] .ln-bloom-reply {
+  display: grid;
+  gap: 6px;
+  padding: 0 12px 12px;
+}
+:root[data-ui="lantern"] .ln-bloom-chat-note + .ln-bloom-reply {
+  margin-top: -4px;
+}
+:root[data-ui="lantern"] .ln-bloom-reply-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+:root[data-ui="lantern"] .ln-bloom-reply textarea {
+  flex: 1 1 auto;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 44px;
+  max-height: 9.5em;
+  padding: 11px 14px;
+  border: 1px solid var(--ln-hairline);
+  border-radius: 22px;
+  background: var(--ln-surface-2);
+  color: var(--ln-text-1);
+  font: inherit;
+  font-size: 1rem;
+  line-height: 1.35;
+  resize: none;
+  field-sizing: content;
+}
+:root[data-ui="lantern"] .ln-bloom-reply textarea:focus-visible {
+  border-color: var(--ln-accent);
+  outline: none;
+}
+:root[data-ui="lantern"] .ln-bloom-reply-send {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ln-accent);
+  color: var(--ln-accent-ink);
+}
+:root[data-ui="lantern"] .ln-bloom-reply-send:disabled {
+  opacity: 0.45;
+}
+:root[data-ui="lantern"] .ln-bloom-reply-send svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-linejoin: round;
+}
+:root[data-ui="lantern"] .ln-bloom-reply-send svg path:last-child {
+  stroke: var(--ln-accent);
+  stroke-width: 1.5;
+}
+:root[data-ui="lantern"] .ln-bloom-reply-note {
+  margin: 0;
+  color: var(--ln-text-2);
+  font-size: 0.8125rem;
+}
+:root[data-ui="lantern"] .ln-bloom-reply-note[data-error] {
+  color: var(--ln-error);
 }
 @keyframes ln-bloom-petal {
   from {
