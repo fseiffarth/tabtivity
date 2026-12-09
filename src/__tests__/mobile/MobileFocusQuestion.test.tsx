@@ -9,7 +9,7 @@
  *
  * The screen below is the one claude-code paints for a permission prompt.
  */
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const terminalState = vi.hoisted(() => ({ lines: [] as string[], type: "normal" as "normal" | "alternate" }));
@@ -103,7 +103,7 @@ class FakeWebSocket {
 
 import { Terminal } from "../../../mobile-web/src/screens/Terminal";
 import { BRAND } from "../../lib/brand";
-import { keysSent } from "../helpers/mobileTerminalHost";
+import { keysSent, keysSentThrough } from "../helpers/mobileTerminalHost";
 
 const ESC = String.fromCharCode(27);
 const DOWN = `${ESC}[B`;
@@ -200,19 +200,27 @@ const sidecarFetch = () => vi.fn((url: string) => {
   return Promise.resolve(jsonResponse(404, { error: "not_found" }));
 });
 
+const settle = async (ms: number) => {
+  await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, ms)); });
+};
+
+const WAITING = "Waiting for your answer";
+
+/** Paints `text` — every screen here asks something — and returns once the
+ * chat shows the block for it (the rows, or the card that sends the reader to
+ * the terminal): 200 ms, then on until it is there (up to 5 s). The screen is
+ * read on a timer and a frame, which a starved runner (macOS CI) ran past a
+ * fixed 200 ms. */
 const paint = async (text: string) => {
   const bytes = new TextEncoder().encode(text);
   const payload = new ArrayBuffer(bytes.byteLength);
   new Uint8Array(payload).set(bytes);
   act(() => FakeWebSocket.instances[0].onmessage?.({ data: payload } as MessageEvent));
-  await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 200)); });
+  await settle(200);
+  await waitFor(() => expect(screen.queryAllByRole("group", { name: WAITING })).not.toHaveLength(0), { timeout: 5000 });
 };
 
-const settle = async (ms: number) => {
-  await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, ms)); });
-};
-
-const question = () => screen.getByRole("group", { name: "Waiting for your answer" });
+const question = () => screen.getByRole("group", { name: WAITING });
 const rows = () => Array.from(question().querySelectorAll(".option-list button"), (row) => row.textContent ?? "");
 
 describe(`${BRAND.display} Mobile Focus — the question an agent is waiting on`, () => {
@@ -320,9 +328,8 @@ describe(`${BRAND.display} Mobile Focus — the question an agent is waiting on`
     expect(card.querySelector(".option-list")).toBeNull();
 
     fireEvent.click(within(card).getByRole("button", { name: "Switch to Terminal" }));
-    await settle(50);
+    await waitFor(() => expect(screen.queryByTestId("session-transcript")).toBeNull());
     expect(screen.queryByTestId("question-unread")).toBeNull();
-    expect(screen.queryByTestId("session-transcript")).toBeNull();
   });
 
   it("reads the question off a fullscreen agent's own frame", async () => {
@@ -433,9 +440,8 @@ describe(`${BRAND.display} Mobile Focus — the question an agent is waiting on`
     expect(within(question()).getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
     fireEvent.change(field, { target: { value: "  Push only   my fix " } });
     fireEvent.click(within(question()).getByRole("button", { name: "Send" }));
-    await settle(600);
     // Two rows down onto the field, the words as one line, then Enter.
-    expect(FakeWebSocket.sent).toEqual([DOWN, DOWN, "Push only my fix", "\r"]);
+    expect(await keysSentThrough(() => FakeWebSocket.sent, "\r", 600)).toEqual([DOWN, DOWN, "Push only my fix", "\r"]);
   });
 
   it("puts a file pasted or picked for the free-text answer in the inbox and its @ reference in the words", async () => {
@@ -459,22 +465,19 @@ describe(`${BRAND.display} Mobile Focus — the question an agent is waiting on`
     const shot = new File(["png"], "shot.png", { type: "image/png" });
     const pasted = fireEvent.paste(field, { clipboardData: { files: [shot], getData: () => "", types: ["Files"] } });
     expect(pasted).toBe(false);
-    await settle(50);
+    await waitFor(() => expect((field as HTMLTextAreaElement).value).toBe("like this @inbox/shot.png "));
     expect(posted).toEqual(["shot.png"]);
-    expect((field as HTMLTextAreaElement).value).toBe("like this @inbox/shot.png ");
     // A text paste is the field's own.
     expect(fireEvent.paste(field, { clipboardData: { files: [], getData: () => "words", types: ["text/plain"] } })).toBe(true);
     // The 📎 picks from the phone (the fallback input where no system picker is).
     within(question()).getByRole("button", { name: "Attach a file" });
     const input = screen.getByTestId("question-file-input") as HTMLInputElement;
     fireEvent.change(input, { target: { files: [new File(["pdf"], "notes.pdf", { type: "application/pdf" })] } });
-    await settle(50);
-    expect((field as HTMLTextAreaElement).value).toBe("like this @inbox/shot.png @inbox/notes.pdf ");
+    await waitFor(() => expect((field as HTMLTextAreaElement).value).toBe("like this @inbox/shot.png @inbox/notes.pdf "));
 
     FakeWebSocket.sent = [];
     fireEvent.click(within(question()).getByRole("button", { name: "Send" }));
-    await settle(600);
-    expect(FakeWebSocket.sent).toEqual([DOWN, DOWN, "like this @inbox/shot.png @inbox/notes.pdf", "\r"]);
+    expect(await keysSentThrough(() => FakeWebSocket.sent, "\r", 600)).toEqual([DOWN, DOWN, "like this @inbox/shot.png @inbox/notes.pdf", "\r"]);
   });
 
   it("says why a file for the free-text answer did not make it, and keeps the words", async () => {
@@ -488,8 +491,7 @@ describe(`${BRAND.display} Mobile Focus — the question an agent is waiting on`
     const field = within(question()).getByRole("textbox", { name: "Your answer…" });
     fireEvent.change(field, { target: { value: "see" } });
     fireEvent.paste(field, { clipboardData: { files: [new File(["png"], "shot.png", { type: "image/png" })], getData: () => "", types: ["Files"] } });
-    await settle(50);
-    expect(within(question()).getByRole("alert").textContent).toMatch(/^shot\.png: /);
+    await waitFor(() => expect(within(question()).getByRole("alert").textContent).toMatch(/^shot\.png: /));
     expect((field as HTMLTextAreaElement).value).toBe("see");
   });
 
@@ -499,7 +501,9 @@ describe(`${BRAND.display} Mobile Focus — the question an agent is waiting on`
     await paint(QUESTION);
 
     fireEvent.click(within(question()).getByText("Yes"));
-    await settle(400);
+    // Out before the clock below starts, so the give-back (armed at the tap)
+    // is certainly due within it.
+    await keysSentThrough(() => FakeWebSocket.sent, "\r", 400);
     FakeWebSocket.sent = [];
     // The session never moved off the question: rather than leave a block that
     // can no longer be answered, the rows go live again.
