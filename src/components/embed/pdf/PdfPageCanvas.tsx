@@ -19,6 +19,7 @@ import { PdfFormLayer } from "./PdfFormLayer";
 import { loadPageFields, paintStoredValues, type FormValue, type PdfFormField } from "./formFields";
 import type { FieldFocus } from "./usePdfForm";
 import type { PdfWordPhrase } from "../../../lib/viewers/tex/reverseWord";
+import { glyphsAtPoint } from "../../../lib/viewers/tex/reverseMath";
 import { clickedPdfWord } from "./clickedWord";
 import { PdfTextLayer } from "./PdfTextLayer";
 import { PdfSelectionBar, selectionBarPos } from "./PdfSelectionBar";
@@ -764,13 +765,15 @@ export function PdfPageCanvas({
     // falls back to the plain scale mapping, right for an unturned page.
     // No word from the text layer's hit test: read it off the page's text runs
     // at the same point, so the editor still lands on the word, not on the line
-    // SyncTeX names (often the paragraph's first or last).
-    const withWord = async (x: number, y: number) =>
-      phrase ??
-      (await pageTextItemBoxesUnturned(doc, pageNumber).then(
-        (items) => phraseAtPoint(items, x, y),
-        () => undefined,
-      ));
+    // SyncTeX names (often the paragraph's first or last). The same runs give
+    // the glyph under the point, which is what places a click in a formula:
+    // SyncTeX names a display formula's last line for all of it.
+    const withWord = async (x: number, y: number): Promise<PdfWordPhrase | undefined> => {
+      const items = await pageTextItemBoxesUnturned(doc, pageNumber).catch(() => null);
+      const word = phrase ?? (items ? phraseAtPoint(items, x, y) : undefined);
+      const glyphs = items ? glyphsAtPoint(items, x, y) : undefined;
+      return glyphs ? { words: word?.words ?? [], index: word?.index ?? 0, glyphs } : word;
+    };
     void doc.getPage(pageNumber).then(
       async (page) => {
         const { turned, unturned } = syncViewports(page, scale, rot);

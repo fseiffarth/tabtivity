@@ -1,4 +1,4 @@
-import { locateSourceWord, type PdfWordPhrase } from "../../../lib/viewers/tex/reverseWord";
+import { locateSourceSpot, type PdfWordPhrase } from "../../../lib/viewers/tex/reverseWord";
 import { isTabKey } from "../../../lib/shortcuts/keyNames";
 import { lineStarts, indexedLine } from "../lineIndex";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
@@ -1755,14 +1755,14 @@ export function CodeEditor({
   }, [draft, syncScroll]);
 
   // Where the last `gotoLine` jump landed, banded for `JUMP_FLASH_MS`: the
-  // landed-on line, or — a PDF word matched in the draft — the row the caret is
-  // on, with the word itself boxed. `nonce` is this editor's own count, so a
+  // landed-on line, or — a PDF word or formula glyph matched in the draft — the
+  // row the caret is on, with the word itself boxed. `nonce` is this editor's own count, so a
   // repeat jump restarts the fade (the store's resets once a jump is consumed).
   const [jumpFlash, setJumpFlash] = useState<{
     nonce: number;
     line: number;
     /** The matched word's row, measured at the jump; absent → the line's. */
-    row?: { top: number; height: number; word?: { left: number; width: number } };
+    row?: { top: number; height: number; word?: { left: number; width: number; math: boolean } };
   } | null>(null);
   const jumpFlashCount = useRef(0);
   // SyncTeX reverse search: on a new `gotoLine` nonce, place the caret at the
@@ -1774,7 +1774,7 @@ export function CodeEditor({
     const el = textareaRef.current;
     if (!el) return;
     const text = draftRef.current;
-    const word = gotoLine.phrase && locateSourceWord(text, gotoLine.line, gotoLine.phrase);
+    const word = gotoLine.phrase && locateSourceSpot(text, gotoLine.line, gotoLine.phrase);
     const line = word?.line ?? gotoLine.line;
     const column = word?.column ?? gotoLine.column;
     const lineStart = lineStartOffset(text, line);
@@ -1813,7 +1813,7 @@ export function CodeEditor({
         ? {
             top: wordRect.top,
             height: wordRect.height,
-            word: wordRect.width > 0 ? { left: wordRect.left, width: wordRect.width } : undefined,
+            word: wordRect.width > 0 ? { left: wordRect.left, width: wordRect.width, math: !!word && word.math } : undefined,
           }
         : undefined,
     });
@@ -2753,6 +2753,7 @@ export function CodeEditor({
             <span className="file-viewer-jump-pills">
               <UntestedTag id="fileViewer.jumpFlash" />
               {jumpFlash.row?.word && <UntestedTag id="fileViewer.jumpWord" />}
+              {jumpFlash.row?.word?.math && <UntestedTag id="fileViewer.jumpMath" />}
             </span>
           </div>
         )}

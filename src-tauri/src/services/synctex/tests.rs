@@ -285,6 +285,161 @@ x1,20:15048556,8865054
     );
 }
 
+/// Two rows of a real `pdflatex` run. The first is a paragraph line set from
+/// source lines 4 and 5 with an inline `\sum_{i=1}^{n} a_i x^i` (line 4) in
+/// it: the operator, its limits and the sub/superscripts are nested boxes that
+/// share the row's vertical band. The second is an amsmath `align` row (the
+/// environment ends on line 15): every cell opens with a zero-width strut box
+/// tagged `\begin{document}` (line 3) holding a rule tagged `\end{document}`
+/// (line 23), nested deeper than the cell's formula.
+const FORMULAS: &str = "\
+SyncTeX Version:1
+Input:1:/proj/main.tex
+Output:pdf
+Unit:1
+X Offset:0
+Y Offset:0
+Content:
+{1
+[1,23:4736286,46220574:26673152,41484288,0
+[1,23:8799518,44254494:22609920,36044800,0
+(1,6:8799518,8865054:22609920,541383,196611
+h1,4:8799518,8865054:983040,0,0
+x1,4:11311735,8865054
+g1,4:11530188,8865054
+x1,4:18016444,8865054
+g1,4:18234897,8865054
+$1,4:18234897,8865054
+x1,4:18555752,8865054
+x1,4:19510577,8865054
+g1,4:19692617,8865054
+x1,4:20202343,8865054
+g1,4:20384383,8865054
+(1,4:20384383,8373530:691771,0,655368
+x1,4:21076154,8373530
+)
+[1,4:21076154,9061665:881743,723635,0
+(1,4:21076154,8535548:356734,197518,0
+x1,4:21400120,8535548
+)
+(1,4:21076154,9061665:881743,303558,0
+x1,4:21925129,9061665
+)
+]
+g1,4:22067121,8865054
+x1,4:22413537,8865054
+(1,4:22413537,8963357:218188,303558,0
+x1,4:22598957,8963357
+)
+x1,4:23006281,8865054
+(1,4:23006281,8627229:218188,303558,0
+x1,4:23191701,8627229
+)
+$1,4:23224469,8865054
+g1,4:23442922,8865054
+x1,4:24498783,8865054
+g1,4:24717236,8865054
+x1,4:26139006,8865054
+g1,5:26357459,8865054
+$1,5:26357459,8865054
+x1,5:26776694,8865054
+g1,5:26961160,8865054
+x1,5:27470886,8865054
+g1,5:27652926,8865054
+x1,5:28023614,8865054
+$1,5:28058202,8865054
+g1,5:28276655,8865054
+x1,5:29423538,8865054
+g1,5:29641991,8865054
+x1,5:31027351,8865054
+k1,6:31409438,8865054:382087
+g1,6:31409438,8865054
+)
+(1,15:8799518,13924998:22609920,566233,235932
+g1,15:17379506,13924998
+(1,15:17379506,13924998:1275680,566233,235932
+g1,15:17379506,13924998
+(1,15:17379506,13924998:0,550500,235932
+[1,15:17379506,13924998:0,550500,235932
+(1,3:17379506,13924998:0,550500,235932
+r1,23:17379506,13924998:0,786432,235932
+)
+]
+)
+(1,15:17379506,13924998:1275680,491520,163840
+$1,15:17379506,13924998
+(1,15:17379506,13924998:1275680,491520,163840
+x1,15:17700361,13924998
+x1,15:18655186,13924998
+)
+$1,15:18655186,13924998
+)
+)
+g1,15:18655186,13924998
+(1,15:18655186,13924998:4174263,566233,235932
+(1,15:18655186,13924998:4174263,566233,54613
+$1,15:18655186,13924998
+(1,15:18655186,13924998:4174263,566233,54613
+h1,15:18655186,13924998:0,0,0
+g1,15:18837226,13924998
+x1,15:19346952,13924998
+g1,15:19528992,13924998
+x1,15:19903548,13924998
+(1,15:19903548,13654405:294003,295640,0
+x1,15:20164783,13654405
+)
+g1,15:20343183,13924998
+x1,15:20852909,13924998
+)
+$1,15:22829449,13924998
+)
+g1,15:22829449,13924998
+)
+g1,15:31409437,13924998
+)
+]
+]
+}1
+";
+
+fn resolve_formulas(cx: f64, cy: f64) -> (u32, u32) {
+    let pre = parse_preamble(FORMULAS);
+    let boxes = page_hboxes(FORMULAS, 1, &pre);
+    let bx = pick_hbox(&boxes, cx, cy).expect("an hbox");
+    resolve_in_hbox(bx, cx)
+}
+
+#[test]
+fn a_nested_box_elsewhere_on_the_row_does_not_take_the_click() {
+    // Two points above the baseline: inside the `\sum` box's band and the
+    // line's. The words after the formula were written on line 5; the sum's
+    // box, deeper than the line and vertically on the click, used to answer
+    // line 4 for the whole row.
+    let row = bp(8865054.0) - 2.0;
+    for sp in [26776694.0, 27470886.0, 29423538.0, 31027351.0] {
+        assert_eq!(resolve_formulas(bp(sp), row), (1, 5), "x = {sp}sp");
+    }
+    assert_eq!(resolve_formulas(bp(11311735.0), row), (1, 4), "the words before it");
+    // On the formula the nested boxes still answer: the operator, its upper
+    // limit, a subscript.
+    let boxes = page_hboxes(FORMULAS, 1, &parse_preamble(FORMULAS));
+    let sum = pick_hbox(&boxes, bp(20700000.0), row).expect("an hbox");
+    assert_eq!(bp(20384383.0), sum.rec.x, "the operator's own box");
+    let limit = pick_hbox(&boxes, bp(21200000.0), bp(8535548.0) - 1.0).expect("an hbox");
+    assert_eq!(bp(8535548.0), limit.rec.y, "the upper limit's box");
+    assert_eq!(resolve_formulas(bp(20700000.0), row), (1, 4));
+}
+
+#[test]
+fn an_align_cells_strut_never_answers_for_the_row() {
+    // Every click on the row is the environment's line, never the strut's
+    // `\begin{document}` box or the `\end{document}` rule inside it.
+    let row = bp(13924998.0) - 2.0;
+    for sp in [9000000.0, 17500000.0, 18000000.0, 19346952.0, 20164783.0, 21000000.0, 30000000.0] {
+        assert_eq!(resolve_formulas(bp(sp), row), (1, 15), "x = {sp}sp");
+    }
+}
+
 #[test]
 fn malformed_records_do_not_desynchronise_the_box_stack() {
     const BROKEN: &str = "\
