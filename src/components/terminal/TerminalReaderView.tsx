@@ -95,6 +95,7 @@ import { parseAppLink } from "../../lib/navigation/appLinks";
 import { ReaderArtifactDialog } from "./ReaderArtifactDialog";
 import { chatDayLabel, chatMoment, chatTime, dayOpeners } from "../../../mobile-web/src/terminal/chatTimes";
 import { bufferRows, isViewedSubagent, sendToSubagent, viewedSubagent, viewSession, viewSubagent, type SubagentSendFailure } from "../../../mobile-web/src/terminal/subagentInput";
+import { stopOpenCodeSubagents, type OpenCodeSubagentTarget } from "../../../mobile-web/src/terminal/openCodeSubagents";
 import { finishStop, pullQueuedPrompts, queueFamily, queuedHintShown, sendQueuedNow, steerCodexQueue, stopBoxWords, takeBackStopped, takenPrompts, takesBackStopped, type QueuePullDriver } from "../../../mobile-web/src/terminal/queuePull";
 import { completedSlashCommand, draftPrefix, draftPrefixes, forgetSlashCommand, leadDraft, readSlashCommands, rememberSlashCommand, slashSuggestions, toggleDraftPrefix, type SlashSuggestion } from "../../../mobile-web/src/slashCommands";
 import { COMMIT_PROMPTS, type CommitChoice } from "../../../mobile-web/src/terminal/commitPrompts";
@@ -862,6 +863,12 @@ interface ReaderVoiceLoop {
   /** Answers the landing said: read-aloud does not say them again. */
   markRead: (keys: readonly string[]) => void;
 }
+
+/** How long a failed subagent stop's note stays under its Stop. */
+const SUBAGENT_STOP_NOTE_MS = 8000;
+/** After the session's stop, before the Subagents panel's keys: longer than
+ * tmux's `escape-time`, as `queuePull`'s gap between OpenCode's Escs. */
+const SUBAGENT_STOP_GAP_MS = 600;
 
 /** `entries` without the prompt Claude handed back on a stop, while it is
  * still the newest one and nothing answered it; the same array when that no
@@ -2148,12 +2155,11 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
    * a lone Esc would not send it: Codex would drop it into a box the chat
    * does not show, OpenCode asks for a second press — as it does to stop a
    * turn at all (`finishStop`). */
-  const pressEscape = useCallback(() => {
+  const pressEscape = useCallback((): Promise<void> => {
     const driver = paneDriver();
-    if (stopWouldRewind(agentFamily(tab?.cmd ?? ""), driver.rows())) return;
+    if (stopWouldRewind(agentFamily(tab?.cmd ?? ""), driver.rows())) return Promise.resolve();
     if (tabFamily && tabFamily !== "claude" && queuedHintShown(driver.rows(), tabFamily)) {
-      void sendQueuedNow(driver, tabFamily);
-      return;
+      return sendQueuedNow(driver, tabFamily).then(() => {}, () => {});
     }
     // Claude, and OpenCode 2.4.2's full TUI, hand a prompt back, unsent, when
     // the stop lands before the turn answered: it comes back into the
@@ -2161,7 +2167,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     const family = takesBackStopped(tabFamily) ? tabFamily : null;
     const sent = family && workingRef.current ? stoppableRef.current() : [];
     const before = family && sent.length > 0 ? stopBoxWords(driver.rows(), family) : "";
-    void typeIntoPane([stopWith]).then(async () => {
+    return typeIntoPane([stopWith]).then(async () => {
       await finishStop(driver, tabFamily);
       if (!family || sent.length === 0) return;
       const back = await takeBackStopped(driver, sent.map((item) => item.text), before, undefined, family);
@@ -3244,6 +3250,51 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   /** A workflow run's agents are labelled by phase: the run open, or one of
    * its agents. */
   const dockPhases = !!openStep && (openStep.workflow === true || parentStep?.workflow === true);
+  /** OpenCode runs its subagents in the background, past the session's turn
+   * and out of its Esc's reach: each is stopped through the full TUI's own
+   * Subagents panel (`openCodeSubagents.ts`). These are the ones at work. */
+  const openCodeTab = tabFamily === "opencode";
+  const subagentsAtWork: OpenCodeSubagentTarget[] = openCodeTab && !browsed
+    ? entries.flatMap((entry) => entry.kind === "agent" && subagentAtWork(entry, sessionBusy)
+      ? [{ role: entry.role, task: entry.text, cut: entry.cut }]
+      : [])
+    : [];
+  /** A subagent stop under way, or one that failed (its note shown a while):
+   * `open` for the open subagent's Stop, `all` for every one at work. */
+  const [subagentStop, setSubagentStop] = useState<{ what: "open" | "all"; failed: boolean } | null>(null);
+  useEffect(() => {
+    if (!subagentStop?.failed) return;
+    const timer = window.setTimeout(() => setSubagentStop(null), SUBAGENT_STOP_NOTE_MS);
+    return () => window.clearTimeout(timer);
+  }, [subagentStop]);
+  const stopSubagents = useCallback((what: "open" | "all", targets: readonly OpenCodeSubagentTarget[], session: boolean) => {
+    setSubagentStop({ what, failed: false });
+    void (async () => {
+      // The session's own turn first: its second Esc must be in before the
+      // panel's keys, or tmux joins them into an Alt chord.
+      if (session) {
+        await pressEscape();
+        await new Promise((resolve) => window.setTimeout(resolve, SUBAGENT_STOP_GAP_MS));
+      }
+      const results = targets.length > 0 ? await stopOpenCodeSubagents(paneDriver(), targets) : [];
+      const failed = results.some((result) => result === "no_panel" || result === "not_stopped");
+      setSubagentStop(failed ? { what, failed: true } : null);
+    })().catch(() => setSubagentStop({ what, failed: true }));
+  }, [paneDriver, pressEscape]);
+  /** The open subagent as a stop names it: its own entry where the session
+   * lists it (its task may be cut there), else its step. */
+  const openSubagentTarget: OpenCodeSubagentTarget | null = openCodeTab && openStep ? (() => {
+    const entry = entries.find((item) => item.kind === "agent" && item.subagent === openStep.token);
+    return entry ? { role: entry.role, task: entry.text, cut: entry.cut } : { role: openStep.role, task: openStep.task };
+  })() : null;
+  const stopOpenSubagent = openSubagentTarget ? () => stopSubagents("open", [openSubagentTarget], false) : undefined;
+  const stopAllSubagents = subagentsAtWork.length > 0 ? () => stopSubagents("all", subagentsAtWork, false) : undefined;
+  /** The session's Stop: on OpenCode with subagents at work, those too. */
+  const sessionStop = subagentsAtWork.length > 0 ? () => stopSubagents("all", subagentsAtWork, true) : stop;
+  const subagentStopping = !!subagentStop && !subagentStop.failed;
+  const subagentStopNote = subagentStop?.failed ? (
+    <small className="terminal-reader-stop-failed" role="alert" title={t("terminal.reader.subagentStopFailed")}>{t("terminal.reader.subagentStopFailed")}</small>
+  ) : null;
   /** A pill or list row picked in the dock: a sibling of the open subagent is
    * stepped to (the way up still lands where the parent was scrolled), any
    * other one opened from the conversation on screen. */
@@ -3461,15 +3512,21 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       kind="working"
       line={subagentModel ? t("terminal.reader.workingModel", { model: subagentModel }) : t("terminal.reader.working")}
       facts={subagentFacts}
-      onStop={live.working ? stop : undefined}
+      onStop={stopOpenSubagent ?? (live.working ? stop : undefined)}
     />
-  ) : live.working && (
+  ) : live.working ? (
     <ReaderDockStatus
       kind="working"
       line={workingLine}
       facts={[live.working.elapsed, live.working.tokens && t("terminal.reader.workingTokens", { count: live.working.tokens })].filter(Boolean).join(" · ")}
       queued={queuedPrompts.length}
-      onStop={stop}
+      onStop={sessionStop}
+    />
+  ) : stopAllSubagents && (
+    <ReaderDockStatus
+      kind="working"
+      line={t("terminal.reader.subagentsAtWork", { count: subagentsAtWork.length })}
+      onStop={stopAllSubagents}
     />
   ));
 
@@ -3740,13 +3797,30 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
             <span>{subagentModel ? t("terminal.reader.workingModel", { model: subagentModel }) : t("terminal.reader.working")}</span>
             {subagentFacts && <small>{subagentFacts} <UntestedTag id="terminal.reader.subagentWorkingFacts" /></small>}
             <UntestedTag id="terminal.reader.subagentWorking" />
-            {/* Esc stops the session's turn: nothing to stop while only a
-                background subagent works on. */}
-            {live.working && (
+            {/* OpenCode stops the one subagent through its Subagents panel.
+                Elsewhere Esc stops the session's turn: nothing to stop while
+                only a background subagent works on. */}
+            {stopOpenSubagent ? (
+              <button type="button" className="terminal-reader-stop" onClick={stopOpenSubagent} disabled={subagentStopping} title={t("terminal.reader.subagentStopHint")}>
+                {subagentStopping ? t("terminal.reader.subagentStopping") : t("terminal.reader.stop")}
+                <UntestedTag id="terminal.reader.openCodeSubagentStop" />
+              </button>
+            ) : live.working && (
               <button type="button" className="terminal-reader-stop" onClick={stop} title={t("terminal.reader.stopHint")}>
                 {t("terminal.reader.stop")}
               </button>
             )}
+            {subagentStopNote}
+          </div>
+        ) : !browsed && !live.working && stopAllSubagents ? (
+          <div className="terminal-reader-working terminal-reader-agent-dock-working" role="status">
+            <span className="terminal-reader-working-dots" aria-hidden="true"><i /><i /><i /></span>
+            <span>{t("terminal.reader.subagentsAtWork", { count: subagentsAtWork.length })}</span>
+            <button type="button" className="terminal-reader-stop" onClick={stopAllSubagents} disabled={subagentStopping} title={t("terminal.reader.stopAllSubagentsHint")}>
+              {subagentStopping ? t("terminal.reader.subagentStopping") : t("terminal.reader.stopAllSubagents")}
+            </button>
+            <UntestedTag id="terminal.reader.openCodeSubagentStop" />
+            {subagentStopNote}
           </div>
         ) : !browsed && live.working && (
           <div className="terminal-reader-working terminal-reader-agent-dock-working" role="status">
@@ -3760,9 +3834,16 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
             {(live.working.elapsed || live.working.tokens) && (
               <small>{[live.working.elapsed, live.working.tokens && t("terminal.reader.workingTokens", { count: live.working.tokens })].filter(Boolean).join(" · ")}</small>
             )}
-            <button type="button" className="terminal-reader-stop" onClick={stop} title={t("terminal.reader.stopHint")}>
-              {t("terminal.reader.stop")}
+            <button
+              type="button"
+              className="terminal-reader-stop"
+              onClick={sessionStop}
+              disabled={subagentStopping}
+              title={t(subagentsAtWork.length > 0 ? "terminal.reader.stopWithSubagentsHint" : "terminal.reader.stopHint")}
+            >
+              {subagentStopping ? t("terminal.reader.subagentStopping") : t("terminal.reader.stop")}
             </button>
+            {subagentStopNote}
           </div>
         )}
         agents={dockAgents}

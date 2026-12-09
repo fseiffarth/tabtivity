@@ -5622,6 +5622,13 @@ button.terminal-reader-option:hover:not(:disabled) {
 .terminal-reader-stop:hover {
   background: color-mix(in srgb, var(--danger) 12%, transparent);
 }
+.terminal-reader-stop:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.terminal-reader-stop:disabled:hover { background: none; }
+/* A subagent stop that did not take: what to do in Terminal instead. */
+.terminal-reader-stop-failed { color: var(--danger); }
 .terminal-reader-stray .terminal-reader-stop,
 .terminal-reader-queued-actions .terminal-reader-stop {
   color: var(--accent);

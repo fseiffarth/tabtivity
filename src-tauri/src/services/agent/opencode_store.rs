@@ -80,12 +80,35 @@ fn open_store(db: &Path) -> Option<Connection> {
     if !table_exists(&conn, "session_v2") {
         return None;
     }
-    conn.execute_batch(
+    // A session's busy and idle stamps (2.5.0 has them; an older 2.x store
+    // may not): NULL where the store lacks them, so nothing reads as at work.
+    let stamps = ["time_busy", "time_idle"]
+        .map(|column| if column_exists(&conn, "session_v2", column) { column.to_string() } else { format!("NULL AS {column}") })
+        .join(", ");
+    conn.execute_batch(&format!(
         "CREATE TEMP VIEW session AS SELECT id, parent_id, directory, time_created,
-         time_updated, time_archived, title, agent FROM main.session_v2",
-    )
+         time_updated, time_archived, title, agent, {stamps} FROM main.session_v2"
+    ))
     .ok()?;
     Some(conn)
+}
+
+fn column_exists(conn: &Connection, table: &str, column: &str) -> bool {
+    conn.query_row("SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2", [table, column], |_| Ok(()))
+        .is_ok()
+}
+
+/// Whether a session is at work by its own stamps: OpenCode 2.5 sets
+/// `time_busy` when a turn starts and `time_idle` when it ends, and leaves
+/// `time_idle` behind while it retries a failed model call (probed 2.5.0,
+/// `scripts/verify-cli/opencode/subagent_stop.py`). A child killed with its
+/// OpenCode keeps its busy stamp, and the restarted TUI lists it as a
+/// subagent still: read the same way here, it can be stopped from the Chat.
+/// (`time_suspended` is no stop: a child at work carries it.) `None` where it
+/// never started or the store has no stamps.
+fn session_busy(busy: Option<i64>, idle: Option<i64>) -> Option<bool> {
+    let busy = busy?;
+    Some(idle.is_none_or(|idle| idle < busy))
 }
 
 /// The scope's OpenCode database: `.local/share/opencode/opencode.db` of its
@@ -471,11 +494,14 @@ pub fn session_changes(
 
 /// The sessions `session` spawned, as its `agent` entries: the task its title
 /// names (without the ` (@explore subagent)` OpenCode appends), the agent it
-/// ran as. A store whose `session` table lacks those columns has none.
+/// ran as, and whether it is at work by its own stamps ([`session_busy`]).
+/// OpenCode 2.5 runs a subagent in the background — the session's turn ends
+/// while it works on — so one at work is marked `background` too. A store
+/// whose `session` table lacks those columns has none.
 fn children(conn: &Connection, session: &str) -> Vec<TranscriptEntry> {
     let Ok(mut stmt) = conn.prepare(
-        "SELECT id, title, agent, time_created FROM session WHERE parent_id = ?1
-          ORDER BY time_created, id LIMIT 500",
+        "SELECT id, title, agent, time_created, time_busy, time_idle FROM session
+          WHERE parent_id = ?1 ORDER BY time_created, id LIMIT 500",
     ) else {
         return Vec::new();
     };
@@ -485,14 +511,23 @@ fn children(conn: &Connection, session: &str) -> Vec<TranscriptEntry> {
             row.get::<_, Option<String>>(1)?,
             row.get::<_, Option<String>>(2)?,
             row.get::<_, i64>(3)?,
+            session_busy(row.get(4)?, row.get(5)?),
         ))
     })
     .map(|rows| {
         rows.filter_map(Result::ok)
-            .filter_map(|(id, title, agent, created)| {
+            .filter_map(|(id, title, agent, created, busy)| {
                 let title = title.unwrap_or_default();
                 let mut entry = agent_entry(task_of(&title), agent.as_deref(), Some(epoch_ms_to_iso(created)))?;
                 entry.subagent = Some(subagent_token(&id));
+                match busy {
+                    Some(true) => {
+                        entry.running = true;
+                        entry.background = true;
+                    }
+                    Some(false) => entry.finished = true,
+                    None => {}
+                }
                 Some(entry)
             })
             .collect()
@@ -1350,6 +1385,38 @@ mod tests {
         assert!(session_transcript(&db, "/p", None, None, Some(&subagent_token("grandkid")), None, 120).unwrap().available);
         let foreign = session_transcript(&db, "/p", None, None, Some(&subagent_token("strangers-kid")), None, 120).unwrap();
         assert_eq!(foreign.reason.as_deref(), Some("no_subagent"));
+    }
+
+    #[test]
+    fn a_child_session_at_work_by_its_stamps_is_a_background_agent_at_work() {
+        let (db, conn) = store();
+        session(&conn, "root", None, "/p", 100, None);
+        prompt(&conn, "m1", "root", 110, "fan out");
+        for (id, at) in [("kid", 150), ("done", 160), ("again", 170), ("parked", 180)] {
+            session(&conn, id, Some("root"), "/p", at, None);
+        }
+        conn.execute("UPDATE session_v2 SET title = id, agent = 'general' WHERE parent_id = 'root'", []).unwrap();
+        // Without the stamps (an older 2.x store) nothing is known either way.
+        let t = session_transcript(&db, "/p", None, None, None, None, 120).unwrap();
+        let agents: Vec<_> = t.entries.iter().filter(|e| e.kind == "agent").map(|e| (e.running, e.background, e.finished)).collect();
+        assert_eq!(agents, [(false, false, false); 4]);
+
+        conn.execute_batch(
+            "ALTER TABLE session_v2 ADD COLUMN time_busy INTEGER;
+             ALTER TABLE session_v2 ADD COLUMN time_idle INTEGER;
+             UPDATE session_v2 SET time_busy = 150 WHERE id = 'kid';
+             UPDATE session_v2 SET time_busy = 160, time_idle = 165 WHERE id = 'done';
+             UPDATE session_v2 SET time_busy = 175, time_idle = 172 WHERE id = 'again';
+             UPDATE session_v2 SET time_busy = 180, time_idle = 180 WHERE id = 'parked';",
+        )
+        .unwrap();
+        // Busy with no idle stamp (a retrying session stays so), busy again
+        // since its last idle: at work, in the background. Idle since (in
+        // the same millisecond too): not.
+        let t = session_transcript(&db, "/p", None, None, None, None, 120).unwrap();
+        let agents: Vec<_> = t.entries.iter().filter(|e| e.kind == "agent").map(|e| (e.running, e.background, e.finished)).collect();
+        assert_eq!(agents, [(true, true, false), (false, false, true), (true, true, false), (false, false, true)]);
+        assert_eq!(t.running_agents, 2);
     }
 
     #[test]

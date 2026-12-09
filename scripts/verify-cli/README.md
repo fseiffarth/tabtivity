@@ -149,6 +149,14 @@ gives its usage.
   the way the Chat does (Ctrl+X Enter) and reads the full TUI's `N queued` row
   or the mini's footer, the `ctrl+x q` panel, ctrl+d deleting, a stop leaving
   the queue, and the panel's Enter releasing it.
+  `subagent_stop.py <label> <bin> <port> [case…]` holds two subagents and
+  reads what the Chat's subagent Stop relies on: 2.5 runs them in the
+  background (`↓ N subagents`, the children's `time_busy` without
+  `time_idle`, also while a failed call retries), the full TUI's ctrl+x ↓
+  panel (Terminals first, ← to Subagents, newest first, top row selected),
+  ctrl+d interrupting the selected one only, Esc on the session leaving them
+  running, and `mini`'s picker that cannot stop one; `walk` runs the app's own
+  `stopOpenCodeSubagent` over the pane (`parsers/subagentStop.probe.ts`).
   `scrollback.py <label> <bin> <port> [--standalone]` captures what `mini`
   writes into the terminal mid-turn and after a shell + read turn
   (`VERBOSITY=`, `NO_PLUGIN=1` vary it). 2.3.2–2.5.0 print no tool lines at all.
