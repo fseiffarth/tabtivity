@@ -34,24 +34,39 @@ card on a tab's lane to schedule it there, or onto the now band to send it.
 Select several cards to move them together, tag and filter them, and link
 them: an **After** link makes one prompt follow another.
 
+Prompts linked **After** each other form a **sequence**: the chart shows its
+steps and their state (done, running, next, waiting), and the inspector has
+**Pause**, **Skip next step** and **Stop**. A step goes out when the one before
+it has finished and its tab has stayed idle for five minutes; a step that fails
+or is missed stops the sequence, and a step waiting on your answer holds the
+next one back. Drop a whole sequence on the timeline to start it at that time.
+A prompt placed where an agent's usage limit would be hit shows a warning with
+**Move after reset**, and the chart marks each agent's reset time. A past card
+shows its **Result** (running, needs answer, finished).
+
 A prompt that came from a paired phone (sent from it, or written or scheduled
 there) wears a 📱 chip with the phone's name, and a `device:` tag you can
 filter by. Prompts from the desktop carry none.
 
 ## Schedule a prompt
 
-On an agent tab, **Schedule prompt…** (in the tab's menu, or **Schedules** in
-the Agents view) opens its schedules. **Add schedule**, type the **Prompt**,
+On an agent tab, **Schedule prompt…** (in the tab's menu, the **Schedule**
+button in the Chat's top bar, which shows a count of enabled schedules, or
+**Schedules** in the Agents view) opens its schedules. **Add schedule**, type the **Prompt**,
 and choose the **Recurrence**:
 
 - **One time** — a local date and time, or **In …** some hours or minutes from
-  now;
+  now (when the tab's CLI has hit its usage limit, the delay is prefilled to
+  land 10 minutes after the limit resets, and the dialog says so);
 - **Daily** at a time;
 - **Selected weekdays** at a time.
 
 When a prompt is due, Tabtivity waits up to one hour for the agent to be idle,
-then types it in. **Delivery replaces any unsent text in the agent's input**,
-even in the tab you are looking at. A prompt that could not be delivered in
+then types it in. While text you typed into the agent's terminal sits there
+unsent, the prompt waits, so your words are never wiped: send them (Enter) or
+clear them (Ctrl-U) and it goes in. A markup answer waits the same way. A prompt
+sent from the desktop Chat or the phone still replaces what is in the agent's
+input. A prompt that could not be delivered in
 that hour is marked **Missed**. Each tab holds one independent schedule; to
 send more in order, link them **After** each other in the prompt chart. A
 follow-up waits for the previous turn to finish, then for five quiet minutes.
@@ -62,10 +77,16 @@ be resumed loses its schedules when it closes.
 
 ## Keep an agent going past its rate limit
 
-**Continue** on an agent in the Agents view reads the agent's own usage panel,
-waits until its limit window resets, and sends one "continue" a minute later
-(at an idle moment, like a scheduled prompt), then arms the next one. An
-agent with no usage panel cannot use it.
+**Continue** on an agent in the Agents view keeps it going across its usage
+limits, and sends one "continue" at an idle moment, like a scheduled prompt.
+A stopped tab is woken for it (see `settings-and-appearance`, stopping idle
+agent tabs). Claude: once a turn ends on a usage limit, it sends one two
+minutes after that limit lifts, unless Claude's own auto-resume or you got
+there first. Other CLIs: it reads the agent's usage panel, or a usage-limit
+notice on the tab's screen, and sends a minute after the next window resets,
+then arms the next one. An agent that publishes neither a usage panel nor a
+limit notice has nothing to arm from. The row says why a continue is waiting
+(its terminal is not open, it still reads as working, it waits on a question).
 
 ## Scheduled warm-up
 

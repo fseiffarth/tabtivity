@@ -136,6 +136,17 @@ member folders too; a member's list is about the member's own tabs.
 At least one phone stays ticked; to reach no phone, turn the project's access
 off.
 
+### The root console on a phone
+
+**Root console on the phone** (Settings → Mobile) lets a paired phone open
+root-console tabs and start shells and agents there; the console opens from the
+logo at the top left of the phone's start page. It is off for every phone until
+you pick the phones with the button beside the switch. Approving or rejecting
+what a root agent proposes stays on the desktop. In the list of paired phones,
+each has a **Shells** button (that phone may list and open shell tabs; shells
+stay off for every phone while **No shells on the phone** is on) and can be
+renamed.
+
 ### Boxes
 
 A box is one entry on the phone, with every terminal opened in it. A tab that
@@ -215,6 +226,34 @@ is refused. Works with the desktop window closed.
   running turn and is taken in at the agent's next step, nothing is stopped. On
   OpenCode it stops the turn so the queue goes at once. It does nothing once the
   agent has already taken the queue up.
+- In the chat's box, **＋** adds a photo, a file or an `@` project file (hold an
+  added one to look at it before you send). **Clear** starts a new
+  conversation, with **Undo** for a moment afterwards; while the agent is still
+  working the new conversation starts when its turn ends. A plain tap on send
+  queues the message while the agent works; **hold** send to stop the agent's
+  turn and send at once. A suggestion for the next message (Claude's own, or
+  one a local model wrote for the **Suggestions** role) is filled into the box
+  greyed, with a chip naming its source: send it as it is, or tap the box (the
+  suggestion is then selected) and type over it. Tap the model to switch it; for a CLI that
+  supports it, the effort is set in the same sheet. While the terminal asks for
+  a password, the box becomes a password field that hides it and keeps no draft.
+- Sending **/resume** (with a few words to find the one you mean) opens **Resume
+  a chat**: the earlier conversations of this folder, newest first, to continue
+  in this tab. Desktop Tabtivity has to be open; where the sheet cannot list
+  them it offers to send the CLI's own command instead.
+- **Hold** a file card in the chat to **Save** or **Share** the file (a file
+  sent in this chat can be deleted there too). Every code block and shell
+  command in the chat has a copy button in its top bar. Math in answers is
+  typeset like on the desktop. A tab card's ⋯ also has **Files** (every file the
+  conversation named or changed), and the chat's index lists the
+  session's shell commands, running and done, with paths cut to their last part
+  and secrets hidden. A card's colour shows as a stripe on its edge.
+- The chat menu's **Hands-free** sends your dictation when you pause and opens
+  the mic again once the answer is over. With the mic open, say "Tabby
+  navigate" (your assistant's name), then a project, a tab or "the done tab":
+  the phone moves there. The words you speak appear live in the box, and a
+  spoken "scratch that", "replace", "correction" or "clear" edits the draft (see
+  `talking-to-an-agent`).
 - A question Codex asks while it works on is a card you can answer at any time:
   tap an option, or **Your answer…** to type one. A prompt you send meanwhile
   makes Codex take the question out of its own list; the card's answer then goes
@@ -283,6 +322,22 @@ is refused. Works with the desktop window closed.
   one into the project's inbox, where the project's agents can read it. Off,
   the phone shows no **Desktop** tile. These are your folders, not the
   project's, so a lost phone does not reach them unless you switch this on.
+
+## On an iPad or a wide screen
+
+From 700 px wide the phone app switches to a tablet layout: rounded cards,
+Home's **Needs you** as a row of tiles and the projects in a two-column grid
+(until you pick a layout yourself), and a project screen with its agents and
+files as sections. In landscape (1000 px and wider) Home's project list stays on
+the left and the chosen project opens on the right. The agent chat gets a
+centred column with a floating composer; in a project with two or more tabs
+(not Tabby's chat), landscape adds a **Tabs** rail on the left (a tap opens
+that tab; fold it to small tiles, and it is folded under 1120 px) and, upright,
+a row of tab chips under the header. In landscape a session overview on the
+right (opened by the header's panel button) lists the running subagents, the
+prompt queue, the conversation's files and links, and a file opens in a pane
+beside the chat instead of over it. A phone, even on its side, shows none of
+this.
 
 ## Steering with a keyboard
 

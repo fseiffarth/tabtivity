@@ -18,6 +18,12 @@ leaves the machine. It refuses an Ollama cloud model (one that runs on
 ollama.com) and any model Ollama does not list as installed. See
 `local-models`.
 
+While you write, the Mail model can finish the sentence you are typing as dim
+text (**Autocomplete while writing**, a per-account switch in the Mail AI
+settings, on unless you turn it off): Tab takes it, → takes one word. In a
+reply it reads the mail you answer, but not a mail that arrived encrypted. The
+phone's compose box offers the suggested continuation too (a "Take" button).
+
 ### Address book
 
 **Address Book** in the mail toolbar opens your contacts in a tab of the mail
@@ -80,8 +86,10 @@ account (and trusts it when every address on the key is one of your
 accounts), so use it only for a key that is really yours: an
 imported private key starts out unchecked, and a "here is my key" file can be
 someone else's private key with your contact's address on it. The button
-appears only for a key that names the account's address. Tabtivity supports
-modern Curve25519 keys only, not RSA.
+appears only for a key that names the account's address. A key the
+owner **revoked** or that has **expired** is labelled so and never used; an
+imported private key asks you to confirm before it is bound to an account.
+Tabtivity supports modern Curve25519 keys only, not RSA.
 
 ## Calendar
 

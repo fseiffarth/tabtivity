@@ -93,8 +93,8 @@ swatch on a project's pill opens that box.
   toggles only that section. With one open it follows the active tab.
   Each header shows the project's colour dot, a dot when its git state needs
   attention, and its agent count. Which sections you fold is remembered per box.
-  The `⋯` on a header offers Files/Git, the file manager, project settings and
-  **Open as tab**; the search field above the sections searches every open
+  The `⋯` on a header offers Files/Git, the file manager, project settings,
+  **Open as tab**, **Fold the other projects** and **Open all projects**; the search field above the sections searches every open
   project; drag a header's grip to reorder the projects.
 - The box pill's status bars count the agents of the box and of its member
   projects.

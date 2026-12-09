@@ -23,6 +23,30 @@ Agents are opt-in here: in the **Models & agents** menu, turn on an agent's
 **Root** chip to offer it in the root console, and its **MCP** chip to give it
 Tabtivity's tools.
 
+## The Cockpit views
+
+The title bar of that window has a strip of views: **Root**, then the cockpit's
+**Now**, **Projects** and **Tonight**, then **Agents**, **Machines** and
+**Models**, then **Mail**, **To-do** and **Calendar**. On a narrow window the
+strip folds into the current view and a ▾ menu with the rest. Root's tab shows
+a lamp while a root agent works or asks.
+
+- **Now** lists every project's agent tabs ("Agents now") and the decisions
+  waiting on you. A **Box** filter narrows it to one box. The **Needs you** rail
+  gathers what waits on you (agent questions, push requests, schedule
+  proposals, markup questions, approvals); on a narrow window it is a "Needs you
+  N" chip. The header's cockpit indicator counts the same things.
+- **Projects** ("Every project") is a table of the projects with their agents,
+  git state, hosts, time today and last activity. It has a filter field; a
+  project that is not open is folded into "Not open", and a row opens the
+  project, starts a new agent tab or restores its tabs.
+- **Tonight** ("Coming up") buckets what is scheduled (Now, Next hour, Tonight,
+  Tomorrow, Later): schedules, prompt charts, auto-continue, warm-ups and
+  calendar events, each with Send now, Disable or Open chart where it applies.
+  **While you were away** summarizes finished turns, cut-off turns, milestones
+  agents reported, pushes that landed, schedules that fired and root writes;
+  **Mark all seen** clears it.
+
 ## The Host session
 
 Every local agent tab runs sandboxed and can write only its project (see

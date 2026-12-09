@@ -15,8 +15,9 @@ current project. Types it has no viewer for open in your system's default app.
   extension.
 - The file panel's context menu also has **Open with** (another app) and
   copy path, reveal, rename, delete and properties.
-- A hit in the file panel's **Search** view jumps straight to that line in the
-  viewer.
+- A hit in the file panel's search (the 🔍 in the Files view) jumps straight
+  to that line in the viewer, and the line is banded briefly so you can find
+  it. In a terminal, Ctrl+click on a path shows it in the Files tree.
 
 ## Project docs
 
@@ -50,6 +51,10 @@ To send a project file to Teams, mail, a browser upload or a file manager:
   file on the system clipboard: paste it into the other app's message box or
   upload field. Pasting into a web page depends on the browser; dragging
   always works.
+- **Into another project.** The file panel's context menu **Send to project…**
+  copies a file or folder of a local tree into a project and folder you choose. A remote-only
+  project receives it over SFTP onto its host; a name already there gets a
+  number (`name (2)`) and nothing is overwritten.
 - **On the phone**, every file you open (sent to the phone, project files,
   the files library) has **Share…**, which offers the phone's other apps.
 - Which external app opens a type you have no viewer for: **Settings →
@@ -74,7 +79,7 @@ image pan come back when you reopen the file or restart Tabtivity.
 | Animated GIF | `.gif` | Play/pause, step frames, scrub, speed, loop |
 | Table | `.csv`, `.tsv` | Edit cells and headers, add/delete rows, filter, sort, resize columns |
 | Jupyter notebook | `.ipynb` | Read-only: cells and their outputs |
-| Diff / patch | `.diff`, `.patch` | Coloured additions and deletions, word-level highlights within a changed line, folded unchanged stretches and next/previous-change keys |
+| Diff / patch | `.diff`, `.patch` | Coloured additions and deletions, word-level highlights within a changed line, **Unified** or **Split** layout (remembered), folded unchanged stretches, next/previous-change keys (N / P, or F7 / Shift+F7), a file index where each file folds, and a refresh button. The agent's **Diffs** view uses the same viewer |
 | TensorBoard | `events.out.tfevents.*` files, or a folder of them | Training curves (scalars) drawn by Tabtivity itself, one chart per tag, with smoothing and a tag filter; refreshes while a run writes. No TensorBoard server needed |
 | OpenDocument text | `.odt` | Read-only |
 | Spreadsheet | `.xlsx`, `.xls`, `.xlsm` | Read-only grid with a sheet picker, sort and filter |
@@ -92,6 +97,11 @@ their external app.
   indent. Lines you have changed but not saved are marked in the gutter.
 - If the file changes on disk (an agent edited it), a banner offers to reload
   it; nothing you typed is thrown away without asking.
+- In a `.py` file, **Ctrl+click** a name to go to its definition, also into
+  libraries installed in the project's own virtual environment. Only names
+  that resolve are underlined; an environment outside the project (conda,
+  pyenv, the system Python) and a compiled module without source stay plain.
+- Closing a tab with unsaved edits (autosave off) asks whether to save.
 - **A−** / **A+** in the header (or Ctrl + / Ctrl − and Ctrl+0) change the text
   size for that file type; the Markdown preview follows.
 - **Autosave edits** is a switch in the project's settings under **Native
@@ -127,7 +137,11 @@ the defaults per file type are in the project's settings under **Native
 Viewers**.
 
 - **Autocomplete** (Ctrl+Space) asks a local Ollama model for one completion;
-  **Tab** accepts it, **Esc** dismisses it. Pick how long it should be:
+  **Tab** accepts it, **Ctrl+→** takes one word, **Esc** dismisses it. In the
+  toolbar, **Auto** asks after a typing pause at the end of a line and
+  **On request** only on Ctrl+Space; a delay menu sets how long that pause
+  lasts. The bar names the model that answers, and offers **Load** when it is
+  not loaded. Pick how long a completion should be:
   Sentence, Block or Scope. Nothing leaves this computer, and if Ollama is not
   running it simply does nothing. Set up Ollama and pick the model in
   `local-models`.

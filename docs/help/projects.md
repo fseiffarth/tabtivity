@@ -19,9 +19,13 @@ pills swaps all of that at once.
    or push to GitHub/GitLab as private or public.
 5. Optional: **Where this project runs** — on this machine (default), inside a
    Docker container, or inside a virtual machine. See `containers-boxes`.
+   Also optional: **Local models only** — no cloud model reads the project (see
+   `local-models`); it needs a project on this computer or in a Docker container.
 6. Click **Create**. Tabtivity creates `~/tabtivity/projects/<name>/` (the Location
    picker changes it), writes starter files, initializes git and makes a
-   first commit. Tick "Skip scaffolding" to start empty.
+   first commit. Tick "Skip scaffolding" to start empty. The dialog shows each
+step (cloning, creating, container, workspace, host setup, …) and ticks it off
+as it finishes.
 
 Starter files are `AGENTS.md` (the canonical agent instructions, with
 Boundaries and Verify sections to fill in), `README.md` and, for a git project,
@@ -63,6 +67,10 @@ guided SLURM wizard. See `remote-projects`.
 
 - Click a pill to switch to that project; drag pills to reorder them.
 - Hover a pill for its path, status and today's active time.
+- Small bars under a pill show its busy tabs, one each (up to six): working,
+  waiting for you, finished or interrupted. Hover a bar for that tab's own
+  hover card (turn state, how long, model, last prompt, subagents at work);
+  click it to jump to the tab.
 - Right-click a pill for project actions: container settings, remote
   machines, **Extend to remote…**, **Publish to GitHub / GitLab…**, **Export
   project…** and more.
