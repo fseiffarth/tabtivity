@@ -20,6 +20,7 @@ import { AgentScheduleHost } from "../../components/layout/AgentScheduleHost";
 import { writePtyInput } from "../../lib/terminal/terminalInput";
 import { _clearScheduledAgentInputsForTest, registerScheduledAgentInput } from "../../lib/agents/scheduledAgentInput";
 import { _clearPhoneHoldsForTest, holdPhonePrompt } from "../../lib/agents/phoneHolds";
+import { _resetPromptCountForTest, noteDraftInput } from "../../lib/agents/promptCount";
 import { _clearPtyActivityForTest, noteAgentTurn, useActivityStore } from "../../stores/activity";
 import { useAgentPromptsStore } from "../../stores/agents/agentPrompts";
 import { useAgentSchedulesStore } from "../../stores/agents/agentSchedules";
@@ -61,6 +62,7 @@ beforeEach(() => {
   _clearScheduledAgentInputsForTest();
   _clearPtyActivityForTest();
   _clearPhoneHoldsForTest();
+  _resetPromptCountForTest();
   schedules = [];
   invokeMock.mockImplementation((command) => Promise.resolve(
     command === "agent_schedules_list" ? schedules
@@ -157,6 +159,20 @@ describe("a prompt the phone sent mid-turn", () => {
     holdPhonePrompt("held-1");
     await advance(1_000);
     expect(delivered()).toContain("and the docs");
+  });
+
+  it("waits while the user's own words sit unsent in the input box, which its line reset would wipe", async () => {
+    noteAgentTurn(PTY, "working");
+    noteDraftInput(PTY, "half a prom");
+    schedules = [sendNow("held-1", "the markup answer")];
+    holdPhonePrompt("held-1");
+    await act(async () => { render(<AgentScheduleHost />); });
+    await advance(5_000);
+    expect(delivered()).toBe("");
+    // The user sends their prompt: the box is empty again.
+    noteDraftInput(PTY, "pt\r");
+    await advance(1_000);
+    expect(delivered()).toContain("the markup answer");
   });
 
   it("leaves a desktop send-now rule waiting for the idle point", async () => {

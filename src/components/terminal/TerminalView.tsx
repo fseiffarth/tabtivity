@@ -17,7 +17,7 @@ import { agentDeliveryTurn, isDialogNavigationInput, isInterruptInput, lastPtyOu
 import { useAgentTaskStore } from "../../stores/agents/agentTask";
 import { noteAgentSubmit } from "../../stores/agents/agentModels";
 import { agentLabelOfCmd, dialogOnScreen } from "../../lib/agents/dialogOnScreen";
-import { noteInput } from "../../lib/agents/promptCount";
+import { noteDraftInput, noteInput } from "../../lib/agents/promptCount";
 import { forgetInputFrom, noteInputFrom } from "../../lib/agents/inputFrom";
 import { METRIC, agentPromptLeaf, sub } from "../../lib/usageMetrics";
 import { bumpUsage, markAgentActive } from "../../stores/usage";
@@ -1241,6 +1241,9 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
         } : undefined);
         noteInputFrom(id, "desktop");
         if (noteInput(id, data) > 0) countSubmit();
+        // What sits unsent in the input box holds Tabtivity's own deliveries
+        // back (`AgentScheduleHost`), whose line reset would wipe it.
+        if (agentPane && !deciding) noteDraftInput(id, data);
         // A typed `/clear` (or `/new`) offers "Undo clear" and empties the
         // Reader — the one way the window learns of it at once (Codex's hook
         // waits for the next prompt). One picked in the CLI's slash popup is
