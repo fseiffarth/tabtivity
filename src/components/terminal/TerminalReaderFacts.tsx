@@ -426,6 +426,7 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
       />}
       {statusOpen === "context" && CONTEXT_AGENTS[tab.cmd] && <TerminalReaderContext key={ptyId}
         tab={tab} ptyId={ptyId} agentLabel={agentLabel} visible={visible} request={statusRequest} card={contextCard}
+        contextLeft={contextLeft}
         canRefresh={!live.working && !live.question && !picking && !modeOpen}
         onClose={onStatusClose} onRefresh={() => onStatusRequest("context")}
       />}

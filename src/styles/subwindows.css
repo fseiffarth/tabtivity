@@ -5035,6 +5035,8 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
 .terminal-reader-status .terminal-reader-picker-head { flex-wrap: wrap; }
 .terminal-reader-status-model { display: flex; flex-direction: column; gap: 4px; }
 .terminal-reader-status-model > strong { font-family: var(--font-mono); overflow-wrap: anywhere; }
+/* The reset's `small` is 80%: of the card's 11px that is unreadable. */
+.terminal-reader-status small { font-size: inherit; }
 .terminal-reader-status-label,
 .terminal-reader-status-note,
 .terminal-reader-status-model > small { color: var(--text-muted); }
@@ -5066,6 +5068,8 @@ button.outbox-post-file { cursor: var(--cur-pointer, pointer); }
 /* Claude's /context, in the status card's box: one stacked bar of the window
    (free space is the track), its legend, the listings folded under it. */
 .terminal-reader-context { overflow-y: auto; }
+/* No card read yet: a line or two, not the full card's empty box. */
+.terminal-reader-picker.terminal-reader-context.empty { height: auto; }
 .terminal-reader-context-total { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
 .terminal-reader-context-total > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .terminal-reader-context-total strong { font-size: var(--text-lg); font-variant-numeric: tabular-nums; }
