@@ -1,6 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { diffFilePath, parseUnifiedDiff, unquotePath, wholeFileHunk } from "../../lib/viewers/diff";
 
+// A quadratic parse of these 200k-character lines takes minutes, so a generous
+// wall-clock cap still tells linear from quadratic on a slow CI runner.
+const LINEAR_MS = 10_000;
+
 describe("parseUnifiedDiff", () => {
   it("parses a two-file git diff with adds/dels/context", () => {
     const diff = [
@@ -374,14 +378,14 @@ describe("parseUnifiedDiff · git extended headers", () => {
     const hostile = `Binary files ${" and ".repeat(200_000)}`;
     const started = performance.now();
     parseUnifiedDiff(`diff --git a/x b/x\n${hostile}\n${hostile} differ\n`);
-    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(performance.now() - started).toBeLessThan(LINEAR_MS);
   });
 
   it("unquotes a long quoted path of backslashes in linear time", () => {
     const started = performance.now();
     expect(unquotePath(`"${"\\\\".repeat(200_000)}"`)).toBe("\\".repeat(200_000));
     expect(unquotePath('"a\\303\\251\\0619"')).toBe("aé19");
-    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(performance.now() - started).toBeLessThan(LINEAR_MS);
   });
 });
 
