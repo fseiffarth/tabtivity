@@ -6618,6 +6618,174 @@ async fn undo_clear_headless(state: &HostState, phone: &Phone, tab_id: &str) -> 
     }
 }
 
+/// `?offset=` — where the page of earlier chats starts (the `next` of the
+/// page before). Anything else is refused.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct ChatsQuery {
+    offset: Option<usize>,
+}
+
+/// The most chats one page carries to the phone (`agent_chats::MAX_PAGE`).
+const MAX_PHONE_CHATS: usize = 60;
+/// The longest row text (a chat's first or last prompt) that crosses; the
+/// desktop already cuts them to a menu row.
+const MAX_CHAT_ROW_CHARS: usize = 400;
+/// The longest `/resume <words>` the window is asked to resolve.
+const MAX_RESUME_QUERY_CHARS: usize = 200;
+
+/// An opaque chat id as `mobile_opaque_id` mints one (`discovery::key_id`:
+/// 20 bytes, base64url, unpadded). A row whose id is anything else — a raw
+/// session id a window bug let through — never reaches the phone, and a
+/// phone's id of any other shape is not forwarded.
+fn is_chat_token(id: &str) -> bool {
+    id.len() == 27 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// One row text as it crosses: control characters gone, cut to the cap.
+fn chat_row_text(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).take(MAX_CHAT_ROW_CHARS).collect()
+}
+
+/// A page of chats as the phone gets it: opaque-shaped ids only, rows cut.
+fn phone_chats(chats: Vec<super::protocol::MobileChat>) -> Vec<super::protocol::MobileChat> {
+    chats
+        .into_iter()
+        .filter(|chat| is_chat_token(&chat.id))
+        .take(MAX_PHONE_CHATS)
+        .map(|chat| super::protocol::MobileChat {
+            title: chat_row_text(&chat.title),
+            last: chat.last.as_deref().map(chat_row_text).filter(|last| !last.is_empty()),
+            started: chat.started.filter(|at| at.len() <= 40 && !at.chars().any(char::is_control)),
+            ..chat
+        })
+        .collect()
+}
+
+/// The phone's answer to a resume request the desktop refused, or that no
+/// window was there to answer: listing and resuming are the window's (the
+/// pane's folder, the CLI's relaunch), so with none open there is nothing to
+/// do.
+fn chats_desktop_error(response: Result<DesktopResponse, String>) -> (StatusCode, Json<serde_json::Value>) {
+    match response {
+        Ok(DesktopResponse::Error { code, .. }) => api_error(
+            match code.as_str() {
+                "desktop_unavailable" | "tab_not_ready" => StatusCode::SERVICE_UNAVAILABLE,
+                "tab_not_found" | "chat_not_found" => StatusCode::NOT_FOUND,
+                "tab_busy" | "chat_ambiguous" | "chat_current" | "chats_unsupported" | "remote_tab" => StatusCode::CONFLICT,
+                _ => StatusCode::BAD_REQUEST,
+            },
+            &code,
+        ),
+        _ => api_error(StatusCode::SERVICE_UNAVAILABLE, "desktop_unavailable"),
+    }
+}
+
+/// `GET /api/v1/tabs/{id}/chats?offset=` — the phone's resume sheet: a page
+/// of the earlier conversations the tab's CLI keeps for its folder, newest
+/// first (`DesktopRequest::TabChats`, the Reader's Resume menu's list), each
+/// under an opaque id with its first and last prompt and when. No path or
+/// session id crosses. With no window: `503 desktop_unavailable`.
+async fn tab_chats(
+    State(state): State<HostState>,
+    headers: HeaderMap,
+    Path(tab_id): Path<String>,
+    Query(query): Query<ChatsQuery>,
+) -> impl IntoResponse {
+    let phone = match authenticate(&headers, &state) {
+        Ok(phone) => phone,
+        Err(error) => return error,
+    };
+    let (project_id, tmux_session) = match agent_tab_target(&state, &phone, &tab_id) {
+        Ok(target) => target,
+        Err(error) => return error,
+    };
+    let desktop_socket = state.config.control_dir.join("desktop-control.sock");
+    let response = admin::desktop_call(
+        &desktop_socket,
+        &DesktopRequest::TabChats {
+            request_id: new_request_id(),
+            project_id,
+            tmux_session,
+            offset: query.offset,
+        },
+    )
+    .await;
+    match response {
+        Ok(DesktopResponse::TabChats { supported, chats, next }) => (
+            StatusCode::OK,
+            Json(json!({ "supported": supported, "chats": phone_chats(chats), "next": next })),
+        ),
+        other => chats_desktop_error(other),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResumeChatBody {
+    #[serde(default)]
+    chat: Option<String>,
+    #[serde(default)]
+    query: Option<String>,
+}
+
+/// `POST /api/v1/tabs/{id}/resume-chat` with `{ "chat": "<id>" }` (an id
+/// `chats` listed) or `{ "query": "<words>" }` (a `/resume <words>` typed on
+/// the phone) — take the tab onto that earlier chat as the Reader's Resume
+/// does (`DesktopRequest::ResumeChat`): Claude gets the resume typed, the
+/// others are relaunched onto it. Answers `{ "resumed": true }`; `409
+/// tab_busy` while the agent works or asks, `409 chat_ambiguous` when the
+/// words name several chats, `404 chat_not_found` when none.
+async fn resume_tab_chat(
+    State(state): State<HostState>,
+    headers: HeaderMap,
+    Path(tab_id): Path<String>,
+    body: Bytes,
+) -> impl IntoResponse {
+    let phone = match mutation_guard(&headers, &state) {
+        Ok(phone) => phone,
+        Err(error) => return error,
+    };
+    // A resume types into, or relaunches, the agent's CLI.
+    if let Err(error) = ai_off_guard(&state) {
+        return error;
+    }
+    let Ok(ResumeChatBody { chat, query }) = request_body::parse_json::<ResumeChatBody>(&body) else {
+        return api_error(StatusCode::BAD_REQUEST, "invalid_request");
+    };
+    let query = query.map(|words| words.trim().to_string());
+    let shaped = match (&chat, &query) {
+        (Some(chat), None) => is_chat_token(chat),
+        (None, Some(words)) => {
+            !words.is_empty() && words.chars().count() <= MAX_RESUME_QUERY_CHARS && !words.chars().any(char::is_control)
+        }
+        _ => false,
+    };
+    if !shaped {
+        return api_error(StatusCode::BAD_REQUEST, "invalid_request");
+    }
+    let (project_id, tmux_session) = match agent_tab_target(&state, &phone, &tab_id) {
+        Ok(target) => target,
+        Err(error) => return error,
+    };
+    let desktop_socket = state.config.control_dir.join("desktop-control.sock");
+    let response = admin::desktop_call(
+        &desktop_socket,
+        &DesktopRequest::ResumeChat {
+            request_id: new_request_id(),
+            project_id,
+            tmux_session,
+            chat,
+            query,
+        },
+    )
+    .await;
+    match response {
+        Ok(DesktopResponse::Seen) => (StatusCode::OK, Json(json!({ "resumed": true }))),
+        other => chats_desktop_error(other),
+    }
+}
+
 /// The phone's answer to a worktree request the desktop refused, or that no
 /// window was there to answer: the move is the window's (it stops and
 /// respawns the tab's pane), so with none open there is nothing to do.
@@ -9667,6 +9835,8 @@ fn router(state: HostState) -> Router {
         .route("/api/v1/tabs/{tab_id}/held", post(hold_prompt))
         .route("/api/v1/tabs/{tab_id}/held/{held_id}", put(edit_held_prompt))
         .route("/api/v1/tabs/{tab_id}/undo-clear", post(undo_clear))
+        .route("/api/v1/tabs/{tab_id}/chats", get(tab_chats))
+        .route("/api/v1/tabs/{tab_id}/resume-chat", post(resume_tab_chat))
         .route("/api/v1/tabs/{tab_id}/worktrees", get(tab_worktrees))
         .route("/api/v1/tabs/{tab_id}/worktree", post(move_tab_worktree))
         .route("/api/v1/tabs/{tab_id}/locations", get(tab_locations))

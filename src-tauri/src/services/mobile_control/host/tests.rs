@@ -1242,6 +1242,119 @@ async fn the_window_route_drops_a_waiting_question_unless_the_turn_says_decision
     desktop.abort();
 }
 
+/// The resume sheet's routes: `chats` asks the window for a page and hands
+/// the phone opaque-shaped ids only (a raw session id a window let through
+/// is dropped, rows are cut and lose control characters); `resume-chat`
+/// forwards one listed id or a `/resume`'s words — never both, never an id of
+/// another shape — and maps the window's refusals. With no window both
+/// answer `503 desktop_unavailable` and nothing is typed.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_resume_routes_carry_opaque_ids_and_words_only() {
+    let host = Fixture::with_project();
+    let (cookie, _) = host.pair_device(&signing_key(58)).await;
+    let (_, tab_id) = project_and_tab(&host, &cookie).await;
+    let token = "Ab_-".repeat(6) + "xyz";
+    assert_eq!(token.len(), 27);
+
+    // No window yet.
+    let (status, _, body) = host.send(get_as(&format!("/api/v1/tabs/{tab_id}/chats"), &cookie)).await;
+    assert_eq!((status, json(&body)["error"].as_str()), (StatusCode::SERVICE_UNAVAILABLE, Some("desktop_unavailable")), "{body}");
+    let (status, _, body) = host
+        .send(request_as("POST", &format!("/api/v1/tabs/{tab_id}/resume-chat"), &cookie, Some(json!({ "chat": token }))))
+        .await;
+    assert_eq!((status, json(&body)["error"].as_str()), (StatusCode::SERVICE_UNAVAILABLE, Some("desktop_unavailable")), "{body}");
+    assert!(host.runner.delivered.lock().unwrap().is_empty(), "nothing typed with no window");
+
+    let socket = host.state.config.control_dir.join("desktop-control.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).expect("bind");
+    let (seen_tx, mut seen) = tokio::sync::mpsc::unbounded_channel::<DesktopRequest>();
+    let answer_token = token.clone();
+    let desktop = tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let Ok(request) = admin::read_frame::<DesktopRequest>(&mut stream).await else { continue };
+            let answer = match &request {
+                DesktopRequest::TabChats { .. } => DesktopResponse::TabChats {
+                    supported: true,
+                    chats: vec![
+                        crate::services::mobile_control::protocol::MobileChat {
+                            id: answer_token.clone(),
+                            title: format!("fix\u{1b}[31m the tests{}", "x".repeat(500)),
+                            last: Some("and the lint".into()),
+                            started: Some("2026-12-01T09:00:00Z".into()),
+                            updated: 5,
+                            current: false,
+                        },
+                        crate::services::mobile_control::protocol::MobileChat {
+                            id: "0f4c2d9e-9d0f-4b6e-a1c2-123456789abc".into(),
+                            title: "a raw id".into(),
+                            last: None,
+                            started: None,
+                            updated: 4,
+                            current: false,
+                        },
+                    ],
+                    next: Some(30),
+                },
+                DesktopRequest::ResumeChat { query: Some(words), .. } if words == "docs" => {
+                    DesktopResponse::Error { code: "chat_ambiguous".into(), message: "several".into() }
+                }
+                DesktopRequest::ResumeChat { .. } => DesktopResponse::Seen,
+                _ => DesktopResponse::Error { code: "unexpected".into(), message: String::new() },
+            };
+            let _ = seen_tx.send(request);
+            admin::write_frame(&mut stream, &answer).await.expect("answer");
+        }
+    });
+
+    let (status, _, body) = host.send(get_as(&format!("/api/v1/tabs/{tab_id}/chats?offset=30"), &cookie)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let page = json(&body);
+    assert_eq!(page["supported"], true);
+    assert_eq!(page["next"], 30);
+    let chats = page["chats"].as_array().expect("chats");
+    assert_eq!(chats.len(), 1, "the raw id never crosses: {body}");
+    assert_eq!(chats[0]["id"], token.as_str());
+    let title = chats[0]["title"].as_str().expect("title");
+    assert!(title.starts_with("fix[31m the tests") && title.chars().count() == 400, "{title}");
+    assert!(!body.contains("0f4c2d9e"), "{body}");
+    match seen.recv().await.expect("a desktop ask") {
+        DesktopRequest::TabChats { offset, .. } => assert_eq!(offset, Some(30)),
+        other => panic!("asked {other:?}"),
+    }
+    let (status, _, body) = host.send(get_as(&format!("/api/v1/tabs/{tab_id}/chats?path=/etc"), &cookie)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "an unknown parameter is refused: {body}");
+
+    let resume = |body: Value| request_as("POST", &format!("/api/v1/tabs/{tab_id}/resume-chat"), &cookie, Some(body));
+    let (status, _, body) = host.send(resume(json!({ "chat": token }))).await;
+    assert_eq!((status, json(&body)), (StatusCode::OK, json!({ "resumed": true })), "{body}");
+    match seen.recv().await.expect("a desktop ask") {
+        DesktopRequest::ResumeChat { chat, query, .. } => assert_eq!((chat.as_deref(), query), (Some(token.as_str()), None)),
+        other => panic!("asked {other:?}"),
+    }
+    let (status, _, body) = host.send(resume(json!({ "query": "  docs " }))).await;
+    assert_eq!((status, json(&body)["error"].as_str()), (StatusCode::CONFLICT, Some("chat_ambiguous")), "{body}");
+    match seen.recv().await.expect("a desktop ask") {
+        DesktopRequest::ResumeChat { chat, query, .. } => assert_eq!((chat, query.as_deref()), (None, Some("docs"))),
+        other => panic!("asked {other:?}"),
+    }
+    for bad in [
+        json!({ "chat": "0f4c2d9e-9d0f-4b6e-a1c2-123456789abc" }),
+        json!({ "chat": token, "query": "x" }),
+        json!({}),
+        json!({ "query": "   " }),
+        json!({ "query": "a\nb" }),
+        json!({ "query": "x".repeat(201) }),
+        json!({ "chat": token, "session_id": "s" }),
+    ] {
+        let (status, _, body) = host.send(resume(bad.clone())).await;
+        assert_eq!((status, json(&body)["error"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_request")), "{bad} -> {body}");
+    }
+    assert!(seen.try_recv().is_err(), "no refused body reached the window");
+    desktop.abort();
+}
+
 /// The next-prompt route reads the turn through the window as `/transcript`
 /// does and answers `text`, `status` and the crediting `model` only — no turn
 /// key, id or path. A turn that has not ended is `skipped` before any model

@@ -381,6 +381,54 @@ fn worktree_moves_name_the_tab_pair_and_an_opaque_worktree_only() {
 }
 
 #[test]
+fn chat_resumes_name_the_tab_pair_and_an_opaque_chat_or_words_only() {
+    let list = DesktopRequest::TabChats {
+        request_id: "request-chats".into(),
+        project_id: "raw-project".into(),
+        tmux_session: "raw-tmux".into(),
+        offset: Some(30),
+    };
+    assert_eq!(list.request_id(), "request-chats");
+    assert!(!list.is_mutation());
+    assert!(list.desktop_timeout() < list.response_timeout());
+    let json = serde_json::to_value(&list).expect("serialize list");
+    assert_eq!(json["type"], "tab_chats");
+    assert_eq!(json["offset"], 30);
+    let mut hostile = json.clone();
+    hostile["tab_dir"] = "/must/not/cross".into();
+    assert!(serde_json::from_value::<DesktopRequest>(hostile).is_err());
+
+    let resume = DesktopRequest::ResumeChat {
+        request_id: "request-resume".into(),
+        project_id: "raw-project".into(),
+        tmux_session: "raw-tmux".into(),
+        chat: Some("c".repeat(27)),
+        query: None,
+    };
+    assert_eq!(resume.request_id(), "request-resume");
+    assert!(resume.is_mutation());
+    assert!(resume.desktop_timeout() < resume.response_timeout());
+    let json = serde_json::to_value(&resume).expect("serialize resume");
+    assert_eq!(json["type"], "resume_chat");
+    assert!(json.get("query").is_none(), "{json}");
+    let mut hostile = json.clone();
+    hostile["session_id"] = "must-not-cross".into();
+    assert!(serde_json::from_value::<DesktopRequest>(hostile).is_err());
+
+    let listed: DesktopResponse = serde_json::from_value(serde_json::json!({
+        "status": "tab_chats",
+        "supported": true,
+        "chats": [{ "id": "c".repeat(27), "title": "fix the tests", "last": "and the lint", "updated": 5, "current": true }],
+        "next": 30,
+    }))
+    .expect("parse list answer");
+    assert!(matches!(listed, DesktopResponse::TabChats { supported: true, ref chats, next: Some(30) } if chats.len() == 1 && chats[0].current));
+    // An older desktop's bare answer still parses.
+    let bare: DesktopResponse = serde_json::from_value(serde_json::json!({ "status": "tab_chats" })).expect("parse bare");
+    assert!(matches!(bare, DesktopResponse::TabChats { supported: false, ref chats, next: None } if chats.is_empty()));
+}
+
+#[test]
 fn held_prompts_carry_the_tab_pair_the_words_and_nothing_else() {
     let request = DesktopRequest::EditHeldPrompt {
         request_id: "request-held".into(),

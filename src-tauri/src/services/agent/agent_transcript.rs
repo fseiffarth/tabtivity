@@ -972,9 +972,33 @@ pub fn watch_targets(
         return Vec::new();
     }
     match conversation_file(cmd, project_id, launch_id, subagent) {
-        Some(file) => conversation_targets(cmd, &file, subagent.is_some()),
+        Some(file) => {
+            let mut targets = conversation_targets(cmd, &file, subagent.is_some());
+            if subagent.is_none() {
+                let mut dirs = vec![crate::services::agent_session::live_sessions_dir()];
+                dirs.extend(project_id.map(crate::services::agent_session::project_live_sessions_dir));
+                targets.extend(record_targets(&dirs, launch_id));
+            }
+            targets
+        }
         None => Vec::new(),
     }
+}
+
+/// The tab's live-session record in each of `dirs` that exists (the shared
+/// root, the project's slice): a resume — in the CLI's own picker, or the
+/// Resume menu's typed `/resume <id>` — moves the record onto another
+/// conversation's file without writing the one watched, so the move itself is
+/// what tells the Reader to read the tab's chat again.
+fn record_targets(dirs: &[PathBuf], uid: &str) -> Vec<crate::services::transcript_watch::Target> {
+    use crate::services::transcript_watch::{Rule, Target};
+    if !crate::services::agent_session::is_uuid_shaped(uid) {
+        return Vec::new();
+    }
+    dirs.iter()
+        .filter(|dir| dir.is_dir())
+        .map(|dir| Target { dir: dir.clone(), rule: Rule::Exact(uid.into()) })
+        .collect()
 }
 
 /// [`watch_targets`] for the tab launched as `cmd` working in `tab_dir`: the

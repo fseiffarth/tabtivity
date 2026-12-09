@@ -933,6 +933,39 @@ export function undoClear(tabId: string): Promise<{ undone: boolean }> {
   return api(`/api/v1/tabs/${encodeURIComponent(tabId)}/undo-clear`, { method: "POST" });
 }
 
+/** One earlier conversation of an agent tab's folder, for the resume sheet:
+ * an opaque id, its first prompt (`title`), its last when that is another,
+ * when it started (ISO) and was last written (epoch ms), and whether it is
+ * the chat the tab is in. No session id or path crosses. */
+export interface EarlierChat { id: string; title: string; last?: string; started?: string; updated: number; current: boolean }
+export interface EarlierChats { supported: boolean; chats: EarlierChat[]; next?: number }
+
+/** `GET /api/v1/tabs/{id}/chats?offset=` — a page of the folder's earlier
+ * chats, newest first, as the desktop Reader's Resume menu lists them.
+ * `next` is where the following page starts. `409 remote_tab` /
+ * `chats_unsupported` for a tab the desktop resumes none in, `503
+ * desktop_unavailable` with no window. */
+export async function getTabChats(tabId: string, offset = 0, signal?: AbortSignal): Promise<EarlierChats> {
+  const body = await api<Partial<EarlierChats>>(`/api/v1/tabs/${encodeURIComponent(tabId)}/chats${offset > 0 ? `?offset=${offset}` : ""}`, signal ? { signal } : undefined, CHATS_TIMEOUT);
+  const chats = Array.isArray(body.chats) ? body.chats.filter((chat): chat is EarlierChat =>
+    !!chat && typeof chat.id === "string" && typeof chat.title === "string") : [];
+  return { supported: body.supported === true, chats, ...(typeof body.next === "number" ? { next: body.next } : {}) };
+}
+
+/** Past the sidecar's 15 s wait on a page of chats. */
+const CHATS_TIMEOUT = 20_000;
+/** Past the sidecar's 25 s wait on a resume (a relaunch waits out the CLI). */
+const RESUME_CHAT_TIMEOUT = 30_000;
+
+/** `POST /api/v1/tabs/{id}/resume-chat` — take the tab onto an earlier chat,
+ * named by the id `getTabChats` listed or by the words of a `/resume <words>`
+ * (`{ query }`), as the desktop Reader's Resume does. `409 tab_busy` while
+ * the agent works, `409 chat_ambiguous` when the words name several chats,
+ * `409 chat_current` for the chat it is in, `404 chat_not_found`. */
+export function resumeTabChat(tabId: string, pick: { chat: string } | { query: string }): Promise<{ resumed: boolean }> {
+  return api(`/api/v1/tabs/${encodeURIComponent(tabId)}/resume-chat`, { method: "POST", body: JSON.stringify(pick) }, RESUME_CHAT_TIMEOUT);
+}
+
 /** `POST /api/v1/tabs/{id}/sign-in-callback` — the address the phone's
  * browser ended on after an agent's sign-in redirected it to `localhost`,
  * for the desktop to deliver to the CLI waiting there. The sidecar does it

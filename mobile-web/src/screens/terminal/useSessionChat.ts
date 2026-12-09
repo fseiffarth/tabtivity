@@ -47,6 +47,11 @@ const TRANSCRIPT_SETTLE = 1_200;
  * the CLI once (`services::agent_usage`), so this stays well above that. */
 const LIMITS_POLL = 120_000;
 
+/** How long after a resume a read still answering the chat the tab left is
+ * not shown: Claude's record moves to the resumed chat only once its hook
+ * ran, and a relaunched CLI takes a moment to come up. */
+const STALE_HOLD_MS = 12_000;
+
 /** Whether two reads of the stored session carry the same turns, so an
  * unchanged answer does not repaint the view. */
 function sameTranscript(a: SessionTranscript, b: SessionTranscript): boolean {
@@ -132,6 +137,14 @@ export function useSessionTranscript({
   /** The session poll below, so the settle read can ask it to read now. */
   const transcriptPoll = useRef<VisiblePoll>();
   useEffect(() => { transcriptVersion.current = transcript?.version; }, [transcript]);
+  /** The chat the tab just left (a resume, `useResumeSheet`): reads that
+   * still answer its version are not shown until STALE_HOLD_MS has passed. */
+  const staleHold = useRef<{ version: string; until: number } | null>(null);
+  useEffect(() => { staleHold.current = null; }, [tab.id]);
+  const holdStaleTranscript = useCallback(() => {
+    const version = transcriptVersion.current;
+    staleHold.current = version ? { version, until: Date.now() + STALE_HOLD_MS } : null;
+  }, []);
   /** What this chat changed and has not committed: the Commit chip's count
    * and its sheet's list, read again each time the sheet opens. */
   const [commitRefresh, setCommitRefresh] = useState(0);
@@ -151,6 +164,9 @@ export function useSessionTranscript({
         if (!next || typeof next !== "object") return;
         setTranscriptCurrent(true);
         if (next.unchanged) return;
+        const held = staleHold.current;
+        if (held && Date.now() < held.until && next.version === held.version) return;
+        staleHold.current = null;
         // A forced full read (after an Undo) answers the same session: keep
         // what is shown, but ask by its version again from here on.
         transcriptVersion.current = next.version;
@@ -170,7 +186,7 @@ export function useSessionTranscript({
     const timer = window.setTimeout(() => transcriptPoll.current?.now(), TRANSCRIPT_SETTLE);
     return () => window.clearTimeout(timer);
   }, [screenTick, sessionFocus, tab.id, transcriptLimit]);
-  return { setComposerTyping, typingStopped, chatUnavailable, sessionFocus, transcriptCurrent, transcriptVersion, setCommitRefresh, uncommitted, uncommittedCount };
+  return { setComposerTyping, typingStopped, chatUnavailable, sessionFocus, transcriptCurrent, transcriptVersion, holdStaleTranscript, setCommitRefresh, uncommitted, uncommittedCount };
 }
 
 /** The session chat's entries, with the prompts sent from here held in place,

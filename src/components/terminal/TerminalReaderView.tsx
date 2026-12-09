@@ -76,8 +76,9 @@ import { setLinkDragData } from "../../lib/terminal/linkDrag";
 import { inboxLeaves } from "../../../mobile-web/src/terminal/inboxRefs";
 import { stopKey, stopWouldRewind } from "../../../mobile-web/src/terminal/agentBusy";
 import { useEditorJumpStore } from "../../stores/viewers/editorJump";
-import { chatWhen, resumeChatWithToast } from "./TerminalReaderChats";
-import { chatPosition, stepChat, useReaderChatsStore } from "../../lib/agents/agentChats";
+import { chatWhen, RESUME_ERROR, resumeChatWithToast } from "./TerminalReaderChats";
+import { chatPosition, chatsOffered, findResumeTarget, RESUME_REREAD_MS, resumeAgentChat, stepChat, useReaderChatsStore, withResumeRow } from "../../lib/agents/agentChats";
+import { resumeCommandOf } from "../../../shared/resumeCommand";
 import { UntestedTag } from "../common/UntestedTag";
 import { SuggestionSourceChip } from "./SuggestionSourceChip";
 import { PromptGhost } from "./PromptGhost";
@@ -99,7 +100,7 @@ import { stopOpenCodeSubagents, type OpenCodeSubagentTarget } from "../../../mob
 import { finishStop, pullQueuedPrompts, queueFamily, queuedHintShown, sendQueuedNow, steerCodexQueue, stopBoxWords, takeBackStopped, takenPrompts, takesBackStopped, type QueuePullDriver } from "../../../mobile-web/src/terminal/queuePull";
 import { completedSlashCommand, draftPrefix, draftPrefixes, forgetSlashCommand, leadDraft, readSlashCommands, rememberSlashCommand, slashSuggestions, toggleDraftPrefix, type SlashSuggestion } from "../../../mobile-web/src/slashCommands";
 import { COMMIT_PROMPTS, type CommitChoice } from "../../../mobile-web/src/terminal/commitPrompts";
-import { ReaderSlashMenu, slashMenuKey } from "./ReaderSlashMenu";
+import { ReaderSlashMenu, slashMenuKey, type SlashRowFlag } from "./ReaderSlashMenu";
 import { ReaderComposerChips } from "./ReaderComposerChips";
 import { useLiveDictation } from "./useLiveDictation";
 import { useReaderVoice } from "./ReaderVoice";
@@ -884,6 +885,9 @@ function withoutTakenBack(entries: TranscriptEntry[], text: string | null): Tran
   return [...entries.slice(0, at), ...entries.slice(at + 1)];
 }
 
+/** The `/` menu's `/resume` row is the Resume menu's (`resumeFromComposer`). */
+const RESUME_ROW_FLAGS: readonly SlashRowFlag[] = [{ line: "/resume", untested: "terminal.reader.slashResume" }];
+
 function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, subagent, history, queued, focused, visible, docked, beside = false, resting, onBusy, steering, questionOpen, inputBlocked, suggestion, suggestionLocal = false, suggestionModel = "", onDraftEmpty, chipSlot, actionSlot, voiceLoop, onEscape, onStatus, onPulled, pullRef, takeBackRef }: {
   scope: string;
   tabKey: string;
@@ -1024,11 +1028,16 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
   useEffect(() => setUsedSlash(readSlashCommands(cli)), [cli]);
   const [slashAt, setSlashAt] = useState<number | null>(null);
   const [slashClosed, setSlashClosed] = useState(false);
+  /** The tab's `/resume` is the Resume menu's (`shared/resumeCommand`): a
+   * Claude, Codex, OpenCode, Copilot, Antigravity, Muse or Cursor tab here. */
+  const resumeOffered = !assistantChat && chatsOffered(scope, tabRef.current ?? undefined);
+  const resumeRow = t("terminal.chats.slashRow");
   // Not over a recalled prompt: ↑/↓ there walk the history, not the menu.
-  const slashMenu = useMemo(
-    () => (slashClosed || historyAt.current !== null ? [] : slashSuggestions(draft, cli, usedSlash)),
-    [slashClosed, draft, cli, usedSlash],
-  );
+  const slashMenu = useMemo(() => {
+    if (slashClosed || historyAt.current !== null) return [];
+    const rows = slashSuggestions(draft, cli, usedSlash);
+    return resumeOffered ? withResumeRow(rows, draft, resumeRow) : rows;
+  }, [slashClosed, draft, cli, usedSlash, resumeOffered, resumeRow]);
   const editDraft = (next: string, typing = false) => {
     const before = dictation.settledDraft();
     draftRef.current = next;
@@ -1357,6 +1366,15 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
       return;
     }
     setWaitingOnQuestion(false);
+    // The CLI's resume command is the Resume menu's here: its own picker
+    // draws only on the terminal.
+    const resumeWords = !assistantChat && chatsOffered(scope, current)
+      ? resumeCommandOf(current.cmd, completedSlashCommand(text, cli, usedSlash) ?? text)
+      : null;
+    if (resumeWords !== null) {
+      await resumeFromComposer(current, resumeWords);
+      return;
+    }
     setSending(true);
     setSendError("");
     noteInputFrom(ptyId, "desktop");
@@ -1418,6 +1436,46 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
     const timer = setTimeout(() => void sendRef.current(), QUESTION_GONE_MS);
     return () => clearTimeout(timer);
   }, [holding, questionOpen]);
+
+  /** A `/resume` sent from the box (`shared/resumeCommand`): bare, the
+   * strip's Resume menu opens; with words, the one earlier chat they name is
+   * resumed as the menu resumes it, several open the menu filtered by them,
+   * none is said under the box. Nothing goes to the CLI. */
+  const resumeFromComposer = async (current: TabEntry, words: string) => {
+    const done = () => {
+      setDraft("");
+      undo.current.clear();
+      setSendError("");
+      historyAt.current = null;
+    };
+    const chats = useReaderChatsStore.getState();
+    if (!words) {
+      if (chats.openMenu(ptyId)) done();
+      else setSendError(t("terminal.chats.slashNoMenu"));
+      return;
+    }
+    setSending(true);
+    setSendError("");
+    try {
+      const target = await findResumeTarget(scope, current, cwd, words);
+      if (target.kind === "several") {
+        if (useReaderChatsStore.getState().openMenu(ptyId, words)) done();
+        else setSendError(t("terminal.chats.slashSeveral", { words }));
+      } else if (target.kind === "none") {
+        setSendError(t("terminal.chats.slashNoMatch", { words }));
+      } else if (target.chat.current) {
+        setSendError(t("terminal.chats.slashCurrent"));
+      } else if (useActivityStore.getState().busyByTab[ptyId]) {
+        setSendError(t("terminal.chats.resumeBusy"));
+      } else {
+        const result = await resumeAgentChat(scope, current, cwd, target.chat.id);
+        if (result === "resumed") done();
+        else setSendError(t(RESUME_ERROR[result]));
+      }
+    } finally {
+      setSending(false);
+    }
+  };
 
   /** `/clear` into the tab; false, with the reason said, when it did not go in. */
   const startNewConversation = async (current: TabEntry): Promise<boolean> => {
@@ -1661,7 +1719,7 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
       )}
     </FloatingBanners>
     <div className="terminal-reader-composer">
-      {slashMenu.length > 0 && <ReaderSlashMenu suggestions={slashMenu} at={slashAt} onPick={pickSlash} onForget={forgetSlash} />}
+      {slashMenu.length > 0 && <ReaderSlashMenu suggestions={slashMenu} at={slashAt} onPick={pickSlash} onForget={forgetSlash} flags={resumeOffered ? RESUME_ROW_FLAGS : undefined} />}
       {chipSlot ? createPortal(chips, chipSlot) : chips}
       {voice.strip}
       <div className={voice.button ? "terminal-reader-input with-mic" : "terminal-reader-input"}>
@@ -1891,6 +1949,8 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   /** The earlier chat shown instead of the session's, if one is. */
   const browsed = useReaderChatsStore((state) => state.byPty[ptyId]);
   const chatId = browsed?.chat.id;
+  /** How many resumes took the tab onto another chat (`lib/agents/agentChats`). */
+  const resumedSeq = useReaderChatsStore((state) => state.resumedByPty[ptyId] ?? 0);
   const regionRef = useRef<HTMLDivElement>(null);
 
   const [screenLive, setLive] = useState<ReaderLive>(NO_LIVE);
@@ -2518,7 +2578,8 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     if (el && pathLinkAt(event.relatedTarget) !== el) setPathHover(null);
   };
   // A new session (a restart, a `/clear` the hook followed) is a new chat,
-  // with subagents of its own — and so is an earlier chat opened, or left.
+  // with subagents of its own — and so is an earlier chat opened, or left,
+  // or resumed in the tab (`resumedByPty`).
   useEffect(() => {
     version.current = undefined;
     setTranscript(null);
@@ -2526,7 +2587,18 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     setSubagentListOpen(false);
     setLimit(READER_STEP);
     stuck.current = true;
-  }, [sessionId, chatId]);
+  }, [sessionId, chatId, resumedSeq]);
+  // A resume moves the record the read follows only once the CLI took it
+  // (Claude's hook after its typed `/resume`, a relaunch's spawn): read again
+  // a few times, as the watch is still on the old chat's file.
+  const seenResume = useRef(resumedSeq);
+  useEffect(() => {
+    // Not for a resume made before this Reader mounted: its first read is fresh.
+    if (resumedSeq === seenResume.current) return;
+    seenResume.current = resumedSeq;
+    const timers = RESUME_REREAD_MS.map((ms) => setTimeout(() => setReadTick((tick) => tick + 1), ms));
+    return () => timers.forEach(clearTimeout);
+  }, [resumedSeq]);
   // An earlier chat takes the keyboard for its bar (Esc goes back): the
   // composer is not there to hold it. Not over Diffs or Data: they hold it.
   useEffect(() => {
@@ -2566,7 +2638,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       cancelled = true;
       stop();
     };
-  }, [visible, scope, cwd, limit, sessionId, chatId, readTick, learnPaths, remoteHost]);
+  }, [visible, scope, cwd, limit, sessionId, chatId, resumedSeq, readTick, learnPaths, remoteHost]);
 
   // The open subagent's conversation, read as the session is: at once, then
   // on each change while shown — a subagent still at work keeps writing.

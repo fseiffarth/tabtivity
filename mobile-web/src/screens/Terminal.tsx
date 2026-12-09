@@ -155,6 +155,9 @@ import { type DictationSession } from "../voiceSession";
 import { usePenWriting } from "../penWriting";
 import { speechOutputSupported, stopSpeaking, unlockSpeech } from "../speechOutput";
 import { useComposerUploads, useComposerSend, useComposerTools } from "./terminal/useComposer";
+import { useResumeSheet } from "./terminal/useResumeSheet";
+import { ResumeSheet } from "./ResumeSheet";
+import { resumeAgentOf } from "../terminal/resumeChats";
 import { useTerminalViewport, useTerminalSocket } from "./terminal/useTerminalSocket";
 import { useReadableFollow, useEarlierOutput } from "./terminal/useReadableView";
 import {
@@ -1577,7 +1580,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   useReadableFollow({ readableHost, refreshReadable, altScreen, view, atBottomRef, transcript });
   const {
     setComposerTyping, typingStopped, chatUnavailable, sessionFocus, transcriptCurrent,
-    transcriptVersion, setCommitRefresh, uncommitted, uncommittedCount,
+    transcriptVersion, holdStaleTranscript, setCommitRefresh, uncommitted, uncommittedCount,
   } = useSessionTranscript({
     tab, bare, composerInput, view, setView, setTranscript, transcript, pending,
     setTranscriptReload, transcriptReload, transcriptLimit, screenTick,
@@ -1641,6 +1644,15 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const { visibleChunks, hiddenLines, showEarlier } = useEarlierOutput({
     readableHost, earlier, revealed, setRevealed, revealAnchor,
   });
+  /** The tab's `/resume` opens the resume sheet: a CLI the desktop resumes
+   * chats of, on a tab running there (not a host's, a local model's, a
+   * cloud session or a Tabby chat — theirs go to the CLI as before). */
+  const resumeOffered = tab.kind === "agent" && !bare && !tab.cloud && !tab.local_model && !tab.on_host
+    && resumeAgentOf(tab.agent_label ?? tab.label) !== undefined;
+  const { resumeAsk, openResumeSheet, closeResumeSheet, chatResumed } = useResumeSheet({
+    tab, setTranscript, setTranscriptLimit, setTranscriptReload, transcriptVersion, holdStaleTranscript,
+    setPending, setClearedAt, setUndoable, setUndoNote, commandSentAt,
+  });
   const {
     type, press, clearPending, deliver, sayPrompt, sendAgentText, forgetDictation, endDictation, subagentTarget, submitDraft,
     submitDraftRef, submitSpokenRef, sendHold, sendHoldHandlers, sendMarkup, refreshOutboxFile, sendQueuedNow,
@@ -1661,6 +1673,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       const prompt = pendingPrompt(++pendingId.current, text, subTranscript?.entries ?? []);
       setSubagentPending((current) => [...current, { ...prompt, tabId: tab.id, token }].slice(-MAX_PENDING));
     },
+    resumeOffered, openResumeSheet,
   });
   /** The secret field's Send: the words and Enter, typed as keys, and gone
    * from the phone once they left it. Nothing else of a send happens. */
@@ -1673,7 +1686,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     togglePrefix, forgetSlash, clearDraft,
   } = useComposerTools({
     tab, t, composerInput, connected, draft, setDraft, savedDraft, slashCliKey, usedSlash,
-    setUsedSlash, setCommitSheet, uploads, forgetDictation, submitDraft,
+    setUsedSlash, setCommitSheet, uploads, forgetDictation, submitDraft, resumeOffered,
   });
   /** The tab's own name for its agent, which is what every family rule is
    * scoped by: the mode tables, the prompt echo Kimi Code draws, and the whole
@@ -3638,6 +3651,16 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       busy={worktreeMoving !== ""}
       onPick={chooseWorktree}
       onClose={() => { if (!worktreeMoving) setWorktreeSheet(false); }}
+    />}
+    {resumeAsk && <ResumeSheet
+      tab={tab}
+      agentLabel={agentLabel}
+      query={resumeAsk.query}
+      line={resumeAsk.line}
+      busy={agentAtWork || tab.agent_status === "question"}
+      onResumed={chatResumed}
+      onSendToCli={(line) => sendAgentText(line)}
+      onClose={closeResumeSheet}
     />}
     {locationSheet && <OptionSheet
       title={t("mobile.location.title")}

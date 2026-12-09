@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useT } from "../../lib/i18n";
 import { UntestedTag } from "../common/UntestedTag";
+import type { UntestedId } from "../../lib/untested";
 import type { SlashSuggestion } from "../../../mobile-web/src/slashCommands";
 import { CloseIcon } from "../common/icons/Icon";
 
@@ -34,11 +35,19 @@ export function slashMenuKey(
  * stray click never runs `/clear` on a session. `at` is the row ↑/↓ moved to,
  * or null before they were pressed.
  */
-export function ReaderSlashMenu({ suggestions, at, onPick, onForget }: {
+/** A `/` menu row marked by its line (`ReaderSlashMenu`'s `flags`). */
+export interface SlashRowFlag {
+  line: string;
+  untested?: UntestedId;
+}
+
+export function ReaderSlashMenu({ suggestions, at, onPick, onForget, flags }: {
   suggestions: readonly SlashSuggestion[];
   at: number | null;
   onPick: (suggestion: SlashSuggestion) => void;
   onForget: (line: string) => void;
+  /** Rows whose own new behaviour carries an `UntestedTag`, by line. */
+  flags?: readonly SlashRowFlag[];
 }) {
   const t = useT();
   const listRef = useRef<HTMLDivElement>(null);
@@ -64,6 +73,7 @@ export function ReaderSlashMenu({ suggestions, at, onPick, onForget }: {
           {/* The composer keeps the focus: a click must not blur the field it fills. */}
           <button type="button" className="terminal-reader-slash-pick" onMouseDown={(event) => event.preventDefault()} onClick={() => onPick(suggestion)}>
             <strong>{suggestion.line}</strong>
+            <RowFlag id={flags?.find((flag) => flag.line === suggestion.line)?.untested} />
             {suggestion.used
               ? <small>{t("mobile.slash.recent")}{suggestion.description ? ` · ${suggestion.description}` : ""}</small>
               : suggestion.description && <small>{suggestion.description}</small>}
@@ -84,4 +94,8 @@ export function ReaderSlashMenu({ suggestions, at, onPick, onForget }: {
       ))}
     </div>
   );
+}
+
+function RowFlag({ id }: { id: UntestedId | undefined }) {
+  return id ? <UntestedTag id={id} /> : null;
 }

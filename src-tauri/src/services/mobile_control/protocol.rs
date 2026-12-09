@@ -341,6 +341,29 @@ pub struct MobileWorktree {
     pub main: bool,
 }
 
+/// One earlier conversation of an agent tab's folder, for the phone's resume
+/// sheet (`agent_chats::StoredChat`). `id` is opaque (`mobile_opaque_id`,
+/// domain `chat`, over the tab's launch id and the CLI's own id): the session
+/// id stays on the desktop.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MobileChat {
+    pub id: String,
+    /// Its first prompt, one row.
+    pub title: String,
+    /// Its last prompt, when that is another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last: Option<String>,
+    /// When its first prompt went (ISO), when recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<String>,
+    /// When it was last written (epoch ms).
+    #[serde(default)]
+    pub updated: u64,
+    /// The conversation the tab is in now.
+    #[serde(default)]
+    pub current: bool,
+}
+
 /// One cloud launch an agent offers on the phone's ＋ (`agent_id` is the
 /// catalog's opaque agent id). `task` → the phone asks for the task first.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1503,6 +1526,32 @@ pub enum DesktopRequest {
         tmux_session: String,
         worktree: String,
     },
+    /// A page of the earlier conversations this agent tab's CLI keeps for its
+    /// folder — the phone's resume sheet, as the desktop Reader's Resume menu
+    /// lists them (`agent_tab_chats`), from the `offset`-th stored session on.
+    /// Answered with `TabChats`, each chat under an opaque id.
+    TabChats {
+        request_id: String,
+        project_id: String,
+        tmux_session: String,
+        #[serde(default)]
+        offset: Option<usize>,
+    },
+    /// Take this agent tab onto an earlier chat of its folder, as the Reader's
+    /// Resume does (`agent_tab_resume_chat`): `chat` is an opaque id
+    /// `TabChats` listed, or `query` the words of a `/resume <words>` the
+    /// window resolves (`findResumeTarget`). Exactly one of the two. Answered
+    /// `Seen`; refused with `tab_busy`, `chat_not_found`, `chat_ambiguous`,
+    /// `chat_current`, `chats_unsupported`, `remote_tab` or `tab_not_ready`.
+    ResumeChat {
+        request_id: String,
+        project_id: String,
+        tmux_session: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chat: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        query: Option<String>,
+    },
     /// Move this agent tab of a remote project to `location` — the window's
     /// location word (`"local"`, `"remote"`, `"host:<id>"`), which the sidecar
     /// resolved from an opaque id the facts row's locality chip listed: the
@@ -1869,6 +1918,8 @@ impl DesktopRequest {
             | Self::UndoClear { request_id, .. }
             | Self::TabWorktrees { request_id, .. }
             | Self::MoveWorktree { request_id, .. }
+            | Self::TabChats { request_id, .. }
+            | Self::ResumeChat { request_id, .. }
             | Self::MoveLocation { request_id, .. }
             | Self::AssistantModels { request_id, .. }
             | Self::SwitchAssistantModel { request_id, .. }
@@ -1912,6 +1963,11 @@ impl DesktopRequest {
             // Waits for the old CLI to exit (`switchAgentWorktree`, up to
             // 3 s) before the move and the respawn.
             Self::MoveWorktree { .. } => 20,
+            // A page reads up to 200 session files and names each chat.
+            Self::TabChats { .. } => 15,
+            // Up to four pages read for a `/resume <words>`, then a typed
+            // command or a relaunch (the old CLI's exit waited for).
+            Self::ResumeChat { .. } => 25,
             // The same wait, then the conversation copied over ssh
             // (`agent_tab_move_host`) before the respawn.
             Self::MoveLocation { .. } => 35,
@@ -1949,6 +2005,8 @@ impl DesktopRequest {
             Self::MailComplete { .. } => 16,
             Self::AgentStatus { .. } | Self::CliOverview { .. } => 20,
             Self::MoveWorktree { .. } | Self::SwitchAssistantModel { .. } => 15,
+            Self::TabChats { .. } => 12,
+            Self::ResumeChat { .. } => 20,
             Self::MoveLocation { .. } => 30,
             Self::AssistantModels { .. } => 28,
             Self::GitStates { .. } | Self::MarkupQuestions { .. } => 2,
@@ -1989,6 +2047,7 @@ impl DesktopRequest {
             | Self::MarkupAnswer { .. }
             | Self::MarkupDismiss { .. }
             | Self::MoveWorktree { .. }
+            | Self::ResumeChat { .. }
             | Self::MoveLocation { .. }
             | Self::SwitchAssistantModel { .. }
             | Self::LocalModelMutate { .. }
@@ -2015,6 +2074,7 @@ impl DesktopRequest {
             | Self::TabPrompt { .. }
             | Self::UndoClear { .. }
             | Self::TabWorktrees { .. }
+            | Self::TabChats { .. }
             | Self::AssistantModels { .. }
             | Self::AgentStatus { .. }
             | Self::AgentTranscript { .. }
@@ -2462,6 +2522,17 @@ pub enum DesktopResponse {
         current: Option<String>,
         #[serde(default)]
         carries: bool,
+    },
+    /// Answers [`DesktopRequest::TabChats`]: a page of the folder's earlier
+    /// chats under opaque ids, newest first; `supported` false for a tab whose
+    /// CLI lists none; `next` where the following page starts.
+    TabChats {
+        #[serde(default)]
+        supported: bool,
+        #[serde(default)]
+        chats: Vec<MobileChat>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        next: Option<usize>,
     },
     /// Answers [`DesktopRequest::MoveWorktree`] and
     /// [`DesktopRequest::MoveLocation`]: `carried` (the conversation goes on
