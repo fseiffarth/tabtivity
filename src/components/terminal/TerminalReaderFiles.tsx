@@ -1,7 +1,7 @@
 import { Fragment, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { useT } from "../../lib/i18n";
-import { basename, dirname } from "../../lib/paths";
+import { useT, type TranslationKey } from "../../lib/i18n";
+import { basename, dirname, isAbsolute, normalizePath, relativePathWithin, resolvePath } from "../../lib/paths";
 import { formatBytes } from "../../lib/formatBytes";
 import { openErrorText } from "../../lib/openExternal";
 import { useWindowsStore } from "../../stores/windows";
@@ -23,7 +23,8 @@ import { setLinkDragData } from "../../lib/terminal/linkDrag";
 import type { ChatLink } from "../../../mobile-web/src/terminal/chatLinks";
 import type { RunningShell } from "../../../mobile-web/src/api";
 import { chatMoment, chatTime } from "../../../mobile-web/src/terminal/chatTimes";
-import { shellGroupsOf, shellRowsOf, type ShellGroup, type ShellRow } from "../../../mobile-web/src/terminal/shellGroups";
+import { shellRowsOf } from "../../../mobile-web/src/terminal/shellGroups";
+import { filterShellActGroups, shellActGroupsOf, shellActsOf, type ShellAct, type ShellActGroup, type ShellActKind, type ShellActRow } from "../../../mobile-web/src/terminal/shellTrace";
 
 /** How a file came into the conversation, the phone's Files groups
  * (`SentFilesIndex`) without its Changed one (that is the Diffs tab): the
@@ -69,12 +70,46 @@ const NO_SHELLS: readonly RunningShell[] = [];
 
 export { shellGroupsOf, shellProgramOf, shellRowsOf, type ShellGroup, type ShellRow } from "../../../mobile-web/src/terminal/shellGroups";
 
-/** The shell rows the list draws, in order: a lone command as itself, a
- *  group as its header row, then its commands while it is open. */
-export function visibleShellKeys(groups: readonly ShellGroup[], open: ReadonlySet<string>): { key: string }[] {
-  return groups.flatMap((group) => group.rows.length === 1 ? [{ key: group.rows[0].key }]
-    : [{ key: group.key }, ...(open.has(group.key) ? group.rows.map((row) => ({ key: row.key })) : [])]);
+/** The shell rows the list draws, in order: each kind's header row, then its
+ *  acts while it is open. */
+export function visibleShellKeys(groups: readonly ShellActGroup[], open: ReadonlySet<string>): { key: string }[] {
+  return groups.flatMap((group) => [{ key: group.key }, ...(open.has(group.key) ? group.rows.map((row) => ({ key: row.key })) : [])]);
 }
+
+/** The file an act names, as a path the viewer can open: an absolute one as
+ *  it is, a relative one under the `cd` the command made, else under the
+ *  tab's folder. Null for an act that names no file, or with nothing to
+ *  resolve a relative one against. */
+export function shellActPath(act: ShellAct, projectDir: string): string | null {
+  if (!act.path) return null;
+  if (isAbsolute(act.target)) return normalizePath(act.target);
+  const base = act.cwd ? (isAbsolute(act.cwd) ? act.cwd : projectDir ? resolvePath(projectDir, act.cwd) : "") : projectDir;
+  return base ? resolvePath(base, act.target) : null;
+}
+
+/** Each act kind's header, in `SHELL_ACT_KINDS` order. */
+const SHELL_KIND_LABEL: Record<ShellActKind, TranslationKey> = {
+  read: "terminal.readerFiles.shellKind.read",
+  search: "terminal.readerFiles.shellKind.search",
+  run: "terminal.readerFiles.shellKind.run",
+  edit: "terminal.readerFiles.shellKind.edit",
+  git: "terminal.readerFiles.shellKind.git",
+  other: "terminal.readerFiles.shellKind.other",
+};
+const SHELL_VERB_LABEL: Record<NonNullable<ShellAct["verb"]>, TranslationKey> = {
+  write: "terminal.readerFiles.shellVerb.write",
+  append: "terminal.readerFiles.shellVerb.append",
+  edit: "terminal.readerFiles.shellVerb.edit",
+  remove: "terminal.readerFiles.shellVerb.remove",
+  move: "terminal.readerFiles.shellVerb.move",
+  copy: "terminal.readerFiles.shellVerb.copy",
+  mkdir: "terminal.readerFiles.shellVerb.mkdir",
+  touch: "terminal.readerFiles.shellVerb.touch",
+  chmod: "terminal.readerFiles.shellVerb.chmod",
+  link: "terminal.readerFiles.shellVerb.link",
+};
+/** How many of a folded kind's newest targets its header previews. */
+const SHELL_PREVIEW = 3;
 /** Characters of a link's path and query a row shows before its middle goes. */
 const LINK_REST_MAX = 56;
 
@@ -101,11 +136,15 @@ function middle(text: string, max: number): string {
  * before the user confirms.
  *
  * At the bottom of the column, every shell command the conversation ran (`shells`, newest
- * first: the transcript's `shellsRun`), running or done. A click shows the
- * whole command in the viewer half, with the agent's description and a Copy
- * button; nothing runs it.
- * The commands are grouped by program (`shellGroupsOf`): one run more than
- * once is a folded row that a click opens, so they never outweigh the files.
+ * first: the transcript's `shellsRun`), running or done, read as a trace
+ * (`shellActGroupsOf`): the files it opened, what it searched for, the scripts
+ * and tools it ran, the files it changed, its git calls, the rest. Each kind
+ * is a folded row (its count, its newest targets) a click opens, so they never
+ * outweigh the files; the search field over them keeps the acts whose target,
+ * command or description holds every word, every kind opened. A click on a
+ * file it opened shows that file in the viewer half (at the lines it read);
+ * any other act shows its whole command there, with the agent's description,
+ * a Copy button and the files the command named. Nothing runs a command.
  *
  * Under keyboard steering (`steerId`, Inside this view) the files, the links
  * and the commands (a folded group as its one row; `v`/`o` fold it) are one walkable list with a cursor of its own
@@ -151,24 +190,53 @@ export function TerminalReaderFiles({ tabKey, files, links = NO_LINKS, shells = 
   const t = useT();
   const linkRows = onOpenLink ? links : NO_LINKS;
   const shellRows = useMemo(() => shellRowsOf(shells), [shells]);
-  // Commands are grouped by program, each group of two or more folded to one
-  // row until opened, so a long run of `rg`/`sed` does not bury the files.
-  const shellGroups = useMemo(() => shellGroupsOf(shellRows), [shellRows]);
+  // The commands read as a trace, one folded row per kind of act until
+  // opened, so a long run of `rg`/`sed` does not bury the files.
+  const actGroups = useMemo(() => shellActGroupsOf(shellRows), [shellRows]);
+  const actByKey = useMemo(() => new Map(actGroups.flatMap((group) => group.rows.map((row) => [row.key, row] as const))), [actGroups]);
+  const [shellQuery, setShellQuery] = useState("");
+  const shellGroups = useMemo(() => filterShellActGroups(actGroups, shellQuery), [actGroups, shellQuery]);
   const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(() => new Set());
-  const toggleGroup = (key: string) => setOpenGroups((now) => {
-    const next = new Set(now);
-    if (!next.delete(key)) next.add(key);
-    return next;
-  });
-  // The command shown in the viewer half, by row key; a file picked after it
-  // takes the half back. One whose row is gone shows the file again.
+  // A search opens every kind it found something in.
+  const searching = shellQuery.trim() !== "";
+  const openShown = useMemo(() => searching ? new Set(shellGroups.map((group) => group.key)) : openGroups, [searching, shellGroups, openGroups]);
+  const toggleGroup = (key: string) => {
+    if (searching) return;
+    setOpenGroups((now) => {
+      const next = new Set(now);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  };
+  // The act whose command the viewer half shows, by row key; a file picked
+  // after it takes the half back. One whose row is gone shows the file again.
   const [shellShown, setShellShown] = useState<string | null>(null);
-  const shownShell = shellShown === null ? null : shellRows.find((row) => row.key === shellShown)?.shell ?? null;
+  const shownAct = shellShown === null ? null : actByKey.get(shellShown) ?? null;
+  const shownShell = shownAct?.row.shell ?? null;
   const file = shownShell ? null : picked;
   const viewer = file ? internalViewerFor(file, disabled) : null;
   const pick = (entry: FileEntry) => {
     setShellShown(null);
     onPick(entry);
+  };
+  /** `path` in the viewer half when a viewer here shows it (at `line` in a
+   *  text or TeX one); false when none does. */
+  const showPath = (path: string, line?: number): boolean => {
+    const entry = entryFor(files, path);
+    const shows = internalViewerFor(entry, disabled);
+    if (!shows) return false;
+    pick(entry);
+    // Waits in the store for the editor this pick mounts (or the one shown).
+    if (line && line > 1 && (shows === "text" || shows === "tex")) useEditorJumpStore.getState().applyJump(path, line, 0);
+    return true;
+  };
+  /** A click on an act: a file it opened in the viewer half, else its command. */
+  const showAct = (key: string) => {
+    const found = actByKey.get(key);
+    if (!found) return;
+    const path = found.act.kind === "read" ? shellActPath(found.act, projectDir) : null;
+    if (path && showPath(path, found.act.lines?.from)) return;
+    setShellShown(key);
   };
   const steering = useSteeringInside(steerId);
   // Inside a popout, the drop goes through its controller (null in the main window).
@@ -181,7 +249,7 @@ export function TerminalReaderFiles({ tabKey, files, links = NO_LINKS, shells = 
   }, [hostFiles]);
   // Grouped here so the drawn order and the steering walk are one order.
   const grouped = groupReaderFiles(files);
-  const rows = rowsOf(grouped, linkRows, visibleShellKeys(shellGroups, openGroups));
+  const rows = rowsOf(grouped, linkRows, visibleShellKeys(shellGroups, openShown));
   // The shown file's place in the list, for the header's ‹ n / N › steps
   // (-1: a file another chat's list lacks, or a command shown).
   const fileAt = file ? grouped.findIndex((row) => row.entry.path === file.path) : -1;
@@ -191,8 +259,8 @@ export function TerminalReaderFiles({ tabKey, files, links = NO_LINKS, shells = 
   const cursor = effectiveCursor(rows, cursorSet, picked?.path);
   const bodyRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<HTMLDivElement>(null);
-  const liveRef = useRef({ files, rows, cursor, disabled, onPick: pick, onOpenTab, onOpenLink, toggleGroup });
-  liveRef.current = { files, rows, cursor, disabled, onPick: pick, onOpenTab, onOpenLink, toggleGroup };
+  const liveRef = useRef({ files, rows, cursor, disabled, onPick: pick, onOpenTab, onOpenLink, toggleGroup, showAct });
+  liveRef.current = { files, rows, cursor, disabled, onPick: pick, onOpenTab, onOpenLink, toggleGroup, showAct };
   // TeX ⇄ PDF in this one pane (`texPdfHost`): a build, a forward search or
   // Open PDF shows the PDF here, a reverse click or an error row the source at
   // its line. A file no viewer here shows answers false, so it opens as a tab.
@@ -247,7 +315,7 @@ export function TerminalReaderFiles({ tabKey, files, links = NO_LINKS, shells = 
           case "showShell":
             // On a group's header row, v / o fold it open or shut.
             if (result.row?.key.startsWith("shellgroup:")) now.toggleGroup(result.row.key);
-            else if (result.row) setShellShown(result.row.key);
+            else if (result.row) now.showAct(result.row.key);
             break;
           case "openTab":
           case "openTabNew":
@@ -359,51 +427,47 @@ export function TerminalReaderFiles({ tabKey, files, links = NO_LINKS, shells = 
                 {t("terminal.readerFiles.shellsHeading", { count: shellRows.length })}
                 <UntestedTag id="terminal.reader.shellsRun" />
                 <UntestedTag id="terminal.reader.shellGroups" />
+                <UntestedTag id="terminal.reader.shellSearch" />
               </div>
+              <input type="search" className="terminal-files-shell-search" value={shellQuery}
+                placeholder={t("terminal.readerFiles.shellSearch")} aria-label={t("terminal.readerFiles.shellSearch")}
+                onChange={(event) => setShellQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  // Esc empties the field before it closes anything.
+                  if (event.key === "Escape" && shellQuery) {
+                    event.stopPropagation();
+                    setShellQuery("");
+                  }
+                }} />
+              {shellGroups.length === 0 && <small className="terminal-files-shell-none">{t("terminal.readerFiles.shellNoMatch")}</small>}
               <div className="terminal-files-group terminal-files-shells" role="listbox" aria-label={t("terminal.readerFiles.shellsList")}>
                 {shellGroups.map((group) => {
-                  const shellRow = ({ shell, key }: ShellRow, member: boolean) => {
-                    const moment = chatMoment(shell.at);
-                    const active = shellShown === key && !!shownShell;
-                    const here = steering && cursor === key;
-                    return (
-                      <button type="button" role="option" key={key} aria-selected={active}
-                        className={["terminal-files-link", member && "terminal-files-shell-member", active && "active", here && "steer-cursor"].filter(Boolean).join(" ")}
-                        aria-current={here || undefined} data-steer-row={key} title={t("terminal.readerFiles.shellShow")}
-                        onClick={() => setShellShown(key)}>
-                        <span className="terminal-files-link-main">
-                          {!member && <span className="terminal-reader-shell-mark" aria-hidden="true">$</span>}
-                          <span className="terminal-files-shell-line">{shell.command.split("\n", 1)[0]}</span>
-                        </span>
-                        {(shell.description || moment || shell.background) && (
-                          <small className="terminal-files-link-meta">
-                            {shell.description && <span className="terminal-files-link-label">{shell.description}</span>}
-                            {shell.background && <span>{t("terminal.readerFiles.shellBackground")}</span>}
-                            {moment && <span>{chatTime(moment, use24h)}</span>}
-                          </small>
-                        )}
-                      </button>
-                    );
-                  };
-                  if (group.rows.length === 1) return shellRow(group.rows[0], false);
-                  const open = openGroups.has(group.key);
+                  const open = openShown.has(group.key);
                   // A folded group stands for its shown command.
                   const holdsShown = !!shownShell && group.rows.some((row) => row.key === shellShown);
                   const here = steering && cursor === group.key;
-                  const moment = chatMoment(group.rows[0].shell.at);
+                  const moment = chatMoment(group.rows[0].row.shell.at);
+                  const label = t(SHELL_KIND_LABEL[group.kind]);
+                  const preview = [...new Set(group.rows.map(({ act }) => actLabel(act, projectDir)))].slice(0, SHELL_PREVIEW).join(", ");
                   return <Fragment key={group.key}>
-                    <button type="button" role="option" aria-selected={!open && holdsShown}
+                    <button type="button" role="option" aria-selected={!open && holdsShown} aria-expanded={open}
                       className={["terminal-files-shell-group", open && "open", !open && holdsShown && "active", here && "steer-cursor"].filter(Boolean).join(" ")}
                       aria-current={here || undefined} data-steer-row={group.key}
-                      title={t(open ? "terminal.readerFiles.shellGroupHide" : "terminal.readerFiles.shellGroupShow", { count: group.rows.length, program: group.program })}
+                      title={t(open ? "terminal.readerFiles.shellKindHide" : "terminal.readerFiles.shellKindShow", { count: group.rows.length, kind: label })}
                       onClick={() => toggleGroup(group.key)}>
                       <ChevronRightIcon className="terminal-files-shell-chevron" />
-                      <span className="terminal-reader-shell-mark" aria-hidden="true">$</span>
-                      <span className="terminal-files-shell-line">{group.program}</span>
+                      <span className="terminal-files-shell-kind">{label}</span>
                       <small className="terminal-files-shell-count">{group.rows.length}</small>
+                      {!open && <span className="terminal-files-shell-preview">{preview}</span>}
                       {moment && <small className="terminal-files-shell-time">{chatTime(moment, use24h)}</small>}
                     </button>
-                    {open && group.rows.map((row) => shellRow(row, true))}
+                    {open && group.rows.map((row) => {
+                      const path = row.act.kind === "read" ? shellActPath(row.act, projectDir) : null;
+                      const active = (shellShown === row.key && !!shownShell) || (!shownShell && !!path && !!file && file.path === path);
+                      const here = steering && cursor === row.key;
+                      return <ShellActButton key={row.key} row={row} projectDir={projectDir} opensFile={!!path} active={active}
+                        here={here} use24h={use24h} onShow={() => showAct(row.key)} />;
+                    })}
                   </Fragment>;
                 })}
               </div>
@@ -432,7 +496,9 @@ export function TerminalReaderFiles({ tabKey, files, links = NO_LINKS, shells = 
             </small>
           </>}
           {shownShell ? (
-            <ShellCommand shell={shownShell} use24h={use24h} />
+            <ShellCommand shell={shownShell} use24h={use24h} projectDir={projectDir}
+              onShowFile={(path, line) => { showPath(path, line); }}
+              canShow={(path) => !!internalViewerFor(entryFor(files, path), disabled)} />
           ) : !file ? (
             <div className="terminal-reader-empty">{t(files.length ? "terminal.readerFiles.pick"
               : linkRows.length ? "terminal.readerFiles.onlyLinks"
@@ -451,13 +517,97 @@ export function TerminalReaderFiles({ tabKey, files, links = NO_LINKS, shells = 
   );
 }
 
+/** What an act row names: a file under the tab's folder by its relative
+ *  path, anything else as the command had it. */
+function actLabel(act: ShellAct, projectDir: string): string {
+  const path = act.kind === "read" || act.kind === "edit" || act.kind === "run" ? shellActPath(act, projectDir) : null;
+  return (path && projectDir && relativePathWithin(projectDir, path)) || act.target;
+}
+
+/** The detail under an act: the lines read, where a search looked, a tool's
+ *  arguments, what happened to a changed file. */
+function useActDetail(): (act: ShellAct) => string | null {
+  const t = useT();
+  return (act) => {
+    if (act.dir && act.kind === "read") return t("terminal.readerFiles.shellFolder");
+    if (act.last) return t("terminal.readerFiles.shellLast", { count: act.last });
+    if (act.lines) {
+      const { from, to } = act.lines;
+      if (to === 0) return t("terminal.readerFiles.shellLinesFrom", { from });
+      if (to === from) return t("terminal.readerFiles.shellLine", { line: from });
+      return t("terminal.readerFiles.shellLines", { from, to: to ?? from });
+    }
+    if (act.kind === "search" && act.more) return t("terminal.readerFiles.shellIn", { where: act.more });
+    if (act.kind === "edit" && act.verb) {
+      const verb = t(SHELL_VERB_LABEL[act.verb]);
+      return act.more ? t("terminal.readerFiles.shellFrom", { verb, from: act.more }) : verb;
+    }
+    if (act.kind === "run" && act.more) return act.more;
+    return null;
+  };
+}
+
+/** One act of a command under its kind's header: what it opened, searched,
+ *  ran or changed, then the detail, the agent's words and the time. */
+function ShellActButton({ row: { key, act, row }, projectDir, opensFile, active, here, use24h, onShow }: {
+  row: ShellActRow;
+  projectDir: string;
+  /** A click shows the file it opened rather than its command. */
+  opensFile: boolean;
+  active: boolean;
+  here: boolean;
+  use24h?: boolean;
+  onShow: () => void;
+}) {
+  const t = useT();
+  const detail = useActDetail()(act);
+  const { shell } = row;
+  const moment = chatMoment(shell.at);
+  const firstLine = shell.command.split("\n", 1)[0];
+  const describe = act.kind === "run" || act.kind === "git" || act.kind === "other";
+  return (
+    <button type="button" role="option" aria-selected={active}
+      className={["terminal-files-link", "terminal-files-shell-member", active && "active", here && "steer-cursor"].filter(Boolean).join(" ")}
+      aria-current={here || undefined} data-steer-row={key}
+      title={`${t(opensFile ? "terminal.readerFiles.shellShowFile" : "terminal.readerFiles.shellShow")}\n$ ${firstLine}${shell.description ? `\n${shell.description}` : ""}`}
+      onClick={onShow}>
+      <span className="terminal-files-link-main">
+        <span className="terminal-files-shell-line">{actLabel(act, projectDir)}</span>
+      </span>
+      {(detail || (describe && shell.description) || moment || shell.background) && (
+        <small className="terminal-files-link-meta">
+          {detail && <span className={act.kind === "run" ? "terminal-files-shell-args" : undefined}>{detail}</span>}
+          {describe && shell.description && <span className="terminal-files-link-label">{shell.description}</span>}
+          {shell.background && <span>{t("terminal.readerFiles.shellBackground")}</span>}
+          {moment && <span>{chatTime(moment, use24h)}</span>}
+        </small>
+      )}
+    </button>
+  );
+}
+
 /** A shell command picked in the list, whole: the agent's few words on it,
- *  when it ran, and the command line itself with a Copy button. Shown only —
- *  nothing here runs it. */
-function ShellCommand({ shell, use24h }: { shell: RunningShell; use24h?: boolean }) {
+ *  when it ran, the command line itself with a Copy button, and the files it
+ *  named (read, changed or run), each shown in the viewer half on a click.
+ *  Shown only — nothing here runs it. */
+function ShellCommand({ shell, use24h, projectDir, onShowFile, canShow }: {
+  shell: RunningShell;
+  use24h?: boolean;
+  projectDir: string;
+  onShowFile: (path: string, line?: number) => void;
+  canShow: (path: string) => boolean;
+}) {
   const t = useT();
   const [copied, setCopied] = useState<"done" | "failed" | null>(null);
   const moment = chatMoment(shell.at);
+  // Each file once, in the order the command names them; a removed one too
+  // (the viewer then says it is gone).
+  const named = new Map<string, { label: string; line?: number }>();
+  for (const act of shellActsOf(shell.command)) {
+    if (act.kind !== "read" && act.kind !== "edit" && act.kind !== "run") continue;
+    const path = shellActPath(act, projectDir);
+    if (path && !named.has(path) && canShow(path)) named.set(path, { label: actLabel(act, projectDir), line: act.lines?.from });
+  }
   return (
     <div className="terminal-files-shell">
       <div className="terminal-files-shell-head">
@@ -473,6 +623,16 @@ function ShellCommand({ shell, use24h }: { shell: RunningShell; use24h?: boolean
       <pre className="terminal-reader-question-context terminal-reader-shell-command">{shell.command}{shell.cut && "…"}</pre>
       {shell.cut && <small>{t("terminal.readerFiles.shellCut")}</small>}
       {copied === "failed" && <small role="alert">{t("terminal.readerFiles.shellCopyFailed")}</small>}
+      {named.size > 0 && (
+        <div className="terminal-files-shell-files" role="group" aria-label={t("terminal.readerFiles.shellFiles")}>
+          <small>{t("terminal.readerFiles.shellFiles")}</small>
+          {[...named].map(([path, { label, line }]) => (
+            <button type="button" key={path} className="terminal-reader-earlier" title={path} onClick={() => onShowFile(path, line)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

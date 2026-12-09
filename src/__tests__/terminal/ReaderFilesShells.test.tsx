@@ -10,6 +10,7 @@ vi.mock("../../lib/terminal/copyText", () => ({ copyText: copied }));
 import { TerminalReaderFiles, shellProgramOf, shellRowsOf, type ReaderFile } from "../../components/terminal/TerminalReaderFiles";
 import type { RunningShell } from "../../../mobile-web/src/api";
 import type { FileEntry } from "../../lib/viewers/fileUtils";
+import { useEditorJumpStore } from "../../stores/viewers/editorJump";
 
 const entry: FileEntry = { name: "a.md", path: "/proj/a.md", is_dir: false, size: 10, extension: ".md", mime: "text/markdown" };
 const file: ReaderFile = { entry, label: "a.md", from: "named" };
@@ -18,21 +19,33 @@ const newest: RunningShell = { command: "cargo test -q\n# then lint", descriptio
 const older: RunningShell = { command: "git status", at: "2026-11-25T10:01:00Z", background: true };
 
 describe("Reader Data: Shell commands section", () => {
-  it("lists each command by its first line, under its own heading with the count", () => {
+  const list = () => screen.getByRole("listbox", { name: "Shell commands this conversation ran" });
+  const options = () => within(list()).getAllByRole("option");
+  const kinds = (container: HTMLElement) => [...container.querySelectorAll(".terminal-files-shell-kind")].map((el) => el.textContent);
+  const lines = () => options().map((row) => row.querySelector(".terminal-files-shell-line, .terminal-files-shell-kind")?.textContent);
+
+  it("groups the commands by what they did, under its own heading with the count", () => {
     const { container } = render(<TerminalReaderFiles {...base} files={[file]} shells={[newest, older]} />);
     const headings = [...container.querySelectorAll(".terminal-files-heading")].map((el) => el.textContent?.replace(/(untested)+$/, ""));
     expect(headings).toEqual(["Mentioned in its answers (1)", "Shell commands (2)"]);
-    const rows = within(screen.getByRole("listbox", { name: "Shell commands this conversation ran" })).getAllByRole("option");
-    expect(rows.map((row) => row.querySelector(".terminal-files-shell-line")?.textContent)).toEqual(["cargo test -q", "git status"]);
-    expect(rows[0].textContent).toContain("Run the tests");
-    expect(rows[1].textContent).toContain("background");
+    expect(kinds(container)).toEqual(["Scripts & tools run", "Git"]);
+    // Folded, a kind previews its targets.
+    expect(container.querySelector(".terminal-files-shell-preview")?.textContent).toBe("cargo test");
+    fireEvent.click(options()[0]);
+    expect(lines()).toEqual(["Scripts & tools run", "cargo test", "Git"]);
+    expect(options()[1].textContent).toContain("-q");
+    expect(options()[1].textContent).toContain("Run the tests");
+    fireEvent.click(options()[2]);
+    expect(options()[3].textContent).toContain("git status");
+    expect(options()[3].textContent).toContain("background");
   });
 
   it("shows the picked command whole in the viewer half, and a file picked after it takes the half back", () => {
     const onPick = vi.fn();
     const { container } = render(<TerminalReaderFiles {...base} picked={entry} files={[file]} shells={[newest]} onPick={onPick} />);
     expect(screen.getByTestId("file-viewer")).toBeTruthy();
-    fireEvent.click(within(screen.getByRole("listbox", { name: "Shell commands this conversation ran" })).getByRole("option"));
+    fireEvent.click(options()[0]);
+    fireEvent.click(options()[1]);
     expect(screen.queryByTestId("file-viewer")).toBeNull();
     expect(container.querySelector(".terminal-files-shell pre")?.textContent).toBe("cargo test -q\n# then lint");
     // The header names no file while a command is shown.
@@ -67,26 +80,49 @@ describe("Reader Data: Shell commands section", () => {
     expect(shellProgramOf("")).toBe("sh");
   });
 
-  it("folds a program run more than once into one row that a click opens", () => {
-    const at = (minute: number) => `2026-11-25T10:0${minute}:00Z`;
+  it("shows a file a command opened at the lines it read, and lists the files a command named", () => {
+    const onPick = vi.fn();
     const shells: RunningShell[] = [
-      { command: "rg -n b src", at: at(4) },
-      { command: "sed -n 1,9p a.css", at: at(3) },
-      { command: "rg -n a src", at: at(2) },
-      { command: "git status", at: at(1) },
+      { command: "rg -n needle src", at: "2026-11-25T10:04:00Z" },
+      { command: "cd /proj && sed -n 10,20p b.ts && rm old.ts", at: "2026-11-25T10:03:00Z" },
+      { command: "git status", at: "2026-11-25T10:01:00Z" },
     ];
-    const { container } = render(<TerminalReaderFiles {...base} files={[file]} shells={shells} />);
-    const list = () => screen.getByRole("listbox", { name: "Shell commands this conversation ran" });
-    const lines = () => within(list()).getAllByRole("option").map((row) => row.querySelector(".terminal-files-shell-line")?.textContent);
-    expect(lines()).toEqual(["rg", "sed -n 1,9p a.css", "git status"]);
-    expect(container.querySelector(".terminal-files-shell-count")?.textContent).toBe("2");
-    fireEvent.click(within(list()).getAllByRole("option")[0]);
-    expect(lines()).toEqual(["rg", "rg -n b src", "rg -n a src", "sed -n 1,9p a.css", "git status"]);
-    fireEvent.click(within(list()).getAllByRole("option")[2]);
-    expect(container.querySelector(".terminal-files-shell pre")?.textContent).toBe("rg -n a src");
-    // Folded again, the group row stands for the command it holds.
-    fireEvent.click(within(list()).getAllByRole("option")[0]);
-    expect(lines()).toEqual(["rg", "sed -n 1,9p a.css", "git status"]);
-    expect(within(list()).getAllByRole("option")[0].getAttribute("aria-selected")).toBe("true");
+    const { container } = render(<TerminalReaderFiles {...base} projectDir="/proj" files={[file]} shells={shells} onPick={onPick} />);
+    expect(kinds(container)).toEqual(["Files opened", "Searches", "Files changed", "Git"]);
+    fireEvent.click(options()[0]);
+    const read = options()[1];
+    expect(read.querySelector(".terminal-files-shell-line")?.textContent).toBe("b.ts");
+    expect(read.textContent).toContain("lines 10–20");
+    fireEvent.click(read);
+    expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ path: "/proj/b.ts" }));
+    expect(useEditorJumpStore.getState().requestsByPath["/proj/b.ts"]?.line).toBe(10);
+    // Any other act shows its command, with the files it named as buttons.
+    fireEvent.click(options()[2]);
+    fireEvent.click(options()[3]);
+    expect(container.querySelector(".terminal-files-shell pre")?.textContent).toBe("rg -n needle src");
+    fireEvent.click(options()[4]);
+    fireEvent.click(options()[5]);
+    expect(options()[5].textContent).toContain("removed");
+    expect(container.querySelector(".terminal-files-shell pre")?.textContent).toContain("rm old.ts");
+    const named = within(screen.getByRole("group", { name: "Files it named" })).getAllByRole("button").map((button) => button.textContent);
+    expect(named).toEqual(["b.ts", "old.ts"]);
+  });
+
+  it("searches the acts and their commands, opening every kind it found something in", () => {
+    const shells: RunningShell[] = [
+      { command: "rg -n needle src", at: "2026-11-25T10:04:00Z" },
+      { command: "cat a.ts", at: "2026-11-25T10:03:00Z", description: "Look at the needle" },
+      { command: "git status", at: "2026-11-25T10:01:00Z" },
+    ];
+    const { container } = render(<TerminalReaderFiles {...base} files={[]} shells={shells} />);
+    const search = screen.getByRole("searchbox", { name: "Search commands, files, patterns…" });
+    fireEvent.change(search, { target: { value: "needle" } });
+    expect(lines()).toEqual(["Files opened", "a.ts", "Searches", "needle"]);
+    expect(options()[3].textContent).toContain("in src");
+    fireEvent.change(search, { target: { value: "nothing like it" } });
+    expect(container.querySelector(".terminal-files-shell-none")?.textContent).toBe("No command matches.");
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(kinds(container)).toEqual(["Files opened", "Searches", "Git"]);
+    expect(lines()).toEqual(["Files opened", "Searches", "Git"]);
   });
 });
