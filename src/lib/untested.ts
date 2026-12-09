@@ -570,6 +570,7 @@ export const UNTESTED = {
   "gitBranchExchange": { area: "files", what: "Git action bar · publish or track the current branch, choose the remote, and review the destination after a rejected push" },
   "gitRelease": { area: "files", what: "Release button in the git bar + agent git_release card · annotated tag on the pushed tip, one-tag push, version suggestion, refused while the tip's GitHub CI runs or is red (ci_pending/ci_failed)" },
   "setDefaultApp.patch": { area: "files", what: "Set default app dialog (global scope) and Settings → File types · each change is saved as a patch of one entry (`patch_default_apps`, under the file's lock), not the whole map, so two windows or the phone saving at once keep each other's entries; falls back to the whole save on an older backend" },
+  "setDefaultApp.picker": { area: "files", what: "Set default app dialog · on the shared dialog frame (scope switch, current mapping with Clear, searchable list, Enter takes the top match, double-click saves); the app list and icons load off the main thread, icons only for rows on screen, a few at a time, from one icon-theme index — opening and searching no longer freezes the window" },
   "settings.rootMcpLocalOnly": { area: "layout", what: "SettingsPanel · Only local models get these tools" },
   "settings.rootMcpMail": { area: "layout", what: "SettingsPanel · Agents get Tabtivity's mail tools" },
   "settings.rootMcpMailLocalOnly": { area: "layout", what: "SettingsPanel · Only local models get the mail tools" },

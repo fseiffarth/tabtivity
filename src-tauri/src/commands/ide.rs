@@ -17,7 +17,7 @@ use app_core::sync::LockExt;
 use serde::Serialize;
 
 use crate::commands::apps::{
-    do_launch_project_ide, list_installed_apps, track_raised_window, TrackedWindow,
+    do_launch_project_ide, installed_apps, track_raised_window, TrackedWindow,
     WindowRegistryState,
 };
 #[cfg(doc)]
@@ -95,7 +95,7 @@ fn candidates(project_id: &str) -> Result<(PathBuf, Vec<Candidate>), String> {
         return Ok((dir, Vec::new()));
     }
     let overrides = ide_overrides();
-    let installed = list_installed_apps();
+    let installed = installed_apps();
     let probe = HostProbe::real();
     let resolved = detected
         .into_iter()

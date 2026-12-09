@@ -602,8 +602,22 @@ pub async fn launch_app(
 /// results (including misses) are cached per exec for the app's lifetime.
 static ICON_CACHE: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
 
+/// Resolve an app's icon as a data URL. `icon` is the `Icon=` value
+/// [`list_installed_apps`] already returned for that row: given, it is looked up
+/// directly instead of re-reading every desktop entry to find the exec's own.
+///
+/// `async` over a blocking body: a sync command runs on the main thread, and a
+/// picker asking for every listed app's icon froze the window while these walked
+/// the icon themes one exec at a time.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub fn resolve_app_icon(exec: String) -> Option<String> {
+pub async fn resolve_app_icon(exec: String, icon: Option<String>) -> Option<String> {
+    app_core::rt::blocking("app icon", move || resolve_app_icon_blocking(exec, icon.as_deref()))
+        .await
+        .ok()
+        .flatten()
+}
+
+fn resolve_app_icon_blocking(exec: String, icon: Option<&str>) -> Option<String> {
     if let Some(cached) = ICON_CACHE
         .lock_ok()
         .get_or_insert_with(HashMap::new)
@@ -611,19 +625,24 @@ pub fn resolve_app_icon(exec: String) -> Option<String> {
     {
         return cached.clone();
     }
-    let icon = resolve_app_icon_uncached(&exec);
+    let resolved = resolve_app_icon_uncached(&exec, icon);
     ICON_CACHE
         .lock_ok()
         .get_or_insert_with(HashMap::new)
-        .insert(exec, icon.clone());
-    icon
+        .insert(exec, resolved.clone());
+    resolved
 }
 
-fn resolve_app_icon_uncached(exec: &str) -> Option<String> {
+fn resolve_app_icon_uncached(exec: &str, icon: Option<&str>) -> Option<String> {
     #[cfg(target_os = "windows")]
     {
         if let Some(icon) = resolve_windows_app_icon(exec) {
             return Some(icon);
+        }
+    }
+    if let Some(path) = icon.filter(|i| !i.trim().is_empty()).and_then(resolve_icon_path) {
+        if let Some(url) = icon_to_data_url(&path) {
+            return Some(url);
         }
     }
 
@@ -1494,8 +1513,17 @@ pub struct InstalledApp {
 /// directories (skipping hidden entries and non-`Application` types, deduped by
 /// executable basename with user dirs taking precedence); on Windows it
 /// enumerates Start-Menu shortcuts. Sorted by name.
+///
+/// `async` over [`installed_apps`]: a sync command runs on the main thread, and
+/// the scan reads every desktop entry.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub fn list_installed_apps() -> Vec<InstalledApp> {
+pub async fn list_installed_apps() -> Result<Vec<InstalledApp>, String> {
+    app_core::rt::blocking("installed apps", installed_apps).await
+}
+
+/// The installed-app scan behind [`list_installed_apps`], for callers already
+/// off the main thread.
+pub fn installed_apps() -> Vec<InstalledApp> {
     #[cfg(target_os = "windows")]
     {
         windows_installed_apps()
@@ -2205,13 +2233,23 @@ fn resolve_icon_path(icon: &str) -> Option<PathBuf> {
     if direct.is_absolute() && direct.exists() {
         return Some(direct);
     }
-
-    let names = [
+    let index = ICON_INDEX.get_or_init(build_icon_index);
+    [
         format!("{icon}.svg"),
         format!("{icon}.png"),
         format!("{icon}.xpm"),
         icon.to_string(),
-    ];
+    ]
+    .iter()
+    .find_map(|name| index.get(name).cloned())
+}
+
+/// Every icon file under the icon roots, by file name, walked once for the app's
+/// lifetime. Looking each name up by walking the themes again (thousands of
+/// files under `hicolor` alone) made every uncached icon cost a full walk.
+static ICON_INDEX: std::sync::OnceLock<HashMap<String, PathBuf>> = std::sync::OnceLock::new();
+
+fn icon_roots() -> Vec<PathBuf> {
     let mut roots = vec![
         PathBuf::from("/usr/share/pixmaps"),
         PathBuf::from("/usr/local/share/pixmaps"),
@@ -2222,41 +2260,68 @@ fn resolve_icon_path(icon: &str) -> Option<PathBuf> {
     ];
     if let Some(home) = std::env::var_os("HOME") {
         let home = PathBuf::from(home);
-        roots.insert(0, home.join(".local/share/icons"));
+        roots.insert(0, home.join(".local").join("share").join("icons"));
         roots.insert(1, home.join(".icons"));
     }
-
-    for root in roots {
-        if let Some(path) = find_icon_file(&root, &names, 5) {
-            return Some(path);
-        }
-    }
-    None
+    roots
 }
 
-fn find_icon_file(dir: &Path, names: &[String], depth: usize) -> Option<PathBuf> {
-    if depth == 0 || !dir.is_dir() {
-        return None;
-    }
-    let entries: Vec<_> = fs::read_dir(dir).ok()?.flatten().collect();
-    for entry in &entries {
-        let path = entry.path();
-        if path.is_file() {
-            let file_name = path.file_name()?.to_string_lossy();
-            if names.iter().any(|name| name == file_name.as_ref()) {
-                return Some(path);
-            }
+fn build_icon_index() -> HashMap<String, PathBuf> {
+    let mut index: HashMap<String, PathBuf> = HashMap::new();
+    for root in icon_roots() {
+        // An earlier root wins outright (the user's own icons first); inside one
+        // root, the sharpest copy of a name wins.
+        let mut found: HashMap<String, (u32, PathBuf)> = HashMap::new();
+        index_icon_dir(&root, 5, &mut found);
+        for (name, (_, path)) in found {
+            index.entry(name).or_insert(path);
         }
     }
-    for entry in &entries {
+    index
+}
+
+fn index_icon_dir(dir: &Path, depth: usize, found: &mut HashMap<String, (u32, PathBuf)>) {
+    if depth == 0 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            if let Some(found) = find_icon_file(&path, names, depth - 1) {
-                return Some(found);
+            index_icon_dir(&path, depth - 1, found);
+        } else if path.is_file() {
+            let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+                continue;
+            };
+            let score = icon_score(&path);
+            match found.get(&name) {
+                Some((best, _)) if *best >= score => {}
+                _ => {
+                    found.insert(name, (score, path));
+                }
             }
         }
     }
-    None
+}
+
+/// How well an icon file renders in a picker row: a scalable one best, then the
+/// larger of the theme's size folders (`48x48`, `128x128@2`) up to 256, then a
+/// file with no size folder at all.
+fn icon_score(path: &Path) -> u32 {
+    if path.extension().and_then(|e| e.to_str()) == Some("svg") {
+        return 1000;
+    }
+    path.components()
+        .filter_map(|c| {
+            let part = c.as_os_str().to_str()?;
+            let (w, _) = part.split_once('x')?;
+            w.parse::<u32>().ok()
+        })
+        .map(|size| size.min(256))
+        .max()
+        .unwrap_or(1)
 }
 
 #[cfg(feature = "desktop")]
@@ -3028,6 +3093,28 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    #[test]
+    fn the_icon_index_keeps_the_sharpest_copy_of_a_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for (size, name) in [("16x16", "app.png"), ("128x128", "app.png"), ("48x48", "other.png")] {
+            let dir = root.join(size).join("apps");
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join(name), b"png").unwrap();
+        }
+        let scalable = root.join("scalable").join("apps");
+        fs::create_dir_all(&scalable).unwrap();
+        fs::write(scalable.join("vec.svg"), b"<svg/>").unwrap();
+
+        let mut found = HashMap::new();
+        index_icon_dir(root, 5, &mut found);
+
+        let app = &found["app.png"].1;
+        assert!(app.starts_with(root.join("128x128")), "{app:?}");
+        assert!(found.contains_key("other.png"));
+        assert_eq!(found["vec.svg"].0, 1000);
+    }
 
     fn tracked(project_id: Option<&str>, origin: &str, window_id: Option<u64>) -> TrackedWindow {
         TrackedWindow {

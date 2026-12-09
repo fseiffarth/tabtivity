@@ -41,7 +41,6 @@ const STILL_HAND_ROLLED = new Set([
   "files/GitHistory.tsx",
   "files/ProjectFilesSettings.tsx",
   "files/SendToProjectDialog.tsx",
-  "files/SetDefaultAppDialog.tsx",
   "files/importDrop.tsx",
   "header/AppTimerDisplay.tsx",
   "header/HelpAgentSetup.tsx",
