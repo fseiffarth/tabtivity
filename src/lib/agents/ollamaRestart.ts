@@ -12,9 +12,15 @@ type Confirm = (spec: { title: string; body: string; confirmLabel: string; dange
  */
 
 export function askRestartOllama(t: Translate, confirmAction: Confirm): Promise<boolean> {
+  // A running download is cut too: name it, since it is the one thing here the
+  // user may have started minutes ago and forgotten about.
+  const downloading = Object.keys(useOllamaActivityStore.getState().downloads);
+  const body = downloading.length
+    ? `${t("localModel.restartConfirmBody")} ${t("localModel.restartConfirmDownloads", { models: downloading.join(", ") })}`
+    : t("localModel.restartConfirmBody");
   return confirmAction({
     title: t("localModel.restartConfirmTitle"),
-    body: t("localModel.restartConfirmBody"),
+    body,
     confirmLabel: t("localModel.restartOllama"),
     danger: true,
   });
@@ -29,4 +35,13 @@ export async function restartOllamaServer(t: Translate): Promise<string | null> 
   } catch (e) {
     return e === "ollama_remote" ? t("localModel.restartRemote") : t("localModel.restartFailed");
   }
+}
+
+/** A pull the server cut off (a restart, a crash) comes back as this bare code;
+ *  its row has already moved to Resume / Delete. */
+export const PULL_INTERRUPTED = "ollama_pull_interrupted";
+
+/** A failed pull's text: the cut-off code worded, anything else as Ollama said it. */
+export function pullErrorText(t: Translate, e: unknown): string {
+  return e === PULL_INTERRUPTED ? t("ollama.pullInterrupted") : String(e);
 }

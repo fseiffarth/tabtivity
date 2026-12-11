@@ -1266,6 +1266,19 @@ fn a_registry_404_is_a_missing_manifest_and_other_pull_errors_are_not() {
 }
 
 #[test]
+fn a_server_that_went_away_cuts_a_pull_and_a_slow_one_does_not() {
+    use std::io::{Error, ErrorKind};
+    // Restart Ollama on Windows: taskkill resets the socket (os error 10054).
+    for cut in [ErrorKind::ConnectionReset, ErrorKind::ConnectionAborted, ErrorKind::UnexpectedEof, ErrorKind::BrokenPipe] {
+        assert!(pull_connection_cut(&Error::from(cut)), "{cut:?}");
+    }
+    // The 10-minute read timeout is a stalled pull, not a stopped server.
+    for other in [ErrorKind::TimedOut, ErrorKind::WouldBlock, ErrorKind::InvalidData] {
+        assert!(!pull_connection_cut(&Error::from(other)), "{other:?}");
+    }
+}
+
+#[test]
 fn friendly_ollama_error_is_case_insensitive() {
     let msg = friendly_ollama_error("LLAMA-SERVER binary NOT FOUND");
     assert!(msg.contains("inference runner"));

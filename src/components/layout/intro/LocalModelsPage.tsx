@@ -9,6 +9,7 @@ import { chordLabel, modifierLabel } from "../../../lib/shortcuts/shortcuts";
 import { runInstallInTab } from "../../../lib/installCommand";
 import { useOllamaStatus } from "../../../lib/ollamaStatus";
 import { loadOllamaModel } from "../../../lib/agents/localDrivers";
+import { pullErrorText } from "../../../lib/agents/ollamaRestart";
 import { LocalAgentClisList } from "../../models/LocalAgentClisList";
 import { useLocalAgentClis } from "../../models/useLocalAgentClis";
 import type { GpuSample } from "../../../lib/gpu";
@@ -223,7 +224,7 @@ export function LocalModelsPage({ onClose }: { onClose: () => void }) {
       );
       if (live.current) refreshModels();
     } catch (e) {
-      if (live.current) setError(String(e));
+      if (live.current) setError(pullErrorText(t, e));
     } finally {
       if (live.current) setPull(null);
     }

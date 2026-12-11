@@ -1013,10 +1013,18 @@ fn pull_blocking(ctx: &CoreCtx, model: &str) -> Result<(), String> {
     // Consume the HTTP status line + headers up to the blank separator,
     // capturing the status code so a 4xx/5xx can surface as an error.
     let mut status_code = 200u16;
+    // A server that goes away mid-pull (Restart Ollama, a crash, the desktop
+    // app quitting) ends the stream: the partial blobs and the pending record
+    // stay, so the row turns into a resumable one instead of a raw socket error.
+    let read_err = |e: std::io::Error| {
+        if pull_connection_cut(&e) {
+            pull_interrupted(ctx, model)
+        } else {
+            format!("read: {e}")
+        }
+    };
     let mut header = String::new();
-    reader
-        .read_line(&mut header)
-        .map_err(|e| format!("read: {e}"))?;
+    reader.read_line(&mut header).map_err(read_err)?;
     if let Some(code) = header
         .split_whitespace()
         .nth(1)
@@ -1026,7 +1034,7 @@ fn pull_blocking(ctx: &CoreCtx, model: &str) -> Result<(), String> {
     }
     loop {
         let mut h = String::new();
-        let n = reader.read_line(&mut h).map_err(|e| format!("read: {e}"))?;
+        let n = reader.read_line(&mut h).map_err(read_err)?;
         if n == 0 || h == "\r\n" || h == "\n" {
             break;
         }
@@ -1034,6 +1042,9 @@ fn pull_blocking(ctx: &CoreCtx, model: &str) -> Result<(), String> {
 
     // Stream the newline-delimited JSON body, forwarding each progress line.
     let mut last_err: Option<String> = None;
+    // Ollama ends a finished pull with `{"status":"success"}`; a stream that
+    // ends without it was cut, and must not clear the pending record.
+    let mut finished = false;
     loop {
         // Cooperative pause: if the user asked to pause this pull, stop reading and
         // drop the connection. Ollama keeps the partial blobs, and the pending-pull
@@ -1046,9 +1057,7 @@ fn pull_blocking(ctx: &CoreCtx, model: &str) -> Result<(), String> {
             return Ok(());
         }
         let mut line = String::new();
-        let n = reader
-            .read_line(&mut line)
-            .map_err(|e| format!("read: {e}"))?;
+        let n = reader.read_line(&mut line).map_err(read_err)?;
         if n == 0 {
             break;
         }
@@ -1060,6 +1069,9 @@ fn pull_blocking(ctx: &CoreCtx, model: &str) -> Result<(), String> {
             if let Some(err) = v["error"].as_str() {
                 last_err = Some(err.to_string());
                 continue;
+            }
+            if v["status"].as_str() == Some("success") {
+                finished = true;
             }
             ctx.emit(
                 "ollama-pull-progress",
@@ -1088,9 +1100,30 @@ fn pull_blocking(ctx: &CoreCtx, model: &str) -> Result<(), String> {
     if status_code >= 400 {
         return Err(format!("HTTP {status_code}"));
     }
+    if !finished {
+        return Err(pull_interrupted(ctx, model));
+    }
     // Completed cleanly — drop it from the interrupted-pull record.
     mark_pending_pull(model, false);
     Ok(())
+}
+
+/// The bare error of a pull the server cut off; the frontends word it.
+pub(crate) const PULL_INTERRUPTED: &str = "ollama_pull_interrupted";
+
+/// A read error that means the server closed the connection, not a slow one.
+/// Windows reports a killed server as a reset (os error 10054), Linux and
+/// macOS a stopped one as an early end of stream.
+fn pull_connection_cut(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind::*;
+    matches!(e.kind(), ConnectionReset | ConnectionAborted | UnexpectedEof | BrokenPipe)
+}
+
+/// Move a cut-off pull into every surface's paused list (Resume / Delete), the
+/// same event a user's pause sends, and return [`PULL_INTERRUPTED`].
+fn pull_interrupted(ctx: &CoreCtx, model: &str) -> String {
+    ctx.emit("ollama-pull-progress", serde_json::json!({ "model": model, "status": "paused" }));
+    PULL_INTERRUPTED.to_owned()
 }
 
 /// Ollama's pull error for a ref the registry answers 404 for: its
