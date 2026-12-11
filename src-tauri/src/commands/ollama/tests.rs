@@ -10,14 +10,27 @@ fn a_restart_stops_only_ollamas_own_programs() {
     }
 }
 
-/// A spawned server only ever raises Ollama's default: a GPU large enough for a
-/// higher one keeps it, and no GPU at all still needs room for an agent's prompt.
+/// A dedicated GPU large enough for Ollama's 256k default keeps it; everything
+/// else gets a window sized by memory: no GPU at all still needs room for an
+/// agent's prompt, and memory enough for a larger window gets one. A Mac whose
+/// unified memory Ollama would give 256k is held at 64k on purpose: that window
+/// can reserve tens of GB on a dense model.
 #[test]
-fn a_spawned_server_raises_only_the_small_gpu_context_default() {
+fn a_spawned_server_raises_the_context_default_by_ram() {
     const GIB: u64 = 1024 * 1024 * 1024;
-    assert_eq!(spawned_context_length(0), Some(32_768));
-    assert_eq!(spawned_context_length(12 * GIB), Some(32_768));
-    assert_eq!(spawned_context_length(24 * GIB), None);
+    assert_eq!(spawned_context_length(0, 0), Some(32_768));
+    assert_eq!(spawned_context_length(0, 16 * GIB), Some(32_768));
+    assert_eq!(spawned_context_length(8 * GIB, 16 * GIB), Some(32_768));
+    // A 32 GB machine reports a little under 32 GiB; Apple silicon reports no
+    // dedicated VRAM, so its unified memory is the RAM.
+    assert_eq!(spawned_context_length(0, 31 * GIB), Some(65_536));
+    assert_eq!(spawned_context_length(12 * GIB, 64 * GIB), Some(65_536));
+    // An iGPU's carve-out is missing from the RAM the OS reports.
+    assert_eq!(spawned_context_length(0, 28 * GIB), Some(32_768));
+    assert_eq!(spawned_context_length(4 * GIB, 28 * GIB), Some(65_536));
+    // Ollama's own 32k for 24–48 GiB is raised the same way.
+    assert_eq!(spawned_context_length(24 * GIB, 64 * GIB), Some(65_536));
+    assert_eq!(spawned_context_length(48 * GIB, 64 * GIB), None);
 }
 
 /// The user's context setting wins over the automatic one on any GPU; a value
@@ -25,12 +38,14 @@ fn a_spawned_server_raises_only_the_small_gpu_context_default() {
 #[test]
 fn the_context_setting_overrides_the_automatic_window() {
     const GIB: u64 = 1024 * 1024 * 1024;
-    assert_eq!(configured_context(Some(65_536), 8 * GIB), Some(65_536));
-    assert_eq!(configured_context(Some(8_192), 48 * GIB), Some(8_192));
-    assert_eq!(configured_context(None, 8 * GIB), Some(32_768));
-    assert_eq!(configured_context(None, 48 * GIB), None);
-    assert_eq!(configured_context(Some(0), 8 * GIB), Some(32_768));
-    assert_eq!(configured_context(Some(u32::MAX), 48 * GIB), None);
+    assert_eq!(configured_context(Some(65_536), 8 * GIB, 16 * GIB), Some(65_536));
+    assert_eq!(configured_context(Some(8_192), 48 * GIB, 64 * GIB), Some(8_192));
+    assert_eq!(configured_context(Some(16_384), 8 * GIB, 64 * GIB), Some(16_384));
+    assert_eq!(configured_context(None, 8 * GIB, 16 * GIB), Some(32_768));
+    assert_eq!(configured_context(None, 8 * GIB, 64 * GIB), Some(65_536));
+    assert_eq!(configured_context(None, 48 * GIB, 64 * GIB), None);
+    assert_eq!(configured_context(Some(0), 8 * GIB, 16 * GIB), Some(32_768));
+    assert_eq!(configured_context(Some(u32::MAX), 48 * GIB, 64 * GIB), None);
 }
 
 /// Only the offered keep-alive choices reach an environment or a drop-in;
@@ -678,6 +693,24 @@ fn the_installed_version_is_found_whatever_else_the_command_printed() {
 }
 
 #[test]
+fn winget_shows_its_catalog_version_in_any_language() {
+    // The upgrade button runs winget, so on Windows its catalog — not GitHub,
+    // which it trails — says what "newest" is. Labels are localized.
+    let german = "   - \r   \\ \r\
+        Gefunden Ollama [Ollama.Ollama]\r\n\
+        Version: 0.40.21\r\n\
+        Herausgeber: Ollama\r\n";
+    assert_eq!(winget_show_version(german).as_deref(), Some("0.40.21"));
+    let english = "Found Ollama [Ollama.Ollama]\nVersion: 0.40.22\nPublisher: Ollama\n";
+    assert_eq!(winget_show_version(english).as_deref(), Some("0.40.22"));
+    // No package header (winget found nothing): no version, even if one appears.
+    assert_eq!(
+        winget_show_version("No package found matching input criteria. 1.9.2\n"),
+        None
+    );
+}
+
+#[test]
 fn an_upgraded_binary_beside_the_old_running_server_reports_the_binary() {
     // A server still running from before the upgrade answers first; the
     // binary's own version is the warning line, and it is what is installed.
@@ -1279,6 +1312,19 @@ fn a_registry_404_is_a_missing_manifest_and_other_pull_errors_are_not() {
         "digest mismatch, file must be downloaded again",
     ] {
         assert!(!is_missing_manifest(transient), "{transient}");
+    }
+}
+
+#[test]
+fn a_server_that_went_away_cuts_a_pull_and_a_slow_one_does_not() {
+    use std::io::{Error, ErrorKind};
+    // Restart Ollama on Windows: taskkill resets the socket (os error 10054).
+    for cut in [ErrorKind::ConnectionReset, ErrorKind::ConnectionAborted, ErrorKind::UnexpectedEof, ErrorKind::BrokenPipe] {
+        assert!(pull_connection_cut(&Error::from(cut)), "{cut:?}");
+    }
+    // The 10-minute read timeout is a stalled pull, not a stopped server.
+    for other in [ErrorKind::TimedOut, ErrorKind::WouldBlock, ErrorKind::InvalidData] {
+        assert!(!pull_connection_cut(&Error::from(other)), "{other:?}");
     }
 }
 

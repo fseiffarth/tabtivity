@@ -1013,10 +1013,18 @@ fn pull_blocking(ctx: &CoreCtx, model: &str) -> Result<(), String> {
     // Consume the HTTP status line + headers up to the blank separator,
     // capturing the status code so a 4xx/5xx can surface as an error.
     let mut status_code = 200u16;
+    // A server that goes away mid-pull (Restart Ollama, a crash, the desktop
+    // app quitting) ends the stream: the partial blobs and the pending record
+    // stay, so the row turns into a resumable one instead of a raw socket error.
+    let read_err = |e: std::io::Error| {
+        if pull_connection_cut(&e) {
+            pull_interrupted(ctx, model)
+        } else {
+            format!("read: {e}")
+        }
+    };
     let mut header = String::new();
-    reader
-        .read_line(&mut header)
-        .map_err(|e| format!("read: {e}"))?;
+    reader.read_line(&mut header).map_err(read_err)?;
     if let Some(code) = header
         .split_whitespace()
         .nth(1)
@@ -1026,7 +1034,7 @@ fn pull_blocking(ctx: &CoreCtx, model: &str) -> Result<(), String> {
     }
     loop {
         let mut h = String::new();
-        let n = reader.read_line(&mut h).map_err(|e| format!("read: {e}"))?;
+        let n = reader.read_line(&mut h).map_err(read_err)?;
         if n == 0 || h == "\r\n" || h == "\n" {
             break;
         }
@@ -1034,6 +1042,9 @@ fn pull_blocking(ctx: &CoreCtx, model: &str) -> Result<(), String> {
 
     // Stream the newline-delimited JSON body, forwarding each progress line.
     let mut last_err: Option<String> = None;
+    // Ollama ends a finished pull with `{"status":"success"}`; a stream that
+    // ends without it was cut, and must not clear the pending record.
+    let mut finished = false;
     loop {
         // Cooperative pause: if the user asked to pause this pull, stop reading and
         // drop the connection. Ollama keeps the partial blobs, and the pending-pull
@@ -1046,9 +1057,7 @@ fn pull_blocking(ctx: &CoreCtx, model: &str) -> Result<(), String> {
             return Ok(());
         }
         let mut line = String::new();
-        let n = reader
-            .read_line(&mut line)
-            .map_err(|e| format!("read: {e}"))?;
+        let n = reader.read_line(&mut line).map_err(read_err)?;
         if n == 0 {
             break;
         }
@@ -1060,6 +1069,9 @@ fn pull_blocking(ctx: &CoreCtx, model: &str) -> Result<(), String> {
             if let Some(err) = v["error"].as_str() {
                 last_err = Some(err.to_string());
                 continue;
+            }
+            if v["status"].as_str() == Some("success") {
+                finished = true;
             }
             ctx.emit(
                 "ollama-pull-progress",
@@ -1088,9 +1100,30 @@ fn pull_blocking(ctx: &CoreCtx, model: &str) -> Result<(), String> {
     if status_code >= 400 {
         return Err(format!("HTTP {status_code}"));
     }
+    if !finished {
+        return Err(pull_interrupted(ctx, model));
+    }
     // Completed cleanly — drop it from the interrupted-pull record.
     mark_pending_pull(model, false);
     Ok(())
+}
+
+/// The bare error of a pull the server cut off; the frontends word it.
+pub(crate) const PULL_INTERRUPTED: &str = "ollama_pull_interrupted";
+
+/// A read error that means the server closed the connection, not a slow one.
+/// Windows reports a killed server as a reset (os error 10054), Linux and
+/// macOS a stopped one as an early end of stream.
+fn pull_connection_cut(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind::*;
+    matches!(e.kind(), ConnectionReset | ConnectionAborted | UnexpectedEof | BrokenPipe)
+}
+
+/// Move a cut-off pull into every surface's paused list (Resume / Delete), the
+/// same event a user's pause sends, and return [`PULL_INTERRUPTED`].
+fn pull_interrupted(ctx: &CoreCtx, model: &str) -> String {
+    ctx.emit("ollama-pull-progress", serde_json::json!({ "model": model, "status": "paused" }));
+    PULL_INTERRUPTED.to_owned()
 }
 
 /// Ollama's pull error for a ref the registry answers 404 for: its
@@ -1407,7 +1440,8 @@ fn version_is_newer(candidate: &str, current: &str) -> Option<bool> {
 /// `check_remote: false` touches no network at all, so the menu can show what is
 /// installed the moment it opens; the newest version is then the last stored
 /// check (the daily one or a click), if any. `true` is the "Check for updates"
-/// click and costs one unauthenticated GitHub request.
+/// click and costs one unauthenticated GitHub request (a `winget show` on
+/// Windows: [`check_latest_ollama`]).
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn ollama_version_status(check_remote: bool) -> OllamaVersionStatus {
     app_core::rt::spawn_blocking(move || {
@@ -1461,15 +1495,60 @@ pub async fn ollama_version_status(check_remote: bool) -> OllamaVersionStatus {
     .unwrap_or_default()
 }
 
-/// Ask GitHub for the newest Ollama release and store the answer (a failure
-/// keeps the last release seen, as for a CLI). Blocking: one `curl`.
+/// Ask for the newest Ollama release and store the answer (a failure keeps the
+/// last release seen, as for a CLI). Blocking: one `curl`, or on Windows one
+/// `winget show` first.
+///
+/// On Windows the newest version is the one **winget** offers, because the
+/// one-click upgrade is `winget upgrade` and can reach nothing newer: its
+/// catalog trails GitHub by a day or more after each release, and reading
+/// GitHub there announced an update the button then answered with "no
+/// applicable upgrade found" (0.40.22 on GitHub, 0.40.21 in winget, 2026-12-11).
+/// GitHub stays the fallback when winget is missing or doesn't answer.
 fn check_latest_ollama() -> agent_latest::Checked {
-    let found = match latest_ollama_tag().as_deref().map(parse_version) {
-        Some(Some(latest)) => Ok(latest),
-        Some(None) => Err("couldn't read the latest version".to_string()),
-        None => Err("couldn't reach the release feed".to_string()),
+    let from_winget = if cfg!(target_os = "windows") {
+        winget_ollama_version()
+    } else {
+        None
+    };
+    let found = match from_winget {
+        Some(latest) => Ok(latest),
+        None => match latest_ollama_tag().as_deref().map(parse_version) {
+            Some(Some(latest)) => Ok(latest),
+            Some(None) => Err("couldn't read the latest version".to_string()),
+            None => Err("couldn't reach the release feed".to_string()),
+        },
     };
     agent_latest::remember(agent_latest::OLLAMA_KEY, Some(found))
+}
+
+/// The Ollama version winget's own catalog offers, from `winget show`. `None`
+/// when winget is missing, fails, or prints nothing readable.
+fn winget_ollama_version() -> Option<String> {
+    let out = crate::paths::command_no_window("winget")
+        .args([
+            "show",
+            "--id",
+            "Ollama.Ollama",
+            "-e",
+            "--source",
+            "winget",
+            "--accept-source-agreements",
+            "--disable-interactivity",
+        ])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    winget_show_version(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The version out of `winget show --id Ollama.Ollama` output. Its labels are
+/// localized (`Found` / `Gefunden …`, `Version:` / `Versión:`), so this reads the
+/// first version-shaped token after the package's `[Ollama.Ollama]` header line
+/// rather than looking for a label; the progress spinner before it holds none.
+fn winget_show_version(text: &str) -> Option<String> {
+    let (_, after) = text.split_once("[Ollama.Ollama]")?;
+    parse_version(after)
 }
 
 /// Fold a stored check into `status`, compared against the version installed
@@ -2622,6 +2701,7 @@ fn ensure_running(ask_password: bool) -> Result<(), String> {
         if let Some(n) = configured_context(
             crate::services::ollama_client::configured_context_length(),
             max_vram_total(),
+            ram_total(),
         ) {
             cmd.env(CONTEXT_LENGTH_VAR, n.to_string());
             spawned_context = Some(n);
@@ -2739,15 +2819,36 @@ const CONTEXT_LENGTH_VAR: &str = "OLLAMA_CONTEXT_LENGTH";
 /// The context window a server Tabtivity spawns gets, or `None` to keep Ollama's
 /// own default. Pure + tested.
 ///
-/// Below 24 GiB of VRAM Ollama defaults to 4096, while OpenCode's system prompt
-/// and tools alone run to about 11 000 tokens. The excess is cut with no error:
-/// the agent loses the user's message and every tool result. Nothing on the
-/// OpenAI-compatible API can raise it: `/v1` ignores `num_ctx`, and its next
-/// request reloads a model warmed with a larger one back to the default. So it
-/// has to be the server's default. Larger GPUs already default higher.
-fn spawned_context_length(vram_total: u64) -> Option<u32> {
-    const OLLAMA_LARGER_DEFAULT_VRAM: u64 = 24 * 1024 * 1024 * 1024;
-    (vram_total < OLLAMA_LARGER_DEFAULT_VRAM).then_some(32_768)
+/// Ollama's default follows VRAM alone: 4096 below 24 GiB, 32768 below 48 GiB,
+/// 262144 above. OpenCode's system prompt and tools alone run to about 11 000
+/// tokens, and the excess is cut with no error: the agent loses the user's
+/// message and every tool result. Nothing on the OpenAI-compatible API can
+/// raise it: `/v1` ignores `num_ctx`, and its next request reloads a model
+/// warmed with a larger one back to the default. So it has to be the server's
+/// default.
+///
+/// 32768 still runs out after a few file reads, so a machine with the memory
+/// for it gets 65536 (Ollama's own advice for agents and coding tools). The
+/// window is reserved at load for every model, and its cost per token differs
+/// about tenfold between models, so 131072 stays a choice the user makes.
+///
+/// The memory counted is RAM plus dedicated VRAM: an iGPU's BIOS carve-out is
+/// missing from the RAM the OS reports (a 32 GB laptop with 4 GB reserved shows
+/// 28), and a discrete card's VRAM is memory a model and its window can use.
+/// Apple silicon and an iGPU without a carve-out report no dedicated VRAM, so
+/// their unified or shared pool is the RAM itself. That holds a large Mac,
+/// which Ollama alone would give 262144, at 65536 on purpose: a window that
+/// size can reserve tens of GB on a dense model.
+fn spawned_context_length(vram_total: u64, ram_total: u64) -> Option<u32> {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    const OLLAMA_LARGEST_DEFAULT_VRAM: u64 = 48 * GIB;
+    // A machine sold as 32 GB reports a little less than 32 GiB.
+    const ROOM_FOR_A_LARGER_WINDOW: u64 = 30 * GIB;
+    if vram_total >= OLLAMA_LARGEST_DEFAULT_VRAM {
+        return None;
+    }
+    let memory = ram_total.saturating_add(vram_total);
+    Some(if memory >= ROOM_FOR_A_LARGER_WINDOW { 65_536 } else { 32_768 })
 }
 
 /// The smallest and largest context window a setting may ask for. Below the
@@ -2757,15 +2858,20 @@ const CONTEXT_LENGTH_RANGE: std::ops::RangeInclusive<u32> = 2_048..=1_048_576;
 
 /// The context window a server Tabtivity spawns gets, from the user's setting
 /// or else automatically. Pure + tested.
-fn configured_context(setting: Option<u32>, vram_total: u64) -> Option<u32> {
+fn configured_context(setting: Option<u32>, vram_total: u64, ram_total: u64) -> Option<u32> {
     setting
         .filter(|n| CONTEXT_LENGTH_RANGE.contains(n))
-        .or_else(|| spawned_context_length(vram_total))
+        .or_else(|| spawned_context_length(vram_total, ram_total))
 }
 
 /// The largest GPU's VRAM, 0 without one.
 fn max_vram_total() -> u64 {
     crate::gpustat::snapshot().iter().map(|g| g.vram_total).max().unwrap_or(0)
+}
+
+/// The machine's RAM, 0 where it cannot be read (the smaller window then).
+fn ram_total() -> u64 {
+    crate::sysstat::machine_load().mem_total_kib.saturating_mul(1024)
 }
 
 /// What the context field on the Local models page needs to say truthfully.
@@ -2775,7 +2881,7 @@ pub struct OllamaContextPlan {
     /// starts inherits and the setting never overrides.
     pub env: Option<String>,
     /// What the automatic choice gives a spawned server; `None` keeps Ollama's
-    /// own default (a GPU with 24 GiB or more already defaults higher).
+    /// own default (a GPU with 48 GiB or more already defaults higher).
     pub auto: Option<u32>,
     /// A systemd unit runs the server, keeping its own environment.
     pub systemd: bool,
@@ -2787,7 +2893,7 @@ pub struct OllamaContextPlan {
 pub async fn ollama_context_plan() -> OllamaContextPlan {
     app_core::rt::spawn_blocking(|| OllamaContextPlan {
         env: std::env::var(CONTEXT_LENGTH_VAR).ok().filter(|v| !v.trim().is_empty()),
-        auto: spawned_context_length(max_vram_total()),
+        auto: spawned_context_length(max_vram_total(), ram_total()),
         systemd: ollama_under_systemd(),
     })
     .await

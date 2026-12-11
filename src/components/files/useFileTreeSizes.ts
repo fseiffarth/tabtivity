@@ -1,6 +1,6 @@
 // The file tree's folder sizes: the lazy recursive walks for the rows on
 // screen, and the per-section byte totals summed from them.
-import { useEffect, useMemo, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useEffect, useMemo, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { FileEntry } from "../../lib/viewers/fileUtils";
 import { DirSizeUnavailable, guardedDirSize, isHostTimeout } from "../../lib/projects/dirSizeGuard";
@@ -29,6 +29,12 @@ export function useFileTreeDirSizes({
   dirIgnoredBytes: Record<string, number>;
   setDirIgnoredBytes: Dispatch<SetStateAction<Record<string, number>>>;
 }) {
+  // Names this tree to the backend, which runs one `git status` per sizing pass
+  // (tree + `sizeGeneration`) and shares it among the pass's sibling folders
+  // instead of spawning git once per folder. Random rather than `useId()`: a
+  // popout is a separate React root talking to the same backend.
+  const [treeId] = useState(() => Math.random().toString(36).slice(2));
+
   // Lazily compute the recursive size of each visible gitignored-section
   // folder. Fires one backend call per not-yet-requested folder (concurrently
   // — they're independent) and fills `dirSizes` as each resolves. A failed
@@ -124,6 +130,7 @@ export function useFileTreeDirSizes({
           projectDir,
           relPath: relForEntry(e),
           excluded: scanExcludedList,
+          pass: `${treeId}:${gen}`,
         }),
       )
         .then(({ total, ignored }) => {

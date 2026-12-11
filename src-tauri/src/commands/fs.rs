@@ -4,9 +4,13 @@
 //! path-confinement security work (Security #1/#3) and MIME-laziness work
 //! (Efficiency #15) have a dedicated, testable home alongside `fs_watch`.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+use app_core::sync::LockExt;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -465,15 +469,19 @@ pub struct DirSizeBreakdown {
 /// index without a dedicated round trip per lazily-shown folder — a remote
 /// folder (or one with no `.git`) just gets `ignored: 0`. A `git status` that
 /// fails is an error, which the frontend answers with a plain [`dir_size`].
+///
+/// `pass` names one sizing pass of one tree (see [`ignored_paths_for_pass`]):
+/// sibling folders of the same pass share a single `git status`.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn dir_size_breakdown(
     project_dir: String,
     rel_path: String,
     excluded: Option<Vec<String>>,
+    pass: Option<String>,
 ) -> Result<DirSizeBreakdown, String> {
     let excluded = excluded.unwrap_or_default();
     app_core::rt::try_blocking("fs", move || {
-        dir_size_breakdown_local(&project_dir, &rel_path, &excluded)
+        dir_size_breakdown_local(&project_dir, &rel_path, &excluded, pass.as_deref())
     })
     .await
 }
@@ -482,6 +490,7 @@ fn dir_size_breakdown_local(
     project_dir: &str,
     rel_path: &str,
     excluded: &[String],
+    pass: Option<&str>,
 ) -> Result<DirSizeBreakdown, String> {
     // A remote project's `project_dir` is a local per-project STATE dir (holds
     // project.json/sync.json/git_peer.json, never the tree itself) — canonicalizing
@@ -518,7 +527,16 @@ fn dir_size_breakdown_local(
         });
     }
 
-    let ignored = ignored_paths_under(&root, rel_path)?;
+    let ignored = match pass {
+        Some(pass) => ignored_paths_for_pass(&root, prefix, pass)?,
+        None => Arc::new(ignored_paths_under(&root, prefix)?),
+    };
+    // The folder sits inside an ignored directory (git reports the ancestor, not
+    // the folder): every byte in it is ignored, no per-file classification.
+    if ignored.covers(prefix) {
+        let total = walk_dir_size(&target, prefix, &excluded);
+        return Ok(DirSizeBreakdown { total, ignored: total });
+    }
     let (total, ignored_bytes) = walk_dir_size_breakdown(&target, prefix, &ignored, &excluded);
     Ok(DirSizeBreakdown {
         total,
@@ -526,23 +544,77 @@ fn dir_size_breakdown_local(
     })
 }
 
-/// The set of repo-root-relative paths (matching git's own porcelain output)
-/// that `git status` reports as ignored (`!!`) anywhere under `rel_path`.
-/// `--untracked-files=all` is what makes this useful: without it, git
-/// collapses a wholly-ignored directory to one line for the directory itself
-/// rather than recursing into it (see `commands::git::git_file_statuses`'s
-/// `wholly_ignored` handling for the same quirk) — here we want every
-/// individual ignored file, at any depth, so [`walk_dir_size_breakdown`] can
-/// classify each file it visits by simple set membership. A failed/absent
-/// `git` is an error, never an empty set: "0 ignored" would put every ignored
-/// byte into the folder's headline. The frontend then measures the total alone
-/// (`dir_size`), with no split.
-fn ignored_paths_under(root: &Path, rel_path: &str) -> Result<HashSet<String>, String> {
+/// What `git status` reports as ignored under a folder, repo-root-relative and
+/// `/`-separated: whole directories git matched against an ignore rule (stored
+/// without their trailing `/`), and single ignored files outside them.
+#[derive(Debug, Default, PartialEq)]
+struct IgnoredPaths {
+    dirs: HashSet<String>,
+    files: HashSet<String>,
+}
+
+impl IgnoredPaths {
+    /// Whether `rel` is, or lies inside, a wholly ignored directory.
+    fn covers(&self, rel: &str) -> bool {
+        let mut cur = rel;
+        while !cur.is_empty() {
+            if self.dirs.contains(cur) {
+                return true;
+            }
+            cur = cur.rfind('/').map_or("", |i| &cur[..i]);
+        }
+        false
+    }
+}
+
+/// Parse `git status --porcelain -z` output into its ignored (`!!`) entries.
+/// `-z` leaves paths unquoted (a non-ASCII name matches the walk's own), and a
+/// rename or copy carries its source path as the next record, which is skipped.
+fn parse_ignored_status(stdout: &[u8]) -> IgnoredPaths {
+    let mut out = IgnoredPaths::default();
+    let mut records = stdout.split(|b| *b == 0);
+    while let Some(rec) = records.next() {
+        if rec.len() < 4 {
+            continue;
+        }
+        let (xy, path) = (&rec[..2], &rec[3..]);
+        if xy.iter().any(|c| matches!(c, b'R' | b'C')) {
+            records.next();
+            continue;
+        }
+        if xy != b"!!" {
+            continue;
+        }
+        let path = String::from_utf8_lossy(path);
+        match path.strip_suffix('/') {
+            Some(dir) => out.dirs.insert(dir.to_string()),
+            None => out.files.insert(path.into_owned()),
+        };
+    }
+    out
+}
+
+/// What `git status` reports as ignored (`!!`) anywhere under `rel_path`.
+///
+/// `--ignored=matching` with `--untracked-files=normal` is what keeps this cheap:
+/// a directory matched by an ignore rule (`node_modules/`, `target/`) comes back
+/// as ONE line and git never descends into it, while ignored files elsewhere
+/// (and inside untracked folders) are still listed one by one. The traditional
+/// `--untracked-files=all` listed every file inside every ignored tree — hundreds
+/// of thousands of lines for one `node_modules`, re-enumerated for each folder
+/// the tree priced, which is what made sizing a folder slow (on Windows above
+/// all, where each of those entries costs a file-system round trip).
+///
+/// A failed/absent `git` is an error, never an empty set: "0 ignored" would put
+/// every ignored byte into the folder's headline. The frontend then measures the
+/// total alone (`dir_size`), with no split.
+fn ignored_paths_under(root: &Path, rel_path: &str) -> Result<IgnoredPaths, String> {
     let mut args = vec![
         "status",
         "--porcelain",
-        "--ignored",
-        "--untracked-files=all",
+        "-z",
+        "--ignored=matching",
+        "--untracked-files=normal",
     ];
     if !rel_path.is_empty() {
         args.push("--");
@@ -555,28 +627,69 @@ fn ignored_paths_under(root: &Path, rel_path: &str) -> Result<HashSet<String>, S
     if !out.status.success() {
         return Err(crate::services::git_hardened::failure_message(&out));
     }
-    let text = String::from_utf8_lossy(&out.stdout);
-    Ok(text
-        .lines()
-        .filter_map(|line| {
-            if line.len() < 4 || &line[..2] != "!!" {
-                return None;
-            }
-            Some(line[3..].trim_matches('"').to_string())
-        })
-        .collect())
+    Ok(parse_ignored_status(&out.stdout))
 }
 
-/// Like [`walk_dir_size`], but also sums the subset of bytes whose
-/// repo-root-relative path (`rel_prefix` + entry name, built up as recursion
-/// descends) is in `ignored`. Directories themselves never appear in
-/// `ignored` (git only reports leaf files under `--untracked-files=all`), so
-/// this always recurses rather than short-circuiting on a directory match —
-/// the leaf files inside eventually match individually regardless of depth.
+/// How long a pass's shared ignored set is kept. A pass dispatches its folders
+/// within seconds (four at a time); this only bounds the memory of passes whose
+/// tree went away.
+const PASS_MEMO_TTL: Duration = Duration::from_secs(60);
+
+/// One pass's ignored set, filled by the first folder of the pass to ask.
+struct PassMemo {
+    at: Instant,
+    slot: Arc<Mutex<Option<Arc<IgnoredPaths>>>>,
+}
+
+/// Keyed by (repo root, listed folder, pass).
+type PassKey = (PathBuf, String, String);
+
+static PASS_MEMO: LazyLock<Mutex<HashMap<PassKey, PassMemo>>> = LazyLock::new(Default::default);
+
+/// [`ignored_paths_under`] for `rel` (root-relative, no surrounding `/`), shared
+/// across one sizing pass: the tree prices every subfolder of the folder it
+/// lists, and each used to start its own `git status` (a process spawn apiece,
+/// slow on Windows above all). Here the first folder of a pass runs ONE status
+/// over their common parent, the listed folder, and its siblings reuse the
+/// result; the ones that arrive while it runs wait for it instead of starting
+/// their own. The status of the parent covers each child's subtree exactly as a
+/// status of the child would, including an ignored ancestor (`!! node_modules/`).
+///
+/// The pass token comes from the tree and changes on every re-list (navigation,
+/// refresh, a file operation), so a cached set is never reused across passes:
+/// nothing is stale beyond what a single pass already is. A failed status is not
+/// kept; the next folder of the pass tries again.
+fn ignored_paths_for_pass(root: &Path, rel: &str, pass: &str) -> Result<Arc<IgnoredPaths>, String> {
+    let parent = rel.rsplit_once('/').map_or("", |(p, _)| p);
+    let slot = {
+        let mut memo = PASS_MEMO.lock_ok();
+        memo.retain(|_, m| m.at.elapsed() < PASS_MEMO_TTL);
+        let key = (root.to_path_buf(), parent.to_string(), pass.to_string());
+        let entry = memo.entry(key).or_insert_with(|| PassMemo {
+            at: Instant::now(),
+            slot: Arc::default(),
+        });
+        Arc::clone(&entry.slot)
+    };
+    // Held while git runs, so siblings that arrive meanwhile wait and reuse it.
+    let mut slot = slot.lock_ok();
+    if let Some(set) = slot.as_ref() {
+        return Ok(Arc::clone(set));
+    }
+    let set = Arc::new(ignored_paths_under(root, parent)?);
+    *slot = Some(Arc::clone(&set));
+    Ok(set)
+}
+
+/// Like [`walk_dir_size`], but also sums the subset of bytes git ignores: a
+/// directory in `ignored.dirs` counts whole (walked for its size, no per-file
+/// lookups), and elsewhere a file counts when its repo-root-relative path
+/// (`rel_prefix` + entry name, built up as recursion descends) is in
+/// `ignored.files`.
 fn walk_dir_size_breakdown(
     dir: &Path,
     rel_prefix: &str,
-    ignored: &HashSet<String>,
+    ignored: &IgnoredPaths,
     excluded: &HashSet<String>,
 ) -> (u64, u64) {
     let mut total = 0u64;
@@ -599,14 +712,19 @@ fn walk_dir_size_breakdown(
             continue;
         }
         if ft.is_dir() {
-            let (t, i) = walk_dir_size_breakdown(&entry.path(), &child_rel, ignored, excluded);
+            let (t, i) = if ignored.dirs.contains(&child_rel) {
+                let t = walk_dir_size(&entry.path(), &child_rel, excluded);
+                (t, t)
+            } else {
+                walk_dir_size_breakdown(&entry.path(), &child_rel, ignored, excluded)
+            };
             total = total.saturating_add(t);
             ignored_total = ignored_total.saturating_add(i);
         } else if ft.is_file() {
             if let Ok(m) = entry.metadata() {
                 let bytes = m.len();
                 total = total.saturating_add(bytes);
-                if ignored.contains(&child_rel) {
+                if ignored.files.contains(&child_rel) {
                     ignored_total = ignored_total.saturating_add(bytes);
                 }
             }

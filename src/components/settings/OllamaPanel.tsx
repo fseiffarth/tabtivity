@@ -18,7 +18,7 @@ import { useSettingsStore } from "../../stores/settings";
 import { initLocalModelEvents, useOllamaActivityStore } from "../../stores/agents/ollamaActivity";
 import { ollamaVersionStatus } from "../../lib/agents/localDrivers";
 import { runOllamaUpdateCheck, upgradeOllamaInTab } from "../../lib/agents/ollamaUpdateActions";
-import { askRestartOllama, restartOllamaServer } from "../../lib/agents/ollamaRestart";
+import { askRestartOllama, pullErrorText, restartOllamaServer } from "../../lib/agents/ollamaRestart";
 import { useDialogs } from "../common/PromptDialogs";
 import { OllamaContextCard } from "./OllamaContextCard";
 import { OllamaKeepAliveCard, OllamaKvCacheCard } from "./OllamaServiceEnvCard";
@@ -585,7 +585,7 @@ export function OllamaPanel({ onBack, onClose }: SubPanelProps) {
 
   // Ollama's error text, except the Hugging Face realm-host refusal, which
   // says nothing a user can act on: name the fix instead.
-  const actionError = (e: unknown) => (HF_REALM_MISMATCH.test(String(e)) ? t("ollama.hfRealmHost") : String(e));
+  const actionError = (e: unknown) => (HF_REALM_MISMATCH.test(String(e)) ? t("ollama.hfRealmHost") : pullErrorText(t, e));
 
   const withBusy = async (key: string, fn: () => Promise<void>) => {
     setBusy((prev) => ({ ...prev, [key]: true }));

@@ -141,7 +141,7 @@ What a reader of the measurements below would not expect from the code
   when it did not arrive. The router's own `-c` decides the window: there is no
   per-load context to send.
 - **Load context** for LM Studio and Lemonade: `min(32768, trained maximum)`
-  (`load_context`; Ollama's own pick for a GPU under 24 GiB). LM Studio also
+  (`load_context`; the smaller window a spawned Ollama gets). LM Studio also
   sends `parallel: 1`; Lemonade sends `ctx_size` only for a `llamacpp` model.
 - **Lemonade lists only downloaded `chat` models** (an unlabelled entry stays);
   its `unload` refuses an empty name before any request and only sends a model

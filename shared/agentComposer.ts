@@ -147,9 +147,10 @@ const CODEX_TAB_TAKES = /^\s*\/|(?:^|\s)[@$]\S*\s*$/u;
  * Codex keeps two lists of those (0.166.0): Enter puts one in `Messages to be
  * submitted after next tool call`, out of anyone's reach, and Tab in `Queued
  * follow-up inputs`, which can be taken back (`queuePull.ts`), so a chat's
- * prompt goes in with Tab. Tab on an idle Codex leaves the words in the box
- * and Enter on an empty one does nothing, so the Enter after it delivers the
- * prompt either way. OpenCode 2.4.2's full TUI takes a plain Enter mid-turn
+ * prompt goes in with Tab. Tab on an idle Codex left the words in the box
+ * (0.166.0) or submits them (0.171.0), and Enter on an empty box does
+ * nothing, so the Enter after it delivers the prompt either way. OpenCode
+ * 2.4.2's full TUI takes a plain Enter mid-turn
  * as a steer, into the running turn, which nothing can take back, and marks
  * nowhere; its `queue prompt` (Ctrl+X Enter) lists the prompt (`N queued`)
  * where the panel can delete or send it. The mini takes the same chord and

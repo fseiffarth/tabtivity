@@ -1,5 +1,6 @@
 import { agentInputWrites, agentQueueWrites, bracketsAgentMessage } from "../../../shared/agentComposer";
 import { leavePtyCopyMode, writeAppInput, writePtyInput } from "../terminal/terminalInput";
+import { screenInput, type LiveScreen } from "./submitLanding";
 
 const ENCODER = new TextEncoder();
 const WRITE_GAP_MS = 24;
@@ -42,6 +43,16 @@ export interface ScheduledAgentInput {
    *  anything goes in — OpenCode's (`openCodeDialogCloseKeys`), which would
    *  otherwise take the words instead of the agent. Unset or empty: none. */
   dialogCloseKeys?: () => string[];
+  /** Set where typed words reach the CLI slowly — a local Windows pane, whose
+   *  ConPTY hands them over one key event each (`typedLanded.ts`). Called
+   *  before the message is typed; the wait it returns resolves once the
+   *  message shows in the CLI's box, and only then go the submit keys, which
+   *  would otherwise land inside the paste. Unset: no wait. */
+  watchTyped?: (message: string) => () => Promise<void>;
+  /** The pane's live screen while it is shown and fed (a hidden pane's is
+   *  stale): read for a dialog before words go in, and after them for whether
+   *  they went (`submitLanding`). Unset or null: not read. */
+  liveScreen?: () => LiveScreen | null;
 }
 
 export interface SubmitOptions {
@@ -96,15 +107,41 @@ export class SessionPickerOpenError extends Error {
   }
 }
 
+/** Whether `input`'s live screen shows a dialog or a screen of the CLI's own
+ * (`screenInput`), which would take typed words as its keys: a question's
+ * row picked, a settings form toggled and closed — and the agent never sees
+ * them. False when the screen is not read. */
+function screenBlocked(input: ScheduledAgentInput): boolean {
+  const screen = input.liveScreen?.();
+  return !!screen && screenInput(screen) === "blocked";
+}
+
+/** Whether `scheduleTargetId`'s pane has a dialog up that typed words would
+ * answer ({@link screenBlocked}). */
+export function agentDialogOpen(scheduleTargetId: string): boolean {
+  const input = inputs.get(scheduleTargetId);
+  return !!input && screenBlocked(input);
+}
+
+/** A message was refused because a dialog is up in the CLI. */
+export class AgentDialogOpenError extends Error {
+  constructor() {
+    super("a dialog is open in the agent: answer or close it first");
+    this.name = "AgentDialogOpenError";
+  }
+}
+
 export function registerScheduledAgentInput(
   scheduleTargetId: string,
   registered: ScheduledAgentInput,
 ): () => void {
-  // Readiness is the one gate every sender and scheduler asks first.
+  // Readiness is the one gate every sender and scheduler asks first: a
+  // scheduled delivery waits out a picker or a dialog rather than typing into it.
+  const open = () => sessionPickerOpen(scheduleTargetId) || screenBlocked(registered);
   const input: ScheduledAgentInput = {
     ...registered,
-    ready: () => !sessionPickerOpen(scheduleTargetId) && registered.ready(),
-    ...(registered.started ? { started: () => !sessionPickerOpen(scheduleTargetId) && registered.started!() } : {}),
+    ready: () => registered.ready() && !open(),
+    ...(registered.started ? { started: () => registered.started!() && !open() } : {}),
   };
   inputs.set(scheduleTargetId, input);
   return () => {
@@ -120,11 +157,23 @@ function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Each write of `writes` in turn, the last (the Enter) {@link SUBMIT_GAP_MS} after the rest,
- *  once the pane is out of tmux's copy mode. */
-async function typeWrites(ptyId: string, writes: readonly string[]): Promise<void> {
+/** How many of `writes` are submit keys at its end: the Enter, and the key
+ *  before it that queues the prompt (`agentQueueWrites`: Codex's Tab,
+ *  OpenCode's Ctrl+X). A message's own text never holds either
+ *  (`sanitizeAgentMessage`). */
+function submitKeyCount(writes: readonly string[]): number {
+  const before = writes.length >= 2 ? writes[writes.length - 2] : undefined;
+  return before === "\t" || before === "\x18" ? 2 : 1;
+}
+
+/** Each write of `writes` in turn, the last (the Enter) {@link SUBMIT_GAP_MS}
+ *  after the rest, once the pane is out of tmux's copy mode. `landed`, when
+ *  given, is awaited before the submit keys. */
+async function typeWrites(ptyId: string, writes: readonly string[], landed?: () => Promise<void>): Promise<void> {
   await leavePtyCopyMode(ptyId);
+  const firstKey = writes.length - submitKeyCount(writes);
   for (let index = 0; index < writes.length; index += 1) {
+    if (index === firstKey && landed) await landed();
     await writePtyInput(ptyId, ENCODER.encode(writes[index]));
     if (index + 1 < writes.length) await wait(index + 2 === writes.length ? SUBMIT_GAP_MS : WRITE_GAP_MS);
   }
@@ -145,6 +194,7 @@ export async function submitScheduledAgentMessage(
 ): Promise<string> {
   const input = inputs.get(scheduleTargetId);
   if (input && sessionPickerOpen(scheduleTargetId)) throw new SessionPickerOpenError();
+  if (input && screenBlocked(input)) throw new AgentDialogOpenError();
   const takesInput = options.whileBusy ? (input?.started ?? input?.ready) : input?.ready;
   if (!input || !takesInput?.()) throw new Error("agent terminal is not ready");
   const bracketed = bracketsAgentMessage(input.agent, input.bracketedPaste());
@@ -161,9 +211,12 @@ export async function submitScheduledAgentMessage(
   for (let submission = 0; submission < submissions.length; submission += 1) {
     // Only the message counts as a prompt asked; a prefix command still stamps
     // input, or the output it provokes would not read as this tab working.
-    if (submission === submissions.length - 1) { options.beforeMessage?.(); input.recordAuthorizedInput(); }
+    const isMessage = submission === submissions.length - 1;
+    if (isMessage) { options.beforeMessage?.(); input.recordAuthorizedInput(); }
     else input.noteInput?.();
-    await typeWrites(input.ptyId, submissions[submission]);
+    // A prefix is a short slash command; the message is what can be long.
+    const landed = isMessage ? input.watchTyped?.(message) : undefined;
+    await typeWrites(input.ptyId, submissions[submission], landed);
     if (submission + 1 < submissions.length) {
       await (options.settle ? options.settle(input.ptyId) : wait(PREFACE_GAP_MS));
     }
