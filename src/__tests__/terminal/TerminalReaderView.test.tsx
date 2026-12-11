@@ -43,6 +43,9 @@ import { setReaderDraft } from "../../lib/agents/readerDrafts";
 import type { Terminal } from "@xterm/xterm";
 import { NAMES, envName, storageKey } from "../../lib/brand";
 
+/** A Chat send hands over the words it gives back if they never land (`submitLanding`). */
+const SENT_WITH_LOST = expect.objectContaining({ onLost: expect.any(Function) });
+
 /** A pane's xterm as far as the Reader reads it: its active buffer, and the
  * write event it reads on — a splice into `rows` is this fake's write, as a
  * real write changes the buffer and then fires `onWriteParsed`. */
@@ -284,7 +287,7 @@ describe("the agent pane's Reader", () => {
     const box = screen.getByRole("textbox");
     fireEvent.change(box, { target: { value: "and add a test" } });
     await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
-    expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ key: "agent-1" }), "and add a test");
+    expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ key: "agent-1" }), "and add a test", SENT_WITH_LOST);
     expect(host.querySelector(".terminal-reader-turn.pending")?.textContent).toContain("and add a test");
     expect((box as HTMLTextAreaElement).value).toBe("");
   });
@@ -497,7 +500,7 @@ describe("the agent pane's Reader", () => {
     const box = screen.getByRole("textbox");
     fireEvent.change(box, { target: { value: "/com" } });
     await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
-    expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.anything(), "/com");
+    expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.anything(), "/com", SENT_WITH_LOST);
     expect(host.querySelector(".terminal-reader-turn.pending")?.textContent).toContain("/com");
     const compacted = {
       ...transcript,
@@ -726,7 +729,7 @@ describe("the agent pane's Reader", () => {
       });
       expect(sendSteeringPrompt).not.toHaveBeenCalled();
       await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
-      expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ key: "agent-1" }), "first prompt");
+      expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ key: "agent-1" }), "first prompt", SENT_WITH_LOST);
       const steering = useKeyboardSteeringStore.getState();
       expect(steering.active).toBe(true);
       expect(steering.level).toBe("tabs");
@@ -755,7 +758,7 @@ describe("the agent pane's Reader", () => {
       const box = screen.getByRole("textbox");
       fireEvent.change(box, { target: { value: "steered prompt" } });
       await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
-      expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ cmd: "codex" }), "steered prompt");
+      expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ cmd: "codex" }), "steered prompt", SENT_WITH_LOST);
     } finally {
       act(() => useKeyboardSteeringStore.getState().exit());
       unregisterTerminal("p:agent-1", term);
@@ -959,7 +962,7 @@ describe("the Reader's subagents", () => {
     const box = screen.getByRole("textbox");
     fireEvent.change(box, { target: { value: "now fix it" } });
     await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
-    expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ key: "agent-1" }), "now fix it");
+    expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ key: "agent-1" }), "now fix it", SENT_WITH_LOST);
     await screen.findByText("Both found.");
     expect(host.querySelector(".terminal-reader-turn.pending")?.textContent).toContain("now fix it");
   });
@@ -1203,7 +1206,7 @@ describe("the Reader's live rows", () => {
     expect(sendSteeringPrompt).not.toHaveBeenCalled();
     await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
     expect(sendSteeringPrompt).toHaveBeenCalledTimes(1);
-    expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ key: "agent-1" }), "and add a test");
+    expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ key: "agent-1" }), "and add a test", SENT_WITH_LOST);
   });
 
   it("takes the keyboard into a new tab's box once its CLI is up, not from a field the user moved to", async () => {

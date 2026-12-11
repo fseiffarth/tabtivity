@@ -1222,6 +1222,12 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
           // OpenCode's dialogs (a picker the Reader's model chip left up, say)
           // take typed words instead of the agent; read off the viewport.
           dialogCloseKeys: () => (term && isOpenCodeTab(cmd) ? openCodeDialogCloseKeys(bufferRows(term.buffer.active, term.rows)) : []),
+          // Read before a prompt goes in (a dialog would take its words) and
+          // after (whether it went, `submitLanding`); only while shown, since a
+          // hidden pane's xterm is not fed.
+          liveScreen: () => (term && openedRef.current && visibleRef.current
+            ? { buffer: term.buffer.active, rows: term.rows, cols: term.cols, agentLabel: agentLabelOfCmd(cmd) }
+            : null),
           // A local Windows pane's ConPTY feeds a paste to the CLI a key
           // event at a time; Codex's submit keys wait until it shows, or it
           // pastes them into the words and sends nothing. Codex only: its

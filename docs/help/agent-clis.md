@@ -414,7 +414,13 @@ Chat when OpenCode or Claude Code drives it.
   the background; Codex takes it in at its next step; OpenCode stops the turn)
   and **Cancel and edit** (takes it back into the box); ↑ in the empty box
   does the latter too. Text you send while the agent asks a question waits
-  under the question and goes in once you answer it.
+  under the question and goes in once you answer it. The terminal is read
+  again right before your words are typed in: if a dialog is up there (a
+  settings form, for example), nothing is typed and your text stays in the
+  box. For Claude and OpenCode, a prompt sent to an idle agent is checked
+  afterwards. If it is still sitting in the agent's own box, Enter is pressed
+  again. If it never arrived, it comes back to the Chat's box with a note, so
+  you can send it again.
 - Subagents: while Claude or OpenCode subagents work, pills under the chat
   (**Main**, each subagent, **+N**, **N done**) switch the Chat between the
   main conversation and one subagent's. In a Claude subagent's view the box

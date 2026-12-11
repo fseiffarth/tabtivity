@@ -45,6 +45,9 @@ import { clearDesktopLanding, leaveDesktopLanding, takeDesktopLanding } from "..
 import type { VoiceStatus } from "../../lib/voice/desktopVoice";
 import type { Settings } from "../../types";
 
+/** A Chat send hands over the words it gives back if they never land (`submitLanding`). */
+const SENT_WITH_LOST = expect.objectContaining({ onLost: expect.any(Function) });
+
 const one: TabEntry = { key: "agent-1", label: "Claude", cmd: "claude", cwd: "/p", kind: "agent", sessionId: "launch-1", launchedAt: 1000 };
 const two: TabEntry = { key: "agent-2", label: "Claude 2", cmd: "claude", cwd: "/p", kind: "agent", sessionId: "launch-2", launchedAt: 1000 };
 const shell: TabEntry = { key: "shell-1", label: "Shell", cmd: "bash", cwd: "/p", kind: "shell" };
@@ -291,7 +294,7 @@ describe("spoken navigation in the Chat's mic", () => {
       await say(2, "Tabby, and add a test, go Tabby");
       await wait(1700);
       expect(sendSteeringPrompt).toHaveBeenCalledTimes(2);
-      expect(sendSteeringPrompt).toHaveBeenLastCalledWith(expect.objectContaining({ key: "agent-1" }), "and add a test");
+      expect(sendSteeringPrompt).toHaveBeenLastCalledWith(expect.objectContaining({ key: "agent-1" }), "and add a test", SENT_WITH_LOST);
     }, 15_000);
 
     it("keeps a spoken edit whole behind the gate", async () => {

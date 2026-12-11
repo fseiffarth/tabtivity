@@ -1,5 +1,6 @@
 import { agentInputWrites, agentQueueWrites, bracketsAgentMessage } from "../../../shared/agentComposer";
 import { leavePtyCopyMode, writeAppInput, writePtyInput } from "../terminal/terminalInput";
+import { screenInput, type LiveScreen } from "./submitLanding";
 
 const ENCODER = new TextEncoder();
 const WRITE_GAP_MS = 24;
@@ -48,6 +49,10 @@ export interface ScheduledAgentInput {
    *  message shows in the CLI's box, and only then go the submit keys, which
    *  would otherwise land inside the paste. Unset: no wait. */
   watchTyped?: (message: string) => () => Promise<void>;
+  /** The pane's live screen while it is shown and fed (a hidden pane's is
+   *  stale): read for a dialog before words go in, and after them for whether
+   *  they went (`submitLanding`). Unset or null: not read. */
+  liveScreen?: () => LiveScreen | null;
 }
 
 export interface SubmitOptions {
@@ -102,15 +107,41 @@ export class SessionPickerOpenError extends Error {
   }
 }
 
+/** Whether `input`'s live screen shows a dialog or a screen of the CLI's own
+ * (`screenInput`), which would take typed words as its keys: a question's
+ * row picked, a settings form toggled and closed — and the agent never sees
+ * them. False when the screen is not read. */
+function screenBlocked(input: ScheduledAgentInput): boolean {
+  const screen = input.liveScreen?.();
+  return !!screen && screenInput(screen) === "blocked";
+}
+
+/** Whether `scheduleTargetId`'s pane has a dialog up that typed words would
+ * answer ({@link screenBlocked}). */
+export function agentDialogOpen(scheduleTargetId: string): boolean {
+  const input = inputs.get(scheduleTargetId);
+  return !!input && screenBlocked(input);
+}
+
+/** A message was refused because a dialog is up in the CLI. */
+export class AgentDialogOpenError extends Error {
+  constructor() {
+    super("a dialog is open in the agent: answer or close it first");
+    this.name = "AgentDialogOpenError";
+  }
+}
+
 export function registerScheduledAgentInput(
   scheduleTargetId: string,
   registered: ScheduledAgentInput,
 ): () => void {
-  // Readiness is the one gate every sender and scheduler asks first.
+  // Readiness is the one gate every sender and scheduler asks first: a
+  // scheduled delivery waits out a picker or a dialog rather than typing into it.
+  const open = () => sessionPickerOpen(scheduleTargetId) || screenBlocked(registered);
   const input: ScheduledAgentInput = {
     ...registered,
-    ready: () => !sessionPickerOpen(scheduleTargetId) && registered.ready(),
-    ...(registered.started ? { started: () => !sessionPickerOpen(scheduleTargetId) && registered.started!() } : {}),
+    ready: () => registered.ready() && !open(),
+    ...(registered.started ? { started: () => registered.started!() && !open() } : {}),
   };
   inputs.set(scheduleTargetId, input);
   return () => {
@@ -163,6 +194,7 @@ export async function submitScheduledAgentMessage(
 ): Promise<string> {
   const input = inputs.get(scheduleTargetId);
   if (input && sessionPickerOpen(scheduleTargetId)) throw new SessionPickerOpenError();
+  if (input && screenBlocked(input)) throw new AgentDialogOpenError();
   const takesInput = options.whileBusy ? (input?.started ?? input?.ready) : input?.ready;
   if (!input || !takesInput?.()) throw new Error("agent terminal is not ready");
   const bracketed = bracketsAgentMessage(input.agent, input.bracketedPaste());

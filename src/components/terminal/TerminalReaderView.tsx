@@ -25,7 +25,8 @@ import { actionMatches } from "../../lib/shortcuts/shortcuts";
 import { useShortcutOverrides } from "../../lib/shortcuts/shortcutHint";
 import { clearAgentTab, ledDraft, sendSteeringPrompt, type SteeringAgentCommand } from "../../lib/shortcuts/steeringAgent";
 import { isNewConversationCommand } from "../../lib/agents/typedClear";
-import { SessionPickerOpenError, submitScheduledAgentMessage } from "../../lib/agents/scheduledAgentInput";
+import { AgentDialogOpenError, SessionPickerOpenError, submitScheduledAgentMessage } from "../../lib/agents/scheduledAgentInput";
+import type { LostReason } from "../../lib/agents/submitLanding";
 import { agentFamily, agentInputWrites, bracketsAgentMessage } from "../../../shared/agentComposer";
 import { writeAppInput } from "../../lib/terminal/terminalInput";
 import { copyText } from "../../lib/terminal/copyText";
@@ -970,6 +971,13 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
   const undo = useRef(new DraftUndo());
   const draftRef = useRef(draft);
   const caretAt = useRef<number | null>(null);
+  /** Set below; a send outliving this box writes the tab's kept draft instead. */
+  const lostRef = useRef<(text: string, reason: LostReason) => void>(() => {});
+  const composerMounted = useRef(true);
+  useEffect(() => {
+    composerMounted.current = true;
+    return () => { composerMounted.current = false; };
+  }, []);
   /** Spoken edits are matched in the language listened in; with the
    * recognizer left to detect it, in the one it has heard (`spokenIn`, set by
    * `useReaderVoice` from the finals' language and `voice:lang`), else the app's. */
@@ -1403,8 +1411,17 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
         }
       } else {
         await backToSession();
-        // Shown as sending by the Reader's `onSentPrompt` listener.
-        await sendSteeringPrompt(current, text);
+        // Shown as sending by the Reader's `onSentPrompt` listener. Words that
+        // turn out not to have reached the agent come back to this box.
+        const keptScope = scope;
+        const keptTab = tabKey;
+        await sendSteeringPrompt(current, text, {
+          onLost: (reason) => {
+            if (composerMounted.current) { lostRef.current(text, reason); return; }
+            const kept = readerDraft(keptScope, keptTab);
+            setReaderDraft(keptScope, keptTab, kept ? `${text}\n${kept}` : text);
+          },
+        });
       }
       // Words still on their way from the mic must not land in the emptied draft.
       voice.end();
@@ -1503,6 +1520,7 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
   };
   const sendFailure = (error: unknown) =>
     t(error instanceof SessionPickerOpenError ? "terminal.reader.sendPickerOpen"
+      : error instanceof AgentDialogOpenError ? "terminal.reader.sendDialogOpen"
       : error instanceof SubagentViewedError ? "terminal.reader.subagentViewed" : "terminal.reader.sendFailed");
 
   /** The chip row (`ReaderComposerChips`): Plan / Goal only lead the draft,
@@ -1584,6 +1602,16 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
     }).finally(() => { pulling.current = false; });
   };
   pullRef.current = pullQueued;
+  /** A sent prompt that never reached the agent (`sendSteeringPrompt`'s
+   * `onLost`): back into the box ahead of what it holds, saying why. */
+  lostRef.current = (text, reason) => {
+    const current = draftRef.current;
+    const next = current ? `${text}\n${current}` : text;
+    historyAt.current = null;
+    editDraft(next);
+    caretAt.current = text.length;
+    setSendError(t(reason === "dialog" ? "terminal.reader.sendLostDialog" : "terminal.reader.sendLost"));
+  };
   takeBackRef.current = (text, cleared) => {
     const current = draftRef.current;
     const next = current ? `${text}\n${current}` : text;
@@ -1715,6 +1743,7 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
         <div key="error" className="terminal-reader-error" role="alert">
           {sendError}
           {sendError === t("terminal.reader.takenBack") && <UntestedTag id="terminal.reader.takenBack" />}
+          {(sendError === t("terminal.reader.sendLost") || sendError === t("terminal.reader.sendLostDialog") || sendError === t("terminal.reader.sendDialogOpen")) && <UntestedTag id="terminal.reader.sendLanding" />}
         </div>
       )}
     </FloatingBanners>
