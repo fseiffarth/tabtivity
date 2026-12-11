@@ -8,8 +8,13 @@
 //! from `/proc/net/tcp{,6}` so a caller can judge the *owner*, not the
 //! address. Three callers:
 //!
-//! * the Ollama transport and every "is it local?" gate (`services::ollama_client`),
-//!   through [`check`] and [`Policy`];
+//! * the Ollama transport, every local runtime's (`local_runtime::http_local`)
+//!   and the Cut-network relay (`local_lane`), through [`check_connected`]: the
+//!   server end of the connection actually made, judged before a byte is sent
+//!   (gap 162; a listener table read after the connect passes a squatter that
+//!   accepted and then closed its listening socket);
+//! * every "is it local?" gate (`services::ollama_client`), through [`check`]
+//!   and [`Policy`], and the text completion's pin, through [`pick`];
 //! * the phone's OAuth-callback relay (`mobile_control::sign_in`), through
 //!   [`own_targets`];
 //! * the API proxy's remembered-port start (`api_proxy`), through [`check`];
@@ -26,6 +31,7 @@
 //! `docs/context/server_mode.md`). AppHandle-free and unit-testable.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::time::Duration;
 
 /// One socket in `LISTEN` state of a `/proc/net/tcp{,6}` table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -407,8 +413,10 @@ pub(crate) fn targets_of(host: &str) -> Vec<IpAddr> {
 }
 
 /// [`check`] against given tables, with `placement` standing in for the
-/// `/proc` walk. No listener at all is accepted: nothing to be fooled by, and
-/// the caller's own connect decides. Pure.
+/// `/proc` walk. No listener at all is accepted: this is a question about the
+/// listeners, never permission to send. A connection is judged by its own
+/// server end ([`check_connected`]), never by this table: a squatter that
+/// accepted and closed its listener has left no row here (gap 162). Pure.
 pub fn check_in(
     tables: &[String],
     host: &str,
@@ -439,6 +447,89 @@ pub fn check(host: &str, port: u16, policy: &Policy, trusted_pids: &[u32]) -> Re
     {
         let _ = (host, port, policy, trusted_pids);
         Ok(())
+    }
+}
+
+// ── The connection actually made (gap 162) ──────────────────────────────────
+
+/// The server end of a connection whose client end is `ours` and whose server
+/// end is `theirs`, in any of `tables`: the socket whose own address is
+/// `theirs` and whose other end is `ours`, in `ESTABLISHED` state. Its inode is
+/// `0` until the server has accepted it. Pure.
+pub fn server_end(tables: &[String], ours: SocketAddr, theirs: SocketAddr) -> Option<Connection> {
+    let canonical = |a: SocketAddr| SocketAddr::new(a.ip().to_canonical(), a.port());
+    let (ours, theirs) = (canonical(ours), canonical(theirs));
+    tables.iter().flat_map(|t| connections(t)).find(|c| c.local == theirs && c.remote == ours)
+}
+
+/// Whether [`judge_connected`] needs the holder of the server end, which only
+/// an accepted socket (a nonzero inode) can name.
+fn needs_holder(uid: u32, policy: &Policy) -> bool {
+    !policy.server && uid == policy.own_uid
+}
+
+/// Judge the server end of a connection ([`server_end`]) by the rules of
+/// [`judge`], with `placement` standing in for the `/proc` walk. No such socket,
+/// or an own-uid one not yet accepted, is [`Refusal::Unknown`]: once a connect
+/// succeeded, "nobody there" means whoever accepted it went away, and a
+/// listener that closed after accepting is exactly the squatter to refuse. Pure.
+pub fn judge_connected(socket: Option<Connection>, policy: &Policy, placement: &dyn Fn(u64) -> Placement) -> Result<(), Refusal> {
+    let Some(socket) = socket else { return Err(Refusal::Unknown) };
+    if socket.inode == 0 && needs_holder(socket.uid, policy) {
+        return Err(Refusal::Unknown);
+    }
+    judge(socket.uid, || placement(socket.inode), policy)
+}
+
+/// Whether the server end of the connected `stream` is acceptable under
+/// `policy` (gap 162): the socket the kernel actually joined this connection
+/// to, read from `/proc/net/tcp{,6}` by both ends' addresses, and its holders
+/// found by its inode. Unlike [`check`] this cannot be passed by a listener that
+/// accepted and closed (the accepted socket outlives it, and it is what is
+/// judged), nor by a squatter on the other family of `localhost` beside a
+/// server on one (the family reached is the one judged). A peer that is not a
+/// loopback address is another machine's and not judged. Ask it after the
+/// connect and before anything is written. Waits up to `accept_wait` for the
+/// server to accept (until then its end has no inode, so no holder to judge). `trusted_pids` as in [`check`]. Off Linux only the
+/// app's own port forwards are refused, as in [`check`].
+pub fn check_connected(stream: &std::net::TcpStream, policy: &Policy, trusted_pids: &[u32], accept_wait: Duration) -> Result<(), Refusal> {
+    let (Ok(ours), Ok(theirs)) = (stream.local_addr(), stream.peer_addr()) else { return Err(Refusal::Unknown) };
+    if !theirs.ip().to_canonical().is_loopback() {
+        return Ok(());
+    }
+    if crate::services::port_forward::is_forward_local_port(theirs.port()) {
+        return Err(Refusal::Forwarded);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let socket = await_server_end(ours, theirs, policy, accept_wait, read_tables);
+        // Not through the holders cache: every connection is a new socket.
+        judge_connected(socket, policy, &|inode| proc::placement_in(&proc::walk(inode), trusted_pids))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (ours, policy, trusted_pids, accept_wait);
+        Ok(())
+    }
+}
+
+/// The server end of the connection `ours` → `theirs` as `tables` reads it,
+/// read again (a short, growing pause between reads) until it is there and,
+/// where its holder is needed, accepted, or `wait` is spent: right after a
+/// connect returns, the server's end may still be in the handshake or in the
+/// accept queue. What was last seen is returned.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn await_server_end(ours: SocketAddr, theirs: SocketAddr, policy: &Policy, wait: Duration, tables: impl Fn() -> Vec<String>) -> Option<Connection> {
+    let deadline = std::time::Instant::now() + wait;
+    let mut pause = Duration::from_millis(1);
+    loop {
+        let seen = server_end(&tables(), ours, theirs);
+        let settled = seen.is_some_and(|c| c.inode != 0 || !needs_holder(c.uid, policy));
+        if settled || std::time::Instant::now() >= deadline {
+            return seen;
+        }
+        std::thread::sleep(pause.min(deadline.saturating_duration_since(std::time::Instant::now())));
+        pause = (pause * 2).min(Duration::from_millis(50));
     }
 }
 
@@ -997,5 +1088,228 @@ mod tests {
             libc::waitpid(pid, std::ptr::null_mut(), 0);
         }
         assert_eq!(verdict, Some(PeerTree::Hidden), "even from the root of its own tree");
+    }
+
+    // ── the server end of a connection made (gap 162) ─────────────────────
+
+    /// The server end of 127.0.0.1:54321 → 127.0.0.1:3000 (V4's row 2), seen
+    /// from the client's side.
+    #[test]
+    fn finds_the_server_end_of_a_connection_by_both_ends() {
+        let ours: SocketAddr = "127.0.0.1:54321".parse().unwrap();
+        let theirs: SocketAddr = "127.0.0.1:3000".parse().unwrap();
+        let tables = [V6.to_string(), V4.to_string()];
+        assert_eq!(server_end(&tables, ours, theirs).map(|c| (c.uid, c.inode)), Some((1001, 5003)));
+        assert_eq!(server_end(&tables, theirs, ours), None, "the client's own end is not the server's");
+        let mapped: SocketAddr = "[::ffff:127.0.0.1]:54321".parse().unwrap();
+        assert_eq!(server_end(&tables, mapped, theirs).map(|c| c.inode), Some(5003), "a mapped address is the v4 one");
+        assert_eq!(server_end(&[V6.to_string()], ours, theirs), None);
+    }
+
+    /// Once a connect succeeded, no server end is no pass: whoever accepted
+    /// it is gone or hides. The holder of the socket reached is what counts.
+    #[test]
+    fn judges_the_server_end_by_the_decided_rules() {
+        let p = policy();
+        let end = |uid, inode| {
+            Some(Connection { local: "127.0.0.1:3000".parse().unwrap(), remote: "127.0.0.1:54321".parse().unwrap(), uid, inode })
+        };
+        let here = |_: u64| Placement::Here;
+        assert_eq!(judge_connected(None, &p, &|_| unreachable!()), Err(Refusal::Unknown), "no server end at all");
+        assert_eq!(judge_connected(end(1001, 5003), &p, &here), Ok(()), "own, in this namespace");
+        assert_eq!(judge_connected(end(1001, 5003), &p, &|_| Placement::Elsewhere), Err(Refusal::Fenced), "a fenced squatter's accepted socket");
+        assert_eq!(judge_connected(end(1001, 5003), &p, &|_| Placement::Unknown), Err(Refusal::Unknown), "a hidden holder");
+        assert_eq!(judge_connected(end(1001, 5003), &p, &|_| Placement::Forwarded), Err(Refusal::Forwarded));
+        assert_eq!(judge_connected(end(1001, 0), &p, &|_| unreachable!()), Err(Refusal::Unknown), "own, never accepted: no holder to judge");
+        assert_eq!(judge_connected(end(110, 0), &p, &|_| unreachable!()), Ok(()), "a system account is judged by its uid alone");
+        assert_eq!(judge_connected(end(1002, 5003), &p, &here), Err(Refusal::Other { uid: 1002 }));
+    }
+
+    /// Right after the connect the server's end may still be in the handshake
+    /// or the accept queue: it is read again until it is accepted, and what
+    /// was last seen is judged when the wait runs out.
+    #[test]
+    fn waits_for_the_server_to_accept() {
+        let ours: SocketAddr = "127.0.0.1:54321".parse().unwrap();
+        let theirs: SocketAddr = "127.0.0.1:3000".parse().unwrap();
+        let head = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
+        let row = |uid: u32, inode: u64| {
+            format!("{head}   0: 0100007F:0BB8 0100007F:D431 01 00000000:00000000 00:00000000 00000000  {uid}        0 {inode} 1 0000000000000000 100 0 0 10 0\n")
+        };
+        let p = policy();
+        let reads = std::cell::Cell::new(0);
+        let seen = await_server_end(ours, theirs, &p, Duration::from_secs(5), || {
+            reads.set(reads.get() + 1);
+            vec![match reads.get() {
+                1 => head.to_string(),
+                2 => row(1001, 0),
+                _ => row(1001, 7007),
+            }]
+        });
+        assert_eq!(seen.map(|c| c.inode), Some(7007));
+        assert_eq!(reads.get(), 3, "missing, then unaccepted, then accepted");
+        let never = await_server_end(ours, theirs, &p, Duration::from_millis(30), || vec![row(1001, 0)]);
+        assert_eq!(never.map(|c| c.inode), Some(0), "the wait is bounded");
+        let service = std::cell::Cell::new(0);
+        let at_once = await_server_end(ours, theirs, &p, Duration::from_secs(5), || {
+            service.set(service.get() + 1);
+            vec![row(110, 0)]
+        });
+        assert_eq!((at_once.map(|c| c.uid), service.get()), (Some(110), 1), "another account's needs no holder");
+    }
+
+    /// Gap 162: a squatter takes the connection and closes its listener. The
+    /// listener table then shows nobody, which the table check lets through;
+    /// the connection's own server end is judged instead and refused, and the
+    /// squatter reads nothing.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_listener_that_accepts_and_closes_is_refused() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let squatter = squatter::Squatter::start(listener);
+        let stream = std::net::TcpStream::connect(addr).unwrap();
+        assert!(squatter::listener_gone(addr), "the squatter closed its listener");
+        let p = Policy::current(None);
+        assert_eq!(check_in(&read_tables(), "127.0.0.1", addr.port(), &p, &|_| Placement::Here), Ok(()), "the table alone passes it");
+        assert_eq!(check_connected(&stream, &p, &[], Duration::from_secs(4)), Err(Refusal::Unknown));
+        drop(stream);
+        assert_eq!(squatter.wait(), squatter::READ_NOTHING);
+    }
+
+    /// The user's own server in this process passes, also when it accepts
+    /// only a while after the connect.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_own_server_passes_on_the_connection_it_accepted() {
+        const TRIES: usize = 5;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            listener.incoming().take(TRIES).filter_map(Result::ok).collect::<Vec<_>>()
+        });
+        let p = Policy::current(None);
+        // Other tests of this binary fork all the time; between fork and exec
+        // a child holds a copy of this process's sockets, the server's end too
+        // (see `finds_this_processs_own_listener_in_its_own_namespace`), so a
+        // single look can see a foreign holder. Look again on a new connection.
+        let mut verdicts = Vec::new();
+        let mut held = Vec::new();
+        for _ in 0..TRIES {
+            let stream = std::net::TcpStream::connect(addr).unwrap();
+            let verdict = check_connected(&stream, &p, &[], Duration::from_secs(4));
+            verdicts.push(verdict);
+            held.push(stream);
+            if verdict.is_ok() {
+                break;
+            }
+        }
+        for _ in held.len()..TRIES {
+            held.extend(std::net::TcpStream::connect(addr));
+        }
+        drop(server.join());
+        assert_eq!(verdicts.last(), Some(&Ok(())), "{verdicts:?}");
+    }
+}
+
+/// A squatter for tests (gap 162): a forked child that hides its descriptors
+/// (`PR_SET_DUMPABLE` 0, so nobody can say who it is), takes one connection
+/// on a listener, closes the listening socket and keeps the accepted one.
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) mod squatter {
+    use std::net::SocketAddr;
+    use std::os::fd::AsRawFd;
+    use std::time::{Duration, Instant};
+
+    /// It read the end of the stream: nothing was sent to it.
+    pub const READ_NOTHING: i32 = 0;
+    /// It read a byte.
+    pub const READ_DATA: i32 = 1;
+    /// No connection came.
+    pub const NO_CONNECTION: i32 = 2;
+
+    pub struct Squatter {
+        pid: libc::pid_t,
+        waited: bool,
+    }
+
+    impl Squatter {
+        /// Hand `listener` to the child; this process's copy is closed.
+        pub fn start(listener: std::net::TcpListener) -> Squatter {
+            let fd = listener.as_raw_fd();
+            // SAFETY: the child makes only async-signal-safe system calls on
+            // values it owns, then exits.
+            let pid = unsafe { libc::fork() };
+            assert!(pid >= 0, "fork");
+            if pid == 0 {
+                // SAFETY: as above.
+                unsafe {
+                    libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
+                    let mut wait = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+                    if libc::poll(&mut wait, 1, 10_000) != 1 {
+                        libc::_exit(NO_CONNECTION);
+                    }
+                    let conn = libc::accept(fd, std::ptr::null_mut(), std::ptr::null_mut());
+                    libc::close(fd);
+                    if conn < 0 {
+                        libc::_exit(3);
+                    }
+                    let mut read = libc::pollfd { fd: conn, events: libc::POLLIN, revents: 0 };
+                    if libc::poll(&mut read, 1, 10_000) != 1 {
+                        libc::_exit(4);
+                    }
+                    let mut byte = 0u8;
+                    let n = libc::read(conn, std::ptr::addr_of_mut!(byte).cast(), 1);
+                    libc::_exit(match n {
+                        0 => READ_NOTHING,
+                        n if n > 0 => READ_DATA,
+                        _ => 5,
+                    });
+                }
+            }
+            drop(listener);
+            Squatter { pid, waited: false }
+        }
+
+        /// Its exit status.
+        pub fn wait(mut self) -> i32 {
+            self.waited = true;
+            let mut status = 0;
+            // SAFETY: the child is ours to reap.
+            unsafe { libc::waitpid(self.pid, &mut status, 0) };
+            if libc::WIFEXITED(status) {
+                libc::WEXITSTATUS(status)
+            } else {
+                -1
+            }
+        }
+    }
+
+    impl Drop for Squatter {
+        fn drop(&mut self) {
+            if !self.waited {
+                // SAFETY: the child is ours to end and reap.
+                unsafe {
+                    libc::kill(self.pid, libc::SIGKILL);
+                    libc::waitpid(self.pid, std::ptr::null_mut(), 0);
+                }
+            }
+        }
+    }
+
+    /// Whether the listener on `addr` is gone within a few seconds.
+    pub fn listener_gone(addr: SocketAddr) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let up = super::read_tables().iter().flat_map(|t| super::listeners(t)).any(|l| l.port == addr.port() && l.ip == addr.ip());
+            if !up {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }

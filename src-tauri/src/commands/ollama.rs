@@ -985,8 +985,8 @@ fn pull_blocking(ctx: &CoreCtx, model: &str) -> Result<(), String> {
     let body = serde_json::json!({"model": model, "stream": true}).to_string();
 
     let addr = ollama_addr()?;
+    // Judged by the owner of the socket reached, before the request is written.
     let stream = connect_ollama(&addr)?;
-    owner_gate(&addr)?;
     // 10-minute read timeout accommodates large model pulls between chunks.
     stream
         .set_read_timeout(Some(Duration::from_secs(600)))
@@ -3726,18 +3726,21 @@ fn budget_text(raw: &str, fim: bool, prefix: &str, suffix: &str, sentence: bool,
 /// only project (`services::agent_privacy`) is completed by this machine's
 /// models only: loopback host, a model the endpoint lists without a remote (an
 /// Ollama cloud model answers on ollama.com). Every request then asks `gate`
-/// (`owner_gate`) whose listener the address is, as every other Ollama call
-/// does before it writes a byte, so source text never reaches a process
-/// squatting on the loopback port. `refusal` and `gate` are parameters
-/// because a unit test can make neither real one refuse on demand.
+/// (`pinned_dial`) whose listener the address is and which literal address to
+/// dial, so source text never reaches a process squatting on the loopback
+/// port: the HTTP client cannot be handed a stream judged after its connect
+/// (gap 162), so it dials the literal whose listener was judged, and no
+/// listener at all is refused. Answers the endpoint (the model queue's key)
+/// and the address to dial. `refusal` and `gate` are parameters because a
+/// unit test can make neither real one refuse on demand.
 fn completion_endpoint(
     settings: &crate::schema::Settings,
     locked: bool,
     project_id: Option<&str>,
     model: &str,
     refusal: &dyn Fn(&str, &str) -> Option<String>,
-    gate: &dyn Fn(&str) -> Result<(), String>,
-) -> Result<String, String> {
+    gate: &dyn Fn(&str) -> Result<String, String>,
+) -> Result<(String, String), String> {
     let local_only = locked
         || project_id
             .and_then(|id| settings.completion_project_policies.as_ref()?.get(id))
@@ -3749,8 +3752,8 @@ fn completion_endpoint(
             return Err(refusal);
         }
     }
-    gate(&addr)?;
-    Ok(addr)
+    let dial = gate(&addr)?;
+    Ok((addr, dial))
 }
 
 fn completion_body(
@@ -3933,7 +3936,7 @@ pub async fn complete_text(
         // Judged afresh for every request, off the async worker: a cached lock
         // verdict would let a project that was just locked reach a remote host.
         let (checked_project, checked_model) = (project_id.clone(), model.clone());
-        let addr = app_core::rt::try_blocking("Completion endpoint", move || {
+        let (addr, dial) = app_core::rt::try_blocking("Completion endpoint", move || {
             let settings = crate::storage::load_settings().unwrap_or_default();
             let locked = crate::services::agent_privacy::completion_locked(checked_project.as_deref());
             completion_endpoint(
@@ -3942,7 +3945,7 @@ pub async fn complete_text(
                 checked_project.as_deref(),
                 &checked_model,
                 &|addr, model| crate::services::agent_privacy::completion_refusal(true, addr, model),
-                &owner_gate,
+                &crate::services::ollama_client::pinned_dial,
             )
         })
         .await?;
@@ -3975,7 +3978,7 @@ pub async fn complete_text(
             let _turn = crate::services::model_queue::wait(&ticket).await?;
             let result = text_completion::stream(
                 &client,
-                &format!("http://{addr}/api/{endpoint}"),
+                &format!("http://{dial}/api/{endpoint}"),
                 &body,
                 |raw, done| {
                     if first_token.is_none() && !raw.is_empty() {
@@ -4828,7 +4831,7 @@ mod phone_control_tests {
         let addr = listener.local_addr().unwrap().to_string();
         let settings = crate::schema::Settings { ollama_host: Some(addr.clone()), ..Default::default() };
         let asked = std::cell::RefCell::new(Vec::new());
-        let refusing = |a: &str| -> Result<(), String> {
+        let refusing = |a: &str| -> Result<String, String> {
             asked.borrow_mut().push(a.to_string());
             Err(format!("{LISTENER_REFUSED}: another account (uid 1002) is listening"))
         };
@@ -4844,11 +4847,12 @@ mod phone_control_tests {
             "the refused listener was never connected to"
         );
 
-        // A passing gate hands the address on; a locked project's refusal
-        // comes first and the gate is not asked at all.
-        assert_eq!(completion_endpoint(&settings, false, None, "coder", &never, &|_| Ok(())), Ok(addr.clone()));
+        // A passing gate hands the address to dial on; a locked project's
+        // refusal comes first and the gate is not asked at all.
+        let pinned = |_: &str| -> Result<String, String> { Ok("[::1]:1".into()) };
+        assert_eq!(completion_endpoint(&settings, false, None, "coder", &never, &pinned), Ok((addr.clone(), "[::1]:1".to_string())));
         let refuse_locked = |_: &str, m: &str| Some(format!("refused {m}"));
-        let gate_unasked = |_: &str| -> Result<(), String> { panic!("refused before the gate") };
+        let gate_unasked = |_: &str| -> Result<String, String> { panic!("refused before the gate") };
         assert_eq!(
             completion_endpoint(&settings, true, Some("p1"), "big:cloud", &refuse_locked, &gate_unasked),
             Err("refused big:cloud".into())

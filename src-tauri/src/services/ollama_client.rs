@@ -1,6 +1,8 @@
 //! The Ollama client every local-model feature talks through: where the
 //! server is (`Settings::ollama_host`, judged loopback-or-opt-in), whose
-//! listener it is (`owner_gate`, and the server this run started), the bounded
+//! server it is (`connect_ollama` judges each connection's server end,
+//! `owner_gate` the listener for "is it local?", and the server this run
+//! started), the bounded
 //! HTTP/1.0 transport, the digest-keyed capability reads, and the "is this
 //! model local?" verdicts the mail assistant and local-model tabs gate on.
 //! Moved down from `commands::ollama` (S5), which keeps the Tauri commands and
@@ -250,12 +252,23 @@ pub(crate) fn split_host_port(authority: &str) -> Option<(&str, u16)> {
 pub(crate) const OLLAMA_CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// Open a connection to an already-resolved `host:port`, bounded.
+///
+/// The server end of the connection is judged by its owner before the stream
+/// is handed back (`http_local::connect_judged`, gap 162): the socket reached,
+/// not the listener table, so a squatter that accepted and then closed its
+/// listener gets nothing, and neither does one on the other family of a saved
+/// `localhost`. A refusal is a [`LISTENER_REFUSED`] sentence, as
+/// [`owner_gate`] words it.
 pub(crate) fn connect_ollama(addr: &str) -> Result<TcpStream, String> {
+    use crate::services::local_runtime::http_local::{self, Unreached};
     // `not_running` for every failure, resolution included: it is the sentinel
     // the whole 🧠 surface already branches on, and "the name does not resolve"
     // and "nothing answers" are the same thing to a caller that wants a model.
     // The connect itself is the runtime-neutral one (`local_runtime::http_local`).
-    crate::services::local_runtime::http_local::connect(addr, OLLAMA_CONNECT_TIMEOUT)
+    http_local::connect_judged(addr, OLLAMA_CONNECT_TIMEOUT, named_listener_uid(), &owned_server_pids()).map_err(|why| match why {
+        Unreached::NotRunning => http_local::NOT_RUNNING.to_string(),
+        Unreached::Refused(refusal) => refused_text(addr, refusal),
+    })
 }
 
 /// Whether a host *literal* names this machine. Deliberately no DNS: see
@@ -289,25 +302,54 @@ pub(crate) fn named_listener_uid() -> Option<u32> {
 
 /// Refuse a loopback `addr` whose listening socket belongs to someone Ollama
 /// would not be: another account, a fenced agent's process, or one that cannot
-/// be identified (`services::loopback_owner`, gap 50a). Asked after the
-/// connection and before anything is written, and by every "is it local?" gate,
-/// so a squatter on the port gets neither prompts, mail nor a say in whether
-/// the model is local. No listener, or an address on another machine: nothing
-/// to judge. Linux only; elsewhere address-only trust remains.
+/// be identified (`services::loopback_owner`, gap 50a). The listener table:
+/// asked by every "is it local?" gate, so a squatter on the port gets no say in
+/// whether the model is local. A connection is judged by its own server end in
+/// [`connect_ollama`] instead (gap 162), so a squatter gets neither prompts nor
+/// mail. No listener, or an address on another machine: nothing to judge here.
+/// Linux only; elsewhere address-only trust remains.
 pub(crate) fn owner_gate(addr: &str) -> Result<(), String> {
-    let ours: Vec<u32> = match OWNED_SERVER.lock().ok().as_deref() {
+    owner_gate_for(addr, named_listener_uid(), &owned_server_pids()).map_err(|refusal| refused_text(addr, refusal))
+}
+
+/// The `ollama serve` this run started, whose sockets pass the namespace test.
+fn owned_server_pids() -> Vec<u32> {
+    match OWNED_SERVER.lock().ok().as_deref() {
         Some(Some(OwnedServer::Process(pid))) => vec![*pid],
         _ => Vec::new(),
-    };
-    owner_gate_for(addr, named_listener_uid(), &ours).map_err(|refusal| {
-        let why = refusal.describe(addr);
-        match refusal {
-            crate::services::loopback_owner::Refusal::Other { .. } => {
-                format!("{LISTENER_REFUSED}: {why} Ollama's setting is ollama_listener_uid.")
-            }
-            _ => format!("{LISTENER_REFUSED}: {why}"),
+    }
+}
+
+/// A refused Ollama server at `addr`, as a [`LISTENER_REFUSED`] sentence.
+fn refused_text(addr: &str, refusal: crate::services::loopback_owner::Refusal) -> String {
+    let why = refusal.describe(addr);
+    match refusal {
+        crate::services::loopback_owner::Refusal::Other { .. } => {
+            format!("{LISTENER_REFUSED}: {why} Ollama's setting is ollama_listener_uid.")
         }
-    })
+        _ => format!("{LISTENER_REFUSED}: {why}"),
+    }
+}
+
+/// The address to dial for `addr` when the connection cannot be judged after
+/// its connect (the text completion's HTTP client, gap 162): for a loopback
+/// address, the literal of the family whose every listener passes
+/// (`loopback_owner::pick`, as the API proxy pins its endpoints), so a
+/// squatter on the other family of `localhost` is never dialled; nobody
+/// listening is `not_running`, not a pass. A port a passing listener holds
+/// cannot be bound by a squatter, which leaves only a server that stops
+/// between this and the connect. Another machine's address, and every address
+/// off Linux, is dialled as it is.
+pub(crate) fn pinned_dial(addr: &str) -> Result<String, String> {
+    use crate::services::loopback_owner::{pick, targets_of, Pick, Policy};
+    let Some((host, port)) = split_host_port(addr).filter(|(host, _)| host_is_loopback(host)) else { return Ok(addr.to_string()) };
+    let policy = Policy::current(named_listener_uid());
+    match pick(&targets_of(host), port, &policy, &owned_server_pids()) {
+        None => Ok(addr.to_string()),
+        Some(Pick::At(ip)) => Ok(std::net::SocketAddr::new(ip, port).to_string()),
+        Some(Pick::Refused(refusal)) => Err(refused_text(addr, refusal)),
+        Some(Pick::Nobody) => Err(crate::services::local_runtime::http_local::NOT_RUNNING.to_string()),
+    }
 }
 
 /// The owner gate for any loopback server (`docs/local_runtimes_plan.md`,
@@ -427,7 +469,6 @@ fn ollama_http_inner(
         return answer;
     }
     let mut stream = connect_ollama(addr)?;
-    owner_gate(addr)?;
     stream
         .set_read_timeout(Some(read_timeout))
         .map_err(|e| format!("set timeout: {e}"))?;
@@ -451,10 +492,16 @@ fn ollama_http_inner(
     answered
 }
 
+/// The most bytes one non-streamed Ollama answer may hold, headers included.
+/// The largest seen are a long `/api/generate` with its `context` token array
+/// and an `/api/show`, well under a megabyte; this bound is only against a
+/// server that never stops sending.
+pub(crate) const MAX_ANSWER_BYTES: usize = 32 * 1024 * 1024;
+
 fn ollama_http_send(stream: &mut TcpStream, addr: &str, method: &str, path: &str, json_body: Option<&str>) -> Result<String, String> {
-    // The request and the uncapped read are the runtime-neutral transport's;
+    // The request and the bounded read are the runtime-neutral transport's;
     // the parsing below (and its "assume 200") stays Ollama's own.
-    let raw = crate::services::local_runtime::http_local::send_raw(stream, addr, method, path, json_body)?;
+    let raw = crate::services::local_runtime::http_local::send_raw(stream, addr, method, path, json_body, MAX_ANSWER_BYTES)?;
 
     let status: u16 = raw
         .lines()

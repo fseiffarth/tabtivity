@@ -5,15 +5,16 @@
 //! Two layers:
 //!
 //! * the transport Ollama already had — [`connect`] (bounded handshake, the
-//!   `not_running` sentinel) and [`send_raw`] (one HTTP/1.0 request, the whole
-//!   answer read until the server closes). `ollama_client` calls both and
-//!   keeps its own parsing, error wording and `#[cfg(test)]` hooks, so
-//!   Ollama's behaviour is byte-for-byte what it was;
-//! * [`request`], the one the other runtimes use: the same exchange behind the
-//!   listener owner gate (`ollama_client::owner_gate_for`, with the runtime's
-//!   own `listener_uid`), a response-size cap ([`MAX_RESPONSE_BYTES`]), a
-//!   parsed status line (no "assume 200"), and chunked bodies decoded. Its test
-//!   hook is [`test_http`], never Ollama's.
+//!   `not_running` sentinel), [`connect_judged`] (the same, with the server
+//!   end of the connection judged by its owner, `loopback_owner::check_connected`)
+//!   and [`send_raw`] (one HTTP/1.0 request, the answer read until the server
+//!   closes, up to a cap). `ollama_client` calls them and keeps its own
+//!   parsing, error wording and `#[cfg(test)]` hooks;
+//! * [`request`], the one the other runtimes use: the same exchange over
+//!   [`connect_judged`] (with the runtime's own `listener_uid`), a
+//!   response-size cap ([`MAX_RESPONSE_BYTES`]), a parsed status line (no
+//!   "assume 200"), and chunked bodies decoded. Its test hook is
+//!   [`test_http`], never Ollama's.
 //!
 //! The answer is another process's text: nothing here interprets it beyond
 //! the status code and the framing.
@@ -66,6 +67,62 @@ pub fn connect(addr: &str, timeout: Duration) -> Result<TcpStream, String> {
         .ok_or_else(|| NOT_RUNNING.to_string())
 }
 
+/// Why [`connect_judged`] handed back no stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unreached {
+    /// Nothing answered on any address the name resolves to.
+    NotRunning,
+    /// Something answered, but the server end of every connection made was
+    /// refused (the first refusal met). Nothing was written to it.
+    Refused(crate::services::loopback_owner::Refusal),
+}
+
+/// [`connect`], with the server end of each connection judged before it is
+/// handed back (`loopback_owner::check_connected`, gap 162): `named_uid` is
+/// the uid the user named as running the server, `trusted_pids` the processes
+/// this app started itself. The socket the connect reached is what is judged,
+/// never the listener table, so a squatter that accepts and then closes its
+/// listener is refused, and a refused address (a squatter on `[::1]` beside a
+/// server on `127.0.0.1`, for a saved `localhost`) is dropped unwritten and the
+/// name's next address is tried. Off Linux only the app's own port forwards
+/// are refused.
+pub fn connect_judged(addr: &str, timeout: Duration, named_uid: Option<u32>, trusted_pids: &[u32]) -> Result<TcpStream, Unreached> {
+    use std::net::ToSocketAddrs;
+    let Ok(candidates) = addr.to_socket_addrs() else { return Err(Unreached::NotRunning) };
+    connect_judged_to(candidates, timeout, &crate::services::loopback_owner::Policy::current(named_uid), trusted_pids)
+}
+
+/// [`connect_judged`] over already-resolved `candidates`, in their order.
+pub(crate) fn connect_judged_to(
+    candidates: impl IntoIterator<Item = std::net::SocketAddr>,
+    timeout: Duration,
+    policy: &crate::services::loopback_owner::Policy,
+    trusted_pids: &[u32],
+) -> Result<TcpStream, Unreached> {
+    use crate::services::loopback_owner::check_connected;
+    let mut refused = None;
+    for sa in candidates {
+        let Ok(stream) = TcpStream::connect_timeout(&sa, timeout) else { continue };
+        match check_connected(&stream, policy, trusted_pids, timeout) {
+            Ok(()) => return Ok(stream),
+            Err(refusal) => {
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+                refused.get_or_insert(refusal);
+            }
+        }
+    }
+    Err(refused.map_or(Unreached::NotRunning, Unreached::Refused))
+}
+
+/// [`connect_judged`] for a runtime `target`, its failure worded as
+/// [`NOT_RUNNING`] or a [`LISTENER_REFUSED`] sentence.
+fn connect_target(target: &Target) -> Result<TcpStream, String> {
+    connect_judged(&target.addr, CONNECT_TIMEOUT, target.listener_uid, &target.trusted_pids).map_err(|why| match why {
+        Unreached::NotRunning => NOT_RUNNING.to_string(),
+        Unreached::Refused(refusal) => refused_text(target, refusal),
+    })
+}
+
 /// Write one HTTP/1.0 request. Bodies are always JSON. A connection to a
 /// runtime on a connected machine adds its key as `Authorization: Bearer`
 /// ([`Wire::auth_header`]); no other connection ever carries one.
@@ -81,13 +138,11 @@ fn write_request(stream: &mut impl Wire, addr: &str, method: &str, path: &str, j
     stream.write_all(req.as_bytes()).map_err(|e| format!("write: {e}"))
 }
 
-/// Ollama's exchange: write the request, read the whole answer as text. No
-/// cap and no parsing — `ollama_client` does its own.
-pub(crate) fn send_raw(stream: &mut TcpStream, addr: &str, method: &str, path: &str, json_body: Option<&str>) -> Result<String, String> {
-    write_request(stream, addr, method, path, json_body)?;
-    let mut raw = String::new();
-    stream.read_to_string(&mut raw).map_err(|e| format!("read: {e}"))?;
-    Ok(raw)
+/// Ollama's exchange: write the request, read the whole answer as text, at
+/// most `cap` bytes of it. No parsing — `ollama_client` does its own.
+pub(crate) fn send_raw(stream: &mut TcpStream, addr: &str, method: &str, path: &str, json_body: Option<&str>, cap: usize) -> Result<String, String> {
+    let raw = send_bounded(stream, addr, method, path, json_body, cap)?;
+    String::from_utf8(raw).map_err(|_| "read: stream did not contain valid UTF-8".to_string())
 }
 
 /// Write the request and read at most `cap` bytes of answer.
@@ -138,8 +193,8 @@ impl Response {
     }
 }
 
-/// One request to a runtime: bounded connect, the owner gate before a byte is
-/// sent, `read_timeout` per read, at most [`MAX_RESPONSE_BYTES`] of answer.
+/// One request to a runtime: bounded connect, the server end of the
+/// connection judged by its owner before a byte is sent ([`connect_judged`]), `read_timeout` per read, at most [`MAX_RESPONSE_BYTES`] of answer.
 /// Any status is an `Ok` — the caller judges it.
 pub fn request(target: &Target, method: &str, path: &str, json_body: Option<&str>, read_timeout: Duration) -> Result<Response, String> {
     #[cfg(test)]
@@ -147,7 +202,6 @@ pub fn request(target: &Target, method: &str, path: &str, json_body: Option<&str
         return answer;
     }
     let mut stream = dial(target)?;
-    owner_gate(target)?;
     stream.set_read_timeout(Some(read_timeout)).map_err(|e| format!("set timeout: {e}"))?;
     let raw = send_bounded(&mut stream, &target.addr, method, path, json_body, MAX_RESPONSE_BYTES)?;
     parse_response(&raw)
@@ -161,7 +215,7 @@ pub(super) const IDLE: &str = "local_runtime_idle";
 const MAX_LINE_BYTES: usize = 64 * 1024;
 
 /// A `GET` answer read line by line while it is still arriving (a server-sent
-/// event stream): the same connect, owner gate and plaintext transport as
+/// event stream): the same judged connect and plaintext transport as
 /// [`request`], but nothing is held back for the end of the answer. A line is
 /// at most [`MAX_LINE_BYTES`]; a wait of more than the idle time is [`IDLE`].
 pub struct Lines {
@@ -207,7 +261,6 @@ pub fn open_lines_with(target: &Target, method: &str, path: &str, json_body: Opt
     }
     use std::io::BufRead;
     let mut stream = dial(target)?;
-    owner_gate(target)?;
     stream.set_read_timeout(Some(idle)).map_err(|e| format!("set timeout: {e}"))?;
     write_request(&mut stream, &target.addr, method, path, json_body)?;
     let mut reader = std::io::BufReader::new(stream);
@@ -305,15 +358,21 @@ impl<R: std::io::BufRead> std::io::Read for Chunked<R> {
     }
 }
 
-/// The owner gate for `target`, its refusal worded for any runtime. A tunnel
-/// target has none here: the forward's socket is handed out only while its
-/// forward is alive, after the owner check on the machine (`tunnel.rs`).
+/// The listener owner gate for `target` (the listener table, not a
+/// connection: an "is it local?" question), its refusal worded for any runtime.
+/// A tunnel target has none here: the forward's socket is handed out only while
+/// its forward is alive, after the owner check on the machine (`tunnel.rs`).
 pub fn owner_gate(target: &Target) -> Result<(), String> {
     if target.tunnel.is_some() {
         return Ok(());
     }
     crate::services::ollama_client::owner_gate_for(&target.addr, target.listener_uid, &target.trusted_pids)
-        .map_err(|refusal| format!("{LISTENER_REFUSED}: {}", refusal.describe(&target.addr)))
+        .map_err(|refusal| refused_text(target, refusal))
+}
+
+/// A refusal of `target`'s server, worded for any runtime.
+fn refused_text(target: &Target, refusal: crate::services::loopback_owner::Refusal) -> String {
+    format!("{LISTENER_REFUSED}: {}", refusal.describe(&target.addr))
 }
 
 /// Split a raw answer into status and body. The status line must be there
@@ -440,14 +499,15 @@ impl Wire for Conn {
     }
 }
 
-/// Open the connection for `target`: TCP to `addr` within [`CONNECT_TIMEOUT`]
-/// ([`connect`]'s [`NOT_RUNNING`]), or for a [`Tunnel`] its forward's socket.
+/// Open the connection for `target`: TCP to `addr` within [`CONNECT_TIMEOUT`],
+/// its server end judged ([`connect_target`]: [`NOT_RUNNING`] or a
+/// [`LISTENER_REFUSED`] sentence), or for a [`Tunnel`] its forward's socket.
 /// A tunnel with no socket, a socket that does not accept, and any tunnel on a
 /// system without Unix sockets are [`TUNNEL_DOWN`]: nothing is dialled then,
 /// and there is no fallback to `addr`.
 pub fn dial(target: &Target) -> Result<Conn, String> {
     let Some(tunnel) = &target.tunnel else {
-        return Ok(Conn { io: Io::Tcp(connect(&target.addr, CONNECT_TIMEOUT)?), key_of: None });
+        return Ok(Conn { io: Io::Tcp(connect_target(target)?), key_of: None });
     };
     let Some(socket) = tunnel.socket.as_deref() else {
         return Err(format!("{TUNNEL_DOWN}: no forward to the machine is open"));

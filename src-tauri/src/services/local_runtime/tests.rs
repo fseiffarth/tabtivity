@@ -488,3 +488,62 @@ fn an_unidentified_listener_is_refused() {
     assert!(err.starts_with(LISTENER_REFUSED) && err.contains(&addr), "{err}");
     assert!(!err.to_ascii_lowercase().contains("ollama"), "a runtime's refusal names no Ollama setting: {err}");
 }
+
+/// Gap 162: a request's connection is judged by the socket it reached. A
+/// squatter that accepts and closes its listener passed the listener table;
+/// now it is refused in the runtime wording and is sent nothing.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_request_to_an_accept_then_close_squatter_sends_nothing() {
+    use crate::services::loopback_owner::squatter;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let squatter = squatter::Squatter::start(listener);
+    let target = http_local::Target { addr: addr.clone(), listener_uid: None, trusted_pids: Vec::new() };
+    let err = http_local::request(&target, "POST", "/v1/chat/completions", Some("{\"secret\":1}"), std::time::Duration::from_secs(5)).unwrap_err();
+    assert!(err.starts_with(LISTENER_REFUSED) && err.contains(&addr), "{err}");
+    assert_eq!(squatter.wait(), squatter::READ_NOTHING);
+}
+
+/// Gap 162's second variant: `localhost` names both families; a squatter on
+/// `[::1]:P` beside the real server on `127.0.0.1:P` accepts and closes. The
+/// connection it took is refused and dropped unwritten, and the next address
+/// (the real server's) is the one handed back.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_squatter_on_the_other_family_receives_nothing() {
+    use crate::services::loopback_owner::{squatter, Policy};
+    use std::net::SocketAddr;
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    let Ok(beside) = std::net::TcpListener::bind(("::1", port)) else {
+        eprintln!("no IPv6 loopback here; skipped");
+        return;
+    };
+    let squatter = squatter::Squatter::start(beside);
+    let accepting = std::thread::spawn(move || server.incoming().take(6).filter_map(Result::ok).collect::<Vec<_>>());
+    let v6 = SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port));
+    let v4 = SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port));
+    let policy = Policy::current(None);
+    let timeout = std::time::Duration::from_secs(4);
+    // The resolver's order for `localhost` here: IPv6 first.
+    let first = http_local::connect_judged_to([v6, v4], timeout, &policy, &[]);
+    // This process's own server end can be seen held by a forked child of
+    // another test for a moment (fork before exec); ask again on v4 alone.
+    let mut reached = first.as_ref().ok().and_then(|s| s.peer_addr().ok());
+    let mut held = Vec::new();
+    held.extend(first);
+    for _ in 0..4 {
+        if reached.is_some() {
+            break;
+        }
+        let again = http_local::connect_judged_to([v4], timeout, &policy, &[]);
+        reached = again.as_ref().ok().and_then(|s| s.peer_addr().ok());
+        held.extend(again);
+    }
+    while held.len() < 6 && std::net::TcpStream::connect(v4).map(|s| held.push(s)).is_ok() {}
+    drop(accepting.join());
+    assert_eq!(reached, Some(v4), "the real server is the one reached");
+    let read = squatter.wait();
+    assert_eq!(read, squatter::READ_NOTHING, "the squatter was sent nothing (not {})", squatter::READ_DATA);
+}
