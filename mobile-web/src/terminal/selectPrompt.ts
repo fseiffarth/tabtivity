@@ -76,6 +76,13 @@ export interface SelectPrompt {
    * screen, and each row answers by its number key (`keys`): a one-question,
    * single-choice Claude ask under an asking lamp (`withWaitingEntry`). */
   byNumber?: true;
+  /** Claude Code 2.1.339+ holds a dialog while the input box has unsent text
+   * (`Send or clear your message to answer · ctrl+s to stash`): its rows draw
+   * with no highlight and take no key. Ctrl+S stashes the draft (Claude gives
+   * it back afterwards) and frees the dialog, so every answer starts with it
+   * (`stashFirst`) and the card says so. The highlight is read as the first row,
+   * where Claude puts it once the draft is stashed. */
+  stash?: true;
   /** Navigation read from a CLI whose headers have no status glyphs. */
   navigation?: { tabs: QuestionTab[]; focus: number | null; submit: boolean; keys: QuestionStepKeys };
   options: SelectOption[];
@@ -754,7 +761,9 @@ export function readSelectPrompt(
     const chat = candidate.options.some((entry) => CHAT_ROW.test(entry.label)) ? null : readChatRow(lines, candidate.start);
     // Highlighted, it may be the one row marked.
     const marks = candidate.marked.length + (chat?.marked && candidate.marked.length === 0 ? 1 : 0);
-    if (candidate.options.length >= MIN_OPTIONS && marks === 1) {
+    // Held by the input box's draft (2.1.339): no row is highlighted yet.
+    const held = marks === 0 && draftFooterLast(lines, candidate.start);
+    if (candidate.options.length >= MIN_OPTIONS && (marks === 1 || held)) {
       const options = chat
         ? [...candidate.options, { index: candidate.options.length, number: chat.number, label: "Chat about this" }]
         : lines.some((line, at) => at > candidate.start && QUEUE_FOOTER.test(line.text))
@@ -762,7 +771,8 @@ export function readSelectPrompt(
         : candidate.options;
       return {
         options,
-        current: chat?.marked ? candidate.options.length : candidate.marked[0],
+        current: chat?.marked ? candidate.options.length : candidate.marked[0] ?? 0,
+        ...(held ? { stash: true as const } : {}),
         title,
         start: candidate.start,
         ...readContext(lines, candidate.start),
@@ -785,12 +795,54 @@ const DIALOG_FOOTER = /(?:↑↓\s+select|⇆\s+tab)\s+enter\s+(?:submit|confirm
 /** Non-blank lines from the bottom the footer may sit above: a status line or
  * two the CLI keeps drawing under a dialog. */
 const FOOTER_REACH = 4;
+/** Claude Code 2.1.339's footer under a dialog the input box's draft holds.
+ * Either half is enough: a line that opens with the first or ends with the
+ * second. */
+const DRAFT_FOOTER = /^\s*Send or clear your message to answer\b|·\s*ctrl\+s to stash\s*$/iu;
+/** The input frame under such a footer is a rule, the draft (one row per
+ * wrapped line), a rule and the mode row: the footer sits this far up. */
+const DRAFT_REACH = 12;
+
+/** Ctrl+S: Claude Code's stash of the input box's draft. */
+export const STASH_KEY = "\u0013";
+/** How long Claude Code ignores keys after Ctrl+S (2.1.345 over tmux, the
+ * app's key pacing: keys 80 and 250 ms behind it were lost, 400, 500 and 600
+ * ms landed): the next write waits well past that. */
+export const STASH_SETTLE_MS = 900;
+
+/** Whether `lines` end in the footer of a dialog held by the input box's
+ * draft (`DRAFT_FOOTER`), looking past the input frame drawn under it. */
+export function draftHoldsDialog(lines: readonly { text: string }[], reach = DRAFT_REACH): boolean {
+  let seen = 0;
+  for (let index = lines.length - 1; index >= 0 && seen < reach; index -= 1) {
+    const text = lines[index].text;
+    if (!text.trim()) continue;
+    if (DRAFT_FOOTER.test(text)) return true;
+    seen += 1;
+  }
+  return false;
+}
+
+/** Whether the last non-blank row below `start` is that footer: the dialog is
+ * the screen's end, as the reader cuts it above the input frame. A sentence in
+ * the output that ends in the same words is not one. */
+function draftFooterLast(lines: readonly { text: string }[], start: number): boolean {
+  let index = lines.length - 1;
+  while (index > start && !lines[index].text.trim()) index -= 1;
+  return index > start && DRAFT_FOOTER.test(lines[index].text);
+}
+
+/** `keys` as they answer `prompt`: Ctrl+S first on a dialog the draft holds. */
+export function stashFirst(prompt: Pick<SelectPrompt, "stash"> | null | undefined, keys: string[]): string[] {
+  return prompt?.stash && keys.length > 0 ? [STASH_KEY, ...keys] : keys;
+}
 
 /** Whether the bottom of the screen holds a select dialog's footer — a dialog
  * is waiting on an answer, whether or not `readSelectPrompt` could read its
  * rows. A reader that could not is to send the reader to the screen, never to
  * show nothing. */
 export function dialogFooterShown(lines: readonly { text: string }[]): boolean {
+  if (draftHoldsDialog(lines)) return true;
   let seen = 0;
   for (let index = lines.length - 1; index >= 0 && seen < FOOTER_REACH; index -= 1) {
     const text = lines[index].text;
@@ -1280,7 +1332,7 @@ export function selectKeys(current: number, target: number): string[] {
 /** The keystrokes that answer `prompt` with `option`: the row's own keys when
  * the page names them (`SelectOption.keys`), else the walk to it. */
 export function answerRowKeys(prompt: SelectPrompt, option: SelectOption): string[] {
-  return option.keys ? [...option.keys] : selectKeys(prompt.current, option.index);
+  return stashFirst(prompt, option.keys ? [...option.keys] : selectKeys(prompt.current, option.index));
 }
 
 /** Claude Code's free-text row under an agent's question (AskUserQuestion,
@@ -1309,9 +1361,10 @@ export function optionForDigit(prompt: SelectPrompt, n: number): SelectOption | 
  * highlight onto it — which focuses its field — type the words as one line,
  * and accept. Not on a multi-select question: typing there ticks the row's box
  * by itself and Enter would untick it, so its Submit row still sends it. */
-export function freeTextWrites(current: number, option: SelectOption, text: string): string[] {
+export function freeTextWrites(current: number, option: SelectOption, text: string, stash = false): string[] {
   const line = text.replace(/\s+/gu, " ").trim();
   if (!line) return [];
+  if (stash) return stashFirst({ stash: true }, freeTextWrites(current, option, text));
   if (option.input === "opencode") {
     // Enter (or the number shortcut) opens the editor. Clear a previous
     // answer only when one is shown: Ctrl+U on an empty editor closes it.

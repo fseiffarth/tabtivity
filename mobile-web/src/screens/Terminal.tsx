@@ -3210,6 +3210,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
                       {/* The call as the desktop masked it: plain text, never markup. */}
                       {permission.subject && <code>{permission.subject}</code>}
                     </p>}
+                    {liveQuestion.stash && <p className="transcript-screen-note">{t("mobile.transcript.questionStash")}{isUntested("mobile.transcript.questionStash") && <em> · {t("mobile.focus.untested")}</em>}</p>}
                     <QuestionList prompt={liveQuestion} tabs={questionTabs} tabFocus={questionTabFocus} tabSubmit={questionTabSubmit} question={questionAsk} sent={sentSignature === questionSignature ? questionSent?.number : undefined} sendingLabel={t("mobile.transcript.answering")} onPick={answerQuestion} onType={answerQuestionText} onStep={stepQuestion} attach={tab.on_host ? undefined : attachToAnswer} />
                   </div>}
                   {unreadQuestion && <div className="transcript-screen" role="group" aria-label={t("mobile.transcript.question")} data-testid="question-unread">

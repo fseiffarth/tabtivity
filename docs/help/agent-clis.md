@@ -424,6 +424,11 @@ Chat when OpenCode or Claude Code drives it.
 - A permission dialog names what it waits on ("Waiting for approval to run
   …", "to change …"). The free-text answer to a question takes pasted
   pictures and files like the main box does.
+- Claude Code 2.1.339 and later holds a permission prompt or a question while
+  the terminal's input box has unsent text ("Send or clear your message to
+  answer"). The card still shows it, with a note: answering from the Chat or the
+  phone first stashes that text with Ctrl+S, and Claude puts it back in the box
+  afterwards.
 
 **The row above the box.** Chips show the model, permission mode, reasoning
 effort and, in a git worktree, its name. Click the model or effort chip to

@@ -313,6 +313,12 @@ function LiveQuestion({ ptyId, live, subject, answered, failure, busy, onAnswer,
       {question.body && <UntestedTag id="agents.opencode.notice" />}
       {question.readOnly && <UntestedTag id="terminal.reader.questionWaiting" />}
       {question.byNumber && <UntestedTag id="terminal.reader.questionByNumber" />}
+      {question.stash && (
+        <small className="terminal-reader-pending-hint">
+          {t("terminal.reader.questionStash")}
+          <UntestedTag id="terminal.reader.questionStash" />
+        </small>
+      )}
       {subject && (
         <p className="terminal-reader-question-subject">
           <small>{t(permissionSubjectLabel(subject.kind), { tool: subject.tool })} <UntestedTag id="terminal.reader.permissionSubject" /></small>
