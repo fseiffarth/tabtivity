@@ -20,8 +20,9 @@ as `NN-<event>.json`, plus `events.txt` (the order they fired). Cases:
                          what fires at the dialog and after Esc
   tui_interrupt          Esc on a running Bash call: does a failure event come after the key?
   tui_err                a TUI turn the API refuses (401)
-  tui_ask                an AskUserQuestion with two questions (one multiSelect, one with
-                         previews), answered page by page: the PermissionRequest payload,
+  tui_ask                an AskUserQuestion with two questions (one multiSelect; a question's
+                         `preview` field, which this probe once sent, is refused since 2.1.339
+                         with "Invalid tool parameters"), answered page by page: the PermissionRequest payload,
                          and `timing.json` — when the hook fired, the dialog drew and the
                          tool_use reached the transcript JSONL (seconds after Enter), plus
                          the transcript lines after each answer key
@@ -71,8 +72,8 @@ ASK = json.dumps({"questions": [
      "options": [{"label": "Red", "description": "warm"}, {"label": "Blue", "description": "cool"},
                  {"label": "Green", "description": "calm"}]},
     {"header": "Layout", "question": "Which layout should the probe draw?", "multiSelect": False,
-     "options": [{"label": "Grid", "description": "rows and columns", "preview": "+--+--+\n|  |  |\n+--+--+"},
-                 {"label": "List", "description": "one column", "preview": "- one\n- two"}]},
+     "options": [{"label": "Grid", "description": "rows and columns"},
+                 {"label": "List", "description": "one column"}]},
 ]})
 
 # A stdio MCP server whose one tool asks the client an elicitation first.
@@ -167,7 +168,7 @@ def tui(binary, work, env, out, args, prompt, after, settle=8):
     try:
         for _ in range(60):
             s = t.plain()
-            if "Enter to confirm" in s or ("trust" in s.lower() and "folder" in s.lower()):
+            if "enter to confirm" in s.lower() or ("trust" in s.lower() and "folder" in s.lower()):
                 # The folder question, or the repo's CLAUDE.md importing files
                 # from outside (the outputs live under the repo): the default.
                 t.keys("Enter")
@@ -241,7 +242,7 @@ def tui_ask(binary, work, home, sid, dump, env, out, args, keys, tool="AskUserQu
     try:
         for _ in range(60):
             s = t.plain()
-            if "Enter to confirm" in s or ("trust" in s.lower() and "folder" in s.lower()):
+            if "enter to confirm" in s.lower() or ("trust" in s.lower() and "folder" in s.lower()):
                 t.keys("Enter")
             elif "─" in s and ("for agents" in s or "for shortcuts" in s):
                 break

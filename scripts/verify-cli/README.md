@@ -107,6 +107,13 @@ gives its usage.
   (`docs/claude_otel_tokens_plan.md`). `stub_anthropic.py` answers with the
   cache tokens `STUB_CACHE_READ` / `STUB_CACHE_WRITE` name (the script sets 7
   and 5).
+  `startup.py <label> <bin> <port> [case…]` (no login, stub model) draws the dialogs
+  that come before or beside a turn: `trust` and `imports` (their footers; 2.1.341
+  lower-cases every key hint), `tasks` (`/tasks` over a running subagent), `ask` and
+  `askmulti` (an `AskUserQuestion` answered in its free-text row with the Chat's
+  and phone's writes) and `remote` (`--remote-control`). `prompt.py`, `model.py`
+  and `chat_send.py` now answer the trust and external-imports questions a binary
+  asks of a folder under the repo (2.1.345 trusts no parent folder).
 - **OpenCode** (`opencode/`): `round.sh <label> <bin> <port>` runs the whole
   set below except `db.py` for one binary into `probe-<label>.log` (eight
   ports from `<port>`); run old and new at once, ports 100 apart, and diff the
@@ -213,6 +220,11 @@ gives its usage.
   `effort.py <label> <bin> <port> [word …]` launches with `--effort <word>`
   (default `none low high`) and prints the footer row and `/model`'s slider,
   for what a new `--effort` word does (1.5.27's `none`).
+  `usage.py <label> <bin> <port> [cols] [rows]` runs the same held turn with
+  `usageIndicators` unset and set to all three (1.5.28), and prints the footer and
+  the `ctx 19k/1M` label in the box's rule, with idle/working/queued/`/model`
+  frames for `frames.probe.ts`. `signin.py` waits for the sign-in menu itself
+  (an unconfigured launch has no theme/terms/trust screens before it).
   `rewind.py <label> <bin> <port> [cols]` presses Esc once and twice on an idle
   box and on a held turn, then the Chat's send, for 1.5.19's rewind picker, and
   runs `agy conversations compact`/`--undo` on the store it leaves.
@@ -270,7 +282,11 @@ gives its usage.
   `config_keys.py <label> <bin> [key=value…]` runs each `-c` override the app
   passes through `codex features list` (no model): `ok`, `rejected` (0.175.0's
   `unknown configuration field`, where 0.174.0 ignored the key) or `error`
-  (a provider key alone fails on every version; the proxy probe covers the set).
+  (a `a=1 && b=2` entry passes several at once: the API-key provider's set, which
+  only loads together; the Tabby `features.*` pin keys are in the list).
+  `tools_offered.py <label> <bin> <port>` lists the tools a `codex exec` turn
+  offers a stub, bare, under Tabby's `-c` pin, and with its catalog shape
+  (`tools/{plain,pinned,tabby}.txt`): diff two labels for a tool the pin missed.
   `title.py <label> <bin> <port>` polls the pane title (tmux `#{pane_title}`)
   at idle, at a stub-forced approval dialog and after the answer: the
   decision lamp relies on a blocked tab painting only `[ ! ]`/`[ . ] Action
@@ -315,6 +331,8 @@ gives its usage.
   `pathaccess.sh <label> <bin> [port]` draws the `Allow path access` prompt
   (a shell call reading outside the folder, all tools allowed) for the frame
   replay; 1.0.123 adds the command and its description above the path.
+  `ask.sh <label> <bin> [port]` draws an `ask_user` form with a short and a
+  40-line question (110x40, Page Down, 110x14); 1.0.124 keeps the answers on screen.
   Run a probe through its script: a bare `copilot` in your shell loads the
   user's cached update from `~/.cache/copilot/pkg`, whatever binary it was.
   Get a binary without installing it: `npm pack @github/copilot-linux-x64@<v>`,
@@ -331,7 +349,10 @@ gives its usage.
   by the ignored test `writes_the_vibe_hook_for_a_probe`, into a folder with
   a space in its name) with made-up tab keys: each tab's record, the unified
   store's `CURRENT`, `--resume <id>`, a nested `vibe -p`, `/clear`, the turn
-  record, `VIBE_ACTIVE_MODEL` and the user-level `.vibe/AGENTS.md`.
+  record, `VIBE_ACTIVE_MODEL`, the user-level `.vibe/AGENTS.md` and (3.2.3+)
+  `--session-id <uuid>` (recorded, stored, resumable, refused when the ID exists).
+  `local_config.py <label> <bin> <port>` runs a local-model tab's config (tools on, and `__no_tools__`)
+  against the stub and prints the tools each request carries.
 
 - **Muse** (`muse/`): `resume.py <label> <bin>` writes the app's session
   hook (through the ignored test `writes_the_hook_for_a_probe`) into a scratch
@@ -366,7 +387,8 @@ gives its usage.
   project folder (git-init it, give it a project-level `.cursor/hooks.json`
   running `hookdump.py`); the chats land in `~/.cursor/chats/<md5 of the
   folder>/`, which no real tab reads. Never copy `~/.config/cursor/auth.json`.
-  `hooks.py <label> <bin>` writes the app's `beforeSubmitPrompt` hook (ignored
+  `hooks.py <label> <bin> [--free]` (`--free`: no prompt, free: the `sessionStart` payload and that
+  `--resume`/`--continue` fire none) writes the app's `beforeSubmitPrompt` hook (ignored
   test `writes_the_cursor_hook_for_a_probe`) into such a folder and plays two tabs
   with made-up keys (two prompts): each must record the chat of its own prompt,
   a launch with no prompt, `--resume` and `--continue` record nothing, and

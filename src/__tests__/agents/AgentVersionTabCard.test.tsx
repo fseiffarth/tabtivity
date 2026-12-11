@@ -65,7 +65,7 @@ describe("agent tab version card", () => {
   it("hides the checked Codex release while the running backend still has its old table", async () => {
     const oldBackend = report({
       agent: "codex",
-      version: "0.175.0",
+      version: "0.177.1",
       stale: [
         { version: "0.157.0", surface: "mode lines", direction: "newer" },
         { version: "0.159.2", surface: "model sheet", direction: "newer" },

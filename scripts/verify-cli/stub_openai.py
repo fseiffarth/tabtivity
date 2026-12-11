@@ -94,6 +94,8 @@ class H(BaseHTTPRequestHandler):
         """The Responses API (`/v1/responses`, streamed), for CLIs that speak
         it instead of chat completions (Muse, Codex): same STUB: prompts.
         Not `responses`: that name is BaseHTTPRequestHandler's status table."""
+        if os.environ.get('STUB_DUMP'):  # the whole request body, one JSON line each (tool schemas and descriptions)
+            with open(os.environ['STUB_DUMP'],'a') as dump: dump.write(json.dumps(d)+'\n')
         items=d.get('input',[])
         if isinstance(items,str): items=[{'type':'message','role':'user','content':items}]
         users=[i for i,x in enumerate(items) if x.get('role')=='user']

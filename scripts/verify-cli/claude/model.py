@@ -47,7 +47,7 @@ def open_more(t, tag):
     t.cap(f"{tag}_on_more")
     # 2.1.322's footer on that row: `Enter to expand · Esc to cancel`. Any
     # other footer means the highlight is on a model: stop, never Enter.
-    if "Enter to expand" not in t.plain():
+    if "enter to expand" not in t.plain().lower():
         print("not on the expander row; nothing pressed", file=sys.stderr)
         return
     t.keys("Enter", pause=1.5)
@@ -85,8 +85,11 @@ try:
     while time.time() - t0 < 90:
         p = t.plain()
         if not trusted and "trust" in p.lower() and "Yes" in p:
-            t.keys("Enter")
+            # 2.1.345 no longer takes the stub home's parent folder as trusted; its first row is `No`.
+            t.keys("Down", "Enter") if "❯ No" in p else t.keys("Enter")
             trusted = True
+        elif "Allow external CLAUDE.md" in p:
+            t.keys("Enter")
         elif "for shortcuts" in p or "mode on" in p:
             break
         time.sleep(0.5)
