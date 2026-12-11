@@ -119,7 +119,7 @@ pub const MAX_LABEL_CHARS: usize = 48;
 /// Longest base URL accepted.
 pub const MAX_BASE_URL_BYTES: usize = 512;
 /// The context window a runtime loads a model with when the user has not asked
-/// for one: Ollama's own pick for a GPU below 24 GiB (`spawned_context_length`),
+/// for one: the smaller window a spawned Ollama gets (`spawned_context_length`),
 /// which an agent's system prompt and tools (about 11 000 tokens) fit in. Never
 /// the trained maximum: a 262144-token window of a 4 B model took 42 GB.
 pub const DEFAULT_LOAD_CONTEXT: u64 = 32_768;

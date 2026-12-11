@@ -10,14 +10,27 @@ fn a_restart_stops_only_ollamas_own_programs() {
     }
 }
 
-/// A spawned server only ever raises Ollama's default: a GPU large enough for a
-/// higher one keeps it, and no GPU at all still needs room for an agent's prompt.
+/// A dedicated GPU large enough for Ollama's 256k default keeps it; everything
+/// else gets a window sized by memory: no GPU at all still needs room for an
+/// agent's prompt, and memory enough for a larger window gets one. A Mac whose
+/// unified memory Ollama would give 256k is held at 64k on purpose: that window
+/// can reserve tens of GB on a dense model.
 #[test]
-fn a_spawned_server_raises_only_the_small_gpu_context_default() {
+fn a_spawned_server_raises_the_context_default_by_ram() {
     const GIB: u64 = 1024 * 1024 * 1024;
-    assert_eq!(spawned_context_length(0), Some(32_768));
-    assert_eq!(spawned_context_length(12 * GIB), Some(32_768));
-    assert_eq!(spawned_context_length(24 * GIB), None);
+    assert_eq!(spawned_context_length(0, 0), Some(32_768));
+    assert_eq!(spawned_context_length(0, 16 * GIB), Some(32_768));
+    assert_eq!(spawned_context_length(8 * GIB, 16 * GIB), Some(32_768));
+    // A 32 GB machine reports a little under 32 GiB; Apple silicon reports no
+    // dedicated VRAM, so its unified memory is the RAM.
+    assert_eq!(spawned_context_length(0, 31 * GIB), Some(65_536));
+    assert_eq!(spawned_context_length(12 * GIB, 64 * GIB), Some(65_536));
+    // An iGPU's carve-out is missing from the RAM the OS reports.
+    assert_eq!(spawned_context_length(0, 28 * GIB), Some(32_768));
+    assert_eq!(spawned_context_length(4 * GIB, 28 * GIB), Some(65_536));
+    // Ollama's own 32k for 24–48 GiB is raised the same way.
+    assert_eq!(spawned_context_length(24 * GIB, 64 * GIB), Some(65_536));
+    assert_eq!(spawned_context_length(48 * GIB, 64 * GIB), None);
 }
 
 /// The user's context setting wins over the automatic one on any GPU; a value
@@ -25,12 +38,14 @@ fn a_spawned_server_raises_only_the_small_gpu_context_default() {
 #[test]
 fn the_context_setting_overrides_the_automatic_window() {
     const GIB: u64 = 1024 * 1024 * 1024;
-    assert_eq!(configured_context(Some(65_536), 8 * GIB), Some(65_536));
-    assert_eq!(configured_context(Some(8_192), 48 * GIB), Some(8_192));
-    assert_eq!(configured_context(None, 8 * GIB), Some(32_768));
-    assert_eq!(configured_context(None, 48 * GIB), None);
-    assert_eq!(configured_context(Some(0), 8 * GIB), Some(32_768));
-    assert_eq!(configured_context(Some(u32::MAX), 48 * GIB), None);
+    assert_eq!(configured_context(Some(65_536), 8 * GIB, 16 * GIB), Some(65_536));
+    assert_eq!(configured_context(Some(8_192), 48 * GIB, 64 * GIB), Some(8_192));
+    assert_eq!(configured_context(Some(16_384), 8 * GIB, 64 * GIB), Some(16_384));
+    assert_eq!(configured_context(None, 8 * GIB, 16 * GIB), Some(32_768));
+    assert_eq!(configured_context(None, 8 * GIB, 64 * GIB), Some(65_536));
+    assert_eq!(configured_context(None, 48 * GIB, 64 * GIB), None);
+    assert_eq!(configured_context(Some(0), 8 * GIB, 16 * GIB), Some(32_768));
+    assert_eq!(configured_context(Some(u32::MAX), 48 * GIB, 64 * GIB), None);
 }
 
 /// Only the offered keep-alive choices reach an environment or a drop-in;

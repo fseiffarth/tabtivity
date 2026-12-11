@@ -220,7 +220,9 @@ page also offers **Install** cards for the three that Tabtivity can install.
 - **The agent forgets what you said, or writes tool calls as text**
   (`<google_search>…`): the model's context window is too small, and Ollama
   cuts the prompt without an error. Open **Manage models**: **Context window**
-  shows what each loaded model has. Pick a size (at least 16,384 tokens) and
+  shows what each loaded model has. **Automatic** gives 65,536 tokens on a
+  machine with 32 GB of memory or more (RAM plus a graphics card's own) and
+  32,768 below (a GPU with 48 GB keeps Ollama's own, larger default). Pick a size (at least 16,384 tokens) and
   press **Restart Ollama**, then open a new agent tab. It applies to the
   server Tabtivity starts; `OLLAMA_CONTEXT_LENGTH` set in your environment, or
   on a system service, wins.

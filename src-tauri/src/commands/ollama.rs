@@ -2701,6 +2701,7 @@ fn ensure_running(ask_password: bool) -> Result<(), String> {
         if let Some(n) = configured_context(
             crate::services::ollama_client::configured_context_length(),
             max_vram_total(),
+            ram_total(),
         ) {
             cmd.env(CONTEXT_LENGTH_VAR, n.to_string());
             spawned_context = Some(n);
@@ -2818,15 +2819,36 @@ const CONTEXT_LENGTH_VAR: &str = "OLLAMA_CONTEXT_LENGTH";
 /// The context window a server Tabtivity spawns gets, or `None` to keep Ollama's
 /// own default. Pure + tested.
 ///
-/// Below 24 GiB of VRAM Ollama defaults to 4096, while OpenCode's system prompt
-/// and tools alone run to about 11 000 tokens. The excess is cut with no error:
-/// the agent loses the user's message and every tool result. Nothing on the
-/// OpenAI-compatible API can raise it: `/v1` ignores `num_ctx`, and its next
-/// request reloads a model warmed with a larger one back to the default. So it
-/// has to be the server's default. Larger GPUs already default higher.
-fn spawned_context_length(vram_total: u64) -> Option<u32> {
-    const OLLAMA_LARGER_DEFAULT_VRAM: u64 = 24 * 1024 * 1024 * 1024;
-    (vram_total < OLLAMA_LARGER_DEFAULT_VRAM).then_some(32_768)
+/// Ollama's default follows VRAM alone: 4096 below 24 GiB, 32768 below 48 GiB,
+/// 262144 above. OpenCode's system prompt and tools alone run to about 11 000
+/// tokens, and the excess is cut with no error: the agent loses the user's
+/// message and every tool result. Nothing on the OpenAI-compatible API can
+/// raise it: `/v1` ignores `num_ctx`, and its next request reloads a model
+/// warmed with a larger one back to the default. So it has to be the server's
+/// default.
+///
+/// 32768 still runs out after a few file reads, so a machine with the memory
+/// for it gets 65536 (Ollama's own advice for agents and coding tools). The
+/// window is reserved at load for every model, and its cost per token differs
+/// about tenfold between models, so 131072 stays a choice the user makes.
+///
+/// The memory counted is RAM plus dedicated VRAM: an iGPU's BIOS carve-out is
+/// missing from the RAM the OS reports (a 32 GB laptop with 4 GB reserved shows
+/// 28), and a discrete card's VRAM is memory a model and its window can use.
+/// Apple silicon and an iGPU without a carve-out report no dedicated VRAM, so
+/// their unified or shared pool is the RAM itself. That holds a large Mac,
+/// which Ollama alone would give 262144, at 65536 on purpose: a window that
+/// size can reserve tens of GB on a dense model.
+fn spawned_context_length(vram_total: u64, ram_total: u64) -> Option<u32> {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    const OLLAMA_LARGEST_DEFAULT_VRAM: u64 = 48 * GIB;
+    // A machine sold as 32 GB reports a little less than 32 GiB.
+    const ROOM_FOR_A_LARGER_WINDOW: u64 = 30 * GIB;
+    if vram_total >= OLLAMA_LARGEST_DEFAULT_VRAM {
+        return None;
+    }
+    let memory = ram_total.saturating_add(vram_total);
+    Some(if memory >= ROOM_FOR_A_LARGER_WINDOW { 65_536 } else { 32_768 })
 }
 
 /// The smallest and largest context window a setting may ask for. Below the
@@ -2836,15 +2858,20 @@ const CONTEXT_LENGTH_RANGE: std::ops::RangeInclusive<u32> = 2_048..=1_048_576;
 
 /// The context window a server Tabtivity spawns gets, from the user's setting
 /// or else automatically. Pure + tested.
-fn configured_context(setting: Option<u32>, vram_total: u64) -> Option<u32> {
+fn configured_context(setting: Option<u32>, vram_total: u64, ram_total: u64) -> Option<u32> {
     setting
         .filter(|n| CONTEXT_LENGTH_RANGE.contains(n))
-        .or_else(|| spawned_context_length(vram_total))
+        .or_else(|| spawned_context_length(vram_total, ram_total))
 }
 
 /// The largest GPU's VRAM, 0 without one.
 fn max_vram_total() -> u64 {
     crate::gpustat::snapshot().iter().map(|g| g.vram_total).max().unwrap_or(0)
+}
+
+/// The machine's RAM, 0 where it cannot be read (the smaller window then).
+fn ram_total() -> u64 {
+    crate::sysstat::machine_load().mem_total_kib.saturating_mul(1024)
 }
 
 /// What the context field on the Local models page needs to say truthfully.
@@ -2854,7 +2881,7 @@ pub struct OllamaContextPlan {
     /// starts inherits and the setting never overrides.
     pub env: Option<String>,
     /// What the automatic choice gives a spawned server; `None` keeps Ollama's
-    /// own default (a GPU with 24 GiB or more already defaults higher).
+    /// own default (a GPU with 48 GiB or more already defaults higher).
     pub auto: Option<u32>,
     /// A systemd unit runs the server, keeping its own environment.
     pub systemd: bool,
@@ -2866,7 +2893,7 @@ pub struct OllamaContextPlan {
 pub async fn ollama_context_plan() -> OllamaContextPlan {
     app_core::rt::spawn_blocking(|| OllamaContextPlan {
         env: std::env::var(CONTEXT_LENGTH_VAR).ok().filter(|v| !v.trim().is_empty()),
-        auto: spawned_context_length(max_vram_total()),
+        auto: spawned_context_length(max_vram_total(), ram_total()),
         systemd: ollama_under_systemd(),
     })
     .await
