@@ -85,7 +85,10 @@ Subwindows is left out with one subwindow — the move keys, the jumps, and the 
 that leave) and every other key shows as a small coloured cap on the control it
 fires: W on the tab, N O 1–9 + above the + button, Space L G K on the prompt line,
 M C T , on the top bar, B P on the side rail. **H** folds the bar down to its
-ladder. The app answers single keys, even while a terminal has focus. (Mid-word, with Shift still held
+ladder. The app answers single keys, even while a terminal has focus. Shortcuts
+with Ctrl, Alt or ⌘ keep their usual meaning and never reach the terminal:
+**Ctrl+P** prints the tab you are steering, Ctrl+K opens the command palette,
+Ctrl+B shows the side panel. (Mid-word, with Shift still held
 from a capital, Shift+Space stays a plain space.) The mode opens on the
 current project's tabs; **E S D F** work like **↑ ← ↓ →** throughout.
 

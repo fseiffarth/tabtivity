@@ -129,7 +129,8 @@ import {
 } from "../lib/shortcuts/steeringConfirm";
 import { terminalFor } from "../lib/terminal/terminalRegistry";
 import { releaseTerminalScroll, scrollTerminal, scrollTerminalToLive } from "../lib/terminal/terminalScroll";
-import { documentScroller, focusDocumentEditor, focusDocumentEditorWhenReady, scrollDocument, scrollDocumentToEnd } from "../lib/shortcuts/documentScroll";
+import { documentScroller, focusDocumentEditor, focusDocumentEditorWhenReady, paneFor, scrollDocument, scrollDocumentToEnd } from "../lib/shortcuts/documentScroll";
+import { isPrintChord, printViewerIn } from "./usePrintChord";
 import { chordMatches, isLoneModifier, resolveChord, type ShortcutMap } from "../lib/shortcuts/shortcuts";
 import { openQuickOpen, openTabSearch } from "../lib/shortcuts/paletteEvent";
 
@@ -1606,6 +1607,29 @@ export function useSteering({ surface, onTogglePanels, onSidePanel }: SteeringOp
       }
     }
 
+    // A chord pressed while steering (`onSteeringKeyDown`).
+    function steerChord(e: KeyboardEvent) {
+      if (isPrintChord(e)) {
+        const active = steeringActiveTab();
+        if (!e.repeat) printViewerIn(active ? paneFor(active.scope, active.tab.key) : null);
+        return;
+      }
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: e.key,
+          code: e.code,
+          location: e.location,
+          repeat: e.repeat,
+          ctrlKey: e.ctrlKey,
+          altKey: e.altKey,
+          metaKey: e.metaKey,
+          shiftKey: e.shiftKey,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    }
+
     function onSteeringKeyDown(e: KeyboardEvent) {
       // Steering's own Escape to a dialog, ↓ to a menu button: theirs.
       if (isSteeringSynthetic(e)) return;
@@ -1800,6 +1824,22 @@ export function useSteering({ surface, onTogglePanels, onSidePanel }: SteeringOp
       // A dialog that put the caret in its field since the last check: this
       // key is typed into it, not swallowed.
       if (handToField()) return;
+
+      // A chord (Ctrl, Alt or ⌘ held; AltGr types a character) is never a
+      // steering key: every binding is a bare key or Shift+key. Read as its
+      // letter, Ctrl+P toggled the panels, Ctrl+F stepped right, Ctrl+W asked
+      // to close the tab. The chord is the app's: the print chord prints the
+      // steered tab, any other goes to the window's chord handlers as if no
+      // field had the caret — never into the terminal or editor that still
+      // holds focus under steering. Steering stays on; a dialog the chord
+      // opens is walked like any other.
+      if ((e.ctrlKey || e.altKey || e.metaKey) && !e.getModifierState?.("AltGraph")) {
+        e.preventDefault();
+        e.stopPropagation();
+        steerChord(e);
+        syncSoon();
+        return;
+      }
 
       // The mode owns the keyboard: every non-modifier key below — mapped or
       // not — is swallowed here, so nothing ever leaks to the app underneath.
