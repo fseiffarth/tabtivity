@@ -719,6 +719,14 @@ describe("the desktop Reader's live screen", () => {
     expect(answerKeys(live.question!, live.question!.options[1])).toEqual(["\u001b[B", "\r"]);
   });
 
+  it("reads the folder-trust question under 2.1.341's lower-case footer", () => {
+    const lower = TRUST_FOLDER.map((row) => (row === " Enter to confirm · Esc to cancel" ? " enter to confirm · esc to cancel" : row));
+    expect(lower).not.toEqual(TRUST_FOLDER);
+    const live = readReaderLive(plainBuffer(lower), "Claude", 60);
+    expect(live.question?.options.map((option) => option.label)).toEqual(["No, exit", "Yes, I trust this folder"]);
+    expect(live.question?.title).toBe("Accessing workspace:");
+  });
+
   it("reads no unnumbered dialog without its footer, or under an input box", () => {
     const rows = TRUST_FOLDER.slice(0, -4);
     expect(readReaderLive(plainBuffer(rows), "Claude", 60).question).toBeNull();

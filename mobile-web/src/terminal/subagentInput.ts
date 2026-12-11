@@ -127,10 +127,10 @@ export interface TaskDialogRow {
   task: string;
 }
 
-const TASKS_HINT = /Enter to view\b.*\bEsc to close/u;
+const TASKS_HINT = /Enter to view\b.*\bEsc to close/iu;
 /** The last row `/tasks` draws, over its list or a task's details
  * (`Esc/Enter/Space to close`). */
-const TASKS_CLOSE = /\bEsc\b\S*\s+to close\b/u;
+const TASKS_CLOSE = /\besc\b\S*\s+to close\b/iu;
 const TASK_ROW = /^\s*(❯)?\s*[^\p{L}\p{N}\s]\s+(\S.*?)(?:\s{2,}\S.*)?$/u;
 const RULE = /^\s*─{3,}/u;
 /** The top border of `/tasks`: a rule up to 2.1.287, `▔▔▔` since (2.1.318).

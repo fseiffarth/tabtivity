@@ -804,8 +804,9 @@ export function dialogFooterShown(lines: readonly { text: string }[]): boolean {
 /** The highlighted row of a list that prints no numbers. No `>`: without a
  * number beside it, that is a quote far more often than a highlight. */
 const UNNUMBERED_MARK = /^\s*[❯▸▶›→]\s+(\S.*)$/u;
-/** Claude Code's footer under a dialog it answers with Enter. */
-const CONFIRM_FOOTER = /^\s*Enter to confirm\b/u;
+/** Claude Code's footer under a dialog it answers with Enter. 2.1.341 draws
+ * its dialogs' key hints in lower case (`enter to confirm · esc to cancel`). */
+const CONFIRM_FOOTER = /^\s*Enter to confirm\b/iu;
 /** The tick Claude Code's theme picker puts on the theme in use: `❯ ✓ Dark mode`. */
 const CURRENT_TICK = /^[✓✔]\s+/u;
 /** A first-run screen that only waits for Enter: Claude Code's
@@ -1284,10 +1285,10 @@ export function answerRowKeys(prompt: SelectPrompt, option: SelectOption): strin
 
 /** Claude Code's free-text row under an agent's question (AskUserQuestion,
  * 2.1.287): `4. Type something.`, or `4. [ ] Type something` on a multi-select
- * one. It is a text field, not a choice — Enter on it while empty answers
+ * one; `Type something else` since 2.1.339. It is a text field, not a choice — Enter on it while empty answers
  * nothing — so a phone tapping it has to be asked for the words. Once typed,
  * the row prints them in place of this placeholder. */
-const FREE_TEXT = /^(?:\[[^\]]\]\s+)?Type something\.?$/u;
+const FREE_TEXT = /^(?:\[[^\]]\]\s+)?Type something(?: else)?\.?$/u;
 
 /** Whether `option` is the question's free-text row (`FREE_TEXT`). */
 export function freeTextRow(option: SelectOption): boolean {
@@ -1345,6 +1346,12 @@ export interface QuestionTab {
 // retried; on rows without a terminator the captures are the same.
 const TAB_ROW = /^\s*(?:←\s+)?((?:[☐☒☑✔✓]\s+\S[\s\S]*?)(?:\s{2,}[☐☒☑✔✓]\s+\S[\s\S]*?)*)(?:\s+→)?\s*$/u;
 const TAB = /^([☐☒☑✔✓])\s+(\S.*)$/u;
+// 2.1.339 redrew the row as `Ask  Colours ✔   Layout   Submit`: a lead word,
+// each header bare and a ✔ behind it once answered, `Submit` last.
+const ASK_TAB_ROW = /^\s*Ask\s{2,}(\S[\s\S]*)$/u;
+const ASK_TAB_ANSWERED = /\s+[✔✓]$/u;
+// A question asked alone has no steps: `Ask · Pick`.
+const ASK_ONE_ROW = /^\s*Ask\s+·\s+(\S[\s\S]*)$/u;
 
 /** The tab row Claude Code draws over the question an agent asks
  * (`AskUserQuestion`): each question's short header behind a box —
@@ -1356,6 +1363,8 @@ const TAB = /^([☐☒☑✔✓])\s+(\S.*)$/u;
  * At least one `☐`/`☒` has to be there: a lone `✔ Done` line is somebody's
  * sentence, not this row. */
 export function readQuestionTabs(text: string): QuestionTab[] | null {
+  const ask = readAskTabs(text);
+  if (ask) return ask;
   const row = TAB_ROW.exec(text);
   if (!row || !/[☐☒]/u.test(row[1])) return readGeminiTabs(text);
   const tabs: QuestionTab[] = [];
@@ -1366,6 +1375,18 @@ export function readQuestionTabs(text: string): QuestionTab[] | null {
     tabs.push({ label: tab[2], answered: tab[1] !== "☐" });
   }
   return tabs.length > 0 ? tabs : null;
+}
+
+/** 2.1.339's tab row (`ASK_TAB_ROW`): at least one header, then a bare `Submit`;
+ * or `Ask · Pick` for a question asked alone (`ASK_ONE_ROW`), which has no Submit step. */
+function readAskTabs(text: string): QuestionTab[] | null {
+  const one = ASK_ONE_ROW.exec(text);
+  if (one) return [{ label: one[1].trimEnd(), answered: false }];
+  const row = ASK_TAB_ROW.exec(text);
+  if (!row) return null;
+  const parts = row[1].trimEnd().split(/\s{2,}/u);
+  if (parts.length < 2 || parts[parts.length - 1].replace(ASK_TAB_ANSWERED, "") !== "Submit") return null;
+  return parts.slice(0, -1).map((part) => ({ label: part.replace(ASK_TAB_ANSWERED, ""), answered: ASK_TAB_ANSWERED.test(part) }));
 }
 
 const GEMINI_TAB_ROW = /^\s*(?:←\s+)?([□✓≡]\s+\S[\s\S]*?(?:\s+│\s+[□✓≡]\s+\S[\s\S]*?)+)(?:\s+→)?\s*$/u;
@@ -1398,7 +1419,7 @@ function readGeminiTabs(text: string): QuestionTab[] | null {
  * `✔ Submit`, Gemini CLI's `≡ Review` — the page a several-question dialog
  * is submitted from. */
 export function questionTabsSubmit(text: string): boolean {
-  return /(?:^|\s)[✔✓]\s+Submit(?:\s|$)/u.test(text) || (GEMINI_TAB_ROW.test(text) && /(?:^|\s)≡\s+\S/u.test(text));
+  return /(?:^|\s)[✔✓]\s+Submit(?:\s|$)/u.test(text) || (ASK_TAB_ROW.test(text) && readAskTabs(text) !== null) || (GEMINI_TAB_ROW.test(text) && /(?:^|\s)≡\s+\S/u.test(text));
 }
 
 /** How the dialog whose tab row is `text` is walked: Gemini CLI's with Tab
@@ -1432,7 +1453,7 @@ export function questionTabFocus(spans: readonly ReadableSpanLike[], tabs: reado
     if (run !== null) runs.push(run);
     // A run that names no step (the dimmed ← or → at an end) says nothing.
     return runs
-      .map((text) => text.trim().replace(TAB_GLYPH, ""))
+      .map((text) => text.trim().replace(TAB_GLYPH, "").replace(ASK_TAB_ANSWERED, ""))
       .map((text) => {
         const step = tabs.findIndex((tab) => tab.label === text);
         return step < 0 && (text === "Submit" || text === "Review") ? tabs.length : step;
