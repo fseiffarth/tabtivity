@@ -2002,15 +2002,16 @@ them) and 157 (untrapped signals), which are in #2507.
     row whose remote end it is, judge that holder; at the least refuse "no
     listener" after a successful connect and connect to the literal `pick`
     judged (gap 162, medium; re-opens gap 50).
-    - [ ] 🤖 Automated test — a listener that accepts and closes is refused;
-      `[::1]` beside a server on `127.0.0.1` receives nothing.
+    Fixed 2026-12-11, not live-verified (`docs/threat_model.md` row 162).
+    - [x] 🤖 Automated test — `loopback_owner` `a_listener_that_accepts_and_closes_is_refused`, `local_runtime` `a_squatter_on_the_other_family_receives_nothing`.
 2496. **A key for every runtime server the app starts.** A random key per
     start for `llama-server`, Lemonade (API and admin) and LM Studio, held
     by the app, sent on its own requests and written into runtime tabs'
     configs; cross-origin requests off where the server has a switch; cache
     and config folders inside the runtime's own folder (gap 163, medium).
     First settle the two open questions on what the keys cover (handoff).
-    - [ ] 🤖 Automated test — the planned argv and environment carry the key.
+    Fixed 2026-12-11, not live-verified (`docs/threat_model.md` row 163).
+    - [x] 🤖 Automated test — `process/tests.rs` (key in the environment, not argv), `http_local` bearer round trip, `launch` `a_runtime_tab_gets_the_key_of_the_runtime_this_run_started`.
     - [ ] 🖐️ Manual test — a request without the key is refused by each
       started runtime.
       - [ ] ✅ Works on Linux (X11)
@@ -2026,8 +2027,8 @@ them) and 157 (untrapped signals), which are in #2507.
     follow a link, `#!` line or `pyvenv.cfg` out of the root unless the
     target is on a fixed toolchain list; one helper for all three (gap 164,
     medium).
-    - [ ] 🤖 Automated test — a root `pyvenv.cfg` naming `~/.ssh/bin` yields
-      no bind in any of the three fences.
+    Fixed 2026-12-11, not live-verified (`docs/threat_model.md` row 164).
+    - [x] 🤖 Automated test — `agent_fence` `an_install_roots_files_pick_no_home_folder_for_any_fence`.
 2498. **Offline files must not rest on the lock PIN alone.** Decide first:
     always on, or a choice per project or file. Then either wrap the key
     under the PIN and the platform credential's PRF output (not kept where
@@ -2035,13 +2036,14 @@ them) and 157 (untrapped signals), which are in #2507.
     PIN's length; drop kept files whose project the catalog no longer lists
     at the next online visit; correct the plan's two claims and write the
     help paragraph (gap 165, medium; also gaps 58 and 70).
-    - [ ] 🤖 Automated test
+    Fixed 2026-12-11, not live-verified (`docs/threat_model.md` row 165).
+    - [x] 🤖 Automated test — `MobileOfflinePrf.test.ts`, `MobileOfflineFiles.test.ts`, `MobileLocalUnlock.test.tsx`.
 2499. **Linear math passes in Markdown.** One forward pass for the
     multi-line `$$` scan and for `dollarMath` (an index scan, not a lazy
     pattern), and a length ceiling on what they read (gap 166, medium; with
     #2466).
-    - [ ] 🤖 Automated test — 1 MB of unclosed `$$` lines and of `\[`
-      openers each render under a second.
+    Fixed 2026-12-11, not live-verified (`docs/threat_model.md` row 166).
+    - [x] 🤖 Automated test — `MarkdownForwardScan.test.ts`.
 2500. **absorb-deps takes only what Dependabot wrote.** Commits authored by
     Dependabot and verified by GitHub; a path list (manifests and
     lockfiles); named checks that must have succeeded, `skipped` not
