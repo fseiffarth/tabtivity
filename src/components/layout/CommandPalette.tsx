@@ -53,8 +53,13 @@ import { useUiStyle } from "../../hooks/useUiStyle";
 import { BEAM_PREFIX, beamInput, beamScopes, parseBeam, type BeamScope } from "../../lib/lantern/beam";
 import { lanternLook } from "../../lib/lantern/look";
 import { LanternLamp } from "../lantern/LanternLamp";
+import { TabLampGlyph } from "../lantern/TabLampGlyph";
 import { askAssistant, assistantChat } from "../lantern/beamAsk";
 import { isLampTab, lanternCliOfTab, tabLanternState } from "../lantern/tabLantern";
+import { useRootOverlayStore } from "../../stores/rootOverlay";
+import { VIEW_GROUPS, isCockpitView } from "../../lib/cockpit/views";
+import { viewEnabled } from "../../lib/cockpit/viewGates";
+import { VIEW_LABEL } from "../cockpit/viewIcons";
 
 /** The Beam's scope chips (Lantern only). */
 const BEAM_SCOPE_LABEL: Record<BeamScope, TranslationKey> = {
@@ -445,6 +450,46 @@ export function CommandPalette({ local }: { local?: LocalPaletteTabs }) {
         (def) => actionRow(def.action, t(def.labelKey), overrides),
       ),
     );
+    // Doors without a chord, once something is typed (a blank box lists the
+    // chords): the console window's views (Root is its chord's row), the
+    // Interface switch and Settings itself. Each does what its header button
+    // or settings control does.
+    if (query) {
+      const settings = useSettingsStore.getState().settings;
+      const doors: Row[] = [];
+      for (const view of VIEW_GROUPS.flat()) {
+        if (view === "root" || !viewEnabled(view, settings)) continue;
+        const label = t("palette.action.openView", { view: t(VIEW_LABEL[view]) });
+        const cockpit = isCockpitView(view) ? t("cockpit.title") : undefined;
+        doors.push({
+          id: `view:${view}`,
+          group: "",
+          label,
+          text: cockpit ? `${label} ${cockpit}` : label,
+          detail: cockpit,
+          run: () => useRootOverlayStore.getState().openView(view),
+        });
+      }
+      const otherStyle = lantern ? "classic" : "lantern";
+      const styleLabel = t("palette.action.uiStyle", {
+        style: t(otherStyle === "lantern" ? "settings.uiStyle.lantern" : "settings.uiStyle.classic"),
+      });
+      doors.push({
+        id: "action:uiStyle",
+        group: "",
+        label: styleLabel,
+        text: `${styleLabel} ${t("settings.uiStyle")}`,
+        run: () => void useSettingsStore.getState().updateSettings({ ui_style: otherStyle }),
+      });
+      doors.push({
+        id: "action:settings",
+        group: "",
+        label: t("settings.title"),
+        text: t("settings.title"),
+        run: () => window.dispatchEvent(new CustomEvent("app:open-settings", { detail: "main" })),
+      });
+      take(actionsHead, doors);
+    }
     // Settings are only worth a row once something is typed: a blank box would
     // otherwise list the whole index.
     if (query) {
@@ -622,7 +667,7 @@ function beamLamp(scope: string, tab: TabEntry): ReactNode {
   const activity = useActivityStore.getState();
   const ptyId = `${scope}:${tab.key}`;
   const state = tabLanternState(ptyId, tab.kind, !!activity.busyByTab[ptyId], activity.attentionByTab[ptyId], activity.lastDoneByTab[ptyId]);
-  return <LanternLamp look={lanternLook(state, lanternCliOfTab(tab))} size={20} label={tab.label} className="ln-beam-lamp" />;
+  return <LanternLamp look={lanternLook(state, lanternCliOfTab(tab))} size={20} glyph={<TabLampGlyph kind={tab.kind} />} label={tab.label} className="ln-beam-lamp" />;
 }
 
 function tabRow(scope: string, tab: TabEntry, scopeName: string | null, query: string, run: Row["run"], lantern = false): Row {

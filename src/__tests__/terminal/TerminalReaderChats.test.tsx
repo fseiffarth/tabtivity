@@ -12,7 +12,8 @@ vi.mock("../../lib/agents/scheduledAgentInput", async (importOriginal) => ({
 
 import { TerminalReaderChats, chatWhen } from "../../components/terminal/TerminalReaderChats";
 import { TerminalReaderView } from "../../components/terminal/TerminalReaderView";
-import { chatPosition, chatsOffered, stepChat, useReaderChatsStore, type StoredChat } from "../../lib/agents/agentChats";
+import { chatPosition, chatsOffered, stepChat, useReaderChatsStore, withResumeRow, type StoredChat } from "../../lib/agents/agentChats";
+import { idShaped, matchChats, resumeCommandOf } from "../../../shared/resumeCommand";
 import { useAgentReaderStore } from "../../stores/agents/agentReader";
 import { useActivityStore } from "../../stores/activity";
 import { useProjectsStore } from "../../stores/projects";
@@ -204,6 +205,132 @@ describe("an earlier chat in the Reader", () => {
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Resume this chat" })); });
     await waitFor(() => expect(submitCommand).toHaveBeenCalledWith("st-1", "/resume c-2"));
     await waitFor(() => expect(useReaderChatsStore.getState().byPty["p:agent-1"]).toBeUndefined());
+  });
+});
+
+describe("the Chat composer's /resume", () => {
+  let host: HTMLElement;
+  beforeEach(() => {
+    localStorage.clear();
+    invoke.mockReset();
+    submitCommand.mockClear();
+    invoke.mockImplementation((command: string, args?: Record<string, unknown>) => Promise.resolve(answer(command, args)));
+    useTabsStore.setState((state) => ({ ...state, tabsByScope: { p: [tab] } }));
+    useReaderChatsStore.setState({ byPty: {}, resumedByPty: {}, menuHosts: {}, menuAsks: {} });
+    useActivityStore.setState((state) => ({ ...state, busyByTab: {} }));
+    host = document.createElement("div");
+    document.body.appendChild(host);
+  });
+  afterEach(() => host.remove());
+
+  /** The Reader's composer, with the strip's Resume menu beside it when `strip`. */
+  async function chat(strip = true, of: TabEntry = tab): Promise<HTMLTextAreaElement> {
+    render(<>
+      {strip && <TerminalReaderChats ptyId="p:agent-1" scope="p" tab={of} cwd="/p" onReturnFocus={() => {}} />}
+      <TerminalReaderView host={host} ptyId="p:agent-1" scope="p" tabKey="agent-1" cwd="/p" visible focused />
+    </>);
+    await screen.findByText("Done.");
+    return screen.getByRole("textbox") as HTMLTextAreaElement;
+  }
+  const send = async (box: HTMLTextAreaElement, text: string) => {
+    fireEvent.change(box, { target: { value: text } });
+    await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
+  };
+
+  it("opens the Resume menu on a bare /resume and sends nothing", async () => {
+    const box = await chat();
+    await send(box, "/resume");
+    expect(await screen.findByRole("dialog", { name: "Earlier chats" })).toBeTruthy();
+    expect(submitCommand).not.toHaveBeenCalled();
+    expect(box.value).toBe("");
+  });
+
+  it("resumes the one chat the words name, and the chat reads afresh", async () => {
+    const box = await chat(false);
+    const reads = () => invoke.mock.calls.filter(([command]) => command === "agent_tab_transcript").length;
+    const before = reads();
+    await send(box, "/resume parser");
+    expect(invoke).toHaveBeenCalledWith("agent_tab_resume_chat", expect.objectContaining({ chat: "c-1" }));
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledWith("st-1", "/resume c-1"));
+    expect(useReaderChatsStore.getState().resumedByPty["p:agent-1"]).toBe(1);
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    expect(box.value).toBe("");
+  });
+
+  it("opens the menu filtered when several chats match", async () => {
+    const box = await chat();
+    await send(box, "/resume the");
+    const filter = await screen.findByRole("searchbox");
+    expect((filter as HTMLInputElement).value).toBe("the");
+    expect(invoke).not.toHaveBeenCalledWith("agent_tab_resume_chat", expect.anything());
+  });
+
+  it("says so under the box for no match, the tab's own chat, or a working agent", async () => {
+    const box = await chat(false);
+    await send(box, "/resume nothing like it");
+    expect(await screen.findByText("No earlier chat of this folder matches “nothing like it”. Nothing was sent.")).toBeTruthy();
+    expect(box.value).toBe("/resume nothing like it");
+    await send(box, "/resume at hand");
+    expect(await screen.findByText("That is the chat this tab is in already.")).toBeTruthy();
+    useActivityStore.setState((state) => ({ ...state, busyByTab: { "p:agent-1": true } }));
+    await send(box, "/resume docs");
+    expect(await screen.findByText("The agent is working — stop its turn first to resume another chat")).toBeTruthy();
+    expect(invoke).not.toHaveBeenCalledWith("agent_tab_resume_chat", expect.anything());
+    expect(submitCommand).not.toHaveBeenCalled();
+  });
+
+  it("offers /resume in the / menu for a CLI whose catalog has none", async () => {
+    const opencode: TabEntry = { ...tab, cmd: "opencode", label: "OpenCode" };
+    useTabsStore.setState((state) => ({ ...state, tabsByScope: { p: [opencode] } }));
+    const box = await chat(false, opencode);
+    fireEvent.change(box, { target: { value: "/res" } });
+    expect(screen.getByText("/resume")).toBeTruthy();
+    expect(screen.getByText("Pick an earlier chat of this folder")).toBeTruthy();
+  });
+});
+
+describe("the resume command", () => {
+  it("is each CLI's resume, bare or with words", () => {
+    expect(resumeCommandOf("claude", " /resume ")).toBe("");
+    expect(resumeCommandOf("claude", "/RESUME  fix   parser")).toBe("fix parser");
+    expect(resumeCommandOf("opencode", "/sessions")).toBe("");
+    expect(resumeCommandOf("claude", "/sessions")).toBeNull();
+    expect(resumeCommandOf("claude", "/resumed")).toBeNull();
+    expect(resumeCommandOf("gemini", "/resume")).toBeNull();
+    expect(resumeCommandOf("codex", "/resume a\nb")).toBeNull();
+    expect(resumeCommandOf("codex", "please /resume")).toBeNull();
+  });
+
+  it("names a chat by id, by an id's start, or by the words of its prompts", () => {
+    const chats = [
+      { id: "0193aa11-2222-7333-8444-555566667777", title: "fix the parser", last: "and the tests" },
+      { id: "0193aa11-9999-7333-8444-555566667777", title: "write the docs" },
+    ];
+    expect(matchChats(chats, "0193AA11-2222-7333-8444-555566667777")).toEqual([chats[0]]);
+    expect(matchChats(chats, "0193aa11-99")).toEqual([chats[1]]);
+    // A short start is no id: read as words.
+    expect(matchChats(chats, "0193aa11")).toEqual([]);
+    expect(matchChats(chats, "TESTS parser")).toEqual([chats[0]]);
+    expect(matchChats(chats, "the")).toHaveLength(2);
+    expect(matchChats(chats, "  ")).toEqual([]);
+    expect(idShaped("0193aa11-2222-7333-8444-555566667777")).toBe(true);
+    expect(idShaped("ses_abc123")).toBe(true);
+    expect(idShaped("fix the parser")).toBe(false);
+  });
+
+  it("puts the Resume menu's row in the / menu", () => {
+    const row = (line: string, description = "theirs") => ({ line, description, used: false, args: false });
+    expect(withResumeRow([row("/resume"), row("/review")], "/re", "ours")).toEqual([
+      { line: "/resume", description: "ours", used: false, args: true },
+      row("/review"),
+    ]);
+    expect(withResumeRow([], "/res", "ours")).toEqual([{ line: "/resume", description: "ours", used: false, args: true }]);
+    expect(withResumeRow([], "/sum", "ours")).toHaveLength(1);
+    expect(withResumeRow([], "/resume", "ours")).toEqual([]);
+    expect(withResumeRow([], "/resume x", "ours")).toEqual([]);
+    expect(withResumeRow([], "/mo", "ours")).toEqual([]);
+    const full = Array.from({ length: 8 }, (_, index) => row(`/r${index}`));
+    expect(withResumeRow(full, "/r", "ours").map((suggestion) => suggestion.line).slice(-2)).toEqual(["/r6", "/resume"]);
   });
 });
 

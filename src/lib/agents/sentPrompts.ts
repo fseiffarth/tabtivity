@@ -80,6 +80,24 @@ export function useSentPrompts(target: string | undefined): readonly SentPrompt[
   );
 }
 
+/** How long a sent prompt shows as sending while the transcript has not
+ * recorded it yet — counted from the send, or from the last moment the agent
+ * was seen working (a prompt queued behind a long turn is recorded only once
+ * the CLI takes it up). */
+export const PENDING_MS = 60_000;
+/** How long an OpenCode slash command shows as sending. OpenCode runs one at
+ * once (a dialog, `/resume`'s session list, or its own action) and never
+ * queues it behind the turn nor records the typed words, so the agent at work
+ * must not keep its bubble up. */
+export const OPENCODE_COMMAND_MS = 4_000;
+
+/** When `item`, never recorded, stops showing as sending: `family` is the
+ * tab's CLI (`queueFamily`), `workingSeenAt` the last moment it was seen at work. */
+export function pendingDueAt(item: SentPrompt, family: string | null, workingSeenAt: number): number {
+  if (family === "opencode" && item.text.trimStart().startsWith("/")) return item.sentAt + OPENCODE_COMMAND_MS;
+  return Math.max(item.sentAt, workingSeenAt) + PENDING_MS;
+}
+
 /** Tests: forget every kept prompt. */
 export function clearSentPrompts(): void {
   kept.clear();

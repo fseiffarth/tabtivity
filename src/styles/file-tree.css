@@ -2014,6 +2014,10 @@
   color: var(--accent);
   border-bottom: 1px solid var(--border-subtle);
   padding-bottom: 10px;
+  /* Titles quote file names ("Open <name> with…?", "Delete <name>?"): a long
+     unbroken one ran past the box's edge. Words still wrap whole; only a word
+     wider than the box breaks. */
+  overflow-wrap: anywhere;
 }
 
 .file-delete-dialog p {

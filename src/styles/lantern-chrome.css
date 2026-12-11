@@ -19,6 +19,24 @@
   --ln-lamp-bg: var(--ln-surface-1);
   margin-right: 4px;
 }
+/* The pill's git-coloured folder in the lamp's core (`ProjectLamp`): sized
+   to the core, its paused-timer badge shrunk to the ring's edge. Without a
+   lamp the folder stands alone in the lamp's footprint, so the name does
+   not shift when a lamp lights. */
+:root[data-ui="lantern"] .ln-project-lamp .pill-folder-icon > svg {
+  width: 10px;
+  height: 10px;
+}
+:root[data-ui="lantern"] .ln-project-lamp .pill-folder-pause {
+  right: -6px;
+  bottom: -6px;
+  font-size: 8px;
+}
+:root[data-ui="lantern"] .pill-main > .pill-folder-icon {
+  width: 20px;
+  justify-content: center;
+  margin-right: 4px;
+}
 
 /* ── B2 · The Quay band: one row on the header's own surface. The header
    gives up its seam while the band is shown and the band draws it, so the

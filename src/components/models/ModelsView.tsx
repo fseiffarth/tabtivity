@@ -12,6 +12,7 @@ import { LocalModelsSection, MachineMeters } from "./ModelsHubSections";
 import { useModelsHub } from "./useModelsHub";
 import { RuntimePanel } from "./RuntimePanel";
 import { AddRuntimeDialog } from "./AddRuntimeDialog";
+import { RuntimeInstallCards } from "./RuntimeInstallCards";
 import { runtimeLabel } from "./RuntimeModelRows";
 
 const FIXED_SECTIONS: readonly ModelsSection[] = ["models", "ollama"];
@@ -101,7 +102,11 @@ export function ModelsView() {
             hidden={id !== section}
           >
             {id === "models" && (
-              <ModelsTab active={section === "models"} onManageModels={() => setSection("ollama")} />
+              <ModelsTab
+                active={section === "models"}
+                onManageModels={() => setSection("ollama")}
+                onOpenRuntime={(rid) => setSection(runtimeSection(rid))}
+              />
             )}
             {id === "ollama" && <OllamaPanel />}
             {rt && (
@@ -138,7 +143,15 @@ export function ModelsView() {
  * one; the list and version are re-read each time it becomes visible, as a
  * hover does — but not the agents, which this section doesn't show.
  */
-function ModelsTab({ active, onManageModels }: { active: boolean; onManageModels: () => void }) {
+function ModelsTab({
+  active,
+  onManageModels,
+  onOpenRuntime,
+}: {
+  active: boolean;
+  onManageModels: () => void;
+  onOpenRuntime: (id: string) => void;
+}) {
   const hub = useModelsHub(active);
   const installed = useOllamaActivityStore((s) => s.installed);
   // The progress events, ref-counted with the header button's own subscription:
@@ -157,6 +170,7 @@ function ModelsTab({ active, onManageModels }: { active: boolean; onManageModels
         layout="overlay"
         onManageModels={onManageModels}
         machine={<MachineMeters hub={hub} layout="overlay" />}
+        otherRuntimes={<RuntimeInstallCards active={active} onOpenRuntime={onOpenRuntime} />}
       />
       {hub.dialogs}
     </div>

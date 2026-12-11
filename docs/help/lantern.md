@@ -1,0 +1,93 @@
+---
+id: lantern
+title: The Lantern interface (lamps, Quay, Tide and Beam)
+keywords: [lantern, interface, classic, lamp, quay, tide, beam, bloom, threads, calm motion, reduced motion, night, day, waiting on you, needs you, ctrl+k, palette, restyle, look]
+related: [settings-and-appearance, tabs-and-panels, root-console, mobile, assistant]
+---
+
+Lantern is a second look for the same window. It changes how agents show up,
+not what Tabtivity does: every control and shortcut is where it was.
+
+## Switch it on
+
+**Settings → General → Interface**: **Classic** (the look Tabtivity has always
+had) or **Lantern**. It restyles the main window and every popped-out window at
+once, in a night or day palette that follows your theme; a custom accent,
+corner style or Theme Customizer colour still wins. Back to Classic restores
+the old look. **Calm motion** (shown under Lantern) stills the turning rings,
+breathing halos and flights; reduced motion in your system settings does the
+same. On the phone it is **This device → Interface** (**Same as desktop**,
+**Classic** or **Lantern**, and full or calm motion).
+
+## Lamps
+
+Agent, local-model and shell tabs, in the tab strip and in popped-out windows,
+show a lamp instead of the status mark: a turning dotted ring while the agent
+works, an amber flame while it asks, a green dot when it finished and you have
+not looked, a square core when its turn was interrupted, a square lamp for a
+shell. Each project pill shows the lamp of its most urgent agent.
+
+**Hold a lamp** for a moment, or right-click it, to open its **bloom**: four
+choices around it — **Answer** (above), **Open** (right), **Stop** (below;
+interrupts the running turn like Esc in its terminal) and **Continue in…**
+(left; the Continue in a new session dialog). A choice that cannot act is
+dimmed. With Calm motion, or from a focused lamp with the context-menu key or
+Shift+F10, the same four rows open as a plain menu. Esc or a click elsewhere
+closes it.
+
+## The Quay
+
+A thin row under the header lists what waits on you, alerts first: an agent
+asking, an agent-reported question, an interrupted turn, a schedule proposal, a
+finished turn you have not seen, an overdue or due-now alert. Each chip has its
+agent's lamp, one line, its age and one action (**Answer**, **Continue**,
+**Open** or **Review**); clicking the line opens the whole card, as in the
+cockpit's Needs you rail. The count chip and **+N more** open that full rail.
+A ✕ on a chip hides it from the row until its tab asks, is interrupted or
+finishes again (it still counts); **N hidden** brings them back. With nothing
+waiting the row folds to "Nothing waits on you." When an agent starts asking
+while its tab is on screen, its lamp flies into the new card.
+
+## The Tide
+
+A 20 px strip along the window's bottom edge shows the last six hours and the
+next twelve as dots on a line: agent turns, milestones agents reported, enabled
+schedules and warm-ups ahead, timed calendar events and dated to-dos. A **Now**
+line marks the present; **N away** and **N ahead** chips jump to the nearest
+event on that side. Drag along the strip, or press ← / → on it, to step from
+event to event; a pill names the pick, and Enter or a click on it opens it (the
+tab, the calendar or the to-do card). **Go** does the same; Esc returns to Now.
+
+## Threads
+
+A thin arc between the lamps of two agent tabs of the shown project means they
+messaged each other through the tab messaging tools in the last ten minutes, or
+that one was continued in another CLI in the last thirty. The receiving agent's
+Quay card shows a "from <tab>" chip. Threads never take a click.
+
+## The Beam (Ctrl+K)
+
+Ctrl+K opens the same command palette in Lantern's look, with lamps on tab
+rows and scope chips **All**, **Files**, **Tabs**, **Actions** and **Ask
+Tabby** (the last only while Tabby is on). Typing `>` shows only actions and
+settings. Typing `?` and a question, then Enter, opens Tabby and sends the
+question to its open chat; with no chat yet it only opens Tabby. Classic's
+palette ignores `>` and `?`.
+
+## On the phone
+
+Under Lantern the phone's Home replaces the Needs you list with the Quay as a
+**card drum**: the front card whole, the others tilted above and below; swipe
+up or down, or tap a tilted card, to turn it. **Answer** and **Open** go to
+the tab, **Later** sends a card to the back, **Show all** lays the deck out.
+Each project row shows a lamp per agent tab the desktop reports working,
+asking, cut off or done. The **Tide** pill under the deck names the time and
+what comes next; tap it for a slider through past turns, scheduled prompts,
+meetings and due to-dos, then **Go there** or **Back to now**.
+
+Tap a lamp (on Home, a Quay card or a chat's header) to bloom it: **Answer**,
+**Open**, **Stop**, **Continue**, each only where the phone offers it. On Home
+the bloom also names the tab, rings the lamp with the files the tab changed and
+the ones it sent with `tabtivity-send`, and shows the chat's latest turns with
+a field to message the tab: the words go in as a held prompt at the agent's
+next idle point. Calm motion lists the same rows in a sheet instead.

@@ -8,6 +8,7 @@ import { WorktreeChip, worktreeTitle } from "../components/AgentModeMarks";
 import { useMessageMenu, type TapHandlers } from "../components/MessageMenu";
 import { ArtifactSheet } from "../components/ArtifactSheet";
 import { useChatLinks, type LinkHandlers } from "../components/LinkSheet";
+import { CodeMarkdown } from "../components/CodeCopy";
 import { ChatLinksIndex } from "../components/ChatLinksIndex";
 import { ChatShellsIndex, shellHistory } from "../components/ChatShellsIndex";
 import { chatLinksOf } from "../terminal/chatLinks";
@@ -24,7 +25,7 @@ import { SentFileHold, SentFilesIndex, useSentFileMenu, type SentFile } from "..
 import { useScopeKind } from "../scopeKind";
 import { TabbyHead } from "../components/TabbyHead";
 import { usePhoneLantern, tabLook } from "../components/lantern/phoneLantern";
-import { LampButton, lampLabel } from "../components/lantern/LampButton";
+import { LampButton, lampLabel, TabRowGlyph } from "../components/lantern/LampButton";
 import { LanternBloom } from "../components/lantern/LanternBloom";
 import { bloomActions, type BloomAction } from "../components/lantern/bloom";
 import { ComposerThumb, InboxAlbum, viewableFile } from "../components/InboxPreview";
@@ -119,7 +120,9 @@ import { useTapOutside } from "../tapOutside";
 import { fileKey, useViewableNamed } from "../terminal/chatFiles";
 import { linkPathsInHtml } from "../../../src/lib/terminal/pathCandidates";
 import { chatDayLabel, chatMoment, chatTime, dayOpeners } from "../terminal/chatTimes";
-import { COMMAND_SEPARATOR, commandArgsInline, commandRuns, pinnedPromptText, readableCommandLabel, slashCommand, stepText, transcriptTurns, type SlashCommand, type TranscriptTurn } from "../terminal/transcriptTurns";
+import { COMMAND_SEPARATOR, commandArgsInline, commandRuns, pinnedPromptText, readableCommandLabel, slashCommand, transcriptTurns, type SlashCommand, type TranscriptTurn } from "../terminal/transcriptTurns";
+import { blockIndex, blockLive, workBlocks } from "../terminal/workSteps";
+import { WorkBlockCard } from "../components/WorkBlockCard";
 import { waitingQuestion } from "../terminal/askedQuestion";
 import { useAskedCard } from "./terminal/useAskedCard";
 import { isPermissionDialog, permissionSubject, permissionSubjectLabel } from "../terminal/permissionSubject";
@@ -152,6 +155,9 @@ import { type DictationSession } from "../voiceSession";
 import { usePenWriting } from "../penWriting";
 import { speechOutputSupported, stopSpeaking, unlockSpeech } from "../speechOutput";
 import { useComposerUploads, useComposerSend, useComposerTools } from "./terminal/useComposer";
+import { useResumeSheet } from "./terminal/useResumeSheet";
+import { ResumeSheet } from "./ResumeSheet";
+import { resumeAgentOf } from "../terminal/resumeChats";
 import { useTerminalViewport, useTerminalSocket } from "./terminal/useTerminalSocket";
 import { useReadableFollow, useEarlierOutput } from "./terminal/useReadableView";
 import {
@@ -311,14 +317,14 @@ function CommandDivider({ command, text, label, press, inbox, links }: {
  * the project among its words (`useNamedFiles`), which become links to them. */
 const AnswerText = memo(function AnswerText({ text, links, paths }: { text: string; links: LinkHandlers; paths?: ReadonlyMap<string, unknown> }) {
   const html = useMemo(() => (paths ? linkPathsInHtml(answerHtml(text), paths) : answerHtml(text)), [text, paths]);
-  return <div className="transcript-md" {...links} dangerouslySetInnerHTML={{ __html: html }} />;
+  return <CodeMarkdown className="transcript-md" {...links} html={html} />;
 });
 
 /** A prompt of the stored session, formatted the same way (`promptHtml`:
  * an answer's formatting, its single line breaks kept). */
 const PromptText = memo(function PromptText({ text, links }: { text: string; links: LinkHandlers }) {
   const html = useMemo(() => promptHtml(text), [text]);
-  return <div className="transcript-md" {...links} dangerouslySetInnerHTML={{ __html: html }} />;
+  return <CodeMarkdown className="transcript-md" {...links} html={html} />;
 });
 
 /** Per tab, the markup view tucked away behind its chat (`markupAway`): the
@@ -440,6 +446,9 @@ const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel,
 }) {
   // One bubble per record, keyed by its time (`transcriptTurns`).
   const turns = useMemo(() => transcriptTurns(entries), [entries]);
+  // A local-model turn's calls, reasoning and words between them: one card
+  // each (`workSteps`), the turns they cover drawn inside it.
+  const blockAt = useMemo(() => blockIndex(workBlocks(turns)), [turns]);
   const { tap, menu } = useMessageMenu();
   const openPath = useCallback((path: string) => {
     const file = answerFiles?.links.get(path);
@@ -457,8 +466,28 @@ const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel,
   const timesUntested = isUntested("mobile.transcript.times");
   return <>{turns.map((turn, index) => {
     if (part && (part === "queued") !== (turn.queued === true)) return null;
+    if (blockAt.inside.has(index)) return null;
+    const block = blockAt.starts.get(index);
     const moment = chatMoment(turn.stamp);
     const time = moment && <small className="transcript-time">{chatTime(moment)}</small>;
+    if (block) {
+      return <Fragment key={block.key}>
+        {openers.has(index) && moment && <div className="transcript-day" role="separator">
+          <span>{chatDayLabel(moment, now, dayLabels)}{timesUntested && <em> · {t("mobile.focus.untested")}</em>}</span>
+        </div>}
+        <WorkBlockCard
+          block={block}
+          live={blockLive(block, turns, busy)}
+          now={now.getTime()}
+          renderText={(text, cut) => <><AnswerText text={text} links={links} paths={answerFiles?.links} />{cut && <small className="transcript-cut">{cutLabel}</small>}</>}
+          renderSubject={(_step, text) => answerFiles?.links.get(text)
+            ? <button type="button" className="work-block-path" onClick={() => openPath(text)}>{text}</button>
+            : text}
+          untested={isUntested("mobile.transcript.workBlock") ? <em className="work-block-untested">{t("mobile.focus.untested")}</em> : undefined}
+        />
+        {renderPost && turns.slice(block.first, block.last + 1).flatMap((covered) => posts?.get(covered.index) ?? []).map((post) => <Fragment key={post.key}>{renderPost(post)}</Fragment>)}
+      </Fragment>;
+    }
     return <Fragment key={turn.key}>
     {openers.has(index) && moment && <div className="transcript-day" role="separator">
       <span>{chatDayLabel(moment, now, dayLabels)}{timesUntested && <em> · {t("mobile.focus.untested")}</em>}</span>
@@ -479,20 +508,9 @@ const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel,
           <summary>{t("terminal.reader.thinking")}{isUntested("mobile.transcript.thinking") && <em> · {t("mobile.focus.untested")}</em>}</summary>
           <p>{turn.text}{turn.cut && "…"}</p>
         </details>
-      // The same read's tool calls: one folded muted line per run, the count
-      // and the newest call; a tap lists them.
-      : turn.kind === "step" && turn.steps?.length
-      ? <details className="transcript-steps">
-          <summary>
-            {t("terminal.reader.steps", { count: turn.steps.length })} · <b>{turn.steps[turn.steps.length - 1].tool}</b> {stepText(turn.steps[turn.steps.length - 1])}
-            {isUntested("mobile.transcript.steps") && <em> · {t("mobile.focus.untested")}</em>}
-          </summary>
-          <ol>
-            {turn.steps.map((step, at) => (
-              <li key={at} className={step.error ? "error" : undefined}><b>{step.tool}</b> {stepText(step)}{step.error && ` · ${t("terminal.reader.stepFailed")}`}</li>
-            ))}
-          </ol>
-        </details>
+      // A step outside a work block cannot be: every run starts one.
+      : turn.kind === "step"
+      ? null
       : turn.questions
       ? <AskedCard questions={turn.questions} label={t("mobile.transcript.asked")} notAnswered={t(turn.asking ? "mobile.transcript.asyncWaiting" : "mobile.transcript.notAnswered")} untested={(turn.asking ? isUntested("mobile.transcript.asyncAsk") : isUntested("mobile.focus.askedCard")) ? t("mobile.focus.untested") : ""} time={time} press={tap(turn.key, () => turn.text)}
           answer={turn.asking && asyncAsk ? { sending: asyncAsk.sending?.key === turn.key ? asyncAsk.sending : null, label: t("mobile.transcript.answering"), pick: (question, given) => (turn.questions?.[question] && asyncAsk.pick(turn.key, turn.questions[question], question, given)) } : undefined} />
@@ -658,7 +676,7 @@ function QuestionList({ prompt, tabs, tabFocus, tabSubmit, question, sent, sendi
  * and never changes.
  */
 /** An agent chat's tips, in the order they come (`HintQueue`). */
-const CHAT_TIPS: readonly HintKey[] = ["statusModel", "composerAttach", "composerKeys", "composerPlanGoal", "composerClear", "composerCommit", "composerMic", "statusLamp", "statusMode", "statusWorktree", "sendHold", "chatMenu", "sentFiles", "markup", "chatSwipe"];
+const CHAT_TIPS: readonly HintKey[] = ["statusModel", "composerAttach", "composerKeys", "composerPlanGoal", "composerClear", "composerCommit", "composerMic", "statusLamp", "statusMode", "statusWorktree", "sendHold", "chatMenu", "sentFiles", "fileHold", "markup", "pdfBlackOut", "codeCopy", "resumeChat", "handsFree", "voiceNavigate", "chatSwipe"];
 const TABBY_TIPS: readonly HintKey[] = ["sendHold", "chatMenu", "chatSwipe"];
 
 function AskedCard({ questions, label, notAnswered, untested, time, press, answer }: {
@@ -1562,7 +1580,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   useReadableFollow({ readableHost, refreshReadable, altScreen, view, atBottomRef, transcript });
   const {
     setComposerTyping, typingStopped, chatUnavailable, sessionFocus, transcriptCurrent,
-    transcriptVersion, setCommitRefresh, uncommitted, uncommittedCount,
+    transcriptVersion, holdStaleTranscript, setCommitRefresh, uncommitted, uncommittedCount,
   } = useSessionTranscript({
     tab, bare, composerInput, view, setView, setTranscript, transcript, pending,
     setTranscriptReload, transcriptReload, transcriptLimit, screenTick,
@@ -1626,6 +1644,15 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const { visibleChunks, hiddenLines, showEarlier } = useEarlierOutput({
     readableHost, earlier, revealed, setRevealed, revealAnchor,
   });
+  /** The tab's `/resume` opens the resume sheet: a CLI the desktop resumes
+   * chats of, on a tab running there (not a host's, a local model's, a
+   * cloud session or a Tabby chat — theirs go to the CLI as before). */
+  const resumeOffered = tab.kind === "agent" && !bare && !tab.cloud && !tab.local_model && !tab.on_host
+    && resumeAgentOf(tab.agent_label ?? tab.label) !== undefined;
+  const { resumeAsk, openResumeSheet, closeResumeSheet, chatResumed } = useResumeSheet({
+    tab, setTranscript, setTranscriptLimit, setTranscriptReload, transcriptVersion, holdStaleTranscript,
+    setPending, setClearedAt, setUndoable, setUndoNote, commandSentAt,
+  });
   const {
     type, press, clearPending, deliver, sayPrompt, sendAgentText, forgetDictation, endDictation, subagentTarget, submitDraft,
     submitDraftRef, submitSpokenRef, sendHold, sendHoldHandlers, sendMarkup, refreshOutboxFile, sendQueuedNow,
@@ -1646,6 +1673,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       const prompt = pendingPrompt(++pendingId.current, text, subTranscript?.entries ?? []);
       setSubagentPending((current) => [...current, { ...prompt, tabId: tab.id, token }].slice(-MAX_PENDING));
     },
+    resumeOffered, openResumeSheet,
   });
   /** The secret field's Send: the words and Enter, typed as keys, and gone
    * from the phone once they left it. Nothing else of a send happens. */
@@ -1658,7 +1686,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     togglePrefix, forgetSlash, clearDraft,
   } = useComposerTools({
     tab, t, composerInput, connected, draft, setDraft, savedDraft, slashCliKey, usedSlash,
-    setUsedSlash, setCommitSheet, uploads, forgetDictation, submitDraft,
+    setUsedSlash, setCommitSheet, uploads, forgetDictation, submitDraft, resumeOffered,
   });
   /** The tab's own name for its agent, which is what every family rule is
    * scoped by: the mode tables, the prompt echo Kimi Code draws, and the whole
@@ -2933,8 +2961,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     if (view !== choice) chooseView(choice);
   };
   const worktreeCaption = tab.kind !== "agent" && tab.worktree ? [t("terminal.reader.worktree", { name: tab.worktree.label })] : [];
-  return <main className={`terminal-screen ${tab.kind}-tab`} data-view={view} data-rail={railAt} data-overview={paneAt} style={viewportHeight ? { height: viewportHeight } : undefined}><header><button className="back" onClick={back} aria-label={t("common.back")} title={t("common.back")}><ChevronLeftIcon size="1em" /></button>{lantern && <LampButton className="ln-chat-lamp" look={headerLook} size={32} label={headerLampLabel} onClick={() => setHeaderBloom(true)} />}
-      {lantern && isUntested("lantern.phone.chatHeader") && <span className="untested ln-chat-untested">{t("mobile.newTab.untested")}</span>}
+  return <main className={`terminal-screen ${tab.kind}-tab`} data-view={view} data-rail={railAt} data-overview={paneAt} style={viewportHeight ? { height: viewportHeight } : undefined}><header><button className="back" onClick={back} aria-label={t("common.back")} title={t("common.back")}><ChevronLeftIcon size="1em" /></button>{lantern && <LampButton className="ln-chat-lamp" look={headerLook} size={32} glyph={<TabRowGlyph tab={tab} />} label={headerLampLabel} onClick={() => setHeaderBloom(true)} />}
+      {lantern && (isUntested("lantern.phone.chatHeader") || isUntested("lantern.phone.lampGlyph")) && <span className="untested ln-chat-untested">{t("mobile.newTab.untested")}</span>}
       {bare && projectOfTab
         // Tabby's one chat: its CLI is the title, a dropdown, with Relaunch.
         ? <TabbyHead tab={tab} scope={projectOfTab} openTab={openTab} model={{
@@ -3375,7 +3403,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       {/* The chat's tips, each its own card, one at a time right over the
           composer (the cards' ⋯ and ＋ have theirs on the tab list). A Tabby
           chat has no files, markup, Commit or status line. */}
-      {tab.kind === "agent" && <HintQueue hints={bare ? TABBY_TIPS : CHAT_TIPS} />}
+      {tab.kind === "agent" && <HintQueue hints={bare ? TABBY_TIPS : resumeOffered ? CHAT_TIPS : CHAT_TIPS.filter((hint) => hint !== "resumeChat")} />}
       <div className={`prompt-composer${penWriting ? " pen-writing" : ""}`}>
         {slashMenu.length > 0 && <div className="slash-menu" role="group" aria-label={t("mobile.slash.title")}>
           <div className="slash-menu-head">{t("mobile.slash.title")} {isUntested("mobile.composer.slash") && <em>{t("mobile.focus.untested")}</em>}</div>
@@ -3555,6 +3583,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     />}
     {lantern && headerBloom && <LanternBloom
       look={headerLook}
+      glyph={<TabRowGlyph tab={tab} />}
       label={headerLampLabel}
       title={tab.label}
       tabId={tab.id}
@@ -3623,6 +3652,16 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       busy={worktreeMoving !== ""}
       onPick={chooseWorktree}
       onClose={() => { if (!worktreeMoving) setWorktreeSheet(false); }}
+    />}
+    {resumeAsk && <ResumeSheet
+      tab={tab}
+      agentLabel={agentLabel}
+      query={resumeAsk.query}
+      line={resumeAsk.line}
+      busy={agentAtWork || tab.agent_status === "question"}
+      onResumed={chatResumed}
+      onSendToCli={(line) => sendAgentText(line)}
+      onClose={closeResumeSheet}
     />}
     {locationSheet && <OptionSheet
       title={t("mobile.location.title")}

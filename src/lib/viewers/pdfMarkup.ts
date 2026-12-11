@@ -38,16 +38,19 @@ export function markupGate(input: {
   detached: boolean;
   /** The loaded file's size in bytes; `null` until a document is loaded. */
   size: number | null;
-  /** The arrangement is the file's own pages, in order, unturned. */
-  pristine: boolean;
-  dirty: boolean;
-  claimedElsewhere: boolean;
+  /** The arrangement is the file's own pages, in order, unturned (a picture
+   *  has no arrangement: left out, it is). */
+  pristine?: boolean;
+  dirty?: boolean;
+  /** Another viewer of this window marks the file; left out while only
+   *  whether Mark up shows is asked. */
+  claimedElsewhere?: boolean;
 }): MarkupGate {
   const { scope } = input;
   if (!scope || scope === ROOT_SCOPE || scope.startsWith(BOX_SCOPE_PREFIX)) return { show: false };
   if (input.source !== "none" || input.detached) return { show: false };
   if (input.size === null || input.size > MAX_MARKUP_PDF) return { show: false };
-  if (!input.pristine || input.dirty) return { show: true, blocked: "arranged" };
+  if (input.pristine === false || input.dirty) return { show: true, blocked: "arranged" };
   if (input.claimedElsewhere) return { show: true, blocked: "claimed" };
   return { show: true, blocked: null };
 }
@@ -78,10 +81,8 @@ export function diskChangeAction(state: { dirty: boolean; markupHolds: boolean; 
 
 const claims = new Map<string, string>();
 const claimListeners = new Set<() => void>();
-let claimVersion = 0;
 
 function claimsChanged(): void {
-  claimVersion += 1;
   for (const listener of claimListeners) listener();
 }
 
@@ -96,6 +97,17 @@ export function claimMarkup(key: string, owner: string): boolean {
   return true;
 }
 
+/** Takes `key` for `owner` even from another viewer: Mark up pressed in a pane
+ *  held back by a claim (the holder may be a hidden pane, or one left long
+ *  ago). The holder sees its claim gone and leaves the mode (`markupGate`
+ *  then says `claimed` to it); the store's save stamp (`saveLayer` with
+ *  `seen`) keeps its last write from landing over the taker's. */
+export function takeMarkup(key: string, owner: string): void {
+  if (claims.get(key) === owner) return;
+  claims.set(key, owner);
+  claimsChanged();
+}
+
 /** Gives `key` back — only by the viewer that holds it. */
 export function releaseMarkup(key: string, owner: string): void {
   if (claims.get(key) !== owner) return;
@@ -103,7 +115,9 @@ export function releaseMarkup(key: string, owner: string): void {
   claimsChanged();
 }
 
-/** Who marks `key` in this window, if anyone. */
+/** Who marks `key` in this window, if anyone: with `subscribeMarkupClaims`,
+ *  the snapshot a viewer reads for its own file, so a claim on another file
+ *  does not draw it again. */
 export function markupHolder(key: string): string | undefined {
   return claims.get(key);
 }
@@ -114,10 +128,6 @@ export function subscribeMarkupClaims(listener: () => void): () => void {
   return () => {
     claimListeners.delete(listener);
   };
-}
-
-export function markupClaimsVersion(): number {
-  return claimVersion;
 }
 
 export function _clearMarkupClaimsForTest(): void {

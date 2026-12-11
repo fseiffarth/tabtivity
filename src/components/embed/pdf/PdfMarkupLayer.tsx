@@ -197,6 +197,31 @@ function dashedLoop(ctx: CanvasRenderingContext2D, loop: readonly [number, numbe
   }, "round");
 }
 
+/** The mark picked in the marks list: a soft wash of the accent under a
+ *  solid accent line (white under it), a little off the mark — plain to
+ *  see on any page. */
+function spotRect(ctx: CanvasRenderingContext2D, rect: readonly number[], k: number, dpr: number, accent: string) {
+  const pad = 5 * dpr;
+  const [x0, y0, x1, y1] = rect.map((v) => v * k);
+  const x = x0 - pad;
+  const y = y0 - pad;
+  const w = x1 - x0 + 2 * pad;
+  const h = y1 - y0 + 2 * pad;
+  ctx.save();
+  ctx.globalAlpha = 0.18;
+  ctx.fillStyle = accent;
+  ctx.fillRect(x, y, w, h);
+  ctx.globalAlpha = 1;
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 3 * dpr;
+  ctx.strokeStyle = "white";
+  ctx.strokeRect(x, y, w, h);
+  ctx.lineWidth = 2 * dpr;
+  ctx.strokeStyle = accent;
+  ctx.strokeRect(x, y, w, h);
+  ctx.restore();
+}
+
 /** The selection's resize handle at its bottom-right corner. */
 function handleSquare(ctx: CanvasRenderingContext2D, at: [number, number], dpr: number) {
   const side = HANDLE_PX * dpr;
@@ -264,6 +289,12 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
     () => (hidden && page ? { ...page, marks: page.marks.filter((mark) => mark !== hidden) } : page),
     [page, hidden],
   );
+  /** The mark picked in the marks list, boxed on this page: an unsent one as
+   *  the selection outlines it, a sent one by its own box. */
+  const spot = edit.spot?.page === n ? edit.spot : null;
+  const spotIndex = spot && !spot.sent ? page?.marks.indexOf(spot.mark) ?? -1 : -1;
+  const spotBox = !spot || noting ? null : spot.sent ? markBox(spot.mark) : spotIndex >= 0 ? outlineBox(page, [spotIndex]) : null;
+  const spotKey = spotBox?.join(",") ?? "";
   /** The selection's outline as drawn, padded a little off the marks. */
   const selPad = 3 / scale;
   const selKey = selBox?.join(",") ?? "";
@@ -286,14 +317,14 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
    *  a rectangle, a loop) was drawn over them — which a patch would leave. */
   const painted = useRef<{ marks: readonly Mark[]; sent: typeof sent; w: number; h: number; overlays: boolean } | null>(null);
   /** Whether this page shows anything on the layer canvas at all. */
-  const blank = !(shown?.marks.length) && !sent?.marks.length && preview.length === 0 && !selBox && !area && !loop;
+  const blank = !(shown?.marks.length) && !sent?.marks.length && preview.length === 0 && !selBox && !spotBox && !area && !loop;
 
   const redraw = () => {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext("2d");
     if (!canvas || !ctx) return;
     const k = canvas.width / size[0];
-    const overlays = preview.length > 0 || !!selBox || !!area || !!loop;
+    const overlays = preview.length > 0 || !!selBox || !!spotBox || !!area || !!loop;
     const last = painted.current;
     // A stroke, a note, a paste committed: the marks before it are on the
     // canvas as they were, so only the new ones are drawn over them.
@@ -319,6 +350,7 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
       for (const mark of preview) drawMark(ctx, mark);
       ctx.restore();
     }
+    if (spotBox) spotRect(ctx, spotBox, k, dpr, getComputedStyle(canvas).getPropertyValue("--accent").trim() || "#36c5f0");
     if (selBox) {
       const pad = 3 / (k / dpr);
       dashedRect(ctx, [selBox[0] - pad, selBox[1] - pad, selBox[2] + pad, selBox[3] + pad], k, dpr);
@@ -348,7 +380,7 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
     // dark where both lie).
     if (wet.current?.settle) settleWet();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, shown, sent, preview, area, loop, selKey, pixelW, pixelH, blank]);
+  }, [page, shown, sent, preview, area, loop, selKey, spotKey, pixelW, pixelH, blank]);
   // A committed gesture leaves the page as it was drawn last: only the copy goes.
   useEffect(() => {
     if (!repainting) committed.current.drop();

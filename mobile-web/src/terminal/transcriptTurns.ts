@@ -1,4 +1,4 @@
-import type { AskedQuestion, TabWorktree, TranscriptEntry } from "../api";
+import type { AskedQuestion, StepFacts, TabWorktree, TranscriptEntry } from "../api";
 
 /**
  * One bubble of the stored-session chat: a prompt, or one message the agent
@@ -67,6 +67,10 @@ export interface TurnStep {
   text: string;
   running: boolean;
   error: boolean;
+  /** When it began (the record's stamp). */
+  at?: string;
+  /** What it came to, where the store says (`StepFacts`). */
+  facts?: StepFacts;
 }
 
 /** What a step shows after its tool's name: nothing when it named nothing
@@ -205,7 +209,7 @@ function buildTurns(entries: readonly TranscriptEntry[]): TranscriptTurn[] {
     // A run of tool calls is one turn: the calls after its first join it.
     if (entry.kind !== "step") stepRun = null;
     else {
-      const step: TurnStep = { tool: entry.role ?? entry.text, text: entry.text, running: entry.running === true, error: entry.error === true };
+      const step: TurnStep = { tool: entry.role ?? entry.text, text: entry.text, running: entry.running === true, error: entry.error === true, ...(entry.at ? { at: entry.at } : {}), ...(entry.step ? { facts: entry.step } : {}) };
       if (stepRun) {
         stepRun.push(step);
         return [];

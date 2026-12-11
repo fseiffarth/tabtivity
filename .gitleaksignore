@@ -118,3 +118,5 @@ a7dcb91c0f97d9f323de230fe968ec67a39f645a:src-tauri/src/services/local_runtime/fi
 a7dcb91c0f97d9f323de230fe968ec67a39f645a:src-tauri/src/services/local_runtime/fixtures/lmstudio/api_v1_models_unloaded.json:generic-api-key:6
 # a made-up GitHub token in a shell-history line the phone's shell masker must hide
 6ef2d6ccffa526ade5d86eb9c540e178146cd87c:src-tauri/src/services/mobile_control/host/tests.rs:github-pat:986
+# the same token, moved to a new line by the mask test's later rewrite
+3c48dc754674c46cff3287203e620ceab15a8946:src-tauri/src/services/mobile_control/host/tests.rs:github-pat:1029

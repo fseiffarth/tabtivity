@@ -4,6 +4,7 @@ import { CloseIcon } from "../glyphs";
 import { useT, type TranslationKey } from "../../../src/lib/i18n";
 import { isUntested } from "../../../src/lib/untested";
 import { ApiError, holdPrompt, listProjectFiles, markupUndoConflict, previewMarkupUndo, runMarkupUndo, saveRemarks, sentName, settleMarkupUndo, submitMarkup, uploadProjectFile, uploadToInbox, viewerFileUrl, type MarkupSource, type MarkupUndoChanges, type OutboxFile, type TabRow, type ViewerScope } from "../api";
+import { pdfFrameUrl } from "../buildInfo";
 import { MAX_RENDER_WIDTH } from "../markup/frameProtocol";
 import { useSealedPdfFrame, type Failure, type Picture, type Size } from "../markup/useSealedPdfFrame";
 import { useFrameRenderQueue } from "../markup/useFrameRenderQueue";
@@ -389,7 +390,7 @@ type Gesture =
  * the new marks. Once the agent has finished, **Reload PDF** draws the file
  * as it is now (or its newer copy, `refresh`) under the same layer.
  */
-export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file: givenFile, place, folder, onSend, newTab, agent: givenAgent = "idle", model: givenModel, pickModel, dialog, refresh, onClose, reader, share, adoptFrom, toChat, startMarking = false, paned = false }: {
+export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file: givenFile, place, folder, onSend, newTab, agent: givenAgent = "idle", model: givenModel, pickModel, dialog, refresh, onClose, reader, share, adoptFrom, toChat, startMarking = false, paned = false, offline, onBytes }: {
   tabId?: string;
   /** The project the file belongs to — the phone-side layer's key. */
   projectId?: string;
@@ -425,6 +426,11 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   /** Opens reading: the head's actions (Save, Share), and what went wrong
    * with one of them. */
   reader?: { actions: ReactNode; alert?: string };
+  /** A kept offline file (`offline/store.ts`): its bytes and a `blob:` URL
+   * of them stand in for the host's. */
+  offline?: { bytes: ArrayBuffer; url: string };
+  /** Handed a copy of a PDF's bytes once fetched, for the offline files. */
+  onBytes?: (data: ArrayBuffer) => void;
   /** Share… while marking, in the palette's ⋯ menu: the reader's head (and
    * its Share) gives way to Submit/Done then. The file as stored is shared,
    * not the marks on screen. `OutboxViewer`'s `useOutboxShare` runs it. */
@@ -479,7 +485,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   const own = mode !== "agent";
   /** A layer is drawn and kept: the agent's marks, or the reader's own. */
   const canLayer = canMark || own;
-  const url = viewerFileUrl(scope, file);
+  const url = offline?.url ?? viewerFileUrl(scope, file);
   const source = useMemo<MarkupSource>(() => ("files" in scope ? { files: file.ref ?? "" } : { outbox: file.name }), [scope, file.ref, file.name]);
   /** The record key of `name`'s layer in mode `of`. */
   const keyFor = useCallback(
@@ -726,7 +732,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   const layoutAt = useRef<(element: HTMLDivElement) => PinchLayout | null>(() => null);
   /** The tool armed before the eraser, which Eraser returns gives back. */
   const beforeEraser = useRef<PenTool | null>(null);
-  const sealed = useSealedPdfFrame({ isPdf, url, size: file.size, generation, frame, setReopening });
+  const sealed = useSealedPdfFrame({ isPdf, url, size: file.size, generation, frame, setReopening, given: offline?.bytes, onBytes });
   const { sizes, setSizes, pictures, pageFailures, download, failure, setFailure, found, askFrame, nextCallId, ready: frameOpen, restart: restartFrame } = sealed;
   const pendingScroll = useRef<{ left: number; top: number } | null>(null);
   /** Two fingers down: where they began (`start`, taken up afresh once they
@@ -1751,7 +1757,9 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     return false;
   };
   const [leaving, setLeaving] = useState(false);
-  const done = (leave = false) => {
+  /** `close`: the head's ✕ while marking — the marks are kept as Done keeps
+   * them, and the viewer closes rather than going back to reading. */
+  const done = (leave = false, close = false) => {
     gesture.current = null;
     // A pen that went up unseen (its pointerup lost) is not still down.
     penDown.current = false;
@@ -1767,9 +1775,10 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       if (note && loaded) void persist(key, next, next === history.present ? history.past : [...history.past, history.present]);
       switchLayer("agent");
       setMarking(false);
+      if (close) onClose();
       return;
     }
-    if (reading) { setMarking(false); return; }
+    if (reading && !close) { setMarking(false); return; }
     // The view goes away before the save effect would run.
     if (note && loaded) void persist(key, next, next === history.present ? history.past : [...history.past, history.present]).finally(onClose);
     else onClose();
@@ -1965,6 +1974,9 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       setSending(null);
       setSendFailure(text);
     };
+    // An offline file's marks stay on the phone; the file opened online
+    // has them, to submit from there.
+    if (offline) { fail(t("mobile.offline.submitLater")); return; }
     let tabId = givenTabId;
     if (!onSend) {
       if (!newTab) return;
@@ -2899,7 +2911,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   return <div className={`outbox-viewer markup-view${reading ? " markup-reader" : ""}${marking ? " marking" : ""}${cardShown && !agentTucked ? " has-questions" : ""}${besideFolder ? " paned" : ""}`} role="dialog" aria-modal={!besideFolder}
     aria-label={marking ? t(redacting ? "mobile.redact.title" : annotating ? "mobile.remarks.title" : "mobile.markup.title", { name: sentName(file) }) : sentName(file)}>
     <div className="outbox-viewer-head">
-      {(reading || !marking) && <button className="sheet-close" onClick={onClose} aria-label={t("mobile.outbox.close")} disabled={sending !== null}><CloseIcon size="1em" /></button>}
+      <button className="sheet-close" onClick={() => (marking ? done(false, true) : onClose())} aria-label={t("mobile.outbox.close")} disabled={sending !== null}><CloseIcon size="1em" /></button>
       <div className="outbox-viewer-title">
         <h2>{sentName(file)}</h2>
         <small>
@@ -3021,7 +3033,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
             </div>;
           })}
         </div>}
-        {!failure && <iframe key={generation} ref={frame} className="markup-frame" title="pdf" sandbox="allow-scripts" src="/pdf-frame.html" />}
+        {!failure && <iframe key={generation} ref={frame} className="markup-frame" title="pdf" sandbox="allow-scripts" src={pdfFrameUrl()} />}
       </> : <div ref={pagesBox} className="markup-pages markup-picture" style={{ width: cssWidth, marginLeft: insetAt(zoom) }}>
         <div className="markup-page" style={sizes ? { width: cssWidth, height: cssWidth * sizes[0][1] / sizes[0][0] } : { width: cssWidth }}>
           <img ref={pictureImage} src={url} alt={sentName(file)} draggable={false}

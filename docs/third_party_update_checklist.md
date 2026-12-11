@@ -1055,6 +1055,42 @@ tab and resume/fork remain tagged for live verification.
   with the highlight (PageUp/PageDown page it), drops the queue's heading and
   ends `enter submit ^] skip option N/M shift+→ main prompt` (wrapped on a
   narrow pane); rows are read by their printed number (`readQueuedPicker`).
+- **0.175.0 (2026-12-09), outside Tabtivity, beside 0.174.0** — the same
+  release asset; release notes read (no 0.174.x between). `--help` of the top
+  level, `exec`, `resume`, `fork`, `mcp`, `login`, `queue`, `app-server` and
+  `review` diffed: **`codex cloud` and `codex apply` are gone** (`unrecognized
+  subcommand`), and `-c/--config` reads "Deprecated. Override a legacy
+  configuration key" — an **unknown key now exits** (`unknown configuration
+  field \`x\` for -c/--config`, also `features.<unknown>` and
+  `model_providers.*.<unknown>`) where 0.174.0 ignored it. Every key
+  Tabtivity passes is still accepted (checked on both binaries with `features
+  list`: `features.daemon_auto_start`, `oss_provider`, `model_provider`,
+  `model_catalog_json`, `model_reasoning_effort`, `web_search`,
+  `developer_instructions`, `mcp_servers.<n>.url`, `mcp_servers={}`,
+  `projects.<p>.trust_level`, `tui.status_line`, `approvals_reviewer`,
+  `hooks.state.…`), the TUI shows no new warning (`⚠ 1 warning` as before) and
+  both real-binary probes pass. Fixed: the Codex cloud entry launched `codex
+  cloud` (`cloudSessions.ts`, `headless.rs` `CLOUD_LAUNCHES`); it is now `codex
+  --cloud` (0.174.0 and later; 0.173.0 rejects the flag, 0.174.0 still has
+  both): signed out, both print "Sign in with ChatGPT and reopen Codex to use
+  Cloud." and exit 1. Top-level `--approve-for-me` now applies to the first
+  conversation only (Tabtivity passes neither it nor `--cloud`'s `--env`).
+  `screens.sh`, `writer_lock.py`, `turn_hooks.py` (every phase: the same hook
+  events and keys, "Hooks need review" at the start of `added`), `title.py`
+  (the `[ ! ]`/`[ . ] Action Required` pair at the dialog), `async_question.py`,
+  `queue.py` and `rollout_fd.py` read as on 0.174.0; frame replay: 141 the
+  same, 8 differ in a work path, an elapsed timer or one extra capture of the
+  hooks-review frame in 0.174.0's run. The startup `OSC 7501 ;
+  state=blocked:app=codex:kind=permission:id=startup/trust` is unchanged (raw
+  pty capture; still dropped by tmux; offered to the user, not read). Changelog
+  items near what Tabtivity reads, not exercised: automatic approval review is
+  now the default for eligible signed-in OpenAI sessions (`PermissionRequest`
+  still fires first, as noted above); `/status` shows custom-provider rate
+  limits; `/diff` is worktree-wide; `tui.max_conversation_width`; custom status
+  lines refresh on input; `apply_patch` runs patch hooks (more `PreToolUse`/
+  `PostToolUse` events); a turn that goes to sleep omits its `turn_aborted`
+  marker (the `clock.sleep` probe's rollouts were not diffed for it); plugin
+  hooks via `plugin.json`.
 - **0.174.0 (2026-12-04), outside Tabtivity, beside 0.173.0** — the
   `codex-package-x86_64-unknown-linux-musl.tar.gz` release asset; release
   notes read (no 0.173.x between). `--help` adds `--cloud` and `--env <ENV_ID>`
@@ -1935,6 +1971,45 @@ store (prompt, answer, the chats); the `turns.py` home reads empty on 1.4.24
 as well (its newest session has no turn). No public changelog for 1.4.25. Not
 verified: a real model, sign-in, the Update click.
 
+**1.4.28** (2026-12-09, the channel's version `1.4.28-R10562.1`, beside 1.4.25;
+the binary from the release manifest, sha256 `98708074…d4202` checked, outside
+Tabtivity, scratch homes). 1.4.26 and 1.4.27 were never on the channel and have
+no changelog entry (the public changelog, `dev.meta.ai/docs/muse-code/changelog`,
+lists 1.4.25 then 1.4.28), and a build number is needed to fetch one, so they
+were not run. `--version` keeps its shape. `--help` drops the `mxp` subcommand
+and rewords `--reasoning-effort`'s default (high on Anthropic models that take
+effort, `none` on other providers; same eight levels); `acp`, `auth`, `exec`
+(same reword), `login` and `resume` help otherwise identical. The launcher is
+still version 4, byte-identical to the 1.4.24 one: `MUSE_NO_AUTO_UPDATE`,
+`MUSE_CHANNEL`, `MUSE_AUTH_PATH` and the login file unchanged; the binary still
+names `TBH_CREDENTIAL_BACKEND`. `resume.py` 14/14; the store's record types and
+counts are identical to 1.4.25's for the same probe (`session.jsonl`,
+`workspace_root`, `run` started, committed answers; a session folder also holds
+a `cli-<id>.log` now). `turns.py events` and `shared`: the same events and
+fields (`SessionStart`, `UserPromptSubmit`, `Stop`, `SessionEnd`, `Interrupt`),
+**one change**: `SubagentStart`/`SubagentStop` and the subagents' `PreLLMCall`/
+`PostLLMCall` now carry the parent's `session_id` (the changelog's "hooks report
+the parent session"), the subagent's id only in `child_session_id`/`subagent_id`.
+None of those is registered, so nothing reads them, but the hook's rule that a
+`session_id` is never a subagent's now holds for every event. `remote.py`: the
+tab's process holds `session.jsonl` and `.session.lock`, `route_facts` names its
+pid, as on 1.4.25. Echo frames (trust, idle, a reply, `/` menu, `/model`, 60
+columns) and the busy row (`◇ Thinking (2s · esc to interrupt)`, a queued
+input, `◇ Double checking`, `/settings`) read the same through the readers; the
+`/` menu lists four commands fewer (the changelog turns several game and 3D
+skills off by default; the four were not named).
+New on screen, nothing reads it: a queued input says `↑ to edit · esc to send
+now`, `Double checking` gets a detail row (`└ Checking that the task is
+finished · send a message to skip`), `/settings` has a Theme row and a verbose
+choice `quiet`; Ctrl+Enter sends at once during a turn. The changelog also
+makes `Unrestricted` a per-session choice (the footer still prints it) and adds
+a free-text row to structured questions (not reachable offline). `MUSE_SESSIONS_DIR`
+(session logs in a custom folder) is named in the binary; set in the probe
+environment it did not move the echo session's log, so how it is switched on is
+unknown, and `muse_session` reads only `~/.local/share/muse/sessions`. Not
+verified: a real model, an approval prompt, the new free-text question row,
+sign-in, the Update click, 1.4.26 and 1.4.27.
+
 **Cursor** (`cursor-agent`; `cursor_session.rs` and `cursor_session/hook.rs`,
 `agent_hint.rs`'s `sessionStart` entry, `agent_install.rs`'s
 `--disable-auto-update`, `agent_relocate.rs`'s `.cursor/chats` `FolderStore`,
@@ -2423,6 +2498,67 @@ from authorization errors after a plan change without a new sign-in, `-p`
 no longer exiting before a background agent's final reply, Ctrl+C/SIGTERM
 during startup exiting 130/143. Real sign-in, model pickers and a model's own
 output were not exercised.
+
+Re-checked **1.0.122** (2026-12-08, `npm pack @github/copilot-linux-x64`,
+beside a 1.0.121 rerun, offline against the stub, `round.sh`, one version after
+the other; the only release since 1.0.121): all 12 checks pass on both;
+`chat_send.py` all five word for word; `hooks.py events` and `turn`,
+`remote_store.py` and the session store print the same with ids, pids and
+times masked (the `modelfail` step sampled `done` without a `working` in
+between, as 1.0.121 did in an earlier run; every step ends where it should).
+`--help` and `--version` differ only in the version; the runtime names
+`authTokens`, `storeTokenPlaintext`, `lastLoggedInUser` and
+`COPILOT_GITHUB_TOKEN` as often as 1.0.121's. Frame replay: 46 the same; the
+rest the trust box's and the approval's path wrapped at another column (the
+label is longer) — every ask, option and lamp reads the same. New in
+1.0.122: a permission box taller than the terminal draws `↓ N more lines below
+· pgdn/space to scroll` above its question. `screens.sh` now also walks a
+30-line `create` at 110x14 (`long`, `longenter`): both versions draw only
+`❯ 1. Yes`, so the Reader's dialog reader finds no question there (an old gap
+at that height, not a regression), and Enter approves on both without a
+scroll. Changelog items near what Tabtivity reads, not exercised: `Waiting for
+background shells` status, `/resume` with a short session id before a first
+message, numbered checklist rows, `/restart` keeping `/limits` credit caps,
+a reconnecting notice. Real sign-in, model pickers and a model's own output
+were not exercised.
+
+Re-checked **1.0.123** (2026-12-09, `npm pack @github/copilot-linux-x64`,
+beside a 1.0.122 rerun, offline against the stub, `round.sh`, one version after
+the other; the only release since 1.0.122; 1.0.124 is prerelease on npm): all
+13 `copilot-events-probe.py` checks pass on both; `chat_send.py` all five word
+for word; `hooks.py events` and `turn` (12 checks), `remote_store.py` and the
+session store print the same with ids, pids, sizes and the 0.3 s `working`
+samples masked (one `/new` run listed `sessionStart` after the prompt's
+`userPromptSubmitted`; two reruns per version fire it first, so that was load,
+not a change; the turn hook drops an event whose `sessionId` is not the
+record's, so an order flip would lose that prompt's `working`). `--help`,
+`login --help` and `--version` differ only in the version; the runtime
+names the token markers as often. **Changed: the footer while only background
+shells run** reads `● Waiting for background shells · 65 B` with no
+`ctrl+c interrupt` (1.0.122 drew it, and Ctrl+C did nothing there on either:
+`stop.py shells`). So `busyRow` no longer fires (the pane reads idle, no Stop,
+as it should) and `copilotFooter` had lost the model: it now knows the row
+(`WAITING`, `StatusLineCopilot.test.ts`, `CopilotReader.test.ts`). A tool call
+that runs, with the hint, still reads busy and Ctrl+C returns the idle footer
+(`stop.py ctrlc`); one Esc on an approval answers it (`stop.py esc1`). **New
+dialog shape: `Allow path access`** (a shell call reading outside the folder,
+`pathaccess.sh`) now shows the command and its description above the path; the
+three answers and the ask read the same, and the context above the question
+gains the command. The 110x14 clipped approval from 1.0.122 (only
+`❯ 1. Yes` is drawn) lit no decision lamp: `looksLikeDecisionPromptStripped`
+now takes the `↓ N more lines below · pgdn/space to scroll` hint, the
+question and the pointer on `1. Yes` as a menu (`Copilot123Contract.test.ts`,
+on the real frame's text); the Reader still reads no question there (one
+visible answer, `MIN_OPTIONS` is 2, a card would hide No), proposed not done.
+Changelog items near what Tabtivity reads, not exercised: Esc once cancels an
+approval even with a timeline row focused; Ctrl+C in Autopilot between turns
+stops the request; `/resume` with a short id before a first prompt, and why a
+session cannot be loaded; the `/model` picker's Tab and arrow hints and its
+bold context window; a notice when `/ask` or `/btw` is open and Copilot needs
+an answer; Ctrl+X then X dismisses Fusion and Auto hints; `copilot -p` shows
+failed tools; Assisted Permissions asks less for routine actions and more for
+unnamed remote hosts and credential stores. Real sign-in, model pickers and
+a model's own output were not exercised.
 
 The `tabtivity-send` hint (`services/agent_hint.rs`, 2026-10-01) leans on each
 CLI's session-start context channel; re-check it on update. Gemini, Qwen,
@@ -2972,6 +3108,64 @@ the last session's model (the warm-up passes none), `@file#7`, a
 provider.
 [OpenCode release notes](https://github.com/anomalyco/opencode/releases/tag/v2.4.5)
 
+**2.4.6** (2026-12-08, Linux, local stub, npm `@opencode/cli-linux-x64` beside
+2.4.5, both run at once). No code change needed. `round.sh` gives the same
+PASS verdicts on both and the plugin's events match 2.4.5's (the subagent's
+`working` word is sampled by a poll and shows on either version); `--help` and
+every subcommand's help are unchanged. The store reader reads 18 entries, the
+subagent and two changes; `remote_store.py` passes 12 of 12 snapshots. One
+store change: 2.4.6 bundles the models.dev catalogs, so a fresh home's
+database file stays 4 KiB with no WAL restart (2.4.5 wrote 14.8 MiB at
+start); the whole store sits in the WAL until a checkpoint. The snapshot
+code and its `quick_check` already take that (`verify_cli_follows_a_live_store`
+followed it: 21 rows of 21). `chat_send.py`, `queue.py` and `takeback.py`
+(full and mini) print the same on both (`mention_bare` fails on both),
+`scrollback.py` too. Frame replay: 74 the same, two differ in the binary's
+path inside a permission prompt; the send frames all the same but one mini
+dialog's raw text. Changelog items checked: `/usage` still opens its
+"Sign in to OpenCode Console" screen when signed out; the slash list now
+shows each command once (`/auth` and `/continue` are aliases and still match
+typed; `/new`, `/clear` and `/exit` unchanged); `prompt.hints` (`Shortcut
+hints`) is on by default, the footer reads as before; the CLI strips
+`OSC7577_TOKEN` from children (Tabtivity uses neither); the binary is 215 MB
+against 272 MB. Not exercised: Go allowance windows in `/usage` (needs a
+Console login), media-limit and password-PDF recovery, bare `--server` hosts
+(the app adds `--standalone`; a `--server` is the user's own), a real provider.
+[OpenCode release notes](https://github.com/anomalyco/opencode/releases/tag/v2.4.6)
+
+**2.5.0** (2026-12-09, Linux, local stub, npm `@opencode/cli-linux-x64`
+beside 2.4.6, both run at once at load 11–20). No code change needed.
+`--help` and every subcommand's help (`auth debug machine mini models run
+serve session`) are unchanged. `round.sh` gives the same PASS verdicts on
+both and the plugin's event and hook sequence matches 2.4.6's (the
+subagent's and approval's `working` word is sampled by a poll and shows on
+either version); `opencode models --standalone` lists the same 24 models.
+The store is unchanged: the same tables and `session_message` columns, the
+same row counts, the same WAL growth (4 KiB database file, 12 of 12
+`remote_store.py` snapshots pass `quick_check`), and the store reader reads
+18 entries, the subagent and two changes. The 120-column full and mini frames
+(start, palette, picker, question at three widths, every tool step) are
+identical to 2.4.6's once digits are masked; the frame replay reads 146
+frames the same and the 11 that differ move only `live.working`, `live.status`
+and `live.screen` (a capture that landed mid-turn on one version, under
+load). `chat_send.py`, `queue.py`, `takeback.py` (full and mini) and
+`scrollback.py` print the same on both (`mention_bare` fails on both, and
+the full queue's `idle` case flaked on both under load: 2 of 3 runs passed on
+each). One harness trap: a bare `opencode models` starts a managed
+`serve --service` that outlives the call and makes the next version's fail
+with "port already in use"; the app passes `--standalone`
+(`model_catalog.rs`), so the probe does too. Changelog items checked: the
+stricter `plugin.use` policy only concerns git and URL plugins; Tabtivity
+lists its session plugin as a local directory and writes no policy (the
+`plugin.use` resource and top-level `policies` already existed in 2.4.6);
+the new `artifact_publish` permission prompt (unseen: it needs an artifact
+provider) reads through `readOpenCodePermission`, which keys on the `Allow
+once / Always allow / Reject` row, not the title; Copilot Auto variants and the media viewer's keys are not reached by a
+tab. Not exercised: the `artifact_publish` prompt itself (needs an artifact
+provider), a `plugin.use` deny rule, remote MCP pooling (`pool: false`),
+Desktop Home search, a real provider.
+[OpenCode release notes](https://github.com/anomalyco/opencode/releases/tag/v2.5.0)
+
 Since 2026-10-22 (the user's call) install, Update and the remote bootstrap
 run `opencode.ai/v2/install` (Windows: `npm uninstall -g opencode-ai && npm
 install -g @opencode/cli`, as both link `opencode`), and the update check
@@ -3493,6 +3687,60 @@ neither), user `PreToolUse` hooks fail open (Tabtivity registers none for agy),
 `/theme` live preview. Not reached: a Google sign-in, a real limit, the window,
 the phone.
 [Antigravity release notes](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.25)
+
+**1.5.26 (2026-12-08, Linux).** The updater manifest's tarball (sha512
+checked), read-only, beside the 1.5.25 captures from 2026-12-06; sha512
+unchanged after `round.sh`, `rewind.py` and `limit.py`. `--help` and every
+subcommand's help identical. `round.sh` the same with ids masked: hook payload
+keys identical per event, the subagent's `SessionStart` still fires, the parent
+fires the `Stop` with `fullyIdle: false` while it runs (as 1.5.24; 1.5.25's run
+lacked it) and the turn record ends `done`; `remote.py` sees the same files
+held. Frame replay: 96 the same; the sign-in frames differ only in the PKCE
+challenge; `rewind.py`'s frames the same as the 1.5.25 ones. `limit.py` the
+same on a plain 429 (eleven requests, the `⚠ agent executor error` row) and on
+an `ErrorInfo` `QUOTA_EXHAUSTED` (three requests); both stay unread by
+`limitHandoff.ts`, as decided 2026-12-06. `AGY_CLI_DISABLE_AUTO_UPDATE`,
+`ANTIGRAVITY_AGENT` and `You have exhausted your quota` still in the binary;
+the 5-hour strings are unchanged (the new match is only the changelog text
+embedded in the binary). Changelog items near what Tabtivity reads, not
+exercised: `transcript.jsonl` failed appends roll back (the artifact-link
+check reads it), OSC 8 hyperlinks no longer split across wrapped lines and
+plain path tokens no longer linked, the model stream idle timeout back to
+5 minutes, `/logout` clearing the account's overrides, the rest `agy acp` and
+`--remote-agent` only. Not reached: a Google sign-in, a real limit, the window,
+the phone.
+[Antigravity release notes](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.26)
+
+**1.5.27 (2026-12-09, Linux).** The updater manifest's tarball (sha512
+checked, fetched with `dl-parallel.sh`), read-only, beside the 1.5.26 captures
+from 2026-12-08; sha512 unchanged after `round.sh`, `rewind.py`, `limit.py` and
+`effort.py`. `--help` differs in one line: `--effort` lists `none|low|medium|
+high|xhigh|max`; every subcommand's help identical. `round.sh` the same with
+ids masked: hook payload keys identical per event, the subagent's
+`SessionStart` still fires (`emptyInput: true`, skipped by the session hook),
+the turn record ends `done`, `format` still sets `ANTIGRAVITY_AGENT`;
+`store.py` schemas identical and three prompts/answers decode; `remote.py` the
+same files held (a transient `git ls-files --others` child of the CLI shows in
+`/proc`, no store fds, so the lock scan never counts it). Frame replay: 134 the
+same, the rest differ only in `live.screen` (a spinner frame) and the sign-in
+PKCE/state. `rewind.py` the same, `compact`/`--undo` too. `limit.py` the same on
+a plain 429 (eleven requests, the `⚠ agent executor error` row) and on an
+`ErrorInfo` `QUOTA_EXHAUSTED` (three): both stay unread by `limitHandoff.ts`,
+as decided 2026-12-06. The 5-hour and `You have exhausted your quota` strings
+are unchanged. New: `--effort none`. A model without that stop clamps it to its
+lowest (`effort.py`: `--model gemini-3.1-pro-high --effort none` runs as
+`Gemini 3.1 Pro · low`, identical on 1.5.26's binary, which accepts the word
+silently too); `agy models` lists no `none` id. The footer readers now word a
+`· none` footer (`EFFORT_WORD`, `ANTIGRAVITY_EFFORT`), unseen; the New-agent
+effort list for `agy` (`agent_defaults::capabilities`) stays without it, since
+no model offers the stop. Changelog items near what Tabtivity reads, not
+exercised: `/resume` loads conversation details once per switch, a
+`PreToolUse` hook that asks or denies on a tool without static permission
+resources now prompts (Tabtivity registers none for agy), `agy usage`/`/usage`
+crash on a bucket without a reset time (Tabtivity does not read it), the rest
+`agy acp`, Remote Control and `--remote-agent` only. Not reached: a Google
+sign-in, a real limit, the window, the phone.
+[Antigravity release notes](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.27)
 
 `--version` alone updated nothing, which the daily probe relies on: a writable
 1.4.5 stayed 1.4.5 for 90 s after one, in an empty home and a configured one

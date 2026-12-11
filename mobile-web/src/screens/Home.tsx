@@ -18,6 +18,7 @@ import { ThemeRow, ThemeSheet } from "../components/ThemePicker";
 import { UiStyleRow, UiStyleSheet } from "../components/UiStylePicker";
 import { TipsRow, TipsSheet, tipsOff } from "../components/TipsPicker";
 import { LanguageRow, LanguageSheet } from "../components/LanguagePicker";
+import { OfflineFiles, OfflineFilesRow } from "./OfflineFiles";
 import { readPhoneTheme, type PhoneTheme } from "../theme";
 import { readLanternCalm, readPhoneUiStyle, type PhoneUiStyle } from "../uiStyle";
 import { SendToDesktop } from "../components/SendToDesktop";
@@ -28,6 +29,8 @@ import { shortModelName } from "../localModels";
 import { CliOverviewSection } from "./CliOverviewSheet";
 import { AGENT_STATUS_GLYPH } from "../components/AgentStatusPill";
 import { DesktopSwitchButton } from "../shell/DesktopFrame";
+import { useDesktopShell } from "../shell/shellContext";
+import { HintQueue, type HintKey } from "../components/HintMessage";
 import { listScrollKey, useRestoreListScroll } from "../listScroll";
 import { readSpeechLang, type SpeechLang } from "../speechLang";
 import { NotificationsSheet, pushSummary } from "../components/NotificationsSheet";
@@ -59,7 +62,7 @@ import { usePhoneLantern, tabLook } from "../components/lantern/phoneLantern";
 import { MooringLamps } from "../components/lantern/MooringLamps";
 import { TidePill } from "../components/lantern/TidePill";
 import { LanternBloom } from "../components/lantern/LanternBloom";
-import { lampLabel } from "../components/lantern/LampButton";
+import { lampLabel, TabRowGlyph } from "../components/lantern/LampButton";
 import { bloomActions, type BloomAction } from "../components/lantern/bloom";
 import type { TideTarget } from "../../../src/lib/lantern";
 
@@ -176,6 +179,8 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
   const [reading, setReading] = useState(() => ({ brief: readBrief(), rate: readingRate() }));
   const [readingSheet, setReadingSheet] = useState(false);
   const [languageSheet, setLanguageSheet] = useState(false);
+  /** This device → Offline files, full screen over Home. */
+  const [offlineFiles, setOfflineFiles] = useState(false);
   /** What a Mark up Submit tells the agent — worded here and nowhere else. */
   const [markupInstruction, setMarkupInstruction] = useState(() => customMarkupPrompts());
   const [markupInstructionSheet, setMarkupInstructionSheet] = useState(false);
@@ -414,6 +419,7 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
   /** Lantern (`components/lantern/`): the Quay deck, moorings' lamps, the
    *  Tide and the bloom are drawn only while the phone paints Lantern. */
   const { lantern, calm } = usePhoneLantern();
+  const { canSwitch } = useDesktopShell();
   /** The desktop's AI switch as Needs you's poll read it: off, the bloom
    *  offers no ▶ Continue. */
   const [aiOff, setAiOff] = useState(false);
@@ -489,6 +495,16 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
     {isUntested("mobile.home.projectGrid") && <span className="untested">{t("mobile.newTab.untested")}</span>}
     {isUntested("mobile.home.boxLayout") && <span className="untested">{t("mobile.newTab.untested")}</span>}
   </button>;
+  /** The start page's tips: the desktop switch only where there is one to
+   *  switch to, the lamps' bloom only under Lantern, the layout only where
+   *  its button is (not beside an open project on a tablet). */
+  const homeTips: HintKey[] = [
+    ...(canSwitch ? ["desktopSwitch" as const] : []),
+    "homeGlance",
+    ...(lantern ? ["lanternBloom" as const] : []),
+    ...(shown.length > 0 ? ["homeTabCount" as const] : []),
+    ...(split ? [] : ["homeLayout" as const]),
+  ];
   /** The status line under the bar: the link's lamp, then the loaded
    *  model's name — or the link's word when none is loaded — then the
    *  tunnel. A dead link says nothing about the model or the tunnel, so
@@ -552,6 +568,8 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
       </button>
     </header>
     {statusLine}
+    {/* The start page's tips, one card at a time over the glance bar. */}
+    {view === "active" && <HintQueue hints={homeTips} />}
     {view !== "active" && <div className="home-subview-head">
       <button className="home-back" onClick={() => choose("active")} aria-label={t("common.back")} title={t("common.back")}><ChevronLeftIcon size="22px" /></button>
       <h1>{t(SUBVIEW_TITLE[view])}</h1>
@@ -689,6 +707,7 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
         <header><button className="sheet-close" onClick={() => setDeviceSheet(false)} aria-label={t("common.close")}>✕</button><h2>{t("mobile.home.thisDevice")} {isUntested("mobile.home.thisDevice") && <small>{t("mobile.newTab.untested")}</small>}</h2><span className="sheet-close" aria-hidden="true" /></header>
         <ul className="option-list">
           <LanguageRow open={() => setLanguageSheet(true)} expanded={languageSheet} />
+          <OfflineFilesRow open={() => { setDeviceSheet(false); setOfflineFiles(true); }} expanded={offlineFiles} />
           <ThemeRow choice={theme} open={() => setThemeSheet(true)} expanded={themeSheet} />
           <UiStyleRow choice={uiStyle.choice} calm={uiStyle.calm} open={() => setUiStyleSheet(true)} expanded={uiStyleSheet} />
           <TipsRow off={tipsAreOff} open={() => setTipsSheet(true)} expanded={tipsSheet} />
@@ -816,6 +835,7 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
       const look = tabLook(bloom.tab);
       return <LanternBloom
         look={look}
+        glyph={<TabRowGlyph tab={bloom.tab} />}
         label={lampLabel(t, bloom.tab, look)}
         title={bloom.tab.label}
         tabId={bloom.tab.id}
@@ -825,11 +845,16 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
         busy={bloom.sending}
         note={bloom.note}
         onAction={bloomAct}
+        // Typed words go as Needs you's ▶ does: held, typed at the tab's next
+        // idle point. Not while the AI switch is off, nor to a tab with no
+        // live session here.
+        onReply={bloom.tab.kind === "agent" && bloom.tab.available && !aiOff ? async (text) => { await holdPrompt(bloom.tab.id, text); } : undefined}
         onClose={() => setBloom(null)}
       />;
     })()}
     {newProject && <NewProjectSheet onClose={() => setNewProject(false)} onCreated={(project) => { setNewProject(false); open(project.id); }} />}
     {languageSheet && <LanguageSheet onClose={() => setLanguageSheet(false)} />}
+    {offlineFiles && <OfflineFiles onClose={() => setOfflineFiles(false)} />}
     {themeSheet && <ThemeSheet chosen={theme} onChoose={setTheme} onClose={() => setThemeSheet(false)} />}
     {uiStyleSheet && <UiStyleSheet chosen={uiStyle.choice} onChange={(choice, calm) => setUiStyle({ choice, calm })} onClose={() => setUiStyleSheet(false)} />}
     {tipsSheet && <TipsSheet off={tipsAreOff} onChange={setTipsAreOff} onClose={() => setTipsSheet(false)} />}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { LocalRuntimeInfo } from "../../types";
 import { useT } from "../../lib/i18n";
 import { errorKey, kindLabelKey, knownOf, runtimeErrorCode, runtimeErrorDetail, whyKey } from "../../lib/agents/localRuntimes";
@@ -7,6 +7,7 @@ import { UntestedTag } from "../common/UntestedTag";
 import { useRuntimeLoadControls } from "./RuntimeLoadControls";
 import { RuntimeDownloadRow, RuntimeProcessRows, useRuntimeDelete, useRuntimeProcess } from "./RuntimeManage";
 import { useRuntimeOpenWith } from "./RuntimeOpenWith";
+import { SpeedTestButton, useModelSpeedsOnShow } from "./ModelSpeed";
 import { useDialogs } from "../common/PromptDialogs";
 import { RuntimeHostStatus } from "./RuntimeHostStatus";
 import {
@@ -52,7 +53,20 @@ export function RuntimePanel({
   const remove = useLocalRuntimesStore((s) => s.remove);
   const snap = useRuntimeSnapshot(runtime, active, true);
   const label = runtimeLabel(runtime, t);
-  const openWith = useRuntimeOpenWith(runtime, snap, "panel", label, renderActions);
+  useModelSpeedsOnShow(active);
+  const runtimeId = runtime.id;
+  // Test speed sits after the caller's verbs, on every row: a runtime loads
+  // the model for the test where it can (LM Studio, llama-server's router).
+  const withSpeed = useCallback<RuntimeRowActions>(
+    (model, resident) => (
+      <>
+        {renderActions?.(model, resident)}
+        <SpeedTestButton model={model.id} runtimeId={runtimeId} className="settings-btn sm" />
+      </>
+    ),
+    [renderActions, runtimeId],
+  );
+  const openWith = useRuntimeOpenWith(runtime, snap, "panel", label, withSpeed);
   const deleteActions = useRuntimeDelete(runtime, snap.removable, snap.refresh, confirmAction, openWith);
   const actions = useRuntimeLoadControls(runtime, snap, "panel", deleteActions);
   const process = useRuntimeProcess(runtime, active, snap.refresh);
@@ -178,7 +192,13 @@ export function RuntimePanel({
       {snap.phase === "up" && (
         <div className="settings-card runtime-models-card">
           {runtime.kind !== "openai_compat" && !host && <RuntimeDownloadRow runtime={runtime} refresh={snap.refresh} />}
-          <RuntimeModelRows models={snap.models} resident={snap.resident} layout="panel" renderActions={actions} />
+          <RuntimeModelRows
+            models={snap.models}
+            resident={snap.resident}
+            layout="panel"
+            renderActions={actions}
+            runtimeId={runtime.id}
+          />
           {runtime.kind !== "openai_compat" && snap.removable?.state === "unsupported" && whyKey(snap.removable.value) && (
             <p className="settings-help">{t(whyKey(snap.removable.value)!)}</p>
           )}

@@ -145,6 +145,23 @@ phone; on Windows it connects at once when the VPN login is saved. **Restart**
 makes a tunnel that is up but stuck reconnect, without a password. The app must
 be open on the desktop, and disconnecting stays there.
 
+## Opening a server a remote tab started
+
+When a program in a remote tab prints a local server's address — JupyterLab,
+TensorBoard, Vite, Streamlit, Gradio or any other `http://…:port` — the pane
+shows a chip such as "JupyterLab · node042:8888" with **Open**, **Copy link**
+and ✕. **Open** asks once, naming both ends, whether to forward that port to
+this computer; it listens on this computer's loopback (127.0.0.1) only and
+then opens the page in your browser. The chip then reads **→ 127.0.0.1:<port>** with **Stop**. A forward ends when the
+tab closes, you press Stop, the host disconnects or Tabtivity quits, and it
+never connects a host by itself. Clicking a `localhost` link a remote program
+printed (a `localhost` or `127.0.0.1` address) asks the same question. **Forwarded ports** in a machine's panel (the pill's
+lamp → **Remote machines…**) lists them, each with **Stop**, and **Forward a
+port…** adds one by hand: a port on the host (`8888`) or `host:port` for a node
+it can reach (`node042:6006`). Forwarding is not available on Windows yet, and
+a link that points into a container or a place Tabtivity cannot reach opens
+nothing.
+
 ## Compute machines (workers)
 
 A remote project can reach more than one host.

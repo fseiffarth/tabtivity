@@ -1,6 +1,7 @@
 import { openAuthDatabase } from "./auth";
 import { BRAND } from "../../src/lib/brand";
 import { translateNow } from "../../src/lib/i18n";
+import { offlineStore } from "./offline/store";
 
 const STORE = "keys";
 const KEY = "local-unlock-v1";
@@ -200,6 +201,9 @@ export async function configureLocalUnlock(pin: string): Promise<LocalUnlockSetu
   const verifier = await pinDigest(pin, salt);
   const biometricCredentialId = await enrollBiometric();
   await saveRecord({ version: 1, salt: b64url(salt), verifier: b64url(verifier), pinLength: pin.length, biometricCredentialId: biometricCredentialId ?? undefined, biometricKind: biometricCredentialId ? "device" : undefined });
+  // A new PIN: the offline files the old one's key sealed can never open
+  // again, so they go, and a new key pair is made (`offline/store.ts`).
+  void offlineStore().resetKey(pin).catch(() => {});
   return { biometricEnrolled: !!biometricCredentialId };
 }
 
@@ -283,4 +287,7 @@ export async function unlockLocal(pin: string, now = Date.now()): Promise<void> 
   if (record.failedAttempts || record.lockedUntil) {
     await saveRecord({ ...record, failedAttempts: 0, lockedUntil: undefined });
   }
+  // The PIN is the one secret the offline files can be sealed under: a phone
+  // whose lock predates them gets its key pair at its first PIN unlock.
+  void offlineStore().ensureKey(pin).catch(() => {});
 }

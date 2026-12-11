@@ -75,6 +75,28 @@ describe("the feature-hint catalogue", () => {
     }
   });
 
+  it("names every live shortcut it mentions, or where to assign one", () => {
+    const { settings } = useSettingsStore.getState();
+    const cases = [
+      { id: "steering-enter", action: "steeringMode" },
+      { id: "header-settings", action: "shortcutHelp" },
+      { id: "tab-search", action: "searchTabs" },
+    ];
+    try {
+      for (const { id, action } of cases) {
+        const def = HINTS.find((hint) => hint.id === id)!;
+        const body = () => resolveHintBody(def, (key, params) => translate("en", key, params));
+        useSettingsStore.setState({ settings: { ...settings, keyboard_shortcuts: { [action]: { key: "F8" } } } });
+        expect(body(), id).toContain("F8");
+        useSettingsStore.setState({ settings: { ...settings, keyboard_shortcuts: { [action]: UNBOUND } } });
+        expect(body(), id).toContain("in Keyboard Shortcuts");
+        expect(body(), id).not.toMatch(/\{[^}]*\}/);
+      }
+    } finally {
+      useSettingsStore.setState({ settings });
+    }
+  });
+
   it("points only at classes and anchors that still exist in the source", () => {
     const text = sourceText();
     for (const { id, anchor } of FEATURE_HINTS) {

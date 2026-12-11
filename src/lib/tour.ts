@@ -1,5 +1,5 @@
 import { focusModeTip, type HintCtx } from "./shortcuts/hints";
-import { forPlatformKeys } from "./shortcuts/shortcuts";
+import { chordLabel, forPlatformKeys, resolveChord } from "./shortcuts/shortcuts";
 import type { TranslationKey } from "./i18n";
 
 /**
@@ -151,6 +151,7 @@ export const TOUR_STEPS: TourStep[] = [
     placement: "bottom",
     titleKey: "howToStart.step1Title",
     bodyKey: "tour.rootTerminalBody",
+    bodyParams: () => ({ root: chordLabel(resolveChord("rootConsole", undefined)) }),
   },
   {
     id: "create-project",

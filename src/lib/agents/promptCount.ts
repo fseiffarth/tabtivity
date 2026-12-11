@@ -25,6 +25,7 @@
  * submit. It over-counts a little in that case. Stated in the recap rather than
  * hidden.
  */
+import { wakePhoneHolds } from "./phoneHolds";
 import { stripAnsi } from "./prompt/prompt";
 
 /** Whether a chunk of terminal input contains any printable content. */
@@ -55,6 +56,51 @@ export function hasSubmit(data: string): boolean {
 const pendingByPty: Record<string, boolean> = {};
 
 /**
+ * Per-PTY rough length of what the user has typed into the input box since the
+ * last Enter: printable characters add, Backspace takes one off, Enter, Ctrl-U
+ * and Ctrl-C empty it. A delivery Tabtivity types (a scheduled prompt, a markup
+ * answer) clears the box first (`AGENT_LINE_RESET`), so it waits while this is
+ * above zero rather than wipe the user's words (`draftTyped`). Errs towards
+ * "there is a draft": a word erased with Ctrl-W keeps the count up, and the
+ * next Enter or Ctrl-U brings it back to zero.
+ */
+const draftByPty: Record<string, number> = {};
+
+/** Feed one keystroke chunk of an agent pane's input box. The caller leaves
+ *  out keys pressed while the agent asks: a "1" that picks an option is not
+ *  a draft. */
+export function noteDraftInput(ptyId: string, data: string): void {
+  let length = draftByPty[ptyId] ?? 0;
+  // A bracketed paste lands in the box whole, line breaks and all: none of
+  // its newlines is an Enter.
+  const typed = data.replace(/\x1b\[200~([\s\S]*?)\x1b\[201~/gu, (_, pasted: string) => {
+    length += Array.from(pasted).length;
+    return "";
+  });
+  // Escape sequences (arrows, Alt-keys) are not typed text.
+  for (const ch of stripAnsi(typed).replace(/\x1b./g, "")) {
+    if (ch === "\r" || ch === "\n" || ch === "\x15" || ch === "\x03") length = 0;
+    else if (ch === "\x7f" || ch === "\b") length = Math.max(0, length - 1);
+    else if ((ch.codePointAt(0) ?? 0) >= 0x20) length += 1;
+  }
+  if (length > 0) draftByPty[ptyId] = length;
+  else forgetDraft(ptyId);
+}
+
+/** The input box was emptied (an Enter, the app's line reset): `writePtyInput`. */
+export function forgetDraft(ptyId: string): void {
+  if (draftByPty[ptyId] === undefined) return;
+  delete draftByPty[ptyId];
+  // A delivery that waited on these words may go in now.
+  wakePhoneHolds();
+}
+
+/** The user has typed words into this PTY's input box that were not sent. */
+export function draftTyped(ptyId: string): boolean {
+  return (draftByPty[ptyId] ?? 0) > 0;
+}
+
+/**
  * Feed one `onData` chunk for a PTY. Returns the number of submits to count
  * (0 or 1 — a chunk carrying several newlines is a multi-line paste, which is
  * still one thing asked).
@@ -75,9 +121,11 @@ export function noteInput(ptyId: string, data: string): number {
 /** Forget a PTY's pending state (tab closed). */
 export function forgetPty(ptyId: string): void {
   delete pendingByPty[ptyId];
+  delete draftByPty[ptyId];
 }
 
 /** Test seam: drop all pending state. */
 export function _resetPromptCountForTest(): void {
   for (const key of Object.keys(pendingByPty)) delete pendingByPty[key];
+  for (const key of Object.keys(draftByPty)) delete draftByPty[key];
 }

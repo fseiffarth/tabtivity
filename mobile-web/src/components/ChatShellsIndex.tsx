@@ -2,6 +2,7 @@ import { Fragment, useMemo, useState } from "react";
 import { useT } from "../../../src/lib/i18n";
 import { isUntested } from "../../../src/lib/untested";
 import type { RunningShell } from "../api";
+import { CopyCodeButton } from "./CodeCopy";
 import { chatMoment, chatTime } from "../terminal/chatTimes";
 import { shellGroupsOf, shellRowsOf, type ShellRow } from "../terminal/shellGroups";
 
@@ -64,7 +65,10 @@ export function ChatShellRows({ id, shells }: {
           {[shell.description, shell.background ? t("terminal.readerFiles.shellBackground") : "", moment ? chatTime(moment) : ""].filter(Boolean).join(" · ")}
         </small>}
       </button>
-      {open && <pre id={commandId} className="transcript-shell-command chat-shell-command">{shell.command}{shell.cut && `…\n${t("terminal.readerFiles.shellCut")}`}</pre>}
+      {open && <div className="code-copy-block shell-copy-block">
+        <pre id={commandId} className="transcript-shell-command chat-shell-command">{shell.command}{shell.cut && `…\n${t("terminal.readerFiles.shellCut")}`}</pre>
+        <CopyCodeButton text={() => shell.command} />
+      </div>}
     </li>;
   };
   return <ul id={id} className="chat-link-index-list chat-shell-index-list">

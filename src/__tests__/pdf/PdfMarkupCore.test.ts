@@ -15,6 +15,7 @@ import {
   markupReasonKey,
   MAX_MARKUP_PDF,
   releaseMarkup,
+  takeMarkup,
 } from "../../lib/viewers/pdfMarkup";
 import { agentTargets, defaultTarget } from "../../components/embed/pdf/usePdfMarkup";
 import { agentTabStateOf } from "../../stores/activity";
@@ -99,6 +100,16 @@ describe("one marking viewer per file per window", () => {
     expect(markupHolder("p1:files:/p/a.pdf")).toBe("pane-1");
     releaseMarkup("p1:files:/p/a.pdf", "pane-1");
     expect(claimMarkup("p1:files:/p/a.pdf", "pane-2")).toBe(true);
+  });
+
+  it("lets Mark up in a held-back pane take the file over", () => {
+    expect(claimMarkup("p1:files:/p/a.pdf", "pane-1")).toBe(true);
+    takeMarkup("p1:files:/p/a.pdf", "pane-2");
+    expect(markupHolder("p1:files:/p/a.pdf")).toBe("pane-2");
+    // The old holder's cleanup does not give the taker's claim away.
+    releaseMarkup("p1:files:/p/a.pdf", "pane-1");
+    expect(markupHolder("p1:files:/p/a.pdf")).toBe("pane-2");
+    expect(claimMarkup("p1:files:/p/a.pdf", "pane-1")).toBe(false);
   });
 });
 

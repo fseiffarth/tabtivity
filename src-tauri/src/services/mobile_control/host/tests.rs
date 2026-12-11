@@ -1008,6 +1008,50 @@ async fn a_phone_transcript_masks_the_running_shells_command_lines() {
     }
 }
 
+/// A local-model turn's tool calls (`step` entries) cross masked like the
+/// shells: the subject by its tool (a path relative or cut to its leaf, an
+/// address to its host), and a shell's command line and every detail line by
+/// line — the tab's folder relative, other host paths to their leaf, secrets
+/// hidden. The counts cross as they are.
+#[tokio::test]
+async fn a_phone_transcript_masks_the_local_turns_steps() {
+    use crate::services::agent_transcript::{AgentTranscript, StepFacts, TranscriptEntry};
+    let host = Fixture::with_project();
+    let (cookie, device) = host.pair_device(&signing_key(54)).await;
+    let (_, tab_id) = project_and_tab(&host, &cookie).await;
+    let root = host.root.to_string_lossy().into_owned();
+    let step = |tool: &str, text: String, facts: StepFacts| TranscriptEntry { kind: "step".into(), role: Some(tool.into()), text, step: Some(facts), ..Default::default() };
+    let transcript = AgentTranscript {
+        entries: vec![
+            step("shell", format!("Run the tests in {root}"), StepFacts {
+                exit: Some(1),
+                ms: Some(3200),
+                command: Some(format!("API_TOKEN=ghp_0123456789abcdef0123456789abcdef0123 npx vitest run {root}/src/a.test.ts")), // privacy-check: ok — a made-up token for the mask test
+                detail: Some(format!(" FAIL {root}/src/a.test.ts\n at /var/tmp/deep/run.js:3")),
+                ..Default::default()
+            }),
+            step("read", "/home/someone/private dir/notes.md".into(), StepFacts::default()),
+            step("webfetch", "https://user:hunter2@docs.example.org/api?token=abc123".into(), StepFacts::default()),
+            step("edit", "src/a.rs".into(), StepFacts { added: Some(6), removed: Some(2), ..Default::default() }),
+        ],
+        ..Default::default()
+    };
+    let wire = phone_transcript(&host.state, &Phone(device), &tab_id, transcript).await;
+    let entries = &wire["entries"];
+    assert_eq!(entries[0]["text"], "Run the tests in .", "{wire}");
+    assert!(entries[0]["step"]["command"].as_str().is_some_and(|c| c.ends_with("npx vitest run src/a.test.ts") && c.contains("•••")), "{wire}");
+    assert_eq!(entries[0]["step"]["detail"], " FAIL src/a.test.ts\n at …/run.js:3", "{wire}");
+    assert_eq!(entries[0]["step"]["exit"], 1);
+    assert_eq!(entries[1]["text"], "…/notes.md");
+    assert_eq!(entries[2]["text"], "https://docs.example.org");
+    assert_eq!(entries[3]["text"], "src/a.rs");
+    assert_eq!(entries[3]["step"]["added"], 6);
+    let text = wire.to_string();
+    for leaked in [root.as_str(), "ghp_0123", "/var/tmp", "someone", "private dir", "hunter2", "abc123", "/api"] { // privacy-check: ok — a made-up token for the mask test
+        assert!(!text.contains(leaked), "{leaked}: {wire}");
+    }
+}
+
 /// The phone's shell history is bounded tighter than the desktop's, since a
 /// changed poll sends it whole: a long command is cut and marked, and only
 /// the newest fit within the total, oldest first.
@@ -1195,6 +1239,119 @@ async fn the_window_route_drops_a_waiting_question_unless_the_turn_says_decision
         // answered `unchanged` and miss the entry for good.
         assert_eq!(json(&body)["transcript"].get("version").is_some(), count == 1, "{text}: {body}");
     }
+    desktop.abort();
+}
+
+/// The resume sheet's routes: `chats` asks the window for a page and hands
+/// the phone opaque-shaped ids only (a raw session id a window let through
+/// is dropped, rows are cut and lose control characters); `resume-chat`
+/// forwards one listed id or a `/resume`'s words — never both, never an id of
+/// another shape — and maps the window's refusals. With no window both
+/// answer `503 desktop_unavailable` and nothing is typed.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_resume_routes_carry_opaque_ids_and_words_only() {
+    let host = Fixture::with_project();
+    let (cookie, _) = host.pair_device(&signing_key(58)).await;
+    let (_, tab_id) = project_and_tab(&host, &cookie).await;
+    let token = "Ab_-".repeat(6) + "xyz";
+    assert_eq!(token.len(), 27);
+
+    // No window yet.
+    let (status, _, body) = host.send(get_as(&format!("/api/v1/tabs/{tab_id}/chats"), &cookie)).await;
+    assert_eq!((status, json(&body)["error"].as_str()), (StatusCode::SERVICE_UNAVAILABLE, Some("desktop_unavailable")), "{body}");
+    let (status, _, body) = host
+        .send(request_as("POST", &format!("/api/v1/tabs/{tab_id}/resume-chat"), &cookie, Some(json!({ "chat": token }))))
+        .await;
+    assert_eq!((status, json(&body)["error"].as_str()), (StatusCode::SERVICE_UNAVAILABLE, Some("desktop_unavailable")), "{body}");
+    assert!(host.runner.delivered.lock().unwrap().is_empty(), "nothing typed with no window");
+
+    let socket = host.state.config.control_dir.join("desktop-control.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).expect("bind");
+    let (seen_tx, mut seen) = tokio::sync::mpsc::unbounded_channel::<DesktopRequest>();
+    let answer_token = token.clone();
+    let desktop = tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let Ok(request) = admin::read_frame::<DesktopRequest>(&mut stream).await else { continue };
+            let answer = match &request {
+                DesktopRequest::TabChats { .. } => DesktopResponse::TabChats {
+                    supported: true,
+                    chats: vec![
+                        crate::services::mobile_control::protocol::MobileChat {
+                            id: answer_token.clone(),
+                            title: format!("fix\u{1b}[31m the tests{}", "x".repeat(500)),
+                            last: Some("and the lint".into()),
+                            started: Some("2026-12-01T09:00:00Z".into()),
+                            updated: 5,
+                            current: false,
+                        },
+                        crate::services::mobile_control::protocol::MobileChat {
+                            id: "0f4c2d9e-9d0f-4b6e-a1c2-123456789abc".into(),
+                            title: "a raw id".into(),
+                            last: None,
+                            started: None,
+                            updated: 4,
+                            current: false,
+                        },
+                    ],
+                    next: Some(30),
+                },
+                DesktopRequest::ResumeChat { query: Some(words), .. } if words == "docs" => {
+                    DesktopResponse::Error { code: "chat_ambiguous".into(), message: "several".into() }
+                }
+                DesktopRequest::ResumeChat { .. } => DesktopResponse::Seen,
+                _ => DesktopResponse::Error { code: "unexpected".into(), message: String::new() },
+            };
+            let _ = seen_tx.send(request);
+            admin::write_frame(&mut stream, &answer).await.expect("answer");
+        }
+    });
+
+    let (status, _, body) = host.send(get_as(&format!("/api/v1/tabs/{tab_id}/chats?offset=30"), &cookie)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let page = json(&body);
+    assert_eq!(page["supported"], true);
+    assert_eq!(page["next"], 30);
+    let chats = page["chats"].as_array().expect("chats");
+    assert_eq!(chats.len(), 1, "the raw id never crosses: {body}");
+    assert_eq!(chats[0]["id"], token.as_str());
+    let title = chats[0]["title"].as_str().expect("title");
+    assert!(title.starts_with("fix[31m the tests") && title.chars().count() == 400, "{title}");
+    assert!(!body.contains("0f4c2d9e"), "{body}");
+    match seen.recv().await.expect("a desktop ask") {
+        DesktopRequest::TabChats { offset, .. } => assert_eq!(offset, Some(30)),
+        other => panic!("asked {other:?}"),
+    }
+    let (status, _, body) = host.send(get_as(&format!("/api/v1/tabs/{tab_id}/chats?path=/etc"), &cookie)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "an unknown parameter is refused: {body}");
+
+    let resume = |body: Value| request_as("POST", &format!("/api/v1/tabs/{tab_id}/resume-chat"), &cookie, Some(body));
+    let (status, _, body) = host.send(resume(json!({ "chat": token }))).await;
+    assert_eq!((status, json(&body)), (StatusCode::OK, json!({ "resumed": true })), "{body}");
+    match seen.recv().await.expect("a desktop ask") {
+        DesktopRequest::ResumeChat { chat, query, .. } => assert_eq!((chat.as_deref(), query), (Some(token.as_str()), None)),
+        other => panic!("asked {other:?}"),
+    }
+    let (status, _, body) = host.send(resume(json!({ "query": "  docs " }))).await;
+    assert_eq!((status, json(&body)["error"].as_str()), (StatusCode::CONFLICT, Some("chat_ambiguous")), "{body}");
+    match seen.recv().await.expect("a desktop ask") {
+        DesktopRequest::ResumeChat { chat, query, .. } => assert_eq!((chat, query.as_deref()), (None, Some("docs"))),
+        other => panic!("asked {other:?}"),
+    }
+    for bad in [
+        json!({ "chat": "0f4c2d9e-9d0f-4b6e-a1c2-123456789abc" }),
+        json!({ "chat": token, "query": "x" }),
+        json!({}),
+        json!({ "query": "   " }),
+        json!({ "query": "a\nb" }),
+        json!({ "query": "x".repeat(201) }),
+        json!({ "chat": token, "session_id": "s" }),
+    ] {
+        let (status, _, body) = host.send(resume(bad.clone())).await;
+        assert_eq!((status, json(&body)["error"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_request")), "{bad} -> {body}");
+    }
+    assert!(seen.try_recv().is_err(), "no refused body reached the window");
     desktop.abort();
 }
 
@@ -6661,6 +6818,22 @@ async fn only_the_pdf_frame_may_be_framed_and_only_by_the_pwa() {
     let forged = HeaderValue::from_static("evil.example; script-src *");
     assert!(!pdf_frame_policy(Some(&forged), &[]).contains("evil"));
     assert!(pdf_frame_policy(None, &[]).contains("script-src 'self';"));
+}
+
+#[tokio::test]
+async fn only_the_versioned_pdf_frame_may_be_kept_for_offline() {
+    let host = Fixture::bare();
+    let (status, headers, _) = host.send(get_request(&format!("{PDF_FRAME_PATH}?v=abc123"))).await;
+    if status == StatusCode::OK {
+        assert_eq!(headers[header::CACHE_CONTROL], FRAME_VERSIONED_CACHE);
+        let (_, plain, _) = host.send(get_request(PDF_FRAME_PATH)).await;
+        assert_eq!(plain[header::CACHE_CONTROL], "no-cache");
+    }
+    assert!(versioned_frame(&"/pdf-frame.html?v=abc".parse().unwrap()));
+    assert!(versioned_frame(&"/pdf-frame.html?x=1&v=abc".parse().unwrap()));
+    assert!(!versioned_frame(&"/pdf-frame.html?v=".parse().unwrap()));
+    assert!(!versioned_frame(&"/pdf-frame.html?vv=1".parse().unwrap()));
+    assert!(!versioned_frame(&"/pdf-frame.html".parse().unwrap()));
 }
 
 #[tokio::test]

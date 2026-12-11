@@ -1,10 +1,11 @@
 /**
  * The phone's Quay deck as a drum: the card in front whole, its neighbours
  * tilted above and below; a swipe, a wheel notch, ↑/↓ or a tap on a
- * neighbour turns it round without reordering anything, a swipe is not also
- * a tap, and Later keeps the drum where it is.
+ * neighbour turns it round without reordering anything, a drag follows the
+ * finger and a flick spins on, a swipe is not also a tap, and Later keeps the
+ * drum where it is.
  */
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActivityTab } from "../../../mobile-web/src/api";
 import { QuayDeck, type QuayDeckProps } from "../../../mobile-web/src/components/lantern/QuayDeck";
@@ -22,6 +23,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   (Element.prototype as { animate?: unknown }).animate = original;
   vi.restoreAllMocks();
@@ -118,6 +120,44 @@ describe("the Quay drum", () => {
     tap(container.querySelector(".ln-quay-later")!);
     expect(front(container)).toBe("c");
     expect(ghosts(container)).toEqual(["above:a", "below:b"]);
+  });
+
+  it("follows the finger, turning a card each step of a long drag, and springs back", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const { container } = render(<QuayDeck {...props(["d1", "d2", "d3", "d4"])} />);
+    const el = drum(container);
+    fireEvent.pointerDown(el, { pointerId: 3, clientY: 300, button: 0, pointerType: "touch" });
+    vi.advanceTimersByTime(200);
+    fireEvent.pointerMove(el, { pointerId: 3, clientY: 280, pointerType: "touch" });
+    expect(el.dataset.dragging).toBe("");
+    expect(Number(el.style.getPropertyValue("--ln-drum-pull"))).toBeLessThan(0);
+    expect(front(container)).toBe("d1");
+    vi.advanceTimersByTime(200);
+    fireEvent.pointerMove(el, { pointerId: 3, clientY: 230, pointerType: "touch" });
+    expect(front(container)).toBe("d2");
+    vi.advanceTimersByTime(200);
+    fireEvent.pointerMove(el, { pointerId: 3, clientY: 165, pointerType: "touch" });
+    expect(front(container)).toBe("d3");
+    // Slowly, and the rest short of a turn: it stays and springs back.
+    fireEvent.pointerUp(el, { pointerId: 3, clientY: 165, pointerType: "touch" });
+    expect(front(container)).toBe("d3");
+    expect(el.dataset.dragging).toBeUndefined();
+    expect(el.style.getPropertyValue("--ln-drum-pull")).toBe("");
+  });
+
+  it("spins on past the release when flicked", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const { container } = render(<QuayDeck {...props(["f1", "f2", "f3", "f4", "f5"])} />);
+    const el = drum(container);
+    fireEvent.pointerDown(el, { pointerId: 4, clientY: 300, button: 0, pointerType: "touch" });
+    fireEvent.pointerMove(el, { pointerId: 4, clientY: 290, pointerType: "touch" });
+    vi.advanceTimersByTime(20);
+    fireEvent.pointerMove(el, { pointerId: 4, clientY: 250, pointerType: "touch" });
+    fireEvent.pointerUp(el, { pointerId: 4, clientY: 250, pointerType: "touch" });
+    // 2 px/ms: the release turns one, the fling two more.
+    expect(front(container)).toBe("f2");
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(front(container)).toBe("f4");
   });
 
   it("turns back to the front when a tab starts asking", () => {

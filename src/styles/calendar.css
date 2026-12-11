@@ -1400,13 +1400,20 @@
 }
 
 /* Agent print requests (`PrintRequestsHost`) reuse the reminder popup; they
-   sit bottom-left so the two never cover each other. */
-.cal-alarm-popup.print-request-popup {
+   sit bottom-left so the two never cover each other. The app's "a new version
+   is out" card (`layout/AppUpdateCard`) shares that corner and leaves it while
+   a print request holds it. */
+.cal-alarm-popup.print-request-popup,
+.cal-alarm-popup.app-update-popup {
   right: auto;
   left: 18px;
 }
-.print-request-popup .cal-alarm-actions .btn-primary {
+.print-request-popup .cal-alarm-actions .btn-primary,
+.app-update-popup .cal-alarm-actions .btn-primary {
   margin-left: auto;
+}
+.app-update-popup {
+  width: min(320px, calc(100vw - 36px));
 }
 
 .cal-alarm-head {

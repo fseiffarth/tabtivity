@@ -18,7 +18,7 @@ import { agentDeliveryTurn, isDialogNavigationInput, isInterruptInput, lastPtyOu
 import { useAgentTaskStore } from "../../stores/agents/agentTask";
 import { noteAgentSubmit } from "../../stores/agents/agentModels";
 import { agentLabelOfCmd, dialogOnScreen } from "../../lib/agents/dialogOnScreen";
-import { noteInput } from "../../lib/agents/promptCount";
+import { noteDraftInput, noteInput } from "../../lib/agents/promptCount";
 import { forgetInputFrom, noteInputFrom } from "../../lib/agents/inputFrom";
 import { METRIC, agentPromptLeaf, sub } from "../../lib/usageMetrics";
 import { bumpUsage, markAgentActive } from "../../stores/usage";
@@ -266,6 +266,9 @@ interface Props {
   /** Show the Reader always, without its on/off toggle (the Tabby overlay's
    *  chats). Not the per-CLI preference: that one is left as it is. */
   readerAlways?: boolean;
+  /** With `readerAlways`, the CLI's own screen instead of the Reader: the
+   *  Tabby head's Terminal switch, to answer or fix what the chat cannot. */
+  readerHidden?: boolean;
 }
 
 function terminalTheme(scheme: string | undefined) {
@@ -366,7 +369,7 @@ function sweepXtermElements(container: HTMLElement) {
   }
 }
 
-export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login = null, cwd, localOnly = false, sandbox = false, projectId = null, remoteHostId = null, tmuxSession = null, tmuxAttach = null, hostBoundUid = null, localRuntime = null, userStarted = false, hostRuntime = null, hostSession = false, apiKey = null, assistant = null, visible, focused, attachOnly = false, zoomable = false, persistOnUnmount = false, kind: declaredKind, scheduleTargetId, promptTargetId, relaunchSeq = 0, readerAlways = false }: Props) {
+export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login = null, cwd, localOnly = false, sandbox = false, projectId = null, remoteHostId = null, tmuxSession = null, tmuxAttach = null, hostBoundUid = null, localRuntime = null, userStarted = false, hostRuntime = null, hostSession = false, apiKey = null, assistant = null, visible, focused, attachOnly = false, zoomable = false, persistOnUnmount = false, kind: declaredKind, scheduleTargetId, promptTargetId, relaunchSeq = 0, readerAlways = false, readerHidden = false }: Props) {
   // The id the pane's prompt input is registered under (scheduler, Reader).
   const inputTargetId = promptTargetId ?? scheduleTargetId;
   const viewerId = useRef(crypto.randomUUID()).current;
@@ -1262,6 +1265,9 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
         } : undefined);
         noteInputFrom(id, "desktop");
         if (noteInput(id, data) > 0) countSubmit();
+        // What sits unsent in the input box holds Tabtivity's own deliveries
+        // back (`AgentScheduleHost`), whose line reset would wipe it.
+        if (agentPane && !deciding) noteDraftInput(id, data);
         // A typed `/clear` (or `/new`) offers "Undo clear" and empties the
         // Reader — the one way the window learns of it at once (Codex's hook
         // waits for the next prompt). One picked in the CLI's slash popup is
@@ -2617,7 +2623,13 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
   const [filesKnown, setFilesKnown] = useState(false);
   const filesOn = panelPicked === "files" && readerTopBar;
   const panelOn = changesOn || filesOn;
-  const readerOn = readerAlways ? readerAvailable : readerAvailable && (readerPreferred || panelOn);
+  const readerOn = readerAlways ? readerAvailable && !readerHidden : readerAvailable && (readerPreferred || panelOn);
+  // The host's Terminal switch hands the keys to the CLI's screen.
+  useEffect(() => {
+    if (!readerAlways || !readerHidden) return;
+    const timer = setTimeout(() => termRef.current?.focus(), 0);
+    return () => clearTimeout(timer);
+  }, [readerAlways, readerHidden]);
   /** The chat in the side panel (`reader_side_chat`, the top bar's switch
    * beside the views): only the main window's own panes have its side panel;
    * an attach-only view (cockpit, root, Tabby) would pull the chat out from
@@ -2924,6 +2936,7 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
         onChangesKnown={setChangesKnown}
         onShowChat={showReaderChat}
         onShowFiles={readerTopBar ? () => setPanelPicked("files") : undefined}
+        onShowChanges={readerTopBar && changesOffered(readerAgent) && !readerOnHost ? () => setPanelPicked("changes") : undefined}
         onFilesKnown={setFilesKnown}
         onOpenUrl={(url) => {
           void openLinkRef.current(url).catch(() => {});

@@ -67,7 +67,12 @@ disconnect from the row, click the name to open its system monitor, and use the
 **⋯** menu to check it, add it to a project as a worker or as its host, set
 **Connect on launch** or the HPC tag, edit or remove it. A filter box and state
 chips narrow the list; off machines no project uses fold into one **idle** line.
-See `remote-projects`.
+A row's shell button opens a new shell on that machine (an ssh tab in the root
+console). A machine that failed to connect has a **Retry** form with a password
+field and **Log in in terminal**, which opens its SSH login in the root console
+(for a key passphrase or a challenge code the password field cannot answer) and
+reconnects the row once you are in; the system monitor's offline placeholder
+connects a machine the same way. See `remote-projects`.
 
 ## Browser
 

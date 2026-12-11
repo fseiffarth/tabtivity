@@ -2036,3 +2036,22 @@ fn a_codex_rollout_says_when_its_prompt_cache_runs_out() {
     assert_eq!(wire["usage"]["cache"]["ttlSecs"], 1800);
     assert_eq!(wire["usage"]["cache"]["contextTokens"], 51000);
 }
+
+/// A resume moves the tab's record, not the watched file: the record in each
+/// live-session folder that exists is watched too, by its exact name.
+#[test]
+fn the_live_record_is_watched_where_its_folder_exists() {
+    use crate::services::transcript_watch::{Rule, Target};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("live_sessions");
+    let slice = root.join("p1");
+    std::fs::create_dir_all(&root).unwrap();
+    let uid = "11111111-1111-4111-8111-111111111111";
+    assert_eq!(
+        record_targets(&[root.clone(), slice.clone()], uid),
+        vec![Target { dir: root.clone(), rule: Rule::Exact(uid.into()) }]
+    );
+    std::fs::create_dir_all(&slice).unwrap();
+    assert_eq!(record_targets(&[root.clone(), slice.clone()], uid).len(), 2);
+    assert!(record_targets(&[root], "not-a-uid").is_empty());
+}

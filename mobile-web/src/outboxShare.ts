@@ -90,7 +90,7 @@ type Held = { key: string; file: Promise<File>; loaded: boolean };
  * A file past `MAX_VIEW_FILE` is not fetched until the user said yes to its
  * size (`asking`, answered by `confirm` or `cancel`).
  */
-export function useOutboxShare(scope: ViewerScope) {
+export function useOutboxShare(scope: ViewerScope, offlineBytes?: ArrayBuffer) {
   const held = useRef<Held | null>(null);
   const [asking, setAsking] = useState<OutboxFile | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -104,9 +104,12 @@ export function useOutboxShare(scope: ViewerScope) {
       const entry: Held = {
         key,
         loaded: false,
-        file: fetch(viewerFileUrl(scope, file)).then(async (response) => {
+        // A kept offline file is shared from its own bytes.
+        file: (offlineBytes ? Promise.resolve(new Blob([offlineBytes])) : fetch(viewerFileUrl(scope, file)).then((response) => {
           if (!response.ok) throw new Error("read_failed");
-          const prepared = new File([await response.blob()], as.name, { type: as.type });
+          return response.blob();
+        })).then((blob) => {
+          const prepared = new File([blob], as.name, { type: as.type });
           entry.loaded = true;
           return prepared;
         }),
@@ -116,7 +119,7 @@ export function useOutboxShare(scope: ViewerScope) {
       entry.file.catch(() => { if (held.current === entry) held.current = null; });
     }
     return held.current;
-  }, [scope]);
+  }, [scope, offlineBytes]);
 
   /** Fetches ahead of a tap, where the file is already on screen — never one
    * whose size is still to be asked about. */

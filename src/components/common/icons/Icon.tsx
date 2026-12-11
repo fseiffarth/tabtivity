@@ -646,6 +646,16 @@ export function CheckIcon(p: IconProps) {
   );
 }
 
+/** Two stacked sheets — copy to the clipboard. */
+export function CopyIcon(p: IconProps) {
+  return (
+    <Frame {...p}>
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M5 15V6a2 2 0 0 1 2-2h8" />
+    </Frame>
+  );
+}
+
 /** The {@link CheckboxIcon}'s empty twin. */
 export function SquareIcon(p: IconProps) {
   return (

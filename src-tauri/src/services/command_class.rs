@@ -340,6 +340,7 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("assistant_options", Core),
     ("assistant_set_search", Core),
     // commands/app_update.rs
+    ("app_release_status", Admin),
     ("app_update_releases_url", Admin),
     ("app_update_staged", Admin),
     ("check_app_update", Admin),
@@ -647,6 +648,10 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("unload_runtime_model", Admin),
     ("update_local_runtime", Admin),
     ("local_runtime_update_offer", Core),
+    // commands/model_speed.rs — a test may load a model into the shared
+    // memory and holds the GPU while it runs; the kept results are a read.
+    ("test_local_model_speed", Admin),
+    ("local_model_speeds", Core),
     // commands/mail.rs
     ("mail_account_delete", Core),
     ("mail_account_set_ai", Core),

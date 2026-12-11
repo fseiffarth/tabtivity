@@ -85,6 +85,7 @@ function stubEdit(over: Partial<MarkupEdit> = {}, base: Layer = EMPTY_LAYER): Ma
     text: () => undefined,
     wantText: vi.fn(),
     selection: null,
+    spot: null,
     select: vi.fn(),
     clearSelection: vi.fn(),
     commitSelection: vi.fn(),

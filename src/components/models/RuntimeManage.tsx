@@ -24,6 +24,7 @@ import {
   updateLocalRuntime,
   whyKey,
 } from "../../lib/agents/localRuntimes";
+import { useLocalRuntimesStore } from "../../stores/localRuntimes";
 import { UntestedTag } from "../common/UntestedTag";
 import type { useDialogs } from "../common/PromptDialogs";
 import type { RuntimeRowActions, RuntimeSnapshot } from "./RuntimeModelRows";
@@ -195,6 +196,16 @@ export function useRuntimeProcess(runtime: LocalRuntimeInfo, active: boolean, re
       recheck();
     }
   }, [id, offer, recheck, t]);
+
+  // "Install" on the Local models page / "Install & add" opened this tab: once the state and the
+  // offer are read, run the install it asked for. The request is used up either way, so a copy the
+  // app already has, or an offer refused here, leaves the row showing that instead.
+  useEffect(() => {
+    if (!on || !state || installing) return;
+    if (!useLocalRuntimesStore.getState().takeInstall(id)) return;
+    const missing = state.start.state === "unsupported" && state.start.value === "not_installed";
+    if (missing && offer?.state === "known") void install();
+  }, [on, state, offer, installing, id, install]);
 
   const update = useCallback(async () => {
     if (!updateOffer) return;

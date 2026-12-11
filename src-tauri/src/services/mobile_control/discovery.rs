@@ -1075,6 +1075,9 @@ fn valid_opaque_control_domain(domain: &str) -> bool {
             | "subtask"
             | "worktree"
             | "alert"
+            // An earlier chat of one agent tab's folder (the phone's resume
+            // sheet): the tab's launch id and the CLI's chat id.
+            | "chat"
     )
 }
 

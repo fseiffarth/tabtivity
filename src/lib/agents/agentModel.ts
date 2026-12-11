@@ -28,7 +28,7 @@ export function claudeModelLabel(tag: string): string {
 }
 
 /** The effort words Antigravity's ids end in, as its footer prints them. */
-const ANTIGRAVITY_EFFORT = /^(?:low|medium|high|xhigh|max)$/u;
+const ANTIGRAVITY_EFFORT = /^(?:none|low|medium|high|xhigh|max)$/u;
 
 /**
  * An Antigravity Gemini id in its footer's words: `gemini-3.8-flash-high` →

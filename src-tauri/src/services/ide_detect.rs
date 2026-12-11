@@ -15,7 +15,7 @@
 //!   host, unfenced, at the next click.
 //! - [`resolve_launcher`] finds that program from the user's own override in
 //!   `settings.json`, the `PATH`, JetBrains Toolbox's shell scripts, the
-//!   installed-app list (`commands::apps::list_installed_apps`) and, on
+//!   installed-app list (`commands::apps::installed_apps`) and, on
 //!   Windows, `vswhere`. The caller supplies the override map and the installed
 //!   list so the resolution order is unit-testable on any OS.
 

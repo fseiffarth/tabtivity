@@ -14,6 +14,7 @@ import { ContextMenuPortal } from "../common/ContextMenuPortal";
 import { ArrowRightIcon, CommentIcon, StopIcon, WindowIcon } from "../common/icons/Icon";
 import { UntestedTag } from "../common/UntestedTag";
 import { LanternLamp } from "./LanternLamp";
+import { TabLampGlyph } from "./TabLampGlyph";
 
 /**
  * The Lantern bloom (plan B4, concept §3.3): hold a lamp 450 ms, right-click it
@@ -223,7 +224,7 @@ function BloomSurface({
     <ContextMenuPortal x={open.x - BLOOM_HALF} y={open.y - BLOOM_HALF} onClose={onClose} className="ln-bloom">
       <div className="ln-bloom-field" role="menu" aria-label={target.label}>
         <span className="ln-bloom-centre">
-          <LanternLamp look={target.look} size={56} label={target.label} style={{ "--ln-lamp-bg": "var(--ln-surface-3)" } as CSSProperties} />
+          <LanternLamp look={target.look} size={56} glyph={<TabLampGlyph kind={target.tab.kind} />} label={target.label} style={{ "--ln-lamp-bg": "var(--ln-surface-3)" } as CSSProperties} />
         </span>
         {actions.map(({ id, enabled }, index) => {
           const at = petalOffset(id, PETAL_RADIUS);

@@ -26,6 +26,7 @@ import { useAutoloadNotice, type HubAgentInfo, type ModelsHub } from "./useModel
 import { CloseIcon, DotIcon } from "../common/icons/Icon";
 import type { LocalRuntimeInfo } from "../../types";
 import { RuntimeLamp, RuntimeModelsBlock } from "./RuntimeModelRows";
+import { SpeedChip, SpeedTestButton, useModelSpeedsOnShow } from "./ModelSpeed";
 
 /**
  * The Models & agents sections, rendered by both surfaces: the header's hover
@@ -604,6 +605,7 @@ function ModelFacts({ m, t, resident }: { m: LocalModelInfo; t: TFn; resident: b
           {t("localModel.thinkingChip")}
         </span>
       )}
+      <SpeedChip model={m.name} className="lm-fact" />
     </div>
   );
 }
@@ -744,6 +746,8 @@ export function RunningModelCard({ m, hub, t }: { m: LocalModelInfo; hub: Models
             {t("localModel.ov.clear")}
           </button>
           <UntestedTag id="localModelMenu.clearConversations" />
+          {/* A cloud model runs on ollama.com: nothing here to time. */}
+          {!m.remote && <SpeedTestButton model={m.name} className="lm-ghost" />}
           <button
             type="button"
             className="settings-btn sm"
@@ -859,6 +863,7 @@ export function LocalModelsSection({
   layout,
   onManageModels,
   machine,
+  otherRuntimes,
   runtimes,
   runtimesActive = false,
   onManageRuntime,
@@ -876,8 +881,12 @@ export function LocalModelsSection({
   /** Overlay only: the Machine meters, placed after the status and notices so
    *  "will it fit" is read before the lists (the dropdown keeps them last). */
   machine?: ReactNode;
+  /** Overlay only: the Other runtimes install cards (`RuntimeInstallCards`), after the meters. */
+  otherRuntimes?: ReactNode;
 }) {
   const t = useT();
+  // The overlay's cards carry the speed chips.
+  useModelSpeedsOnShow(layout === "overlay");
   const {
     installed,
     status,
@@ -1287,6 +1296,7 @@ export function LocalModelsSection({
           )}
         </div>
         {machine}
+        {otherRuntimes}
         {installed && downloadCount > 0 && (
           <section className="lm-section">
             <LmHeading title={t("localModel.ov.downloads")} count={downloadCount} />

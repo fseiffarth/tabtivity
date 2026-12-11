@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { forgetDraft } from "../agents/promptCount";
 
 const MAX_CHUNK_BYTES = 64 * 1024;
 const MAX_BACKLOG_BYTES = 8 * 1024 * 1024;
@@ -97,7 +98,19 @@ class PtyInputPump {
 const pumps = new Map<string, PtyInputPump>();
 
 /** FIFO, bounded input path shared by typing, paste, and synthesized input. */
+/** The chunk holds a bracketed paste's opening marker, `ESC [ 2 0 0 ~`. */
+function hasPasteStart(data: Uint8Array): boolean {
+  for (let index = data.indexOf(0x1b); index >= 0 && index + 5 < data.length; index = data.indexOf(0x1b, index + 1)) {
+    if (data[index + 1] === 0x5b && data[index + 2] === 0x32 && data[index + 3] === 0x30 && data[index + 4] === 0x30 && data[index + 5] === 0x7e) return true;
+  }
+  return false;
+}
+
 export function writePtyInput(id: string, data: Uint8Array): Promise<void> {
+  // An Enter, or the line reset a send from the app starts with, empties the
+  // input box whoever typed it: no draft of the user's is left there to keep.
+  // Not a paste's line breaks (xterm sends them as CR): those stay in the box.
+  if ((data.includes(0x0d) && !hasPasteStart(data)) || (data[0] === 0x01 && data[1] === 0x0b)) forgetDraft(id);
   let pump = pumps.get(id);
   if (!pump) {
     pump = new PtyInputPump(id);

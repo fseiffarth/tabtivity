@@ -33,6 +33,9 @@ export interface AddMenuEntry {
   caution?: string;
   /** The row's keyboard twin, shown muted at the row's end (`MenuShortcut`). */
   shortcut?: ShortcutAction | ChordDescriptor;
+  /** A short fact shown muted at the row's end, as a shortcut is (a local
+   *  model's tested speed). Not searched: the label alone is. */
+  meta?: string;
   /** A fly-out list opened by this row rather than an immediate tab choice.
    *  An open fly-out follows this list as it changes (rows read on opening
    *  fill in; a runtime group's agents). */
@@ -132,6 +135,8 @@ export interface AddMenuGroup {
   /** Show `hint` under the entries too: the group's rows are none of them tab
    *  choices (the local-model group's lone "Model: …" row). */
   hintBeside?: boolean;
+  /** The untested pill on the group's label (its id in `lib/untested`). */
+  untested?: UntestedId;
 }
 
 /** A group's key: its `id`, else its label. */
@@ -157,6 +162,7 @@ function flyoutRow(e: AddMenuEntry, onPick: () => void = e.onPick) {
         </span>
       )}
       {e.untested && <UntestedTag id={e.untested} />}
+      {e.meta && <span className="menu-shortcut">{e.meta}</span>}
     </button>
   );
   return e.note ? withNote(e, row) : row;
@@ -568,6 +574,7 @@ export function AddTabMenuList({ groups, heading }: { groups: AddMenuGroup[]; he
               )}
               {e.untested && <UntestedTag id={e.untested} />}
               {e.shortcut && <MenuShortcut chord={e.shortcut} />}
+              {e.meta && !e.shortcut && <span className="menu-shortcut">{e.meta}</span>}
             </button>,
           ))}
           {(g.entries.length === 0 || g.hintBeside) && g.hint && (

@@ -53,3 +53,13 @@ export async function keysSent(sent: () => string[], count: number, ms: number):
   await wait(200);
   return sent();
 }
+
+/** The keystrokes `sent()` holds once the last one is `last`. Waits `ms`,
+ * then on until it is (up to 5 s). For a run whose length varies by agent
+ * (a clear key in front of `/model` for some CLIs): counting keys returns
+ * early on a slow runner (macOS), before the closing key has gone out. */
+export async function keysSentThrough(sent: () => string[], last: string, ms: number): Promise<string[]> {
+  await wait(ms);
+  for (let waited = 0; sent()[sent().length - 1] !== last && waited < 5000; waited += 50) await wait(50);
+  return sent();
+}

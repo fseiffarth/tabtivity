@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { useT } from "../../../src/lib/i18n";
 import type { RunningShell } from "../api";
+import { CopyCodeButton } from "./CodeCopy";
 
 /** The shells a chat shows under its working row: one the agent waits on only
  * while it is at work — a call the CLI never answered (killed mid-command) is
@@ -44,6 +45,9 @@ function ShellRow({ shell, untested, onShowTerminal }: { shell: RunningShell; un
         onClick={() => setOpen((shown) => !shown)}><span aria-hidden="true">{open ? "▴" : "▾"}</span></button>}
       {onShowTerminal && <button type="button" className="transcript-shell-toggle transcript-shell-terminal" onClick={onShowTerminal}>{t("mobile.focus.shellInTerminal")}</button>}
     </div>
-    {open && shell.command && <pre id={commandId} className="transcript-shell-command">{shell.command}{shell.cut && "…"}</pre>}
+    {open && shell.command && <div className="code-copy-block shell-copy-block">
+      <pre id={commandId} className="transcript-shell-command">{shell.command}{shell.cut && "…"}</pre>
+      <CopyCodeButton text={() => shell.command} />
+    </div>}
   </div>;
 }

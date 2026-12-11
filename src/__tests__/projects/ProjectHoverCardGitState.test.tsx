@@ -111,8 +111,8 @@ describe("project hover card git state", () => {
     expect(icon!.hasAttribute("title")).toBe(false);
   });
 
-  // Lantern: the lamp is the pill's one mark; the git state stays on the card.
-  it("draws no folder glyph under Lantern, and the card still names the git state", async () => {
+  // Lantern keeps the git-coloured folder too: the lamp draws around it.
+  it("keeps the git-coloured folder under Lantern, and the card still names the git state", async () => {
     useBoxesStore.setState({ boxes: [] });
     useProjectsStore.setState({ projects: [project], activeId: "a", loaded: true });
     useGitDirtyStore.setState({ byId: { a: "dirty" } });
@@ -123,7 +123,7 @@ describe("project hover card git state", () => {
         ({ container } = render(<ProjectSwitcher open />));
       });
       expect(container!.querySelector(".project-pill-label")).not.toBeNull();
-      expect(container!.querySelector(".pill-folder-icon")).toBeNull();
+      expect(container!.querySelector(".pill-folder-icon")?.classList.contains("git-dirty")).toBe(true);
       const card = render(<ProjectHoverCard project={project} state={openState} showTags={false} />);
       expect(gitLine()?.textContent).toBe("Uncommitted changes — not yet added");
       card.unmount();

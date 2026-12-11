@@ -146,6 +146,18 @@
   line-height: 1;
   color: var(--ln-lamp-ink);
 }
+/* A caller's symbol in the monogram's place (a desktop tab's kind, a
+   project pill's folder): a little larger than the letter, same ink. */
+:root[data-ui="lantern"] .ln-lamp-glyph {
+  display: grid;
+  place-items: center;
+  line-height: 0;
+  color: var(--ln-lamp-ink);
+}
+:root[data-ui="lantern"] .ln-lamp-glyph > svg {
+  width: calc(var(--ln-lamp-mono) + 1px);
+  height: calc(var(--ln-lamp-mono) + 1px);
+}
 
 /* ── Marks: the flame at 12 o'clock, the unread dot at 2 ───────────── */
 :root[data-ui="lantern"] .ln-lamp-mark {

@@ -1983,6 +1983,126 @@ and #2483 (gap 155: PDF form widgets).
     and `auth.rs`, `ssh_exec.rs`, the rest of `git_peer.rs`, `PdfFormLayer.tsx`,
     the custom endpoint's frontend.
 
+### Threat-model recheck follow-ups (2026-12-10)
+
+From the review of the week's code (`9c04e4f90..5ed786523`), in
+`docs/threat_model.md` ("Gaps found 2026-12-10", gaps 162–173) and its
+evidence file `docs/threat_recheck_2026_12_10_handoff.md`. Read from the code
+with synthetic checks; nothing was run live; none is fixed. The same review
+widened open items, each noted on its row: #2469 (gap 141: Claude's
+transcript record arms the auto-continue and wakes stopped tabs), #2483 (gap
+155: the formula matcher, #2505 here), gap 79 (#2504 here), gaps 58 and 70
+(#2498 here), and the leftovers of the fixed 158 (prompts with a colon inside
+them) and 157 (untrapped signals), which are in #2507.
+
+2495. **Judge the socket that was connected, not the table of listeners.**
+    Ollama's client, the local-runtime client and the Cut-network relay
+    connect first and check the owner afterwards, and the check passes when
+    no listener is left: take the stream's local port, find the established
+    row whose remote end it is, judge that holder; at the least refuse "no
+    listener" after a successful connect and connect to the literal `pick`
+    judged (gap 162, medium; re-opens gap 50).
+    - [ ] 🤖 Automated test — a listener that accepts and closes is refused;
+      `[::1]` beside a server on `127.0.0.1` receives nothing.
+2496. **A key for every runtime server the app starts.** A random key per
+    start for `llama-server`, Lemonade (API and admin) and LM Studio, held
+    by the app, sent on its own requests and written into runtime tabs'
+    configs; cross-origin requests off where the server has a switch; cache
+    and config folders inside the runtime's own folder (gap 163, medium).
+    First settle the two open questions on what the keys cover (handoff).
+    - [ ] 🤖 Automated test — the planned argv and environment carry the key.
+    - [ ] 🖐️ Manual test — a request without the key is refused by each
+      started runtime.
+      - [ ] ✅ Works on Linux (X11)
+      - [ ] ❌ Doesn't work on Linux (X11)
+      - [ ] ✅ Works on Linux (Wayland)
+      - [ ] ❌ Doesn't work on Linux (Wayland)
+      - [ ] ✅ Works on Windows
+      - [ ] ❌ Doesn't work on Windows
+      - [ ] ✅ Works on macOS
+      - [ ] ❌ Doesn't work on macOS
+2497. **The install root is data in every fence.** For a program that
+    resolves into the install root, the probe, agent and Tabby fences do not
+    follow a link, `#!` line or `pyvenv.cfg` out of the root unless the
+    target is on a fixed toolchain list; one helper for all three (gap 164,
+    medium).
+    - [ ] 🤖 Automated test — a root `pyvenv.cfg` naming `~/.ssh/bin` yields
+      no bind in any of the three fences.
+2498. **Offline files must not rest on the lock PIN alone.** Decide first:
+    always on, or a choice per project or file. Then either wrap the key
+    under the PIN and the platform credential's PRF output (not kept where
+    the browser has none) or ask for a longer passphrase; stop storing the
+    PIN's length; drop kept files whose project the catalog no longer lists
+    at the next online visit; correct the plan's two claims and write the
+    help paragraph (gap 165, medium; also gaps 58 and 70).
+    - [ ] 🤖 Automated test
+2499. **Linear math passes in Markdown.** One forward pass for the
+    multi-line `$$` scan and for `dollarMath` (an index scan, not a lazy
+    pattern), and a length ceiling on what they read (gap 166, medium; with
+    #2466).
+    - [ ] 🤖 Automated test — 1 MB of unclosed `$$` lines and of `\[`
+      openers each render under a second.
+2500. **absorb-deps takes only what Dependabot wrote.** Commits authored by
+    Dependabot and verified by GitHub; a path list (manifests and
+    lockfiles); named checks that must have succeeded, `skipped` not
+    counting; `npm ci --ignore-scripts` in the skill; no dev build before
+    the gates pass (gap 167, low).
+    - [ ] 🤖 Automated test — a PR with a foreign commit, a changed workflow
+      or only skipped checks is not a candidate.
+2501. **The Host session's PATH without the install tree.** The host PATH
+    plus its one CLI by absolute path; or say in AGENTS.md and the row what
+    it gets (gap 168, low).
+    - [ ] 🤖 Automated test
+2502. **Runtime engines through the install fence, or said plainly.**
+    Pre-install Lemonade's backend fenced and pinned and start it with
+    backend downloads off if it has the switch; pin LM Studio's script or
+    record the step as accepted (gap 169, low).
+    - [ ] 🤖 Automated test
+2503. **A runtime tab's endpoint judged per connection.** Route runtime tabs
+    through the lane relay (after #2495), or hold an app-started runtime's
+    port while its tabs live (gap 170, low).
+    - [ ] 🤖 Automated test
+2504. **Mask output as output.** A tool step's detail is masked as one
+    string, with value rules for `name: value`, `name = value` and
+    `password <word>` and everything after a key-block line hidden; or only
+    counts cross (gap 171, low; gap 79).
+    - [ ] 🤖 Automated test — the reviewer's five shapes and a key tail come
+      out hidden.
+2505. **A ceiling for the formula matcher.** A cap on the paragraph a PDF
+    Ctrl+click hands to `reverseMath`, and a single pass for its bracket
+    skip (gap 172, low; gap 155).
+    - [ ] 🤖 Automated test
+2506. **Black out drops what a kept page attaches.** `/AF` off kept pages,
+    file-attachment and media annotations dropped or asked about, every
+    annotation appearance stream treated as a form by `keepNamedResources`,
+    the scrubbed keys also off every form and image a kept page reaches
+    (gap 173, low).
+    - [ ] 🤖 Automated test — the reviewer's three leaking cases
+      (`PdfRedact.test.ts`).
+2507. **Hardening from the 2026-12-10 recheck** (handoff, "Hardening notes"
+    and "Earlier gaps"): validate the session name inside tmux's
+    `leave_mode_argv`; the phone's password detector takes prompts with a
+    colon inside them (git's HTTPS prompt), and the VPN script traps QUIT
+    and the other signals; a size cap on `ollama_http_inner`'s answer and on
+    the model queue's waiters; the custom-endpoint commands become `admin`;
+    uninstall and the install fence's temp folder act through handles, not
+    paths; a floor for a past `resetsAt`; a row limit for OpenCode's parts;
+    an id bound into each offline seal and a keyed id; format characters
+    out of the resume sheet's rows and the Copy buttons; KaTeX `maxSize`,
+    `maxExpand` and `strict` set, inline formulas clipped; a cap and a
+    regular-file check for `resolve_app_icon`; the diff parser's time test
+    back near 1 s; CodeQL window entries refused for production code and
+    for a branch's own alerts.
+    - [ ] 🤖 Automated test
+2508. **Read what the 2026-12-10 recheck left unread** (handoff, "Coverage
+    limits"), and settle its open questions (handoff, "Open questions":
+    Lemonade with no admin key, a forged OpenCode panel and "Stop
+    subagent", a forged settings-form footer, DOMPurify 3.5.1's defaults).
+    No second pass was made. First: the phone's and the desktop's Mark up
+    components, `mobile_control/local_models.rs`, the runtime adapters
+    (`lmstudio.rs`, `openai_compat.rs`), `src/components/models/*`, and
+    #2494's list, which is still unread.
+
 ### Safe for everyone — non-expert users (2026-09-24)
 
 Plan: `docs/safe_for_everyone_plan.md`. Goal: every "⚠️ yours" row in

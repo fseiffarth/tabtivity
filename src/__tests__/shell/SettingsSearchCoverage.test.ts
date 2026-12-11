@@ -46,10 +46,11 @@ const NOT_SEARCHED = new Set<string>([
   "settings.codexAutoReview",
 ]);
 
-/** The label keys of the panels' switches and rows (`label` as the first prop). */
+/** The label keys of the panels' switches and rows (`label` as the first prop,
+ *  on one line or wrapped onto the next). */
 const CONTROL_LABELS = [
   ...new Set(
-    PANELS.flatMap((file) => [...(readFileSync(file, "utf8") as string).matchAll(/<(?:ToggleCard|ToggleRow|SettingRow)\s+label=\{(?:<>)?\{?t\("([^"]+)"/g)])
+    PANELS.flatMap((file) => [...(readFileSync(file, "utf8") as string).matchAll(/<(?:ToggleCard|ToggleRow|SettingRow)\s+label=\{\s*(?:<>)?\s*\{?t\("([^"]+)"/g)])
       .map((m) => m[1] as TranslationKey)
       .filter((key) => !NOT_SEARCHED.has(key)),
   ),
@@ -66,5 +67,31 @@ describe("Settings search covers every control", () => {
     const label = t(key);
     const hit = searchSettings(label, t, () => true).find((r) => r.label === label && r.path);
     expect(hit, `add "${key}" to SEARCH_INDEX in settingsIndex.ts`).toBeDefined();
+  });
+});
+
+/** Controls the regex above cannot read (a `<span>` label, a sub-header, a
+ *  button), found by what a user would type. */
+const BY_SYNONYM: [string, TranslationKey][] = [
+  ["free memory", "settings.stopAgentTabsMemory"],
+  ["release daily", "agents.dailyReleaseCheck"],
+  ["tab title", "agents.autoTabName"],
+  ["openai compatible", "settings.agentCustomHeading"],
+  ["usage reset", "agentCron.mode"],
+  ["num_ctx", "ollama.contextTitle"],
+  ["unload", "ollama.keepAliveTitle"],
+  ["kv cache", "ollama.kvCacheTitle"],
+  ["ghost text", "settings.copilotProvider"],
+  ["qr code", "mobile.addDevice"],
+  ["phone screenshots", "mobile.desktopImagesGate"],
+  ["linked desktops", "mobile.linkedDesktops"],
+  ["hosted server", "connect.header"],
+];
+
+describe("Settings search finds controls by their synonyms", () => {
+  it.each(BY_SYNONYM)("%s finds %s", (query, key) => {
+    const label = t(key);
+    const hit = searchSettings(query, t, () => true).find((r) => r.label === label && r.path);
+    expect(hit, `"${query}" should find "${key}"`).toBeDefined();
   });
 });

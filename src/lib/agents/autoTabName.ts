@@ -1,6 +1,8 @@
 import type { TabEntry } from "../../stores/tabs/types";
 import { ASSISTANT_SCOPE } from "../assistant";
-import { AGENT_CLI_ROWS } from "./agentCliTable";
+import { envName } from "../brand";
+import { AGENT_CLI_ROWS, type AgentCliRow } from "./agentCliTable";
+import { localTabDriver } from "./agentReader";
 
 /**
  * Agent tabs named by their task: a new agent tab opens as its CLI ("Claude",
@@ -81,10 +83,11 @@ export function isResumeLaunch(args: readonly string[] | undefined): boolean {
  * conversation, a sign-in or cloud tab (no task), Tabby's chats, and every
  * other kind of tab.
  *
- * Only a registry CLI: for a custom command or a local-model tab (`ollama`)
- * the tab's own label is what names its CLI to the screen parsers and the
- * phone (`agentModels.agentTabLabel`, `discovery::agent_label_of`), so a task
- * name there would hide which CLI it runs.
+ * Only a registry CLI, which for a local-model tab is its driver's (OpenCode,
+ * Claude Code, Mistral … on a local model): a custom command's label is what
+ * names its CLI to the screen parsers and the phone
+ * (`agentModels.agentTabLabel`, `discovery::agent_label_of`), so a task name
+ * there would hide which CLI it runs.
  */
 export function withAutoLabel<T extends Omit<TabEntry, "key">>(scope: string, spec: T): T {
   if (spec.autoLabel !== undefined || !isNameableAgent(scope, spec)) return spec;
@@ -92,13 +95,34 @@ export function withAutoLabel<T extends Omit<TabEntry, "key">>(scope: string, sp
   return { ...spec, autoLabel: spec.label };
 }
 
-type NameableFields = "kind" | "cmd" | "signIn" | "cloud" | "login" | "assistant";
+type NameableFields = "kind" | "cmd" | "signIn" | "cloud" | "login" | "assistant" | "localDriver" | "localLaunch";
 
-/** A tab whose conversation may name it: a registry CLI's agent tab outside
- *  Tabby's scope, not a sign-in or cloud tab. */
+/** The registry row of the CLI `spec` runs: its command for an agent tab; for
+ *  a local-model tab, whose `cmd` may be the `ollama` launcher, its driver
+ *  (`agentReader.localTabDriver`), else its command (`vibe`). The phone reads
+ *  it the same way (`discovery::agent_label_for`). */
+export function agentCliRowOf(spec: Pick<TabEntry, "kind" | "cmd" | "localDriver" | "localLaunch">): AgentCliRow | undefined {
+  const bin = spec.kind === "agent" ? spec.cmd : spec.kind === "local_agent" ? localTabDriver(spec) || spec.cmd : undefined;
+  return bin === undefined ? undefined : AGENT_CLI_ROWS.find((row) => row.bin === bin);
+}
+
+/** A tab whose conversation may name it: a registry CLI's agent tab, or a
+ *  local-model tab such a CLI drives, outside Tabby's scope, not a sign-in or
+ *  cloud tab. */
 function isNameableAgent(scope: string, spec: Pick<TabEntry, NameableFields>): boolean {
-  if (spec.kind !== "agent" || !AGENT_CLI_ROWS.some((row) => row.bin === spec.cmd)) return false;
+  if (!agentCliRowOf(spec)) return false;
   return !(scope === ASSISTANT_SCOPE || spec.signIn || spec.cloud || spec.login || spec.assistant);
+}
+
+/** Whether `tab`'s label is still the one it opened with: its CLI's name, or
+ *  for a local-model tab its model — `model`, `model · Driver`, a runtime's
+ *  name after it (`localTabSpec`). */
+function holdsOpeningLabel(tab: Pick<TabEntry, NameableFields | "label" | "env">): boolean {
+  if (tab.kind === "local_agent") {
+    const model = tab.env?.[envName("LOCAL_MODEL")] ?? tab.localLaunch?.model;
+    return !!model && (tab.label === model || tab.label.startsWith(`${model} · `));
+  }
+  return tab.label === agentCliRowOf(tab)?.label;
 }
 
 /**
@@ -106,13 +130,12 @@ function isNameableAgent(scope: string, spec: Pick<TabEntry, NameableFields>): b
  * starts a new conversation, so a tab that opened unarmed — a resumed
  * conversation (every restored tab), or one opened before tabs were named —
  * can be named by the new one's first prompt. Only while its label is still
- * its CLI's own name: a label that says anything else was given by someone,
- * and stays.
+ * the one it opened with: a label that says anything else was given by
+ * someone, and stays.
  */
-export function autoLabelOnClear(scope: string, tab: Pick<TabEntry, NameableFields | "label" | "autoLabel">): string | undefined {
+export function autoLabelOnClear(scope: string, tab: Pick<TabEntry, NameableFields | "label" | "autoLabel" | "env">): string | undefined {
   if (tab.autoLabel !== undefined || !isNameableAgent(scope, tab)) return undefined;
-  const cliLabel = AGENT_CLI_ROWS.find((row) => row.bin === tab.cmd)?.label;
-  return cliLabel && tab.label === cliLabel ? cliLabel : undefined;
+  return holdsOpeningLabel(tab) ? tab.label : undefined;
 }
 
 /** A persisted `autoLabel` as a usable one, or `undefined`. */

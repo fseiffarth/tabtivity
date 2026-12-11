@@ -95,6 +95,14 @@ const MUSE_MENU_ROW = /(?:^|[\r\n])[ \t]*(\d{1,2})[ \t]{2,}[^\s\d]/g;
 const CURSOR_APPROVAL = /(?:Run\s*\(once\)\s*\(y\)|Proceed\s*\(y\))[\s\S]{0,300}?\(esc\s*or\s*n/u;
 const CURSOR_TRUST = /\[a\]\s*Trust\s*this\s*workspace[\s\S]{0,100}?\[q\]\s*Quit/u;
 
+// Copilot (1.0.122+) in a pane too short for its approval box draws
+// "↓ 31 more lines below · pgdn/space to scroll" over the question and only the
+// selected row, "❯ 1. Yes": the other answers are below the fold, so there is
+// no yes/no pair to match. The scroll hint, the question and the pointer on
+// answer 1 are the menu. Space-tolerant, as a PTY tail may have lost its
+// cursor moves.
+const COPILOT_CLIPPED_APPROVAL = /more\s*lines?\s*below\s*·\s*pgdn\/space\s*to\s*scroll[\s\S]{0,400}?Do\s*you\s*want[\s\S]{0,400}?❯\s*1\.\s*Yes/u;
+
 // OpenCode questions have no pointer or yes/no pair. Their footer identifies
 // the choice/toggle page and the final review. Cursor moves can omit spaces.
 const OPENCODE_QUESTION_KEYS = /(?:↑\s*↓\s*select|⇆\s*tab)\s*enter\s*(?:submit|confirm|toggle)\s*esc\s*dismiss|enter\s*choose\s*(?:tab\s*next\s*)?esc\s*dismiss|◆\s*Questions\s*Review[\s\S]{0,1000}?enter\s*submit\s*esc\s*dismiss/u;
@@ -214,6 +222,7 @@ export function looksLikeDecisionPromptStripped(plain: string): boolean {
   if (hasPointerWordMenu(plain)) return true;
   if (hasMuseMenu(plain)) return true;
   if (CURSOR_APPROVAL.test(plain) || CURSOR_TRUST.test(plain)) return true;
+  if (COPILOT_CLIPPED_APPROVAL.test(plain)) return true;
   if (CODEX_HOOK_TRUST_HEADING.test(plain) && TRUST_OPTION.test(plain)) return true;
   return hasYesNoMenu(plain);
 }

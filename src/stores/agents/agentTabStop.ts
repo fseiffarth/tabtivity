@@ -27,6 +27,7 @@ import { currentAttention } from "../../lib/cockpit/agentNotes";
 import { phoneHoldDue } from "../../lib/agents/phoneHolds";
 import { isAgentProposal, nextScheduleOccurrence, scheduleVerdict, type ScheduledAgentPrompt } from "../../lib/agents/agentSchedule";
 import { scheduledAgentInput } from "../../lib/agents/scheduledAgentInput";
+import { tabKindHasAge } from "../../lib/agents/tabAge";
 import {
   SCHEDULE_SOON_MS,
   lastUsedOf,
@@ -66,7 +67,7 @@ function findTab(scope: string, key: string): TabEntry | undefined {
  *  {@link LAST_USED_STEP_MS}. */
 export function noteAgentTabUsed(scope: string, key: string, at = Date.now()): void {
   const tab = findTab(scope, key);
-  if (!tab || tab.kind !== "agent") return;
+  if (!tab || !tabKindHasAge(tab.kind)) return;
   if (tab.lastUsedAt !== undefined && at - tab.lastUsedAt < LAST_USED_STEP_MS) return;
   useTabsStore.getState().setTabLastUsedAt(scope, key, at);
 }

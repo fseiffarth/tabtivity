@@ -9,11 +9,10 @@
  * shared viewer plumbing back from `FileViewerPane`; the resulting import cycle is
  * the established pattern here and is safe because every use is at call time.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { usePdfSyncStore, type PdfHighlight } from "../../../stores/viewers/pdfSync";
 import { useScrollSync } from "../../../stores/viewers/scrollSync";
-import { usePdfMarkupLink } from "../../../stores/viewers/markupLinks";
 import {
   useFileScope,
   useFileSource,
@@ -61,26 +60,15 @@ import {
 import { HIGHLIGHT_COLORS } from "./notes";
 import { PdfNotesPane } from "./PdfNotesPane";
 import { PdfLinkConfirmDialog } from "./PdfLinkDialog";
-import { markupStripChord, markupStripKey, markupStripKeyUp, PdfMarkupBar, PdfMarkupUndoConfirm } from "./PdfMarkupBar";
+import { markupEscape, markupKeyDown, MarkupToggle, PdfMarkupBar, PdfMarkupUndoConfirm } from "./PdfMarkupBar";
 import { PdfMarkupList } from "./PdfMarkupList";
 import { PdfMarkupDock } from "./PdfMarkupDock";
 import { PdfMarkupPageRail } from "./PdfMarkupPageRail";
 import { PdfMarkupAgentPanel } from "./PdfMarkupAgentPanel";
 import { pinKey, useQuestionPins } from "./PdfMarkupQuestions";
-import { tickBadgesByPage } from "./PdfMarkupTicks";
-import { usePdfMarkup } from "./usePdfMarkup";
+import { useMarkupHost } from "./useMarkupHost";
 import type { QuestionPin } from "../../../lib/viewers/markupQuestions";
-import {
-  claimMarkup,
-  diskChangeAction,
-  markupClaimsVersion,
-  markupGate,
-  markupHolder,
-  releaseMarkup,
-  subscribeMarkupClaims,
-} from "../../../lib/viewers/pdfMarkup";
-import { isDetachedWindow } from "../../../stores/detachedContext";
-import { useSettingsStore } from "../../../stores/settings";
+import { isEditableTarget } from "../../../hooks/useKeyboard";
 import { FloatingBanners } from "../../common/FloatingBanners";
 import { PageStrip } from "../../common/PageStrip";
 import { PrinterIcon } from "../../common/PrinterIcon";
@@ -102,7 +90,7 @@ import { isTabInPopout, useTabsStore } from "../../../stores/tabs";
 import { splitSubPaneKey } from "../../../stores/tabs/viewerState";
 import { useUnsavedWork } from "../../../lib/window/unsavedWork";
 import { askPopoutRepaint } from "../../../lib/window/popoutRepaint";
-import { ArrowUpRightIcon, CloseIcon, CommentIcon, PencilIcon, PlayIcon, SearchIcon, TagIcon } from "../../common/icons/Icon";
+import { ArrowUpRightIcon, CloseIcon, CommentIcon, PlayIcon, SearchIcon, TagIcon } from "../../common/icons/Icon";
 import { useDiskReloadPoll } from "../../../lib/useDiskReloadPoll";
 import { RELOAD_RETRY_MS, RELOAD_MAX_RETRIES, settledFileSize } from "./reloadSettle";
 import {
@@ -174,16 +162,6 @@ export const PDF_ZOOM_COMMIT_MS = 120;
  *  document is gone too. Held off by unsaved marks or page edits, a running
  *  build of the file, and a popout mirroring the tab. */
 export const PDF_DOC_RELEASE_MS = 5 * 60_000;
-
-/** Is the key going to somewhere that types? The host div wraps the find bar, the
- *  go-to-page box and every remark card, so the page-stepping arrow keys have to
- *  leave the caret alone wherever one of those has focus. */
-const isTextEntry = (target: EventTarget | null): boolean => {
-  const el = target as HTMLElement | null;
-  if (!el || typeof el.tagName !== "string") return false;
-  const tag = el.tagName.toLowerCase();
-  return tag === "input" || tag === "textarea" || tag === "select" || el.isContentEditable;
-};
 
 // Distinguishes two viewers showing the SAME file (a split view), which would
 // otherwise collide on a tabKey/path-derived strip id.
@@ -296,11 +274,6 @@ function PdfCanvas({
   // all until Save. These four are only the tool's own state.
   /** The blackout tool is armed — a drag over a page marks an area. */
   const [redacting, setRedacting] = useState(false);
-  /** Markup mode (`usePdfMarkup`, `docs/done/pdf_markup_rounds_plan.md` §2.6) — the
-   *  third mode that owns the plain drag, so it excludes the two above. */
-  const [marking, setMarking] = useState(false);
-  const markingRef = useRef(false);
-  markingRef.current = marking;
   // The project the viewed file belongs to (the longest project directory that is
   // a prefix of `path`), so a capture files its PNG into the right
   // tabtivity-screenshots/ folder and the merge picker lists the right tree even in
@@ -363,10 +336,6 @@ function PdfCanvas({
     doc != null &&
     pages.length > 0 &&
     (stripMeta || form.formDirty || !isPristine(pages, doc.numPages));
-  // The mtime poll runs on an interval that closes over its own scope; it needs
-  // the LIVE dirty flag to decide whether an on-disk change may auto-reload.
-  const dirtyRef = useRef(false);
-  dirtyRef.current = dirty;
   useUnsavedWork(dirty);
 
   const {
@@ -592,38 +561,29 @@ function PdfCanvas({
    *  or writes the file records the mtime it saw here. */
   const lastMtime = useRef<number | null>(null);
 
-  // ── Mark up (`usePdfMarkup`, `docs/done/pdf_markup_rounds_plan.md` §2.6) ─────────
+  // ── Mark up (`useMarkupHost`, `docs/done/pdf_markup_rounds_plan.md` §2.6) ────────
   // Marks drawn over the pages and sent, as a prompt with a marked copy, to an
   // agent tab of this project. Offered only where the sheets are the file's own
-  // pages (`markupGate`), one viewer per file per window (`claimMarkup`).
+  // pages (`markupGate`), one viewer per file per window. The third mode that
+  // owns the plain drag, so it excludes the page rail's and the blackout tool's.
   /** The loaded file's size: the gate's 24 MB bound and the layer's fingerprint. */
   const [docBytes, setDocBytes] = useState<number | null>(null);
   const fileSource = useFileSource();
-  const [markupOwner] = useState(() => `pdfmarkup:${tabKey ?? path}:${nextStripId()}`);
-  useSyncExternalStore(subscribeMarkupClaims, markupClaimsVersion);
-  const pristineSheets = doc != null && pages.length > 0 && isPristineExceptNotes(pages, doc.numPages);
-  const gateInput = {
-    scope,
-    source: fileSource,
-    detached: isDetachedWindow(),
-    size: docBytes,
-    pristine: pristineSheets,
-    dirty,
-  };
-  const markupOffered = markupGate({ ...gateInput, claimedElsewhere: false }).show;
-  const markup = usePdfMarkup({
-    projectId: markupOffered ? scope : null,
-    scope,
+  const host = useMarkupHost({
+    kind: "pdf",
     path,
-    active: marking,
-    visible: paneVisible,
+    name: basename(path),
+    tabKey,
+    size: docBytes,
+    pristine: doc != null && pages.length > 0 && isPristineExceptNotes(pages, doc.numPages),
+    dirty,
     pageCount: doc?.numPages ?? 0,
-    docSize: docBytes,
     docVersion: loadedDiskVersion,
     doc,
+    reload: () => setDiskVersion((v) => v + 1),
+    onStale: () => setStaleOnDisk(true),
   });
-  const markupRef = useRef(markup);
-  markupRef.current = markup;
+  const { marking, markingRef, markup, markupRef, gate, leave: leaveMarkup, diskChanged } = host;
   // Unsaved work holds the viewer awake (`PdfView`): a sleep is an unmount, and
   // an unmount would drop unwritten marks (a layer the store could not take,
   // while it holds marks or a round), a Submit going out, or unsaved page edits
@@ -643,56 +603,15 @@ function PdfCanvas({
   );
   const showQuestion = markup.questions.show;
   // The agent's ticks (`markup_done`): a ✓ on each group of ticked sent marks.
-  const tickBadges = useMemo(
-    () => tickBadgesByPage(markup.edit.base, markup.ticks.groups, markup.ticks.captions),
-    [markup.edit.base, markup.ticks.groups, markup.ticks.captions],
-  );
+  const tickBadges = host.tickBadges;
   const approveTick = markup.ticks.approve;
   const pickQuestionPin = useCallback((pin: QuestionPin) => showQuestion(pin.askId, pin.index, "card"), [showQuestion]);
-  const holder = markup.key ? markupHolder(markup.key) : undefined;
-  const gate = markupGate({ ...gateInput, claimedElsewhere: holder !== undefined && holder !== markupOwner });
-  const markupAllowed = gate.show && gate.blocked === null;
-  // The claim lasts while this viewer marks; a second pane on the same file is
-  // held back meanwhile (its button says why).
-  useEffect(() => {
-    const key = markup.key;
-    if (!marking || !key) return;
-    if (!claimMarkup(key, markupOwner)) {
-      setMarking(false);
-      return;
-    }
-    return () => releaseMarkup(key, markupOwner);
-  }, [marking, markup.key, markupOwner]);
-  // While a round of these marks is with an agent tab, that tab's prompt strip
-  // offers the way back here (`stores/viewers/markupLinks`).
-  const linkTarget = marking && markup.round && tabKey ? markup.roundTarget : null;
-  usePdfMarkupLink(
-    linkTarget?.ptyId ?? null,
-    linkTarget && tabKey ? { tabKey, name: basename(path), owner: markupOwner } : null,
-  );
-  // Anything that makes the sheets stop being the file's pages ends the mode.
-  useEffect(() => {
-    if (marking && !markupAllowed) setMarking(false);
-  }, [marking, markupAllowed]);
-  /** Leave markup mode. A note still being typed is kept; a new version of the
-   *  file held back for the marks loads now, as it would have without them. */
-  const leaveMarkup = useCallback(() => {
-    const m = markupRef.current;
-    if (m.edit.note) m.edit.saveNote(m.edit.note.text);
-    setMarking(false);
-    if (m.stale) {
-      m.clearStale();
-      setDiskVersion((v) => v + 1);
-    }
-  }, []);
+  const enterHost = host.enter;
   const enterMarkup = useCallback(() => {
-    // An agent tab asks about this file: the strip opens on that tab.
-    const asking = markupRef.current.askWaiting;
-    if (asking) markupRef.current.chooseTarget(asking);
     setRedacting(false);
     setRailOpen(false);
-    setMarking(true);
-  }, []);
+    enterHost();
+  }, [enterHost]);
   /** Take the file's current mtime as the poll's baseline: the viewer is about
    *  to read these bytes itself, so the poll must not notice the same write
    *  afterwards and reload a second time. */
@@ -703,31 +622,11 @@ function PdfCanvas({
   }, [path, scope]);
   /** **Reload PDF** under the marks: the viewer's own same-path reload, which
    *  keeps zoom, scroll and page ids. */
+  const reloadMarked = host.reloadUnderMarks;
   const reloadUnderMarks = useCallback(() => {
-    markupRef.current.beforeReload();
     seedMtime();
-    setDiskVersion((v) => v + 1);
-  }, [seedMtime]);
-  /** The one door for "the file changed on disk" — the mtime poll, a compile's
-   *  re-read request and a SyncTeX reveal after a compile (`diskChangeAction`).
-   *  While marking, the new pages load under the marks on their own unless
-   *  Settings → PDF markup turned that off, or a note or a Submit is under way. */
-  const diskChanged = useCallback((reload: () => void) => {
-    const action = diskChangeAction({
-      dirty: dirtyRef.current,
-      markupHolds: markupRef.current.holdsReload,
-      autoReload: useSettingsStore.getState().settings?.pdf_markup_auto_reload ?? true,
-      noteOpen: markupRef.current.edit.note !== null || markupRef.current.sending,
-    });
-    if (action === "stale") setStaleOnDisk(true);
-    else if (action === "markup") markupRef.current.markStale();
-    else if (action === "underMarks") {
-      // The caller's own reload, with the marks told first — as Reload PDF,
-      // but the strip says it happened by itself.
-      markupRef.current.beforeReload(true);
-      reload();
-    } else reload();
-  }, []);
+    reloadMarked();
+  }, [seedMtime, reloadMarked]);
 
   // The path the currently-loaded document came from. A reload that keeps the
   // same path (a recompile bumped `diskVersion`) should preserve the reader's
@@ -935,7 +834,16 @@ function PdfCanvas({
   const {
     printing,
     handlePrint,
-  } = usePdfPrint({ path, doc, pages, sources, redactDpi, stripMeta, setEditError });
+  } = usePdfPrint({
+    path,
+    doc,
+    pages,
+    sources,
+    redactDpi,
+    stripMeta,
+    formValuesRef: form.valuesRef,
+    setEditError,
+  });
 
   /**
    * Write the arrangement back to the file. The ONLY place a PDF is written.
@@ -1178,12 +1086,6 @@ function PdfCanvas({
     openPdfLink,
   } = usePdfLinks({ path, scale, pagesRef, sourcesRef, scrollRef, contentRef, restoreScroll, setEditError });
 
-  /** The markup strip's bare keys, while marking (`markupStripKey`). */
-  const markupKey = useCallback(
-    (e: { key: string; code: string; shiftKey: boolean; repeat?: boolean }): boolean => markupStripKey(markupRef.current, e, visiblePageRef.current),
-    [],
-  );
-
   // Ctrl/Cmd+F opens the find bar, Ctrl/Cmd+G opens go-to-page, Ctrl/Cmd+P opens
   // the print preview; Esc closes whichever is open. Bound on the host so it
   // fires wherever focus sits within the PDF pane (the scroll area is focusable).
@@ -1191,6 +1093,9 @@ function PdfCanvas({
     (e: React.KeyboardEvent<HTMLDivElement>) => {
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
+      // In a text box (a form field, the find bar, the go-to-page box, a remark
+      // card, a markup note) the stepping and editing keys are the box's own.
+      const typing = isEditableTarget(e.target);
       if (mod && key === "f") {
         e.preventDefault();
         openFind();
@@ -1208,23 +1113,19 @@ function PdfCanvas({
         // print chord yields to a focused PDF; see hooks/usePrintChord.)
         e.preventDefault();
         void handlePrint();
+      } else if (marking && !typing && markupKeyDown(markupRef.current, e, visiblePageRef.current)) {
+        // Marking up, the keys are the marks': Ctrl+Z / Ctrl+Y step strokes (the
+        // arrangement holds still then), the chords select, duplicate, copy and
+        // paste, the bare keys arm the dock's tools.
+        e.preventDefault();
       } else if (mod && key === "z" && !e.shiftKey) {
-        // Marking up, the keys undo strokes; the arrangement holds still then. In a
-        // text box (a form field, the find bar, a remark) they are the box's own.
-        if (isTextEntry(e.target)) return;
+        if (typing) return;
         e.preventDefault();
-        if (marking) markupRef.current.undo();
-        else undo();
+        undo();
       } else if (mod && (key === "y" || (key === "z" && e.shiftKey))) {
-        if (isTextEntry(e.target)) return;
+        if (typing) return;
         e.preventDefault();
-        if (marking) markupRef.current.redo();
-        else redo();
-      } else if (marking && mod && !isTextEntry(e.target) && markupStripChord(markupRef.current, e, visiblePageRef.current)) {
-        // Select the page's marks, duplicate, copy, paste (never in a text field).
-        e.preventDefault();
-      } else if (marking && !mod && !e.altKey && !isTextEntry(e.target) && markupKey(e)) {
-        e.preventDefault();
+        redo();
       } else if (e.altKey && e.key === "ArrowLeft") {
         // The browser's own "back" gesture, for the same thing it means here:
         // return from the link you just followed.
@@ -1235,7 +1136,7 @@ function PdfCanvas({
         !mod &&
         !e.altKey &&
         !e.shiftKey &&
-        !isTextEntry(e.target)
+        !typing
       ) {
         // Next/previous sheet — a beamer deck is a page per slide, and the arrow
         // keys are what it is read with in every other reader. Bare keys only:
@@ -1254,24 +1155,15 @@ function PdfCanvas({
         // find bar is up would leave the bar with nothing to close it.
         e.preventDefault();
         setRedacting(false);
-      } else if (e.key === "Escape" && marking && (markupRef.current.panel || markupRef.current.list) && !isTextEntry(e.target)) {
-        // The agent panel or the marks list closes first, then the selection
-        // lets go, then the mode is left.
+      } else if (e.key === "Escape" && marking && !typing) {
+        // Last of all: what is open over the marks closes first (`markupEscape`).
         e.preventDefault();
-        if (markupRef.current.panel) markupRef.current.setPanel(false);
-        else markupRef.current.setList(false);
-      } else if (e.key === "Escape" && marking && markupRef.current.edit.selection && !isTextEntry(e.target)) {
-        // Selected marks let go first; the next Escape leaves the mode.
-        e.preventDefault();
-        markupRef.current.edit.clearSelection();
-      } else if (e.key === "Escape" && marking && !isTextEntry(e.target)) {
-        e.preventDefault();
-        leaveMarkup();
+        markupEscape(markupRef.current, leaveMarkup);
       }
     },
     [
       marking,
-      markupKey,
+      markupRef,
       leaveMarkup,
       openFind,
       closeFind,
@@ -1971,14 +1863,7 @@ function PdfCanvas({
     <div
       className="file-viewer-pdf-host"
       onKeyDown={onHostKeyDown}
-      onKeyUp={(e) => {
-        // A held E ends when E is let go — with any modifier, wherever focus is.
-        if (marking && markupStripKeyUp(markupRef.current, e)) e.preventDefault();
-      }}
-      onBlur={(e) => {
-        // Focus leaving the viewer ends a held E too (its key-up would go elsewhere).
-        if (marking && !e.currentTarget.contains(e.relatedTarget as Node | null)) markupRef.current.endHold();
-      }}
+      {...host.holdProps}
     >
       <div className="file-viewer-pdf-toolbar" role="group" aria-label={t("pdfViewer.zoomControlsLabel")}>
         {/* Contents (chapters) sits at the far left — it opens the navigation
@@ -2115,25 +2000,13 @@ function PdfCanvas({
             boxes, remote projects, popouts) — see `markupGate`. */}
         {gate.show && (
           <>
-            <button
-              className={`file-viewer-zoom-btn file-viewer-zoom-text file-viewer-mode-toggle${marking ? " active" : ""}${
-                !marking && (markup.hasUnsent || markup.askWaiting) ? " is-armed" : ""
-              }`}
-              onClick={() => (marking ? leaveMarkup() : enterMarkup())}
-              disabled={!doc || (!marking && gate.blocked !== null)}
-              title={t(
-                gate.blocked === "arranged"
-                  ? "pdfMarkup.toggleArranged"
-                  : gate.blocked === "claimed"
-                    ? "pdfMarkup.toggleClaimed"
-                    : !marking && markup.askWaiting
-                      ? "pdfMarkup.toggleAsks"
-                      : "pdfMarkup.toggleTitle",
-              )}
-              aria-pressed={marking}
-            >
-              <PencilIcon /> {t("pdfMarkup.toggle")}
-            </button>
+            <MarkupToggle
+              marking={marking}
+              markup={markup}
+              blocked={gate.blocked}
+              disabled={!doc}
+              onToggle={marking ? leaveMarkup : enterMarkup}
+            />
             <UntestedTag id="desktop.markup" />
           </>
         )}

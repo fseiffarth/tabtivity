@@ -35,8 +35,18 @@ function tokenCount(text: string | undefined): number {
   return Number(match[1]) * (unit === "k" ? 1_000 : unit === "m" ? 1_000_000 : 1);
 }
 
-export function TerminalReaderContext({ tab, ptyId, agentLabel, visible, canRefresh, request, card, onClose, onRefresh }: {
+/** The status line's "29%" context left, as the share used. */
+function usedFromLeft(contextLeft: string | undefined): number | null {
+  const match = contextLeft && /^(\d+(?:\.\d+)?)\s*%$/u.exec(contextLeft.trim());
+  if (!match) return null;
+  const left = Number(match[1]);
+  return left >= 0 && left <= 100 ? 100 - left : null;
+}
+
+export function TerminalReaderContext({ tab, ptyId, agentLabel, visible, canRefresh, request, card, contextLeft, onClose, onRefresh }: {
   tab: TabEntry; ptyId: string; agentLabel: string; visible: boolean; canRefresh: boolean; request: number; card: string | undefined;
+  /** The status line's context left ("29%"), shown until a card is read. */
+  contextLeft?: string;
   onClose: () => void; onRefresh: () => void;
 }) {
   const t = useT();
@@ -76,7 +86,8 @@ export function TerminalReaderContext({ tab, ptyId, agentLabel, visible, canRefr
 
   const categories = usage?.categories ?? [];
   const percent = usage?.percent;
-  return <section className="terminal-reader-picker terminal-reader-status terminal-reader-context" role="dialog" aria-label={t("terminal.reader.context.title", { agent: agentLabel })}
+  const lineUsed = usage ? null : usedFromLeft(contextLeft);
+  return <section className={`terminal-reader-picker terminal-reader-status terminal-reader-context${usage ? "" : " empty"}`} role="dialog" aria-label={t("terminal.reader.context.title", { agent: agentLabel })}
     onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onClose(); } }}>
     <div className="terminal-reader-picker-head">
       <strong>{t("terminal.reader.context.title", { agent: agentLabel })}</strong>
@@ -126,8 +137,19 @@ export function TerminalReaderContext({ tab, ptyId, agentLabel, visible, canRefr
           </div>)}
         </details>;
       })}
-    </> : <small className="terminal-reader-status-note">{t("terminal.reader.context.none", { agent: agentLabel })}</small>}
-    <small className="terminal-reader-status-note">{t("terminal.reader.context.reported", { agent: agentLabel })}</small>
+    </> : <>
+      {lineUsed != null && <>
+        <div className="terminal-reader-context-total">
+          <strong>{t("terminal.reader.contextLeft", { percent: contextLeft ?? "" })}</strong>
+          <span className="terminal-reader-context-percent">{t("terminal.reader.context.percent", { percent: Math.round(lineUsed) })}</span>
+        </div>
+        <div className="terminal-reader-context-bar" aria-hidden="true">
+          <span style={{ width: `${lineUsed}%`, "--context-swatch": SWATCHES[0] } as CSSProperties} />
+        </div>
+      </>}
+      <small className="terminal-reader-status-note">{t("terminal.reader.context.none", { agent: agentLabel })}</small>
+    </>}
+    {usage && <small className="terminal-reader-status-note">{t("terminal.reader.context.reported", { agent: agentLabel })}</small>}
     {refreshing && <small role="status">{t("terminal.reader.context.refreshing", { agent: agentLabel })}</small>}
     {error && <small role="alert">{t("terminal.reader.context.failed", { agent: agentLabel })}</small>}
     {usage && <details className="terminal-reader-status-raw"><summary>{t("terminal.reader.context.raw")}</summary><pre>{usage.raw}</pre></details>}

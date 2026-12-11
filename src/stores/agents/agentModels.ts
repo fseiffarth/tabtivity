@@ -5,6 +5,7 @@ import { isClaudeCommand } from "../../lib/terminal/terminalControl";
 import { isAntigravityTab } from "../../../mobile-web/src/terminal/antigravity";
 import { envName } from "../../lib/brand";
 import { AGENT_ITEMS } from "../../lib/tabs/newTabItems";
+import { agentCliRowOf } from "../../lib/agents/autoTabName";
 import { adoptTranscriptPrompts, adoptTypedPrompt, type TranscriptPrompt } from "../../lib/agents/prompt/adopt";
 import { lastPromptEcho } from "../../lib/agents/prompt/echo";
 import { terminalFor } from "../../lib/terminal/terminalRegistry";
@@ -119,12 +120,14 @@ export function isModelTaggedTab(tab: TabEntry): boolean {
 
 /** The CLI's own name for the agent a tab runs — what the shared screen
  * parsers scope their family rules by (OpenCode's mini frame, Antigravity's
- * footer). The registry's label for the binary, or the tab's own name for a
+ * footer). The registry's label for the binary — a local-model tab's driver,
+ * since its `cmd` may be the `ollama` launcher — or the tab's own name for a
  * custom command the registry has never heard of, which is the rule the
  * sidecar publishes to the phone as `agent_label` (`discovery::agent_label_of`)
- * — so both sides read one screen the same way. */
+ * — so both sides read one screen the same way, and a renamed or task-named
+ * local tab still reads as its CLI. */
 export function agentTabLabel(tab: TabEntry): string {
-  return AGENT_ITEMS.find((item) => item.cmd === tab.cmd)?.label ?? tab.label;
+  return agentCliRowOf(tab)?.label ?? AGENT_ITEMS.find((item) => item.cmd === tab.cmd)?.label ?? tab.label;
 }
 
 /**

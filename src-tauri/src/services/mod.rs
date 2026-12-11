@@ -98,6 +98,7 @@ pub mod core_dispatch;
 // Hosted plan §3.3: the admin-allowed model list a browser client's
 // completion / local-model requests are held to before they reach Ollama.
 pub mod model_allowlist;
+pub mod model_speed;
 // Hosted plan §3.5: a picked server file as a single-use grant, so the mail
 // commands never take a frontend path even in the browser client.
 pub mod pick_grants;
@@ -119,6 +120,9 @@ pub mod ollama_client;
 // The loopback-only + no-cloud-model gate of the local-model jobs whose input
 // is private (the mail assistant, the agent next-prompt suggestion).
 pub mod ollama_local;
+// One queue for Tabtivity's own local-model requests: grouped by model, typing
+// first (agent tabs never pass through it).
+pub mod model_queue;
 // The local-model coding agents and the launch lines a local-model tab runs.
 pub mod local_drivers;
 // Local-model runtimes besides Ollama: the seam, the saved runtimes and the

@@ -407,7 +407,7 @@ function changesSteerKey(
   }
 }
 
-export function TerminalReaderChanges({ scope, ptyId, tab, cwd, visible, subagent, subagentTitle, chat, chatTitle, steerId, onClose }: {
+export function TerminalReaderChanges({ scope, ptyId, tab, cwd, visible, subagent, subagentTitle, chat, chatTitle, steerId, pick, onClose }: {
   scope: string;
   /** The pane's PTY id: the notes' owner and the Chat box they go into. */
   ptyId: string;
@@ -423,6 +423,10 @@ export function TerminalReaderChanges({ scope, ptyId, tab, cwd, visible, subagen
   chatTitle?: string;
   /** The pane's id, for keyboard steering's Inside target (`readerSteering`). */
   steerId?: string;
+  /** A file the chat asked to see (a work block's Diff): picked once the
+   * changes list it — its path as the agent named it, project-relative or
+   * absolute; `at` tells one ask from the next. */
+  pick?: { path: string; at: number } | null;
   onClose: () => void;
 }) {
   const t = useT();
@@ -495,6 +499,19 @@ export function TerminalReaderChanges({ scope, ptyId, tab, cwd, visible, subagen
     return [...byPath.values()];
   }, [list]);
   const filter = picked && files.some((file) => file.path === picked) ? picked : null;
+  // The chat's ask is taken once, when a file of the list answers to it.
+  const pickTaken = useRef<number | null>(null);
+  useEffect(() => {
+    if (!pick || pickTaken.current === pick.at) return;
+    const wanted = pick.path.replace(/\\/gu, "/");
+    const found = files.find((file) => {
+      const path = file.path.replace(/\\/gu, "/");
+      return path === wanted || path.endsWith(`/${wanted}`) || wanted.endsWith(`/${path}`);
+    });
+    if (!found) return;
+    pickTaken.current = pick.at;
+    setPicked(found.path);
+  }, [pick, files]);
   /** Newest first, keyed by the change itself so a card keeps its fold as
    * newer ones arrive above it. */
   const keyed = useMemo(() => {

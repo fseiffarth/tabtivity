@@ -63,6 +63,7 @@ use crate::schema::mail::MailAccount;
 use crate::schema::Settings;
 use crate::services::mail_ai;
 use crate::services::next_prompt::{self, inert, ChatFn, Ollama};
+use crate::services::model_queue;
 use crate::services::ollama_client as ollama;
 use crate::services::ollama_local::{self, LocalRefusal};
 
@@ -721,11 +722,17 @@ impl Slots {
         if !self.0.lock_ok().register(&ready.slot, ready.generation, &abort) {
             return MailComplete::status(Status::Skipped);
         }
-        let sent = (backend.chat)(&ready.addr, &body, timeout, &abort);
+        // Its turn among the other local-model work (`services::model_queue`):
+        // a newer request's abort ends the wait too. A warm-up waits while
+        // the user types anywhere on this endpoint, and the queue ends a
+        // running one with this `abort` when typing begins.
+        let class = if ready.is_warm() { model_queue::Class::Background } else { model_queue::Class::Typing };
+        let sent = model_queue::wait_blocking(&model_queue::Ticket::new(&ready.addr, &ready.model, class), Some(&abort))
+            .and_then(|_turn| (backend.chat)(&ready.addr, &body, timeout, &abort));
         self.0.lock_ok().finish(&ready.slot, &abort);
         let raw = match sent {
             Ok(raw) => raw,
-            Err(error) if error == ollama::ABORTED => return MailComplete::status(Status::Skipped),
+            Err(error) if error == ollama::ABORTED || error == model_queue::BUSY => return MailComplete::status(Status::Skipped),
             Err(error) if error == ollama::MODEL_NOT_RUNNING => return MailComplete::status(Status::NotRunning),
             Err(_) => return MailComplete::status(Status::Unavailable),
         };

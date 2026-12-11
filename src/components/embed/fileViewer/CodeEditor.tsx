@@ -1,4 +1,4 @@
-import { locateSourceWord, type PdfWordPhrase } from "../../../lib/viewers/tex/reverseWord";
+import { locateSourceSpot, type PdfWordPhrase } from "../../../lib/viewers/tex/reverseWord";
 import { isTabKey } from "../../../lib/shortcuts/keyNames";
 import { lineStarts, indexedLine } from "../lineIndex";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
@@ -753,7 +753,13 @@ export function CodeEditor({
   // (and its debounced disk save) every frame; the trailing edge captures the
   // final resting position.
   const persistTimer = useRef<number | null>(null);
+  // Where the view sat as of the last scroll event: read by the caret
+  // placement after an undo/redo/reload (below), when assigning `.value` has
+  // already thrown the textarea to the end and its live scrollTop is no guide.
+  const lastViewRef = useRef({ top: 0, left: 0 });
   const onScroll = () => {
+    const view = textareaRef.current;
+    if (view) lastViewRef.current = { top: view.scrollTop, left: view.scrollLeft };
     // Report BEFORE syncing the overlays, and never the other way round. When
     // this pane is scroll-linked, `reportScrollSync` reads `scrollHeight` —
     // a layout-flushing read. Running it after `syncScroll` has just written a
@@ -1737,13 +1743,40 @@ export function CodeEditor({
   // the document, and the overlay layers (highlight/link/change) are re-aligned
   // by hand rather than left to the scroll event, which arrives a frame later —
   // i.e. after the paint this effect exists to get right.
+  //
+  // A draft change by any other path than our own `edit` (undo, redo, a reload
+  // from disk) has no pending selection: React assigns `.value`, which leaves
+  // the caret at the end of the document. Put it at the end of the changed run
+  // instead — where the undone typing started, after a restored deletion — keep
+  // the view where it was, and bring the caret into view only if it is off it.
+  const shownDraftRef = useRef(draft);
   useLayoutEffect(() => {
+    const before = shownDraftRef.current;
+    shownDraftRef.current = draft;
     const sel = pendingSelRef.current;
     const view = pendingScrollRef.current;
     pendingSelRef.current = null;
     pendingScrollRef.current = null;
-    if (!sel) return;
     const el = textareaRef.current;
+    if (!sel) {
+      // `before === ""` is the first load, whose caret nothing chose yet.
+      if (!el || !loaded || before === "" || draft === before || draft === lastEditRef.current) return;
+      const span = editSpan(before, draft);
+      if (!span) return;
+      const { top, left } = lastViewRef.current;
+      el.scrollTop = top;
+      el.scrollLeft = left;
+      el.selectionStart = el.selectionEnd = span.endNext;
+      const line = offsetToLineCol(draft, span.endNext).line;
+      const rowTop = lineTop(line);
+      // A hidden pane (clientHeight 0) keeps its view; it has none to fit.
+      if (el.clientHeight > 0 && (rowTop < top || rowTop + effectiveLineHeight > top + el.clientHeight)) {
+        el.scrollTop = Math.max(0, rowTop - el.clientHeight / 2 + effectiveLineHeight / 2);
+      }
+      syncScroll();
+      emitCaret();
+      return;
+    }
     if (!el) return;
     if (view) {
       el.scrollTop = view.top;
@@ -1752,17 +1785,18 @@ export function CodeEditor({
     el.selectionStart = sel.start;
     el.selectionEnd = sel.end;
     if (view) syncScroll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs per draft change only; the rest are read as they are then
   }, [draft, syncScroll]);
 
   // Where the last `gotoLine` jump landed, banded for `JUMP_FLASH_MS`: the
-  // landed-on line, or — a PDF word matched in the draft — the row the caret is
-  // on, with the word itself boxed. `nonce` is this editor's own count, so a
+  // landed-on line, or — a PDF word or formula glyph matched in the draft — the
+  // row the caret is on, with the word itself boxed. `nonce` is this editor's own count, so a
   // repeat jump restarts the fade (the store's resets once a jump is consumed).
   const [jumpFlash, setJumpFlash] = useState<{
     nonce: number;
     line: number;
     /** The matched word's row, measured at the jump; absent → the line's. */
-    row?: { top: number; height: number; word?: { left: number; width: number } };
+    row?: { top: number; height: number; word?: { left: number; width: number; math: boolean } };
   } | null>(null);
   const jumpFlashCount = useRef(0);
   // SyncTeX reverse search: on a new `gotoLine` nonce, place the caret at the
@@ -1774,7 +1808,7 @@ export function CodeEditor({
     const el = textareaRef.current;
     if (!el) return;
     const text = draftRef.current;
-    const word = gotoLine.phrase && locateSourceWord(text, gotoLine.line, gotoLine.phrase);
+    const word = gotoLine.phrase && locateSourceSpot(text, gotoLine.line, gotoLine.phrase);
     const line = word?.line ?? gotoLine.line;
     const column = word?.column ?? gotoLine.column;
     const lineStart = lineStartOffset(text, line);
@@ -1813,7 +1847,7 @@ export function CodeEditor({
         ? {
             top: wordRect.top,
             height: wordRect.height,
-            word: wordRect.width > 0 ? { left: wordRect.left, width: wordRect.width } : undefined,
+            word: wordRect.width > 0 ? { left: wordRect.left, width: wordRect.width, math: !!word && word.math } : undefined,
           }
         : undefined,
     });
@@ -2753,6 +2787,7 @@ export function CodeEditor({
             <span className="file-viewer-jump-pills">
               <UntestedTag id="fileViewer.jumpFlash" />
               {jumpFlash.row?.word && <UntestedTag id="fileViewer.jumpWord" />}
+              {jumpFlash.row?.word?.math && <UntestedTag id="fileViewer.jumpMath" />}
             </span>
           </div>
         )}

@@ -17,7 +17,7 @@ import { watchedReads } from "../../lib/agents/transcriptWatch";
 import { endedTurnKey, useLocalNextPrompt, usePromptComplete } from "../../lib/agents/nextPrompt";
 import { NO_LIVE, answerKeys, answerTextKeys, freeTextRow, readReaderLive, sameReaderLive, tabStepKeys, UNNUMBERED, type ReaderLive } from "../../lib/agents/readerLive";
 import { isAiOffRefusal } from "../../lib/aiSwitch";
-import { forgetSentPrompts, onSentPrompt, useSentPrompts, type SentPrompt } from "../../lib/agents/sentPrompts";
+import { forgetSentPrompts, onSentPrompt, pendingDueAt, useSentPrompts, type SentPrompt } from "../../lib/agents/sentPrompts";
 import { replaceDictated } from "../../lib/voice/provisionalDraft";
 import { readerDraft, setReaderDraft } from "../../lib/agents/readerDrafts";
 import { DraftUndo, caretAfterSwap } from "../../lib/agents/draftUndo";
@@ -76,8 +76,9 @@ import { setLinkDragData } from "../../lib/terminal/linkDrag";
 import { inboxLeaves } from "../../../mobile-web/src/terminal/inboxRefs";
 import { stopKey, stopWouldRewind } from "../../../mobile-web/src/terminal/agentBusy";
 import { useEditorJumpStore } from "../../stores/viewers/editorJump";
-import { chatWhen, resumeChatWithToast } from "./TerminalReaderChats";
-import { chatPosition, stepChat, useReaderChatsStore } from "../../lib/agents/agentChats";
+import { chatWhen, RESUME_ERROR, resumeChatWithToast } from "./TerminalReaderChats";
+import { chatPosition, chatsOffered, findResumeTarget, RESUME_REREAD_MS, resumeAgentChat, stepChat, useReaderChatsStore, withResumeRow } from "../../lib/agents/agentChats";
+import { resumeCommandOf } from "../../../shared/resumeCommand";
 import { UntestedTag } from "../common/UntestedTag";
 import { SuggestionSourceChip } from "./SuggestionSourceChip";
 import { PromptGhost } from "./PromptGhost";
@@ -95,10 +96,11 @@ import { parseAppLink } from "../../lib/navigation/appLinks";
 import { ReaderArtifactDialog } from "./ReaderArtifactDialog";
 import { chatDayLabel, chatMoment, chatTime, dayOpeners } from "../../../mobile-web/src/terminal/chatTimes";
 import { bufferRows, isViewedSubagent, sendToSubagent, viewedSubagent, viewSession, viewSubagent, type SubagentSendFailure } from "../../../mobile-web/src/terminal/subagentInput";
+import { stopOpenCodeSubagents, type OpenCodeSubagentTarget } from "../../../mobile-web/src/terminal/openCodeSubagents";
 import { finishStop, pullQueuedPrompts, queueFamily, queuedHintShown, sendQueuedNow, steerCodexQueue, stopBoxWords, takeBackStopped, takenPrompts, takesBackStopped, type QueuePullDriver } from "../../../mobile-web/src/terminal/queuePull";
 import { completedSlashCommand, draftPrefix, draftPrefixes, forgetSlashCommand, leadDraft, readSlashCommands, rememberSlashCommand, slashSuggestions, toggleDraftPrefix, type SlashSuggestion } from "../../../mobile-web/src/slashCommands";
 import { COMMIT_PROMPTS, type CommitChoice } from "../../../mobile-web/src/terminal/commitPrompts";
-import { ReaderSlashMenu, slashMenuKey } from "./ReaderSlashMenu";
+import { ReaderSlashMenu, slashMenuKey, type SlashRowFlag } from "./ReaderSlashMenu";
 import { ReaderComposerChips } from "./ReaderComposerChips";
 import { useLiveDictation } from "./useLiveDictation";
 import { useReaderVoice } from "./ReaderVoice";
@@ -119,7 +121,9 @@ import { sanitizeVoiceTranscript, spokenSend } from "../../../shared/voice";
 import { insertIntoReader, onReaderInsert, pasteIntoAgentBox, spliceSpaced } from "../../lib/terminal/terminalDrop";
 import { compactTokens, inWorkflow, openSubagent, openSubagentRunning, siblingPosition, splitByWork, stepSibling, subagentAtWork, workingElapsed, workingModelName, type SubagentStep } from "../../../mobile-web/src/terminal/subagents";
 import { chatLinksOf, type ChatLink } from "../../../mobile-web/src/terminal/chatLinks";
-import { COMMAND_SEPARATOR, commandArgsInline, commandRuns, commandSettingKey, pinnedPromptText, readableCommandLabel, slashCommand, stepText, transcriptTurns, type TranscriptTurn } from "../../../mobile-web/src/terminal/transcriptTurns";
+import { COMMAND_SEPARATOR, commandArgsInline, commandRuns, commandSettingKey, pinnedPromptText, readableCommandLabel, slashCommand, stepText, transcriptTurns, type TranscriptTurn, type TurnStep } from "../../../mobile-web/src/terminal/transcriptTurns";
+import { blockIndex, blockLive, workBlocks } from "../../../mobile-web/src/terminal/workSteps";
+import { WorkBlockCard } from "../../../mobile-web/src/components/WorkBlockCard";
 import { afterClear, clearMark } from "../../../mobile-web/src/terminal/clearedSession";
 import { recordedRun, recordsPrompt } from "../../../mobile-web/src/terminal/pendingPrompts";
 import { limitWarnings } from "../../../mobile-web/src/terminal/sessionUsage";
@@ -131,11 +135,6 @@ import { projectIdOfScope } from "../../lib/terminal/ptyId";
 /** How long a spoken edit's note ("Removed …") stays on the voice line. */
 const EDIT_NOTE_MS = 4_000;
 
-/** How long a sent prompt shows as sending while the transcript has not
- * recorded it yet — counted from the send, or from the last moment the agent
- * was seen working (a prompt queued behind a long turn is recorded only once
- * the CLI takes it up). */
-const PENDING_MS = 60_000;
 /** How long the agent's question must stay gone before a prompt that waited
  * on it is typed: a question with several steps redraws between them. */
 const QUESTION_GONE_MS = 1_500;
@@ -588,9 +587,23 @@ function CopyCodeButton({ block }: { block: HTMLElement }) {
   </div>;
 }
 
+/** KaTeX over the formulas in `root` (`renderMathIn`, loaded on the first
+ * answer that has one) once `html` is in the DOM. */
+function useChatMath(root: RefObject<HTMLElement | null>, html: string): void {
+  useEffect(() => {
+    if (!html.includes('class="md-math')) return;
+    let cancelled = false;
+    void import("../../lib/viewers/mathRender").then((m) => {
+      if (!cancelled && root.current) m.renderMathIn(root.current);
+    });
+    return () => { cancelled = true; };
+  }, [root, html]);
+}
+
 function AnswerMarkdown({ html }: { html: string }) {
   const root = useRef<HTMLDivElement>(null);
   const [blocks, setBlocks] = useState<HTMLElement[]>([]);
+  useChatMath(root, html);
   const withControls = useMemo(() => html.replace(/<pre(\s[^>]*)?>/g, '<div class="terminal-reader-code-block"><pre$1>')
     .replace(/<\/pre>/g, "</pre></div>"), [html]);
   useLayoutEffect(() => {
@@ -601,6 +614,17 @@ function AnswerMarkdown({ html }: { html: string }) {
     {blocks.map((block, index) => createPortal(<CopyCodeButton block={block} />, block, String(index)))}
   </>;
 }
+
+/** A tool call's subject in a work block: a file link (`linkPathsInHtml`'s
+ * `a.file-link`, which the chat's one click handler opens in Data) when the
+ * chat resolved its path, else the words. */
+function WorkSubject({ text }: { text: string }) {
+  const links = useContext(PathLinksContext);
+  if (!links.get(text)) return <>{text}</>;
+  return <a className="file-link" {...{ [PATH_LINK_ATTR]: text }} role="link" tabIndex={0}>{text}</a>;
+}
+const workSubject = (_step: TurnStep, text: string) => <WorkSubject text={text} />;
+const workText = (text: string, cut: boolean) => <><AnswerText text={text} />{cut && "…"}</>;
 
 /** One answer as formatted text (`answerHtml`, the phone's: formatting only,
  * nothing in it opens or loads), its file paths made links and the pictures
@@ -626,7 +650,9 @@ const PromptText = memo(function PromptText({ text, unlinked = false }: { text: 
   const links = useContext(PathLinksContext);
   // Web links need no lookup, so even a prompt still sending has them dressed.
   const html = useMemo(() => linkPathsInHtml(promptHtml(text), unlinked ? NO_PATH_LINKS : links, WEB_LINKS), [text, links, unlinked]);
-  return <div className="markdown-body terminal-reader-md" dangerouslySetInnerHTML={{ __html: html }} />;
+  const root = useRef<HTMLDivElement>(null);
+  useChatMath(root, html);
+  return <div ref={root} className="markdown-body terminal-reader-md" dangerouslySetInnerHTML={{ __html: html }} />;
 });
 
 /** The chat's setting row uses readable labels; command text stays intact
@@ -756,31 +782,9 @@ const Turn = memo(function Turn({ turn, lead, cutLabel, planLabel, interruptedLa
       </div>
     );
   }
-  if (turn.kind === "step" && turn.steps?.length) {
-    // A local model's tool calls (only a local-model tab's read carries them):
-    // one folded muted line per unbroken run, saying how many and the newest,
-    // so a long turn shows what it is doing; a click lists them all.
-    const steps = turn.steps;
-    const last = steps[steps.length - 1];
-    return (
-      <details className="terminal-reader-steps">
-        <summary>
-          <span>{t("terminal.reader.steps", { count: steps.length })}</span>
-          <span className={last.error ? "terminal-reader-step error" : "terminal-reader-step"}><b>{last.tool}</b> {stepText(last)}</span>
-          {last.running && <span className="terminal-reader-working-dots" role="img" aria-label={t("terminal.reader.working")}><i /><i /><i /></span>}
-          <UntestedTag id="terminal.reader.steps" />
-        </summary>
-        <ol>
-          {steps.map((step, index) => (
-            <li key={index} className={step.error ? "terminal-reader-step error" : "terminal-reader-step"}>
-              <b>{step.tool}</b> {stepText(step)}
-              {step.error && <small> · {t("terminal.reader.stepFailed")}</small>}
-            </li>
-          ))}
-        </ol>
-      </details>
-    );
-  }
+  // A local model's tool calls are drawn in their turn's work block
+  // (`ReaderWorkBlock`), never one by one.
+  if (turn.kind === "step") return null;
   if (turn.kind === "thinking") {
     // A local model's reasoning (only a local-model tab's read carries it):
     // folded under one muted line in its place in the turn, a click opens it.
@@ -861,6 +865,12 @@ interface ReaderVoiceLoop {
   markRead: (keys: readonly string[]) => void;
 }
 
+/** How long a failed subagent stop's note stays under its Stop. */
+const SUBAGENT_STOP_NOTE_MS = 8000;
+/** After the session's stop, before the Subagents panel's keys: longer than
+ * tmux's `escape-time`, as `queuePull`'s gap between OpenCode's Escs. */
+const SUBAGENT_STOP_GAP_MS = 600;
+
 /** `entries` without the prompt Claude handed back on a stop, while it is
  * still the newest one and nothing answered it; the same array when that no
  * longer holds, which is what lets the mark go. */
@@ -874,6 +884,9 @@ function withoutTakenBack(entries: TranscriptEntry[], text: string | null): Tran
   if (at < 0 || entries[at].text.trim() !== text.trim()) return entries;
   return [...entries.slice(0, at), ...entries.slice(at + 1)];
 }
+
+/** The `/` menu's `/resume` row is the Resume menu's (`resumeFromComposer`). */
+const RESUME_ROW_FLAGS: readonly SlashRowFlag[] = [{ line: "/resume", untested: "terminal.reader.slashResume" }];
 
 function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, subagent, history, queued, focused, visible, docked, beside = false, resting, onBusy, steering, questionOpen, inputBlocked, suggestion, suggestionLocal = false, suggestionModel = "", onDraftEmpty, chipSlot, actionSlot, voiceLoop, onEscape, onStatus, onPulled, pullRef, takeBackRef }: {
   scope: string;
@@ -1015,11 +1028,16 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
   useEffect(() => setUsedSlash(readSlashCommands(cli)), [cli]);
   const [slashAt, setSlashAt] = useState<number | null>(null);
   const [slashClosed, setSlashClosed] = useState(false);
+  /** The tab's `/resume` is the Resume menu's (`shared/resumeCommand`): a
+   * Claude, Codex, OpenCode, Copilot, Antigravity, Muse or Cursor tab here. */
+  const resumeOffered = !assistantChat && chatsOffered(scope, tabRef.current ?? undefined);
+  const resumeRow = t("terminal.chats.slashRow");
   // Not over a recalled prompt: ↑/↓ there walk the history, not the menu.
-  const slashMenu = useMemo(
-    () => (slashClosed || historyAt.current !== null ? [] : slashSuggestions(draft, cli, usedSlash)),
-    [slashClosed, draft, cli, usedSlash],
-  );
+  const slashMenu = useMemo(() => {
+    if (slashClosed || historyAt.current !== null) return [];
+    const rows = slashSuggestions(draft, cli, usedSlash);
+    return resumeOffered ? withResumeRow(rows, draft, resumeRow) : rows;
+  }, [slashClosed, draft, cli, usedSlash, resumeOffered, resumeRow]);
   const editDraft = (next: string, typing = false) => {
     const before = dictation.settledDraft();
     draftRef.current = next;
@@ -1348,6 +1366,15 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
       return;
     }
     setWaitingOnQuestion(false);
+    // The CLI's resume command is the Resume menu's here: its own picker
+    // draws only on the terminal.
+    const resumeWords = !assistantChat && chatsOffered(scope, current)
+      ? resumeCommandOf(current.cmd, completedSlashCommand(text, cli, usedSlash) ?? text)
+      : null;
+    if (resumeWords !== null) {
+      await resumeFromComposer(current, resumeWords);
+      return;
+    }
     setSending(true);
     setSendError("");
     noteInputFrom(ptyId, "desktop");
@@ -1409,6 +1436,46 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
     const timer = setTimeout(() => void sendRef.current(), QUESTION_GONE_MS);
     return () => clearTimeout(timer);
   }, [holding, questionOpen]);
+
+  /** A `/resume` sent from the box (`shared/resumeCommand`): bare, the
+   * strip's Resume menu opens; with words, the one earlier chat they name is
+   * resumed as the menu resumes it, several open the menu filtered by them,
+   * none is said under the box. Nothing goes to the CLI. */
+  const resumeFromComposer = async (current: TabEntry, words: string) => {
+    const done = () => {
+      setDraft("");
+      undo.current.clear();
+      setSendError("");
+      historyAt.current = null;
+    };
+    const chats = useReaderChatsStore.getState();
+    if (!words) {
+      if (chats.openMenu(ptyId)) done();
+      else setSendError(t("terminal.chats.slashNoMenu"));
+      return;
+    }
+    setSending(true);
+    setSendError("");
+    try {
+      const target = await findResumeTarget(scope, current, cwd, words);
+      if (target.kind === "several") {
+        if (useReaderChatsStore.getState().openMenu(ptyId, words)) done();
+        else setSendError(t("terminal.chats.slashSeveral", { words }));
+      } else if (target.kind === "none") {
+        setSendError(t("terminal.chats.slashNoMatch", { words }));
+      } else if (target.chat.current) {
+        setSendError(t("terminal.chats.slashCurrent"));
+      } else if (useActivityStore.getState().busyByTab[ptyId]) {
+        setSendError(t("terminal.chats.resumeBusy"));
+      } else {
+        const result = await resumeAgentChat(scope, current, cwd, target.chat.id);
+        if (result === "resumed") done();
+        else setSendError(t(RESUME_ERROR[result]));
+      }
+    } finally {
+      setSending(false);
+    }
+  };
 
   /** `/clear` into the tab; false, with the reason said, when it did not go in. */
   const startNewConversation = async (current: TabEntry): Promise<boolean> => {
@@ -1652,7 +1719,7 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
       )}
     </FloatingBanners>
     <div className="terminal-reader-composer">
-      {slashMenu.length > 0 && <ReaderSlashMenu suggestions={slashMenu} at={slashAt} onPick={pickSlash} onForget={forgetSlash} />}
+      {slashMenu.length > 0 && <ReaderSlashMenu suggestions={slashMenu} at={slashAt} onPick={pickSlash} onForget={forgetSlash} flags={resumeOffered ? RESUME_ROW_FLAGS : undefined} />}
       {chipSlot ? createPortal(chips, chipSlot) : chips}
       {voice.strip}
       <div className={voice.button ? "terminal-reader-input with-mic" : "terminal-reader-input"}>
@@ -1755,7 +1822,7 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
  * newest one, and a remounted Reader must not offer it again. */
 const continuedOnToken = new Map<string, string>();
 
-export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly = false, visible, focused, paneFocused = false, sideChatOffered = false, shown = true, changesOpen = false, filesOpen = false, probeChanges = false, onChangesKnown, onShowChat, onShowFiles, onFilesKnown, onOpenUrl, navigationSlot, actionSlot }: {
+export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly = false, visible, focused, paneFocused = false, sideChatOffered = false, shown = true, changesOpen = false, filesOpen = false, probeChanges = false, onChangesKnown, onShowChat, onShowFiles, onShowChanges, onFilesKnown, onOpenUrl, navigationSlot, actionSlot }: {
   host: HTMLElement;
   /** The pane's PTY: its live screen is read, answers and Stop typed into it. */
   ptyId: string;
@@ -1793,6 +1860,9 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
    * bar): a click on a file in the chat then shows it there instead of in a
    * viewer tab. */
   onShowFiles?: () => void;
+  /** Select this pane's Diffs tab, given where the pane has one: a work
+   * block's edited file opens there (`TerminalReaderChanges`' `pick`). */
+  onShowChanges?: () => void;
   /** Whether the conversation on screen names any file, for the Files tab to
    * grey out when it has nothing to show. */
   onFilesKnown?: (has: boolean) => void;
@@ -1879,6 +1949,8 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   /** The earlier chat shown instead of the session's, if one is. */
   const browsed = useReaderChatsStore((state) => state.byPty[ptyId]);
   const chatId = browsed?.chat.id;
+  /** How many resumes took the tab onto another chat (`lib/agents/agentChats`). */
+  const resumedSeq = useReaderChatsStore((state) => state.resumedByPty[ptyId] ?? 0);
   const regionRef = useRef<HTMLDivElement>(null);
 
   const [screenLive, setLive] = useState<ReaderLive>(NO_LIVE);
@@ -2143,12 +2215,11 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
    * a lone Esc would not send it: Codex would drop it into a box the chat
    * does not show, OpenCode asks for a second press — as it does to stop a
    * turn at all (`finishStop`). */
-  const pressEscape = useCallback(() => {
+  const pressEscape = useCallback((): Promise<void> => {
     const driver = paneDriver();
-    if (stopWouldRewind(agentFamily(tab?.cmd ?? ""), driver.rows())) return;
+    if (stopWouldRewind(agentFamily(tab?.cmd ?? ""), driver.rows())) return Promise.resolve();
     if (tabFamily && tabFamily !== "claude" && queuedHintShown(driver.rows(), tabFamily)) {
-      void sendQueuedNow(driver, tabFamily);
-      return;
+      return sendQueuedNow(driver, tabFamily).then(() => {}, () => {});
     }
     // Claude, and OpenCode 2.4.2's full TUI, hand a prompt back, unsent, when
     // the stop lands before the turn answered: it comes back into the
@@ -2156,7 +2227,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     const family = takesBackStopped(tabFamily) ? tabFamily : null;
     const sent = family && workingRef.current ? stoppableRef.current() : [];
     const before = family && sent.length > 0 ? stopBoxWords(driver.rows(), family) : "";
-    void typeIntoPane([stopWith]).then(async () => {
+    return typeIntoPane([stopWith]).then(async () => {
       await finishStop(driver, tabFamily);
       if (!family || sent.length === 0) return;
       const back = await takeBackStopped(driver, sent.map((item) => item.text), before, undefined, family);
@@ -2507,7 +2578,8 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     if (el && pathLinkAt(event.relatedTarget) !== el) setPathHover(null);
   };
   // A new session (a restart, a `/clear` the hook followed) is a new chat,
-  // with subagents of its own — and so is an earlier chat opened, or left.
+  // with subagents of its own — and so is an earlier chat opened, or left,
+  // or resumed in the tab (`resumedByPty`).
   useEffect(() => {
     version.current = undefined;
     setTranscript(null);
@@ -2515,7 +2587,18 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     setSubagentListOpen(false);
     setLimit(READER_STEP);
     stuck.current = true;
-  }, [sessionId, chatId]);
+  }, [sessionId, chatId, resumedSeq]);
+  // A resume moves the record the read follows only once the CLI took it
+  // (Claude's hook after its typed `/resume`, a relaunch's spawn): read again
+  // a few times, as the watch is still on the old chat's file.
+  const seenResume = useRef(resumedSeq);
+  useEffect(() => {
+    // Not for a resume made before this Reader mounted: its first read is fresh.
+    if (resumedSeq === seenResume.current) return;
+    seenResume.current = resumedSeq;
+    const timers = RESUME_REREAD_MS.map((ms) => setTimeout(() => setReadTick((tick) => tick + 1), ms));
+    return () => timers.forEach(clearTimeout);
+  }, [resumedSeq]);
   // An earlier chat takes the keyboard for its bar (Esc goes back): the
   // composer is not there to hold it. Not over Diffs or Data: they hold it.
   useEffect(() => {
@@ -2555,7 +2638,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       cancelled = true;
       stop();
     };
-  }, [visible, scope, cwd, limit, sessionId, chatId, readTick, learnPaths, remoteHost]);
+  }, [visible, scope, cwd, limit, sessionId, chatId, resumedSeq, readTick, learnPaths, remoteHost]);
 
   // The open subagent's conversation, read as the session is: at once, then
   // on each change while shown — a subagent still at work keeps writing.
@@ -2730,6 +2813,18 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     }, target).catch(() => {});
   }, [shown, visible, ptyId]);
   const turns = useMemo(() => transcriptTurns(levelEntries), [levelEntries]);
+  /** A local-model turn's calls, reasoning and words between them, one card
+   * each (`workSteps`); the turns they cover are drawn inside it. */
+  const blocks = useMemo(() => workBlocks(turns), [turns]);
+  const blockAt = useMemo(() => blockIndex(blocks), [blocks]);
+  /** Bumped by the working chip: the live block opens on its running call. */
+  const [workJump, setWorkJump] = useState(0);
+  /** The file a work block's Diff asked Diffs to show. */
+  const [changesPick, setChangesPick] = useState<{ path: string; at: number } | null>(null);
+  const showChangesOf = onShowChanges ? (path: string) => {
+    setChangesPick({ path, at: Date.now() });
+    onShowChanges();
+  } : undefined;
   // Each prompt's sender, off the project's prompt history (which the phone's
   // sends, the composer's and adopted terminal prompts all reach). Not on a
   // subagent's conversation: its brief was the agent's, not a screen's.
@@ -3014,7 +3109,8 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   useEffect(() => {
     if (pending.length === 0 || !visible || !sendTarget) return;
     const now = Date.now();
-    const waitingSince = (item: SentPrompt) => Math.max(item.sentAt, workingSeenAt.current);
+    // An OpenCode command is let go on its own short clock (`pendingDueAt`).
+    const dueAt = (item: SentPrompt) => pendingDueAt(item, tabFamily, workingSeenAt.current);
     // A bare `/prefix` is recorded as the command the CLI's popup completed
     // it to (`/clea` → `/clear`).
     const recorded = (item: SentPrompt) => {
@@ -3026,18 +3122,19 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
           || recordedRun(entry, pending.map((other) => other.text.trim())).includes(pending.indexOf(item)))
         && (!entry.at || Date.parse(entry.at) >= item.sentAt - 5_000));
     };
-    const left = pending.filter((item) => now - waitingSince(item) < PENDING_MS && !recorded(item));
+    const left = pending.filter((item) => now < dueAt(item) && !recorded(item));
     if (left.length !== pending.length) {
       const gone = pending.filter((item) => !left.includes(item));
-      if (gone.some((item) => !recorded(item))) setUnrecordedAt(entries.length);
+      // An OpenCode command is never recorded: its going says nothing is missing.
+      if (gone.some((item) => !recorded(item) && !(tabFamily === "opencode" && item.text.startsWith("/")))) setUnrecordedAt(entries.length);
       forgetSentPrompts(sendTarget, gone.map((item) => item.id));
       return;
     }
     // Nothing new may come in to look again: let the first one go on time.
-    const due = Math.min(...left.map(waitingSince)) + PENDING_MS - now;
+    const due = Math.min(...left.map(dueAt)) - now;
     const timer = setTimeout(() => setPendingTick((tick) => tick + 1), due);
     return () => clearTimeout(timer);
-  }, [entries, pending, visible, sendTarget, pendingTick]);
+  }, [entries, pending, visible, sendTarget, pendingTick, tabFamily]);
   useEffect(() => {
     if (unrecordedAt !== null && entries.length > unrecordedAt) setUnrecordedAt(null);
   }, [entries.length, unrecordedAt]);
@@ -3225,6 +3322,51 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   /** A workflow run's agents are labelled by phase: the run open, or one of
    * its agents. */
   const dockPhases = !!openStep && (openStep.workflow === true || parentStep?.workflow === true);
+  /** OpenCode runs its subagents in the background, past the session's turn
+   * and out of its Esc's reach: each is stopped through the full TUI's own
+   * Subagents panel (`openCodeSubagents.ts`). These are the ones at work. */
+  const openCodeTab = tabFamily === "opencode";
+  const subagentsAtWork: OpenCodeSubagentTarget[] = openCodeTab && !browsed
+    ? entries.flatMap((entry) => entry.kind === "agent" && subagentAtWork(entry, sessionBusy)
+      ? [{ role: entry.role, task: entry.text, cut: entry.cut }]
+      : [])
+    : [];
+  /** A subagent stop under way, or one that failed (its note shown a while):
+   * `open` for the open subagent's Stop, `all` for every one at work. */
+  const [subagentStop, setSubagentStop] = useState<{ what: "open" | "all"; failed: boolean } | null>(null);
+  useEffect(() => {
+    if (!subagentStop?.failed) return;
+    const timer = window.setTimeout(() => setSubagentStop(null), SUBAGENT_STOP_NOTE_MS);
+    return () => window.clearTimeout(timer);
+  }, [subagentStop]);
+  const stopSubagents = useCallback((what: "open" | "all", targets: readonly OpenCodeSubagentTarget[], session: boolean) => {
+    setSubagentStop({ what, failed: false });
+    void (async () => {
+      // The session's own turn first: its second Esc must be in before the
+      // panel's keys, or tmux joins them into an Alt chord.
+      if (session) {
+        await pressEscape();
+        await new Promise((resolve) => window.setTimeout(resolve, SUBAGENT_STOP_GAP_MS));
+      }
+      const results = targets.length > 0 ? await stopOpenCodeSubagents(paneDriver(), targets) : [];
+      const failed = results.some((result) => result === "no_panel" || result === "not_stopped");
+      setSubagentStop(failed ? { what, failed: true } : null);
+    })().catch(() => setSubagentStop({ what, failed: true }));
+  }, [paneDriver, pressEscape]);
+  /** The open subagent as a stop names it: its own entry where the session
+   * lists it (its task may be cut there), else its step. */
+  const openSubagentTarget: OpenCodeSubagentTarget | null = openCodeTab && openStep ? (() => {
+    const entry = entries.find((item) => item.kind === "agent" && item.subagent === openStep.token);
+    return entry ? { role: entry.role, task: entry.text, cut: entry.cut } : { role: openStep.role, task: openStep.task };
+  })() : null;
+  const stopOpenSubagent = openSubagentTarget ? () => stopSubagents("open", [openSubagentTarget], false) : undefined;
+  const stopAllSubagents = subagentsAtWork.length > 0 ? () => stopSubagents("all", subagentsAtWork, false) : undefined;
+  /** The session's Stop: on OpenCode with subagents at work, those too. */
+  const sessionStop = subagentsAtWork.length > 0 ? () => stopSubagents("all", subagentsAtWork, true) : stop;
+  const subagentStopping = !!subagentStop && !subagentStop.failed;
+  const subagentStopNote = subagentStop?.failed ? (
+    <small className="terminal-reader-stop-failed" role="alert" title={t("terminal.reader.subagentStopFailed")}>{t("terminal.reader.subagentStopFailed")}</small>
+  ) : null;
   /** A pill or list row picked in the dock: a sibling of the open subagent is
    * stepped to (the way up still lands where the parent was scrolled), any
    * other one opened from the conversation on screen. */
@@ -3442,15 +3584,21 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       kind="working"
       line={subagentModel ? t("terminal.reader.workingModel", { model: subagentModel }) : t("terminal.reader.working")}
       facts={subagentFacts}
-      onStop={live.working ? stop : undefined}
+      onStop={stopOpenSubagent ?? (live.working ? stop : undefined)}
     />
-  ) : live.working && (
+  ) : live.working ? (
     <ReaderDockStatus
       kind="working"
       line={workingLine}
       facts={[live.working.elapsed, live.working.tokens && t("terminal.reader.workingTokens", { count: live.working.tokens })].filter(Boolean).join(" · ")}
       queued={queuedPrompts.length}
-      onStop={stop}
+      onStop={sessionStop}
+    />
+  ) : stopAllSubagents && (
+    <ReaderDockStatus
+      kind="working"
+      line={t("terminal.reader.subagentsAtWork", { count: subagentsAtWork.length })}
+      onStop={stopAllSubagents}
     />
   ));
 
@@ -3555,15 +3703,30 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
             {empty && <div className="terminal-reader-empty">{t("terminal.reader.empty")}</div>}
           </>}
           {turns.map((turn, index) => {
+            if (blockAt.inside.has(index)) return null;
             const moment = chatMoment(turn.stamp);
+            const block = blockAt.starts.get(index);
             return (
-              <Fragment key={turn.key}>
+              <Fragment key={block ? block.key : turn.key}>
                 {openers.has(index) && moment && (
                   <div className="terminal-reader-day" role="separator">
                     <span>{chatDayLabel(moment, now, dayLabels)}</span>
                   </div>
                 )}
-                {!runs.folded.has(index) && <Turn turn={turn} lead={runs.lead.get(index)} cutLabel={cutLabel} planLabel={planLabel} interruptedLabel={t("tabBar.statusInterrupted")} agentLabel={subagentLabel} use24h={use24h} onOpenAgent={openAgent}
+                {block ? (
+                  <WorkBlockCard
+                    block={block}
+                    live={!browsed && blockLive(block, turns, openStep ? subagentWorking : sessionBusy)}
+                    now={now.getTime()}
+                    renderText={workText}
+                    renderSubject={workSubject}
+                    onDiff={!openStep ? showChangesOf : undefined}
+                    keys
+                    onLeave={() => listRef.current?.closest(OPTION_BUTTONS_ROOT)?.querySelector<HTMLTextAreaElement>(".terminal-reader-composer textarea")?.focus()}
+                    jump={workJump}
+                    untested={<UntestedTag id="terminal.reader.workBlock" />}
+                  />
+                ) : !runs.folded.has(index) && <Turn turn={turn} lead={runs.lead.get(index)} cutLabel={cutLabel} planLabel={planLabel} interruptedLabel={t("tabBar.statusInterrupted")} agentLabel={subagentLabel} use24h={use24h} onOpenAgent={openAgent}
                   pickAsync={turn.asking && canAnswerAsync ? asyncAsk.pick : undefined}
                   asyncBusy={turn.asking && (!!asyncAsk.sending || !!answered || held)}
                   asyncSending={turn.asking && asyncAsk.sending === turn.key}
@@ -3706,27 +3869,53 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
             <span>{subagentModel ? t("terminal.reader.workingModel", { model: subagentModel }) : t("terminal.reader.working")}</span>
             {subagentFacts && <small>{subagentFacts} <UntestedTag id="terminal.reader.subagentWorkingFacts" /></small>}
             <UntestedTag id="terminal.reader.subagentWorking" />
-            {/* Esc stops the session's turn: nothing to stop while only a
-                background subagent works on. */}
-            {live.working && (
+            {/* OpenCode stops the one subagent through its Subagents panel.
+                Elsewhere Esc stops the session's turn: nothing to stop while
+                only a background subagent works on. */}
+            {stopOpenSubagent ? (
+              <button type="button" className="terminal-reader-stop" onClick={stopOpenSubagent} disabled={subagentStopping} title={t("terminal.reader.subagentStopHint")}>
+                {subagentStopping ? t("terminal.reader.subagentStopping") : t("terminal.reader.stop")}
+                <UntestedTag id="terminal.reader.openCodeSubagentStop" />
+              </button>
+            ) : live.working && (
               <button type="button" className="terminal-reader-stop" onClick={stop} title={t("terminal.reader.stopHint")}>
                 {t("terminal.reader.stop")}
               </button>
             )}
+            {subagentStopNote}
+          </div>
+        ) : !browsed && !live.working && stopAllSubagents ? (
+          <div className="terminal-reader-working terminal-reader-agent-dock-working" role="status">
+            <span className="terminal-reader-working-dots" aria-hidden="true"><i /><i /><i /></span>
+            <span>{t("terminal.reader.subagentsAtWork", { count: subagentsAtWork.length })}</span>
+            <button type="button" className="terminal-reader-stop" onClick={stopAllSubagents} disabled={subagentStopping} title={t("terminal.reader.stopAllSubagentsHint")}>
+              {subagentStopping ? t("terminal.reader.subagentStopping") : t("terminal.reader.stopAllSubagents")}
+            </button>
+            <UntestedTag id="terminal.reader.openCodeSubagentStop" />
+            {subagentStopNote}
           </div>
         ) : !browsed && live.working && (
           <div className="terminal-reader-working terminal-reader-agent-dock-working" role="status">
             <span className="terminal-reader-working-dots" aria-hidden="true"><i /><i /><i /></span>
             <span>{workingLine}</span>
             {workingStep && (
-              <small className="terminal-reader-working-step"><b>{workingStep.tool}</b> {stepText(workingStep)} <UntestedTag id="terminal.reader.steps" /></small>
+              <button type="button" className="terminal-reader-working-step" title={t("terminal.reader.work.jump")} onClick={() => setWorkJump((n) => n + 1)}>
+                <b>{workingStep.tool}</b> {stepText(workingStep)} <UntestedTag id="terminal.reader.workBlock" />
+              </button>
             )}
             {(live.working.elapsed || live.working.tokens) && (
               <small>{[live.working.elapsed, live.working.tokens && t("terminal.reader.workingTokens", { count: live.working.tokens })].filter(Boolean).join(" · ")}</small>
             )}
-            <button type="button" className="terminal-reader-stop" onClick={stop} title={t("terminal.reader.stopHint")}>
-              {t("terminal.reader.stop")}
+            <button
+              type="button"
+              className="terminal-reader-stop"
+              onClick={sessionStop}
+              disabled={subagentStopping}
+              title={t(subagentsAtWork.length > 0 ? "terminal.reader.stopWithSubagentsHint" : "terminal.reader.stopHint")}
+            >
+              {subagentStopping ? t("terminal.reader.subagentStopping") : t("terminal.reader.stop")}
             </button>
+            {subagentStopNote}
           </div>
         )}
         agents={dockAgents}
@@ -3756,6 +3945,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
           chat={chatId}
           chatTitle={browsed?.chat.title}
           steerId={ptyId}
+          pick={changesPick}
           onClose={() => onShowChat?.()}
         />
       )}

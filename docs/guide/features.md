@@ -37,7 +37,12 @@ without an sshfs/FUSE mount anywhere.
   header's machines indicator — see a live CPU/GPU usage bar per machine,
   connect/disconnect, arm silent auto-connect on launch, and drag a machine onto
   a project to attach it as a compute host. The Machines view merges project
-  hosts and global machines into one list sorted by state.
+  hosts and global machines into one list sorted by state; each row opens a
+  shell on its machine. When connecting a host you can choose the folder its
+  agent CLIs live under, to keep them out of a small-quota home.
+- **Servers on a host**: a server a remote tab prints (JupyterLab with its
+  token, TensorBoard, Vite, any `http://localhost:PORT`) gets a chip; **Open**
+  forwards the port to this computer and opens it in your browser.
 - **Point a project at a host**: enter an SSH address (`user@host[:port]`),
   connect, and browse the remote filesystem in-app to pick the project root —
   no mount involved: the file tree and file I/O go over SFTP, terminal and
@@ -51,7 +56,9 @@ without an sshfs/FUSE mount anywhere.
   shell, and Python tabs *on that host* over `ssh -tt`, with the file tree, Git,
   and in-app viewers all reading the remote tree over SFTP. Everything rides one
   pooled ControlMaster connection per machine, and VPN-gated hosts bring up an
-  OpenVPN tunnel first.
+  OpenVPN tunnel first (a per-config **Keep connected** switch stops OpenVPN
+  from ending an idle tunnel). Extending can also drop the local copy after a
+  preview, leaving the project remote-only.
 - **A local copy that stays in step, on purpose**: the project keeps a local
   mirror kept current by two transports that split the tree by Git. **Git
   lockstep** moves *tracked* files semantically — commits and refs via
@@ -61,7 +68,9 @@ without an sshfs/FUSE mount anywhere.
   you ask for them; a setup census offers to exclude the giant folders
   (`node_modules/`, `.venv/`, `data/`, `checkpoints/`) up front. Byte-sync moves
   four files at once, and an opt-in per-project switch lets auto-sync settle a
-  file both sides changed by its newer copy, backing up the loser first.
+  file both sides changed by its newer copy, backing up the loser first. The
+  resolver shows each side's modified time and which is newer, and **Hand to
+  an agent** gives an agent both copies plus a `CONFLICTS.md` to merge.
 - **Many machines per project**: beyond the primary host, add extra *worker*
   machines — their code is kept in sync from the project (one-way, tracked files
   only) and their experiment outputs are pulled back on demand. A worker on a
@@ -113,11 +122,33 @@ does not have to ship a phone app for the agent you are running.
 - Raw project ids, paths, commands, and tmux targets never cross the browser
   API — the sidecar core (`services::mobile_control`) is `AppHandle`-free and
   path-free by construction.
-- **Reader** presents a chat view of a session. For Claude and Codex it reads
+- **Chat** presents a session as a conversation. For the CLIs with a Chat
+  view (Claude, Codex, OpenCode, Copilot, Antigravity, Muse, Cursor) it reads
   stored prompts and answers, with explicit truncation limits; when that record
-  is unavailable it falls back to the terminal screen. Model selection,
-  scheduled prompts, closing tabs, and the `tabtivity-send` file outbox are also
-  available from the phone.
+  is unavailable it falls back to the terminal screen. A strip over the chat
+  lists the conversation's **Files**, **Links** and **Shell commands** (masked),
+  and every code block has a Copy button; hold a file card to Save, Share or
+  Delete it. `/resume` opens a sheet of the folder's earlier chats. Model and
+  effort selection, scheduled prompts, closing and archiving tabs, and the
+  `tabtivity-send` file outbox are also available from the phone.
+- **Start page**: a Waiting · Working · Done bar opens the Agents list, **Needs
+  you** gathers questions and alerts, and projects show as a list, a grid or by
+  box, with ☆ Favorites. A status line names the connection, a local model in
+  memory and the desktop's VPN, which the phone can bring up.
+- **Voice**: dictation edits the draft by voice ("Tabby scratch that",
+  "Tabby replace …"), "go Tabby" sends, and "Tabby navigate" moves between
+  projects and tabs. **Hands-free** in the chat menu sends after a pause, can
+  read the answer aloud and listens again.
+- **Offline files**: PDFs, pictures and texts opened on the phone are kept
+  sealed under the phone's PIN (up to 24 MB each, 500 MB in all), so they open
+  without a connection.
+- **Per phone**: Settings → Mobile decides per phone whether it may open shell
+  tabs and the root console (off for every phone until you tick it), and a
+  paired phone can be renamed. **Linked desktops** lets one phone switch
+  between several computers.
+- **iPad and keyboard**: a landscape iPad puts a tabs rail and a session
+  overview beside the chat; with a hardware keyboard, Shift+Space steers the
+  app like the desktop.
 - **Files from the agent to the phone**: a picture the agent wants you to see —
   a screenshot it took, a plot it rendered — it runs `tabtivity-send <file>`, and
   it lands on the screen you last typed into that tab from: the phone shows it,
@@ -134,9 +165,11 @@ does not have to ship a phone app for the agent you are running.
 - **Project files, read-only** (opt-in, off by default): a left→right swipe on
   the phone's project screen, or from the left third of a tab's Focus view,
   opens a drawer that walks the project's folders
-  and opens files in the same viewer. Folders and files travel as sealed
+  and opens files in the same viewer; a full-screen library searches them,
+  groups files by kind and downloads a folder as a zip. Folders and files travel as sealed
   tokens, never paths; `.git`, `.tabtivity`, `.env…` and symlinks are left out,
-  and nothing can be changed. The library's root carries the desktop's
+  and nothing can be changed — **Upload here** and **New folder…** each sit
+  behind a switch of their own. The library's root carries the desktop's
   **Project docs** group (template and pointer badges); with uploads on, a
   missing standard doc's ghost row can **Create** it from its template.
 - **PDF markup for the agent** *(new, live QA pending)*: open a PDF the agent
@@ -145,7 +178,8 @@ does not have to ship a phone app for the agent you are running.
   scroll). **Submit** hands the marks to the agent, which makes the changes,
   rebuilds and sends the PDF back, with **Undo** for the round. The agent can
   ask you about a mark right beside the page, and tick off the ones it has
-  handled. The desktop PDF viewer has the same **Mark up**.
+  handled. The desktop PDF viewer has the same **Mark up**. **Black out** on
+  the phone makes a redacted copy and leaves the original untouched.
 - The phone gets a touch terminal (readable-screen mode, touch scrolling, a
   composer, voice input), a to-do board, Alerts with Done actions, opt-in mail
   flag/reply actions, last-tab restore, an offline app shell, and a local lock.
@@ -192,7 +226,39 @@ remain; some Mobile UI has been live-tested.*
   Tabtivity was checked with, and **Check all for updates** / **Update all**
   in Manage CLIs look up each installed CLI's newest release and re-run its
   installer on request. A tab's right-click menu can **Mark as unread** an
-  agent tab you have read, to come back to it later.
+  agent tab you have read, to come back to it later. On a remote project the
+  `+` menu offers each CLI only on the hosts that have it and installs a
+  missing one in a visible terminal.
+- **Agent Chat**: an agent tab of a supported CLI shows its conversation as a
+  **Chat**, beside **Data** (the files, links and shell commands it names),
+  **Diffs** (what it changed) and **Terminal**. The message box stays docked
+  under every view, and a switch keeps the Chat in the side panel beside them.
+  Its status line shows and changes the model and reasoning effort and shows
+  the context left, the 5-hour and weekly limits and a "Cache cold" mark on an
+  idle conversation. Questions and permission requests are cards you answer
+  with a click; a queued prompt offers **Send now**; subagents at work show as
+  pills (message a Claude subagent, stop an OpenCode one); `+` in a Diffs
+  gutter adds a note for the agent; `/resume` reopens an earlier conversation
+  of the folder. Math is typeset, code blocks have Copy, and a web link shows
+  its exact address and asks before it opens.
+- **Voice in the Chat**: dictate into the message box, edit the draft by voice,
+  say "go Tabby" to send and "Tabby navigate" to move between projects and
+  tabs; **Hands-free** *(experimental)* sends after a pause. Settings → Voice
+  installs natural read-aloud voices and picks the languages dictation listens
+  for.
+- **Continue in a new session**: a local agent tab's right-click menu opens a
+  fresh tab, in the same CLI or another, that picks the work up from a
+  `HANDOFF.md` — optionally with the old agent's own summary while its prompt
+  cache is warm. A usage-limit notice offers the same, never switching on its
+  own.
+- **Tab archive and tab search**: right-click → **Archive** puts a tab away;
+  `+` → **Archived tabs…** or the side panel's Archive view reopens it (an agent
+  resumes its conversation, a viewer its file). `Ctrl+Shift+A` searches the
+  tabs of every project.
+- **Stop idle agent tabs**: under Settings → Power & performance, agent tabs
+  beyond a count, unused for a while, or while free memory is low lose their
+  process but keep their tab, and resume their conversation when shown or
+  when a scheduled prompt is due.
 - **Per-turn checkpoints** *(experimental, off by default, live QA pending)*:
   a local agent tab's folder is saved into a store of Tabtivity's own as each
   turn starts and ends (Claude and Codex, which report turns through hooks); the
@@ -203,7 +269,11 @@ remain; some Mobile UI has been live-tested.*
   project-scoped chart tab with a zoomable timeline of sent, queued, and
   scheduled prompts. Collect Markdown drafts on a strip or free-position board,
   tag/filter them, select several cards, and link related prompts or ordered
-  follow-ups. Prompt history records the answering model when available.
+  follow-ups. An inspector edits the selected card; a chain of follow-ups is a
+  **sequence** you can pause, skip or stop; a usage band shows each agent's
+  5-hour window so a card can land after a reset. The Chat's **Schedule**
+  button opens the same scheduling for its tab. Prompt history records the
+  answering model when available.
 - **Scheduled prompts and chains**: one-time, daily, or selected-weekday rules
   deliver to an idle agent while the desktop app is open. The chart allows one
   independent rule per tab; further prompts can follow through an **after**
@@ -211,7 +281,9 @@ remain; some Mobile UI has been live-tested.*
   five minutes. Claude/Codex hooks provide turn state when available; other
   agents use a best-effort output/idle fallback. Due schedules have a one-hour
   catch-up window and record missed deliveries. Delivery replaces any unsent
-  terminal composer draft, including in a focused tab.
+  terminal composer draft, including in a focused tab. When a CLI has hit its
+  usage limit, a new schedule defaults to just after the reset, and the Agents
+  view's **Continue** switch sends "continue" once the limit lifts.
 - **Tiling subwindows**: the center panel is a tiling layout — drag a tab onto
   another subwindow's left/right/top/bottom edge to split that direction into a
   new pane, or onto its center to move the tab in. Splits resize with draggable
@@ -222,20 +294,36 @@ remain; some Mobile UI has been live-tested.*
   Dock it back with the ⤓ button (re-docks into the main layout; session-only, so
   it re-docks on restart too). Closing the popped-out window instead closes its
   tabs for good — they are not docked back and do not restore on next launch.
-- **Tabby, the chat assistant** *(experimental, on by default)*: a chat overlay
+- **Tabby, the chat assistant** *(on by default; its own Settings page turns it
+  off)*: a chat in the side panel, opened from anywhere with `Ctrl+Shift+Y`,
   that can search and read the web and look things up in Tabtivity's help, with
   no access to your folders, projects, mail or calendar. See
   [docs/help/assistant.md](../help/assistant.md).
 - **Local models only** *(per project, live QA pending)*: a pill-menu switch
   that lets a project start agents on a local model alone, with no cloud agent
-  or sign-in. See [docs/help/local-models.md](../help/local-models.md).
-- **Root control terminal**: opens in `~/tabtivity/root/` with workspace-level
-  context files.
+  or sign-in; on Linux, **Cut network** also takes the local agent's network
+  away except a checked relay to the local Ollama. See
+  [docs/help/local-models.md](../help/local-models.md).
+- **Root console**: `Ctrl+Shift+R` or ✦ opens one console window whose view
+  strip holds Now, Projects and Tonight (what your agents are doing and did
+  while you were away), Mail, Calendar, To-do, Agents, Models, Machines, and
+  Root — tabs in `~/tabtivity/root/` with workspace-level context files.
 - **Project terminals**: each active project gets a PTY tab scoped to its
   directory, with best-effort project-local XDG sandbox paths.
 - **Ollama model management**: the Settings Ollama panel shows installed
   models, running CPU/GPU state, parameter and quantization details, plus
-  catalog install, update, unload, and delete controls.
+  catalog install, update, unload, and delete controls. The registry browser
+  can also list Hugging Face GGUF repos, and the panel sets the server's
+  context window, keep-alive and prompt-cache precision.
+- **Other local runtimes**: the Models view adds a tab per llama.cpp server,
+  LM Studio, Lemonade or other OpenAI-compatible server beside Ollama; **Open
+  with …** starts a coding agent on one of its models, and **Test speed**
+  measures a model's tokens per second (the `+` menu shows the tested rate).
+- **Suggestions from a local model**: with a model on the **Suggestions** role
+  chip, Codex, OpenCode and Copilot tabs (and Claude tabs without a suggestion
+  of their own) get a dimmed guess at the next prompt after each turn, and a
+  prompt being typed gets its continuation; Tab or → takes it, nothing sends
+  it.
 
 ### Agent CLIs, resume, and tools
 
@@ -297,10 +385,16 @@ through the `tabtivity-mcp` command, which a start-of-session hint announces. Th
 tab messaging lane lets the agent tabs of one local project leave each other
 short plain-text notes. They reach the recipient only as a tool result marked as
 written by another agent tab, never as your prompt, and the cockpit's Messages
-fold shows you every one *(implemented, live QA pending)*.
+fold shows you every one *(implemented, live QA pending)*. The cockpit lane
+shows what an agent reports about itself — activity, progress, handoff,
+blocker, milestones — in the Now view, and the print lane's requests wait for
+your **Approve & print** in the print preview. The pill menu's **Tabtivity
+tools…** dialog switches each lane off for one project.
 
 **Custom agents.** Any other agent CLI can be registered from "＋ Add agent…" in
-the tab menu and then appears in the Agents group like the built-ins.
+the tab menu and then appears in the Agents group like the built-ins. Manage
+CLIs also keeps custom OpenAI-compatible endpoints (base URL, key, monthly
+limit) that OpenCode tabs can run on.
 
 Local Ollama models are available from the tab `+` menu when Ollama is
 installed and reachable. Tabtivity can start the Ollama service, list installed
@@ -336,9 +430,16 @@ with availability and model capability checks.
   covered by the agent fence and access derived from the box's member roots.
 - **Export, import and archive**: **Export project…** writes one
   `.tabtivityproj` file (files, optional git history and open tabs) for another
-  computer; closed projects can be archived and restored, and a local project's
-  folder can be renamed from the pill's rename dialog. See
+  computer, and **Export Projects…** packs several into one file whose import
+  lets you tick which to bring in; closed projects can be archived and
+  restored, and projects archived more than 30 days ago are offered for
+  deletion in a popup that asks first. A local project's folder can be renamed
+  from the pill's rename dialog or moved elsewhere on disk with **Move
+  project…**; tabs and agent conversations come along. See
   [docs/help/project-transfer.md](../help/project-transfer.md).
+- **A tidy pill row**: right-click a pill → View → **Hide from All projects**
+  takes it off the row without closing it, and the logo menu lists what is
+  hidden. Hover a status dot under a pill for that agent tab's own card.
 - **Publish to GitHub / GitLab**: a local (or SSH-remote) git project can be
   published to a new GitHub or GitLab repository from the project pill menu.
   Choose the provider and public/private; Tabtivity runs `gh repo create …
@@ -403,7 +504,9 @@ on before this change keeps the ones it was showing, ticked.
   left their machine. Message HTML is sanitized and rendered in a script-less
   sandboxed frame, always in the order *decrypt → parse → sanitize → render*.
   An opt-in **local-model** assistant (Ollama) can summarize or draft — on
-  device, or not at all. PDF attachments preview inside the mail pane.
+  device, or not at all — and, per account, continue the sentence you are
+  typing in a reply (`Tab` takes it). PDF attachments preview inside the mail
+  pane.
 - **Calendar**: month, week/time-grid, and agenda views; drag to create; alarms
   and reminders; `.ics` import (with a review step) and export. **CalDAV
   accounts** sync against a real server — a sync merges by resource URL rather
@@ -425,7 +528,10 @@ on before this change keeps the ones it was showing, ticked.
   system is reported as a state rather than an error. Native viewers have a
   print preview with copy count and document-specific settings; PDFs support
   `Ctrl+P` (or right-click a page → Print from here), a page range edits the
-  page strip, and the preview follows its submitted job through the queue.
+  page strip, and the preview follows its submitted job through the queue; it
+  also prints two-sided, several pages per sheet, or as a booklet. A project
+  agent can ask to print one of its PDFs: the request opens in this preview
+  and prints only after **Approve & print**.
 - **Agent Skills library**: browse `SKILL.md` catalogs from git sources and
   one-click install a skill into a project's `.claude/skills/` or into the
   personal scope — the Tabtivity-wide agent layer (`<state_dir>/agent-global`),
@@ -468,13 +574,14 @@ app until they land.
 | **YAML / JSON** | `.yaml` `.yml` `.json` | ✅ Shipping | Editable structure tree with a Tree/Source toggle: retype a value, rename a key, add a key or list item (with a type picker), reorder, delete. Both of YAML's syntaxes are first-class — block (`key:`) and flow (`{a: 1}`, which is exactly JSON, on one line or spread over many) — and each keeps the style it is written in. The tree edits the file's own text, so comments, quoting and layout survive an edit; it withholds the affordance rather than botch a construct it can't rewrite (anchors, merge keys). Source is the full code editor. |
 | **BibTeX bibliography** | `.bib` `.bibtex` | ✅ Shipping (untested) | Card list with a Cards/Source toggle: one card per entry, its `field = {value}` pairs as editable rows. Retype a value, rename a field or the citation key, change the entry type, add or delete a field, delete an entry, add a new entry, copy a citation key. A filter box searches every key, type and field value (a real bibliography is thousands of records), and cards fold individually — both survive reopening the tab. Like the YAML tree it edits the file's own text, so field order, brace-protected `{DNA}` capitalization, `"…"` quoting, alignment and `%` comments survive an edit; a value it can't rewrite safely (a `@string` macro, a `#` concatenation) is shown read-only rather than mangled, and text outside every entry is reported rather than hidden. Duplicate citation keys are flagged. Source is the full code editor. |
 | **LaTeX** | `.tex` | ✅ Shipping | Opens as a **single workspace tab per document**: a left sidebar of the main file's `\input` children and graphics switches the center in-tab, and the compiled PDF opens as its own tab tied to the source. Code editor + compile (when a TeX engine is on `PATH`, shell-escape stripped); `\ref`/`\cite` completion from `\label` keys and `.bib` entries; parsed compile errors jump to the line; bidirectional SyncTeX sync across tiled or detached panes. `Ctrl+Click` anywhere on an `\input{…}`-style command opens that file (no compile needed); elsewhere it jumps to that spot in the PDF, once one has been compiled. Compile always rebuilds (latexmk `-g`), even when latexmk sees nothing changed. Typeset fragment hover previews and Beamer overlay controls have project-wide toggles; build with `Ctrl+Shift+B`. |
-| **PDF** | `.pdf` | ✅ Shipping | Rendered with a themed zoom toolbar. Blacking text out (untested) is a real redaction, not a black rectangle: drag over anything — or search and black out every hit in one click — and saving *rasterises* the pages you marked, so the covered text is gone from the file rather than hidden under a shape that any copy, extract or annotation delete would lift. Only marked pages are flattened; the rest keep their text. Marks are undoable, follow the page if you reorder it, and touch the file only when you confirm the save. |
+| **PDF** | `.pdf` | ✅ Shipping | Rendered with a themed zoom toolbar. Blacking text out (untested) is a real redaction, not a black rectangle: drag over anything — or search and black out every hit in one click — and saving *rasterises* the pages you marked, so the covered text is gone from the file rather than hidden under a shape that any copy, extract or annotation delete would lift. Only marked pages are flattened; the rest keep their text. Marks are undoable, follow the page if you reorder it, and touch the file only when you confirm the save. A PDF with form fields can be filled in (untested): text fields, check boxes, radio buttons and lists, Tab walking every field. |
 | **Presentation deck** | `.eldeck.json` | ✅ Shipping (experimental, untested) | Native slide authoring over a PDF or LaTeX base: layered objects, build steps, speaker notes, and PDF export. Present in-tab or across two displays. Behind `deck_presenter`. |
 | **Images** | `.png` `.jpg` `.bmp` `.webp` … | ✅ Shipping | Zoom-to-cursor / pan; draggable out as an OS drop source. An **Annotate** overlay adds freehand pen, rectangle, arrow, and text markup with colour/width controls, undo, and clear, then flattens it into a saved copy (`…-annotated.png`, or overwrite for a `.png`). |
 | **Animated GIF** | `.gif` | ✅ Shipping | Frame-level transport on top of the image viewer's zoom/pan: play/pause, frame stepping, scrubber, playback speed, loop toggle, frame/delay readout. Decoded in-app (pure LZW decoder), so it works over SFTP too; a GIF the decoder can't handle degrades to the native animated `<img>`. |
 | **Table / CSV** | `.csv` `.tsv` | ✅ Shipping | Editable cells and headers, row insertion/deletion, undo/redo, save/autosave, delimiter detection/override, filtering, sorting, and resizable columns. Edits preserve untouched source text, quoting, and line endings; only visible rows are rendered. |
 | **Jupyter notebook** | `.ipynb` | ✅ Shipping | Read-only render of cells top-to-bottom — markdown cells, Python-highlighted code cells, and their classified outputs. |
-| **Diff / patch** | `.diff` `.patch` | ✅ Shipping | Color-coded add/del rendering that reads in light and dark themes. |
+| **Diff / patch** | `.diff` `.patch` | ✅ Shipping | Unified or side-by-side Split view (remembered), word-level change marks, ↑/↓ (or N/P, F7) to walk the changes, and a file index for a patch of several files; the agent Chat's Diffs view uses the same viewer. |
+| **TensorBoard runs** | `events.out.tfevents.*`, or a folder via **Open as training runs** | ✅ Shipping (untested) | One chart per scalar tag, grouped by prefix with a filter, smoothing, step/relative/wall-time axis and log scale; follows a run while it writes. |
 | **OpenDocument Text** | `.odt` | ✅ Shipping | Read-only: unzips the archive and renders `content.xml` to a safe HTML subset (headings, lists, tables, images). |
 | **Spreadsheet** | `.xlsx` `.xls` `.xlsm` | ✅ Shipping | Read-only backend reader (calamine) into the sortable/filterable table grid, with a sheet picker. |
 | **SQLite** | `.db` `.sqlite` `.sqlite3` | ✅ Shipping | Read-only table browser: table list + paged row grid. |
@@ -497,21 +604,29 @@ restarting Tabtivity) restores your position instead of jumping to the top.
   markers (modified, untracked, staged, committed-but-unpushed, ignored). A
   **Git** view shows the current branch, clickable branch pills for checkout,
   and a commit list whose entries open an editable commit-message window (amend
-  HEAD, agent-generated messages, or checkout). A **Search** view runs a
-  project-wide literal content search and lists matching lines that jump straight
-  into the in-app viewer. The panel can be pinned open instead of hover-revealed;
-  additional views list tracked external windows.
+  HEAD, agent-generated messages, or checkout); the Git bar stages single
+  files and publishes or tracks a branch. The tree's search box finds files by
+  name or searches their contents, and every hit jumps straight into the in-app
+  viewer. A **Project docs** group gathers `AGENTS.md`, `README.md` and the
+  other standard files (a missing one's row creates it from its template, and
+  **Agent memory** previews what Claude Code and Codex keep). The panel can be
+  pinned open instead of hover-revealed; further views list agents, sessions,
+  archived tabs, tracked external windows and more, and the wide file list's
+  columns resize by dragging their headers. Ctrl+click on a path in a terminal
+  reveals it in the tree, and a file dragged out of the window goes into
+  another app.
 - **Downloads and project captures**: browse configured download source folders
   in the file panel and move/copy files into a project. Screenshots and saved
   mail attachments use Tabtivity-prefixed, ignored project folders; Tabtivity does
   not rewrite another browser's preferences or download directory.
 - **Local autocomplete (opt-in, private)**: in the editable text/LaTeX/markdown
-  viewers, `Ctrl+Space` requests a single completion from a **local Ollama**
-  model (`Tab` accepts, `Esc` dismisses). It is OFF by default; each editor tab
-  has its own **Autocomplete** toggle + length-mode (Sentence/Block/Scope) in the
-  header that overrides the per-type default, so you can enable it just for the
-  tab you're in. Nothing is sent anywhere unless you enable it, and if Ollama
-  isn't running it fails silently — no remote calls, ever.
+  viewers, a **local Ollama** model completes after a pause (**Auto**, with an
+  adjustable delay) or on `Ctrl+Space` (**On request**); `Tab` accepts,
+  `Ctrl+→` takes one word, `Esc` dismisses. It is OFF by default; each editor
+  tab has its own **Autocomplete** toggle + length-mode (Sentence/Block/Scope)
+  in the header that overrides the per-type default, and the bar can load a
+  local model when none is in memory. With the local provider nothing is sent
+  anywhere; the experimental **Copilot** provider is the one remote choice.
 - **Dictionary spell check**: a model-free Hunspell provider checks prose in
   the native editors, with downloadable language dictionaries and a personal
   dictionary; code, TeX commands, and other non-prose regions are skipped.
@@ -526,11 +641,21 @@ restarting Tabtivity) restores your position instead of jumping to the top.
 - **Hover-revealed panels**: the file side panel appears on
   pointer hover and disappears when the pointer leaves, keeping the center
   terminal unobstructed; the side panel can also be pinned permanently open.
+  In fullscreen the top bar hides until the pointer reaches the top edge, or
+  stays pinned.
+- **Lantern interface**: Settings → General → Interface switches between
+  Classic and **Lantern**, which restyles the same window: lamps show each
+  agent tab's state, the **Quay** row under the header gathers what waits on
+  you, the **Tide** strip along the bottom shows the past and next hours,
+  holding a lamp opens a **bloom** (answer, open, stop, continue elsewhere),
+  and `Ctrl+K` opens as the **Beam** (`>` actions only, `?` asks Tabby).
+  **Calm motion** stills its animations.
 - **Appearance and responsiveness**: a Theme Customizer with saved presets,
   Tabtivity navigation and shortcut help, Fast mode, and Energy Saver. Hidden
   viewers suspend background work and hidden terminals buffer output until
   shown. Settings groups less frequently changed controls under Advanced
-  options.
+  options and reopens on the page you left; each popped-out window can have
+  its own zoom.
 - **Network indicator**: probes connectivity and shows online/offline plus wired
   or wireless state.
 - **Keyboard shortcuts**: `F11` toggles fullscreen; `F9` toggles panels while

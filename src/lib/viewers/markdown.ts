@@ -636,6 +636,23 @@ function renderBlocks(
       continue;
     }
 
+    // Display math over several lines: a line opening with `$$` that does not
+    // close on it, up to the line that ends with `$$`. An opener with no closer
+    // stays a paragraph (an answer still streaming, or prose about dollars).
+    const mathOpen = /^\s*\$\$(.*)$/.exec(line);
+    if (mathOpen && !/\$\$\s*$/.test(mathOpen[1])) {
+      let end = i + 1;
+      while (end < lines.length && !/\$\$\s*$/.test(lines[end]) && !/^\s*$/.test(lines[end])) end++;
+      if (end < lines.length && /\$\$\s*$/.test(lines[end])) {
+        flushParagraph();
+        const body = [mathOpen[1], ...lines.slice(i + 1, end), lines[end].replace(/\$\$\s*$/, "")];
+        const tex = body.join("\n").trim();
+        if (tex) out.push(`<p><span class="md-math" data-display="true">${escapeHtml(tex)}</span></p>`);
+        i = end + 1;
+        continue;
+      }
+    }
+
     // Blank line: ends paragraph.
     if (/^\s*$/.test(line)) {
       flushParagraph();

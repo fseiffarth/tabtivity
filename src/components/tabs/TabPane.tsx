@@ -132,6 +132,8 @@ export interface TabPaneProps {
   /** A terminal pane shows its Reader always, with no toggle (the Tabby
    *  overlay's chats; see `TerminalView.readerAlways`). */
   readerAlways?: boolean;
+  /** With `readerAlways`, the CLI's own screen instead (`TerminalView.readerHidden`). */
+  readerHidden?: boolean;
 }
 
 function TabPaneImpl({
@@ -150,6 +152,7 @@ function TabPaneImpl({
   tmuxSession,
   hostPinned = false,
   readerAlways = false,
+  readerHidden = false,
 }: TabPaneProps) {
   // Identical in both windows: null for the root scope, else the scope id.
   const projectId = projectIdOfScope(scope);
@@ -300,6 +303,7 @@ function TabPaneImpl({
           focused={focused}
           attachOnly={attachOnly}
           readerAlways={readerAlways}
+          readerHidden={readerHidden}
         />
       );
       return (

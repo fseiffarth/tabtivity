@@ -64,6 +64,7 @@ import { ArchiveDueDialog } from "../projects/ArchiveDueDialog";
 import { CalDavSyncHost } from "../calendar/CalDavSyncHost";
 import { PrinterNetworkDefaultsHost } from "../printing/PrinterNetworkDefaultsHost";
 import { PrintRequestsHost } from "../printing/PrintRequests";
+import { AppUpdateCard } from "./AppUpdateCard";
 import { AgentContinueHost } from "./AgentContinueHost";
 import { AgentCronHost } from "./AgentCronHost";
 import { AgentScheduleHost } from "./AgentScheduleHost";
@@ -1541,6 +1542,8 @@ export function AppShell() {
       {/* Agent print requests (`services::print_mcp`): a popup wherever the
           user is, since nothing prints until they approve it. */}
       <PrintRequestsHost />
+      {/* "A new version is out" (the daily release check's stored answer). */}
+      <AppUpdateCard />
       {/* The agent warm-up cron (Manage CLIs → Scheduled warm-up). Renders
           nothing and starts no timer until an agent is scheduled — at the shell
           for `CalDavSyncHost`'s reason turned around: the panel that configures

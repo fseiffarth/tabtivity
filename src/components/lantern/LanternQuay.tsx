@@ -35,6 +35,7 @@ import { UntestedTag } from "../common/UntestedTag";
 import { openAlertTarget } from "../header/AlertsMenu";
 import { TabContinueButton } from "../tabs/TabLocalityBadges";
 import { LanternLamp } from "./LanternLamp";
+import { TabLampGlyph } from "./TabLampGlyph";
 import { useLanternBloom } from "./LanternBloom";
 import { lanternCliOfTab, useLampLabel } from "./tabLantern";
 import { useDocumentVisible } from "./useDocumentVisible";
@@ -242,6 +243,7 @@ function CardLampLit({ row, label }: { row: RosterRow; label: ReturnType<typeof 
         look={look}
         size={20}
         as="button"
+        glyph={<TabLampGlyph kind={row.tab.kind} />}
         className="ln-quay-lamp"
         label={text}
         data-ln-quay-pty={row.ptyId}

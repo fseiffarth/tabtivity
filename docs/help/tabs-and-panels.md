@@ -42,10 +42,20 @@ Settings → Agents → Manage CLIs (see `agent-clis`).
   pane can have one too; docking keeps the panes' names, not the window's.
 - Right-click a tab for Rename, Duplicate, Close, Close others, and its task.
   Shift+right-click renames inline; double-click also renames.
-- A new agent tab (Claude, Codex, …) opens under its CLI's name and takes the
-  name of its first prompt once you send one — shortened to about 40
-  characters; after `/clear` the next prompt names it again. A tab you renamed
-  yourself keeps your name. Turn it off in Settings → Agents.
+- A new agent tab (Claude, Codex, a local-model tab, …) opens under its CLI's
+  name. Once you send its first prompt, the tab bar shows that prompt's task
+  name instead — shortened to about 40 characters — while the tab's hover card
+  still names the CLI and lists the task under **task**; the phone names the
+  tab the same way. After `/clear` the next prompt names it again, and an agent
+  may shorten the name once itself (see `agent-clis`, "Rename your agent tab").
+  A tab you renamed yourself keeps your name. Turn it off with **Name agent
+  tabs after their first prompt** in Settings → Agents → Manage CLIs.
+- A thin bar along the lower edge of an agent tab shows how recently you used
+  it: full while it was used within the hour, shorter the longer it sits. The
+  hover card says the same in words (**last used**).
+- Closing a file tab with unsaved edits (autosave off) asks whether to **Save**,
+  discard or cancel; closing several tabs asks one at a time and stops at a
+  Cancel.
 - Group tabs: right-click a tab → New tab group… (or Add to group “…”). A
   group folds into one chip in the bar; hover the chip to list its tabs and
   click one to open it. Right-click the chip to rename, ungroup or close the
@@ -107,10 +117,18 @@ under the cards lists the project's archive.
   panel docks beside your work. Auto-hide (right-click the bar, or Settings)
   brings back the reveal-on-hover overlay. It can be resized (drag it narrow to
   close it, double-click the edge to reset) and moved to the left edge.
-- Views in its header: **Files** (tree with git markers and a context menu),
-  **Git** (branches, commits, Git sync), **Search** (file names and contents),
-  **Apps** (tracked external windows), and for remote projects the **±** sync
-  view, **Sessions** and **Jobs**.
+- Views in its header and on the edge rail (the same glyphs in both): **Files**
+  (tree with git markers and a context menu; its 🔍 searches file names and
+  contents; in a wide panel the tree shows Git, Modified, Size and Share-of-folder
+  columns, and you drag a column header's edge to resize it, double-click to
+  reset), **Git** (branches, commits, Git sync; sections fold and the history
+  loads 20 commits at a time), **Apps** (tracked external windows),
+  **Agents** (see `scheduled-prompts`), **CLIs** (each signed-in agent CLI with
+  its plan, usage windows and open tabs), **Archive**, **Remarks** and **To-do**
+  (when those features are on) and **Tabby** (when it is on). A remote project
+  adds **Diverged** (the ± sync view), **Sessions** and, with SLURM, **Jobs**.
+  Ctrl+click a path link in a terminal to show the file in the Files tree; the
+  Sessions view highlights the active tab's session.
 - Double-click a file to open it in Tabtivity's built-in viewers: PDF, LaTeX,
   Markdown, notebooks, YAML/JSON, tables/CSV, SQLite, images, audio/video,
   code and more. Right-click → **Set default app…** sends a type to an

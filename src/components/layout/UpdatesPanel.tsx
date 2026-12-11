@@ -15,14 +15,17 @@ import type {
   UpdateProgress,
 } from "../../types/update";
 import { openExternalUrl } from "../../lib/externalLinks";
+import { useAppReleaseStore } from "../../stores/appRelease";
 
 /**
  * Settings → Updates: is there a newer Tabtivity on the project's GitHub releases
  * page, and install it.
  *
- * The panel checks on mount, which is the one place an automatic request is
- * honest — the user navigated to a screen whose entire subject is that
- * question. Nothing else here polls, and Tabtivity never checks in the background.
+ * The panel checks on mount — the user navigated to a screen whose entire
+ * subject is that question — and stores the answer for the window's update
+ * card (`AppUpdateCard`). The only other lookup is the backend's daily release
+ * check (behind Manage CLIs' daily switch), which reads the version alone;
+ * nothing is ever downloaded or installed without a click here.
  *
  * The three-step shape (check → download → install) is deliberate rather than
  * one button: the middle step can take minutes on a 150 MB artifact, and the
@@ -75,6 +78,8 @@ export function UpdatesPanel({
     try {
       const result = await invoke<UpdateCheck>("check_app_update");
       if (alive.current) setCheck(result);
+      // The backend stored this answer; the window's update card follows it.
+      void useAppReleaseStore.getState().load();
     } catch (e) {
       if (alive.current) setError(String(e));
     } finally {

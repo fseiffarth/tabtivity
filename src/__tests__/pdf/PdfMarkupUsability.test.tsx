@@ -224,7 +224,7 @@ function stubEdit(over: Partial<MarkupEdit> = {}, base: Layer = EMPTY_LAYER): Ma
     layer: base, base, showSent: true, tool: "select", color: "red", pen: DEFAULT_PEN_PREFS, busy: false, note: null,
     add: vi.fn(() => true), scratch: vi.fn(), commit: vi.fn(), erased: vi.fn(), openNote: vi.fn(), editNote: vi.fn(),
     editNoteColor: vi.fn(), sizeNote: vi.fn(), saveNote: vi.fn(), cancelNote: vi.fn(), editSelected: vi.fn(() => false),
-    holding: vi.fn(), pageSize: vi.fn(), addAll: vi.fn(() => true), text: () => undefined, wantText: vi.fn(), selection: null,
+    holding: vi.fn(), pageSize: vi.fn(), addAll: vi.fn(() => true), text: () => undefined, wantText: vi.fn(), selection: null, spot: null,
     select: vi.fn(), clearSelection: vi.fn(), commitSelection: vi.fn(), restyleSelection: vi.fn(), deleteSelection: vi.fn(),
     copySelection: vi.fn(), canComment: false, openComment: vi.fn(), comment: null, editComment: vi.fn(), saveComment: vi.fn(),
     cancelComment: vi.fn(), ...over,
@@ -618,6 +618,21 @@ describe("the strip", () => {
     await waitFor(() => expect(markup.edit.selection).toEqual({ n: 1, indices: [1] }));
     expect(markup.tool).toBe("select");
     expect(markup.reveal?.page).toBe(1);
+    // …and highlights it on its page.
+    expect(markup.edit.spot).toMatchObject({ page: 1, sent: false });
+    expect(markup.edit.spot?.mark).toBe(markup.edit.base.pages[1].marks[1]);
+    // A sent row is never selected, but its mark is highlighted and the row marked.
+    const sentSection = within(list).getByRole("region", { name: "Sent · round 1" });
+    const sentRow = within(sentSection).getByRole("button", { name: /^Plain pen/, pressed: false });
+    fireEvent.click(sentRow);
+    await waitFor(() => expect(markup.edit.spot).toMatchObject({ page: 2, sent: true }));
+    expect(markup.edit.spot?.mark).toBe(markup.edit.base.sent?.pages[2].marks[0]);
+    expect(markup.reveal?.page).toBe(2);
+    await waitFor(() => expect(sentRow.getAttribute("aria-pressed")).toBe("true"));
+    // Picking the unsent mark again moves the highlight back to it.
+    fireEvent.click(within(list).getByText("teh"));
+    await waitFor(() => expect(markup.edit.spot).toMatchObject({ page: 1, sent: false }));
+    expect(sentRow.getAttribute("aria-pressed")).toBe("false");
     // × removes it — one undo step.
     fireEvent.click(within(list).getByRole("button", { name: /Remove this mark: Text note/ }));
     await waitFor(() => expect(markup.edit.base.pages[1].marks).toHaveLength(1));
