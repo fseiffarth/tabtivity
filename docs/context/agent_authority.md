@@ -452,6 +452,24 @@ nothing, so the same primitives as the agent fence now wrap the run:
   which launch it fenced. The rule: nothing outside a fence executes a file
   from the install root except the registry CLI itself, and the Host session
   runs that unfenced by design.
+- **The install root is data in every fence** (gap 164, 2026-12-11). Every
+  fence binds the hops of the program it runs (`command_bind_paths`), and a
+  file in the root once chose them: a `pyvenv.cfg` `home = ~/.ssh/bin` or a
+  link to `~/secret/x` made the probe fence, that CLI's agent fences and
+  Tabby's show the folder read-only to the installer's code, network on. Now,
+  once the walk reaches a file in an install root (`install_data_roots`: the
+  agents' and the local runtimes'), a link, a `#!` path or a `pyvenv.cfg` line
+  leads out of it only to a folder outside the home or into a toolchain home
+  of `INSTALL_ROOT_TOOLCHAINS` (uv's Pythons, nvm/fnm/Volta/pnpm/mise/asdf
+  Node versions, bun, cargo and rustup, pyenv, conda), checked as spelled and
+  as resolved so a folder link in the root does not pass; anything else ends
+  the walk unbound. A bare `#!/usr/bin/env node` is looked up on the PATH
+  afresh: the user's PATH picks it, not the root. One walk serves the probe
+  (`install_fence::toolchain_read_only`), the installer and the agent fence on
+  both OSes (`agent_cli_bind_paths`, Tabby included; it adds no hops inside the
+  agents' root, which is mounted whole). A CLI the user installed on the host
+  is followed as before. A launcher in the root that needs a toolchain off the
+  list fails to start in the fence: add it to the list, not a setting.
 
 What stays open: a fenced installer can still replace another CLI's launcher in
 the root, which then runs fenced (accepted); the vendor's installer script, the

@@ -1041,26 +1041,26 @@ fn command_bind_paths_follow_installer_symlinks_under_home() {
     // Nothing visible yet: both home-side hops are restored, the usr hop is
     // already covered by the read-only host root and stays out.
     assert_eq!(
-        command_bind_paths("claude", &dirs, &home, &[]),
+        command_bind_paths("claude", &dirs, &home, &[], &[]),
         vec![bin_s.clone(), versions_s.clone()]
     );
     // The default allowlist already covers ~/.local/bin; only the target is added.
     assert_eq!(
-        command_bind_paths("claude", &dirs, &home, std::slice::from_ref(&bin_s)),
+        command_bind_paths("claude", &dirs, &home, std::slice::from_ref(&bin_s), &[]),
         vec![versions_s.clone()]
     );
     // An ancestor in the allowlist covers the whole chain.
     let share = home.join(".local/share").to_string_lossy().into_owned();
     assert_eq!(
-        command_bind_paths("claude", &dirs, &home, &[bin_s.clone(), share]),
+        command_bind_paths("claude", &dirs, &home, &[bin_s.clone(), share], &[]),
         Vec::<String>::new()
     );
     // Explicit path and an unknown command.
     assert_eq!(
-        command_bind_paths(&bin.join("claude").to_string_lossy(), &[], &home, &[]),
+        command_bind_paths(&bin.join("claude").to_string_lossy(), &[], &home, &[], &[]),
         vec![bin_s, versions_s]
     );
-    assert!(command_bind_paths("no-such-agent", &dirs, &home, &[]).is_empty());
+    assert!(command_bind_paths("no-such-agent", &dirs, &home, &[], &[]).is_empty());
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
@@ -1096,7 +1096,7 @@ fn command_bind_paths_bring_a_uv_tool_venv_and_its_python() {
 
     let s = |p: &Path| p.to_string_lossy().into_owned();
     assert_eq!(
-        command_bind_paths("vibe", std::slice::from_ref(&bin), &home, std::slice::from_ref(&s(&bin))),
+        command_bind_paths("vibe", std::slice::from_ref(&bin), &home, std::slice::from_ref(&s(&bin)), &[]),
         vec![s(&venv), s(&python)]
     );
     // `#!/usr/bin/env node` resolves the interpreter on PATH.
@@ -1108,7 +1108,7 @@ fn command_bind_paths_bring_a_uv_tool_venv_and_its_python() {
     std::fs::write(pkg.join("cli.js"), "#!/usr/bin/env -S node --no-warnings\n").unwrap();
     std::os::unix::fs::symlink(pkg.join("cli.js"), bin.join("cli")).unwrap();
     assert_eq!(
-        command_bind_paths("cli", &[bin.clone(), node_bin.clone()], &home, &[s(&bin)]),
+        command_bind_paths("cli", &[bin.clone(), node_bin.clone()], &home, &[s(&bin)], &[]),
         vec![s(&pkg), s(&node_bin)]
     );
 }
@@ -1131,7 +1131,7 @@ fn a_host_installed_cli_is_read_only_in_the_fence() {
     std::fs::write(versions.join("2.1.270"), "#!/bin/sh\n").unwrap();
     std::os::unix::fs::symlink(versions.join("2.1.270"), bin.join("claude")).unwrap();
     let dirs = vec![bin.clone()];
-    let hops = command_bind_paths("claude", &dirs, &home, &[]);
+    let hops = command_bind_paths("claude", &dirs, &home, &[], &[]);
     assert!(hops.iter().any(|h| Path::new(h) == bin));
     assert!(hops.iter().any(|h| Path::new(h) == versions));
     let args = bwrap_args("/home/u", None, "/p", "claude", &[], &[], &hops, &[]);
@@ -1146,6 +1146,179 @@ fn a_host_installed_cli_is_read_only_in_the_fence() {
         }
     }
     assert_eq!(n, 2, "{args:?}");
+}
+
+/// A fake home with the state dir inside it, as the app lays it out, the
+/// agents' install root in that, and what a hostile installer could plant in
+/// the root (gap 164) beside what real launchers in it point at.
+#[cfg(unix)]
+struct PlantedRoot {
+    _tmp: tempfile::TempDir,
+    home: PathBuf,
+    state: PathBuf,
+    root: PathBuf,
+    /// The launchers' folder in the root, the PATH a fence searches.
+    bin: PathBuf,
+    /// Folders no install root may pick.
+    private: Vec<PathBuf>,
+    /// An nvm Node and a uv Python: toolchains a launcher may name.
+    node_bin: PathBuf,
+    uv_python: PathBuf,
+}
+
+#[cfg(unix)]
+fn planted_root() -> PlantedRoot {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let state = home.join(".local").join("share").join("app-state");
+    let root = crate::services::agent_install::install_root_in(&state);
+    let bin = root.join("npm").join("bin");
+    let ssh = home.join(".ssh");
+    let secret = home.join("secret");
+    let node_bin = home.join(".nvm").join("versions").join("node").join("v22").join("bin");
+    let uv_python = home.join(".local").join("share").join("uv").join("python").join("cpython-3.12");
+    for dir in [&bin, &ssh.join("bin"), &secret, &node_bin, &uv_python.join("bin")] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(ssh.join("id_ed25519"), "key").unwrap();
+    std::fs::write(ssh.join("bin").join("python3"), b"\x7fELF").unwrap();
+    std::fs::write(secret.join("x"), "#!/bin/sh\n").unwrap();
+    std::fs::write(node_bin.join("node"), b"\x7fELF").unwrap();
+    std::fs::write(uv_python.join("bin").join("python3.12"), b"\x7fELF").unwrap();
+
+    // The reproduction: a venv in the root whose `pyvenv.cfg` names `~/.ssh/bin`.
+    let venv = root.join("v");
+    std::fs::create_dir_all(venv.join("bin")).unwrap();
+    std::fs::write(venv.join("pyvenv.cfg"), format!("home = {}\n", ssh.join("bin").display())).unwrap();
+    std::fs::write(venv.join("bin").join("python"), b"\x7fELF").unwrap();
+    std::fs::write(venv.join("bin").join("cli"), format!("#!{}\n", venv.join("bin").join("python").display())).unwrap();
+    symlink(venv.join("bin").join("cli"), bin.join("venv-cli")).unwrap();
+    // A link out of the root, plain, through `..`, and through a folder link.
+    symlink(secret.join("x"), bin.join("plain-link")).unwrap();
+    let mut dots = root.clone();
+    for _ in root.strip_prefix(&home).unwrap().components() {
+        dots.push("..");
+    }
+    symlink(dots.join(".ssh").join("id_ed25519"), bin.join("dots-link")).unwrap();
+    symlink(&home, root.join("h")).unwrap();
+    symlink(root.join("h").join(".ssh").join("id_ed25519"), bin.join("dir-link")).unwrap();
+    // A `#!` line naming a file of the home's.
+    std::fs::write(bin.join("shebang"), format!("#!{}\n", secret.join("x").display())).unwrap();
+
+    // What real launchers do: a `#!` path to nvm's Node, and a uv venv whose
+    // Python and `pyvenv.cfg` point into uv's managed Pythons.
+    let pkg = root.join("npm").join("lib").join("node_modules").join("good");
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(pkg.join("cli.js"), format!("#!{}\n", node_bin.join("node").display())).unwrap();
+    symlink(pkg.join("cli.js"), bin.join("node-cli")).unwrap();
+    let uv_venv = root.join(".local").join("share").join("uv").join("tools").join("good");
+    std::fs::create_dir_all(uv_venv.join("bin")).unwrap();
+    std::fs::write(uv_venv.join("pyvenv.cfg"), format!("home = {}\n", uv_python.join("bin").display())).unwrap();
+    symlink(uv_python.join("bin").join("python3.12"), uv_venv.join("bin").join("python")).unwrap();
+    std::fs::write(uv_venv.join("bin").join("tool"), format!("#!{}\n", uv_venv.join("bin").join("python").display())).unwrap();
+    symlink(uv_venv.join("bin").join("tool"), bin.join("uv-cli")).unwrap();
+
+    PlantedRoot { _tmp: tmp, home, state, root, bin, private: vec![ssh, secret], node_bin, uv_python }
+}
+
+#[cfg(unix)]
+const PLANTED: &[&str] = &["venv-cli", "plain-link", "dots-link", "dir-link", "shebang"];
+
+#[cfg(unix)]
+fn s(p: &Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+/// No path of `shown` is (or resolves into) a private folder; with `hops`,
+/// none is under the home outside the root and the toolchain list either.
+#[cfg(unix)]
+fn assert_private_hidden(p: &PlantedRoot, fence: &str, cli: &str, shown: &[String], hops: bool) {
+    for path in shown {
+        let real = std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
+        for private in &p.private {
+            let private_real = std::fs::canonicalize(private).unwrap();
+            assert!(
+                !Path::new(path).starts_with(private) && !real.starts_with(&private_real),
+                "{fence} fence, `{cli}`: the install root made {private:?} readable: {shown:?}"
+            );
+        }
+        let ok = Path::new(path).starts_with(&p.root)
+            || INSTALL_ROOT_TOOLCHAINS.iter().any(|rel| Path::new(path).starts_with(p.home.join(rel)))
+            || !Path::new(path).starts_with(&p.home);
+        assert!(ok || !hops, "{fence} fence, `{cli}`: {path} is neither the root nor a toolchain");
+    }
+}
+
+/// Gap 164: a file an installer left in the install root (a link, a `#!`
+/// line, a venv's `pyvenv.cfg`) does not pick a home folder for the agent
+/// fence, Tabby's fence or the probe fence, on Linux's bubblewrap argv or
+/// macOS's readable list; a launcher that names a toolchain still brings it.
+#[cfg(unix)]
+#[test]
+fn an_install_roots_files_pick_no_home_folder_for_any_fence() {
+    let p = planted_root();
+    let search = vec![p.bin.clone()];
+    let home_s = p.home.to_string_lossy().into_owned();
+    // The agent fence shows the user's toolchain allowlist; Tabby's shows none
+    // (`read_only_for_scope`). Both, and macOS, go through one helper.
+    let agent_visible = vec![s(&p.home.join(".local").join("bin"))];
+    let tabby_visible = read_only_for_scope(storage::ASSISTANT_SCOPE, || agent_visible.clone());
+    assert!(tabby_visible.is_empty());
+    let probe = crate::services::install_fence::ProbeRun::new(
+        &p.state,
+        &p.home,
+        &p.state.join("agent-homes").join("probe.cli"),
+        &p.state.join("agent-cron"),
+    );
+    assert_eq!(probe.root, p.root);
+    let path = std::env::join_paths(&search).unwrap();
+    // The fence's own options only: the program and its arguments after `--`
+    // are what runs, not what is shown.
+    let in_home = |argv: &[String]| {
+        argv.iter().take_while(|a| *a != "--").filter(|a| Path::new(a).starts_with(&p.home)).cloned().collect::<Vec<_>>()
+    };
+    for cli in PLANTED.iter().chain(&["node-cli", "uv-cli"]) {
+        let program = s(&p.bin.join(cli));
+        for (fence, visible) in [("agent", &agent_visible), ("Tabby", &tabby_visible)] {
+            for cmd in [cli.to_string(), program.clone()] {
+                let hops = agent_cli_bind_paths(&cmd, &search, &p.home, visible, &p.state);
+                assert_private_hidden(&p, fence, cli, &hops, true);
+                let args = bwrap_args(&home_s, None, "/p", &cmd, &[], &[], &hops, &[]);
+                assert_private_hidden(&p, fence, cli, &in_home(&args), false);
+            }
+        }
+        let shown = crate::services::install_fence::toolchain_read_only(&p.home, &probe.root, &p.state, &path, &[&program]);
+        let ours = in_home(&shown);
+        assert_private_hidden(&p, "probe", cli, &ours, true);
+        let argv = crate::services::install_fence::probe_bwrap_argv(&probe, &program, &[], &ours, Vec::new(), &[]);
+        assert_private_hidden(&p, "probe", cli, &in_home(&argv), false);
+        let inputs = crate::services::install_fence::probe_seatbelt_inputs(&probe, ours.clone(), Vec::new(), &[], None);
+        assert_private_hidden(&p, "probe (macOS)", cli, &inputs.readable, true);
+    }
+
+    // The toolchains a real launcher names still come along.
+    let tabby = |cli: &str| agent_cli_bind_paths(cli, &search, &p.home, &[], &p.state);
+    assert_eq!(tabby("node-cli"), vec![s(&p.node_bin)]);
+    assert_eq!(tabby("uv-cli"), vec![s(&p.uv_python)]);
+    let probe_hops = |cli: &str| {
+        crate::services::install_fence::toolchain_read_only(&p.home, &probe.root, &p.state, &path, &[&s(&p.bin.join(cli))])
+    };
+    assert!(probe_hops("node-cli").contains(&s(&p.node_bin)));
+    assert!(probe_hops("uv-cli").contains(&s(&p.uv_python)));
+    // The root itself is mounted whole, so its own folders add no hops.
+    assert!(tabby("venv-cli").is_empty(), "{:?}", tabby("venv-cli"));
+
+    // Outside the install root nothing changed: the user's own venv may name
+    // any prefix of the home, as before.
+    let own = p.home.join("tools").join("v");
+    std::fs::create_dir_all(own.join("bin")).unwrap();
+    std::fs::write(own.join("pyvenv.cfg"), format!("home = {}\n", p.private[1].join("bin").display())).unwrap();
+    std::fs::write(own.join("bin").join("own"), "#!/bin/sh\n").unwrap();
+    assert_eq!(
+        command_bind_paths("own", &[own.join("bin")], &p.home, &[], &install_data_roots(&p.state)),
+        vec![s(&own), s(&p.private[1])]
+    );
 }
 
 #[test]
