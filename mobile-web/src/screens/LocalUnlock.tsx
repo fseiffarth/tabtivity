@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MIN_NEW_PIN, configureLocalUnlock, localUnlockBiometricEnabled, localUnlockPinLength, maybeEnrollBiometric, platformBiometricAvailable, unlockLocal, unlockLocalBiometric, validPin } from "../localLock";
+import { MIN_NEW_PIN, configureLocalUnlock, localUnlockBiometricEnabled, maybeEnrollBiometric, platformBiometricAvailable, unlockLocal, unlockLocalBiometric, validPin } from "../localLock";
 import { localFailureText } from "../connection";
 import { isUntested } from "../../../src/lib/untested";
 import { BrandHead } from "../components/BrandHead";
@@ -42,7 +42,6 @@ export function LocalUnlock({ setup, onUnlocked }: { setup: boolean; onUnlocked:
    * when the fingerprint prompt is about to cover the screen. */
   const [biometricEnrolled, setBiometricEnrolled] = useState<boolean | null>(setup ? false : null);
   const [biometricBusy, setBiometricBusy] = useState(false);
-  const [pinLength, setPinLength] = useState<number | null>(null);
   /** Set once an unlock succeeds: the screen plays its flourish, then hands over. */
   const [unlocked, setUnlocked] = useState(false);
   const attempt = useRef(0);
@@ -53,9 +52,6 @@ export function LocalUnlock({ setup, onUnlocked }: { setup: boolean; onUnlocked:
   useEffect(() => {
     void platformBiometricAvailable().then(setBiometricAvailable).catch(() => setBiometricAvailable(false));
   }, []);
-  useEffect(() => {
-    if (!setup) void localUnlockPinLength().then(setPinLength).catch(() => setPinLength(null));
-  }, [setup]);
   useEffect(() => {
     if (!setup) void localUnlockBiometricEnabled().then(setBiometricEnrolled).catch(() => setBiometricEnrolled(false));
   }, [setup]);
@@ -115,6 +111,7 @@ export function LocalUnlock({ setup, onUnlocked }: { setup: boolean; onUnlocked:
     };
   }, [biometricEnrolled, finish, setup]);
   const submit = () => {
+    if (busy) return;
     attempt.current += 1;
     setBusy(true);
     setError("");
@@ -125,29 +122,6 @@ export function LocalUnlock({ setup, onUnlocked }: { setup: boolean; onUnlocked:
       : unlockLocal(pin).then(maybeEnrollBiometric);
     void action.then(finish).catch((reason) => setError(localFailureText(reason))).finally(() => setBusy(false));
   };
-  useEffect(() => {
-    const currentAttempt = ++attempt.current;
-    // Auto-submit only when the exact length is known. On a record saved before
-    // `pinLength` existed, this fired at 4, 5 *and* 6 digits — three 210,000
-    // round PBKDF2 runs and two "Incorrect PIN." flashes while still typing,
-    // each one now also burning a failed-attempt slot.
-    if (setup || pinLength === null || !validPin(pin) || pin.length !== pinLength) {
-      setBusy(false);
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setBusy(true);
-      setError("");
-      void unlockLocal(pin).then(maybeEnrollBiometric).then(() => {
-        if (currentAttempt === attempt.current) finish();
-      }).catch((reason) => {
-        if (currentAttempt === attempt.current) setError(localFailureText(reason));
-      }).finally(() => {
-        if (currentAttempt === attempt.current) setBusy(false);
-      });
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [finish, pin, pinLength, setup]);
   // Android's fingerprint sheet covers the lower part of the screen and no page
   // can restyle it, so while it is up this screen becomes the branded half
   // above it: the form steps aside, the mark lifts into view with its rings
@@ -184,17 +158,18 @@ export function LocalUnlock({ setup, onUnlocked }: { setup: boolean; onUnlocked:
         <span className="local-unlock-print"><FingerprintIcon /></span>
         <span>{biometricBusy ? t("mobile.lock.waitingDevice") : t("mobile.lock.unlockFingerprint")}</span>
       </button>}
-      <label>{t("mobile.lock.pin")}<input ref={pinInput} className="code" type="password" inputMode="numeric" autoComplete="current-password" autoFocus={!biometricEnrolled} maxLength={pinLength ?? 12} value={pin} onChange={(event) => {
-        const next = event.target.value.replace(/\D/g, "");
-        setPin(pinLength === null ? next : next.slice(0, pinLength));
-      }} /></label>
+      {/* The PIN's length is not stored (a hint to whoever copies the
+        * storage), so nothing submits by itself: Unlock or Enter does. */}
+      <label>{t("mobile.lock.pin")}<input ref={pinInput} className="code" type="password" inputMode="numeric" autoComplete="current-password" autoFocus={!biometricEnrolled} maxLength={12} value={pin}
+        onChange={(event) => setPin(event.target.value.replace(/\D/g, ""))}
+        onKeyDown={(event) => { if (event.key === "Enter" && validPin(pin)) submit(); }} /></label>
     </>}
     {error && <p className="error">{error}</p>}
     {setup
       ? <button className="primary" disabled={busy || !validPin(pin) || pin.length < MIN_NEW_PIN || pin !== confirm} onClick={submit}>
           {busy ? t("mobile.pair.securing") : biometricAvailable === false ? t("mobile.lock.setPin") : t("mobile.lock.setPinVerify")}
         </button>
-      : biometricEnrolled !== null && pinLength === null && <button className="primary" disabled={busy || !validPin(pin)} onClick={submit}>
+      : biometricEnrolled !== null && <button className="primary" disabled={busy || !validPin(pin)} onClick={submit}>
           {busy ? t("mobile.lock.checking") : t("mobile.lock.unlock")}
         </button>}
     <p className="local-unlock-note">{t("mobile.lock.note")}</p>

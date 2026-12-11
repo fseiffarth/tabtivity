@@ -261,7 +261,8 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
       setText(new TextDecoder().decode(offline.bytes.slice(0, whole ? WHOLE_LIMIT : INLINE_LIMIT)));
       return;
     }
-    if (isText) void fetch(url, { signal: controller.signal }).then((response) => readTextPreview(response, whole ? WHOLE_LIMIT : INLINE_LIMIT)).then(
+    // `no-store`: the text is not left in the browser's HTTP cache (gap 70).
+    if (isText) void fetch(url, { signal: controller.signal, cache: "no-store" }).then((response) => readTextPreview(response, whole ? WHOLE_LIMIT : INLINE_LIMIT)).then(
       (body) => { if (!controller.signal.aborted) setText(body); },
       () => { if (!controller.signal.aborted) setFailure(t("mobile.outbox.error")); },
     );

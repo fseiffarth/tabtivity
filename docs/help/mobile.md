@@ -554,6 +554,38 @@ under their own name. A row per file says **Uploading…**, then **Added to
   listing; an upload or Undo still on its way is refused ("uploads were
   switched off on the desktop").
 
+## Offline files on the phone
+
+Every PDF, picture and text the phone opens (chat files, the outbox, the
+inbox, the Files library, favourites, Mark up) is kept on the phone, up to
+24 MB each and 500 MB together, least recently opened dropped first. With
+the desktop or server down, the "not reachable" screen offers **Offline
+files (n)**; **⚙ This device → Offline files** opens the same list online.
+
+- **What protects them.** Each file is sealed on the phone under your app PIN
+  *and* the phone's passkey (the fingerprint, Face ID or screen lock unlock
+  the app set up) together: opening the list asks for the passkey and then
+  the PIN, every time. A copy of the phone's browser storage alone opens
+  nothing — the passkey's part is a secret the phone's authenticator keeps
+  (WebAuthn PRF), not the browser.
+- **Browsers without passkey PRF keep nothing offline.** Where the passkey
+  offers no such secret, or the fingerprint unlock is not set up, This device
+  → Offline files reads **Not available in this browser** and no file is
+  kept: the PIN alone is too short to protect a copy of the storage.
+- **Turning it on.** Where the browser gives the secret at lock set-up,
+  keeping starts at once; otherwise open This device → Offline files once
+  with your passkey and PIN.
+- **What stays in the clear:** how many files there are, their sizes and
+  when they were opened, and which (opaquely named) project each belongs to.
+  The browser's own cache may still hold pictures you viewed, as it does for
+  any web page.
+- **When they go:** a project taken off this phone's list takes its kept
+  files at the next visit with the desktop reachable; one whose **Project
+  files on the phone** switch is off takes those opened from its files.
+  Unpairing (when the phone hears of it), a new app lock, **Delete** and
+  **Delete all** remove them too. Files kept by an older version under the
+  PIN alone were deleted at the first unlock after the update.
+
 ## Git on the phone
 
 Tap a project's name on the phone and choose **⎇ Git** to see its git state —
