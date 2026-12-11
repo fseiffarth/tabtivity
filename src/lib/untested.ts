@@ -1482,6 +1482,7 @@ export const UNTESTED = {
   "lantern.phone.chatBloomIdle": { area: "lantern", what: "Phone chat/terminal under Lantern: the header lamp always blooms, also with nothing to answer or stop — the tab's name and its changed/sent files on the ring (no petals then, no chat card); Calm motion lists the files in the sheet, or says there are none" },
   "lantern.phone.chatHeader": { area: "lantern", what: "Phone chat/terminal under Lantern: the header carries the tab's 32 px lamp, lit by the live screen (asking, working); the question dock has the amber ring and 44 px options, the recommended one in the accent" },
   // lantern.phone end
+  "lantern.phone.lampGlyph": { area: "lantern", what: "Phone under Lantern: every tab lamp (chat header, Quay card, mooring, bloom) draws its tab kind's symbol in the core, as the desktop's do — a sparkle for an agent, a chip for a local model, a prompt for a shell — not the CLI's letter; the lamp's name still says the CLI" },
 } as const satisfies Record<string, UntestedEntry>;
 
 // The phone shares this register but renders its tags in several shapes. Its

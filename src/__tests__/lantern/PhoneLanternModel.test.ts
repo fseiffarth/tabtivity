@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import type { ActivityTab, MobileAlertItem } from "../../../mobile-web/src/api";
 import { bloomActions, BLOOM_ORDER } from "../../../mobile-web/src/components/lantern/bloom";
-import { tabCli, tabLook } from "../../../mobile-web/src/components/lantern/phoneLantern";
+import { tabCli, tabGlyphKind, tabLook } from "../../../mobile-web/src/components/lantern/phoneLantern";
 import { deckOrder, pruneLater, quayCards, sendLater, surfacingKey } from "../../../mobile-web/src/components/lantern/quayOrder";
 import { nextAhead, nowStopIndex, phoneTideInputs, tideStep, tideStops } from "../../../mobile-web/src/components/lantern/tidePhone";
 import { lanternCliOfTab } from "../../components/lantern/tabLantern";
@@ -148,6 +148,12 @@ describe("a phone tab as a lamp", () => {
     expect(tabLook({ kind: "agent", agent_label: "Codex CLI", agent_status: "question" })).toMatchObject({ kind: "asking", monogram: "X", mark: "flame" });
     expect(tabLook({ kind: "shell", agent_status: "working" })).toMatchObject({ kind: "shell", shape: "square", moving: true });
     expect(tabLook({ kind: "agent", agent_label: "Claude" }, "working")).toMatchObject({ kind: "working", moving: true });
+  });
+
+  it("draws the tab kind's symbol, as the desktop's lamps do", () => {
+    expect(tabGlyphKind({ kind: "agent" })).toBe("agent");
+    expect(tabGlyphKind({ kind: "agent", local_model: true })).toBe("local_agent");
+    expect(tabGlyphKind({ kind: "shell" })).toBe("shell");
   });
 
   // Final review: `agent_label` is the registry's display name, and "Google

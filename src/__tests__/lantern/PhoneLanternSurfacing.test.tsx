@@ -75,6 +75,9 @@ describe("Surfacing", () => {
     view.rerender(<QuayDeck {...props([tab("ask", "question")], true)} />);
     const card = view.container.querySelector(".ln-quay-card");
     const lamp = card?.querySelector(".ln-lamp");
+    // The core draws the tab kind's symbol, not the CLI's letter.
+    expect(lamp?.querySelector(".ln-lamp-glyph svg")).not.toBeNull();
+    expect(lamp?.querySelector(".ln-lamp-monogram")).toBeNull();
     expect(calls.map((call) => call.element)).toEqual([card, lamp]);
     // From the mooring lamp's centre (56, 316) to the card lamp's (20, 30), at 32/20.
     expect(calls[1].frames[0].transform).toBe("translate(36px, 286px) scale(1.6)");

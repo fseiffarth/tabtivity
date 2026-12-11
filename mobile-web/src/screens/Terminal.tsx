@@ -25,7 +25,7 @@ import { SentFileHold, SentFilesIndex, useSentFileMenu, type SentFile } from "..
 import { useScopeKind } from "../scopeKind";
 import { TabbyHead } from "../components/TabbyHead";
 import { usePhoneLantern, tabLook } from "../components/lantern/phoneLantern";
-import { LampButton, lampLabel } from "../components/lantern/LampButton";
+import { LampButton, lampLabel, TabRowGlyph } from "../components/lantern/LampButton";
 import { LanternBloom } from "../components/lantern/LanternBloom";
 import { bloomActions, type BloomAction } from "../components/lantern/bloom";
 import { ComposerThumb, InboxAlbum, viewableFile } from "../components/InboxPreview";
@@ -2961,8 +2961,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     if (view !== choice) chooseView(choice);
   };
   const worktreeCaption = tab.kind !== "agent" && tab.worktree ? [t("terminal.reader.worktree", { name: tab.worktree.label })] : [];
-  return <main className={`terminal-screen ${tab.kind}-tab`} data-view={view} data-rail={railAt} data-overview={paneAt} style={viewportHeight ? { height: viewportHeight } : undefined}><header><button className="back" onClick={back} aria-label={t("common.back")} title={t("common.back")}><ChevronLeftIcon size="1em" /></button>{lantern && <LampButton className="ln-chat-lamp" look={headerLook} size={32} label={headerLampLabel} onClick={() => setHeaderBloom(true)} />}
-      {lantern && isUntested("lantern.phone.chatHeader") && <span className="untested ln-chat-untested">{t("mobile.newTab.untested")}</span>}
+  return <main className={`terminal-screen ${tab.kind}-tab`} data-view={view} data-rail={railAt} data-overview={paneAt} style={viewportHeight ? { height: viewportHeight } : undefined}><header><button className="back" onClick={back} aria-label={t("common.back")} title={t("common.back")}><ChevronLeftIcon size="1em" /></button>{lantern && <LampButton className="ln-chat-lamp" look={headerLook} size={32} glyph={<TabRowGlyph tab={tab} />} label={headerLampLabel} onClick={() => setHeaderBloom(true)} />}
+      {lantern && (isUntested("lantern.phone.chatHeader") || isUntested("lantern.phone.lampGlyph")) && <span className="untested ln-chat-untested">{t("mobile.newTab.untested")}</span>}
       {bare && projectOfTab
         // Tabby's one chat: its CLI is the title, a dropdown, with Relaunch.
         ? <TabbyHead tab={tab} scope={projectOfTab} openTab={openTab} model={{
@@ -3583,6 +3583,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     />}
     {lantern && headerBloom && <LanternBloom
       look={headerLook}
+      glyph={<TabRowGlyph tab={tab} />}
       label={headerLampLabel}
       title={tab.label}
       tabId={tab.id}
