@@ -1079,12 +1079,20 @@ pub struct WellknownHome {
     pub origins: Vec<String>,
 }
 
+/// Whether `path` is itself a login of `cli`, not a file that rides with one:
+/// Vibe's `auth_mechanism.json` is written for an API key too, so it alone is
+/// no login (it is shared so a tab that receives the OIDC tokens also learns
+/// that OIDC is the mechanism).
+fn holds_a_login(cli: &str, path: &AuthPath) -> bool {
+    !(cli == "vibe" && path.rel.ends_with("/auth_mechanism.json"))
+}
+
 /// Whether the store holds a login for `cli` under `paths` (a row's
 /// `signed_in`). Claude's file outlives its login ([`claude_login_live`]), so
 /// that one is read: an ended or run-out login is not a login, and
 /// `claude_token` hands out the saved token instead.
 fn store_holds_login(state_dir: &Path, cli: &str, paths: &[AuthPath]) -> bool {
-    paths.iter().any(|p| {
+    paths.iter().filter(|p| holds_a_login(cli, p)).any(|p| {
         let s = store_path_in(state_dir, cli, p);
         match p.kind {
             AuthKind::File if cli == "claude" => {
@@ -1118,7 +1126,7 @@ pub fn status_with(state_dir: &Path, user_home: &Path, offered: &BTreeSet<String
         .map(|(cli, paths)| {
             let store_dir = store_dir_in(state_dir, cli);
             let signed_in = store_holds_login(state_dir, cli, paths);
-            let importable = paths.iter().any(|p| {
+            let importable = paths.iter().filter(|p| holds_a_login(cli, p)).any(|p| {
                 let src = home_path(user_home, p.rel);
                 match p.kind {
                     AuthKind::File => src.exists(),
@@ -1332,7 +1340,9 @@ const RETIRED: &[(&str, &str)] = &[
 ///   new name. A copy that differs from both is the Host session's own
 ///   write and stays where it is.
 /// - Then the CLI's store directory goes, with its records (kept when the
-///   rename failed, so the next start can tell again).
+///   rename failed, so the next start can tell again); where the CLI still
+///   shares other files (Vibe's OIDC login since 3.2.2) only the retired
+///   file's store copy and records go.
 /// - In a login directory, every store file the allowlist no longer admits
 ///   goes, and a home's copy of such a name is renamed aside the same way
 ///   only where it still matches what the store placed in that home.
@@ -1340,6 +1350,23 @@ const RETIRED: &[(&str, &str)] = &[
 /// Users who want one key everywhere put the file into the Tabtivity-wide
 /// layer (`services::agent_global`); the store's copy is not moved there,
 /// since an agent may have written it.
+/// Whether a store dir holds `leaf` or a record of having placed it.
+fn holds_leaf(store_dir: &Path, leaf: &str) -> bool {
+    let placed = store_dir.join(PLACED_DIR);
+    store_dir.join(leaf).exists()
+        || std::fs::read_dir(&placed).is_ok_and(|homes| homes.flatten().any(|h| h.path().join(leaf).exists()))
+}
+
+/// Remove `leaf` and its placed records from a store dir that stays.
+fn drop_leaf(store_dir: &Path, leaf: &str) {
+    let _ = std::fs::remove_file(store_dir.join(leaf));
+    if let Ok(homes) = std::fs::read_dir(store_dir.join(PLACED_DIR)) {
+        for home in homes.flatten() {
+            let _ = std::fs::remove_file(home.path().join(leaf));
+        }
+    }
+}
+
 pub fn retire_shared_paths_in(state_dir: &Path) {
     let host = crate::services::agent_home::host_home_in(state_dir);
     for (cli, rel) in RETIRED {
@@ -1348,6 +1375,13 @@ pub fn retire_shared_paths_in(state_dir: &Path) {
             continue;
         }
         let leaf = leaf_of(rel);
+        // A CLI that still shares other files (Vibe's OIDC login) keeps its
+        // store: only this path's leaf and records go, and nothing at all when
+        // the store holds none of them.
+        let live: &[AuthPath] = registry().into_iter().find(|(id, _)| id == cli).map(|(_, p)| p).unwrap_or(&[]);
+        if !live.is_empty() && !holds_leaf(&store_dir, &leaf) {
+            continue;
+        }
         if let Some(copy) = HomeFile::open_existing(&host, rel) {
             if let Some(bytes) = copy.read() {
                 let hash = crate::digest::sha256_hex(&bytes);
@@ -1359,7 +1393,9 @@ pub fn retire_shared_paths_in(state_dir: &Path) {
                 }
             }
         }
-        if let Err(e) = std::fs::remove_dir_all(&store_dir) {
+        if live.iter().any(|p| store_dir.join(leaf_of(p.rel)).exists()) {
+            drop_leaf(&store_dir, &leaf);
+        } else if let Err(e) = std::fs::remove_dir_all(&store_dir) {
             eprintln!("agent_auth: {cli}: retire {}: {e}", store_dir.display());
         }
     }

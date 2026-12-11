@@ -319,7 +319,10 @@ mixes both (Continue's `config.yaml`, Crush's `crush.json`, Cline's
 `providers.json`), a file the CLI loads as its environment (Vibe's
 `.vibe/.env`, Aider's `.aider/oauth-keys.env` and `.env`, mini-swe-agent's
 `.config/mini-swe-agent/.env`), a login in a database beside other state
-(Kiro, Kilo, OpenClaw) or one in the keyring stays per scope. The dotenv
+(Kiro, Kilo, OpenClaw) or one in the keyring stays per scope. Vibe's own
+OIDC login (3.2.2+: `.vibe/oidc_tokens.json` and `.vibe/auth_mechanism.json`,
+JSON naming no command) is shared; its `.vibe/.env` is not, and
+`retire_shared_paths_in` then drops only that leaf from the store. The dotenv
 files and Cline's `providers.json` were shared until 2026-10-08 (threat
 recheck gap 16): a fenced agent could write `GIT_CONFIG_*` →
 `core.fsmonitor=<cmd>` into `~/.vibe/.env` and have it run in every other

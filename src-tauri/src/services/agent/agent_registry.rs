@@ -179,8 +179,12 @@ pub(crate) const AGENTS: &[AgentSpec] = &[
         ),
         extra_paths: &[".local/bin/vibe", ".cargo/bin/vibe"],
         docs: "https://docs.mistral.ai/getting-started/quickstarts/vibe-code/install-cli",
-        // `~/.vibe/.env` is loaded as environment: per scope.
-        auth_paths: &[],
+        // `~/.vibe/.env` is loaded as environment: per scope. Mistral's OIDC
+        // login (3.2.2+, `$VIBE_HOME/oidc_tokens.json` 0600, plus
+        // `auth_mechanism.json`, which says OIDC is the mechanism: the tokens
+        // alone are ignored on a fresh home) is JSON that names no command
+        // and no path, so it is shared like the other CLIs' logins.
+        auth_paths: &[auth_file(".vibe/oidc_tokens.json"), auth_file(".vibe/auth_mechanism.json")],
     },
     AgentSpec {
         id: "kiro",
