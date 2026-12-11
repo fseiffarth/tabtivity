@@ -338,28 +338,38 @@ fn the_key_is_never_sent_to_a_runtime_on_this_computer() {
     use std::io::{BufRead, BufReader, Write};
     let id = "rt-here0001";
     runtime_key::test_store::plant(&runtime_key::account(id), "sk-never-here");
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap().to_string();
-    let server = std::thread::spawn(move || {
-        let (mut sock, _) = listener.accept().unwrap();
-        let mut head = String::new();
-        let mut reader = BufReader::new(sock.try_clone().unwrap());
-        loop {
-            let mut line = String::new();
-            if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
-                break;
+    // The dial judges the server end of the connection (gap 162). Other tests
+    // of this binary fork all the time, and a child between fork and exec (or
+    // a test's non-dumpable squatter) briefly holds this process's sockets, so
+    // one look can refuse this process's own server: try a fresh one again.
+    let mut answer = None;
+    for _ in 0..5 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let server = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut head = String::new();
+            let mut reader = BufReader::new(sock.try_clone().unwrap());
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                head.push_str(&line);
             }
-            head.push_str(&line);
-        }
-        sock.write_all(b"HTTP/1.0 200 OK\r\n\r\n{}").unwrap();
-        head
-    });
-    let here = runtime_for_with(false, Some(&settings_with(json!([{ "id": id, "kind": "openai_compat", "base_url": addr }]))), &machines, id).unwrap();
-    // The exchange itself, past the owner gate (a test runner's forks can make
-    // this process's own listener briefly unidentifiable).
-    let mut conn = http_local::dial(&here.target()).unwrap();
-    let raw = http_local::send_for_test(&mut conn, &addr, "GET", "/v1/models");
-    let head = server.join().unwrap();
+            let _ = sock.write_all(b"HTTP/1.0 200 OK\r\n\r\n{}");
+            head
+        });
+        let here = runtime_for_with(false, Some(&settings_with(json!([{ "id": id, "kind": "openai_compat", "base_url": addr }]))), &machines, id).unwrap();
+        let Ok(mut conn) = http_local::dial(&here.target()) else {
+            drop(server.join());
+            continue;
+        };
+        let raw = http_local::send_for_test(&mut conn, &addr, "GET", "/v1/models");
+        answer = Some((raw, server.join().unwrap()));
+        break;
+    }
+    let (raw, head) = answer.expect("this process's own server passed the judged dial");
     assert!(raw.is_ok(), "{raw:?}");
     assert!(!head.to_ascii_lowercase().contains("authorization"), "{head}");
     runtime_key::clear(id).unwrap();
