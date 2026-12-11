@@ -544,3 +544,32 @@ was probed against tmux 3.6 on a private socket.
   (`runtimeTunnelConfirm.ts` says so); the plan had it in the backend.
 - A refused reattach (owner check) starts nothing but leaves the session that
   still runs on the host as it is.
+
+## Landing (2026-12-11)
+
+`develop` (52 commits ahead, at `f3501749d`) merged into `rrc/integration`
+(`92086a3f7`), then the branch merged into `develop`. Nothing was run live.
+
+- **Conflicts**: the Models view files (develop's speed test and runtime
+  install cards), `AddTabMenuList.tsx` (develop's `meta` beside the group
+  `id`; both sides had added a group `untested` field, one is kept),
+  `TerminalView.tsx` props, `stores/localRuntimes.ts`, both file maps and the
+  agents todo.
+- **Where the two sides meet**: develop's speed test (`services::model_speed`)
+  reaches a runtime through `RuntimeRecord::target`, so on a connected machine
+  it goes over the forward with the key and the owner recheck, and fails with
+  `local_runtime_tunnel_down` when no forward is open (a test opens none). Its
+  queue ticket was keyed by the target's address, which for such a runtime is
+  the machine's loopback port: it now queues under `runtime:<id>`
+  (`queue_endpoint`). The "+" menu's tested rate (`meta`) is shown for the
+  Ollama group only; runtime groups do not show one.
+- **Help**: `docs/help/local-models.md` gained "A model server on another
+  machine (vLLM)".
+- **Gates** on the merged tree: `gates.sh --all` (brand, whitespace, lint,
+  three Clippy variants, `cargo test --workspace`, the daemon's test build),
+  `npm run build`, and the whole `npm test` (1409 files, 15000 tests) pass.
+
+Still open, unchanged by the landing: step 0 ("Not measured" above), every
+"Flagged for user" list, review 2's "Confirmed, not fixed" (the relay grant
+taken before the spawn's generation) and "Not confirmed" items, and both
+click-throughs of the plan.

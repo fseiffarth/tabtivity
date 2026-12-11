@@ -1,7 +1,7 @@
 ---
 id: local-models
 title: Local models with Ollama
-keywords: [ollama, local model, model, gpu, vram, pull, download, offline, vibe, mistral, autocomplete, qwen, llama, gemma]
+keywords: [ollama, local model, model, gpu, vram, pull, download, offline, vibe, mistral, autocomplete, qwen, llama, gemma, vllm, runtime, model server, shared server]
 related: [agent-clis, files-and-viewers, root-console, mail-calendar]
 ---
 
@@ -175,6 +175,50 @@ page also offers **Install** cards for the three that Tabtivity can install.
   local** and never counts as a local model. An address on another computer
   needs the setting that allows a server on another computer first. Runtimes
   are not available on a hosted server.
+
+## A model server on another machine (vLLM)
+
+A runtime can also be a server on a machine you reach over SSH: a remote
+project's host or one of the header's **Machines** entries. It is made for a
+shared **vLLM**: one account runs the server and several people use it, each
+through their own SSH login.
+
+- **Start the server on that machine's own loopback**, for example
+  `vllm serve <model> --host 127.0.0.1 --port 8000 --enable-auto-tool-choice
+  --tool-call-parser <parser>`. Give an API key in the `VLLM_API_KEY`
+  environment variable, not on the command line, which every account on the
+  machine can read.
+- **Add it.** Models view → **Add runtime…** → **Where: A connected machine**.
+  Pick the machine (**Connect…** when it is not connected), the server (vLLM
+  or another OpenAI-compatible one), its port, the account that runs the server
+  when that is not you, and the key if it has one. Tabtivity asks once, naming
+  the machine and the port, then connects and lists the models. In the `+` menu,
+  **Find models on <machine>** does the same for vLLM's usual port 8000.
+- **How it is reached.** The port is forwarded over your SSH connection to a
+  private socket on this computer; no network port is opened. Before it
+  connects, and again while the connection is in use, Tabtivity checks which
+  account runs the server on the machine: yours or the one you named. For any
+  other account nothing is sent, and the status line names that account with
+  **Use this account's server**.
+- **The key** is kept in the system keychain and is never shown again. An agent
+  on this computer does not get it; an agent that runs on the machine itself
+  can read it.
+- **Status line.** The runtime's tab shows the machine, the port and the state
+  with its action: **Connect…** for the machine, **Connect tunnel**,
+  **Disconnect**, or the key field when the server asks for a key. Nothing on
+  the machine is started, installed, downloaded or deleted from here.
+- **Tabs.** Once the runtime has listed its models, the `+` menu has a group
+  **<name> models · <machine>**: pick a model, then the agent. In a remote
+  project on that same machine, **<agent> on <machine>** (OpenCode, Claude Code
+  or Codex) runs the agent on the machine, beside the server and without a
+  tunnel; **<agent> on this computer** goes through the tunnel.
+- **After a restart** a tab whose tunnel is closed does not start by itself:
+  click the tab and the tunnel opens again. A connection that dropped and came
+  back reopens the tunnel while its tabs still run.
+- **Limits.** Prompts and every file the agent reads are sent to that machine,
+  and whoever runs the server can read them. Such a runtime is not a local
+  model: a **Local models only** project does not offer it. A Windows desktop
+  cannot reach a model on another machine yet.
 
 ## 5. Open a Local Model tab
 

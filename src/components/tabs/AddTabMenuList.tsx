@@ -119,8 +119,6 @@ export interface AddMenuGroup {
   /** Unique key of the group when two may share a label (two runtimes of one
    *  kind); defaults to `label`. */
   id?: string;
-  /** The untested register id of a pill after the group's title. */
-  untested?: UntestedId;
   entries: AddMenuEntry[];
   /** Entries shown while the search box is empty. A query always searches the
    *  full `entries` list, which lets a dense section keep only its quick picks
