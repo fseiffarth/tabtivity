@@ -1814,6 +1814,7 @@ fn resolve_finds_a_log_under_any_of_several_roots() {
     let out = resolve_claude_session_in(
         opts_with_args(&["--session-id", uuid]),
         &[empty.as_path(), stage.as_path()],
+        true,
         |_| None,
         |_| None,
     );
@@ -1836,14 +1837,14 @@ fn a_local_model_claude_line_resolves_behind_the_launchers_separator() {
     };
     let line = ["launch", "claude", "--model", "qwen3:8b", "--", "--session-id", uuid];
     let has = projects_with_sessions(&[uuid]);
-    let out = resolve_claude_session_in(local(&line), &[has.as_path()], |_| None, |_| Some("plan".into()));
+    let out = resolve_claude_session_in(local(&line), &[has.as_path()], true, |_| None, |_| Some("plan".into()));
     assert_eq!(out.args, ["launch", "claude", "--model", "qwen3:8b", "--", "--resume", uuid, "--permission-mode", "plan"]);
     assert_eq!(out.env.get(TAB_AGENT_ENV).map(String::as_str), Some("claude"));
     assert_eq!(out.env.get(crate::app_env!("TAB_UID")).map(String::as_str), Some(uuid));
     assert!(crate::services::local_drivers::identify_local_launch(&out.cmd, &out.args).is_some_and(|(d, _)| d == "claude"));
 
     let none = projects_with_sessions(&[]);
-    let fresh = resolve_claude_session_in(local(&line), &[none.as_path()], |_| None, |_| None);
+    let fresh = resolve_claude_session_in(local(&line), &[none.as_path()], true, |_| None, |_| None);
     assert_eq!(fresh.args, line);
 
     // The privacy gate's reading of the line: the session tail only, and only
@@ -1863,7 +1864,7 @@ fn a_local_model_claude_line_resolves_behind_the_launchers_separator() {
 
     // Another launcher line, and the assistant's own pinned tail, are left alone.
     let codex = ["launch", "codex", "--model", "m", "--", "--session-id", uuid];
-    assert_eq!(resolve_claude_session_in(local(&codex), &[has.as_path()], |_| None, |_| None).args, codex);
+    assert_eq!(resolve_claude_session_in(local(&codex), &[has.as_path()], true, |_| None, |_| None).args, codex);
     assert_eq!(resolve_agent_session(local(&codex)).args, codex);
     let mut assistant = local(&line);
     assistant.assistant = Some(crate::services::assistant::AssistantLaunch {
@@ -2489,6 +2490,76 @@ fn resolve_codex_session_reads_a_binder_written_record() {
 
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&live_dir);
+}
+
+// ── Duplicate tab: fork the source's conversation ───────────────────────
+
+#[test]
+fn a_claude_duplicate_forks_its_sources_live_conversation() {
+    let copy = "aaaaaaaa-0000-4000-8000-000000000001";
+    let source = "bbbbbbbb-0000-4000-8000-000000000002";
+    let live = "cccccccc-0000-4000-8000-000000000003";
+    let projects = projects_with_sessions(&[source, live]);
+    let mut opts = opts_with_args(&["--session-id", copy, "--verbose"]);
+    opts.env.insert(FORK_OF_ENV.to_string(), source.to_string());
+    let out = resolve_claude_session_impl(
+        opts,
+        &projects,
+        |uid| (uid == source).then(|| live.to_string()),
+        |uid| (uid == source).then(|| "acceptEdits".to_string()),
+    );
+    // Under the copy's own id, from the source's conversation after its /clear,
+    // in the mode the source was left in.
+    assert_eq!(
+        out.args,
+        strs(&["--session-id", copy, "--resume", live, "--fork-session", "--verbose", "--permission-mode", "acceptEdits"])
+    );
+    let _ = std::fs::remove_dir_all(&projects);
+}
+
+#[test]
+fn a_claude_duplicate_resumes_its_own_conversation_once_it_has_one() {
+    let copy = "aaaaaaaa-0000-4000-8000-000000000001";
+    let source = "bbbbbbbb-0000-4000-8000-000000000002";
+    let projects = projects_with_sessions(&[copy, source]);
+    let mut opts = opts_with_args(&["--resume", copy]);
+    opts.env.insert(FORK_OF_ENV.to_string(), source.to_string());
+    let out = resolve_claude_session_impl(opts, &projects, |_| None, |_| None);
+    assert_eq!(out.args, strs(&["--resume", copy]));
+    let _ = std::fs::remove_dir_all(&projects);
+}
+
+#[test]
+fn a_claude_duplicate_of_an_unused_tab_starts_fresh() {
+    let copy = "aaaaaaaa-0000-4000-8000-000000000001";
+    let source = "bbbbbbbb-0000-4000-8000-000000000002";
+    let projects = projects_with_sessions(&[]);
+    let mut opts = opts_with_args(&["--session-id", copy]);
+    opts.env.insert(FORK_OF_ENV.to_string(), source.to_string());
+    let out = resolve_claude_session_impl(opts.clone(), &projects, |_| None, |_| None);
+    assert_eq!(out.args, strs(&["--session-id", copy]));
+    // Not uuid-shaped: no record or transcript is looked up from it.
+    opts.env.insert(FORK_OF_ENV.to_string(), "../x".to_string());
+    let out = resolve_claude_session_impl(opts, &projects, |uid| { assert_eq!(uid, copy, "only the copy's own record is read"); None }, |_| None);
+    assert_eq!(out.args, strs(&["--session-id", copy]));
+    let _ = std::fs::remove_dir_all(&projects);
+}
+
+#[test]
+fn a_codex_duplicate_forks_until_it_has_its_own_thread() {
+    let source = "bbbbbbbb-0000-4000-8000-000000000002";
+    let copy = "aaaaaaaa-0000-4000-8000-000000000001";
+    let live = "019ea7c8-b7d5-7a13-80e2-1ad6608db5e6";
+    let root = codex_sessions_with(live);
+    let mut opts = codex_opts();
+    opts.env.insert(crate::app_env!("TAB_UID").to_string(), copy.to_string());
+    opts.env.insert(FORK_OF_ENV.to_string(), source.to_string());
+    let out = resolve_codex_session_impl(opts.clone(), &root, &[], |uid| (uid == source).then(|| live.to_string()));
+    assert_eq!(out.args, strs(&["fork", live]));
+    // The hook recorded the fork under the copy: from now on it resumes that.
+    let out = resolve_codex_session_impl(opts, &root, &[], |_| Some(live.to_string()));
+    assert_eq!(out.args, strs(&["resume", live]));
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 // ── permission-mode resume ──────────────────────────────────────────────

@@ -1398,7 +1398,7 @@ export const UNTESTED = {
   "skills.copyFrom": { area: "skills", what: "Skills library · Installed · the From switch lists another project's skills; Copy here puts one into this project (or into your personal skills where there is no project), asking before it overwrites" },
 
   // --- tabs — Tabs and the new-tab menus ----------------------------
-  "tabBar.1": { area: "tabs", what: "TabBar · Duplicate tab" },
+  "tabBar.1": { area: "tabs", what: "TabBar · Duplicate tab: a Claude or Codex tab's copy continues a fork of the source's conversation (Claude after a /clear: the current one; a remote Claude tab forks on the host; Codex local only); other agents start fresh" },
   "tabBar.2": { area: "tabs", what: "TabBar · Schedule prompt…" },
   "tabBar.markUnread": { area: "tabs", what: "Tab right-click menu (project bar, root console, popout) · Mark as unread on a read agent tab: lights it as finished once it is not the visible tab (bar, project pill, phone Agents list, cockpit) until it is opened again or typed into" },
   "tabBar.reopenClosed": { area: "tabs", what: "TabBar · tab right-click Reopen closed agent tab, and the + menu's Recently closed group: a closed resumable agent tab comes back in its old place on its resume args (Claude --resume, Codex/Vibe by hook id, others continue-last); a remote tab reattaches its still-running session" },

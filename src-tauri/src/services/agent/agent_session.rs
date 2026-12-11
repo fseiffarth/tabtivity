@@ -197,11 +197,14 @@ where
     let Some(uid) = opts.env.get(crate::app_env!("TAB_UID")).cloned() else {
         return opts;
     };
-    if let Some(id) = live_lookup(&uid).filter(|id| {
-        codex_session_exists_in(sessions_root, stores.iter().map(PathBuf::as_path), id)
-    })
-    {
+    let exists = |id: &String| codex_session_exists_in(sessions_root, stores.iter().map(PathBuf::as_path), id);
+    if let Some(id) = live_lookup(&uid).filter(exists) {
         opts.args = vec!["resume".to_string(), id];
+    } else if let Some(id) = fork_source(&opts.env, &uid).and_then(|src| live_lookup(&src)).filter(exists) {
+        // A duplicate with no conversation of its own yet forks its source's
+        // current one ([`FORK_OF_ENV`]); the hook records the fork's id under
+        // the copy's uid at its first turn, and from then on it resumes.
+        opts.args = vec!["fork".to_string(), id];
     }
     opts
 }
@@ -294,6 +297,9 @@ pub(crate) fn codex_session_log(root: &std::path::Path, uuid: &str) -> Option<Pa
 ///    found"). This also safely downgrades a restore that asked for `--resume`.
 fn resolve_claude_session(opts: PtyOptions) -> PtyOptions {
     let project_id = opts.project_id.clone();
+    // A tab on a far host forks there (`ssh_exec::host_side_resume`): no
+    // transcript of its source is in this machine's homes.
+    let fork = !runs_on_remote_host(&opts);
     // Every local tab's Claude lives in the scope's agent home
     // (`services::agent_home`), or a local-model tab's in its local-model
     // home, so that is where its logs are. Reusing a `--session-id` Claude
@@ -304,9 +310,30 @@ fn resolve_claude_session(opts: PtyOptions) -> PtyOptions {
     resolve_claude_session_in(
         opts,
         &root_refs,
+        fork,
         |uid| read_live_session_for(project_id.as_deref(), uid),
         |uid| read_live_mode_for(project_id.as_deref(), uid),
     )
+}
+
+/// Whether `opts` spawns on a remote host (its project's, or a worker's), as
+/// `ssh_exec::wrap_pty_options` will decide.
+fn runs_on_remote_host(opts: &PtyOptions) -> bool {
+    !opts.local_only && crate::services::ssh_exec::remote_target_of(opts).is_some()
+}
+
+/// Env var a duplicated tab carries: the launch id (`TABTIVITY_TAB_UID`) of the
+/// tab it was duplicated from. Until the copy has a conversation of its own,
+/// its spawn forks the source's current one — Claude `--resume <live>
+/// --fork-session` under the copy's own `--session-id`, Codex `codex fork
+/// <live>` — so the copy starts where the source is and then goes its own way.
+/// Once the copy has its own conversation the variable is inert.
+pub const FORK_OF_ENV: &str = crate::app_env!("FORK_OF");
+
+/// The source tab's launch id a duplicate forks from ([`FORK_OF_ENV`]), when
+/// it is one: the value is renderer-supplied and becomes a record path.
+pub(crate) fn fork_source(env: &std::collections::HashMap<String, String>, own: &str) -> Option<String> {
+    env.get(FORK_OF_ENV).filter(|id| is_uuid_shaped(id) && id.as_str() != own).cloned()
 }
 
 /// Testable core of [`resolve_claude_session`] against a single Claude session
@@ -322,7 +349,7 @@ where
     F: Fn(&str) -> Option<String>,
     M: Fn(&str) -> Option<String>,
 {
-    resolve_claude_session_in(opts, &[projects], live_lookup, mode_lookup)
+    resolve_claude_session_in(opts, &[projects], true, live_lookup, mode_lookup)
 }
 
 /// Env var naming the agent a tab runs, set beside `TABTIVITY_TAB_UID` so the hook
@@ -337,6 +364,7 @@ pub const TAB_AGENT_ENV: &str = crate::app_env!("TAB_AGENT");
 fn resolve_claude_session_in<F, M>(
     mut opts: PtyOptions,
     roots: &[&std::path::Path],
+    fork: bool,
     live_lookup: F,
     mode_lookup: M,
 ) -> PtyOptions
@@ -381,36 +409,56 @@ where
         .filter(|id| session_exists(id))
         .or_else(|| session_exists(&launch_id).then(|| launch_id.clone()));
 
+    // Claude restores the mode a session was *launched* with, but NOT a mode
+    // the user cycled to with shift+tab mid-session (the cycle fires no hook
+    // event; verified empirically against 2.1.251) — so a respawned tab used to
+    // come back in the wrong mode. Re-apply the last mode the Stop hook
+    // recorded. This is now the ONLY thing that carries a permission mode
+    // across a respawn — Tabtivity launches the plain command and has no mode
+    // toggle of its own — so what it preserves is exactly what the user set
+    // inside the CLI. An explicit mode flag already on the args (a custom
+    // agent's own flag) outranks the record, and anything outside the known
+    // mode set is discarded — the record is hook-parsed JSON becoming a CLI
+    // argument.
+    let reapply_mode = |opts: &mut PtyOptions, uid: &str| {
+        let has_mode_flag = opts
+            .args
+            .iter()
+            .any(|a| a == "--permission-mode" || a == "--dangerously-skip-permissions");
+        if !has_mode_flag {
+            if let Some(mode) = mode_lookup(uid).filter(|m| is_permission_mode(m)) {
+                opts.args.push("--permission-mode".to_string());
+                opts.args.push(mode);
+            }
+        }
+    };
+
     match resume_target {
         Some(id) => {
             opts.args[i] = "--resume".to_string();
             opts.args[i + 1] = id;
-            // Claude restores the mode a session was *launched* with, but NOT a
-            // mode the user cycled to with shift+tab mid-session (the cycle fires
-            // no hook event; verified empirically against 2.1.251) — so a
-            // respawned tab used to come back in the wrong mode. Re-apply the
-            // last mode the Stop hook recorded. This is now the ONLY thing that
-            // carries a permission mode across a respawn — Tabtivity launches the
-            // plain command and has no mode toggle of its own — so what it
-            // preserves is exactly what the user set inside the CLI. An explicit
-            // mode flag already on the args (a custom agent's own flag) outranks
-            // the record, and anything outside the known mode set is discarded —
-            // the record is hook-parsed JSON becoming a CLI argument.
-            let has_mode_flag = opts
-                .args
-                .iter()
-                .any(|a| a == "--permission-mode" || a == "--dangerously-skip-permissions");
-            if !has_mode_flag {
-                if let Some(mode) = mode_lookup(&launch_id).filter(|m| is_permission_mode(m)) {
-                    opts.args.push("--permission-mode".to_string());
-                    opts.args.push(mode);
-                }
-            }
+            reapply_mode(&mut opts, &launch_id);
         }
         None => {
             // No resumable log yet → (re)create under the launch id.
             opts.args[i] = "--session-id".to_string();
-            opts.args[i + 1] = launch_id;
+            opts.args[i + 1] = launch_id.clone();
+            // A duplicate with nothing of its own yet forks its source's
+            // current conversation under that id (`--session-id` with
+            // `--resume` needs `--fork-session`, Claude 2.1.34x). Each spawn
+            // before the copy's first message forks afresh: Claude writes the
+            // fork's transcript only then.
+            let already = opts.args.iter().any(|a| a == "--fork-session" || a == "--continue" || a == "-c");
+            let source = fork_source(&opts.env, &launch_id).filter(|_| fork && !already);
+            if let Some(src) = source {
+                let target = live_lookup(&src)
+                    .filter(|id| session_exists(id))
+                    .or_else(|| session_exists(&src).then(|| src.clone()));
+                if let Some(target) = target {
+                    opts.args.splice(i + 2..i + 2, ["--resume".to_string(), target, "--fork-session".to_string()]);
+                    reapply_mode(&mut opts, &src);
+                }
+            }
         }
     }
     opts

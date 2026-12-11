@@ -414,6 +414,31 @@ fn remote_command_lets_the_host_decide_a_claude_resume() {
 }
 
 #[test]
+fn remote_command_lets_the_host_fork_a_duplicates_source() {
+    // A duplicated remote Claude tab: its own transcript first (it has talked
+    // since), else its source's to fork under its own id, else a fresh start.
+    let id = "0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a";
+    let src = "0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b";
+    let args = vec!["--session-id".to_string(), id.to_string()];
+    let env = HashMap::from([(crate::services::agent_session::FORK_OF_ENV.to_string(), src.to_string())]);
+    let cmd = remote_command("claude", &args, &env, "/srv/p", None);
+    let q = |tok: &str| format!("'\\''{tok}'\\''");
+    let expected = format!(
+        "if ls \"$HOME\"/.claude/projects/*/{} >/dev/null 2>&1; then exec {} {} {}; elif ls \"$HOME\"/.claude/projects/*/{} >/dev/null 2>&1; then exec {} {} {} {} {} {}; else exec {} {} {}; fi",
+        q(&format!("{id}.jsonl")),
+        q("claude"), q("--resume"), q(id),
+        q(&format!("{src}.jsonl")),
+        q("claude"), q("--session-id"), q(id), q("--resume"), q(src), q("--fork-session"),
+        q("claude"), q("--session-id"), q(id),
+    );
+    assert!(cmd.contains(&expected), "cmd: {cmd}\nexpected: {expected}");
+    // A source id that is not one builds no glob.
+    let env = HashMap::from([(crate::services::agent_session::FORK_OF_ENV.to_string(), "*".to_string())]);
+    let cmd = remote_command("claude", &args, &env, "/srv/p", None);
+    assert!(!cmd.contains("elif"), "cmd: {cmd}");
+}
+
+#[test]
 fn remote_command_tmux_repeats_env_inside_the_session() {
     // The outer exports run in the shell that launches the tmux CLIENT, and a
     // new session takes its environment from the tmux SERVER — so without the

@@ -660,13 +660,30 @@ pub fn remote_command_with(
         let wiring = host.and_then(remote_agents::host_wiring_parts);
         let extra: String = host.map(|w| w.extra_args.iter().map(|a| format!(" {}", a.shell_word())).collect()).unwrap_or_default();
         let exec_cli = match host_side_resume(local_cmd, local_args) {
-            // A Claude tab decides on the host whether this is a resume.
-            Some((id, resume_args, fresh_args)) => format!(
-                "if ls \"$HOME\"/.claude/projects/*/{} >/dev/null 2>&1; then {}{extra}; else {}{extra}; fi",
-                shell_quote(&format!("{id}.jsonl")),
-                exec_line(local_cmd, &resume_args),
-                exec_line(local_cmd, &fresh_args),
-            ),
+            // A Claude tab decides on the host whether this is a resume, and a
+            // duplicate with nothing of its own yet whether it forks its
+            // source's conversation (`agent_session::FORK_OF_ENV`).
+            Some((id, resume_args, fresh_args)) => {
+                let fork = crate::services::agent_session::fork_source(env, &id)
+                    .filter(|_| !fresh_args.iter().any(|a| a == "--fork-session"))
+                    .map(|src| {
+                        let mut fork_args = fresh_args.clone();
+                        let at = fork_args.iter().position(|a| a == "--session-id").map_or(fork_args.len(), |i| i + 2);
+                        fork_args.splice(at..at, ["--resume".to_string(), src.clone(), "--fork-session".to_string()]);
+                        format!(
+                            "elif ls \"$HOME\"/.claude/projects/*/{} >/dev/null 2>&1; then {}{extra}; ",
+                            shell_quote(&format!("{src}.jsonl")),
+                            exec_line(local_cmd, &fork_args),
+                        )
+                    })
+                    .unwrap_or_default();
+                format!(
+                    "if ls \"$HOME\"/.claude/projects/*/{} >/dev/null 2>&1; then {}{extra}; {fork}else {}{extra}; fi",
+                    shell_quote(&format!("{id}.jsonl")),
+                    exec_line(local_cmd, &resume_args),
+                    exec_line(local_cmd, &fresh_args),
+                )
+            }
             None => format!("{}{extra}", exec_line(local_cmd, local_args)),
         };
         // For a recognised agent, prepend a detect-and-install prelude so the

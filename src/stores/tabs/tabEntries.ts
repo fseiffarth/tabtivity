@@ -67,6 +67,10 @@ export function normalizeTodoId(value: unknown): string | undefined {
  *   wherever the old one was baked in at creation — `--session-id <uuid>` in
  *   `args`, `TABTIVITY_TAB_UID` in `env` (see `buildStaticTabSpec`) — since two
  *   agents launched onto one session id is a collision, not a duplicate.
+ *   The copy's conversation is not empty, though: `TABTIVITY_FORK_OF` names the
+ *   source's id, and until the copy has a conversation of its own its spawn
+ *   forks the source's current one (`agent_session::FORK_OF_ENV`: Claude and
+ *   Codex; any other agent starts fresh).
  * - `tmuxSession` is dropped so `withTmuxSession` mints a new one; keeping it
  *   would make the copy REATTACH to the original's session instead of running.
  * - `tmuxAttach` is dropped for the same reason at the other end: a duplicate of
@@ -109,13 +113,10 @@ export function duplicateSpec(tab: TabEntry): Omit<TabEntry, "key"> {
     ...rest,
     sessionId: nextId,
     ...(rest.args ? { args: rest.args.map(swap) } : {}),
-    ...(rest.env
-      ? {
-          env: Object.fromEntries(
-            Object.entries(rest.env).map(([k, v]) => [k, swap(v)]),
-          ),
-        }
-      : {}),
+    env: {
+      ...Object.fromEntries(Object.entries(rest.env ?? {}).map(([k, v]) => [k, swap(v)])),
+      [envName("FORK_OF")]: sessionId,
+    },
   };
 }
 

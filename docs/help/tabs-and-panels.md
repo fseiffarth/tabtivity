@@ -42,6 +42,10 @@ Settings → Agents → Manage CLIs (see `agent-clis`).
   pane can have one too; docking keeps the panes' names, not the window's.
 - Right-click a tab for Rename, Duplicate, Close, Close others, and its task.
   Shift+right-click renames inline; double-click also renames.
+- **Duplicate** on a Claude or Codex tab opens a copy that carries on from a
+  fork of the original's conversation: both tabs keep its history and
+  then go separate ways. A Codex tab running on a remote host, and every
+  other agent, starts its copy in a new conversation.
 - A new agent tab (Claude, Codex, a local-model tab, …) opens under its CLI's
   name. Once you send its first prompt, the tab bar shows that prompt's task
   name instead — shortened to about 40 characters — while the tab's hover card
