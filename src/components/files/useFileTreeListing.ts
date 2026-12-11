@@ -7,7 +7,7 @@ import { listen } from "@tauri-apps/api/event";
 import { subscribeTauri } from "../../hooks/useTauriListener";
 import type { FileEntry } from "../../lib/viewers/fileUtils";
 import {
-  fileTreeSnapshotKey, readFileTreeSnapshot, writeFileTreeSnapshot,
+  fileTreeSnapshotKey, readFileTreeSnapshot, reusableSizedFolders, writeFileTreeSnapshot,
 } from "../../lib/projects/fileViewSnapshots";
 import { useFastMode } from "../../lib/agents/fastMode";
 import { normalizeScanPath } from "./ProjectFilesSettings";
@@ -48,8 +48,9 @@ export function useFileTreeListingState({
   // listing — the tree renders immediately and each folder's size appears
   // once it resolves. `requestedSizes` guards against re-dispatching the same
   // folder while it's in flight (or after it failed), so fs-watch churn doesn't
-  // trigger a request storm; both reset in `load()` (navigation / refresh) so a
-  // re-listed folder recomputes. Shared between the two size-fetch effects
+  // trigger a request storm; both reset in `load()` so a re-listed folder
+  // recomputes, except that navigation keeps sizes measured within
+  // `SIZE_REUSE_MS` (`reusableSizedFolders`). Shared between the two size-fetch effects
   // below (plain `dir_size` for the gitignored section, `dir_size_breakdown`
   // for everything else) so the same folder is never fetched by both — besides
   // being wasted work, two independent walks of the same folder can disagree
@@ -61,7 +62,17 @@ export function useFileTreeListingState({
   // was never filled while it was on, so nothing is skipped.
   const fastMode = useFastMode();
   const [dirSizes, setDirSizes] = useState<Record<string, number>>(() => mountSeed?.dirSizes ?? {});
-  const requestedSizes = useRef<Set<string>>(new Set());
+  // A reveal within `SIZE_REUSE_MS` of the seed's sizing pass keeps its sizes
+  // as measured: those folders count as requested, so only the unpriced rest is
+  // walked. An older seed is shown until each fresh figure lands.
+  const [reusedOnMount] = useState(() => reusableSizedFolders(mountSeed));
+  const requestedSizes = useRef<Set<string>>(new Set(reusedOnMount));
+  // When the pass that measured the sizes on screen started. The snapshot
+  // carries it, so a later return to the folder can tell whether they are still
+  // recent enough to keep. `load()` restamps it for every pass it starts.
+  const sizePassAt = useRef(
+    reusedOnMount.length > 0 && mountSeed?.sizedAt ? mountSeed.sizedAt : Date.now(),
+  );
   // Which listing the in-flight size calls belong to. Bumped by `load()`, the
   // only thing that invalidates the cache — so a result is stale ONLY if the
   // folder was re-listed under it, never merely because the tree re-rendered.
@@ -132,13 +143,13 @@ export function useFileTreeListingState({
   // tints the on-host prefix and strikes through the local-only tail from it.
   const [missingCrumbDepth, setMissingCrumbDepth] = useState<number | null>(null);
   const [gitStatuses, setGitStatuses] = useState<GitStatusMap>(() => mountSeed?.gitStatuses ?? {});
-  return { seedPending, snapshotKeyFor, rawEntries, setRawEntries, fastMode, dirSizes, setDirSizes, requestedSizes, sizeGeneration, scanExcludedList, isScanExcluded, loadTargetRef, dirIgnoredBytes, setDirIgnoredBytes, embedByExt, setEmbedByExt, relPath, setRelPath, selected, setSelected, anchorRef, loading, setLoading, error, setError, missingCrumbDepth, setMissingCrumbDepth, gitStatuses, setGitStatuses };
+  return { seedPending, snapshotKeyFor, rawEntries, setRawEntries, fastMode, dirSizes, setDirSizes, requestedSizes, sizeGeneration, sizePassAt, scanExcludedList, isScanExcluded, loadTargetRef, dirIgnoredBytes, setDirIgnoredBytes, embedByExt, setEmbedByExt, relPath, setRelPath, selected, setSelected, anchorRef, loading, setLoading, error, setError, missingCrumbDepth, setMissingCrumbDepth, gitStatuses, setGitStatuses };
 }
 
 /** The mount load (a quiet refresh when seeded) and the snapshot the next mount seeds from. */
 export function useFileTreeMountLoad({
   projectDir, remoteBlocked, initialRelPath, seedPending, load, refresh, error, snapshotKeyFor,
-  relPath, rawEntries, gitStatuses, dirSizes, dirIgnoredBytes,
+  relPath, rawEntries, gitStatuses, dirSizes, dirIgnoredBytes, sizePassAt,
 }: {
   projectDir: string;
   remoteBlocked: boolean;
@@ -153,6 +164,7 @@ export function useFileTreeMountLoad({
   gitStatuses: GitStatusMap;
   dirSizes: Record<string, number>;
   dirIgnoredBytes: Record<string, number>;
+  sizePassAt: MutableRefObject<number>;
 }) {
   useEffect(() => {
     if (!projectDir) return;
@@ -202,6 +214,7 @@ export function useFileTreeMountLoad({
       gitStatuses,
       dirSizes,
       dirIgnoredBytes,
+      sizedAt: sizePassAt.current,
     });
   }, [projectDir, snapshotKeyFor, relPath, rawEntries, gitStatuses, dirSizes, dirIgnoredBytes, error]);
 }
