@@ -212,7 +212,7 @@ def case_pinned():
             r["open_sessions_state_after_exit"] = str(e)
     finally:
         t.close()
-    print("pinned:", json.dumps({k: v for k, v in result["pinned"].items() if k != "workspace_yaml"}, indent=1)[:4000], flush=True)
+    print("pinned:", json.dumps({k: v for k, v in result["pinned"].items() if k != "workspace_yaml"}, indent=1)[:12000], flush=True)
 
 
 

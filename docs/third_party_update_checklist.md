@@ -2725,6 +2725,37 @@ Permissions asks less (read-only MCP calls, Git commits, session files);
 `voice.language`. Real sign-in, model pickers and a model's own output were
 not exercised.
 
+Re-checked **1.0.125** (2026-12-11, `npm pack @github/copilot-linux-x64`,
+beside the same day's 1.0.124 run, offline against the stub, `round.sh` plus
+`stop.py`, `pathaccess.sh` and `ask.sh`; the only release since 1.0.124): all
+six probes exit 0 and all 12 checks pass; `chat_send.py` all five word for
+word; `stop.py` prints the same; `remote_store.py` the same (pid as the
+`inuse.<pid>.lock` text, `open-sessions-state.json` with `refreshedAt` per open
+session, both emptied on `/exit`; its `pinned` dump is now cut at 12000
+characters, since 4000 hid `lock_contents` once the `/new` session's folder
+filled in). The runtime names `authTokens`, `storeTokenPlaintext`,
+`lastLoggedInUser` and `COPILOT_GITHUB_TOKEN` as often; the session-events
+schema gains only the ephemeral `session.fusion_route_context_prepared` and
+model-call failure telemetry. Frame replay: 59 the same; the rest differ only
+by the scratch folder's name in a path or the trust dialog's row on screen
+(10 rows up in one run, down in another), with the same ask, options and
+context. `--help` changes wording only: `--continue` now resumes this
+repository and branch's newest session first (a local tab pins
+`--session-id` and drops it, `copilot_session::resolve`; a remote tab keeps
+it), `--assisted-approval` is for non-interactive runs, `--bash-env` is saved
+to settings. `login --help`: without a usable credential store Copilot now asks
+before writing the token as plain text and, with no terminal, saves nothing
+and exits 1; with `storeTokenPlaintext` true it writes the file without asking,
+which is the setting a fenced tab's home carries (`copilot_auth.rs`), so the
+keeper's harvest is unchanged (not run with a real login). Changelog items
+near what Tabtivity reads, not exercised: `copilot sessions list [--json]`;
+pasting into a question dialog's answer field with Ctrl+V; on short terminals
+the sandbox bypass prompt shows the command before the warning; a shell
+command moved to the background by a mid-turn message; MCP servers from
+repository plugins and project agents no longer reach stored MCP secrets;
+authenticated remote clients may create sessions on a CLI host by default.
+Real sign-in, model pickers and a model's own output were not exercised.
+
 The `tabtivity-send` hint (`services/agent_hint.rs`, 2026-10-01) leans on each
 CLI's session-start context channel; re-check it on update. Gemini, Qwen,
 Auggie, CodeBuddy: `settings.json` `hooks.SessionStart[].hooks[]`, stdout JSON
