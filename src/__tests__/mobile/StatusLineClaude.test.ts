@@ -54,6 +54,23 @@ describe(`${BRAND.display} Claude Code status line`, () => {
     expect(sessionStatus(frame, "Claude")).toEqual({ mode: "auto", effort: "medium" });
   });
 
+  it("never reads an environment variable in a footer tip as the model", () => {
+    // Claude Code 2.1.337's tip under the box names a variable that opens
+    // with `CLAUDE`; the tag beside the tab became that name.
+    const tip = "Set CLAUDE_CODE_USE_POWERSHELL_TOOL=1 to turn on the PowerShell tool (preview)";
+    expect(sessionStatus(lines(
+      "❯ ",
+      `  ⏵⏵ auto mode on (shift+tab to cycle) · ${tip}`,
+    ), "Claude")).toEqual({ mode: "auto" });
+    expect(sessionStatus(lines(
+      "❯ ",
+      "  me@box:~/work (develop) · Opus 5.5",
+      `  ${tip}`,
+    ), "Claude")?.model).toBe("Opus 5.5");
+    // A local model's quant tag keeps its underscores.
+    expect(sessionStatus(lines("❯ ", "  qwen3:8b-q4_K_M"), "Claude")?.model).toBe("qwen3:8b-q4_K_M");
+  });
+
   it("reads `manual mode on` as the default mode", () => {
     expect(sessionStatus(lines(
       "❯ ",
