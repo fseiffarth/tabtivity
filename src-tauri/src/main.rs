@@ -93,7 +93,19 @@ fn main() {
             std::process::exit(2);
         }
     }
+    // On Windows `--mobile-host` (the Run key, the window's start) is the
+    // host's supervisor, which runs the host itself under its child flag and
+    // restarts it after a failure: there is no service manager to
+    // (`services::mobile_control::supervise`).
+    #[cfg(windows)]
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--mobile-host")) {
+        std::process::exit(app_lib::services::mobile_control::supervise::run(&app_lib::storage::state_dir()));
+    }
+    #[cfg(windows)]
+    const MOBILE_HOST_FLAG: &str = app_lib::services::mobile_control::supervise::CHILD_FLAG;
+    #[cfg(not(windows))]
+    const MOBILE_HOST_FLAG: &str = "--mobile-host";
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(MOBILE_HOST_FLAG)) {
         let state_dir = app_lib::storage::state_dir();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
