@@ -1440,7 +1440,8 @@ fn version_is_newer(candidate: &str, current: &str) -> Option<bool> {
 /// `check_remote: false` touches no network at all, so the menu can show what is
 /// installed the moment it opens; the newest version is then the last stored
 /// check (the daily one or a click), if any. `true` is the "Check for updates"
-/// click and costs one unauthenticated GitHub request.
+/// click and costs one unauthenticated GitHub request (a `winget show` on
+/// Windows: [`check_latest_ollama`]).
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn ollama_version_status(check_remote: bool) -> OllamaVersionStatus {
     app_core::rt::spawn_blocking(move || {
@@ -1494,15 +1495,60 @@ pub async fn ollama_version_status(check_remote: bool) -> OllamaVersionStatus {
     .unwrap_or_default()
 }
 
-/// Ask GitHub for the newest Ollama release and store the answer (a failure
-/// keeps the last release seen, as for a CLI). Blocking: one `curl`.
+/// Ask for the newest Ollama release and store the answer (a failure keeps the
+/// last release seen, as for a CLI). Blocking: one `curl`, or on Windows one
+/// `winget show` first.
+///
+/// On Windows the newest version is the one **winget** offers, because the
+/// one-click upgrade is `winget upgrade` and can reach nothing newer: its
+/// catalog trails GitHub by a day or more after each release, and reading
+/// GitHub there announced an update the button then answered with "no
+/// applicable upgrade found" (0.40.22 on GitHub, 0.40.21 in winget, 2026-12-11).
+/// GitHub stays the fallback when winget is missing or doesn't answer.
 fn check_latest_ollama() -> agent_latest::Checked {
-    let found = match latest_ollama_tag().as_deref().map(parse_version) {
-        Some(Some(latest)) => Ok(latest),
-        Some(None) => Err("couldn't read the latest version".to_string()),
-        None => Err("couldn't reach the release feed".to_string()),
+    let from_winget = if cfg!(target_os = "windows") {
+        winget_ollama_version()
+    } else {
+        None
+    };
+    let found = match from_winget {
+        Some(latest) => Ok(latest),
+        None => match latest_ollama_tag().as_deref().map(parse_version) {
+            Some(Some(latest)) => Ok(latest),
+            Some(None) => Err("couldn't read the latest version".to_string()),
+            None => Err("couldn't reach the release feed".to_string()),
+        },
     };
     agent_latest::remember(agent_latest::OLLAMA_KEY, Some(found))
+}
+
+/// The Ollama version winget's own catalog offers, from `winget show`. `None`
+/// when winget is missing, fails, or prints nothing readable.
+fn winget_ollama_version() -> Option<String> {
+    let out = crate::paths::command_no_window("winget")
+        .args([
+            "show",
+            "--id",
+            "Ollama.Ollama",
+            "-e",
+            "--source",
+            "winget",
+            "--accept-source-agreements",
+            "--disable-interactivity",
+        ])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    winget_show_version(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The version out of `winget show --id Ollama.Ollama` output. Its labels are
+/// localized (`Found` / `Gefunden …`, `Version:` / `Versión:`), so this reads the
+/// first version-shaped token after the package's `[Ollama.Ollama]` header line
+/// rather than looking for a label; the progress spinner before it holds none.
+fn winget_show_version(text: &str) -> Option<String> {
+    let (_, after) = text.split_once("[Ollama.Ollama]")?;
+    parse_version(after)
 }
 
 /// Fold a stored check into `status`, compared against the version installed

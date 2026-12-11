@@ -663,6 +663,24 @@ fn the_installed_version_is_found_whatever_else_the_command_printed() {
 }
 
 #[test]
+fn winget_shows_its_catalog_version_in_any_language() {
+    // The upgrade button runs winget, so on Windows its catalog — not GitHub,
+    // which it trails — says what "newest" is. Labels are localized.
+    let german = "   - \r   \\ \r\
+        Gefunden Ollama [Ollama.Ollama]\r\n\
+        Version: 0.40.21\r\n\
+        Herausgeber: Ollama\r\n";
+    assert_eq!(winget_show_version(german).as_deref(), Some("0.40.21"));
+    let english = "Found Ollama [Ollama.Ollama]\nVersion: 0.40.22\nPublisher: Ollama\n";
+    assert_eq!(winget_show_version(english).as_deref(), Some("0.40.22"));
+    // No package header (winget found nothing): no version, even if one appears.
+    assert_eq!(
+        winget_show_version("No package found matching input criteria. 1.9.2\n"),
+        None
+    );
+}
+
+#[test]
 fn an_upgraded_binary_beside_the_old_running_server_reports_the_binary() {
     // A server still running from before the upgrade answers first; the
     // binary's own version is the warning line, and it is what is installed.
