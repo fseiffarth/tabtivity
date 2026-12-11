@@ -586,7 +586,7 @@ fn opts(cmd: &str) -> PtyOptions {
         remote_host_id: None,
         tmux_session: None,
         tmux_attach: None,
-        host_bound_uid: None,
+        host_bound_uid: None, user_started: false, host_runtime: None,
         local_model: false,
         local_runtime: None,
         schedule_target_id: None,

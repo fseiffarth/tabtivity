@@ -417,7 +417,7 @@ fn ollama_locality_is_model_is_local_at() {
 fn the_owner_gate_skips_other_machines_and_accepts_this_process() {
     assert_eq!(crate::services::ollama_client::owner_gate_for("gpu-box.example:1234", None, &[]), Ok(()));
     let own = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let target = http_local::Target { addr: own.local_addr().unwrap().to_string(), listener_uid: None, trusted_pids: Vec::new() };
+    let target = http_local::Target { addr: own.local_addr().unwrap().to_string(), listener_uid: None, trusted_pids: Vec::new(), tunnel: None };
     // Other tests fork while this listener is open; the walk can see a child
     // between fork and exec for a moment, so look again until it settles.
     let mut verdict = http_local::owner_gate(&target);
@@ -475,7 +475,7 @@ fn an_unidentified_listener_is_refused() {
     };
     let addr = format!("127.0.0.1:{port}");
     let neutral = crate::services::ollama_client::owner_gate_for(&addr, None, &[]);
-    let target = http_local::Target { addr: addr.clone(), listener_uid: None, trusted_pids: Vec::new() };
+    let target = http_local::Target { addr: addr.clone(), listener_uid: None, trusted_pids: Vec::new(), tunnel: None };
     let gate = http_local::owner_gate(&target);
     // SAFETY: the child is ours to end and reap.
     unsafe {

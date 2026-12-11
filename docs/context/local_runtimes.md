@@ -34,6 +34,11 @@ What a reader would get wrong:
   request sent once more when a strict server answers it with a 4xx.
 - Results: `<state_dir>/model-speeds.json`, one per (runtime, model), newest
   200. The "+" menu re-reads them each time it opens (a popout has its own store).
+- **A runtime on a connected machine** is tested like any other, through
+  `RuntimeRecord::target` (the forward's socket, its key, the owner recheck;
+  `local_runtime_tunnel_down` without a forward: a test opens none). It waits
+  in a queue of its own (`queue_endpoint`): its address is that machine's
+  loopback port, which here may be another server's.
 
 ## Agent tabs on a runtime (step C1)
 
@@ -274,6 +279,83 @@ methods of the three adapters, `http_local::open_lines`):
   is sent. Lemonade: `POST /v1/delete`, only for `source` `huggingface` or
   `modelscope` (never a file the user pointed it at). LM Studio has none. The
   listing carries the answer (`ModelList.removable`).
+
+## Runtimes on a connected machine (rules)
+
+`local_runtime::{host_bound, tunnel, remote_owner}`; plan
+`docs/remote_runtime_chat_plan.md`.
+
+- **States** (`HostState`): `unsupported_os` (Windows); `host_disconnected` (no
+  live pooled connection to the machine, or the forward's master is dead);
+  `tunnel_down` (connected, no forward); `listener_refused` (another account
+  holds the port: `HostInfo.note` names it), `owner_unknown`, `not_answering`
+  (nobody listens, or the last listing failed); `needs_key` (the last listing
+  answered 401); `ok`. Status reads the registry row, the socket file and
+  `ssh -O check`, and spawns nothing else.
+- **Who may open a tunnel**: Add, Find models, Connect tunnel / Probe
+  (`runtime:<id>` owns it) and a tab start with `PtyOptions.user_started` in
+  the desktop window (its PTY id owns it). Never launch, a restored tab, a
+  menu opening, a poll, the phone, `probe_local_runtime` or
+  `list_runtime_models`. Opening never dials or prompts: it needs the pool's
+  live connection to the record's own machine.
+- **Owner check first**: every open runs `remote_owner` on the record's port
+  (its named uid accepted). Nobody listening opens nothing; a refusal also
+  cancels the runtime's existing forward. "Find models" checks port 8000 only,
+  before any HTTP, and saves a record only for an accepted owner.
+- **The app's own requests** (a listing, a probe, a tab start's reading of the
+  model) carry the key, so `RuntimeRecord::target` goes through
+  `tunnel::checked_target`: the owner check runs again when the last accepted
+  one is older than 60 s, and anything but the accepted owner at the forward's
+  own end closes the forward before anything is dialled. Status never runs it.
+- **What reopens**: only a runtime whose tunnel was opened in this app session
+  and still has an owner, when a pooled connection to its machine comes up
+  (`tunnel::reopen_after_connect`, spawned from `remote::hold_connection`),
+  the owner check first. Disconnect, removal and the last owner's end (tab
+  teardown, `port_forward::close_for_tab`) take it off that list; it starts
+  empty at launch.
+- **Last listing**: `<state_dir>/runtime-listings.json`, bounded (128 models,
+  valid ids, 32 runtimes), written after a successful listing, removed with
+  the record. The + menu reads it; nothing is dialled to show it.
+- Removing the last runtime naming a Machines entry ends that machine's
+  connection (a machine connection exists only to carry these tunnels).
+
+## Agent tabs on the machine's model server (rules)
+
+`local_runtime::host_spawn`; plan `docs/remote_runtime_chat_plan_part2.md`.
+A remote project's agent tab may run on its host against a runtime saved on
+that same machine (`PtyOptions.host_runtime = { runtime_id, driver, model }`,
+the tab record's `hostModel`). It uses no tunnel.
+
+- **Ids only**: the line comes from the driver table (`opencode`, `claude`,
+  `codex`; vibe and every other CLI refuse), the address from the saved record
+  and the owner check. The renderer's `cmd`/`args` never run (only a validated
+  session tail survives) and its wiring variables are dropped.
+- **Same machine** by target key between the tab's host and the record's
+  `host`; a mismatch is `local_runtime_not_here` naming both machines. Never
+  here, in a container, in a VM project, on Windows (`unsupported_os`), on a
+  server.
+- **Owner check at every spawn**, restore and reattach, over the live master,
+  after the tab's connection was made; a refusal starts nothing.
+- **On the host**: its own home `<agent dir>/<slug>-agent-home-local` (else
+  below `~/.local/share/<slug>`), the CLI's config set inside the `-lc` script,
+  Codex's provider as `-c` overrides (its `config.toml` and folder trust kept).
+  The key rides `SendEnv` as `LC_<APP>_RT_KEY` (tmux slot 8701 on tmux 3.0+),
+  never an argv or a file; a keyed runtime whose key did not arrive stops with
+  `local_runtime_key_not_delivered`. A locked keyring starts the tab keyless.
+  The key's intake (`remote_agents::host_wiring_parts`) is the first thing in
+  the `-lc` script, before the home swap and the CLI's installer: the carrier
+  is exported in that shell, and nothing but the CLI may inherit the key. tmux
+  copies the slot's variable into the session at every attach, so the client
+  clears it after `new-session` (`set-environment -t <session> -u`); the
+  script's own clear only runs when the session is made.
+- **Never in a Local models only project**: `agent_privacy::gate_with` refuses
+  a spawn with `host_runtime` before `vet`, whatever `cmd` it names (the host
+  step builds the agent's line after the gate, so the gate cannot go by
+  `is_agent` alone).
+- No cloud token, no MCP lane, no model default, no `--remote-control`, never a
+  local-model identity. Not movable to another place; never started headless.
+- Readers use the `-local` home: noted per launch id at spawn, or by the
+  readers' `hostModel` argument.
 
 # Phase 0 measurements
 

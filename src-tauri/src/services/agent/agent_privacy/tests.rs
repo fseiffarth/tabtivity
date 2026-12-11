@@ -35,7 +35,7 @@ fn opts(cmd: &str, args: &[&str], project: Option<&str>, cwd: &Path) -> PtyOptio
         remote_host_id: None,
         tmux_session: None,
         tmux_attach: None,
-        host_bound_uid: None,
+        host_bound_uid: None, user_started: false, host_runtime: None,
         local_model: false,
         local_runtime: None,
         schedule_target_id: None,
@@ -1970,4 +1970,54 @@ fn a_runtime_tab_is_refused_in_a_locked_project_naming_the_runtime() {
     let unlabelled = opts("opencode", &["--model", "rt-abcd1234/qwen3:8b"], Some("lock"), &secret);
     let err = gate_with(unlabelled, &projects, &probe, tmp.path()).unwrap_err();
     assert!(err.contains("not one of the launch lines"), "{err}");
+}
+
+/// A tab on a remote machine's model server (`host_runtime`) is an agent
+/// whatever its payload says: the spawn step builds its line after the gate,
+/// so a payload naming a shell must not pass the gate as "no agent".
+#[test]
+fn a_host_model_tab_is_refused_in_a_locked_project_whatever_its_line_says() {
+    let tmp = tempfile::tempdir().unwrap();
+    let projects = locked_registry(tmp.path());
+    let secret = tmp.path().join("secret");
+    let asked = std::cell::Cell::new(0);
+    let endpoint = || {
+        asked.set(asked.get() + 1);
+        Ok("127.0.0.1:11434".to_string())
+    };
+    let local = |_: &str, _: &str| {
+        asked.set(asked.get() + 1);
+        Ok(())
+    };
+    let tools = |_: &str, _: &str| true;
+    let runtime_name = |_: &str| None;
+    let probe = Probe { endpoint: &endpoint, local: &local, ambient_host: None, pins_claude: true, can_cut: true, tools: &tools, runtime_name: &runtime_name };
+    let host_tab = |cmd: &str, args: &[&str], agent: bool| {
+        let mut o = opts(cmd, args, Some("lock"), &secret);
+        o.agent = agent;
+        o.host_runtime = Some(crate::services::local_runtime::host_spawn::HostRuntimeAsk {
+            runtime_id: "rt-abcd1234".into(),
+            driver: "claude".into(),
+            model: "qwen3:8b".into(),
+        });
+        o
+    };
+    for (cmd, args, agent) in [
+        ("bash", vec![], false),
+        ("", vec![], false),
+        ("claude", vec!["--model", "qwen3:8b"], true),
+        // Even a line the gate would verify as a local Ollama launch.
+        ("ollama", vec!["launch", "claude", "--model", "qwen3:8b"], true),
+    ] {
+        let err = gate_with(host_tab(cmd, &args, agent), &projects, &probe, tmp.path()).unwrap_err();
+        assert!(err.starts_with(REFUSAL) && err.contains("Secret") && err.contains("remote machine"), "{cmd}: {err}");
+    }
+    assert_eq!(asked.get(), 0, "nothing is asked about it");
+    // The re-check at spawn judges it as an agent too.
+    assert!(SpawnCheck::of(&host_tab("bash", &[], false)).is_some());
+    // Outside every locked project it is the spawn step's business.
+    let mut open = host_tab("bash", &[], false);
+    open.project_id = Some("open".into());
+    open.cwd = s(&tmp.path().join("open"));
+    assert!(gate_with(open, &projects, &probe, tmp.path()).is_ok());
 }

@@ -36,10 +36,18 @@ export interface AddMenuEntry {
   /** A short fact shown muted at the row's end, as a shortcut is (a local
    *  model's tested speed). Not searched: the label alone is. */
   meta?: string;
-  /** A fly-out list opened by this row rather than an immediate tab choice. */
+  /** A fly-out list opened by this row rather than an immediate tab choice.
+   *  An open fly-out follows this list as it changes (rows read on opening
+   *  fill in; a runtime group's agents). */
   moreEntries?: AddMenuEntry[];
   /** The fly-out's heading (defaults to the row's label). */
   moreTitle?: string;
+  /** Called when this row's `moreEntries` fly-out opens: read what it lists. */
+  onOpenMore?: () => void;
+  /** On a fly-out entry: a sentence under the row, always shown — why a
+   *  disabled row is withheld (a runtime group's agent that cannot drive the
+   *  model). */
+  note?: string;
   /** Where else this row can start: a ▾ button at the row's right end opens
    *  these as a fly-out (a remote project's machines for an agent row), while
    *  the row itself keeps its one-click default. */
@@ -74,6 +82,9 @@ interface Flyout {
   entries: AddMenuEntry[];
   anchor: DOMRect;
   trigger: HTMLButtonElement;
+  /** `<group id>/<row key>` of the row it opened from: its rows are read from
+   *  that row's current `moreEntries` at each render. */
+  source?: string;
 }
 
 function escapeFlyout(e: KeyboardEvent<HTMLDivElement>, flyout: Flyout, close: () => void) {
@@ -105,6 +116,9 @@ const HOVER_CLOSE_MS = 250;
 /** One labelled section of the add-tab menu. */
 export interface AddMenuGroup {
   label: string;
+  /** Unique key of the group when two may share a label (two runtimes of one
+   *  kind); defaults to `label`. */
+  id?: string;
   entries: AddMenuEntry[];
   /** Entries shown while the search box is empty. A query always searches the
    *  full `entries` list, which lets a dense section keep only its quick picks
@@ -123,13 +137,17 @@ export interface AddMenuGroup {
   untested?: UntestedId;
 }
 
+/** A group's key: its `id`, else its label. */
+const groupId = (g: Pick<AddMenuGroup, "id" | "label">) => g.id ?? g.label;
+
 /** One row of a fly-out: no cursor of its own, a click picks it. */
 function flyoutRow(e: AddMenuEntry, onPick: () => void = e.onPick) {
-  return (
+  const row = (
     <button
       key={e.key}
       className={`tab-new-menu-item${isUntested(e.untested) ? " untested" : ""}`}
       disabled={e.disabled}
+      title={e.note}
       onClick={onPick}
     >
       <span className="tab-new-menu-dot" style={{ color: e.color }}>
@@ -144,6 +162,17 @@ function flyoutRow(e: AddMenuEntry, onPick: () => void = e.onPick) {
       {e.untested && <UntestedTag id={e.untested} />}
       {e.meta && <span className="menu-shortcut">{e.meta}</span>}
     </button>
+  );
+  return e.note ? withNote(e, row) : row;
+}
+
+/** A row and its `note` line under it (the "Open with" fly-out's shape). */
+function withNote(e: AddMenuEntry, row: ReactNode) {
+  return (
+    <Fragment key={e.key}>
+      {row}
+      <div className="tab-new-menu-hint">{e.note}</div>
+    </Fragment>
   );
 }
 
@@ -189,12 +218,35 @@ export function AddTabMenuList({ groups, heading }: { groups: AddMenuGroup[]; he
 
   // Fly-out triggers are keyed `<group>/<row key>`: a group can hold more than
   // one (Agents has "More agents…" and "Cloud session").
-  const openMoreMenu = (label: string, entries: AddMenuEntry[], anchor?: HTMLButtonElement | null) => {
+  const openMoreMenu = (
+    label: string,
+    entries: AddMenuEntry[],
+    anchor?: HTMLButtonElement | null,
+    from?: { group: AddMenuGroup; entry: AddMenuEntry },
+  ) => {
     if (!anchor) return;
     clearHover();
     setMorePos(null);
     setMachineMenu(null);
-    setMoreMenu({ label, entries, anchor: anchor.getBoundingClientRect(), trigger: anchor });
+    setMoreMenu({
+      label,
+      entries,
+      anchor: anchor.getBoundingClientRect(),
+      trigger: anchor,
+      source: from ? `${groupId(from.group)}/${from.entry.key}` : undefined,
+    });
+    from?.entry.onOpenMore?.();
+  };
+  // An open fly-out's rows: its row's current `moreEntries`, so rows read on
+  // opening fill in under it; the list it opened with once that row is gone.
+  const moreRows = (flyout: Flyout): AddMenuEntry[] => {
+    if (!flyout.source) return flyout.entries;
+    for (const g of groups) {
+      for (const e of [...g.entries, ...(g.compactEntries ?? [])]) {
+        if (`${groupId(g)}/${e.key}` === flyout.source && e.moreEntries) return e.moreEntries;
+      }
+    }
+    return flyout.entries;
   };
   const openMachineMenu = (entry: AddMenuEntry, anchor?: HTMLButtonElement | null, hover = false) => {
     clearHover();
@@ -231,10 +283,11 @@ export function AddTabMenuList({ groups, heading }: { groups: AddMenuGroup[]; he
     );
   };
 
-  const visible = q
+  const visible: AddMenuGroup[] = q
     ? groups
         .map((g) => ({
           label: g.label,
+          id: g.id,
           untested: g.untested,
           hint: undefined,
           hintBeside: false,
@@ -270,7 +323,7 @@ export function AddTabMenuList({ groups, heading }: { groups: AddMenuGroup[]; he
                   color: "var(--text-muted)",
                   moreTitle: g.label,
                   moreEntries,
-                  onPick: () => openMoreMenu(g.label, moreEntries, moreTriggerRefs.current.get(`${g.label}/__more__`)),
+                  onPick: () => openMoreMenu(g.label, moreEntries, moreTriggerRefs.current.get(`${groupId(g)}/__more__`)),
                 },
               ]
             : compact,
@@ -306,6 +359,23 @@ export function AddTabMenuList({ groups, heading }: { groups: AddMenuGroup[]; he
     setMorePos(flyoutPos(moreMenu.anchor, moreMenuRef.current));
     moreMenuRef.current.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
   }, [moreMenu]);
+  // Rows that fill in under an open fly-out change its height: place it again.
+  const moreList = moreMenu ? moreRows(moreMenu) : null;
+  const moreShape = moreList?.map((e) => `${e.key}:${e.disabled ? 1 : 0}:${e.note ?? ""}`).join("|");
+  useLayoutEffect(() => {
+    if (!moreMenu || !moreMenuRef.current) return;
+    const next = flyoutPos(moreMenu.anchor, moreMenuRef.current);
+    setMorePos((pos) => (pos && pos.left === next.left && pos.top === next.top ? pos : next));
+    // Opening found nothing to focus yet (every row was a disabled "Checking…"):
+    // the first row that can be picked takes focus once it arrives, unless the
+    // user has moved on.
+    const at = document.activeElement;
+    if (at === moreMenu.trigger || at === searchRef.current) {
+      moreMenuRef.current.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+    }
+    // `moreMenu` itself is the effect above's: this one follows the rows only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [moreShape]);
   useLayoutEffect(() => {
     if (!machineMenu || !machineMenuRef.current) return;
     setMachinePos(flyoutPos(machineMenu.anchor, machineMenuRef.current));
@@ -442,7 +512,8 @@ export function AddTabMenuList({ groups, heading }: { groups: AddMenuGroup[]; he
               openMoreMenu(
                 active.moreTitle ?? active.label,
                 active.moreEntries,
-                group && moreTriggerRefs.current.get(`${group.label}/${active.key}`),
+                group && moreTriggerRefs.current.get(`${groupId(group)}/${active.key}`),
+                group && { group, entry: active },
               );
             } else active.onPick();
           } else if (e.key === "Escape" && query) {
@@ -458,7 +529,7 @@ export function AddTabMenuList({ groups, heading }: { groups: AddMenuGroup[]; he
       <div className="menu-scroll-region">
       {visible.length === 0 && <div className="tab-new-menu-hint">{t("newTabMenu.noMatches")}</div>}
       {visible.map((g) => (
-        <Fragment key={g.label}>
+        <Fragment key={groupId(g)}>
           <div className="tab-new-menu-group-label">
             {g.label}
             {g.untested && <UntestedTag id={g.untested} />}
@@ -468,7 +539,7 @@ export function AddTabMenuList({ groups, heading }: { groups: AddMenuGroup[]; he
               key={e.key}
               ref={(node) => {
                 if (e === active) activeRef.current = node;
-                if (e.moreEntries && node) moreTriggerRefs.current.set(`${g.label}/${e.key}`, node);
+                if (e.moreEntries && node) moreTriggerRefs.current.set(`${groupId(g)}/${e.key}`, node);
               }}
               className={`tab-new-menu-item${e === active ? " enter-target" : ""}${
                 isUntested(e.untested) ? " untested" : ""
@@ -476,7 +547,7 @@ export function AddTabMenuList({ groups, heading }: { groups: AddMenuGroup[]; he
               disabled={e.disabled}
               onClick={(event) =>
                 e.moreEntries
-                  ? openMoreMenu(e.moreTitle ?? e.label, e.moreEntries, event.currentTarget)
+                  ? openMoreMenu(e.moreTitle ?? e.label, e.moreEntries, event.currentTarget, { group: g, entry: e })
                   : e.onPick()
               }
               // The pointer owns the same cursor the keys do. Guarded on an
@@ -528,7 +599,7 @@ export function AddTabMenuList({ groups, heading }: { groups: AddMenuGroup[]; he
         >
           <div className="tab-new-menu-group-label">{moreMenu.label}</div>
           <div className="menu-scroll-region">
-            {moreMenu.entries.map((e) => withMachines(e, flyoutRow(e, () => {
+            {(moreList ?? moreMenu.entries).map((e) => withMachines(e, flyoutRow(e, () => {
               e.onPick();
               if (!e.keepsMenu) return;
               clearHover();

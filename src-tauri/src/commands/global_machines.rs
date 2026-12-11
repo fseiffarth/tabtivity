@@ -10,6 +10,7 @@
 
 use crate::schema::GlobalMachine;
 use crate::storage;
+use crate::tauri_host::Ctx;
 use serde::{Deserialize, Serialize};
 
 fn global_machines_path() -> std::path::PathBuf {
@@ -143,14 +144,40 @@ fn add_in(
 /// Note the keychain consequence of changing the target: the saved password (if
 /// any) was stored under the *old* `ssh_account` key and does not follow the
 /// machine to a new user/host/port. The caller re-authenticates the new target.
+///
+/// A changed address ends the machine's machine connection (`remote::
+/// connect_machine`), if it holds one: that connection was opened to the old
+/// target, and the registry is what names a machine's address.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub fn global_machine_update(
+pub async fn global_machine_update(
+    ctx: Ctx,
     id: String,
     user: Option<String>,
     host: String,
     port: Option<u16>,
     label: Option<String>,
 ) -> Result<Vec<GlobalMachine>, String> {
+    let machine_id = id.clone();
+    let (list, moved) = app_core::rt::try_blocking("global machines", move || {
+        update_in(&global_machines_path(), &id, user, host, port, label)
+    })
+    .await?;
+    if moved {
+        disconnect_machine(&ctx, &machine_id).await;
+    }
+    Ok(list)
+}
+
+/// The registry half of [`global_machine_update`]: the updated list, and
+/// whether the machine's address (its ssh target) changed.
+fn update_in(
+    path: &std::path::Path,
+    id: &str,
+    user: Option<String>,
+    host: String,
+    port: Option<u16>,
+    label: Option<String>,
+) -> Result<(Vec<GlobalMachine>, bool), String> {
     let host = host.trim().to_string();
     if host.is_empty() {
         return Err("host must not be empty".to_string());
@@ -163,10 +190,14 @@ pub fn global_machine_update(
     let label = label
         .map(|l| l.trim().to_string())
         .filter(|l| !l.is_empty());
-    patch_all(&global_machines_path(), |list| {
-        if !list.iter().any(|m| m.id == id) {
+    patch_all(path, |list| {
+        let Some(old) = list.iter().find(|m| m.id == id) else {
             return Err("machine not found".to_string());
-        }
+        };
+        let key = |user: Option<&str>, host: &str, port: Option<u16>| {
+            crate::services::ssh_common::target_key(user, host, port)
+        };
+        let moved = key(old.user.as_deref(), &old.host, old.port) != key(user.as_deref(), &host, port);
         // A machine *is* its `(user, host, port)` identity — refuse to point two rows
         // at the same target (rather than silently fold them, which `global_machine_add`
         // would do on a re-add but is surprising as the result of an edit).
@@ -184,8 +215,16 @@ pub fn global_machine_update(
                 m.label = label.clone();
             }
         }
-        Ok(list.clone())
+        Ok((list.clone(), moved))
     })
+}
+
+/// End the machine connection of `id`, where this host holds the pool (the
+/// desktop window; a host without it holds no machine connections).
+async fn disconnect_machine(ctx: &Ctx, id: &str) {
+    if let Some(pool) = ctx.state.try_get::<crate::services::remote::RemotePoolState>() {
+        crate::services::remote::disconnect_machine(pool, id).await;
+    }
 }
 
 /// Arm (or disarm) a machine for silent auto-connect on launch / VPN-up. Stores
@@ -213,13 +252,21 @@ pub fn global_machine_set_auto_connect(
 /// (`remote_credentials::ssh_account`), shared with any project that reaches
 /// the same target, not by this registry. Never touches any project's
 /// `compute_hosts` either: a `ComputeHost` is a value copy of the connection
-/// info made at drop time, not a reference back here.
+/// info made at drop time, not a reference back here. It does end the
+/// machine's machine connection (`remote::connect_machine`), if it holds one:
+/// a connection outlives no registry entry.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub fn global_machine_remove(id: String) -> Result<Vec<GlobalMachine>, String> {
-    patch_all(&global_machines_path(), |list| {
-        list.retain(|m| m.id != id);
-        Ok(list.clone())
+pub async fn global_machine_remove(ctx: Ctx, id: String) -> Result<Vec<GlobalMachine>, String> {
+    let machine_id = id.clone();
+    let list = app_core::rt::try_blocking("global machines", move || {
+        patch_all(&global_machines_path(), |list| {
+            list.retain(|m| m.id != id);
+            Ok(list.clone())
+        })
     })
+    .await?;
+    disconnect_machine(&ctx, &machine_id).await;
+    Ok(list)
 }
 
 /// Persist a new display order for the global machines list — the frontend
@@ -593,6 +640,38 @@ mod tests {
         add_in(&path, Some("me".into()), "b.example".into(), Some(2222), None).unwrap();
         let list: Vec<GlobalMachine> = storage::read_json(&path).unwrap();
         assert_eq!(list.len(), 2);
+    }
+
+    /// An edit that moves the machine to another ssh target says so (its
+    /// machine connection is then ended); a label edit, or the same target
+    /// spelled differently, does not.
+    #[test]
+    fn an_update_reports_whether_the_address_moved() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("global_machines.json");
+        let m = add_in(&path, Some("me".into()), "a.example".into(), None, None).unwrap();
+        let (_, moved) = update_in(&path, &m.id, Some("me".into()), "a.example".into(), None, Some("A".into())).unwrap();
+        assert!(!moved, "a label edit");
+        let (_, moved) = update_in(&path, &m.id, Some("me".into()), "A.example".into(), Some(22), None).unwrap();
+        assert!(!moved, "the same target");
+        let (list, moved) = update_in(&path, &m.id, Some("me".into()), "b.example".into(), None, None).unwrap();
+        assert!(moved);
+        assert_eq!(list[0].host, "b.example");
+        let (_, moved) = update_in(&path, &m.id, Some("you".into()), "b.example".into(), None, None).unwrap();
+        assert!(moved, "another login is another connection");
+        assert_eq!(update_in(&path, "nope", None, "c.example".into(), None, None).unwrap_err(), "machine not found");
+    }
+
+    /// Removing or moving a machine ends its machine connection.
+    #[test]
+    fn removing_or_moving_a_machine_disconnects_it() {
+        let src = include_str!("global_machines.rs");
+        for name in ["global_machine_remove", "global_machine_update"] {
+            let at = src.find(&format!("pub async fn {name}(")).unwrap_or_else(|| panic!("{name}"));
+            let body = &src[at..];
+            let body = &body[..body.find("\n}\n").unwrap()];
+            assert!(body.contains("disconnect_machine(&ctx, &machine_id)"), "{name}");
+        }
     }
 
     /// An exported row omits every absent field — and `user` is `None` on the

@@ -109,7 +109,8 @@ export const READER_STEP = 60;
  * the backend copies from there (`services::remote_transcript`). */
 export function readerRequest(
   scope: string,
-  tab: Pick<TabEntry, "kind" | "cmd" | "localDriver" | "localLaunch" | "sessionId" | "launchedAt" | "args" | "cwd">,
+  tab: Pick<TabEntry, "kind" | "cmd" | "localDriver" | "localLaunch" | "sessionId" | "launchedAt" | "args" | "cwd"> &
+    Partial<Pick<TabEntry, "hostModel">>,
   cwd: string | undefined,
   version: string | undefined,
   limit: number,
@@ -131,6 +132,9 @@ export function readerRequest(
     localModel,
     chat: chat ?? null,
     remoteHost: remoteHost ?? null,
+    // A tab on its machine's model server keeps its session in its own home
+    // there (`-agent-home-local`): the backend reads below it.
+    hostModel: tab.hostModel ? true : null,
   };
 }
 

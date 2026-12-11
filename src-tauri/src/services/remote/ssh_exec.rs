@@ -452,8 +452,10 @@ pub const TMUX_HISTORY_LINES: u32 = 10_000;
 /// tmux server (fixed, so every tab re-sets the same entry; far above tmux's
 /// defaults and the local slots, `tmux_local`).
 const CLAUDE_TOKEN_SLOT: usize = 8700;
+/// The slot a runtime's key carrier takes (`local_runtime::host_spawn::CARRIER`).
+const RT_KEY_SLOT: usize = 8701;
 
-fn tmux_wrap_exec(exec_line: &str, wrap: &TmuxWrap, env_prefix: &str) -> String {
+fn tmux_wrap_exec(exec_line: &str, wrap: &TmuxWrap, env_prefix: &str, rt_carrier: bool) -> String {
     // The extra options are passed as separate tmux commands: a standalone
     // `;` token (quoted so the remote shell hands it to tmux literally, not as a
     // shell separator) splits tmux's argv into successive commands.
@@ -481,19 +483,44 @@ fn tmux_wrap_exec(exec_line: &str, wrap: &TmuxWrap, env_prefix: &str) -> String 
             let missing = format!(
                 "else printf '{SLUG}: tmux not found on the remote host; session persistence is OFF (install tmux to enable it)\\n' >&2; {exec_line}; fi"
             );
+            let mut slots: Vec<String> = Vec::new();
             if env_prefix.contains(crate::services::claude_token::REMOTE_ENV) {
                 // The saved Claude token reaches the session from the client's
                 // environment through a fixed `update-environment` slot (tmux
                 // 3.0+ arrays; never `-e`, which would put it on the argv). An
                 // older tmux leaves it out: the host's own login applies.
-                let slot = format!(
+                slots.push(format!(
                     "set -g 'update-environment[{CLAUDE_TOKEN_SLOT}]' {} ';'",
                     crate::services::claude_token::REMOTE_ENV
-                );
+                ));
+            }
+            if rt_carrier {
+                // A runtime's key (`local_runtime::host_spawn`) the same way;
+                // an older tmux drops it, and the tab's script then stops
+                // before its CLI (`local_runtime_key_not_delivered`).
+                slots.push(format!(
+                    "set -g 'update-environment[{RT_KEY_SLOT}]' {} ';'",
+                    crate::services::local_runtime::host_spawn::CARRIER
+                ));
+            }
+            // The slot copies the carrier into the session's environment at
+            // every attach, not only at creation: a tab reattached to its
+            // running session (a restore, a reconnect) would leave the key
+            // there for `show-environment` and every later pane, since the
+            // script that clears it ran once, when the session was made. So
+            // the client clears it itself, after `new-session` (the new
+            // pane's process already has its copy by then).
+            let clear = if rt_carrier {
+                format!(" ';' set-environment -t {q} -u {}", crate::services::local_runtime::host_spawn::CARRIER)
+            } else {
+                String::new()
+            };
+            if !slots.is_empty() {
+                let slot = slots.join(" ");
                 format!(
                     "if command -v tmux >/dev/null 2>&1; then \
                      case \"$(tmux -V 2>/dev/null)\" in \"tmux \"[012].*) exec tmux {history} {new_session};; \
-                     *) exec tmux {history} {slot} {new_session};; esac; \
+                     *) exec tmux {history} {slot} {new_session}{clear};; esac; \
                      {missing}"
                 )
             } else {
@@ -556,6 +583,27 @@ pub fn remote_command_in(
     tmux: Option<&TmuxWrap>,
     agent_home: Option<&str>,
 ) -> String {
+    remote_command_with(local_cmd, local_args, env, remote_dir, tmux, agent_home, None)
+}
+
+/// [`remote_command_in`] for an agent tab on the host's own model server
+/// (`local_runtime::host_spawn`) when `host` is given: inside the `-lc` script
+/// the key's intake comes first (`remote_agents::host_wiring_parts`: nothing
+/// that runs after it, the installer least of all, inherits the key), then the
+/// home swap to that wiring's `-agent-home-local` home (in place of
+/// `agent_home`), then the bootstrap of the CLI's recipe, then the rest of the
+/// wiring script, then `exec` with the wiring's extra arguments after the line. Nothing of the wiring is on the outer
+/// export line, and a variable the wiring owns never is either. A command
+/// with no recipe gets no wiring.
+pub fn remote_command_with(
+    local_cmd: &str,
+    local_args: &[String],
+    env: &HashMap<String, String>,
+    remote_dir: &str,
+    tmux: Option<&TmuxWrap>,
+    agent_home: Option<&str>,
+    host: Option<&remote_agents::HostWiring>,
+) -> String {
     let mut parts: Vec<String> = Vec::new();
     parts.push(format!("cd {}", shell_quote(remote_dir)));
 
@@ -572,6 +620,8 @@ pub fn remote_command_in(
                 && k != "COLORTERM"
                 && !AGENT_AUTH_ENV.contains(&k)
                 && k != crate::services::claude_token::REMOTE_ENV
+                && k != crate::services::local_runtime::host_spawn::CARRIER
+                && !(host.is_some() && crate::services::local_runtime::host_spawn::wiring_owns(k))
         })
         .collect();
     keys.sort();
@@ -603,24 +653,46 @@ pub fn remote_command_in(
         // userspace-installed CLI resolves. Build the inner command line with
         // each token single-quoted, then quote the whole line again as the lone
         // argument to `$SHELL -lc`.
+        // The wiring's arguments after the line, each one word (a path below
+        // the swapped home is expanded on the host).
+        let recipe = remote_agents::recipe_for(local_cmd);
+        let host = host.filter(|_| recipe.is_some());
+        let wiring = host.and_then(remote_agents::host_wiring_parts);
+        let extra: String = host.map(|w| w.extra_args.iter().map(|a| format!(" {}", a.shell_word())).collect()).unwrap_or_default();
         let exec_cli = match host_side_resume(local_cmd, local_args) {
             // A Claude tab decides on the host whether this is a resume.
             Some((id, resume_args, fresh_args)) => format!(
-                "if ls \"$HOME\"/.claude/projects/*/{} >/dev/null 2>&1; then {}; else {}; fi",
+                "if ls \"$HOME\"/.claude/projects/*/{} >/dev/null 2>&1; then {}{extra}; else {}{extra}; fi",
                 shell_quote(&format!("{id}.jsonl")),
                 exec_line(local_cmd, &resume_args),
                 exec_line(local_cmd, &fresh_args),
             ),
-            None => exec_line(local_cmd, local_args),
+            None => format!("{}{extra}", exec_line(local_cmd, local_args)),
         };
         // For a recognised agent, prepend a detect-and-install prelude so the
         // CLI is present on the remote before we exec it (see remote_agents).
-        let inner = match remote_agents::recipe_for(local_cmd) {
+        let inner = match recipe {
             Some(recipe) => {
                 // The home swap comes first: the probe, the installer and the
                 // host-side resume check all read `$HOME`.
-                let home = agent_home.map(|h| format!("{}; ", remote_agents::home_prelude(h))).unwrap_or_default();
-                format!("{home}{}; {}", remote_agents::bootstrap_prelude(recipe), exec_cli)
+                let home = match host {
+                    Some(w) => format!("{}; ", remote_agents::home_prelude_at(&w.home)),
+                    None => agent_home.map(|h| format!("{}; ", remote_agents::home_prelude(h))).unwrap_or_default(),
+                };
+                // The key's intake goes first of all: its carrier is exported
+                // in this shell, so the home swap's helpers and the CLI's
+                // installer (`curl … | bash`, on a host without the CLI)
+                // would otherwise run with the server's key in their
+                // environment. A wiring that does not build stops the tab
+                // there, rather than starting its CLI unwired
+                // (`host_spawn::wiring_for` checks it first, so this is a
+                // guard).
+                let (intake, wiring) = match (host, wiring) {
+                    (Some(_), Some((intake, rest))) => (format!("{intake}; "), format!("{rest}; ")),
+                    (Some(_), None) => (format!("echo '{SLUG}: the model server wiring could not be built' >&2; exit 1; "), String::new()),
+                    (None, _) => (String::new(), String::new()),
+                };
+                format!("{intake}{home}{}; {wiring}{}", remote_agents::bootstrap_prelude(recipe), exec_cli)
             }
             None => exec_cli,
         };
@@ -646,7 +718,7 @@ pub fn remote_command_in(
         format!("{}; ", session_exports.join("; "))
     };
     let exec = match tmux {
-        Some(wrap) => tmux_wrap_exec(&exec, wrap, &env_prefix),
+        Some(wrap) => tmux_wrap_exec(&exec, wrap, &env_prefix, host.is_some_and(|w| w.key_var.is_some())),
         None => exec,
     };
 
@@ -1772,6 +1844,19 @@ pub fn remote_target_of(opts: &PtyOptions) -> Option<crate::services::remote::Re
 /// `opts.cwd` a stable local directory (the ssh client's local cwd is
 /// irrelevant). Validation/connection failures surface as `Err`.
 pub fn wrap_pty_options(opts: &mut PtyOptions) -> Result<Option<RemoteSpec>, String> {
+    wrap_pty_options_with(opts, None)
+}
+
+/// [`wrap_pty_options`] for an agent tab on the host's own model server
+/// (`local_runtime::host_spawn`) when `host` is given: the wiring goes into
+/// the `-lc` script ([`remote_command_with`]), and the runtime's key, when
+/// there is one, rides ssh's environment channel as the carrier
+/// (`SendEnv=<carrier>`; its value only in the ssh client's environment),
+/// never the argv or the command line.
+pub fn wrap_pty_options_with(
+    opts: &mut PtyOptions,
+    host: Option<&crate::services::local_runtime::host_spawn::HostLaunch>,
+) -> Result<Option<RemoteSpec>, String> {
     let Some(target) = remote_target_of(opts) else {
         return Ok(None);
     };
@@ -1800,8 +1885,10 @@ pub fn wrap_pty_options(opts: &mut PtyOptions) -> Result<Option<RemoteSpec>, Str
     };
 
     let agent_home = target.spec.agent_home();
-    let cmd_string = remote_command_in(&opts.cmd, &opts.args, &opts.env, &remote_dir, tmux.as_ref(), agent_home.as_deref());
+    let wiring = host.map(|h| &h.wiring);
+    let cmd_string = remote_command_with(&opts.cmd, &opts.args, &opts.env, &remote_dir, tmux.as_ref(), agent_home.as_deref(), wiring);
     let mut args = ssh_pty_args(&target.spec, &cmd_string)?;
+    let rt_key = send_rt_key(&mut args, host);
     let mcp_token = opts.env.get(crate::services::root_mcp::TOKEN_ENV).cloned();
     if mcp_token.is_some() {
         args.splice(0..0, ["-o".into(), concat!("SendEnv=LC_", crate::app_upper!(), "_ROOT_MCP_TOKEN").into()]);
@@ -1827,8 +1914,23 @@ pub fn wrap_pty_options(opts: &mut PtyOptions) -> Result<Option<RemoteSpec>, Str
     if let Some(token) = claude_token {
         opts.env.insert(crate::services::claude_token::REMOTE_ENV.into(), token);
     }
+    if let Some(key) = rt_key {
+        opts.env.insert(crate::services::local_runtime::host_spawn::CARRIER.into(), key);
+    }
     opts.cwd = storage::root_work_dir().to_string_lossy().into_owned();
     Ok(Some(target.spec))
+}
+
+/// The runtime key's hand-over in the ssh argv: `-o SendEnv=<carrier>` put
+/// first when the wiring expects a key and there is one, and the key handed
+/// back for the ssh client's environment. Only the carrier's name is in argv.
+pub(crate) fn send_rt_key(
+    args: &mut Vec<String>,
+    host: Option<&crate::services::local_runtime::host_spawn::HostLaunch>,
+) -> Option<String> {
+    let key = host.and_then(|h| h.key.clone().filter(|k| !k.is_empty() && h.wiring.key_var.is_some()))?;
+    args.splice(0..0, ["-o".into(), format!("SendEnv={}", crate::services::local_runtime::host_spawn::CARRIER)]);
+    Some(key)
 }
 
 #[cfg(test)]

@@ -80,11 +80,14 @@ pub fn vibe_runtime_home(share: &Path, runtime_id: &str, model: &str) -> PathBuf
 
 /// Create `vibe_runtime_home(share, record.id, model)` and write its one config
 /// ([`drivers::vibe_runtime_config`]) and Vibe's session hook. A link planted
-/// where the config goes is replaced, never written through. Returns the home
-/// and the model's alias.
-pub fn write_vibe_home(share: &Path, record: &RuntimeRecord, model: &str, tools: bool) -> Result<(PathBuf, String), String> {
+/// where the config goes is replaced, never written through. `base_url` is
+/// where the tab is pointed ([`agent_wiring`]: the record's address, or the
+/// relay's for a runtime on a connected machine, whose token variable the
+/// config then names). Returns the home and the model's alias.
+pub fn write_vibe_home(share: &Path, record: &RuntimeRecord, base_url: &str, model: &str, tools: bool) -> Result<(PathBuf, String), String> {
     let alias = crate::services::ollama_client::sanitize_alias(model);
-    let config = drivers::vibe_runtime_config(model, &alias, &record.id, &record.base.url(), tools)
+    let key_env = record.host.is_some().then_some(crate::services::api_proxy::RUNTIME_TOKEN_ENV);
+    let config = drivers::vibe_runtime_config(model, &alias, &record.id, base_url, tools, key_env)
         .ok_or_else(|| format!("{INVALID_MODEL}: `{}` cannot be written into a Mistral (vibe) config", shown(model)))?;
     let home = vibe_runtime_home(share, &record.id, model);
     let fail = |e: std::io::Error| format!("could not prepare the Mistral (vibe) home for this runtime: {e}");
@@ -247,7 +250,84 @@ pub fn prepare_vibe(model: &str, runtime_id: &str, share: &Path) -> Result<(Path
     check_listed(&*runtime, model)?;
     check_api(&*runtime, drivers::VIBE_RUNTIME_NEEDS, "Mistral (vibe)")?;
     let tools = capabilities_of(&*runtime, model).and_then(|c| c.tools) != Some(false);
-    write_vibe_home(share, &record, model, tools)
+    let (base, _) = agent_wiring(&record, &LiveRelay)?;
+    write_vibe_home(share, &record, &base, model, tools)
+}
+
+// ── A runtime on a connected machine: the relay ─────────────────────────────
+
+/// How a tab on a runtime on a connected machine reaches it: only through the
+/// API proxy's runtime route (`api_proxy`, plan decision 10). The tab is
+/// pointed at the relay's address and gets a relay token under its carrier
+/// (`agent_exec`), never the key, the forward's socket or the record's
+/// placeholder address.
+pub trait Relay {
+    /// The relay's address for runtime `id`
+    /// (`http://127.0.0.1:<proxy port>/runtime/<id>`), or why no tab can be
+    /// started on it now: no forward open ([`super::TUNNEL_DOWN`]), no relay
+    /// in this process ([`crate::services::api_proxy::RELAY_DOWN`]). Asked
+    /// before anything is written.
+    fn base(&self, id: &str) -> Result<String, String>;
+    /// A relay token for the tab `tab` (scope `scope`, local tmux session
+    /// `tmux_session`) on runtime `id`, revoked with the tab or its session.
+    fn token(&self, id: &str, scope: &str, tab: &str, tmux_session: Option<&str>) -> Result<String, String>;
+}
+
+/// The app's relay: the forward registry and this process's API proxy.
+pub struct LiveRelay;
+
+impl Relay for LiveRelay {
+    fn base(&self, id: &str) -> Result<String, String> {
+        // The token rides a carrier `agent_exec` maps; Windows has neither
+        // that step nor a forward.
+        if !cfg!(unix) {
+            return Err(format!("{}: this system cannot reach a model server on another machine", super::TUNNEL_DOWN));
+        }
+        if crate::services::port_forward::row_for_runtime(id).is_none() {
+            return Err(format!(
+                "{}: the tunnel to this model server is not open; connect it in the Models view, then open the tab again",
+                super::TUNNEL_DOWN
+            ));
+        }
+        crate::services::api_proxy::runtime_base_url(id).ok_or_else(relay_down)
+    }
+
+    fn token(&self, id: &str, scope: &str, tab: &str, tmux_session: Option<&str>) -> Result<String, String> {
+        let tmux = crate::services::api_proxy::tmux_binding(tmux_session);
+        crate::services::api_proxy::issue_runtime(id, scope, tab, tmux.as_deref()).map(|(token, _)| token).ok_or_else(relay_down)
+    }
+}
+
+/// No relay: a tab on a runtime on a connected machine is refused, as with no
+/// forward ([`prepare_spawn_with`], whose callers start none).
+pub struct NoRelay;
+
+impl Relay for NoRelay {
+    fn base(&self, _: &str) -> Result<String, String> {
+        Err(format!("{}: the tunnel to this model server is not open", super::TUNNEL_DOWN))
+    }
+
+    fn token(&self, _: &str, _: &str, _: &str, _: Option<&str>) -> Result<String, String> {
+        Err(relay_down())
+    }
+}
+
+fn relay_down() -> String {
+    format!(
+        concat!("{}: ", crate::app_name!(), "'s relay to model servers on other machines is not running; restart ", crate::app_name!()),
+        crate::services::api_proxy::RELAY_DOWN
+    )
+}
+
+/// Where an agent tab on `record` is pointed, and whether it goes through the
+/// relay: the record's own address for a runtime on this computer; the
+/// relay's ([`Relay::base`]) for one on a connected machine, whose `base` is
+/// a placeholder nothing may write or dial.
+pub fn agent_wiring(record: &RuntimeRecord, relay: &dyn Relay) -> Result<(String, bool), String> {
+    match record.host {
+        Some(_) => Ok((relay.base(&record.id)?, true)),
+        None => Ok((record.base.url(), false)),
+    }
 }
 
 // ── The spawn ───────────────────────────────────────────────────────────────
@@ -435,11 +515,17 @@ pub struct CodexRuntime {
     pub provider_id: String,
     /// What the user calls the runtime (`RuntimeRecord::display_name`).
     pub name: String,
-    /// The saved record's canonical root, without `/v1`.
+    /// The saved record's canonical root, without `/v1` — for a runtime on a
+    /// connected machine, the relay's address ([`agent_wiring`]).
     pub base_url: String,
     pub model: String,
     /// The catalog JSON (`local_drivers::local_catalog_json`).
     pub catalog: String,
+    /// The block's `env_key`: the variable Codex sends as its bearer — a
+    /// runtime on a connected machine's relay token
+    /// (`api_proxy::RUNTIME_TOKEN_ENV`), which rides the tab's environment
+    /// only. `None` for a runtime on this computer.
+    pub env_key: Option<String>,
 }
 
 /// The variables a runtime Codex keeps from the renderer: none of Codex's own
@@ -531,17 +617,19 @@ pub fn prepare_spawn(opts: &mut PtyOptions) -> Result<Option<RuntimeSpawn>, Stri
         .as_deref()
         .is_some_and(|id| crate::services::remote::remote_target_for(id).is_some());
     let capabilities = |record: &RuntimeRecord, model: &str| capabilities_of(&*record.runtime(), model);
-    prepare_spawn_with(
+    prepare_spawn_via(
         opts,
         crate::services::server::is_server(),
         &saved_endpoint,
         remote_project,
         &crate::storage::home_share_dir(),
         &capabilities,
+        &LiveRelay,
     )
 }
 
-/// [`prepare_spawn`] over its lookups. `lookup` is [`saved_endpoint`]
+/// [`prepare_spawn`] over its lookups, with no relay ([`NoRelay`]): a tab on a
+/// runtime on a connected machine is refused. `lookup` is [`saved_endpoint`]
 /// (`runtime_for` with the address pinned to the judged listener,
 /// [`agent_endpoint`]); `capabilities` asks the runtime about a model.
 pub fn prepare_spawn_with(
@@ -552,37 +640,69 @@ pub fn prepare_spawn_with(
     share: &Path,
     capabilities: &dyn Fn(&RuntimeRecord, &str) -> Option<Capabilities>,
 ) -> Result<Option<RuntimeSpawn>, String> {
+    prepare_spawn_via(opts, server, lookup, remote_project, share, capabilities, &NoRelay)
+}
+
+/// [`prepare_spawn_with`] with `relay` for a runtime on a connected machine
+/// ([`LiveRelay`] in [`prepare_spawn`]). Such a tab is pointed at the relay
+/// ([`agent_wiring`], asked before anything is written: no forward refuses
+/// the spawn with [`super::TUNNEL_DOWN`]) and gets its relay token under a
+/// carrier `agent_exec` maps just before the CLI runs — Claude Code's
+/// `ANTHROPIC_AUTH_TOKEN` (in place of the placeholder), the others'
+/// [`crate::services::api_proxy::RUNTIME_TOKEN_ENV`], which Codex's `env_key`,
+/// OpenCode's `{env:…}` and vibe's `api_key_env_var` name. The token is never
+/// on the argv or in a written config.
+pub fn prepare_spawn_via(
+    opts: &mut PtyOptions,
+    server: bool,
+    lookup: &dyn Fn(&str) -> Result<RuntimeRecord, String>,
+    remote_project: bool,
+    share: &Path,
+    capabilities: &dyn Fn(&RuntimeRecord, &str) -> Option<Capabilities>,
+    relay: &dyn Relay,
+) -> Result<Option<RuntimeSpawn>, String> {
     let Some(id) = opts.local_runtime.clone() else { return Ok(None) };
     if server {
         return Err(SERVER_REFUSED.to_string());
     }
     let record = lookup(&id)?;
     let plan = plan_spawn(opts, &record.id, remote_project)?;
+    let (base, relayed) = agent_wiring(&record, relay)?;
+    let key_env = relayed.then_some(crate::services::api_proxy::RUNTIME_TOKEN_ENV);
+    let carrier = match plan {
+        SpawnPlan::Claude { .. } => crate::services::agent_api_keys::ANTHROPIC_CARRIER,
+        _ => crate::services::api_proxy::RUNTIME_TOKEN_CARRIER,
+    };
     // Picks the scope's local-model home (`agent_home::local_model_home`),
     // which holds the shared CLI logins like every agent home: what keeps a
     // runtime tab off the cloud is the runtime's wiring below, not this flag.
     // It grants no `LocalModel` identity (`root_mcp`, `agent_privacy`).
     opts.local_model = true;
-    match plan {
+    let spawn = match plan {
         SpawnPlan::Vibe { model } => {
             let tools = capabilities(&record, &model).and_then(|c| c.tools) != Some(false);
-            let (home, alias) = write_vibe_home(share, &record, &model, tools)?;
+            let (home, alias) = write_vibe_home(share, &record, &base, &model, tools)?;
             scrub_vibe_env(&mut opts.env);
             opts.env.insert("VIBE_HOME".to_string(), home.to_string_lossy().into_owned());
             opts.env.insert("VIBE_ACTIVE_MODEL".to_string(), alias);
-            Ok(Some(RuntimeSpawn { runtime_id: record.id, opencode_config: None, codex: None }))
+            RuntimeSpawn { runtime_id: record.id.clone(), opencode_config: None, codex: None }
         }
         SpawnPlan::OpenCode { model } => {
             let context = capabilities(&record, &model).and_then(|c| c.context_length);
-            let config = drivers::opencode_runtime_config(&record.id, &record.display_name(), &record.base.url(), &model, context)
+            let config = drivers::opencode_runtime_config(&record.id, &record.display_name(), &base, &model, context, key_env)
                 .ok_or_else(|| format!("{INVALID_MODEL}: `{}` cannot be written into an OpenCode config", shown(&model)))?;
             opts.env.remove(crate::services::agent_api_keys::OPENCODE_INLINE_ENV);
-            Ok(Some(RuntimeSpawn { runtime_id: record.id, opencode_config: Some(config), codex: None }))
+            RuntimeSpawn { runtime_id: record.id.clone(), opencode_config: Some(config), codex: None }
         }
         SpawnPlan::Claude { model } => {
             let context = capabilities(&record, &model).and_then(|c| c.context_length);
-            let env = drivers::claude_runtime_env(&record.base.url(), &model, context)
+            let mut env = drivers::claude_runtime_env(&base, &model, context)
                 .ok_or_else(|| format!("{INVALID_MODEL}: `{}` cannot be handed to Claude Code", shown(&model)))?;
+            if relayed {
+                // The relay token takes the placeholder's place, under its
+                // carrier (below).
+                env.retain(|(k, _)| k != "ANTHROPIC_AUTH_TOKEN");
+            }
             opts.env.retain(|k, _| !drivers::claude_runtime_env_dropped(k));
             opts.env.extend(env);
             // What the app itself inherited (a header, a cloud endpoint, a
@@ -591,16 +711,30 @@ pub fn prepare_spawn_with(
             for name in inherited.filter(|k| drivers::claude_runtime_inherited_emptied(k)).collect::<Vec<_>>() {
                 opts.env.entry(name).or_default();
             }
-            Ok(Some(RuntimeSpawn { runtime_id: record.id, opencode_config: None, codex: None }))
+            RuntimeSpawn { runtime_id: record.id.clone(), opencode_config: None, codex: None }
         }
         SpawnPlan::Codex { model } => {
             let caps = capabilities(&record, &model).unwrap_or_default();
             let catalog = drivers::local_catalog_json(&model, caps.thinking, caps.context_length, caps.vision == Some(true));
             scrub_codex_env(&mut opts.env);
-            let codex = CodexRuntime { provider_id: record.id.clone(), name: record.display_name(), base_url: record.base.url(), model, catalog };
-            Ok(Some(RuntimeSpawn { runtime_id: record.id, opencode_config: None, codex: Some(codex) }))
+            let codex = CodexRuntime {
+                provider_id: record.id.clone(),
+                name: record.display_name(),
+                base_url: base.clone(),
+                model,
+                catalog,
+                env_key: key_env.map(str::to_string),
+            };
+            RuntimeSpawn { runtime_id: record.id.clone(), opencode_config: None, codex: Some(codex) }
         }
+    };
+    if relayed {
+        // Last: a spawn refused above holds no grant.
+        let scope = crate::services::agent_home::scope_of(opts.project_id.as_deref());
+        let token = relay.token(&record.id, &scope, &opts.id, opts.tmux_session.as_deref())?;
+        opts.env.insert(carrier.to_string(), token);
     }
+    Ok(Some(spawn))
 }
 
 #[cfg(test)]

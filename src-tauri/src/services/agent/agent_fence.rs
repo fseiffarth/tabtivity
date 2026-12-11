@@ -2905,7 +2905,7 @@ pub fn status_for_scope(scope_id: &str) -> AgentFenceStatus {
         remote_host_id: None,
         tmux_session: None,
         tmux_attach: None,
-        host_bound_uid: None,
+        host_bound_uid: None, user_started: false, host_runtime: None,
         local_model: false,
         local_runtime: None,
         schedule_target_id: None,
@@ -3131,6 +3131,12 @@ pub fn is_current_spawn(tab_id: &str, seq: u64) -> bool {
 /// still being prepared or opened included.
 pub fn latest_spawn(tab_id: &str) -> Option<u64> {
     tab_spawns().lock_ok().get(tab_id).map(|s| s.latest)
+}
+
+/// Whether a process of `tab_id` exists (a spawn registered and not torn
+/// down): a failed respawn then leaves what that process owns alone.
+pub fn has_live_spawn(tab_id: &str) -> bool {
+    tab_spawns().lock_ok().get(tab_id).is_some_and(|spawns| spawns.live.is_some())
 }
 
 /// Spawn `seq` failed before its process existed: the id falls back to the

@@ -9,7 +9,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 fn target() -> Target {
-    Target { addr: "127.0.0.1:9".to_string(), listener_uid: None, trusted_pids: Vec::new() }
+    Target { addr: "127.0.0.1:9".to_string(), listener_uid: None, trusted_pids: Vec::new(), tunnel: None }
 }
 
 fn reply(status: u16, body: &str) -> Result<Response, String> {

@@ -1015,6 +1015,12 @@ fn options_for(state_dir: &Path, project_id: &str, tab: &TabEntry, restart: bool
     {
         return Err(NotAttachable);
     }
+    // So is a tab on its machine's own model server (`hostModel`,
+    // `local_runtime::host_spawn`): rebuilt here it would run its CLI on the
+    // machine's ordinary home and login, with none of its wiring.
+    if tab.extra.contains_key(crate::services::terminal_service::HOST_MODEL_KEY) {
+        return Err(NotAttachable);
+    }
     let mut filtered = tab.clone();
     crate::services::terminal_service::strip_persisted_env(
         &mut filtered,
@@ -1073,6 +1079,8 @@ fn options_for(state_dir: &Path, project_id: &str, tab: &TabEntry, restart: bool
         // id: the grant is the marker file `sandbox::enforce_spawn_authority`
         // looks up in the state dir, so a record cannot invent one.
         host_bound_uid: tab.extra.get("hostBoundUid").and_then(serde_json::Value::as_str).map(str::to_string),
+        // A headless restore is never a gesture: it opens no runtime tunnel.
+        user_started: false, host_runtime: None,
         local_model: kind == Some("local_agent"),
         local_runtime: None,
         host_session: false,
@@ -1121,7 +1129,7 @@ fn assistant_launch_options(tab: &TabEntry) -> PtyOptions {
         remote_host_id: None,
         tmux_session: Some(tmux),
         tmux_attach: None,
-        host_bound_uid: None,
+        host_bound_uid: None, user_started: false, host_runtime: None,
         local_model: false,
         local_runtime: None,
         host_session: false,

@@ -5,6 +5,7 @@ import {
   hostLabelOf,
   parseForwardInput,
   PORT_FORWARD_SUPPORTED,
+  projectForwardRows,
 } from "../../lib/remote/portForward";
 import { usePortForwardStore } from "../../stores/remote/portForwards";
 import { useProjectsStore } from "../../stores/projects";
@@ -39,7 +40,7 @@ export function PortForwardList({
   useEffect(() => {
     void refresh();
   }, [refresh, connected]);
-  const mine = rows.filter((r) => r.projectId === project.id && r.hostId === hostId);
+  const mine = projectForwardRows(rows).filter((r) => r.projectId === project.id && r.hostId === hostId);
   const hostLabel = hostLabelOf(project, hostId);
   if (!PORT_FORWARD_SUPPORTED && mine.length === 0) return null;
 
