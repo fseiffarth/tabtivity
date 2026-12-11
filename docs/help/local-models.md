@@ -155,7 +155,13 @@ page also offers **Install** cards for the three that Tabtivity can install.
   and version. **Start** and **Stop** work only on a copy Tabtivity installed
   itself, on a loopback address; a server you started some other way is only
   connected to, never stopped from here. Tabtivity stops the ones it started
-  when it quits. **Install** downloads and checks the program (llama.cpp and
+  when it quits. A llama.cpp or Lemonade server Tabtivity starts gets a new
+  random key each time and answers only requests that carry it: Tabtivity's
+  own, and the agent tabs you open on it (a tab that was open across a restart
+  of its runtime needs restarting too). Web pages and other agents get no
+  answer. Its downloads and settings stay in Tabtivity's folder for that
+  runtime, not your own `~/.cache`. LM Studio's server has no such key from the
+  command line. **Install** downloads and checks the program (llama.cpp and
   Lemonade against a pinned checksum), unpacks it into Tabtivity's own folder in
   the install sandbox, and shows the installer's last line; **Update** appears
   when a newer version is pinned. It says so where no install is offered.

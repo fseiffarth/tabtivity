@@ -1046,7 +1046,8 @@ const CODEX_RUNTIME_READ_CAP: u64 = 16 * 1024 * 1024;
 /// so does a top-level `profile` key. Written through `toml_edit`, never by formatting; `id` and `base_url` are
 /// checked first (`base_url` the record's canonical root). `env_key` (a
 /// runtime on a connected machine: the variable its relay token rides,
-/// `api_proxy::RUNTIME_TOKEN_ENV`) adds `env_key = "<name>"` — the name only,
+/// `api_proxy::RUNTIME_TOKEN_ENV`; the same for a runtime this run started,
+/// whose key rides it, gap 163) adds `env_key = "<name>"` — the name only,
 /// never the token. `None` when `text` is not TOML, an argument fails its
 /// check, or the written block does not read back as exactly that.
 pub(crate) fn with_codex_runtime_provider(
@@ -2061,6 +2062,29 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         assert!(place_codex_runtime_in(tmp.path(), &tmp.path().join("h"), &bad, &saved).is_err());
         assert!(!tmp.path().join("h").join(".codex").exists(), "nothing written for a refused block");
+    }
+
+    /// Gap 163: the block of a runtime this run started names the variable its
+    /// key rides in (`env_key`); the key never enters the file, a second spawn
+    /// without a key drops the line again, and the whole home is placed with it.
+    #[test]
+    fn a_keyed_codex_runtime_block_names_the_key_variable_never_the_key() {
+        let saved = |_: &str| true;
+        let var = crate::services::api_proxy::RUNTIME_TOKEN_ENV;
+        let out = with_codex_runtime_provider("", RT, "My LM", "http://127.0.0.1:1234", Some(var), &saved).unwrap();
+        let block = provider_block(&out, RT).unwrap();
+        assert_eq!(block.get("env_key").and_then(|v| v.as_str()), Some(var), "{out}");
+        assert_eq!(block.get("base_url").and_then(|v| v.as_str()), Some("http://127.0.0.1:1234/v1"));
+        let unkeyed = with_codex_runtime_provider(&out, RT, "My LM", "http://127.0.0.1:1234", None, &saved).unwrap();
+        block_is_ours(&unkeyed, "http://127.0.0.1:1234");
+
+        let tmp = tempfile::tempdir().unwrap();
+        let home = local_model_home_in(tmp.path(), "p1");
+        prepare_home_in(tmp.path(), &home, "p1", &[], Seed::LocalModel).unwrap();
+        let codex = crate::services::local_runtime::launch::CodexRuntime { env_key: Some(var.to_string()), ..runtime_codex("http://127.0.0.1:1234") };
+        place_codex_runtime_in(tmp.path(), &home, &codex, &saved).unwrap();
+        let written = std::fs::read_to_string(home.join(".codex").join("config.toml")).unwrap();
+        assert_eq!(provider_block(&written, RT).unwrap().get("env_key").and_then(|v| v.as_str()), Some(var), "{written}");
     }
 
     /// A top-level `profile` key makes Codex refuse to start (0.173.0,

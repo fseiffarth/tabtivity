@@ -124,7 +124,8 @@ fn connect_target(target: &Target) -> Result<TcpStream, String> {
 }
 
 /// Write one HTTP/1.0 request. Bodies are always JSON. A connection to a
-/// runtime on a connected machine adds its key as `Authorization: Bearer`
+/// runtime on a connected machine adds its key as `Authorization: Bearer`, and
+/// so does one to a runtime this run started (its per-start key, gap 163)
 /// ([`Wire::auth_header`]); no other connection ever carries one.
 fn write_request(stream: &mut impl Wire, addr: &str, method: &str, path: &str, json_body: Option<&str>) -> Result<(), String> {
     let auth = stream.auth_header();
@@ -158,7 +159,8 @@ fn send_bounded(stream: &mut (impl Wire + Read), addr: &str, method: &str, path:
 
 /// Who a request goes to: the dialled `host:port`, the uid the user named as
 /// running the server (`listener_uid`), and the processes this app started
-/// itself, whose listener passes the owner gate's namespace test.
+/// itself, whose listener passes the owner gate's namespace test. `runtime_key`:
+/// the key of a runtime this run started, sent on every request (gap 163).
 ///
 /// `tunnel` is `Some` only for a runtime on a connected machine: its bytes go
 /// to the forward's socket, never to `addr` (which is then only the `Host:`
@@ -168,6 +170,7 @@ pub struct Target {
     pub addr: String,
     pub listener_uid: Option<u32>,
     pub trusted_pids: Vec<u32>,
+    pub runtime_key: Option<super::process::RuntimeKey>,
     pub tunnel: Option<Tunnel>,
 }
 
@@ -441,6 +444,10 @@ pub struct Conn {
     /// [`dial`] for a [`Tunnel`] target. The key itself is read per request
     /// and never held here.
     key_of: Option<String>,
+    /// The per-start key of a runtime this run started (gap 163), held in
+    /// memory beside its process entry; set only by [`dial`] for a TCP target
+    /// whose [`Target::runtime_key`] is `Some`.
+    started_key: Option<super::process::RuntimeKey>,
 }
 
 enum Io {
@@ -487,10 +494,14 @@ impl Write for Conn {
 }
 
 impl Wire for Conn {
-    /// The runtime's key from the keychain, read now (a blocking, bounded
-    /// read: callers are `*_blocking` bodies, never async workers). No key
-    /// saved: no line, and the server's 401 says [`NEEDS_KEY`].
+    /// A started runtime's key (gap 163), or a connected machine's runtime's
+    /// key from the keychain, read now (a blocking, bounded read: callers are
+    /// `*_blocking` bodies, never async workers). No key saved: no line, and
+    /// the server's 401 says [`NEEDS_KEY`].
     fn auth_header(&self) -> String {
+        if let Some(key) = &self.started_key {
+            return format!("Authorization: Bearer {}\r\n", key.as_str());
+        }
         self.key_of
             .as_deref()
             .and_then(super::runtime_key::get)
@@ -507,7 +518,7 @@ impl Wire for Conn {
 /// and there is no fallback to `addr`.
 pub fn dial(target: &Target) -> Result<Conn, String> {
     let Some(tunnel) = &target.tunnel else {
-        return Ok(Conn { io: Io::Tcp(connect_target(target)?), key_of: None });
+        return Ok(Conn { io: Io::Tcp(connect_target(target)?), key_of: None, started_key: target.runtime_key.clone() });
     };
     let Some(socket) = tunnel.socket.as_deref() else {
         return Err(format!("{TUNNEL_DOWN}: no forward to the machine is open"));
@@ -515,7 +526,7 @@ pub fn dial(target: &Target) -> Result<Conn, String> {
     #[cfg(unix)]
     {
         let stream = std::os::unix::net::UnixStream::connect(socket).map_err(|_| format!("{TUNNEL_DOWN}: the forward does not accept"))?;
-        Ok(Conn { io: Io::Unix(stream), key_of: Some(tunnel.runtime_id.clone()) })
+        Ok(Conn { io: Io::Unix(stream), key_of: Some(tunnel.runtime_id.clone()), started_key: None })
     }
     #[cfg(not(unix))]
     {
@@ -650,7 +661,7 @@ mod tests {
     #[test]
     fn a_real_event_stream_is_read_line_by_line() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let target = Target { addr: listener.local_addr().unwrap().to_string(), listener_uid: None, trusted_pids: Vec::new(), tunnel: None };
+        let target = Target { addr: listener.local_addr().unwrap().to_string(), listener_uid: None, trusted_pids: Vec::new(), runtime_key: None, tunnel: None };
         let serve = |answer: &'static [u8], hold: bool| {
             let listener = listener.try_clone().unwrap();
             std::thread::spawn(move || {
@@ -689,6 +700,57 @@ mod tests {
         let mut lines = open_lines(&target, "/x", Duration::from_secs(1)).unwrap();
         assert!(lines.next_line().unwrap_err().starts_with(BAD_RESPONSE), "a line is bounded");
         server.join().unwrap();
+    }
+
+    /// A runtime this run started gets its key on every request, plain and
+    /// streamed (gap 163); one without a key gets no `Authorization` at all.
+    #[test]
+    fn a_started_runtimes_key_rides_every_request_as_a_bearer_token() {
+        use std::io::BufRead;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let serve = || {
+            let listener = listener.try_clone().unwrap();
+            std::thread::spawn(move || {
+                let (mut sock, _) = listener.accept().unwrap();
+                let mut reader = std::io::BufReader::new(sock.try_clone().unwrap());
+                let mut head = Vec::new();
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line == "\r\n" || line.is_empty() {
+                        break;
+                    }
+                    head.push(line.trim_end().to_string());
+                }
+                let _ = sock.write_all(b"HTTP/1.0 200 OK\r\n\r\n{}\n");
+                head
+            })
+        };
+        let keyed = Target {
+            addr: addr.clone(),
+            listener_uid: None,
+            trusted_pids: Vec::new(),
+            runtime_key: Some(super::super::process::RuntimeKey::of("0123abcd")),
+            tunnel: None,
+        };
+        let server = serve();
+        assert_eq!(request(&keyed, "GET", "/v1/models", None, Duration::from_secs(5)).unwrap().status, 200);
+        let head = server.join().unwrap();
+        assert_eq!(head.iter().filter(|h| h.starts_with("Authorization:")).collect::<Vec<_>>(), ["Authorization: Bearer 0123abcd"], "{head:?}");
+
+        let server = serve();
+        let mut lines = open_lines_with(&keyed, "POST", "/v1/chat/completions", Some("{}"), Duration::from_secs(5)).unwrap();
+        assert_eq!(lines.next_line().unwrap().as_deref(), Some("{}"));
+        let head = server.join().unwrap();
+        assert!(head.contains(&"Authorization: Bearer 0123abcd".to_string()), "{head:?}");
+        assert!(head.contains(&"Content-Length: 2".to_string()), "the body framing is intact: {head:?}");
+
+        let server = serve();
+        request(&Target { runtime_key: None, ..keyed }, "GET", "/v1/models", None, Duration::from_secs(5)).unwrap();
+        let head = server.join().unwrap();
+        assert!(head.iter().all(|h| !h.to_ascii_lowercase().starts_with("authorization")), "{head:?}");
+        assert!(!format!("{:?}", super::super::process::RuntimeKey::of("0123abcd")).contains("0123abcd"), "Debug never shows a key");
     }
 
     #[test]

@@ -309,6 +309,7 @@ fn exchange_over_socket(runtime_id: &str) -> (Result<http_local::Response, Strin
         addr: "127.0.0.1:8000".into(),
         listener_uid: None,
         trusted_pids: Vec::new(),
+        runtime_key: None,
         tunnel: Some(http_local::Tunnel { runtime_id: runtime_id.into(), socket: Some(path) }),
     };
     let answer = http_local::request(&target, "GET", "/v1/models", None, std::time::Duration::from_secs(5));

@@ -519,7 +519,7 @@ mod tests {
     #[test]
     fn a_runtime_on_a_connected_machine_queues_apart_from_this_computers_port() {
         use crate::services::local_runtime::http_local::{Target, Tunnel};
-        let here = Target { addr: "127.0.0.1:8000".to_string(), listener_uid: None, trusted_pids: Vec::new(), tunnel: None };
+        let here = Target { addr: "127.0.0.1:8000".to_string(), listener_uid: None, trusted_pids: Vec::new(), runtime_key: None, tunnel: None };
         let there = Target { tunnel: Some(Tunnel { runtime_id: "rt-abc".to_string(), socket: None }), ..here.clone() };
         assert_eq!(queue_endpoint(&here), "127.0.0.1:8000");
         assert_eq!(queue_endpoint(&there), "runtime:rt-abc");

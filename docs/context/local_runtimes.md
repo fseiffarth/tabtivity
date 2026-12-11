@@ -251,13 +251,67 @@ methods of the three adapters, `http_local::open_lines`):
 - **Start argv** (built in `process::plan`, ports from the saved record, never a
   default): llama-server `--models-dir <state>/local-runtimes/<id>/models --host
   127.0.0.1 --port <p> -c 32768 -np 1` (router mode; without `-c` a model loads at its
-  trained window); Lemonade `lemond --port <p> --host 127.0.0.1 --no-broadcast`
-  (cache and config folders at Lemonade's defaults; it also opens a WebSocket port, 9000
+  trained window); Lemonade `lemond --port <p> --host 127.0.0.1 --no-broadcast
+  <state>/local-runtimes/<id>/cache <…>/config` (it also opens a WebSocket port, 9000
   here, and a `llama-server` child port per loaded model on 127.0.0.1, neither of them the
   dialled one, so the owner gate never sees them); LM Studio `lms server start --port <p>
   --bind 127.0.0.1`. Only `127.0.0.1`, `localhost` or `::1` without a path prefix is started
   (`not_local_address` otherwise). The program gets `LD_LIBRARY_PATH` beside itself
   (Linux): the release archives are self-contained.
+- **A started server answers only the app** (gap 163; before it, any fenced agent or any
+  web page in a browser could make a started server download into `~/.cache`, load or
+  delete models, and on Lemonade install a backend or register a cloud provider).
+  `process::plan` takes a fresh `StartKeys` per start (32 OS-random bytes, hex; never
+  written anywhere; `Debug` hides it) and passes it **in the environment only** (the
+  argv is in every account's `ps`):
+  - llama-server: `LLAMA_API_KEY` (b12952's `--help`: `--api-key`, env `LLAMA_API_KEY`;
+    `--api-key-file` also exists). **It covers the router's `/models` routes:** b12952's
+    `server-http.cpp` exempts only `/health`, `/v1/health` and the web UI's static paths,
+    by path and any method; `OPTIONS` is answered before the check (no key, no data).
+    The key goes in the environment and not on the argv for a second reason: the router
+    strips `--api-key` from the child it starts per model (`unset_reserved_args`) but
+    hands the child its whole environment, so each child on its own loopback port demands
+    the key too; the router forwards the caller's headers (`Authorization` included). Its
+    two own calls to a child (`/v1/streams/lookup`, `DELETE /v1/stream`, conversation
+    streams of its web UI) carry no key and so now fail; the app uses neither (not
+    measured). `LLAMA_ARG_CORS_ORIGINS=localhost` = same-origin only (an env var, so an
+    older build ignores it rather than refusing to start). `LLAMA_CACHE` and
+    `HF_HUB_CACHE` = `<state>/local-runtimes/<id>/cache`: a router download lands there,
+    not in `~/.cache` (b12952 stores the Hub cache layout under `LLAMA_CACHE`, Phase 0;
+    both are set so the order between them does not matter). Models a build before this
+    downloaded into `~/.cache/llama.cpp` no longer list.
+  - Lemonade: `LEMONADE_API_KEY` (guards `/api`, `/v0`, `/v1` and the WebSocket) and a
+    second, different `LEMONADE_ADMIN_API_KEY` that nobody is given. **Admin with no
+    admin key** (Lemonade's configuration guide, "admin API key"): it then defaults to
+    the API key, and with neither set nothing needs authorization — so before this,
+    anyone could send `llamacpp_args` overrides; with only the API key, whoever holds it
+    (a runtime tab) could. The separate admin key keeps backend argument overrides
+    (`/v1/load`, `/v1/pull`, `/v1/models/register` `*_args`/`merge_args`) and
+    `/internal/*` out of everyone's reach; the app sends none. Lemonade's CORS admits
+    loopback origins on its own (`allowed_origins` adds others); a page still lacks the
+    key. Its cache and config folders are the positionals above (a Lemonade the user runs
+    keeps `~/.cache/lemonade` and `~/.config/lemonade`), its Hub downloads
+    `HF_HUB_CACHE=<…>/huggingface`. Lemonade's own `llama-server` child is its business:
+    it gets no key from us (not measured whether Lemonade gives it one).
+  - LM Studio: **no key**. `lms server start` has no flag or variable for one (LM
+    Studio's API tokens are made in its app's Server Settings); CORS is off unless
+    `--cors` is passed, and it is not. Same in kind as Ollama's open API.
+  The key is the owned entry's (`Owned::Process.key`, gone with the entry);
+  `process::runtime_key(id)` feeds `RuntimeRecord::target`, and `http_local` sends
+  `Authorization: Bearer <key>` on every request of every adapter, the speed test and
+  the start's own readiness probe (built after the entry is recorded). A runtime tab
+  gets it at spawn (`launch::prepare_spawn_via`) exactly as a tab on a runtime on a
+  connected machine gets its relay token: under a carrier `agent_exec` maps just before
+  the CLI runs (Claude Code's `ANTHROPIC_AUTH_TOKEN`; the others'
+  `api_proxy::RUNTIME_TOKEN_ENV`, which vibe's `api_key_env_var`, Codex's `env_key` and
+  OpenCode's `{env:…}` name). The carriers are in `tmux_local::SECRET_ENV`, so the key
+  rides no tmux argv (a plain variable or OpenCode's inline config would: both go out
+  as `new-session -e`), and it never enters a file. On Windows (no tmux, no carrier
+  step) it goes in under the variable itself. A runtime the user started, or one not started in this run,
+  keeps the placeholder. Limits: the key changes per start, so a tab that outlives a
+  restart of its runtime gets 401 until it is restarted; a runtime tab's agent holds
+  the key and so can reach the server's own model routes (download, delete), as it
+  always could reach the model. Nothing of this was run live.
 - **Downloads.** The renderer sends a name; the backend checks its shape per kind
   (`user/repo[:quant]` for llama.cpp and LM Studio, a plain catalog name for
   Lemonade) and writes the request. llama-server: the event stream

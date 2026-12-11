@@ -17,22 +17,57 @@ fn launch_of(plan: Plan) -> Launch {
     }
 }
 
+fn keys() -> StartKeys {
+    StartKeys { api: RuntimeKey::of("api0123456789abcdef"), admin: RuntimeKey::of("admin0123456789abcdef") }
+}
+
+/// `plan` with the fixed test [`keys`].
+fn plan_of(rec: &RuntimeRecord, bin: &Path, state_dir: &Path) -> Result<Plan, &'static str> {
+    plan(rec, bin, state_dir, &keys())
+}
+
+fn env_of(launch: &Launch, name: &str) -> Option<String> {
+    launch.env.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone())
+}
+
+fn path_text(p: PathBuf) -> String {
+    p.to_string_lossy().into_owned()
+}
+
 // ── The start argv of each kind ─────────────────────────────────────────────
 
 #[test]
 fn llama_server_starts_as_a_loopback_router_with_a_window_and_one_slot() {
     let rec = record_of("rt-abcd1", "llama_server", "http://127.0.0.1:18080");
     let bin = PathBuf::from("bin").join("llama-server");
-    let launch = launch_of(plan(&rec, &bin, &state()).unwrap());
-    let models = state().join("local-runtimes").join("rt-abcd1").join("models").to_string_lossy().into_owned();
+    let launch = launch_of(plan_of(&rec, &bin, &state()).unwrap());
+    let own = state().join("local-runtimes").join("rt-abcd1");
+    let models = path_text(own.join("models"));
     assert_eq!(launch.program, bin);
     assert_eq!(
         launch.args,
         ["--models-dir", models.as_str(), "--host", "127.0.0.1", "--port", "18080", "-c", "32768", "-np", "1"],
         "router mode (no -m), the record's port, loopback bind, an explicit window and one slot"
     );
-    assert_eq!(launch.dir, state().join("local-runtimes").join("rt-abcd1"));
-    assert!(launch.env.is_empty(), "a binary outside the install root needs no library path");
+    assert_eq!(launch.dir, own);
+    assert_eq!(env_of(&launch, "LD_LIBRARY_PATH"), None, "a binary outside the install root needs no library path");
+    assert_eq!(launch.folders, [own.join("models"), own.join("cache")]);
+}
+
+/// Gap 163: the router demands the start's key (from its environment, which
+/// the children it starts per model inherit), answers its own origin only, and
+/// downloads into the runtime's folder, never `~/.cache`.
+#[test]
+fn llama_server_demands_the_starts_key_from_its_environment_same_origin_only() {
+    let rec = record_of("rt-abcd1", "llama_server", "http://127.0.0.1:18080");
+    let launch = launch_of(plan_of(&rec, &PathBuf::from("llama-server"), &state()).unwrap());
+    let cache = path_text(state().join("local-runtimes").join("rt-abcd1").join("cache"));
+    assert_eq!(env_of(&launch, "LLAMA_API_KEY").as_deref(), Some("api0123456789abcdef"));
+    assert_eq!(env_of(&launch, "LLAMA_ARG_CORS_ORIGINS").as_deref(), Some("localhost"), "same-origin only");
+    assert_eq!(env_of(&launch, "LLAMA_CACHE"), Some(cache.clone()));
+    assert_eq!(env_of(&launch, "HF_HUB_CACHE"), Some(cache));
+    assert!(launch.args.iter().all(|a| !a.contains("api0123") && a != "--api-key"), "never on the argv `ps` shows: {:?}", launch.args);
+    assert!(launch.env.iter().all(|(_, v)| !v.contains("admin0123")), "llama-server has no admin key");
 }
 
 #[test]
@@ -40,25 +75,83 @@ fn an_archive_installed_by_the_app_finds_its_libraries_beside_itself() {
     let rec = record_of("rt-abcd1", "llama_server", "http://127.0.0.1:18080");
     let folder = install_dir(RuntimeKind::LlamaServer, &install_root_of(&state())).unwrap();
     let bin = folder.join("llama-server");
-    let launch = launch_of(plan(&rec, &bin, &state()).unwrap());
+    let launch = launch_of(plan_of(&rec, &bin, &state()).unwrap());
     if cfg!(target_os = "linux") {
-        assert_eq!(launch.env, [("LD_LIBRARY_PATH".to_string(), folder.to_string_lossy().into_owned())]);
+        assert_eq!(env_of(&launch, "LD_LIBRARY_PATH"), Some(path_text(folder)));
     } else {
-        assert!(launch.env.is_empty());
+        assert_eq!(env_of(&launch, "LD_LIBRARY_PATH"), None);
     }
 }
 
 #[test]
 fn lemonade_starts_loopback_with_discovery_off_and_its_own_folders() {
     let rec = record_of("rt-abcd2", "lemonade", "http://localhost:13305");
-    let launch = launch_of(plan(&rec, &PathBuf::from("lemond"), &state()).unwrap());
-    assert_eq!(launch.args, ["--port", "13305", "--host", "127.0.0.1", "--no-broadcast"], "no cache or config folder is named: Lemonade's defaults");
+    let launch = launch_of(plan_of(&rec, &PathBuf::from("lemond"), &state()).unwrap());
+    let own = state().join("local-runtimes").join("rt-abcd2");
+    let (cache, config) = (path_text(own.join("cache")), path_text(own.join("config")));
+    assert_eq!(
+        launch.args,
+        ["--port", "13305", "--host", "127.0.0.1", "--no-broadcast", cache.as_str(), config.as_str()],
+        "its cache and config folders are the runtime's own, not the user's Lemonade's"
+    );
+    assert_eq!(env_of(&launch, "HF_HUB_CACHE"), Some(path_text(own.join("huggingface"))));
+    assert_eq!(launch.folders, [own.join("cache"), own.join("config"), own.join("huggingface")]);
+}
+
+/// Gap 163: Lemonade demands the start's key, and its admin key is a second
+/// one nobody is given (unset, it would be the API key itself, which a runtime
+/// tab holds).
+#[test]
+fn lemonade_demands_the_starts_key_and_an_admin_key_nobody_holds() {
+    let rec = record_of("rt-abcd2", "lemonade", "http://127.0.0.1:13305");
+    let launch = launch_of(plan_of(&rec, &PathBuf::from("lemond"), &state()).unwrap());
+    assert_eq!(env_of(&launch, "LEMONADE_API_KEY").as_deref(), Some("api0123456789abcdef"));
+    assert_eq!(env_of(&launch, "LEMONADE_ADMIN_API_KEY").as_deref(), Some("admin0123456789abcdef"));
+    assert!(launch.args.iter().all(|a| !a.contains("0123456789abcdef") && a != "--api-key"), "{:?}", launch.args);
+}
+
+#[test]
+fn every_start_draws_a_new_unguessable_key() {
+    let (a, b) = (StartKeys::fresh().unwrap(), StartKeys::fresh().unwrap());
+    for key in [&a.api, &a.admin, &b.api] {
+        assert_eq!(key.as_str().len(), 64);
+        assert!(key.as_str().bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()), "fit for a header, a variable and TOML");
+    }
+    assert_ne!(a.api, b.api);
+    assert_ne!(a.api, a.admin, "the admin key is not the API key");
+    assert!(!format!("{a:?}").contains(a.api.as_str()), "Debug never shows a key");
+}
+
+/// The app's own requests to a runtime this run started carry its key; LM
+/// Studio's and a runtime the user started carry none.
+#[test]
+fn the_apps_requests_carry_the_key_of_the_process_this_run_started() {
+    let _guard = LIST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let rec = record_of("rt-key01", "llama_server", "http://127.0.0.1:18091");
+    assert_eq!(rec.target().runtime_key, None, "a runtime the user started: no key");
+    remember("rt-key01", Owned::Process { pid: 4_242_425, kind: RuntimeKind::LlamaServer, key: RuntimeKey::of("feed01") });
+    assert_eq!(rec.target().runtime_key, Some(RuntimeKey::of("feed01")));
+    assert_eq!(runtime_key("rt-key02"), None);
+    remember("rt-key01", Owned::LmStudio { lms: PathBuf::from("lms"), home: PathBuf::from("home"), daemon: false });
+    assert_eq!(rec.target().runtime_key, None, "LM Studio's server has no key");
+    forget_for_test("rt-key01");
+    assert_eq!(runtime_key("rt-key01"), None, "a stopped runtime's key is gone with it");
+}
+
+#[test]
+fn a_process_start_probes_only_after_it_recorded_its_key() {
+    let source = include_str!("../process.rs");
+    let body = &source[source.find("fn start_process(").unwrap()..source.find("/// Record the process `pid` and the key").unwrap()];
+    let recorded = body.find("record_unless_gone(").unwrap();
+    let probed = body.find("wait_ready(record.runtime()").expect("the probe's runtime is built after the entry");
+    assert!(recorded < probed);
+    assert!(!body.contains("runtime: &dyn LocalRuntime"), "no runtime built before the key existed");
 }
 
 #[test]
 fn lm_studio_starts_its_server_on_the_records_port_bound_to_loopback() {
     let rec = record_of("rt-abcd3", "lmstudio", "http://[::1]:1234");
-    match plan(&rec, &PathBuf::from("lms"), &state()).unwrap() {
+    match plan_of(&rec, &PathBuf::from("lms"), &state()).unwrap() {
         Plan::LmStudio { lms, home, server_start } => {
             assert_eq!(lms, PathBuf::from("lms"));
             assert_eq!(home, install_root_of(&state()), "every lms run has the install root as HOME, never the user's");
@@ -72,7 +165,7 @@ fn lm_studio_starts_its_server_on_the_records_port_bound_to_loopback() {
 fn no_start_argument_carries_an_address_or_anything_the_renderer_sent() {
     for (kind, url) in [("llama_server", "http://127.0.0.1:9931"), ("lemonade", "http://127.0.0.1:13305"), ("lmstudio", "http://127.0.0.1:1234")] {
         let rec = record_of("rt-abcd4", kind, url);
-        let args = match plan(&rec, &PathBuf::from("bin"), &state()).unwrap() {
+        let args = match plan_of(&rec, &PathBuf::from("bin"), &state()).unwrap() {
             Plan::Process(l) => l.args,
             Plan::LmStudio { server_start, .. } => server_start,
         };
@@ -85,7 +178,7 @@ fn only_a_loopback_address_without_a_path_is_started() {
     let why = |kind: &str, url: &str, allow_remote: bool| {
         let setting = LocalRuntimeSetting { id: "rt-abcd5".into(), kind: kind.into(), base_url: url.into(), listener_uid: None, label: None, extra: Default::default() };
         let rec = super::super::validate_record(&setting, allow_remote).unwrap();
-        plan(&rec, &PathBuf::from("bin"), &state()).unwrap_err()
+        plan_of(&rec, &PathBuf::from("bin"), &state()).unwrap_err()
     };
     assert_eq!(why("openai_compat", "http://127.0.0.1:8080", false), WHY_NO_START);
     assert_eq!(why("llama_server", "http://gpu-box.example:8080", true), WHY_NOT_LOCAL_ADDRESS);
@@ -192,7 +285,7 @@ fn the_pid_this_run_spawned_is_the_owner_gates_trusted_pid_for_that_runtime_only
     let rec = record_of("rt-trust1", "llama_server", "http://127.0.0.1:18081");
     let other = record_of("rt-trust2", "llama_server", "http://127.0.0.1:18082");
     assert!(rec.target().trusted_pids.is_empty(), "a runtime the user started has none");
-    remember("rt-trust1", Owned::Process { pid: 4_242_424, kind: RuntimeKind::LlamaServer });
+    remember("rt-trust1", Owned::Process { pid: 4_242_424, kind: RuntimeKind::LlamaServer, key: RuntimeKey::of("k") });
     assert_eq!(rec.target().trusted_pids, [4_242_424]);
     assert!(other.target().trusted_pids.is_empty());
     assert_eq!(rec.target().addr, "127.0.0.1:18081");
@@ -206,16 +299,16 @@ fn the_pid_this_run_spawned_is_the_owner_gates_trusted_pid_for_that_runtime_only
 #[test]
 fn the_exit_teardown_reaches_every_started_runtime_once_and_empties_the_list() {
     let _guard = LIST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    remember("rt-exit1", Owned::Process { pid: 11, kind: RuntimeKind::LlamaServer });
+    remember("rt-exit1", Owned::Process { pid: 11, kind: RuntimeKind::LlamaServer, key: RuntimeKey::of("k") });
     remember("rt-exit2", Owned::LmStudio { lms: PathBuf::from("lms"), home: PathBuf::from("home"), daemon: true });
-    remember("rt-exit1", Owned::Process { pid: 12, kind: RuntimeKind::LlamaServer });
+    remember("rt-exit1", Owned::Process { pid: 12, kind: RuntimeKind::LlamaServer, key: RuntimeKey::of("k") });
     let mut seen = Vec::new();
     shutdown_with(&mut |id, owned| seen.push((id, owned)));
     seen.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(
         seen,
         [
-            ("rt-exit1".to_string(), Owned::Process { pid: 12, kind: RuntimeKind::LlamaServer }),
+            ("rt-exit1".to_string(), Owned::Process { pid: 12, kind: RuntimeKind::LlamaServer, key: RuntimeKey::of("k") }),
             ("rt-exit2".to_string(), Owned::LmStudio { lms: PathBuf::from("lms"), home: PathBuf::from("home"), daemon: true }),
         ],
         "a runtime started twice is recorded once, by its live process"
@@ -241,7 +334,7 @@ fn a_real_process_and_its_child_are_gone_after_the_teardown() {
     let mut cmd = std::process::Command::new("sh");
     cmd.args(["-c", "sleep 60 & wait"]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     let pid = crate::paths::spawn_reaped(cmd).unwrap();
-    remember("rt-real1", Owned::Process { pid, kind: RuntimeKind::LlamaServer });
+    remember("rt-real1", Owned::Process { pid, kind: RuntimeKind::LlamaServer, key: RuntimeKey::of("k") });
     let alive = |pid: u32| {
         // SAFETY: signal 0 only asks whether the pid exists.
         unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
@@ -272,7 +365,7 @@ fn the_state_says_what_the_panel_can_offer() {
     assert_eq!(state_of(&generic), ProcessState { start: Answer::unsupported(WHY_NO_START), owned: false });
     let far = record_of("rt-state2", "lmstudio", "http://127.0.0.1:1234/engines");
     assert_eq!(state_of(&far).start, Answer::unsupported(WHY_NOT_LOCAL_ADDRESS));
-    remember("rt-state3", Owned::Process { pid: 5, kind: RuntimeKind::LlamaServer });
+    remember("rt-state3", Owned::Process { pid: 5, kind: RuntimeKind::LlamaServer, key: RuntimeKey::of("k") });
     let ours = record_of("rt-state3", "llama_server", "http://127.0.0.1:9931");
     assert_eq!(state_of(&ours), ProcessState { start: Answer::Known(()), owned: true });
     lock(&OWNED).retain(|(i, _)| i != "rt-state3");
@@ -310,7 +403,7 @@ fn an_lm_studio_server_that_stopped_by_itself_is_forgotten_not_kept_as_ours() {
     remember("rt-stale2", Owned::LmStudio { lms: PathBuf::from("lms"), home: PathBuf::from("home"), daemon: false });
     assert_eq!(stop_saved(&gone).unwrap(), Answer::Known(()), "a stop of a server that is already gone is done, not a failure");
     // A process entry is never judged by its port: it forgets itself when it exits.
-    remember("rt-stale3", Owned::Process { pid: 77, kind: RuntimeKind::LlamaServer });
+    remember("rt-stale3", Owned::Process { pid: 77, kind: RuntimeKind::LlamaServer, key: RuntimeKey::of("k") });
     assert!(!prune_stale(&record_of("rt-stale3", "llama_server", &format!("http://127.0.0.1:{free}"))));
     assert!(is_owned("rt-stale3"));
     lock(&OWNED).retain(|(i, _)| !i.starts_with("rt-stale"));
@@ -327,7 +420,7 @@ fn an_lm_studio_start_is_recorded_before_its_daemon_and_server_come_up() {
     let remembered = body.find("remember(&record.id").expect("recorded");
     assert!(remembered < body.find("\"daemon\", \"up\"").unwrap() && remembered < body.find("server_start.iter()").unwrap());
     assert_eq!(body.matches("quit_began()").count(), 2, "checked after each step that brings something up");
-    let process = &source[source.find("fn start_process(").unwrap()..source.find("/// Record the process unless").unwrap()];
+    let process = &source[source.find("fn start_process(").unwrap()..source.find("/// Record the process `pid` and the key").unwrap()];
     assert!(process.find("record_unless_gone(").unwrap() < process.find("quit_began()").unwrap(), "checked once recorded");
 }
 

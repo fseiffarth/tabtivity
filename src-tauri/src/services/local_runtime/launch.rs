@@ -43,6 +43,18 @@ pub const INVALID_MODEL: &str = "local_runtime_invalid_model";
 /// The model drives an agent through tool calls the model does not support.
 pub const MODEL_LACKS_TOOLS: &str = "local_runtime_model_lacks_tools";
 
+/// Where a secret for a runtime tab goes in its environment: under `carrier`
+/// on Linux and macOS (`agent_exec` maps it to the CLI's variable just before
+/// the agent runs; `tmux_local::SECRET_ENV` keeps it off every tmux argv),
+/// under the variable itself on Windows, which has neither step.
+fn secret_var(carrier: &'static str) -> &'static str {
+    if cfg!(unix) {
+        carrier
+    } else {
+        carrier.strip_prefix(crate::services::agent_exec::CARRIER_PREFIX).unwrap_or(carrier)
+    }
+}
+
 /// The code an error string starts with (`<code>` or `<code>: <detail>`).
 pub fn code_of(error: &str) -> &str {
     error.split(": ").next().unwrap_or(error)
@@ -83,10 +95,11 @@ pub fn vibe_runtime_home(share: &Path, runtime_id: &str, model: &str) -> PathBuf
 /// where the config goes is replaced, never written through. `base_url` is
 /// where the tab is pointed ([`agent_wiring`]: the record's address, or the
 /// relay's for a runtime on a connected machine, whose token variable the
-/// config then names). Returns the home and the model's alias.
-pub fn write_vibe_home(share: &Path, record: &RuntimeRecord, base_url: &str, model: &str, tools: bool) -> Result<(PathBuf, String), String> {
+/// config then names). `keyed`: the runtime demands this run's key (gap 163),
+/// read from the same variable. Returns the home and the model's alias.
+pub fn write_vibe_home(share: &Path, record: &RuntimeRecord, base_url: &str, model: &str, tools: bool, keyed: bool) -> Result<(PathBuf, String), String> {
     let alias = crate::services::ollama_client::sanitize_alias(model);
-    let key_env = record.host.is_some().then_some(crate::services::api_proxy::RUNTIME_TOKEN_ENV);
+    let key_env = (record.host.is_some() || keyed).then_some(crate::services::api_proxy::RUNTIME_TOKEN_ENV);
     let config = drivers::vibe_runtime_config(model, &alias, &record.id, base_url, tools, key_env)
         .ok_or_else(|| format!("{INVALID_MODEL}: `{}` cannot be written into a Mistral (vibe) config", shown(model)))?;
     let home = vibe_runtime_home(share, &record.id, model);
@@ -251,7 +264,7 @@ pub fn prepare_vibe(model: &str, runtime_id: &str, share: &Path) -> Result<(Path
     check_api(&*runtime, drivers::VIBE_RUNTIME_NEEDS, "Mistral (vibe)")?;
     let tools = capabilities_of(&*runtime, model).and_then(|c| c.tools) != Some(false);
     let (base, _) = agent_wiring(&record, &LiveRelay)?;
-    write_vibe_home(share, &record, &base, model, tools)
+    write_vibe_home(share, &record, &base, model, tools, started_key(&record).is_some())
 }
 
 // ── A runtime on a connected machine: the relay ─────────────────────────────
@@ -328,6 +341,16 @@ pub fn agent_wiring(record: &RuntimeRecord, relay: &dyn Relay) -> Result<(String
         Some(_) => Ok((relay.base(&record.id)?, true)),
         None => Ok((record.base.url(), false)),
     }
+}
+
+/// The per-start key of `record`'s server when this run started it (gap 163;
+/// `process::runtime_key`); never for a runtime on a connected machine, whose
+/// tabs get a relay token instead.
+fn started_key(record: &RuntimeRecord) -> Option<super::process::RuntimeKey> {
+    if record.host.is_some() {
+        return None;
+    }
+    super::process::runtime_key(&record.id)
 }
 
 // ── The spawn ───────────────────────────────────────────────────────────────
@@ -521,10 +544,10 @@ pub struct CodexRuntime {
     pub model: String,
     /// The catalog JSON (`local_drivers::local_catalog_json`).
     pub catalog: String,
-    /// The block's `env_key`: the variable Codex sends as its bearer — a
-    /// runtime on a connected machine's relay token
-    /// (`api_proxy::RUNTIME_TOKEN_ENV`), which rides the tab's environment
-    /// only. `None` for a runtime on this computer.
+    /// The block's `env_key`: the variable Codex sends as its bearer
+    /// (`api_proxy::RUNTIME_TOKEN_ENV`) — a runtime on a connected machine's
+    /// relay token, or the key of a runtime this run started (gap 163), which
+    /// rides the tab's environment only. `None`: no key.
     pub env_key: Option<String>,
 }
 
@@ -651,7 +674,8 @@ pub fn prepare_spawn_with(
 /// `ANTHROPIC_AUTH_TOKEN` (in place of the placeholder), the others'
 /// [`crate::services::api_proxy::RUNTIME_TOKEN_ENV`], which Codex's `env_key`,
 /// OpenCode's `{env:…}` and vibe's `api_key_env_var` name. The token is never
-/// on the argv or in a written config.
+/// on the argv or in a written config. A tab on a runtime this run started
+/// gets that server's per-start key the same way (gap 163).
 pub fn prepare_spawn_via(
     opts: &mut PtyOptions,
     server: bool,
@@ -668,7 +692,11 @@ pub fn prepare_spawn_via(
     let record = lookup(&id)?;
     let plan = plan_spawn(opts, &record.id, remote_project)?;
     let (base, relayed) = agent_wiring(&record, relay)?;
-    let key_env = relayed.then_some(crate::services::api_proxy::RUNTIME_TOKEN_ENV);
+    // The key of a runtime this run started (gap 163) rides where a relay
+    // token does: the same variable, under the same carrier, never a config
+    // file, the inline config or the argv.
+    let started = started_key(&record);
+    let key_env = (relayed || started.is_some()).then_some(crate::services::api_proxy::RUNTIME_TOKEN_ENV);
     let carrier = match plan {
         SpawnPlan::Claude { .. } => crate::services::agent_api_keys::ANTHROPIC_CARRIER,
         _ => crate::services::api_proxy::RUNTIME_TOKEN_CARRIER,
@@ -681,7 +709,7 @@ pub fn prepare_spawn_via(
     let spawn = match plan {
         SpawnPlan::Vibe { model } => {
             let tools = capabilities(&record, &model).and_then(|c| c.tools) != Some(false);
-            let (home, alias) = write_vibe_home(share, &record, &base, &model, tools)?;
+            let (home, alias) = write_vibe_home(share, &record, &base, &model, tools, started.is_some())?;
             scrub_vibe_env(&mut opts.env);
             opts.env.insert("VIBE_HOME".to_string(), home.to_string_lossy().into_owned());
             opts.env.insert("VIBE_ACTIVE_MODEL".to_string(), alias);
@@ -698,9 +726,9 @@ pub fn prepare_spawn_via(
             let context = capabilities(&record, &model).and_then(|c| c.context_length);
             let mut env = drivers::claude_runtime_env(&base, &model, context)
                 .ok_or_else(|| format!("{INVALID_MODEL}: `{}` cannot be handed to Claude Code", shown(&model)))?;
-            if relayed {
-                // The relay token takes the placeholder's place, under its
-                // carrier (below).
+            if relayed || started.is_some() {
+                // The relay token or the started runtime's key takes the
+                // placeholder's place, under its carrier (below).
                 env.retain(|(k, _)| k != "ANTHROPIC_AUTH_TOKEN");
             }
             opts.env.retain(|k, _| !drivers::claude_runtime_env_dropped(k));
@@ -733,6 +761,8 @@ pub fn prepare_spawn_via(
         let scope = crate::services::agent_home::scope_of(opts.project_id.as_deref());
         let token = relay.token(&record.id, &scope, &opts.id, opts.tmux_session.as_deref())?;
         opts.env.insert(carrier.to_string(), token);
+    } else if let Some(key) = started {
+        opts.env.insert(secret_var(carrier).to_string(), key.as_str().to_string());
     }
     Ok(Some(spawn))
 }

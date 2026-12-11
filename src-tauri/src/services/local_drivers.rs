@@ -524,9 +524,10 @@ fn vibe_named_model_block(model: &str, provider: &str, alias: &str) -> String {
 /// never vouches for it (plan decision 5). `None` for a runtime id or model
 /// that could not be written into TOML as is: refused, never quoted around.
 /// The shape is the one Phase 0 ran (`docs/context/local_runtimes.md` 3.1).
-/// `key_env` names the variable Vibe reads the key from: a runtime on a
-/// connected machine's relay token (`api_proxy::RUNTIME_TOKEN_ENV`), never the
-/// token itself; `None`: no key, as for a runtime on this computer.
+/// `key_env` names the variable Vibe reads the key from
+/// (`api_proxy::RUNTIME_TOKEN_ENV`): a runtime on a connected machine's relay
+/// token, or the key of a runtime this run started (gap 163) — never the
+/// secret itself; `None`: no key, as for the user's own server.
 pub(crate) fn vibe_runtime_config(model: &str, alias: &str, runtime_id: &str, base_url: &str, tools: bool, key_env: Option<&str>) -> Option<String> {
     let base_ok = crate::services::local_runtime::validate_base_url(base_url, true).is_ok_and(|b| b.url() == base_url);
     if !crate::services::local_runtime::id_ok(runtime_id)
@@ -546,11 +547,12 @@ pub(crate) fn vibe_runtime_config(model: &str, alias: &str, runtime_id: &str, ba
     Some(cfg)
 }
 
-/// The OpenCode API key of a runtime provider on this computer: a fixed
-/// placeholder, never a key (the local servers ask for none; one that demands
-/// a real key is a cloud-shaped endpoint and belongs in the custom-endpoint
-/// rows). A runtime on a connected machine gets its relay token instead,
-/// named by variable, never written ([`opencode_runtime_config`]'s `key_env`).
+/// The OpenCode API key of a runtime provider the app did not start: a fixed
+/// placeholder, never a key (the user's own server asks for none; one that
+/// demands a real key is a cloud-shaped endpoint and belongs in the
+/// custom-endpoint rows). A runtime on a connected machine gets its relay
+/// token instead, and one this run started its own key (gap 163), both named
+/// by variable, never written ([`opencode_runtime_config`]'s `key_env`).
 pub(crate) const RUNTIME_PLACEHOLDER_KEY: &str = "placeholder";
 
 /// Whether `name` may be written into a config as the name of an environment
@@ -574,7 +576,8 @@ pub(crate) fn env_name_ok(name: &str) -> bool {
 /// stands — a guessed window is wrong with confidence. Its header wait is
 /// [`OPENCODE_LOCAL_HEADER_TIMEOUT_MS`]. `key_env` names the variable the
 /// key is read from (`{env:<name>}`: a runtime on a connected machine's relay
-/// token, which so never enters the config, a tmux argv); `None`: the
+/// token or a started runtime's key, which so never enters the config, a tmux
+/// argv); `None`: the
 /// placeholder. `None` for an id, model, address or variable name that fails
 /// its check. Pure.
 pub(crate) fn opencode_runtime_config(

@@ -366,6 +366,92 @@ fn a_runtime_opencode_spawn_gets_the_runtime_provider_and_drops_the_renderers() 
     assert!(o.local_model);
 }
 
+/// Gap 163: a tab on a runtime this run started gets the start's key where a
+/// relay token rides — under its carrier (Claude Code's
+/// `ANTHROPIC_AUTH_TOKEN`'s, the others' `LOCAL_RUNTIME_TOKEN`'s), named by the
+/// configs (`env_key`, `{env:…}`, `api_key_env_var`), never written into one —
+/// and a tab on a runtime the user started keeps the placeholder. No variable
+/// that can reach a tmux argv (one outside `tmux_local::SECRET_ENV`) and no
+/// written file holds the key: the inline OpenCode config and Claude Code's
+/// plain `ANTHROPIC_AUTH_TOKEN` ride `new-session -e` (regression: the first
+/// version of this fix put the key in both, and in a plain variable).
+#[test]
+fn a_runtime_tab_gets_the_key_of_the_runtime_this_run_started() {
+    use super::super::process::{forget_for_test, remember, RuntimeKey, Owned, LIST_LOCK};
+    use super::super::RuntimeKind;
+    use crate::services::agent_api_keys::ANTHROPIC_CARRIER;
+    use crate::services::api_proxy::{RUNTIME_TOKEN_CARRIER, RUNTIME_TOKEN_ENV};
+    let _guard = LIST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Its own id: the other spawn tests (no list lock) never see this key.
+    const KID: &str = "rt-keyd5678";
+    let on_kid = |mut o: PtyOptions| {
+        o.local_runtime = Some(KID.into());
+        o
+    };
+    let share = tempfile::tempdir().unwrap();
+    let rec = record(KID, "llama_server", "http://127.0.0.1:9931");
+    let key = "c0ffee0123456789";
+    let lookup = |_: &str| Ok(rec.clone());
+    let spawn = |o: &mut PtyOptions| prepare_spawn_with(o, false, &lookup, false, share.path(), &|_, _| None).unwrap().unwrap();
+    let model_arg = format!("{KID}/{MODEL}");
+    let provider = format!("model_provider=\"{KID}\"");
+    // On Windows (no tmux, no carrier step) the key goes in under the variable itself.
+    let slot = |carrier: &'static str| if cfg!(unix) { carrier } else { carrier.strip_prefix(crate::services::agent_exec::CARRIER_PREFIX).unwrap() };
+    let off_argv = |o: &PtyOptions, spawn: &RuntimeSpawn, carrier: &'static str| {
+        assert_eq!(o.env.get(slot(carrier)).map(String::as_str), Some(key), "{:?}", o.env.keys());
+        for (k, v) in &o.env {
+            if v.contains(key) {
+                assert_eq!(k, slot(carrier), "the key rides only its carrier");
+            }
+        }
+        if cfg!(unix) {
+            assert!(crate::services::tmux_local::SECRET_ENV.contains(&carrier), "{carrier}");
+        }
+        assert!(o.args.iter().all(|a| !a.contains(key)), "never on the argv");
+        assert!(spawn.opencode_config.as_deref().is_none_or(|c| !c.contains(key)), "never in the inline config");
+        assert!(spawn.codex.as_ref().is_none_or(|c| !format!("{c:?}").contains(key)));
+    };
+
+    // Not started here: no key anywhere.
+    let mut o = on_kid(opts("claude", &["--model", MODEL]));
+    let s = spawn(&mut o);
+    assert_eq!(o.env["ANTHROPIC_AUTH_TOKEN"], crate::services::local_drivers::RUNTIME_PLACEHOLDER_KEY);
+    assert!(!o.env.contains_key(ANTHROPIC_CARRIER) && !o.env.contains_key(RUNTIME_TOKEN_CARRIER));
+    assert!(s.codex.is_none());
+
+    remember(KID, Owned::Process { pid: 4_242_426, kind: RuntimeKind::LlamaServer, key: RuntimeKey::of(key) });
+    let mut o = on_kid(opts("claude", &["--model", MODEL]));
+    let s = spawn(&mut o);
+    off_argv(&o, &s, ANTHROPIC_CARRIER);
+    if cfg!(unix) {
+        assert!(!o.env.contains_key("ANTHROPIC_AUTH_TOKEN"), "no placeholder: the carrier sets it");
+    }
+    assert_eq!(o.env["ANTHROPIC_API_KEY"], "");
+
+    let mut o = on_kid(opts("opencode", &["--model", &model_arg]));
+    let s = spawn(&mut o);
+    let cfg: serde_json::Value = serde_json::from_str(s.opencode_config.as_deref().unwrap()).unwrap();
+    assert_eq!(cfg["provider"][KID]["options"]["apiKey"], format!("{{env:{RUNTIME_TOKEN_ENV}}}"));
+    off_argv(&o, &s, RUNTIME_TOKEN_CARRIER);
+
+    let mut o = on_kid(vibe_opts(MODEL));
+    let s = spawn(&mut o);
+    off_argv(&o, &s, RUNTIME_TOKEN_CARRIER);
+    let written = std::fs::read_to_string(vibe_runtime_home(share.path(), KID, MODEL).join("config.toml")).unwrap();
+    assert!(written.contains(&format!("api_key_env_var = \"{RUNTIME_TOKEN_ENV}\"")), "{written}");
+    assert!(!written.contains(key), "the key never enters the file: {written}");
+
+    let mut o = on_kid(opts("codex", &["-c", &provider, "--model", MODEL]));
+    let s = spawn(&mut o);
+    assert_eq!(s.codex.as_ref().unwrap().env_key.as_deref(), Some(RUNTIME_TOKEN_ENV));
+    off_argv(&o, &s, RUNTIME_TOKEN_CARRIER);
+
+    forget_for_test(KID);
+    let mut o = on_kid(opts("codex", &["-c", &provider, "--model", MODEL]));
+    assert_eq!(spawn(&mut o).codex.unwrap().env_key, None, "stopped: no key to name");
+    assert!(!o.env.contains_key(RUNTIME_TOKEN_CARRIER));
+}
+
 #[test]
 fn a_spawn_without_a_runtime_is_untouched() {
     let share = tempfile::tempdir().unwrap();

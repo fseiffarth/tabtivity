@@ -504,7 +504,8 @@ pub struct RuntimeRecord {
 
 impl RuntimeRecord {
     /// Where its requests go, with its own named uid for the owner gate and
-    /// the pid of the process this run started for it, if it did. A runtime on
+    /// the pid of the process this run started for it, if it did, and the key
+    /// that process demands (`process::runtime_key`; gap 163). A runtime on
     /// a connected machine goes to its forward's socket
     /// ([`host_bound::host_target`]) with its key, or nowhere
     /// ([`TUNNEL_DOWN`]); never to an address.
@@ -515,10 +516,15 @@ impl RuntimeRecord {
                 addr: remote.addr(),
                 listener_uid: None,
                 trusted_pids: Vec::new(),
+                runtime_key: None,
                 tunnel: Some(http_local::Tunnel { runtime_id: self.id.clone(), socket: host_bound::host_target(self) }),
             };
         }
-        http_local::Target { trusted_pids: process::trusted_pids(&self.id), ..target_of(&self.base, self.listener_uid) }
+        http_local::Target {
+            trusted_pids: process::trusted_pids(&self.id),
+            runtime_key: process::runtime_key(&self.id),
+            ..target_of(&self.base, self.listener_uid)
+        }
     }
 
     /// The server's address as the machine itself sees it — `ip` (the loopback
@@ -536,9 +542,9 @@ impl RuntimeRecord {
 }
 
 /// Where requests to `base` go, with `listener_uid` for the owner gate. No
-/// trusted pids: a saved runtime's own pid comes from [`RuntimeRecord::target`].
+/// trusted pids and no key: a saved runtime's own come from [`RuntimeRecord::target`].
 pub fn target_of(base: &BaseUrl, listener_uid: Option<u32>) -> http_local::Target {
-    http_local::Target { addr: base.addr(), listener_uid, trusted_pids: Vec::new(), tunnel: None }
+    http_local::Target { addr: base.addr(), listener_uid, trusted_pids: Vec::new(), runtime_key: None, tunnel: None }
 }
 
 /// The seam for a runtime of `kind` at `base` — the one place a kind picks
