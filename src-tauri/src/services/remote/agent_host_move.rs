@@ -134,6 +134,14 @@ pub async fn move_session(
     if from == to {
         return Ok(Moved::Carried);
     }
+    // A tab on a machine's own model server belongs to that machine
+    // (`local_runtime::host_spawn`): it is never taken elsewhere.
+    if crate::services::local_runtime::host_spawn::is_host_tab(launch_id) {
+        return Err(format!(
+            "{}: this tab runs on its machine's model server and stays on that machine",
+            crate::services::local_runtime::launch::NOT_HERE
+        ));
+    }
     if agent != "claude" {
         return Ok(Moved::Fresh);
     }

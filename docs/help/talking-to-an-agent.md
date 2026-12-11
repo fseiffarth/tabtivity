@@ -37,7 +37,7 @@ whole sentence must be one of these, or it is dictated as usual:
 | "Tabby, clear all" ("alles löschen") | empties the box; "scratch that" brings it back |
 | "Tabby, plan" / "Tabby, goal" | starts the prompt with `/plan` or `/goal`, as the chips do |
 
-The line under the box says what changed. Add "go Tabby" to send right after.
+The line over the box says what changed. Add "go Tabby" to send right after.
 Once you have typed into the box, "scratch that" only takes back what you
 say from then on. It works the same on the phone, in the voice language you
 dictate in, and the English phrases work in every language.
@@ -47,7 +47,16 @@ the first, and the red mic in the header shows which tab has it — a click
 there stops it. A hidden tab's mic pauses until the tab is shown again.
 
 Settings → Voice also sets the language you dictate in (the app's language
-unless you pick another).
+unless you pick another). **Speech language → Pick among my languages** lets
+the speech model choose among 1 to 5 languages you tick under **Languages to
+pick from**: it decides on the first longer sentence and keeps that language
+until you stop, and the row over the box says **Heard as** the language
+(click it to pick another). Read-aloud then uses the language the tab last
+locked on. Changes apply from the next dictation.
+
+After a dictation that ended unfinished, the line over the box offers to
+bring back the words you saw (**Restore words** or **Append words**), or
+**Dismiss**.
 
 ## Read-aloud
 

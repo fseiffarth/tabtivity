@@ -10,9 +10,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   _resetPromptCountForTest,
+  draftTyped,
+  forgetDraft,
   forgetPty,
   hasContent,
   hasSubmit,
+  noteDraftInput,
   noteInput,
 } from "../../lib/agents/promptCount";
 
@@ -124,5 +127,48 @@ describe("noteInput", () => {
     noteInput(PTY, "half-typed");
     forgetPty(PTY);
     expect(noteInput(PTY, "\r")).toBe(0);
+  });
+});
+
+describe("an unsent draft in the input box", () => {
+  it("is there once something is typed, and gone after Enter", () => {
+    expect(draftTyped(PTY)).toBe(false);
+    noteDraftInput(PTY, "fix");
+    expect(draftTyped(PTY)).toBe(true);
+    noteDraftInput(PTY, " it\r");
+    expect(draftTyped(PTY)).toBe(false);
+  });
+
+  it("is gone once Backspace erased every typed character", () => {
+    noteDraftInput(PTY, "ab");
+    noteDraftInput(PTY, "\x7f");
+    expect(draftTyped(PTY)).toBe(true);
+    noteDraftInput(PTY, "\x7f\x7f");
+    expect(draftTyped(PTY)).toBe(false);
+  });
+
+  it("is gone after Ctrl-U or Ctrl-C", () => {
+    noteDraftInput(PTY, "words");
+    noteDraftInput(PTY, "\x15");
+    expect(draftTyped(PTY)).toBe(false);
+    noteDraftInput(PTY, "words");
+    noteDraftInput(PTY, "\x03");
+    expect(draftTyped(PTY)).toBe(false);
+  });
+
+  it("does not count arrow keys, and keeps a pasted text's line breaks in the box", () => {
+    noteDraftInput(PTY, "\x1b[A\x1b[B");
+    expect(draftTyped(PTY)).toBe(false);
+    noteDraftInput(PTY, "\x1b[200~line one\rline two\x1b[201~");
+    expect(draftTyped(PTY)).toBe(true);
+  });
+
+  it("is gone when the box was emptied from outside (an app send) or the tab closed", () => {
+    noteDraftInput(PTY, "words");
+    forgetDraft(PTY);
+    expect(draftTyped(PTY)).toBe(false);
+    noteDraftInput(PTY, "words");
+    forgetPty(PTY);
+    expect(draftTyped(PTY)).toBe(false);
   });
 });

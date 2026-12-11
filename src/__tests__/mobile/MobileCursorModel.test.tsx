@@ -8,7 +8,7 @@
  */
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { keysSent, stubTerminalSideChannels } from "../helpers/mobileTerminalHost";
+import { keysSent, keysSentThrough, stubTerminalSideChannels } from "../helpers/mobileTerminalHost";
 
 const terminalState = vi.hoisted(() => ({ lines: [] as string[] }));
 
@@ -139,7 +139,7 @@ describe(`${BRAND.display} Mobile — Cursor agent's model sheet`, () => {
     await act(async () => {});
 
     fireEvent.click(screen.getByRole("button", { name: "Model" }));
-    expect((await keysSent(() => FakeWebSocket.sent, 2, 400)).slice(-2)).toEqual(["/model", "\r"]);
+    expect((await keysSentThrough(() => FakeWebSocket.sent, "\r", 400)).slice(-2)).toEqual(["/model", "\r"]);
     FakeWebSocket.sent = [];
 
     // Opened on the current model, third of twelve, rows 1–6 drawn: the

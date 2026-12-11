@@ -2,12 +2,15 @@
 id: settings-and-appearance
 title: Settings, themes, performance and updates
 keywords: [settings, preferences, theme, dark, light, colors, customize, language, zoom, clock, fast mode, energy saver, battery, unload tabs, memory, scrollback, resource monitor, cpu, gpu, experimental, debug, webgl, gpu compositing, updates, update, version, tour, lessons, hints, untested]
-related: [getting-started, keyboard, troubleshooting, files-and-viewers]
+related: [getting-started, keyboard, troubleshooting, files-and-viewers, lantern]
 ---
 
 Open Settings with the gear in the project bar. The left column groups the
 pages: **General**, **Workspace & apps**, **Agents**, **Remote & mobile** and
-**System**; **Search settings…** at the top finds any setting by name.
+**System**; **Search settings…** at the top finds any setting by name, and
+each result has a copy-link icon that copies a link straight to that setting
+(see `settings-links`). The gear reopens Settings on the page you last viewed,
+also after a restart; a link or a menu entry that names a page opens that one.
 
 ## Where things are
 
@@ -27,6 +30,10 @@ Customize…** opens the theme customizer in its own window: recolour any
 colour of the interface and the corner style; your changes apply on top of
 every theme until you **Reset all**. **Saved themes** keeps named looks (base
 theme, accent, colours and corners) to **Load** later.
+
+**Settings → General → Interface** switches between **Classic** and
+**Lantern**, a second look with lamps for agents, a row of what waits on you
+and a timeline strip; see `lantern`.
 
 ## Language, zoom and clock
 
@@ -76,16 +83,25 @@ status indicators.
 stays off until you tick it: **Per-turn checkpoints**, **In-app browser**,
 **Deck presenter**, **Python Run/Debug in the code viewer**, **GitHub Copilot
 autocomplete**, **Hands-free voice in the Chat**, **Markdown link graph**,
-**Project file remarks**, **WebGL terminal renderer** (faster terminals; turn
+**Project file remarks**, **Claude token counts from trace spans** (see
+`claude-code`), **WebGL terminal renderer** (faster terminals; turn
 off on flicker or missing text; not on Windows, where it is always on) and
 **GPU compositing** (smoother scrolling after a restart; turn off on
-flicker or crashes). **Debug mode** only adds developer actions to project
+flicker or crashes). On Windows, **Windows session host** keeps agent tabs
+running in a background host, so they survive closing the window and a paired
+phone can attach to them; it needs **Persistent local sessions** (Settings →
+Terminal) and, turned off, asks first and ends the agents running in it. **Debug mode** only adds developer actions to project
 settings. The **Mail client** switch is on the **Mail** page.
 
 ## Updates
 
 **Settings → General → Updates → Check now** looks for a newer release on
-GitHub — only when you ask; Tabtivity never checks in the background.
+GitHub. Once a day Tabtivity also looks up its latest release number on its
+own (the same switch as the CLIs', **Manage CLIs → Check for new releases
+daily**; off, only Check now asks). When a newer one is out, a card in the
+window's bottom-left corner says **Tabtivity X is out**: **Update…** opens this
+page, **×** hides that release until a newer one comes. Nothing is downloaded
+or installed until you click here.
 **Download**, then **Install**; your tabs stay open and you restart when it
 suits you. A finished download survives a restart: Tabtivity checks it again
 against the release's signed checksum and offers **Install** without

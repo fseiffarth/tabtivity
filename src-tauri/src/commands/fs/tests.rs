@@ -361,9 +361,110 @@ fn dir_size_breakdown_splits_ignored_from_tracked() {
     std::fs::write(dir.join("src/whole/sub/b.txt"), "12345678901234567890").unwrap(); // 20 bytes, ignored
 
     let breakdown =
-        dir_size_breakdown_local(&dir.to_string_lossy(), "src", &[]).expect("breakdown");
+        dir_size_breakdown_local(&dir.to_string_lossy(), "src", &[], None).expect("breakdown");
     assert_eq!(breakdown.total, 35);
     assert_eq!(breakdown.ignored, 30);
+}
+
+#[test]
+fn parse_ignored_status_splits_dirs_from_files_and_skips_rename_sources() {
+    let out = b"?? untr/\0!! node_modules/\0!! src/x.log\0R  new.rs\0!! old.rs\0!! caf\xc3\xa9.log\0 M a.rs\0";
+    let parsed = parse_ignored_status(out);
+    assert_eq!(parsed.dirs, HashSet::from(["node_modules".to_string()]));
+    // `!! old.rs` is the rename's source record, not an ignored file.
+    assert_eq!(
+        parsed.files,
+        HashSet::from(["src/x.log".to_string(), "café.log".to_string()])
+    );
+    assert!(parsed.covers("node_modules"));
+    assert!(parsed.covers("node_modules/a/b"));
+    assert!(!parsed.covers("node_modules_extra"));
+    assert!(!parsed.covers(""));
+}
+
+#[test]
+fn dir_size_breakdown_counts_a_tracked_file_in_an_ignored_dir_as_kept() {
+    if !git_available() {
+        eprintln!("git not on PATH — skipping dir_size_breakdown_counts_a_tracked_file_in_an_ignored_dir_as_kept");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    init_repo(dir);
+
+    std::fs::write(dir.join(".gitignore"), "build/\n").unwrap();
+    std::fs::create_dir(dir.join("build")).unwrap();
+    std::fs::write(dir.join("build").join("keep.txt"), "123").unwrap(); // 3 bytes, tracked
+    std::fs::write(dir.join("build").join("out.bin"), "1234567").unwrap(); // 7 bytes, ignored
+    let git = |args: &[&str]| {
+        let ok = crate::paths::command_no_window("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok, "git {args:?}");
+    };
+    git(&["add", "-f", "build/keep.txt"]);
+
+    let breakdown =
+        dir_size_breakdown_local(&dir.to_string_lossy(), "build", &[], None).expect("breakdown");
+    assert_eq!(breakdown.total, 10);
+    assert_eq!(breakdown.ignored, 7);
+}
+
+#[test]
+fn dir_size_breakdown_inside_an_ignored_dir_is_all_ignored() {
+    if !git_available() {
+        eprintln!("git not on PATH — skipping dir_size_breakdown_inside_an_ignored_dir_is_all_ignored");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    init_repo(dir);
+
+    std::fs::write(dir.join(".gitignore"), "node_modules/\n").unwrap();
+    let pkg = dir.join("node_modules").join("pkg");
+    std::fs::create_dir_all(pkg.join("lib")).unwrap();
+    std::fs::write(pkg.join("index.js"), "1234").unwrap();
+    std::fs::write(pkg.join("lib").join("a.js"), "123456").unwrap();
+
+    let breakdown = dir_size_breakdown_local(&dir.to_string_lossy(), "node_modules/pkg", &[], None)
+        .expect("breakdown");
+    assert_eq!(breakdown.total, 10);
+    assert_eq!(breakdown.ignored, 10);
+}
+
+#[test]
+fn dir_size_breakdown_siblings_of_one_pass_share_one_status() {
+    if !git_available() {
+        eprintln!("git not on PATH — skipping dir_size_breakdown_siblings_of_one_pass_share_one_status");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    init_repo(dir);
+    let project = dir.to_string_lossy();
+
+    std::fs::write(dir.join(".gitignore"), "*.log\n").unwrap();
+    std::fs::create_dir(dir.join("a")).unwrap();
+    std::fs::create_dir(dir.join("b")).unwrap();
+    std::fs::write(dir.join("a").join("x.log"), "123").unwrap();
+    std::fs::write(dir.join("b").join("keep.txt"), "12").unwrap();
+
+    let a = dir_size_breakdown_local(&project, "a", &[], Some("pass-1")).expect("a");
+    assert_eq!((a.total, a.ignored), (3, 3));
+
+    // Written after the pass's one status ran: its sibling reuses that status,
+    // so the new file is not yet known as ignored...
+    std::fs::write(dir.join("b").join("y.log"), "1234").unwrap();
+    let b = dir_size_breakdown_local(&project, "b", &[], Some("pass-1")).expect("b");
+    assert_eq!((b.total, b.ignored), (6, 0));
+
+    // ...while the next pass asks git afresh.
+    let b = dir_size_breakdown_local(&project, "b", &[], Some("pass-2")).expect("b again");
+    assert_eq!((b.total, b.ignored), (6, 4));
 }
 
 #[test]
@@ -373,7 +474,7 @@ fn dir_size_breakdown_no_git_yields_zero_ignored() {
     std::fs::write(dir.join("a.txt"), "hello").unwrap();
 
     let breakdown =
-        dir_size_breakdown_local(&dir.to_string_lossy(), "", &[]).expect("breakdown");
+        dir_size_breakdown_local(&dir.to_string_lossy(), "", &[], None).expect("breakdown");
     assert_eq!(breakdown.total, 5);
     assert_eq!(breakdown.ignored, 0);
 }

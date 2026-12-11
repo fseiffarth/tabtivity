@@ -26,6 +26,11 @@ const project = (agent_privacy?: ProjectEntry["agent_privacy"]) => ({ agent_priv
 const keys = (p: Parameters<typeof localChoiceRows>[2]) => localChoiceRows(drivers, true, p).map((r) => r.key);
 
 describe("the phone's local rows", () => {
+  it("offers no Mistral on a model known to lack tools: it sends its own tools whatever its config says", () => {
+    const noTools = drivers.map((d) => ({ ...d, available: false, model_lacks_tools: true }));
+    expect(localChoiceRows(noTools, true, undefined).map((r) => r.key)).toEqual([]);
+  });
+
   it("lists every row in a project that is not locked, OpenCode first", () => {
     expect(keys(undefined)).toEqual(["opencode", "pi", "vibe", "claude", "codex"]);
     expect(keys(project())).toEqual(["opencode", "pi", "vibe", "claude", "codex"]);

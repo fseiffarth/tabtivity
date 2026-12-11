@@ -44,9 +44,11 @@ import type { RuntimeRowActions, RuntimeSnapshot } from "./RuntimeModelRows";
 type TFn = (key: TranslationKey, params?: Record<string, string | number>) => string;
 type ConfirmAction = ReturnType<typeof useDialogs>["confirmAction"];
 
-/** Whether the app can start, stop, install or download for this kind at all. */
+/** Whether the app can start, stop, install or download for this kind at all.
+ *  Never for a runtime on a connected machine: nothing is started, installed or
+ *  deleted on another machine from here. */
 function managed(runtime: LocalRuntimeInfo): runtime is LocalRuntimeInfo & { kind: LocalRuntimeKind } {
-  return runtime.status === "ok" && isKnownKind(runtime.kind) && runtime.kind !== "openai_compat";
+  return runtime.status === "ok" && !runtime.host && isKnownKind(runtime.kind) && runtime.kind !== "openai_compat";
 }
 
 /** The words for a failed command: its code's wording, its English detail as a tooltip. */
@@ -561,8 +563,10 @@ export function useRuntimeDelete(
     [id, refresh, t, confirmAction],
   );
 
+  const remote = !!runtime.host;
   return (model: RuntimeModel, resident: boolean | null) => {
-    const list = removable?.state === "known" ? removable.value : null;
+    // A runtime on a connected machine never offers Delete.
+    const list = !remote && removable?.state === "known" ? removable.value : null;
     const can = list?.includes(model.id) ?? false;
     return (
       <>

@@ -35,6 +35,16 @@
 //! Only a loopback address is started, and the bind is always loopback. The
 //! port is the saved record's, never a default. Every start argument is built
 //! from the record and this module's constants; the renderer sends an id.
+//!
+//! **A process kind answers only the app** (gap 163): every start draws a fresh
+//! random [`RuntimeKey`], handed to the server through its environment (never the
+//! argv, which any account's `ps` shows), kept in memory beside the owned entry
+//! and nowhere else, sent on the app's own requests ([`runtime_key`],
+//! `RuntimeRecord::target`) and written into a runtime agent tab's environment
+//! (`launch::prepare_spawn`). Cross-origin requests are off where the server
+//! has a switch, and its download cache and config live in the runtime's own
+//! folder, never `~/.cache`. LM Studio has no key a command line can set: its
+//! server stays keyless, with CORS left off (`docs/context/local_runtimes.md`).
 
 use super::install::{install_dir, install_root_of, runtimes_dir};
 use super::{Answer, LocalRuntime, RuntimeKind, RuntimeRecord};
@@ -63,6 +73,42 @@ pub const START_FAILED: &str = "local_runtime_start_failed";
 pub const START_TIMEOUT: &str = "local_runtime_start_timeout";
 /// The stop command failed; the runtime stays recorded so the exit retries.
 pub const STOP_FAILED: &str = "local_runtime_stop_failed";
+/// A runtime on a connected machine is never started, installed, updated or
+/// asked for its version from here (`docs/remote_runtime_chat_plan.md`
+/// decision 13).
+pub const REMOTE_NO_PROCESS: &str = "local_runtime_remote_no_process";
+
+/// Refuse process control of a runtime on a connected machine
+/// ([`REMOTE_NO_PROCESS`]); a runtime on this computer passes.
+pub fn refuse_host_bound(record: &RuntimeRecord) -> Result<(), String> {
+    match record.host {
+        Some(_) => Err(format!("{REMOTE_NO_PROCESS}: the runtime runs on another machine; it is started and installed there")),
+        None => Ok(()),
+    }
+}
+
+/// Install the program of `record`'s kind ([`super::install::run`]), refused
+/// for a runtime on a connected machine. The caller holds the [`Busy`] claim.
+pub fn install(record: &RuntimeRecord, emit: &dyn Fn(&str)) -> Result<Answer<()>, String> {
+    refuse_host_bound(record)?;
+    super::install::run(record.kind, emit)
+}
+
+/// Update the program of `record`'s kind ([`super::install::update`]),
+/// refused for a runtime on a connected machine. The caller holds the
+/// [`Busy`] claim.
+pub fn update(record: &RuntimeRecord, emit: &dyn Fn(&str)) -> Result<Answer<()>, String> {
+    refuse_host_bound(record)?;
+    super::install::update(record.kind, emit)
+}
+
+/// The version of the program this app installed for `record`'s kind
+/// ([`super::version::installed_version`]), refused for a runtime on a
+/// connected machine.
+pub fn installed_version(record: &RuntimeRecord) -> Result<Answer<String>, String> {
+    refuse_host_bound(record)?;
+    super::version::installed_version(record.kind)
+}
 
 /// How long a start waits for the runtime to answer.
 const READY_WAIT: Duration = Duration::from_secs(30);
@@ -81,8 +127,9 @@ const OUTPUT_KEPT: usize = 2048;
 pub enum Owned {
     /// A process this run spawned (`spawn_reaped`): its pid is ours and its
     /// subtree walkable. `kind` says whose installed binary it runs, so an
-    /// update of that kind waits for it ([`owns_kind`]).
-    Process { pid: u32, kind: RuntimeKind },
+    /// update of that kind waits for it ([`owns_kind`]). `key` is the one the
+    /// process demands on every request.
+    Process { pid: u32, kind: RuntimeKind, key: RuntimeKey },
     /// LM Studio's server, which `lms` daemonized. `daemon` is whether this run
     /// also brought `llmster` itself up (so stop takes it down again). `home` is
     /// the install root, `HOME` of every `lms` run.
@@ -130,6 +177,15 @@ pub fn trusted_pids(id: &str) -> Vec<u32> {
     match lock(&OWNED).iter().find(|(i, _)| i == id) {
         Some((_, Owned::Process { pid, .. })) => vec![*pid],
         _ => Vec::new(),
+    }
+}
+
+/// The key the runtime `id` this run started demands, if it demands one (a
+/// process kind; LM Studio and a runtime the user started have none).
+pub fn runtime_key(id: &str) -> Option<RuntimeKey> {
+    match lock(&OWNED).iter().find(|(i, _)| i == id) {
+        Some((_, Owned::Process { key, .. })) => Some(key.clone()),
+        _ => None,
     }
 }
 
@@ -246,6 +302,55 @@ pub(crate) fn forget_for_test(id: &str) {
     lock(&OWNED).retain(|(i, _)| i != id);
 }
 
+// ── The key of a start ─────────────────────────────────────────────────────
+
+/// A random key a runtime this run started demands as `Authorization: Bearer`
+/// (gap 163): 32 bytes from the OS, written as 64 lowercase hex digits (so it
+/// can ride a header, an environment variable or TOML as is). Fresh per start,
+/// held in memory only. Its `Debug` hides it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RuntimeKey(String);
+
+impl RuntimeKey {
+    /// A new key, or why there is no randomness for one.
+    pub fn fresh() -> Result<RuntimeKey, String> {
+        let mut bytes = [0u8; 32];
+        getrandom::fill(&mut bytes).map_err(|e| format!("{START_FAILED}: no randomness for the runtime's key: {e}"))?;
+        Ok(RuntimeKey(bytes.iter().map(|b| format!("{b:02x}")).collect()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// A fixed key for a test.
+    #[cfg(test)]
+    pub fn of(text: &str) -> RuntimeKey {
+        RuntimeKey(text.to_string())
+    }
+}
+
+impl std::fmt::Debug for RuntimeKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RuntimeKey(<hidden>)")
+    }
+}
+
+/// The keys one start hands its server: `api` for every request (the app's
+/// and a runtime tab's), `admin` for what Lemonade guards beyond it (its
+/// `/internal/*` routes and backend argument overrides), which nobody is given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartKeys {
+    pub api: RuntimeKey,
+    pub admin: RuntimeKey,
+}
+
+impl StartKeys {
+    pub fn fresh() -> Result<StartKeys, String> {
+        Ok(StartKeys { api: RuntimeKey::fresh()?, admin: RuntimeKey::fresh()? })
+    }
+}
+
 // ── What a start runs ──────────────────────────────────────────────────────
 
 /// One long-running process to spawn.
@@ -253,10 +358,12 @@ pub(crate) fn forget_for_test(id: &str) {
 pub struct Launch {
     pub program: PathBuf,
     pub args: Vec<String>,
-    /// Extra environment on top of the app's own.
+    /// Extra environment on top of the app's own (the key rides here).
     pub env: Vec<(String, String)>,
     /// The working directory (the runtime's own folder under the state dir).
     pub dir: PathBuf,
+    /// Folders the start creates first (models, cache, config).
+    pub folders: Vec<PathBuf>,
 }
 
 /// What starting a runtime means for its kind.
@@ -286,10 +393,10 @@ pub fn runtime_dir(state_dir: &Path, id: &str) -> PathBuf {
     state_dir.join("local-runtimes").join(id)
 }
 
-/// The start of `record`, with the binary found at `binary`: the exact argv.
-/// `Err` is the reason code when this kind or address is not started from here.
-/// Pure + tested.
-pub fn plan(record: &RuntimeRecord, binary: &Path, state_dir: &Path) -> Result<Plan, &'static str> {
+/// The start of `record`, with the binary found at `binary`: the exact argv and
+/// environment, `keys` in the environment only. `Err` is the reason code when
+/// this kind or address is not started from here. Pure + tested.
+pub fn plan(record: &RuntimeRecord, binary: &Path, state_dir: &Path, keys: &StartKeys) -> Result<Plan, &'static str> {
     if record.kind == RuntimeKind::OpenAiCompat {
         return Err(WHY_NO_START);
     }
@@ -297,35 +404,62 @@ pub fn plan(record: &RuntimeRecord, binary: &Path, state_dir: &Path) -> Result<P
     let port = record.base.port.to_string();
     let dir = runtime_dir(state_dir, &record.id);
     let strings = |args: &[&str]| args.iter().map(|a| (*a).to_string()).collect::<Vec<_>>();
+    let path = |p: &Path| p.to_string_lossy().into_owned();
+    let var = |k: &str, v: String| (k.to_string(), v);
+    // The release archive is self-contained and finds its libraries beside itself.
+    let mut env: Vec<(String, String)> = binary
+        .parent()
+        .filter(|p| cfg!(target_os = "linux") && p.starts_with(state_dir))
+        .map(|p| vec![var("LD_LIBRARY_PATH", path(p))])
+        .unwrap_or_default();
     Ok(match record.kind {
         // Router mode (no `-m`): models from the folder and the Hub cache, loaded on
         // demand. Without `-c` a model loads at its trained window (42 GB for a 2.5 GB
         // file was measured), and `-np 1` keeps one slot per model.
+        //
+        // The key and the switches ride the environment (`LLAMA_API_KEY`, b12952's
+        // `--help`): the router strips `--api-key` from the children it starts per
+        // model but hands them its environment, so each child on its own loopback
+        // port demands the key too, and the router forwards the caller's
+        // `Authorization`. `LLAMA_ARG_CORS_ORIGINS=localhost` is same-origin only
+        // (an older build ignores the variable instead of refusing to start).
+        // `LLAMA_CACHE` and `HF_HUB_CACHE` keep a router download in the runtime's
+        // folder (the Hub cache layout lands in either, by build).
         RuntimeKind::LlamaServer => {
+            let models = dir.join("models");
+            let cache = dir.join("cache");
             let mut args = strings(&["--models-dir"]);
-            args.push(dir.join("models").to_string_lossy().into_owned());
+            args.push(path(&models));
             args.extend(strings(&["--host", host, "--port", &port, "-c"]));
             args.push(super::DEFAULT_LOAD_CONTEXT.to_string());
             args.extend(strings(&["-np", "1"]));
-            // The release archive is self-contained and finds its libraries beside itself.
-            let env = binary
-                .parent()
-                .filter(|p| cfg!(target_os = "linux") && p.starts_with(state_dir))
-                .map(|p| vec![("LD_LIBRARY_PATH".to_string(), p.to_string_lossy().into_owned())])
-                .unwrap_or_default();
-            Plan::Process(Launch { program: binary.to_path_buf(), args, env, dir })
+            env.push(var("LLAMA_API_KEY", keys.api.as_str().to_string()));
+            env.push(var("LLAMA_ARG_CORS_ORIGINS", "localhost".to_string()));
+            env.push(var("LLAMA_CACHE", path(&cache)));
+            env.push(var("HF_HUB_CACHE", path(&cache)));
+            Plan::Process(Launch { program: binary.to_path_buf(), args, env, folders: vec![models, cache], dir })
         }
-        // Cache and config folders stay at Lemonade's defaults; `--no-broadcast` keeps its
-        // UDP discovery off. It also opens a WebSocket port and a child server port.
+        // `--no-broadcast` keeps its UDP discovery off. It also opens a WebSocket port
+        // and a child server port. Its cache and config folders are the positionals,
+        // the runtime's own (not `~/.cache/lemonade` and `~/.config/lemonade`, which a
+        // Lemonade the user runs owns); its Hub downloads follow `HF_HUB_CACHE`.
+        // `LEMONADE_API_KEY` guards `/api`, `/v0`, `/v1` and the WebSocket;
+        // `LEMONADE_ADMIN_API_KEY` (which would otherwise be that same key) guards
+        // `/internal/*` and backend argument overrides, and nobody is given it.
         RuntimeKind::Lemonade => {
-            let args = strings(&["--port", &port, "--host", host, "--no-broadcast"]);
-            let env = binary
-                .parent()
-                .filter(|p| cfg!(target_os = "linux") && p.starts_with(state_dir))
-                .map(|p| vec![("LD_LIBRARY_PATH".to_string(), p.to_string_lossy().into_owned())])
-                .unwrap_or_default();
-            Plan::Process(Launch { program: binary.to_path_buf(), args, env, dir })
+            let cache = dir.join("cache");
+            let config = dir.join("config");
+            let hub = dir.join("huggingface");
+            let mut args = strings(&["--port", &port, "--host", host, "--no-broadcast"]);
+            args.push(path(&cache));
+            args.push(path(&config));
+            env.push(var("LEMONADE_API_KEY", keys.api.as_str().to_string()));
+            env.push(var("LEMONADE_ADMIN_API_KEY", keys.admin.as_str().to_string()));
+            env.push(var("HF_HUB_CACHE", path(&hub)));
+            Plan::Process(Launch { program: binary.to_path_buf(), args, env, folders: vec![cache, config, hub], dir })
         }
+        // No key: `lms server start` has no flag or variable for one (LM Studio's
+        // tokens are made in its app). CORS stays off: no `--cors`.
         RuntimeKind::LmStudio => Plan::LmStudio {
             lms: binary.to_path_buf(),
             home: install_root_of(state_dir),
@@ -526,6 +660,7 @@ fn listening(addr: &str) -> bool {
 /// [`WHY_ALREADY_RUNNING`]). The runtime is recorded as owned before the wait,
 /// so one that is slow to come up is still stopped by the quit.
 pub fn start(record: &RuntimeRecord) -> Result<Answer<()>, String> {
+    refuse_host_bound(record)?;
     if let Err(why) = plan_check(record) {
         return Ok(Answer::unsupported(why));
     }
@@ -540,31 +675,33 @@ fn start_checked(record: &RuntimeRecord) -> Result<Answer<()>, String> {
     if quit_began() {
         return Err(format!("{START_FAILED}: the app is quitting"));
     }
-    let runtime = record.runtime();
     prune_now(record);
     if is_owned(&record.id) {
-        return wait_ready(runtime.as_ref(), None);
+        return wait_ready(record.runtime().as_ref(), None);
     }
     if listening(&record.base.addr()) {
         return Ok(Answer::unsupported(WHY_ALREADY_RUNNING));
     }
     let Some(binary) = find_binary(record.kind) else { return Ok(Answer::unsupported(WHY_NOT_INSTALLED)) };
     let state_dir = crate::storage::state_dir();
-    let plan = match plan(record, &binary, &state_dir) {
+    let keys = StartKeys::fresh()?;
+    let plan = match plan(record, &binary, &state_dir, &keys) {
         Ok(plan) => plan,
         Err(why) => return Ok(Answer::unsupported(why)),
     };
     match plan {
-        Plan::Process(launch) => start_process(record, runtime.as_ref(), &launch),
-        Plan::LmStudio { lms, home, server_start } => start_lm_studio(record, runtime.as_ref(), &lms, &home, &server_start),
+        Plan::Process(launch) => start_process(record, &launch, keys.api),
+        Plan::LmStudio { lms, home, server_start } => start_lm_studio(record, record.runtime().as_ref(), &lms, &home, &server_start),
     }
 }
 
-fn start_process(record: &RuntimeRecord, runtime: &dyn LocalRuntime, launch: &Launch) -> Result<Answer<()>, String> {
+fn start_process(record: &RuntimeRecord, launch: &Launch, key: RuntimeKey) -> Result<Answer<()>, String> {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::sync::Arc;
     // A router needs its models folder to exist.
-    let _ = std::fs::create_dir_all(launch.dir.join("models"));
+    for folder in &launch.folders {
+        let _ = std::fs::create_dir_all(folder);
+    }
     let mut cmd = crate::paths::command_no_window(&launch.program);
     cmd.args(&launch.args)
         .current_dir(&launch.dir)
@@ -586,7 +723,7 @@ fn start_process(record: &RuntimeRecord, runtime: &dyn LocalRuntime, launch: &La
     // Recorded before the wait, not after: a runtime that came up too slowly is
     // still ours and still running, and forgetting it here is exactly how one
     // outlives the app.
-    record_unless_gone(&record.id, record.kind, pid, &exited);
+    record_unless_gone(&record.id, record.kind, pid, key, &exited);
     // The teardown began before the entry was there: it missed this one.
     if quit_began() {
         if let Some(owned) = take(&record.id) {
@@ -594,12 +731,13 @@ fn start_process(record: &RuntimeRecord, runtime: &dyn LocalRuntime, launch: &La
         }
         return Err(format!("{START_FAILED}: the app is quitting"));
     }
-    wait_ready(runtime, Some(&exited))
+    // Built only now: its probe carries the key the entry just recorded.
+    wait_ready(record.runtime().as_ref(), Some(&exited))
 }
 
-/// Record the process unless it already ended.
-fn record_unless_gone(id: &str, kind: RuntimeKind, pid: u32, exited: &std::sync::atomic::AtomicBool) {
-    remember(id, Owned::Process { pid, kind });
+/// Record the process `pid` and the key it demands, unless it already ended.
+fn record_unless_gone(id: &str, kind: RuntimeKind, pid: u32, key: RuntimeKey, exited: &std::sync::atomic::AtomicBool) {
+    remember(id, Owned::Process { pid, kind, key });
     if exited.load(std::sync::atomic::Ordering::SeqCst) {
         forget_process(id, pid);
     }

@@ -573,3 +573,50 @@ describe(`${BRAND.display} Mobile — Antigravity 1.5.16, a model outside the pl
     expect(antigravityDialogStart(lines(...IDLE))).toBe(-1);
   });
 });
+
+// Captured from 1.5.29 (2026-12-11) with `usageIndicators: ["context", "quota",
+// "reset"]` in settings.json, a turn done and `/model` open at 100 columns: the
+// rule under the input box carries `ctx 19k/1M`, between the box and the
+// dialog. The setting is off by default and 1.5.27 does not know it.
+describe(`${BRAND.display} Mobile — Antigravity 1.5.28, the context indicator in the box's rule`, () => {
+  const RULE100 = "─".repeat(100);
+  const rows = (divider: string) => [
+    "> hello",
+    "",
+    "  stub answer done",
+    "",
+    RULE100,
+    ">",
+    divider,
+    "Switch Model",
+    "",
+    "  Search:  ",
+    "          ────────────────────",
+    "",
+    "  Gemini 4 Neon",
+    "  Gemini 4 Carbon",
+    "> Gemini 3.1 Pro    (current · 512K)",
+    "",
+    "  Effort  ◂            ◉──────────────────────○            ▸",
+    "                      low                   high          ",
+    "Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back",
+    "",
+    "                                                                                Gemini 3.1 Pro · low",
+  ];
+  const open = capturedScreen(rows(`${"─".repeat(86)} ctx 19k/1M ──`));
+  const plain = capturedScreen(rows(RULE100));
+
+  it("starts the dialog's frame at the input box, not at the divider's label", () => {
+    const picker = readAntigravityPicker(open);
+    expect(picker?.options).toHaveLength(3);
+    expect(open[picker!.frameStart].text).toBe(">");
+    // The cut is where the same screen without the label cuts it.
+    expect(open[inputFrameStart(open, LABEL)]).toMatchObject({ text: "" });
+    expect(inputFrameStart(open, LABEL)).toBe(inputFrameStart(plain, LABEL));
+    expect(picker!.frameStart).toBe(readAntigravityPicker(plain)!.frameStart);
+  });
+
+  it("still reads the footer's model and effort", () => {
+    expect(sessionStatus(open, LABEL)).toEqual({ model: "Gemini 3.1 Pro", effort: "low" });
+  });
+});

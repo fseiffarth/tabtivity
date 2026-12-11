@@ -201,7 +201,7 @@ fn wrap_linux(cmd: &Command, run: &ProbeRun) -> Result<Command, String> {
     let bwrap = crate::paths::system_executable("bwrap").ok_or_else(refusal)?;
     run.create_dirs()?;
     let (program, args) = super::split_command(cmd);
-    let extra_ro = super::toolchain_read_only(&run.user_home, &run.root, &path_of(cmd), &[&program]);
+    let extra_ro = super::toolchain_read_only(&run.user_home, &run.root, &run.state_dir, &path_of(cmd), &[&program]);
     let cargo_home = std::env::var_os("CARGO_HOME").map(PathBuf::from);
     let cargo_hidden = fence::cargo_credential_paths(&run.user_home, cargo_home.as_deref(), &run.work, false);
     // Every local-models-only project's folder, wherever it is bound from.
@@ -266,7 +266,7 @@ fn wrap_macos(cmd: &Command, run: &ProbeRun) -> Result<Command, String> {
     let cargo_hidden = fence::cargo_credential_paths(&run.user_home, cargo_home.as_deref(), &run.work, false);
     let locked = crate::services::agent_privacy::mask_dirs_now(None)?;
     let user_tmp = std::env::var_os("TMPDIR").map(|dir| dir.to_string_lossy().into_owned());
-    let readable = super::toolchain_read_only(&run.user_home, &run.root, &path_of(cmd), &[&program]);
+    let readable = super::toolchain_read_only(&run.user_home, &run.root, &run.state_dir, &path_of(cmd), &[&program]);
     let mut inputs = seatbelt_inputs(run, readable, cargo_hidden, &locked, user_tmp.as_deref());
     fence::add_canonical_spellings(&mut inputs, &fence::seatbelt_read_link);
     // The profile goes on the command line, not into a file: nothing the probe

@@ -1117,7 +1117,7 @@ export function TexView({
         )}
         {!hostBuild && (
           <button
-            className={`file-viewer-tex-preview-toggle${hoverPref.on ? " active" : ""}`}
+            className={`file-viewer-ai-btn file-viewer-tex-preview-toggle${hoverPref.on ? " active" : ""}`}
             onClick={hoverPref.toggle}
             aria-pressed={hoverPref.on}
             title={
@@ -1130,7 +1130,7 @@ export function TexView({
           </button>
         )}
         <button
-          className={`file-viewer-tex-beamer-toggle${beamer.on ? " active" : ""}`}
+          className={`file-viewer-ai-btn file-viewer-tex-beamer-toggle${beamer.on ? " active" : ""}`}
           onClick={beamer.toggle}
           aria-pressed={beamer.on}
           title={beamer.on ? t("fileViewer.beamerOnHint") : t("fileViewer.beamerOffHint")}

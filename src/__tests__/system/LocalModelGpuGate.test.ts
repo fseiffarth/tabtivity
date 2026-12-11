@@ -85,6 +85,16 @@ describe("local-model group GPU gate", () => {
     expect(g.entries).toEqual([]);
     expect(g.hint).toContain("newTabMenu.localModelNoToolsHint");
   });
+
+  it("withholds Mistral from a model known to lack tools, which it would send its own tools to anyway", () => {
+    const noTools = (d: LocalDriverInfo): LocalDriverInfo => ({ ...d, model_lacks_tools: true });
+    // Mistral has no driver row on an Ollama model: it is the flag on any row that withholds it.
+    const g = group({ placement: "ready" }, [noTools({ ...opencode, available: false })], true);
+    expect(g.entries.map((e) => e.key)).toEqual([]);
+    expect(g.hint).toContain("newTabMenu.localModelNoToolsHint");
+    // A model with tools (or one Ollama could not judge) keeps the row.
+    expect(group({ placement: "ready" }, [opencode], true).entries.map((e) => e.key)).toContain("vibe");
+  });
 });
 
 describe("local-model group model pick", () => {

@@ -1,9 +1,11 @@
 """Cursor's session hook and per-tab resume, against the real login.
 
-Usage: hooks.py <label> <bin>
+Usage: hooks.py <label> <bin> [--free]
 
 Cursor has no stub backend, so this makes two small real turns (two billed
-prompts on the default Auto model). It runs the app's own hook
+prompts on the default Auto model). `--free` sends no prompt: it checks only the
+fresh launch's `sessionStart` payload and that `--resume <id>` and `--continue`
+fire none, then stops (the prompt-carrying checks below need the billed turns). It runs the app's own hook
 (`services/agent/cursor_session/hook.rs`, written and registered through the
 ignored test `writes_the_cursor_hook_for_a_probe`, so the probe always loads what the
 app writes today) from a project-level `.cursor/hooks.json` in a scratch project
@@ -33,6 +35,9 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import common  # noqa: E402
 
+FREE = "--free" in sys.argv
+if FREE:
+    sys.argv.remove("--free")
 if len(sys.argv) != 3:
     sys.exit(__doc__)
 label, binp = sys.argv[1], common.binary(sys.argv[2])
@@ -125,6 +130,17 @@ def launch(tab, args, steps, name):
 launch("A", [], [], "idle")
 check("a launch with no prompt records nothing", record("A") is None and not os.path.exists(os.path.join(live, "cursor.hook")))
 check("sessionStart fired at the launch", len(dumped("sessionStart")) == 1)
+
+if FREE:
+    start = dumped("sessionStart")
+    print("sessionStart payload keys:", sorted(start[0]) if start else None)
+    cid = (start[0] if start else {}).get("conversation_id", "none")
+    launch("A", ["--resume", cid], [], "resume-free")
+    check("--resume fired no sessionStart", len(dumped("sessionStart")) == 1)
+    launch("A", ["--continue"], [], "continue-free")
+    check("--continue fired no sessionStart", len(dumped("sessionStart")) == 1)
+    print(f"{sum(ok for _, ok in results)}/{len(results)} passed (free: no prompt sent)")
+    sys.exit(0 if all(ok for _, ok in results) else 1)
 
 # Two tabs of the folder, one prompt each.
 for tab in "AB":

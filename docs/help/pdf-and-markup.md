@@ -23,6 +23,18 @@ Drag over the page's text to select it, across lines, columns and the gaps
 between them. A small bar offers highlight colours, **Highlight and write a
 remark**, and a switch for copying the selection to the clipboard by itself.
 
+## Filling in a form
+
+A PDF with form fields shows a **Fields** switch in the toolbar that tints
+them. Click a text field to type (Enter, Tab or clicking away keeps it, Esc
+cancels), tick check boxes and radio buttons, and pick from drop-downs and
+lists; Tab and Shift+Tab walk every field across pages, and a field shown on
+two pages takes the value on both. Filled-in values are saved with the
+remarks switch on, or with **Save**; the saved file keeps its form, bookmarks
+and links and opens filled in in other readers. A save that rebuilds the PDF
+(pages moved, merged or blacked out) cannot keep the form: it asks first and
+keeps every value as part of the page.
+
 ## Arranging pages
 
 **Arrange pages** lets you reorder and delete pages, and **Insert PDF** adds
@@ -101,7 +113,16 @@ Your marks live only in this window until you submit — never in the project
 folder. When the agent rebuilds the PDF, Tabtivity loads the new pages under
 your marks (or offers **Reload PDF**, if you turned that off). Marking works
 on local projects in the main window, on the PDF as saved (save page changes
-first), one pane per file.
+first), one pane per file: **Mark up** in a second pane moves the marking
+there, and the first pane leaves the mode. Leaving the mode (**Done**, the
+**Mark up** button or Escape) keeps your marks, the message and the rounds;
+the agent panel, the marks list and a selection are put away, so coming back
+starts with the pages and the tools only.
+
+**Marks** in the bar lists every mark of the file: the ones not sent yet by
+page, then the sent ones by round. Click a row to jump to its page; the mark
+is outlined there in the accent colour (a mark not sent yet is selected, too),
+so you can see which one the row means. **×** on a row removes that mark.
 
 Marks that belong together form one **remark**; the agent ticks them off as a
 group (see below). The model chip beside the agent opens that tab's own model

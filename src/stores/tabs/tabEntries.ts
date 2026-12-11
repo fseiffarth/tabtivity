@@ -11,7 +11,7 @@ import { envName } from "../../lib/brand";
 import { ASSISTANT_SCOPE, readAssistantLaunch } from "../../lib/assistant";
 import { restoredTaskName } from "../../lib/agents/autoTabName";
 import { readCockpitMeta } from "../../lib/cockpit/agentNotes";
-import type { CwdMove, SavedTabEntry, TabEntry, TabKind } from "./types";
+import type { CwdMove, HostModel, SavedTabEntry, TabEntry, TabKind } from "./types";
 import { isPathWithin } from "../../lib/paths";
 import { nextKey } from "./ids";
 import { FILES_TAB_CMD, cmdToKind, isRelaunchableLocalTab, isResumableAgentTab, resumeArgsOf } from "./tabKinds";
@@ -67,6 +67,10 @@ export function normalizeTodoId(value: unknown): string | undefined {
  *   wherever the old one was baked in at creation — `--session-id <uuid>` in
  *   `args`, `TABTIVITY_TAB_UID` in `env` (see `buildStaticTabSpec`) — since two
  *   agents launched onto one session id is a collision, not a duplicate.
+ *   The copy's conversation is not empty, though: `TABTIVITY_FORK_OF` names the
+ *   source's id, and until the copy has a conversation of its own its spawn
+ *   forks the source's current one (`agent_session::FORK_OF_ENV`: Claude and
+ *   Codex; any other agent starts fresh).
  * - `tmuxSession` is dropped so `withTmuxSession` mints a new one; keeping it
  *   would make the copy REATTACH to the original's session instead of running.
  * - `tmuxAttach` is dropped for the same reason at the other end: a duplicate of
@@ -109,13 +113,10 @@ export function duplicateSpec(tab: TabEntry): Omit<TabEntry, "key"> {
     ...rest,
     sessionId: nextId,
     ...(rest.args ? { args: rest.args.map(swap) } : {}),
-    ...(rest.env
-      ? {
-          env: Object.fromEntries(
-            Object.entries(rest.env).map(([k, v]) => [k, swap(v)]),
-          ),
-        }
-      : {}),
+    env: {
+      ...Object.fromEntries(Object.entries(rest.env ?? {}).map(([k, v]) => [k, swap(v)])),
+      [envName("FORK_OF")]: sessionId,
+    },
   };
 }
 
@@ -144,6 +145,23 @@ export function movedCwd(cwd: string | undefined, moves: readonly CwdMove[] | un
  *  file on disk, and the backend looks the id up in the saved runtimes anyway. */
 function savedRuntimeId(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 && value.length <= 128 ? value : undefined;
+}
+
+const HOST_MODEL_DRIVERS = new Set(["opencode", "claude", "codex"]);
+
+/**
+ * A saved `hostModel`, kept only on the shape the backend keeps it on
+ * (`terminal_service` load): an `agent` tab whose `cmd` is the driver, one of
+ * the three host drivers, an `rt-` id and a plain model name. Anything else is
+ * dropped, and the tab restores as the plain agent tab it then is.
+ */
+export function savedHostModel(kind: TabKind, cmd: string, value: unknown): HostModel | undefined {
+  if (kind !== "agent" || !value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const { driver, model, runtimeId } = value as Record<string, unknown>;
+  if (typeof driver !== "string" || !HOST_MODEL_DRIVERS.has(driver) || driver !== cmd) return undefined;
+  if (typeof runtimeId !== "string" || !/^rt-[A-Za-z0-9_-]{1,64}$/u.test(runtimeId)) return undefined;
+  if (typeof model !== "string" || !model || model.length > 256 || /[\s\u0000-\u001f]/u.test(model)) return undefined;
+  return { driver: driver as HostModel["driver"], model, runtimeId };
 }
 
 /** The live entry a saved tab restores as — THE one place a `SavedTabEntry`
@@ -183,6 +201,9 @@ export function restoreSavedTab(
   // whose runtime was removed — the tab then still says where it ran, and the
   // pane holds instead of spawning, `RuntimeGate`).
   const localRuntime = kind === "local_agent" ? savedRuntimeId(localLaunch?.runtimeId ?? t.localRuntime) : undefined;
+  // An agent tab on its machine's model server: the ids, checked (the backend
+  // checks them again at load and builds the line at every spawn).
+  const hostModel = savedHostModel(kind, t.cmd, t.hostModel);
   // A local-model OpenCode tab saved before it had a key gets one now, and
   // the `--continue` that gives it takes it back to its folder's newest
   // session once (`opencode_session::resolve`), until a prompt records its own.
@@ -294,6 +315,7 @@ export function restoreSavedTab(
     mobileRequestHash: t.mobileRequestHash,
     localLaunch,
     ...(localRuntime ? { localRuntime } : {}),
+    ...(hostModel ? { hostModel } : {}),
     // The login-or-key pick: only a boolean is taken from disk.
     ...(typeof t.apiKey !== "boolean"
       ? {}

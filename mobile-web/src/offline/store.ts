@@ -1,22 +1,29 @@
 /**
  * The phone's offline files (`docs/mobile_offline_files_plan.md`): a sealed
  * copy of every file the viewer opened, readable with the desktop or server
- * down, behind the PIN.
+ * down, behind the PIN and the lock's passkey together.
  *
  * Three stores. `key` holds the phone's key pair (`seal.ts`), its private
- * half sealed under the PIN. `entries` holds one small record per file: in
- * the clear only an id (the SHA-256 of where the file came from), a stamp
- * (the same of its version), its sealed size and when it was kept and last
- * opened; its name, kind and project are in its sealed `meta`. `bodies`
- * holds the sealed bytes apart, so listing never reads them.
+ * half wrapped under the PIN and the passkey's PRF output. `entries` holds
+ * one small record per file: in the clear only an id (the SHA-256 of where
+ * the file came from), a stamp (the same of its version), the phone's opaque
+ * id of the project it belongs to (so a project the host stops listing takes
+ * its files with it, `pruneOffline`), whether it came from the project's
+ * files, its sealed size and when it was kept and last opened; its name, kind
+ * and project name are in its sealed `meta`. `bodies` holds the sealed bytes
+ * apart, so listing never reads them.
  *
- * Nothing is kept before there is a key pair (made at the next PIN entry,
- * `ensureOfflineKey`): never a plaintext copy. Past `OFFLINE_BUDGET` the
- * least recently opened go. Unpairing drops everything (`forgetOffline`).
+ * Nothing is kept before there is a key pair, and a key pair needs the
+ * passkey's PRF (made where the PIN and the passkey meet: lock set-up, or
+ * This device → Offline files): a browser without it keeps nothing, never a
+ * plaintext copy. A key pair from an older build (the PIN alone) is deleted
+ * with every file it sealed the first time the store is touched
+ * (`purgeLegacy`). Past `OFFLINE_BUDGET` the least recently opened go.
+ * Unpairing drops everything (`forgetOffline`).
  */
 import { storageDashKey } from "../../../src/lib/brand";
 import { isMedia, MAX_INBOX_FILE, type ViewerScope } from "../api";
-import { identityId, makeKeyPair, openPrivateKey, seal, sealJson, unseal, unsealJson, type Envelope, type SealedKeyPair } from "./seal";
+import { identityId, isSealedKeyPair, makeKeyPair, openPrivateKey, seal, sealJson, unseal, unsealJson, type Envelope, type PrfBinding, type SealedKeyPair } from "./seal";
 
 /** All kept files together, sealed bytes. */
 export const OFFLINE_BUDGET = 500 * 1024 * 1024;
@@ -52,9 +59,22 @@ export interface OfflineItem extends OfflineMeta {
   openedAt: number;
 }
 
+/** Whose file it is, in the clear: what `pruneOffline` asks the host about. */
+export interface OfflineOwner {
+  /** The phone's opaque id of the project (never the desktop's own). */
+  project: string;
+  /** Opened through the project's files (the "Project files on the phone"
+   * switch), not sent by an agent or the phone. */
+  files: boolean;
+}
+
 export interface OfflineEntry {
   id: string;
   stamp: string;
+  /** `OfflineOwner.project`. */
+  project: string;
+  /** `OfflineOwner.files`, present only when true. */
+  files?: true;
   bytes: number;
   keptAt: number;
   openedAt: number;
@@ -63,7 +83,8 @@ export interface OfflineEntry {
 
 /** The storage under the store — IndexedDB in the app, maps in tests. */
 export interface OfflineBackend {
-  getKey(): Promise<SealedKeyPair | undefined>;
+  /** The stored key pair as it is — an older build's too, for `purgeLegacy`. */
+  getKey(): Promise<unknown>;
   putKey(pair: SealedKeyPair): Promise<void>;
   entries(): Promise<OfflineEntry[]>;
   put(entry: OfflineEntry, body: Envelope): Promise<void>;
@@ -100,53 +121,87 @@ function isQuota(error: unknown): boolean {
   return error instanceof DOMException && (error.name === "QuotaExceededError" || error.name === "UnknownError");
 }
 
+/** What the host says of a kept file's project at an online visit. */
+export type ProjectCheck = "listed" | "gone" | "files_off" | "unknown";
+
 export class OfflineStore {
   private persistAsked = false;
+  private legacy: Promise<void> | null = null;
 
   constructor(private readonly backend: OfflineBackend, private readonly budget = OFFLINE_BUDGET, private readonly now = () => Date.now()) {}
 
+  /**
+   * Deletes what an older build kept under the PIN alone: a key pair that is
+   * not this build's (version 2, PRF-bound) goes with every file, as do files
+   * with no key pair at all. Once a page load; every other call waits for it,
+   * so it never races a key pair being made.
+   */
+  purgeLegacy(): Promise<void> {
+    this.legacy ??= (async () => {
+      if (isSealedKeyPair(await this.backend.getKey())) return;
+      await this.backend.clearAll();
+    })().catch(() => { this.legacy = null; });
+    return this.legacy;
+  }
+
+  private async pair(): Promise<SealedKeyPair | undefined> {
+    await this.purgeLegacy();
+    const pair = await this.backend.getKey();
+    return isSealedKeyPair(pair) ? pair : undefined;
+  }
+
   /** Whether files are kept: there is a key pair to seal to. */
   async ready(): Promise<boolean> {
-    return !!await this.backend.getKey();
+    return !!await this.pair();
   }
 
-  /** Makes the key pair at a PIN entry if there is none yet. */
-  async ensureKey(pin: string): Promise<void> {
-    if (await this.backend.getKey()) return;
-    await this.backend.putKey(await makeKeyPair(pin));
+  /** The passkey and PRF salt the key pair was wrapped with; null when there
+   * is none yet. */
+  async binding(): Promise<PrfBinding | null> {
+    const pair = await this.pair();
+    return pair ? { credentialId: pair.credentialId, prfSalt: pair.prfSalt } : null;
   }
 
-  /** A new lock: a new key pair, and every file the old one sealed gone. */
-  async resetKey(pin: string): Promise<void> {
+  /** Makes the key pair where the PIN and the passkey's PRF output meet, if
+   * there is none yet; one already there stays. */
+  async ensureKey(pin: string, prf: Uint8Array, binding: PrfBinding): Promise<void> {
+    if (await this.pair()) return;
+    const pair = await makeKeyPair(pin, prf, binding);
     await this.backend.clearFiles();
-    await this.backend.putKey(await makeKeyPair(pin));
+    await this.backend.putKey(pair);
   }
 
   /** How many files are kept, and their sealed bytes. */
   async usage(): Promise<{ count: number; bytes: number }> {
+    await this.purgeLegacy();
     const entries = await this.backend.entries();
     return { count: entries.length, bytes: entries.reduce((sum, entry) => sum + entry.bytes, 0) };
   }
 
   /**
    * Keeps `bytes` as the file `identity` names (its source, never its
-   * sealed token). The same version again only counts as opened; a new one
-   * replaces it. Returns whether it is kept now.
+   * sealed token), under `owner`'s project. The same version again only
+   * counts as opened; a new one replaces it. Returns whether it is kept now.
+   * A file whose project is not known is not kept: nothing could take it
+   * away again when the host stops listing it.
    */
-  async keep(identity: string, meta: OfflineMeta, bytes: ArrayBuffer): Promise<boolean> {
-    if (!keptKind(meta.kind, bytes.byteLength)) return false;
-    const pair = await this.backend.getKey();
+  async keep(identity: string, meta: OfflineMeta, bytes: ArrayBuffer, owner: OfflineOwner): Promise<boolean> {
+    if (!keptKind(meta.kind, bytes.byteLength) || !owner.project) return false;
+    const pair = await this.pair();
     if (!pair) return false;
     const [id, stamp] = await Promise.all([identityId(identity), identityId(`${identity}@${meta.modified}-${meta.size}-${bytes.byteLength}`)]);
     const at = this.now();
     const entries = await this.backend.entries();
     const known = entries.find((entry) => entry.id === id);
-    if (known?.stamp === stamp) {
+    if (known?.stamp === stamp && known.project === owner.project) {
       await this.backend.touch(id, at);
       return true;
     }
     const [sealedMeta, body] = await Promise.all([sealJson(pair.publicJwk, meta), seal(pair.publicJwk, bytes)]);
-    const entry: OfflineEntry = { id, stamp, bytes: body.data.byteLength, keptAt: at, openedAt: at, meta: sealedMeta };
+    const entry: OfflineEntry = {
+      id, stamp, project: owner.project, ...(owner.files ? { files: true as const } : {}),
+      bytes: body.data.byteLength, keptAt: at, openedAt: at, meta: sealedMeta,
+    };
     if (entry.bytes > this.budget) return false;
     const others = entries.filter((other) => other.id !== id);
     const drop = overBudget([...others, entry], this.budget, id);
@@ -164,11 +219,28 @@ export class OfflineStore {
     return true;
   }
 
-  /** Opens the kept files with `pin`; `WrongPin` when it is not the one. */
-  async open(pin: string): Promise<OfflineSession> {
-    const pair = await this.backend.getKey();
+  /** Opens the kept files with `pin` and the passkey's `prf` output;
+   * `WrongSecret` when either is not the one. */
+  async open(pin: string, prf: Uint8Array): Promise<OfflineSession> {
+    const pair = await this.pair();
     if (!pair) return new OfflineSession(this.backend, null, this.now);
-    return new OfflineSession(this.backend, await openPrivateKey(pair, pin), this.now);
+    return new OfflineSession(this.backend, await openPrivateKey(pair, pin, prf), this.now);
+  }
+
+  /** The projects kept files belong to, each once. */
+  async projects(): Promise<string[]> {
+    await this.purgeLegacy();
+    return [...new Set((await this.backend.entries()).map((entry) => entry.project))];
+  }
+
+  /** Drops `project`'s files — with `filesOnly`, those opened through its
+   * project files only. Returns how many went. */
+  async dropProject(project: string, filesOnly = false): Promise<number> {
+    const ids = (await this.backend.entries())
+      .filter((entry) => entry.project === project && (!filesOnly || entry.files))
+      .map((entry) => entry.id);
+    if (ids.length) await this.backend.remove(ids);
+    return ids.length;
   }
 
   /** Every file, the key pair kept. */
@@ -176,7 +248,8 @@ export class OfflineStore {
     return this.backend.clearFiles();
   }
 
-  /** Everything, the key pair too — this phone was unpaired. */
+  /** Everything, the key pair too — this phone was unpaired, its lock set up
+   * anew, or its passkey replaced. */
   forget(): Promise<void> {
     return this.backend.clearAll();
   }
@@ -190,7 +263,25 @@ export class OfflineStore {
   }
 }
 
-/** The kept files, opened with the PIN for one offline visit. Holds the
+/**
+ * At an online visit: asks the host about each project kept files belong to
+ * (`check`), and drops the files of one it no longer lists to this phone, and
+ * those opened through the project's files once its "Project files on the
+ * phone" switch is off. An answer that is neither (offline, timed out) keeps
+ * them for the next visit. Returns how many files went.
+ */
+export async function pruneOffline(store: OfflineStore, check: (project: string) => Promise<ProjectCheck>): Promise<number> {
+  let dropped = 0;
+  for (const project of await store.projects()) {
+    const verdict = await check(project).catch((): ProjectCheck => "unknown");
+    if (verdict === "gone") dropped += await store.dropProject(project);
+    else if (verdict === "files_off") dropped += await store.dropProject(project, true);
+  }
+  return dropped;
+}
+
+/** The kept files, opened with the PIN and the passkey for one offline
+ * visit. Holds the
  * private key in memory only; drop the session to forget it. */
 export class OfflineSession {
   constructor(private readonly backend: OfflineBackend, private readonly key: CryptoKey | null, private readonly now: () => number) {}
@@ -281,13 +372,12 @@ function finished(transaction: IDBTransaction): Promise<void> {
 function isEntry(value: unknown): value is OfflineEntry {
   const entry = value as Partial<OfflineEntry> | null;
   return !!entry && typeof entry.id === "string" && typeof entry.stamp === "string" && typeof entry.bytes === "number"
-    && typeof entry.openedAt === "number" && typeof entry.keptAt === "number" && !!entry.meta;
+    && typeof entry.project === "string" && typeof entry.openedAt === "number" && typeof entry.keptAt === "number" && !!entry.meta;
 }
 
 export const indexedDbOffline: OfflineBackend = {
   async getKey() {
-    const pair = await promised((await openDatabase()).transaction(KEY).objectStore(KEY).get(PAIR)) as SealedKeyPair | undefined;
-    return pair?.version === 1 && pair.publicJwk && pair.sealedPrivate ? pair : undefined;
+    return promised((await openDatabase()).transaction(KEY).objectStore(KEY).get(PAIR)) as Promise<unknown>;
   },
   async putKey(pair) {
     const transaction = (await openDatabase()).transaction(KEY, "readwrite");
@@ -335,12 +425,14 @@ export const indexedDbOffline: OfflineBackend = {
   },
 };
 
-/** In memory, for tests. */
-export function memoryOfflineBackend(): OfflineBackend & { failNextPut?: Error } {
-  let pair: SealedKeyPair | undefined;
+/** In memory, for tests; `plantKey` stores any record, an older build's too. */
+export function memoryOfflineBackend(): OfflineBackend & { failNextPut?: Error; plantKey(value: unknown): void; plantEntry(entry: OfflineEntry, body: Envelope): void } {
+  let pair: unknown;
   const entries = new Map<string, OfflineEntry>();
   const bodies = new Map<string, Envelope>();
-  const backend: OfflineBackend & { failNextPut?: Error } = {
+  const backend: OfflineBackend & { failNextPut?: Error; plantKey(value: unknown): void; plantEntry(entry: OfflineEntry, body: Envelope): void } = {
+    plantKey: (value) => { pair = value; },
+    plantEntry: (entry, body) => { entries.set(entry.id, entry); bodies.set(entry.id, body); },
     getKey: async () => pair,
     putKey: async (next) => { pair = next; },
     entries: async () => [...entries.values()],

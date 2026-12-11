@@ -346,6 +346,28 @@ describe("Mark up in the PDF viewer", () => {
     localStorage.clear();
   });
 
+  it("starts clean when it is entered again: what was open over the marks is put away", async () => {
+    const { container } = render(viewer());
+    await loaded();
+    await waitFor(() => expect(markUp()!.disabled).toBe(false));
+    const panels = () => container.querySelectorAll(".file-viewer-pdf-markup-panel").length;
+    for (const open of [/^Agent/, /^Marks/]) {
+      fireEvent.click(markUp()!);
+      await waitFor(() => expect(container.querySelectorAll(".file-viewer-pdf-markup-layer").length).toBe(2));
+      expect(panels()).toBe(0);
+      fireEvent.click(screen.getByRole("button", { name: open }));
+      expect(panels()).toBe(1);
+      fireEvent.click(screen.getByRole("button", { name: "Done" }));
+      await waitFor(() => expect(markUp()!.getAttribute("aria-pressed")).toBe("false"));
+    }
+    // One Escape leaves again: nothing is left open to close first.
+    fireEvent.click(markUp()!);
+    await waitFor(() => expect(markUp()!.getAttribute("aria-pressed")).toBe("true"));
+    expect(panels()).toBe(0);
+    fireEvent.keyDown(container.querySelector(".file-viewer-pdf-scroll")!, { key: "Escape" });
+    await waitFor(() => expect(markUp()!.getAttribute("aria-pressed")).toBe("false"));
+  });
+
   it("is held back on a document with unsaved edits", async () => {
     render(viewer());
     await loaded();
@@ -357,14 +379,18 @@ describe("Mark up in the PDF viewer", () => {
     expect(markUp()!.title).toBe("Mark up works on the PDF as saved — save or undo the page edits first");
   });
 
-  it("lets only one pane mark the same file", async () => {
+  it("lets only one pane mark the same file, and Mark up in the other moves it there", async () => {
     render(<>{viewer()}{viewer()}</>);
     await waitFor(() => expect(document.querySelectorAll(".file-viewer-pdf-page-wrap").length).toBe(4));
     const buttons = () => screen.getAllByRole("button", { name: /Mark up/ }) as HTMLButtonElement[];
     await waitFor(() => expect(buttons().every((button) => !button.disabled)).toBe(true));
     fireEvent.click(buttons()[0]);
-    await waitFor(() => expect(buttons()[1].disabled).toBe(true));
-    expect(buttons()[1].title).toBe("This PDF is being marked up in another pane");
+    await waitFor(() => expect(buttons()[1].title).toBe("This PDF is being marked up in another pane — Mark up here to move it to this one"));
+    expect(buttons()[1].disabled).toBe(false);
+    fireEvent.click(buttons()[1]);
+    await waitFor(() => expect(buttons()[1].getAttribute("aria-pressed")).toBe("true"));
+    await waitFor(() => expect(buttons()[0].getAttribute("aria-pressed")).toBe("false"));
+    expect(buttons()[0].title).toBe("This PDF is being marked up in another pane — Mark up here to move it to this one");
   });
 });
 
@@ -429,6 +455,41 @@ describe("a new version of the PDF while marking", () => {
     act(() => usePdfSyncStore.getState().applyReveal(PATH, { page: 1, x: 10, y: 10, w: 10, h: 10 }, undefined, true));
     await reloadOffered();
     expect(io.reads).toBe(before);
+  });
+
+  it("reads the version held back for the marks when the mode is left, once: back in and out again reads nothing", async () => {
+    byHand();
+    await marking();
+    const before = io.reads;
+    io.mtime = 2_000;
+    await reloadOffered();
+    fireEvent.click(markUp()!);
+    await waitFor(() => expect(io.reads).toBe(before + 1));
+    fireEvent.click(markUp()!);
+    await waitFor(() => expect(markUp()!.getAttribute("aria-pressed")).toBe("true"));
+    expect(screen.queryByText("The PDF changed on disk — Reload to see it under your marks.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(markUp()!.getAttribute("aria-pressed")).toBe("false"));
+    expect(io.reads).toBe(before + 1);
+  });
+
+  it("reads it too when another pane takes the marking over", async () => {
+    byHand();
+    render(<>{viewer()}{viewer()}</>);
+    await waitFor(() => expect(document.querySelectorAll(".file-viewer-pdf-page-wrap").length).toBe(4));
+    const buttons = () => screen.getAllByRole("button", { name: /Mark up/ }) as HTMLButtonElement[];
+    await waitFor(() => expect(buttons().every((button) => !button.disabled)).toBe(true));
+    fireEvent.click(buttons()[0]);
+    await waitFor(() => expect(buttons()[0].getAttribute("aria-pressed")).toBe("true"));
+    fireEvent.click(screen.getByRole("button", { name: /^Agent/ }));
+    const before = io.reads;
+    io.mtime = 2_000;
+    // The marking pane holds the new version back; the other one reads it.
+    await reloadOffered();
+    await waitFor(() => expect(io.reads).toBe(before + 1), { timeout: 5_000 });
+    fireEvent.click(buttons()[1]);
+    await waitFor(() => expect(buttons()[0].getAttribute("aria-pressed")).toBe("false"));
+    await waitFor(() => expect(io.reads).toBe(before + 2));
   });
 
   it.each([

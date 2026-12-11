@@ -11,6 +11,15 @@ describe("a sent prompt's record", () => {
     expect(recordsPrompt({ text: "", cut: true }, "fix the parser")).toBe(false);
   });
 
+  it("is the same words when the CLI dropped a pasted table's tabs", () => {
+    const sent = "Selection:\nHost\tCells\tStatus\nmlai23\tL runs (12 runs)\tRunning\nstart it now";
+    expect(recordsPrompt({ text: "Selection:\nHostCellsStatus\nmlai23L runs (12 runs)Running\nstart it now" }, sent)).toBe(true);
+    expect(recordsPrompt({ text: "Selection:\nHost    Cells    Status\nmlai23    L runs (12 runs)    Running\nstart it now" }, sent)).toBe(true);
+    expect(recordsPrompt({ text: "Selection:\nHostCells", cut: true }, sent)).toBe(true);
+    expect(recordsPrompt({ text: "Selection:\nHostCellsStatus [Pasted text #1] start it now" }, sent)).toBe(true);
+    expect(recordsPrompt({ text: "Selection:\nHostCellsState\nmlai23L runs (12 runs)Running\nstart it now" }, sent)).toBe(false);
+  });
+
   it("takes a part the CLI recorded as a paste for the words sent there", () => {
     const sent = "there are problems\n[14:20] a very long log line\n[14:21] FAIL";
     expect(recordsPrompt({ text: "there are problems\n[Pasted text #1]\n[14:21] FAIL" }, sent)).toBe(true);

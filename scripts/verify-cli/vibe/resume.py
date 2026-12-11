@@ -69,7 +69,7 @@ UID_VAR, AGENT_VAR = common.ENV_PREFIX + "TAB_UID", common.ENV_PREFIX + "TAB_AGE
 # The turn word each tab's record held at the end of its last launch's steps,
 # before the window closed (closing fires `session_end`, which writes `idle`).
 at_end = {}
-TABS = {k: f"{n}0000000-0000-4000-8000-00000000000{n}" for n, k in enumerate("AB", 1)}
+TABS = {k: f"{n}0000000-0000-4000-8000-00000000000{n}" for n, k in enumerate("ABC", 1)}
 stub_log = os.path.join(base, "stub.jsonl")
 stub = common.start_stub("stub_openai.py", port, stub_log)
 results = []
@@ -176,6 +176,22 @@ try:
     launch("B", [], ["model check", "wait:stub answer done"], name="B3", extra={"VIBE_ACTIVE_MODEL": "stub-two"})
     models = sorted({q.get("model") for q in requests()[n:]} - {None})
     check("VIBE_ACTIVE_MODEL picks the model the request names", models == ["stub-two"], f"{models}")
+
+    # 3.2.3 `--session-id <UUID>`: a launcher picks the new session's ID. Skipped on an older binary.
+    if "--session-id" in subprocess.run([binp, "--help"], capture_output=True, text=True,
+                                        env=common.scratch_env(home, {"VIBE_HOME": vibe, "PATH": os.environ.get("PATH", "/usr/bin:/bin")})).stdout:
+        sid = "c0c0c0c0-0000-4000-8000-0000000000c3"
+        launch("C", ["--session-id", sid], ["gamma one"], name="C")
+        check("--session-id: the hook records the ID the launch chose", record("C") == sid, f"C={record('C')}")
+        check("--session-id: the store holds unified/<id>/CURRENT",
+              os.path.isfile(os.path.join(vibe, "logs", "session", "unified", sid, "CURRENT")))
+        screen = launch("C", ["--resume", sid], ["sleep:1"], name="C2")
+        check("--session-id: --resume <id> comes back in it", "gamma one" in screen and "alpha one" not in screen)
+        launch("C", ["--session-id", sid], ["sleep:1"], name="C3")
+        # The refusal shows only in the first frame ("Failed to initialize: session/start failed: [conflict]
+        # Session already exists"), then an empty session opens under another ID.
+        frame = open(os.path.join(base, "C3", "start" + "@110x36.esc"), errors="replace").read()
+        check("--session-id: refused once a saved session has the ID", "Session already exists" in frame.replace("\n", " "))
 finally:
     stub.terminate()
 

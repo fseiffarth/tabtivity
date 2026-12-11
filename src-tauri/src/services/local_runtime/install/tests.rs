@@ -358,7 +358,7 @@ fn the_update_script_goes_through_the_runtime_install_fence_with_the_root_the_on
 
 #[test]
 fn an_update_is_refused_while_a_runtime_of_the_kind_runs_under_any_id() {
-    use super::super::process::{remember, KindUpdate, Owned, LIST_LOCK};
+    use super::super::process::{remember, RuntimeKey, KindUpdate, Owned, LIST_LOCK};
     let _guard = LIST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let (_dir, state, root) = state_with_root();
     plant(RuntimeKind::LlamaServer, &root, "b1");
@@ -366,7 +366,7 @@ fn an_update_is_refused_while_a_runtime_of_the_kind_runs_under_any_id() {
     let lines = std::cell::RefCell::new(Vec::<String>::new());
     let emit = |l: &str| lines.borrow_mut().push(l.to_string());
     // Another saved runtime of the kind runs the one installed binary.
-    remember("rt-updother", Owned::Process { pid: 4_000_001, kind: RuntimeKind::LlamaServer });
+    remember("rt-updother", Owned::Process { pid: 4_000_001, kind: RuntimeKind::LlamaServer, key: RuntimeKey::of("k") });
     let refused = update_in(RuntimeKind::LlamaServer, LINUX, &state, true, &emit);
     assert_eq!(refused, Ok(Answer::unsupported(WHY_STOP_FIRST)));
     // An LM Studio entry is LM Studio's kind, never llama.cpp's.

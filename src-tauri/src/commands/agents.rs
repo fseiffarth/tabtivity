@@ -1262,9 +1262,10 @@ pub async fn agent_tab_model(
     project_id: Option<String>,
     session_id: String,
     remote_host: Option<String>,
+    host_model: Option<bool>,
     ctx: Ctx,
 ) -> Option<String> {
-    if let Some(copy) = host_tab_copy(&ctx, &agent, project_id.as_deref(), remote_host.as_deref(), &session_id).await {
+    if let Some(copy) = host_tab_copy(&ctx, &agent, project_id.as_deref(), remote_host.as_deref(), &session_id, host_model).await {
         let kind = host_transcript_kind(&agent);
         return read_host_copy(copy, move |path| {
             crate::services::agent_session::last_model_in_transcript(path, kind)
@@ -1312,12 +1313,13 @@ pub async fn agent_tab_limit(
     project_id: Option<String>,
     session_id: String,
     remote_host: Option<String>,
+    host_model: Option<bool>,
     ctx: Ctx,
 ) -> Option<crate::services::agent_session::TranscriptLimit> {
     if agent != "claude" {
         return None;
     }
-    if let Some(copy) = host_tab_copy(&ctx, &agent, project_id.as_deref(), remote_host.as_deref(), &session_id).await {
+    if let Some(copy) = host_tab_copy(&ctx, &agent, project_id.as_deref(), remote_host.as_deref(), &session_id, host_model).await {
         return read_host_copy(copy, crate::services::agent_session::claude_limit_in_transcript)
             .await
             .flatten();
@@ -1341,9 +1343,10 @@ pub async fn agent_tab_last_prompt(
     project_id: Option<String>,
     session_id: String,
     remote_host: Option<String>,
+    host_model: Option<bool>,
     ctx: Ctx,
 ) -> Option<String> {
-    if let Some(copy) = host_tab_copy(&ctx, &agent, project_id.as_deref(), remote_host.as_deref(), &session_id).await {
+    if let Some(copy) = host_tab_copy(&ctx, &agent, project_id.as_deref(), remote_host.as_deref(), &session_id, host_model).await {
         let kind = host_transcript_kind(&agent);
         return read_host_copy(copy, move |path| {
             crate::services::agent_session::last_prompt_in_transcript(path, kind)
@@ -1377,9 +1380,10 @@ pub async fn agent_tab_recent_prompts(
     project_id: Option<String>,
     session_id: String,
     remote_host: Option<String>,
+    host_model: Option<bool>,
     ctx: Ctx,
 ) -> Vec<crate::services::agent_session::TranscriptPrompt> {
-    if let Some(copy) = host_tab_copy(&ctx, &agent, project_id.as_deref(), remote_host.as_deref(), &session_id).await {
+    if let Some(copy) = host_tab_copy(&ctx, &agent, project_id.as_deref(), remote_host.as_deref(), &session_id, host_model).await {
         let kind = host_transcript_kind(&agent);
         return read_host_copy(copy, move |path| {
             crate::services::agent_session::recent_prompts_in_transcript(path, kind)
@@ -1408,13 +1412,25 @@ async fn host_tab_copy(
     project_id: Option<&str>,
     remote_host: Option<&str>,
     session_id: &str,
+    host_model: Option<bool>,
 ) -> Option<Option<std::path::PathBuf>> {
     let (project, host) = (project_id?, remote_host?);
+    note_host_model(session_id, host_model);
     let pool = ctx.get::<crate::services::remote::RemotePoolState>();
     use crate::services::remote_transcript::HostCopy;
     match crate::services::remote_transcript::host_tab_copy(pool, agent, project, host, session_id).await? {
         HostCopy::At(path) => Some(Some(path)),
         HostCopy::NotYet | HostCopy::Unavailable(_) => Some(None),
+    }
+}
+
+/// A reader's `hostModel`: the tab with launch id `session_id` runs on its
+/// machine's own model server (`local_runtime::host_spawn`), so its store is
+/// read below the machine's `-agent-home-local` home. A spawn of this process
+/// notes it too; this covers a tab read before it was spawned again.
+fn note_host_model(session_id: &str, host_model: Option<bool>) {
+    if host_model == Some(true) {
+        crate::services::local_runtime::host_spawn::remember_tab(session_id);
     }
 }
 
@@ -1473,6 +1489,9 @@ pub async fn agent_tab_artifact(
 /// conversation is on that host (`services::remote_transcript`); unset for a
 /// tab that runs here. `thinking` adds a local-model OpenCode tab's reasoning
 /// as `thinking` entries (the desktop and phone Chat's reads; nothing else asks).
+/// `host_model` marks a tab on its machine's own model server
+/// (`local_runtime::host_spawn`): its store is in that machine's
+/// `-agent-home-local` home (this, and the four reads above, take it).
 #[cfg_attr(feature = "desktop", tauri::command)]
 #[allow(clippy::too_many_arguments)]
 pub async fn agent_tab_transcript(
@@ -1489,9 +1508,11 @@ pub async fn agent_tab_transcript(
     chat: Option<String>,
     remote_host: Option<String>,
     thinking: Option<bool>,
+    host_model: Option<bool>,
     ctx: Ctx,
 ) -> crate::services::agent_transcript::AgentTranscript {
     use crate::services::agent_transcript::{self, AgentTranscript, DEFAULT_LIMIT};
+    note_host_model(&session_id, host_model);
     if let (Some(project), Some(host), None, false) = (project_id.as_deref(), remote_host.as_deref(), chat.as_deref(), local_model == Some(true)) {
         let pool = ctx.get::<crate::services::remote::RemotePoolState>();
         let limit = limit.unwrap_or(DEFAULT_LIMIT).clamp(1, agent_transcript::MAX_LIMIT);
@@ -1706,6 +1727,7 @@ pub async fn agent_next_prompt(
         None,
         None,
         remote_host,
+        None,
         None,
         ctx,
     )
@@ -2319,6 +2341,10 @@ pub const AGENT_UPDATES_CHECKED_EVENT: &str = "agent-updates-checked";
 /// Ollama's own release; no payload, a window re-reads `ollama_version_status`.
 pub const OLLAMA_RELEASE_CHECKED_EVENT: &str = "ollama-release-checked";
 
+/// The event every window hears after the daily check stored a new answer for
+/// the app's own release; no payload, a window re-reads `app_release_status`.
+pub const APP_RELEASE_CHECKED_EVENT: &str = "app-release-checked";
+
 /// How long after launch the first daily check waits, so it never competes
 /// with the window restoring its tabs.
 const DAILY_CHECK_FIRST_DELAY: std::time::Duration = std::time::Duration::from_secs(90);
@@ -2330,9 +2356,10 @@ const DAILY_CHECK_TICK: std::time::Duration = std::time::Duration::from_secs(60 
 /// Once a day per installed CLI, the "Check for update" a Manage CLIs card
 /// offers, without the click: shortly after launch and then hourly, every
 /// installed CLI with a known registry whose last check (clicked or not) is a
-/// day old is asked ([`crate::services::agent_latest::due_agents`]), and so is
-/// an installed Ollama ([`crate::commands::ollama::daily_release_check`]). One
-/// GET per due CLI, nothing else leaves the machine; nothing is installed. When
+/// day old is asked ([`crate::services::agent_latest::due_agents`]), and so are
+/// an installed Ollama ([`crate::commands::ollama::daily_release_check`]) and
+/// the app's own release ([`crate::services::app_update::daily_release_check`]).
+/// One request per due one, nothing else leaves the machine; nothing is installed. When
 /// anything was asked, every window hears [`AGENT_UPDATES_CHECKED_EVENT`] and
 /// re-reads the stored answers: the Models & agents menu and a new tab of the
 /// CLI show them. Off with `Settings::daily_release_check` (Manage CLIs), read at
@@ -2374,6 +2401,12 @@ async fn run_daily_update_check(ctx: &CoreCtx) {
     // re-read it through `ollama_version_status`.
     if crate::commands::ollama::daily_release_check().await {
         ctx.emit(OLLAMA_RELEASE_CHECKED_EVENT, ());
+    }
+
+    // The app's own release (`services::app_update`); windows re-read it
+    // through `app_release_status` and show the update card.
+    if crate::services::app_update::daily_release_check().await {
+        ctx.emit(APP_RELEASE_CHECKED_EVENT, ());
     }
 
     let installed = installed_specs();
@@ -2472,7 +2505,8 @@ pub async fn model_catalog(agent: String) -> Option<crate::services::model_catal
 /// that host, whose own `.claude.json` answers
 /// (`services::remote_transcript::claude_host_folder_trusted`): this machine's
 /// trust for a folder at the same path made the tab answer the host's dialog
-/// `No, exit` by itself.
+/// `No, exit` by itself. `host_model`: the tab runs on that machine's own
+/// model server, in its `-agent-home-local` home (`local_runtime::host_spawn`).
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn claude_folder_trusted(
     cwd: String,
@@ -2480,13 +2514,14 @@ pub async fn claude_folder_trusted(
     sandbox: Option<bool>,
     local_only: Option<bool>,
     remote_host: Option<String>,
+    host_model: Option<bool>,
     ctx: Ctx,
 ) -> bool {
     let _ = sandbox;
     if let (Some(project), false) = (project_id.as_deref(), local_only == Some(true)) {
         let pool = ctx.get::<crate::services::remote::RemotePoolState>();
         let host = remote_host.as_deref().unwrap_or(crate::services::remote::PRIMARY_HOST);
-        if let Some(trusted) = crate::services::remote_transcript::claude_host_folder_trusted(pool, project, host).await {
+        if let Some(trusted) = crate::services::remote_transcript::claude_host_folder_trusted(pool, project, host, host_model == Some(true)).await {
             return trusted;
         }
     }
@@ -3110,11 +3145,17 @@ mod tests {
         let end = this[start..].find("\n}\n").map_or(this.len(), |e| start + e);
         let tick = &this[start..end];
         let gate = tick.find("release_check_enabled_in(").expect("the tick reads the switch");
-        assert!(gate < tick.find("daily_release_check().await").unwrap());
+        assert!(gate < tick.find("ollama::daily_release_check().await").unwrap());
+        assert!(gate < tick.find("app_update::daily_release_check().await").unwrap());
         assert!(gate < tick.find("check_updates_of(").unwrap());
         assert!(tick.contains("if !on {\n        return;"));
         let production = &this[..this.find("#[cfg(test)]").unwrap()];
-        assert_eq!(production.matches("daily_release_check().await").count(), 1);
+        assert_eq!(production.matches("ollama::daily_release_check().await").count(), 1);
+        assert_eq!(production.matches("app_update::daily_release_check().await").count(), 1);
+        // The app's lookup has no other caller either.
+        let service = include_str!("../services/app_update.rs");
+        let service = &service[..service.find("#[cfg(test)]").unwrap()];
+        assert_eq!(service.matches("daily_release_check().await").count(), 0);
         assert_eq!(production.matches("run_daily_update_check(&ctx)").count(), 1);
     }
 

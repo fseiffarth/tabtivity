@@ -27,9 +27,11 @@ export function localChoiceRows(
   const row = (d: LocalDriverInfo): LocalChoiceRow => ({ key: d.id, label: d.label, caution: d.heavy_harness, driver: d.id });
   const offered = offeredLocalAgents(drivers, isLocalModelsOnly(project), isCutNetwork(project));
   const available = offered.drivers.filter((d) => d.available);
+  // Mistral sends its own tools whatever its config says: not on a model known to have none.
+  const lacksTools = drivers.some((d) => d.model_lacks_tools);
   return [
     ...available.filter((d) => !d.heavy_harness).map(row),
-    ...(withVibe && offered.vibe ? [{ key: "vibe", label: "Mistral", caution: false, driver: undefined }] : []),
+    ...(withVibe && offered.vibe && !lacksTools ? [{ key: "vibe", label: "Mistral", caution: false, driver: undefined }] : []),
     ...available.filter((d) => d.heavy_harness).map(row),
   ];
 }

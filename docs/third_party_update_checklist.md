@@ -945,6 +945,61 @@ Claude's `/fast` — different thing.
   Not exercised: the subscription `/usage`, a live tab, the phone, a real
   sign-in. [Claude Code changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md)
 
+- **2.1.345 (2026-12-11, Linux), outside Tabtivity, beside 2.1.337** (npm
+  `@anthropic-ai/claude-code-linux-x64`, the `next` tag; `latest` is 2.1.341,
+  `stable` 2.1.332; 2.1.338 was never published, 2.1.339–2.1.341 read in the
+  changelog) — **reader fixes**, all from redrawn dialogs. (1) 2.1.341 draws
+  every dialog's key hints in lower case (`enter to confirm · esc to cancel`,
+  `tab to amend · esc to cancel`, `↑/↓ to navigate · enter to view · esc to close`):
+  `CONFIRM_FOOTER` (the unnumbered folder-trust and imports questions) and the
+  `/tasks` dialog's `TASKS_HINT`/`TASKS_CLOSE` (the Chat's subagent Stop) were
+  case-sensitive and read nothing; now `i`. (2) 2.1.339 redrew an
+  `AskUserQuestion`: the header row is `Ask  Colours ✔   Layout   Submit` (no
+  boxes, a ✔ behind an answered header, the step on screen in reverse video), a
+  question asked alone `Ask · Pick`; the Chat-about-this row and option previews
+  are gone (a `preview` field is now "Invalid tool parameters"), the free-text row
+  is `Type something else`, and the review page lists `Colours:  Red` lines under
+  no heading. `readQuestionTabs`/`questionTabsSubmit`/`questionTabFocus` read the
+  new row (steps, answered, focus), `FREE_TEXT` takes `else`, and the decision
+  lamp's `NUMBERED_ROW` takes a `[ ]` before the label (a multi-select question
+  had lit only through its Chat row). Tests: `MobileSelectPrompt.test.ts` "reads
+  2.1.339's redrawn header row…", "reads 2.1.345's multi-select question…",
+  `AgentReaderLive.test.ts` "…2.1.341's lower-case footer",
+  `MobileSubagentInput.test.ts` "reads 2.1.341's lower-case footer…",
+  `agentPrompt.test.ts` "lights a multi-select question…". Unchanged: `hooks.sh`
+  18 payloads, `sedcheck.py` 0 mismatches, `meta.py` the same record types;
+  the only payload change is `model` and `context_window` on tool, permission,
+  Stop, StopFailure, SubagentStop and Interrupt events (read by nothing yet);
+  `turn_hooks.py` the same events in the same order in all 23 cases (an
+  AskUserQuestion left open past 6 s also fires `Notification permission_prompt`,
+  as the notice always did); `otel.py` the same span names; `claude doctor` the
+  same `API connectivity` section in all three cases; the permission dialog (Bash,
+  Edit, Write, WebFetch) reads the same apart from its footer; the `/model`
+  picker reads the same at 120 columns and shows all five rows at 80×24 (it
+  scrolled 3); `stubbed.py`: all five Chat sends submitted word for word; free-text
+  answers walk as before (Down, Down, words, Enter; multi-select keeps the box
+  ticked and Enter moves to Submit); `pins.py` the same. New `claude/startup.py`
+  draws the trust, imports, `/tasks`, free-text and `--remote-control` screens.
+  A folder under the repo is no longer trusted through its parent in the scratch
+  `.claude.json`: 2.1.345 asks "No, continue without trusting the repository" /
+  "Yes, I trust this folder and its repository", then the imports question
+  (`prompt.py`, `model.py`, `chat_send.py` answer both). Not exercised: the
+  subscription `/usage`, `--remote-control` with a subscription (2.1.339 asks in
+  the terminal before it turns on by default; an API-key home starts without
+  it), a live tab, the phone, a real sign-in.
+  **Fixed after the round: a draft held the dialog.** From 2.1.339 a message
+  typed into the input box makes a permission or question dialog draw with no
+  highlighted row and the footer "Send or clear your message to answer · ctrl+s
+  to stash" (the box stays under it; Down and Enter do nothing). The Reader and
+  the phone now read it (`SelectPrompt.stash`, `draftHoldsDialog`), and an
+  answer from the card, the phone or the steering keys sends Ctrl+S first
+  (`stashFirst`), then waits `STASH_SETTLE_MS` (900 ms): on 2.1.345 over tmux
+  keys 80 and 250 ms behind Ctrl+S were lost, 400, 500 and 600 ms landed
+  (`startup.py draft_answer`, `draft_answer_<ms>`, `ask_draft`). Claude puts the
+  draft back ("draft stashed"). 2.1.337 draws no such footer, so nothing is sent
+  there. Tests: `ClaudeDraftHeldDialog.test.ts` from the real 2.1.345 frames.
+  [Claude Code changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md)
+
 **Verify**
 
 ```sh
@@ -1055,6 +1110,54 @@ tab and resume/fork remain tagged for live verification.
   with the highlight (PageUp/PageDown page it), drops the queue's heading and
   ends `enter submit ^] skip option N/M shift+→ main prompt` (wrapped on a
   narrow pane); rows are read by their printed number (`readQueuedPicker`).
+- **0.177.1 (2026-12-11), outside Tabtivity, beside 0.175.0** — the
+  `codex-package-x86_64-unknown-linux-musl.tar.gz` release asset; release notes
+  of 0.176.0, 0.177.0 and 0.177.1 (an empty changelog: a rebuild of 0.177.0)
+  read. `--help` of every subcommand diffed: only `exec --output-schema` gained
+  "Not supported with review". `app-server generate-json-schema` diffed: no
+  method added or removed; new `Turn.clientTurnId`, thread-turn metadata types,
+  `PlanType` `finserv`/`hc_consumption`/`law` (the usage read keeps no plan
+  type). `config_keys.py` (now also the Tabby `features.*` pin keys, the
+  API-key provider as one set, `approvals_reviewer`, `tui.status_line`,
+  `projects.<p>.trust_level`): every key `ok` on both, the two unknown ones
+  `rejected` on both. `screens.sh`, `writer_lock.py` (lock screen; resume after
+  SIGKILL opens), `turn_hooks.py` (every phase: the same hook events and keys;
+  `added` opens on "Hooks need review"), `title.py` (`[ ! ]`/`[ . ] Action
+  Required` at the dialog), `async_question.py` (`request_user_input_async`
+  still the call; the PreToolUse/PostToolUse pair, `UserPromptSubmit` reply),
+  `queue.py` (every case's rollout order), `rollout_fd.py` and the rollout's
+  record shapes incl. `token_count`: as on 0.175.0. Frame replay: 140 the
+  same, the rest a work path, an elapsed timer, the hooks-review frame the old
+  run lacks, and a stale frame of a probe that lost a start race. The two
+  `C2_PROBE_CODEX` probes and `account/rateLimits/read` (signed out) pass.
+  First start of `writer_lock.py` once lost its typed prompt (no rollout in
+  90 s) and a `title.py` run once found its stub dead (empty log): both passed
+  on a rerun, a race of the probe, not of 0.177.1. Approval requests now go
+  to the user by default (`approvals_reviewer` manual again; 0.175.0 had made
+  auto-review the default for eligible sessions): the Manage CLIs switch's
+  "off" removes its own key only, so it is now true to its help text.
+  **Tabby's tool pin** (`tools_offered.py`, new): the `features.*` pin
+  holds (no `exec_command`, `view_image`, goals or apps); 0.177.1 offers
+  `list_agent_models` (read-only subagent model lookup) in addition, and
+  `message_user`/`request_user_input` moved into a deferred `message_user`
+  namespace. Both versions, with Tabby's catalog shape, still offer the
+  `collaboration.*` sub-agent tools and the code-mode `exec`/`wait` pair, which
+  the pin does not name. **Fixed after the round:** none of that is a
+  `features.*` key on a catalog entry that says so itself: the replica's
+  `tool_mode: code_mode_only` made `exec`/`wait`, and `multi_agent_version` /
+  `multi_agent_reasoning_effort` made `collaboration.*` (and 0.177.1's
+  `list_agent_models`). `clean_codex_entry` no longer copies those three fields,
+  and the pin adds `features.multi_agent=false` (accepted on 0.169.0 to 0.177.1;
+  older Codex ignores it). Probed with `tools_offered.py`: `pinned` offers `web_search` and
+  `request_user_input`/`message_user` only (no `multi_agent_v1.*`), `tabby` on
+  0.175.0 `request_user_input` alone and on 0.177.1 nothing (the stub's
+  `use_responses_lite` entry hides `web_search`; with the help MCP configured
+  the MCP resource tools join, and a non-lite entry keeps `web_search`). `features.model_catalog_lookup` is NOT usable: 0.175.0 and 0.177.1
+  reject it as an unknown `-c` key and exit.
+  Not exercised: the signed-in model picker and usage read, `config_tools`
+  (off by default), `/plugins` (Cloud), a restore of a saved chat in a
+  "compatible terminal" (0.176.0; the raw pty start prints `OSC 7501
+  state=blocked|clear|idle` as 0.175.0, no new sequence), Vim counts.
 - **0.175.0 (2026-12-09), outside Tabtivity, beside 0.174.0** — the same
   release asset; release notes read (no 0.174.x between). `--help` of the top
   level, `exec`, `resume`, `fork`, `mcp`, `login`, `queue`, `app-server` and
@@ -2215,9 +2318,36 @@ Sol` level (`272K High`, was `Medium`: the account's list, read as drawn). Not
 run: the `--paid` TUI scenarios, a question-tool prompt (the bundle's
 `AskQuestion` strings unchanged), a real tab, Windows, macOS.
 
+**2026.12.10-bbb5732 (2026-12-11, Linux), beside 2026.12.04-3564be9.** Fetched
+from `downloads.cursor.com/lab/2026.12.10-bbb5732/linux/x64/` (the URL
+`cursor.com/install` names; the installer differs from 12.04's only in the
+build string), still a Cursor build. No Cursor changelog entry (cursor.com's
+newest, 2026-12-07, is Cloud Agents; the Grok Build changelog's 2.0.6-2.0.13 is
+the Grok CLI, whose `--resume=-N`, `stream-json` and `grok about` are not in
+this build's `--help`). `--help` and every subcommand's help identical (only
+`--version` moves). **Run free, no billed turn this round** (no stub backend, no
+budget given): `tui_round.py` free screens (37 frames the same; the login
+challenge differs; `/model` lists 56 models, was 55), `hooks.py --free`
+(new: a fresh launch fires `sessionStart` with the same keys as 12.04,
+`--resume <id>` and `--continue` fire none), `CursorAgentLive.test.ts`. **Grok
+guard re-checked**: `backgroundGrokSwitchFailed` (`7000.index.js`) still behind
+`!disableAutoUpdate`; `--disable-auto-update` still in the bundle. New in the
+bundle: `agent-host-switch/grok-handoff.ts` (a launch on a home whose
+`grok-switch.json` says `agent` was switched hands the command to the old copy
+or prints that `agent` runs the Grok CLI; env `CURSOR_AGENT_GROK_HANDOFF`,
+`CURSOR_AGENT_SELF_RELAUNCH`); no record exists in an agent home Tabtivity
+made, so it is not reached, but it was not run with a record. The shell tool's
+`CURSOR_AGENT=1` now comes from `product-env.js` (`assignProductEnv`, same
+value). The store's key strings (`latestRootBlobId`, `diffString`,
+`before`/`afterFullFileContent`, `subagentInfo`, `blobEncryptionKey`, the
+meta.json fields) occur as often as in 12.04. **Not verified** (billed turns):
+`beforeSubmitPrompt`'s payload, a store written by this build, a Write and a
+StrReplace diff, a prompt after `--resume <id>`, the `--paid` scenarios.
+
 ### TUI screens
 
-Cursor (`cursor-agent`), verified 2026.12.04-3564be9 (first 2026.11.22-e9042b2).
+Cursor (`cursor-agent`), verified 2026.12.10-bbb5732, free screens only (first 2026.11.22-e9042b2;
+the billed approvals and busy row last on 2026.12.01-2cce722).
 **Verify**: `python3 scripts/verify-cli/cursor/tui_round.py <label> <bin> [--paid]`, then
 `VERIFY_CLI=cursor VERIFY_AGENT=cursor-agent VERIFY_NEW=<label> node_modules/.bin/vitest run --config scripts/verify-cli/parsers/vitest.config.mts`
 and `npx vitest run src/__tests__/mobile/CursorAgentLive.test.ts`.
@@ -2559,6 +2689,72 @@ an answer; Ctrl+X then X dismisses Fusion and Auto hints; `copilot -p` shows
 failed tools; Assisted Permissions asks less for routine actions and more for
 unnamed remote hosts and credential stores. Real sign-in, model pickers and
 a model's own output were not exercised.
+
+Re-checked **1.0.124** (2026-12-11, `npm pack @github/copilot-linux-x64`,
+beside 1.0.123, offline against the stub, `round.sh` plus `stop.py`,
+`pathaccess.sh` and `ask.sh`; the only release since 1.0.123): all 12 checks
+pass; `--help`, `login --help`, `help` and `--version` differ only in the
+version; the session-events schema gains only ephemeral or internal data
+(`next_action_prediction.changed`, `fusion_follow_up.started`, compaction and
+transport-error metrics), none of the events the store reader takes; the
+runtime names `authTokens`, `lastLoggedInUser`, `storeTokenPlaintext` and
+`COPILOT_GITHUB_TOKEN` as often. The footer, `Waiting for background shells`
+(no `ctrl+c interrupt`, Ctrl+C does nothing), the `ctrlc` stop and the Esc on
+an approval read as in 1.0.123. **Changed: a long `ask_user` question**
+(`ask.sh`): 1.0.123 drew all of it and scrolled to its tail, leaving only the
+selected answer (`❯ Alpha`, no card); 1.0.124 keeps the answers on screen
+(`Copilot needs information.`, the question's first lines, `↓ N more lines
+below · pgdn to scroll`, then every answer, `↑ N lines above · pgup` after
+Page Down), also at 110x14 (two answers of four), so the Reader now reads the
+form as a question (`Copilot124Contract.test.ts`). The question's own tail and
+`Pick one?` sit in the part a Page Down reveals, so the card shows the
+`choice:` title and the head or tail of the text, not all of it. Under load
+`hooks.py turn` saw no `working` word and failed `deny` and the nested check
+once; rerun alone it passes as 1.0.123 does (the same timing noise as 1.0.121).
+`/new` fired `sessionStart` before `userPromptSubmitted` (1.0.123 listed them the
+other way in one run: both orders were seen before); the new session's
+`events.jsonl` was still absent when `remote_store.py` dumped its tree under
+load, and present with the same records after. Changelog items near what
+Tabtivity reads, not exercised: `/resume` no longer lists an unnamed session
+closed unsent after a mode, permission, folder or session-start hook change;
+finished background commands no longer show as running after a resume; failed
+tool calls, refusals and content-filter notices in `copilot -p`; the
+`ci-status` statusline item polls GitHub every two or ten minutes; Assisted
+Permissions asks less (read-only MCP calls, Git commits, session files);
+`--fusion-tier`/`--auto-tier` in ACP mode; voice answers to a question and
+`voice.language`. Real sign-in, model pickers and a model's own output were
+not exercised.
+
+Re-checked **1.0.125** (2026-12-11, `npm pack @github/copilot-linux-x64`,
+beside the same day's 1.0.124 run, offline against the stub, `round.sh` plus
+`stop.py`, `pathaccess.sh` and `ask.sh`; the only release since 1.0.124): all
+six probes exit 0 and all 12 checks pass; `chat_send.py` all five word for
+word; `stop.py` prints the same; `remote_store.py` the same (pid as the
+`inuse.<pid>.lock` text, `open-sessions-state.json` with `refreshedAt` per open
+session, both emptied on `/exit`; its `pinned` dump is now cut at 12000
+characters, since 4000 hid `lock_contents` once the `/new` session's folder
+filled in). The runtime names `authTokens`, `storeTokenPlaintext`,
+`lastLoggedInUser` and `COPILOT_GITHUB_TOKEN` as often; the session-events
+schema gains only the ephemeral `session.fusion_route_context_prepared` and
+model-call failure telemetry. Frame replay: 59 the same; the rest differ only
+by the scratch folder's name in a path or the trust dialog's row on screen
+(10 rows up in one run, down in another), with the same ask, options and
+context. `--help` changes wording only: `--continue` now resumes this
+repository and branch's newest session first (a local tab pins
+`--session-id` and drops it, `copilot_session::resolve`; a remote tab keeps
+it), `--assisted-approval` is for non-interactive runs, `--bash-env` is saved
+to settings. `login --help`: without a usable credential store Copilot now asks
+before writing the token as plain text and, with no terminal, saves nothing
+and exits 1; with `storeTokenPlaintext` true it writes the file without asking,
+which is the setting a fenced tab's home carries (`copilot_auth.rs`), so the
+keeper's harvest is unchanged (not run with a real login). Changelog items
+near what Tabtivity reads, not exercised: `copilot sessions list [--json]`;
+pasting into a question dialog's answer field with Ctrl+V; on short terminals
+the sandbox bypass prompt shows the command before the warning; a shell
+command moved to the background by a mid-turn message; MCP servers from
+repository plugins and project agents no longer reach stored MCP secrets;
+authenticated remote clients may create sessions on a CLI host by default.
+Real sign-in, model pickers and a model's own output were not exercised.
 
 The `tabtivity-send` hint (`services/agent_hint.rs`, 2026-10-01) leans on each
 CLI's session-start context channel; re-check it on update. Gemini, Qwen,
@@ -3166,6 +3362,29 @@ provider), a `plugin.use` deny rule, remote MCP pooling (`pool: false`),
 Desktop Home search, a real provider.
 [OpenCode release notes](https://github.com/anomalyco/opencode/releases/tag/v2.5.0)
 
+**2.5.1** (2026-12-11, Linux, local stub, npm `@opencode/cli-linux-x64` beside
+2.5.0, at load 7-11). No code change needed. `--help` and every subcommand's
+help are unchanged; `opencode models --standalone` lists 23 models against 24
+(the free catalog, fetched upstream, swapped two). `round.sh` gives the same
+PASS verdicts as 2.5.0; the plugin sees one new startup event,
+`models-dev.refreshed` (followed by a second `integration`/`provider`/`model`
+`.updated` run), which it does not read. The store is unchanged (same tables,
+columns and row counts; 12 of 12 `remote_store.py` snapshots pass; the store
+reader reads 18 entries, the subagent and two changes, as on 2.5.0).
+`chat_send.py`, `queue.py`, `takeback.py` (full and mini), `scrollback.py` and
+`subagent_stop.py` print the same as 2.5.0 (`subagent_stop.py`'s JSON is
+identical; 2.5.0's `idle` cases that flaked under load passed here). Frame
+replay: 152 the same, 18 differ: the free-model rows in both pickers, and
+captures that landed mid-turn on one version. Changelog items checked: reverts
+now cut at the reverted message's position (Tabtivity reads no revert state
+and never reverts); OpenAI refusals end as a `provider.content-filter` error
+and Claude Agent plan limits as `provider.quota` (both land as an error on the
+assistant message, which the reader shows as its answer text; unexercised,
+needs a provider); MCP Apps `ui://` resources are hidden from the model's
+resource list. Not exercised: the quota and content-filter errors, a real
+provider.
+[OpenCode release notes](https://github.com/anomalyco/opencode/releases/tag/v2.5.1)
+
 Since 2026-10-22 (the user's call) install, Update and the remote bootstrap
 run `opencode.ai/v2/install` (Windows: `npm uninstall -g opencode-ai && npm
 install -g @opencode/cli`, as both link `opencode`), and the update check
@@ -3742,6 +3961,53 @@ crash on a bucket without a reset time (Tabtivity does not read it), the rest
 sign-in, a real limit, the window, the phone.
 [Antigravity release notes](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.27)
 
+**1.5.29 (2026-12-11, Linux; 1.5.28 skipped, see below).** The updater
+manifest's tarball (`manifests/linux_amd64.json`; sha512 checked, fetched with
+`dl-parallel.sh`), read-only, beside the 1.5.27 captures; sha512 unchanged after
+`round.sh`, `rewind.py`, `limit.py`, `effort.py`, `usage.py`. The manifest only
+ever names the newest build (its URL carries a build number), so 1.5.28 could
+not be fetched; its changelog is read from `agy changelog`, which prints every
+release's notes offline (1733 lines, 1.5.29 first). `--help` differs in two
+lines: top-level `login` (`--no-browser`, `--status`) and `logout`. `round.sh`
+the same with ids masked: `store.py` schemas identical and three prompts/answers
+decode, `remote.py` the same files held, hook payload keys identical per event;
+the subagent run now shows the `Stop` shapes the section above names (the
+subagent's own `Stop`, `emptyInput`, then the parent's `fullyIdle: false`, then
+the final `fullyIdle: true`; 1.5.27's run was quick enough to show none) and the
+turn record still ends `done`. Frame replay: 161 the same, the rest differ only in
+`live.screen`, the sign-in PKCE/state, the shifted indexes of a picker under a
+`ctx` label (below) and a frame one run had and the other did not. `limit.py`
+the same on a plain 429 (eleven requests) and on an `ErrorInfo`
+`QUOTA_EXHAUSTED` (three, same rows on 1.5.27); both stay unread by
+`limitHandoff.ts`, as decided 2026-12-06. `--effort none` clamps to `· low`
+as in 1.5.27. The unconfigured sign-in menu is unchanged; the "Google OAuth"
+link now asks for one more scope (`…/auth/aicode`), which the phone's reader
+carries through (`signIn.url`, one more wrapped row at 42 columns). `signin.py`
+had pressed the menu's entries blind through `first_run` and so showed the link
+page, not the menu, on both versions: it now waits for the menu.
+New: the opt-in `usageIndicators` setting (`["context","quota","reset"]` in
+`settings.json`, off by default) draws `ctx 19k/1M` into the rule under the
+input box (`ctx 19.1k/1M` in the next run). The footer, idle, working, queued
+and `after_turn` frames read the same with and without it; `/model` did not:
+`readableScreen` keeps the label as a row between the box and `Switch Model`,
+so `dialogFrameStart` took the heading for the frame's start and the Reader
+kept the empty box and the rule above the sheet. Fixed (`USAGE_DIVIDER` in
+`mobile-web/src/terminal/antigravity.ts`; test in `MobileAntigravity.test.ts`,
+1.5.28 block). The `quota` and `reset` indicators land in the built-in status
+line and need account quota data, so they could not be drawn offline: unverified.
+Changelog items near what Tabtivity reads, not exercised: the auto-generated
+conversation title applies at once (`conversation_title` in a custom
+`statusLine` and OSC 7501; Tabtivity sets neither), `agy usage` and the
+`statusLine` JSON omit `remaining_amount` when a bucket has no count (Tabtivity
+reads neither), `NON_RETRYABLE_QUOTA_EXCEEDED` answers fail at once instead of
+being retried (a Google-API code the stub's Gemini path never sends), queued
+prompts no longer stick after a cancel with subagents running, `/resume`,
+`/rewind`, `--continue` show a `Loading conversation` line, a resumed
+conversation whose model left the catalog falls back to a default, `mcp_config.json`
+is written `0600`, the rest `agy acp`, Remote Control and `--remote-agent`
+only. Not reached: a Google sign-in, a real limit, the window, the phone.
+[Antigravity release notes](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.29)
+
 `--version` alone updated nothing, which the daily probe relies on: a writable
 1.4.5 stayed 1.4.5 for 90 s after one, in an empty home and a configured one
 (2026-10-30). Since at least 1.2.9 an underline row
@@ -3887,6 +4153,57 @@ unattended tab in that mode moves on without the user; tips while a turn
 waits (`enable_user_hints`); `/model` and `/thinking` open mid-turn; the tmux
 integration no longer applies inside a tmux pane.
 [Vibe release notes](https://github.com/mistralai/mistral-vibe/releases/tag/v3.2.1)
+
+**Vibe 3.2.3 (2026-12-11, Linux, offline beside 3.2.1 in two venvs; 3.2.2 read
+in the changelog only, PyPI went 3.2.1 to 3.2.3 for the probes).**
+`resume.py` 11/11 on both, plus a new `--session-id <uuid>` case on 3.2.3 (the
+hook records that ID, `unified/<id>/CURRENT` exists, `--resume <id>` comes back
+in it, a second launch with the same ID is refused: "session/start failed:
+[conflict] Session already exists"). `turn_hooks.py` and `apierr`: the same hook
+sequence with the same keys, step for step (`/clear`, now "instant", still ends
+the old session and starts the new one in the same order). Frame replay: 25 the
+same, 5 differ only in `live.screen` (the busy row loses "Esc/Ctrl+C to
+interrupt" while an approval is open, gains a `⌕ search` chip; the dialog is
+unchanged). `--help` adds `--session-id`, the `logout` subcommand, and
+describes `--auto-approve` as also applying on resume. Not exercised: a real
+sign-in. 3.2.2 makes Mistral's OIDC the default: the tokens land in
+`$VIBE_HOME/oidc_tokens.json` (a `0600` file, since the fence's
+`PYTHON_KEYRING_BACKEND=fail` leaves no keyring) beside `auth_mechanism.json`,
+per scope like `.env`; `VIBE_CLI_OIDC_ENABLED=0` restores the API-key flow.
+New default tools on a local tab with Vibe's tools on: `web_fetch` (asks per
+origin) and `compact_context` (`vibe/core/tools/builtins/web_fetch.py`); the
+native `web_search` (permission `always` now) is offered only with Mistral
+credentials, which a local-model home never holds. A local model's network use
+is outside the Local-models-only guarantee anyway (see its doc). Old bug found,
+not fixed: `enabled_tools = ["__no_tools__"]` (what `vibe_local_config` writes
+for a model without Ollama's `tools` capability) no longer turns every tool
+off: it removes the Python-provided ones (todo, cron, goals, ask_user_question,
+web_*), but `read_file`, `write_file`, `edit`, `bash`, `skill`, `wait`,
+`search_tool_functions` and `run_typescript` still reach the model, so a request
+to such a model carries a tool list (`vibe/local_config.py`; 3.1.5, 3.2.1 and
+3.2.3 alike; `--enabled-tools`, `--disabled-tools`, the `VIBE_*` variables and
+`experimental_local_runtime_session_api = false` did not change it). Ollama
+refuses such a request; never seen live. **Fixed after the round, 3.2.3 source
+read:** the native runtime builds its tool settings itself (`app_server/_runtime.py`:
+`programmatic` and the file system hard-coded on, `bash` from the host, `wait`
+from `enable_subagents`/`enable_background_processes`), and `enabled_tools` /
+`disabled_tools` only filter the legacy catalogue, so no config or agent-profile
+key removes them; absent tools get approval mode "deny", offered and refused at
+the call. So Mistral is no longer offered on a model Ollama says has no `tools`
+capability, as every other tool-driving agent: `LocalDriverInfo.model_lacks_tools`
+withholds the row, `prepare_local_agent` and the runtime spawn refuse
+(`local_runtime_model_lacks_tools`); the tools-off config stays only so a home
+an older build wrote still verifies. **Login, fixed after the round:** 3.2.2's
+`oidc_tokens.json` and `auth_mechanism.json` (`vibe/core/paths/_vibe_home.py`)
+are shared through `agent_auth` (`.vibe/…` in a scope's home); `.vibe/.env` stays
+per scope (gap 16: loaded as environment), and the mechanism file alone is no
+login (an API key writes it too). Changelog items near what Tabtivity
+reads, not exercised: `--approval-policy`/`--agent <policy>`/`--yolo` now apply
+on resume (Tabtivity passes none); shell commands no longer run with `CI=true`;
+the terminal follows the session folder through OSC 7; the prompt box is one
+line by default; `pre_agent` can hide a blocked message
+(`hook_specific_output.hide_message`).
+[Vibe release notes](https://github.com/mistralai/mistral-vibe/releases/tag/v3.2.3)
 
 Cursor's checks are in its own section above (2026.11.22: `--continue`,
 `--resume <id>`, the chat store, the hook). Aider 0.86.2 (latest) needs

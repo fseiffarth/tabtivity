@@ -46,11 +46,35 @@ pub async fn add_local_runtime(kind: String, base_url: String, label: Option<Str
     .await
 }
 
-/// Remove the saved runtime `id` (an invalid entry too). Whether one was there.
+/// Remove the saved runtime `id` (an invalid entry too), and the key of one on
+/// a connected machine (`local_runtime_key_locked` keeps both while the
+/// keyring is locked). Whether one was there. A runtime on a connected
+/// machine takes its tunnel, its last listing and its place among the tunnels
+/// to reopen with it (`tunnel::on_removed`), and the machine connection of a
+/// Machines entry no other saved runtime names.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn remove_local_runtime(id: String) -> Result<bool, String> {
+pub async fn remove_local_runtime(ctx: Ctx, id: String) -> Result<bool, String> {
     refuse_on_server()?;
-    app_core::rt::try_blocking("local-runtimes", move || rt::remove_at(&crate::storage::settings_path(), &id)).await
+    let pool = ctx.get::<crate::services::remote::RemotePoolState>();
+    let (removed, was) = app_core::rt::try_blocking("local-runtimes", move || {
+        // The machine off the raw saved entry: a record that no longer
+        // validates (`runtime_for` refuses it) still names its machine.
+        let raw: serde_json::Value = crate::storage::read_json(&crate::storage::settings_path()).unwrap_or(serde_json::Value::Null);
+        let was = crate::commands::remote_runtime::saved_target_of(&raw, &id);
+        let removed = rt::remove_at(&crate::storage::settings_path(), &id)?;
+        if removed && rt::id_ok(&id) {
+            rt::tunnel::on_removed(&id);
+            // Its tabs' relay tokens end with it (the route refuses an id
+            // that is no longer saved; this drops the grants as well).
+            crate::services::api::api_proxy::revoke_runtime(&id);
+        }
+        Ok((removed, was))
+    })
+    .await?;
+    if let Some(target) = was.filter(|_| removed) {
+        crate::commands::remote_runtime::end_machine_connection_after_removal(pool, target).await;
+    }
+    Ok(removed)
 }
 
 /// Probe the saved runtime `id`: how many models it lists, which engine it
@@ -58,7 +82,17 @@ pub async fn remove_local_runtime(id: String) -> Result<bool, String> {
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn probe_local_runtime(id: String) -> Result<ProbeReport, String> {
     refuse_on_server()?;
-    app_core::rt::try_blocking("local-runtime-probe", move || rt::probe(rt::runtime_for(&id)?.runtime().as_ref())).await
+    app_core::rt::try_blocking("local-runtime-probe", move || {
+        let record = rt::runtime_for(&id)?;
+        let report = rt::probe(record.runtime().as_ref());
+        // A runtime on a connected machine: what its listing answered sets its
+        // state (`needs_key`, `not_answering`). The probe opens nothing.
+        if record.host.is_some() {
+            rt::tunnel::note_listing(&record.id, &report.as_ref().map(|_| ()).map_err(String::clone));
+        }
+        report
+    })
+    .await
 }
 
 /// Probe an address before it is saved (the Add dialog's Probe button), held
@@ -79,7 +113,18 @@ pub async fn probe_local_runtime_url(kind: String, base_url: String, listener_ui
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn list_runtime_models(id: String) -> Result<ModelList, String> {
     refuse_on_server()?;
-    app_core::rt::try_blocking("local-runtime-models", move || rt::model_list(rt::runtime_for(&id)?.runtime().as_ref())).await
+    app_core::rt::try_blocking("local-runtime-models", move || {
+        let record = rt::runtime_for(&id)?;
+        let list = rt::model_list(record.runtime().as_ref());
+        // A runtime on a connected machine keeps what it listed for the + menu
+        // (`tunnel::after_listing`); nothing is opened to list it.
+        if record.host.is_some() {
+            let models = list.as_ref().map(|l| l.models.clone()).map_err(String::clone);
+            rt::tunnel::after_listing(&record, &models, None);
+        }
+        list
+    })
+    .await
 }
 
 /// Load `model` into memory on the saved runtime `id`, with a window Tabtivity
@@ -142,7 +187,7 @@ pub async fn install_local_runtime(ctx: Ctx, id: String) -> Result<Answer<()>, S
     app_core::rt::try_blocking("local-runtime-install", move || {
         let record = rt::runtime_for(&id)?;
         let _claim = process::Busy::claim(&id)?;
-        rt::install::run(record.kind, &|line| {
+        process::install(&record, &|line| {
             ctx.emit("local-runtime-install-progress", serde_json::json!({ "id": id, "line": line }));
         })
     })
@@ -182,7 +227,7 @@ pub async fn update_local_runtime(ctx: Ctx, id: String) -> Result<Answer<()>, St
 /// The blocking body of [`update_local_runtime`] for a validated record.
 fn update_blocking(record: &RuntimeRecord, emit: &dyn Fn(&str)) -> Result<Answer<()>, String> {
     let _claim = process::Busy::claim(&record.id)?;
-    rt::install::update(record.kind, emit)
+    process::update(record, emit)
 }
 
 /// The version the program this app installed for the saved runtime `id`
@@ -191,7 +236,7 @@ fn update_blocking(record: &RuntimeRecord, emit: &dyn Fn(&str)) -> Result<Answer
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn local_runtime_installed_version(id: String) -> Result<Answer<String>, String> {
     refuse_on_server()?;
-    app_core::rt::try_blocking("local-runtime-version", move || rt::version::installed_version(rt::runtime_for(&id)?.kind)).await
+    app_core::rt::try_blocking("local-runtime-version", move || process::installed_version(&rt::runtime_for(&id)?)).await
 }
 
 /// Start the saved runtime `id` (llama-server in router mode, `lms`' server,

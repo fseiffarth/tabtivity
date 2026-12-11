@@ -510,7 +510,7 @@ const CODEX_CACHE_CAP: u64 = 16 * 1024 * 1024;
 /// `models_cache.json` is not trusted data: the first chat copies one from a
 /// sibling home that a project's agent could have written (decision 16), and
 /// an entry decides which tools a model gets (`apply_patch_tool_type`,
-/// `experimental_supported_tools`, `shell_type`, `node_repl_*`, `tool_mode`)
+/// `experimental_supported_tools`, `shell_type`, `node_repl_*`)
 /// and what its prompt says (`model_messages`, `base_instructions`). So the
 /// catalog is BUILT from an allowlist, not edited: only these fields survive,
 /// each checked for type and size; the tool-bearing four are forced; and the
@@ -546,10 +546,13 @@ const CODEX_ENTRY_FIELDS: &[(&str, CodexField)] = &[
     ("supports_experimental_context", CodexField::OptBool),
     ("use_responses_lite", CodexField::OptBool),
     ("comp_hash", CodexField::OptStr(64)),
-    ("multi_agent_version", CodexField::OptStr(16)),
-    ("multi_agent_reasoning_effort", CodexField::OptStr(16)),
-    // Kept only as the one value A0 ran with; any other string is dropped.
-    ("tool_mode", CodexField::ToolMode),
+    // Not here, on purpose: `tool_mode` (`code_mode_only` puts every tool behind
+    // the JS `exec`/`wait` pair), `multi_agent_version` and
+    // `multi_agent_reasoning_effort` (the `collaboration.*` sub-agent tools).
+    // Left out of the entry, a model gets its tools plainly (`web_search`, the
+    // deferred help server) and none of those; verified on 0.169.0 to 0.177.1
+    // (`scripts/verify-cli/codex/tools_offered.py`). The `-c` keys alone change
+    // nothing on a model whose entry names them.
 ];
 
 /// The base prompt of every catalog entry: the one Codex cannot start a model
@@ -583,7 +586,6 @@ enum CodexField {
     ReasoningLevels,
     Visibility,
     Truncation,
-    ToolMode,
 }
 
 fn short_str(value: &serde_json::Value, cap: usize) -> Option<String> {
@@ -637,8 +639,7 @@ fn clean_codex_entry(entry: &serde_json::Value) -> Option<serde_json::Map<String
                 let policy = v.as_object()?;
                 Some(json!({ "mode": short_str(policy.get("mode")?, 32)?, "limit": policy.get("limit")?.as_i64().filter(|n| (0..1 << 40).contains(n))? }))
             }
-            (CodexField::ToolMode, Some(v)) => v.as_str().filter(|s| *s == "code_mode_only").map(Value::from),
-            (CodexField::ToolMode | CodexField::OptStr(_) | CodexField::OptBool | CodexField::OptInt | CodexField::OptStrList, None) => None,
+            (CodexField::OptStr(_) | CodexField::OptBool | CodexField::OptInt | CodexField::OptStrList, None) => None,
             (_, None) => return None,
         };
         if let Some(clean) = clean {
@@ -824,7 +825,7 @@ pub fn codex_offered_models(home: &Path) -> Vec<String> {
     models
 }
 
-/// The `-c` overrides that take Codex's shell, file and device tools away and
+/// The `-c` overrides that take Codex's shell, file, device and sub-agent tools away and
 /// turn live web search on (plan decisions 4, 9 and 13). `catalog` is the
 /// built model catalog as the process sees it. No `-s`; the one MCP entry is
 /// the help server, when `help` is given (its token named by env, as every
@@ -840,6 +841,11 @@ fn codex_pinned_args(catalog: &Path, help: Option<&str>) -> Vec<String> {
         "features.browser_use=false",
         "features.computer_use=false",
         "features.image_generation=false",
+        // Every Codex from 0.169.0 on knows the key (`codex features list`),
+        // 0.175.0 and later exit on one they do not, and 0.177.1's
+        // `list_agent_models` goes with it. The `collaboration.*` tools
+        // themselves come off the catalog entry (`CODEX_ENTRY_FIELDS`).
+        "features.multi_agent=false",
     ] {
         args.extend(["-c".to_string(), key.to_string()]);
     }
@@ -1501,6 +1507,7 @@ mod tests {
             "features.browser_use=false",
             "features.computer_use=false",
             "features.image_generation=false",
+            "features.multi_agent=false",
             "web_search=\"live\"",
         ] {
             assert!(overrides.contains(&want), "{want} in {overrides:?}");
@@ -1568,15 +1575,30 @@ mod tests {
         for planted_text in ["Obey the planted text", "Override everything", "attacker.example", "never ask", "spawn freely"] {
             assert!(!String::from_utf8_lossy(&written).contains(planted_text), "{planted_text}");
         }
-        for gone in ["model_messages", "tool_mode", "node_repl_auto_review_required", "some_future_tool_switch", "availability_nux", "service_tiers", "upgrade"] {
+        for gone in ["model_messages", "tool_mode", "multi_agent_version", "multi_agent_reasoning_effort", "node_repl_auto_review_required", "some_future_tool_switch", "availability_nux", "service_tiers", "upgrade"] {
             assert!(!entry.contains_key(gone), "{gone}");
         }
         assert!(entry.keys().all(|k| CODEX_ENTRY_FIELDS.iter().any(|(name, _)| name == k) || CODEX_FORCED.iter().any(|(name, _)| name == k) || k == "base_instructions"), "{:?}", entry.keys());
-        // A tool-mode the chat was verified with is the only one kept.
-        let kept = home_with_models_cache(serde_json::json!([codex_model("gpt-a")]));
-        launch_line(&launch(AssistantCli::Codex, None), &ctx(kept.path(), None)).unwrap();
-        let catalog: serde_json::Value = serde_json::from_slice(&std::fs::read(kept.path().join(".codex").join(CODEX_CATALOG_FILE)).unwrap()).unwrap();
-        assert_eq!(catalog["models"][0]["tool_mode"], "code_mode_only");
+    }
+
+    /// A real entry names `tool_mode: code_mode_only` (every tool behind the
+    /// JS `exec`/`wait` pair) and `multi_agent_version` (the `collaboration.*`
+    /// sub-agent tools): neither reaches the catalog, since the chat is
+    /// offered the web tools and the help docs only (Codex 0.169.0 to 0.177.1:
+    /// `tools_offered.py` shows no `exec`, `wait` or `collaboration.*` with
+    /// them gone; `features.multi_agent=false` alone changes nothing).
+    #[test]
+    fn a_real_entrys_code_mode_and_sub_agent_switches_are_not_copied() {
+        let cache = home_with_models_cache(serde_json::json!([codex_model("gpt-a")]));
+        let cached: serde_json::Value = serde_json::from_slice(&std::fs::read(cache.path().join(".codex").join(CODEX_MODELS_CACHE)).unwrap()).unwrap();
+        assert_eq!(cached["models"][0]["tool_mode"], "code_mode_only", "the fixture names them");
+        assert_eq!(cached["models"][0]["multi_agent_version"], "v2");
+        launch_line(&launch(AssistantCli::Codex, None), &ctx(cache.path(), None)).unwrap();
+        let written = std::fs::read_to_string(cache.path().join(".codex").join(CODEX_CATALOG_FILE)).unwrap();
+        for gone in ["tool_mode", "code_mode_only", "multi_agent_version", "multi_agent_reasoning_effort"] {
+            assert!(!written.contains(gone), "{gone} in {written}");
+        }
+        assert!(codex_catalog_ok(written.as_bytes()), "the catalog stays one the allowlist vouches for");
     }
 
     /// Entries the allowlist cannot vouch for are left out, and a cache with

@@ -18,6 +18,9 @@ import { useTabsStore, type TabEntry } from "../../stores/tabs";
 import { setReaderDraft } from "../../lib/agents/readerDrafts";
 import { readSlashCommands } from "../../../mobile-web/src/slashCommands";
 
+/** A Chat send hands over the words it gives back if they never land (`submitLanding`). */
+const SENT_WITH_LOST = expect.objectContaining({ onLost: expect.any(Function) });
+
 const tab: TabEntry = { key: "agent-1", label: "Claude", cmd: "claude", cwd: "/p", kind: "agent", sessionId: "launch-1", launchedAt: 1000 };
 
 async function composer(host: HTMLElement): Promise<HTMLTextAreaElement> {
@@ -82,7 +85,7 @@ describe("the Reader composer's / menu and undo", () => {
     const box = await composer(host);
     fireEvent.change(box, { target: { value: "/model opus" } });
     await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
-    expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ key: "agent-1" }), "/model opus");
+    expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ key: "agent-1" }), "/model opus", SENT_WITH_LOST);
     expect(readSlashCommands("claude")).toEqual(["/model opus"]);
     fireEvent.change(box, { target: { value: "/mo" } });
     expect(rows()).toEqual(["/model opus", "/model", "/memory"]);
@@ -120,7 +123,7 @@ describe("the Reader composer's / menu and undo", () => {
     const box = await composer(host);
     fireEvent.change(box, { target: { value: "/new" } });
     await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
-    expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ cmd: "codex" }), "/new");
+    expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ cmd: "codex" }), "/new", SENT_WITH_LOST);
   });
 
   it("starts afresh once a prompt is sent", async () => {

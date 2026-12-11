@@ -10,14 +10,27 @@ fn a_restart_stops_only_ollamas_own_programs() {
     }
 }
 
-/// A spawned server only ever raises Ollama's default: a GPU large enough for a
-/// higher one keeps it, and no GPU at all still needs room for an agent's prompt.
+/// A dedicated GPU large enough for Ollama's 256k default keeps it; everything
+/// else gets a window sized by memory: no GPU at all still needs room for an
+/// agent's prompt, and memory enough for a larger window gets one. A Mac whose
+/// unified memory Ollama would give 256k is held at 64k on purpose: that window
+/// can reserve tens of GB on a dense model.
 #[test]
-fn a_spawned_server_raises_only_the_small_gpu_context_default() {
+fn a_spawned_server_raises_the_context_default_by_ram() {
     const GIB: u64 = 1024 * 1024 * 1024;
-    assert_eq!(spawned_context_length(0), Some(32_768));
-    assert_eq!(spawned_context_length(12 * GIB), Some(32_768));
-    assert_eq!(spawned_context_length(24 * GIB), None);
+    assert_eq!(spawned_context_length(0, 0), Some(32_768));
+    assert_eq!(spawned_context_length(0, 16 * GIB), Some(32_768));
+    assert_eq!(spawned_context_length(8 * GIB, 16 * GIB), Some(32_768));
+    // A 32 GB machine reports a little under 32 GiB; Apple silicon reports no
+    // dedicated VRAM, so its unified memory is the RAM.
+    assert_eq!(spawned_context_length(0, 31 * GIB), Some(65_536));
+    assert_eq!(spawned_context_length(12 * GIB, 64 * GIB), Some(65_536));
+    // An iGPU's carve-out is missing from the RAM the OS reports.
+    assert_eq!(spawned_context_length(0, 28 * GIB), Some(32_768));
+    assert_eq!(spawned_context_length(4 * GIB, 28 * GIB), Some(65_536));
+    // Ollama's own 32k for 24–48 GiB is raised the same way.
+    assert_eq!(spawned_context_length(24 * GIB, 64 * GIB), Some(65_536));
+    assert_eq!(spawned_context_length(48 * GIB, 64 * GIB), None);
 }
 
 /// The user's context setting wins over the automatic one on any GPU; a value
@@ -25,12 +38,14 @@ fn a_spawned_server_raises_only_the_small_gpu_context_default() {
 #[test]
 fn the_context_setting_overrides_the_automatic_window() {
     const GIB: u64 = 1024 * 1024 * 1024;
-    assert_eq!(configured_context(Some(65_536), 8 * GIB), Some(65_536));
-    assert_eq!(configured_context(Some(8_192), 48 * GIB), Some(8_192));
-    assert_eq!(configured_context(None, 8 * GIB), Some(32_768));
-    assert_eq!(configured_context(None, 48 * GIB), None);
-    assert_eq!(configured_context(Some(0), 8 * GIB), Some(32_768));
-    assert_eq!(configured_context(Some(u32::MAX), 48 * GIB), None);
+    assert_eq!(configured_context(Some(65_536), 8 * GIB, 16 * GIB), Some(65_536));
+    assert_eq!(configured_context(Some(8_192), 48 * GIB, 64 * GIB), Some(8_192));
+    assert_eq!(configured_context(Some(16_384), 8 * GIB, 64 * GIB), Some(16_384));
+    assert_eq!(configured_context(None, 8 * GIB, 16 * GIB), Some(32_768));
+    assert_eq!(configured_context(None, 8 * GIB, 64 * GIB), Some(65_536));
+    assert_eq!(configured_context(None, 48 * GIB, 64 * GIB), None);
+    assert_eq!(configured_context(Some(0), 8 * GIB, 16 * GIB), Some(32_768));
+    assert_eq!(configured_context(Some(u32::MAX), 48 * GIB, 64 * GIB), None);
 }
 
 /// Only the offered keep-alive choices reach an environment or a drop-in;
@@ -476,7 +491,7 @@ fn write_agent_config(base: &std::path::Path, model: &str) -> (std::path::PathBu
     let vibe_home = base.join(&alias);
     std::fs::create_dir_all(&vibe_home).unwrap();
     let config_path = vibe_home.join("config.toml");
-    let cfg = vibe_local_config(model, &alias, DEFAULT_OLLAMA_ADDR, false);
+    let cfg = vibe_local_config(model, &alias, DEFAULT_OLLAMA_ADDR, true);
     std::fs::write(&config_path, &cfg).unwrap();
     (vibe_home, alias)
 }
@@ -582,12 +597,27 @@ fn a_missing_binary_is_not_reported_as_a_model_problem() {
 
 #[test]
 fn every_local_driver_needs_tools() {
-    // vibe is the deliberate exception and is deliberately not in this
-    // list — it turns tools off on a model without them
-    // (`enabled_tools = ["__no_tools__"]`), which is exactly why it still runs
-    // on a completion-only model. If an entry
+    // vibe is not in this list (it has its own home and config path) but needs
+    // tools too: it sends its own with every request whatever its config says
+    // (3.1.5 to 3.2.3), so it is refused on a model without them like the rest
+    // (`list_local_drivers`'s runtime rows, `prepare_local_agent`). If an entry
     // here ever stops needing tools, this assertion is where to say so.
     assert!(LOCAL_DRIVERS.iter().all(|d| d.needs_tools));
+}
+
+/// Mistral is withheld from a model Ollama says has no tools before anything
+/// is written, as every other tool-calling agent is (`local_launch`), and the
+/// refusal names the agent, the model and the fix.
+#[test]
+fn a_model_without_tools_is_refused_before_a_vibe_home_is_written() {
+    let source = include_str!("../ollama.rs");
+    let body = &source[source.find("fn prepare_local_agent_blocking").unwrap()..];
+    let refusal = body.find("no_tools_refusal(\"Mistral\"").expect("the refusal");
+    assert!(body.find("model_supports_tools(&model) == Some(false)").unwrap() < refusal);
+    assert!(refusal < body.find("create_dir_all").unwrap(), "before the home is created");
+    assert!(refusal < body.find("write(&config_path").unwrap(), "before the config is written");
+    let message = no_tools_refusal("Mistral", "llama3:latest");
+    assert!(message.starts_with("Mistral drives a model through tool calls, and 'llama3:latest' doesn't support them."), "{message}");
 }
 
 // ── update checks ────────────────────────────────────────────────────────
@@ -660,6 +690,24 @@ fn the_installed_version_is_found_whatever_else_the_command_printed() {
         Some("0.32.5")
     );
     assert_eq!(parse_version("no version here").as_deref(), None);
+}
+
+#[test]
+fn winget_shows_its_catalog_version_in_any_language() {
+    // The upgrade button runs winget, so on Windows its catalog — not GitHub,
+    // which it trails — says what "newest" is. Labels are localized.
+    let german = "   - \r   \\ \r\
+        Gefunden Ollama [Ollama.Ollama]\r\n\
+        Version: 0.40.21\r\n\
+        Herausgeber: Ollama\r\n";
+    assert_eq!(winget_show_version(german).as_deref(), Some("0.40.21"));
+    let english = "Found Ollama [Ollama.Ollama]\nVersion: 0.40.22\nPublisher: Ollama\n";
+    assert_eq!(winget_show_version(english).as_deref(), Some("0.40.22"));
+    // No package header (winget found nothing): no version, even if one appears.
+    assert_eq!(
+        winget_show_version("No package found matching input criteria. 1.9.2\n"),
+        None
+    );
 }
 
 #[test]
@@ -1198,8 +1246,8 @@ fn prepare_local_agent_config_structure() {
 
     let cfg = std::fs::read_to_string(vibe_home.join("config.toml")).unwrap();
     assert!(
-        cfg.contains("enabled_tools = [\"__no_tools__\"]"),
-        "tool calls must be disabled for local models"
+        !cfg.contains("enabled_tools"),
+        "Vibe keeps its own tools: `__no_tools__` only denies their calls and still offers them, so a model without tools is refused instead"
     );
     assert!(
         cfg.contains("name = \"ollama\""),
@@ -1215,9 +1263,11 @@ fn prepare_local_agent_config_structure() {
     );
 }
 
-/// A model with Ollama's `tools` capability keeps Vibe's own tools: no
-/// `enabled_tools` line at all, which Vibe reads as every tool. Without the
-/// capability (or when Ollama cannot say) the line turns them all off.
+/// The config a tool model gets keeps Vibe's own tools: no `enabled_tools` line
+/// at all, which Vibe reads as every tool. The tools-off form (`false`) is what
+/// an older build wrote into a home and what `local_vibe_launch` still vouches
+/// for; nothing writes it for a new tab any more (3.1.5 to 3.2.3 send their tools
+/// whatever it says, so such a model is refused: `a_model_without_tools_is_refused_before_a_vibe_home_is_written`).
 #[test]
 fn vibe_tools_follow_the_models_tools_capability() {
     let on = vibe_local_config("qwen3:8b", "qwen3-8b", DEFAULT_OLLAMA_ADDR, true);
@@ -1262,6 +1312,19 @@ fn a_registry_404_is_a_missing_manifest_and_other_pull_errors_are_not() {
         "digest mismatch, file must be downloaded again",
     ] {
         assert!(!is_missing_manifest(transient), "{transient}");
+    }
+}
+
+#[test]
+fn a_server_that_went_away_cuts_a_pull_and_a_slow_one_does_not() {
+    use std::io::{Error, ErrorKind};
+    // Restart Ollama on Windows: taskkill resets the socket (os error 10054).
+    for cut in [ErrorKind::ConnectionReset, ErrorKind::ConnectionAborted, ErrorKind::UnexpectedEof, ErrorKind::BrokenPipe] {
+        assert!(pull_connection_cut(&Error::from(cut)), "{cut:?}");
+    }
+    // The 10-minute read timeout is a stalled pull, not a stopped server.
+    for other in [ErrorKind::TimedOut, ErrorKind::WouldBlock, ErrorKind::InvalidData] {
+        assert!(!pull_connection_cut(&Error::from(other)), "{other:?}");
     }
 }
 

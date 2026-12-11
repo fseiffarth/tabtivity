@@ -208,7 +208,22 @@ function codexUpdatedMode(
 
 /** Model families the chip recognizes. A token, never a sentence. */
 const MODEL =
-  /\b(claude[\w.-]*|(?:opus|sonnet|haiku|fable|mythos)(?:[ -][\w.]+)?|gpt-[\w.-]+|codex(?:-[\w.-]+)?|o[134](?:-mini)?|gemini[\w.-]*|qwen[\w.:-]*|llama[\w.:-]*|deepseek[\w.:-]*|mistral[\w.:-]*)\b/iu;
+  /\b(claude[\w.-]*|(?:opus|sonnet|haiku|fable|mythos)(?:[ -][\w.]+)?|gpt-[\w.-]+|codex(?:-[\w.-]+)?|o[134](?:-mini)?|gemini[\w.-]*|qwen[\w.:-]*|llama[\w.:-]*|deepseek[\w.:-]*|mistral[\w.:-]*)\b/giu;
+
+/** An environment variable's name (`CLAUDE_CODE_USE_POWERSHELL_TOOL`, from
+ * Claude Code 2.1.337's tip under its box), or a token set like one
+ * (`GEMINI_MODEL=…`): never a model. An Ollama quant tag keeps its
+ * underscores (`qwen3:8b-q4_K_M`) because it is not all capitals. */
+const ENV_NAME = /^[A-Z][A-Z\d]*_[A-Z\d_]*$/u;
+
+/** The first model token in `text` that is not an environment variable. */
+function modelToken(text: string): string | undefined {
+  for (const match of text.matchAll(MODEL)) {
+    const after = text[(match.index ?? 0) + match[0].length];
+    if (!ENV_NAME.test(match[1]) && after !== "=") return match[1];
+  }
+  return undefined;
+}
 
 /** A working directory as the CLIs print one: `~`, `~/…`, `/…` or `C:\…` — alone
  * or after the `user@host:` a custom statusline copied from a shell prompt
@@ -290,8 +305,8 @@ function classify(segment: string, status: SessionStatus) {
     }
   }
   if (!status.model) {
-    const model = MODEL.exec(segment);
-    if (model) status.model = model[1];
+    const model = modelToken(segment);
+    if (model) status.model = model;
   }
 }
 
@@ -487,7 +502,7 @@ function modelJustSet(lines: readonly StatusLineLike[], inputIndex: number): str
     const text = lines[index].text.trim();
     if (!text || /^[─━═\-\s]+$/u.test(text)) continue;
     const named = MODEL_SET_NOTICE.exec(text)?.[1];
-    return named ? MODEL.exec(named)?.[1] : undefined;
+    return named ? modelToken(named) : undefined;
   }
   return undefined;
 }

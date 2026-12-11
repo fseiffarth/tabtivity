@@ -319,7 +319,10 @@ mixes both (Continue's `config.yaml`, Crush's `crush.json`, Cline's
 `providers.json`), a file the CLI loads as its environment (Vibe's
 `.vibe/.env`, Aider's `.aider/oauth-keys.env` and `.env`, mini-swe-agent's
 `.config/mini-swe-agent/.env`), a login in a database beside other state
-(Kiro, Kilo, OpenClaw) or one in the keyring stays per scope. The dotenv
+(Kiro, Kilo, OpenClaw) or one in the keyring stays per scope. Vibe's own
+OIDC login (3.2.2+: `.vibe/oidc_tokens.json` and `.vibe/auth_mechanism.json`,
+JSON naming no command) is shared; its `.vibe/.env` is not, and
+`retire_shared_paths_in` then drops only that leaf from the store. The dotenv
 files and Cline's `providers.json` were shared until 2026-10-08 (threat
 recheck gap 16): a fenced agent could write `GIT_CONFIG_*` →
 `core.fsmonitor=<cmd>` into `~/.vibe/.env` and have it run in every other
@@ -452,6 +455,24 @@ nothing, so the same primitives as the agent fence now wrap the run:
   which launch it fenced. The rule: nothing outside a fence executes a file
   from the install root except the registry CLI itself, and the Host session
   runs that unfenced by design.
+- **The install root is data in every fence** (gap 164, 2026-12-11). Every
+  fence binds the hops of the program it runs (`command_bind_paths`), and a
+  file in the root once chose them: a `pyvenv.cfg` `home = ~/.ssh/bin` or a
+  link to `~/secret/x` made the probe fence, that CLI's agent fences and
+  Tabby's show the folder read-only to the installer's code, network on. Now,
+  once the walk reaches a file in an install root (`install_data_roots`: the
+  agents' and the local runtimes'), a link, a `#!` path or a `pyvenv.cfg` line
+  leads out of it only to a folder outside the home or into a toolchain home
+  of `INSTALL_ROOT_TOOLCHAINS` (uv's Pythons, nvm/fnm/Volta/pnpm/mise/asdf
+  Node versions, bun, cargo and rustup, pyenv, conda), checked as spelled and
+  as resolved so a folder link in the root does not pass; anything else ends
+  the walk unbound. A bare `#!/usr/bin/env node` is looked up on the PATH
+  afresh: the user's PATH picks it, not the root. One walk serves the probe
+  (`install_fence::toolchain_read_only`), the installer and the agent fence on
+  both OSes (`agent_cli_bind_paths`, Tabby included; it adds no hops inside the
+  agents' root, which is mounted whole). A CLI the user installed on the host
+  is followed as before. A launcher in the root that needs a toolchain off the
+  list fails to start in the fence: add it to the list, not a setting.
 
 What stays open: a fenced installer can still replace another CLI's launcher in
 the root, which then runs fenced (accepted); the vendor's installer script, the
@@ -629,6 +650,39 @@ config (`ANTHROPIC_BASE_URL` in `.claude/settings.json`, Gemini's `.env`) can
 still point the CLI at another host — which then receives only the token,
 worthless off this machine and dead with the tab; and the agent can spend
 through its token while the tab lives — up to the monthly limit (C3).
+
+**The runtime route** (`api_proxy/runtime_route.rs`, remote-runtime plan step
+1f). A tab on a runtime on a connected machine reaches its server only at
+`http://127.0.0.1:<port>/runtime/<rt-id>`, with a token bound to that runtime
+id, scope and tab (`api_proxy::issue_runtime`; revoked like every grant, and
+by `revoke_runtime`). A provider token never opens it, its token never opens a
+provider route or another runtime's. It forwards exactly `GET /v1/models` and
+`POST /v1/chat/completions`, `/v1/responses`, `/v1/messages`,
+`/v1/messages/count_tokens` under the record's `remote_prefix`, never a query
+(dropped, not refused: Claude adds `?beta=true`); any other method or path, a
+`..` or an encoded slash is refused before anything is read or dialled. Its one
+upstream is the Unix socket of `port_forward::row_for_runtime` — never TCP,
+never the record's placeholder `127.0.0.1:0`; no row is `503
+local_runtime_tunnel_down`, and Windows answers `local_runtime_unsupported_os`.
+The tab's `Authorization`/`x-api-key` are stripped like a provider request's;
+`Authorization: Bearer <key>` is added when `runtime_key` holds one (read per
+request off the async workers, held for that request only). It is unmetered,
+with the proxy's body and socket bounds, streams chunk by chunk, answers its
+own refusals in one shape both SDKs read (`error.code` the state code), and
+logs nothing. **Owner recheck** (decision 10): `remote_owner::check_on` runs
+again before the first forward, at most once every 60 s per runtime under
+traffic, and at once after an upstream connection failure; the request that
+finds it due waits for its own check (fail closed), one that finds another
+request's check running gets a retryable `503 local_runtime_owner_check` and
+never waits. A refused owner (noted in `host_note`), an unreadable one, nobody
+listening, or an accepted address other than the forward's remote end closes
+the forward and refuses the request. The tabs: Claude Code gets the relay as
+`ANTHROPIC_BASE_URL` and the token under `ANTHROPIC_AUTH_TOKEN`'s carrier;
+Codex (its provider's `env_key`), OpenCode (its provider key field, as an
+`{env:…}` reference) and vibe (`api_key_env_var`) name `LOCAL_RUNTIME_TOKEN`, whose carrier (`api_proxy::RUNTIME_TOKEN_CARRIER`)
+is in `SECRET_ENV` and `agent_exec::targets`. A spawn with no forward open is
+refused (`local_runtime_tunnel_down`) before anything is written. The fence is
+unchanged: a runtime tab keeps the host network as a metered-proxy tab does.
 
 **Spawn generations** (gap 18, 2026-10-08). PTY ids are reused: a pane
 remount respawns the same id while the unmount's un-awaited `pty_kill` is

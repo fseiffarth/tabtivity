@@ -285,4 +285,28 @@ describe("scheduled agent input", () => {
     const typed = writeMock.mock.calls.map(([, bytes]) => new TextDecoder().decode(bytes as Uint8Array));
     expect(typed.slice(-2)).toEqual(["\t", "\r"]);
   });
+
+  it("holds Codex's Tab and Enter until the pane shows the paste landed", async () => {
+    // A local Windows pane: ConPTY feeds the paste to Codex a key at a time,
+    // and keys written behind it were pasted into the words (2026-11-21).
+    let release: () => void = () => {};
+    const landed = new Promise<void>((resolve) => { release = resolve; });
+    const watchTyped = vi.fn(() => () => landed);
+    registerScheduledAgentInput("codex-target", {
+      ptyId: "pty-1",
+      ready: () => true,
+      bracketedPaste: () => true,
+      agent: "codex",
+      recordAuthorizedInput: vi.fn(),
+      watchTyped,
+    });
+    const sent = submitScheduledAgentMessage("codex-target", "a long prompt", { whileBusy: true });
+    const typed = () => writeMock.mock.calls.map(([, bytes]) => decode(bytes));
+    await vi.waitFor(() => expect(watchTyped).toHaveBeenCalledWith("a long prompt"));
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(typed()).toEqual(["\u0001\u000b", "\u001b[200~a long prompt\u001b[201~"]);
+    release();
+    await sent;
+    expect(typed().slice(-2)).toEqual(["\t", "\r"]);
+  });
 });

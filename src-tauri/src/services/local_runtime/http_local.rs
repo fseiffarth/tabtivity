@@ -5,15 +5,16 @@
 //! Two layers:
 //!
 //! * the transport Ollama already had — [`connect`] (bounded handshake, the
-//!   `not_running` sentinel) and [`send_raw`] (one HTTP/1.0 request, the whole
-//!   answer read until the server closes). `ollama_client` calls both and
-//!   keeps its own parsing, error wording and `#[cfg(test)]` hooks, so
-//!   Ollama's behaviour is byte-for-byte what it was;
-//! * [`request`], the one the other runtimes use: the same exchange behind the
-//!   listener owner gate (`ollama_client::owner_gate_for`, with the runtime's
-//!   own `listener_uid`), a response-size cap ([`MAX_RESPONSE_BYTES`]), a
-//!   parsed status line (no "assume 200"), and chunked bodies decoded. Its test
-//!   hook is [`test_http`], never Ollama's.
+//!   `not_running` sentinel), [`connect_judged`] (the same, with the server
+//!   end of the connection judged by its owner, `loopback_owner::check_connected`)
+//!   and [`send_raw`] (one HTTP/1.0 request, the answer read until the server
+//!   closes, up to a cap). `ollama_client` calls them and keeps its own
+//!   parsing, error wording and `#[cfg(test)]` hooks;
+//! * [`request`], the one the other runtimes use: the same exchange over
+//!   [`connect_judged`] (with the runtime's own `listener_uid`), a
+//!   response-size cap ([`MAX_RESPONSE_BYTES`]), a parsed status line (no
+//!   "assume 200"), and chunked bodies decoded. Its test hook is
+//!   [`test_http`], never Ollama's.
 //!
 //! The answer is another process's text: nothing here interprets it beyond
 //! the status code and the framing.
@@ -48,6 +49,14 @@ pub const LISTENER_REFUSED: &str = "local_runtime_listener_refused";
 /// broken framing, not UTF-8.
 pub const BAD_RESPONSE: &str = "local_runtime_bad_response";
 
+/// A runtime on a connected machine has no forward open (or this system cannot
+/// forward): nothing was dialled, and nothing ever falls back to an address.
+pub const TUNNEL_DOWN: &str = "local_runtime_tunnel_down";
+
+/// A runtime on a connected machine answered its listing with 401: it wants a
+/// key, or another one.
+pub const NEEDS_KEY: &str = "local_runtime_needs_key";
+
 /// Open a connection to a resolved `host:port` within `timeout`. Every failure,
 /// resolution included, is [`NOT_RUNNING`].
 pub fn connect(addr: &str, timeout: Duration) -> Result<TcpStream, String> {
@@ -58,29 +67,87 @@ pub fn connect(addr: &str, timeout: Duration) -> Result<TcpStream, String> {
         .ok_or_else(|| NOT_RUNNING.to_string())
 }
 
-/// Write one HTTP/1.0 request. Bodies are always JSON.
-fn write_request(stream: &mut TcpStream, addr: &str, method: &str, path: &str, json_body: Option<&str>) -> Result<(), String> {
+/// Why [`connect_judged`] handed back no stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unreached {
+    /// Nothing answered on any address the name resolves to.
+    NotRunning,
+    /// Something answered, but the server end of every connection made was
+    /// refused (the first refusal met). Nothing was written to it.
+    Refused(crate::services::loopback_owner::Refusal),
+}
+
+/// [`connect`], with the server end of each connection judged before it is
+/// handed back (`loopback_owner::check_connected`, gap 162): `named_uid` is
+/// the uid the user named as running the server, `trusted_pids` the processes
+/// this app started itself. The socket the connect reached is what is judged,
+/// never the listener table, so a squatter that accepts and then closes its
+/// listener is refused, and a refused address (a squatter on `[::1]` beside a
+/// server on `127.0.0.1`, for a saved `localhost`) is dropped unwritten and the
+/// name's next address is tried. Off Linux only the app's own port forwards
+/// are refused.
+pub fn connect_judged(addr: &str, timeout: Duration, named_uid: Option<u32>, trusted_pids: &[u32]) -> Result<TcpStream, Unreached> {
+    use std::net::ToSocketAddrs;
+    let Ok(candidates) = addr.to_socket_addrs() else { return Err(Unreached::NotRunning) };
+    connect_judged_to(candidates, timeout, &crate::services::loopback_owner::Policy::current(named_uid), trusted_pids)
+}
+
+/// [`connect_judged`] over already-resolved `candidates`, in their order.
+pub(crate) fn connect_judged_to(
+    candidates: impl IntoIterator<Item = std::net::SocketAddr>,
+    timeout: Duration,
+    policy: &crate::services::loopback_owner::Policy,
+    trusted_pids: &[u32],
+) -> Result<TcpStream, Unreached> {
+    use crate::services::loopback_owner::check_connected;
+    let mut refused = None;
+    for sa in candidates {
+        let Ok(stream) = TcpStream::connect_timeout(&sa, timeout) else { continue };
+        match check_connected(&stream, policy, trusted_pids, timeout) {
+            Ok(()) => return Ok(stream),
+            Err(refusal) => {
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+                refused.get_or_insert(refusal);
+            }
+        }
+    }
+    Err(refused.map_or(Unreached::NotRunning, Unreached::Refused))
+}
+
+/// [`connect_judged`] for a runtime `target`, its failure worded as
+/// [`NOT_RUNNING`] or a [`LISTENER_REFUSED`] sentence.
+fn connect_target(target: &Target) -> Result<TcpStream, String> {
+    connect_judged(&target.addr, CONNECT_TIMEOUT, target.listener_uid, &target.trusted_pids).map_err(|why| match why {
+        Unreached::NotRunning => NOT_RUNNING.to_string(),
+        Unreached::Refused(refusal) => refused_text(target, refusal),
+    })
+}
+
+/// Write one HTTP/1.0 request. Bodies are always JSON. A connection to a
+/// runtime on a connected machine adds its key as `Authorization: Bearer`, and
+/// so does one to a runtime this run started (its per-start key, gap 163)
+/// ([`Wire::auth_header`]); no other connection ever carries one.
+fn write_request(stream: &mut impl Wire, addr: &str, method: &str, path: &str, json_body: Option<&str>) -> Result<(), String> {
+    let auth = stream.auth_header();
     let req = match json_body {
         Some(body) => format!(
-            "{method} {path} HTTP/1.0\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            "{method} {path} HTTP/1.0\r\nHost: {addr}\r\n{auth}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         ),
-        None => format!("{method} {path} HTTP/1.0\r\nHost: {addr}\r\n\r\n"),
+        None => format!("{method} {path} HTTP/1.0\r\nHost: {addr}\r\n{auth}\r\n"),
     };
     stream.write_all(req.as_bytes()).map_err(|e| format!("write: {e}"))
 }
 
-/// Ollama's exchange: write the request, read the whole answer as text. No
-/// cap and no parsing — `ollama_client` does its own.
-pub(crate) fn send_raw(stream: &mut TcpStream, addr: &str, method: &str, path: &str, json_body: Option<&str>) -> Result<String, String> {
-    write_request(stream, addr, method, path, json_body)?;
-    let mut raw = String::new();
-    stream.read_to_string(&mut raw).map_err(|e| format!("read: {e}"))?;
-    Ok(raw)
+/// Ollama's exchange: write the request, read the whole answer as text, at
+/// most `cap` bytes of it. No parsing — `ollama_client` does its own.
+pub(crate) fn send_raw(stream: &mut TcpStream, addr: &str, method: &str, path: &str, json_body: Option<&str>, cap: usize) -> Result<String, String> {
+    let raw = send_bounded(stream, addr, method, path, json_body, cap)?;
+    String::from_utf8(raw).map_err(|_| "read: stream did not contain valid UTF-8".to_string())
 }
 
 /// Write the request and read at most `cap` bytes of answer.
-fn send_bounded(stream: &mut TcpStream, addr: &str, method: &str, path: &str, json_body: Option<&str>, cap: usize) -> Result<Vec<u8>, String> {
+fn send_bounded(stream: &mut (impl Wire + Read), addr: &str, method: &str, path: &str, json_body: Option<&str>, cap: usize) -> Result<Vec<u8>, String> {
     write_request(stream, addr, method, path, json_body)?;
     let mut raw = Vec::new();
     stream.take(cap as u64 + 1).read_to_end(&mut raw).map_err(|e| format!("read: {e}"))?;
@@ -92,12 +159,28 @@ fn send_bounded(stream: &mut TcpStream, addr: &str, method: &str, path: &str, js
 
 /// Who a request goes to: the dialled `host:port`, the uid the user named as
 /// running the server (`listener_uid`), and the processes this app started
-/// itself, whose listener passes the owner gate's namespace test.
+/// itself, whose listener passes the owner gate's namespace test. `runtime_key`:
+/// the key of a runtime this run started, sent on every request (gap 163).
+///
+/// `tunnel` is `Some` only for a runtime on a connected machine: its bytes go
+/// to the forward's socket, never to `addr` (which is then only the `Host:`
+/// line, the machine's own loopback address), and carry its key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
     pub addr: String,
     pub listener_uid: Option<u32>,
     pub trusted_pids: Vec<u32>,
+    pub runtime_key: Option<super::process::RuntimeKey>,
+    pub tunnel: Option<Tunnel>,
+}
+
+/// Where a runtime on a connected machine is reached: the forward's local
+/// socket while one is open (`None`: every request answers [`TUNNEL_DOWN`]
+/// before anything is dialled), and the runtime whose key is sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tunnel {
+    pub runtime_id: String,
+    pub socket: Option<std::path::PathBuf>,
 }
 
 /// One answer: its status code and its body (chunked framing removed).
@@ -113,16 +196,15 @@ impl Response {
     }
 }
 
-/// One request to a runtime: bounded connect, the owner gate before a byte is
-/// sent, `read_timeout` per read, at most [`MAX_RESPONSE_BYTES`] of answer.
+/// One request to a runtime: bounded connect, the server end of the
+/// connection judged by its owner before a byte is sent ([`connect_judged`]), `read_timeout` per read, at most [`MAX_RESPONSE_BYTES`] of answer.
 /// Any status is an `Ok` — the caller judges it.
 pub fn request(target: &Target, method: &str, path: &str, json_body: Option<&str>, read_timeout: Duration) -> Result<Response, String> {
     #[cfg(test)]
     if let Some(answer) = test_http::answer(&target.addr, method, path, json_body) {
         return answer;
     }
-    let mut stream = connect(&target.addr, CONNECT_TIMEOUT)?;
-    owner_gate(target)?;
+    let mut stream = dial(target)?;
     stream.set_read_timeout(Some(read_timeout)).map_err(|e| format!("set timeout: {e}"))?;
     let raw = send_bounded(&mut stream, &target.addr, method, path, json_body, MAX_RESPONSE_BYTES)?;
     parse_response(&raw)
@@ -136,7 +218,7 @@ pub(super) const IDLE: &str = "local_runtime_idle";
 const MAX_LINE_BYTES: usize = 64 * 1024;
 
 /// A `GET` answer read line by line while it is still arriving (a server-sent
-/// event stream): the same connect, owner gate and plaintext transport as
+/// event stream): the same judged connect and plaintext transport as
 /// [`request`], but nothing is held back for the end of the answer. A line is
 /// at most [`MAX_LINE_BYTES`]; a wait of more than the idle time is [`IDLE`].
 pub struct Lines {
@@ -181,8 +263,7 @@ pub fn open_lines_with(target: &Target, method: &str, path: &str, json_body: Opt
         return Ok(Lines { reader: Box::new(std::io::Cursor::new(response.body.into_bytes())) });
     }
     use std::io::BufRead;
-    let mut stream = connect(&target.addr, CONNECT_TIMEOUT)?;
-    owner_gate(target)?;
+    let mut stream = dial(target)?;
     stream.set_read_timeout(Some(idle)).map_err(|e| format!("set timeout: {e}"))?;
     write_request(&mut stream, &target.addr, method, path, json_body)?;
     let mut reader = std::io::BufReader::new(stream);
@@ -280,10 +361,21 @@ impl<R: std::io::BufRead> std::io::Read for Chunked<R> {
     }
 }
 
-/// The owner gate for `target`, its refusal worded for any runtime.
+/// The listener owner gate for `target` (the listener table, not a
+/// connection: an "is it local?" question), its refusal worded for any runtime.
+/// A tunnel target has none here: the forward's socket is handed out only while
+/// its forward is alive, after the owner check on the machine (`tunnel.rs`).
 pub fn owner_gate(target: &Target) -> Result<(), String> {
+    if target.tunnel.is_some() {
+        return Ok(());
+    }
     crate::services::ollama_client::owner_gate_for(&target.addr, target.listener_uid, &target.trusted_pids)
-        .map_err(|refusal| format!("{LISTENER_REFUSED}: {}", refusal.describe(&target.addr)))
+        .map_err(|refusal| refused_text(target, refusal))
+}
+
+/// A refusal of `target`'s server, worded for any runtime.
+fn refused_text(target: &Target, refusal: crate::services::loopback_owner::Refusal) -> String {
+    format!("{LISTENER_REFUSED}: {}", refusal.describe(&target.addr))
 }
 
 /// Split a raw answer into status and body. The status line must be there
@@ -329,6 +421,125 @@ fn dechunk(mut rest: &[u8]) -> Option<Vec<u8>> {
         out.extend_from_slice(&rest[..size]);
         rest = &rest[size + 2..];
     }
+}
+
+// ── The dial: TCP, or a connected machine's forward ─────────────────────────
+
+/// A stream a request is written to: what it may add to the request head.
+pub(crate) trait Wire: Write {
+    /// An `Authorization: Bearer …\r\n` line, or nothing. Only a
+    /// [`Conn`] to a runtime on a connected machine has one.
+    fn auth_header(&self) -> String {
+        String::new()
+    }
+}
+
+impl Wire for TcpStream {}
+
+/// One open connection of [`request`] or [`open_lines`]: TCP, or (Unix only)
+/// the local socket of a connected machine's forward, which carries the key.
+pub struct Conn {
+    io: Io,
+    /// The runtime whose key goes into the request head; set only by
+    /// [`dial`] for a [`Tunnel`] target. The key itself is read per request
+    /// and never held here.
+    key_of: Option<String>,
+    /// The per-start key of a runtime this run started (gap 163), held in
+    /// memory beside its process entry; set only by [`dial`] for a TCP target
+    /// whose [`Target::runtime_key`] is `Some`.
+    started_key: Option<super::process::RuntimeKey>,
+}
+
+enum Io {
+    Tcp(TcpStream),
+    #[cfg(unix)]
+    Unix(std::os::unix::net::UnixStream),
+}
+
+impl Conn {
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
+        match &self.io {
+            Io::Tcp(s) => s.set_read_timeout(timeout),
+            #[cfg(unix)]
+            Io::Unix(s) => s.set_read_timeout(timeout),
+        }
+    }
+}
+
+impl Read for Conn {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match &mut self.io {
+            Io::Tcp(s) => s.read(buf),
+            #[cfg(unix)]
+            Io::Unix(s) => s.read(buf),
+        }
+    }
+}
+
+impl Write for Conn {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match &mut self.io {
+            Io::Tcp(s) => s.write(buf),
+            #[cfg(unix)]
+            Io::Unix(s) => s.write(buf),
+        }
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        match &mut self.io {
+            Io::Tcp(s) => s.flush(),
+            #[cfg(unix)]
+            Io::Unix(s) => s.flush(),
+        }
+    }
+}
+
+impl Wire for Conn {
+    /// A started runtime's key (gap 163), or a connected machine's runtime's
+    /// key from the keychain, read now (a blocking, bounded read: callers are
+    /// `*_blocking` bodies, never async workers). No key saved: no line, and
+    /// the server's 401 says [`NEEDS_KEY`].
+    fn auth_header(&self) -> String {
+        if let Some(key) = &self.started_key {
+            return format!("Authorization: Bearer {}\r\n", key.as_str());
+        }
+        self.key_of
+            .as_deref()
+            .and_then(super::runtime_key::get)
+            .map(|key| format!("Authorization: Bearer {key}\r\n"))
+            .unwrap_or_default()
+    }
+}
+
+/// Open the connection for `target`: TCP to `addr` within [`CONNECT_TIMEOUT`],
+/// its server end judged ([`connect_target`]: [`NOT_RUNNING`] or a
+/// [`LISTENER_REFUSED`] sentence), or for a [`Tunnel`] its forward's socket.
+/// A tunnel with no socket, a socket that does not accept, and any tunnel on a
+/// system without Unix sockets are [`TUNNEL_DOWN`]: nothing is dialled then,
+/// and there is no fallback to `addr`.
+pub fn dial(target: &Target) -> Result<Conn, String> {
+    let Some(tunnel) = &target.tunnel else {
+        return Ok(Conn { io: Io::Tcp(connect_target(target)?), key_of: None, started_key: target.runtime_key.clone() });
+    };
+    let Some(socket) = tunnel.socket.as_deref() else {
+        return Err(format!("{TUNNEL_DOWN}: no forward to the machine is open"));
+    };
+    #[cfg(unix)]
+    {
+        let stream = std::os::unix::net::UnixStream::connect(socket).map_err(|_| format!("{TUNNEL_DOWN}: the forward does not accept"))?;
+        Ok(Conn { io: Io::Unix(stream), key_of: Some(tunnel.runtime_id.clone()), started_key: None })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = socket;
+        Err(format!("{TUNNEL_DOWN}: this system cannot forward to a machine"))
+    }
+}
+
+/// One `GET`-style exchange over a connection a test dialled itself (no owner
+/// gate): the raw answer.
+#[cfg(test)]
+pub(crate) fn send_for_test(conn: &mut Conn, addr: &str, method: &str, path: &str) -> Result<Vec<u8>, String> {
+    send_bounded(conn, addr, method, path, None, MAX_RESPONSE_BYTES)
 }
 
 /// A stand-in for [`request`] inside a test: while a handler is set on the
@@ -450,7 +661,7 @@ mod tests {
     #[test]
     fn a_real_event_stream_is_read_line_by_line() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let target = Target { addr: listener.local_addr().unwrap().to_string(), listener_uid: None, trusted_pids: Vec::new() };
+        let target = Target { addr: listener.local_addr().unwrap().to_string(), listener_uid: None, trusted_pids: Vec::new(), runtime_key: None, tunnel: None };
         let serve = |answer: &'static [u8], hold: bool| {
             let listener = listener.try_clone().unwrap();
             std::thread::spawn(move || {
@@ -489,6 +700,57 @@ mod tests {
         let mut lines = open_lines(&target, "/x", Duration::from_secs(1)).unwrap();
         assert!(lines.next_line().unwrap_err().starts_with(BAD_RESPONSE), "a line is bounded");
         server.join().unwrap();
+    }
+
+    /// A runtime this run started gets its key on every request, plain and
+    /// streamed (gap 163); one without a key gets no `Authorization` at all.
+    #[test]
+    fn a_started_runtimes_key_rides_every_request_as_a_bearer_token() {
+        use std::io::BufRead;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let serve = || {
+            let listener = listener.try_clone().unwrap();
+            std::thread::spawn(move || {
+                let (mut sock, _) = listener.accept().unwrap();
+                let mut reader = std::io::BufReader::new(sock.try_clone().unwrap());
+                let mut head = Vec::new();
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line == "\r\n" || line.is_empty() {
+                        break;
+                    }
+                    head.push(line.trim_end().to_string());
+                }
+                let _ = sock.write_all(b"HTTP/1.0 200 OK\r\n\r\n{}\n");
+                head
+            })
+        };
+        let keyed = Target {
+            addr: addr.clone(),
+            listener_uid: None,
+            trusted_pids: Vec::new(),
+            runtime_key: Some(super::super::process::RuntimeKey::of("0123abcd")),
+            tunnel: None,
+        };
+        let server = serve();
+        assert_eq!(request(&keyed, "GET", "/v1/models", None, Duration::from_secs(5)).unwrap().status, 200);
+        let head = server.join().unwrap();
+        assert_eq!(head.iter().filter(|h| h.starts_with("Authorization:")).collect::<Vec<_>>(), ["Authorization: Bearer 0123abcd"], "{head:?}");
+
+        let server = serve();
+        let mut lines = open_lines_with(&keyed, "POST", "/v1/chat/completions", Some("{}"), Duration::from_secs(5)).unwrap();
+        assert_eq!(lines.next_line().unwrap().as_deref(), Some("{}"));
+        let head = server.join().unwrap();
+        assert!(head.contains(&"Authorization: Bearer 0123abcd".to_string()), "{head:?}");
+        assert!(head.contains(&"Content-Length: 2".to_string()), "the body framing is intact: {head:?}");
+
+        let server = serve();
+        request(&Target { runtime_key: None, ..keyed }, "GET", "/v1/models", None, Duration::from_secs(5)).unwrap();
+        let head = server.join().unwrap();
+        assert!(head.iter().all(|h| !h.to_ascii_lowercase().starts_with("authorization")), "{head:?}");
+        assert!(!format!("{:?}", super::super::process::RuntimeKey::of("0123abcd")).contains("0123abcd"), "Debug never shows a key");
     }
 
     #[test]

@@ -337,6 +337,16 @@ fn chat_body(model: &str, nonce: &str, usage: bool) -> String {
     body.to_string()
 }
 
+/// The queue a runtime's test waits in. A runtime on a connected machine is
+/// an endpoint of its own: its address names that machine's loopback port,
+/// which on this computer may be another server's.
+fn queue_endpoint(target: &crate::services::local_runtime::http_local::Target) -> String {
+    match &target.tunnel {
+        Some(tunnel) => format!("runtime:{}", tunnel.runtime_id),
+        None => target.addr.clone(),
+    }
+}
+
 /// Test `model` on the saved runtime `id`. Blocking.
 pub fn test_runtime(id: &str, model: &str) -> Result<SpeedSample, String> {
     use crate::services::local_runtime::{self as rt, http_local, Answer};
@@ -354,7 +364,7 @@ pub fn test_runtime(id: &str, model: &str) -> Result<SpeedSample, String> {
     let target = saved.target();
     let path = format!("{}/v1/chat/completions", saved.base.prefix);
     let nonce = nonce();
-    let _turn = queue::wait_blocking(&queue::Ticket::new(&target.addr, model, queue::Class::Asked).alone(), None)?;
+    let _turn = queue::wait_blocking(&queue::Ticket::new(&queue_endpoint(&target), model, queue::Class::Asked).alone(), None)?;
     let started = Instant::now();
     let mut lines = match http_local::open_lines_with(&target, "POST", &path, Some(&chat_body(model, &nonce, true)), STREAM_IDLE) {
         // A strict server may refuse `stream_options`: once more without.
@@ -504,5 +514,14 @@ mod tests {
         assert_eq!(Running::claim().err(), Some(BUSY.to_string()));
         drop(one);
         assert!(Running::claim().is_ok());
+    }
+
+    #[test]
+    fn a_runtime_on_a_connected_machine_queues_apart_from_this_computers_port() {
+        use crate::services::local_runtime::http_local::{Target, Tunnel};
+        let here = Target { addr: "127.0.0.1:8000".to_string(), listener_uid: None, trusted_pids: Vec::new(), runtime_key: None, tunnel: None };
+        let there = Target { tunnel: Some(Tunnel { runtime_id: "rt-abc".to_string(), socket: None }), ..here.clone() };
+        assert_eq!(queue_endpoint(&here), "127.0.0.1:8000");
+        assert_eq!(queue_endpoint(&there), "runtime:rt-abc");
     }
 }

@@ -1,22 +1,24 @@
 /**
  * The phone's offline files (`docs/mobile_offline_files_plan.md`): what the
- * viewer kept, sealed under the PIN, opened with the desktop or server down
- * (the failure splash) or from This device.
+ * viewer kept, sealed under the PIN and the lock's passkey together, opened
+ * with the desktop or server down (the failure splash) or from This device.
  *
- * The PIN is asked every time, fingerprint or not: it is the only secret the
- * files are sealed under. It goes through the lock's own check first
- * (`unlockLocal`, with its lockout), then opens the key pair; the opened key
+ * Both are asked every time: Open raises the passkey (fingerprint or screen
+ * lock) for its PRF secret, then the PIN goes through the lock's own check
+ * (`unlockLocal`, with its lockout), then the key pair opens
+ * (`openOfflineFiles`); the first opening makes the key pair. The opened key
  * lives in this screen's memory only and is dropped when the screen closes or
- * the page is hidden.
+ * the page is hidden. A browser whose passkey yields no PRF keeps nothing,
+ * and the screen says so instead of asking.
  */
 import { useEffect, useMemo, useState } from "react";
 import { useT } from "../../../src/lib/i18n";
 import { formatBytes } from "../../../src/lib/formatBytes";
 import { isUntested } from "../../../src/lib/untested";
 import { CloseIcon } from "../glyphs";
-import { unlockLocal, validPin } from "../localLock";
+import { offlinePrfSupport, offlineTarget, openOfflineFiles, PrfUnavailable, validPin, type OfflinePrfSupport, type OfflineTarget } from "../localLock";
 import { offlineStore, type OfflineItem, type OfflineSession } from "../offline/store";
-import { WrongPin } from "../offline/seal";
+import { WrongSecret } from "../offline/seal";
 import { OutboxViewer } from "../components/OutboxViewer";
 import { ConfirmSheet, type Confirm } from "../components/ConfirmSheet";
 import { useBackLayer } from "../backStack";
@@ -33,7 +35,15 @@ export function OfflineFiles({ onClose }: { onClose: () => void }) {
   const [open, setOpen] = useState<Open | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
+  /** The passkey and salt Open asks with; `null` once this browser is known
+   * to keep nothing, `undefined` while it is being read. */
+  const [target, setTarget] = useState<OfflineTarget | null | undefined>(undefined);
   useBackLayer(onClose, open === null);
+  useEffect(() => {
+    let live = true;
+    void offlineTarget().then((next) => { if (live) setTarget(next); }, () => { if (live) setTarget(null); });
+    return () => { live = false; };
+  }, [session]);
 
   // A hidden page forgets the opened key: back to the PIN on return.
   useEffect(() => {
@@ -49,19 +59,18 @@ export function OfflineFiles({ onClose }: { onClose: () => void }) {
   }, []);
 
   const unlock = async () => {
-    if (busy || !validPin(pin)) return;
+    if (busy || !validPin(pin) || !target) return;
     setBusy(true);
     setError("");
     try {
-      await unlockLocal(pin);
-      // A phone that never typed its PIN since offline files came turns
-      // them on here.
-      await offlineStore().ensureKey(pin);
-      const opened = await offlineStore().open(pin);
+      // The passkey is asked first thing in the tap; the first opening makes
+      // the key pair, which turns keeping on.
+      const opened = await openOfflineFiles(pin, target);
       setItems(await opened.list());
       setSession(opened);
     } catch (reason) {
-      setError(reason instanceof WrongPin ? t("mobile.offline.otherPin") : reason instanceof Error ? reason.message : String(reason));
+      if (reason instanceof PrfUnavailable) setTarget(null);
+      else setError(reason instanceof WrongSecret ? t("mobile.offline.otherPin") : reason instanceof Error ? reason.message : String(reason));
     } finally {
       setPin("");
       setBusy(false);
@@ -102,17 +111,20 @@ export function OfflineFiles({ onClose }: { onClose: () => void }) {
   return <section className="offline-files" role="dialog" aria-modal="true" aria-label={t("mobile.offline.title")}>
     <header className="offline-files-head">
       <button className="sheet-close" onClick={onClose} aria-label={t("common.close")}><CloseIcon size="1em" /></button>
-      <h2>{t("mobile.offline.title")}{(isUntested("mobile.offline.splash") || isUntested("mobile.offline.keep") || isUntested("mobile.offline.pdf") || isUntested("mobile.offline.marks")) && <small className="untested"> {t("mobile.newTab.untested")}</small>}</h2>
+      <h2>{t("mobile.offline.title")}{(isUntested("mobile.offline.splash") || isUntested("mobile.offline.keep") || isUntested("mobile.offline.pdf") || isUntested("mobile.offline.marks") || isUntested("mobile.offline.prf")) && <small className="untested"> {t("mobile.newTab.untested")}</small>}</h2>
       {session && items && items.length > 0
         ? <button className="outbox-action" onClick={() => setConfirm({ title: t("mobile.offline.deleteAllConfirm"), label: t("mobile.offline.deleteAll"), run: async () => { await session.removeAll().catch(() => {}); setItems([]); } })}>{t("mobile.offline.deleteAll")}</button>
         : <span className="sheet-close" aria-hidden="true" />}
     </header>
-    {!session ? <form className="offline-files-pin" onSubmit={(event) => { event.preventDefault(); void unlock(); }}>
+    {!session && target === null ? <div className="offline-files-pin">
+      <p role="status">{t("mobile.offline.unavailable")}</p>
+      <p className="local-unlock-note">{t("mobile.offline.note")}</p>
+    </div> : !session ? <form className="offline-files-pin" onSubmit={(event) => { event.preventDefault(); void unlock(); }}>
       <p>{t("mobile.offline.pinHint")}</p>
       <label>{t("mobile.offline.pin")}<input className="code" type="password" inputMode="numeric" autoComplete="current-password" autoFocus maxLength={12} value={pin}
         onChange={(event) => setPin(event.target.value.replace(/\D/g, ""))} /></label>
       {error && <p className="error" role="alert">{error}</p>}
-      <button className="primary" type="submit" disabled={busy || !validPin(pin)}>{busy ? t("mobile.offline.checking") : t("mobile.offline.unlock")}</button>
+      <button className="primary" type="submit" disabled={busy || !validPin(pin) || !target}>{busy ? t("mobile.offline.checking") : t("mobile.offline.unlock")}</button>
       <p className="local-unlock-note">{t("mobile.offline.note")}</p>
     </form> : <div className="offline-files-list">
       {error && <p className="error" role="alert">{error}</p>}
@@ -134,19 +146,21 @@ export function OfflineFiles({ onClose }: { onClose: () => void }) {
   </section>;
 }
 
-/** This device's row: how much is kept, or that a PIN turns it on. */
+/** This device's row: how much is kept, that the PIN and passkey turn it
+ * on, or that this browser keeps nothing. */
 export function OfflineFilesRow({ open, expanded }: { open: () => void; expanded: boolean }) {
   const t = useT();
-  const [usage, setUsage] = useState<{ ready: boolean; count: number; bytes: number } | null>(null);
+  const [usage, setUsage] = useState<{ ready: boolean; count: number; bytes: number; support: OfflinePrfSupport } | null>(null);
   useEffect(() => {
     let live = true;
-    void Promise.all([offlineStore().ready(), offlineStore().usage()])
-      .then(([ready, { count, bytes }]) => { if (live) setUsage({ ready, count, bytes }); }, () => {});
+    void Promise.all([offlineStore().ready(), offlineStore().usage(), offlinePrfSupport().catch((): OfflinePrfSupport => "unknown")])
+      .then(([ready, { count, bytes }, support]) => { if (live) setUsage({ ready, count, bytes, support }); }, () => {});
     return () => { live = false; };
   }, [expanded]);
   return <li><button aria-haspopup="dialog" aria-expanded={expanded} onClick={open}>
-    <span><strong>{t("mobile.offline.title")}{isUntested("mobile.offline.device") && <span className="untested">{t("mobile.newTab.untested")}</span>}</strong>
-      <small>{usage === null ? "" : usage.ready ? t("mobile.offline.rowOn", { count: usage.count, size: formatBytes(usage.bytes) }) : t("mobile.offline.rowOff")}</small></span>
+    <span><strong>{t("mobile.offline.title")}{(isUntested("mobile.offline.device") || isUntested("mobile.offline.prf")) && <span className="untested">{t("mobile.newTab.untested")}</span>}</strong>
+      <small>{usage === null ? "" : usage.ready ? t("mobile.offline.rowOn", { count: usage.count, size: formatBytes(usage.bytes) })
+        : usage.support === "no" ? t("mobile.offline.rowUnavailable") : t("mobile.offline.rowOff")}</small></span>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
   </button></li>;
 }

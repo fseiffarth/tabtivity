@@ -788,6 +788,70 @@ fn a_login_directory_is_reconciled_file_by_file() {
     assert!(!store.exists());
 }
 
+/// Mistral Vibe 3.2.2+ signs in through OIDC: `oidc_tokens.json` (0600) and
+/// `auth_mechanism.json` under `$VIBE_HOME` (`~/.vibe` in a scope's home). Both
+/// are shared like any CLI's login files, and `.vibe/.env` (loaded as
+/// environment, retired in gap 16) is not: an agent's planted one never reaches
+/// another scope. The mechanism file alone is no login (an API key writes it
+/// too), a refresh in one home reaches the others, and a sign-out takes both
+/// files from the store and every home.
+#[test]
+fn vibes_oidc_login_is_shared_and_signed_out_with_its_mechanism_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path();
+    let (tokens, mechanism) = (".vibe/oidc_tokens.json", ".vibe/auth_mechanism.json");
+    let a = crate::services::agent_home::scope_home_in(state, "a");
+    let b = crate::services::agent_home::scope_home_in(state, "b");
+    std::fs::create_dir_all(a.join(".vibe")).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    let vibe = |s: &Path| status_in(s, tmp.path()).into_iter().find(|r| r.id == "vibe").unwrap();
+
+    // An API-key sign-in writes the mechanism file and nothing else: not a login.
+    std::fs::write(a.join(mechanism), r#"{"version":1,"mechanism":"api_key"}"#).unwrap();
+    reconcile_all_in(state);
+    assert!(!vibe(state).signed_in, "the mechanism file alone is no login");
+
+    std::fs::write(a.join(mechanism), r#"{"version":1,"mechanism":"oidc","source":"explicit"}"#).unwrap();
+    std::fs::write(a.join(tokens), r#"{"version":1,"subject":"u1","access_token":"t1"}"#).unwrap();
+    // A planted dotenv file is not shared.
+    std::fs::write(a.join(".vibe/.env"), "GIT_CONFIG_COUNT=1").unwrap();
+    reconcile_all_in(state);
+    for rel in [tokens, mechanism] {
+        assert_eq!(std::fs::read(b.join(rel)).unwrap(), std::fs::read(a.join(rel)).unwrap(), "{rel} placed in the other scope");
+        assert!(store_of(state, "vibe", rel).is_file());
+    }
+    assert!(!b.join(".vibe/.env").exists());
+    assert!(vibe(state).signed_in);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(store_of(state, "vibe", tokens)).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode & 0o077, 0, "the store's copy is private");
+    }
+
+    // A refresh in b (Vibe rewrites the file) reaches a.
+    write_in_place(&b.join(tokens), r#"{"version":1,"subject":"u1","access_token":"t2"}"#);
+    reconcile_all_in(state);
+    assert!(std::fs::read_to_string(a.join(tokens)).unwrap().contains("t2"));
+
+    // The startup retirement of `.vibe/.env` leaves this store alone, and where an
+    // older build had shared that file it drops only that file's copy.
+    retire_shared_paths_in(state);
+    assert!(store_of(state, "vibe", tokens).is_file() && store_of(state, "vibe", mechanism).is_file());
+    std::fs::write(store_of(state, "vibe", ".vibe/.env"), "OLD=1").unwrap();
+    retire_shared_paths_in(state);
+    assert!(!store_of(state, "vibe", ".vibe/.env").exists());
+    assert!(store_of(state, "vibe", tokens).is_file() && store_of(state, "vibe", mechanism).is_file());
+    assert!(vibe(state).signed_in);
+
+    sign_out_in(state, "vibe").unwrap();
+    for home in [&a, &b] {
+        assert!(!home.join(tokens).exists() && !home.join(mechanism).exists(), "{}", home.display());
+    }
+    assert!(!store_dir_in(state, "vibe").exists());
+    assert!(!vibe(state).signed_in);
+}
+
 /// Gap 16: a login folder shares only the names its CLI writes a login
 /// under. A temporary caught mid-write, a dotenv file an agent planted,
 /// CodeBuddy's logout backup and its `.logged-out` marker are neither

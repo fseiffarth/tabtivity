@@ -30,6 +30,18 @@ No Node.js needed; Claude uses its own native installer.
    none opens, copy the printed link into your browser.
 3. The login is stored by Claude itself and used by every Claude tab.
    To switch accounts later type `/login` in a Claude tab.
+4. Optional fallback: Settings → Agents → the Claude card's **Claude
+   long-lived token** (also under Accounts & keys). **Generate token** opens
+   a tab that runs `claude setup-token`; the
+   token (it lasts a year) is saved in the system keyring as soon as it shows
+   up, or paste one (`sk-ant-oat…`) and **Save**. New Claude tabs use it only
+   while there is no shared Claude login, so a tab still starts after the login
+   expired or was removed. Tabs on the token have no Remote Control and no
+   Claude in Chrome. **Also use on remote hosts** sends the token to a remote
+   host's Claude tabs too, over ssh's encrypted environment channel; a host
+   with a login of its own keeps it. **Remove** deletes the token. When a
+   login has expired, the Chat offers **Sign in** under the last answer, and
+   **Continue on saved token** (restarts the tab on the token) when one is saved.
 
 ## First use
 
@@ -61,6 +73,18 @@ installed version differs from the one Tabtivity was verified against. Nothing i
 blocked; it is the first thing to check if a tab misreads a prompt. Manage CLIs
 also has **Check for update** on the Claude card and **Check all for updates** /
 **Update all** for every installed CLI (see `agent-clis`).
+
+## Check the connection and count tokens
+
+The Claude card in Settings → Agents has an **API connection** fold with
+**Check API connection**: it runs `claude doctor`'s connectivity check and
+reports the HTTP status and time, or that the API cannot be reached (it needs
+a recent enough Claude, and says so when yours is too old). Under Settings →
+Experimental, **Claude token counts from trace spans** makes new local Claude
+tabs send each request's token counts to Tabtivity over this computer's
+loopback, so the usage recap shows them as a separate row beside the
+transcript counts. Only the counts, the model and the session are kept, never
+prompts or answers.
 
 ## Troubleshooting
 

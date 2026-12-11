@@ -70,6 +70,10 @@ pub fn targets() -> Vec<&'static str> {
     targets.push(crate::services::claude_token::TOKEN_ENV);
     // The bearer header of Claude's trace exporter (`claude_otel`, experimental).
     targets.push(crate::services::claude_otel::HEADERS_VAR);
+    // The relay token of a tab on a runtime on a connected machine (Codex,
+    // OpenCode, vibe; `api_proxy` runtime route). Claude Code's rides
+    // `ANTHROPIC_AUTH_TOKEN`, already listed.
+    targets.push(crate::services::api_proxy::RUNTIME_TOKEN_ENV);
     targets
 }
 

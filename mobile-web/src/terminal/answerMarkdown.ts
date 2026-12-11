@@ -1,5 +1,6 @@
 import { findPathCandidates } from "../../../src/lib/terminal/pathCandidates";
 import { renderMarkdown } from "../../../src/lib/viewers/markdown";
+import { replaceDelimited, type Delimiters } from "../../../src/lib/viewers/forwardScan";
 import { parseAppLink } from "../../../src/lib/navigation/appLinks";
 
 /**
@@ -68,11 +69,20 @@ export function dollarMath(text: string): string {
     }
     if (fence !== null) return line;
     if (/^\s*\\[[\]]\s*$/.test(line)) return line.replace(/\\[[\]]/, () => "$$");
-    return line.split(/(`+[^`]*`+)/).map((part, index) => index % 2 === 1 ? part : part
-      .replace(/\\\[(.+?)\\\]/g, (m, tex: string) => tex.trim() ? `$$${tex.trim()}$$` : m)
-      .replace(/\\\((.+?)\\\)/g, (m, tex: string) => tex.trim() ? `$${tex.trim()}$` : m)).join("");
+    return line.split(/(`+[^`]*`+)/).map((part, index) => {
+      if (index % 2 === 1) return part;
+      const display = replaceDelimited(part, LATEX_DISPLAY, (tex, m) => tex.trim() ? `$$${tex.trim()}$$` : m);
+      return replaceDelimited(display, LATEX_INLINE, (tex, m) => tex.trim() ? `$${tex.trim()}$` : m);
+    }).join("");
   }).join("\n");
 }
+
+/** `\[…\]` and `\(…\)` within a line, read by `replaceDelimited`'s one forward
+ * scan: the lazy `/\\\[(.+?)\\\]/g` it replaces retried from every opener to
+ * the end of a line with no closer (threat model gap 166). */
+const LINE_BREAK = /[\n\r\u2028\u2029]/g;
+const LATEX_DISPLAY: Delimiters = { open: "\\[", close: "\\]", barrier: LINE_BREAK };
+const LATEX_INLINE: Delimiters = { open: "\\(", close: "\\)", barrier: LINE_BREAK };
 
 /**
  * A prompt in the chat — the reader's own, or one an agent wrote for a

@@ -24,7 +24,7 @@ export function DesktopSwitchButton({ floating = false }: { floating?: boolean }
   const shell = useDesktopShell();
   if (!shell.canSwitch) return null;
   const label = t("mobile.shell.switch");
-  return <button className={floating ? "home-head-button shell-switch-floating" : "home-head-button"} aria-haspopup="dialog" aria-label={label} title={label} onClick={shell.openPicker}>
+  return <button className={floating ? "home-head-button shell-switch-floating" : "home-head-button"} aria-haspopup="dialog" aria-label={label} title={label} data-phone-hint="desktops" onClick={shell.openPicker}>
     <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="13" height="9" rx="1.5" /><path d="M8.5 16.5h7M7 13v3.5" /><rect x="10.5" y="9" width="11" height="8" rx="1.5" /><path d="M14 20h4M16 17v3" /></svg>
     {isUntested("mobile.shell.switcher") && <span className="untested">{t("mobile.newTab.untested")}</span>}
   </button>;

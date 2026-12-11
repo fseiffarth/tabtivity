@@ -4,7 +4,8 @@
  * not sent yet by page, then the sent ones grouped by the round that sent them
  * (newest first; "Sent earlier" for those older than the round log). A row
  * says what the mark is and the words it is on; a click shows its page and
- * selects it (a sent mark only shows its page: sent marks are never selected);
+ * selects it (a sent mark is never selected: it is only picked), and the
+ * picked mark is highlighted on its page (`MarkupEdit.spot`);
  * × removes it as one undo step. The agent panel's frame (`.file-viewer-pdf-
  * markup-panel`), opened from the send header's **Marks** button, in the
  * agent panel's place.
@@ -50,6 +51,7 @@ export function PdfMarkupList({ markup }: { markup: PdfMarkup }) {
   const layer = markup.edit.base;
   const rows = useMemo(() => listMarks(layer), [layer]);
   const selection = markup.edit.selection;
+  const spot = markup.edit.spot;
   const { wantText } = markup.edit;
   // The words under the marks are read for the pages that have marks.
   const pages = useMemo(() => [...new Set(rows.map((row) => row.page))], [rows]);
@@ -109,7 +111,9 @@ export function PdfMarkupList({ markup }: { markup: PdfMarkup }) {
             <ul className="file-viewer-pdf-markup-list-rows">
               {section.rows.map((row, i) => {
                 const showPage = i === 0 || section.rows[i - 1].page !== row.page;
-                const on = !row.sent && selection?.n === row.page && selection.indices.includes(row.index);
+                const on = row.sent
+                  ? spot?.sent === true && spot.page === row.page && spot.mark === markOf(row)
+                  : selection?.n === row.page && selection.indices.includes(row.index);
                 const said = detail(row);
                 const kind = t(kindKey(row));
                 return (
@@ -121,7 +125,7 @@ export function PdfMarkupList({ markup }: { markup: PdfMarkup }) {
                         className="file-viewer-pdf-markup-list-jump"
                         aria-pressed={on}
                         title={t("pdfMarkup.listJump")}
-                        onClick={() => (row.sent ? markup.showMark(row.page) : markup.selectMark(row.page, row.index))}
+                        onClick={() => (row.sent ? markup.showMark(row.page, row.index) : markup.selectMark(row.page, row.index))}
                       >
                         <span className="file-viewer-pdf-markup-fav-dot" style={{ width: 10, height: 10, background: INK[row.color] }} aria-hidden="true" />
                         <span className="file-viewer-pdf-markup-list-kind">{kind}</span>

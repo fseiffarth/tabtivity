@@ -20,7 +20,7 @@ function scrolls(el: HTMLElement): boolean {
 /** The active tab's pane on screen: a tab key can sit in several scopes'
  *  panes (the hidden ones are zero-sized), and the root overlay's attach-only
  *  panes carry no scope. */
-function paneFor(scope: string, tabKey: string): HTMLElement | null {
+export function paneFor(scope: string, tabKey: string): HTMLElement | null {
   const panes = Array.from(
     document.querySelectorAll<HTMLElement>(`.center-pane[data-tab-key="${CSS.escape(tabKey)}"]`),
   );

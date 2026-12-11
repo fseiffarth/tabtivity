@@ -764,6 +764,8 @@ pub struct PreparedLaunch {
     privacy_check: Option<crate::services::agent_privacy::SpawnCheck>,
     spawned_tab_id: String,
     generation: SpawnGeneration,
+    /// Released when this launch is dropped uncommitted ([`TunnelClaim`]).
+    tunnel_claim: TunnelClaim,
 }
 
 /// What [`prepare`] learns of a local agent spawn for `agent_features`.
@@ -804,6 +806,44 @@ impl Drop for SpawnGeneration {
             crate::services::agent_turn::on_tab_gone(&self.tab_id);
             crate::services::codex_bind::untrack_now(&self.tab_id);
             crate::services::sandbox::kill_tab_process(&self.tab_id);
+        }
+    }
+}
+
+/// A spawn's claim on the runtime tunnel it opened with its PTY id as owner
+/// (`local_runtime::tunnel::open_for_spawn`). Dropped uncommitted — a failed
+/// `prepare` or a failed spawn after it — it releases the owner
+/// (`port_forward::close_for_tab`, which tells the tunnel too), unless a
+/// process of the same id still runs and owns it ([`agent_fence::has_live_spawn`]).
+///
+/// [`agent_fence::has_live_spawn`]: crate::services::agent_fence::has_live_spawn
+struct TunnelClaim {
+    owner: Option<String>,
+    release: fn(&str),
+}
+
+impl TunnelClaim {
+    /// A claim for `pty_id` when this spawn opened (or tried to open) its
+    /// runtime's tunnel, else an empty one.
+    fn of(opened: bool, pty_id: &str) -> Self {
+        Self { owner: opened.then(|| pty_id.to_string()), release: release_tunnel_owner }
+    }
+
+    fn keep(&mut self) {
+        self.owner = None;
+    }
+}
+
+fn release_tunnel_owner(owner: &str) {
+    if !crate::services::agent_fence::has_live_spawn(owner) {
+        crate::services::port_forward::close_for_tab(owner);
+    }
+}
+
+impl Drop for TunnelClaim {
+    fn drop(&mut self) {
+        if let Some(owner) = self.owner.take() {
+            (self.release)(&owner);
         }
     }
 }
@@ -909,6 +949,7 @@ impl PreparedLaunch {
             claim.keep();
         }
         self.generation.kept = true;
+        self.tunnel_claim.keep();
         let current = crate::services::agent_fence::register_tab(
             &self.spawned_tab_id,
             self.fenced_scope.as_deref(),
@@ -1177,6 +1218,40 @@ pub async fn prepare(
     // the saved record — the vibe home here, OpenCode's provider below in
     // place of the loaded-Ollama-models one. Reads settings and asks the
     // runtime, hence off the async runtime. Absent: nothing changes.
+    // An agent tab on the model server of the machine it runs on
+    // (`PtyOptions::host_runtime`, `local_runtime::host_spawn`): decided here,
+    // before the tunnel, the lanes and every default, from the saved record
+    // and the tab's machine; its line replaces what the renderer sent, and
+    // the renderer's wiring variables are dropped. Its owner check and wiring
+    // follow once the machine's connection is made (the ssh wrap below).
+    // Reads settings and `projects.json`, hence off the async runtime.
+    let host_plan = if opts.host_runtime.is_some() && !assistant {
+        let spawning = opts.clone();
+        let (spawned, plan) = app_core::rt::try_blocking("Model server on the machine", move || {
+            let mut spawning = spawning;
+            crate::services::local_runtime::host_spawn::prepare_spawn(&mut spawning).map(|plan| (spawning, plan))
+        })
+        .await?;
+        opts = spawned;
+        plan
+    } else if opts.host_runtime.is_some() {
+        return Err(format!("{}: a chat never runs on a model server", crate::services::local_runtime::launch::LAUNCH_REFUSED));
+    } else {
+        None
+    };
+
+    // A tab the user started on a runtime on a connected machine opens its
+    // tunnel first, owned by the tab's PTY id (the PTY teardown's
+    // `port_forward::close_for_tab` releases it). Only with `user_started` and
+    // the window's pool: a restored tab, the phone's sidecar and every
+    // backend-built spawn open nothing (plan decision 4).
+    crate::services::local_runtime::tunnel::open_for_spawn(&opts.id, opts.local_runtime.as_deref(), opts.user_started, pool).await;
+    // Every failure from here on (this function's, or the spawn's after it)
+    // releases that owner again; the commit keeps it.
+    let tunnel_claim = TunnelClaim::of(
+        crate::services::local_runtime::tunnel::spawn_opens(opts.user_started, pool.is_some(), opts.local_runtime.as_deref()),
+        &opts.id,
+    );
     let runtime_spawn = if opts.local_runtime.is_some() {
         let spawning = opts.clone();
         let (spawned, plan) = app_core::rt::try_blocking("Local runtime", move || {
@@ -1340,7 +1415,10 @@ pub async fn prepare(
     let agent_local_model = crate::services::root_mcp::is_local_model(&opts);
     let mut mcp_adopted = false;
     let mut mcp_stamped = None;
-    let root_agent = if verdict == Reattach::Create || reviving {
+    // A host-model tab gets no lane at all (`host_spawn`, decision 8).
+    let root_agent = if host_plan.is_some() {
+        false
+    } else if verdict == Reattach::Create || reviving {
         let root_agent = crate::services::root_mcp::grant_lanes(
             &mut opts,
             agent_spawn,
@@ -1381,7 +1459,8 @@ pub async fn prepare(
     // Model defaults cannot affect MCP authority. In particular Vibe's native
     // VIBE_ACTIVE_MODEL is also an older local-model tab's marker, so inject
     // it only after grant_lanes has decided every lane from the original tab.
-    if !assistant && !requested_resume {
+    // Nor a host-model tab: its model is the one it was started on.
+    if !assistant && !requested_resume && host_plan.is_none() {
         crate::services::agent_defaults::apply(&mut opts);
     }
 
@@ -1590,6 +1669,8 @@ pub async fn prepare(
         // Never for a tab on a local runtime: its Claude talks to that
         // runtime only, and Remote Control would put it in the Claude app.
         && opts.local_runtime.is_none()
+        // Nor on a model server of its machine (`host_spawn`): the same.
+        && opts.host_runtime.is_none()
         && !crate::services::agent_fence::runs_subcommand(&opts.args)
         && resolve_agent_remote_control(opts.project_id.as_deref())
         && !opts.args.iter().any(|a| a == "--remote-control")
@@ -1693,14 +1774,42 @@ pub async fn prepare(
         }
         // The saved Claude token for a remote Claude tab, sent over ssh's
         // environment channel; the host uses it only without its own login.
+        // The token not for a tab on a model server of its machine: it never
+        // carries a cloud credential (`host_spawn`, decision 8).
         if crate::services::ssh_exec::remote_target_of(&opts).is_some() {
-            crate::services::claude_token::inject_remote(&mut opts);
+            if host_plan.is_none() {
+                crate::services::claude_token::inject_remote(&mut opts);
+            }
             keep_remote_codex_in_process(&mut opts);
         }
-        if let Some(spec) = crate::services::ssh_exec::wrap_pty_options(&mut opts)? {
+        // A tab on a model server of its machine: the owner check over the
+        // live master (every spawn, restore and reattach), then its wiring and
+        // key; a refusal starts nothing.
+        let host_launch = match (&host_plan, crate::services::ssh_exec::remote_target_of(&opts)) {
+            (Some(plan), Some(target)) => {
+                let Some(pool) = pool else {
+                    return Err(format!("{}: {} is not connected", crate::commands::remote_runtime::HOST_DISCONNECTED, target.spec.host));
+                };
+                let launched = crate::services::local_runtime::host_spawn::launch(plan, target.spec.local_model_home(), pool).await?;
+                if let Some(uid) = opts.env.get(crate::app_env!("TAB_UID")) {
+                    crate::services::local_runtime::host_spawn::remember_tab(uid);
+                }
+                Some(launched)
+            }
+            _ => None,
+        };
+        if let Some(spec) = crate::services::ssh_exec::wrap_pty_options_with(&mut opts, host_launch.as_ref())? {
             ssh_wrapped = true;
             drop_dir = crate::terminal::DropTarget::Remote(Box::new(spec));
         }
+    }
+    // A host-model tab runs only through its machine's wrap: anything else
+    // (a container, a tab that resolved to here) starts nothing.
+    if host_plan.is_some() && !ssh_wrapped {
+        return Err(format!(
+            "{}: the model server is on a remote machine, and this tab would not run there",
+            crate::services::local_runtime::launch::NOT_HERE
+        ));
     }
 
     // The tab's session name (the Remote Control title too), set at launch with
@@ -2019,6 +2128,7 @@ pub async fn prepare(
         fence_view,
         spawned_tab_id,
         generation,
+        tunnel_claim,
         drop_dir: Some(drop_dir),
         ai,
         host_attach_only,
@@ -2113,6 +2223,7 @@ pub async fn recheck_privacy(check: Option<crate::services::agent_privacy::Spawn
 /// which talks to no model.
 pub fn is_ai_spawn(opts: &PtyOptions) -> bool {
     opts.assistant.is_some()
+        || opts.host_runtime.is_some()
         || (crate::services::agent_fence::is_agent(opts) && !is_sign_in_argv(&opts.args))
 }
 
@@ -2457,7 +2568,7 @@ mod tests {
             id: "p:t".into(), cmd: cmd.into(), args: args.iter().map(|a| a.to_string()).collect(),
             env: HashMap::new(), cwd: "/p".into(), cols: 80, rows: 24, local_only: false, sandbox: false,
             agent: true, project_id: None, remote_host_id: None, tmux_session: None, tmux_attach: None,
-            host_bound_uid: None, local_model: false, local_runtime: None, schedule_target_id: None, host_session: false, api_key: None,
+            host_bound_uid: None, user_started: false, host_runtime: None, local_model: false, local_runtime: None, schedule_target_id: None, host_session: false, api_key: None,
             mux_wrapped: false,
             mcp_mark: None,
         };
@@ -2500,7 +2611,7 @@ mod tests {
             assistant: None,
             id: tab.into(), cmd: "claude".into(), args: Vec::new(), env: HashMap::new(), cwd: "/p".into(),
             cols: 80, rows: 24, local_only: false, sandbox: false, agent: true, project_id: None,
-            remote_host_id: None, tmux_session: None, tmux_attach: None, host_bound_uid: None,
+            remote_host_id: None, tmux_session: None, tmux_attach: None, host_bound_uid: None, user_started: false, host_runtime: None,
             local_model: false, local_runtime: None, schedule_target_id: None, host_session: false, api_key: None,
             mux_wrapped: false,
             mcp_mark: None,
@@ -2508,7 +2619,49 @@ mod tests {
         PreparedLaunch {
             opts, named: false, interrupted: false, resting: false, live_turn: None, checkpoint_key: None, drop_dir: None, ai: true, host_attach_only: false, mcp_stale: false, mcp_adopted: false, mcp_stamped: None, mcp_record: None, mcp_spawn_guard: None,
             resume_claim: None, fenced_scope, fence_view: None, host_agent_tab: None, features: None, privacy_check: None, spawned_tab_id: tab.into(), generation,
+            tunnel_claim: TunnelClaim::of(false, tab),
         }.commit();
+    }
+
+    static RELEASED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+    fn record_release(owner: &str) {
+        RELEASED.lock().unwrap().push(owner.to_string());
+    }
+
+    fn released(owner: &str) -> usize {
+        RELEASED.lock().unwrap().iter().filter(|o| *o == owner).count()
+    }
+
+    /// A spawn that opened its runtime's tunnel and then failed — in
+    /// `prepare` or in the spawn after it — releases the tab's owner; a
+    /// committed one keeps it, and a spawn that opened nothing releases nothing.
+    #[test]
+    fn a_failed_spawn_releases_the_tunnel_owner_it_took() {
+        let failed = TunnelClaim { owner: TunnelClaim::of(true, "p:tunnel-failed").owner.take(), release: record_release };
+        drop(failed);
+        assert_eq!(released("p:tunnel-failed"), 1);
+
+        let mut kept = TunnelClaim { owner: TunnelClaim::of(true, "p:tunnel-kept").owner.take(), release: record_release };
+        kept.keep();
+        drop(kept);
+        assert_eq!(released("p:tunnel-kept"), 0);
+
+        drop(TunnelClaim { owner: TunnelClaim::of(false, "p:tunnel-none").owner.take(), release: record_release });
+        assert_eq!(released("p:tunnel-none"), 0);
+    }
+
+    /// `prepare` takes the claim right after the tunnel open, carries it in the
+    /// launch it hands back, and only `commit` keeps it.
+    #[test]
+    fn prepare_claims_the_tunnel_right_after_opening_it() {
+        let src = include_str!("launch_prep.rs");
+        let open = src.find("tunnel::open_for_spawn(&opts.id").expect("the open");
+        let claim = src.find("let tunnel_claim = TunnelClaim::of(").expect("the claim");
+        let between: Vec<&str> = src[open..claim].lines().skip(1).map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//")).collect();
+        assert!(claim > open && between.is_empty(), "nothing between the open and the claim: {between:?}");
+        let commit = src.find("pub fn commit(mut self)").unwrap();
+        assert!(src[commit..commit + 400].contains("self.tunnel_claim.keep();"));
     }
 
     /// A kill of the old PTY whose teardown lands after a remount respawned
@@ -3103,7 +3256,7 @@ mod tests {
             remote_host_id: None,
             tmux_session: Some("slug-assistant--agent-1".into()),
             tmux_attach: None,
-            host_bound_uid: Some("h".into()),
+            host_bound_uid: Some("h".into()), user_started: false, host_runtime: None,
             local_model: false,
             local_runtime: None,
             schedule_target_id: Some("sched".into()),

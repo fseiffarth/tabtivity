@@ -34,6 +34,11 @@ What a reader would get wrong:
   request sent once more when a strict server answers it with a 4xx.
 - Results: `<state_dir>/model-speeds.json`, one per (runtime, model), newest
   200. The "+" menu re-reads them each time it opens (a popout has its own store).
+- **A runtime on a connected machine** is tested like any other, through
+  `RuntimeRecord::target` (the forward's socket, its key, the owner recheck;
+  `local_runtime_tunnel_down` without a forward: a test opens none). It waits
+  in a queue of its own (`queue_endpoint`): its address is that machine's
+  loopback port, which here may be another server's.
 
 ## Agent tabs on a runtime (step C1)
 
@@ -136,7 +141,7 @@ What a reader of the measurements below would not expect from the code
   when it did not arrive. The router's own `-c` decides the window: there is no
   per-load context to send.
 - **Load context** for LM Studio and Lemonade: `min(32768, trained maximum)`
-  (`load_context`; Ollama's own pick for a GPU under 24 GiB). LM Studio also
+  (`load_context`; the smaller window a spawned Ollama gets). LM Studio also
   sends `parallel: 1`; Lemonade sends `ctx_size` only for a `llamacpp` model.
 - **Lemonade lists only downloaded `chat` models** (an unlabelled entry stays);
   its `unload` refuses an empty name before any request and only sends a model
@@ -246,13 +251,67 @@ methods of the three adapters, `http_local::open_lines`):
 - **Start argv** (built in `process::plan`, ports from the saved record, never a
   default): llama-server `--models-dir <state>/local-runtimes/<id>/models --host
   127.0.0.1 --port <p> -c 32768 -np 1` (router mode; without `-c` a model loads at its
-  trained window); Lemonade `lemond --port <p> --host 127.0.0.1 --no-broadcast`
-  (cache and config folders at Lemonade's defaults; it also opens a WebSocket port, 9000
+  trained window); Lemonade `lemond --port <p> --host 127.0.0.1 --no-broadcast
+  <state>/local-runtimes/<id>/cache <…>/config` (it also opens a WebSocket port, 9000
   here, and a `llama-server` child port per loaded model on 127.0.0.1, neither of them the
   dialled one, so the owner gate never sees them); LM Studio `lms server start --port <p>
   --bind 127.0.0.1`. Only `127.0.0.1`, `localhost` or `::1` without a path prefix is started
   (`not_local_address` otherwise). The program gets `LD_LIBRARY_PATH` beside itself
   (Linux): the release archives are self-contained.
+- **A started server answers only the app** (gap 163; before it, any fenced agent or any
+  web page in a browser could make a started server download into `~/.cache`, load or
+  delete models, and on Lemonade install a backend or register a cloud provider).
+  `process::plan` takes a fresh `StartKeys` per start (32 OS-random bytes, hex; never
+  written anywhere; `Debug` hides it) and passes it **in the environment only** (the
+  argv is in every account's `ps`):
+  - llama-server: `LLAMA_API_KEY` (b12952's `--help`: `--api-key`, env `LLAMA_API_KEY`;
+    `--api-key-file` also exists). **It covers the router's `/models` routes:** b12952's
+    `server-http.cpp` exempts only `/health`, `/v1/health` and the web UI's static paths,
+    by path and any method; `OPTIONS` is answered before the check (no key, no data).
+    The key goes in the environment and not on the argv for a second reason: the router
+    strips `--api-key` from the child it starts per model (`unset_reserved_args`) but
+    hands the child its whole environment, so each child on its own loopback port demands
+    the key too; the router forwards the caller's headers (`Authorization` included). Its
+    two own calls to a child (`/v1/streams/lookup`, `DELETE /v1/stream`, conversation
+    streams of its web UI) carry no key and so now fail; the app uses neither (not
+    measured). `LLAMA_ARG_CORS_ORIGINS=localhost` = same-origin only (an env var, so an
+    older build ignores it rather than refusing to start). `LLAMA_CACHE` and
+    `HF_HUB_CACHE` = `<state>/local-runtimes/<id>/cache`: a router download lands there,
+    not in `~/.cache` (b12952 stores the Hub cache layout under `LLAMA_CACHE`, Phase 0;
+    both are set so the order between them does not matter). Models a build before this
+    downloaded into `~/.cache/llama.cpp` no longer list.
+  - Lemonade: `LEMONADE_API_KEY` (guards `/api`, `/v0`, `/v1` and the WebSocket) and a
+    second, different `LEMONADE_ADMIN_API_KEY` that nobody is given. **Admin with no
+    admin key** (Lemonade's configuration guide, "admin API key"): it then defaults to
+    the API key, and with neither set nothing needs authorization — so before this,
+    anyone could send `llamacpp_args` overrides; with only the API key, whoever holds it
+    (a runtime tab) could. The separate admin key keeps backend argument overrides
+    (`/v1/load`, `/v1/pull`, `/v1/models/register` `*_args`/`merge_args`) and
+    `/internal/*` out of everyone's reach; the app sends none. Lemonade's CORS admits
+    loopback origins on its own (`allowed_origins` adds others); a page still lacks the
+    key. Its cache and config folders are the positionals above (a Lemonade the user runs
+    keeps `~/.cache/lemonade` and `~/.config/lemonade`), its Hub downloads
+    `HF_HUB_CACHE=<…>/huggingface`. Lemonade's own `llama-server` child is its business:
+    it gets no key from us (not measured whether Lemonade gives it one).
+  - LM Studio: **no key**. `lms server start` has no flag or variable for one (LM
+    Studio's API tokens are made in its app's Server Settings); CORS is off unless
+    `--cors` is passed, and it is not. Same in kind as Ollama's open API.
+  The key is the owned entry's (`Owned::Process.key`, gone with the entry);
+  `process::runtime_key(id)` feeds `RuntimeRecord::target`, and `http_local` sends
+  `Authorization: Bearer <key>` on every request of every adapter, the speed test and
+  the start's own readiness probe (built after the entry is recorded). A runtime tab
+  gets it at spawn (`launch::prepare_spawn_via`) exactly as a tab on a runtime on a
+  connected machine gets its relay token: under a carrier `agent_exec` maps just before
+  the CLI runs (Claude Code's `ANTHROPIC_AUTH_TOKEN`; the others'
+  `api_proxy::RUNTIME_TOKEN_ENV`, which vibe's `api_key_env_var`, Codex's `env_key` and
+  OpenCode's `{env:…}` name). The carriers are in `tmux_local::SECRET_ENV`, so the key
+  rides no tmux argv (a plain variable or OpenCode's inline config would: both go out
+  as `new-session -e`), and it never enters a file. On Windows (no tmux, no carrier
+  step) it goes in under the variable itself. A runtime the user started, or one not started in this run,
+  keeps the placeholder. Limits: the key changes per start, so a tab that outlives a
+  restart of its runtime gets 401 until it is restarted; a runtime tab's agent holds
+  the key and so can reach the server's own model routes (download, delete), as it
+  always could reach the model. Nothing of this was run live.
 - **Downloads.** The renderer sends a name; the backend checks its shape per kind
   (`user/repo[:quant]` for llama.cpp and LM Studio, a plain catalog name for
   Lemonade) and writes the request. llama-server: the event stream
@@ -274,6 +333,83 @@ methods of the three adapters, `http_local::open_lines`):
   is sent. Lemonade: `POST /v1/delete`, only for `source` `huggingface` or
   `modelscope` (never a file the user pointed it at). LM Studio has none. The
   listing carries the answer (`ModelList.removable`).
+
+## Runtimes on a connected machine (rules)
+
+`local_runtime::{host_bound, tunnel, remote_owner}`; plan
+`docs/remote_runtime_chat_plan.md`.
+
+- **States** (`HostState`): `unsupported_os` (Windows); `host_disconnected` (no
+  live pooled connection to the machine, or the forward's master is dead);
+  `tunnel_down` (connected, no forward); `listener_refused` (another account
+  holds the port: `HostInfo.note` names it), `owner_unknown`, `not_answering`
+  (nobody listens, or the last listing failed); `needs_key` (the last listing
+  answered 401); `ok`. Status reads the registry row, the socket file and
+  `ssh -O check`, and spawns nothing else.
+- **Who may open a tunnel**: Add, Find models, Connect tunnel / Probe
+  (`runtime:<id>` owns it) and a tab start with `PtyOptions.user_started` in
+  the desktop window (its PTY id owns it). Never launch, a restored tab, a
+  menu opening, a poll, the phone, `probe_local_runtime` or
+  `list_runtime_models`. Opening never dials or prompts: it needs the pool's
+  live connection to the record's own machine.
+- **Owner check first**: every open runs `remote_owner` on the record's port
+  (its named uid accepted). Nobody listening opens nothing; a refusal also
+  cancels the runtime's existing forward. "Find models" checks port 8000 only,
+  before any HTTP, and saves a record only for an accepted owner.
+- **The app's own requests** (a listing, a probe, a tab start's reading of the
+  model) carry the key, so `RuntimeRecord::target` goes through
+  `tunnel::checked_target`: the owner check runs again when the last accepted
+  one is older than 60 s, and anything but the accepted owner at the forward's
+  own end closes the forward before anything is dialled. Status never runs it.
+- **What reopens**: only a runtime whose tunnel was opened in this app session
+  and still has an owner, when a pooled connection to its machine comes up
+  (`tunnel::reopen_after_connect`, spawned from `remote::hold_connection`),
+  the owner check first. Disconnect, removal and the last owner's end (tab
+  teardown, `port_forward::close_for_tab`) take it off that list; it starts
+  empty at launch.
+- **Last listing**: `<state_dir>/runtime-listings.json`, bounded (128 models,
+  valid ids, 32 runtimes), written after a successful listing, removed with
+  the record. The + menu reads it; nothing is dialled to show it.
+- Removing the last runtime naming a Machines entry ends that machine's
+  connection (a machine connection exists only to carry these tunnels).
+
+## Agent tabs on the machine's model server (rules)
+
+`local_runtime::host_spawn`; plan `docs/remote_runtime_chat_plan_part2.md`.
+A remote project's agent tab may run on its host against a runtime saved on
+that same machine (`PtyOptions.host_runtime = { runtime_id, driver, model }`,
+the tab record's `hostModel`). It uses no tunnel.
+
+- **Ids only**: the line comes from the driver table (`opencode`, `claude`,
+  `codex`; vibe and every other CLI refuse), the address from the saved record
+  and the owner check. The renderer's `cmd`/`args` never run (only a validated
+  session tail survives) and its wiring variables are dropped.
+- **Same machine** by target key between the tab's host and the record's
+  `host`; a mismatch is `local_runtime_not_here` naming both machines. Never
+  here, in a container, in a VM project, on Windows (`unsupported_os`), on a
+  server.
+- **Owner check at every spawn**, restore and reattach, over the live master,
+  after the tab's connection was made; a refusal starts nothing.
+- **On the host**: its own home `<agent dir>/<slug>-agent-home-local` (else
+  below `~/.local/share/<slug>`), the CLI's config set inside the `-lc` script,
+  Codex's provider as `-c` overrides (its `config.toml` and folder trust kept).
+  The key rides `SendEnv` as `LC_<APP>_RT_KEY` (tmux slot 8701 on tmux 3.0+),
+  never an argv or a file; a keyed runtime whose key did not arrive stops with
+  `local_runtime_key_not_delivered`. A locked keyring starts the tab keyless.
+  The key's intake (`remote_agents::host_wiring_parts`) is the first thing in
+  the `-lc` script, before the home swap and the CLI's installer: the carrier
+  is exported in that shell, and nothing but the CLI may inherit the key. tmux
+  copies the slot's variable into the session at every attach, so the client
+  clears it after `new-session` (`set-environment -t <session> -u`); the
+  script's own clear only runs when the session is made.
+- **Never in a Local models only project**: `agent_privacy::gate_with` refuses
+  a spawn with `host_runtime` before `vet`, whatever `cmd` it names (the host
+  step builds the agent's line after the gate, so the gate cannot go by
+  `is_agent` alone).
+- No cloud token, no MCP lane, no model default, no `--remote-control`, never a
+  local-model identity. Not movable to another place; never started headless.
+- Readers use the `-local` home: noted per launch id at spawn, or by the
+  readers' `hostModel` argument.
 
 # Phase 0 measurements
 

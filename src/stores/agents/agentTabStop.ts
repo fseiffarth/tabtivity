@@ -190,12 +190,15 @@ function killMintedSession(tab: TabEntry): Promise<void> {
   );
 }
 
-function relaunchAwake(scope: string, key: string): boolean {
+function relaunchAwake(scope: string, key: string, byUser: boolean): boolean {
   const tab = findTab(scope, key);
   if (!tab?.stopped) return false;
   useTabsStore.getState().relaunchTabInScope(scope, key, resumeArgsOf(tab), {
     stopped: undefined,
     initialInput: undefined,
+    // Set, or cleared, at every wake: an automatic one must not ride on an
+    // earlier click's mark.
+    userStarted: byUser ? true : undefined,
   });
   noteAgentTabStarted(`${scope}:${key}`);
   return true;
@@ -206,14 +209,21 @@ function relaunchAwake(scope: string, key: string): boolean {
  * woke it now; false for a tab that is not stopped (or gone). While the tab's
  * own session is still being ended the wake waits for that and answers false
  * here — the tab then wakes a moment later.
+ *
+ * `byUser`: the user clicked the tab (U26). Only then does the respawn carry
+ * `userStarted`, the one mark that lets a tab on a model of another machine
+ * open that runtime's tunnel (and ask the first-forward question). Every
+ * automatic wake — the launch restore, auto-continue, a schedule, the pane
+ * shown, steering, the phone — leaves it off, the default.
  */
-export function wakeAgentTab(scope: string, key: string): boolean {
+export function wakeAgentTab(scope: string, key: string, opts: { byUser?: boolean } = {}): boolean {
+  const byUser = opts.byUser === true;
   const kill = pendingKill.get(`${scope}:${key}`);
   if (kill) {
-    void kill.then(() => relaunchAwake(scope, key));
+    void kill.then(() => relaunchAwake(scope, key, byUser));
     return false;
   }
-  return relaunchAwake(scope, key);
+  return relaunchAwake(scope, key, byUser);
 }
 
 /** The restore's rule (`loadFromLayout`): with the cap on, a tab no static

@@ -12,6 +12,8 @@ import { parsePlace, rememberLastPlace, resolvePlace, restoreLastPlace, type Las
 import { forgetDeviceData } from "./forgetDeviceData";
 import { useVisiblePoll } from "./visiblePoll";
 import { forgetProjectCovers } from "./thumbs";
+import { pruneOfflineOnline } from "./offline/keep";
+import { offlineStore } from "./offline/store";
 import { refreshPush } from "./push";
 import { hasLocalUnlock } from "./localLock";
 import { clearConnectGrace, clearConnectReload, isConnectReload, noteConnectGrace, noteUnlockedLeave, takeConnectGrace, takeConnectReload, takeReloadGrace } from "./reloadGrace";
@@ -579,9 +581,22 @@ export function App() {
   useEffect(() => {
     // A project the host no longer knows to this phone is off its list for
     // good: its covers are not asked for again, so they do not stay.
-    setProjectGoneHandler((projectId) => { void forgetProjectCovers(projectId); });
+    // Its offline files go with them.
+    setProjectGoneHandler((projectId) => {
+      void forgetProjectCovers(projectId);
+      void offlineStore().dropProject(projectId).catch(() => {});
+    });
     return () => setProjectGoneHandler(undefined);
   }, []);
+
+  /** Once a page load, at the first answer from the host: kept files of a
+   * project it no longer lists, or from project files switched off, go. */
+  const offlinePruned = useRef(false);
+  useEffect(() => {
+    if (auth !== "paired" || offlinePruned.current) return;
+    offlinePruned.current = true;
+    pruneOfflineOnline();
+  }, [auth]);
 
   useEffect(() => {
     const lock = () => {

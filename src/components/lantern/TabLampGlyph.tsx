@@ -4,7 +4,8 @@ import type { TabKind } from "../../stores/tabs";
  * The symbol in a desktop tab lamp's core, per tab kind: a sparkle for an
  * agent (any CLI), a chip for a local model, a prompt for a shell. Drawn on a
  * 12 grid for the 12 px core; sized by `.ln-lamp-glyph` and inked by the
- * lamp. The phone's lamps keep the CLI's letter.
+ * lamp. The phone's lamps draw it too (`mobile-web` `LampButton.tsx`
+ * `TabRowGlyph`).
  */
 export function TabLampGlyph({ kind }: { kind: TabKind }) {
   if (kind === "shell") {

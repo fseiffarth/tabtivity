@@ -218,6 +218,17 @@ describe("readTasksDialog", () => {
     ]);
   });
 
+  it("reads 2.1.341's lower-case footer (captured on 2.1.345)", () => {
+    expect(readTasksDialog([
+      "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔",
+      "  Background",
+      "    Completed",
+      "  ❯ ✔ probe   done · Sonnet 5.5",
+      "      Earlier in this session (0)",
+      "  ↑/↓ to navigate · enter to view · esc to close",
+    ])).toEqual([{ cursor: true, task: "probe" }]);
+  });
+
   it("is null when the bottom of the screen is anything else", () => {
     expect(readTasksDialog(CAPTURED)).toBeNull();
   });

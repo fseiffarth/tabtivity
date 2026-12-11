@@ -92,6 +92,12 @@ const MAX_LABEL = 80;
 const INPUT = /^\s*>(\s|$)/u;
 /** Non-blank rows looked through for it above the heading. */
 const INPUT_REACH = 2;
+/** What the opt-in `Usage Indicators` setting (1.5.28, `usageIndicators:
+ * ["context"]`) draws into the rule under the input box: `──── ctx 420k/1M ──`.
+ * `readableScreen` keeps the label and drops the strokes, so the rule becomes a
+ * text row between the box and a dialog drawn under it. It is the box's own
+ * frame, not a row a dialog stands on. */
+const USAGE_DIVIDER = /^ctx\s+\d[\d.,]*[KMkm]?\/\d[\d.,]*[KMkm]?$/u;
 /** Non-blank rows looked through under the list for its window note. */
 const BELOW_REACH = 8;
 /** The note 1.5.16 prints under the list while the highlight is on a model
@@ -129,7 +135,7 @@ function headingIndex(lines: readonly AntigravityLineLike[]): number {
 function dialogFrameStart(lines: readonly AntigravityLineLike[], heading: number): number {
   for (let above = heading - 1, seen = 0; above >= 0 && seen < INPUT_REACH; above -= 1) {
     const text = lines[above].text;
-    if (!text.trim()) continue;
+    if (!text.trim() || USAGE_DIVIDER.test(text.trim())) continue;
     seen += 1;
     if (INPUT.test(text)) return above;
     break;

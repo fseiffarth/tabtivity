@@ -145,13 +145,19 @@ a stub model (`docs/third_party_update_checklist.md`).
 | Profile | What `launch_line` sets | Web |
 |---|---|---|
 | Claude (cloud) | `--session-id <uid>` (turned into `--resume` for an existing chat) · `--model=` · `--tools WebSearch` · `--strict-mcp-config` (without it the user's MCP servers and the claude.ai connectors load) · `--mcp-config` with the lane and the help server, tokens by env expansion · `--disable-slash-commands` · `--append-system-prompt` | native `WebSearch`, lane `web_fetch` |
-| Codex (cloud) | `-c features.shell_tool=false` · `view_image`, `goals`, `apps`, `plugins`, `browser_use`, `computer_use`, `image_generation` off · `-c model_catalog_json=<home>/.codex/assistant_models.json` · `-c web_search="live"` · `-c developer_instructions=…`; the help server as its one MCP entry, no `-s` | native `web_search` |
+| Codex (cloud) | `-c features.shell_tool=false` · `view_image`, `goals`, `apps`, `plugins`, `browser_use`, `computer_use`, `image_generation` off · `-c model_catalog_json=<home>/.codex/assistant_models.json` · `-c web_search="live"` · `-c features.multi_agent=false` · `-c developer_instructions=…`; the help server as its one MCP entry, no `-s` | native `web_search` |
 | OpenCode (local) | `OPENCODE_CONFIG_CONTENT`: `tools` false for bash, edit, write, read, grep, glob, list, patch, webfetch, websearch, task, todowrite, todoread, skill, lsp; `mcp.web` and `mcp.help` remote with `Bearer {env:…}`; the system prompt as the build agent's; merged with the `provider.ollama` block; `--model ollama/<m>`, `--continue` iff the chat folder existed | lane `web_search` + `web_fetch` |
 | Claude (local, via Ollama) | `ollama launch claude --model <m> -- --session-id <uid>` (or `--continue` once a transcript exists) `--tools "" --strict-mcp-config --mcp-config <lane + help> --disable-slash-commands --append-system-prompt … --allowedTools mcp__web mcp__<help server>` | lane `web_search` + `web_fetch` |
 
 - **Codex catalog (decisions 13 and 16).** Codex has no switch for `apply_patch`,
   so at every spawn the catalog is built from the home's `models_cache.json`
-  with every entry's `apply_patch_tool_type` forced to `null`, written through
+  with every entry's `apply_patch_tool_type` forced to `null` and its
+  `tool_mode` (`code_mode_only` is what offers `exec`/`wait`) and
+  `multi_agent_version`/`multi_agent_reasoning_effort` (the `collaboration.*`
+  sub-agent tools; with `features.multi_agent=false`, 0.177.1's
+  `list_agent_models` too) not copied at all (`-c` keys alone change nothing on
+  an entry that names them; `features.model_catalog_lookup` is rejected by
+  0.175.0+), written through
   `home_io` and re-read and checked; anything missing or malformed refuses the
   spawn (`Refusal::CodexCatalog`). A home with no cache, or whose cache is older
   than a sibling's, copies the newest usable cache from a sibling Tabtivity

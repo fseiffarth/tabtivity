@@ -62,6 +62,19 @@ export function onPrintChord(e: KeyboardEvent): void {
   if (button && !button.disabled) button.click();
 }
 
+/** The print chord while keyboard steering is on (`useSteering`): steering
+ *  owns the keyboard, so focus says nothing — the tab it steers does. Presses
+ *  the Print button of the viewer in `pane` (the outermost one: a TeX source,
+ *  not the PDF beside it); a PDF's button is its print preview too. False when
+ *  the pane holds nothing printable. */
+export function printViewerIn(pane: Element | null): boolean {
+  const viewer = pane?.querySelector(".file-viewer");
+  const button = viewer ? ownPrintButton(viewer) : null;
+  if (!button || button.disabled) return false;
+  button.click();
+  return true;
+}
+
 /** Installs `onPrintChord` on `window` (capture phase, ahead of the panes). */
 export function usePrintChord(): void {
   useEffect(() => {

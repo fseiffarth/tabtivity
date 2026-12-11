@@ -56,6 +56,10 @@ import { LanternLamp } from "../lantern/LanternLamp";
 import { TabLampGlyph } from "../lantern/TabLampGlyph";
 import { askAssistant, assistantChat } from "../lantern/beamAsk";
 import { isLampTab, lanternCliOfTab, tabLanternState } from "../lantern/tabLantern";
+import { useRootOverlayStore } from "../../stores/rootOverlay";
+import { VIEW_GROUPS, isCockpitView } from "../../lib/cockpit/views";
+import { viewEnabled } from "../../lib/cockpit/viewGates";
+import { VIEW_LABEL } from "../cockpit/viewIcons";
 
 /** The Beam's scope chips (Lantern only). */
 const BEAM_SCOPE_LABEL: Record<BeamScope, TranslationKey> = {
@@ -446,6 +450,46 @@ export function CommandPalette({ local }: { local?: LocalPaletteTabs }) {
         (def) => actionRow(def.action, t(def.labelKey), overrides),
       ),
     );
+    // Doors without a chord, once something is typed (a blank box lists the
+    // chords): the console window's views (Root is its chord's row), the
+    // Interface switch and Settings itself. Each does what its header button
+    // or settings control does.
+    if (query) {
+      const settings = useSettingsStore.getState().settings;
+      const doors: Row[] = [];
+      for (const view of VIEW_GROUPS.flat()) {
+        if (view === "root" || !viewEnabled(view, settings)) continue;
+        const label = t("palette.action.openView", { view: t(VIEW_LABEL[view]) });
+        const cockpit = isCockpitView(view) ? t("cockpit.title") : undefined;
+        doors.push({
+          id: `view:${view}`,
+          group: "",
+          label,
+          text: cockpit ? `${label} ${cockpit}` : label,
+          detail: cockpit,
+          run: () => useRootOverlayStore.getState().openView(view),
+        });
+      }
+      const otherStyle = lantern ? "classic" : "lantern";
+      const styleLabel = t("palette.action.uiStyle", {
+        style: t(otherStyle === "lantern" ? "settings.uiStyle.lantern" : "settings.uiStyle.classic"),
+      });
+      doors.push({
+        id: "action:uiStyle",
+        group: "",
+        label: styleLabel,
+        text: `${styleLabel} ${t("settings.uiStyle")}`,
+        run: () => void useSettingsStore.getState().updateSettings({ ui_style: otherStyle }),
+      });
+      doors.push({
+        id: "action:settings",
+        group: "",
+        label: t("settings.title"),
+        text: t("settings.title"),
+        run: () => window.dispatchEvent(new CustomEvent("app:open-settings", { detail: "main" })),
+      });
+      take(actionsHead, doors);
+    }
     // Settings are only worth a row once something is typed: a blank box would
     // otherwise list the whole index.
     if (query) {

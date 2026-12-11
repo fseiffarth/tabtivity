@@ -8,7 +8,8 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { invoke } from "@tauri-apps/api/core";
 import { resolveTheme, useSettingsStore } from "../../stores/settings";
 import { useProjectsStore } from "../../stores/projects";
-import { useT, type TranslationKey } from "../../lib/i18n";
+import { translateNow, useT, type TranslationKey } from "../../lib/i18n";
+import { errorKey, runtimeErrorCode } from "../../lib/agents/localRuntimes";
 import { useExperimental } from "../../lib/experimental";
 import { IS_HOST_WINDOWS, IS_MAC } from "../../lib/platform";
 import { reportFrontendIssue } from "../../crashReporter";
@@ -17,7 +18,7 @@ import { agentDeliveryTurn, isDialogNavigationInput, isInterruptInput, lastPtyOu
 import { useAgentTaskStore } from "../../stores/agents/agentTask";
 import { noteAgentSubmit } from "../../stores/agents/agentModels";
 import { agentLabelOfCmd, dialogOnScreen } from "../../lib/agents/dialogOnScreen";
-import { noteInput } from "../../lib/agents/promptCount";
+import { noteDraftInput, noteInput } from "../../lib/agents/promptCount";
 import { forgetInputFrom, noteInputFrom } from "../../lib/agents/inputFrom";
 import { METRIC, agentPromptLeaf, sub } from "../../lib/usageMetrics";
 import { bumpUsage, markAgentActive } from "../../stores/usage";
@@ -47,6 +48,7 @@ import { deliverDrop, insertIntoReader, pasteClipboardImage } from "../../lib/te
 import { isExternalFileDrag, parseDroppedFiles } from "../../lib/files/droppedFiles";
 import { clearPtyInput, writePtyInput } from "../../lib/terminal/terminalInput";
 import { registerScheduledAgentInput } from "../../lib/agents/scheduledAgentInput";
+import { watchTypedLanding } from "../../lib/agents/typedLanded";
 import { isOpenCodeTab, openCodeDialogCloseKeys } from "../../../mobile-web/src/terminal/openCodeMini";
 import { bufferRows } from "../../../mobile-web/src/terminal/subagentInput";
 import { asleepPty, killAsleepPty, parkPty, takeAsleepPty } from "../../lib/terminal/sleepingPtys";
@@ -73,7 +75,7 @@ import { SERVER_CHIPS_CLASS, TerminalServerChips } from "./TerminalServerChips";
 import { DEFAULT_PHONE_PORT, isLoopbackServerHost, localPageUrl, forwardedUrl, withoutOwnServers, type ServerUrl } from "../../lib/terminal/serverUrls";
 import { watchServers } from "../../lib/terminal/serverWatch";
 import { routeLink, tabLocality, type LinkRoute } from "../../lib/terminal/linkRoute";
-import { forwardAndOpen, hostLabelOf } from "../../lib/remote/portForward";
+import { forwardAndOpen, hostLabelOf, projectForwardRows } from "../../lib/remote/portForward";
 import { usePortForwardStore } from "../../stores/remote/portForwards";
 import { TerminalPromptStrip } from "./TerminalPromptStrip";
 import { TerminalReaderView } from "./TerminalReaderView";
@@ -144,7 +146,22 @@ interface PtyScrollback {
  *  text), else the error as it came, in red. */
 function spawnErrorNote(err: unknown): string {
   const hostOnly = remoteOnlyRefusal(err);
-  return hostOnly ? `\r\n\x1b[33m[${hostOnly}]\x1b[0m\r\n` : `\r\n\x1b[31m[spawn error: ${err}]\x1b[0m\r\n`;
+  if (hostOnly) return `\r\n\x1b[33m[${hostOnly}]\x1b[0m\r\n`;
+  // A model tab's refusal (`local_runtime_*`, e.g. a tab on its machine's own
+  // server whose runtime is gone or whose machine runs Windows), worded.
+  const runtime = runtimeErrorCode(err).startsWith("local_runtime_") ? errorKey(err) : null;
+  if (runtime) return `\r\n\x1b[33m[${translateNow(runtime)}]\x1b[0m\r\n`;
+  return `\r\n\x1b[31m[spawn error: ${err}]\x1b[0m\r\n`;
+}
+
+/** `TerminalSpawnInputs.hostRuntime`: an agent tab on its machine's model server. */
+type HostRuntimeSpawn = { runtimeId: string; driver: string; model: string };
+
+/** The spawn's `host_runtime` (snake case, as `PtyOptions` takes it), from the
+ *  prop's JSON key; nothing for a tab without one. */
+function hostRuntimeOpts(key: string): { host_runtime?: { runtime_id: string; driver: string; model: string } } {
+  const spec = JSON.parse(key) as HostRuntimeSpawn | null;
+  return spec ? { host_runtime: { runtime_id: spec.runtimeId, driver: spec.driver, model: spec.model } } : {};
 }
 
 /** Keep only bytes newer than an atomic backend scrollback snapshot. */
@@ -198,6 +215,13 @@ interface Props {
   hostBoundUid?: string | null;
   /** The saved runtime other than Ollama this local-model tab runs on (`TabEntry.localRuntime`). */
   localRuntime?: string | null;
+  /** The user started this tab by hand (`TabEntry.userStarted`): sent as
+   *  `PtyOptions.user_started`, so a runtime on a connected machine may open its
+   *  tunnel for this spawn. Not a spawn dependency. */
+  userStarted?: boolean;
+  /** An agent tab on the model server of the machine it runs on
+   *  (`TabEntry.hostModel`): sent as `PtyOptions.host_runtime`, ids only. */
+  hostRuntime?: HostRuntimeSpawn | null;
   /** The root console's Host session: spawned unfenced in Tabtivity's `host`
    *  home (`PtyOptions.host_session`). Honoured by the backend only with no
    *  project id. */
@@ -346,7 +370,7 @@ function sweepXtermElements(container: HTMLElement) {
   }
 }
 
-export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login = null, cwd, localOnly = false, sandbox = false, projectId = null, remoteHostId = null, tmuxSession = null, tmuxAttach = null, hostBoundUid = null, localRuntime = null, hostSession = false, apiKey = null, assistant = null, visible, focused, attachOnly = false, zoomable = false, persistOnUnmount = false, kind: declaredKind, scheduleTargetId, promptTargetId, relaunchSeq = 0, readerAlways = false, readerHidden = false }: Props) {
+export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login = null, cwd, localOnly = false, sandbox = false, projectId = null, remoteHostId = null, tmuxSession = null, tmuxAttach = null, hostBoundUid = null, localRuntime = null, userStarted = false, hostRuntime = null, hostSession = false, apiKey = null, assistant = null, visible, focused, attachOnly = false, zoomable = false, persistOnUnmount = false, kind: declaredKind, scheduleTargetId, promptTargetId, relaunchSeq = 0, readerAlways = false, readerHidden = false }: Props) {
   // The id the pane's prompt input is registered under (scheduler, Reader).
   const inputTargetId = promptTargetId ?? scheduleTargetId;
   const viewerId = useRef(crypto.randomUUID()).current;
@@ -614,6 +638,7 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
   // must not respawn the login.
   const loginKey = JSON.stringify(login);
   const assistantKey = JSON.stringify(assistant);
+  const hostRuntimeKey = JSON.stringify(hostRuntime);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -628,7 +653,7 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
     // Mode's synthetic cleanup, which therefore still sees the PTY parked.
     const spawnKey = attachOnly
       ? null
-      : terminalSpawnKey({ id, cmd, args, env, initialInput, login: JSON.parse(loginKey) as LoginTarget | null, cwd, localOnly, projectId, remoteHostId, sandbox, tmuxSession, tmuxAttach, hostBoundUid, localRuntime, hostSession, apiKey, assistant: JSON.parse(assistantKey) as AssistantLaunch | null, kind: declaredKind, scheduleTargetId, relaunchSeq, zoomable });
+      : terminalSpawnKey({ id, cmd, args, env, initialInput, login: JSON.parse(loginKey) as LoginTarget | null, cwd, localOnly, projectId, remoteHostId, sandbox, tmuxSession, tmuxAttach, hostBoundUid, localRuntime, hostRuntime: JSON.parse(hostRuntimeKey) as HostRuntimeSpawn | null, hostSession, apiKey, assistant: JSON.parse(assistantKey) as AssistantLaunch | null, kind: declaredKind, scheduleTargetId, relaunchSeq, zoomable });
     // Ends a spawn waiting on the AI switch when this lifecycle does.
     const aiWait = new AbortController();
     const parked = attachOnly ? undefined : asleepPty(id);
@@ -1191,6 +1216,13 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
       if (!settledOnce && ((agentDeliveryTurn(id)?.startedAt ?? 0) >= lifecycleAt || scheduledInputReady())) settle();
       return settledOnce;
     };
+    // A Windows host's ssh or container tab still ends in a POSIX shell.
+    // A shell tab's default location is "remote", i.e. `remoteHostId`
+    // "primary" even in the root console or a local project, where the
+    // backend resolves it to the local shell: only a worker host or a
+    // project that really is remote makes this a POSIX shell.
+    const onRemoteHost = () => !localOnly && ((!!remoteHostId && remoteHostId !== "primary") ||
+      !!useProjectsStore.getState().projects.find((p) => p.id === projectId)?.remote);
     const unregisterScheduled = inputTargetId && takesPrompts
       ? registerScheduledAgentInput(inputTargetId, {
           ptyId: id,
@@ -1214,6 +1246,26 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
           // OpenCode's dialogs (a picker the Reader's model chip left up, say)
           // take typed words instead of the agent; read off the viewport.
           dialogCloseKeys: () => (term && isOpenCodeTab(cmd) ? openCodeDialogCloseKeys(bufferRows(term.buffer.active, term.rows)) : []),
+          // Read before a prompt goes in (a dialog would take its words) and
+          // after (whether it went, `submitLanding`); only while shown, since a
+          // hidden pane's xterm is not fed.
+          liveScreen: () => (term && openedRef.current && visibleRef.current
+            ? { buffer: term.buffer.active, rows: term.rows, cols: term.cols, agentLabel: agentLabelOfCmd(cmd) }
+            : null),
+          // A local Windows pane's ConPTY feeds a paste to the CLI a key
+          // event at a time; Codex's submit keys wait until it shows, or it
+          // pastes them into the words and sends nothing. Codex only: its
+          // box is the one whose drawing `typedLanded` reads. The screen is
+          // readable only while this pane parses its output.
+          ...(IS_HOST_WINDOWS && !sandbox && isCodexCommand(cmd) && !onRemoteHost()
+            ? {
+                watchTyped: (message: string) =>
+                  watchTypedLanding(
+                    () => (term && openedRef.current && visibleRef.current ? bufferTail(term.buffer.active, term.rows) : null),
+                    message,
+                  ),
+              }
+            : {}),
         })
       : undefined;
 
@@ -1241,6 +1293,9 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
         } : undefined);
         noteInputFrom(id, "desktop");
         if (noteInput(id, data) > 0) countSubmit();
+        // What sits unsent in the input box holds Tabtivity's own deliveries
+        // back (`AgentScheduleHost`), whose line reset would wipe it.
+        if (agentPane && !deciding) noteDraftInput(id, data);
         // A typed `/clear` (or `/new`) offers "Undo clear" and empties the
         // Reader — the one way the window learns of it at once (Codex's hook
         // waits for the next prompt). One picked in the CLI's slash popup is
@@ -1711,16 +1766,9 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
           // Typed on the user's behalf — they triggered the flow that
           // opened this tab with a command, so its work counts as asked-for.
           noteUserInput(id);
-          // A Windows host's ssh or container tab still ends in a POSIX shell.
-          // A shell tab's default location is "remote", i.e. `remoteHostId`
-          // "primary" even in the root console or a local project, where the
-          // backend resolves it to the local shell: only a worker host or a
-          // project that really is remote makes this a POSIX shell.
-          const onRemote = !localOnly && ((!!remoteHostId && remoteHostId !== "primary") ||
-            !!useProjectsStore.getState().projects.find((p) => p.id === projectId)?.remote);
           writePtyInput(
             id,
-            PTY_ENCODER.encode(initialInputForPty(initialInput, kind, IS_HOST_WINDOWS && !sandbox && !onRemote)),
+            PTY_ENCODER.encode(initialInputForPty(initialInput, kind, IS_HOST_WINDOWS && !sandbox && !onRemoteHost())),
           ).catch(console.error);
           initialEnterTimer.current = setTimeout(() => {
             initialInputPending.current = false;
@@ -1765,6 +1813,8 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
               sandbox,
               localOnly,
               remoteHost: remoteHostId ?? null,
+              // A tab on its machine's model server runs in its own home there.
+              hostModel: hostRuntimeKey !== "null" ? true : null,
             });
           } catch {
             // An older backend does not expose the probe — preserve the
@@ -1926,7 +1976,7 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
         const spawned = await invoke<{ named?: boolean; interrupted?: boolean; attached?: boolean; resting?: boolean; turn?: "working" | "decision"; checkpointKey?: string; mcpStale?: boolean } | null>("pty_spawn", {
           // A pane not shown yet has no terminal: xterm's own default size, the
           // one an unfitted terminal reported here before; the first fit resizes.
-          opts: { id, cmd, args, env, cwd, cols: term?.cols ?? 80, rows: term?.rows ?? 24, local_only: localOnly, sandbox, agent: kind === "agent" || kind === "local_agent", project_id: projectId ?? null, schedule_target_id: scheduleTargetId ?? null, remote_host_id: remoteHostId ?? null, tmux_session: tmuxSession ?? null, tmux_attach: tmuxAttach ?? null, host_bound_uid: hostBoundUid ?? null, local_model: kind === "local_agent", local_runtime: localRuntime, host_session: hostSession, api_key: apiKey, assistant: JSON.parse(assistantKey) as AssistantLaunch | null, login: JSON.parse(loginKey) as LoginTarget | null },
+          opts: { id, cmd, args, env, cwd, cols: term?.cols ?? 80, rows: term?.rows ?? 24, local_only: localOnly, sandbox, agent: kind === "agent" || kind === "local_agent", project_id: projectId ?? null, schedule_target_id: scheduleTargetId ?? null, remote_host_id: remoteHostId ?? null, tmux_session: tmuxSession ?? null, tmux_attach: tmuxAttach ?? null, host_bound_uid: hostBoundUid ?? null, local_model: kind === "local_agent", local_runtime: localRuntime, ...(userStarted ? { user_started: true } : {}), ...hostRuntimeOpts(hostRuntimeKey), host_session: hostSession, api_key: apiKey, assistant: JSON.parse(assistantKey) as AssistantLaunch | null, login: JSON.parse(loginKey) as LoginTarget | null },
           sessionName: launchName,
         });
         // The view went while `pty_spawn` was out. Its cleanup's `pty_kill` ran
@@ -2496,7 +2546,7 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
       fitRef.current = null;
       openedRef.current = false;
     };
-  }, [id, cmd, cwd, initialInput, loginKey, argsKey, envKey, localOnly, sandbox, projectId, remoteHostId, tmuxSession, tmuxAttach, hostBoundUid, localRuntime, hostSession, apiKey, assistantKey, attachOnly, zoomable, persistOnUnmount, declaredKind, scheduleTargetId, inputTargetId, relaunchSeq]);
+  }, [id, cmd, cwd, initialInput, loginKey, argsKey, envKey, localOnly, sandbox, projectId, remoteHostId, tmuxSession, tmuxAttach, hostBoundUid, localRuntime, hostRuntimeKey, hostSession, apiKey, assistantKey, attachOnly, zoomable, persistOnUnmount, declaredKind, scheduleTargetId, inputTargetId, relaunchSeq]);
 
   // Re-theme a LIVE, OPEN terminal. Both halves of that guard are load-bearing,
   // and `termRef.current` alone was neither: assigning `options.theme` makes
@@ -2692,7 +2742,7 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
   const forwardOfServer = (server: ServerUrl) =>
     locality.kind !== "remote"
       ? null
-      : (forwardRows.find(
+      : (projectForwardRows(forwardRows).find(
           (r) =>
             r.projectId === locality.projectId &&
             r.hostId === locality.hostId &&

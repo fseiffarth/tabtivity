@@ -201,13 +201,48 @@ pub struct LocalRuntimeSetting {
     pub extra: HashMap<String, Value>,
 }
 
-/// One `local_runtimes` entry as it is on disk: a record, or anything else,
-/// kept as written. A hand-edited entry of the wrong shape must not make the
-/// whole settings file unreadable; it is listed as invalid and never dialled.
+/// A runtime on a connected machine (`docs/remote_runtime_chat_plan.md`
+/// decision 1): a `local_runtimes` entry with **no** `base_url`, reached through
+/// a forward of the machine's connection. Tried only when an entry has no
+/// string `base_url`; one that has both is a [`LocalRuntimeSetting`] with `host`
+/// among its extras, which `local_runtime` refuses. Nothing here is trusted
+/// either: `local_runtime::runtime_for` resolves `host` against the configured
+/// machines at each read. An older build reads this entry as
+/// [`LocalRuntimeEntry::Unreadable`]: kept as written, listed invalid, never
+/// dialled.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LocalRuntimeHostSetting {
+    /// `rt-<random>`, as a [`LocalRuntimeSetting`]'s.
+    pub id: String,
+    /// `openai_compat` only for now.
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// The machine, as its SSH target key (`ssh_common::target_key`,
+    /// `user@host:port`); it must name a project host or a Machines entry.
+    pub host: String,
+    /// The port the server listens on at the machine's own loopback.
+    pub remote_port: u16,
+    /// The path the `/v1/…` routes sit under there (`/engines`), if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_prefix: Option<String>,
+    /// The uid of the account running the server there, when it is neither the
+    /// login's own, root nor a system account (the remote owner check).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_listener_uid: Option<u32>,
+    #[serde(flatten)]
+    pub extra: HashMap<String, Value>,
+}
+
+/// One `local_runtimes` entry as it is on disk: a record, a runtime on a
+/// connected machine, or anything else, kept as written. A hand-edited entry of
+/// the wrong shape must not make the whole settings file unreadable; it is
+/// listed as invalid and never dialled.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(untagged)]
 pub enum LocalRuntimeEntry {
     Record(LocalRuntimeSetting),
+    HostBound(LocalRuntimeHostSetting),
     Unreadable(Value),
 }
 
@@ -216,6 +251,7 @@ impl LocalRuntimeEntry {
     pub fn id(&self) -> Option<&str> {
         match self {
             LocalRuntimeEntry::Record(r) => Some(&r.id),
+            LocalRuntimeEntry::HostBound(r) => Some(&r.id),
             LocalRuntimeEntry::Unreadable(v) => v.get("id").and_then(Value::as_str),
         }
     }
@@ -862,10 +898,11 @@ pub struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub daily_stats_recap: Option<bool>,
     /// When true (the default, absent counts as on), the app asks the CLIs'
-    /// registries and Ollama's releases for their newest version once a day by
-    /// itself (`commands::agents::start_daily_update_check`). Off: no request
-    /// leaves for it, and a release is looked up only on a click in Manage
-    /// CLIs / the Ollama row. Read at every tick, so a change applies at once.
+    /// registries, Ollama's releases and its own GitHub releases for their
+    /// newest version once a day by itself
+    /// (`commands::agents::start_daily_update_check`). Off: no request leaves
+    /// for it, and a release is looked up only on a click in Manage CLIs / the
+    /// Ollama row / Settings → Updates. Read at every tick, so a change applies at once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub daily_release_check: Option<bool>,
     /// Absent counts as on: remote Claude tabs are sent the saved long-lived
@@ -2561,5 +2598,57 @@ mod default_rule_tests {
         let back = serde_json::to_value(&s).unwrap();
         let want: Value = serde_json::from_str(json).unwrap();
         assert_eq!(back["local_runtimes"], want["local_runtimes"]);
+    }
+
+    /// A runtime on a connected machine (no `base_url`) is its own shape, with
+    /// and without its optional fields, and round-trips as written; an entry
+    /// with both `base_url` and `host` stays a record carrying `host` as an
+    /// extra (refused later); an existing record is untouched by the new shape.
+    #[test]
+    fn host_bound_runtimes_round_trip_beside_records() {
+        let json = r#"{"local_runtimes":[
+            {"id":"rt-abc123","kind":"openai_compat","base_url":"http://127.0.0.1:8000","label":"Here","listener_uid":1500},
+            {"id":"rt-host01","kind":"openai_compat","host":"alice@gpu.example:22","remote_port":8000},
+            {"id":"rt-host02","kind":"openai_compat","label":"vLLM","host":"@gpu.example:2222","remote_port":8001,
+             "remote_prefix":"/engines","remote_listener_uid":2001,"later":{"x":1}},
+            {"id":"rt-both01","kind":"openai_compat","base_url":"http://127.0.0.1:8000","host":"@gpu.example:22","remote_port":8000},
+            {"id":"rt-port99","kind":"openai_compat","host":"@gpu.example:22","remote_port":70000}
+        ]}"#;
+        let s: Settings = serde_json::from_str(json).unwrap();
+        let list = s.local_runtimes.clone().unwrap();
+        assert!(matches!(&list[0], LocalRuntimeEntry::Record(r) if r.listener_uid == Some(1500)));
+        assert!(matches!(&list[1], LocalRuntimeEntry::HostBound(r)
+            if r.host == "alice@gpu.example:22" && r.remote_port == 8000 && r.remote_prefix.is_none() && r.label.is_none()));
+        assert!(matches!(&list[2], LocalRuntimeEntry::HostBound(r)
+            if r.remote_prefix.as_deref() == Some("/engines") && r.remote_listener_uid == Some(2001) && r.extra.contains_key("later")));
+        assert!(matches!(&list[3], LocalRuntimeEntry::Record(r) if r.extra.contains_key("host")), "both: a record with a stray host");
+        assert!(matches!(&list[4], LocalRuntimeEntry::Unreadable(_)), "a port that is not a port is kept as written");
+        assert_eq!(list.iter().map(LocalRuntimeEntry::id).collect::<Vec<_>>(), [Some("rt-abc123"), Some("rt-host01"), Some("rt-host02"), Some("rt-both01"), Some("rt-port99")]);
+        let back = serde_json::to_value(&s).unwrap();
+        let want: Value = serde_json::from_str(json).unwrap();
+        assert_eq!(back["local_runtimes"], want["local_runtimes"]);
+        // An existing record writes back the same bytes.
+        let one = r#"{"id":"rt-abc123","kind":"lmstudio","base_url":"http://127.0.0.1:1234","listener_uid":7,"label":"LM"}"#;
+        let entry: LocalRuntimeEntry = serde_json::from_str(one).unwrap();
+        assert_eq!(serde_json::to_string(&entry).unwrap(), one);
+    }
+
+    /// What a build from before host-bound runtimes does with one: its entry
+    /// type was `Record | Unreadable`, and a `Record` needs a string
+    /// `base_url`, so the entry falls to `Unreadable` — kept as written (its id
+    /// still read, so it is listed as invalid and can be removed), never
+    /// dialled.
+    #[test]
+    fn an_older_build_keeps_a_host_bound_entry_as_written() {
+        #[derive(Debug, Serialize, Deserialize)]
+        #[serde(untagged)]
+        enum OlderEntry {
+            Record(LocalRuntimeSetting),
+            Unreadable(Value),
+        }
+        let raw = serde_json::json!({"id":"rt-host01","kind":"openai_compat","host":"@gpu.example:22","remote_port":8000,"remote_prefix":"/x"});
+        let older: OlderEntry = serde_json::from_value(raw.clone()).unwrap();
+        assert!(matches!(&older, OlderEntry::Unreadable(v) if v.get("id").and_then(Value::as_str) == Some("rt-host01")));
+        assert_eq!(serde_json::to_value(&older).unwrap(), raw);
     }
 }

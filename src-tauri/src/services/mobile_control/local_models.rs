@@ -254,7 +254,8 @@ pub fn runtime_row(runtime: &MobileLocalRuntime) -> Option<Value> {
     if !crate::services::local_runtime::id_ok(&runtime.id) {
         return None;
     }
-    let state = if RUNTIME_STATES.contains(&runtime.state.as_str()) { runtime.state.as_str() } else { "unavailable" };
+    let state = phone_runtime_state(&runtime.state);
+    let state = if RUNTIME_STATES.contains(&state) { state } else { "unavailable" };
     let running = state == "running";
     let mut out = Map::new();
     out.insert("id".into(), json!(runtime.id));
@@ -338,7 +339,8 @@ pub fn sanitize_launch(runtimes: &[MobileRuntimeLaunch]) -> Vec<Value> {
                     item.insert("label".into(), name);
                     item.insert("caution".into(), json!(agent.caution));
                     if let Some(why) = &agent.why {
-                        item.insert("why".into(), json!(if AGENT_WHY.contains(&why.as_str()) { why.as_str() } else { "unavailable" }));
+                        let why = phone_agent_why(why);
+                        item.insert("why".into(), json!(if AGENT_WHY.contains(&why) { why } else { "unavailable" }));
                     }
                     Some(Value::Object(item))
                 })
@@ -388,9 +390,74 @@ pub fn refusal(code: &str) -> (StatusCode, &'static str) {
         // reloading (`reloadIfApplied` in `api.ts`).
         "applied_response_too_large" => (StatusCode::BAD_REQUEST, "applied_response_too_large"),
         "response_too_large" => (StatusCode::BAD_REQUEST, "response_too_large"),
-        _ => (StatusCode::BAD_GATEWAY, "desktop_error"),
+        other => host_refusal(other).unwrap_or((StatusCode::BAD_GATEWAY, "desktop_error")),
     }
 }
+
+// ── A runtime on a connected machine, and a tab on its model server ────────
+//
+// The desktop's `HostState`s (`local_runtime::host_bound`) and the codes a
+// runtime on a connected machine or a tab on its model server refuses with
+// (`local_runtime::host_spawn`, `http_local`, `tunnel`) map onto the phone's
+// existing codes. Nothing of the machine crosses: no host, port, machine
+// name, owner or key state, only the fixed words below.
+
+/// A runtime row's `state` for the phone: a host state is `running` once
+/// listed, `refused` when the owner check or the key stops it, `down` while
+/// the machine, its forward or its server is not there, `unavailable` where
+/// this desktop cannot reach it at all; every other value is kept for the
+/// [`RUNTIME_STATES`] check.
+fn phone_runtime_state(state: &str) -> &str {
+    match state {
+        "ok" => "running",
+        "listener_refused" | "owner_unknown" | "needs_key" => "refused",
+        "host_disconnected" | "tunnel_down" | "not_answering" => "down",
+        "unsupported_os" => "unavailable",
+        other => other,
+    }
+}
+
+/// An agent's `why` for the phone: a host state that stops it is
+/// `not_running` or `refused`, as [`phone_runtime_state`] words the runtime.
+fn phone_agent_why(why: &str) -> &str {
+    match phone_runtime_state(why) {
+        "down" => "not_running",
+        "refused" => "refused",
+        "running" => "unavailable",
+        other => other,
+    }
+}
+
+/// The phone's code for a refusal of a runtime on a connected machine or of a
+/// tab on its model server, read off the code (anything after a `:` is the
+/// desktop's words and never crosses). `None` for every other code.
+fn host_refusal(code: &str) -> Option<(StatusCode, &'static str)> {
+    use crate::services::local_runtime::{host_spawn, http_local, launch};
+    let code = code.split(':').next().unwrap_or(code).trim();
+    let not_running = [http_local::TUNNEL_DOWN, host_spawn::HOST_DISCONNECTED, host_spawn::NOT_ANSWERING];
+    let refused = [http_local::LISTENER_REFUSED, host_spawn::OWNER_UNKNOWN, http_local::NEEDS_KEY, launch::LAUNCH_REFUSED];
+    let unsupported = [
+        launch::NOT_HERE,
+        host_spawn::UNSUPPORTED_OS,
+        host_spawn::KEY_NOT_DELIVERED,
+        host_spawn::NOT_HOST_BOUND,
+        launch::DRIVER_NOT_OFFERED,
+        launch::DRIVER_NOT_WIRED,
+        launch::API_MISSING,
+    ];
+    if not_running.contains(&code) {
+        Some((StatusCode::CONFLICT, "runtime_not_running"))
+    } else if refused.contains(&code) {
+        Some((StatusCode::CONFLICT, "runtime_refused"))
+    } else if unsupported.contains(&code) {
+        Some((StatusCode::CONFLICT, "runtime_unsupported"))
+    } else if code == crate::services::local_runtime::UNKNOWN_RUNTIME {
+        Some((StatusCode::NOT_FOUND, "runtime_not_found"))
+    } else {
+        None
+    }
+}
+// ── end of the machine mapping ──────────────────────────────────────────────
 
 // ── A server daemon's own answer (no window) ────────────────────────────────
 
@@ -795,6 +862,64 @@ mod tests {
         assert_eq!(parse_action(&json!({ "action": "load", "model": "m", "runtime": "rt-abcd1234", "url": "http://x" })), Err("invalid_request"));
     }
 
+    #[test]
+    fn a_host_state_crosses_as_one_of_the_phones_words() {
+        for (desktop, phone) in [
+            ("ok", "running"),
+            ("listener_refused", "refused"),
+            ("owner_unknown", "refused"),
+            ("needs_key", "refused"),
+            ("host_disconnected", "down"),
+            ("tunnel_down", "down"),
+            ("not_answering", "down"),
+            ("unsupported_os", "unavailable"),
+        ] {
+            let row = runtime_row(&runtime("rt-abcd1234", desktop)).unwrap();
+            assert_eq!(row["state"], phone, "{desktop}");
+        }
+        assert_eq!(phone_agent_why("tunnel_down"), "not_running");
+        assert_eq!(phone_agent_why("owner_unknown"), "refused");
+        assert_eq!(phone_agent_why("needs_chat_api"), "needs_chat_api");
+    }
+
+    #[test]
+    fn a_host_refusal_crosses_as_a_code_and_never_its_words() {
+        let detail = ": another account (mallory, uid 1001) listens on port 8000 on Lab box";
+        for (code, phone) in [
+            ("local_runtime_tunnel_down", "runtime_not_running"),
+            ("local_runtime_host_disconnected", "runtime_not_running"),
+            ("local_runtime_not_answering", "runtime_not_running"),
+            ("local_runtime_listener_refused", "runtime_refused"),
+            ("local_runtime_owner_unknown", "runtime_refused"),
+            ("local_runtime_needs_key", "runtime_refused"),
+            ("local_runtime_not_here", "runtime_unsupported"),
+            ("local_runtime_unsupported_os", "runtime_unsupported"),
+            ("local_runtime_key_not_delivered", "runtime_unsupported"),
+            ("local_runtime_not_host_bound", "runtime_unsupported"),
+            ("local_runtime_unknown", "runtime_not_found"),
+        ] {
+            assert_eq!(refusal(code).1, phone, "{code}");
+            assert_eq!(refusal(&format!("{code}{detail}")).1, phone, "{code} with its words");
+        }
+        assert_eq!(refusal("something else: Lab box").1, "desktop_error");
+        // A refusal with the owner's words crosses as its code only.
+        let owned = refusal("local_runtime_listener_refused: port 1234 is owned by uid 0 (/usr/bin/x)");
+        assert_eq!(owned, (StatusCode::CONFLICT, "runtime_refused"));
+    }
+
+    /// Nothing of a machine crosses: the phone's mapping reads no address,
+    /// port, machine name, owner or key field (a source scan of its section).
+    #[test]
+    fn the_host_mapping_names_no_machine_fact() {
+        let source = include_str!("local_models.rs");
+        let start = source.find("// ── A runtime on a connected machine").unwrap();
+        let end = start + source[start..].find("// ── end of the machine mapping").unwrap();
+        let code: String = source[start..end].lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+        for word in ["remote_port", "target_key", "machine_label", "runtime_key", "has_key", "base_url", "HostInfo", "note", "spec"] {
+            assert!(!code.contains(word), "{word}");
+        }
+    }
+
     fn runtime(id: &str, state: &str) -> MobileLocalRuntime {
         MobileLocalRuntime {
             id: id.into(),
@@ -943,7 +1068,6 @@ mod tests {
         // backend error string are each only `desktop_error`.
         for text in [
             "local_runtime_bad_response: HTTP 500 (http://127.0.0.1:1234/v1/models)",
-            "local_runtime_listener_refused: port 1234 is owned by uid 0 (/usr/bin/x)",
             "not_running",
             "local_runtime_load_failed",
         ] {

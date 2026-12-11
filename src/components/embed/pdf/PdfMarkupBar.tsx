@@ -19,7 +19,7 @@ import { ROUND_KEYS as PHONE_ROUND_KEYS, undoSummary, type RoundPhase } from "..
 import { basename } from "../../../lib/paths";
 import { ConfirmDialog } from "../../common/PromptDialogs";
 import { UntestedTag } from "../../common/UntestedTag";
-import { CloseIcon } from "../../common/icons/Icon";
+import { CloseIcon, PencilIcon } from "../../common/icons/Icon";
 import { useStepWords } from "./markupEdit";
 import { PdfMarkupModel } from "./PdfMarkupModel";
 import type { MarkSelection, MarkupTool, PdfMarkup } from "./usePdfMarkup";
@@ -272,6 +272,75 @@ export function markupStripChord(m: PdfMarkup, e: { key: string; shiftKey: boole
     case "v": return m.paste(page);
     default: return false;
   }
+}
+
+/** The viewer toolbar's **Mark up** button, for a PDF and for a picture
+ *  (`markup.picture`): pressed while marking, armed while unsent marks or an
+ *  agent tab's question wait behind it, and its title says why it is held
+ *  back. `disabled`: the host has nothing loaded to mark. */
+export function MarkupToggle({
+  marking,
+  markup,
+  blocked,
+  disabled,
+  onToggle,
+}: {
+  marking: boolean;
+  markup: PdfMarkup;
+  /** `markupGate`'s verdict where the button shows. */
+  blocked: null | "arranged" | "claimed";
+  disabled: boolean;
+  onToggle: () => void;
+}) {
+  const t = useT();
+  const waits = !marking && markup.askWaiting !== null;
+  const title: TranslationKey =
+    blocked === "arranged"
+      ? "pdfMarkup.toggleArranged"
+      : blocked === "claimed"
+        ? markup.picture ? "pdfMarkup.picture.toggleClaimed" : "pdfMarkup.toggleClaimed"
+        : waits
+          ? markup.picture ? "pdfMarkup.picture.toggleAsks" : "pdfMarkup.toggleAsks"
+          : markup.picture ? "pdfMarkup.picture.toggleTitle" : "pdfMarkup.toggleTitle";
+  return (
+    <button
+      className={`file-viewer-zoom-btn file-viewer-zoom-text file-viewer-mode-toggle${marking ? " active" : ""}${
+        !marking && (markup.hasUnsent || waits) ? " is-armed" : ""
+      }`}
+      onClick={onToggle}
+      disabled={disabled || (!marking && blocked === "arranged")}
+      title={t(title)}
+      aria-pressed={marking}
+    >
+      <PencilIcon /> {t("pdfMarkup.toggle")}
+    </button>
+  );
+}
+
+/** A key pressed while marking, outside a text field: Ctrl+Z / Ctrl+Y (or
+ *  Ctrl+Shift+Z) step the marks, then the chords (`markupStripChord`), then
+ *  the bare keys (`markupStripKey`). Whether it took the key. */
+export function markupKeyDown(
+  m: PdfMarkup,
+  e: { key: string; code: string; shiftKey: boolean; ctrlKey: boolean; metaKey: boolean; altKey: boolean; repeat?: boolean },
+  page = 1,
+): boolean {
+  const key = e.key.toLowerCase();
+  if (!(e.ctrlKey || e.metaKey)) return !e.altKey && markupStripKey(m, e, page);
+  if (key === "z" && !e.shiftKey) m.undo();
+  else if (key === "y" || (key === "z" && e.shiftKey)) m.redo();
+  else return markupStripChord(m, e, page);
+  return true;
+}
+
+/** Escape while marking, once `markupStripKey` had its turn (it closes the
+ *  open options): the agent panel or the marks list closes first, then the
+ *  selected marks let go, then the mode is left. */
+export function markupEscape(m: PdfMarkup, leave: () => void): void {
+  if (m.panel) m.setPanel(false);
+  else if (m.list) m.setList(false);
+  else if (m.edit.selection) m.edit.clearSelection();
+  else leave();
 }
 
 /** E let go: the held quick eraser ends — whatever else is held with it (Shift

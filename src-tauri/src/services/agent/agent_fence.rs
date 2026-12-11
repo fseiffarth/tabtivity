@@ -659,6 +659,15 @@ pub fn configured_read_only_paths() -> Vec<String> {
 /// `bin/python` links into `~/.local/share/uv/python/…`, and without it the
 /// kernel reports the missing interpreter as the script itself not found.
 ///
+/// An install root is data (gap 164): an installer, or an npm dependency's
+/// `postinstall`, wrote every file in it. Once the walk reaches a file inside
+/// one of `data_roots`, a link hop, an interpreter path on a `#!` line or a
+/// `pyvenv.cfg` `home =` line is followed out of the root only into a folder
+/// outside the user's home (already visible read-only) or into one of the
+/// toolchain homes of [`INSTALL_ROOT_TOOLCHAINS`]; anything else ends the
+/// walk there and nothing of it is bound. A bare `#!/usr/bin/env node` name
+/// is looked up on `path_dirs` afresh: the user's PATH picks it, not the root.
+///
 /// Pure over the filesystem: it reads links but never mounts anything, and a
 /// command that cannot be found on the host yields nothing — bubblewrap then
 /// reports the same not-found error the shell would.
@@ -668,72 +677,190 @@ pub(crate) fn command_bind_paths(
     path_dirs: &[PathBuf],
     home: &Path,
     visible: &[String],
+    data_roots: &[PathBuf],
 ) -> Vec<String> {
+    let walk = BindWalk { path_dirs, home, visible, data: DataRoots::new(home, data_roots) };
     let mut out: Vec<String> = Vec::new();
-    collect_command_bind_paths(cmd, path_dirs, home, visible, &mut out, 0);
+    walk.collect(cmd, false, &mut out, 0);
     // A venv root makes its own `bin/` hop redundant.
     let all = out.clone();
     out.retain(|d| !all.iter().any(|o| o != d && Path::new(d).starts_with(o)));
     out
 }
 
+/// The toolchain homes, relative to the user's home, that a program inside an
+/// install root may lead into (a link, a `#!` path, a `pyvenv.cfg` `home =`):
+/// where a launcher an installer wrote legitimately finds its interpreter —
+/// uv's managed Pythons; nvm's, fnm's, Volta's, pnpm's, mise's and asdf's
+/// Node versions; bun, Rust, pyenv and conda. Interpreter installs only, never
+/// a config or credential folder; the cargo credential mask applies after.
 #[cfg(any(target_os = "linux", target_os = "macos", all(test, unix)))]
-fn collect_command_bind_paths(
+pub(crate) const INSTALL_ROOT_TOOLCHAINS: &[&str] = &[
+    ".local/share/uv/python",
+    ".nvm/versions",
+    ".local/share/fnm/node-versions",
+    ".fnm/node-versions",
+    "Library/Application Support/fnm/node-versions",
+    ".volta/tools/image",
+    ".local/share/pnpm",
+    "Library/pnpm",
+    ".local/share/mise/installs",
+    ".asdf/installs",
+    ".bun/bin",
+    ".cargo/bin",
+    ".rustup/toolchains",
+    ".pyenv/versions",
+    "anaconda3",
+    "miniconda3",
+];
+
+/// The install roots every fence treats as data for [`command_bind_paths`]:
+/// the agents' (`agent_install`) and the local runtimes' (`local_runtime`).
+#[cfg(any(target_os = "linux", target_os = "macos", all(test, unix)))]
+pub(crate) fn install_data_roots(state_dir: &Path) -> Vec<PathBuf> {
+    vec![
+        crate::services::agent_install::install_root_in(state_dir),
+        crate::services::local_runtime::install::install_root_of(state_dir),
+    ]
+}
+
+/// [`command_bind_paths`] for an agent CLI in a scope's fence, the assistant's
+/// included: the install roots are data, and the agents' root, which
+/// `add_install_mount` mounts whole, adds no hops of its own.
+#[cfg(any(target_os = "linux", target_os = "macos", all(test, unix)))]
+pub(crate) fn agent_cli_bind_paths(
     cmd: &str,
-    path_dirs: &[PathBuf],
+    search_dirs: &[PathBuf],
     home: &Path,
     visible: &[String],
-    out: &mut Vec<String>,
-    depth: usize,
-) {
-    let start = if cmd.contains('/') {
-        Some(PathBuf::from(cmd))
-    } else {
-        path_dirs
+    state_dir: &Path,
+) -> Vec<String> {
+    let mut visible = visible.to_vec();
+    let root = crate::services::agent_install::install_root_in(state_dir);
+    if root.is_dir() {
+        visible.push(root.to_string_lossy().into_owned());
+    }
+    command_bind_paths(cmd, search_dirs, home, &visible, &install_data_roots(state_dir))
+}
+
+/// The install roots and the toolchain list, each as spelled and as resolved,
+/// so a link inside a root cannot pass a home folder off as either.
+#[cfg(any(target_os = "linux", target_os = "macos", all(test, unix)))]
+struct DataRoots {
+    roots: Vec<PathBuf>,
+    real_roots: Vec<PathBuf>,
+    homes: Vec<PathBuf>,
+    toolchains: Vec<PathBuf>,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", all(test, unix)))]
+impl DataRoots {
+    fn new(home: &Path, roots: &[PathBuf]) -> Self {
+        let homes: Vec<PathBuf> = std::iter::once(home.to_path_buf()).chain(std::fs::canonicalize(home).ok()).collect();
+        let toolchains = homes
             .iter()
-            .map(|dir| dir.join(cmd))
-            .find(|cand| cand.is_file())
-    };
-    let Some(mut cur) = start else {
-        return;
-    };
-    let push = |dir: &Path, out: &mut Vec<String>| {
-        let covered = visible
-            .iter()
-            .any(|v| dir == Path::new(v) || dir.starts_with(v));
-        if dir.starts_with(home) && dir != home && !covered {
+            .flat_map(|h| INSTALL_ROOT_TOOLCHAINS.iter().map(move |rel| rel.split('/').fold(h.clone(), |p, seg| p.join(seg))))
+            .collect();
+        let roots: Vec<PathBuf> = roots.iter().map(|r| normalize_lexically(r)).collect();
+        let real_roots = roots.iter().filter_map(|r| std::fs::canonicalize(r).ok()).collect();
+        Self { roots, real_roots, homes, toolchains }
+    }
+
+    /// Whether the file `path` lies in an install root, as spelled or resolved.
+    fn holds(&self, path: &Path) -> bool {
+        self.roots.iter().any(|r| path.starts_with(r))
+            || path
+                .parent()
+                .and_then(|dir| std::fs::canonicalize(dir).ok())
+                .is_some_and(|dir| self.real_roots.iter().any(|r| dir.starts_with(r)))
+    }
+
+    /// Whether a walk that came through an install root may go on to, and
+    /// bind, `dir`: resolved, it lies in a root; or both as spelled and as
+    /// resolved it lies in a toolchain home or outside the user's home. A
+    /// folder that does not resolve is refused.
+    fn admits(&self, dir: &Path) -> bool {
+        let Ok(real) = std::fs::canonicalize(dir) else {
+            return false;
+        };
+        let toolchain_or_outside =
+            |p: &Path| !self.homes.iter().any(|h| p.starts_with(h)) || self.toolchains.iter().any(|t| p.starts_with(t));
+        self.real_roots.iter().any(|r| real.starts_with(r))
+            || (toolchain_or_outside(&real)
+                && (self.roots.iter().any(|r| dir.starts_with(r)) || toolchain_or_outside(dir)))
+    }
+}
+
+/// One [`command_bind_paths`] walk.
+#[cfg(any(target_os = "linux", target_os = "macos", all(test, unix)))]
+struct BindWalk<'a> {
+    path_dirs: &'a [PathBuf],
+    home: &'a Path,
+    visible: &'a [String],
+    data: DataRoots,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", all(test, unix)))]
+impl BindWalk<'_> {
+    fn push(&self, dir: &Path, out: &mut Vec<String>) {
+        let covered = self.visible.iter().any(|v| dir == Path::new(v) || dir.starts_with(v));
+        if dir.starts_with(self.home) && dir != self.home && !covered {
             let dir = dir.to_string_lossy().into_owned();
             if !out.contains(&dir) {
                 out.push(dir);
             }
         }
-    };
-    // A symlink loop is not launchable anyway; bound the walk instead of hanging.
-    for _ in 0..40 {
-        if let Some(dir) = cur.parent() {
-            push(dir, out);
-        }
-        match std::fs::read_link(&cur) {
-            Ok(target) if target.is_absolute() => cur = target,
-            Ok(target) => {
-                cur = normalize_lexically(
-                    &cur.parent().map(|d| d.join(&target)).unwrap_or(target),
-                );
+    }
+
+    /// Walk `cmd`; `from_root` when an install root's file named it by path.
+    fn collect(&self, cmd: &str, mut from_root: bool, out: &mut Vec<String>, depth: usize) {
+        let start = if cmd.contains('/') {
+            Some(normalize_lexically(Path::new(cmd)))
+        } else {
+            self.path_dirs.iter().map(|dir| dir.join(cmd)).find(|cand| cand.is_file())
+        };
+        let Some(mut cur) = start else {
+            return;
+        };
+        // A symlink loop is not launchable anyway; bound the walk instead of hanging.
+        for _ in 0..40 {
+            from_root |= self.data.holds(&cur);
+            if let Some(dir) = cur.parent() {
+                if from_root && !self.data.admits(dir) {
+                    return;
+                }
+                self.push(dir, out);
             }
-            Err(_) => break,
+            match std::fs::read_link(&cur) {
+                Ok(target) => {
+                    let joined = match cur.parent() {
+                        Some(dir) if !target.is_absolute() => dir.join(&target),
+                        _ => target,
+                    };
+                    cur = normalize_lexically(&joined);
+                }
+                Err(_) => break,
+            }
         }
-    }
-    if let Some(venv) = python_venv_root(&cur) {
-        push(&venv, out);
-        if let Some(prefix) = venv_base_prefix(&venv, home) {
-            push(&prefix, out);
+        if let Some(venv) = python_venv_root(&cur) {
+            if from_root && !self.data.admits(&venv) {
+                return;
+            }
+            self.push(&venv, out);
+            if let Some(prefix) = venv_base_prefix(&venv, self.home) {
+                if !from_root || self.data.admits(&prefix) {
+                    self.push(&prefix, out);
+                }
+            }
         }
-    }
-    // `#!/usr/bin/env node` → `node`; an interpreter chain deeper than this
-    // is not something an installer writes.
-    if depth < 4 {
-        if let Some(interp) = shebang_interpreter(&cur) {
-            collect_command_bind_paths(&interp, path_dirs, home, visible, out, depth + 1);
+        // `#!/usr/bin/env node` → `node`; an interpreter chain deeper than this
+        // is not something an installer writes. A path on the line is the
+        // script's own pick; a bare name, the PATH's.
+        if depth < 4 {
+            if let Some(interp) = shebang_interpreter(&cur) {
+                let carried = from_root && interp.contains('/');
+                self.collect(&interp, carried, out, depth + 1);
+            }
         }
     }
 }
@@ -754,7 +881,7 @@ fn venv_base_prefix(venv: &Path, home: &Path) -> Option<PathBuf> {
     let cfg = std::fs::read_to_string(venv.join("pyvenv.cfg")).ok()?;
     let bin = cfg.lines().find_map(|line| {
         let (key, value) = line.split_once('=')?;
-        (key.trim() == "home").then(|| PathBuf::from(value.trim()))
+        (key.trim() == "home").then(|| normalize_lexically(Path::new(value.trim())))
     })?;
     let prefix = if bin.file_name()? == "bin" { bin.parent()? } else { &bin };
     (prefix.is_absolute() && prefix != home && prefix != home.join(".local"))
@@ -1843,12 +1970,15 @@ pub fn wrap_pty_options_bwrap(
     // could rewrite would run in every other scope and the user's own shell
     // next. Updates run through Manage CLIs (a reinstall) or outside Tabtivity;
     // the CLI's own updater is switched off below where it has a switch.
+    // What an installer left in the install root never picks a home folder
+    // for this fence (gap 164).
     let visible = extra_ro.clone();
-    extra_ro.extend(command_bind_paths(
+    extra_ro.extend(agent_cli_bind_paths(
         &agent_cmd,
         &search_dirs,
         &paths::home_dir(),
         &visible,
+        &storage::state_dir(),
     ));
     // Inject before the fence copies argv: Codex needs provider overrides.
     // A hosted server's administrator's key, for a CLI this user runs on it
@@ -2678,12 +2808,14 @@ fn sandbox_exec_inputs(
     let search_dirs = command_search_dirs(opts);
     // The CLI's own install is read-only here as on Linux, whoever installed
     // it; its updater is switched off where it has a switch.
+    // Nor does an install root's file pick a home folder here (gap 164).
     let visible = readable.clone();
-    readable.extend(command_bind_paths(
+    readable.extend(agent_cli_bind_paths(
         &opts.cmd,
         &search_dirs,
         &paths::home_dir(),
         &visible,
+        &state_dir,
     ));
     let mut inputs = seatbelt_scope_inputs(
         home,
@@ -2905,7 +3037,7 @@ pub fn status_for_scope(scope_id: &str) -> AgentFenceStatus {
         remote_host_id: None,
         tmux_session: None,
         tmux_attach: None,
-        host_bound_uid: None,
+        host_bound_uid: None, user_started: false, host_runtime: None,
         local_model: false,
         local_runtime: None,
         schedule_target_id: None,
@@ -3131,6 +3263,12 @@ pub fn is_current_spawn(tab_id: &str, seq: u64) -> bool {
 /// still being prepared or opened included.
 pub fn latest_spawn(tab_id: &str) -> Option<u64> {
     tab_spawns().lock_ok().get(tab_id).map(|s| s.latest)
+}
+
+/// Whether a process of `tab_id` exists (a spawn registered and not torn
+/// down): a failed respawn then leaves what that process owns alone.
+pub fn has_live_spawn(tab_id: &str) -> bool {
+    tab_spawns().lock_ok().get(tab_id).is_some_and(|spawns| spawns.live.is_some())
 }
 
 /// Spawn `seq` failed before its process existed: the id falls back to the

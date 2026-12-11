@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { LanternLamp } from "../../../../src/components/lantern/LanternLamp";
 import type { LanternLook } from "../../../../src/lib/lantern";
 import { useT, type TranslationKey } from "../../../../src/lib/i18n";
@@ -41,8 +41,10 @@ const ACTION_WORD: Record<BloomAction, TranslationKey> = {
  * the tab as a held prompt (`holdPrompt`), typed at its next idle point, and
  * the bloom stays open so the chat shows it arrive.
  */
-export function LanternBloom({ look, label, title, tabId, agent = false, chatCard = true, actions, calm, busy = false, note, onAction, onReply, onClose }: {
+export function LanternBloom({ look, glyph, label, title, tabId, agent = false, chatCard = true, actions, calm, busy = false, note, onAction, onReply, onClose }: {
   look: LanternLook;
+  /** The tab's symbol in the lamp's core (`TabRowGlyph`). */
+  glyph: ReactNode;
   /** The lamp's own name ("Claude, ch4 figures, asking"). */
   label: string;
   /** The tab's name, shown over the bloom. */
@@ -84,11 +86,12 @@ export function LanternBloom({ look, label, title, tabId, agent = false, chatCar
       {withChat && <BloomChat entries={chat} name={title ?? label} onReply={onReply} />}
     </OptionSheet>;
   }
-  return <BloomFan look={look} label={label} title={title} tabId={tabId} orbit={orbit} withChat={withChat} chat={chat} actions={actions} busy={busy} note={note} onAction={onAction} onReply={onReply} onClose={onClose} />;
+  return <BloomFan look={look} glyph={glyph} label={label} title={title} tabId={tabId} orbit={orbit} withChat={withChat} chat={chat} actions={actions} busy={busy} note={note} onAction={onAction} onReply={onReply} onClose={onClose} />;
 }
 
-function BloomFan({ look, label, title, tabId, orbit, withChat, chat, actions, busy, note, onAction, onReply, onClose }: {
+function BloomFan({ look, glyph, label, title, tabId, orbit, withChat, chat, actions, busy, note, onAction, onReply, onClose }: {
   look: LanternLook;
+  glyph: ReactNode;
   label: string;
   title?: string;
   tabId?: string;
@@ -125,7 +128,7 @@ function BloomFan({ look, label, title, tabId, orbit, withChat, chat, actions, b
       {orbit.length > 0 && <ul className="ln-bloom-orbit" aria-label={t("lantern.phone.bloom.files")}>
         {orbit.map((slot) => <OrbitChip key={slot.key} slot={slot} />)}
       </ul>}
-      <span className="ln-bloom-lamp"><LanternLamp look={look} size={56} label={label} /></span>
+      <span className="ln-bloom-lamp"><LanternLamp look={look} size={56} glyph={glyph} label={label} /></span>
       {actions.map((action) => <button
         key={action}
         type="button"

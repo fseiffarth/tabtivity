@@ -15,6 +15,7 @@ import {
   readStrayDialog,
   selectKeys,
   selectSignature,
+  stashFirst,
   UNNUMBERED,
   type QuestionStepKeys,
   type QuestionTab,
@@ -160,7 +161,7 @@ export function readReaderLive(
   const noFrame = frameStart >= lines.length;
   // Claude Code hides its input box while a dialog is up: with one on screen
   // the rows above it are output, however a list in them is marked.
-  const question = hooksPage ?? (tail.length > 0 && !boxHidesDialog(agentLabel, !noFrame)
+  const question = hooksPage ?? (tail.length > 0 && !boxHidesDialog(agentLabel, !noFrame, tail)
     ? (isOpenCodeTab(agentLabel) ? readOpenCodeNotice(tail) : null)
       ?? readSelectPrompt(tail, agentLabel, columns) ?? readReviewStep(tail, agentLabel)
       ?? (noFrame && !agentWork(lines) ? readStrayDialog(tail, columns) : null)
@@ -300,7 +301,7 @@ export function answerKeys(question: SelectPrompt, option: SelectOption): string
 /** The keystrokes that answer `question`'s free-text row with `text` — the
  * phone's (`freeTextWrites`). None for blank words. */
 export function answerTextKeys(question: SelectPrompt, option: SelectOption, text: string): string[] {
-  return freeTextRow(option) ? freeTextWrites(question.current, option, text) : [];
+  return freeTextRow(option) ? freeTextWrites(question.current, option, text, !!question.stash) : [];
 }
 
 export { freeTextRow, UNNUMBERED };
@@ -308,6 +309,6 @@ export { freeTextRow, UNNUMBERED };
 /** The keys that move `live`'s several-question dialog from step `from` to
  * step `to` — Claude Code's ←/→, Codex's PageUp/PageDown; the answers given
  * so far stay, so one can be changed before it is sent. */
-export function tabStepKeys(live: Pick<ReaderLive, "tabKeys">, from: number, to: number): string[] {
-  return questionTabKeys(from, to, live.tabKeys);
+export function tabStepKeys(live: Pick<ReaderLive, "tabKeys"> & { question?: SelectPrompt | null }, from: number, to: number): string[] {
+  return stashFirst(live.question, questionTabKeys(from, to, live.tabKeys));
 }
