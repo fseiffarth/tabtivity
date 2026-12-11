@@ -449,6 +449,7 @@ export const UNTESTED = {
   "localModel.autocompleteAdvice": { area: "layout", what: "Models & agents overlay · banner: the autocomplete role's model cannot fill in the middle (or none can) + one-click download/use of qwen2.5-coder:1.5b into the role" },
   "localModel.skillsLibrary": { area: "layout", what: "LocalModelMenu · Skills library…" },
   "localModel.manageAgents": { area: "layout", what: "LocalModelMenu · Manage CLIs… opens the Models & agents overlay's Agents & CLIs tab" },
+  "appUpdate.card": { area: "layout", what: "Window corner (bottom-left) · once a day (90 s after launch, then hourly when the last lookup is a day old; behind Manage CLIs → Check for new releases daily) the app's own latest GitHub release is looked up; a newer one shows \"<app> <latest> is out · You're on <current>\": Update… opens Settings → Updates and hides the card this run, × keeps that release quiet until a newer one; Settings → Updates' own check also updates the card; the card steps aside while a print request holds the corner" },
   "localModel.agentUpdates": { area: "layout", what: "LocalModelMenu · Agents section: once a day (90 s after launch, then hourly for any CLI last checked over a day ago) each installed CLI's newest release is checked; each row reads up to date / → <latest> (opens Manage CLIs) / couldn't check, and a line says when the releases were last checked; an installed Ollama is checked the same way and its section shows Upgrade to <latest> without a click" },
   "localModel.manageLocalModels": { area: "layout", what: "LocalModelMenu · Manage local models… / Install Ollama… opens the overlay's Ollama tab" },
   "localModelMenu.1": { area: "layout", what: "LocalModelMenu · MCP", tested: "2026-09-20" },
@@ -1481,8 +1482,8 @@ export const UNTESTED = {
   "lantern.phone.bloomReply": { area: "lantern", what: "Phone under Lantern: the Home bloom's chat card ends in a field — Enter or the arrow sends the words to the tab as a held prompt (typed at its next idle point), says Sent or why not, keeps the words on a failure, and rides above the keyboard while typed in; not drawn while the AI switch is off or the tab has no live session. The bloom (not Calm's sheet) also has a ✕ at the top right that closes it" },
   "lantern.phone.chatBloomIdle": { area: "lantern", what: "Phone chat/terminal under Lantern: the header lamp always blooms, also with nothing to answer or stop — the tab's name and its changed/sent files on the ring (no petals then, no chat card); Calm motion lists the files in the sheet, or says there are none" },
   "lantern.phone.chatHeader": { area: "lantern", what: "Phone chat/terminal under Lantern: the header carries the tab's 32 px lamp, lit by the live screen (asking, working); the question dock has the amber ring and 44 px options, the recommended one in the accent" },
-  // lantern.phone end
   "lantern.phone.lampGlyph": { area: "lantern", what: "Phone under Lantern: every tab lamp (chat header, Quay card, mooring, bloom) draws its tab kind's symbol in the core, as the desktop's do — a sparkle for an agent, a chip for a local model, a prompt for a shell — not the CLI's letter; the lamp's name still says the CLI" },
+  // lantern.phone end
 } as const satisfies Record<string, UntestedEntry>;
 
 // The phone shares this register but renders its tags in several shapes. Its

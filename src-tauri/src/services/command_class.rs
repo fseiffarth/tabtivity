@@ -340,6 +340,7 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("assistant_options", Core),
     ("assistant_set_search", Core),
     // commands/app_update.rs
+    ("app_release_status", Admin),
     ("app_update_releases_url", Admin),
     ("app_update_staged", Admin),
     ("check_app_update", Admin),

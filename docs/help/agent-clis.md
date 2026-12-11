@@ -138,8 +138,9 @@ Installed list has **Check all for updates**, which asks for every installed CLI
 at once, and then **Update all (N)**, which runs the installer of each CLI with a
 newer release one after another, each with its own log; a failure stays on its
 card. The settings card at the top of Manage CLIs has **Check for new releases
-daily** (on by default), which asks the same feeds (and Ollama's) once a day on
-its own and installs nothing. Inside an agent tab's
+daily** (on by default), which asks the same feeds (and Ollama's and
+Tabtivity's own, see Settings → Updates) once a day on its own and installs
+nothing. Inside an agent tab's
 sandbox a CLI cannot update itself, so Cursor's own updater is switched off
 there: update it from Manage CLIs.
 

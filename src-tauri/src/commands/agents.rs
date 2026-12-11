@@ -2319,6 +2319,10 @@ pub const AGENT_UPDATES_CHECKED_EVENT: &str = "agent-updates-checked";
 /// Ollama's own release; no payload, a window re-reads `ollama_version_status`.
 pub const OLLAMA_RELEASE_CHECKED_EVENT: &str = "ollama-release-checked";
 
+/// The event every window hears after the daily check stored a new answer for
+/// the app's own release; no payload, a window re-reads `app_release_status`.
+pub const APP_RELEASE_CHECKED_EVENT: &str = "app-release-checked";
+
 /// How long after launch the first daily check waits, so it never competes
 /// with the window restoring its tabs.
 const DAILY_CHECK_FIRST_DELAY: std::time::Duration = std::time::Duration::from_secs(90);
@@ -2330,9 +2334,10 @@ const DAILY_CHECK_TICK: std::time::Duration = std::time::Duration::from_secs(60 
 /// Once a day per installed CLI, the "Check for update" a Manage CLIs card
 /// offers, without the click: shortly after launch and then hourly, every
 /// installed CLI with a known registry whose last check (clicked or not) is a
-/// day old is asked ([`crate::services::agent_latest::due_agents`]), and so is
-/// an installed Ollama ([`crate::commands::ollama::daily_release_check`]). One
-/// GET per due CLI, nothing else leaves the machine; nothing is installed. When
+/// day old is asked ([`crate::services::agent_latest::due_agents`]), and so are
+/// an installed Ollama ([`crate::commands::ollama::daily_release_check`]) and
+/// the app's own release ([`crate::services::app_update::daily_release_check`]).
+/// One request per due one, nothing else leaves the machine; nothing is installed. When
 /// anything was asked, every window hears [`AGENT_UPDATES_CHECKED_EVENT`] and
 /// re-reads the stored answers: the Models & agents menu and a new tab of the
 /// CLI show them. Off with `Settings::daily_release_check` (Manage CLIs), read at
@@ -2374,6 +2379,12 @@ async fn run_daily_update_check(ctx: &CoreCtx) {
     // re-read it through `ollama_version_status`.
     if crate::commands::ollama::daily_release_check().await {
         ctx.emit(OLLAMA_RELEASE_CHECKED_EVENT, ());
+    }
+
+    // The app's own release (`services::app_update`); windows re-read it
+    // through `app_release_status` and show the update card.
+    if crate::services::app_update::daily_release_check().await {
+        ctx.emit(APP_RELEASE_CHECKED_EVENT, ());
     }
 
     let installed = installed_specs();
@@ -3110,11 +3121,17 @@ mod tests {
         let end = this[start..].find("\n}\n").map_or(this.len(), |e| start + e);
         let tick = &this[start..end];
         let gate = tick.find("release_check_enabled_in(").expect("the tick reads the switch");
-        assert!(gate < tick.find("daily_release_check().await").unwrap());
+        assert!(gate < tick.find("ollama::daily_release_check().await").unwrap());
+        assert!(gate < tick.find("app_update::daily_release_check().await").unwrap());
         assert!(gate < tick.find("check_updates_of(").unwrap());
         assert!(tick.contains("if !on {\n        return;"));
         let production = &this[..this.find("#[cfg(test)]").unwrap()];
-        assert_eq!(production.matches("daily_release_check().await").count(), 1);
+        assert_eq!(production.matches("ollama::daily_release_check().await").count(), 1);
+        assert_eq!(production.matches("app_update::daily_release_check().await").count(), 1);
+        // The app's lookup has no other caller either.
+        let service = include_str!("../services/app_update.rs");
+        let service = &service[..service.find("#[cfg(test)]").unwrap()];
+        assert_eq!(service.matches("daily_release_check().await").count(), 0);
         assert_eq!(production.matches("run_daily_update_check(&ctx)").count(), 1);
     }
 

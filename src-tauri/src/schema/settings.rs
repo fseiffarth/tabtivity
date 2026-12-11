@@ -862,10 +862,11 @@ pub struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub daily_stats_recap: Option<bool>,
     /// When true (the default, absent counts as on), the app asks the CLIs'
-    /// registries and Ollama's releases for their newest version once a day by
-    /// itself (`commands::agents::start_daily_update_check`). Off: no request
-    /// leaves for it, and a release is looked up only on a click in Manage
-    /// CLIs / the Ollama row. Read at every tick, so a change applies at once.
+    /// registries, Ollama's releases and its own GitHub releases for their
+    /// newest version once a day by itself
+    /// (`commands::agents::start_daily_update_check`). Off: no request leaves
+    /// for it, and a release is looked up only on a click in Manage CLIs / the
+    /// Ollama row / Settings → Updates. Read at every tick, so a change applies at once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub daily_release_check: Option<bool>,
     /// Absent counts as on: remote Claude tabs are sent the saved long-lived

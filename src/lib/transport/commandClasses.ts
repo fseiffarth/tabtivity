@@ -155,6 +155,7 @@ export const COMMAND_CLASS_ROWS: readonly (readonly [string, CommandClass])[] = 
   ["assistant_new_chat", "core"],
   ["assistant_options", "core"],
   ["assistant_set_search", "core"],
+  ["app_release_status", "admin"],
   ["app_update_releases_url", "admin"],
   ["app_update_staged", "admin"],
   ["check_app_update", "admin"],

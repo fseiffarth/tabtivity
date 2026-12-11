@@ -96,7 +96,12 @@ settings. The **Mail client** switch is on the **Mail** page.
 ## Updates
 
 **Settings → General → Updates → Check now** looks for a newer release on
-GitHub — only when you ask; Tabtivity never checks in the background.
+GitHub. Once a day Tabtivity also looks up its latest release number on its
+own (the same switch as the CLIs', **Manage CLIs → Check for new releases
+daily**; off, only Check now asks). When a newer one is out, a card in the
+window's bottom-left corner says **Tabtivity X is out**: **Update…** opens this
+page, **×** hides that release until a newer one comes. Nothing is downloaded
+or installed until you click here.
 **Download**, then **Install**; your tabs stay open and you restart when it
 suits you. A finished download survives a restart: Tabtivity checks it again
 against the release's signed checksum and offers **Install** without

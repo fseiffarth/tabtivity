@@ -1935,6 +1935,7 @@ pub fn run() {
             // download this platform's artifact, hand it to its installer.
             commands::brand_migration::legacy_name_status,
             commands::app_update::check_app_update,
+            commands::app_update::app_release_status,
             commands::app_update::download_app_update,
             commands::app_update::install_app_update,
             commands::app_update::app_update_staged,
