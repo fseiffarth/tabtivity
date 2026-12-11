@@ -89,11 +89,11 @@ dedicated GPU, otherwise system RAM. Sizes are approximate download sizes.
 | GPU with 16 GB or more | `qwen2.5-coder:14b` or `gemma3:12b` | about 8–9 GB |
 
 For autocomplete, a small model (1.5b–3b) answers fastest even on a big
-machine. For agent tabs other than Mistral, the model must support tool
-calling; the Models & agents menu tags models without it "no tools". A
-Mistral tab runs on any model: on a model with tool calling it can read
-files, edit and run commands in the project; on a "no tools" model it only
-chats.
+machine. For agent tabs, Mistral included, the model must support tool
+calling; the Models & agents menu tags models without it "no tools". Mistral
+sends its own file and shell tools with every request whatever its settings
+say, so a "no tools" model gets no Mistral tab (it used to open one that
+could only chat).
 
 ## 4. Load a model onto the GPU
 
@@ -235,7 +235,7 @@ through their own SSH login.
 2. Click `+` on a tab bar. The **Local Model · <model>** group lists the
    agents that can drive your Tabs/default model: **OpenCode** and **Pi**
    first, then **Mistral**, then any installed Claude Code, Codex, Droid,
-   OpenClaw or Cline (through `ollama launch`) — every one but Mistral only when the model
+   OpenClaw or Cline (through `ollama launch`) — every one only when the model
    supports tool calling. A ⚠ marks the agents built around hosted frontier
    models, which a local model may answer badly.
    The group's **Model:** row picks which local model the tabs use (a model
@@ -262,8 +262,8 @@ through their own SSH login.
 ## Troubleshooting
 
 - **"unable to spawn vibe"** in a Local Model tab: install Vibe (step 5).
-- **The Local Model group has only Mistral**: the model has no tool calling,
-  or no other agent CLI is installed. Pick a tool-capable model (for example
+- **The Local Model group is empty**: the model has no tool calling,
+  or no agent CLI is installed. Pick a tool-capable model (for example
   `qwen2.5-coder`).
 - **"Running on CPU — load onto GPU"**: click it; if the model still lands on
   the CPU, it may not fit into VRAM — choose a smaller size.

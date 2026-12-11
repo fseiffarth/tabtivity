@@ -247,7 +247,10 @@ export function localModelMenuGroup(opts: {
   const { localModel, localModelOffInRoot, vibeForLocalModel, gpu, t } = opts;
   const offered = offeredLocalAgents(opts.localDrivers, Boolean(opts.lockedProject), Boolean(opts.cutNetwork));
   const localDrivers = offered.drivers;
-  const offerVibe = vibeForLocalModel && offered.vibe;
+  // Mistral sends its own tools whatever its config says, so a model known to
+  // have none is not offered it (`LocalDriverInfo.model_lacks_tools`), like the rest.
+  const modelLacksTools = Array.isArray(opts.localDrivers) && opts.localDrivers.some((d) => d.model_lacks_tools);
+  const offerVibe = vibeForLocalModel && offered.vibe && !modelLacksTools;
   // `heavy_harness` cautions, it never withholds — see
   // lib/agents/localDrivers.ts. The row stays pickable because which local
   // models cope is not something the backend can probe.
@@ -334,7 +337,7 @@ export function localModelMenuGroup(opts: {
         ? t("newTabMenu.noLocalModelHint")
         : agents.length > 0
           ? t("newTabMenu.checkingLocalModelGpu", { model: localModel })
-          : localDrivers.some((d) => d.needs_tools_unsupported)
+          : modelLacksTools || localDrivers.some((d) => d.needs_tools_unsupported)
             ? t("newTabMenu.localModelNoToolsHint", { model: localModel })
             : t("newTabMenu.noLocalAgentHint"),
   };

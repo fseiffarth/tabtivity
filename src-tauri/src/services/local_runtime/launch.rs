@@ -244,10 +244,21 @@ pub fn launch_line(agent: &str, model: &str, runtime_id: &str) -> Result<LocalLa
     Ok(spec)
 }
 
+/// The refusal for Mistral (vibe) on a model the runtime says has no tools: Vibe
+/// sends its own tools whatever its config says (3.1.5 to 3.2.3: `enabled_tools`
+/// only denies their calls), so the first request would fail. A runtime that
+/// cannot say (`None`: a generic server) is not second-guessed.
+fn refuse_vibe_without_tools(tools: Option<bool>, model: &str) -> Result<(), String> {
+    if tools == Some(false) {
+        return Err(format!("{MODEL_LACKS_TOOLS}: Mistral (vibe) drives a model through tool calls, and `{}` does not support them", shown(model)));
+    }
+    Ok(())
+}
+
 /// `prepare_local_agent` for a runtime: write `model`'s `vibe` home on the
 /// saved runtime `runtime_id` under `share`, after checking the runtime lists
-/// the model and serves chat completions. Vibe's tools stay on unless the
-/// runtime says the model has none (a generic server cannot say; Phase 0 ran
+/// the model, serves chat completions and does not say the model has no tools
+/// ([`refuse_vibe_without_tools`]; a generic server cannot say; Phase 0 ran
 /// vibe with them on). Blocking (asks the runtime). Returns the home and the
 /// alias. The spawn writes the same config again from the settings of that
 /// moment ([`prepare_spawn`]).
@@ -262,9 +273,9 @@ pub fn prepare_vibe(model: &str, runtime_id: &str, share: &Path) -> Result<(Path
     let runtime = record.runtime();
     check_listed(&*runtime, model)?;
     check_api(&*runtime, drivers::VIBE_RUNTIME_NEEDS, "Mistral (vibe)")?;
-    let tools = capabilities_of(&*runtime, model).and_then(|c| c.tools) != Some(false);
+    refuse_vibe_without_tools(capabilities_of(&*runtime, model).and_then(|c| c.tools), model)?;
     let (base, _) = agent_wiring(&record, &LiveRelay)?;
-    write_vibe_home(share, &record, &base, model, tools, started_key(&record).is_some())
+    write_vibe_home(share, &record, &base, model, true, started_key(&record).is_some())
 }
 
 // ── A runtime on a connected machine: the relay ─────────────────────────────
@@ -708,8 +719,8 @@ pub fn prepare_spawn_via(
     opts.local_model = true;
     let spawn = match plan {
         SpawnPlan::Vibe { model } => {
-            let tools = capabilities(&record, &model).and_then(|c| c.tools) != Some(false);
-            let (home, alias) = write_vibe_home(share, &record, &base, &model, tools, started.is_some())?;
+            refuse_vibe_without_tools(capabilities(&record, &model).and_then(|c| c.tools), &model)?;
+            let (home, alias) = write_vibe_home(share, &record, &base, &model, true, started.is_some())?;
             scrub_vibe_env(&mut opts.env);
             opts.env.insert("VIBE_HOME".to_string(), home.to_string_lossy().into_owned());
             opts.env.insert("VIBE_ACTIVE_MODEL".to_string(), alias);

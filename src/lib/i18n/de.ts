@@ -4909,7 +4909,7 @@ export const dict: Dict = {
   "localModel.failedToLoadModels": "Modelle konnten nicht geladen werden",
   "localModel.autostartChip": "Beim Start",
   "localModel.noToolsChip": "keine Tools",
-  "localModel.noToolsTitle": "{name} unterstützt keine Tool-Aufrufe und kann daher Codex, Claude Code, OpenCode, Pi, Droid, OpenClaw oder Cline nicht betreiben — diese Einträge sind im +-Menü ausgeblendet, solange es das aktive Modell ist. Für Autovervollständigung und Mistral funktioniert es weiterhin.",
+  "localModel.noToolsTitle": "{name} unterstützt keine Tool-Aufrufe und kann daher Codex, Claude Code, OpenCode, Pi, Droid, OpenClaw, Cline oder Mistral nicht betreiben — diese Einträge sind im +-Menü ausgeblendet, solange es das aktive Modell ist. Für Autovervollständigung funktioniert es weiterhin.",
   "localModel.embeddingChip": "nur Embeddings",
   "localModel.embeddingTitle": "{name} wandelt Text nur in Vektoren um — es kann keine Anfrage beantworten und daher weder einen Agenten betreiben noch für Chat oder Autovervollständigung dienen. Solche Modelle sind für Suche und Ähnlichkeit da, nicht zum Schreiben.",
   "localModel.visionChip": "Bilder",

@@ -40,11 +40,13 @@ pub(crate) struct LocalDriver {
     /// a model with no `tools` capability cannot run it at all — Ollama refuses
     /// the very first request with `does not support tools` and the tab is dead
     /// on arrival. Every entry below is `true`, because every entry is a coding
-    /// agent; the flag is explicit rather than assumed because `vibe` — which is
-    /// deliberately *not* in this list — takes the opposite route and turns
-    /// tools off on a model without the `tools` capability
-    /// (`enabled_tools = ["__no_tools__"]`, [`vibe_local_config`]), which is
-    /// exactly why it still works on a completion-only model.
+    /// agent; the flag is explicit rather than assumed. `vibe` — which is
+    /// deliberately *not* in this list, it has its own home and config — needs
+    /// them too: it used to be offered on a model without the `tools`
+    /// capability with `enabled_tools = ["__no_tools__"]` ([`vibe_local_config`]),
+    /// but 3.1.5 to 3.2.3 send `read_file`, `bash`, `run_typescript` and the
+    /// rest whatever that says (it only denies their calls), so such a model is
+    /// refused like the others (`commands::ollama::prepare_local_agent`).
     pub(crate) needs_tools: bool,
     /// Extra **fallback** args that switch the agent's reasoning off, for the
     /// agents that send a reasoning effort whether or not the model can take
@@ -617,8 +619,11 @@ pub(crate) fn opencode_runtime_config(
     Some(serde_json::json!({ "provider": providers }).to_string())
 }
 
-/// The line that turns every Vibe tool off: no tool is named `__no_tools__`, and
-/// Vibe's `enabled_tools` is an allowlist of name globs.
+/// The line an older build wrote for a model without tools: no tool is named
+/// `__no_tools__`, and Vibe's `enabled_tools` is an allowlist of name globs. On
+/// 3.1.5 to 3.2.3 it drops only the Python tools and denies the native ones'
+/// calls, still sending them (`scripts/verify-cli/vibe/local_config.py`): nothing
+/// writes it for a new tab, the config check still reads it.
 const VIBE_NO_TOOLS: &str = "enabled_tools = [\"__no_tools__\"]\n";
 
 /// A whole `config.toml` for a local `vibe` tab on `model` at `addr`: the

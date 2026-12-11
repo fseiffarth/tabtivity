@@ -5081,7 +5081,7 @@ export const enSource = {
   "localModel.failedToLoadModels": "Failed to load models",
   "localModel.autostartChip": "On start",
   "localModel.noToolsChip": "no tools",
-  "localModel.noToolsTitle": "{name} has no tool-calling support, so it can't drive Codex, Claude Code, OpenCode, Pi, Droid, OpenClaw or Cline — those entries are hidden from the + menu while it is the active model. It still works for autocomplete and Mistral.",
+  "localModel.noToolsTitle": "{name} has no tool-calling support, so it can't drive Codex, Claude Code, OpenCode, Pi, Droid, OpenClaw, Cline or Mistral — those entries are hidden from the + menu while it is the active model. It still works for autocomplete.",
   "localModel.embeddingChip": "embeddings only",
   "localModel.embeddingTitle": "{name} only turns text into vectors — it cannot answer a prompt at all, so it can drive no agent and serve no chat or autocomplete task. Models like this are used for search and similarity, not for writing.",
   "localModel.visionChip": "vision",

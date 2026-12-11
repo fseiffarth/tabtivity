@@ -4055,10 +4055,10 @@ pub struct LocalAgentPrep {
 /// Creates `~/.local/share/tabtivity/vibe_local/{alias}/config.toml` with:
 /// - `active_model = "{alias}"` so vibe selects the correct model even when
 ///   the `VIBE_ACTIVE_MODEL` env var is shadowed by the global `~/.vibe/config.toml`.
-/// - Vibe's own tools on for a model Ollama says has the `tools` capability,
-///   and off (`enabled_tools = ["__no_tools__"]`) for any other, or when Ollama
-///   cannot say: a completion-only model refuses a request carrying tools
-///   (`local_drivers::vibe_local_config`). A tab whose model wears the 🧠 menu's
+/// - Vibe's own tools on. A model Ollama says has no `tools` capability is
+///   refused instead: Vibe offers its tools whatever its config says, and such a
+///   model refuses a request carrying them (see [`prepare_local_agent_blocking`]).
+///   A tab whose model wears the 🧠 menu's
 ///   "MCP" chip gets the MCP tools through Vibe's env layer (`services::root_mcp`).
 /// - A single provider + model block for this Ollama model.
 ///
@@ -4086,17 +4086,46 @@ pub async fn prepare_local_agent(model: String, runtime_id: Option<String>) -> R
     .await?
 }
 
-/// The blocking body of [`prepare_local_agent`].
+/// The refusal for an agent that drives its model through tool calls, on a
+/// model Ollama says has no `tools` capability: Ollama answers the very first
+/// request with `does not support tools`, which would reach the user as a raw
+/// JSON error inside a terminal tab that then just sits there.
+fn no_tools_refusal(label: &str, model: &str) -> String {
+    // Name the models that *would* work rather than a fixed list of ones
+    // that wouldn't: which models are tool-capable is a fact about this
+    // machine's installed set, and a hardcoded example list would age.
+    let usable = tool_capable_models();
+    let suggestion = if usable.is_empty() {
+        "None of the models installed here support them — pull one that does \
+         (its Ollama page lists `tools` under Capabilities)."
+            .to_string()
+    } else {
+        format!(
+            "Pick one of these in the Models & agents menu instead: {}.",
+            usable.join(", ")
+        )
+    };
+    format!("{label} drives a model through tool calls, and '{model}' doesn't support them. {suggestion}")
+}
+
+/// The blocking body of [`prepare_local_agent`]. Vibe sends its own tools
+/// (`read_file`, `bash`, `run_typescript`, …) with every request and 3.1.5 to
+/// 3.2.3 have no setting that stops it (`enabled_tools = ["__no_tools__"]` only
+/// denies their calls), so a model Ollama says has no `tools` capability is
+/// refused here, as every other tool-calling agent is ([`local_launch`]); one it
+/// cannot say anything about runs with them on.
 fn prepare_local_agent_blocking(model: String) -> Result<LocalAgentPrep, String> {
     validate_model_name(&model)?;
+    if model_supports_tools(&model) == Some(false) {
+        return Err(no_tools_refusal("Mistral", &model));
+    }
     let alias = sanitize_alias(&model);
     let vibe_home = app_vibe_local_dir_for(&alias)?;
     std::fs::create_dir_all(&vibe_home).map_err(|e| format!("create vibe_local dir: {e}"))?;
 
     let config_path = vibe_home.join("config.toml");
     let addr = ollama_addr().unwrap_or_else(|_| DEFAULT_OLLAMA_ADDR.to_string());
-    let tools = model_supports_tools(&model) == Some(true);
-    let cfg = crate::services::local_drivers::vibe_local_config(&model, &alias, &addr, tools);
+    let cfg = crate::services::local_drivers::vibe_local_config(&model, &alias, &addr, true);
 
     std::fs::write(&config_path, cfg).map_err(|e| format!("write vibe_local config: {e}"))?;
     crate::services::agent_session::register_vibe_hook_in(&vibe_home)
@@ -4269,6 +4298,13 @@ pub struct LocalDriverInfo {
     /// separates "you don't have this agent" from "this agent can't run on the
     /// model you picked", which are different problems with different fixes.
     pub needs_tools_unsupported: bool,
+    /// The model given is positively known to lack the `tools` capability — on
+    /// every row alike, installed agent or not. What the menus read to withhold
+    /// Mistral, which has no row of its own on an Ollama model (`needs_tools_unsupported`
+    /// is only set where the agent is installed): Vibe sends its tools whatever its
+    /// config says, so it is not offered on such a model.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub model_lacks_tools: bool,
     /// [`LocalDriver::heavy_harness`], passed through so the menu can caution
     /// that this agent's prompt was built for a frontier model. Never a reason
     /// to hide the row — `available` is the only field that withholds one.
@@ -4366,13 +4402,14 @@ fn runtime_drivers(model: Option<String>, runtime_id: &str) -> Vec<LocalDriverIn
             needs_tools,
             lacks_tools,
         );
-        LocalDriverInfo { id: id.to_string(), label: label.to_string(), available, needs_tools_unsupported, heavy_harness, reason }
+        LocalDriverInfo { id: id.to_string(), label: label.to_string(), available, needs_tools_unsupported, model_lacks_tools: lacks_tools, heavy_harness, reason }
     };
     LOCAL_DRIVERS
         .iter()
         .map(|d| row(d.id, d.label, d.bin, launch::wiring_needs(d.runtime), d.needs_tools, d.heavy_harness))
-        // vibe turns its tools off on a model without them (`vibe_runtime_config`).
-        .chain(std::iter::once(row("vibe", "Mistral (vibe)", "vibe", Ok(crate::services::local_drivers::VIBE_RUNTIME_NEEDS), false, false)))
+        // vibe drives its model through tool calls like the rest: it sends its own tools
+        // whatever its config says (3.1.5 to 3.2.3).
+        .chain(std::iter::once(row("vibe", "Mistral (vibe)", "vibe", Ok(crate::services::local_drivers::VIBE_RUNTIME_NEEDS), true, false)))
         .collect()
 }
 
@@ -4401,6 +4438,7 @@ fn local_drivers(model: Option<String>) -> Vec<LocalDriverInfo> {
                 label: d.label.to_string(),
                 available,
                 needs_tools_unsupported,
+                model_lacks_tools,
                 heavy_harness: d.heavy_harness,
                 reason: None,
             }
@@ -4457,25 +4495,7 @@ fn local_launch(agent: String, model: String) -> Result<LocalLaunchSpec, String>
     // because Ollama's own (`… does not support tools`) reaches the user as a
     // raw JSON error inside a terminal tab that then just sits there.
     if driver.needs_tools && model_supports_tools(&model) == Some(false) {
-        // Name the models that *would* work rather than a fixed list of ones
-        // that wouldn't: which models are tool-capable is a fact about this
-        // machine's installed set, and a hardcoded example list would age.
-        let usable = tool_capable_models();
-        let suggestion = if usable.is_empty() {
-            "None of the models installed here support them — pull one that does \
-             (its Ollama page lists `tools` under Capabilities)."
-                .to_string()
-        } else {
-            format!(
-                "Pick one of these in the Models & agents menu instead: {}.",
-                usable.join(", ")
-            )
-        };
-        return Err(format!(
-            "{} drives a model through tool calls, and '{model}' doesn't support them. \
-             {suggestion}",
-            driver.label
-        ));
+        return Err(no_tools_refusal(driver.label, &model));
     }
 
     // The second thing a model can refuse. Unlike `tools` this is not a reason

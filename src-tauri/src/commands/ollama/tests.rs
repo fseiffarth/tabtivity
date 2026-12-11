@@ -476,7 +476,7 @@ fn write_agent_config(base: &std::path::Path, model: &str) -> (std::path::PathBu
     let vibe_home = base.join(&alias);
     std::fs::create_dir_all(&vibe_home).unwrap();
     let config_path = vibe_home.join("config.toml");
-    let cfg = vibe_local_config(model, &alias, DEFAULT_OLLAMA_ADDR, false);
+    let cfg = vibe_local_config(model, &alias, DEFAULT_OLLAMA_ADDR, true);
     std::fs::write(&config_path, &cfg).unwrap();
     (vibe_home, alias)
 }
@@ -582,12 +582,27 @@ fn a_missing_binary_is_not_reported_as_a_model_problem() {
 
 #[test]
 fn every_local_driver_needs_tools() {
-    // vibe is the deliberate exception and is deliberately not in this
-    // list — it turns tools off on a model without them
-    // (`enabled_tools = ["__no_tools__"]`), which is exactly why it still runs
-    // on a completion-only model. If an entry
+    // vibe is not in this list (it has its own home and config path) but needs
+    // tools too: it sends its own with every request whatever its config says
+    // (3.1.5 to 3.2.3), so it is refused on a model without them like the rest
+    // (`list_local_drivers`'s runtime rows, `prepare_local_agent`). If an entry
     // here ever stops needing tools, this assertion is where to say so.
     assert!(LOCAL_DRIVERS.iter().all(|d| d.needs_tools));
+}
+
+/// Mistral is withheld from a model Ollama says has no tools before anything
+/// is written, as every other tool-calling agent is (`local_launch`), and the
+/// refusal names the agent, the model and the fix.
+#[test]
+fn a_model_without_tools_is_refused_before_a_vibe_home_is_written() {
+    let source = include_str!("../ollama.rs");
+    let body = &source[source.find("fn prepare_local_agent_blocking").unwrap()..];
+    let refusal = body.find("no_tools_refusal(\"Mistral\"").expect("the refusal");
+    assert!(body.find("model_supports_tools(&model) == Some(false)").unwrap() < refusal);
+    assert!(refusal < body.find("create_dir_all").unwrap(), "before the home is created");
+    assert!(refusal < body.find("write(&config_path").unwrap(), "before the config is written");
+    let message = no_tools_refusal("Mistral", "llama3:latest");
+    assert!(message.starts_with("Mistral drives a model through tool calls, and 'llama3:latest' doesn't support them."), "{message}");
 }
 
 // ── update checks ────────────────────────────────────────────────────────
@@ -1198,8 +1213,8 @@ fn prepare_local_agent_config_structure() {
 
     let cfg = std::fs::read_to_string(vibe_home.join("config.toml")).unwrap();
     assert!(
-        cfg.contains("enabled_tools = [\"__no_tools__\"]"),
-        "tool calls must be disabled for local models"
+        !cfg.contains("enabled_tools"),
+        "Vibe keeps its own tools: `__no_tools__` only denies their calls and still offers them, so a model without tools is refused instead"
     );
     assert!(
         cfg.contains("name = \"ollama\""),
@@ -1215,9 +1230,11 @@ fn prepare_local_agent_config_structure() {
     );
 }
 
-/// A model with Ollama's `tools` capability keeps Vibe's own tools: no
-/// `enabled_tools` line at all, which Vibe reads as every tool. Without the
-/// capability (or when Ollama cannot say) the line turns them all off.
+/// The config a tool model gets keeps Vibe's own tools: no `enabled_tools` line
+/// at all, which Vibe reads as every tool. The tools-off form (`false`) is what
+/// an older build wrote into a home and what `local_vibe_launch` still vouches
+/// for; nothing writes it for a new tab any more (3.1.5 to 3.2.3 send their tools
+/// whatever it says, so such a model is refused: `a_model_without_tools_is_refused_before_a_vibe_home_is_written`).
 #[test]
 fn vibe_tools_follow_the_models_tools_capability() {
     let on = vibe_local_config("qwen3:8b", "qwen3-8b", DEFAULT_OLLAMA_ADDR, true);

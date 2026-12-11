@@ -4889,7 +4889,7 @@ export const dict: Dict = {
   "localModel.failedToLoadModels": "No se pudieron cargar los modelos",
   "localModel.autostartChip": "Al iniciar",
   "localModel.noToolsChip": "sin herramientas",
-  "localModel.noToolsTitle": "{name} no admite llamadas a herramientas, así que no puede ejecutar Codex, Claude Code, OpenCode, Pi, Droid, OpenClaw ni Cline — esas entradas se ocultan del menú + mientras sea el modelo activo. Sigue sirviendo para autocompletado y Mistral.",
+  "localModel.noToolsTitle": "{name} no admite llamadas a herramientas, así que no puede ejecutar Codex, Claude Code, OpenCode, Pi, Droid, OpenClaw, Cline ni Mistral — esas entradas se ocultan del menú + mientras sea el modelo activo. Sigue sirviendo para autocompletado.",
   "localModel.embeddingChip": "solo embeddings",
   "localModel.embeddingTitle": "{name} solo convierte texto en vectores — no puede responder a nada, así que no sirve para ningún agente ni para chat o autocompletado. Estos modelos se usan para búsqueda y similitud, no para escribir.",
   "localModel.visionChip": "visión",

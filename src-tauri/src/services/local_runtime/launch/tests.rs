@@ -208,7 +208,9 @@ fn a_driver_row_is_offered_only_where_the_runtime_serves_its_api() {
     assert_eq!(row_verdict(chat, true, Ok(&no_chat), true, false), (false, false, Some("needs_chat_api".into())), "unknown withholds");
     assert_eq!(row_verdict(chat, true, Err("not_running"), true, false), (false, false, Some("not_running".into())));
     assert_eq!(row_verdict(chat, true, Ok(&all), true, true), (false, true, Some("model_lacks_tools".into())));
-    assert_eq!(row_verdict(chat, true, Ok(&all), false, true), (true, false, None), "vibe turns its tools off instead");
+    // A row that does not need tools is offered whatever the model has; none does today (vibe's
+    // row asks for them: it sends its own whatever its config says).
+    assert_eq!(row_verdict(chat, true, Ok(&all), false, true), (true, false, None));
     assert_eq!(
         row_verdict(Err(drivers::WHY_NOT_OFFERED_ON_RUNTIME), true, Ok(&all), true, false),
         (false, false, Some("not_offered_on_runtime".into()))
@@ -337,7 +339,7 @@ fn a_runtime_vibe_spawn_gets_the_runtime_home_and_drops_the_renderers_vibe_env()
     let mut o = vibe_opts(MODEL);
     o.env.insert("VIBE_HOME".into(), "/elsewhere".into());
     o.env.insert("VIBE_PROVIDERS".into(), "[{\"api_base\":\"http://cloud\"}]".into());
-    let caps = |_: &RuntimeRecord, _: &str| Some(Capabilities { tools: Some(false), ..Default::default() });
+    let caps = |_: &RuntimeRecord, _: &str| Some(Capabilities { tools: Some(true), ..Default::default() });
     prepare_spawn_with(&mut o, false, &|_| Ok(rec.clone()), false, share.path(), &caps).unwrap();
     let home = vibe_runtime_home(share.path(), ID, MODEL);
     assert_eq!(o.env["VIBE_HOME"], home.to_string_lossy());
@@ -345,8 +347,31 @@ fn a_runtime_vibe_spawn_gets_the_runtime_home_and_drops_the_renderers_vibe_env()
     assert!(!o.env.contains_key("VIBE_PROVIDERS"));
     assert!(o.local_model, "the local-model home, never the login one");
     let written = std::fs::read_to_string(home.join("config.toml")).unwrap();
-    assert_eq!(written, vibe_runtime_config(MODEL, "qwen3-8b", ID, "http://127.0.0.1:9931", false, None).unwrap(), "from the saved record");
+    assert_eq!(written, vibe_runtime_config(MODEL, "qwen3-8b", ID, "http://127.0.0.1:9931", true, None).unwrap(), "from the saved record");
     assert!(home.join("hooks.toml").exists());
+}
+
+/// Vibe sends its own tools whatever its config says (3.1.5 to 3.2.3), so a
+/// runtime that says the model has none gets no Mistral tab: the spawn is
+/// refused with the code the menus word, and nothing is written. A runtime that
+/// cannot say (a generic server) and a model that has tools both start.
+#[test]
+fn a_runtime_vibe_spawn_on_a_model_without_tools_is_refused() {
+    let share = tempfile::tempdir().unwrap();
+    let rec = record(ID, "llama_server", "http://127.0.0.1:9931");
+    for (tools, ok) in [(Some(false), false), (Some(true), true), (None, true)] {
+        let mut o = vibe_opts(MODEL);
+        let caps = move |_: &RuntimeRecord, _: &str| Some(Capabilities { tools, ..Default::default() });
+        let spawn = prepare_spawn_with(&mut o, false, &|_| Ok(rec.clone()), false, share.path(), &caps);
+        assert_eq!(spawn.is_ok(), ok, "{tools:?}: {spawn:?}");
+        if !ok {
+            let why = spawn.unwrap_err();
+            assert!(why.starts_with(MODEL_LACKS_TOOLS), "{why}");
+            assert!(!vibe_runtime_home(share.path(), ID, MODEL).exists(), "nothing written");
+        }
+    }
+    assert_eq!(refuse_vibe_without_tools(Some(false), MODEL).unwrap_err().split(':').next(), Some(MODEL_LACKS_TOOLS));
+    assert!(refuse_vibe_without_tools(None, MODEL).is_ok());
 }
 
 #[test]
