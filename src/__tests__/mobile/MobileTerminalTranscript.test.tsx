@@ -406,6 +406,25 @@ describe(`${BRAND.display} Mobile Focus reads the stored session`, () => {
     expect(plan.querySelector("h1")?.textContent).toBe("Merge");
   });
 
+  it("names the model under a final answer that ran on another one, and under no other", async () => {
+    localStorage.setItem(storageKey("mobile.view.claude-code"), "focus");
+    vi.stubGlobal("fetch", sidecarFetch(() => ({
+      ...STORED,
+      entries: [
+        { kind: "prompt", text: "one", at: "2026-12-12T10:00:00Z" },
+        { kind: "answer", text: "First.", at: "2026-12-12T10:00:01Z" },
+        { kind: "prompt", text: "two", at: "2026-12-12T10:01:00Z" },
+        { kind: "answer", text: "Second.", model: "claude-fable-5", at: "2026-12-12T10:01:01Z" },
+      ],
+    })));
+    render(<Terminal tab={TAB} back={() => {}} />);
+    await settle();
+
+    const chat = screen.getByTestId("session-transcript");
+    const answers = [...chat.querySelectorAll(".readable-turn.agent.answer")];
+    expect(answers.map((bubble) => bubble.querySelector(".transcript-model")?.textContent?.replace(/ · .*$/, "") ?? null)).toEqual([null, "Fable 5"]);
+  });
+
   it("draws a turn the user cut off as an Interrupted rule across the chat", async () => {
     localStorage.setItem(storageKey("mobile.view.claude-code"), "focus");
     vi.stubGlobal("fetch", sidecarFetch(() => ({

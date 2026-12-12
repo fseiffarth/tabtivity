@@ -245,6 +245,7 @@ pub fn session_transcript_with(
         cut_prompt,
         running_agents,
         usage: None,
+        context_used: None,
         model: None,
         effort: None,
         tokens: None,

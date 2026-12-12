@@ -88,6 +88,7 @@ import { readPromptSuggestion } from "../terminal/promptSuggestion";
 import { NEXT_PROMPT_CLAUDE_SETTLE_MS, NEXT_PROMPT_SETTLE_MS, useNextPrompt, usePageShown, usePromptCompletion, useWorkEndKey } from "../terminal/nextPrompt";
 import { readLiveQuestion } from "../terminal/liveDialog";
 import { transcriptModelTag } from "../../../src/lib/agents/agentModel";
+import { CONTEXT_LOW_PERCENT, contextMeterPercent } from "../terminal/contextMeter";
 import { worktreeChoiceText, worktreeMoveNote } from "../../../src/lib/agents/agentWorktrees";
 import { sessionLimits } from "../terminal/sessionUsage";
 import { installFocusSwipe } from "../terminal/focusSwipe";
@@ -464,6 +465,7 @@ const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel,
   const now = new Date();
   const dayLabels = { today: t("mobile.transcript.today"), yesterday: t("mobile.transcript.yesterday") };
   const timesUntested = isUntested("mobile.transcript.times");
+  const modelUntested = isUntested("terminal.reader.modelChange");
   return <>{turns.map((turn, index) => {
     if (part && (part === "queued") !== (turn.queued === true)) return null;
     if (blockAt.inside.has(index)) return null;
@@ -535,6 +537,7 @@ const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel,
       : <div className={turn.plan ? "readable-turn agent answer plan" : "readable-turn agent answer"} role={turn.plan ? "group" : undefined} aria-label={turn.plan ? planLabel : undefined} {...tap(turn.key, () => turn.text)}>
           {turn.plan && <small className="transcript-plan-head">{planLabel}{planUntested && <em> · {planUntested}</em>}</small>}
           <AnswerText text={turn.text} links={links} paths={answerFiles?.links} />
+          {turn.model && <small className="transcript-model" title={t("terminal.reader.modelChanged")}>{transcriptModelTag(turn.model, "claude")}{modelUntested && <em> · {t("mobile.focus.untested")}</em>}</small>}
           {turn.cut && <small className="transcript-cut">{cutLabel}</small>}
           {time}
         </div>}
@@ -1736,6 +1739,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const cutPromptMoment = chatMoment(cutPrompt?.at);
   const cutPromptTime = cutPromptMoment ? chatTime(cutPromptMoment) : undefined;
   const contextLeft = status?.context ?? (storedUsage?.contextLeft != null ? `${storedUsage.contextLeft}%` : undefined);
+  const contextMeter = contextMeterPercent(contextLeft);
   const limitTime = new Date(limitsNow);
   const fromPanel = !!(limits.session || limits.week);
   const selectedLimits = fromPanel ? limits : sessionLimits(storedUsage, limitTime);
@@ -3394,7 +3398,11 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
         {/* As the desktop tab's ⌂/☁ badge: where a remote project's agent runs. */}
         {tab.location_movable && <button className="fact-action" disabled={!connected || tab.agent_status === "working" || tab.agent_status === "question"} onClick={openLocationSheet} aria-haspopup="dialog" aria-expanded={locationSheet} title={t("mobile.location.hint")}><span className="fact-action-label">{tab.on_host && tab.host_label ? t("mobile.location.remoteNamed", { name: tab.host_label }) : t(tab.on_host ? "mobile.location.remote" : "mobile.location.here")}</span></button>}
         {tab.location_movable && isUntested("mobile.facts.locationSwitch") && <em className="composer-untested">{t("mobile.focus.untested")}</em>}
-        {contextLeft && <span className="fact-context">{t("terminal.reader.contextLeft", { percent: contextLeft })}</span>}
+        {contextLeft && <span className={`fact-context${contextMeter != null && contextMeter <= CONTEXT_LOW_PERCENT ? " high" : ""}`}>
+          {t("terminal.reader.contextLeft", { percent: contextLeft })}
+          {contextMeter != null && <span className="fact-context-bar" aria-hidden="true"><span style={{ width: `${contextMeter}%` }} /></span>}
+        </span>}
+        {contextLeft && contextMeter != null && isUntested("terminal.reader.contextMeter") && <em className="composer-untested">{t("mobile.focus.untested")}</em>}
         {limitFact(shownLimits.session, sessionReset, "mobile.facts.session", "mobile.facts.sessionLabel")}
         {limitFact(shownLimits.week, weekReset, "mobile.facts.week", "mobile.facts.weekLabel")}
         {limitFact(shownLimits.fable, fableReset, "mobile.facts.fable", "mobile.facts.fableLabel")}

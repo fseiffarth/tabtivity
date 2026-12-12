@@ -190,10 +190,20 @@ Tab and page keys never retire it.
 
 Every record in the slice is written by the agent's hook, and a fenced agent
 can replace it with a FIFO, a link or a huge file. The host reads them all
-(`<key>`, `.turn`, `.src`, `.mode`, `.prev`, on the watcher thread and at
+(`<key>`, `.turn`, `.src`, `.mode`, `.prev`, `.window`, on the watcher thread and at
 spawn) through `home_io::read_record`: no link at the name, `O_NONBLOCK`, a
 regular file, at most 64 KiB, else "no record" (threat model gap 29). One
 FIFO used to stop turn state for every tab until restart.
+
+`<key>.window` (Claude 2.1.345+, `<size> <model>`, written by rename only when
+it changed) is the model and the context window's *size* the hook's payload
+header carries — read before `hook_event_name`, only for the tab's own main
+conversation (after the nested-CLI guard, never from a payload naming an
+`agent_id`). The used tokens are the transcript's: `agent_transcript` pairs the
+newest main answer's tokens with the size into `usage.context_left`, none when
+a compaction is newer than the answer, and the record's model fills the tab's
+model only before any answer (`agent_session_model`, `AgentTranscript.model`).
+It is cleared with the turn record (`agent_turn::clear_paths`).
 
 For Claude the key is its launch id (`--session-id`); Codex mints its own id so
 the key is a separate per-tab uuid and the backend injects

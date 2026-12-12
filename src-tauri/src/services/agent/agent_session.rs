@@ -664,6 +664,9 @@ pub fn agent_session_model(cmd: &str, project_id: Option<&str>, launch_id: &str)
         last_model_in_transcript,
         crate::services::codex_store::thread_model,
     )
+    // A Claude turn still running has written no answer yet: its hook's
+    // payloads already name the model.
+    .or_else(|| (cmd == "claude").then(|| read_live_window_for(project_id, launch_id)?.model).flatten())
 }
 
 /// The last prompt the tab launched as `cmd` with launch id `launch_id` was
@@ -2177,6 +2180,70 @@ pub(crate) fn read_live_mode_in(dir: &std::path::Path, uid: &str) -> Option<Stri
     }
 }
 
+/// Suffix of the record a Claude tab's hook keeps beside the session record:
+/// the model and the context window's size its payloads carry (2.1.345), as
+/// `<size> <model>`. The size only: what the window holds is the transcript's.
+pub const LIVE_WINDOW_SUFFIX: &str = ".window";
+
+/// The largest window accepted: far past any model's, so a hostile record
+/// cannot make an absurd one.
+const MAX_CONTEXT_WINDOW: u64 = 100_000_000;
+
+/// One `.window` record (see [`LIVE_WINDOW_SUFFIX`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextWindow {
+    /// The window's size in tokens, never 0.
+    pub size: u64,
+    /// The model the payload named, as its API id.
+    pub model: Option<String>,
+}
+
+/// The record's text as a [`ContextWindow`]. The hook wrote it from
+/// agent-visible JSON, so the size is bounded and the model one short word of
+/// plain characters; anything else drops the whole record. A size of 0 is no
+/// record.
+pub(crate) fn parse_window_record(raw: &str) -> Option<ContextWindow> {
+    let mut fields = raw.split_whitespace();
+    let size = fields.next()?.parse::<u64>().ok().filter(|size| (1..=MAX_CONTEXT_WINDOW).contains(size))?;
+    let model = match fields.next() {
+        None => None,
+        Some(word) => Some(
+            clean_model_name(word).filter(|name| name.chars().all(|c| c.is_ascii_alphanumeric() || "._:-[]".contains(c)))?,
+        ),
+    };
+    fields.next().is_none().then_some(ContextWindow { size, model })
+}
+
+/// The window recorded beside `uid`'s session record in `dir`.
+pub(crate) fn read_live_window_in(dir: &std::path::Path, uid: &str) -> Option<ContextWindow> {
+    if !is_uuid_shaped(uid) {
+        return None;
+    }
+    let raw = crate::services::home_io::read_record(&dir.join(format!("{uid}{LIVE_WINDOW_SUFFIX}")))?;
+    parse_window_record(&raw)
+}
+
+/// The window recorded for `uid`: of the shared root and the project's own
+/// slice, the newer record, as [`read_live_mode_for`] picks.
+pub fn read_live_window_for(project_id: Option<&str>, uid: &str) -> Option<ContextWindow> {
+    let mut best: Option<(std::time::SystemTime, ContextWindow)> = None;
+    let mut consider = |dir: &std::path::Path| {
+        if let Some(window) = read_live_window_in(dir, uid) {
+            let stamp = std::fs::metadata(dir.join(format!("{uid}{LIVE_WINDOW_SUFFIX}")))
+                .and_then(|m| m.modified())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            if best.as_ref().is_none_or(|(t, _)| stamp >= *t) {
+                best = Some((stamp, window));
+            }
+        }
+    };
+    consider(&live_sessions_dir());
+    if let Some(pid) = project_id {
+        consider(&project_live_sessions_dir(pid));
+    }
+    best.map(|(_, window)| window)
+}
+
 /// Record `id` as the live session for `uid` — the same file, in the same
 /// format, that the SessionStart hook writes. This is what lets
 /// [`crate::services::codex_bind`] act as a drop-in stand-in for an untrusted
@@ -3141,6 +3208,10 @@ fn container_hook_script_path() -> PathBuf {
 /// matching the current name alone counted nothing and let it through (2.1.288).
 /// The PowerShell twin walks the parent chain instead (2442h,
 /// `powershell_hook_script_body`).
+///
+/// A Claude tab's hook also leaves the model and the context window's size
+/// (`<size> <model>`, [`LIVE_WINDOW_SUFFIX`]) when the payload's header names
+/// them, after that guard and never from a subagent's payload.
 #[cfg(not(windows))]
 fn hook_script_body(live_dir: &str) -> String {
     posix_hook_script_body(live_dir)
@@ -3284,6 +3355,23 @@ fn posix_hook_script_body_with(live_dir: &str, proc_root: &str) -> String {
          \x20      esac\n\
          \x20    fi ;;\n\
          esac\n\
+         # The model and the context window's size, which Claude 2.1.345 puts side\n\
+         # by side in the header of its tool, permission and Stop payloads (before\n\
+         # `hook_event_name`, so nothing a tool or the answer carries is read):\n\
+         # `<size> <model>` in `<uid>{LIVE_WINDOW_SUFFIX}`, rewritten only when it changed. A\n\
+         # subagent's payload names its own `agent_id` (and may run another model):\n\
+         # not the tab's figure. Written after the guard above, so a nested CLI\n\
+         # never reaches it.\n\
+         if [ \"${UPPER}_TAB_AGENT\" = claude ]; then\n\
+         \x20 head=${{input%%'\"hook_event_name\"'*}}\n\
+         \x20 case \"$head\" in *'\"agent_id\"'*) ;; *)\n\
+         \x20   win=$(printf '%s' \"$head\" | sed -n 's/.*\"model\"[[:space:]]*:[[:space:]]*\"\\([^\"[:space:]]*\\)\"[[:space:]]*,[[:space:]]*\"context_window\"[[:space:]]*:[[:space:]]*{{[[:space:]]*\"context_window_size\"[[:space:]]*:[[:space:]]*\\([0-9][0-9]*\\).*/\\2 \\1/p')\n\
+         \x20   if [ -n \"$win\" ]; then\n\
+         \x20     wf=\"$dir/${UPPER}_TAB_UID{LIVE_WINDOW_SUFFIX}\"\n\
+         \x20     [ \"$(cat \"$wf\" 2>/dev/null)\" = \"$win\" ] || {{ printf '%s' \"$win\" > \"$wf.$$\" && mv -f \"$wf.$$\" \"$wf\"; }}\n\
+         \x20   fi ;;\n\
+         \x20 esac\n\
+         fi\n\
          case \"$event:${UPPER}_TAB_AGENT\" in SessionStart:claude|SessionStart:codex) [ -z \"${UPPER}_PROJECT_DIR\" ] ||\n\
          \x20 printf '%s\\n' '{hint}' ;;\n\
          esac\n\
@@ -3559,6 +3647,25 @@ fn powershell_hook_script_body(live_dir: &str, host_exe: &str) -> String {
          \x20   }}\r\n\
          \x20   if ($n -ge 2) {{ exit 0 }}\r\n\
          \x20 }} else {{ exit 0 }}\r\n\
+         }}\r\n\
+         # The model and the context window's size, from the payload's header (see the\r\n\
+         # POSIX twin): `<size> <model>`, rewritten only when it changed.\r\n\
+         if ($env:{UPPER}_TAB_AGENT -eq 'claude') {{\r\n\
+         \x20 $hi = $payload.IndexOf('\"hook_event_name\"')\r\n\
+         \x20 $head = $payload\r\n\
+         \x20 if ($hi -ge 0) {{ $head = $payload.Substring(0, $hi) }}\r\n\
+         \x20 $mw = [regex]::Match($head, '(?s).*\"model\"\\s*:\\s*\"([^\"\\s]*)\"\\s*,\\s*\"context_window\"\\s*:\\s*\\x7B\\s*\"context_window_size\"\\s*:\\s*([0-9]+)')\r\n\
+         \x20 if ($mw.Success -and -not $head.Contains('\"agent_id\"')) {{\r\n\
+         \x20   $win = $mw.Groups[2].Value + ' ' + $mw.Groups[1].Value\r\n\
+         \x20   $wf = $rec + '{LIVE_WINDOW_SUFFIX}'\r\n\
+         \x20   $held = ''\r\n\
+         \x20   if (Test-Path -LiteralPath $wf) {{ $held = [IO.File]::ReadAllText($wf) }}\r\n\
+         \x20   if ($held -ne $win) {{\r\n\
+         \x20     $tmp = $wf + '.' + $PID\r\n\
+         \x20     [IO.File]::WriteAllText($tmp, $win)\r\n\
+         \x20     Move-Item -LiteralPath $tmp -Destination $wf -Force\r\n\
+         \x20   }}\r\n\
+         \x20 }}\r\n\
          }}\r\n\
          if (($env:{UPPER}_TAB_AGENT -eq 'claude' -or $env:{UPPER}_TAB_AGENT -eq 'codex') -and $env:{UPPER}_PROJECT_DIR -and $event -eq 'SessionStart') {{ Write-Output '{hint}' }}\r\n\
          # The tab-naming reminder (see the POSIX twin).\r\n\

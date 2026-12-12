@@ -1178,6 +1178,10 @@ export interface TranscriptEntry {
   /** On a slash-command `prompt`: what it left set, as the CLI confirmed it
    * (Claude's `/model` → `Fable 5.2`, `/effort` → `high`). */
   setting?: string;
+  /** On the final `answer` of a Claude turn that ran on another model than the
+   * turn before it (an API id): the quiet chip. Absent on every other entry,
+   * and where a `/model` divider already says the switch. */
+  model?: string;
   at?: string;
   cut?: boolean;
   subagent?: string;

@@ -3108,6 +3108,14 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The model a turn's final answer ran on, where it differs from the turn before. */
+.terminal-reader-model-chip {
+  display: block;
+  width: fit-content;
+  margin-top: 4px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
 .terminal-reader-plan-head {
   display: block;
   margin-bottom: 4px;
@@ -5064,6 +5072,9 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   text-overflow: ellipsis;
 }
 .terminal-reader-fact.high { color: var(--warning); }
+/* Context left: its text and a bar of what is left, the limit bars' own style. */
+.terminal-reader-context { display: inline-flex; align-items: center; gap: 6px; }
+.terminal-reader-context.high .terminal-reader-context-bar > span { background: var(--warning); }
 .terminal-reader-fact.worktree { color: var(--accent); }
 /* A limit fact flips between its percentage and a bar of what is left. */
 .terminal-reader-limit {
@@ -5081,9 +5092,11 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
 }
 .terminal-reader-limit:hover { color: var(--text-primary); background: var(--bg-hover); }
 .terminal-reader-limit.high:hover { color: var(--warning); }
-.terminal-reader-limit-bar { width: 52px; height: 6px; overflow: hidden; background: var(--bg-hover); border-radius: 3px; }
+.terminal-reader-limit-bar,
+.terminal-reader-context-bar { width: 52px; height: 6px; overflow: hidden; background: var(--bg-hover); border-radius: 3px; }
 .terminal-reader-limit:hover .terminal-reader-limit-bar { background: var(--border-subtle); }
-.terminal-reader-limit-bar > span { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
+.terminal-reader-limit-bar > span,
+.terminal-reader-context-bar > span { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
 .terminal-reader-limit.high .terminal-reader-limit-bar > span { background: var(--warning); }
 .terminal-reader-fact-model {
   flex: none;

@@ -1617,6 +1617,46 @@ describe("the Reader's live rows", () => {
     expect(facts.textContent).toContain("5h 29%");
   });
 
+  it("draws the context left as a meter beside its words, from the screen's line or the stored record", async () => {
+    invoke.mockImplementation((command: string) => Promise.resolve(
+      command === "agent_tab_transcript" ? { ...transcript, truncated: false, usage: { contextLeft: 91 } } : []));
+    // The screen's own line wins; with none on screen the record fills the gap.
+    term = fakeTerminal(["> fix it", "", "✻ Thinking… (9s · ↓ 1.2k tokens · esc to interrupt)", ">", "~/p (develop) · Opus 4.1 · 85% context left"]);
+    registerTerminal("p:agent-1", term);
+    const first = reader(host);
+    await screen.findByText("Opus is working…");
+    const fact = () => host.querySelector(".terminal-reader-facts .terminal-reader-context");
+    expect(fact()?.textContent).toContain("85% context left");
+    expect(fact()?.querySelector<HTMLElement>(".terminal-reader-context-bar > span")?.style.width).toBe("85%");
+    expect(fact()?.classList.contains("high")).toBe(false);
+    first.unmount();
+    term = fakeTerminal(["> fix it", "", "✻ Thinking… (9s · ↓ 1.2k tokens · esc to interrupt)", ">", "~/p (develop) · Opus 4.1"]);
+    registerTerminal("p:agent-1", term);
+    reader(host);
+    await waitFor(() => expect(fact()?.textContent).toContain("91% context left"));
+    expect(fact()?.querySelector<HTMLElement>(".terminal-reader-context-bar > span")?.style.width).toBe("91%");
+  });
+
+  it("names the model under a final answer that ran on another one, and under no other", async () => {
+    invoke.mockImplementation((command: string) => Promise.resolve(command === "agent_tab_transcript"
+      ? {
+        ...transcript,
+        truncated: false,
+        entries: [
+          { kind: "prompt", text: "one", at: "2026-12-12T10:00:00Z" },
+          { kind: "answer", text: "First.", at: "2026-12-12T10:00:01Z" },
+          { kind: "prompt", text: "two", at: "2026-12-12T10:01:00Z" },
+          { kind: "answer", text: "Second.", model: "claude-fable-5", at: "2026-12-12T10:01:01Z" },
+        ],
+      } : []));
+    term = fakeTerminal(["> fix it", "", "Done.", "> ", "  ? for shortcuts"]);
+    registerTerminal("p:agent-1", term);
+    reader(host);
+    await screen.findByText("Second.");
+    const chips = [...host.querySelectorAll(".terminal-reader-turn.agent")].map((turn) => turn.querySelector(".terminal-reader-model-chip")?.textContent?.replace(/Untested$/i, "") ?? null);
+    expect(chips).toEqual([null, "Fable 5"]);
+  });
+
   it("shows the mode, the effort the busy row named, the folder and its worktree", async () => {
     const worktree = `/home/u/p/${NAMES.worktreesDir}/feat-x`;
     useTabsStore.setState((state) => ({ ...state, tabsByScope: { p: [{ ...tab, cwd: worktree }] } }));

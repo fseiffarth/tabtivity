@@ -969,7 +969,9 @@ Claude's `/fast` — different thing.
   `agentPrompt.test.ts` "lights a multi-select question…". Unchanged: `hooks.sh`
   18 payloads, `sedcheck.py` 0 mismatches, `meta.py` the same record types;
   the only payload change is `model` and `context_window` on tool, permission,
-  Stop, StopFailure, SubagentStop and Interrupt events (read by nothing yet);
+  Stop, StopFailure, SubagentStop and Interrupt events (read since F1,
+  `docs/cli_new_features_plan.md`: the hook keeps `<size> <model>` in
+  `<uid>.window` for the context meter and the hook-model fallback);
   `turn_hooks.py` the same events in the same order in all 23 cases (an
   AskUserQuestion left open past 6 s also fires `Notification permission_prompt`,
   as the notice always did); `otel.py` the same span names; `claude doctor` the

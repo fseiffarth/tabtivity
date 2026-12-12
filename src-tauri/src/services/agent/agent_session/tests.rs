@@ -3422,3 +3422,123 @@ fn writes_the_vibe_hook_for_a_probe() {
     std::fs::create_dir_all(&home).unwrap();
     std::fs::write(home.join("hooks.toml"), block).unwrap();
 }
+
+/// A tool payload as Claude 2.1.345 sends it (`scripts/verify-cli/claude/sedcheck.py`
+/// checks the extraction against the real dumps): the model and the window's
+/// size side by side in the header, before `hook_event_name`.
+#[cfg(unix)]
+fn windowed(sid: &str, model: &str, size: u64, event: &str, tail: &str) -> String {
+    format!(
+        r#"{{"session_id":"{sid}","transcript_path":"/p/-w/{sid}.jsonl","cwd":"/w","prompt_id":"a","permission_mode":"default","effort":{{"level":"high"}},"model":"{model}","context_window":{{"context_window_size":{size}}},"hook_event_name":"{event}"{tail}}}"#
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn hook_script_records_the_model_and_the_window_size_for_the_tabs_own_claude() {
+    let tmp = unique_tmp(concat!(crate::app_slug!(), "-hook-window"));
+    let live = tmp.join("live");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let script = tmp.join("hook.sh");
+    std::fs::write(&script, hook_script_body(&live.to_string_lossy())).unwrap();
+    let uid = "11111111-1111-4111-8111-111111111111";
+    let nested = "22222222-2222-4222-8222-222222222222";
+    let window = || std::fs::read_to_string(live.join(format!("{uid}.window"))).ok();
+    let claude = Some("claude");
+
+    // The tab's own tool payload; an `Agent` call with a model of its own in
+    // its input (after the header) does not stand in for the tab's.
+    let agent_call = r#","tool_name":"Agent","tool_input":{"description":"d","model":"haiku","prompt":"p"},"tool_use_id":"toolu_1""#;
+    run_hook(&script, &live, uid, claude, true, &windowed(uid, "claude-sonnet-5-5", 1_000_000, "PreToolUse", agent_call));
+    assert_eq!(window().as_deref(), Some("1000000 claude-sonnet-5-5"));
+    // The same line again leaves the record as it is (written only on a change).
+    let stamp = || std::fs::metadata(live.join(format!("{uid}.window"))).unwrap();
+    #[cfg(unix)]
+    let ino = || std::os::unix::fs::MetadataExt::ino(&stamp());
+    #[cfg(unix)]
+    let before = ino();
+    run_hook(&script, &live, uid, claude, true, &windowed(uid, "claude-sonnet-5-5", 1_000_000, "PostToolUse", agent_call));
+    #[cfg(unix)]
+    assert_eq!(ino(), before);
+    // A switch to a model with another window moves it.
+    run_hook(&script, &live, uid, claude, true, &windowed(uid, "claude-opus-5", 200_000, "Stop", ""));
+    assert_eq!(window().as_deref(), Some("200000 claude-opus-5"));
+
+    // A subagent's payload (it names its `agent_id`, and may run another model).
+    let sub = windowed(uid, "claude-haiku-5", 100_000, "SubagentStop", "").replace(r#""model""#, r#""agent_id":"ac57","agent_type":"general-purpose","model""#);
+    run_hook(&script, &live, uid, claude, true, &sub);
+    assert_eq!(window().as_deref(), Some("200000 claude-opus-5"));
+    // The words quoted inside a tool's output are no field: escaped, they never match.
+    let quoted = r#","tool_response":{"stdout":"{\"model\":\"evil\",\"context_window\":{\"context_window_size\":5}}"}"#;
+    run_hook(&script, &live, uid, claude, true, &format!(r#"{{"session_id":"{uid}","hook_event_name":"PostToolUse"{quoted}}}"#));
+    assert_eq!(window().as_deref(), Some("200000 claude-opus-5"));
+    // An older payload without the fields leaves the record alone, and a
+    // model with no window beside it writes nothing.
+    run_hook(&script, &live, uid, claude, true, &format!(r#"{{"session_id":"{uid}","hook_event_name":"Stop","model":"claude-x"}}"#));
+    assert_eq!(window().as_deref(), Some("200000 claude-opus-5"));
+    // A nested CLI under the tab fires the hook with its own session: refused
+    // by the script's own guard, so it never reaches this write.
+    run_hook(&script, &live, uid, claude, true, &windowed(nested, "claude-haiku-5", 5, "PreToolUse", ""));
+    assert_eq!(window().as_deref(), Some("200000 claude-opus-5"));
+    // Another CLI's tab records none.
+    let other = "33333333-3333-4333-8333-333333333333";
+    run_hook(&script, &live, other, Some("codex"), false, &windowed(other, "gpt-5", 400_000, "PreToolUse", ""));
+    assert!(!live.join(format!("{other}.window")).exists());
+    // The reader takes it back, bounded.
+    assert_eq!(
+        read_live_window_in(&live, uid),
+        Some(ContextWindow { size: 200_000, model: Some("claude-opus-5".to_string()) })
+    );
+    std::fs::write(live.join(format!("{uid}.window")), "0 x").unwrap();
+    assert_eq!(read_live_window_in(&live, uid), None);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// The PowerShell twin reads the same adjacent pair from the header; run for
+/// real on Windows, its text checked on every OS.
+#[test]
+fn the_powershell_hook_records_the_window_like_the_posix_one() {
+    let body = powershell_hook_script_body(r"C:\live", "app.exe");
+    let at = body.find("$mw = [regex]::Match($head,").expect("the window block");
+    let block = &body[at..body[at..].find("}\r\n}\r\n").map_or(body.len(), |end| at + end)];
+    assert!(block.contains(r#""model"\s*:\s*"([^"\s]*)"\s*,\s*"context_window"\s*:\s*\x7B\s*"context_window_size"\s*:\s*([0-9]+)"#));
+    assert!(block.contains(".window") && block.contains("agent_id") && block.contains("Move-Item"));
+    // After the guard that refuses a nested CLI, and for Claude tabs only.
+    let guard = body.find("} elseif (($sid -ne $uid) -and ($sid -ne $cur)) {").expect("the guard");
+    assert!(guard < at);
+    assert!(body[..at].rfind("-eq 'claude') {").is_some_and(|claude| claude > guard));
+    let opens = body.matches('{').count();
+    assert_eq!(opens, body.matches('}').count());
+}
+
+#[cfg(windows)]
+#[test]
+fn the_powershell_hook_writes_the_window_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = dir.path().join("live");
+    let script = dir.path().join("hook.ps1");
+    std::fs::write(&script, powershell_hook_script_body(&live.to_string_lossy(), "app.exe")).unwrap();
+    let uid = "77777777-7777-4777-8777-777777777777";
+    let run = |payload: String| {
+        use std::io::Write;
+        let mut child = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(&script)
+            .env(crate::app_env!("TAB_UID"), uid)
+            .env(crate::app_env!("TAB_AGENT"), "claude")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(payload.as_bytes()).unwrap();
+        assert!(child.wait().unwrap().success());
+    };
+    let header = |model: &str, extra: &str| {
+        format!(r#"{{"session_id":"{uid}","effort":{{"level":"high"}},{extra}"model":"{model}","context_window":{{"context_window_size":1000000}},"hook_event_name":"PreToolUse","tool_input":{{"model":"haiku"}}}}"#)
+    };
+    let read = || std::fs::read_to_string(live.join(format!("{uid}.window"))).ok();
+    run(header("claude-sonnet-5-5", ""));
+    assert_eq!(read().as_deref(), Some("1000000 claude-sonnet-5-5"));
+    run(header("claude-haiku-5", r#""agent_id":"ac57","#));
+    assert_eq!(read().as_deref(), Some("1000000 claude-sonnet-5-5"));
+}

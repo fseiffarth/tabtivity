@@ -81,6 +81,7 @@ import { chatWhen, RESUME_ERROR, resumeChatWithToast } from "./TerminalReaderCha
 import { chatPosition, chatsOffered, findResumeTarget, RESUME_REREAD_MS, resumeAgentChat, stepChat, useReaderChatsStore, withResumeRow } from "../../lib/agents/agentChats";
 import { resumeCommandOf } from "../../../shared/resumeCommand";
 import { UntestedTag } from "../common/UntestedTag";
+import { transcriptModelTag } from "../../lib/agents/agentModel";
 import { SuggestionSourceChip } from "./SuggestionSourceChip";
 import { PromptGhost } from "./PromptGhost";
 import { ReaderAnswerAlbum, ReaderAnswerFilesContext, useReaderAnswerFiles } from "./ReaderAnswerFiles";
@@ -809,6 +810,7 @@ const Turn = memo(function Turn({ turn, lead, cutLabel, planLabel, interruptedLa
       {turn.plan && <small className="terminal-reader-plan-head">{planLabel}</small>}
       <AnswerText text={turn.text} />
       {action}
+      {turn.model && <small className="terminal-reader-model-chip" title={t("terminal.reader.modelChanged")}>{transcriptModelTag(turn.model, "claude")}<UntestedTag id="terminal.reader.modelChange" /></small>}
       {cut}
       {time}
     </div>
