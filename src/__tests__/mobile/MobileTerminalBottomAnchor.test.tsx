@@ -1,4 +1,4 @@
-import { act, fireEvent, render } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubTerminalSideChannels } from "../helpers/mobileTerminalHost";
 
@@ -96,8 +96,12 @@ import { Terminal } from "../../../mobile-web/src/screens/Terminal";
 import { BRAND, storageKey } from "../../lib/brand";
 
 const tab = { id: "tab", label: "Claude", kind: "agent" as const, available: true, viewer_busy: false };
-/** Long enough for the resize debounce and the frame it defers the scroll by. */
+/** Long enough for the resize debounce and the frame it defers the scroll by,
+ * on a machine that is not busy. A test that expects the scroll polls for it
+ * with `FOLLOWED` instead: a loaded CI runner overran this wait. */
 const settle = () => act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 200)); });
+
+const FOLLOWED = { timeout: 5000 };
 
 describe(`${BRAND.display} Mobile: the output follows the composer`, () => {
   beforeEach(() => {
@@ -129,9 +133,8 @@ describe(`${BRAND.display} Mobile: the output follows the composer`, () => {
     // The keyboard opens: the same 640px of screen in 200px of box.
     sizeBox(box, 200, 640);
     act(() => resizeOf(box)());
-    await settle();
 
-    expect(box.scrollTop).toBe(640);
+    await waitFor(() => expect(box.scrollTop).toBe(640), FOLLOWED);
   });
 
   it("leaves Terminal view where a reader panned it", async () => {
@@ -163,9 +166,8 @@ describe(`${BRAND.display} Mobile: the output follows the composer`, () => {
 
     sizeBox(stream, 200, 640);
     act(() => resizeOf(stream)());
-    await settle();
 
-    expect(HTMLElement.prototype.scrollTo).toHaveBeenCalledWith({ top: 640 });
+    await waitFor(() => expect(HTMLElement.prototype.scrollTo).toHaveBeenCalledWith({ top: 640 }), FOLLOWED);
   });
 
   it("leaves Focus where a reader scrolled it", async () => {
