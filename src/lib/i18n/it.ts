@@ -4568,6 +4568,7 @@ export const dict: Dict = {
   "intro.agents.signInHow.codex": "Accedi ora avvia l’accesso con dispositivo di Codex: apri il link che stampa, accedi con ChatGPT e inserisci il codice monouso mostrato. Se il tuo account ChatGPT non consente i codici dispositivo (impostazioni di sicurezza), accedi invece nel browser.",
   "intro.agents.signInHow.opencode": "Accedi ora avvia l’accesso di OpenCode: scegli il tuo provider (OpenCode Zen, GitHub Copilot, una chiave API …) e segui la richiesta del browser o della chiave.",
   "intro.agents.signInHow.antigravity": "Antigravity non ha un comando di accesso separato: Accedi ora lo avvia e ti chiede di accedere con Google nel browser.",
+  "intro.agents.signInHow.antigravityLogin": "Accedi ora esegue l’accesso proprio di Antigravity (agy login): apri il link che stampa, accedi con Google, poi incolla nella scheda il codice di autorizzazione, o l’intero indirizzo su cui finisce la pagina. La scheda termina appena hai effettuato l’accesso.",
   "intro.agents.signInHow.gemini": "Accedi ora avvia Gemini senza aprire un browser: scegli Login with Google, apri il link che stampa e incolla il codice nella scheda, oppure usa una chiave API di Gemini.",
   "intro.agents.signInAlternate.console": "Usa un account Anthropic Console",
   "intro.agents.signInAlternate.browser": "Accedi nel browser",

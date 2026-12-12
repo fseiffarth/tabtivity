@@ -72,6 +72,7 @@ import {
   deleteInboxFile,
   completePrompt,
   getNextPrompt,
+  getCliOverview,
 } from "../api";
 import { describeFailure } from "../connection";
 import { readDraft } from "../drafts";
@@ -137,7 +138,7 @@ import { ageLabel } from "../terminal/fileLabels";
 import { formatBytes } from "../../../src/lib/formatBytes";
 import { resetCountdown, resetText, StatusSheet } from "./StatusSheet";
 import { SignInSheet } from "./SignInSheet";
-import { hasSignInTab, readCloudLink, readCloudSession, readHiddenSignIn, readPagedSignIn, readSignedOut, readSignIn, readSignInPage, signInAlternate, signInCommand, signInDone, type SignIn, type SignInPage } from "../terminal/signIn";
+import { hasSignInTab, overviewSaysSignedIn, readCloudLink, readCloudSession, readHiddenSignIn, readPagedSignIn, readSignedOut, readSignIn, readSignInPage, signInAlternate, signInCommand, signInDone, type SignIn, type SignInPage } from "../terminal/signIn";
 import { resolveResetAt, type LimitMeters } from "../../../shared/usageReport";
 import { isUntested } from "../../../src/lib/untested";
 import { ChatChanges } from "../components/ChatChanges";
@@ -1096,6 +1097,28 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const teleportKeys = useRef<Record<string, string>>({});
   // A sign-in tab whose sheet the reader closed brings it back with the news.
   useEffect(() => { if (signInTab && signedIn) setSignInSheet(true); }, [signInTab, signedIn]);
+  // `agy login`'s own success line was never seen, so its end is read from the
+  // desktop instead: once the login command's session is over, the CLIs
+  // overview says whether Antigravity now counts as signed in (the CLI's own
+  // `login --status` behind it), asked a few times while the new login lands.
+  const [signedInByStatus, setSignedInByStatus] = useState(false);
+  const loginEnded = signInTab && stoppedReason !== "" && slashCliKey === "antigravity" && hasSignInTab(slashCliKey);
+  useEffect(() => {
+    if (!loginEnded || signedInByStatus) return;
+    let live = true;
+    let tries = 0;
+    let timer = 0;
+    const ask = () => {
+      void getCliOverview().then(({ clis }) => {
+        if (!live) return;
+        if (overviewSaysSignedIn(clis, "antigravity")) { setSignedInByStatus(true); setSignInSheet(true); return; }
+        tries += 1;
+        if (tries < 4) timer = window.setTimeout(ask, 3000);
+      }).catch(() => undefined);
+    };
+    timer = window.setTimeout(ask, 1000);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [loginEnded, signedInByStatus]);
   const [usedSlash, setUsedSlash] = useState(() => readSlashCommands(slashCliKey));
   const [copied, setCopied] = useState(false);
   const [voiceAvailable] = useState(() => speechRecognitionSupported());
@@ -3690,10 +3713,11 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       tabId={tab.id}
       agent={agentLabel}
       signIn={signIn}
-      done={signedIn && (signInTab || !signIn)}
+      done={(signedIn && (signInTab || !signIn)) || signedInByStatus}
       ended={stoppedReason !== ""}
       signInTab={signInTab}
       alternate={signInTab ? signInAlternate(slashCliKey) : undefined}
+      untested={signInTab && slashCliKey === "antigravity" && hasSignInTab(slashCliKey) ? "agents.antigravityLogin" : undefined}
       error={signInError}
       choice={signInChoice}
       onChoose={(option) => {

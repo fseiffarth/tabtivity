@@ -217,6 +217,18 @@ home that way, the first start of this version renames it beside itself to
 Sign in again in the Host session, or copy your settings back from that file.
 Copilot's case is described under the sandbox below.
 
+**Antigravity** (`agy` 1.5.28 or later) has its own login command: the
+Sign in button (the first-run intro's Agents page, the root console, the phone's
+＋ → Sign in to an agent) opens a tab running `agy login --no-browser`. It prints
+Google's link and asks for the authorization code, or the whole address the page
+ends on; paste either into the tab (on the phone the sign-in sheet reads the
+link and types it for you), and the tab ends once you are signed in. An older
+`agy` is started plain and asks in its own window, as before. Whether a stored
+Antigravity login still works is asked of the CLI itself (`agy login --status`,
+cached for a few minutes and again when a sign-in tab ends): an expired or
+revoked login reads **Signed out** in Manage CLIs and the CLIs view, and any
+other answer leaves what the stored file says.
+
 **API keys instead of a subscription.** If you pay per token, Settings → Agent
 sandbox → **API keys** keeps one key per provider (Anthropic, Google Gemini,
 OpenAI) in your system keyring (on a hosted server: your sealed server store), and a

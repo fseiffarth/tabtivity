@@ -12,6 +12,7 @@ import {
 } from "../../../lib/installCommand";
 import { AGENT_REGISTRY_CHANGED_EVENT } from "../../../lib/agents/agentRegistry";
 import { loginIdForCmd, signInLaunch } from "../../../lib/agents/signInLaunch";
+import { useSignInWays } from "../../../lib/agents/signInWays";
 import { AGENT_ITEMS, buildSignInTabSpec } from "../../../lib/tabs/newTabItems";
 import type { TranslationKey } from "../../../lib/i18n";
 import { useProjectsStore } from "../../../stores/projects";
@@ -178,13 +179,14 @@ export function AgentsPage({ onClose }: { onClose: () => void }) {
   // The selected CLI's sign-in: its own login command (`signInLaunch`), opened
   // as the + menu's sign-in tab is (`buildSignInTabSpec`, env and all — Gemini's
   // NO_BROWSER) in the root console, where installs open too.
-  const launch = agent ? signInLaunch(agent.bin) : null;
+  const ways = useSignInWays();
+  const launch = agent ? signInLaunch(agent.bin, false, ways) : null;
   const signInCmd = agent && launch ? [agent.bin, ...launch.args].join(" ") : "";
   const alternate = agent && launch?.alternate ? launch.alternate : null;
   const alternateCmd = agent && alternate ? [agent.bin, ...alternate.args].join(" ") : "";
   const openSignIn = (useAlternate: boolean) => {
     if (!agent) return;
-    const way = signInLaunch(agent.bin, useAlternate);
+    const way = signInLaunch(agent.bin, useAlternate, ways);
     const item = AGENT_ITEMS.find((i) => i.cmd === agent.bin);
     if (item) {
       const rootDir = useProjectsStore.getState().rootDir ?? "";
@@ -394,7 +396,14 @@ export function AgentsPage({ onClose }: { onClose: () => void }) {
             )}
             {!signInDone && (
               <>
-                <div className="settings-help">{t(SIGN_IN_HOW_KEYS[agent.id as FeaturedAgentId])}</div>
+                <div className="settings-help">
+                  {t(
+                    agent.id === "antigravity" && launch?.exits
+                      ? "intro.agents.signInHow.antigravityLogin"
+                      : SIGN_IN_HOW_KEYS[agent.id as FeaturedAgentId],
+                  )}
+                  {agent.id === "antigravity" && launch?.exits && <> <UntestedTag id="agents.antigravityLogin" /></>}
+                </div>
                 <div className="settings-help">{t("intro.agents.signInFallback")}</div>
                 {/* A login command ends by itself; a plain launch stays a session. */}
                 {!launch?.exits && AGENT_SIGN_IN_EXIT[agent.id as FeaturedAgentId] && (

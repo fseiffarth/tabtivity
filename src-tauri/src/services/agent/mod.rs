@@ -108,6 +108,8 @@ pub mod opencode_session;
 pub mod opencode_store;
 // Antigravity's PreInvocation hook: which conversation is each tab's own.
 pub mod antigravity_session;
+// Whether Antigravity's stored login still works: `agy login --status`.
+pub mod antigravity_login;
 // The plans an Antigravity chat wrote, read back for the phone and the Chat.
 pub mod agent_artifacts;
 pub mod google_chat;

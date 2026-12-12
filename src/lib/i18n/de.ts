@@ -4573,6 +4573,7 @@ export const dict: Dict = {
   "intro.agents.signInHow.codex": "„Jetzt anmelden“ startet die Geräte-Anmeldung von Codex: Öffne den ausgegebenen Link, melde dich mit ChatGPT an und gib den angezeigten Einmalcode ein. Erlaubt dein ChatGPT-Konto keine Gerätecodes (Sicherheitseinstellungen), melde dich stattdessen im Browser an.",
   "intro.agents.signInHow.opencode": "„Jetzt anmelden“ startet die Anmeldung von OpenCode: Wähle deinen Anbieter (OpenCode Zen, GitHub Copilot, ein API-Schlüssel …) und folge der Browser- oder Schlüsselabfrage.",
   "intro.agents.signInHow.antigravity": "Antigravity hat keinen eigenen Anmeldebefehl: „Jetzt anmelden“ startet es, und es bittet dich, dich im Browser mit Google anzumelden.",
+  "intro.agents.signInHow.antigravityLogin": "„Jetzt anmelden“ führt die eigene Anmeldung von Antigravity aus (agy login): Öffne den ausgegebenen Link, melde dich mit Google an und füge dann den Autorisierungscode oder die ganze Adresse, auf der die Seite endet, wieder in den Tab ein. Der Tab endet, sobald du angemeldet bist.",
   "intro.agents.signInHow.gemini": "„Jetzt anmelden“ startet Gemini, ohne einen Browser zu öffnen: Wähle „Login with Google“, öffne den ausgegebenen Link und füge den Code wieder im Tab ein, oder nutze einen Gemini-API-Schlüssel.",
   "intro.agents.signInAlternate.console": "Anthropic-Console-Konto verwenden",
   "intro.agents.signInAlternate.browser": "Im Browser anmelden",

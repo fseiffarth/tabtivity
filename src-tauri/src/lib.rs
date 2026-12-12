@@ -2809,6 +2809,7 @@ pub fn run() {
             commands::agents::agent_global_open,
             commands::agents::agent_usage,
             commands::agents::agent_overview,
+            commands::agents::agent_sign_in_ways,
             commands::agents::agent_versions,
             commands::agents::dismiss_agent_version,
             commands::agents::remembered_model_rows,

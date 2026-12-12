@@ -4568,6 +4568,7 @@ export const dict: Dict = {
   "intro.agents.signInHow.codex": "Iniciar sesión ahora ejecuta el inicio de sesión por dispositivo de Codex: abre el enlace que imprime, inicia sesión con ChatGPT e introduce el código de un solo uso que muestra. Si tu cuenta de ChatGPT no permite códigos de dispositivo (ajustes de seguridad), inicia sesión en el navegador.",
   "intro.agents.signInHow.opencode": "Iniciar sesión ahora ejecuta el inicio de sesión de OpenCode: elige tu proveedor (OpenCode Zen, GitHub Copilot, una clave de API …) y sigue su aviso del navegador o de la clave.",
   "intro.agents.signInHow.antigravity": "Antigravity no tiene un comando de inicio de sesión aparte: Iniciar sesión ahora lo arranca y te pide iniciar sesión con Google en el navegador.",
+  "intro.agents.signInHow.antigravityLogin": "Iniciar sesión ahora ejecuta el inicio de sesión propio de Antigravity (agy login): abre el enlace que imprime, inicia sesión con Google y pega el código de autorización, o la dirección completa en la que termina la página, de nuevo en la pestaña. La pestaña termina cuando has iniciado sesión.",
   "intro.agents.signInHow.gemini": "Iniciar sesión ahora arranca Gemini sin abrir un navegador: elige Login with Google, abre el enlace que imprime y pega el código de vuelta en la pestaña, o usa una clave de API de Gemini.",
   "intro.agents.signInAlternate.console": "Usar una cuenta de Anthropic Console",
   "intro.agents.signInAlternate.browser": "Iniciar sesión en el navegador",

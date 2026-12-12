@@ -564,6 +564,11 @@ fn choice_conversation(store: &AgyStore, ids: &[String], choice: TabChoice) -> O
 /// registered, leaves the launch note. Remote, local-model and assistant tabs
 /// are left as they are.
 pub fn resolve(opts: PtyOptions) -> PtyOptions {
+    // `agy login …` (a sign-in tab) signs in and ends: no conversation to pin,
+    // no hook to register and no launch note for a tab that never has a chat.
+    if is_login_launch(&opts.args) {
+        return opts;
+    }
     let remote = !opts.local_only
         && opts.project_id.as_deref().is_some_and(|id| crate::services::remote::remote_target_for(id).is_some());
     if remote || opts.local_model || opts.assistant.is_some() {
@@ -579,6 +584,11 @@ pub fn resolve(opts: PtyOptions) -> PtyOptions {
         let ids = agy_folder(store, &directory)?;
         continue_onto(store, &ids, tab_choice_in(store, &ids, notes, project_id.as_deref(), uid))
     })
+}
+
+/// `agy login …`: the sign-in subcommand (`src/lib/agents/signInLaunch.ts`).
+fn is_login_launch(args: &[String]) -> bool {
+    args.first().is_some_and(|arg| arg == "login")
 }
 
 /// What a `--continue` becomes for a [`TabChoice`]: `--conversation <id>`
@@ -974,6 +984,17 @@ mod tests {
             o.env.insert(crate::app_env!("TAB_UID").to_string(), uid.to_string());
         }
         o
+    }
+
+    #[test]
+    fn a_sign_in_launch_is_left_alone() {
+        let opts = agy_opts(&["login", "--no-browser"], Some(UID_A));
+        let resolved = resolve(opts.clone());
+        assert_eq!(resolved.args, opts.args);
+        assert!(!resolved.env.contains_key(crate::services::agent_session::TAB_AGENT_ENV), "no session env for a sign-in");
+        // Anything else that merely mentions it is still a session.
+        assert!(!is_login_launch(&["--continue".to_string(), "login".to_string()]));
+        assert!(is_login_launch(&["login".to_string()]));
     }
 
     /// A folder with OLD (begun at +0 s) and NEW (+10 s), and a subagent of OLD.

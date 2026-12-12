@@ -1151,10 +1151,14 @@ async fn status(State(state): State<HostState>, headers: HeaderMap) -> impl Into
     // a config's path or name; null where no config is stored.
     let vpn = crate::services::openvpn::disk_tunnel_up(&state.config.state_dir)
         .map(|up| if up { "up" } else { "down" });
+    // Which sign-in launch each version-dependent CLI takes on this host, so the
+    // phone reads a sign-in tab as the desktop starts it (`signInLaunch.ts`): the
+    // window's `agent_sign_in_ways` answer, flags only, never a path or a version.
+    let sign_in_ways = crate::services::agent_registry::sign_in_ways();
     (
         StatusCode::OK,
         Json(
-            json!({ "desktop_available": desktop_available, "host": state.config.host.display_name, "show_untested_tags": show_untested_tags, "color_scheme": color_scheme, "ui_style": ui_style, "hidden_sections": hidden_sections(&state, &phone), "ai_off": ai_is_off(&state), "linked_desktops": linked_desktops, "vpn": vpn }),
+            json!({ "desktop_available": desktop_available, "host": state.config.host.display_name, "show_untested_tags": show_untested_tags, "color_scheme": color_scheme, "ui_style": ui_style, "hidden_sections": hidden_sections(&state, &phone), "ai_off": ai_is_off(&state), "linked_desktops": linked_desktops, "vpn": vpn, "sign_in_ways": sign_in_ways }),
         ),
     )
 }

@@ -25,7 +25,7 @@ import common  # noqa: E402
 
 label, binp = sys.argv[1], common.binary(sys.argv[2])
 home = sys.argv[sys.argv.index("--home") + 1] if "--home" in sys.argv else common.out_dir("antigravity", label, "h-quota")
-env = {k: v for k, v in os.environ.items() if k not in ("TABTIVITY_TAB_UID", "ELDRUN_TAB_UID")}
+env = common.clean_environ()
 env.update(common.scratch_env(home))
 KEYS = ("display_name", "remaining_fraction", "remaining_amount", "reset_time")
 

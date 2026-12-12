@@ -696,6 +696,20 @@ pub fn vibe_takes_session_id(seen: Option<&Seen>) -> bool {
         .is_some_and(|v| version_cmp(v, VIBE_SESSION_ID_SINCE) != std::cmp::Ordering::Less)
 }
 
+/// First Antigravity release with the `agy login` subcommand: `--no-browser`
+/// (print the sign-in URL and take the code pasted back) and `--status` (exit 0
+/// signed in, 1 not). 1.5.27 answers `unexpected argument "login"`; 1.5.28 is
+/// the release the changelog gives it to, so no older build is asked.
+pub const ANTIGRAVITY_LOGIN_SINCE: &str = "1.5.28";
+
+/// Whether the Antigravity a probe last read has `agy login`: only a known
+/// version says yes, as for [`claude_takes_name_flag`]. The one decision the
+/// sign-in tab, the phone and the signed-in check all read.
+pub fn antigravity_has_login(seen: Option<&Seen>) -> bool {
+    seen.and_then(|seen| seen.version.as_deref())
+        .is_some_and(|v| version_cmp(v, ANTIGRAVITY_LOGIN_SINCE) != std::cmp::Ordering::Less)
+}
+
 /// Whether `args` start Codex's interactive TUI — nothing, an option, or its
 /// `resume`/`fork` subcommands — rather than a subcommand of its own (`login`,
 /// `exec`, `mcp`, …) that has no background server to opt out of.
@@ -745,6 +759,21 @@ mod tests {
         assert!(!antigravity_usage_json(Some(&seen(Some("1.5.9")))));
         assert!(!antigravity_usage_json(Some(&seen(None))));
         assert!(!antigravity_usage_json(None));
+    }
+
+    #[test]
+    fn antigravity_has_login_from_1_5_28_on() {
+        let seen = |v: Option<&str>| Seen {
+            version: v.map(str::to_string),
+            ..Seen::default()
+        };
+        assert!(antigravity_has_login(Some(&seen(Some("1.5.28")))));
+        assert!(antigravity_has_login(Some(&seen(Some("1.5.29")))));
+        assert!(antigravity_has_login(Some(&seen(Some("1.10.0")))));
+        assert!(!antigravity_has_login(Some(&seen(Some("1.5.27")))));
+        assert!(!antigravity_has_login(Some(&seen(Some("1.5.9")))));
+        assert!(!antigravity_has_login(Some(&seen(None))));
+        assert!(!antigravity_has_login(None));
     }
 
     #[test]

@@ -92,6 +92,7 @@ import { agentWorktreeChoices, CARRIES_CONVERSATION, sameDir, worktreeName, type
 import { agentSwitchChoicesIn, moveAgentToWorktree, worktreeMoveDir } from "../../stores/agents/agentWorktreeSwitch";
 import { cleanCloudSession, cleanCloudTask, cloudLaunch, cloudLaunchesFor } from "../../lib/agents/cloudSessions";
 import { loginIdForCmd, signInLaunch } from "../../lib/agents/signInLaunch";
+import { loadSignInWays } from "../../lib/agents/signInWays";
 import { useI18nStore, useT } from "../../lib/i18n";
 import { readUse24h } from "../../lib/timeFormat";
 import { finishAlert } from "../../lib/alertDone";
@@ -1010,7 +1011,8 @@ async function create(request: CreateRequest, t: ReturnType<typeof useT>): Promi
       item = AGENT_ITEMS.includes(choice.item) ? choice.item : undefined;
     }
     if (!item) return { status: "error", code: "unsupported_sign_in", message: "Sign-in is unavailable for this agent" };
-    spec = buildSignInTabSpec(item, signInLaunch(item.cmd, request.sign_in === "alternate"), cwd, t);
+    // The version answer the phone's status carries too, so both read the tab alike.
+    spec = buildSignInTabSpec(item, signInLaunch(item.cmd, request.sign_in === "alternate", await loadSignInWays()), cwd, t);
   } else if (request.kind === "shell") {
     // The sidecar's `shells_open` is the perimeter; this repeats its host-wide
     // half, because the bridge is reachable without going through it. Each

@@ -286,6 +286,24 @@ container tabs write into their scope's slice like every other hook. Remote,
 local-model and assistant tabs are as before. Probed offline on 1.5.2–1.5.9
 (`scripts/verify-cli/antigravity/hooks.py`); not run live.
 
+Signing in (2026-12-12, never live; `docs/cli_new_features_plan.md` F2). From
+`agy` 1.5.28 a sign-in tab runs `agy login --no-browser` and ends with the login;
+older ones keep the plain launch, which signs in as it starts. The version is
+read once, by the backend (`agent_versions::antigravity_has_login`, through the
+version store like `claude_takes_name_flag`): `agent_sign_in_ways` hands it to
+the window's `signInLaunch(cmd, alternate, ways)` callers and `/api/v1/status`
+(`sign_in_ways`) to the phone, so both start and read the same tab; an absent
+field is the plain launch. `google_chat::resolve` leaves a `login` launch alone
+(no hook, no launch note). `agy login --status` (`services::antigravity_login`,
+spawned in the probe fence by `commands::agents::antigravity_login_check`) refines
+`signed_in` for Antigravity in `agent_logins` and `agent_overview`: exit 0
+signed in, 1 not, anything else unknown (the stored file's answer stands); never
+asked without a stored login or below 1.5.28; cached against the stored login
+file's size and mtime (so a sign-in tab that ends is asked again) and for 5
+minutes (signed in), 1 minute (signed out), 30 s (unknown). The phone cannot
+read the command's success line (never seen), so after a login tab's session
+ends it asks the CLIs overview whether Antigravity now counts as signed in.
+
 Since the follow-up run (2026-11-16) the same script also writes the tab's
 turn record and gives a new conversation the send hint, on three events
 (`hooks.py turns` on 1.5.9, `format` on 1.5.2–1.5.9). Each event's command

@@ -3987,6 +3987,22 @@ link now asks for one more scope (`…/auth/aicode`), which the phone's reader
 carries through (`signIn.url`, one more wrapped row at 42 columns). `signin.py`
 had pressed the menu's entries blind through `first_run` and so showed the link
 page, not the menu, on both versions: it now waits for the menu.
+`login` is now used (2026-12-12; 1.5.27 answers `unexpected argument "login"`,
+exit 2, 1.5.28 could not be fetched): a sign-in tab runs `agy login
+--no-browser` on a host `agy` 1.5.28 or later (`agent_versions::antigravity_has_login`),
+and `agy login --status` (exit 1 and `Error: not signed in; run 'agy login' to
+sign in` signed out, plus a keyring warning line on stderr that is never read)
+refines the signed-in answer (`services::antigravity_login`). Probed with the new
+`scripts/verify-cli/antigravity/login.py` on 1.5.29 at 80 and 42 columns: an
+intro line (`Open this URL in a browser to sign in with Google:`), a blank row,
+the link on one line (the same `accounts.google.com/o/oauth2/auth` link with the
+`aicode` scope and the `antigravity.google/oauth-callback` redirect, which a pane
+wraps hard), a blank row, `Paste the authorization code (or full callback URL)
+and press Enter:`; an empty line is read past and the end of input ends it with
+`Error: login cancelled: no authorization code was entered`, exit 1. Unverified:
+what it prints after a good code (never reached: no throwaway account), so the
+phone decides a finished login by the CLIs overview, not by a line; and whether
+`login --status` exits 0 signed in (the help says so).
 New: the opt-in `usageIndicators` setting (`["context","quota","reset"]` in
 `settings.json`, off by default) draws `ctx 19k/1M` into the rule under the
 input box (`ctx 19.1k/1M` in the next run). The footer, idle, working, queued

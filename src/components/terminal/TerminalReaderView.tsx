@@ -53,6 +53,7 @@ import { useKeyboardSteeringStore, type SteeringBaseLevel } from "../../stores/k
 import { useTabsStore, type TabEntry } from "../../stores/tabs";
 import { AGENT_ITEMS, buildSignInTabSpec } from "../../lib/tabs/newTabItems";
 import { signInLaunch } from "../../lib/agents/signInLaunch";
+import { loadSignInWays } from "../../lib/agents/signInWays";
 import { readSignedOut, signInCommand } from "../../../mobile-web/src/terminal/signIn";
 import { hostTabCwd, hostTabId } from "../../stores/tabs/tabLocation";
 import { useProjectsStore } from "../../stores/projects";
@@ -2206,10 +2207,12 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   const logIn = () => {
     if (loggingIn || !canLogIn || !signInItem) return;
     if (!loginCommand) {
-      if (cwd) useTabsStore.getState().addTabToScope(scope, {
-        ...buildSignInTabSpec(signInItem, signInLaunch(signInItem.cmd), cwd, t),
+      // The host's version answer picks the launch (Antigravity's `agy login`
+      // from 1.5.28), the same one the phone starts.
+      if (cwd) void loadSignInWays().then((ways) => useTabsStore.getState().addTabToScope(scope, {
+        ...buildSignInTabSpec(signInItem, signInLaunch(signInItem.cmd, false, ways), cwd, t),
         location: "local",
-      });
+      }));
       return;
     }
     setLoggingIn(true);

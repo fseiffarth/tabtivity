@@ -5,7 +5,7 @@
  */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { hasSignInTab, readPagedSignIn, readSignedOut, readSignIn, readSignInPage, signInAlternate, signInDone, signInPageKeys } from "../../../mobile-web/src/terminal/signIn";
+import { hasSignInTab, noteSignInWays, overviewSaysSignedIn, readPagedSignIn, readSignedOut, readSignIn, readSignInPage, signInAlternate, signInDone, signInPageKeys } from "../../../mobile-web/src/terminal/signIn";
 import { readSelectPrompt } from "../../../mobile-web/src/terminal/selectPrompt";
 import { readableScreen } from "../../../mobile-web/src/terminal/readableScreen";
 import { SignInSheet } from "../../../mobile-web/src/screens/SignInSheet";
@@ -335,6 +335,70 @@ describe("a paged sign-in page on the phone's reading view", () => {
   });
 });
 
+/** `agy login --no-browser` (1.5.28+) as its pty prints it: an intro line, the
+ * Google link on one line, then the paste prompt. Every value in the link is
+ * made up. A pane wraps a long line at its width, hard. */
+const LOGIN_URL = "https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=0000000000-madeup0client0id.apps.googleusercontent.com&code_challenge=MadeUp0Challenge0123456789abcdefghijklmnopqrstuv&code_challenge_method=S256&prompt=consent&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcloud-platform+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fuserinfo.email+openid&state=MadeUp0State0123456789";
+const hardWrap = (text: string, cols: number) => text.match(new RegExp(`.{1,${cols}}`, "gu")) ?? [""];
+const agyLoginFrame = (cols: number) => [
+  ...hardWrap("Open this URL in a browser to sign in with Google:", cols),
+  "",
+  ...hardWrap(`  ${LOGIN_URL}`, cols),
+  "",
+  ...hardWrap("Paste the authorization code (or full callback URL) and press Enter:", cols),
+];
+
+describe("Antigravity's login command (agy login --no-browser)", () => {
+  afterEach(() => noteSignInWays(undefined));
+
+  it.each([42, 80])("is read as a paste-the-code sign-in at %i columns, plain rows and the reading view alike", (cols) => {
+    const frame = agyLoginFrame(cols);
+    expect(frame.length).toBeGreaterThan(cols === 42 ? 12 : 5);
+    for (const lines of [rows(...frame), readable(...frame)]) {
+      const link = readSignIn(lines);
+      expect(link?.flow).toBe("code");
+      expect(link?.site).toBe("accounts.google.com");
+      expect(link?.url).toBe(new URL(LOGIN_URL).toString());
+      expect(new URL(link!.url).searchParams.get("state")).toBe("MadeUp0State0123456789");
+    }
+  });
+
+  it("is not a link while the CLI has only printed its intro, and ends reading once the CLI answers", () => {
+    expect(readSignIn(rows(...hardWrap("Open this URL in a browser to sign in with Google:", 42)))).toBeNull();
+    // An empty answer: the CLI ends with its own error; the link is still on screen and the sheet's `ended` takes over.
+    const cancelled = rows(...agyLoginFrame(80), "Error: login cancelled: no authorization code was entered");
+    expect(readSignIn(cancelled)?.flow).toBe("code");
+    expect(signInDone(cancelled)).toBe(false);
+    expect(readSignedOut(cancelled)).toBe(false);
+  });
+
+  it("is a sign-in tab only where the desktop says its agy has the command", () => {
+    expect(hasSignInTab("antigravity")).toBe(false);
+    noteSignInWays({ antigravity_login: true });
+    expect(hasSignInTab("antigravity")).toBe(true);
+    expect(signInAlternate("antigravity")).toBeUndefined();
+    // Other CLIs read as before.
+    expect(hasSignInTab("gemini")).toBe(false);
+    expect(hasSignInTab("claude")).toBe(true);
+    // A host that stops saying it, or says something else, is today's launch.
+    noteSignInWays({ antigravity_login: false });
+    expect(hasSignInTab("antigravity")).toBe(false);
+    noteSignInWays({ antigravity_login: true });
+    noteSignInWays("yes");
+    expect(hasSignInTab("antigravity")).toBe(false);
+    noteSignInWays({ antigravity_login: true });
+    noteSignInWays(undefined);
+    expect(hasSignInTab("antigravity")).toBe(false);
+  });
+
+  it("learns a finished login from the CLIs overview, never from a line it was never seen to print", () => {
+    expect(overviewSaysSignedIn([{ id: "claude", signedIn: true }, { id: "antigravity", signedIn: true }], "antigravity")).toBe(true);
+    expect(overviewSaysSignedIn([{ id: "antigravity", signedIn: false }], "antigravity")).toBe(false);
+    expect(overviewSaysSignedIn([{ id: "claude", signedIn: true }], "antigravity")).toBe(false);
+    expect(overviewSaysSignedIn([{ id: "antigravity" }], "antigravity")).toBe(false);
+  });
+});
+
 describe("SignInSheet in a sign-in tab", () => {
   afterEach(() => {
     cleanup();
@@ -370,6 +434,22 @@ describe("SignInSheet in a sign-in tab", () => {
     expect(screen.getByText("Signed in to Claude")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(onFinish).toHaveBeenCalled();
+  });
+
+  it("types an Antigravity code, or the whole callback address, into the session as it is", async () => {
+    const link = readSignIn(rows(...agyLoginFrame(80)))!;
+    const onType = vi.fn(() => true);
+    render(<SignInSheet tabId="t1" agent="Google Antigravity" signIn={link} signInTab connected onType={onType} onClose={() => undefined} />);
+    expect(screen.getByText(/Approve on the page/)).toBeTruthy();
+    const field = screen.getByLabelText("Code from the page") as HTMLInputElement;
+    // The callback address is an https page of Google's, not the CLI's own listener: it is typed, not relayed.
+    const callback = "https://antigravity.google/oauth-callback?code=made-up-code&state=MadeUp0State0123456789";
+    fireEvent.change(field, { target: { value: callback } });
+    fireEvent.click(screen.getByRole("button", { name: "Send to Google Antigravity" }));
+    await waitFor(() => expect(onType).toHaveBeenCalledWith(callback));
+    fireEvent.change(field, { target: { value: "made-up-code" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send to Google Antigravity" }));
+    await waitFor(() => expect(onType).toHaveBeenLastCalledWith("made-up-code"));
   });
 
   it("answers a choice the CLI asks before its link, once, while it waits", () => {

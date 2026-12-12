@@ -4609,6 +4609,7 @@ export const enSource = {
   "intro.agents.signInHow.codex": "Sign in now runs Codex's device login: open the link it prints, sign in with ChatGPT and enter the one-time code it shows. If your ChatGPT account does not allow device codes (its security settings), sign in in the browser instead.",
   "intro.agents.signInHow.opencode": "Sign in now runs OpenCode's login: pick your provider (OpenCode Zen, GitHub Copilot, an API key …) and follow its browser or key prompt.",
   "intro.agents.signInHow.antigravity": "Antigravity has no separate login command: Sign in now starts it, and it asks you to sign in with Google in the browser.",
+  "intro.agents.signInHow.antigravityLogin": "Sign in now runs Antigravity's own login (agy login): open the link it prints, sign in with Google, then paste the authorization code, or the whole address the page ends on, back into the tab. The tab ends once you are signed in.",
   "intro.agents.signInHow.gemini": "Sign in now starts Gemini without opening a browser: choose Login with Google, open the link it prints and paste the code back into the tab, or use a Gemini API key.",
   "intro.agents.signInAlternate.console": "Use an Anthropic Console account",
   "intro.agents.signInAlternate.browser": "Sign in in the browser",
