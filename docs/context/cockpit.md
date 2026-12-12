@@ -3,9 +3,9 @@
 The cockpit answers the question the phone's Home answers: *is anything waiting
 for me, anywhere?* It lists every project's agent tabs, the decisions waiting on
 the user, tonight's schedules and the machines. It is not a window of its own:
-the root console's window carries nine more
+the root console's window carries ten more
 views beside **Root**, the console proper (`docs/context/root_console.md`,
-"Views"): Now, Projects, Tonight (the cockpit's own), Mail, Calendar, To-do (the
+"Views"): Now, Projects, Tonight (the cockpit's own), Tabby, Mail, Calendar, To-do (the
 cross-project apps), Agents, Models, Machines (the machine's system pages). One
 frame, one title bar, one Escape rule, one ✓ Approvals pill. Plan and fixed
 decisions: `docs/desktop_cockpit_plan.md`; the merge: `docs/done/cockpit_root_merge_plan.md`
@@ -84,7 +84,8 @@ While the cockpit draws it, its PTY id is in `useOverlayAgentStore`'s
 `scopeShownKeys`, which makes that owner stand down (hidden, still mounted,
 never asleep) and draw "Shown in the cockpit · Show here" in its slot. Two
 visible views of one PTY would take turns resizing it. Root keeps `shownKeys`
-and Tabby `assistantShownKeys`, as before.
+and Tabby `assistantShownKeys`; Tabby's own view of this window
+(`docs/context/assistant.md`) is the one place its chat is drawn, never Now's pane.
 
 **Root agents are ordinary rows**, with a star "Root" chip in the scope slot
 (`ScopeChip`). A root tab attaches in the pane like any tab (root's `shownKeys`);

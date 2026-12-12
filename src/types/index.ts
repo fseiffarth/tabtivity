@@ -321,7 +321,6 @@ export type FilesPanelView =
   | "jobs"
   | "remarks"
   | "todo"
-  | "assistant"
   | "clis";
 
 /** `Settings.assistant_settings` (Rust `schema::settings::AssistantSettings`):

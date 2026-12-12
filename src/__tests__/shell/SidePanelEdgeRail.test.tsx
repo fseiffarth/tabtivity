@@ -139,7 +139,6 @@ vi.mock("../../hooks/useKeyboard", () => ({
 }));
 
 import { AppShell } from "../../components/layout/AppShell";
-import { showAssistant, toggleAssistant, useAssistantViewStore } from "../../stores/assistantView";
 import { useHpcJobsStore } from "../../stores/remote/hpc/hpcJobs";
 
 async function mount() {
@@ -257,52 +256,11 @@ describe("side panel rail — docked (default)", () => {
     );
   });
 
-  it("offers no Tabby tab with the experimental switch off", async () => {
-    // On by default, so off is an explicit `false`.
-    reset({ assistant: false });
+  it("offers no Tabby tab (a cockpit view), and a panel left on it shows Files", async () => {
+    reset({ assistant: true, experimental_explicit: true, side_panel_open: true, side_panel_view_by_project: { "proj-1": "assistant" } });
     await mount();
     expect(screen.queryByTitle("Show the Tabby panel")).toBeNull();
-  });
-
-  it("with the switch on, Tabby's tab opens the panel on its view", async () => {
-    reset({ assistant: true, experimental_explicit: true });
-    await mount();
-    await click("Show the Tabby panel");
-    expect(shared.updateSettings).toHaveBeenCalledWith({
-      side_panel_view: "assistant",
-      side_panel_view_by_project: { other: "git", "proj-1": "assistant" },
-    });
-    expect(screen.getByTestId("side-panel")).toBeTruthy();
-    expect(screen.getByTitle("Show the Tabby panel").getAttribute("aria-pressed")).toBe("true");
-  });
-
-  it("a jump to a Tabby chat opens the panel on Tabby's view", async () => {
-    reset({ assistant: true, experimental_explicit: true });
-    await mount();
-    await act(async () => showAssistant("saved-chat"));
-    expect(useAssistantViewStore.getState().selectedKey).toBe("saved-chat");
-    expect(shared.store.settings.side_panel_view).toBe("assistant");
-    expect(screen.getByTestId("side-panel")).toBeTruthy();
-  });
-
-  it("the Open Tabby chord toggles like Tabby's icon: open on its view, then closed", async () => {
-    reset({ assistant: true, experimental_explicit: true });
-    await mount();
-    await act(async () => toggleAssistant());
-    expect(shared.store.settings.side_panel_view).toBe("assistant");
-    expect(screen.getByTestId("side-panel")).toBeTruthy();
-    await act(async () => toggleAssistant());
-    expect(screen.queryByTestId("side-panel")).toBeNull();
-    expect(shared.store.settings.side_panel_open).toBe(false);
-  });
-
-  it("the chord on another view switches to Tabby instead of closing", async () => {
-    reset({ assistant: true, experimental_explicit: true });
-    await mount();
-    await click("Show the Git panel");
-    await act(async () => toggleAssistant());
-    expect(shared.store.settings.side_panel_view).toBe("assistant");
-    expect(screen.getByTestId("side-panel")).toBeTruthy();
+    expect(screen.getByTitle("Show the Files panel").getAttribute("aria-pressed")).toBe("true");
   });
 
   it("grows the gutter to panel + rail when open and never overlays", async () => {

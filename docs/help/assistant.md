@@ -16,16 +16,17 @@ that need no project ("what does this error mean", "find me the paper on X",
 
 1. Tabby is on in a new install. If it was switched off, switch it on
    again at the top of **Settings → Agents → Tabby**.
-2. A small Tabtivity-mark icon (a ring with a tree and two hexagons) appears
-   on the side panel's edge bar, below Files, Git, Apps and Agents (and as a
-   button in the panel's own row of views), and **Settings → Agents** gets a
-   **Tabby** page.
-3. Click the icon to open the side panel on Tabby. Tabby is one chat: it opens
-   on your last chat (resumed where you left it), or starts a new one on your
-   default CLI straight away. Click the icon again to close the panel; the chat
-   keeps running. **Ctrl+Shift+Y** does the same from anywhere, a focused
-   terminal included (rebind it in **Settings → Shortcuts**); the command
-   palette (Ctrl+K) lists it as **Open / close Tabby**.
+2. A **Tabby** button (a hexagon with a face) appears in the top bar, the
+   Cockpit window's title bar gets a **Tabby** tab before Mail, and
+   **Settings → Agents** gets a **Tabby** page.
+3. Click the button to open the Cockpit window on Tabby, or press
+   **Ctrl+Shift+Y** from anywhere, a focused terminal included (rebind it in
+   **Settings → Shortcuts**); with the window already open, click its **Tabby**
+   tab. The command palette (Ctrl+K) lists it as **Open / close Tabby**. Tabby
+   is one chat: it opens on your last chat (resumed where you left it), or
+   starts a new one on your default CLI straight away. Click the button or
+   press the shortcut again, or close the window, to put it away; the chat
+   keeps running.
 
 **Ready at once.** A few seconds after Tabtivity opens, your saved Tabby chat
 starts in the background, so Tabby opens at its prompt and you can type
@@ -36,8 +37,8 @@ keeps running and uses the memory of one CLI process; turn **Start Tabby in the
 background** off in **Settings → Agents → Tabby** to start it only when you
 open Tabby.
 
-Switching it off again removes the icon and the phone button and stops Tabby's
-web access.
+Switching it off again removes the button, the tab and the phone button and
+stops Tabby's web access.
 
 ## Choose a CLI and model
 
@@ -126,9 +127,9 @@ off removes the button. There is no phone chat on Windows (it needs tmux).
 
 ## Troubleshooting
 
-- **No Tabby icon on the side panel's edge bar**: its switch (Settings → Agents → Tabby) was
-  turned off. With no project open the side panel (and its bar) is not shown at all;
-  open a project or the root folder first.
+- **No Tabby button or tab**: its switch (Settings → Agents → Tabby) was turned
+  off, or the button was folded behind the top bar's ‹ chevron. On a narrow window the tabs fold into the ▾ menu.
+  Tabby is no longer in the side panel.
 - **A model says it cannot search**: local models need a search service set up.
 - **`not_public` on a page you can open in your browser**: the address is on
   your own network or computer, which Tabby refuses by design. Behind a

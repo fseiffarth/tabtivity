@@ -295,7 +295,7 @@ remain; some Mobile UI has been live-tested.*
   it re-docks on restart too). Closing the popped-out window instead closes its
   tabs for good — they are not docked back and do not restore on next launch.
 - **Tabby, the chat assistant** *(on by default; its own Settings page turns it
-  off)*: a chat in the side panel, opened from anywhere with `Ctrl+Shift+Y`,
+  off)*: a chat in the Cockpit window, opened from anywhere with `Ctrl+Shift+Y`,
   that can search and read the web and look things up in Tabtivity's help, with
   no access to your folders, projects, mail or calendar. See
   [docs/help/assistant.md](../help/assistant.md).

@@ -6,9 +6,9 @@ import { useTabsStore, type TabEntry } from "../../stores/tabs";
 
 /**
  * The Beam's `?` scope (plan B5): ask the assistant. The chat it goes to is the
- * one Tabby's side-panel view shows (else its newest), the same tab the view
+ * one Tabby's cockpit view shows (else its newest), the same tab the view
  * would type into; nothing is asked when there is no chat yet (the view then
- * starts one) or while the AI switch is off — the panel just opens.
+ * starts one) or while the AI switch is off — the view just opens.
  */
 export function assistantChat(): TabEntry | null {
   const chats = useTabsStore.getState().tabsByScope[ASSISTANT_SCOPE] ?? [];
