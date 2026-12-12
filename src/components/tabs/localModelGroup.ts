@@ -33,7 +33,7 @@ export interface InstalledLocalModel {
 }
 
 /** `/api/tags` names carry an explicit tag; a setting may omit `:latest`. */
-function sameModel(listed: string, wanted: string): boolean {
+export function sameModel(listed: string, wanted: string): boolean {
   return listed === wanted || (!wanted.includes(":") && listed === `${wanted}:latest`);
 }
 

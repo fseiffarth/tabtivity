@@ -98,6 +98,7 @@ import { archiveTabs, canArchiveTab, useTabArchive } from "../../stores/tabArchi
 import { TabArchiveDialog } from "./TabArchiveList";
 import { registerHostBoundTab } from "../../lib/remote/hostBound";
 import { localLaunchTabSpec, vibeLocalTabSpec } from "../../lib/agents/localTabSpec";
+import { useOllamaContextGate } from "./useOllamaContextGate";
 import {
   attentionStateClass,
   busyStateClass,
@@ -696,6 +697,7 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
   const [nameMenu, setNameMenu] = useState<{ x: number; y: number } | null>(null);
   // Naming a new tab group, renaming one, or renaming a tab hidden in one.
   const { promptText, showMessage, dialogs } = useDialogs();
+  const contextGate = useOllamaContextGate();
   const [scheduleDialogKey, setScheduleDialogKey] = useState<string | null>(null);
   const [cliHandoffKey, setCliHandoffKey] = useState<string | null>(null);
   const addBtnRef = useRef<HTMLButtonElement>(null);
@@ -1161,6 +1163,7 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
     setMenuPos(null);
     const place = placement();
     try {
+      if (!(await contextGate.passes(model))) return;
       const spec = await vibeLocalTabSpec(scope, model, launchCwd);
       focusGroup(groupId);
       addTab(spec, place);
@@ -1175,6 +1178,7 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
     setMenuPos(null);
     const place = placement();
     try {
+      if (!(await contextGate.passes(model))) return;
       const spec = await localLaunchTabSpec(scope, agentId, label, model, launchCwd);
       focusGroup(groupId);
       addTab(spec, place);
@@ -2242,6 +2246,7 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
         </ContextMenuPortal>
       )}
       {worktreePicker.dialogs}
+      {contextGate.dialogs}
       {archiveOpen && <TabArchiveDialog scope={scope} onClose={() => setArchiveOpen(false)} />}
       {scheduleDialogKey && (() => {
         const tab = tabs.find((item) => item.key === scheduleDialogKey);

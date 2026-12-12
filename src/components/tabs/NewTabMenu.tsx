@@ -35,6 +35,7 @@ import { useT } from "../../lib/i18n";
 import { cloudRowsOffered, runtimeModelsOffered } from "../../lib/projects/localModelsOnly";
 import { WarningIcon } from "../common/icons/Icon";
 import { localLaunchTabSpec, vibeLocalTabSpec } from "../../lib/agents/localTabSpec";
+import { useOllamaContextGate } from "./useOllamaContextGate";
 
 interface Props {
   /** Scope (project id or "root") the new tab belongs to. Feeds the shared
@@ -160,7 +161,8 @@ export function NewTabMenu({
   // The popout cannot tell a remote project from a local one (it is inert to
   // the projects store), so the listing is the mirror side's — a local call.
   const worktreePicker = useAgentWorktreePicker({ projectCwd, projectName, enabled: true });
-  const { asking } = worktreePicker;
+  const contextGate = useOllamaContextGate();
+  const asking = worktreePicker.asking || contextGate.asking;
 
   // Outside-click / Escape dismissal and the viewport clamp are the shared
   // `ContextMenuPortal`'s — the same one TabBar's "+" menu and tab context menu
@@ -215,8 +217,11 @@ export function NewTabMenu({
     startInFlyout({ what, table: memberTable, open: (member) => openInMember(kind, member, item), t });
 
   // Mistral/vibe drives the local model through its own per-model VIBE_HOME.
+  // The context question lives in this menu, so it is answered before the close.
   const pickOllamaModel = async (model: string) => {
+    const go = await contextGate.passes(model);
     onClose();
+    if (!go) return;
     try {
       onPick(await vibeLocalTabSpec(scope, model, projectCwd));
     } catch {
@@ -227,7 +232,9 @@ export function NewTabMenu({
   // Other agents drive the same model via `ollama launch` (or a direct fallback);
   // `lib/agents/localTabSpec` resolves the spawn line.
   const pickLocalLaunch = async (agentId: string, label: string, model: string) => {
+    const go = await contextGate.passes(model);
     onClose();
+    if (!go) return;
     try {
       onPick(await localLaunchTabSpec(scope, agentId, label, model, projectCwd));
     } catch {
@@ -252,6 +259,7 @@ export function NewTabMenu({
   return (
     <>
     {worktreePicker.dialogs}
+    {contextGate.dialogs}
     <ContextMenuPortal
       x={anchor.x}
       y={anchor.y}

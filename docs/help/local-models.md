@@ -276,6 +276,12 @@ through their own SSH login.
   press **Restart Ollama**, then open a new agent tab. It applies to the
   server Tabtivity starts; `OLLAMA_CONTEXT_LENGTH` set in your environment, or
   on a system service, wins.
+- **The agent compacts or fails on the first message** ("the prompt is longer
+  than the context length"): Ollama was started by something other than
+  Tabtivity, usually its own app after a login or an update, and runs with
+  4,096 tokens. Opening a local agent from **+** then asks to restart Ollama
+  under Tabtivity. An agent tab that was already open keeps the small size:
+  open a new one after the restart.
 - **Ollama behaves oddly after you tried some settings**: **Reset Ollama
   settings** in the Ollama panel puts **Context window**, **Keep a model
   loaded after its last use** and **Context and prompt cache precision** back

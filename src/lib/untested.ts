@@ -454,6 +454,7 @@ export const UNTESTED = {
   "localModel.igpuDropped": { area: "layout", what: "LocalModelMenu · A model is loaded, but none of it is on the GPU. This Ollama version drops integrated GPU…" },
   "localModel.restartOllama": { area: "layout", what: "Models & agents overlay · Local models · Restart Ollama" },
   "localModel.contextShort": { area: "layout", what: "Models & agents overlay · Local models · notice that a loaded model's context is too small for agents" },
+  "localModel.agentContextTitle": { area: "tabs", what: "+ menu · a local agent on a model Ollama runs below 16,384 tokens (its own app started the server): asks to restart Ollama first, or opens anyway" },
   "localModel.insertChip": { area: "layout", what: "Models & agents · model cards · Fill-in chip on models whose Ollama capabilities include insert (FIM)" },
   "localModel.autocompleteAdvice": { area: "layout", what: "Models & agents overlay · banner: the autocomplete role's model cannot fill in the middle (or none can) + one-click download/use of qwen2.5-coder:1.5b into the role" },
   "localModel.skillsLibrary": { area: "layout", what: "LocalModelMenu · Skills library…" },
