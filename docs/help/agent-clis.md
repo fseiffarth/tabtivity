@@ -576,6 +576,14 @@ answers, the agent's notes and `git status`, without tool output, so it starts
 with a much smaller context. The original tab stays open. When a CLI shows a
 usage-limit notice, the same dialog opens with only the other CLIs.
 
+To go on from an earlier point, click the **→** beside a message's time in the
+desktop Chat (**Continue in a new chat from here**). It is on every prompt and
+answer. The new tab gets the conversation up to that message and nothing after
+it. After an answer, the new agent says where things stand and waits for you;
+after a prompt of yours, it works on that prompt. Files are not changed back:
+the project stays as it is now. The **→** is there for agent tabs of local
+projects, not for local-model tabs or the phone's Chat.
+
 While the original session's prompt cache is still warm (Claude and Codex; it
 lasts up to an hour after the last answer), the dialog offers **Ask for a
 summary first**. The original session is sent one prompt asking it to

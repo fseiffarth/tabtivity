@@ -788,8 +788,17 @@ target and the summary prompt, `docs/session_memory_handoff_plan.md`.
   summary (minutes on the iGPU, loses exact detail), an automatic summary before
   the cache expires (1 h lifetime: nearly always wasted).
 
-- The dialog opens from a limit notice (`TerminalLimitHandoff`) or the tab
-  menu. Both start a *new* tab on the chosen CLI through `newAgentTabForDraft`,
+- From one Chat message (`CliHandoffDialog`'s `from`, `Request::until`): the
+  renderer sends the bubble's `TranscriptTurn.key` (`<kind>:<at>[~n]`), never
+  its text, and `position_of` finds it in the backend's own read, so the two
+  must build the key alike (`buildTurns`). An entry without a time has only a
+  position, which the two reads do not share: no button. The file says the
+  working tree and edited files are today's, and leaves out the cockpit notes
+  and the summary offer, which are of the whole session. The first prompt asks
+  the new agent to pick up there, not to finish the task: the source may have
+  finished it since.
+- The dialog opens from a limit notice (`TerminalLimitHandoff`), the tab
+  menu or a Chat message. All start a *new* tab on the chosen CLI through `newAgentTabForDraft`,
   so it is resumable (`TAB_UID`, session id) like any "+" menu tab. The source
   tab is never stopped or touched; the menu row is disabled only while an agent
   turn runs.

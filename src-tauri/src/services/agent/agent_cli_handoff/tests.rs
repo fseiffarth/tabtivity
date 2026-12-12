@@ -22,6 +22,7 @@ fn gathered(entries: Vec<TranscriptEntry>) -> Gathered {
         changed: Some(vec![]),
         summary_nonce: None,
         cache: None,
+        later: 0,
     }
 }
 
@@ -396,4 +397,57 @@ fn the_preview_carries_the_cache_it_was_given() {
     g.cache = Some(PromptCache { last_at_ms: 1, ttl_secs: 3600, context_tokens: 9 });
     let (_, preview) = render(&g, "Claude", now());
     assert_eq!(preview.cache, g.cache);
+}
+
+fn at(kind: &str, text: &str, at: &str) -> TranscriptEntry {
+    TranscriptEntry { at: Some(at.into()), ..entry(kind, text) }
+}
+
+#[test]
+fn a_message_is_found_by_the_chats_own_key() {
+    let mut waiting = at("answer", "which one?", "T2");
+    waiting.blocking = true;
+    let entries = vec![
+        at("prompt", "go", "T1"),
+        waiting,
+        at("answer", "first", "T2"),
+        at("answer", "second", "T2"),
+        entry("answer", "untimed"),
+        at("prompt", "same time, other kind", "T2"),
+    ];
+    assert_eq!(position_of(&entries, "prompt:T1"), Some(0));
+    assert_eq!(position_of(&entries, "answer:T2"), Some(2));
+    assert_eq!(position_of(&entries, "answer:T2~1"), Some(3));
+    assert_eq!(position_of(&entries, "prompt:T2"), Some(5));
+    for gone in ["answer:T2~2", "answer:T9", "answer#4", "answer:", ""] {
+        assert_eq!(position_of(&entries, gone), None, "{gone}");
+    }
+}
+
+#[test]
+fn a_cut_conversation_ends_on_the_chosen_message_and_says_so() {
+    let all = vec![
+        at("prompt", "build it", "T1"),
+        at("answer", "built it", "T2"),
+        at("prompt", "now LATER-ASK", "T3"),
+        at("answer", "LATER-ANSWER", "T4"),
+    ];
+    assert_eq!(cut_at(all.clone(), Some("answer:T9")).unwrap_err(), "message_gone");
+    assert_eq!(cut_at(all.clone(), None).unwrap(), (all.clone(), 0));
+
+    let (entries, later) = cut_at(all.clone(), Some("answer:T2")).unwrap();
+    let mut g = gathered(entries);
+    g.later = later;
+    let (md, preview) = render(&g, "Claude", now());
+    assert!(md.contains("built it") && !md.contains("LATER"), "{md}");
+    assert!(md.contains("2 later entries of that session are left out"), "{md}");
+    assert!(md.contains("As it is now, not as it was"), "{md}");
+    assert!(md.contains("Left out: they describe the whole session"), "{md}");
+    assert_eq!((preview.entries, preview.total, preview.later), (2, 2, 2));
+
+    // The newest message: nothing came after it, so the file is the ordinary one.
+    let (entries, later) = cut_at(all, Some("answer:T4")).unwrap();
+    assert_eq!(later, 0);
+    let (md, _) = render(&gathered(entries), "Claude", now());
+    assert!(md.contains("LATER-ANSWER") && !md.contains("- Cut:"), "{md}");
 }

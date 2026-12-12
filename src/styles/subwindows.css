@@ -2712,6 +2712,23 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
 .terminal-reader-turn.user .terminal-reader-time {
   color: color-mix(in srgb, var(--accent) 45%, var(--text-secondary));
 }
+/* "Continue in a new chat from here", before a message's time: always there,
+   quiet until pointed at. In the footer strip, so no bubble grows or moves. */
+.terminal-reader-continue {
+  display: inline-flex;
+  margin-right: 6px;
+  padding: 1px 2px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  vertical-align: -2px;
+  cursor: var(--cur-pointer, pointer);
+}
+.terminal-reader-continue:hover,
+.terminal-reader-continue:focus-visible { color: var(--text-primary); background: var(--bg-hover); }
+/* Room for the button, the origin mark and the time under a one-word prompt. */
+.terminal-reader-turn:has(.terminal-reader-continue) { min-width: 108px; box-sizing: border-box; }
 /* Where the prompt was sent from (`PromptOriginMark`): the desktop's or a
    phone's icon before the time, its tooltip naming the phone. */
 .terminal-reader-origin {

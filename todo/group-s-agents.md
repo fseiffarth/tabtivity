@@ -12,6 +12,8 @@
     `9f537d75a`
   - [x] C. Shared `CliHandoffDialog`: limit notice + tab-menu entry, CLI picker,
     preview, short bootstrap prompt. `275d12367`
+  - [x] E. From one Chat message (the → beside its time; pill `agent.cliHandoffFrom`).
+    Later: the phone's Chat.
   - [ ] 🖐️ Manual: Claude → Codex, Codex → Claude, restart resumes the successor.
     - [ ] ✅ Works on Linux (X11)
     - [ ] ❌ Doesn't work on Linux (X11)

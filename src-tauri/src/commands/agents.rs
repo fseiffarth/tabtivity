@@ -1916,7 +1916,8 @@ pub async fn agent_tab_changes(
 /// with, checked against the registry. `preview_only` writes nothing and
 /// answers the counts alone. `summary_nonce` names the summary prompt the
 /// dialog sent the tab: its answer goes into the file as the previous agent's
-/// own summary. An `Err` is a short code: `unknown_target`,
+/// own summary. `until` names the message the file ends on, by the Chat's key
+/// for it. An `Err` is a short code: `unknown_target`, `message_gone`,
 /// `unsupported` (a remote host's tab, an unreadable CLI), `no_session`,
 /// `no_transcript`, `read_failed`, or the text of a failed write.
 #[cfg_attr(feature = "desktop", tauri::command)]
@@ -1933,6 +1934,7 @@ pub async fn agent_cli_handoff_prepare(
     target: String,
     preview_only: bool,
     summary_nonce: Option<String>,
+    until: Option<String>,
 ) -> Result<crate::services::agent_cli_handoff::Prepared, String> {
     app_core::rt::try_blocking("agent", move || {
         agent_cli_handoff_prepare_blocking(crate::services::agent_cli_handoff::Request {
@@ -1947,6 +1949,7 @@ pub async fn agent_cli_handoff_prepare(
             target,
             preview_only,
             summary_nonce,
+            until,
         })
     })
     .await

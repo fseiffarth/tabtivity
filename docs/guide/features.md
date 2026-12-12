@@ -249,8 +249,8 @@ remain; some Mobile UI has been live-tested.*
 - **Continue in a new session**: a local agent tab's right-click menu opens a
   fresh tab, in the same CLI or another, that picks the work up from a
   `HANDOFF.md` — optionally with the old agent's own summary while its prompt
-  cache is warm. A usage-limit notice offers the same, never switching on its
-  own.
+  cache is warm. The → beside any message in the desktop Chat does it from that
+  message. A usage-limit notice offers the same, never switching on its own.
 - **Tab archive and tab search**: right-click → **Archive** puts a tab away;
   `+` → **Archived tabs…** or the side panel's Archive view reopens it (an agent
   resumes its conversation, a viewer its file). `Ctrl+Shift+A` searches the
