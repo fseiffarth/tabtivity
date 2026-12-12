@@ -272,7 +272,7 @@ describe("the tab of a runtime on a connected machine", () => {
   it("the key field never shows a stored key, only that one is saved", async () => {
     backend({ list_runtime_models: () => listing(["m-a"]), probe_local_runtime: () => null });
     panel(hostRuntime({ hasKey: true }));
-    const field = (await screen.findByLabelText(new RegExp(en("localRuntime.host.key").replace(/[()]/g, "\\$&")))) as HTMLInputElement;
+    const field = (await screen.findByLabelText(new RegExp(en("localRuntime.host.key").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))) as HTMLInputElement;
     expect(field.type).toBe("password");
     expect(field.value).toBe("");
     expect(field.placeholder).toBe(en("localRuntime.host.keySaved"));
@@ -434,7 +434,7 @@ describe("Find models on <machine>", () => {
 
   it("added but the server wants a key: the key field", async () => {
     await find(() => ({ found: "added", runtime: hostRuntime({ state: "needs_key" }), problem: "local_runtime_needs_key" }));
-    expect(await screen.findByLabelText(new RegExp(en("localRuntime.host.key").replace(/[()]/g, "\\$&")))).toBeTruthy();
+    expect(await screen.findByLabelText(new RegExp(en("localRuntime.host.key").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))).toBeTruthy();
   });
 
   it("other_account: whose server, and asking again with its uid", async () => {

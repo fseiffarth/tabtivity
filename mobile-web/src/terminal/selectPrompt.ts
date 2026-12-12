@@ -798,7 +798,9 @@ const FOOTER_REACH = 4;
 /** Claude Code 2.1.339's footer under a dialog the input box's draft holds.
  * Either half is enough: a line that opens with the first or ends with the
  * second. */
-const DRAFT_FOOTER = /^\s*Send or clear your message to answer\b|·\s*ctrl\+s to stash\s*$/iu;
+const DRAFT_FOOTER_START = /^\s*Send or clear your message to answer\b/iu;
+const DRAFT_FOOTER_END = /·\s*ctrl\+s to stash\s*$/iu;
+const isDraftFooter = (text: string) => DRAFT_FOOTER_START.test(text) || DRAFT_FOOTER_END.test(text);
 /** The input frame under such a footer is a rule, the draft (one row per
  * wrapped line), a rule and the mode row: the footer sits this far up. */
 const DRAFT_REACH = 12;
@@ -811,13 +813,13 @@ export const STASH_KEY = "\u0013";
 export const STASH_SETTLE_MS = 900;
 
 /** Whether `lines` end in the footer of a dialog held by the input box's
- * draft (`DRAFT_FOOTER`), looking past the input frame drawn under it. */
+ * draft (`isDraftFooter`), looking past the input frame drawn under it. */
 export function draftHoldsDialog(lines: readonly { text: string }[], reach = DRAFT_REACH): boolean {
   let seen = 0;
   for (let index = lines.length - 1; index >= 0 && seen < reach; index -= 1) {
     const text = lines[index].text;
     if (!text.trim()) continue;
-    if (DRAFT_FOOTER.test(text)) return true;
+    if (isDraftFooter(text)) return true;
     seen += 1;
   }
   return false;
@@ -829,7 +831,7 @@ export function draftHoldsDialog(lines: readonly { text: string }[], reach = DRA
 function draftFooterLast(lines: readonly { text: string }[], start: number): boolean {
   let index = lines.length - 1;
   while (index > start && !lines[index].text.trim()) index -= 1;
-  return index > start && DRAFT_FOOTER.test(lines[index].text);
+  return index > start && isDraftFooter(lines[index].text);
 }
 
 /** `keys` as they answer `prompt`: Ctrl+S first on a dialog the draft holds. */

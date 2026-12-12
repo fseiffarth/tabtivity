@@ -24,7 +24,7 @@ What a reader would get wrong:
   (`source: measured`): generation from the first text chunk to the last, and
   **no prompt rate**, since the wait before the first token holds a JIT load too.
   Reasoning chunks count as output.
-- **A nonce leads the prompt** so no KV cache or checkpoint holds any of it: a
+- **A fresh run mark leads the prompt** so no KV cache or checkpoint holds any of it: a
   cached prefix would report thousands of prompt tokens per second.
 - **No keep-alive is sent**: the server's own applies, a test pins nothing. A
   held (user-unloaded) model is not released by a test.

@@ -11,7 +11,7 @@
 //!   stream ([`Source::Measured`]): generation from the first to the last
 //!   token, no prompt rate (the wait before the first token mixes reading the
 //!   prompt with a load).
-//! * **The prompt never hits a cache.** A fresh nonce leads it, so every run
+//! * **The prompt never hits a cache.** A fresh run mark leads it, so every run
 //!   reads the whole prompt again (`docs/context/local_runtimes.md`: hybrid
 //!   models roll back to checkpoints; a cached prefix would report thousands of
 //!   tokens per second).
@@ -133,10 +133,10 @@ in the grey light, gulls follow the nets, and the smell of diesel and salt drift
 streets. By seven the bakery has opened its shutters, the ferry has sounded twice, and the old \
 lighthouse keeper has written the night's weather into a ledger that nobody has read in years.";
 
-/// The fixed prompt (about a thousand tokens), led by `nonce` so no cache
+/// The fixed prompt (about a thousand tokens), led by `run_mark` so no cache
 /// holds any of it. Pure.
-pub fn prompt(nonce: &str) -> String {
-    let mut text = format!("Run {nonce}.\n\n");
+pub fn prompt(run_mark: &str) -> String {
+    let mut text = format!("Run {run_mark}.\n\n");
     for _ in 0..12 {
         text.push_str(FILLER);
         text.push_str("\n\n");
@@ -148,7 +148,9 @@ Keep writing; do not summarise or stop early.",
     text
 }
 
-fn nonce() -> String {
+/// What makes one run's prompt differ from every other's. Not a secret and not
+/// cryptographic: it only has to be new.
+fn new_run_mark() -> String {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     format!("{:x}-{:x}", nanos, std::process::id())
 }
@@ -169,10 +171,10 @@ fn rate(count: Option<u64>, ns: Option<u64>) -> Option<f64> {
 
 /// The `/api/generate` body. The server's own keep-alive applies: a test
 /// does not pin a model in memory.
-fn ollama_body(model: &str, nonce: &str) -> String {
+fn ollama_body(model: &str, run_mark: &str) -> String {
     serde_json::json!({
         "model": model,
-        "prompt": prompt(nonce),
+        "prompt": prompt(run_mark),
         "stream": false,
         "options": { "num_predict": GEN_TOKENS },
     })
@@ -221,7 +223,7 @@ pub fn test_ollama(model: &str) -> Result<SpeedSample, String> {
     let addr = oc::ollama_addr()?;
     let _turn = queue::wait_blocking(&queue::Ticket::new(&addr, &listed, queue::Class::Asked).alone(), None)?;
     let started = Instant::now();
-    let body = oc::ollama_http_at(&addr, "POST", "/api/generate", Some(&ollama_body(&listed, &nonce())), Duration::from_secs(600))?;
+    let body = oc::ollama_http_at(&addr, "POST", "/api/generate", Some(&ollama_body(&listed, &new_run_mark())), Duration::from_secs(600))?;
     let sample = ollama_sample(&body, &listed, started.elapsed(), now_secs())?;
     record(&sample)?;
     Ok(sample)
@@ -324,10 +326,10 @@ impl Tally {
 }
 
 /// The streamed chat-completion body; `usage` asks for the token counts.
-fn chat_body(model: &str, nonce: &str, usage: bool) -> String {
+fn chat_body(model: &str, run_mark: &str, usage: bool) -> String {
     let mut body = serde_json::json!({
         "model": model,
-        "messages": [{ "role": "user", "content": prompt(nonce) }],
+        "messages": [{ "role": "user", "content": prompt(run_mark) }],
         "max_tokens": GEN_TOKENS,
         "stream": true,
     });
@@ -363,13 +365,13 @@ pub fn test_runtime(id: &str, model: &str) -> Result<SpeedSample, String> {
     let _one = Running::claim()?;
     let target = saved.target();
     let path = format!("{}/v1/chat/completions", saved.base.prefix);
-    let nonce = nonce();
+    let run_mark = new_run_mark();
     let _turn = queue::wait_blocking(&queue::Ticket::new(&queue_endpoint(&target), model, queue::Class::Asked).alone(), None)?;
     let started = Instant::now();
-    let mut lines = match http_local::open_lines_with(&target, "POST", &path, Some(&chat_body(model, &nonce, true)), STREAM_IDLE) {
+    let mut lines = match http_local::open_lines_with(&target, "POST", &path, Some(&chat_body(model, &run_mark, true)), STREAM_IDLE) {
         // A strict server may refuse `stream_options`: once more without.
         Err(e) if e.starts_with(&format!("{}: HTTP 4", rt::BAD_RESPONSE)) => {
-            http_local::open_lines_with(&target, "POST", &path, Some(&chat_body(model, &nonce, false)), STREAM_IDLE)?
+            http_local::open_lines_with(&target, "POST", &path, Some(&chat_body(model, &run_mark, false)), STREAM_IDLE)?
         }
         other => other?,
     };
