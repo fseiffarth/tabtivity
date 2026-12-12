@@ -204,8 +204,11 @@ a stub model (`docs/third_party_update_checklist.md`).
   that. Claude records `[Image #N]` wherever the cursor stood when it took the
   picture; `agent_session::drop_inbox_picture_chips` takes it out of a prompt
   that names an inbox file, so the sending bubble settles. Not covered: a
-  scheduled prompt (`scheduler`, tmux `send-keys`). Codex and OpenCode get
-  nothing added.
+  scheduled prompt (`scheduler`, tmux `send-keys`). Codex
+  gets nothing added. OpenCode gets its pastes from the composer instead, in
+  every tab and not only a chat (`shared/agentComposer.ts`
+  `openCodePicturePastes`, 2026-12-12): it takes a folder-relative path, so the
+  phone and the window can write it themselves.
 - **After an attachment the lane narrows (gap 78).** A chat that has had an `@`
   attachment can hold file text next to `web_fetch`/`web_search`, so
   `services::assistant_attach` keeps a backend-decided flag per chat: set when

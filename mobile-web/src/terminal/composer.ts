@@ -9,5 +9,6 @@ export {
   bracketsAgentMessage,
   newConversationCommand,
   openCodeBoxReset,
+  openCodePictureChips,
   sanitizeAgentMessage,
 } from "../../../shared/agentComposer";

@@ -3422,6 +3422,12 @@ needs a provider); MCP Apps `ui://` resources are hidden from the model's
 resource list. Not exercised: the quota and content-filter errors, a real
 provider.
 [OpenCode release notes](https://github.com/anomalyco/opencode/releases/tag/v2.5.1)
+Pictures, 2026-12-12 (`picture.py`, new): a pasted or typed `@<picture>`
+reaches the model as those words only; a pasted path, relative too, is
+attached as `[Image N]`, and the composer now sends one per inbox picture. A
+model entry without `modalities` is sent pictures all the same; with text
+alone it gets an error line in their place. Rerun `picture.py` (`none:app`,
+`textonly:app`, each also `-mini`) on every new version.
 
 Since 2026-10-22 (the user's call) install, Update and the remote bootstrap
 run `opencode.ai/v2/install` (Windows: `npm uninstall -g opencode-ai && npm

@@ -3081,6 +3081,8 @@ fn an_inbox_picture_chip_is_dropped_beside_its_reference() {
     assert_eq!(claude_prompt_in_record(&record), Some(format!("@{inbox}/p.jpg Where can I buy this?")));
     assert_eq!(claude_prompt_text(&format!("@{inbox}/p.jpg [Image #2] hi")), Some(format!("@{inbox}/p.jpg hi")));
     assert_eq!(claude_prompt_text(&format!("@{inbox}/p.jpg [Image #12]")), Some(format!("@{inbox}/p.jpg")));
+    // OpenCode's chips have no `#`, one per picture (2.5.1).
+    assert_eq!(drop_inbox_picture_chips(&format!("@{inbox}/p.jpg hi [Image 1] [Image 2] ")).trim_end(), format!("@{inbox}/p.jpg hi"));
     // With no inbox reference, a chip the user pasted stays; a look-alike too.
     assert_eq!(claude_prompt_text("look [Image #1]").as_deref(), Some("look [Image #1]"));
     assert_eq!(

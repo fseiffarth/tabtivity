@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { finishSendNow, claudeBoxWords, codexBoxLines, finishStop, inputBoxLines, openCodeBoxLines, openCodePanelRows, pullQueuedPrompts, queueFamily, queuedHintShown, steerCodexQueue, sendQueuedNow, stopBoxWords, takeBackStopped, takenPrompts, takesBackStopped } from "../../../mobile-web/src/terminal/queuePull";
 import { openCodeBoxReset } from "../../../mobile-web/src/terminal/composer";
+import { NAMES } from "../../lib/brand";
 
 const FAST = { waitMs: 30, pollMs: 2 };
 const RULE = "────────────────────────────────────────";
@@ -306,6 +307,13 @@ function fakeOpenCode(queue: string[], options: { full?: boolean; refuse?: boole
 }
 
 describe("queuePull on OpenCode", () => {
+  it("knows a queued prompt by the chips its pictures left behind it", async () => {
+    const sent = `@${NAMES.inboxDir}/a.jpg what is this`;
+    const fake = fakeOpenCode([`${sent} [Image 1]`]);
+    const result = await pullQueuedPrompts(fake.driver, [sent], FAST, "opencode");
+    expect(result).toMatchObject({ ok: true, text: sent, pulled: 1 });
+  });
+
   it("reads the mini footer's count and the panel's rows", () => {
     expect(queuedHintShown(fakeOpenCode(["one"]).driver.rows(), "opencode")).toBe(true);
     expect(queuedHintShown(fakeOpenCode([]).driver.rows(), "opencode")).toBe(false);
@@ -560,6 +568,15 @@ describe("a stop OpenCode answers by handing the prompt back (2.4.2)", () => {
     expect(state.keys).toContain(openCodeBoxReset(2));
     // Never OpenCode's Ctrl+C: on an empty box it quits.
     expect(state.keys.join("")).not.toContain("\u0003");
+  });
+
+  it("takes back a prompt whose picture left a chip behind it", async () => {
+    // As 2.5.1 hands it back.
+    const sent = `@${NAMES.inboxDir}/a.jpg what is this`;
+    const { state, driver } = fakeOpenCodeFull(`${sent} [Image 1]`);
+    await driver.key("\u001b");
+    expect(await takeBackStopped(driver, [sent], "", FAST, "opencode")).toEqual({ index: 0, cleared: true });
+    expect(state.lines).toEqual([]);
   });
 
   it("leaves the user's own words in the box", async () => {
