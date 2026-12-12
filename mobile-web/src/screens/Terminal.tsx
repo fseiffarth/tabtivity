@@ -186,6 +186,9 @@ import {
 
 /** `hiddenSignIn`'s value once the reader hid the hidden-link notice. */
 const HIDDEN_LINK = "\u0000hidden-link";
+/** How long the screen must show an idle input box before the status a tab was
+ * opened with is dropped: past the repaint gap between two busy rows. */
+const OPENED_STATUS_SETTLE = 1_500;
 /** Time given to a Shift+Tab before the redrawn status line is read back. One
  * reading-view rebuild (READABLE_INTERVAL) plus the TUI's own repaint. */
 const MODE_SETTLE = 340;
@@ -1303,9 +1306,16 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const liveBusy = useMemo(() => agentWork(liveScreen) !== null, [liveScreen]);
   /** Send now was tapped; its Esc waits for a moment that loses nothing. */
   const [sendNowWaiting, setSendNowWaiting] = useState(false);
+  /** The row whose `agent_status` the live screen has outlived: the row is the
+   * tab list's snapshot from when this screen opened, so a tab opened mid-turn
+   * read "working" for good (a Clear after a Stop then waited for ever). */
+  const [outlivedRow, setOutlivedRow] = useState<TabRow | null>(null);
+  const openedStatus = outlivedRow === tab ? undefined : tab.agent_status;
   /** The agent is in a turn — by its screen, or by the desktop's word — so a
    * prompt sent now is held for its next idle point (`holdDraft`). */
-  const agentAtWork = tab.kind === "agent" && (liveBusy || tab.agent_status === "working");
+  const agentAtWork = tab.kind === "agent" && (liveBusy || openedStatus === "working");
+  /** In a turn or waiting on an answer: nothing moves the session now. */
+  const agentOccupied = agentAtWork || openedStatus === "question";
   // Once the turn is over the button works again; the note goes with it.
   useEffect(() => { if (clearRefused && !liveBusy) setClearRefused(false); }, [clearRefused, liveBusy]);
   const [readAloud, setReadAloud] = useState(() => readFlag("focusReadAloud"));
@@ -1619,6 +1629,14 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     tab, project, cloudTab, liveScreen, uploads, outbox, transcript, pending, clearedAt, undoing, setUndoing,
     sessionFocus,
   });
+  // An input box and no busy row, for a moment: the turn (or question) the tab
+  // was opened in is over, and from here on the screen alone says what runs.
+  const atRest = tab.kind === "agent" && connected && cliReady && !liveBusy;
+  useEffect(() => {
+    if (!atRest || (openedStatus !== "working" && openedStatus !== "question")) return;
+    const timer = window.setTimeout(() => setOutlivedRow(tab), OPENED_STATUS_SETTLE);
+    return () => window.clearTimeout(timer);
+  }, [atRest, openedStatus, tab]);
   const chatLinks = useMemo(
     () => sessionFocus && tab.kind === "agent" ? chatLinksOf(transcriptTurns(sessionEntries)) : [],
     [sessionFocus, tab.kind, sessionEntries],
@@ -1909,14 +1927,14 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   /** Shift+Tab — the mode cycle Claude Code, Codex and Qwen Code all bind,
    * encoded the way this family's TUI reads it (`shiftTabKey`). The chip label
    * follows the status line the TUI redraws, so the feedback is real. */
-  /** The chip's lamp comes from the row this screen was opened with, and that
-   * row is frozen for the whole session (it even survives a restart, via
-   * `lastPlace`). A `done` on it is by definition already read — the tab is on
+  /** The chip's lamp comes from the row this screen was opened with, until the
+   * live screen has outlived it (`outlivedRow`); the row itself is frozen for
+   * the whole session (it even survives a restart, via `lastPlace`). A `done` on it is by definition already read — the tab is on
    * screen — so it is not shown here, the same way the desktop's tab bar hides
    * the viewed tab's own glow. An `interrupted` is left off too, as the desktop
    * strip leaves it off the viewed tab. The desktop retires the flag for real when the
    * attach reports the tab seen. */
-  const lamp = tab.agent_status === "done" || tab.agent_status === "interrupted" ? "idle" : tab.agent_status ?? "idle";
+  const lamp = openedStatus === "done" || openedStatus === "interrupted" ? "idle" : openedStatus ?? "idle";
   const shiftTab = shiftTabKey(agentLabel);
   const cycleMode = () => press(shiftTab);
   /** The modes this session has, decided by the mode it is showing with the
@@ -2999,7 +3017,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
         ? <TabbyHead tab={tab} scope={projectOfTab} openTab={openTab} model={{
           label: assistantModels?.models.find((model) => model.id === assistantModels.current)?.label ?? modelChip,
           open: openAssistantSheet,
-          disabled: !connected || tab.agent_status === "working" || tab.agent_status === "question",
+          disabled: !connected || agentOccupied,
           expanded: assistantSheet,
         }} />
         : <div className="terminal-title"><h1>{tab.label}</h1><small>{tablet && projectName ? [projectName, ...worktreeCaption].join(" · ") : [t(tab.kind === "agent" ? "mobile.focus.agentSession" : "mobile.focus.shellSession"), ...worktreeCaption].join(" · ")}</small></div>}
@@ -3419,11 +3437,11 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
         {/* As on the desktop Reader: the branch moves the agent to another
             worktree of the project, where the move applies. */}
         {tab.worktree_movable
-          ? <button className="fact-action" disabled={!connected || tab.agent_status === "working" || tab.agent_status === "question"} onClick={openWorktreeSheet} aria-haspopup="dialog" aria-expanded={worktreeSheet} title={t("terminal.reader.worktreeSwitchHint")}><span className="fact-action-label">⎇ {shownBranch ?? t("terminal.reader.worktreeButton")}</span></button>
+          ? <button className="fact-action" disabled={!connected || agentOccupied} onClick={openWorktreeSheet} aria-haspopup="dialog" aria-expanded={worktreeSheet} title={t("terminal.reader.worktreeSwitchHint")}><span className="fact-action-label">⎇ {shownBranch ?? t("terminal.reader.worktreeButton")}</span></button>
           : status?.branch && <span className="fact-branch"><BranchIcon size="1em" /> {status.branch}</span>}
         {tab.worktree_movable && isUntested("mobile.facts.worktreeSwitch") && <em className="composer-untested">{t("mobile.focus.untested")}</em>}
         {/* As the desktop tab's ⌂/☁ badge: where a remote project's agent runs. */}
-        {tab.location_movable && <button className="fact-action" disabled={!connected || tab.agent_status === "working" || tab.agent_status === "question"} onClick={openLocationSheet} aria-haspopup="dialog" aria-expanded={locationSheet} title={t("mobile.location.hint")}><span className="fact-action-label">{tab.on_host && tab.host_label ? t("mobile.location.remoteNamed", { name: tab.host_label }) : t(tab.on_host ? "mobile.location.remote" : "mobile.location.here")}</span></button>}
+        {tab.location_movable && <button className="fact-action" disabled={!connected || agentOccupied} onClick={openLocationSheet} aria-haspopup="dialog" aria-expanded={locationSheet} title={t("mobile.location.hint")}><span className="fact-action-label">{tab.on_host && tab.host_label ? t("mobile.location.remoteNamed", { name: tab.host_label }) : t(tab.on_host ? "mobile.location.remote" : "mobile.location.here")}</span></button>}
         {tab.location_movable && isUntested("mobile.facts.locationSwitch") && <em className="composer-untested">{t("mobile.focus.untested")}</em>}
         {contextLeft && <span className={`fact-context${contextMeter != null && contextMeter <= CONTEXT_LOW_PERCENT ? " high" : ""}`}>
           {t("terminal.reader.contextLeft", { percent: contextLeft })}
@@ -3694,7 +3712,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       agentLabel={agentLabel}
       query={resumeAsk.query}
       line={resumeAsk.line}
-      busy={agentAtWork || tab.agent_status === "question"}
+      busy={agentOccupied}
       onResumed={chatResumed}
       onSendToCli={(line) => sendAgentText(line)}
       onClose={closeResumeSheet}

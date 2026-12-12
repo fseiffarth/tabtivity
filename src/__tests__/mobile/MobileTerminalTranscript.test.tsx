@@ -925,6 +925,29 @@ describe(`${BRAND.display} Mobile Focus reads the stored session`, () => {
     expect(screen.getByText("add a clear button")).toBeTruthy();
   });
 
+  it("starts over after a clear on a Codex opened mid-turn and stopped since", async () => {
+    // The row stays the one the tab was opened with: still "working".
+    const codex = { ...TAB, id: "tab-codex", label: "Codex", agent_label: "Codex", agent_status: "working" } as typeof TAB;
+    localStorage.setItem(storageKey("mobile.view.codex"), "focus");
+    vi.stubGlobal("fetch", sidecarFetch(() => STORED));
+    render(<Terminal tab={codex} back={() => {}} />);
+    await settle();
+    vi.useFakeTimers();
+    const paint = async (text: string) => {
+      const bytes = new TextEncoder().encode(text);
+      const payload = new ArrayBuffer(bytes.byteLength);
+      new Uint8Array(payload).set(bytes);
+      act(() => { FakeWebSocket.instances[0].onmessage?.({ data: payload } as MessageEvent); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    };
+    await paint("■ Conversation interrupted\r\n\r\n› Ask Codex to do anything\r\n\r\n  gpt-5.2-codex medium · ~/work");
+    fireEvent.click(screen.getByRole("button", { name: "Start a new conversation" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+    expect(screen.queryByText(/the new conversation starts when this turn ends/)).toBeNull();
+    expect(screen.queryByText("add a clear button")).toBeNull();
+    expect(screen.getByRole("button", { name: "Bring back the conversation you just cleared" })).toBeTruthy();
+  });
+
   it("offers Undo after a Claude clear: the desktop resumes the cleared chat and the Reader shows it again", async () => {
     localStorage.setItem(storageKey("mobile.view.claude"), "focus");
     const undoCalls: string[] = [];
