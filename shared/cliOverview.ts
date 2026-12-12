@@ -26,7 +26,7 @@ export interface CliLimits {
   readAt: number;
 }
 
-/** Claude's `/usage` panel as printed, or the fixed code why there is none. */
+/** Claude's `/usage` panel as printed (or Antigravity's quota lines, built from `agy usage --json`), or the fixed code why there is none. */
 export interface CliUsagePanel { raw?: string; code?: string; cached: boolean }
 
 export interface CliOverviewRow {

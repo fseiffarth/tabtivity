@@ -15,6 +15,7 @@ import {
   openSessionReset,
   resetChainStep,
   usageNotCapable,
+  warmupEndsChaining,
 } from "../../lib/agents/agentCronReset";
 import { SESSION_WINDOW_MS } from "../../lib/agents/agentUsageResets";
 import { parseUsageReport } from "../../../shared/usageReport";
@@ -151,5 +152,14 @@ describe("usageNotCapable", () => {
     expect(usageNotCapable("no_usage_readout")).toBe(true);
     expect(usageNotCapable("cli_timeout")).toBe(false);
     expect(usageNotCapable(undefined)).toBe(false);
+  });
+});
+
+describe("warmupEndsChaining", () => {
+  it("stops chaining a CLI that reads its quota but has no warm-up recipe", () => {
+    expect(warmupEndsChaining("unsupported")).toBe(true);
+    expect(warmupEndsChaining("started")).toBe(false);
+    expect(warmupEndsChaining("failed")).toBe(false);
+    expect(warmupEndsChaining("not_installed")).toBe(false);
   });
 });

@@ -9,7 +9,7 @@ import {
   scheduledAgentCmds,
 } from "../../lib/agents/agentCron";
 import { runAgentCronWarmup } from "../../lib/agents/agentCronRun";
-import { resetChainStep, usageNotCapable, type ResetChainMemory } from "../../lib/agents/agentCronReset";
+import { resetChainStep, usageNotCapable, warmupEndsChaining, type ResetChainMemory } from "../../lib/agents/agentCronReset";
 import { readAgentUsage } from "../../lib/agents/agentUsage";
 import { parseUsageReport } from "../../../shared/usageReport";
 import { resetChainedCmds, useAgentCronResetStore } from "../../stores/agentCronReset";
@@ -128,7 +128,8 @@ function resetMemoryOf(cmd: string): ResetChainMemory {
  * usage panel when its window should have ended and sends once that panel
  * shows no window open (`resetChainStep`). It breaks rule 2 on purpose: an
  * idle window found at launch is opened then, outside the quiet hours. Agents
- * whose CLI cannot name a reset stay on the times loop.
+ * whose CLI cannot name a reset stay on the times loop, and so does one that
+ * names it but has no warm-up recipe (`runAgentCronWarmup` answers "unsupported").
  */
 export function AgentCronHost() {
   const cron = useSettingsStore((s) => s.settings?.agent_cron);
@@ -235,7 +236,12 @@ export function AgentCronHost() {
           useAgentCronResetStore
             .getState()
             .patch(cmd, { capable: true, nextCheckAt: step.nextCheckAt, resetAt: step.resetAt });
-          if (step.send) await runAgentCronWarmup(cmd);
+          if (step.send && warmupEndsChaining(await runAgentCronWarmup(cmd))) {
+            // A CLI that can say how much quota is left but has no one-shot
+            // mode to open a window with (Antigravity) cannot be chained.
+            nextCheck.set(cmd, Number.POSITIVE_INFINITY);
+            useAgentCronResetStore.getState().patch(cmd, { capable: false, nextCheckAt: undefined, resetAt: null });
+          }
         }
       } finally {
         inFlight.current = false;

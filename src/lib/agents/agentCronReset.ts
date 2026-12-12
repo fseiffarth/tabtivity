@@ -1,5 +1,6 @@
 import { resolveResetAt, type UsageReport } from "../../../shared/usageReport";
 import { usageWindowKind, SESSION_WINDOW_MS } from "./agentUsageResets";
+import type { AgentCronOutcome } from "./agentCronRun";
 
 /**
  * Reset mode of the scheduled warm-up (Manage CLIs → Scheduled warm-up, "As
@@ -126,4 +127,12 @@ const NOT_CAPABLE = new Set(["unknown_agent", "no_usage_readout", "cli_not_insta
 
 export function usageNotCapable(code: string | undefined): boolean {
   return code !== undefined && NOT_CAPABLE.has(code);
+}
+
+/** A send the backend refused for lack of a one-shot mode ends the agent's
+ *  chaining: a CLI can read its quota (`agent_usage`) without having a warm-up
+ *  recipe to open the next window with (Antigravity), and asking again every
+ *  check would read the panel for nothing. */
+export function warmupEndsChaining(outcome: AgentCronOutcome): boolean {
+  return outcome === "unsupported";
 }

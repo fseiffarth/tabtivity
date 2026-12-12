@@ -878,6 +878,13 @@ pub(crate) fn codex_takes_no_daemon() -> bool {
     host_agent_version_says("codex", &PROBING, crate::services::agent_versions::codex_takes_no_daemon)
 }
 
+/// Whether the host's `agy` has the quota JSON `agy usage --json` is read for
+/// (1.5.29 and later), read the same way as [`claude_takes_name_flag`].
+pub(crate) fn antigravity_reads_usage_json() -> bool {
+    use std::sync::atomic::AtomicBool;
+    static PROBING: AtomicBool = AtomicBool::new(false);
+    host_agent_version_says("antigravity", &PROBING, crate::services::agent_versions::antigravity_usage_json)
+}
 
 /// Answer `check` from the version store's entry for `agent`, refreshing a
 /// missing or day-old entry in the background (one probe per agent at a time).

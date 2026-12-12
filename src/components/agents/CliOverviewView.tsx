@@ -128,6 +128,7 @@ export function CliOverviewBody({ active }: { active: boolean }) {
                   <span className="cli-overview-head">
                     <span className="sp-row-name">{row.label}</span>
                     {row.plan && <span className="cli-overview-plan">{planLabel(row.plan)}</span>}
+                    {row.id === "antigravity" && meters.length > 0 && <UntestedTag id="clis.antigravityQuota" />}
                   </span>
                   {facts.length > 0 && <span className="sp-row-sub">{facts.join(" · ")}</span>}
                 </span>

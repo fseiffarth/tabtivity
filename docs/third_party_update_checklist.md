@@ -3998,8 +3998,12 @@ line and need account quota data, so they could not be drawn offline: unverified
 Changelog items near what Tabtivity reads, not exercised: the auto-generated
 conversation title applies at once (`conversation_title` in a custom
 `statusLine` and OSC 7501; Tabtivity sets neither), `agy usage` and the
-`statusLine` JSON omit `remaining_amount` when a bucket has no count (Tabtivity
-reads neither), `NON_RETRYABLE_QUOTA_EXCEEDED` answers fail at once instead of
+`statusLine` JSON omit `remaining_amount` when a bucket has no count (`agy usage
+--json` is now read: `agent_usage::antigravity_panel` for 1.5.29 and later,
+signed-in output never seen, so by field name and unverified; signed out it is
+exit 1 and `Error: Please sign in to view account usage.`, re-checked on 1.5.29
+with `scripts/verify-cli/antigravity/quota.py`, which also lists the bucket-shaped
+objects of a signed-in answer; the `statusLine` JSON stays read by nothing yet), `NON_RETRYABLE_QUOTA_EXCEEDED` answers fail at once instead of
 being retried (a Google-API code the stub's Gemini path never sends), queued
 prompts no longer stick after a cancel with subagents running, `/resume`,
 `/rewind`, `--continue` show a `Loading conversation` line, a resumed

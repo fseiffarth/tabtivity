@@ -128,7 +128,9 @@ under the cards lists the project's archive.
   reset), **Git** (branches, commits, Git sync; sections fold and the history
   loads 20 commits at a time), **Apps** (tracked external windows),
   **Agents** (see `scheduled-prompts`), **CLIs** (each signed-in agent CLI with
-  its plan, usage windows and open tabs), **Archive**, **Remarks** and **To-do**
+  its plan, usage windows and open tabs; Claude and Antigravity read their
+  quota with the CLI's own usage command, Antigravity from its 1.5.29 on),
+  **Archive**, **Remarks** and **To-do**
   (when those features are on) and **Tabby** (when it is on). A remote project
   adds **Diverged** (the ± sync view), **Sessions** and, with SLURM, **Jobs**.
   Ctrl+click a path link in a terminal to show the file in the Files tree; the

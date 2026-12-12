@@ -670,6 +670,19 @@ pub fn codex_takes_no_daemon(seen: Option<&Seen>) -> bool {
         .is_some_and(|v| version_cmp(v, CODEX_NO_DAEMON_SINCE) != std::cmp::Ordering::Less)
 }
 
+/// First Antigravity release whose `agy usage --json` leaves out a bucket's
+/// `remaining_amount`/`remaining_fraction` when unknown instead of reporting 0
+/// (1.5.29 changelog). The subcommand itself is older (1.5.22); an older CLI
+/// would draw an unknown figure as an empty quota, so it is not read.
+pub const ANTIGRAVITY_USAGE_JSON_SINCE: &str = "1.5.29";
+
+/// Whether the Antigravity a probe last read has the quota JSON worth reading:
+/// only a known version says yes, as for [`claude_takes_name_flag`].
+pub fn antigravity_usage_json(seen: Option<&Seen>) -> bool {
+    seen.and_then(|seen| seen.version.as_deref())
+        .is_some_and(|v| version_cmp(v, ANTIGRAVITY_USAGE_JSON_SINCE) != std::cmp::Ordering::Less)
+}
+
 /// Whether `args` start Codex's interactive TUI — nothing, an option, or its
 /// `resume`/`fork` subcommands — rather than a subcommand of its own (`login`,
 /// `exec`, `mcp`, …) that has no background server to opt out of.
@@ -693,6 +706,20 @@ mod tests {
         assert!(!codex_takes_no_daemon(Some(&seen(Some("0.155.1")))));
         assert!(!codex_takes_no_daemon(Some(&seen(None))));
         assert!(!codex_takes_no_daemon(None));
+    }
+
+    #[test]
+    fn antigravity_usage_json_from_1_5_29_on() {
+        let seen = |v: Option<&str>| Seen {
+            version: v.map(str::to_string),
+            ..Seen::default()
+        };
+        assert!(antigravity_usage_json(Some(&seen(Some("1.5.29")))));
+        assert!(antigravity_usage_json(Some(&seen(Some("1.6.0")))));
+        assert!(!antigravity_usage_json(Some(&seen(Some("1.5.28")))));
+        assert!(!antigravity_usage_json(Some(&seen(Some("1.5.9")))));
+        assert!(!antigravity_usage_json(Some(&seen(None))));
+        assert!(!antigravity_usage_json(None));
     }
 
     #[test]

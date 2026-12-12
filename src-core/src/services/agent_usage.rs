@@ -1,4 +1,5 @@
-//! Account usage without opening a tab: Claude print mode and Codex account RPC.
+//! Account usage without opening a tab: Claude print mode, Codex account RPC and
+//! Antigravity's `agy usage --json`.
 //!
 //! `claude -p "/usage" --output-format json` prints what the `/usage` slash
 //! command draws in-session — the 5-hour window, the weekly window, the
@@ -51,6 +52,10 @@ pub const REFRESH_FLOOR: Duration = Duration::from_secs(10);
 const RECIPES: &[(&str, &[&str])] = &[
     ("claude", &["-p", "/usage", "--output-format", "json"]),
     ("codex", &["app-server", "--listen", "stdio://"]),
+    // 1.5.29 and later (`agent_versions::ANTIGRAVITY_USAGE_JSON_SINCE`): the
+    // caller refuses it below that and when no login is stored. Quota
+    // read-out only, never a conversation.
+    ("antigravity", &["usage", "--json"]),
 ];
 
 /// The one-shot usage argv for `agent_id`, or `None` when that CLI has no
@@ -248,6 +253,226 @@ pub fn forget(agent_id: &str) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Antigravity: `agy usage --json`
+// ---------------------------------------------------------------------------
+//
+// UNVERIFIED SHAPE. The signed-in output of `agy usage --json` has never been
+// observed (the probes ran signed out: exit 1, `Error: Please sign in to view
+// account usage. ...`). What is known is the binary's field names
+// (`types.StatusLineQuotaBucket`: `display_name`, `remaining_fraction`,
+// `remaining_amount`, `reset_time`; both remaining fields are *omitted* when
+// unknown, 1.5.29 changelog) and that buckets may sit under groups
+// (`backend.QuotaGroup`) next to a tier. So this does not assume a layout: it
+// walks the whole document for bucket-shaped objects (one that carries
+// `remaining_fraction`, `remaining_amount`, or only a `reset_time` and nothing
+// nested), whether they sit in an array or under a map key, and writes each as
+// one line of the panel text `shared/usageReport.ts` already reads. Nothing
+// from the document passes through except those lines: an account name or an
+// e-mail address in it never reaches a phone.
+
+/// Most buckets written; the rest are counted on one line.
+const MAX_AGY_BUCKETS: usize = 24;
+/// Most JSON nodes visited and deepest nesting walked.
+const MAX_AGY_NODES: usize = 4000;
+const MAX_AGY_DEPTH: usize = 8;
+/// The answer is a few hundred bytes; past this it is not parsed at all.
+const MAX_AGY_JSON: usize = 256 * 1024;
+/// Longest label or tier, in characters. `usageReport.ts` reads a label of up
+/// to 48 characters before the colon.
+const MAX_AGY_LABEL: usize = 48;
+
+/// What a signed-out `agy usage` is reported as, never its own words.
+pub const SIGNED_OUT_MESSAGE: &str = "Antigravity is signed out; sign in again from Manage CLIs";
+
+/// One bucket's line, or the one line said when the answer held none.
+const AGY_UNRECOGNISED: &str = "Quota: no figures could be read from Antigravity's answer";
+
+fn is_hidden_char(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+}
+
+/// A name out of the document as one short plain line: no control or
+/// bidirectional characters, no `:` (the reader splits label from figure on
+/// it), whitespace collapsed, at most `MAX_AGY_LABEL` characters.
+fn agy_label(raw: &str) -> String {
+    let plain: String = raw
+        .chars()
+        .filter_map(|c| match c {
+            ':' => Some('-'),
+            c if c.is_whitespace() => Some(' '),
+            c if is_hidden_char(c) => None,
+            c => Some(c),
+        })
+        .collect();
+    let words = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    words.chars().take(MAX_AGY_LABEL).collect::<String>().trim().to_string()
+}
+
+fn first_text<'a>(object: &'a serde_json::Map<String, serde_json::Value>, keys: &[&str]) -> Option<&'a str> {
+    keys.iter().find_map(|key| object.get(*key).and_then(serde_json::Value::as_str)).map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// A number the document may spell as a JSON number or, for an int64, a string.
+fn agy_number(value: &serde_json::Value) -> Option<f64> {
+    match value {
+        serde_json::Value::Number(n) => n.as_f64(),
+        serde_json::Value::String(s) => s.trim().parse::<f64>().ok(),
+        _ => None,
+    }
+    .filter(|v| v.is_finite())
+}
+
+fn trimmed_number(value: f64) -> String {
+    let rounded = (value * 10.0).round() / 10.0;
+    if rounded.fract() == 0.0 { format!("{rounded:.0}") } else { format!("{rounded:.1}") }
+}
+
+/// `reset_time` as the phrase `usageReport.ts` places on a clock, or `None`.
+/// RFC 3339 (the protobuf JSON form) or Unix seconds / milliseconds.
+fn agy_reset(value: &serde_json::Value) -> Option<String> {
+    let at = match value {
+        serde_json::Value::String(text) => chrono::DateTime::parse_from_rfc3339(text.trim()).ok()?.with_timezone(&chrono::Utc),
+        serde_json::Value::Number(n) => {
+            let n = n.as_i64()?;
+            chrono::DateTime::from_timestamp(if n > 100_000_000_000 { n / 1000 } else { n }, 0)?
+        }
+        _ => return None,
+    };
+    Some(format!("{} (UTC)", at.format("%b %-d, %Y, %-I:%M%P")))
+}
+
+const AGY_NAME_KEYS: [&str; 5] = ["display_name", "displayName", "name", "model", "id"];
+
+/// Whether `object` is a quota bucket: it carries a remaining figure, or a
+/// reset time and nothing nested that could itself hold buckets.
+fn is_agy_bucket(object: &serde_json::Map<String, serde_json::Value>) -> bool {
+    if object.contains_key("remaining_fraction") || object.contains_key("remaining_amount") {
+        return true;
+    }
+    object.contains_key("reset_time") && !object.iter().any(|(key, v)| key != "reset_time" && (v.is_array() || v.is_object()))
+}
+
+struct AgyWalk {
+    nodes: usize,
+    labels: Vec<String>,
+    buckets: Vec<String>,
+    skipped: usize,
+}
+
+impl AgyWalk {
+    fn add(&mut self, object: &serde_json::Map<String, serde_json::Value>, key: Option<&str>, group: Option<&str>) {
+        if self.buckets.len() >= MAX_AGY_BUCKETS {
+            self.skipped += 1;
+            return;
+        }
+        let own = first_text(object, &AGY_NAME_KEYS).or(key).map(agy_label).filter(|s| !s.is_empty());
+        let label = match (group.map(agy_label).filter(|g| !g.is_empty()), own) {
+            (Some(group), Some(own)) if group != own => agy_label(&format!("{group} / {own}")),
+            (_, Some(own)) => own,
+            (Some(group), None) => group,
+            (None, None) => "Quota".to_string(),
+        };
+        // One label per meter: the views key their rows by it.
+        let label = (1usize..)
+            .map(|n| if n == 1 { label.clone() } else { agy_label(&format!("{} ({n})", label.chars().take(MAX_AGY_LABEL - 5).collect::<String>())) })
+            .find(|candidate| !self.labels.contains(candidate))
+            .unwrap_or(label);
+        self.labels.push(label.clone());
+        let fraction = object.get("remaining_fraction").and_then(agy_number).filter(|f| (0.0..=1.0).contains(f));
+        let amount = object.get("remaining_amount").and_then(agy_number).filter(|a| *a >= 0.0);
+        let reset = object.get("reset_time").and_then(agy_reset).map(|at| format!(" · resets {at}")).unwrap_or_default();
+        // A missing figure is a note, never 0 % or 100 %.
+        let figure = match (fraction, amount) {
+            (Some(f), _) => format!("{}% used", trimmed_number((1.0 - f) * 100.0)),
+            (None, Some(a)) => format!("{} remaining", trimmed_number(a)),
+            (None, None) => "no figure".to_string(),
+        };
+        self.buckets.push(format!("{label}: {figure}{reset}"));
+    }
+
+    fn visit(&mut self, value: &serde_json::Value, depth: usize, key: Option<&str>, group: Option<&str>) {
+        self.nodes += 1;
+        if self.nodes > MAX_AGY_NODES || depth > MAX_AGY_DEPTH {
+            return;
+        }
+        match value {
+            serde_json::Value::Object(object) if is_agy_bucket(object) => self.add(object, key, group),
+            serde_json::Value::Object(object) => {
+                // The root's own name is the account's, not a group's.
+                let named = first_text(object, &["display_name", "displayName", "name"]).filter(|_| depth > 0);
+                let group = named.or(group);
+                for (child_key, child) in object {
+                    self.visit(child, depth + 1, Some(child_key), group);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    self.visit(item, depth + 1, None, group);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The account tier the document names near its root, if any.
+fn agy_tier(root: &serde_json::Value) -> Option<String> {
+    const KEYS: [&str; 6] = ["tier", "current_tier", "account_tier", "user_tier", "plan", "plan_name"];
+    let object = root.as_object()?;
+    let nested = ["account", "user"].iter().find_map(|key| object.get(*key).and_then(serde_json::Value::as_object));
+    [Some(object), nested].into_iter().flatten().find_map(|object| {
+        KEYS.iter().find_map(|key| match object.get(*key)? {
+            serde_json::Value::String(text) => Some(text.as_str()),
+            serde_json::Value::Object(tier) => first_text(tier, &["display_name", "displayName", "name"]),
+            _ => None,
+        })
+    })
+    .map(agy_label)
+    .filter(|label| !label.is_empty())
+}
+
+/// The panel text for `agy usage --json`'s stdout. Never fails on a shape it
+/// does not know: an answer with no recognisable bucket becomes one fixed
+/// line, which the reader files under `unparsed`.
+pub fn antigravity_panel(stdout: &str) -> String {
+    let Some(root) = (stdout.len() <= MAX_AGY_JSON)
+        .then(|| serde_json::from_str::<serde_json::Value>(stdout.trim()).ok())
+        .flatten()
+    else {
+        return AGY_UNRECOGNISED.to_string();
+    };
+    let mut walk = AgyWalk { nodes: 0, labels: Vec::new(), buckets: Vec::new(), skipped: 0 };
+    walk.visit(&root, 0, None, None);
+    if walk.buckets.is_empty() {
+        return AGY_UNRECOGNISED.to_string();
+    }
+    let mut lines = Vec::new();
+    if let Some(tier) = agy_tier(&root) {
+        lines.push(format!("Plan: {tier}"));
+    }
+    lines.extend(walk.buckets);
+    if walk.skipped > 0 {
+        lines.push(format!("More buckets: {} not shown", walk.skipped));
+    }
+    lines.join("\n")
+}
+
+/// One finished `agy usage --json` run: the panel, or why there is none as a
+/// fixed code and the message to show. A signed-out CLI is `signed_out` with
+/// [`SIGNED_OUT_MESSAGE`], never its own text.
+pub fn antigravity_outcome(stdout: &str, stderr: &str, code: Option<i32>) -> Result<String, (&'static str, String)> {
+    if code == Some(0) {
+        return Ok(antigravity_panel(stdout));
+    }
+    let said = format!("{stderr}\n{stdout}").to_lowercase();
+    if said.contains("sign in") || said.contains("not signed in") || said.contains("log in") || said.contains("login") {
+        return Err(("signed_out", SIGNED_OUT_MESSAGE.to_string()));
+    }
+    Err(("cli_error", report_text("", stderr, code).unwrap_err()))
+}
+
 /// Read a bounded JSON-RPC reply, ignoring notifications but refusing errors.
 async fn codex_reply<R: tokio::io::AsyncBufRead + Unpin>(reader: &mut R, id: u64) -> Result<serde_json::Value, String> {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt};
@@ -399,6 +624,97 @@ mod tests {
 
 
     #[test]
+    fn antigravity_buckets_read_flat_grouped_and_keyed() {
+        let flat = r#"{"tier":"Pro","buckets":[
+            {"display_name":"Gemini 3.1 Pro","remaining_fraction":0.25,"reset_time":"2026-12-12T18:30:00Z"},
+            {"display_name":"Claude: Sonnet","remaining_amount":"42"}]}"#;
+        assert_eq!(
+            antigravity_panel(flat),
+            "Plan: Pro\nGemini 3.1 Pro: 75% used · resets Dec 12, 2026, 6:30pm (UTC)\nClaude- Sonnet: 42 remaining"
+        );
+        let grouped = r#"{"groups":[{"display_name":"Gemini","buckets":[
+            {"display_name":"Flash","remaining_fraction":0.999},{"display_name":"Gemini","remaining_fraction":0}]}]}"#;
+        assert_eq!(antigravity_panel(grouped), "Gemini / Flash: 0.1% used\nGemini: 100% used");
+        // A map keyed by the bucket's name, as the status-line payload keeps its quota.
+        let keyed = r#"{"quota":{"flash":{"remaining_fraction":0.5,"reset_time":1795003200}}}"#;
+        assert_eq!(antigravity_panel(keyed), "flash: 50% used · resets Nov 18, 2026, 12:00pm (UTC)");
+    }
+
+    #[test]
+    fn an_antigravity_bucket_without_a_figure_is_never_zero_or_full() {
+        let missing = r#"{"buckets":[{"display_name":"Pro","reset_time":"2026-12-12T18:30:00Z"},
+            {"display_name":"Odd","remaining_fraction":7},{"display_name":"Neg","remaining_amount":-3}]}"#;
+        let panel = antigravity_panel(missing);
+        assert_eq!(
+            panel,
+            "Pro: no figure · resets Dec 12, 2026, 6:30pm (UTC)\nOdd: no figure\nNeg: no figure"
+        );
+        assert!(!panel.contains("0%") && !panel.contains("100%"));
+    }
+
+    #[test]
+    fn an_unrecognised_antigravity_answer_says_so_and_leaks_nothing() {
+        for body in ["", "not json", "[]", r#"{"account":{"email":"someone@example.org"},"buckets":[]}"#, "{\"a\":{\"b\":1}}"] {
+            let panel = antigravity_panel(body);
+            assert_eq!(panel, AGY_UNRECOGNISED);
+            assert!(!panel.contains("example.org"));
+        }
+        let account = r#"{"account":{"email":"someone@example.org"},"buckets":[{"remaining_fraction":0.5}]}"#;
+        assert_eq!(antigravity_panel(account), "Quota: 50% used");
+    }
+
+    #[test]
+    fn antigravity_labels_are_one_plain_bounded_line() {
+        let hostile = serde_json::json!({"buckets": [{
+            "display_name": format!("a\u{202e}b\nc\u{0}d: {}", "x".repeat(200)),
+            "remaining_fraction": 0.5
+        }]});
+        let panel = antigravity_panel(&hostile.to_string());
+        assert_eq!(panel.lines().count(), 1);
+        let label = panel.split(": ").next().unwrap();
+        assert!(label.chars().count() <= MAX_AGY_LABEL);
+        assert!(!panel.contains('\u{202e}') && !panel.contains('\u{0}'));
+        assert!(panel.starts_with("ab cd- xxx"));
+    }
+
+    #[test]
+    fn antigravity_buckets_of_one_name_get_distinct_labels() {
+        let twin = r#"{"buckets":[{"display_name":"Pro","remaining_fraction":0.5},{"display_name":"Pro","remaining_fraction":0.2}]}"#;
+        assert_eq!(antigravity_panel(twin), "Pro: 50% used\nPro (2): 80% used");
+    }
+
+    #[test]
+    fn an_antigravity_answer_is_bounded() {
+        let many: Vec<_> = (0..40).map(|i| serde_json::json!({"display_name": format!("m{i}"), "remaining_fraction": 0.5})).collect();
+        let panel = antigravity_panel(&serde_json::json!({ "buckets": many }).to_string());
+        assert_eq!(panel.lines().count(), MAX_AGY_BUCKETS + 1);
+        assert!(panel.ends_with("More buckets: 16 not shown"));
+        let flood = format!("{{\"x\":\"{}\"}}", "y".repeat(MAX_AGY_JSON));
+        assert_eq!(antigravity_panel(&flood), AGY_UNRECOGNISED);
+        let deep = format!("{}{{\"remaining_fraction\":0.5}}{}", "{\"a\":".repeat(30), "}".repeat(30));
+        assert_eq!(antigravity_panel(&deep), AGY_UNRECOGNISED);
+    }
+
+    #[test]
+    fn antigravity_signed_out_is_a_fixed_code_never_its_own_words() {
+        let stderr = "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.\n";
+        let (code, message) = antigravity_outcome("", stderr, Some(1)).unwrap_err();
+        assert_eq!(code, "signed_out");
+        assert_eq!(message, SIGNED_OUT_MESSAGE);
+        let (code, message) = antigravity_outcome("", "dial tcp /home/u/.gemini: refused", Some(2)).unwrap_err();
+        assert_eq!(code, "cli_error");
+        assert!(message.contains("refused"));
+        assert_eq!(antigravity_outcome("{\"buckets\":[{\"remaining_fraction\":1}]}", "", Some(0)).unwrap(), "Quota: 0% used");
+    }
+
+    #[test]
+    fn the_antigravity_panel_reads_as_meters_in_the_shared_reader_format() {
+        // The reader's own grammar (`shared/usageReport.ts`): `<label>: N% used · resets <phrase>`.
+        let panel = antigravity_panel(r#"{"buckets":[{"display_name":"Pro","remaining_fraction":0.4,"reset_time":"2026-12-12T18:30:00Z"}]}"#);
+        assert!(panel.contains("Pro: 60% used · resets Dec 12, 2026, 6:30pm (UTC)"));
+    }
+
+    #[test]
     fn usage_recipes_do_not_start_a_model_turn() {
         assert_eq!(
             usage_argv("claude").unwrap(),
@@ -407,6 +723,9 @@ mod tests {
         assert!(is_supported("claude"));
         assert_eq!(usage_argv("codex").unwrap(), vec!["app-server", "--listen", "stdio://"]);
         assert!(is_supported("codex"));
+        // Antigravity: the quota read-out, no prompt and no `-p`.
+        assert_eq!(usage_argv("antigravity").unwrap(), vec!["usage", "--json"]);
+        assert!(is_supported("antigravity"));
         assert!(!is_supported("gemini"));
     }
 

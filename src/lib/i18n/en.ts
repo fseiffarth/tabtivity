@@ -921,6 +921,7 @@ export const enSource = {
   "mobile.failure.folderNotFound": "That folder is no longer available.",
   "mobile.failure.messageNotFound": "The message moved; refresh the folder.",
   "mobile.failure.noUsageReadout": "This agent has no usage readout {app} can ask for without opening a tab.",
+  "mobile.failure.signedOut": "This agent is signed out, so there is no quota to read. Sign in again from Manage CLIs.",
   "mobile.failure.cliNotInstalled": "This agent's CLI is not installed on the desktop.",
   "mobile.failure.cliFailed": "The agent's CLI could not be run on the desktop.",
   "mobile.failure.cliTimeout": "The agent's CLI did not answer in time. Try again.",

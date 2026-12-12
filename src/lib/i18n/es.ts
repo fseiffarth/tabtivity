@@ -927,6 +927,7 @@ export const dict: Dict = {
   "mobile.failure.folderNotFound": "Esa carpeta ya no está disponible.",
   "mobile.failure.messageNotFound": "El mensaje se movió; actualiza la carpeta.",
   "mobile.failure.noUsageReadout": "Este agente no tiene un indicador de uso que {app} pueda consultar sin abrir una pestaña.",
+  "mobile.failure.signedOut": "Este agente no tiene la sesión iniciada, así que no hay cuota que leer. Inicia sesión de nuevo desde Gestionar CLI.",
   "mobile.failure.cliNotInstalled": "La CLI de este agente no está instalada en el ordenador.",
   "mobile.failure.cliFailed": "No se pudo ejecutar la CLI del agente en el ordenador.",
   "mobile.failure.cliTimeout": "La CLI del agente no respondió a tiempo. Inténtalo de nuevo.",
