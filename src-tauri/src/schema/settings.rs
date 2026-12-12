@@ -185,7 +185,7 @@ pub struct CustomEndpoint {
 pub struct LocalRuntimeSetting {
     /// `rt-<random>`; never a reserved scope id, never `ollama`.
     pub id: String,
-    /// `llama_server`, `lmstudio`, `lemonade` or `openai_compat`.
+    /// `llama_server`, `lmstudio`, `lemonade`, `omlx` or `openai_compat`.
     pub kind: String,
     /// `http://host:port[/prefix]`: plain HTTP, loopback unless
     /// `ollama_allow_remote_host` is on.

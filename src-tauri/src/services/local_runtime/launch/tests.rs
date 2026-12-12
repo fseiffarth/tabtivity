@@ -480,6 +480,42 @@ fn a_runtime_tab_gets_the_key_of_the_runtime_this_run_started() {
     assert!(!o.env.contains_key(RUNTIME_TOKEN_CARRIER));
 }
 
+/// The key the user saved for an oMLX on this computer rides the same way.
+#[test]
+fn a_tab_on_an_omlx_gets_the_saved_key_and_no_file_or_argv_holds_it() {
+    use super::super::runtime_key;
+    use crate::services::api_proxy::{RUNTIME_TOKEN_CARRIER, RUNTIME_TOKEN_ENV};
+    const KID: &str = "rt-omlx5678";
+    let key = "sk-omlx-SECRET-42";
+    let rec = record(KID, "omlx", "http://127.0.0.1:8000");
+    let share = tempfile::tempdir().unwrap();
+    let lookup = |_: &str| Ok(rec.clone());
+    let spawn = |cmd: &str, args: &[&str]| {
+        let mut o = opts(cmd, args);
+        o.local_runtime = Some(KID.into());
+        let s = prepare_spawn_with(&mut o, false, &lookup, false, share.path(), &|_, _| None).unwrap().unwrap();
+        (o, s)
+    };
+    let model_arg = format!("{KID}/{MODEL}");
+    let (o, _) = spawn("opencode", &["--model", &model_arg]);
+    assert!(!o.env.values().any(|v| v.contains(key)), "none saved");
+
+    runtime_key::set_for(&rec, key).unwrap();
+    for (cmd, args, carrier) in [
+        ("claude", vec!["--model", MODEL], crate::services::agent_api_keys::ANTHROPIC_CARRIER),
+        ("opencode", vec!["--model", model_arg.as_str()], RUNTIME_TOKEN_CARRIER),
+    ] {
+        let (o, s) = spawn(cmd, &args);
+        let holders: Vec<&str> = o.env.iter().filter(|(_, v)| v.contains(key)).map(|(k, _)| k.as_str()).collect();
+        assert_eq!(holders, [secret_var(carrier)], "{cmd}");
+        assert!(o.args.iter().all(|a| !a.contains(key)), "{cmd}: never on the argv");
+        if let Some(config) = s.opencode_config {
+            assert!(config.contains(&format!("{{env:{RUNTIME_TOKEN_ENV}}}")) && !config.contains(key));
+        }
+    }
+    runtime_key::clear(KID).unwrap();
+}
+
 #[test]
 fn a_spawn_without_a_runtime_is_untouched() {
     let share = tempfile::tempdir().unwrap();

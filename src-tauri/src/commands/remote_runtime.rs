@@ -223,6 +223,23 @@ fn host_record(id: &str) -> Result<RuntimeRecord, String> {
     Ok(record)
 }
 
+/// The saved runtime `id`, which must take a saved key: on a connected machine,
+/// or an oMLX on this computer (`RuntimeRecord::saves_key`).
+fn keyed_record(id: &str) -> Result<RuntimeRecord, String> {
+    if !rt::id_ok(id) {
+        return Err(rt::UNKNOWN_RUNTIME.to_string());
+    }
+    takes_key(rt::runtime_for(id)?)
+}
+
+/// `record` when a key can be saved for it, else the refusal.
+fn takes_key(record: RuntimeRecord) -> Result<RuntimeRecord, String> {
+    if record.host.is_none() && !record.saves_key() {
+        return Err(tunnel::NOT_HOST_BOUND.to_string());
+    }
+    Ok(record)
+}
+
 /// List `record`'s models over its tunnel (and, with `routes`, which agent
 /// APIs it serves), remembering the outcome and the listing. Blocking.
 fn list_blocking(record: &RuntimeRecord, routes: bool) -> Result<(), String> {
@@ -412,16 +429,23 @@ pub async fn close_runtime_tunnel(id: String) -> Result<bool, String> {
     app_core::rt::try_blocking("remote-runtime-close", move || Ok(tunnel::close(&id))).await
 }
 
-/// Save the API key of the runtime `id` in the OS keychain (never returned,
-/// logged or put in an error), then list again over its tunnel if it is up.
-/// Opens nothing.
+/// Save the API key of the runtime `id` (one on a connected machine, or an
+/// oMLX on this computer) in the OS keychain (never returned, logged or put in
+/// an error), then list again: over its tunnel if it is up, or the oMLX
+/// itself. Opens no tunnel.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn set_runtime_key(id: String, key: String) -> Result<RemoteRuntimeAnswer, String> {
     refuse_on_server()?;
     app_core::rt::try_blocking("remote-runtime-key", move || {
-        let record = host_record(&id)?;
+        let record = keyed_record(&id)?;
         runtime_key::set_for(&record, &key)?;
-        let problem = if tunnel::host_target(&record.id).is_some() { list_blocking(&record, false).err() } else { None };
+        let problem = if record.host.is_none() {
+            record.runtime().list_models().err()
+        } else if tunnel::host_target(&record.id).is_some() {
+            list_blocking(&record, false).err()
+        } else {
+            None
+        };
         answer_for(&record.id, problem)
     })
     .await

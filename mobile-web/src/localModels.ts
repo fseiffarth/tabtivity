@@ -109,7 +109,7 @@ export function summary(list: LocalModelList): Summary {
   }
 }
 
-const RUNTIME_KINDS: readonly string[] = ["llama_server", "lmstudio", "lemonade", "openai_compat"];
+const RUNTIME_KINDS: readonly string[] = ["llama_server", "lmstudio", "lemonade", "omlx", "openai_compat"];
 
 /** The i18n key of a runtime kind's name (a kind this build does not know reads "Unsupported runtime"). */
 export function runtimeKindKey(kind: string): TranslationKey {

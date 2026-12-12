@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { LocalRuntimeInfo } from "../../types";
 import { useT } from "../../lib/i18n";
-import { errorKey, kindLabelKey, knownOf, runtimeErrorCode, runtimeErrorDetail, whyKey } from "../../lib/agents/localRuntimes";
+import { DOWNLOAD_KINDS, clearRuntimeKey, errorKey, kindLabelKey, knownOf, runtimeErrorCode, runtimeErrorDetail, whyKey } from "../../lib/agents/localRuntimes";
 import { useLocalRuntimesStore } from "../../stores/localRuntimes";
 import { UntestedTag } from "../common/UntestedTag";
 import { useRuntimeLoadControls } from "./RuntimeLoadControls";
@@ -9,6 +9,7 @@ import { RuntimeDownloadRow, RuntimeProcessRows, useRuntimeDelete, useRuntimePro
 import { useRuntimeOpenWith } from "./RuntimeOpenWith";
 import { SpeedTestButton, useModelSpeedsOnShow } from "./ModelSpeed";
 import { useDialogs } from "../common/PromptDialogs";
+import { RuntimeKeyField } from "./RuntimeHostControls";
 import { RuntimeHostStatus } from "./RuntimeHostStatus";
 import {
   NotVerifiedLocal,
@@ -35,6 +36,9 @@ import {
  * of an address, and its state line with that state's action
  * (`RuntimeHostStatus`); it is read only over an open tunnel. Nothing that
  * starts, installs, updates or deletes on the machine is offered.
+ *
+ * An oMLX on this computer (`runtime.hasKey` present) has the key field too:
+ * its app asks for a key when it is set up, and reads nothing without it.
  */
 export function RuntimePanel({
   runtime,
@@ -74,6 +78,7 @@ export function RuntimePanel({
   const [removeError, setRemoveError] = useState<string | null>(null);
   const host = runtime.host;
   const refreshHosts = useLocalRuntimesStore((s) => s.refreshHosts);
+  const refreshRuntimes = useLocalRuntimesStore((s) => s.refresh);
   // The machine's row (for its Connect action), read while the tab is shown.
   const isHost = !!host;
   useEffect(() => {
@@ -92,6 +97,25 @@ export function RuntimePanel({
         ? t("localRuntime.status.checking")
         : sentence;
 
+  const showError = (err: unknown) => {
+    const key = errorKey(err);
+    setRemoveError(key ? t(key) : (runtimeErrorDetail(err) ?? runtimeErrorCode(err)));
+  };
+
+  const removeKey = async () => {
+    setRemoving(true);
+    setRemoveError(null);
+    try {
+      await clearRuntimeKey(runtime.id);
+      await refreshRuntimes();
+      snap.refresh();
+    } catch (err) {
+      showError(err);
+    } finally {
+      setRemoving(false);
+    }
+  };
+
   const doRemove = async () => {
     const ok = await confirmAction({
       title: t("localRuntime.removeTitle", { label }),
@@ -106,8 +130,7 @@ export function RuntimePanel({
       await remove(runtime.id);
       onRemoved();
     } catch (err) {
-      const key = errorKey(err);
-      setRemoveError(key ? t(key) : (runtimeErrorDetail(err) ?? runtimeErrorCode(err)));
+      showError(err);
       setRemoving(false);
     }
   };
@@ -148,6 +171,19 @@ export function RuntimePanel({
               </span>
             </div>
             <RuntimeProcessRows runtime={runtime} snap={snap} process={process} label={label} />
+            {runtime.hasKey !== undefined && (
+              <div className="settings-card-row runtime-host-key-row">
+                <RuntimeKeyField runtime={runtime} onAnswer={snap.refresh} />
+                {runtime.hasKey && (
+                  <button type="button" className="btn-quiet" disabled={removing} onClick={() => void removeKey()}>
+                    {t("localRuntime.host.keyRemove")}
+                  </button>
+                )}
+              </div>
+            )}
+            {runtime.kind === "omlx" && (
+              <p className="settings-help">{t(runtime.hasKey === undefined ? "localRuntime.omlx.remoteHelp" : "localRuntime.omlx.help")}</p>
+            )}
           </>
         )}
         {snap.phase === "up" && snap.probe && (
@@ -191,7 +227,7 @@ export function RuntimePanel({
       </div>
       {snap.phase === "up" && (
         <div className="settings-card runtime-models-card">
-          {runtime.kind !== "openai_compat" && !host && <RuntimeDownloadRow runtime={runtime} refresh={snap.refresh} />}
+          {DOWNLOAD_KINDS.includes(runtime.kind) && !host && <RuntimeDownloadRow runtime={runtime} refresh={snap.refresh} />}
           <RuntimeModelRows
             models={snap.models}
             resident={snap.resident}

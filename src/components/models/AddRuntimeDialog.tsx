@@ -10,7 +10,7 @@ import type {
 import { useT } from "../../lib/i18n";
 import {
   INSTALLABLE_KINDS,
-  RUNTIME_KINDS,
+  OFFERED_KINDS,
   SUGGESTED_ADDRESS,
   errorKey,
   installAddress,
@@ -185,7 +185,7 @@ export function AddRuntimeDialog({
         <Dropdown
           value={kind}
           ariaLabel={t("localRuntime.add.kind")}
-          options={RUNTIME_KINDS.map((k) => ({ value: k, label: t(kindLabelKey(k)!) }))}
+          options={OFFERED_KINDS.map((k) => ({ value: k, label: t(kindLabelKey(k)!) }))}
           disabled={busy}
           onChange={(v) => pickKind(v as LocalRuntimeKind)}
         />
@@ -230,6 +230,11 @@ export function AddRuntimeDialog({
         />
       </label>
       {kind === "openai_compat" && <p className="settings-help">{t("localRuntime.notVerifiedLocalTitle")}</p>}
+      {kind === "omlx" && (
+        <p className="settings-help">
+          {t("localRuntime.omlx.addHelp")} <UntestedTag id="localRuntime.omlx" />
+        </p>
+      )}
       {probeLine && (
         <p
           className={"error" in (probe ?? {}) ? "project-dialog-error" : "settings-help"}

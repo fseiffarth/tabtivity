@@ -32,7 +32,7 @@ pub async fn list_local_runtimes() -> Result<Vec<RuntimeInfo>, String> {
 }
 
 /// Save a runtime: `kind` (`llama_server`, `lmstudio`, `lemonade`,
-/// `openai_compat`), `baseUrl` (`http://host:port[/prefix]`), an optional
+/// `omlx`, `openai_compat`), `baseUrl` (`http://host:port[/prefix]`), an optional
 /// name and the uid of the account running it. Nothing is dialled. Returns
 /// the saved runtime with its fresh id.
 #[cfg_attr(feature = "desktop", tauri::command)]

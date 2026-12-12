@@ -154,6 +154,37 @@ What a reader of the measurements below would not expect from the code
   and no `cloud_provider`, llama-server only for `source` `models_dir`/`cache`
   with `/props` identified.
 
+## oMLX (macOS)
+
+`local_runtime/omlx.rs`, tests in `native_tests.rs` `omlx_tests`. **Read from oMLX's
+source at 0.8.6rc1 (2026-12-12), not measured**: no Mac was at hand, so the test bodies
+are synthetic. Measure it on a Mac before building more on it. What a reader would get
+wrong:
+
+- **Connect-only, offered on a Mac only** (`OFFERED_KINDS`; a saved one is shown
+  anywhere). It ships as a signed app (a 400 MB `.dmg`) or a Homebrew formula, neither
+  of which the install fence was shown to confine: `no_install`, `no_start`.
+- **Two listings are joined.** `/v1/models/status` has the details and the real ids,
+  but also hidden models, drafters and GGUF files nothing can serve; `/v1/models` has
+  what is offered, under aliases, which load and unload do not take.
+- **It is the one runtime on this computer with a saved key**
+  (`RuntimeRecord::saves_key`, loopback only; keychain, `runtime_key.rs`): its app's
+  setup demands one, so without it nothing answers. `RuntimeRecord::local_key` is the
+  one place that picks between that and a started server's key (gap 163); the app's
+  requests and the agent tabs both take it from there.
+- **The key goes out only after a greeting** (`Omlx::greet`, and `vet_for_tab` before an
+  agent tab gets it): off Linux nothing judges who listens on a port, 8000 is a common
+  one, and this key outlives a run. A keyless `GET /health` must answer in oMLX's shape.
+  A program that *poses* as oMLX, or takes the port after a tab started, still gets it
+  (threat model 174).
+- **A settings patch cannot change `local_runtimes`** (`commands/settings.rs`), or it
+  could re-aim a runtime that has a key; only the runtime commands can.
+- **The admin API is never asked**, so there is no download or delete here. It takes
+  only the main key and also changes the server's settings; agent tabs hold the saved
+  key, so the UI asks for a *sub key*, which that API refuses.
+- **Locality is not attested.** A Prefill Accelerator (another Mac or a CUDA machine)
+  may compute part of a prompt, and no `/v1` answer says so.
+
 ## Install, start and download (step D)
 
 What a reader would get wrong (`local_runtime/{process,install,version}.rs`, the pull/delete

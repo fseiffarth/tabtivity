@@ -316,7 +316,7 @@ remain; some Mobile UI has been live-tested.*
   can also list Hugging Face GGUF repos, and the panel sets the server's
   context window, keep-alive and prompt-cache precision.
 - **Other local runtimes**: the Models view adds a tab per llama.cpp server,
-  LM Studio, Lemonade or other OpenAI-compatible server beside Ollama; **Open
+  LM Studio, Lemonade, oMLX (Mac) or other OpenAI-compatible server beside Ollama; **Open
   with …** starts a coding agent on one of its models, and **Test speed**
   measures a model's tokens per second (the `+` menu shows the tested rate).
 - **Suggestions from a local model**: with a model on the **Suggestions** role

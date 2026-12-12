@@ -642,6 +642,295 @@ mod lemonade_tests {
     }
 }
 
+// ═══ oMLX ══════════════════════════════════════════════════════════════════
+
+/// Synthetic bodies, every one: the shapes are those of oMLX's source at
+/// 0.8.6rc1 (`omlx/server.py`, `engine_pool.py` `get_status`), no server was
+/// measured.
+mod omlx_tests {
+    use super::*;
+    use crate::services::local_runtime::omlx::Omlx;
+    use std::time::Duration;
+
+    const MODEL: &str = "Qwen3-8B-4bit";
+    const STATUS: &str = r#"{"status":"ok","version":"0.8.6rc1","uptime_seconds":12.5,"models_discovered":6,"models_loaded":1,"loaded_models":["Qwen3-8B-4bit"]}"#;
+
+    fn runtime() -> Omlx {
+        Omlx::new(target(), String::new()).with_settle(native::Pace { every: Duration::ZERO, polls: 3 })
+    }
+
+    fn model(id: &str, kind: &str, loaded: bool) -> serde_json::Value {
+        json!({
+            "id": id, "model_path": format!("<scratch>/models/{id}"), "source_path": null, "loaded": loaded, "is_loading": false,
+            "estimated_size": 4_300_000_000u64, "distributed": false, "engine_type": "batched", "model_type": kind,
+            "thinking_default": null, "source_type": "local", "max_context_window": 40_960, "is_helper": false, "is_hidden": false,
+        })
+    }
+
+    /// `/v1/models/status` with the base model loaded or not, and what `/v1/models` offers.
+    fn status(loaded: bool) -> String {
+        let mut base = model(MODEL, "llm", loaded);
+        base["thinking_default"] = json!(true);
+        let mut profile = model("Qwen3-8B-4bit:fast", "llm", loaded);
+        profile["source_model_id"] = json!(MODEL);
+        let mut aliased = model("gemma-4-12b-it-8bit", "vlm", false);
+        aliased["model_alias"] = json!("gemma");
+        let mut split = model("GLM-5.2-4bit", "llm", false);
+        split["distributed"] = json!(true);
+        let hidden = model("a-drafter", "llm", false);
+        json!({ "model_count": 7, "models": [base, aliased, split, hidden, model("bge-m3", "embedding", false), model("org/nested", "llm", false), profile] }).to_string()
+    }
+
+    fn offered() -> String {
+        let ids = [MODEL, "gemma", "GLM-5.2-4bit", "bge-m3", "org/nested", "Qwen3-8B-4bit:fast", "claude-opus-slot"];
+        json!({ "object": "list", "data": ids.map(|id| json!({ "id": id, "object": "model", "owned_by": "omlx" })) }).to_string()
+    }
+
+    /// The server with the base model loaded or not; `post` answers a POST.
+    fn server(loaded: bool, post: impl Fn(&str) -> Result<Response, String> + 'static) -> Server {
+        Server::run(move |method, path, _| match (method, path) {
+            ("GET", "/api/status") => reply(200, STATUS),
+            ("GET", "/v1/models") => reply(200, &offered()),
+            ("GET", "/v1/models/status") => reply(200, &status(loaded)),
+            ("POST", p) => post(p),
+            _ => not_found(method, path),
+        })
+    }
+
+    #[test]
+    fn identity_is_the_status_route_and_never_a_guess() {
+        let _s = server(false, |p| not_found("POST", p));
+        assert_eq!(runtime().probe().unwrap(), Answer::Known(EngineInfo { engine: "omlx".into(), version: Some("0.8.6rc1".into()) }));
+        for (code, body) in [(404, r#"{"detail":"Not Found"}"#), (200, r#"{"status":"ok"}"#), (200, "<html>")] {
+            let _s = Server::run(move |_, _, _| reply(code, body));
+            assert_eq!(runtime().probe().unwrap(), Answer::unsupported(WHY_ENGINE_UNIDENTIFIED), "{code} {body}");
+        }
+        let _s = Server::run(|_, _, _| Err(NOT_RUNNING.to_string()));
+        assert_eq!(runtime().probe().unwrap_err(), NOT_RUNNING);
+    }
+
+    #[test]
+    fn the_listing_is_the_offered_chat_models_by_their_own_id_and_no_paths() {
+        let _s = server(true, |p| not_found("POST", p));
+        let list = runtime().models_snapshot().unwrap();
+        let Answer::Known(models) = &list.models else { panic!("models") };
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        // Not the embedding model, not what only one of the two reads has, and the aliased one by its id.
+        assert_eq!(ids, [MODEL, "gemma-4-12b-it-8bit", "GLM-5.2-4bit", "org/nested", "Qwen3-8B-4bit:fast"]);
+        assert_eq!((models[0].size, models[0].context_length), (Some(4_300_000_000), Some(40_960)));
+        assert_eq!(list.resident, Answer::Known(vec![MODEL.into(), "Qwen3-8B-4bit:fast".into()]));
+        assert_eq!(list.load, Answer::Known(()));
+        assert_eq!(list.removable, Answer::unsupported(WHY_NO_DELETE_API));
+        assert_no_paths(&json_text(&list));
+    }
+
+    #[test]
+    fn abilities_are_what_the_listing_says_and_tools_are_not_said() {
+        let _s = server(false, |p| not_found("POST", p));
+        let caps = |m: &str| match runtime().capabilities(m).unwrap() {
+            Answer::Known(caps) => caps,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(caps(MODEL), Capabilities { tools: None, thinking: Some(true), vision: Some(false), context_length: Some(40_960) });
+        assert_eq!(caps("gemma-4-12b-it-8bit"), Capabilities { tools: None, thinking: None, vision: Some(true), context_length: Some(40_960) });
+        assert_eq!(runtime().capabilities("bge-m3").unwrap_err(), MODEL_NOT_LISTED);
+    }
+
+    #[test]
+    fn a_load_names_the_model_in_the_path_and_a_profile_loads_its_base() {
+        for name in [MODEL, "Qwen3-8B-4bit:fast"] {
+            let s = server(false, |_| reply(200, r#"{"status":"ok","model_id":"Qwen3-8B-4bit","message":"Loaded Qwen3-8B-4bit"}"#));
+            assert_eq!(runtime().load(name).unwrap(), Answer::Known(()));
+            assert_eq!(s.posts(), [("/v1/models/Qwen3-8B-4bit/load".to_string(), None)]);
+        }
+        let s = server(true, |p| not_found("POST", p));
+        assert_eq!(runtime().load("org/nested").unwrap(), Answer::unsupported(WHY_NO_LOAD_API), "its route cannot carry a slash");
+        assert_eq!(runtime().load("a-drafter").unwrap_err(), MODEL_NOT_LISTED);
+        assert!(runtime().load(" ").unwrap_err().starts_with(MODEL_REQUIRED));
+        assert!(s.posts().is_empty());
+    }
+
+    #[test]
+    fn a_refused_load_says_so_without_the_servers_text() {
+        let body = r#"{"error":{"message":"<scratch>/models/x needs 80 GB","type":"server_error","param":null,"code":null}}"#;
+        let _s = server(false, move |_| reply(507, body));
+        assert_eq!(runtime().load(MODEL).unwrap_err(), format!("{LOAD_FAILED}: HTTP 507"));
+        let _s = server(false, |_| Err("read: timed out".to_string()));
+        assert!(runtime().load(MODEL).unwrap_err().starts_with(NOT_SETTLED));
+        let _s = server(false, |_| reply(404, "{}"));
+        assert_eq!(runtime().load(MODEL).unwrap_err(), MODEL_NOT_LISTED);
+        // Listed as loaded, but its unload is queued: only the server knows.
+        let _s = server(true, |_| reply(409, "{}"));
+        assert_eq!(runtime().load(MODEL).unwrap_err(), format!("{LOAD_FAILED}: HTTP 409"));
+        let _s = server(true, |_| reply(200, r#"{"status":"ok","message":"Already loaded"}"#));
+        assert_eq!(runtime().load(MODEL).unwrap(), Answer::Known(()));
+    }
+
+    /// A server whose model leaves memory at the third read of the listing;
+    /// `post` answers the unload.
+    fn leaving(post: impl Fn() -> Result<Response, String> + 'static) -> Server {
+        let reads = Cell::new(0usize);
+        Server::run(move |method, path, _| match (method, path) {
+            ("GET", "/v1/models") => reply(200, &offered()),
+            ("GET", "/v1/models/status") => {
+                reads.set(reads.get() + 1);
+                reply(200, &status(reads.get() < 3))
+            }
+            ("POST", _) => post(),
+            _ => not_found(method, path),
+        })
+    }
+
+    #[test]
+    fn an_unload_that_was_queued_is_followed_to_its_end() {
+        let s = server(true, |_| reply(200, r#"{"status":"ok","model_id":"Qwen3-8B-4bit"}"#));
+        assert_eq!(runtime().unload(MODEL).unwrap(), Answer::Known(()));
+        assert_eq!(s.posts(), [("/v1/models/Qwen3-8B-4bit/unload".to_string(), None)]);
+
+        let queued = r#"{"status":"unloading","model_id":"Qwen3-8B-4bit","message":"Aborting active requests before unloading"}"#;
+        let _s = server(true, move |_| reply(202, queued));
+        assert!(runtime().unload(MODEL).unwrap_err().starts_with(NOT_SETTLED), "still in memory after the last poll");
+
+        let _s = leaving(move || reply(202, queued));
+        assert_eq!(runtime().unload(MODEL).unwrap(), Answer::Known(()));
+        // Waiting behind another model's load past the read timeout, or gone since the listing.
+        let _s = leaving(|| Err("read: timed out".to_string()));
+        assert_eq!(runtime().unload(MODEL).unwrap(), Answer::Known(()));
+        let _s = leaving(|| reply(400, "{}"));
+        assert_eq!(runtime().unload(MODEL).unwrap(), Answer::Known(()));
+        let _s = server(true, |_| Err("read: timed out".to_string()));
+        assert!(runtime().unload(MODEL).unwrap_err().starts_with(NOT_SETTLED));
+        let _s = server(true, |_| reply(409, "{}"));
+        assert!(runtime().unload(MODEL).unwrap_err().starts_with(NOT_SETTLED));
+        let _s = server(true, |_| reply(404, "{}"));
+        assert_eq!(runtime().unload(MODEL).unwrap_err(), MODEL_NOT_LISTED);
+    }
+
+    #[test]
+    fn a_server_with_a_key_asks_for_it_on_every_read() {
+        let _s = Server::run(|_, _, _| reply(401, r#"{"detail":"API key required"}"#));
+        assert_eq!(runtime().list_models().unwrap_err(), NEEDS_KEY);
+        assert_eq!(runtime().probe().unwrap_err(), NEEDS_KEY);
+        assert_eq!(runtime().load(MODEL).unwrap_err(), NEEDS_KEY);
+    }
+
+    const HEALTH: &str = r#"{"status":"healthy","default_model":null,"engine_pool":{"model_count":7},"mcp":null,"pid":4242}"#;
+
+    fn keyed(addr: &str) -> Omlx {
+        let key = Some(super::super::process::RuntimeKey::of("sk-omlx-SECRET-42"));
+        Omlx::new(Target { addr: addr.to_string(), runtime_key: key, ..target() }, String::new())
+    }
+
+    #[test]
+    fn a_saved_key_is_sent_only_after_the_server_greets_as_omlx() {
+        for (code, health) in [(200, HEALTH.to_string()), (503, HEALTH.replace("healthy", "loading"))] {
+            let s = Server::run(move |_, path, _| match path {
+                "/health" => reply(code, &health),
+                "/api/status" => reply(200, STATUS),
+                _ => reply(401, "{}"),
+            });
+            let runtime = keyed("127.0.0.1:9");
+            assert!(matches!(runtime.probe().unwrap(), Answer::Known(_)));
+            assert_eq!(runtime.list_models().unwrap_err(), KEY_REJECTED, "a key was sent and refused");
+            let paths: Vec<String> = s.seen().into_iter().map(|(_, path, _)| path).collect();
+            assert_eq!(paths, ["/health", "/api/status", "/v1/models"], "one greeting, first");
+        }
+        for (code, health) in [(200, "{}"), (200, "<html>"), (200, r#"{"status":"healthy"}"#), (404, HEALTH), (401, "{}")] {
+            let s = Server::run(move |_, _, _| reply(code, health));
+            assert_eq!(keyed("127.0.0.1:9").probe().unwrap(), Answer::unsupported(WHY_ENGINE_UNIDENTIFIED));
+            assert!(keyed("127.0.0.1:9").list_models().unwrap_err().starts_with(NOT_OMLX), "{code} {health}");
+            assert!(keyed("127.0.0.1:9").endpoints().unwrap_err().starts_with(NOT_OMLX));
+            assert!(s.seen().iter().all(|(_, path, _)| path == "/health"), "nothing else is asked");
+        }
+    }
+
+    /// The same over a real socket, where the request head can be read: another
+    /// program on the port never sees the key.
+    #[test]
+    fn another_program_on_the_port_never_gets_the_key() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let server = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") && sock.read(&mut byte).unwrap() == 1 {
+                head.push(byte[0]);
+            }
+            sock.write_all(b"HTTP/1.0 200 OK\r\n\r\n{}").unwrap();
+            String::from_utf8(head).unwrap()
+        });
+        assert!(keyed(&addr).list_models().unwrap_err().starts_with(NOT_OMLX));
+        let head = server.join().unwrap();
+        assert!(head.starts_with("GET /health "), "{head}");
+        assert!(!head.contains("Authorization") && !head.contains("SECRET"), "{head}");
+    }
+
+    /// A tab sends the key itself, so it is handed one only for an oMLX that
+    /// greets as one, or where nobody listens.
+    #[test]
+    fn an_agent_tab_gets_the_key_only_for_a_server_that_greets_as_omlx() {
+        use crate::services::local_runtime::omlx::vet_for_tab;
+        let setting: LocalRuntimeSetting =
+            serde_json::from_value(json!({ "id": "rt-omlx0002", "kind": "omlx", "base_url": "http://127.0.0.1:8000" })).unwrap();
+        let record = validate_record(&setting, true).unwrap();
+        let _s = Server::run(|_, _, _| reply(200, "{}"));
+        assert_eq!(vet_for_tab(&record), Ok(()), "no key to hand over");
+        runtime_key::set_for(&record, "sk-omlx-SECRET-42").unwrap();
+        assert!(vet_for_tab(&record).unwrap_err().starts_with(NOT_OMLX));
+        let _s = Server::run(|_, _, _| reply(200, HEALTH));
+        assert_eq!(vet_for_tab(&record), Ok(()));
+        let _s = Server::run(|_, _, _| Err(NOT_RUNNING.to_string()));
+        assert_eq!(vet_for_tab(&record), Ok(()));
+        runtime_key::clear(&record.id).unwrap();
+    }
+
+    #[test]
+    fn it_never_claims_to_be_local_and_never_downloads_or_deletes() {
+        let s = server(true, |p| not_found("POST", p));
+        assert_eq!(runtime().locality(MODEL).unwrap(), Answer::unsupported(WHY_LOCALITY_UNATTESTED));
+        assert_eq!(runtime().locality("GLM-5.2-4bit").unwrap(), Answer::Known(Locality::NotLocal("model_not_local".into())));
+        assert_eq!(runtime().pull("mlx-community/x", &mut |_| {}).unwrap(), Answer::unsupported(WHY_NO_PULL_API));
+        assert_eq!(runtime().delete(MODEL).unwrap(), Answer::unsupported(WHY_NO_DELETE_API));
+        assert!(s.seen().iter().all(|(_, path, _)| !path.starts_with("/admin")), "the admin API is never asked");
+    }
+
+    /// The saved key of an oMLX on this computer: sent with its requests and
+    /// handed to its tabs, only at a loopback address, and gone with the runtime.
+    #[test]
+    fn a_saved_key_is_sent_only_to_an_omlx_on_this_computer() {
+        const KEY: &str = "sk-omlx-SECRET-42";
+        let record = |id: &str, kind: &str, url: &str| {
+            let setting: LocalRuntimeSetting = serde_json::from_value(json!({ "id": id, "kind": kind, "base_url": url })).unwrap();
+            validate_record(&setting, true).unwrap()
+        };
+        let here = record("rt-omlx0001", "omlx", "http://127.0.0.1:8000");
+        assert_eq!(here.local_key(), None, "none saved");
+        runtime_key::set_for(&here, KEY).unwrap();
+        assert_eq!(here.local_key().unwrap().as_str(), KEY);
+        assert_eq!(here.target().runtime_key.unwrap().as_str(), KEY);
+        assert!(!format!("{:?}", here.target()).contains(KEY));
+        for (kind, url) in [("omlx", "http://192.0.2.9:8000"), ("openai_compat", "http://127.0.0.1:8000")] {
+            let other = record("rt-omlx0001", kind, url);
+            assert_eq!(other.local_key(), None, "{kind} {url}");
+            assert!(runtime_key::set_for(&other, KEY).unwrap_err().starts_with(runtime_key::KEY_REFUSED));
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let info = add_at(&path, &draft("omlx", "127.0.0.1:8000", None, None, false).unwrap()).unwrap();
+        assert_eq!(info.has_key, Some(false));
+        let saved = || list_in(&crate::storage::read_json::<crate::schema::Settings>(&path).unwrap());
+        runtime_key::set_for(&record(&info.id, "omlx", "http://127.0.0.1:8000"), KEY).unwrap();
+        assert_eq!(saved()[0].has_key, Some(true));
+        assert!(!json_text(&saved()).contains(KEY));
+        assert!(remove_at(&path, &info.id).unwrap());
+        assert!(!runtime_key::has(&info.id), "the key went with it");
+        runtime_key::clear("rt-omlx0001").unwrap();
+    }
+}
+
 // ═══ Through the seam ══════════════════════════════════════════════════════
 
 #[test]
@@ -651,6 +940,7 @@ fn each_kind_picks_its_own_implementation() {
         ("GET", "/props") => reply(200, fixture!("llama-server", "props_router.json")),
         ("GET", "/lmstudio-greeting") => reply(200, fixture!("lmstudio", "lmstudio_greeting.json")),
         ("GET", "/v1/health") => reply(200, fixture!("lemonade", "v1_health_idle.json")),
+        ("GET", "/api/status") => reply(200, r#"{"status":"ok","version":"0.8.6rc1","models_discovered":0}"#),
         _ => not_found(method, path),
     });
     let engine = |kind| match runtime_of(kind, &base, None).probe().unwrap() {
@@ -660,6 +950,7 @@ fn each_kind_picks_its_own_implementation() {
     assert_eq!(engine(RuntimeKind::LlamaServer), "llama_server");
     assert_eq!(engine(RuntimeKind::LmStudio), "lmstudio");
     assert_eq!(engine(RuntimeKind::Lemonade), "lemonade");
+    assert_eq!(engine(RuntimeKind::Omlx), "omlx");
     let before = s.seen().len();
     // The generic kind asks the listing, which this server does not have: an error, not an identity.
     assert!(runtime_of(RuntimeKind::OpenAiCompat, &base, None).probe().is_err());

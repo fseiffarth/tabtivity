@@ -4064,6 +4064,27 @@ unchanged; the new agents are additive.
   - [ ] ✅ Works on macOS
   - [ ] ❌ Doesn't work on macOS
 
+### oMLX on a Mac — `docs/context/local_runtimes.md` (oMLX)
+
+- [x] Built 2026-12-12 (uncommitted) from oMLX's source, not measured:
+  `local_runtime/omlx.rs`, its saved key, the kind in Add runtime… on a Mac.
+- [ ] Measure a running oMLX on a Mac and replace the synthetic bodies in
+  `native_tests.rs` `omlx_tests` with recorded fixtures.
+- [ ] macOS: a key read while the login keychain is locked may raise the unlock
+  dialog from a passive listing (`remote_credentials::get_os` checks the lock
+  first on Linux only; connected-machine keys share it). Check on a Mac.
+- [ ] Download, delete and a fenced install: the first two need oMLX's admin
+  API (main key), the last a `.dmg` unpacked inside `sandbox-exec`.
+- [ ] 🖐️ Manual test — oMLX: with oMLX running and a model in it, Models view →
+  Add runtime… → Kind: oMLX suggests `http://127.0.0.1:8000`; Add. The tab says
+  the server asks for an API key. Save a sub key from oMLX's security settings:
+  the status turns to Running with oMLX's version, and its chat models list
+  (no embedding models). Load moves a model to Running, Unload back. Open
+  with … → Claude Code and OpenCode answer a message. Remove key: the tab asks
+  for a key again. There is no Start, Install, Download or Delete.
+  - [ ] ✅ Works on macOS
+  - [ ] ❌ Doesn't work on macOS
+
 ### Local-model speed test — `docs/context/local_runtimes.md` (Speed test)
 
 - [x] Built 2026-12-08 (uncommitted): `services::model_speed`,

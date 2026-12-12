@@ -354,6 +354,13 @@ describe("Add runtime…", () => {
     expect(addressInput(dialog).value).toBe("");
   });
 
+  it("offers oMLX on a Mac only", async () => {
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Kind" }));
+    await screen.findByRole("option", { name: "Lemonade" });
+    expect(screen.queryByRole("option", { name: "oMLX" })).toBeNull();
+  });
+
   it("keeps what the user typed when the kind changes", async () => {
     const dialog = await openDialog();
     fireEvent.change(addressInput(dialog), { target: { value: "http://127.0.0.1:9999" } });

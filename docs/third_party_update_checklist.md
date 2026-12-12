@@ -4540,6 +4540,8 @@ built by `install::fence_run`) into the runtimes' own install root
 | Version probes | `version::version_args` | `llama-server --version`, `lemond --version`, `lms version`, each asked through `wrap_probe`. |
 | Start flags | `process::plan` | `llama-server --help` (`--models-dir`, `--host`, `--port`, `-c`, `-np`), `lemond --help` (`--no-broadcast`), `lms server start --help` (`--bind`, `--port`). |
 
+**oMLX** (macOS, `local_runtime/omlx.rs`) is connect-only, so nothing is pinned. Its adapter was read from the source of 0.8.6rc1, never measured: on a new release diff `omlx/server.py` for `/api/status`, `/v1/models`, `/v1/models/status`, `/v1/models/{id}/load` and `/unload`, `engine_pool.py` `get_status` for the fields read, and whether a sub key still passes those routes.
+
 `brew install llama.cpp` and `winget install llama.cpp` are not offered: they write outside any install root and cannot be fenced. A runtime the user installed themselves is connect-only.
 
 **A raised pin reaches existing installs through the update offer** (`install::update_offer`, folder names only): when the copy a start would use (`process::find_binary_in`) is not in the pinned folder, the panel offers Update (`update_local_runtime`: the pinned archive installed in the fence as above, then, in the same fenced script, the kind's other version folders removed; refused with `stop_first` while a runtime of that kind runs). LM Studio has no pin: Update reruns its script whenever the app has a copy. So a pin bump needs no migration; check the new archive's layout still puts the program at the top folder's root (`test -x "$P/<program>"`).

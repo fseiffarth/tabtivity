@@ -54,7 +54,7 @@ const RUNTIME_STATES: [&str; 4] = ["running", "down", "refused", "unavailable"];
 const RUNTIME_MODEL_STATES: [&str; 5] = ["unknown", "idle", "loading", "loaded", "failed"];
 /// The kinds a saved runtime can have, as the desktop writes them; anything
 /// else reads `other` (a record this build does not know).
-const RUNTIME_KINDS: [&str; 4] = ["llama_server", "lmstudio", "lemonade", "openai_compat"];
+const RUNTIME_KINDS: [&str; 5] = ["llama_server", "lmstudio", "lemonade", "omlx", "openai_compat"];
 /// Why Load/Unload is not offered on a runtime, as the desktop words them;
 /// anything else reads `unsupported`.
 const LOAD_WHY: [&str; 4] = ["no_load_api", "not_router", "not_built_yet", "engine_unidentified"];
@@ -435,7 +435,14 @@ fn host_refusal(code: &str) -> Option<(StatusCode, &'static str)> {
     use crate::services::local_runtime::{host_spawn, http_local, launch};
     let code = code.split(':').next().unwrap_or(code).trim();
     let not_running = [http_local::TUNNEL_DOWN, host_spawn::HOST_DISCONNECTED, host_spawn::NOT_ANSWERING];
-    let refused = [http_local::LISTENER_REFUSED, host_spawn::OWNER_UNKNOWN, http_local::NEEDS_KEY, launch::LAUNCH_REFUSED];
+    let refused = [
+        http_local::LISTENER_REFUSED,
+        host_spawn::OWNER_UNKNOWN,
+        http_local::NEEDS_KEY,
+        http_local::KEY_REJECTED,
+        http_local::NOT_OMLX,
+        launch::LAUNCH_REFUSED,
+    ];
     let unsupported = [
         launch::NOT_HERE,
         host_spawn::UNSUPPORTED_OS,
@@ -892,6 +899,8 @@ mod tests {
             ("local_runtime_listener_refused", "runtime_refused"),
             ("local_runtime_owner_unknown", "runtime_refused"),
             ("local_runtime_needs_key", "runtime_refused"),
+            ("local_runtime_key_rejected", "runtime_refused"),
+            ("local_runtime_not_omlx", "runtime_refused"),
             ("local_runtime_not_here", "runtime_unsupported"),
             ("local_runtime_unsupported_os", "runtime_unsupported"),
             ("local_runtime_key_not_delivered", "runtime_unsupported"),
