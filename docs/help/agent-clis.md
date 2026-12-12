@@ -419,9 +419,10 @@ Chat when OpenCode or Claude Code drives it.
   phone), and a finished turn ends in a **Finished · took …** line. A
   slash command shows as a thin rule marked **Session** (it applies to the
   prompts after it) or **Once**.
-- For a local-model OpenCode tab, the turn's reasoning, tool calls and the words
-  between them sit in one **work block** with time, calls, files edited and
-  failures; each call has a verb, its subject and expand and **Diff** buttons.
+- For a local-model OpenCode tab, and a Tabby chat on OpenCode, the turn's
+  reasoning, tool calls and the words between them sit in one **work block**
+  with time, calls, files edited and failures; each call has a verb, its
+  subject and expand and **Diff** buttons.
 - A prompt still queued behind a busy turn shows **Send now** (Claude sends
   it into the turn with its own Ctrl+X Ctrl+S, so a running command moves to
   the background; Codex takes it in at its next step; OpenCode stops the turn)
