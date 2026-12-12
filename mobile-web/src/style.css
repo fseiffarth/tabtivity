@@ -1161,7 +1161,7 @@ body.terminal-open { min-height:0; overflow:hidden; }
    bar, outside its horizontal scroll, so it never covers the code. */
 .code-copy-block { position:relative; }
 .code-copy-block > pre { padding-top:30px; }
-.code-copy { position:absolute; top:3px; right:3px; display:inline-flex; align-items:center; gap:5px; min-width:32px; min-height:26px; padding:0 7px; border:0; border-radius:6px; background:transparent; color:#9aa0b8; font:500 .7rem/1.2 system-ui,sans-serif; }
+.code-copy { -webkit-user-select:none; user-select:none; position:absolute; top:3px; right:3px; display:inline-flex; align-items:center; gap:5px; min-width:32px; min-height:26px; padding:0 7px; border:0; border-radius:6px; background:transparent; color:#9aa0b8; font:500 .7rem/1.2 system-ui,sans-serif; }
 .code-copy:active { background:#2a2e42; }
 .code-copy[data-state="copied"] { color:#8fe3b0; }
 .code-copy[data-state="failed"] { color:#ff9a9a; }

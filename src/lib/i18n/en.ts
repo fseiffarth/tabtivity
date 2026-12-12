@@ -1163,6 +1163,7 @@ export const enSource = {
   "mobile.changes.remote": "Diffs of a remote project's chats are shown on the desktop only.",
   "mobile.changes.outside": "{count} changes to files outside the project are not shown.",
   "mobile.focus.copyMessage": "Copy message",
+  "mobile.focus.copySelection": "Copy selection",
   "mobile.focus.editPrompt": "Edit",
   "mobile.focus.editPromptHint": "The agent has not taken it in yet",
   "mobile.focus.copied": "Copied",

@@ -241,6 +241,10 @@ is refused. Works with the desktop window closed.
   a chat**: the earlier conversations of this folder, newest first, to continue
   in this tab. Desktop Tabtivity has to be open; where the sheet cannot list
   them it offers to send the CLI's own command instead.
+- Tap a message to copy all of it or hear it read. To copy only part of it,
+  hold the text, drag the handles and press the phone's own **Copy**; with a
+  mouse or trackpad, select the text, right-click it and choose **Copy
+  selection**.
 - **Hold** a file card in the chat to **Save** or **Share** the file (a file
   sent in this chat can be deleted there too). Every code block and shell
   command in the chat has a copy button in its top bar. Math in answers is

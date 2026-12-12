@@ -1169,6 +1169,7 @@ export const dict: Dict = {
   "mobile.changes.remote": "Les diffs des chats d'un projet distant ne s'affichent que sur le bureau.",
   "mobile.changes.outside": "{count} modifications de fichiers hors du projet ne sont pas affichées.",
   "mobile.focus.copyMessage": "Copier le message",
+  "mobile.focus.copySelection": "Copier la sélection",
   "mobile.focus.editPrompt": "Modifier",
   "mobile.focus.editPromptHint": "L’agent ne l’a pas encore pris",
   "mobile.focus.copied": "Copié",

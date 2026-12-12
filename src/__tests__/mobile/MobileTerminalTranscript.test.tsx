@@ -567,6 +567,66 @@ describe(`${BRAND.display} Mobile Focus reads the stored session`, () => {
     expect(screen.queryByRole("dialog", { name: "Message" })).toBeNull();
   });
 
+  it("offers only the selected words on a right-click, and not on another message", async () => {
+    localStorage.setItem(storageKey("mobile.view.claude-code"), "focus");
+    vi.stubGlobal("fetch", sidecarFetch(() => STORED));
+    const writeText = vi.mocked(navigator.clipboard.writeText);
+    writeText.mockClear();
+    render(<Terminal tab={TAB} back={() => {}} />);
+    await settle();
+
+    const chat = screen.getByTestId("session-transcript");
+    const answer = chat.querySelectorAll(".readable-turn.agent.answer")[1] as HTMLElement;
+    const range = document.createRange();
+    const words = answer.querySelector("p")?.firstChild as Text;
+    range.setStart(words, 0);
+    range.setEnd(words, 4);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+    const rightClick = (bubble: Element) => {
+      fireEvent.pointerDown(bubble, { button: 2, pointerId: 2, pointerType: "mouse" });
+      fireEvent.contextMenu(bubble);
+      return within(screen.getByRole("dialog", { name: "Message" }));
+    };
+
+    // Another message's menu knows nothing of the selection.
+    const other = rightClick(within(chat).getByRole("group", { name: "Your prompt" }));
+    expect(other.queryByRole("button", { name: /^Copy selection/ })).toBeNull();
+    fireEvent.click(other.getByRole("button", { name: "Close" }));
+
+    const sheet = rightClick(answer);
+    sheet.getByRole("button", { name: "Copy message" });
+    fireEvent.click(sheet.getByRole("button", { name: /^Copy selection/ }));
+    await settle();
+    expect(writeText.mock.calls).toEqual([["Done"]]);
+    window.getSelection()?.removeAllRanges();
+  });
+
+  it("does not scroll to a new answer while words of the chat are selected", async () => {
+    localStorage.setItem(storageKey("mobile.view.claude-code"), "focus");
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let stored: unknown = STORED;
+    vi.stubGlobal("fetch", sidecarFetch(() => stored));
+    render(<Terminal tab={TAB} back={() => {}} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    const scrollTo = vi.mocked(HTMLElement.prototype.scrollTo);
+    const answers = () => screen.getByTestId("session-transcript").querySelectorAll(".readable-turn.agent.answer");
+    const grow = async (count: number) => {
+      stored = { ...STORED, version: `${count}:1`, entries: [...STORED.entries, ...Array.from({ length: count }, (_, i) => ({ kind: "answer", text: `More ${i}` }))] };
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      expect(answers()).toHaveLength(2 + count);
+    };
+    const words = answers()[0].querySelector("p")?.firstChild as Text;
+    window.getSelection()?.setBaseAndExtent(words, 0, words, 7);
+    scrollTo.mockClear();
+    await grow(1);
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(window.getSelection()?.toString()).toBe("Looking");
+    window.getSelection()?.removeAllRanges();
+    await grow(2);
+    expect(scrollTo).toHaveBeenCalled();
+  });
+
   it("pins the prompt the scroll position is reading the answer to, and a tap returns to it", async () => {
     localStorage.setItem(storageKey("mobile.view.claude-code"), "focus");
     vi.stubGlobal("fetch", sidecarFetch(() => ({

@@ -93,6 +93,7 @@ import { CONTEXT_LOW_PERCENT, contextMeterPercent } from "../terminal/contextMet
 import { worktreeChoiceText, worktreeMoveNote } from "../../../src/lib/agents/agentWorktrees";
 import { sessionLimits } from "../terminal/sessionUsage";
 import { installFocusSwipe } from "../terminal/focusSwipe";
+import { selectionReaches } from "../textSelection";
 import { BackNest } from "../backStack";
 import {
   freeTextRow,
@@ -1648,10 +1649,13 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   useReadAloud({ tab, t, listening, transcript, readAloud, sessionFocus });
   // A new turn in the stored session, or a file the agent sent into the
   // Focus chat, scrolls the view to it, as new screen output does, unless
-  // the reader has scrolled up to read.
+  // the reader has scrolled up to read, or holds some of its words selected:
+  // the chat moving under the phone's selection handles would change what
+  // they select.
   useLayoutEffect(() => {
     if (!sessionFocus || !atBottom) return;
     const stream = readableHost.current;
+    if (selectionReaches(stream)) return;
     if (stream && typeof stream.scrollTo === "function") stream.scrollTo({ top: stream.scrollHeight });
   }, [sessionFocus, transcript, pending, chatPosts, namedFiles, atBottom, subToken, subagentEntries]);
   useOutboxPoll({ tab, bare, setOutbox, setGallery, setOutboxOpen, setInboxOpen });
