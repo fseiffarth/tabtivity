@@ -1,7 +1,7 @@
 # Using what the 2026-12-11 CLI releases added — plan
 
-Status: in progress. Six features, one implementer each, then one reviewer
-over the whole range. Nothing here has been run in a live window.
+Status: built 2026-12-12, one implementer per feature and one review over the
+whole range. Never run in a live window.
 
 The CLI round of 2026-12-11 (`docs/third_party_update_checklist.md`) found new
 figures and flags the app does not use yet. This plan says what to build with
@@ -271,7 +271,7 @@ Mostly separate subsystems, so parallel worktrees and one review at the end.
 - One separate Opus reviewer then reads the whole range against this plan
   and `AGENTS.md`. It fixes confirmed bugs only, each with a regression test,
   and lists design objections for the user instead of acting on them.
-- `develop` is not touched until the user says so.
+- It lands on `develop` once the review is done (user, 2026-12-12).
 
 ## Live checks for the user
 
