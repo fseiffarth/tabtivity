@@ -276,6 +276,11 @@ through their own SSH login.
   press **Restart Ollama**, then open a new agent tab. It applies to the
   server Tabtivity starts; `OLLAMA_CONTEXT_LENGTH` set in your environment, or
   on a system service, wins.
+- **Ollama behaves oddly after you tried some settings**: **Reset Ollama
+  settings** in the Ollama panel puts **Context window**, **Keep a model
+  loaded after its last use** and **Context and prompt cache precision** back
+  to automatic and restarts Ollama under Tabtivity. Your models, their folder
+  and Ollama's own settings stay as they are.
 - **Two subagents or several tabs on one model re-read their prompts on every
   switch**: Ollama keeps recent conversations in a cache that is too small at
   full precision. **Context and prompt cache precision** in the Ollama panel

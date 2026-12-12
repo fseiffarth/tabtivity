@@ -18,7 +18,7 @@ import { useSettingsStore } from "../../stores/settings";
 import { initLocalModelEvents, useOllamaActivityStore } from "../../stores/agents/ollamaActivity";
 import { ollamaVersionStatus } from "../../lib/agents/localDrivers";
 import { runOllamaUpdateCheck, upgradeOllamaInTab } from "../../lib/agents/ollamaUpdateActions";
-import { askRestartOllama, pullErrorText, restartOllamaServer } from "../../lib/agents/ollamaRestart";
+import { askResetOllama, askRestartOllama, OLLAMA_SERVER_DEFAULTS, pullErrorText, restartOllamaServer } from "../../lib/agents/ollamaRestart";
 import { useDialogs } from "../common/PromptDialogs";
 import { OllamaContextCard } from "./OllamaContextCard";
 import { OllamaKeepAliveCard, OllamaKvCacheCard } from "./OllamaServiceEnvCard";
@@ -515,8 +515,22 @@ export function OllamaPanel({ onBack, onClose }: SubPanelProps) {
   // (`lib/agents/ollamaRestart`, shared with the Local models page).
   const { confirmAction, dialogs } = useDialogs();
   const [restarting, setRestarting] = useState(false);
+  // Reset is the same restart after clearing the app's own values: whatever
+  // started the server, the next one is the app's, on its automatic settings.
+  const resetOllama = async () => {
+    if (!(await askResetOllama(t, confirmAction))) return;
+    try {
+      await updateSettings(OLLAMA_SERVER_DEFAULTS);
+    } catch (e) {
+      setError(String(e));
+      return;
+    }
+    await restartNow();
+  };
   const restartOllama = async () => {
-    if (!(await askRestartOllama(t, confirmAction))) return;
+    if (await askRestartOllama(t, confirmAction)) await restartNow();
+  };
+  const restartNow = async () => {
     setRestarting(true);
     setError(null);
     const failed = await restartOllamaServer(t);
@@ -1138,6 +1152,21 @@ export function OllamaPanel({ onBack, onClose }: SubPanelProps) {
       {serverRunning === true && <OllamaContextCard restarting={restarting} onRestart={() => void restartOllama()} />}
       {serverRunning === true && <OllamaKeepAliveCard restarting={restarting} onRestart={() => void restartOllama()} />}
       {serverRunning === true && <OllamaKvCacheCard restarting={restarting} onRestart={() => void restartOllama()} />}
+
+      {/* Offered with the server down too: a setting may be what keeps it down. */}
+      {installed === true && (
+        <SettingsCard>
+          <div className="settings-subheader">
+            {t("ollama.resetTitle")} <UntestedTag id="ollama.resetTitle" />
+          </div>
+          <div className="ollama-path-row">
+            <button type="button" className="ollama-action-btn" disabled={restarting} onClick={() => void resetOllama()}>
+              {restarting ? t("localModel.restartingOllama") : t("ollama.resetButton")}
+            </button>
+          </div>
+          <p className="settings-help">{t("ollama.resetHelp")}</p>
+        </SettingsCard>
+      )}
 
       {error && <ErrorNote className="project-dialog-error" error={error} />}
       {error === t("ollama.hfRealmHost") && <CopyOllamaKey />}

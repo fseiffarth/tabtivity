@@ -483,6 +483,7 @@ export const UNTESTED = {
   "ollama.kvCacheTitle": { area: "layout", what: "Ollama panel · Context and prompt cache precision (OLLAMA_KV_CACHE_TYPE + OLLAMA_FLASH_ATTENTION=1): the systemd \"Apply to the service…\" drop-in or Restart for a spawned server; after it, does the journal show the smaller prompt states and two subagents of one local Claude tab stop re-reading their prompts?" },
   "ollama.sizeAtLeast": { area: "layout", what: "SettingsSubPanels · Browse the Ollama registry → Download ≥ 8/16/32 GB: keeps models whose largest variant downloads at least that much (sizes load per row, cloud-only models drop out); scrolling keeps loading pages until the list fills or End of results" },
   "ollama.restart": { area: "layout", what: "Ollama panel · Restart Ollama beside Refresh" },
+  "ollama.resetTitle": { area: "layout", what: "Ollama panel · Reset Ollama settings: context, keep-alive and cache precision back to automatic, then a restart under the app" },
   "projectSwitcher.addProjectsToBox": { area: "layout", what: "ProjectSwitcher · Add projects to Box" },
   "projectSwitcher.hpcPipeline": { area: "layout", what: "ProjectSwitcher · HPC pipeline…" },
   "projectSwitcher.newBox": { area: "layout", what: "ProjectSwitcher · New Box" },

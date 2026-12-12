@@ -81,6 +81,7 @@ const BY_SYNONYM: [string, TranslationKey][] = [
   ["num_ctx", "ollama.contextTitle"],
   ["unload", "ollama.keepAliveTitle"],
   ["kv cache", "ollama.kvCacheTitle"],
+  ["default values", "ollama.resetTitle"],
   ["ghost text", "settings.copilotProvider"],
   ["qr code", "mobile.addDevice"],
   ["phone screenshots", "mobile.desktopImagesGate"],

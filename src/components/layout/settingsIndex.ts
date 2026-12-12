@@ -246,6 +246,7 @@ const SEARCH_INDEX: Record<NavEntry, SearchPage> = {
       { key: "ollama.contextTitle", aliases: "settings.searchAlias.ollamaContext" },
       { key: "ollama.keepAliveTitle", aliases: "settings.searchAlias.ollamaKeepAlive" },
       { key: "ollama.kvCacheTitle", aliases: "settings.searchAlias.ollamaKvCache" },
+      { key: "ollama.resetTitle", aliases: "settings.searchAlias.ollamaReset" },
       { key: "ollama.storageTitle", open: true },
       { key: "ollama.modelLocationTitle", within: ["ollama.storageTitle"] },
     ],
