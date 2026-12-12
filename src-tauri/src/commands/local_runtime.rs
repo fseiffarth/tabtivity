@@ -360,7 +360,7 @@ mod tests {
     /// replaces the program every saved runtime of the kind starts.
     #[test]
     fn no_start_of_a_kind_runs_beside_its_update() {
-        let _guard = process::LIST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = process::own_list_for_test();
         let update = process::KindUpdate::claim(RuntimeKind::Lemonade).unwrap();
         let err = process::start(&record("rt-updstart", "lemonade")).unwrap_err();
         assert!(err.starts_with(process::BUSY), "{err}");

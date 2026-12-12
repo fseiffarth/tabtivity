@@ -402,11 +402,11 @@ fn a_runtime_opencode_spawn_gets_the_runtime_provider_and_drops_the_renderers() 
 /// version of this fix put the key in both, and in a plain variable).
 #[test]
 fn a_runtime_tab_gets_the_key_of_the_runtime_this_run_started() {
-    use super::super::process::{forget_for_test, remember, RuntimeKey, Owned, LIST_LOCK};
+    use super::super::process::{forget_for_test, remember, RuntimeKey, Owned, own_list_for_test};
     use super::super::RuntimeKind;
     use crate::services::agent_api_keys::ANTHROPIC_CARRIER;
     use crate::services::api_proxy::{RUNTIME_TOKEN_CARRIER, RUNTIME_TOKEN_ENV};
-    let _guard = LIST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = own_list_for_test();
     // Its own id: the other spawn tests (no list lock) never see this key.
     const KID: &str = "rt-keyd5678";
     let on_kid = |mut o: PtyOptions| {

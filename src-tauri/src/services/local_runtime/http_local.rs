@@ -584,6 +584,17 @@ pub(crate) mod test_http {
     }
 }
 
+/// A loopback port nothing accepts on, and the socket that keeps it so: bound
+/// but never listening, a connect to it is refused, and no other test or
+/// program can be handed the port while the socket lives.
+#[cfg(test)]
+pub(super) fn closed_port() -> (tokio::net::TcpSocket, u16) {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind(std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0))).unwrap();
+    let port = socket.local_addr().unwrap().port();
+    (socket, port)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -755,7 +766,7 @@ mod tests {
 
     #[test]
     fn nothing_listening_is_not_running() {
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let (_held, port) = closed_port();
         assert_eq!(connect(&format!("127.0.0.1:{port}"), CONNECT_TIMEOUT).unwrap_err(), NOT_RUNNING);
         assert_eq!(connect("not an address", CONNECT_TIMEOUT).unwrap_err(), NOT_RUNNING);
     }

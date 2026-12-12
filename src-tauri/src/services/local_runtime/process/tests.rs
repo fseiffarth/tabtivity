@@ -126,7 +126,7 @@ fn every_start_draws_a_new_unguessable_key() {
 /// Studio's and a runtime the user started carry none.
 #[test]
 fn the_apps_requests_carry_the_key_of_the_process_this_run_started() {
-    let _guard = LIST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = own_list_for_test();
     let rec = record_of("rt-key01", "llama_server", "http://127.0.0.1:18091");
     assert_eq!(rec.target().runtime_key, None, "a runtime the user started: no key");
     remember("rt-key01", Owned::Process { pid: 4_242_425, kind: RuntimeKind::LlamaServer, key: RuntimeKey::of("feed01") });
@@ -274,14 +274,14 @@ fn no_lookup_reads_a_search_path_or_the_users_home() {
 
 #[test]
 fn only_a_runtime_this_run_started_is_stopped_and_it_is_never_a_user_started_one() {
-    let _guard = LIST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = own_list_for_test();
     assert_eq!(stop("rt-notmine").unwrap(), Answer::unsupported(WHY_NOT_STARTED_HERE), "nothing is killed for an id this run never started");
     assert!(!is_owned("rt-notmine"));
 }
 
 #[test]
 fn the_pid_this_run_spawned_is_the_owner_gates_trusted_pid_for_that_runtime_only() {
-    let _guard = LIST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = own_list_for_test();
     let rec = record_of("rt-trust1", "llama_server", "http://127.0.0.1:18081");
     let other = record_of("rt-trust2", "llama_server", "http://127.0.0.1:18082");
     assert!(rec.target().trusted_pids.is_empty(), "a runtime the user started has none");
@@ -298,7 +298,7 @@ fn the_pid_this_run_spawned_is_the_owner_gates_trusted_pid_for_that_runtime_only
 
 #[test]
 fn the_exit_teardown_reaches_every_started_runtime_once_and_empties_the_list() {
-    let _guard = LIST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = own_list_for_test();
     remember("rt-exit1", Owned::Process { pid: 11, kind: RuntimeKind::LlamaServer, key: RuntimeKey::of("k") });
     remember("rt-exit2", Owned::LmStudio { lms: PathBuf::from("lms"), home: PathBuf::from("home"), daemon: true });
     remember("rt-exit1", Owned::Process { pid: 12, kind: RuntimeKind::LlamaServer, key: RuntimeKey::of("k") });
@@ -330,7 +330,7 @@ fn the_quit_arm_of_the_app_calls_the_runtime_teardown() {
 #[cfg(unix)]
 #[test]
 fn a_real_process_and_its_child_are_gone_after_the_teardown() {
-    let _guard = LIST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = own_list_for_test();
     let mut cmd = std::process::Command::new("sh");
     cmd.args(["-c", "sleep 60 & wait"]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     let pid = crate::paths::spawn_reaped(cmd).unwrap();
@@ -360,7 +360,7 @@ fn a_second_start_stop_or_download_of_one_runtime_is_refused_while_one_runs() {
 
 #[test]
 fn the_state_says_what_the_panel_can_offer() {
-    let _guard = LIST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = own_list_for_test();
     let generic = record_of("rt-state1", "openai_compat", "http://127.0.0.1:8080");
     assert_eq!(state_of(&generic), ProcessState { start: Answer::unsupported(WHY_NO_START), owned: false });
     let far = record_of("rt-state2", "lmstudio", "http://127.0.0.1:1234/engines");
@@ -388,10 +388,10 @@ fn an_error_tail_is_one_short_clean_line() {
 
 #[test]
 fn an_lm_studio_server_that_stopped_by_itself_is_forgotten_not_kept_as_ours() {
-    let _guard = LIST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = own_list_for_test();
     let live = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let up = record_of("rt-stale1", "lmstudio", &format!("http://127.0.0.1:{}", live.local_addr().unwrap().port()));
-    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let (_held, free) = super::super::http_local::closed_port();
     let gone = record_of("rt-stale2", "lmstudio", &format!("http://127.0.0.1:{free}"));
     for id in ["rt-stale1", "rt-stale2"] {
         remember(id, Owned::LmStudio { lms: PathBuf::from("lms"), home: PathBuf::from("home"), daemon: false });
@@ -426,9 +426,9 @@ fn an_lm_studio_start_is_recorded_before_its_daemon_and_server_come_up() {
 
 #[test]
 fn a_start_in_flight_is_not_pruned_as_stale_and_no_start_follows_the_quit() {
-    let _guard = LIST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = own_list_for_test();
     // Recorded, its port not open yet, a start holding the claim: kept.
-    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let (_held, free) = super::super::http_local::closed_port();
     let rec = record_of("rt-quit1", "lmstudio", &format!("http://127.0.0.1:{free}"));
     remember("rt-quit1", Owned::LmStudio { lms: PathBuf::from("lms"), home: PathBuf::from("home"), daemon: true });
     let claim = Busy::claim("rt-quit1").unwrap();
