@@ -191,8 +191,9 @@ gives its usage.
   conversation. `signin.py <label> <bin> <cols> <rows>` reaches the sign-in
   link at a width. Copy `<bin>` into a directory you made read-only first:
   agy updates itself in place. On Windows a read-only flag does not stop
-  it: run every probe with `AGY_CLI_DISABLE_AUTO_UPDATE=1` and check the
-  copy's sha512 after. `store.py <label> [<label>…]` reads `main.py`'s
+  it, and `AGY_CLI_DISABLE_AUTO_UPDATE=1` does not cover `usage` and `models`:
+  deny write and delete on the copy and its folder with `icacls` and check the
+  copy's sha512 a few minutes after. `store.py <label> [<label>…]` reads `main.py`'s
   home the way the phone Chat does (`google_chat`'s queries and protobuf
   fields) and prints the schema statements that differ between labels.
   `statusline.py approval|rate|compat|command <label> <bin> <port>`

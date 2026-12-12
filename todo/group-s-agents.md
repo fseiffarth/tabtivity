@@ -3776,6 +3776,15 @@ unchanged; the new agents are additive.
   - [ ] ✅ Works on macOS
   - [ ] ❌ Doesn't work on macOS
 
+### Antigravity updates itself from a quota read (Windows)
+
+- [ ] `agy usage` and `agy models` leave a detached `agy --bg-updater` that
+  swaps the binary, whatever `AGY_CLI_DISABLE_AUTO_UPDATE` says (1.5.13 and
+  1.5.29, 2026-12-12; `docs/third_party_update_checklist.md` §1.5). On Windows
+  nothing fences the app's `usage --json` read, so it can update agy behind
+  Manage CLIs. One way: run that probe in a kill-on-close job
+  (`services::session_host::win::job` has one), so the updater ends with it.
+
 ### Turn state from each CLI's own hooks — `docs/done/agent_tab_resume_plan.md` (follow-up run)
 
 - [x] Built 2026-11-16: Claude's failure and elicitation events, Codex's

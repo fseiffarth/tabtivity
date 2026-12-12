@@ -550,7 +550,7 @@ const CODEX_ENTRY_FIELDS: &[(&str, CodexField)] = &[
     // the JS `exec`/`wait` pair), `multi_agent_version` and
     // `multi_agent_reasoning_effort` (the `collaboration.*` sub-agent tools).
     // Left out of the entry, a model gets its tools plainly (`web_search`, the
-    // deferred help server) and none of those; verified on 0.169.0 to 0.177.1
+    // deferred help server) and none of those; verified on 0.169.0 to 0.177.3
     // (`scripts/verify-cli/codex/tools_offered.py`). The `-c` keys alone change
     // nothing on a model whose entry names them.
 ];
@@ -1584,7 +1584,7 @@ mod tests {
     /// A real entry names `tool_mode: code_mode_only` (every tool behind the
     /// JS `exec`/`wait` pair) and `multi_agent_version` (the `collaboration.*`
     /// sub-agent tools): neither reaches the catalog, since the chat is
-    /// offered the web tools and the help docs only (Codex 0.169.0 to 0.177.1:
+    /// offered the web tools and the help docs only (Codex 0.169.0 to 0.177.3:
     /// `tools_offered.py` shows no `exec`, `wait` or `collaboration.*` with
     /// them gone; `features.multi_agent=false` alone changes nothing).
     #[test]
