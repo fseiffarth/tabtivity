@@ -171,6 +171,14 @@ page also offers **Install** cards for the three that Tabtivity can install.
   **Delete** after a confirmation (only models the runtime itself downloaded).
   **Download a model** takes `user/repo` or `user/repo:quant` (Hugging Face) for
   llama.cpp and LM Studio, or a catalog name for Lemonade, with progress.
+- **Parallel requests** (LM Studio, and a llama.cpp server Tabtivity starts)
+  is how many requests one loaded model answers at the same time, 1 to 8. With
+  1, two agent tabs on the same model take turns. Each request keeps its full
+  context window, so memory use grows with the number: try 2 first on a small
+  GPU. It applies when the model is next loaded from here (LM Studio: unload it
+  first) or the server next started from here (llama.cpp: **Stop**, then
+  **Start**). An LM Studio model with a small maximum context gets fewer. For many
+  people on one GPU machine, use a shared vLLM server (below).
 - **oMLX** (Macs with Apple Silicon) is only connected to: install it, start it
   and download or delete its models in its own app, then add it here (it usually
   listens on port 8000). oMLX's app has you set an API key when you first open

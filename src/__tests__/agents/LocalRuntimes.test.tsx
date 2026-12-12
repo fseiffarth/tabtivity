@@ -137,6 +137,7 @@ function backend() {
       case "stop_local_runtime":
       case "pull_runtime_model":
       case "delete_runtime_model":
+      case "set_local_runtime_parallel":
         return manageAnswer(cmd, args ?? {});
       case "ollama_is_installed":
         return Promise.resolve(true);
@@ -660,6 +661,39 @@ describe("Start, install, download and delete on a runtime's tab", () => {
     expect(within(other).getByText(/not started by this app/)).toBeTruthy();
     expect(within(other).queryByRole("button", { name: "Stop" })).toBeNull();
     expect(within(other).queryByRole("button", { name: "Start" })).toBeNull();
+  });
+
+  it("parallel requests: the saved number is shown, a pick is saved and the list read again", async () => {
+    saved = [info({ parallel: 1 })];
+    const tab = await tabOf();
+    const pick = await within(tab).findByRole("button", { name: "Parallel requests" });
+    expect(pick.textContent).toMatch(/1/);
+    expect(within(tab).getByText(/next time a model is loaded/)).toBeTruthy();
+    saved = [info({ parallel: 4 })];
+    fireEvent.click(pick);
+    fireEvent.click(await within(tab).findByRole("option", { name: "4" }));
+    await waitFor(() => expect(calls("set_local_runtime_parallel")).toEqual([["set_local_runtime_parallel", { id: "rt-aaaa11", parallel: 4 }]]));
+    await waitFor(() => expect(within(tab).getByRole("button", { name: "Parallel requests" }).textContent).toMatch(/4/));
+  });
+
+  it("parallel requests: a refusal is shown, and a server the app cannot start has no row", async () => {
+    saved = [info({ parallel: 2 })];
+    manageAnswer = () => Promise.reject("local_runtime_unknown");
+    const tab = await tabOf();
+    fireEvent.click(await within(tab).findByRole("button", { name: "Parallel requests" }));
+    fireEvent.click(await within(tab).findByRole("option", { name: "3" }));
+    expect((await within(tab).findByRole("alert")).textContent).toMatch(/not saved any more/);
+    cleanup();
+    processState = { start: { state: "unsupported", value: "not_installed" }, owned: false };
+    saved = [info({ kind: "llama_server", label: "Mine", parallel: 1 })];
+    const own = await tabOf("Mine");
+    await within(own).findByText("qwen3-coder");
+    await waitFor(() => expect(calls("local_runtime_process").length).toBeGreaterThan(1));
+    expect(within(own).queryByText("Parallel requests")).toBeNull();
+    cleanup();
+    processState = { start: { state: "known", value: null }, owned: true };
+    const started = await tabOf("Mine");
+    expect(await within(started).findByText(/next time this app starts the server/)).toBeTruthy();
   });
 
   it("a generic server has no process row at all", async () => {

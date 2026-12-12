@@ -4,7 +4,7 @@
 //! `settings.json` (`runtime_for`). Every command refuses on a hosted server
 //! (decision 11) before anything else; the command classes are the second
 //! line (decision 12): listing, the models and probing a **saved** id are
-//! `core`; probing a typed address, add, remove, load, unload, start, stop,
+//! `core`; probing a typed address, add, remove, set parallel, load, unload, start, stop,
 //! download, delete, install and update are `admin`. Reading what a start
 //! would need (`local_runtime_process`), the install offered for a kind and
 //! the update offered for a saved runtime are `core`: they look at the disk only.
@@ -44,6 +44,15 @@ pub async fn add_local_runtime(kind: String, base_url: String, label: Option<Str
         rt::add_at(&crate::storage::settings_path(), &draft)
     })
     .await
+}
+
+/// Set how many requests one loaded model of the saved runtime `id` answers at
+/// once (1 to 8; llama.cpp and LM Studio). Only saved: a llama.cpp server gets
+/// it at its next start from here, an LM Studio model at its next load.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn set_local_runtime_parallel(id: String, parallel: u32) -> Result<(), String> {
+    refuse_on_server()?;
+    app_core::rt::try_blocking("local-runtimes", move || rt::parallel::set_at(&crate::storage::settings_path(), &id, parallel)).await
 }
 
 /// Remove the saved runtime `id` (an invalid entry too), and the key of one on
@@ -337,6 +346,7 @@ mod tests {
             base_url: "http://127.0.0.1:18089".into(),
             listener_uid: None,
             label: None,
+            parallel: None,
             extra: Default::default(),
         };
         rt::validate_record(&setting, false).unwrap()

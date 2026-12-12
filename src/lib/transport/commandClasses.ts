@@ -430,6 +430,7 @@ export const COMMAND_CLASS_ROWS: readonly (readonly [string, CommandClass])[] = 
   ["probe_local_runtime_url", "admin"],
   ["pull_runtime_model", "admin"],
   ["remove_local_runtime", "admin"],
+  ["set_local_runtime_parallel", "admin"],
   ["start_local_runtime", "admin"],
   ["stop_local_runtime", "admin"],
   ["unload_runtime_model", "admin"],

@@ -39,6 +39,7 @@ mod native;
 pub mod ollama;
 pub mod omlx;
 pub mod openai_compat;
+pub mod parallel;
 pub mod process;
 pub mod remote_owner;
 pub mod runtime_key;
@@ -503,6 +504,9 @@ pub struct RuntimeRecord {
     pub base: BaseUrl,
     pub listener_uid: Option<u32>,
     pub label: Option<String>,
+    /// How many requests one loaded model answers at once, at least 1
+    /// ([`parallel::of`]).
+    pub parallel: u32,
     /// `Some` for a runtime on a connected machine (`host_bound`): never local,
     /// no process control, reached only through its forward.
     pub host: Option<HostBinding>,
@@ -563,7 +567,7 @@ impl RuntimeRecord {
 
     /// The seam for this runtime.
     pub fn runtime(&self) -> Box<dyn LocalRuntime> {
-        runtime_with(self.kind, self.target(), self.base.prefix.clone())
+        runtime_with(self.kind, self.target(), self.base.prefix.clone(), self.parallel)
     }
 }
 
@@ -579,14 +583,15 @@ pub fn target_of(base: &BaseUrl, listener_uid: Option<u32>) -> http_local::Targe
 /// OpenAI-compatible one never claims locality or anything its listing does
 /// not carry.
 pub fn runtime_of(kind: RuntimeKind, base: &BaseUrl, listener_uid: Option<u32>) -> Box<dyn LocalRuntime> {
-    runtime_with(kind, target_of(base, listener_uid), base.prefix.clone())
+    runtime_with(kind, target_of(base, listener_uid), base.prefix.clone(), 1)
 }
 
-/// The seam of `kind` over a prepared target.
-fn runtime_with(kind: RuntimeKind, target: http_local::Target, prefix: String) -> Box<dyn LocalRuntime> {
+/// The seam of `kind` over a prepared target. `parallel` matters to the kind
+/// whose load names it (LM Studio); a llama.cpp server gets it at its start.
+fn runtime_with(kind: RuntimeKind, target: http_local::Target, prefix: String, parallel: u32) -> Box<dyn LocalRuntime> {
     match kind {
         RuntimeKind::LlamaServer => Box::new(llama_server::LlamaServer::new(target, prefix)),
-        RuntimeKind::LmStudio => Box::new(lmstudio::LmStudio::new(target, prefix)),
+        RuntimeKind::LmStudio => Box::new(lmstudio::LmStudio::new(target, prefix).with_parallel(parallel)),
         RuntimeKind::Lemonade => Box::new(lemonade::Lemonade::new(target, prefix)),
         RuntimeKind::Omlx => Box::new(omlx::Omlx::new(target, prefix)),
         RuntimeKind::OpenAiCompat => Box::new(openai_compat::OpenAiCompat::new(kind, target, prefix)),
@@ -620,7 +625,8 @@ pub fn validate_record(record: &LocalRuntimeSetting, allow_remote: bool) -> Resu
         None => None,
         Some(raw) => Some(clean_label(raw).map_err(|e| (EntryStatus::Invalid, e))?),
     };
-    Ok(RuntimeRecord { id: record.id.clone(), kind, base, listener_uid: record.listener_uid, label, host: None })
+    let parallel = parallel::of(kind, &base, record.parallel);
+    Ok(RuntimeRecord { id: record.id.clone(), kind, base, listener_uid: record.listener_uid, label, parallel, host: None })
 }
 
 /// Whether `settings` allows a runtime on another machine.
@@ -775,6 +781,10 @@ pub struct RuntimeInfo {
     /// ([`RuntimeRecord::saves_key`]). Absent from the wire otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub has_key: Option<bool>,
+    /// How many requests one loaded model answers at once, for a runtime that
+    /// takes the setting ([`parallel::takes`]). Absent from the wire otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parallel: Option<u32>,
 }
 
 /// Cut `text` to at most `max` characters, for showing a saved string that
@@ -811,6 +821,7 @@ pub fn list_with(settings: &crate::schema::Settings, machines: &dyn Fn() -> Mach
                     match judged {
                         Ok(ok) => RuntimeInfo {
                             has_key: ok.saves_key().then(|| runtime_key::has(&ok.id)),
+                            parallel: parallel::takes(ok.kind, &ok.base).then_some(ok.parallel),
                             id: ok.id,
                             kind: ok.kind.as_str().to_string(),
                             label: ok.label,
@@ -832,6 +843,7 @@ pub fn list_with(settings: &crate::schema::Settings, machines: &dyn Fn() -> Mach
                             problem: Some(problem),
                             host: None,
                             has_key: None,
+                            parallel: None,
                         },
                     }
                 }
@@ -850,6 +862,7 @@ pub fn list_with(settings: &crate::schema::Settings, machines: &dyn Fn() -> Mach
                     problem: Some(format!("{INVALID_RECORD}: the saved entry is not a runtime record")),
                     host: None,
                     has_key: None,
+                    parallel: None,
                 },
             })
         })
@@ -883,6 +896,7 @@ fn host_info_row(id: &str, record: &LocalRuntimeHostSetting, judged: Result<Runt
                 problem: None,
                 host,
                 has_key: None,
+                parallel: None,
                 id: ok.id,
             }
         }
@@ -897,6 +911,7 @@ fn host_info_row(id: &str, record: &LocalRuntimeHostSetting, judged: Result<Runt
             problem: Some(problem),
             host: None,
             has_key: None,
+            parallel: None,
         },
     }
 }
@@ -948,6 +963,7 @@ pub fn add_at(path: &std::path::Path, draft: &Draft) -> Result<RuntimeInfo, Stri
             base_url: url.clone(),
             listener_uid: draft.listener_uid,
             label: draft.label.clone(),
+            parallel: None,
             extra: Default::default(),
         };
         list.push(LocalRuntimeEntry::Record(record));
@@ -964,6 +980,7 @@ pub fn add_at(path: &std::path::Path, draft: &Draft) -> Result<RuntimeInfo, Stri
             host: None,
             // A fresh id: nothing is saved for it yet.
             has_key: (draft.kind == RuntimeKind::Omlx && draft.base.loopback).then_some(false),
+            parallel: parallel::takes(draft.kind, &draft.base).then_some(1),
         })
     })
 }

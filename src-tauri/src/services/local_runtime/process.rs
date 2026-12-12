@@ -440,7 +440,8 @@ pub fn plan(record: &RuntimeRecord, binary: &Path, state_dir: &Path, keys: &Star
     Ok(match record.kind {
         // Router mode (no `-m`): models from the folder and the Hub cache, loaded on
         // demand. Without `-c` a model loads at its trained window (42 GB for a 2.5 GB
-        // file was measured), and `-np 1` keeps one slot per model.
+        // file was measured). `-np` is the slots per model (`super::parallel`, 1 unless
+        // the user asked for more) and divides `-c`, so `-c` grows with it.
         //
         // The key and the switches ride the environment (`LLAMA_API_KEY`, b12952's
         // `--help`): the router strips `--api-key` from the children it starts per
@@ -456,8 +457,8 @@ pub fn plan(record: &RuntimeRecord, binary: &Path, state_dir: &Path, keys: &Star
             let mut args = strings(&["--models-dir"]);
             args.push(path(&models));
             args.extend(strings(&["--host", host, "--port", &port, "-c"]));
-            args.push(super::DEFAULT_LOAD_CONTEXT.to_string());
-            args.extend(strings(&["-np", "1"]));
+            args.push((super::DEFAULT_LOAD_CONTEXT * u64::from(record.parallel)).to_string());
+            args.extend(strings(&["-np", &record.parallel.to_string()]));
             env.push(var("LLAMA_API_KEY", keys.api.as_str().to_string()));
             env.push(var("LLAMA_ARG_CORS_ORIGINS", "localhost".to_string()));
             env.push(var("LLAMA_CACHE", path(&cache)));

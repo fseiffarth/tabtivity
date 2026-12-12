@@ -413,6 +413,27 @@ mod lm_studio_tests {
     }
 
     #[test]
+    fn parallel_requests_load_a_window_each_and_report_one_requests_share() {
+        let set_to_four = || LmStudio::new(target(), String::new()).with_parallel(4);
+        let server = listing(fixture!("lmstudio", "api_v1_models_unloaded.json"));
+        assert_eq!(set_to_four().load(KEY).unwrap(), Answer::Known(()));
+        let body: serde_json::Value = serde_json::from_str(server.posts()[0].1.as_deref().unwrap()).unwrap();
+        assert_eq!(body, json!({ "model": KEY, "context_length": 131_072, "parallel": 4, "echo_load_config": false }));
+
+        let loaded: &'static str = r#"{"models":[{"type":"llm","key":"m-1","max_context_length":262144,"loaded_instances":[
+            {"id":"m-1","config":{"context_length":131072,"parallel":4}}]}]}"#;
+        let _s = listing(loaded);
+        match set_to_four().capabilities("m-1").unwrap() {
+            Answer::Known(caps) => assert_eq!(caps.context_length, Some(32_768), "an agent beside three others"),
+            other => panic!("{other:?}"),
+        }
+        match set_to_four().list_models().unwrap() {
+            Answer::Known(models) => assert_eq!(models[0].context_length, Some(32_768)),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
     fn a_small_models_window_is_never_raised_past_its_maximum() {
         let small: &'static str = r#"{"models":[{"type":"llm","key":"tiny-1","size_bytes":10,"max_context_length":4096,"loaded_instances":[]}]}"#;
         let server = listing(small);

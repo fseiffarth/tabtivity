@@ -273,6 +273,7 @@ fn a_runtime_on_this_computer_has_no_tunnel_and_an_owner_is_required() {
         base_url: "http://127.0.0.1:18089".into(),
         listener_uid: None,
         label: None,
+        parallel: None,
         extra: Default::default(),
     };
     let local = crate::services::local_runtime::validate_record(&setting, false).unwrap();

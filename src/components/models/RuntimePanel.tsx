@@ -10,6 +10,7 @@ import { useRuntimeOpenWith } from "./RuntimeOpenWith";
 import { SpeedTestButton, useModelSpeedsOnShow } from "./ModelSpeed";
 import { useDialogs } from "../common/PromptDialogs";
 import { RuntimeKeyField } from "./RuntimeHostControls";
+import { RuntimeParallelRow } from "./RuntimeParallelRow";
 import { RuntimeHostStatus } from "./RuntimeHostStatus";
 import {
   NotVerifiedLocal,
@@ -77,6 +78,10 @@ export function RuntimePanel({
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
   const host = runtime.host;
+  // A llama.cpp server gets the number from the app's start, so one the app cannot start has no row.
+  const takesParallel =
+    runtime.parallel !== undefined &&
+    (runtime.kind !== "llama_server" || process.state?.owned === true || process.state?.start.state === "known");
   const refreshHosts = useLocalRuntimesStore((s) => s.refreshHosts);
   const refreshRuntimes = useLocalRuntimesStore((s) => s.refresh);
   // The machine's row (for its Connect action), read while the tab is shown.
@@ -171,6 +176,7 @@ export function RuntimePanel({
               </span>
             </div>
             <RuntimeProcessRows runtime={runtime} snap={snap} process={process} label={label} />
+            {takesParallel && <RuntimeParallelRow runtime={runtime} onSaved={snap.refresh} />}
             {runtime.hasKey !== undefined && (
               <div className="settings-card-row runtime-host-key-row">
                 <RuntimeKeyField runtime={runtime} onAnswer={snap.refresh} />

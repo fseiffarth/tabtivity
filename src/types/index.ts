@@ -137,6 +137,9 @@ export interface LocalRuntimeInfo {
   /** Whether a key is saved, for a runtime on this computer that takes one (oMLX);
    *  absent for any other. The key itself never crosses. */
   hasKey?: boolean;
+  /** How many requests one loaded model answers at once, for a runtime that takes the
+   *  setting (llama.cpp on this computer, LM Studio); absent for any other. */
+  parallel?: number;
 }
 
 /** The one state vocabulary of a runtime on a connected machine (plan decision 16). */

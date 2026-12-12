@@ -46,6 +46,15 @@ export function addLocalRuntime(args: {
   });
 }
 
+/** The most requests at once `setLocalRuntimeParallel` takes (`parallel::MAX_PARALLEL`). */
+export const MAX_PARALLEL = 8;
+
+/** Save how many requests one loaded model of the runtime `id` answers at once. It applies when the
+ *  app next starts the llama.cpp server, or next loads the LM Studio model. */
+export function setLocalRuntimeParallel(id: string, parallel: number): Promise<void> {
+  return invoke<void>("set_local_runtime_parallel", { id, parallel });
+}
+
 /** Whether a runtime of that id was there. */
 export function removeLocalRuntime(id: string): Promise<boolean> {
   return invoke<boolean>("remove_local_runtime", { id });

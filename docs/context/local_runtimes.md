@@ -145,7 +145,7 @@ What a reader of the measurements below would not expect from the code
   per-load context to send.
 - **Load context** for LM Studio and Lemonade: `min(32768, trained maximum)`
   (`load_context`; the smaller window a spawned Ollama gets). LM Studio also
-  sends `parallel: 1`; Lemonade sends `ctx_size` only for a `llamacpp` model.
+  sends `parallel` (next section); Lemonade sends `ctx_size` only for a `llamacpp` model.
 - **Lemonade lists only downloaded `chat` models** (an unlabelled entry stays);
   its `unload` refuses an empty name before any request and only sends a model
   the health says is loaded. LM Studio's unload takes the `instance_id`s from the
@@ -184,6 +184,26 @@ wrong:
   key, so the UI asks for a *sub key*, which that API refuses.
 - **Locality is not attested.** A Prefill Accelerator (another Mac or a CUDA machine)
   may compute part of a prompt, and no `/v1` answer says so.
+
+## Parallel requests
+
+`local_runtime/parallel.rs`, `LocalRuntimeSetting.parallel` (unset = 1, at most
+8), command `set_local_runtime_parallel`, UI `RuntimeParallelRow.tsx`.
+
+- **The context grows with the slots.** Both engines take one context for all of
+  them. llama-server without a unified cache (any explicit `-np`) gives each slot
+  `-c / -np` (b12952 source, `llama-context.cpp`, `server.cpp`), so a start
+  passes `-c 32768·N -np N`. LM Studio's docs say its slots share one unified
+  cache; a load sends `context_length: window·n, parallel: n`, with `n` cut until
+  the product fits the model's `max_context_length`.
+- **An agent is told one request's window.** llama-server's `meta.n_ctx` and
+  `/props` are already one slot's (`slot_n_ctx`). LM Studio lists the whole
+  context, so `parallel::share` divides it, only for a runtime set above 1 and
+  never below `min(context, 32768)` (a model the user loaded there has 4 slots
+  by default and would otherwise be reported at 8192).
+- **Not live-measured:** LM Studio with `parallel` above 1 at these sizes, and
+  a llama-server start with `-np` above 1 (read from the source only).
+- A llama.cpp server this app cannot start shows no row: `-np` is a start flag.
 
 ## Install, start and download (step D)
 
@@ -284,7 +304,7 @@ methods of the three adapters, `http_local::open_lines`):
   running when the process ends can leave its program behind (not measured).
 - **Start argv** (built in `process::plan`, ports from the saved record, never a
   default): llama-server `--models-dir <state>/local-runtimes/<id>/models --host
-  127.0.0.1 --port <p> -c 32768 -np 1` (router mode; without `-c` a model loads at its
+  127.0.0.1 --port <p> -c 32768 -np 1` (router mode; more with Parallel requests; without `-c` a model loads at its
   trained window); Lemonade `lemond --port <p> --host 127.0.0.1 --no-broadcast
   <state>/local-runtimes/<id>/cache <…>/config` (it also opens a WebSocket port, 9000
   here, and a `llama-server` child port per loaded model on 127.0.0.1, neither of them the
