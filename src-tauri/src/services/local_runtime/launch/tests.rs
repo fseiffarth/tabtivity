@@ -388,6 +388,7 @@ fn a_runtime_opencode_spawn_gets_the_runtime_provider_and_drops_the_renderers() 
     assert_eq!(cfg["provider"][ID]["options"]["baseURL"], "http://127.0.0.1:13305/v1");
     assert_eq!(cfg["provider"][ID]["name"], "My LM");
     assert_eq!(cfg["provider"][ID]["models"][MODEL]["limit"]["context"], 32768);
+    assert_eq!(cfg["compaction"]["reserved"], 4915, "not OpenCode's flat 16 000");
     assert!(o.local_model);
 }
 

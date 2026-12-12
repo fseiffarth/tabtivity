@@ -936,6 +936,27 @@ fn opencode_gets_the_first_load_window_of_a_model_not_loaded_yet() {
     assert!(models["old:1b"].get("limit").is_none());
 }
 
+/// OpenCode reserves a flat 16 000 tokens from a 32 000 token window up, half of
+/// a 32 768 one: it then compacted on every message. A small window carries its
+/// own compaction values, a large one keeps OpenCode's.
+#[test]
+fn opencode_gets_room_to_work_in_a_small_window() {
+    let compaction = |loaded: &[LoadedModel], requested: Option<&str>, window: Option<u64>| {
+        let cfg: serde_json::Value =
+            serde_json::from_str(&opencode_ollama_config("h:1", loaded, requested, window)).unwrap();
+        cfg.get("compaction").cloned()
+    };
+    let small = serde_json::json!({ "reserved": 4915, "preserve_recent_tokens": 4096, "background": false });
+    let both = [loaded("small:1b", Some(32_768)), loaded("large:1b", Some(65_536))];
+    assert_eq!(compaction(&both, Some("small:1b"), None), Some(small.clone()));
+    assert_eq!(compaction(&both, Some("large:1b"), None), None);
+    // A model not loaded yet: the window its first load will get.
+    assert_eq!(compaction(&both[1..], Some("new:1b"), Some(32_768)), Some(small.clone()));
+    // No model named: the smallest window on offer; none known, none guessed.
+    assert_eq!(compaction(&both, None, None), Some(small));
+    assert_eq!(compaction(&[loaded("old:1b", None)], Some("old:1b"), None), None);
+}
+
 #[test]
 fn next_load_window_is_the_server_default_or_modelfile_capped_at_training() {
     use crate::services::ollama_client::next_load_window;

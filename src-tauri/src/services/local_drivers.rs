@@ -566,6 +566,34 @@ pub(crate) fn env_name_ok(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
 }
 
+/// Below this window OpenCode's fixed compaction reserve costs too much of it
+/// ([`opencode_compaction`]); from here on its own defaults fit.
+const OPENCODE_DEFAULT_COMPACTION_WINDOW: u64 = 65_536;
+
+/// The `compaction` block for a local model running with a `window` token
+/// context, or `None` where OpenCode's own defaults fit. Pure + tested.
+///
+/// OpenCode keeps `max(15 %, 16000)` tokens free from a 32 000 token window up
+/// and carries the last 15 000 through a compaction. Its prompt in a tab here
+/// is about 12 000 tokens before the first message, so at 32 768 it compacted
+/// at 16 768, was over that again right after, and compacted on every message
+/// (2.5.1, measured 2026-12-12). With these values the same conversation runs
+/// to about 27 800 and compacts once. The background summary is off: a local
+/// model answers one request at a time, so it delays the next message, and
+/// most were thrown away unused.
+///
+/// `reserved` and `preserve_recent_tokens` are the 1.x names of `buffer` and
+/// `keep.tokens`; 2.x reads both, and this config is in the 1.x shape.
+fn opencode_compaction(window: u64) -> Option<serde_json::Value> {
+    (1..OPENCODE_DEFAULT_COMPACTION_WINDOW).contains(&window).then(|| {
+        serde_json::json!({
+            "reserved": window * 15 / 100,
+            "preserve_recent_tokens": window / 8,
+            "background": false,
+        })
+    })
+}
+
 /// The inline OpenCode config (`OPENCODE_CONFIG_CONTENT`) of a tab on `model`
 /// served by the saved runtime `runtime_id` at `base_url`: the
 /// `@ai-sdk/openai-compatible` provider [`opencode_ollama_config`] builds for
@@ -575,7 +603,8 @@ pub(crate) fn env_name_ok(name: &str) -> bool {
 /// placeholder key. `context` is the window the runtime reports for the
 /// model: it becomes `limit.context` (and an output cap of a quarter of it,
 /// at most 8192, the Phase 0 figure); without one OpenCode's own default
-/// stands — a guessed window is wrong with confidence. Its header wait is
+/// stands — a guessed window is wrong with confidence. A small one also
+/// carries [`opencode_compaction`]. Its header wait is
 /// [`OPENCODE_LOCAL_HEADER_TIMEOUT_MS`]. `key_env` names the variable the
 /// key is read from (`{env:<name>}`: a runtime on a connected machine's relay
 /// token or a started runtime's key, which so never enters the config, a tmux
@@ -616,7 +645,11 @@ pub(crate) fn opencode_runtime_config(
             "whitelist": [model],
         }),
     );
-    Some(serde_json::json!({ "provider": providers }).to_string())
+    let mut config = serde_json::json!({ "provider": providers });
+    if let Some(compaction) = context.and_then(opencode_compaction) {
+        config["compaction"] = compaction;
+    }
+    Some(config.to_string())
 }
 
 /// The line an older build wrote for a model without tools: no tool is named
@@ -976,6 +1009,10 @@ pub(crate) fn loaded_models(ps_body: &str) -> Option<Vec<LoadedModel>> {
 /// yet carries `requested_window`, the window its first load will get
 /// ([`expected_context_length`]); without one it is left to OpenCode's own
 /// figure. Its header wait is [`OPENCODE_LOCAL_HEADER_TIMEOUT_MS`].
+///
+/// `compaction` ([`opencode_compaction`]) is one setting for the whole tab, so
+/// it follows the requested model's window, or the smallest one on offer when
+/// the tab names none.
 pub(crate) fn opencode_ollama_config(
     addr: &str,
     loaded: &[LoadedModel],
@@ -1005,7 +1042,11 @@ pub(crate) fn opencode_ollama_config(
             (n.to_string(), entry)
         })
         .collect();
-    serde_json::json!({
+    let tab_window = match requested.filter(|r| !r.is_empty()) {
+        Some(r) => window(r),
+        None => loaded.iter().filter_map(|m| m.context).min(),
+    };
+    let mut config = serde_json::json!({
         "provider": {
             "ollama": {
                 "npm": "@ai-sdk/openai-compatible",
@@ -1018,8 +1059,11 @@ pub(crate) fn opencode_ollama_config(
                 "whitelist": names,
             }
         }
-    })
-    .to_string()
+    });
+    if let Some(compaction) = tab_window.and_then(opencode_compaction) {
+        config["compaction"] = compaction;
+    }
+    config.to_string()
 }
 
 /// `OPENCODE_CONFIG_CONTENT` for an OpenCode spawn asking for `requested`, or

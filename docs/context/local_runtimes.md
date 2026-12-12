@@ -84,7 +84,10 @@ What a later reader would get wrong (code: `local_runtime/launch.rs`,
 - **Tools and windows come from the seam, never a guess.** vibe keeps its tools
   unless the runtime says the model has none (a generic server cannot say);
   OpenCode's `limit.context` is the runtime's reported window, omitted when it
-  reports none.
+  reports none. Below 65 536 the config also carries a `compaction` block
+  (`local_drivers::opencode_compaction`, Ollama's config too): OpenCode 2.5.1
+  reserves a flat 16 000 tokens from a 32 000 window up and keeps 15 000
+  through a compaction, so at 32 768 a tab compacted on every message.
 
 ## Claude Code and Codex on a runtime (step C2)
 
