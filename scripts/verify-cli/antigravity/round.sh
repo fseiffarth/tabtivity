@@ -5,8 +5,8 @@
 #   → tmp/verify-cli/antigravity/round-<label>.log
 #
 # Runs main.py (80 and 42 columns), second.py, hooks.py (events, turns, tabs,
-# format), queued.py (44, 56), steps.py, signin.py (80x24, 42x24), store.py
-# and remote.py, each on its own port from <port> up (fourteen ports). Use a
+# format), statusline.py (approval, rate), queued.py (44, 56), steps.py, signin.py (80x24, 42x24), store.py
+# and remote.py, each on its own port from <port> up (sixteen ports). Use a
 # fresh label per run: a reused home skips the first-run screens. <bin> must
 # be a read-only copy (agy.py says why); its sha512 is logged before and after.
 set -u
@@ -37,6 +37,7 @@ step main.py
 step main.py -- 42
 step second.py
 for mode in events turns tabs format; do step hooks.py "$mode"; done
+for mode in approval rate; do step statusline.py "$mode"; done
 step queued.py -- 44
 step queued.py -- 56
 step steps.py

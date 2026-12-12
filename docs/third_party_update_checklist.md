@@ -1811,6 +1811,31 @@ every agy spawn gets `AGY_CLI_DISABLE_AUTO_UPDATE=1` (named in the binary,
 not documented; re-check the name on each release:
 `grep -a AGY_CLI_DISABLE_AUTO_UPDATE <agy>`).
 
+Antigravity's status-line command (`services::antigravity_line`, since 2026-12-12,
+1.5.29+, probed offline on the stub, never live): on each new release run
+`scripts/verify-cli/antigravity/statusline.py approval` (and `rate`, `compat`,
+`command`) and re-check:
+
+- `settings.json` `"statusLine": {"type":"command","command":…,
+  "stack_with_default":true}` still runs the command through a shell with the
+  JSON on stdin, and a command that prints nothing leaves every row as it was
+  (without `stack_with_default` it blanks the footer; a `command` that is no
+  string makes agy exit at start);
+- the payload still carries `conversation_id`, `conversation_title` (after the
+  first answer), `model.effort`, `context_window.context_window_size` and
+  `remaining_percentage` (0 and 0 before a model is chosen), `agent_state`
+  (`authenticating`, `initializing`, `idle`, `working`, `tool_use`) and, only
+  while a tool waits on its approval, `tool_confirmation_pending: true` (also
+  for a subagent's approval: from the changelog, not probed);
+- the order around an approval: hook `PreToolUse`, then the first flagged
+  payload; answered, a payload without the flag and `working` first; refused
+  or cancelled with Esc, a payload without the flag and `idle`, and no hook
+  event. If the flag ever shows when no wait is on screen, or lags behind an
+  answer by more than a redraw, the `decision` mark would flicker: drop the
+  approval part of `line.sh` and keep the figures;
+- the run rate stays event-driven (a few runs per state change, none while a
+  turn spins or on a keystroke).
+
 Antigravity's per-tab resume depends on its user hooks
 (`services::antigravity_session`, since 2026-11-16, probed on 1.5.2–1.5.11). On
 each new release run `scripts/verify-cli/antigravity/hooks.py format` (and
@@ -4026,13 +4051,15 @@ kept the empty box and the rule above the sheet. Fixed (`USAGE_DIVIDER` in
 line and need account quota data, so they could not be drawn offline: unverified.
 Changelog items near what Tabtivity reads, not exercised: the auto-generated
 conversation title applies at once (`conversation_title` in a custom
-`statusLine` and OSC 7501; Tabtivity sets neither), `agy usage` and the
+`statusLine`, now read: `services::antigravity_line`, and OSC 7501, which
+Tabtivity does not set), `agy usage` and the
 `statusLine` JSON omit `remaining_amount` when a bucket has no count (`agy usage
 --json` is now read: `agent_usage::antigravity_panel` for 1.5.29 and later,
 signed-in output never seen, so by field name and unverified; signed out it is
 exit 1 and `Error: Please sign in to view account usage.`, re-checked on 1.5.29
 with `scripts/verify-cli/antigravity/quota.py`, which also lists the bucket-shaped
-objects of a signed-in answer; the `statusLine` JSON stays read by nothing yet), `NON_RETRYABLE_QUOTA_EXCEEDED` answers fail at once instead of
+objects of a signed-in answer; the `statusLine` JSON is read by
+`services::antigravity_line`, which takes no quota), `NON_RETRYABLE_QUOTA_EXCEEDED` answers fail at once instead of
 being retried (a Google-API code the stub's Gemini path never sends), queued
 prompts no longer stick after a cancel with subagents running, `/resume`,
 `/rewind`, `--continue` show a `Loading conversation` line, a resumed
