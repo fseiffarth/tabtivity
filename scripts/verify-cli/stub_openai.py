@@ -12,7 +12,8 @@
 # A Responses tool inside a namespace is named `<namespace>.<tool>`.
 # Every request is logged: offered tools, last prompt, tool results; a chat
 # completion also its `model` and every `STUBMARK-<WORD>` it carries (what an
-# instructions file or a hook put in front of the model).
+# instructions file or a hook put in front of the model), all its user text
+# (`user_text`) and how many pictures it carries (`images`).
 import json,os,sys,re,time
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
@@ -54,6 +55,7 @@ class H(BaseHTTPRequestHandler):
         after=[m for m in msgs[msgs.index(users[-1])+1:]] if users else []
         ntool=sum(1 for m in after if m.get('role')=='tool')
         rec={'path':self.path,'model':d.get('model'),'tools':tools,'prompt':prompt[-300:],'last_role':last.get('role'),'tool_results':[text_of(m)[:700] for m in after if m.get('role')=='tool'],
+             'user_text':' '.join(text_of(m) for m in users)[-2000:],'images':body.count(b'"image_url":{'),
              'marks':sorted(set(re.findall(r'STUBMARK-[A-Z]+',body.decode('utf-8','replace'))))}
         log.write(json.dumps(rec)+'\n')
         if self.fail(prompt): return

@@ -148,6 +148,10 @@ gives its usage.
   first, one sent mid-turn, the Stop's Esc pair, `/new` and `/clear` — and
   reads the stub's log for whether each Enter submitted. `VERIFY_OC_MENTION=typed` sends
   the space that closes the `@` picker as its own key (the old, racy writes).
+  `picture.py <label> <bin> <port> [<config>:<way>…]` counts the pictures that
+  reach the model, per delivery (`@path`, a pasted path, the composer's own
+  writes as `app`, the `read` tool) and per model entry (with, without and
+  silent about vision).
   Run it from a tab
   that is not OpenCode, or with `OPENCODE*` and `TABTIVITY_OPENCODE_SESSION`
   unset: inside an OpenCode tab the session plugin takes the probe for a
