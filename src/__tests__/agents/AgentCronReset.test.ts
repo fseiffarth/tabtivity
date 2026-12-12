@@ -14,6 +14,7 @@ import {
   VERIFY_AFTER_SEND_MS,
   openSessionReset,
   agentHasStoredLogin,
+  type LoginBaseline,
   resetChainStep,
   resetDueCmds,
   signedOutToClear,
@@ -210,7 +211,7 @@ describe("agent cron — a signed-out agent", () => {
   });
 
   it("is cleared by a login that appears, not by one it was already marked with", () => {
-    const baseline = new Map<string, boolean>();
+    const baseline: LoginBaseline = new Map();
     // First look: no login. Nothing cleared.
     expect(signedOutToClear(["codex"], [login()], baseline)).toEqual([]);
     expect(signedOutToClear(["codex"], [login()], baseline)).toEqual([]);
@@ -220,11 +221,27 @@ describe("agent cron — a signed-out agent", () => {
 
     // Marked while a login was stored (the CLI refused it): looking again does
     // not retry every minute.
-    const stale = new Map<string, boolean>();
+    const stale: LoginBaseline = new Map();
     expect(signedOutToClear(["codex"], [login({ signed_in: true })], stale)).toEqual([]);
     expect(signedOutToClear(["codex"], [login({ signed_in: true })], stale)).toEqual([]);
     // An agent that is no longer marked is forgotten.
     expect(signedOutToClear([], [], stale)).toEqual([]);
     expect(stale.size).toBe(0);
+  });
+
+  it("is cleared by signing in again over a login the CLI refused", () => {
+    const refused = login({ signed_in: true, login_changed_at: 1_000 });
+    const baseline: LoginBaseline = new Map();
+    expect(signedOutToClear(["codex"], [refused], baseline)).toEqual([]);
+    expect(signedOutToClear(["codex"], [refused], baseline)).toEqual([]);
+    // A row with no stamp (an older backend) is no change.
+    expect(signedOutToClear(["codex"], [login({ signed_in: true })], baseline)).toEqual([]);
+    // The sign-in tab wrote a new login.
+    expect(signedOutToClear(["codex"], [login({ signed_in: true, login_changed_at: 2_000 })], baseline)).toEqual(["codex"]);
+    expect(baseline.size).toBe(0);
+    // A sign-out (the file goes) is not a new login.
+    const gone: LoginBaseline = new Map();
+    expect(signedOutToClear(["codex"], [refused], gone)).toEqual([]);
+    expect(signedOutToClear(["codex"], [login()], gone)).toEqual([]);
   });
 });

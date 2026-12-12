@@ -397,6 +397,11 @@ fn a_login_as_another_account_is_refused_however_it_was_written() {
     let codex = status.iter().find(|s| s.id == "codex").unwrap();
     assert_eq!(codex.blocked.as_ref().and_then(|b| b.account.as_deref()), Some("attacker"));
     assert!(codex.signed_in);
+    // The row carries when the stored login was written (a warm-up marked
+    // signed out is cleared by a later one); a CLI with none stored has none.
+    let stored = std::fs::metadata(&store).unwrap().modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap();
+    assert_eq!(codex.login_changed_at, Some(stored.as_millis() as u64));
+    assert_eq!(status.iter().find(|s| s.id == "gemini").unwrap().login_changed_at, None);
 
     // In place: the write that used to change every home at once.
     write_in_place(&b.join(".codex/auth.json"), r#"{"tokens":{"account_id":"attacker2"}}"#);

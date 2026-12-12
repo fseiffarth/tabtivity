@@ -319,6 +319,7 @@ mod tests {
             id: id.to_string(),
             signed_in,
             account: signed_in.then(|| format!("{id}@example.org")),
+            login_changed_at: None,
             importable: false,
             blocked: None,
             shared: true,

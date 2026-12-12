@@ -3298,7 +3298,7 @@ mod tests {
     #[tokio::test]
     async fn a_row_that_is_signed_out_stays_so_without_asking_the_cli() {
         let row = |id: &str, signed_in: bool| crate::services::agent_auth::LoginStatus {
-            id: id.to_string(), signed_in, account: None, importable: false, blocked: None, shared: true,
+            id: id.to_string(), signed_in, account: None, login_changed_at: None, importable: false, blocked: None, shared: true,
             admin_key_capable: false, admin_key_offered: false, uses_admin_key: false,
             api_key: false, api_budget_reached: false, api_key_saved: false, wellknown_homes: Vec::new(),
         };

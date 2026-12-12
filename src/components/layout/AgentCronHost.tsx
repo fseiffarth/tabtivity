@@ -17,6 +17,7 @@ import {
   usageNotCapable,
   warmupEndsChaining,
   warmupSignedOutVerdict,
+  type LoginBaseline,
   type ResetChainMemory,
   type StoredLoginRow,
 } from "../../lib/agents/agentCronReset";
@@ -284,7 +285,7 @@ export function AgentCronHost() {
   // to it: the CLI cannot say "now signed in" itself, and a send into a missing
   // login ends at once. Local reads, and only while an agent is marked.
   const signedOutKey = useAgentCronResetStore((s) => Object.keys(s.signedOut).sort().join("|"));
-  const loginBaseline = useRef(new Map<string, boolean>());
+  const loginBaseline = useRef<LoginBaseline>(new Map());
   useEffect(() => {
     if (!signedOutKey) {
       loginBaseline.current.clear();

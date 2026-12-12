@@ -171,7 +171,12 @@ export interface StoredLoginRow {
   api_key?: boolean;
   uses_admin_key?: boolean;
   admin_key_offered?: boolean;
+  /** When the stored login was last written, ms; absent from an older backend. */
+  login_changed_at?: number | null;
 }
+
+/** What the stored login of a signed-out agent looked like when it was marked. */
+export type LoginBaseline = Map<string, { has: boolean; changedAt: number | null }>;
 
 /** Whether `agent` (registry id or binary) has a login or a key to run on, as
  *  Manage CLIs reads a login: a CLI whose login Tabtivity does not track says
@@ -185,22 +190,24 @@ export function agentHasStoredLogin(logins: readonly StoredLoginRow[], agent: st
 }
 
 /** Which signed-out agents a look at the stored logins clears: those that had
- *  no login when first looked at and have one now. One that already had a login
- *  when it was marked (the CLI refused a login Tabtivity thinks it holds) is not
- *  cleared by it, or a stale login would be tried again at every look; a
+ *  no login when first looked at and have one now, or whose login was written
+ *  again since. One that already had a login when it was marked (the CLI refused
+ *  a login Tabtivity thinks it holds) is not cleared by that same login, or a
+ *  stale one would be tried again at every look; signing in again or a
  *  successful start clears it. `baseline` is the per-agent first look, kept by
  *  the caller across looks and pruned here. */
 export function signedOutToClear(
   signedOut: readonly string[],
   logins: readonly StoredLoginRow[],
-  baseline: Map<string, boolean>,
+  baseline: LoginBaseline,
 ): string[] {
   const clear: string[] = [];
   for (const cmd of signedOut) {
     const has = agentHasStoredLogin(logins, cmd);
+    const changedAt = logins.find((l) => l.id === loginIdForCmd(cmd))?.login_changed_at ?? null;
     const first = baseline.get(cmd);
-    if (first === undefined) baseline.set(cmd, has);
-    else if (has && !first) clear.push(cmd);
+    if (first === undefined) baseline.set(cmd, { has, changedAt });
+    else if (has && (!first.has || (first.changedAt !== null && changedAt !== null && changedAt !== first.changedAt))) clear.push(cmd);
   }
   for (const cmd of [...baseline.keys()]) if (!signedOut.includes(cmd) || clear.includes(cmd)) baseline.delete(cmd);
   return clear;
