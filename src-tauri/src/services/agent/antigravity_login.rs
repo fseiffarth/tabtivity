@@ -6,11 +6,14 @@
 //! the file cannot. The answer refines `signed_in` for Antigravity in Manage CLIs
 //! and the CLIs overview (`commands::agents::refine_antigravity_login`):
 //!
-//! - **Exit 0** signed in, **exit 1** not, **anything else** (a crash, a
-//!   timeout, a CLI that did not start, an older `agy` that has no `login`)
-//!   unknown, which keeps the file's answer. Only the exit code is read: the
-//!   words it prints (a keyring warning, `Error: not signed in; …`) are never
-//!   kept or shown.
+//! - **Exit 0** signed in. **Exit 1** not, but only when it says so (`Error:
+//!   not signed in; …`, `… (saved credentials are expired or revoked); …`): the
+//!   check asks Google to refresh the token, and offline, or on a server error
+//!   there, it exits 1 as well, with `Error: could not verify saved
+//!   credentials: …`. That, and **anything else** (a crash, a timeout, a CLI
+//!   that did not start, an older `agy` that has no `login`), is unknown, which
+//!   keeps the file's answer. The words are compared and dropped, never kept or
+//!   shown.
 //! - **Never without a login.** The check is asked only of a store that holds
 //!   one (`agent_auth::signed_in_in`) and only of a host `agy` that has the
 //!   subcommand (`agent_registry::antigravity_has_login_command`).
@@ -33,9 +36,8 @@ pub const AGENT_ID: &str = "antigravity";
 /// The arguments of the check. A subcommand of the CLI, never a prompt.
 pub const STATUS_ARGV: [&str; 2] = ["login", "--status"];
 
-/// How long the CLI gets to answer. The check makes no network call that this
-/// build knows of, but a slow keyring lookup (`dial unix …/bus`) is why it is
-/// bounded at all.
+/// How long the CLI gets to answer: it asks Google's token endpoint, and a
+/// keyring lookup (`dial unix …/bus`) can be slow too.
 pub const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What the CLI said about the stored login.
@@ -47,14 +49,28 @@ pub enum LoginCheck {
     Unknown,
 }
 
-/// The check's answer from the exit code of `agy login --status`: 0 signed in,
-/// 1 not, anything else (including no code, a signal) unknown.
-pub fn from_exit(code: Option<i32>) -> LoginCheck {
+/// The check's answer from a finished `agy login --status`: exit 0 signed in,
+/// exit 1 not when `stderr` says "not signed in", anything else (a login that
+/// could not be verified, no code, a signal) unknown.
+pub fn from_run(code: Option<i32>, stderr: &str) -> LoginCheck {
     match code {
         Some(0) => LoginCheck::SignedIn,
-        Some(1) => LoginCheck::SignedOut,
+        Some(1) if stderr.to_lowercase().contains("not signed in") => LoginCheck::SignedOut,
         _ => LoginCheck::Unknown,
     }
+}
+
+/// What a failed quota read is reported as when the login could not be checked.
+pub const UNVERIFIED_MESSAGE: &str = "Antigravity could not check its login; try again once it is online";
+
+/// `agy usage --json` words an unreachable token endpoint as it does a missing
+/// login ("Please sign in to view account usage"), so its `signed_out` stands
+/// only when the login check says the same.
+pub fn usage_failure(code: &'static str, error: String, check: LoginCheck) -> (&'static str, String) {
+    if code == "signed_out" && check != LoginCheck::SignedOut {
+        return ("cli_error", UNVERIFIED_MESSAGE.to_string());
+    }
+    (code, error)
 }
 
 /// The `signed_in` a row shows once the CLI has been asked: the file's answer,
@@ -139,7 +155,7 @@ pub fn remember(fingerprint: &str, check: LoginCheck) {
     }
 }
 
-/// Forget the kept answer (a sign-out or a test).
+/// Forget the kept answer, so the next check asks the CLI.
 pub fn forget() {
     if let Ok(mut last) = LAST.lock() {
         *last = None;
@@ -154,12 +170,37 @@ mod tests {
     static SERIAL: Mutex<()> = Mutex::new(());
 
     #[test]
-    fn the_exit_code_is_the_whole_answer() {
-        assert_eq!(from_exit(Some(0)), LoginCheck::SignedIn);
-        assert_eq!(from_exit(Some(1)), LoginCheck::SignedOut);
-        for other in [Some(2), Some(127), Some(-1), Some(255), None] {
-            assert_eq!(from_exit(other), LoginCheck::Unknown, "{other:?}");
+    fn only_an_exit_1_that_says_so_is_signed_out() {
+        // The words of 1.5.29 for no login, an unreadable one and a revoked one.
+        for said in [
+            "Error: not signed in; run 'agy login' to sign in\n",
+            "Error: not signed in (unrecognized saved credential format); run 'agy login' to sign in\n",
+            "dial unix /run/bus: refused\nError: not signed in (saved credentials are expired or revoked); run 'agy login' to sign in\n",
+        ] {
+            assert_eq!(from_run(Some(1), said), LoginCheck::SignedOut, "{said}");
         }
+        // Offline and a server error exit 1 too: the login may be fine.
+        for said in [
+            "Error: could not verify saved credentials: Post \"https://oauth2.googleapis.com/token\": dial tcp: connection refused\n",
+            "Error: could not verify saved credentials: oauth2: \"x\"\n",
+            "",
+        ] {
+            assert_eq!(from_run(Some(1), said), LoginCheck::Unknown, "{said}");
+        }
+        assert_eq!(from_run(Some(0), "dial unix /run/bus: refused"), LoginCheck::SignedIn);
+        for other in [Some(2), Some(127), Some(-1), Some(255), None] {
+            assert_eq!(from_run(other, "not signed in"), LoginCheck::Unknown, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn a_quota_read_says_signed_out_only_when_the_login_check_does() {
+        let said = || "signed out".to_string();
+        assert_eq!(usage_failure("signed_out", said(), LoginCheck::SignedOut), ("signed_out", said()));
+        for check in [LoginCheck::Unknown, LoginCheck::SignedIn] {
+            assert_eq!(usage_failure("signed_out", said(), check), ("cli_error", UNVERIFIED_MESSAGE.to_string()));
+        }
+        assert_eq!(usage_failure("cli_error", said(), LoginCheck::Unknown), ("cli_error", said()));
     }
 
     #[test]

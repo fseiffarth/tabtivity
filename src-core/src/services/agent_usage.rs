@@ -257,14 +257,13 @@ pub fn forget(agent_id: &str) {
 // Antigravity: `agy usage --json`
 // ---------------------------------------------------------------------------
 //
-// UNVERIFIED SHAPE. The signed-in output of `agy usage --json` has never been
-// observed (the probes ran signed out: exit 1, `Error: Please sign in to view
-// account usage. ...`). What is known is the binary's field names
-// (`types.StatusLineQuotaBucket`: `display_name`, `remaining_fraction`,
-// `remaining_amount`, `reset_time`; both remaining fields are *omitted* when
-// unknown, 1.5.29 changelog) and that buckets may sit under groups
-// (`backend.QuotaGroup`) next to a tier. So this does not assume a layout: it
-// walks the whole document for bucket-shaped objects (one that carries
+// The envelope was seen from 1.5.29 against a stub of Google's endpoints with a
+// made-up login: `command.data.groups[]` of `{name, description, buckets[]}`,
+// each bucket `{name, remaining_fraction, reset_time}` with an unknown field
+// *omitted* (the test below holds it). A real account's group and bucket names,
+// and whether it sends `remaining_amount` or a tier, were never seen, and the
+// shape is another program's. So this does not assume a layout: it walks the
+// whole document for bucket-shaped objects (one that carries
 // `remaining_fraction`, `remaining_amount`, or only a `reset_time` and nothing
 // nested), whether they sit in an array or under a map key, and writes each as
 // one line of the panel text `shared/usageReport.ts` already reads. Nothing
@@ -638,6 +637,21 @@ mod tests {
         // A map keyed by the bucket's name, as the status-line payload keeps its quota.
         let keyed = r#"{"quota":{"flash":{"remaining_fraction":0.5,"reset_time":1795003200}}}"#;
         assert_eq!(antigravity_panel(keyed), "flash: 50% used · resets Nov 18, 2026, 12:00pm (UTC)");
+    }
+
+    /// What agy 1.5.29 printed for a stubbed account; only the names are made up.
+    #[test]
+    fn the_antigravity_envelope_of_1_5_29_reads_as_one_line_per_bucket() {
+        let seen = r#"{"conversation_id":"","status":"SUCCESS","response":"Gemini\tFive Hour Limit\t50%\t2026-12-12T18:30:00Z\n","duration_seconds":0,"num_turns":0,"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0},"command":{"name":"usage","data":{"groups":[
+            {"name":"Gemini","description":"d1","buckets":[{"name":"Five Hour Limit","remaining_fraction":0.5,"reset_time":"2026-12-12T18:30:00Z"},{"name":"Weekly Limit","reset_time":"2026-12-15T18:30:00Z"}]},
+            {"name":"Claude and GPT","buckets":[{"name":"Weekly Limit","remaining_fraction":0,"reset_time":"2026-12-15T18:30:00Z"},{"name":"Five Hour Limit","remaining_fraction":1}]}]}}}"#;
+        assert_eq!(
+            antigravity_panel(seen),
+            "Gemini / Five Hour Limit: 50% used · resets Dec 12, 2026, 6:30pm (UTC)\n\
+             Gemini / Weekly Limit: no figure · resets Dec 15, 2026, 6:30pm (UTC)\n\
+             Claude and GPT / Weekly Limit: 100% used · resets Dec 15, 2026, 6:30pm (UTC)\n\
+             Claude and GPT / Five Hour Limit: 0% used"
+        );
     }
 
     #[test]

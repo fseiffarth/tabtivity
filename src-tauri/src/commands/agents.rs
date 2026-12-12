@@ -2250,6 +2250,14 @@ pub async fn agent_usage(agent: String, refresh: Option<bool>) -> AgentUsageRepo
                 }
             }
             Err((code, error)) => {
+                use crate::services::antigravity_login as login;
+                let (code, error) = if code == "signed_out" {
+                    // Asked anew: a kept answer may predate an expiry.
+                    login::forget();
+                    login::usage_failure(code, error, antigravity_login_check().await)
+                } else {
+                    (code, error)
+                };
                 // Remembered for the refresh floor, so a polling view does not
                 // start the CLI again on every tick.
                 usage::remember_failure(spec.id, &error);
@@ -2282,7 +2290,7 @@ pub async fn agent_usage(agent: String, refresh: Option<bool>) -> AgentUsageRepo
 /// Ask Antigravity whether its stored login still works
 /// (`agy login --status`, [`antigravity_login`](crate::services::antigravity_login)).
 /// `Unknown` — never spawned — when no login is stored or the host `agy` is
-/// older than 1.5.28; otherwise the CLI's exit code, in the probe fence, with a
+/// older than 1.5.28; otherwise the CLI's answer, in the probe fence, with a
 /// timeout, one at a time and cached against the stored login file.
 async fn antigravity_login_check() -> crate::services::antigravity_login::LoginCheck {
     use crate::services::antigravity_login as login;
@@ -2315,22 +2323,22 @@ async fn antigravity_login_check() -> crate::services::antigravity_login::LoginC
         return login::LoginCheck::Unknown;
     };
     let mut cmd = tokio::process::Command::from(std_cmd);
-    // Only the exit code is read: nothing it prints is kept, so nothing is piped.
+    // stderr only tells a signed-out exit 1 from a check that could not be made.
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
     #[cfg(unix)]
     {
         cmd.process_group(0);
     }
-    let code = tokio::time::timeout(login::CHECK_TIMEOUT, async {
-        cmd.spawn().ok()?.wait().await.ok()?.code()
-    })
-    .await
-    .ok()
-    .flatten();
-    let check = login::from_exit(code);
+    let output = tokio::time::timeout(login::CHECK_TIMEOUT, async { cmd.spawn().ok()?.wait_with_output().await.ok() })
+        .await
+        .ok()
+        .flatten();
+    let check = output.map_or(login::LoginCheck::Unknown, |run| {
+        login::from_run(run.status.code(), &String::from_utf8_lossy(&run.stderr))
+    });
     login::remember(&fingerprint, check);
     check
 }
@@ -3266,7 +3274,7 @@ mod tests {
 
     /// `agy login --status` is asked only of an `agy` that has `login`, only with
     /// a login stored, after the cache, in the probe fence and under a timeout;
-    /// its words are never piped, and only a signed-out answer changes a row.
+    /// its words only reach `from_run`, and only a signed-out answer changes a row.
     #[test]
     fn antigravity_login_is_never_asked_without_a_login_a_new_enough_cli_or_the_fence() {
         let this = include_str!("agents.rs");
@@ -3284,7 +3292,11 @@ mod tests {
         ];
         let at: Vec<usize> = order.iter().map(|part| body.find(part).unwrap_or_else(|| panic!("{part} missing"))).collect();
         assert!(at.windows(2).all(|pair| pair[0] < pair[1]), "the gates come before the spawn, in order: {at:?}");
-        assert!(!body.contains("Stdio::piped()"), "nothing the CLI prints is read");
+        assert_eq!(body.matches("stderr)").count(), 1, "what the CLI prints is only compared, in from_run");
+        assert!(!body.contains(".stdout)") && !body.contains("println!"));
+        // The quota read's own "sign in" is checked the same way.
+        let usage = fn_body(this, "pub async fn agent_usage(");
+        assert!(usage.contains("login::usage_failure(code, error, antigravity_login_check().await)"));
         assert!(body.contains("STATUS_ARGV"));
         // Both views that show a login apply it, after the store's own answer.
         for (what, head) in [("agent_logins", "pub async fn agent_logins("), ("agent_overview", "pub async fn agent_overview(")] {

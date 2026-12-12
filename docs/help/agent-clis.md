@@ -227,7 +227,7 @@ link and types it for you), and the tab ends once you are signed in. An older
 Antigravity login still works is asked of the CLI itself (`agy login --status`,
 cached for a few minutes and again when a sign-in tab ends): an expired or
 revoked login reads **Signed out** in Manage CLIs and the CLIs view, and any
-other answer leaves what the stored file says.
+other answer (or no connection to check with) leaves what the stored file says.
 
 **API keys instead of a subscription.** If you pay per token, Settings → Agent
 sandbox → **API keys** keeps one key per provider (Anthropic, Google Gemini,

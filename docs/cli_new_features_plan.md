@@ -279,6 +279,7 @@ Mostly separate subsystems, so parallel worktrees and one review at the end.
    the next answer names the new model.
 2. Antigravity: sign in from the phone's ＋ sheet; paste the code.
 3. Antigravity: trigger an approval; the tab shows a question, then working.
-4. `agy usage --json` signed in: its output (account names removed) settles F4.
+4. `agy usage --json` signed in: its output (account names removed) settles F4
+   (the envelope was seen from a stub; a real account's bucket names were not).
 5. Vibe: open two tabs, close one before typing, restart; each is its own chat.
 6. Codex signed out: the warm-up row says so; Sign in opens the sign-in tab.

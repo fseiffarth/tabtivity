@@ -1097,8 +1097,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const teleportKeys = useRef<Record<string, string>>({});
   // A sign-in tab whose sheet the reader closed brings it back with the news.
   useEffect(() => { if (signInTab && signedIn) setSignInSheet(true); }, [signInTab, signedIn]);
-  // `agy login`'s own success line was never seen, so its end is read from the
-  // desktop instead: once the login command's session is over, the CLIs
+  // `agy login` ends its session right after its success line, which the phone
+  // may miss, so its end is read from the desktop too: once the login command's session is over, the CLIs
   // overview says whether Antigravity now counts as signed in (the CLI's own
   // `login --status` behind it), asked a few times while the new login lands.
   const [signedInByStatus, setSignedInByStatus] = useState(false);

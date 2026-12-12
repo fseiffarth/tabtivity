@@ -391,7 +391,13 @@ describe("Antigravity's login command (agy login --no-browser)", () => {
     expect(hasSignInTab("antigravity")).toBe(false);
   });
 
-  it("learns a finished login from the CLIs overview, never from a line it was never seen to print", () => {
+  it("reads the line a good code ends it on (1.5.29, a stubbed account)", () => {
+    const done = rows(...agyLoginFrame(42), "Signed in as someone@example.org.");
+    expect(signInDone(done)).toBe(true);
+    expect(readSignIn(done)).toBeNull();
+  });
+
+  it("learns a finished login from the CLIs overview too", () => {
     expect(overviewSaysSignedIn([{ id: "claude", signedIn: true }, { id: "antigravity", signedIn: true }], "antigravity")).toBe(true);
     expect(overviewSaysSignedIn([{ id: "antigravity", signedIn: false }], "antigravity")).toBe(false);
     expect(overviewSaysSignedIn([{ id: "claude", signedIn: true }], "antigravity")).toBe(false);

@@ -4027,7 +4027,7 @@ page, not the menu, on both versions: it now waits for the menu.
 exit 2, 1.5.28 could not be fetched): a sign-in tab runs `agy login
 --no-browser` on a host `agy` 1.5.28 or later (`agent_versions::antigravity_has_login`),
 and `agy login --status` (exit 1 and `Error: not signed in; run 'agy login' to
-sign in` signed out, plus a keyring warning line on stderr that is never read)
+sign in` signed out; a login it could not verify exits 1 too, see below)
 refines the signed-in answer (`services::antigravity_login`). Probed with the new
 `scripts/verify-cli/antigravity/login.py` on 1.5.29 at 80 and 42 columns: an
 intro line (`Open this URL in a browser to sign in with Google:`), a blank row,
@@ -4035,10 +4035,21 @@ the link on one line (the same `accounts.google.com/o/oauth2/auth` link with the
 `aicode` scope and the `antigravity.google/oauth-callback` redirect, which a pane
 wraps hard), a blank row, `Paste the authorization code (or full callback URL)
 and press Enter:`; an empty line is read past and the end of input ends it with
-`Error: login cancelled: no authorization code was entered`, exit 1. Unverified:
-what it prints after a good code (never reached: no throwaway account), so the
-phone decides a finished login by the CLIs overview, not by a line; and whether
-`login --status` exits 0 signed in (the help says so).
+`Error: login cancelled: no authorization code was entered`, exit 1. The phone decides
+a finished login by the CLIs overview, or by the line below.
+Stubbed (2026-12-12, 1.5.29: a made-up `antigravity-oauth-token`
+`{"token":{…},"auth_method":"consumer"}`, `HTTPS_PROXY` to a local CONNECT stub
+answering as `oauth2.googleapis.com` and `daily-cloudcode-pa.googleapis.com`,
+its certificate in `SSL_CERT_FILE`): `login --status` always refreshes the token.
+It exits 0 with `Signed in (Google OAuth).`; `agy login --no-browser` given a code
+the stub accepts ends with `Signed in as <account>.`, exit 0, which
+`saysSignedIn` already matches; a 400 `invalid_grant` is exit 1 and
+`Error: not signed in (saved credentials are expired or revoked); …`; offline or
+on a 500 it is **exit 1 as well**, `Error: could not verify saved credentials:
+…`, so only "not signed in" counts as signed out (`antigravity_login::from_run`).
+`agy usage --json` words all three as `Please sign in to view account usage`
+once the access token is past its expiry, so its `signed_out` is checked against
+`login --status` (`usage_failure`). Re-check all three when the words move.
 New: the opt-in `usageIndicators` setting (`["context","quota","reset"]` in
 `settings.json`, off by default) draws `ctx 19k/1M` into the rule under the
 input box (`ctx 19.1k/1M` in the next run). The footer, idle, working, queued
@@ -4054,8 +4065,10 @@ conversation title applies at once (`conversation_title` in a custom
 `statusLine`, now read: `services::antigravity_line`, and OSC 7501, which
 Tabtivity does not set), `agy usage` and the
 `statusLine` JSON omit `remaining_amount` when a bucket has no count (`agy usage
---json` is now read: `agent_usage::antigravity_panel` for 1.5.29 and later,
-signed-in output never seen, so by field name and unverified; signed out it is
+--json` is now read: `agent_usage::antigravity_panel` for 1.5.29 and later, by
+field name; the signed-in envelope, seen from the same stub, is
+`command.data.groups[].buckets[]` with `name`, `remaining_fraction`,
+`reset_time`, a real account's names and figures unverified; signed out it is
 exit 1 and `Error: Please sign in to view account usage.`, re-checked on 1.5.29
 with `scripts/verify-cli/antigravity/quota.py`, which also lists the bucket-shaped
 objects of a signed-in answer; the `statusLine` JSON is read by

@@ -297,7 +297,8 @@ field is the plain launch. `google_chat::resolve` leaves a `login` launch alone
 (no hook, no launch note). `agy login --status` (`services::antigravity_login`,
 spawned in the probe fence by `commands::agents::antigravity_login_check`) refines
 `signed_in` for Antigravity in `agent_logins` and `agent_overview`: exit 0
-signed in, 1 not, anything else unknown (the stored file's answer stands); never
+signed in, exit 1 with "not signed in" not, anything else unknown (the stored
+file's answer stands; offline it exits 1 with "could not verify"); never
 asked without a stored login or below 1.5.28; cached against the stored login
 file's size and mtime (so a sign-in tab that ends is asked again) and for 5
 minutes (signed in), 1 minute (signed out), 30 s (unknown). The phone cannot
