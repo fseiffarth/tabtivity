@@ -466,6 +466,37 @@ describe("the agent pane's Reader", () => {
     }
   });
 
+  it("never shows Codex's /permissions as queued mid-turn and says when the choice holds", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const rows = ["• Working (5s • esc to interrupt)", "", "› Ask Codex to do anything", "", "  GPT default · ~/work", "  ? for shortcuts"];
+    const term = fakeTerminal(rows);
+    const note = /applies a permission change from its next turn/;
+    try {
+      useTabsStore.setState((state) => ({ ...state, tabsByScope: { p: [{ ...tab, cmd: "codex", label: "Codex", scheduleTargetId: "st-1" }] } }));
+      registerTerminal("p:agent-1", term);
+      reader(host);
+      await waitFor(() => expect(host.querySelector(".terminal-reader-working")).not.toBeNull());
+      act(() => {
+        noteSentPrompt("st-1", "/permissions");
+        noteSentPrompt("st-1", "then run the tests");
+      });
+      // Only the prompt waits in Codex's queue.
+      expect(host.querySelectorAll(".terminal-reader-turn.pending")).toHaveLength(2);
+      expect(within(host).getAllByRole("button", { name: "Send now" })).toHaveLength(1);
+      expect(within(host).getByText(note)).toBeTruthy();
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect([...host.querySelectorAll(".terminal-reader-turn.pending")].map((turn) => turn.getAttribute("data-prompt"))).toEqual(["then run the tests"]);
+      expect(within(host).queryByText(/can't find that turn/)).toBeNull();
+      expect(within(host).getByText(note)).toBeTruthy();
+      rows.splice(0, 2);
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+      expect(within(host).queryByText(note)).toBeNull();
+    } finally {
+      unregisterTerminal("p:agent-1", term);
+      vi.useRealTimers();
+    }
+  });
+
   it("starts a new conversation the way the Clear key does, not as a prompt", async () => {
     clearAgentTab.mockReset();
     clearAgentTab.mockResolvedValue(true);

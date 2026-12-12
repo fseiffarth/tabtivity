@@ -6961,6 +6961,7 @@ export const dict: Dict = {
   "terminal.reader.stray": "El terminal muestra algo que el chat no puede mostrar.",
   "terminal.reader.strayOpen": "Ir al terminal",
   "terminal.reader.unrecorded": "Tu mensaje llegó al terminal, pero el chat no encuentra ese turno en la conversación guardada. El terminal lo muestra.",
+  "terminal.reader.permissionsNextTurn": "Codex aplica un cambio de permisos a partir de su próximo turno. El turno en curso sigue preguntando como antes. Para cambiar ya, detenlo y envía «continúa».",
   "terminal.reader.transcriptWriteFailed": "Claude no pudo guardar los mensajes recientes. Puede que falten en el chat y al reanudar la conversación.",
   "terminal.reader.recoveredReply": "Recuperada del terminal",
   "terminal.reader.strayOpenHint": "Volver a mostrar el terminal en los paneles de este agente (el interruptor Chat de la barra de prompt recupera el chat)",

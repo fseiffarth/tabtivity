@@ -596,6 +596,13 @@ offered, because it would re-read the whole conversation at full price.
 Plan mode, auto-accept, sandbox or approval policies are set inside each
 agent's own CLI. Tabtivity adds no mode flag and has no mode toggle.
 
+Codex takes `/permissions` while it works, but applies the choice from its next
+turn on: the turn already running keeps asking as before, and the Chat says so.
+To switch at once, stop the turn and send "continue". The choice belongs to that
+conversation; a new one starts on Codex's default again. To have Codex review
+approvals itself in every new tab, turn on **auto-review approvals** on its card
+in Manage CLIs (under *More* → *Options*).
+
 ## The agent sandbox and agent homes
 
 Every local agent tab runs inside a filesystem sandbox (bubblewrap on Linux,
