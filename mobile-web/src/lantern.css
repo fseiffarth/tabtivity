@@ -735,14 +735,29 @@ html:root[data-ui="lantern"] {
   padding: 12px 14px;
   color: var(--ln-text-2);
 }
+/* Positioned, so a bubble's offsetTop is its place in the scroll; the card
+   holds the reader's place itself as earlier turns come in, so the browser's
+   own anchoring is off. */
 :root[data-ui="lantern"] .ln-bloom-chat-list {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
   max-height: min(34vh, 300px);
   padding: 12px;
+  border-radius: inherit;
   overflow-y: auto;
   overscroll-behavior: contain;
+  overflow-anchor: none;
+}
+:root[data-ui="lantern"] .ln-bloom-chat-earlier {
+  flex: none;
+  min-height: 1.4em;
+  margin: 0;
+  color: var(--ln-text-2);
+  font-size: 0.75rem;
+  line-height: 1.4;
+  text-align: center;
 }
 :root[data-ui="lantern"] .ln-bloom-turn {
   max-width: 88%;
