@@ -37,4 +37,28 @@ describe("phone code copy", () => {
     expect(bubbleTap).not.toHaveBeenCalled();
     expect(buttons[0].dataset.state).toBe("copied");
   });
+
+  it("keeps the words on screen while some are selected, and catches up after", () => {
+    const { container, rerender } = render(<CodeMarkdown html="<p>one two</p>" />);
+    const words = container.querySelector("p")?.firstChild as Text;
+    getSelection()?.setBaseAndExtent(words, 0, words, 3);
+
+    // The answer grows (or a path in it becomes a link) under the selection.
+    rerender(<CodeMarkdown html="<p>one two</p><p>three</p>" />);
+    expect(container.textContent).toBe("one two");
+    expect(getSelection()?.toString()).toBe("one");
+
+    getSelection()?.removeAllRanges();
+    act(() => { document.dispatchEvent(new Event("selectionchange")); });
+    expect(container.textContent).toBe("one twothree");
+  });
+
+  it("redraws text the selection does not reach", () => {
+    const { container, rerender } = render(<><b>elsewhere</b><CodeMarkdown html="<p>one</p>" /></>);
+    const words = container.querySelector("b")?.firstChild as Text;
+    getSelection()?.setBaseAndExtent(words, 0, words, 4);
+    rerender(<><b>elsewhere</b><CodeMarkdown html="<p>two</p>" /></>);
+    expect(container.querySelector("p")?.textContent).toBe("two");
+    getSelection()?.removeAllRanges();
+  });
 });

@@ -6,6 +6,8 @@ import { isAntigravityTab } from "../../../mobile-web/src/terminal/antigravity";
 import { envName } from "../../lib/brand";
 import { AGENT_ITEMS } from "../../lib/tabs/newTabItems";
 import { agentCliRowOf } from "../../lib/agents/autoTabName";
+import { READER_AGENTS, READER_STEP, readerAgent, readerRequest } from "../../lib/agents/agentReader";
+import { ASSISTANT_SCOPE } from "../../lib/assistant";
 import { adoptTranscriptPrompts, adoptTypedPrompt, type TranscriptPrompt } from "../../lib/agents/prompt/adopt";
 import { lastPromptEcho } from "../../lib/agents/prompt/echo";
 import { terminalFor } from "../../lib/terminal/terminalRegistry";
@@ -15,6 +17,8 @@ import { isDetachedWindow } from "../detachedContext";
 import { useProjectsStore } from "../projects";
 import { useTabsStore, type TabEntry } from "../tabs";
 import { hostTabId } from "../tabs/tabLocation";
+import type { SessionTranscript } from "../../../mobile-web/src/api";
+import { resolveProjectDirectory } from "../../types";
 
 /**
  * Which model each agent tab last answered with, and the last prompt it was
@@ -90,6 +94,11 @@ interface AgentModelsStore {
    *  same answer whatever the CLI's footer looks like, so it outranks the goal
    *  in `modeByTab` (`tabModeMarks`). Absent for a CLI that keeps no record. */
   goalByTab: Record<string, boolean>;
+  /** Composed PTY id → the title Antigravity generated for the tab's
+   *  conversation (`agent_tab_title`, from its status line's payload), one
+   *  clean line; what names the tab while it holds its automatic name
+   *  (`autoTabNames`). Absent for every other CLI and until one is generated. */
+  titleByTab: Record<string, string>;
   /** Record a reading of one tab's marks, when it differs from the last. */
   noteModes: (ptyId: string, marks: AgentModeMarks) => void;
   /** Re-read one tab's model off its live tmux screen, throttled unless
@@ -112,6 +121,12 @@ export function tabModeMarks(
   const goal = state.goalByTab[ptyId];
   if (goal === undefined) return screen;
   return { plan: screen?.plan ?? false, goal };
+}
+
+/** A CLI that names its conversations itself and tells Tabtivity the name
+ *  (Antigravity's status line): its tab's `titleByTab` is read. */
+export function hasGeneratedTitle(tab: Pick<TabEntry, "kind" | "cmd">): boolean {
+  return tab.kind === "agent" && tab.cmd === "agy";
 }
 
 export function isModelTaggedTab(tab: TabEntry): boolean {
@@ -217,6 +232,7 @@ export const useAgentModelsStore = create<AgentModelsStore>((set, get) => ({
   screenByTab: {},
   modeByTab: {},
   goalByTab: {},
+  titleByTab: {},
   noteModes: (ptyId, marks) => {
     const known = get().modeByTab[ptyId];
     if (known && known.plan === marks.plan && known.goal === marks.goal) return;
@@ -270,11 +286,18 @@ export const useAgentModelsStore = create<AgentModelsStore>((set, get) => ({
       hostModel: tab.kind === "agent" && tab.hostModel ? true : null,
     };
     // Reads of the same tail; a failure of one must not cost the others.
-    const [model, recent, goal] = await Promise.all([
+    const [model, recent, goal, generated] = await Promise.all([
       invoke("agent_tab_model", tailArgs).catch(() => null),
       invoke("agent_tab_recent_prompts", tailArgs).catch(() => null),
       invoke("agent_tab_goal", args).catch(() => null),
+      // Antigravity only, and only its local tabs: the title sits in a record
+      // its status line leaves on this machine.
+      hasGeneratedTitle(tab) && !tailArgs.remoteHost ? invoke("agent_tab_title", args).catch(() => null) : null,
     ]);
+    const title = typeof generated === "string" && generated.trim() ? generated.trim() : undefined;
+    if (get().titleByTab[ptyId] !== title) {
+      set((state) => ({ titleByTab: withEntry(state.titleByTab, ptyId, title) }));
+    }
     if (typeof goal === "boolean" ? get().goalByTab[ptyId] !== goal : ptyId in get().goalByTab) {
       set((state) => {
         const goalByTab = { ...state.goalByTab };
@@ -327,6 +350,10 @@ export const useAgentModelsStore = create<AgentModelsStore>((set, get) => ({
   },
 }));
 
+/** How long after a turn ends an Antigravity tab with no title yet is read
+ *  once more: the title is generated after the answer, a moment after `Stop`. */
+const TITLE_RECHECK_MS = 5_000;
+
 /** How long after a tab turns busy the transcript is read a second time: the
  * agent writes the prompt before its first output, but the two are separate
  * writers, and a read that lands between them must not lose the prompt. */
@@ -339,6 +366,42 @@ function refreshTab(ptyId: string, turnStarted = false): void {
   const store = useAgentModelsStore.getState();
   void store.refresh(parts.scope, tab, true, turnStarted);
   void store.refreshScreen(parts.scope, tab, true);
+}
+
+/** The launch commands `agent_tab_recent_prompts` reads; `refresh` adopts theirs. */
+const TIMED_PROMPT_CMDS: ReadonlySet<string> = new Set(["claude", "codex", "copilot"]);
+
+/** Adopt the prompts of a tab `refresh` has no timed ones for — a local-model
+ * tab (its OpenCode has no session id, its Claude Code runs as `ollama`),
+ * OpenCode, Antigravity, Muse, Cursor — off the transcript its Chat shows.
+ * Without it a prompt sent from the desktop never reaches the history, and its
+ * bubble gets no origin mark (`lib/agents/prompt/origin`). A tab on a remote
+ * host is left out: its read copies the host's store over. */
+async function adoptChatPrompts(ptyId: string): Promise<void> {
+  if (isDetachedWindow()) return;
+  const parts = splitPtyId(ptyId);
+  const tab = parts && useTabsStore.getState().tabsByScope[parts.scope]?.find((entry) => entry.key === parts.key);
+  if (!tab || (tab.kind !== "agent" && tab.kind !== "local_agent") || parts.scope === ASSISTANT_SCOPE) return;
+  if (TIMED_PROMPT_CMDS.has(tab.cmd) || !READER_AGENTS.has(readerAgent(tab))) return;
+  const projectId = projectIdOfScope(parts.scope);
+  const project = projectId ? useProjectsStore.getState().projects.find((entry) => entry.id === projectId) : undefined;
+  if (tab.kind === "agent" && (tab.hostModel || hostTabId(tab, project))) return;
+  const request = readerRequest(parts.scope, tab, resolveProjectDirectory(project) || undefined, undefined, READER_STEP);
+  if (!request) return;
+  const read = await invoke<SessionTranscript | null>("agent_tab_transcript", request).catch(() => null);
+  if (!read?.available || !Array.isArray(read.entries)) return;
+  const prompts = [...(read.cutPrompt ? [read.cutPrompt] : []), ...read.entries].flatMap((entry) =>
+    entry.kind === "prompt" && entry.at ? [{ text: entry.cut ? `${entry.text}…` : entry.text, at: entry.at }] : []);
+  if (prompts.length) await adoptTranscriptPrompts(parts.scope, tab, prompts);
+}
+
+/** One more read of an Antigravity tab that has no generated title yet, a few
+ *  seconds after its turn ended (once per turn end, not a loop). */
+function recheckTitle(ptyId: string): void {
+  const parts = splitPtyId(ptyId);
+  const tab = parts && useTabsStore.getState().tabsByScope[parts.scope]?.find((entry) => entry.key === parts.key);
+  if (!tab || !hasGeneratedTitle(tab) || useAgentModelsStore.getState().titleByTab[ptyId]) return;
+  setTimeout(() => refreshTab(ptyId), TITLE_RECHECK_MS);
 }
 
 /** A prompt was submitted to an agent tab — typed, or sent by the composer.
@@ -360,14 +423,21 @@ export function noteAgentSubmit(ptyId: string): void {
 useActivityStore.subscribe((state, prev) => {
   if (state.lastDoneByTab !== prev.lastDoneByTab) {
     for (const [ptyId, at] of Object.entries(state.lastDoneByTab)) {
-      if (prev.lastDoneByTab[ptyId] !== at) refreshTab(ptyId);
+      if (prev.lastDoneByTab[ptyId] === at) continue;
+      refreshTab(ptyId);
+      recheckTitle(ptyId);
+      void adoptChatPrompts(ptyId);
     }
   }
   if (state.busyByTab !== prev.busyByTab) {
     for (const [ptyId, busy] of Object.entries(state.busyByTab)) {
       if (busy && !prev.busyByTab[ptyId]) {
         refreshTab(ptyId, true);
-        setTimeout(() => refreshTab(ptyId, true), TURN_START_RECHECK_MS);
+        setTimeout(() => {
+          refreshTab(ptyId, true);
+          // Only now: a phone's send is on the history by then, under its name.
+          void adoptChatPrompts(ptyId);
+        }, TURN_START_RECHECK_MS);
       }
     }
   }

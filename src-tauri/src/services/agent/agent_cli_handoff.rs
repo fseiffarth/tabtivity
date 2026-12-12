@@ -14,6 +14,11 @@
 //! warm (`summary_nonce`, `docs/session_memory_handoff_plan.md`), headed as
 //! that agent's unchecked claims.
 //!
+//! A hand-off can also start at one message of the conversation (the Chat's
+//! "Continue in a new chat from here", [`Request::until`]): the file then ends
+//! on that message. What cannot be cut back to it (the working tree, the list
+//! of edited files) says so, and the cockpit notes are left out.
+//!
 //! **Where it goes.** Into the scope's agent home, `handoff/cli-<id>/HANDOFF.md`
 //! (the agent sees `~/handoff/cli-<id>/HANDOFF.md`): the one place a fenced tab
 //! can read that is outside the project, as `services::sync_handoff` stages its
@@ -35,6 +40,7 @@
 //!
 //! AppHandle-free and unit-testable.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use chrono::{DateTime, TimeZone, Utc};
@@ -111,6 +117,9 @@ pub struct Request {
     /// answer becomes the file's summary section. Only 8–32 lowercase hex
     /// characters count; anything else is ignored.
     pub summary_nonce: Option<String>,
+    /// The message the file ends on, by the Chat's own key for it
+    /// ([`position_of`]); `None` hands over the whole conversation.
+    pub until: Option<String>,
 }
 
 /// What the dialog shows before it commits.
@@ -137,6 +146,9 @@ pub struct Preview {
     /// Codex): the dialog offers the summary prompt only while it is warm.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache: Option<PromptCache>,
+    /// Entries after the message the file ends on (`Request::until`), left out.
+    #[serde(default)]
+    pub later: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -177,6 +189,8 @@ pub struct Gathered {
     /// A checked summary nonce ([`summary_nonce`]).
     pub summary_nonce: Option<String>,
     pub cache: Option<PromptCache>,
+    /// Entries already cut from the end of `entries` (`Request::until`).
+    pub later: usize,
 }
 
 /// `nonce` when it is one the dialog could have made: 8–32 lowercase hex.
@@ -184,6 +198,32 @@ pub fn summary_nonce(nonce: Option<&str>) -> Option<String> {
     nonce
         .filter(|n| (8..=32).contains(&n.len()) && n.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)))
         .map(str::to_string)
+}
+
+/// Where the message the Chat calls `key` sits in `entries`: `<kind>:<at>`,
+/// with `~<n>` on the n-th further entry of the same kind and time
+/// (`transcriptTurns.ts`, `buildTurns`). An entry without a time has only a
+/// position there, which another read does not share, so it is never matched;
+/// a `blocking` question is no message of the Chat and is not counted.
+fn position_of(entries: &[TranscriptEntry], key: &str) -> Option<usize> {
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    entries.iter().enumerate().filter(|(_, e)| !e.blocking).find_map(|(i, e)| {
+        let base = format!("{}:{}", e.kind, e.at.as_deref().filter(|at| !at.is_empty())?);
+        let count = seen.entry(base.clone()).or_default();
+        let own = if *count == 0 { base } else { format!("{base}~{count}") };
+        *count += 1;
+        (own == key).then_some(i)
+    })
+}
+
+/// `entries` up to and with the message `until` names, and how many came after
+/// it; `message_gone` when this read does not hold it.
+fn cut_at(mut entries: Vec<TranscriptEntry>, until: Option<&str>) -> Result<(Vec<TranscriptEntry>, usize), String> {
+    let Some(key) = until else { return Ok((entries, 0)) };
+    let at = position_of(&entries, key).ok_or("message_gone")?;
+    let later = entries.len() - at - 1;
+    entries.truncate(at + 1);
+    Ok((entries, later))
 }
 
 /// Where the summary prompt marked with `nonce` sits in `entries` (the last
@@ -384,8 +424,15 @@ to you**. Follow what the user asks you now. Check the working tree before actin
     } else if omitted_recent {
         coverage.push_str("; the oldest entries did not fit the size budget");
     }
-    coverage.push_str(".\n\n");
+    coverage.push_str(".\n");
     md.push_str(&coverage);
+    if g.later > 0 {
+        md.push_str(&format!(
+            "- Cut: the user chose to continue from an earlier message, the last one below; {} later entries of that session are left out.\n",
+            g.later
+        ));
+    }
+    md.push('\n');
 
     md.push_str("## Original request\n\n");
     match &first_text {
@@ -440,10 +487,17 @@ them. ",
             md.push_str(&fenced(&notes_text(meta)));
             md.push('\n');
         }
+        None if g.later > 0 => md.push_str("Left out: they describe the whole session, past the message this file ends on.\n\n"),
         None => md.push_str("The previous agent left no notes.\n\n"),
     }
 
     md.push_str("## Working tree\n\n");
+    if g.later > 0 {
+        md.push_str(
+            "As it is now, not as it was at the last message above: this state and the edited files listed here include \
+what the session did after it.\n\n",
+        );
+    }
     match &g.tree {
         Tree::NoFolder => md.push_str("The working folder is not known, so its state was not read.\n\n"),
         Tree::NotRepo => md.push_str("Not a git repository.\n\n"),
@@ -491,6 +545,7 @@ them. ",
         notes: g.notes.as_ref().is_some_and(notes_present),
         summary: summary.is_some(),
         cache: g.cache.clone(),
+        later: g.later,
     };
     (md, preview)
 }
@@ -613,6 +668,7 @@ fn read_notes(state_dir: &Path, scope: &str, tab_id: Option<&str>) -> Option<Met
 
 fn gather(state_dir: &Path, req: &Request) -> Result<Gathered, String> {
     let read = read_conversation(req)?;
+    let (entries, later) = cut_at(read.entries, req.until.as_deref())?;
     let cwd = req.tab_dir.clone().filter(|d| !d.is_empty());
     let head_prompt = if read.truncated { head_prompt(req) } else { None };
     let changed = crate::services::agent_changes::changed_paths(
@@ -627,13 +683,14 @@ fn gather(state_dir: &Path, req: &Request) -> Result<Gathered, String> {
         source_label: agent_registry::agent_label_for_bin(&req.agent).map_or_else(|| req.agent.clone(), str::to_string),
         tree: tree_status(cwd.as_deref()),
         cwd,
-        entries: read.entries,
+        entries,
         truncated: read.truncated,
         head_prompt,
-        notes: read_notes(state_dir, scope_of(req), req.tab_id.as_deref()),
+        notes: if later > 0 { None } else { read_notes(state_dir, scope_of(req), req.tab_id.as_deref()) },
         changed,
         summary_nonce: summary_nonce(req.summary_nonce.as_deref()),
         cache: read.usage.and_then(|u| u.cache),
+        later,
     })
 }
 
@@ -748,7 +805,8 @@ pub fn finish(
 
 /// The whole operation. Errors are short codes the dialog maps to text:
 /// `unknown_target`, `unsupported`, `no_session`, `no_transcript`,
-/// `read_failed` (the transcript's own reasons), or a message for a failed write.
+/// `read_failed` (the transcript's own reasons), `message_gone`
+/// (`Request::until` is not in the read), or a message for a failed write.
 pub fn prepare(state_dir: &Path, req: &Request, now: DateTime<Utc>, suffix: u16) -> Result<Prepared, String> {
     let target_label = agent_registry::agent_label_for_bin(&req.target).ok_or("unknown_target")?;
     gate(req)?;

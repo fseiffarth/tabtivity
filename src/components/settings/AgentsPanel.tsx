@@ -1015,7 +1015,7 @@ export function AgentsPanel({
             onChange={(event) => void useSettingsStore.getState().updateSettings({ agent_tab_auto_name: event.target.checked })}
           />
         </label>
-        <p className="settings-help">{t("agents.autoTabNameHelp")}</p>
+        <p className="settings-help">{t("agents.autoTabNameHelp")} <UntestedTag id="agents.autoTabNameAgy" /></p>
       </div>
       {node.status && !node.status.npm && (
         <NodeRuntimeNotice status={node.status} onRecheck={node.recheck} />

@@ -878,6 +878,54 @@ pub(crate) fn codex_takes_no_daemon() -> bool {
     host_agent_version_says("codex", &PROBING, crate::services::agent_versions::codex_takes_no_daemon)
 }
 
+/// Whether the host's `agy` has the quota JSON `agy usage --json` is read for
+/// (1.5.29 and later), read the same way as [`claude_takes_name_flag`].
+pub(crate) fn antigravity_reads_usage_json() -> bool {
+    use std::sync::atomic::AtomicBool;
+    static PROBING: AtomicBool = AtomicBool::new(false);
+    host_agent_version_says("antigravity", &PROBING, crate::services::agent_versions::antigravity_usage_json)
+}
+
+/// Whether the host's `agy` sends the status-line payload
+/// `antigravity_line` reads (1.5.29 and later), read the same way.
+pub(crate) fn antigravity_sends_status_line() -> bool {
+    use std::sync::atomic::AtomicBool;
+    static PROBING: AtomicBool = AtomicBool::new(false);
+    host_agent_version_says("antigravity", &PROBING, crate::services::agent_versions::antigravity_status_line_json)
+}
+
+/// Whether the host's `vibe` takes `--session-id` (3.2.3 on) — read the same
+/// way, never waiting on a probe.
+pub(crate) fn vibe_takes_session_id() -> bool {
+    use std::sync::atomic::AtomicBool;
+    static PROBING: AtomicBool = AtomicBool::new(false);
+    host_agent_version_says("vibe", &PROBING, crate::services::agent_versions::vibe_takes_session_id)
+}
+
+/// Whether the host's `agy` has `agy login` (1.5.28 and later): the sign-in
+/// tab runs `login --no-browser` and the signed-in check asks `login --status`
+/// only then. Read like [`claude_takes_name_flag`], never waiting on a probe.
+pub(crate) fn antigravity_has_login_command() -> bool {
+    use std::sync::atomic::AtomicBool;
+    static PROBING: AtomicBool = AtomicBool::new(false);
+    host_agent_version_says("antigravity", &PROBING, crate::services::agent_versions::antigravity_has_login)
+}
+
+/// The sign-in ways that depend on the host's CLI version, the one answer the
+/// desktop's sign-in tabs (`agent_sign_in_ways`) and the phone (`/status`'s
+/// `sign_in_ways`) read, so both start the same launch
+/// (`src/lib/agents/signInLaunch.ts`). A field is absent from the JSON of a
+/// build that predates it, and means today's launch there.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct SignInWays {
+    /// Antigravity signs in with `agy login --no-browser` (1.5.28 and later)
+    /// instead of a plain launch that signs in as it starts.
+    pub antigravity_login: bool,
+}
+
+pub fn sign_in_ways() -> SignInWays {
+    SignInWays { antigravity_login: antigravity_has_login_command() }
+}
 
 /// Answer `check` from the version store's entry for `agent`, refreshing a
 /// missing or day-old entry in the background (one probe per agent at a time).

@@ -148,6 +148,10 @@ gives its usage.
   first, one sent mid-turn, the Stop's Esc pair, `/new` and `/clear` — and
   reads the stub's log for whether each Enter submitted. `VERIFY_OC_MENTION=typed` sends
   the space that closes the `@` picker as its own key (the old, racy writes).
+  `picture.py <label> <bin> <port> [<config>:<way>…]` counts the pictures that
+  reach the model, per delivery (`@path`, a pasted path, the composer's own
+  writes as `app`, the `read` tool) and per model entry (with, without and
+  silent about vision).
   Run it from a tab
   that is not OpenCode, or with `OPENCODE*` and `TABTIVITY_OPENCODE_SESSION`
   unset: inside an OpenCode tab the session plugin takes the probe for a
@@ -191,6 +195,13 @@ gives its usage.
   copy's sha512 after. `store.py <label> [<label>…]` reads `main.py`'s
   home the way the phone Chat does (`google_chat`'s queries and protobuf
   fields) and prints the schema statements that differ between labels.
+  `statusline.py approval|rate|compat|command <label> <bin> <port>`
+  (1.5.29+) registers a probe `statusLine` command beside the app's hook and
+  stamps every run and every hook event into one `timeline.log`: the payloads
+  around an approval (answered, refused, cancelled with Esc), how often the
+  command runs, which `statusLine` shapes and older releases it tolerates, and
+  how its `command` is quoted. Run it on a new release before trusting
+  `antigravity_line`.
   `hooks.py events|turns|tabs|format <label> <bin> <port>` registers the
   app's conversation hook (rebuilt from `antigravity_session/hook.sh`, its
   hint a stub mark) beside a dumping hook of every event, with made-up tab

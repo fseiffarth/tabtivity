@@ -8131,6 +8131,19 @@ async fn status_reports_the_vpn_tunnel_as_one_word() {
     assert!(!body.contains("institute"), "{body}");
 }
 
+/// The phone reads which sign-in launch the desktop's CLI versions allow as one
+/// flag per CLI, and nothing else of the version store (no version, no path).
+#[tokio::test]
+async fn status_carries_the_sign_in_ways_as_flags_only() {
+    let host = Fixture::with_project();
+    let cookie = host.pair_device(&signing_key(96)).await.0;
+    let (_, _, body) = host.send(get_as("/api/v1/status", &cookie)).await;
+    let ways = json(&body)["sign_in_ways"].clone();
+    let object = ways.as_object().unwrap_or_else(|| panic!("{body}"));
+    assert_eq!(object.keys().collect::<Vec<_>>(), ["antigravity_login"], "{body}");
+    assert!(object["antigravity_login"].is_boolean(), "{body}");
+}
+
 /// The desktop pill's git dot reaches the list row and the project screen
 /// under the opaque id; the desktop's raw id and any level the phone does
 /// not know stay behind.

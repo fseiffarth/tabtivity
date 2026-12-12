@@ -50,6 +50,7 @@ function CliCard({ row, readAt, t }: { row: CliOverviewRow; readAt: number; t: T
     <div className="cli-overview-head">
       <strong>{row.label}</strong>
       {row.plan && <span className="cli-overview-plan">{planLabel(row.plan)}</span>}
+      {row.id === "antigravity" && meters.length > 0 && isUntested("clis.antigravityQuota") && <small>{t("mobile.newTab.untested")}</small>}
     </div>
     {facts.length > 0 && <small>{facts.join(" · ")}</small>}
     {meters.map((meter) => <div className="usage-meter" key={meter.label}>

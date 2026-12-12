@@ -2055,3 +2055,111 @@ fn the_live_record_is_watched_where_its_folder_exists() {
     assert_eq!(record_targets(&[root.clone(), slice.clone()], uid).len(), 2);
     assert!(record_targets(&[root], "not-a-uid").is_empty());
 }
+
+fn answer_by(model: &str, text: &str, tokens: u64) -> String {
+    format!(
+        "{{\"isSidechain\":false,\"type\":\"assistant\",\"timestamp\":\"2026-12-12T10:00:00.000Z\",\"message\":{{\"role\":\"assistant\",\"model\":\"{model}\",\"content\":[{{\"type\":\"text\",\"text\":\"{text}\"}}],\"usage\":{{\"input_tokens\":{tokens},\"output_tokens\":0}}}}}}\n"
+    )
+}
+
+const COMPACTED: &str = "{\"type\":\"system\",\"subtype\":\"compact_boundary\",\"content\":\"Conversation compacted\",\"isSidechain\":false}\n";
+
+fn window(size: u64, model: Option<&str>) -> Option<agent_session::ContextWindow> {
+    Some(agent_session::ContextWindow { size, model: model.map(str::to_string) })
+}
+
+#[test]
+fn a_claude_tab_s_context_left_is_the_newest_answer_against_the_window_its_hook_recorded() {
+    let tokens = |read: &AgentTranscript| read.usage.as_ref().and_then(|usage| usage.context_left);
+    let mut read = read_claude(probe_prompt("go") + &answer_by("claude-opus-5", "one", 90_000) + &answer_by("claude-opus-5", "two", 250_000));
+    // The figure is never sent: only the left share it makes with a window.
+    assert!(serde_json::to_value(&read).unwrap().get("contextUsed").is_none());
+    apply_window(&mut read, window(1_000_000, Some("claude-sonnet-5-5")));
+    assert_eq!(tokens(&read), Some(75));
+    assert_eq!(read.model.as_deref(), Some("claude-opus-5"), "the transcript's model wins over the hook's");
+    // A 200k window leaves nothing, and a window smaller than the context never goes below 0.
+    let mut read = read_claude(probe_prompt("go") + &answer_by("claude-opus-5", "one", 250_000));
+    apply_window(&mut read, window(200_000, None));
+    assert_eq!(tokens(&read), Some(0));
+
+    // No record, no answer yet: omitted, never 0 %.
+    let mut read = read_claude(probe_prompt("go") + &answer_by("claude-opus-5", "one", 90_000));
+    apply_window(&mut read, None);
+    assert_eq!(read.usage, None);
+    let mut read = read_claude(probe_prompt("go"));
+    apply_window(&mut read, window(1_000_000, None));
+    assert_eq!(read.usage, None);
+    // A size of 0 is no record (the record's own check).
+    assert_eq!(agent_session::parse_window_record("0 claude-opus-5"), None);
+
+    // A compaction newer than the newest answer: that answer's figure is the
+    // context from before it, so none; the next answer says the new one.
+    let mut read = read_claude(probe_prompt("go") + &answer_by("claude-opus-5", "one", 900_000) + COMPACTED);
+    apply_window(&mut read, window(1_000_000, None));
+    assert_eq!(read.usage, None);
+    let mut read = read_claude(probe_prompt("go") + &answer_by("claude-opus-5", "one", 900_000) + COMPACTED + &answer_by("claude-opus-5", "two", 30_000));
+    apply_window(&mut read, window(1_000_000, None));
+    assert_eq!(tokens(&read), Some(97));
+
+    // A subagent's answer in the session's file is not the session's context.
+    let mut read = read_claude(probe_prompt("go") + &claude_answer("2026-12-12T10:00:00.000Z", r#"{"input_tokens":900000,"output_tokens":0}"#, true));
+    apply_window(&mut read, window(1_000_000, None));
+    assert_eq!(read.usage, None);
+
+    // A first turn still running names no model: the hook's fills it.
+    let mut read = read_claude(probe_prompt("go"));
+    apply_window(&mut read, window(1_000_000, Some("claude-sonnet-5-5")));
+    assert_eq!(read.model.as_deref(), Some("claude-sonnet-5-5"));
+}
+
+#[test]
+fn the_cli_s_own_context_figure_is_left_where_the_transcript_already_gave_one() {
+    let mut read = read_claude(probe_prompt("go") + &answer_by("claude-opus-5", "one", 500_000));
+    read.usage = Some(TranscriptUsage { context_left: Some(12), ..Default::default() });
+    apply_window(&mut read, window(1_000_000, None));
+    assert_eq!(read.usage.and_then(|usage| usage.context_left), Some(12));
+}
+
+#[test]
+fn a_turn_s_final_answer_names_its_model_only_where_it_changed() {
+    let model_of = |read: &AgentTranscript| -> Vec<Option<String>> { read.entries.iter().filter(|e| e.kind == "answer").map(|e| e.model.clone()).collect() };
+    let opus = "claude-opus-5";
+    let fable = "claude-fable-5";
+    // The first turn read has nothing to differ from; a turn whose answer runs
+    // on the same model says nothing; a switch is named on the final answer
+    // alone, not on the "let me look" before it.
+    let read = read_claude(
+        probe_prompt("one") + &answer_by(opus, "a1", 1)
+            + &probe_prompt("two") + &answer_by(opus, "a2", 1)
+            + &probe_prompt("three") + &answer_by(fable, "looking", 1) + &answer_by(fable, "a3", 1)
+            + &probe_prompt("four") + &answer_by(fable, "a4", 1)
+            + &probe_prompt("five") + &answer_by(opus, "a5", 1),
+    );
+    assert_eq!(model_of(&read), vec![None, None, None, Some(fable.to_string()), None, Some(opus.to_string())]);
+    // A `/model` divider between the turns already says it: no second mention.
+    let command = "{\"type\":\"system\",\"subtype\":\"local_command\",\"content\":\"<command-name>/model</command-name>\\n  <command-message>model</command-message>\\n  <command-args></command-args>\"}\n".to_string();
+    let stdout = "{\"type\":\"system\",\"subtype\":\"local_command\",\"content\":\"<local-command-stdout>Set model to `Fable 5`</local-command-stdout>\"}\n".to_string();
+    let read = read_claude(
+        probe_prompt("one") + &answer_by(opus, "a1", 1) + &command + &stdout + &probe_prompt("two") + &answer_by(fable, "a2", 1)
+            + &probe_prompt("three") + &answer_by(opus, "a3", 1),
+    );
+    assert!(read.entries.iter().any(|e| e.setting.as_deref() == Some("Fable 5")));
+    assert_eq!(model_of(&read), vec![None, None, Some(opus.to_string())]);
+    // A synthetic answer (Claude's own placeholder) is no answer and changes nothing.
+    let read = read_claude(probe_prompt("one") + &answer_by(opus, "a1", 1) + &probe_prompt("two") + &answer_by("<synthetic>", "oops", 0));
+    assert_eq!(model_of(&read), vec![None]);
+    // The chip rides the wire only where it is set.
+    let wire = serde_json::to_value(read_claude(probe_prompt("one") + &answer_by(opus, "a1", 1))).unwrap();
+    assert!(wire["entries"][1].get("model").is_none());
+}
+
+#[test]
+fn the_window_record_is_bounded_and_plain() {
+    use agent_session::parse_window_record as parse;
+    assert_eq!(parse("1000000 claude-sonnet-5-5"), window(1_000_000, Some("claude-sonnet-5-5")));
+    assert_eq!(parse("200000 claude-opus-5[1m]"), window(200_000, Some("claude-opus-5[1m]")));
+    assert_eq!(parse("1000000"), window(1_000_000, None));
+    for bad in ["", "0 x", "-5 x", "abc x", "100000001 x", "1000 a b", "1000 <synthetic>", "1000 ../etc", "1000 mod\u{202e}el"] {
+        assert_eq!(parse(bad), None, "{bad:?}");
+    }
+}

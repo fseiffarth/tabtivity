@@ -292,9 +292,27 @@ impl Drop for KindStart {
 
 /// Tests that touch the process-wide list of owned runtimes or the kind gate
 /// take this, so `shutdown_with` (which empties the list) or a claimed update
-/// never runs under another test.
+/// never runs under another test. Each holder starts on an empty list and
+/// leaves one, so a test that failed half-way takes no other down with it.
 #[cfg(test)]
-pub(crate) static LIST_LOCK: Mutex<()> = Mutex::new(());
+pub(crate) fn own_list_for_test() -> ListForTest {
+    static LIST_LOCK: Mutex<()> = Mutex::new(());
+    let held = lock(&LIST_LOCK);
+    lock(&OWNED).clear();
+    ListForTest { _held: held }
+}
+
+#[cfg(test)]
+pub(crate) struct ListForTest {
+    _held: std::sync::MutexGuard<'static, ()>,
+}
+
+#[cfg(test)]
+impl Drop for ListForTest {
+    fn drop(&mut self) {
+        lock(&OWNED).clear();
+    }
+}
 
 /// Drop `id`'s entry without stopping anything (a test's own fake entry).
 #[cfg(test)]

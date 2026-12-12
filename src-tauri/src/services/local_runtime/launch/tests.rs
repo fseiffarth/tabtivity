@@ -239,7 +239,7 @@ fn a_driver_row_is_offered_only_where_the_runtime_serves_its_api() {
 #[test]
 fn the_opencode_provider_is_named_after_the_runtime_with_a_placeholder_key() {
     let cfg: serde_json::Value =
-        serde_json::from_str(&drivers::opencode_runtime_config(ID, "My LM", "http://127.0.0.1:1234", MODEL, Some(65536), None).unwrap()).unwrap();
+        serde_json::from_str(&drivers::opencode_runtime_config(ID, "My LM", "http://127.0.0.1:1234", MODEL, Some(65536), Some(false), None).unwrap()).unwrap();
     let provider = &cfg["provider"][ID];
     assert_eq!(provider["npm"], "@ai-sdk/openai-compatible");
     assert_eq!(provider["name"], "My LM");
@@ -247,16 +247,18 @@ fn the_opencode_provider_is_named_after_the_runtime_with_a_placeholder_key() {
     assert_eq!(provider["options"]["apiKey"], "placeholder", "never a key");
     assert_eq!(provider["options"]["headerTimeout"], 1_800_000, "not OpenCode's 5-minute header wait");
     assert_eq!(provider["models"][MODEL]["limit"], json!({ "context": 65536, "output": 8192 }));
+    assert_eq!(provider["models"][MODEL]["modalities"], json!({ "input": ["text"], "output": ["text"] }), "no picture reaches a text model");
     assert_eq!(provider["whitelist"], json!([MODEL]));
     assert!(cfg["provider"].get("ollama").is_none(), "Ollama's provider is not asked for");
     let unknown: serde_json::Value =
-        serde_json::from_str(&drivers::opencode_runtime_config(ID, "x", "http://127.0.0.1:1234/engines", MODEL, None, None).unwrap()).unwrap();
+        serde_json::from_str(&drivers::opencode_runtime_config(ID, "x", "http://127.0.0.1:1234/engines", MODEL, None, None, None).unwrap()).unwrap();
     assert!(unknown["provider"][ID]["models"][MODEL].get("limit").is_none(), "no window guessed");
+    assert!(unknown["provider"][ID]["models"][MODEL].get("modalities").is_none(), "nor what it reads");
     assert_eq!(unknown["provider"][ID]["options"]["baseURL"], "http://127.0.0.1:1234/engines/v1");
     // Refused, never quoted around.
-    assert!(drivers::opencode_runtime_config("ollama", "x", "http://127.0.0.1:1234", MODEL, None, None).is_none());
-    assert!(drivers::opencode_runtime_config(ID, "x", "http://127.0.0.1:1234", "a\"b", None, None).is_none());
-    assert!(drivers::opencode_runtime_config(ID, "x", "http://127.0.0.1:1234\"}", MODEL, None, None).is_none());
+    assert!(drivers::opencode_runtime_config("ollama", "x", "http://127.0.0.1:1234", MODEL, None, None, None).is_none());
+    assert!(drivers::opencode_runtime_config(ID, "x", "http://127.0.0.1:1234", "a\"b", None, None, None).is_none());
+    assert!(drivers::opencode_runtime_config(ID, "x", "http://127.0.0.1:1234\"}", MODEL, None, None, None).is_none());
 }
 
 #[test]
@@ -402,11 +404,11 @@ fn a_runtime_opencode_spawn_gets_the_runtime_provider_and_drops_the_renderers() 
 /// version of this fix put the key in both, and in a plain variable).
 #[test]
 fn a_runtime_tab_gets_the_key_of_the_runtime_this_run_started() {
-    use super::super::process::{forget_for_test, remember, RuntimeKey, Owned, LIST_LOCK};
+    use super::super::process::{forget_for_test, remember, RuntimeKey, Owned, own_list_for_test};
     use super::super::RuntimeKind;
     use crate::services::agent_api_keys::ANTHROPIC_CARRIER;
     use crate::services::api_proxy::{RUNTIME_TOKEN_CARRIER, RUNTIME_TOKEN_ENV};
-    let _guard = LIST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = own_list_for_test();
     // Its own id: the other spawn tests (no list lock) never see this key.
     const KID: &str = "rt-keyd5678";
     let on_kid = |mut o: PtyOptions| {

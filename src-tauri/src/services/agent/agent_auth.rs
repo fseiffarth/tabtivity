@@ -1030,6 +1030,9 @@ pub struct LoginStatus {
     pub id: String,
     /// The store holds a login for this CLI.
     pub signed_in: bool,
+    /// When the stored login was last written, Unix ms: a later sign-in over
+    /// a login the CLI refused is told by it (the warm-up's "Not signed in").
+    pub login_changed_at: Option<u64>,
     /// The account it names, where the file names one.
     pub account: Option<String>,
     /// The user's own home has a login to import.
@@ -1104,6 +1107,24 @@ fn store_holds_login(state_dir: &Path, cli: &str, paths: &[AuthPath]) -> bool {
     })
 }
 
+/// When the newest login file of `cli` in the store was written, Unix ms.
+fn login_changed_at(state_dir: &Path, cli: &str, paths: &[AuthPath]) -> Option<u64> {
+    paths
+        .iter()
+        .filter(|p| holds_a_login(cli, p))
+        .flat_map(|p| {
+            let s = store_path_in(state_dir, cli, p);
+            match p.kind {
+                AuthKind::File => vec![s],
+                AuthKind::Dir(names) => store_dir_logins(&s, names).into_iter().map(|name| s.join(name)).collect(),
+            }
+        })
+        .filter_map(|file| std::fs::metadata(file).ok()?.modified().ok())
+        .filter_map(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|at| at.as_millis() as u64)
+        .max()
+}
+
 /// Whether the store holds a shared login for `cli` — what the Agents view
 /// shows as signed in. False for a CLI whose login is not shared.
 pub fn signed_in_in(state_dir: &Path, cli: &str) -> bool {
@@ -1140,6 +1161,7 @@ pub fn status_with(state_dir: &Path, user_home: &Path, offered: &BTreeSet<String
             LoginStatus {
                 id: cli.to_string(),
                 signed_in,
+                login_changed_at: login_changed_at(state_dir, cli, paths),
                 account: read_sidecar(&store_dir, ACCOUNT_FILE),
                 importable,
                 blocked,

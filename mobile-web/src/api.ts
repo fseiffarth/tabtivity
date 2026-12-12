@@ -466,7 +466,7 @@ export interface MobileMailAttachment { filename: string; mime: string; size: nu
  * (`shell/linkedDesktops.ts` checks every entry; absent from an older host);
  * and whether the host is a server daemon, which never has a window
  * (`server`, absent: no). */
-export function getMobileStatus(): Promise<{ show_untested_tags?: boolean; color_scheme?: string; /** The desktop's interface, `"classic"` or `"lantern"`; absent from an older host. */ ui_style?: string; hidden_sections?: string[]; ai_off?: boolean; host?: string; linked_desktops?: unknown; /** The desktop machine's OpenVPN tunnel, `"up"` or `"down"`; null or absent when it has no VPN config (or from an older host). */ vpn?: unknown; server?: boolean }> {
+export function getMobileStatus(): Promise<{ show_untested_tags?: boolean; color_scheme?: string; /** The desktop's interface, `"classic"` or `"lantern"`; absent from an older host. */ ui_style?: string; hidden_sections?: string[]; ai_off?: boolean; host?: string; linked_desktops?: unknown; /** The desktop machine's OpenVPN tunnel, `"up"` or `"down"`; null or absent when it has no VPN config (or from an older host). */ vpn?: unknown; /** Which sign-in launch the desktop's CLI versions allow (`src/lib/agents/signInLaunch.ts`'s `SignInWays`); absent from an older host, which is today's launch. */ sign_in_ways?: unknown; server?: boolean }> {
   return api("/api/v1/status");
 }
 /** The only flag writes the phone may ask for. Delete and move do not exist here. */
@@ -1180,6 +1180,10 @@ export interface TranscriptEntry {
   /** On a slash-command `prompt`: what it left set, as the CLI confirmed it
    * (Claude's `/model` → `Fable 5.2`, `/effort` → `high`). */
   setting?: string;
+  /** On the final `answer` of a Claude turn that ran on another model than the
+   * turn before it (an API id): the quiet chip. Absent on every other entry,
+   * and where a `/model` divider already says the switch. */
+  model?: string;
   at?: string;
   cut?: boolean;
   subagent?: string;

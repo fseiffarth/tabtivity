@@ -175,8 +175,8 @@ export function RootOverlayHost() {
 /**
  * The window: backdrop, the shared floating frame (move, eight grips, fill), the
  * title bar with its slots, the ✓ Approvals pill, and the one Escape rule. It
- * shows ONE of ten views (`rootOverlay.view`, `lib/cockpit/views`): the cockpit's
- * Now / Projects / Tonight, the apps (Mail, Calendar, To-do), the system pages
+ * shows ONE of eleven views (`rootOverlay.view`, `lib/cockpit/views`): the cockpit's
+ * Now / Projects / Tonight, the apps (Tabby, Mail, Calendar, To-do), the system pages
  * (Agents, Models, Machines), or Root — the root console proper, `RootView`,
  * which portals its strip, ⚿ badge and ◫ toggle into the bar's slots. Only the
  * shown view is mounted.
@@ -186,7 +186,7 @@ function RootOverlay({ hidden }: { hidden: boolean }) {
   const close = useRootOverlayStore((s) => s.close);
   const view: RootOverlayView = useRootOverlayStore((s) => s.view);
   const settings = useSettingsStore((s) => s.settings);
-  // A view whose feature gate goes off while it is shown (mail_client,
+  // A view whose feature gate goes off while it is shown (assistant, mail_client,
   // calendar_global_app, todo_board, machines_enabled) is gone: back to Now.
   const gateOff = !hidden && !viewEnabled(view, settings);
   useEffect(() => {
@@ -235,11 +235,11 @@ function RootOverlay({ hidden }: { hidden: boolean }) {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       // Escape inside a pane is the pane's (an agent TUI's cancel key; the
-      // cockpit's detail pane and an app view's docked agent column host one
-      // too); the toggle chord closes from there.
+      // cockpit's detail pane, Tabby's chat and an app view's docked agent
+      // column host one too); the toggle chord closes from there.
       if (
         e.target instanceof Element &&
-        e.target.closest(".root-overlay-region, .cockpit-detail-pane, .overlay-agent-column")
+        e.target.closest(".root-overlay-region, .cockpit-detail-pane, .assistant-chat-body, .overlay-agent-column")
       ) {
         return;
       }

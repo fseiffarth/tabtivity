@@ -273,6 +273,7 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("agent_tab_last_prompt", Core),
     ("agent_tab_limit", Core),
     ("agent_tab_model", Core),
+    ("agent_tab_title", Core),
     ("agent_tab_recent_prompts", Core),
     ("agent_tab_transcript", Core),
     // A local model on the machine the user sits at writes it (the loopback
@@ -290,6 +291,7 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("agent_tab_move_host", Core),
     ("agent_usage", Core),
     ("agent_overview", Core),
+    ("agent_sign_in_ways", Core),
     ("agent_versions", Core),
     ("agent_warmup", Core),
     ("check_agent_updates", Core),

@@ -122,14 +122,137 @@ fn vibe_resumes_its_own_recorded_session_and_preserves_legacy_fallback() {
     let mut opts = opts_with_args(&["--continue"]);
     opts.cmd = "vibe".into();
     opts.env.insert(crate::app_env!("TAB_UID").into(), uid.into());
-    let exact = resolve_vibe_session_impl(opts.clone(), &home, |_| Some(own.into()));
+    let notes = home.join("notes");
+    let exact = resolve_vibe_session_impl(opts.clone(), &home, &notes, false, |_| Some(own.into()));
     assert_eq!(exact.args, ["--resume", own]);
     assert_eq!(exact.env.get(TAB_AGENT_ENV).map(String::as_str), Some("vibe"));
-    let legacy_exact = resolve_vibe_session_impl(opts.clone(), &home, |_| Some(other.into()));
+    let legacy_exact = resolve_vibe_session_impl(opts.clone(), &home, &notes, false, |_| Some(other.into()));
     assert_eq!(legacy_exact.args, ["--resume", other]);
-    let missing = resolve_vibe_session_impl(opts, &home, |_| Some("cccccccc-dddd-4eee-8fff-000000000000".into()));
+    let missing = resolve_vibe_session_impl(opts, &home, &notes, false, |_| Some("cccccccc-dddd-4eee-8fff-000000000000".into()));
     assert_eq!(missing.args, ["--continue"]);
     std::fs::remove_dir_all(home).unwrap();
+}
+
+/// One tab's launch args for a Vibe that takes `--session-id` (`pins`).
+fn vibe_launch(args: &[&str], uid: &str, home: &std::path::Path, notes: &std::path::Path, pins: bool, live: Option<&str>) -> Vec<String> {
+    let mut opts = opts_with_args(args);
+    opts.cmd = "vibe".into();
+    opts.env.insert(crate::app_env!("TAB_UID").into(), uid.into());
+    resolve_vibe_session_impl(opts, home, notes, pins, |_| live.map(str::to_string)).args
+}
+
+/// What Vibe 3.2.3 leaves for a session that took a prompt
+/// (`scripts/verify-cli/vibe/resume.py`).
+fn save_vibe_session(home: &std::path::Path, id: &str) {
+    let dir = home.join("logs/session/unified").join(id);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("CURRENT"), "{}").unwrap();
+}
+
+const VIBE_A: &str = "11111111-2222-4333-8444-555555555555";
+const VIBE_B: &str = "66666666-7777-4888-8999-000000000000";
+
+#[test]
+fn a_vibe_tab_pins_its_own_session_from_the_first_launch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, notes) = (tmp.path().join("vibe"), tmp.path().join("notes"));
+    // Row 3: a first launch is pinned and noted.
+    assert_eq!(vibe_launch(&[], VIBE_A, &home, &notes, true, None), ["--session-id", VIBE_A]);
+    assert!(vibe_was_pinned(&notes, VIBE_A));
+    // Closed before the first prompt Vibe saved nothing: restored on
+    // `--continue` it is pinned again (the folder's newest chat is not its own)…
+    assert_eq!(vibe_launch(&["--continue"], VIBE_A, &home, &notes, true, None), ["--session-id", VIBE_A]);
+    // …and a plain relaunch too.
+    assert_eq!(vibe_launch(&[], VIBE_A, &home, &notes, true, None), ["--session-id", VIBE_A]);
+    // After a prompt the session is saved: it is resumed, never pinned again
+    // (Vibe refuses `--session-id` once a saved session holds the id).
+    save_vibe_session(&home, VIBE_A);
+    assert_eq!(vibe_launch(&["--continue"], VIBE_A, &home, &notes, true, None), ["--resume", VIBE_A]);
+    assert_eq!(vibe_launch(&[], VIBE_A, &home, &notes, true, None), ["--resume", VIBE_A]);
+}
+
+#[test]
+fn a_vibe_tab_follows_its_record_before_its_own_key() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, notes) = (tmp.path().join("vibe"), tmp.path().join("notes"));
+    let moved = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    save_vibe_session(&home, VIBE_A);
+    save_vibe_session(&home, moved);
+    // Row 1: a `/clear` or `/resume` moved the record; it wins over the key.
+    assert_eq!(vibe_launch(&["--continue"], VIBE_A, &home, &notes, true, Some(moved)), ["--resume", moved]);
+    // A record Vibe no longer has falls to row 2.
+    let gone = "cccccccc-dddd-4eee-8fff-000000000000";
+    assert_eq!(vibe_launch(&["--continue"], VIBE_A, &home, &notes, true, Some(gone)), ["--resume", VIBE_A]);
+    // Row 1 holds on a Vibe too old for the flag, as before.
+    assert_eq!(vibe_launch(&["--continue"], VIBE_A, &home, &notes, false, Some(moved)), ["--resume", moved]);
+}
+
+#[test]
+fn an_old_vibe_tab_keeps_its_continue() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, notes) = (tmp.path().join("vibe"), tmp.path().join("notes"));
+    // Row 4: restored on `--continue` with no note and nothing saved under its key.
+    assert_eq!(vibe_launch(&["--continue"], VIBE_A, &home, &notes, true, None), ["--continue"]);
+    assert!(!vibe_was_pinned(&notes, VIBE_A));
+    assert!(!notes.exists(), "a launch left alone writes no note");
+    // A note whose text is not ours pins nothing.
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::write(notes.join(format!("{VIBE_A}.vibe")), "pinned soon").unwrap();
+    assert_eq!(vibe_launch(&["--continue"], VIBE_A, &home, &notes, true, None), ["--continue"]);
+}
+
+#[test]
+fn a_vibe_older_than_the_flag_or_unknown_is_never_given_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, notes) = (tmp.path().join("vibe"), tmp.path().join("notes"));
+    assert!(vibe_launch(&[], VIBE_A, &home, &notes, false, None).is_empty());
+    assert_eq!(vibe_launch(&["--continue"], VIBE_A, &home, &notes, false, None), ["--continue"]);
+    save_vibe_session(&home, VIBE_A);
+    assert_eq!(vibe_launch(&["--continue"], VIBE_A, &home, &notes, false, None), ["--continue"]);
+    assert!(!notes.exists());
+}
+
+#[test]
+fn a_vibe_launch_with_other_args_or_a_bad_key_is_left_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, notes) = (tmp.path().join("vibe"), tmp.path().join("notes"));
+    for args in [&["--remote", "task"][..], &["--continue", "--max-turns", "3"], &["-p", "hi"], &["--session-id", VIBE_B], &["--resume", VIBE_B]] {
+        assert_eq!(vibe_launch(args, VIBE_A, &home, &notes, true, None), args, "{args:?}");
+    }
+    // Even once its key is saved.
+    save_vibe_session(&home, VIBE_A);
+    assert_eq!(vibe_launch(&["--remote", "task"], VIBE_A, &home, &notes, true, None), ["--remote", "task"]);
+    for bad in ["../../etc", "not-a-uuid", ""] {
+        assert_eq!(vibe_launch(&[], bad, &home, &notes, true, None), Vec::<String>::new(), "{bad:?}");
+        assert_eq!(vibe_launch(&["--continue"], bad, &home, &notes, true, None), ["--continue"], "{bad:?}");
+    }
+    assert!(!notes.exists());
+}
+
+#[test]
+fn two_vibe_tabs_of_one_folder_pin_their_own_keys() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, notes) = (tmp.path().join("vibe"), tmp.path().join("notes"));
+    assert_eq!(vibe_launch(&[], VIBE_A, &home, &notes, true, None), ["--session-id", VIBE_A]);
+    assert_eq!(vibe_launch(&[], VIBE_B, &home, &notes, true, None), ["--session-id", VIBE_B]);
+    // A prompts, B is closed before its first: each comes back in its own.
+    save_vibe_session(&home, VIBE_A);
+    assert_eq!(vibe_launch(&["--continue"], VIBE_A, &home, &notes, true, None), ["--resume", VIBE_A]);
+    assert_eq!(vibe_launch(&["--continue"], VIBE_B, &home, &notes, true, None), ["--session-id", VIBE_B]);
+}
+
+/// Vibe refuses `--session-id` once `unified/<key>` exists in any state and
+/// `--resume` wants its `CURRENT` (probed on 3.2.3): a half-written one gets neither.
+#[test]
+fn a_vibe_key_taken_but_not_resumable_gets_no_session_flag() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, notes) = (tmp.path().join("vibe"), tmp.path().join("notes"));
+    std::fs::create_dir_all(home.join("logs/session/unified").join(VIBE_A)).unwrap();
+    assert!(vibe_launch(&[], VIBE_A, &home, &notes, true, None).is_empty());
+    assert_eq!(vibe_launch(&["--continue"], VIBE_A, &home, &notes, true, None), ["--continue"], "no note: row 4");
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::write(notes.join(format!("{VIBE_A}.vibe")), "pinned 1").unwrap();
+    assert!(vibe_launch(&["--continue"], VIBE_A, &home, &notes, true, None).is_empty());
 }
 
 #[test]
@@ -2958,6 +3081,8 @@ fn an_inbox_picture_chip_is_dropped_beside_its_reference() {
     assert_eq!(claude_prompt_in_record(&record), Some(format!("@{inbox}/p.jpg Where can I buy this?")));
     assert_eq!(claude_prompt_text(&format!("@{inbox}/p.jpg [Image #2] hi")), Some(format!("@{inbox}/p.jpg hi")));
     assert_eq!(claude_prompt_text(&format!("@{inbox}/p.jpg [Image #12]")), Some(format!("@{inbox}/p.jpg")));
+    // OpenCode's chips have no `#`, one per picture (2.5.1).
+    assert_eq!(drop_inbox_picture_chips(&format!("@{inbox}/p.jpg hi [Image 1] [Image 2] ")).trim_end(), format!("@{inbox}/p.jpg hi"));
     // With no inbox reference, a chip the user pasted stays; a look-alike too.
     assert_eq!(claude_prompt_text("look [Image #1]").as_deref(), Some("look [Image #1]"));
     assert_eq!(
@@ -3298,4 +3423,124 @@ fn writes_the_vibe_hook_for_a_probe() {
     let block = vibe_hook_entries_running(&VIBE_HOOK_TYPES, &script.to_string_lossy()).unwrap();
     std::fs::create_dir_all(&home).unwrap();
     std::fs::write(home.join("hooks.toml"), block).unwrap();
+}
+
+/// A tool payload as Claude 2.1.345 sends it (`scripts/verify-cli/claude/sedcheck.py`
+/// checks the extraction against the real dumps): the model and the window's
+/// size side by side in the header, before `hook_event_name`.
+#[cfg(unix)]
+fn windowed(sid: &str, model: &str, size: u64, event: &str, tail: &str) -> String {
+    format!(
+        r#"{{"session_id":"{sid}","transcript_path":"/p/-w/{sid}.jsonl","cwd":"/w","prompt_id":"a","permission_mode":"default","effort":{{"level":"high"}},"model":"{model}","context_window":{{"context_window_size":{size}}},"hook_event_name":"{event}"{tail}}}"#
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn hook_script_records_the_model_and_the_window_size_for_the_tabs_own_claude() {
+    let tmp = unique_tmp(concat!(crate::app_slug!(), "-hook-window"));
+    let live = tmp.join("live");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let script = tmp.join("hook.sh");
+    std::fs::write(&script, hook_script_body(&live.to_string_lossy())).unwrap();
+    let uid = "11111111-1111-4111-8111-111111111111";
+    let nested = "22222222-2222-4222-8222-222222222222";
+    let window = || std::fs::read_to_string(live.join(format!("{uid}.window"))).ok();
+    let claude = Some("claude");
+
+    // The tab's own tool payload; an `Agent` call with a model of its own in
+    // its input (after the header) does not stand in for the tab's.
+    let agent_call = r#","tool_name":"Agent","tool_input":{"description":"d","model":"haiku","prompt":"p"},"tool_use_id":"toolu_1""#;
+    run_hook(&script, &live, uid, claude, true, &windowed(uid, "claude-sonnet-5-5", 1_000_000, "PreToolUse", agent_call));
+    assert_eq!(window().as_deref(), Some("1000000 claude-sonnet-5-5"));
+    // The same line again leaves the record as it is (written only on a change).
+    let stamp = || std::fs::metadata(live.join(format!("{uid}.window"))).unwrap();
+    #[cfg(unix)]
+    let ino = || std::os::unix::fs::MetadataExt::ino(&stamp());
+    #[cfg(unix)]
+    let before = ino();
+    run_hook(&script, &live, uid, claude, true, &windowed(uid, "claude-sonnet-5-5", 1_000_000, "PostToolUse", agent_call));
+    #[cfg(unix)]
+    assert_eq!(ino(), before);
+    // A switch to a model with another window moves it.
+    run_hook(&script, &live, uid, claude, true, &windowed(uid, "claude-opus-5", 200_000, "Stop", ""));
+    assert_eq!(window().as_deref(), Some("200000 claude-opus-5"));
+
+    // A subagent's payload (it names its `agent_id`, and may run another model).
+    let sub = windowed(uid, "claude-haiku-5", 100_000, "SubagentStop", "").replace(r#""model""#, r#""agent_id":"ac57","agent_type":"general-purpose","model""#);
+    run_hook(&script, &live, uid, claude, true, &sub);
+    assert_eq!(window().as_deref(), Some("200000 claude-opus-5"));
+    // The words quoted inside a tool's output are no field: escaped, they never match.
+    let quoted = r#","tool_response":{"stdout":"{\"model\":\"evil\",\"context_window\":{\"context_window_size\":5}}"}"#;
+    run_hook(&script, &live, uid, claude, true, &format!(r#"{{"session_id":"{uid}","hook_event_name":"PostToolUse"{quoted}}}"#));
+    assert_eq!(window().as_deref(), Some("200000 claude-opus-5"));
+    // An older payload without the fields leaves the record alone, and a
+    // model with no window beside it writes nothing.
+    run_hook(&script, &live, uid, claude, true, &format!(r#"{{"session_id":"{uid}","hook_event_name":"Stop","model":"claude-x"}}"#));
+    assert_eq!(window().as_deref(), Some("200000 claude-opus-5"));
+    // A nested CLI under the tab fires the hook with its own session: refused
+    // by the script's own guard, so it never reaches this write.
+    run_hook(&script, &live, uid, claude, true, &windowed(nested, "claude-haiku-5", 5, "PreToolUse", ""));
+    assert_eq!(window().as_deref(), Some("200000 claude-opus-5"));
+    // Another CLI's tab records none.
+    let other = "33333333-3333-4333-8333-333333333333";
+    run_hook(&script, &live, other, Some("codex"), false, &windowed(other, "gpt-5", 400_000, "PreToolUse", ""));
+    assert!(!live.join(format!("{other}.window")).exists());
+    // The reader takes it back, bounded.
+    assert_eq!(
+        read_live_window_in(&live, uid),
+        Some(ContextWindow { size: 200_000, model: Some("claude-opus-5".to_string()) })
+    );
+    std::fs::write(live.join(format!("{uid}.window")), "0 x").unwrap();
+    assert_eq!(read_live_window_in(&live, uid), None);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// The PowerShell twin reads the same adjacent pair from the header; run for
+/// real on Windows, its text checked on every OS.
+#[test]
+fn the_powershell_hook_records_the_window_like_the_posix_one() {
+    let body = powershell_hook_script_body(r"C:\live", "app.exe");
+    let at = body.find("$mw = [regex]::Match($head,").expect("the window block");
+    let block = &body[at..body[at..].find("}\r\n}\r\n").map_or(body.len(), |end| at + end)];
+    assert!(block.contains(r#""model"\s*:\s*"([^"\s]*)"\s*,\s*"context_window"\s*:\s*\x7B\s*"context_window_size"\s*:\s*([0-9]+)"#));
+    assert!(block.contains(".window") && block.contains("agent_id") && block.contains("Move-Item"));
+    // After the guard that refuses a nested CLI, and for Claude tabs only.
+    let guard = body.find("} elseif (($sid -ne $uid) -and ($sid -ne $cur)) {").expect("the guard");
+    assert!(guard < at);
+    assert!(body[..at].rfind("-eq 'claude') {").is_some_and(|claude| claude > guard));
+    let opens = body.matches('{').count();
+    assert_eq!(opens, body.matches('}').count());
+}
+
+#[cfg(windows)]
+#[test]
+fn the_powershell_hook_writes_the_window_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = dir.path().join("live");
+    let script = dir.path().join("hook.ps1");
+    std::fs::write(&script, powershell_hook_script_body(&live.to_string_lossy(), "app.exe")).unwrap();
+    let uid = "77777777-7777-4777-8777-777777777777";
+    let run = |payload: String| {
+        use std::io::Write;
+        let mut child = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(&script)
+            .env(crate::app_env!("TAB_UID"), uid)
+            .env(crate::app_env!("TAB_AGENT"), "claude")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(payload.as_bytes()).unwrap();
+        assert!(child.wait().unwrap().success());
+    };
+    let header = |model: &str, extra: &str| {
+        format!(r#"{{"session_id":"{uid}","effort":{{"level":"high"}},{extra}"model":"{model}","context_window":{{"context_window_size":1000000}},"hook_event_name":"PreToolUse","tool_input":{{"model":"haiku"}}}}"#)
+    };
+    let read = || std::fs::read_to_string(live.join(format!("{uid}.window"))).ok();
+    run(header("claude-sonnet-5-5", ""));
+    assert_eq!(read().as_deref(), Some("1000000 claude-sonnet-5-5"));
+    run(header("claude-haiku-5", r#""agent_id":"ac57","#));
+    assert_eq!(read().as_deref(), Some("1000000 claude-sonnet-5-5"));
 }

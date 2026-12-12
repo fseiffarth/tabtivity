@@ -53,7 +53,9 @@ Settings → Agents → Manage CLIs (see `agent-clis`).
   tab the same way. After `/clear` the next prompt names it again, and an agent
   may shorten the name once itself (see `agent-clis`, "Rename your agent tab").
   A tab you renamed yourself keeps your name. Turn it off with **Name agent
-  tabs after their first prompt** in Settings → Agents → Manage CLIs.
+  tabs after their first prompt** in Settings → Agents → Manage CLIs. An
+  Antigravity tab (1.5.29 or newer) takes the title Antigravity generates for
+  its conversation as soon as it has one, instead of the prompt's name.
 - A thin bar along the lower edge of an agent tab shows how recently you used
   it: full while it was used within the hour, shorter the longer it sits. The
   hover card says the same in words (**last used**).
@@ -128,8 +130,10 @@ under the cards lists the project's archive.
   reset), **Git** (branches, commits, Git sync; sections fold and the history
   loads 20 commits at a time), **Apps** (tracked external windows),
   **Agents** (see `scheduled-prompts`), **CLIs** (each signed-in agent CLI with
-  its plan, usage windows and open tabs), **Archive**, **Remarks** and **To-do**
-  (when those features are on) and **Tabby** (when it is on). A remote project
+  its plan, usage windows and open tabs; Claude and Antigravity read their
+  quota with the CLI's own usage command, Antigravity from its 1.5.29 on),
+  **Archive**, **Remarks** and **To-do**
+  (when those features are on). A remote project
   adds **Diverged** (the ± sync view), **Sessions** and, with SLURM, **Jobs**.
   Ctrl+click a path link in a terminal to show the file in the Files tree; the
   Sessions view highlights the active tab's session.

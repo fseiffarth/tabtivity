@@ -1106,6 +1106,14 @@ fn warmup_argv(spec: &AgentSpec, message: &str) -> Option<Vec<String>> {
     Some(argv)
 }
 
+/// The refusal `agent_warmup` answers when a watched CLI (`warmup_watch`) ended
+/// at once on its "not signed in" line. A fixed wording, never the CLI's own
+/// text: the frontend recognises the `signed_out` prefix
+/// (`lib/agents/agentCronRun.ts`).
+fn warmup_signed_out_refusal(label: &str) -> String {
+    format!("signed_out: {label} is not signed in; sign in from Manage CLIs")
+}
+
 /// What `agent_warmup` started, for the scheduler's log line.
 #[derive(serde::Serialize)]
 pub struct AgentWarmupLaunch {
@@ -1123,6 +1131,12 @@ pub struct AgentWarmupLaunch {
 /// process is reaped by a thread of its own: `std::process::Child` left
 /// unwaited is a zombie on Unix, and the same thread enforces
 /// `WARMUP_TIMEOUT`.
+///
+/// A CLI in `warmup_watch`'s table (Codex) has its stderr piped and drained for
+/// the whole run, and the reply waits up to `warmup_watch::EARLY_WAIT` for an
+/// early exit: a failed exit that printed the CLI's signed-out line answers
+/// `Err(signed_out…)`; anything else, a run still going included, is "started"
+/// as for every other CLI. Nothing the CLI printed is returned or logged.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn agent_warmup(agent: String, message: String) -> Result<AgentWarmupLaunch, String> {
     crate::services::ai_switch::check()?;
@@ -1143,9 +1157,10 @@ pub async fn agent_warmup(agent: String, message: String) -> Result<AgentWarmupL
     // Tabtivity's probe home with the stored login, not the user's own `$HOME`,
     // and the probe fence around it.
     let mut cmd = into_probe_fence(cmd, spec, &cwd).await?;
-    cmd.stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
+    let watched = crate::services::warmup_watch::watches_stderr(spec.id);
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(
+        if watched { std::process::Stdio::piped() } else { std::process::Stdio::null() },
+    );
     #[cfg(unix)]
     {
         // Its own process group: a signal aimed at Tabtivity's terminal group (a
@@ -1159,23 +1174,35 @@ pub async fn agent_warmup(agent: String, message: String) -> Result<AgentWarmupL
         .map_err(|e| format!("cannot start {}: {e}", path.display()))?;
     let pid = child.id();
     let label = spec.label;
+    let spec_id = spec.id;
+    // Drained from the start, so a CLI that writes a lot never blocks on a full pipe.
+    let watch = if watched {
+        child.stderr.take().map(crate::services::warmup_watch::StderrWatch::start)
+    } else {
+        None
+    };
+    let (early_tx, early_rx) = std::sync::mpsc::channel::<bool>();
     std::thread::spawn(move || {
-        let started = std::time::Instant::now();
-        loop {
-            match child.try_wait() {
-                Ok(Some(_)) | Err(_) => break,
-                Ok(None) if started.elapsed() > WARMUP_TIMEOUT => {
-                    eprintln!("agent warm-up: {label} (pid {pid}) still running after {WARMUP_TIMEOUT:?}, killing");
-                    // The whole subtree: a CLI's own children would outlive the leader.
-                    crate::terminal::reap_child_subtree(pid, crate::terminal::ReapMode::Immediate);
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break;
-                }
-                Ok(None) => std::thread::sleep(std::time::Duration::from_secs(1)),
-            }
-        }
+        crate::services::warmup_watch::supervise(
+            child,
+            label,
+            spec_id,
+            watch,
+            early_tx,
+            crate::services::warmup_watch::EARLY_WAIT,
+            WARMUP_TIMEOUT,
+        );
     });
+    if watched {
+        // The thread answers within the early window plus one poll; a closed
+        // channel (the thread died) is "started".
+        let ended_signed_out = tokio::task::spawn_blocking(move || early_rx.recv().unwrap_or(false))
+            .await
+            .unwrap_or(false);
+        if ended_signed_out {
+            return Err(warmup_signed_out_refusal(label));
+        }
+    }
 
     Ok(AgentWarmupLaunch {
         pid,
@@ -1217,7 +1244,7 @@ pub struct AgentUsageReport {
     /// stderr routinely names paths on this machine.
     pub error: Option<String>,
     /// The same reason as one fixed code: `unknown_agent`, `no_usage_readout`,
-    /// `cli_not_installed`, `cli_failed`, `cli_timeout`, `cli_error`.
+    /// `signed_out`, `cli_not_installed`, `cli_failed`, `cli_timeout`, `cli_error`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
     /// True when this answer came from the short-lived cache rather than from a
@@ -1249,6 +1276,37 @@ impl AgentUsageReport {
         report.read_at = crate::services::agent_usage::read_at(agent);
         report
     }
+}
+
+/// Why Antigravity's quota is not read at all: its `agy` is older than the
+/// release whose `usage --json` is trustworthy (`no_usage_readout`, the CLI
+/// cannot say), or no login is stored (`signed_out`, nothing is spawned).
+/// `None` when it may be asked. A pure function of the two facts so the gate is
+/// testable without a CLI.
+fn antigravity_usage_refusal(
+    spec: &AgentSpec,
+    version_ok: bool,
+    login_stored: bool,
+) -> Option<AgentUsageReport> {
+    if !version_ok {
+        return Some(AgentUsageReport::refused(
+            spec.id,
+            spec.label,
+            false,
+            "no_usage_readout",
+            format!("{} reports its quota from version 1.5.29 on", spec.label),
+        ));
+    }
+    if !login_stored {
+        return Some(AgentUsageReport::refused(
+            spec.id,
+            spec.label,
+            true,
+            "signed_out",
+            crate::services::agent_usage::SIGNED_OUT_MESSAGE.to_string(),
+        ));
+    }
+    None
 }
 
 /// Which model the tab launched as `agent` with launch id `session_id` last
@@ -1297,6 +1355,24 @@ pub async fn agent_tab_goal(
 ) -> Option<bool> {
     app_core::rt::spawn_blocking(move || {
         crate::services::agent_session::agent_session_goal(&agent, project_id.as_deref(), &session_id)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// The title Antigravity gave the conversation of the tab launched as `agent`
+/// with launch id `session_id` (`services::agent_session::agent_session_title`):
+/// what names the tab while it holds its automatic name. `None` for any other
+/// CLI, or while there is no title.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn agent_tab_title(
+    agent: String,
+    project_id: Option<String>,
+    session_id: String,
+) -> Option<String> {
+    app_core::rt::spawn_blocking(move || {
+        crate::services::agent_session::agent_session_title(&agent, project_id.as_deref(), &session_id)
     })
     .await
     .ok()
@@ -1840,7 +1916,8 @@ pub async fn agent_tab_changes(
 /// with, checked against the registry. `preview_only` writes nothing and
 /// answers the counts alone. `summary_nonce` names the summary prompt the
 /// dialog sent the tab: its answer goes into the file as the previous agent's
-/// own summary. An `Err` is a short code: `unknown_target`,
+/// own summary. `until` names the message the file ends on, by the Chat's key
+/// for it. An `Err` is a short code: `unknown_target`, `message_gone`,
 /// `unsupported` (a remote host's tab, an unreadable CLI), `no_session`,
 /// `no_transcript`, `read_failed`, or the text of a failed write.
 #[cfg_attr(feature = "desktop", tauri::command)]
@@ -1857,6 +1934,7 @@ pub async fn agent_cli_handoff_prepare(
     target: String,
     preview_only: bool,
     summary_nonce: Option<String>,
+    until: Option<String>,
 ) -> Result<crate::services::agent_cli_handoff::Prepared, String> {
     app_core::rt::try_blocking("agent", move || {
         agent_cli_handoff_prepare_blocking(crate::services::agent_cli_handoff::Request {
@@ -1871,6 +1949,7 @@ pub async fn agent_cli_handoff_prepare(
             target,
             preview_only,
             summary_nonce,
+            until,
         })
     })
     .await
@@ -2020,7 +2099,8 @@ pub async fn agent_tab_move_host(
     .await
 }
 
-/// Read account usage through the CLI: Claude print mode or Codex account RPC.
+/// Read account usage through the CLI: Claude print mode, Codex account RPC or
+/// Antigravity's `usage --json` (1.5.29 and later, a stored login only).
 ///
 /// Free in every sense that matters: the run is client-side (Claude's envelope
 /// comes back with `num_turns: 0` and zero tokens), it needs no tab, no PTY and
@@ -2043,6 +2123,19 @@ pub async fn agent_usage(agent: String, refresh: Option<bool>) -> AgentUsageRepo
             format!("{} has no usage readout that can be read without a tab", spec.label),
         );
     };
+    if spec.id == "antigravity" {
+        // Before the cache and the spawn: a stored reading must not outlive the
+        // login, and a signed-out CLI is never started to be told so.
+        let version_ok = antigravity_reads_usage_json();
+        let login_stored = app_core::rt::spawn_blocking(|| {
+            crate::services::agent_auth::signed_in_in(&crate::storage::state_dir(), "antigravity")
+        })
+        .await
+        .unwrap_or(false);
+        if let Some(refusal) = antigravity_usage_refusal(spec, version_ok, login_stored) {
+            return refusal;
+        }
+    }
     let _read = usage::read_lock(spec.id).await;
     // A refresh still consults the cache, at a much shorter window: it means
     // "ask the CLI again", not "spawn one process per tap".
@@ -2064,6 +2157,9 @@ pub async fn agent_usage(agent: String, refresh: Option<bool>) -> AgentUsageRepo
         };
     }
     if let Some(error) = usage::recent_failure(spec.id) {
+        if error == usage::SIGNED_OUT_MESSAGE {
+            return AgentUsageReport::refused(spec.id, spec.label, true, "signed_out", error);
+        }
         return AgentUsageReport::failed_read(spec.id, spec.label, "cli_error", error);
     }
     let Some(path) = resolve_spec_path(spec) else {
@@ -2146,6 +2242,36 @@ pub async fn agent_usage(agent: String, refresh: Option<bool>) -> AgentUsageRepo
     };
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
+    if spec.id == "antigravity" {
+        return match usage::antigravity_outcome(&stdout, &stderr, output.status.code()) {
+            Ok(raw) => {
+                usage::remember(spec.id, &raw);
+                AgentUsageReport {
+                    agent: spec.id.to_string(), label: spec.label.to_string(), supported: true,
+                    raw: Some(raw), error: None, code: None, cached: false,
+                    read_at: usage::read_at(spec.id),
+                }
+            }
+            Err((code, error)) => {
+                use crate::services::antigravity_login as login;
+                let (code, error) = if code == "signed_out" {
+                    // Asked anew: a kept answer may predate an expiry.
+                    login::forget();
+                    login::usage_failure(code, error, antigravity_login_check().await)
+                } else {
+                    (code, error)
+                };
+                // Remembered for the refresh floor, so a polling view does not
+                // start the CLI again on every tick.
+                usage::remember_failure(spec.id, &error);
+                if code == "signed_out" {
+                    AgentUsageReport::refused(spec.id, spec.label, true, code, error)
+                } else {
+                    AgentUsageReport::failed_read(spec.id, spec.label, code, error)
+                }
+            }
+        };
+    }
     match usage::report_text(&stdout, &stderr, output.status.code()) {
         Ok(raw) => {
             usage::remember(spec.id, &raw);
@@ -2164,25 +2290,120 @@ pub async fn agent_usage(agent: String, refresh: Option<bool>) -> AgentUsageRepo
     }
 }
 
+/// Ask Antigravity whether its stored login still works
+/// (`agy login --status`, [`antigravity_login`](crate::services::antigravity_login)).
+/// `Unknown` — never spawned — when no login is stored or the host `agy` is
+/// older than 1.5.28; otherwise the CLI's answer, in the probe fence, with a
+/// timeout, one at a time and cached against the stored login file.
+async fn antigravity_login_check() -> crate::services::antigravity_login::LoginCheck {
+    use crate::services::antigravity_login as login;
+    if !antigravity_has_login_command() {
+        return login::LoginCheck::Unknown;
+    }
+    let fingerprint = app_core::rt::spawn_blocking(|| login::fingerprint_in(&crate::storage::state_dir()))
+        .await
+        .ok()
+        .flatten();
+    let Some(fingerprint) = fingerprint else {
+        return login::LoginCheck::Unknown;
+    };
+    let _read = login::read_lock().await;
+    if let Some(kept) = login::remembered(&fingerprint) {
+        return kept;
+    }
+    let Some(spec) = find_spec(login::AGENT_ID) else {
+        return login::LoginCheck::Unknown;
+    };
+    let Some(path) = resolve_spec_path(spec) else {
+        return login::LoginCheck::Unknown;
+    };
+    let Ok(cwd) = warmup_dir() else {
+        return login::LoginCheck::Unknown;
+    };
+    let mut std_cmd = crate::paths::command_no_window(&path);
+    std_cmd.args(login::STATUS_ARGV).current_dir(&cwd);
+    let Ok(std_cmd) = into_probe_fence(std_cmd, spec, &cwd).await else {
+        return login::LoginCheck::Unknown;
+    };
+    let mut cmd = tokio::process::Command::from(std_cmd);
+    // stderr only tells a signed-out exit 1 from a check that could not be made.
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    {
+        cmd.process_group(0);
+    }
+    let output = tokio::time::timeout(login::CHECK_TIMEOUT, async { cmd.spawn().ok()?.wait_with_output().await.ok() })
+        .await
+        .ok()
+        .flatten();
+    let check = output.map_or(login::LoginCheck::Unknown, |run| {
+        login::from_run(run.status.code(), &String::from_utf8_lossy(&run.stderr))
+    });
+    login::remember(&fingerprint, check);
+    check
+}
+
+/// An Antigravity login the CLI says is signed out reads "Signed out": the
+/// file outlives an expiry. Any other answer leaves the row as the store has it.
+async fn refine_antigravity_login(logins: &mut [crate::services::agent_auth::LoginStatus]) {
+    use crate::services::antigravity_login as login;
+    if !logins.iter().any(|l| l.id == login::AGENT_ID && l.signed_in) {
+        return;
+    }
+    let check = antigravity_login_check().await;
+    for row in logins.iter_mut().filter(|l| l.id == login::AGENT_ID) {
+        row.signed_in = login::refine(row.signed_in, check);
+    }
+}
+
+/// How each CLI whose sign-in depends on its version signs in on this host
+/// ([`SignInWays`]): what the desktop's sign-in tabs read before they pick
+/// `signInLaunch`'s launch. The phone reads the same answer from its status.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn agent_sign_in_ways() -> SignInWays {
+    sign_in_ways()
+}
+
+/// The CLIs whose `agent_usage` panel the overview adds to their row.
+const OVERVIEW_USAGE_CLIS: [&str; 2] = ["claude", "antigravity"];
+
 /// The CLI overview (`services::cli_overview`): per CLI in use, its plan,
 /// account and usage windows — the side panel's CLIs view and the phone's
-/// CLIs section. Claude's windows are its `agent_usage` panel, read only when
-/// Claude is signed in; `refresh` is that read's (still floored).
+/// CLIs section. Claude's and Antigravity's windows are their `agent_usage`
+/// panels, each read only when that CLI is signed in, both at once; `refresh`
+/// is those reads' (still floored). A CLI that cannot say (`no_usage_readout`,
+/// an `agy` older than 1.5.29) gets no panel, which the views word as "no usage
+/// figures" rather than as a failed read.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn agent_overview(refresh: Option<bool>) -> Vec<crate::services::cli_overview::CliOverviewRow> {
-    let mut rows = app_core::rt::spawn_blocking(|| {
-        let logins = crate::services::agent_auth::status();
+    let mut logins = app_core::rt::spawn_blocking(crate::services::agent_auth::status)
+        .await
+        .unwrap_or_default();
+    refine_antigravity_login(&mut logins).await;
+    let mut rows = app_core::rt::spawn_blocking(move || {
         crate::services::cli_overview::rows_in(&crate::storage::state_dir(), &logins)
     })
     .await
     .unwrap_or_default();
-    if let Some(row) = rows.iter_mut().find(|r| r.id == "claude" && r.signed_in) {
-        let report = agent_usage("claude".to_string(), refresh).await;
-        row.usage = Some(crate::services::cli_overview::CliUsagePanel {
-            raw: report.raw,
-            code: report.code,
-            cached: report.cached,
-        });
+    let reads = rows
+        .iter()
+        .filter(|row| row.signed_in && OVERVIEW_USAGE_CLIS.contains(&row.id.as_str()))
+        .map(|row| row.id.clone())
+        .map(|id| async move { (id.clone(), agent_usage(id, refresh).await) });
+    for (id, report) in futures_util::future::join_all(reads).await {
+        if report.code.as_deref() == Some("no_usage_readout") {
+            continue;
+        }
+        if let Some(row) = rows.iter_mut().find(|row| row.id == id) {
+            row.usage = Some(crate::services::cli_overview::CliUsagePanel {
+                raw: report.raw,
+                code: report.code,
+                cached: report.cached,
+            });
+        }
     }
     rows
 }
@@ -2536,6 +2757,13 @@ pub async fn claude_folder_trusted(
 /// (`services::agent_auth`). Never a token.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn agent_logins() -> Vec<crate::services::agent_auth::LoginStatus> {
+    let mut logins = agent_logins_stored().await;
+    refine_antigravity_login(&mut logins).await;
+    logins
+}
+
+/// [`agent_logins`] as the stores hold them, before Antigravity's own say.
+async fn agent_logins_stored() -> Vec<crate::services::agent_auth::LoginStatus> {
     app_core::rt::spawn_blocking(|| {
         let mut logins = crate::services::agent_auth::status();
         // Which CLIs start on a stored API key: read here, not in
@@ -3000,6 +3228,7 @@ mod tests {
         for (what, text) in [
             ("agent_warmup", body(this, "pub async fn agent_warmup(")),
             ("agent_usage", body(this, "pub async fn agent_usage(")),
+            ("antigravity_login_check", body(this, "async fn antigravity_login_check(")),
             ("probe_agent_version", body(registry, "pub(crate) async fn probe_agent_version(")),
             ("model_catalog::list", body(catalog, "async fn list(")),
             ("claude_doctor::check", body(doctor, "pub async fn check(")),
@@ -3020,6 +3249,77 @@ mod tests {
         let fenced = body(registry, "pub(crate) async fn into_probe_fence(");
         assert!(fenced.contains("prepare_probe_home(") && fenced.contains("wrap_probe("));
         assert!(!registry.contains("fn into_probe_home"), "the unfenced entry is gone");
+    }
+
+    /// Antigravity's quota is asked only of an `agy` that has the 1.5.29 JSON and
+    /// only with a login stored; the gate runs before the cache and any spawn.
+    #[test]
+    fn antigravity_usage_is_never_asked_without_a_login_or_an_old_enough_cli() {
+        let spec = find_spec("antigravity").unwrap();
+        let old = antigravity_usage_refusal(spec, false, true).unwrap();
+        assert_eq!((old.code.as_deref(), old.supported), (Some("no_usage_readout"), false));
+        let unknown_version_and_no_login = antigravity_usage_refusal(spec, false, false).unwrap();
+        assert_eq!(unknown_version_and_no_login.code.as_deref(), Some("no_usage_readout"));
+        let signed_out = antigravity_usage_refusal(spec, true, false).unwrap();
+        assert_eq!((signed_out.code.as_deref(), signed_out.supported), (Some("signed_out"), true));
+        assert_eq!(signed_out.error.as_deref(), Some(crate::services::agent_usage::SIGNED_OUT_MESSAGE));
+        assert!(signed_out.raw.is_none());
+        assert!(antigravity_usage_refusal(spec, true, true).is_none());
+
+        let this = include_str!("agents.rs");
+        let start = this.find("pub async fn agent_usage(").unwrap();
+        let body = &this[start..start + this[start..].find("\n}\n").unwrap()];
+        let gate = body.find("antigravity_usage_refusal(").expect("agent_usage applies the gate");
+        for later in ["read_lock(", "cached_within(", "into_probe_fence(", ".spawn()"] {
+            assert!(gate < body.find(later).unwrap(), "the gate comes before {later}");
+        }
+    }
+
+    /// `agy login --status` is asked only of an `agy` that has `login`, only with
+    /// a login stored, after the cache, in the probe fence and under a timeout;
+    /// its words only reach `from_run`, and only a signed-out answer changes a row.
+    #[test]
+    fn antigravity_login_is_never_asked_without_a_login_a_new_enough_cli_or_the_fence() {
+        let this = include_str!("agents.rs");
+        let start = this.find("async fn antigravity_login_check(").unwrap();
+        let body = &this[start..start + this[start..].find("\n}\n").unwrap()];
+        let order = [
+            "antigravity_has_login_command()",
+            "fingerprint_in(",
+            "read_lock()",
+            "remembered(",
+            "into_probe_fence(",
+            "CHECK_TIMEOUT",
+            ".spawn()",
+            "remember(&fingerprint",
+        ];
+        let at: Vec<usize> = order.iter().map(|part| body.find(part).unwrap_or_else(|| panic!("{part} missing"))).collect();
+        assert!(at.windows(2).all(|pair| pair[0] < pair[1]), "the gates come before the spawn, in order: {at:?}");
+        assert_eq!(body.matches("stderr)").count(), 1, "what the CLI prints is only compared, in from_run");
+        assert!(!body.contains(".stdout)") && !body.contains("println!"));
+        // The quota read's own "sign in" is checked the same way.
+        let usage = fn_body(this, "pub async fn agent_usage(");
+        assert!(usage.contains("login::usage_failure(code, error, antigravity_login_check().await)"));
+        assert!(body.contains("STATUS_ARGV"));
+        // Both views that show a login apply it, after the store's own answer.
+        for (what, head) in [("agent_logins", "pub async fn agent_logins("), ("agent_overview", "pub async fn agent_overview(")] {
+            let at = this.find(head).unwrap();
+            let text = &this[at..at + this[at..].find("\n}\n").unwrap()];
+            assert!(text.contains("refine_antigravity_login("), "{what} applies the CLI's own say");
+        }
+    }
+
+    /// A row that is not signed in is never asked about: the CLI is not started.
+    #[tokio::test]
+    async fn a_row_that_is_signed_out_stays_so_without_asking_the_cli() {
+        let row = |id: &str, signed_in: bool| crate::services::agent_auth::LoginStatus {
+            id: id.to_string(), signed_in, account: None, login_changed_at: None, importable: false, blocked: None, shared: true,
+            admin_key_capable: false, admin_key_offered: false, uses_admin_key: false,
+            api_key: false, api_budget_reached: false, api_key_saved: false, wellknown_homes: Vec::new(),
+        };
+        let mut logins = vec![row("antigravity", false), row("claude", true)];
+        refine_antigravity_login(&mut logins).await;
+        assert!(!logins[0].signed_in && logins[1].signed_in);
     }
 
     /// The text of the `fn` whose signature starts with `head`, up to its

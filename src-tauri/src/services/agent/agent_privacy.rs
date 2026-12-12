@@ -557,13 +557,14 @@ pub fn agents_that_can_run_locked(pins_claude: bool, cut: bool, can_cut: bool) -
     drivers.chain(vibe).collect()
 }
 
-/// The args of a local `vibe` tab Tabtivity starts: none, `--continue`, or
-/// `--resume <session id>`.
+/// The args of a local `vibe` tab Tabtivity starts: none, `--continue`,
+/// `--resume <session id>`, or `--session-id <the tab's key>` (3.2.3's pin,
+/// `agent_session::resolve_vibe_session_impl`).
 pub(crate) fn vibe_args_ok(args: &[String]) -> bool {
     match args {
         [] => true,
         [flag] => flag == "--continue",
-        [flag, id] => flag == "--resume" && crate::services::agent_session::is_uuid_shaped(id),
+        [flag, id] => matches!(flag.as_str(), "--resume" | "--session-id") && crate::services::agent_session::is_uuid_shaped(id),
         _ => false,
     }
 }

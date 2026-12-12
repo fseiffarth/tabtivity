@@ -72,7 +72,11 @@ cost figures.
 **The CLI overview** (`services::cli_overview`, `docs/done/cli_overview_plan.md`)
 is read, never counted or stored: per CLI its plan (off Tabtivity's login
 store copies — only the plan fields leave the module, never a token), Claude's
-windows from the `agent_usage` panel and Codex's from the newest rollout that
+windows from the `agent_usage` panel, Antigravity's from `agy usage --json`
+(`agent_usage::antigravity_panel`, read only with a stored login and `agy` 1.5.29
+or later, turned into the same panel text; its signed-in JSON was seen
+from a stub only, so the walk looks for bucket-shaped objects; auto-continue
+never arms off it, since it lists every bucket's reset and not the tab's) and Codex's from the newest rollout that
 carries `rate_limits`, "as of" that file's mtime. The desktop shows it as the
 side panel's CLIs view; the phone asks the window over the bridge
 (`CliOverview`) and, with no window, gets the file-only rows (no Claude

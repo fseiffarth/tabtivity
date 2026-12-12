@@ -18,7 +18,7 @@ import { useActivityStore, type AttentionKind } from "../../stores/activity";
 import { resolveProjectDirectory, type FilesPanelView } from "../../types";
 import { useT } from "../../lib/i18n";
 import { formatBytes } from "../../lib/gpu";
-import { sidePanelViewKey, sidePanelViewPatch } from "../../lib/projects/sidePanelView";
+import { sidePanelViewKey, sidePanelViewPatch, storedSidePanelView } from "../../lib/projects/sidePanelView";
 import { terminalCharsPerSecond } from "../../dev/terminalOutputRate";
 import {
   RENDERER_CEILING_MB,
@@ -307,9 +307,9 @@ export function SidePanel({
   // the last view chosen anywhere, then to Files (a fresh install, or a
   // settings.json from before either key existed).
   const viewByScope = useSettingsStore((s) => s.settings?.side_panel_view_by_project);
-  const lastPanelView = useSettingsStore((s) => s.settings?.side_panel_view ?? "files");
+  const lastPanelView = useSettingsStore((s) => s.settings?.side_panel_view);
   const viewKey = sidePanelViewKey(activeId ?? null, scope);
-  const panelView = viewByScope?.[viewKey] ?? lastPanelView;
+  const panelView = storedSidePanelView(viewByScope?.[viewKey] ?? lastPanelView);
   const updateSettings = useSettingsStore((s) => s.updateSettings);
 
   // A side switch is a jump, not a slide. The closed panel rests one panel-width
@@ -493,7 +493,6 @@ export function SidePanel({
       cover={<ReaderSideChat />}
       footer={versionFooter}
       view={panelView}
-      assistant
       downloadsHost="sidePanel"
       takeReveals
       onViewChange={(view: FilesPanelView) => {

@@ -72,6 +72,7 @@ import {
   deleteInboxFile,
   completePrompt,
   getNextPrompt,
+  getCliOverview,
 } from "../api";
 import { describeFailure } from "../connection";
 import { readDraft } from "../drafts";
@@ -88,9 +89,12 @@ import { readPromptSuggestion } from "../terminal/promptSuggestion";
 import { NEXT_PROMPT_CLAUDE_SETTLE_MS, NEXT_PROMPT_SETTLE_MS, useNextPrompt, usePageShown, usePromptCompletion, useWorkEndKey } from "../terminal/nextPrompt";
 import { readLiveQuestion } from "../terminal/liveDialog";
 import { transcriptModelTag } from "../../../src/lib/agents/agentModel";
+import { CONTEXT_LOW_PERCENT, contextMeterPercent } from "../terminal/contextMeter";
 import { worktreeChoiceText, worktreeMoveNote } from "../../../src/lib/agents/agentWorktrees";
 import { sessionLimits } from "../terminal/sessionUsage";
 import { installFocusSwipe } from "../terminal/focusSwipe";
+import { cachedWheelData } from "../wheel/wheelCache";
+import { selectionReaches } from "../textSelection";
 import { BackNest } from "../backStack";
 import {
   freeTextRow,
@@ -136,7 +140,7 @@ import { ageLabel } from "../terminal/fileLabels";
 import { formatBytes } from "../../../src/lib/formatBytes";
 import { resetCountdown, resetText, StatusSheet } from "./StatusSheet";
 import { SignInSheet } from "./SignInSheet";
-import { hasSignInTab, readCloudLink, readCloudSession, readHiddenSignIn, readPagedSignIn, readSignedOut, readSignIn, readSignInPage, signInAlternate, signInCommand, signInDone, type SignIn, type SignInPage } from "../terminal/signIn";
+import { hasSignInTab, overviewSaysSignedIn, readCloudLink, readCloudSession, readHiddenSignIn, readPagedSignIn, readSignedOut, readSignIn, readSignInPage, signInAlternate, signInCommand, signInDone, type SignIn, type SignInPage } from "../terminal/signIn";
 import { resolveResetAt, type LimitMeters } from "../../../shared/usageReport";
 import { isUntested } from "../../../src/lib/untested";
 import { isOnServer } from "../hostKind";
@@ -184,6 +188,9 @@ import {
 
 /** `hiddenSignIn`'s value once the reader hid the hidden-link notice. */
 const HIDDEN_LINK = "\u0000hidden-link";
+/** How long the screen must show an idle input box before the status a tab was
+ * opened with is dropped: past the repaint gap between two busy rows. */
+const OPENED_STATUS_SETTLE = 1_500;
 /** Time given to a Shift+Tab before the redrawn status line is read back. One
  * reading-view rebuild (READABLE_INTERVAL) plus the TUI's own repaint. */
 const MODE_SETTLE = 340;
@@ -466,6 +473,7 @@ const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel,
   const now = new Date();
   const dayLabels = { today: t("mobile.transcript.today"), yesterday: t("mobile.transcript.yesterday") };
   const timesUntested = isUntested("mobile.transcript.times");
+  const modelUntested = isUntested("terminal.reader.modelChange");
   return <>{turns.map((turn, index) => {
     if (part && (part === "queued") !== (turn.queued === true)) return null;
     if (blockAt.inside.has(index)) return null;
@@ -537,6 +545,7 @@ const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel,
       : <div className={turn.plan ? "readable-turn agent answer plan" : "readable-turn agent answer"} role={turn.plan ? "group" : undefined} aria-label={turn.plan ? planLabel : undefined} {...tap(turn.key, () => turn.text)}>
           {turn.plan && <small className="transcript-plan-head">{planLabel}{planUntested && <em> · {planUntested}</em>}</small>}
           <AnswerText text={turn.text} links={links} paths={answerFiles?.links} />
+          {turn.model && <small className="transcript-model" title={t("terminal.reader.modelChanged")}>{transcriptModelTag(turn.model, "claude")}{modelUntested && <em> · {t("mobile.focus.untested")}</em>}</small>}
           {turn.cut && <small className="transcript-cut">{cutLabel}</small>}
           {time}
         </div>}
@@ -739,7 +748,7 @@ function AskedCard({ questions, label, notAnswered, untested, time, press, answe
  * model picker already up — once, as soon as the session has drawn.
  * `subagent`: one was picked off the tab card's subagent list, so the session
  * opens in Focus on that subagent's own conversation. */
-export function Terminal({ tab, project: projectOfTab, back, pickModel = false, subagent, signInTab: openedToSignIn = false, openTab, openProject, markupBack }: {
+export function Terminal({ tab, project: projectOfTab, back, pickModel = false, subagent, signInTab: openedToSignIn = false, openTab, openProject, switchProject, markupBack }: {
   tab: TabRow;
   /** The project the tab belongs to, for the files drawer a swipe from the
    * left of the output opens (`ProjectFiles`). */
@@ -755,6 +764,9 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   openTab?: (tab: TabRow, opts?: { signIn?: boolean; markupBack?: MarkupBack; project?: string }) => void;
   /** Shows a project's screen (spoken navigation to a project with no agent tab). */
   openProject?: (id: string) => void;
+  /** Opens the project wheel (`ProjectWheel`): the project's name under the
+   * tab's is the way to it that shows. */
+  switchProject?: () => void;
   /** Opened from a markup view's Open tab: that view, marking, is kept here
    * tucked away under the bar over the composer, which brings it back. */
   markupBack?: MarkupBack;
@@ -1095,6 +1107,28 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const teleportKeys = useRef<Record<string, string>>({});
   // A sign-in tab whose sheet the reader closed brings it back with the news.
   useEffect(() => { if (signInTab && signedIn) setSignInSheet(true); }, [signInTab, signedIn]);
+  // `agy login` ends its session right after its success line, which the phone
+  // may miss, so its end is read from the desktop too: once the login command's session is over, the CLIs
+  // overview says whether Antigravity now counts as signed in (the CLI's own
+  // `login --status` behind it), asked a few times while the new login lands.
+  const [signedInByStatus, setSignedInByStatus] = useState(false);
+  const loginEnded = signInTab && stoppedReason !== "" && slashCliKey === "antigravity" && hasSignInTab(slashCliKey);
+  useEffect(() => {
+    if (!loginEnded || signedInByStatus) return;
+    let live = true;
+    let tries = 0;
+    let timer = 0;
+    const ask = () => {
+      void getCliOverview().then(({ clis }) => {
+        if (!live) return;
+        if (overviewSaysSignedIn(clis, "antigravity")) { setSignedInByStatus(true); setSignInSheet(true); return; }
+        tries += 1;
+        if (tries < 4) timer = window.setTimeout(ask, 3000);
+      }).catch(() => undefined);
+    };
+    timer = window.setTimeout(ask, 1000);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [loginEnded, signedInByStatus]);
   const [usedSlash, setUsedSlash] = useState(() => readSlashCommands(slashCliKey));
   const [copied, setCopied] = useState(false);
   const [voiceAvailable] = useState(() => speechRecognitionSupported());
@@ -1278,9 +1312,16 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const liveBusy = useMemo(() => agentWork(liveScreen) !== null, [liveScreen]);
   /** Send now was tapped; its Esc waits for a moment that loses nothing. */
   const [sendNowWaiting, setSendNowWaiting] = useState(false);
+  /** The row whose `agent_status` the live screen has outlived: the row is the
+   * tab list's snapshot from when this screen opened, so a tab opened mid-turn
+   * read "working" for good (a Clear after a Stop then waited for ever). */
+  const [outlivedRow, setOutlivedRow] = useState<TabRow | null>(null);
+  const openedStatus = outlivedRow === tab ? undefined : tab.agent_status;
   /** The agent is in a turn — by its screen, or by the desktop's word — so a
    * prompt sent now is held for its next idle point (`holdDraft`). */
-  const agentAtWork = tab.kind === "agent" && (liveBusy || tab.agent_status === "working");
+  const agentAtWork = tab.kind === "agent" && (liveBusy || openedStatus === "working");
+  /** In a turn or waiting on an answer: nothing moves the session now. */
+  const agentOccupied = agentAtWork || openedStatus === "question";
   // Once the turn is over the button works again; the note goes with it.
   useEffect(() => { if (clearRefused && !liveBusy) setClearRefused(false); }, [clearRefused, liveBusy]);
   const [readAloud, setReadAloud] = useState(() => readFlag("focusReadAloud"));
@@ -1340,6 +1381,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   splitRef.current = splitTier;
   /** The project's name, for the tablet header's line over the tab's. */
   const [projectName, setProjectName] = useState<string | null>(null);
+  /** The name in the head, from the wheel's list until the project answers. */
+  const headProject = projectName ?? cachedWheelData()?.rows.find((row) => row.id === project)?.label ?? null;
   /** An agent tab of a project (not Tabby's chat) has the session overview
    * in the pane beside a landscape chat, which switches to the files library;
    * any other tab's pane is the library alone. */
@@ -1594,6 +1637,14 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     tab, project, cloudTab, liveScreen, uploads, outbox, transcript, pending, clearedAt, undoing, setUndoing,
     sessionFocus,
   });
+  // An input box and no busy row, for a moment: the turn (or question) the tab
+  // was opened in is over, and from here on the screen alone says what runs.
+  const atRest = tab.kind === "agent" && connected && cliReady && !liveBusy;
+  useEffect(() => {
+    if (!atRest || (openedStatus !== "working" && openedStatus !== "question")) return;
+    const timer = window.setTimeout(() => setOutlivedRow(tab), OPENED_STATUS_SETTLE);
+    return () => window.clearTimeout(timer);
+  }, [atRest, openedStatus, tab]);
   const chatLinks = useMemo(
     () => sessionFocus && tab.kind === "agent" ? chatLinksOf(transcriptTurns(sessionEntries)) : [],
     [sessionFocus, tab.kind, sessionEntries],
@@ -1624,10 +1675,13 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   useReadAloud({ tab, t, listening, transcript, readAloud, sessionFocus });
   // A new turn in the stored session, or a file the agent sent into the
   // Focus chat, scrolls the view to it, as new screen output does, unless
-  // the reader has scrolled up to read.
+  // the reader has scrolled up to read, or holds some of its words selected:
+  // the chat moving under the phone's selection handles would change what
+  // they select.
   useLayoutEffect(() => {
     if (!sessionFocus || !atBottom) return;
     const stream = readableHost.current;
+    if (selectionReaches(stream)) return;
     if (stream && typeof stream.scrollTo === "function") stream.scrollTo({ top: stream.scrollHeight });
   }, [sessionFocus, transcript, pending, chatPosts, namedFiles, atBottom, subToken, subagentEntries]);
   useOutboxPoll({ tab, bare, setOutbox, setGallery, setOutboxOpen, setInboxOpen });
@@ -1738,6 +1792,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const cutPromptMoment = chatMoment(cutPrompt?.at);
   const cutPromptTime = cutPromptMoment ? chatTime(cutPromptMoment) : undefined;
   const contextLeft = status?.context ?? (storedUsage?.contextLeft != null ? `${storedUsage.contextLeft}%` : undefined);
+  const contextMeter = contextMeterPercent(contextLeft);
   const limitTime = new Date(limitsNow);
   const fromPanel = !!(limits.session || limits.week);
   const selectedLimits = fromPanel ? limits : sessionLimits(storedUsage, limitTime);
@@ -1880,14 +1935,14 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   /** Shift+Tab — the mode cycle Claude Code, Codex and Qwen Code all bind,
    * encoded the way this family's TUI reads it (`shiftTabKey`). The chip label
    * follows the status line the TUI redraws, so the feedback is real. */
-  /** The chip's lamp comes from the row this screen was opened with, and that
-   * row is frozen for the whole session (it even survives a restart, via
-   * `lastPlace`). A `done` on it is by definition already read — the tab is on
+  /** The chip's lamp comes from the row this screen was opened with, until the
+   * live screen has outlived it (`outlivedRow`); the row itself is frozen for
+   * the whole session (it even survives a restart, via `lastPlace`). A `done` on it is by definition already read — the tab is on
    * screen — so it is not shown here, the same way the desktop's tab bar hides
    * the viewed tab's own glow. An `interrupted` is left off too, as the desktop
    * strip leaves it off the viewed tab. The desktop retires the flag for real when the
    * attach reports the tab seen. */
-  const lamp = tab.agent_status === "done" || tab.agent_status === "interrupted" ? "idle" : tab.agent_status ?? "idle";
+  const lamp = openedStatus === "done" || openedStatus === "interrupted" ? "idle" : openedStatus ?? "idle";
   const shiftTab = shiftTabKey(agentLabel);
   const cycleMode = () => press(shiftTab);
   /** The modes this session has, decided by the mode it is showing with the
@@ -2974,9 +3029,14 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
         ? <TabbyHead tab={tab} scope={projectOfTab} openTab={openTab} model={{
           label: assistantModels?.models.find((model) => model.id === assistantModels.current)?.label ?? modelChip,
           open: openAssistantSheet,
-          disabled: !connected || tab.agent_status === "working" || tab.agent_status === "question",
+          disabled: !connected || agentOccupied,
           expanded: assistantSheet,
         }} />
+        : switchProject && headProject
+        ? <div className="terminal-title can-switch"><h1>{tab.label}</h1><small className="project-switch-line">
+          <button type="button" className="project-switch" onClick={switchProject} aria-haspopup="dialog" aria-label={t("mobile.wheel.openFrom", { project: headProject })} title={t("mobile.wheel.title")}><span>{headProject}</span><span className="view-caret" aria-hidden="true" /></button>
+          {worktreeCaption.length > 0 && <span className="project-switch-rest">{["", ...worktreeCaption].join(" · ")}</span>}
+        </small></div>
         : <div className="terminal-title"><h1>{tab.label}</h1><small>{tablet && projectName ? [projectName, ...worktreeCaption].join(" · ") : [t(tab.kind === "agent" ? "mobile.focus.agentSession" : "mobile.focus.shellSession"), ...worktreeCaption].join(" · ")}</small></div>}
       {/* A tablet has the width to keep the model and the queue in the header
           (a phone has them in the facts row and under the queued bubbles). */}
@@ -3394,13 +3454,17 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
         {/* As on the desktop Reader: the branch moves the agent to another
             worktree of the project, where the move applies. */}
         {tab.worktree_movable
-          ? <button className="fact-action" disabled={!connected || tab.agent_status === "working" || tab.agent_status === "question"} onClick={openWorktreeSheet} aria-haspopup="dialog" aria-expanded={worktreeSheet} title={t("terminal.reader.worktreeSwitchHint")}><span className="fact-action-label">⎇ {shownBranch ?? t("terminal.reader.worktreeButton")}</span></button>
+          ? <button className="fact-action" disabled={!connected || agentOccupied} onClick={openWorktreeSheet} aria-haspopup="dialog" aria-expanded={worktreeSheet} title={t("terminal.reader.worktreeSwitchHint")}><span className="fact-action-label">⎇ {shownBranch ?? t("terminal.reader.worktreeButton")}</span></button>
           : status?.branch && <span className="fact-branch"><BranchIcon size="1em" /> {status.branch}</span>}
         {tab.worktree_movable && isUntested("mobile.facts.worktreeSwitch") && <em className="composer-untested">{t("mobile.focus.untested")}</em>}
         {/* As the desktop tab's ⌂/☁ badge: where a remote project's agent runs. */}
-        {tab.location_movable && <button className="fact-action" disabled={!connected || tab.agent_status === "working" || tab.agent_status === "question"} onClick={openLocationSheet} aria-haspopup="dialog" aria-expanded={locationSheet} title={t("mobile.location.hint")}><span className="fact-action-label">{tab.on_host && tab.host_label ? t("mobile.location.remoteNamed", { name: tab.host_label }) : t(tab.on_host ? "mobile.location.remote" : "mobile.location.here")}</span></button>}
+        {tab.location_movable && <button className="fact-action" disabled={!connected || agentOccupied} onClick={openLocationSheet} aria-haspopup="dialog" aria-expanded={locationSheet} title={t("mobile.location.hint")}><span className="fact-action-label">{tab.on_host && tab.host_label ? t("mobile.location.remoteNamed", { name: tab.host_label }) : t(tab.on_host ? "mobile.location.remote" : "mobile.location.here")}</span></button>}
         {tab.location_movable && isUntested("mobile.facts.locationSwitch") && <em className="composer-untested">{t("mobile.focus.untested")}</em>}
-        {contextLeft && <span className="fact-context">{t("terminal.reader.contextLeft", { percent: contextLeft })}</span>}
+        {contextLeft && <span className={`fact-context${contextMeter != null && contextMeter <= CONTEXT_LOW_PERCENT ? " high" : ""}`}>
+          {t("terminal.reader.contextLeft", { percent: contextLeft })}
+          {contextMeter != null && <span className="fact-context-bar" aria-hidden="true"><span style={{ width: `${contextMeter}%` }} /></span>}
+        </span>}
+        {contextLeft && contextMeter != null && isUntested("terminal.reader.contextMeter") && <em className="composer-untested">{t("mobile.focus.untested")}</em>}
         {limitFact(shownLimits.session, sessionReset, "mobile.facts.session", "mobile.facts.sessionLabel")}
         {limitFact(shownLimits.week, weekReset, "mobile.facts.week", "mobile.facts.weekLabel")}
         {limitFact(shownLimits.fable, fableReset, "mobile.facts.fable", "mobile.facts.fableLabel")}
@@ -3665,7 +3729,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       agentLabel={agentLabel}
       query={resumeAsk.query}
       line={resumeAsk.line}
-      busy={agentAtWork || tab.agent_status === "question"}
+      busy={agentOccupied}
       onResumed={chatResumed}
       onSendToCli={(line) => sendAgentText(line)}
       onClose={closeResumeSheet}
@@ -3688,10 +3752,11 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       tabId={tab.id}
       agent={agentLabel}
       signIn={signIn}
-      done={signedIn && (signInTab || !signIn)}
+      done={(signedIn && (signInTab || !signIn)) || signedInByStatus}
       ended={stoppedReason !== ""}
       signInTab={signInTab}
       alternate={signInTab ? signInAlternate(slashCliKey) : undefined}
+      untested={signInTab && slashCliKey === "antigravity" && hasSignInTab(slashCliKey) ? "agents.antigravityLogin" : undefined}
       error={signInError}
       choice={signInChoice}
       onChoose={(option) => {

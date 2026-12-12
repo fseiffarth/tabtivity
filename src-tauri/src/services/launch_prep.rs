@@ -2577,6 +2577,10 @@ mod tests {
         assert!(is_ai_spawn(&opts("codex", &["exec", "login"])));
         assert!(!is_ai_spawn(&opts("claude", &["auth", "login", "--claudeai"])));
         assert!(!is_ai_spawn(&opts("codex", &["login", "--device-auth"])));
+        // Antigravity's own sign-in (1.5.28+) is a `login` first argument too.
+        assert!(!is_ai_spawn(&opts("agy", &["login", "--no-browser"])));
+        assert!(is_ai_spawn(&opts("agy", &["--continue"])));
+        assert!(is_ai_spawn(&opts("agy", &[])));
         let mut shell = opts("bash", &[]);
         shell.agent = false;
         assert!(!is_ai_spawn(&shell));

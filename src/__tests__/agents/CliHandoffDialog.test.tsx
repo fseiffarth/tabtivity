@@ -317,3 +317,32 @@ it("Cancel while waiting closes the dialog and opens nothing", async () => {
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
   expect(mocks.add).not.toHaveBeenCalled();
 });
+
+it("from a Chat message names that message, quotes it, and offers no summary", async () => {
+  mocks.invoke.mockImplementation(async (command: string, args: { previewOnly?: boolean }) => {
+    if (command === "list_agents") return mocks.rows;
+    return { preview: { ...preview, later: 3, cache: { lastAtMs: Date.now(), ttlSecs: 3600, contextTokens: 9 } }, file: args.previewOnly ? null : FILE };
+  });
+  await open({ from: { key: "answer:2026-12-04T08:00:05Z", text: "One.\nand more" } });
+  expect(screen.getByTestId("handoff-from").textContent).toBe("Up to: “One. and more”");
+  expect(screen.getByText("Later messages left out: 3")).toBeTruthy();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(lastPrepare()).toMatchObject({ previewOnly: true, until: "answer:2026-12-04T08:00:05Z" });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: SAME })); });
+  expect(mocks.send).not.toHaveBeenCalled();
+  expect(lastPrepare()).toMatchObject({ previewOnly: false, until: "answer:2026-12-04T08:00:05Z" });
+  const input = mocks.add.mock.calls[0][1].initialInput;
+  expect(input).toContain(FILE);
+  expect(input).toContain("wait for my next message");
+  expect(mocks.close).toHaveBeenCalled();
+});
+
+it("a message the read no longer holds is said, and Continue stays off", async () => {
+  mocks.invoke.mockImplementation(async (command: string) => {
+    if (command === "list_agents") return mocks.rows;
+    throw "message_gone";
+  });
+  await open({ from: { key: "answer:gone", text: "One." } });
+  expect(screen.getByRole("alert").textContent).toContain("no longer in the part");
+  expect((screen.getByRole("button", { name: SAME }) as HTMLButtonElement).disabled).toBe(true);
+});

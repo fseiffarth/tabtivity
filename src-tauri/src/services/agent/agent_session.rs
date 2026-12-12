@@ -68,9 +68,12 @@ pub fn resolve_agent_session_bounded(opts: PtyOptions) -> PtyOptions {
     crate::services::agent_sqlite::bounded(std::time::Duration::from_secs(3), move || resolve_agent_session(opts)).unwrap_or(fresh)
 }
 
-/// Vibe chooses its own session ID. Its post-agent hook records that ID under
-/// Tabtivity's stable tab key, including after an in-app `/resume` or `/branch`.
-/// Old tabs without a hook record retain their project-scoped `--continue`.
+/// Vibe chooses its own session ID unless told one (3.2.3: `--session-id`).
+/// Its post-agent hook records that ID under Tabtivity's stable tab key,
+/// including after an in-app `/resume` or `/branch`. A tab on a Vibe that takes
+/// the flag is pinned to its own key from its first launch
+/// ([`resolve_vibe_session_impl`]); an old tab without a record, or on an older
+/// Vibe, retains its project-scoped `--continue`.
 fn resolve_vibe_session(opts: PtyOptions) -> PtyOptions {
     let remote = !opts.local_only && opts.project_id.as_deref()
         .is_some_and(|id| crate::services::remote::remote_target_for(id).is_some());
@@ -81,8 +84,12 @@ fn resolve_vibe_session(opts: PtyOptions) -> PtyOptions {
     if let Err(e) = register_vibe_hook_in(&home) {
         eprintln!("agent_session: register vibe hook: {e}");
     }
+    // The host's Vibe only: a container or a far host runs another build.
+    let pins = !opts.sandbox
+        && opts.remote_host_id.is_none()
+        && crate::services::agent_registry::vibe_takes_session_id();
     let project_id = opts.project_id.clone();
-    resolve_vibe_session_impl(opts, &home, |uid| {
+    resolve_vibe_session_impl(opts, &home, &live_sessions_dir(), pins, |uid| {
         read_live_session_for(project_id.as_deref(), uid)
     })
 }
@@ -101,20 +108,86 @@ fn vibe_home_for(opts: &PtyOptions) -> PathBuf {
     }
 }
 
-fn resolve_vibe_session_impl<F>(mut opts: PtyOptions, home: &std::path::Path, live_lookup: F) -> PtyOptions
+/// Suffix of the host-only note beside a Vibe tab's record that says the tab was
+/// launched on `--session-id <its key>` (in `live_sessions/`, never mounted).
+const VIBE_PINNED_SUFFIX: &str = ".vibe";
+
+fn vibe_pinned_note(dir: &std::path::Path, uid: &str) -> PathBuf {
+    dir.join(format!("{uid}{VIBE_PINNED_SUFFIX}"))
+}
+
+/// Whether an earlier launch of the tab `uid` was pinned (its note is in `dir`).
+fn vibe_was_pinned(dir: &std::path::Path, uid: &str) -> bool {
+    is_uuid_shaped(uid)
+        && crate::services::home_io::read_record(&vibe_pinned_note(dir, uid))
+            .is_some_and(|raw| raw.trim().split_once(' ').is_some_and(|(word, at)| word == "pinned" && at.parse::<u64>().is_ok()))
+}
+
+fn note_vibe_pinned(dir: &std::path::Path, uid: &str) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(vibe_pinned_note(dir, uid), format!("pinned {}", crate::clock::now_ms()))
+}
+
+/// Testable core of [`resolve_vibe_session`]. A local tab's session, in order:
+///
+/// 1. The session its hook last recorded, while Vibe still has it:
+///    `--resume <id>` (follows an in-app `/resume`, `/branch` and `/clear`).
+/// 2. On a Vibe that takes `--session-id` (`pins`), and the tab's args are only
+///    what Tabtivity builds (none, or `--continue`): the tab's own key is a
+///    saved session: `--resume <key>`.
+/// 3. Else the tab was launched pinned before (its note), or this is its first
+///    launch (no args): `--session-id <key>`, with the note. A tab closed
+///    before its first prompt saves nothing (probed on 3.2.3,
+///    `scripts/verify-cli/vibe/resume.py`), so the same flag works again; and
+///    `--resume <key>` on it would only fail and open a random one.
+///    Vibe refuses `--session-id` once a folder `unified/<key>` exists in any
+///    state, and `--resume` wants its `CURRENT`: a half-written one gets no
+///    session flag at all (a fresh session) rather than either.
+/// 4. Else (a tab restored on `--continue` from before the flag) unchanged.
+///
+/// Anything else in the args (`--remote <task>`, a user's flags) is left alone.
+fn resolve_vibe_session_impl<F>(
+    mut opts: PtyOptions,
+    home: &std::path::Path,
+    notes: &std::path::Path,
+    pins: bool,
+    live_lookup: F,
+) -> PtyOptions
 where
     F: Fn(&str) -> Option<String>,
 {
     opts.env.insert(TAB_AGENT_ENV.to_string(), "vibe".to_string());
-    let Some(uid) = opts.env.get(crate::app_env!("TAB_UID")) else {
+    let Some(uid) = opts.env.get(crate::app_env!("TAB_UID")).cloned() else {
         return opts;
     };
-    if !is_uuid_shaped(uid) {
+    if !is_uuid_shaped(&uid) {
         return opts;
     }
-    if let Some(id) = live_lookup(uid).filter(|id| vibe_session_exists(home, id)) {
+    if let Some(id) = live_lookup(&uid).filter(|id| vibe_session_exists(home, id)) {
         opts.args = vec!["--resume".to_string(), id];
+        return opts;
     }
+    let ours = opts.args.is_empty() || opts.args == ["--continue"];
+    if !pins || !ours {
+        return opts;
+    }
+    if vibe_session_exists(home, &uid) {
+        opts.args = vec!["--resume".to_string(), uid];
+        return opts;
+    }
+    if !opts.args.is_empty() && !vibe_was_pinned(notes, &uid) {
+        return opts;
+    }
+    // Vibe's own check for "the ID is taken": any `unified/<key>` entry.
+    let taken = std::fs::symlink_metadata(home.join("logs/session/unified").join(&uid)).is_ok();
+    if taken {
+        opts.args.clear();
+        return opts;
+    }
+    if let Err(e) = note_vibe_pinned(notes, &uid) {
+        eprintln!("agent_session: vibe launch note: {e}");
+    }
+    opts.args = vec!["--session-id".to_string(), uid];
     opts
 }
 
@@ -591,6 +664,9 @@ pub fn agent_session_model(cmd: &str, project_id: Option<&str>, launch_id: &str)
         last_model_in_transcript,
         crate::services::codex_store::thread_model,
     )
+    // A Claude turn still running has written no answer yet: its hook's
+    // payloads already name the model.
+    .or_else(|| (cmd == "claude").then(|| read_live_window_for(project_id, launch_id)?.model).flatten())
 }
 
 /// The last prompt the tab launched as `cmd` with launch id `launch_id` was
@@ -638,6 +714,18 @@ pub fn agent_session_goal(cmd: &str, project_id: Option<&str>, launch_id: &str) 
         }
         _ => None,
     }
+}
+
+/// The title Antigravity gave the conversation of the tab launched as `cmd` with
+/// launch id `launch_id` (its status line's `conversation_title`, left in the
+/// tab's `.agyline` record by `services::antigravity_line`), one clean line.
+/// `None` for any other CLI, a remote project (its record is on its host),
+/// or a conversation without a title yet.
+pub fn agent_session_title(cmd: &str, project_id: Option<&str>, launch_id: &str) -> Option<String> {
+    if cmd != "agy" || project_id.is_some_and(|id| crate::services::remote::remote_target_for(id).is_some()) {
+        return None;
+    }
+    crate::services::antigravity_line::tab_title(project_id, launch_id)
 }
 
 /// The usage limit a Claude tab's conversation stopped on, read off its
@@ -1545,14 +1633,16 @@ fn claude_prompt_text(text: &str) -> Option<String> {
 }
 
 /// A prompt that names an inbox file: without the `[Image #N]` chips Claude
-/// Code put in for pictures pasted beside it. A Tabby chat gets each inbox
-/// picture it is sent as such a paste (`assistant_attach::picture_pastes_in`),
+/// Code put in for pictures pasted beside it, or OpenCode's `[Image N]`. A
+/// Tabby chat gets each inbox picture it is sent as such a paste
+/// (`assistant_attach::picture_pastes_in`), every OpenCode tab from the
+/// composer (`openCodePicturePastes` in `shared/agentComposer.ts`);
 /// the chip lands wherever the cursor stood when Claude took the picture, and
 /// the reference itself already draws the picture: kept, the chip made the
 /// record differ from the words sent, so the sending bubble never settled.
 /// A prompt with no inbox reference keeps its chips.
-fn drop_inbox_picture_chips(text: &str) -> String {
-    const CHIP: &str = "[Image #";
+pub(crate) fn drop_inbox_picture_chips(text: &str) -> String {
+    const CHIP: &str = "[Image ";
     let names_inbox = [crate::brand::INBOX_DIR, crate::brand::LEGACY_INBOX_DIR]
         .iter()
         .any(|dir| text.contains(&format!("@{dir}/")));
@@ -1563,13 +1653,14 @@ fn drop_inbox_picture_chips(text: &str) -> String {
     let mut rest = text;
     while let Some(start) = rest.find(CHIP) {
         let after = &rest[start + CHIP.len()..];
+        let after = after.strip_prefix('#').unwrap_or(after);
         let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
         if digits == 0 || !after[digits..].starts_with(']') {
-            out.push_str(&rest[..start + CHIP.len()]);
+            out.push_str(&rest[..rest.len() - after.len()]);
             rest = after;
             continue;
         }
-        // The blank Claude typed before the chip goes with it.
+        // The blank typed before the chip goes with it.
         let head = &rest[..start];
         out.push_str(head.strip_suffix(' ').unwrap_or(head));
         rest = &after[digits + 1..];
@@ -2102,6 +2193,70 @@ pub(crate) fn read_live_mode_in(dir: &std::path::Path, uid: &str) -> Option<Stri
     } else {
         None
     }
+}
+
+/// Suffix of the record a Claude tab's hook keeps beside the session record:
+/// the model and the context window's size its payloads carry (2.1.345), as
+/// `<size> <model>`. The size only: what the window holds is the transcript's.
+pub const LIVE_WINDOW_SUFFIX: &str = ".window";
+
+/// The largest window accepted: far past any model's, so a hostile record
+/// cannot make an absurd one.
+const MAX_CONTEXT_WINDOW: u64 = 100_000_000;
+
+/// One `.window` record (see [`LIVE_WINDOW_SUFFIX`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextWindow {
+    /// The window's size in tokens, never 0.
+    pub size: u64,
+    /// The model the payload named, as its API id.
+    pub model: Option<String>,
+}
+
+/// The record's text as a [`ContextWindow`]. The hook wrote it from
+/// agent-visible JSON, so the size is bounded and the model one short word of
+/// plain characters; anything else drops the whole record. A size of 0 is no
+/// record.
+pub(crate) fn parse_window_record(raw: &str) -> Option<ContextWindow> {
+    let mut fields = raw.split_whitespace();
+    let size = fields.next()?.parse::<u64>().ok().filter(|size| (1..=MAX_CONTEXT_WINDOW).contains(size))?;
+    let model = match fields.next() {
+        None => None,
+        Some(word) => Some(
+            clean_model_name(word).filter(|name| name.chars().all(|c| c.is_ascii_alphanumeric() || "._:-[]".contains(c)))?,
+        ),
+    };
+    fields.next().is_none().then_some(ContextWindow { size, model })
+}
+
+/// The window recorded beside `uid`'s session record in `dir`.
+pub(crate) fn read_live_window_in(dir: &std::path::Path, uid: &str) -> Option<ContextWindow> {
+    if !is_uuid_shaped(uid) {
+        return None;
+    }
+    let raw = crate::services::home_io::read_record(&dir.join(format!("{uid}{LIVE_WINDOW_SUFFIX}")))?;
+    parse_window_record(&raw)
+}
+
+/// The window recorded for `uid`: of the shared root and the project's own
+/// slice, the newer record, as [`read_live_mode_for`] picks.
+pub fn read_live_window_for(project_id: Option<&str>, uid: &str) -> Option<ContextWindow> {
+    let mut best: Option<(std::time::SystemTime, ContextWindow)> = None;
+    let mut consider = |dir: &std::path::Path| {
+        if let Some(window) = read_live_window_in(dir, uid) {
+            let stamp = std::fs::metadata(dir.join(format!("{uid}{LIVE_WINDOW_SUFFIX}")))
+                .and_then(|m| m.modified())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            if best.as_ref().is_none_or(|(t, _)| stamp >= *t) {
+                best = Some((stamp, window));
+            }
+        }
+    };
+    consider(&live_sessions_dir());
+    if let Some(pid) = project_id {
+        consider(&project_live_sessions_dir(pid));
+    }
+    best.map(|(_, window)| window)
 }
 
 /// Record `id` as the live session for `uid` — the same file, in the same
@@ -3068,6 +3223,10 @@ fn container_hook_script_path() -> PathBuf {
 /// matching the current name alone counted nothing and let it through (2.1.288).
 /// The PowerShell twin walks the parent chain instead (2442h,
 /// `powershell_hook_script_body`).
+///
+/// A Claude tab's hook also leaves the model and the context window's size
+/// (`<size> <model>`, [`LIVE_WINDOW_SUFFIX`]) when the payload's header names
+/// them, after that guard and never from a subagent's payload.
 #[cfg(not(windows))]
 fn hook_script_body(live_dir: &str) -> String {
     posix_hook_script_body(live_dir)
@@ -3211,6 +3370,23 @@ fn posix_hook_script_body_with(live_dir: &str, proc_root: &str) -> String {
          \x20      esac\n\
          \x20    fi ;;\n\
          esac\n\
+         # The model and the context window's size, which Claude 2.1.345 puts side\n\
+         # by side in the header of its tool, permission and Stop payloads (before\n\
+         # `hook_event_name`, so nothing a tool or the answer carries is read):\n\
+         # `<size> <model>` in `<uid>{LIVE_WINDOW_SUFFIX}`, rewritten only when it changed. A\n\
+         # subagent's payload names its own `agent_id` (and may run another model):\n\
+         # not the tab's figure. Written after the guard above, so a nested CLI\n\
+         # never reaches it.\n\
+         if [ \"${UPPER}_TAB_AGENT\" = claude ]; then\n\
+         \x20 head=${{input%%'\"hook_event_name\"'*}}\n\
+         \x20 case \"$head\" in *'\"agent_id\"'*) ;; *)\n\
+         \x20   win=$(printf '%s' \"$head\" | sed -n 's/.*\"model\"[[:space:]]*:[[:space:]]*\"\\([^\"[:space:]]*\\)\"[[:space:]]*,[[:space:]]*\"context_window\"[[:space:]]*:[[:space:]]*{{[[:space:]]*\"context_window_size\"[[:space:]]*:[[:space:]]*\\([0-9][0-9]*\\).*/\\2 \\1/p')\n\
+         \x20   if [ -n \"$win\" ]; then\n\
+         \x20     wf=\"$dir/${UPPER}_TAB_UID{LIVE_WINDOW_SUFFIX}\"\n\
+         \x20     [ \"$(cat \"$wf\" 2>/dev/null)\" = \"$win\" ] || {{ printf '%s' \"$win\" > \"$wf.$$\" && mv -f \"$wf.$$\" \"$wf\"; }}\n\
+         \x20   fi ;;\n\
+         \x20 esac\n\
+         fi\n\
          case \"$event:${UPPER}_TAB_AGENT\" in SessionStart:claude|SessionStart:codex) [ -z \"${UPPER}_PROJECT_DIR\" ] ||\n\
          \x20 printf '%s\\n' '{hint}' ;;\n\
          esac\n\
@@ -3486,6 +3662,25 @@ fn powershell_hook_script_body(live_dir: &str, host_exe: &str) -> String {
          \x20   }}\r\n\
          \x20   if ($n -ge 2) {{ exit 0 }}\r\n\
          \x20 }} else {{ exit 0 }}\r\n\
+         }}\r\n\
+         # The model and the context window's size, from the payload's header (see the\r\n\
+         # POSIX twin): `<size> <model>`, rewritten only when it changed.\r\n\
+         if ($env:{UPPER}_TAB_AGENT -eq 'claude') {{\r\n\
+         \x20 $hi = $payload.IndexOf('\"hook_event_name\"')\r\n\
+         \x20 $head = $payload\r\n\
+         \x20 if ($hi -ge 0) {{ $head = $payload.Substring(0, $hi) }}\r\n\
+         \x20 $mw = [regex]::Match($head, '(?s).*\"model\"\\s*:\\s*\"([^\"\\s]*)\"\\s*,\\s*\"context_window\"\\s*:\\s*\\x7B\\s*\"context_window_size\"\\s*:\\s*([0-9]+)')\r\n\
+         \x20 if ($mw.Success -and -not $head.Contains('\"agent_id\"')) {{\r\n\
+         \x20   $win = $mw.Groups[2].Value + ' ' + $mw.Groups[1].Value\r\n\
+         \x20   $wf = $rec + '{LIVE_WINDOW_SUFFIX}'\r\n\
+         \x20   $held = ''\r\n\
+         \x20   if (Test-Path -LiteralPath $wf) {{ $held = [IO.File]::ReadAllText($wf) }}\r\n\
+         \x20   if ($held -ne $win) {{\r\n\
+         \x20     $tmp = $wf + '.' + $PID\r\n\
+         \x20     [IO.File]::WriteAllText($tmp, $win)\r\n\
+         \x20     Move-Item -LiteralPath $tmp -Destination $wf -Force\r\n\
+         \x20   }}\r\n\
+         \x20 }}\r\n\
          }}\r\n\
          if (($env:{UPPER}_TAB_AGENT -eq 'claude' -or $env:{UPPER}_TAB_AGENT -eq 'codex') -and $env:{UPPER}_PROJECT_DIR -and $event -eq 'SessionStart') {{ Write-Output '{hint}' }}\r\n\
          # The tab-naming reminder (see the POSIX twin).\r\n\

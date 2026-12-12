@@ -207,8 +207,11 @@ a stub model (`docs/third_party_update_checklist.md`).
   that. Claude records `[Image #N]` wherever the cursor stood when it took the
   picture; `agent_session::drop_inbox_picture_chips` takes it out of a prompt
   that names an inbox file, so the sending bubble settles. Not covered: a
-  scheduled prompt (`scheduler`, tmux `send-keys`). Codex and OpenCode get
-  nothing added.
+  scheduled prompt (`scheduler`, tmux `send-keys`). Codex
+  gets nothing added. OpenCode gets its pastes from the composer instead, in
+  every tab and not only a chat (`shared/agentComposer.ts`
+  `openCodePicturePastes`, 2026-12-12): it takes a folder-relative path, so the
+  phone and the window can write it themselves.
 - **After an attachment the lane narrows (gap 78).** A chat that has had an `@`
   attachment can hold file text next to `web_fetch`/`web_search`, so
   `services::assistant_attach` keeps a backend-decided flag per chat: set when
@@ -291,23 +294,25 @@ start could load a multi-GiB model at every window start, past the unload
 hold (`ollama_client::is_held` gates only the app's own calls). A blocked CLI
 (signed out, not installed) is left alone, and a chat the view started while
 the warm-up waited is not started again. No card, toast or focus change.
-`Ctrl+Shift+Y` (`openAssistant`, rebindable) toggles the panel on the view
-like its rail icon (`app:toggle-assistant` → `AppShell.onRailActivate`).
+`Ctrl+Shift+Y` (`openAssistant`, rebindable) is `toggleAssistant`: closed ->
+Tabby, another view -> Tabby, Tabby -> close, as Ctrl+Shift+R does for Root.
 
-## On the desktop: a side-panel view
+## On the desktop: a view of the cockpit window
 
-Tabby is one of the side panel's views (`FilesPanelView` `"assistant"`): an
-edge-rail icon after Files/Git/Apps/Agents and a button in the panel's own
-switcher, both only with the flag on. It replaced a header button and a
-floating overlay. Only the side panel's `ProjectFilesView` offers the view
-(`assistant` prop), never a Files (Project) tab or the docked subwindow
-viewer: a chat must be drawn by one attach-only view at a time
-(`assistantShownKeys` is a set). The view mounts only while the panel is open
-on it, so its options poll is visible-only. A jump to a chat (`jumpToTab` on
-the assistant scope) goes through `showAssistant`, which selects it and asks
-the shell (`app:reveal-side-panel` with `detail.view`) to open the panel on
-the view. With no panel target (no project, no root folder) there is no panel
-and so no Tabby on the desktop.
+Tabby is one of the cockpit window's app views (`lib/cockpit/views`, id
+`assistant`, first of the right-hand group; `docs/context/cockpit.md`), there
+only with the flag on (`viewGates`), like its header button (item `assistant`,
+`header/AssistantButton`, the chord's toggle). It belongs to no project, like Mail and
+To-do. It was a header button with a floating overlay, then a side-panel view
+until 2026-12-12; a panel whose stored view is still `assistant` shows Files
+(`storedSidePanelView`). A chat must be drawn by one attach-only view at a time
+(`assistantShownKeys` is a set), and the window mounts only the view it shows,
+so the options poll is visible-only and no second view can exist: Now's detail
+pane refuses the scope. Escape inside the chat is the chat's
+(`.assistant-chat-body` in `RootOverlay`'s guard). A jump to a chat
+(`jumpToTab` on the assistant scope) goes through `showAssistant`, which
+selects it and opens the window on the view; it works with no project open. A
+popout has no cockpit window, so there it does nothing.
 
 **One chat**, on both surfaces (the user's call, 2026-10-20: no chat list).
 The view shows the scope's newest chat (or the one a jump named), resumed by

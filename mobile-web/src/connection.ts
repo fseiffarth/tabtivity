@@ -275,6 +275,7 @@ const FAILURE_TEXT: Record<string, TranslationKey> = {
   unexpected_mail_view: "mobile.failure.malformedResponse",
   // The usage sheet (`commands::agent_usage`).
   no_usage_readout: "mobile.failure.noUsageReadout",
+  signed_out: "mobile.failure.signedOut",
   cli_not_installed: "mobile.failure.cliNotInstalled",
   cli_failed: "mobile.failure.cliFailed",
   cli_timeout: "mobile.failure.cliTimeout",

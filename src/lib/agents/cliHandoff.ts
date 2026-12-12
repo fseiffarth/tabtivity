@@ -1,5 +1,6 @@
 import { readerRequest } from "./agentReader";
 import type { TabEntry } from "../../stores/tabs";
+import type { TranscriptTurn } from "../../../mobile-web/src/terminal/transcriptTurns";
 import type { TranslationKey } from "../i18n";
 
 /** What `agent_cli_handoff_prepare` reports about the file it writes (or would write). */
@@ -20,6 +21,24 @@ export interface CliHandoffPreview {
   summary?: boolean;
   /** The source session's prompt cache as its newest answer left it (Claude, Codex). */
   cache?: { lastAtMs: number; ttlSecs: number; contextTokens: number };
+  /** Messages after the one the file ends on (`CliHandoffFrom`), left out. */
+  later?: number;
+}
+
+/** The message of the Chat a hand-off starts from: the file ends on it. */
+export interface CliHandoffFrom {
+  /** `TranscriptTurn.key`, which the backend finds the message by. */
+  key: string;
+  /** Its words, quoted in the dialog. */
+  text: string;
+}
+
+/** Whether the Chat can continue from `turn`: a prompt or an answer its record
+ * gives a time — without one the key is a position the backend's own read does
+ * not share. Not a slash command, a question card or a prompt still sending. */
+export function continuableTurn(turn: TranscriptTurn): boolean {
+  return (turn.kind === "prompt" || turn.kind === "answer")
+    && !!turn.stamp && turn.pending === undefined && !turn.command && !turn.questions;
 }
 
 export interface CliHandoffPrepared {
@@ -41,12 +60,13 @@ export function cliHandoffRequest(
   target: string,
   previewOnly: boolean,
   summaryNonce?: string,
+  until?: string,
 ): Record<string, unknown> {
   const request = readerRequest(scope, tab, cwd, undefined, 0);
   if (!request) throw new Error("no_session");
   // Only the identity fields: `chat` would make the backend read the tab's own conversation again.
   const { agent, projectId, tabDir, since, sessionId, localModel, remoteHost } = request;
-  return { agent, projectId, tabDir, since, sessionId, localModel, remoteHost, tabId: tab.id ?? null, target, previewOnly, summaryNonce: summaryNonce ?? null };
+  return { agent, projectId, tabDir, since, sessionId, localModel, remoteHost, tabId: tab.id ?? null, target, previewOnly, summaryNonce: summaryNonce ?? null, until: until ?? null };
 }
 
 /** The summary prompt is offered only with at least this much of the source's prompt cache left. */
@@ -87,6 +107,7 @@ export function cliHandoffErrorCode(error: unknown): string {
 export function cliHandoffErrorKey(error: unknown): TranslationKey {
   switch (cliHandoffErrorCode(error)) {
     case "unsupported": return "cliHandoff.error.unsupported";
+    case "message_gone": return "cliHandoff.error.messageGone";
     case "no_session":
     case "no_transcript":
     case "read_failed": return "cliHandoff.error.noConversation";

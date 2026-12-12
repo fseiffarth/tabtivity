@@ -86,12 +86,13 @@ import { worktreeAgentSpec } from "../tabs/agentWorktrees";
 import { probeLocalModelPlacement } from "../tabs/localModelGroup";
 import { listLocalDrivers, loadOllamaModel } from "../../lib/agents/localDrivers";
 import { localLaunchTabSpec, vibeLocalTabSpec } from "../../lib/agents/localTabSpec";
-import { chatAgent, READER_AGENTS, readerAgent } from "../../lib/agents/agentReader";
+import { chatAgent, READER_AGENTS, readerAgent, readsLocalModel } from "../../lib/agents/agentReader";
 import { completePromptFor, localAgentWorking, nextPromptArgs } from "../../lib/agents/nextPrompt";
 import { agentWorktreeChoices, CARRIES_CONVERSATION, sameDir, worktreeName, type GitWorktree } from "../../lib/agents/agentWorktrees";
 import { agentSwitchChoicesIn, moveAgentToWorktree, worktreeMoveDir } from "../../stores/agents/agentWorktreeSwitch";
 import { cleanCloudSession, cleanCloudTask, cloudLaunch, cloudLaunchesFor } from "../../lib/agents/cloudSessions";
 import { loginIdForCmd, signInLaunch } from "../../lib/agents/signInLaunch";
+import { loadSignInWays } from "../../lib/agents/signInWays";
 import { useI18nStore, useT } from "../../lib/i18n";
 import { readUse24h } from "../../lib/timeFormat";
 import { finishAlert } from "../../lib/alertDone";
@@ -1010,7 +1011,8 @@ async function create(request: CreateRequest, t: ReturnType<typeof useT>): Promi
       item = AGENT_ITEMS.includes(choice.item) ? choice.item : undefined;
     }
     if (!item) return { status: "error", code: "unsupported_sign_in", message: "Sign-in is unavailable for this agent" };
-    spec = buildSignInTabSpec(item, signInLaunch(item.cmd, request.sign_in === "alternate"), cwd, t);
+    // The version answer the phone's status carries too, so both read the tab alike.
+    spec = buildSignInTabSpec(item, signInLaunch(item.cmd, request.sign_in === "alternate", await loadSignInWays()), cwd, t);
   } else if (request.kind === "shell") {
     // The sidecar's `shells_open` is the perimeter; this repeats its host-wide
     // half, because the bridge is reachable without going through it. Each
@@ -3434,10 +3436,10 @@ async function agentTranscriptFor(
     version: version ?? null,
     limit: limit ?? null,
     // A local-model tab's agent runs in the scope's local-model home.
-    localModel: tab.kind === "local_agent",
+    localModel: readsLocalModel(tab),
     // Its reasoning too, as the desktop Chat shows it: the model is the
     // user's own machine talking (`opencode_store::session_transcript_with`).
-    thinking: tab.kind === "local_agent",
+    thinking: readsLocalModel(tab),
     // A tab on a remote project's host keeps its conversation there.
     remoteHost: hostTabId(tab, scope.project),
     // ...below its own home there when it runs on the host's model server.
