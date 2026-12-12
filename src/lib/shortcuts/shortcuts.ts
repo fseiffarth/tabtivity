@@ -391,10 +391,9 @@ export const SHORTCUT_DEFS: ShortcutDef[] = [
     default: { key: "s", ctrl: true, shift: true },
     untested: "shortcut.projectShell",
   },
-  // Tabby (`components/assistant/AssistantView`): toggles the side panel on
-  // its view, like the edge-rail icon (`AppShell` answers
-  // `app:toggle-assistant`). Same capture-phase handler, from a focused
-  // terminal too. Ctrl+Shift+Y is no terminal chord (readline's yank is plain
+  // Tabby (`components/assistant/AssistantView`): toggles the cockpit
+  // window on its view (`toggleAssistant`), as Ctrl+Shift+R does on Root. Same
+  // capture-phase handler, from a focused terminal too. Ctrl+Shift+Y is no terminal chord (readline's yank is plain
   // Ctrl+Y) and no default elsewhere (`editorRedo` is plain Ctrl+Y).
   {
     action: "openAssistant",

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { LanternLamp } from "../../../../src/components/lantern/LanternLamp";
 import type { LanternLook } from "../../../../src/lib/lantern";
 import { useT, type TranslationKey } from "../../../../src/lib/i18n";
@@ -13,7 +13,7 @@ import { answerHtml, promptHtml } from "../../terminal/answerMarkdown";
 import { CodeMarkdown } from "../CodeCopy";
 import { OptionSheet } from "../OptionSheet";
 import { BLOOM_PETAL, type BloomAction } from "./bloom";
-import { orbitVector, useBloomChat, useBloomOrbit, type OrbitSlot } from "./bloomFeed";
+import { orbitVector, turnKeys, useBloomChat, useBloomOrbit, type BloomFeed, type OrbitSlot } from "./bloomFeed";
 
 const ACTION_WORD: Record<BloomAction, TranslationKey> = {
   answer: "lantern.phone.bloom.answer",
@@ -30,8 +30,9 @@ const ACTION_WORD: Record<BloomAction, TranslationKey> = {
  *
  * With `tabId` the bloom also reads its tab: the tab's name over it, the files
  * it changed (right) and sent (left) on a ring around the lamp, and the
- * chat's last turns in a card under it (`bloomFeed`). Calm lists the files
- * in its sheet instead of the ring.
+ * chat in a card under it, opening on its latest turns and reading earlier
+ * ones in as it is scrolled up (`bloomFeed`). Calm lists the files in its
+ * sheet instead of the ring.
  *
  * `actions` may be empty: the chat header's lamp blooms even with nothing to
  * answer or stop, for the tab's name and files (`chatCard: false` there —
@@ -53,7 +54,7 @@ export function LanternBloom({ look, glyph, label, title, tabId, agent = false, 
   tabId?: string;
   /** An agent tab: it has a chat and changes to read. */
   agent?: boolean;
-  /** Show the chat's last turns under the bloom (an agent tab only). */
+  /** Show the chat under the bloom (an agent tab only). */
   chatCard?: boolean;
   actions: readonly BloomAction[];
   calm: boolean;
@@ -83,7 +84,7 @@ export function LanternBloom({ look, glyph, label, title, tabId, agent = false, 
     >
       {files && <ul className="ln-bloom-files" aria-label={t("lantern.phone.bloom.files")}>{orbit.map((slot) => <BloomFileRow key={slot.key} slot={slot} />)}</ul>}
       {!files && tabId && actions.length === 0 && !withChat && <p className="sheet-note">{t("lantern.phone.bloom.noFiles")}</p>}
-      {withChat && <BloomChat entries={chat} name={title ?? label} onReply={onReply} />}
+      {withChat && <BloomChat feed={chat} name={title ?? label} onReply={onReply} />}
     </OptionSheet>;
   }
   return <BloomFan look={look} glyph={glyph} label={label} title={title} tabId={tabId} orbit={orbit} withChat={withChat} chat={chat} actions={actions} busy={busy} note={note} onAction={onAction} onReply={onReply} onClose={onClose} />;
@@ -97,7 +98,7 @@ function BloomFan({ look, glyph, label, title, tabId, orbit, withChat, chat, act
   tabId?: string;
   orbit: OrbitSlot[];
   withChat: boolean;
-  chat: TranscriptEntry[] | null;
+  chat: BloomFeed;
   actions: readonly BloomAction[];
   busy: boolean;
   note?: string;
@@ -138,10 +139,10 @@ function BloomFan({ look, glyph, label, title, tabId, orbit, withChat, chat, act
         disabled={busy}
         onClick={() => onAction(action)}
       >{t(ACTION_WORD[action])}</button>)}
-      {(isUntested("lantern.phone.bloom") || isUntested("lantern.phone.bloomFeed") || isUntested("lantern.phone.bloomReply") || (actions.length === 0 && isUntested("lantern.phone.chatBloomIdle"))) && <span className="untested ln-bloom-untested">{t("mobile.newTab.untested")}</span>}
+      {(isUntested("lantern.phone.bloom") || isUntested("lantern.phone.bloomFeed") || isUntested("lantern.phone.bloomReply") || (withChat && isUntested("lantern.phone.bloomScroll")) || (actions.length === 0 && isUntested("lantern.phone.chatBloomIdle"))) && <span className="untested ln-bloom-untested">{t("mobile.newTab.untested")}</span>}
     </div>
     {note && <p className="ln-bloom-note" role="alert">{note}</p>}
-    {withChat && <BloomChat entries={chat} name={title ?? label} onReply={onReply} />}
+    {withChat && <BloomChat feed={chat} name={title ?? label} onReply={onReply} />}
   </div>;
 }
 
@@ -177,25 +178,58 @@ function BloomFileRow({ slot }: { slot: OrbitSlot }) {
   return <li className="ln-bloom-files-row" data-from={slot.from}><Icon size="1em" /><span>{slotWords(t, slot)}</span></li>;
 }
 
-/** The chat's last turns, newest at the bottom and in view, and with
- *  `onReply` a field to answer in. */
-function BloomChat({ entries, name, onReply }: { entries: TranscriptEntry[] | null; name: string; onReply?: (text: string) => Promise<void> }) {
+/** One turn's bubble, drawn again only when its own words change. */
+const BloomTurn = memo(function BloomTurn({ kind, text }: Pick<TranscriptEntry, "kind" | "text">) {
+  const html = useMemo(() => (kind === "prompt" ? promptHtml(text) : answerHtml(text)), [kind, text]);
+  return <CodeMarkdown className="ln-bloom-turn transcript-md" data-kind={kind} html={html} />;
+});
+
+/** How near the top of what is read the next earlier turns are asked for. */
+const EARLIER_REACH = 240;
+/** How far from the newest turn still counts as standing on it. */
+const NEWEST_SLACK = 24;
+
+/** The chat, newest at the bottom and in view; scrolled up, it reads earlier
+ *  turns in before the top is reached, and what is being read stays where it
+ *  is. With `onReply` a field to answer in. */
+function BloomChat({ feed, name, onReply }: { feed: BloomFeed; name: string; onReply?: (text: string) => Promise<void> }) {
   const t = useT();
+  const { turns, earlier, loading, loadEarlier } = feed;
   const list = useRef<HTMLDivElement>(null);
-  const turns = useMemo(() => (entries ?? []).map((entry, index) => ({
-    key: `${index}:${entry.at ?? ""}`,
-    kind: entry.kind,
-    html: entry.kind === "prompt" ? promptHtml(entry.text) : answerHtml(entry.text),
-  })), [entries]);
+  const keys = useMemo(() => turnKeys(turns ?? []), [turns]);
+  /** The bubble at the top of the view and where it stood; null while the
+   *  view stands on the newest turn and follows it. */
+  const anchor = useRef<{ bubble: HTMLElement; top: number } | null>(null);
+  const reach = useCallback(() => {
+    // No list yet: what was read holds no turn at all, only steps.
+    if (!list.current || list.current.scrollTop < EARLIER_REACH) loadEarlier();
+  }, [loadEarlier]);
+  const onScroll = () => {
+    const box = list.current;
+    if (!box) return;
+    const atNewest = box.scrollHeight - box.scrollTop - box.clientHeight <= NEWEST_SLACK;
+    const bubble = atNewest ? undefined : Array.from(box.querySelectorAll<HTMLElement>(".ln-bloom-turn"))
+      .find((turn) => turn.offsetTop + turn.offsetHeight > box.scrollTop);
+    anchor.current = bubble ? { bubble, top: bubble.offsetTop - box.scrollTop } : null;
+    reach();
+  };
   useLayoutEffect(() => {
     const box = list.current;
-    if (box) box.scrollTop = box.scrollHeight;
+    if (!box) return;
+    const held = anchor.current;
+    if (!held) box.scrollTop = box.scrollHeight;
+    else if (held.bubble.isConnected) box.scrollTop = held.bubble.offsetTop - held.top;
   }, [turns]);
+  // Not only on a scroll: a read may bring too few turns to fill the card, or
+  // only steps, and then there is nothing to scroll.
+  useLayoutEffect(reach, [reach, turns]);
   return <section className="ln-bloom-chat" aria-label={t("lantern.phone.bloom.chat")} onClick={(event) => event.stopPropagation()}>
-    {entries === null && <p className="ln-bloom-chat-note" role="status">{t("lantern.phone.bloom.chatLoading")}</p>}
-    {entries !== null && turns.length === 0 && <p className="ln-bloom-chat-note">{t("lantern.phone.bloom.chatEmpty")}</p>}
-    {turns.length > 0 && <div ref={list} className="ln-bloom-chat-list">
-      {turns.map((turn) => <CodeMarkdown key={turn.key} className="ln-bloom-turn transcript-md" data-kind={turn.kind} html={turn.html} />)}
+    {(turns === null || (turns.length === 0 && earlier)) && <p className="ln-bloom-chat-note" role="status">{t("lantern.phone.bloom.chatLoading")}</p>}
+    {turns !== null && turns.length === 0 && !earlier && <p className="ln-bloom-chat-note">{t("lantern.phone.bloom.chatEmpty")}</p>}
+    {turns !== null && turns.length > 0 && <div ref={list} className="ln-bloom-chat-list" onScroll={onScroll}>
+      {/* Kept while there is more, so a read starting moves nothing. */}
+      {earlier && <p className="ln-bloom-chat-earlier" role="status">{loading ? t("lantern.phone.bloom.chatLoading") : ""}</p>}
+      {turns.map((turn, index) => <BloomTurn key={keys[index]} kind={turn.kind} text={turn.text} />)}
     </div>}
     {onReply && <BloomReply name={name} onReply={onReply} />}
   </section>;

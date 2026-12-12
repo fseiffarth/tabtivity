@@ -358,8 +358,8 @@ fn the_update_script_goes_through_the_runtime_install_fence_with_the_root_the_on
 
 #[test]
 fn an_update_is_refused_while_a_runtime_of_the_kind_runs_under_any_id() {
-    use super::super::process::{remember, RuntimeKey, KindUpdate, Owned, LIST_LOCK};
-    let _guard = LIST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    use super::super::process::{remember, RuntimeKey, KindUpdate, Owned, own_list_for_test};
+    let _guard = own_list_for_test();
     let (_dir, state, root) = state_with_root();
     plant(RuntimeKind::LlamaServer, &root, "b1");
     plant(RuntimeKind::Lemonade, &root, "0.0.1");

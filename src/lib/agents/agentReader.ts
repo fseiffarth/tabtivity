@@ -95,6 +95,14 @@ export function readerOffered(
 /** How many turns a read asks for first, and how many more each "earlier". */
 export const READER_STEP = 60;
 
+/** Whether `tab` runs a model on this machine, so its conversation is read from
+ * the scope's local-model home with the model's thinking and tool calls: a
+ * local-model tab, and Tabby's OpenCode chat, which is a plain `agent` tab
+ * whose launch says so (`assistant::AssistantCli::OpenCodeLocal`). */
+export function readsLocalModel(tab: Pick<TabEntry, "kind"> & Partial<Pick<TabEntry, "assistant">>): boolean {
+  return tab.kind === "local_agent" || tab.assistant?.cli === "opencode_local";
+}
+
 /** The `agent_tab_transcript` arguments for `tab` in `scope` — the phone
  * bridge's resolution: OpenCode's and Antigravity's session is the newest one
  * of the folder the tab runs in, begun since it launched unless it was restored with
@@ -110,7 +118,7 @@ export const READER_STEP = 60;
 export function readerRequest(
   scope: string,
   tab: Pick<TabEntry, "kind" | "cmd" | "localDriver" | "localLaunch" | "sessionId" | "launchedAt" | "args" | "cwd"> &
-    Partial<Pick<TabEntry, "hostModel">>,
+    Partial<Pick<TabEntry, "hostModel" | "assistant">>,
   cwd: string | undefined,
   version: string | undefined,
   limit: number,
@@ -118,7 +126,7 @@ export function readerRequest(
   chat?: string,
   remoteHost?: string | null,
 ): Record<string, unknown> | null {
-  const localModel = tab.kind === "local_agent";
+  const localModel = readsLocalModel(tab);
   if (!tab.sessionId && !localModel && !FOLDER_AGENTS.has(readerAgent(tab))) return null;
   return {
     agent: readerAgent(tab),

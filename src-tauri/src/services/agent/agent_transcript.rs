@@ -214,6 +214,12 @@ pub struct TranscriptEntry {
     /// say what was chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setting: Option<String>,
+    /// On the final `answer` of a Claude turn that ran on another model than
+    /// the turn before it (a `/model` switch, a fallback): its API id. Absent
+    /// on every other entry, and where a `/model` divider already says the
+    /// switch ([`mark_model_changes`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// On a `step` entry: what the call came to, where its store says
     /// (`opencode_store::step_facts`). Its command line and detail are raw:
     /// the phone's API masks them (`mobile_control::host::mask_steps`).
@@ -341,6 +347,13 @@ pub struct AgentTranscript {
     /// The session's own usage figures, where its transcript records them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<TranscriptUsage>,
+    /// What a Claude conversation's context holds now: the tokens of the
+    /// newest main-conversation answer, unless a compaction came after it
+    /// (that answer's figure is the context from before). Never sent: the
+    /// read of a tab's own conversation pairs it with the window the hook
+    /// recorded into `usage.context_left` (`claude_transcript`).
+    #[serde(skip)]
+    pub context_used: Option<u64>,
     /// The model the newest record that names one ran on, as its API id
     /// (`claude-opus-4-1-20250805`, `gpt-5-codex`) — a subagent's own, read
     /// off its own conversation.
@@ -884,7 +897,26 @@ fn claude_transcript(
     limit: usize,
 ) -> Option<AgentTranscript> {
     let main = session_file("claude", project_id, launch_id)?;
-    claude_transcript_at(&main, subagent, version, limit)
+    let mut read = claude_transcript_at(&main, subagent, version, limit)?;
+    if subagent.is_none() {
+        apply_window(&mut read, agent_session::read_live_window_for(project_id, launch_id));
+    }
+    Some(read)
+}
+
+/// Fill what the hook's `.window` record adds to a Claude tab's own read: the
+/// share of the window the newest answer leaves free (`context_left`, where
+/// no record or answer, or a newer compaction, omits it), and the model where
+/// the transcript names none yet — a first turn still running.
+fn apply_window(read: &mut AgentTranscript, window: Option<agent_session::ContextWindow>) {
+    let Some(window) = window else { return };
+    let left = read.context_used.and_then(|used| context_left_in(window.size, used));
+    if let Some(left) = left.filter(|_| read.usage.as_ref().is_none_or(|usage| usage.context_left.is_none())) {
+        read.usage.get_or_insert_with(Default::default).context_left = Some(left);
+    }
+    if read.available && !read.unchanged && read.model.is_none() {
+        read.model = window.model;
+    }
 }
 
 /// [`claude_transcript`] of the session stored in `main` — a host tab's
@@ -1520,6 +1552,7 @@ fn read_transcript_in(
     if let Some(cache) = (!sidechain).then(|| newest_prompt_cache(&lines, kind)).flatten() {
         usage.get_or_insert_with(Default::default).cache = Some(cache);
     }
+    let context_used = (kind == TranscriptKind::Claude && !sidechain).then(|| claude_context_used(&lines)).flatten();
     let model = newest_model(&lines, kind);
     let effort = newest_effort(&lines, kind);
     let tokens = newest_tokens(&lines, kind);
@@ -1590,6 +1623,7 @@ fn read_transcript_in(
         cut_prompt,
         running_agents,
         usage,
+        context_used,
         model,
         effort,
         tokens,
@@ -1827,6 +1861,57 @@ fn newest_prompt_cache(lines: &[&str], kind: TranscriptKind) -> Option<PromptCac
         }),
         TranscriptKind::Copilot => None,
     }
+}
+
+/// The tokens a Claude record's request carried — the context it sent plus
+/// what came back — when it is a main-conversation answer that reached the
+/// cache (a synthetic one, an API error or an interrupt, reached none).
+fn claude_answer_tokens(value: &Value) -> Option<u64> {
+    if value.get("type").and_then(Value::as_str) != Some("assistant")
+        || value.get("isSidechain").and_then(Value::as_bool) == Some(true)
+    {
+        return None;
+    }
+    let usage = value.pointer("/message/usage")?;
+    let count = |name: &str| usage.get(name).and_then(Value::as_u64).unwrap_or(0);
+    let total = count("input_tokens")
+        + count("cache_creation_input_tokens")
+        + count("cache_read_input_tokens")
+        + count("output_tokens");
+    (total > 0).then_some(total)
+}
+
+/// What a Claude conversation's context holds now, from `lines`: the newest
+/// main-conversation answer's tokens. `None` with no answer in the read, or
+/// when a compaction (`compact_boundary`, its summary) is newer than the
+/// newest answer — that answer's figure is the context from before it, and
+/// the next answer says the new one.
+fn claude_context_used(lines: &[&str]) -> Option<u64> {
+    for line in lines.iter().rev() {
+        let compacted = line.contains("compact_boundary") || line.contains("isCompactSummary");
+        if !compacted && !line.contains("\"usage\"") {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(line) else { continue };
+        if value.get("subtype").and_then(Value::as_str) == Some("compact_boundary")
+            || value.get("isCompactSummary").and_then(Value::as_bool) == Some(true)
+        {
+            return None;
+        }
+        if let Some(total) = claude_answer_tokens(&value) {
+            return Some(total);
+        }
+    }
+    None
+}
+
+/// Percent of a `window`-token context that `used` tokens leave free.
+pub(crate) fn context_left_in(window: u64, used: u64) -> Option<u8> {
+    if window == 0 {
+        return None;
+    }
+    let left = window.saturating_sub(used) as f64 / window as f64 * 100.0;
+    Some(left.clamp(0.0, 100.0).round() as u8)
 }
 
 /// Claude's: the newest answer's time and tokens, and the lifetime of the
@@ -2196,7 +2281,9 @@ fn parse_entries(
                         asked.clear();
                         tools.clear();
                     }
+                    let before = entries.len();
                     entries.extend(transcript_entry(role, &raw, at.clone()));
+                    note_answer_model(&mut entries, before, &value, kind, sidechain);
                 }
                 Record::CommandArgs(raw) => {
                     // Only onto the bare command its warning just recorded
@@ -2240,7 +2327,11 @@ fn parse_entries(
                         tools.drain(..tools.len().saturating_sub(MAX_WALK_TOOLS));
                     }
                 }
-                Record::Plan(raw) => entries.extend(transcript_entry("answer", &raw, at.clone()).map(|entry| TranscriptEntry { plan: true, ..entry })),
+                Record::Plan(raw) => {
+                    let before = entries.len();
+                    entries.extend(transcript_entry("answer", &raw, at.clone()).map(|entry| TranscriptEntry { plan: true, ..entry }));
+                    note_answer_model(&mut entries, before, &value, kind, sidechain);
+                }
                 Record::Question { call, questions } => {
                     // A subagent's own file: its questions are not this
                     // session's screen.
@@ -2302,7 +2393,55 @@ fn parse_entries(
         .filter(|(call, _)| !ended.contains(call))
         .filter_map(|(call, output)| Some((RunningShell { background: true, ..commands.remove(&call)? }, output)))
         .collect();
+    if kind == TranscriptKind::Claude && !sidechain {
+        mark_model_changes(&mut entries);
+    }
     (entries, calls, ShellCalls { waiting, tools, background, ran: newest_shells(ran) })
+}
+
+/// The model of the Claude answer record `value`, onto the answer entry
+/// `entries[before..]` just made from it. Every answer carries it until
+/// [`mark_model_changes`] keeps only the one worth a chip.
+fn note_answer_model(entries: &mut [TranscriptEntry], before: usize, value: &Value, kind: TranscriptKind, sidechain: bool) {
+    if kind != TranscriptKind::Claude || sidechain {
+        return;
+    }
+    let model = value.pointer("/message/model").and_then(Value::as_str).and_then(agent_session::clean_model_name);
+    if let Some(entry) = entries.get_mut(before).filter(|entry| entry.kind == "answer") {
+        entry.model = model;
+    }
+}
+
+/// Leave [`TranscriptEntry::model`] on a turn's final answer only where the
+/// model differs from the turn before's: the first turn read has nothing to
+/// differ from, and a `/model` divider between the two turns (a prompt
+/// holding the setting it left) already says the switch, so that turn's
+/// answer says nothing again.
+fn mark_model_changes(entries: &mut [TranscriptEntry]) {
+    let mut previous: Option<String> = None;
+    let mut divider = false;
+    let mut last: Option<usize> = None;
+    for index in 0..=entries.len() {
+        let prompt = entries.get(index).is_some_and(|entry| entry.kind == "prompt");
+        if index == entries.len() || prompt {
+            if let Some(done) = last.take() {
+                let model = entries[done].model.clone();
+                if divider || previous.is_none() || model == previous {
+                    entries[done].model = None;
+                }
+                previous = model;
+                divider = false;
+            }
+        }
+        let Some(entry) = entries.get(index) else { break };
+        if prompt {
+            divider |= entry.setting.is_some() && entry.text.split_whitespace().next() == Some("/model");
+        } else if entry.kind == "answer" && entry.model.is_some() {
+            if let Some(earlier) = last.replace(index) {
+                entries[earlier].model = None;
+            }
+        }
+    }
 }
 
 /// The newest of `ran` that [`AgentTranscript::shells_run`] carries: at most

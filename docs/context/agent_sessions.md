@@ -171,8 +171,8 @@ and a failed model call's `errorOccurred` → done, `sessionEnd` → idle) and
 OpenCode (its session plugin: the prompt or V2's `session.execution.started`
 → working, `permission.asked` or a question → decision, V2's other
 `session.execution.*` or V1's `session.idle` → done).
-Antigravity and Muse have no approval event a probe could reach, so their
-approval wait is still read off the screen. Each counts only the session the
+Muse has no approval event a probe could reach, so its approval wait is still
+read off the screen; Antigravity's comes from its status line (below). Each counts only the session the
 tab is in and refuses a nested run of its CLI; the sections below say how.
 Nothing tells the relay which CLI a tab runs: a tab is hook-driven from its
 first `agent-turn` event, and one whose hook never fires stays on the byte
@@ -190,10 +190,20 @@ Tab and page keys never retire it.
 
 Every record in the slice is written by the agent's hook, and a fenced agent
 can replace it with a FIFO, a link or a huge file. The host reads them all
-(`<key>`, `.turn`, `.src`, `.mode`, `.prev`, on the watcher thread and at
+(`<key>`, `.turn`, `.src`, `.mode`, `.prev`, `.window`, on the watcher thread and at
 spawn) through `home_io::read_record`: no link at the name, `O_NONBLOCK`, a
 regular file, at most 64 KiB, else "no record" (threat model gap 29). One
 FIFO used to stop turn state for every tab until restart.
+
+`<key>.window` (Claude 2.1.345+, `<size> <model>`, written by rename only when
+it changed) is the model and the context window's *size* the hook's payload
+header carries — read before `hook_event_name`, only for the tab's own main
+conversation (after the nested-CLI guard, never from a payload naming an
+`agent_id`). The used tokens are the transcript's: `agent_transcript` pairs the
+newest main answer's tokens with the size into `usage.context_left`, none when
+a compaction is newer than the answer, and the record's model fills the tab's
+model only before any answer (`agent_session_model`, `AgentTranscript.model`).
+It is cleared with the turn record (`agent_turn::clear_paths`).
 
 For Claude the key is its launch id (`--session-id`); Codex mints its own id so
 the key is a separate per-tab uuid and the backend injects
@@ -217,8 +227,20 @@ a prompt. Only the tab's own session counts: a subagent sets
 hooks with `VIBE_SESSION=1` (set by Vibe for its tools' shells, never for its
 own hooks) — before this guard such a run took the record over. A local tab
 with a recorded, still-present session resumes
-that exact ID (including after Vibe's in-app `/resume` or `/branch`). Existing
-tabs without a record retain the prior `--continue` fallback. Remote Vibe tabs
+that exact ID (including after Vibe's in-app `/resume` or `/branch`). Since Vibe
+3.2.3 (`--session-id <UUID>`, gated on the host's version store:
+`agent_versions::vibe_takes_session_id`; a container, a far host or an unknown
+version gets no new flag) a local tab is also pinned to its own key from its
+first launch (`resolve_vibe_session_impl`, args only none or `--continue`): its
+key saved as a session (`unified/<key>/CURRENT`) → `--resume <key>`; else a first
+launch, or one with the host-only `live_sessions/<key>.vibe` note → `--session-id
+<key>` and the note. A tab closed before its first prompt leaves nothing in the
+store (probed, `resume.py`), so the same flag works again; `--resume <key>` on it
+fails ("Session not found") and `--session-id <key>` is refused once any
+`unified/<key>` folder exists, even an empty one — such a half-written key gets no
+session flag at all. A tab restored on `--continue` from before the flag (no note,
+nothing saved under its key) and any launch with other args (`--remote <task>`,
+a user's flags) keep the prior `--continue`. Remote Vibe tabs
 also retain `--continue`, since no Tabtivity hook is installed on the host. Vibe's
 session logging must be enabled for either flag. Fenced/container tabs receive
 a per-project shadow of `hooks.toml`, like Claude/Codex hook config, so they can
@@ -264,6 +286,25 @@ container tabs write into their scope's slice like every other hook. Remote,
 local-model and assistant tabs are as before. Probed offline on 1.5.2–1.5.9
 (`scripts/verify-cli/antigravity/hooks.py`); not run live.
 
+Signing in (2026-12-12, never live; `docs/cli_new_features_plan.md` F2). From
+`agy` 1.5.28 a sign-in tab runs `agy login --no-browser` and ends with the login;
+older ones keep the plain launch, which signs in as it starts. The version is
+read once, by the backend (`agent_versions::antigravity_has_login`, through the
+version store like `claude_takes_name_flag`): `agent_sign_in_ways` hands it to
+the window's `signInLaunch(cmd, alternate, ways)` callers and `/api/v1/status`
+(`sign_in_ways`) to the phone, so both start and read the same tab; an absent
+field is the plain launch. `google_chat::resolve` leaves a `login` launch alone
+(no hook, no launch note). `agy login --status` (`services::antigravity_login`,
+spawned in the probe fence by `commands::agents::antigravity_login_check`) refines
+`signed_in` for Antigravity in `agent_logins` and `agent_overview`: exit 0
+signed in, exit 1 with "not signed in" not, anything else unknown (the stored
+file's answer stands; offline it exits 1 with "could not verify"); never
+asked without a stored login or below 1.5.28; cached against the stored login
+file's size and mtime (so a sign-in tab that ends is asked again) and for 5
+minutes (signed in), 1 minute (signed out), 30 s (unknown). The phone cannot
+read the command's success line (never seen), so after a login tab's session
+ends it asks the CLIs overview whether Antigravity now counts as signed in.
+
 Since the follow-up run (2026-11-16) the same script also writes the tab's
 turn record and gives a new conversation the send hint, on three events
 (`hooks.py turns` on 1.5.9, `format` on 1.5.2–1.5.9). Each event's command
@@ -278,14 +319,76 @@ names the event as the script's argument: 1.5.2 and 1.5.3 send no
 
 The same refusals hold for every event (`agy -p`, a subagent's empty
 `lastUserInput`, another tab agent); a subagent fires its own `Stop` before
-the parent's. Gaps the window covers itself: no event marks an approval wait
-(`PreToolUse` fires before the prompt for every tool alike, so the screen
-reading stays, as for Codex), and an Esc fires nothing, neither on an
+the parent's. Gaps the window covers itself: no hook event marks an approval wait
+(`PreToolUse` fires before the prompt for every tool alike; since 1.5.29 the
+status line below says it), and an Esc fires nothing, neither on an
 approval nor on a running turn (the window takes the Esc as the interrupt).
 Antigravity has no session-end event. The tool events take handlers only in a
 `matcher` group (`{"matcher": "*", "hooks": […]}`); the first probes
 registered them flat, which is why they seemed never to fire. Registration
 replaces an entry an earlier spawn wrote (`PreInvocation` alone) whole.
+
+### Antigravity's status line (1.5.29+): context left, title, approval
+
+`services::antigravity_line` registers a second silent script of ours as
+`"statusLine": {"type":"command","command":"<quoted path>","stack_with_default":true}`
+in the scope home's `.gemini/antigravity-cli/settings.json` (merge: a
+`statusLine` the user set stays, ours is replaced by the script's name, an
+unparsable file is untouched; gated on the version store, an older release has
+ours taken out). Antigravity runs it through a shell with a JSON payload on
+stdin at each redraw. Probed on 1.5.29 against the stub
+(`scripts/verify-cli/antigravity/statusline.py`, three modes; never live):
+
+- It is event-driven, not timed: no run in 10 s idle or in a 12 s held turn
+  (the spinner does not trigger it), about 2-4 runs in a burst at each state
+  change (most seen in one second: 4), none per keystroke. No cost worth
+  a single-`sed` script; this one forks about six processes.
+- `agent_state` goes `authenticating` → `initializing` → `idle` → `working`
+  → `tool_use` (a tool running or waiting) → `working` → `idle`.
+  `tool_confirmation_pending: true` is present (the key is absent otherwise)
+  only while a tool waits on its approval.
+- Order around an approval: hook `PreInvocation`, hook `PreToolUse`, then the
+  first payload with the flag (about 90 ms later). Answered yes: a `working`
+  payload first (34 ms after Enter), then `PostToolUse`, `PostInvocation`,
+  `PreInvocation`, `Stop`, `idle`. Refused (Esc at the prompt): a payload with
+  `idle` and no flag; no hook event, so the hook's record stays `working` for
+  good. A turn cancelled with Esc while it streams: the same, `idle`, no `Stop`.
+- At a new turn the `working` payload comes a few ms before the hook's
+  `PreInvocation` (it has no recorded conversation to match yet: ignored).
+- `conversation_title` is absent until the title is generated (about a second
+  after the first answer, a later payload), then stays; `context_window_size`
+  is 0 and `remaining_percentage` 0 in `authenticating`: no figure.
+- Tolerance: 1.5.16, 1.5.27 and 1.5.29 all start and run turns with the key,
+  with extra keys (`padding`, unknown ones), without `type`, a missing binary,
+  `null`; a `command` that is no string makes agy exit at start (so only a
+  string is written); without `stack_with_default` the silent line blanks the
+  footer. 1.5.27 and older send no `conversation_title`, hence the 1.5.29 gate.
+
+The script writes only for the tab's own conversation (`TAB_AGENT=agy`, no
+`ANTIGRAVITY_AGENT`, the payload's `conversation_id` equal to the hook's record):
+`<uid>.agyline` (one JSON line `{c,w,p,e,t}`, written by rename and only on a
+change, a payload without a title keeps the record's), and the turn word.
+**The turn word**, shared with the hook, which is the only other writer and
+always wins: `decision` is written only over `working`; a record reading
+`decision` goes to `working`, or to `done` when the payload says `idle` (the
+refused or cancelled wait, which fires no `Stop`). Every other state is
+left alone, so a late status-line run, whatever it says, cannot bring a
+`done` or `idle` back to working or to a question, and a `Stop` after a wait
+overwrites `decision` for good. The read-then-write is not atomic against the
+hook's own write; the window is the script's few microseconds and a `Stop`
+cannot follow a wait before the user answers, so it is not guarded by a lock.
+A cancelled streaming turn (`idle` payload over a `working` record) is still
+the window's to read: an `idle` run delayed past the next turn's
+`PreInvocation` would end a live turn, so the script does not act on it.
+The Reader's read of the tab's own conversation (`google_chat::antigravity_tab`)
+takes `context_left` (`TranscriptUsage`) and `effort` from the record, with its
+text in the read's version; `agent_tab_title` (`agent_session_title`) gives
+the title to `stores/agents/agentModels` (`titleByTab`, read after each turn end
+and once more 5 s later while there is none), and `stores/agents/autoTabNames`
+names the tab by it while it holds its automatic label (a user's name wins; not
+while a `/clear` waits for the first prompt of the new conversation).
+Registered with the hook at spawn and at startup; the model is not recorded
+(the footer and the conversation store already name it).
 
 OpenCode mints its own ids (`ses_…`) and has no session hook, and its old
 `--continue` put every OpenCode tab of one folder into the same newest
@@ -685,8 +788,17 @@ target and the summary prompt, `docs/session_memory_handoff_plan.md`.
   summary (minutes on the iGPU, loses exact detail), an automatic summary before
   the cache expires (1 h lifetime: nearly always wasted).
 
-- The dialog opens from a limit notice (`TerminalLimitHandoff`) or the tab
-  menu. Both start a *new* tab on the chosen CLI through `newAgentTabForDraft`,
+- From one Chat message (`CliHandoffDialog`'s `from`, `Request::until`): the
+  renderer sends the bubble's `TranscriptTurn.key` (`<kind>:<at>[~n]`), never
+  its text, and `position_of` finds it in the backend's own read, so the two
+  must build the key alike (`buildTurns`). An entry without a time has only a
+  position, which the two reads do not share: no button. The file says the
+  working tree and edited files are today's, and leaves out the cockpit notes
+  and the summary offer, which are of the whole session. The first prompt asks
+  the new agent to pick up there, not to finish the task: the source may have
+  finished it since.
+- The dialog opens from a limit notice (`TerminalLimitHandoff`), the tab
+  menu or a Chat message. All start a *new* tab on the chosen CLI through `newAgentTabForDraft`,
   so it is resumable (`TAB_UID`, session id) like any "+" menu tab. The source
   tab is never stopped or touched; the menu row is disabled only while an agent
   turn runs.

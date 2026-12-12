@@ -406,6 +406,25 @@ describe(`${BRAND.display} Mobile Focus reads the stored session`, () => {
     expect(plan.querySelector("h1")?.textContent).toBe("Merge");
   });
 
+  it("names the model under a final answer that ran on another one, and under no other", async () => {
+    localStorage.setItem(storageKey("mobile.view.claude-code"), "focus");
+    vi.stubGlobal("fetch", sidecarFetch(() => ({
+      ...STORED,
+      entries: [
+        { kind: "prompt", text: "one", at: "2026-12-12T10:00:00Z" },
+        { kind: "answer", text: "First.", at: "2026-12-12T10:00:01Z" },
+        { kind: "prompt", text: "two", at: "2026-12-12T10:01:00Z" },
+        { kind: "answer", text: "Second.", model: "claude-fable-5", at: "2026-12-12T10:01:01Z" },
+      ],
+    })));
+    render(<Terminal tab={TAB} back={() => {}} />);
+    await settle();
+
+    const chat = screen.getByTestId("session-transcript");
+    const answers = [...chat.querySelectorAll(".readable-turn.agent.answer")];
+    expect(answers.map((bubble) => bubble.querySelector(".transcript-model")?.textContent?.replace(/ · .*$/, "") ?? null)).toEqual([null, "Fable 5"]);
+  });
+
   it("draws a turn the user cut off as an Interrupted rule across the chat", async () => {
     localStorage.setItem(storageKey("mobile.view.claude-code"), "focus");
     vi.stubGlobal("fetch", sidecarFetch(() => ({
@@ -546,6 +565,66 @@ describe(`${BRAND.display} Mobile Focus reads the stored session`, () => {
     // A link in the bubble answers its own tap.
     fireEvent.click(answer.querySelector(".md-link") as HTMLElement);
     expect(screen.queryByRole("dialog", { name: "Message" })).toBeNull();
+  });
+
+  it("offers only the selected words on a right-click, and not on another message", async () => {
+    localStorage.setItem(storageKey("mobile.view.claude-code"), "focus");
+    vi.stubGlobal("fetch", sidecarFetch(() => STORED));
+    const writeText = vi.mocked(navigator.clipboard.writeText);
+    writeText.mockClear();
+    render(<Terminal tab={TAB} back={() => {}} />);
+    await settle();
+
+    const chat = screen.getByTestId("session-transcript");
+    const answer = chat.querySelectorAll(".readable-turn.agent.answer")[1] as HTMLElement;
+    const range = document.createRange();
+    const words = answer.querySelector("p")?.firstChild as Text;
+    range.setStart(words, 0);
+    range.setEnd(words, 4);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+    const rightClick = (bubble: Element) => {
+      fireEvent.pointerDown(bubble, { button: 2, pointerId: 2, pointerType: "mouse" });
+      fireEvent.contextMenu(bubble);
+      return within(screen.getByRole("dialog", { name: "Message" }));
+    };
+
+    // Another message's menu knows nothing of the selection.
+    const other = rightClick(within(chat).getByRole("group", { name: "Your prompt" }));
+    expect(other.queryByRole("button", { name: /^Copy selection/ })).toBeNull();
+    fireEvent.click(other.getByRole("button", { name: "Close" }));
+
+    const sheet = rightClick(answer);
+    sheet.getByRole("button", { name: "Copy message" });
+    fireEvent.click(sheet.getByRole("button", { name: /^Copy selection/ }));
+    await settle();
+    expect(writeText.mock.calls).toEqual([["Done"]]);
+    window.getSelection()?.removeAllRanges();
+  });
+
+  it("does not scroll to a new answer while words of the chat are selected", async () => {
+    localStorage.setItem(storageKey("mobile.view.claude-code"), "focus");
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let stored: unknown = STORED;
+    vi.stubGlobal("fetch", sidecarFetch(() => stored));
+    render(<Terminal tab={TAB} back={() => {}} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    const scrollTo = vi.mocked(HTMLElement.prototype.scrollTo);
+    const answers = () => screen.getByTestId("session-transcript").querySelectorAll(".readable-turn.agent.answer");
+    const grow = async (count: number) => {
+      stored = { ...STORED, version: `${count}:1`, entries: [...STORED.entries, ...Array.from({ length: count }, (_, i) => ({ kind: "answer", text: `More ${i}` }))] };
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      expect(answers()).toHaveLength(2 + count);
+    };
+    const words = answers()[0].querySelector("p")?.firstChild as Text;
+    window.getSelection()?.setBaseAndExtent(words, 0, words, 7);
+    scrollTo.mockClear();
+    await grow(1);
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(window.getSelection()?.toString()).toBe("Looking");
+    window.getSelection()?.removeAllRanges();
+    await grow(2);
+    expect(scrollTo).toHaveBeenCalled();
   });
 
   it("pins the prompt the scroll position is reading the answer to, and a tap returns to it", async () => {
@@ -844,6 +923,29 @@ describe(`${BRAND.display} Mobile Focus reads the stored session`, () => {
     expect(screen.getByText(/Codex is still working/)).toBeTruthy();
     // The conversation goes on, and so does the chat.
     expect(screen.getByText("add a clear button")).toBeTruthy();
+  });
+
+  it("starts over after a clear on a Codex opened mid-turn and stopped since", async () => {
+    // The row stays the one the tab was opened with: still "working".
+    const codex = { ...TAB, id: "tab-codex", label: "Codex", agent_label: "Codex", agent_status: "working" } as typeof TAB;
+    localStorage.setItem(storageKey("mobile.view.codex"), "focus");
+    vi.stubGlobal("fetch", sidecarFetch(() => STORED));
+    render(<Terminal tab={codex} back={() => {}} />);
+    await settle();
+    vi.useFakeTimers();
+    const paint = async (text: string) => {
+      const bytes = new TextEncoder().encode(text);
+      const payload = new ArrayBuffer(bytes.byteLength);
+      new Uint8Array(payload).set(bytes);
+      act(() => { FakeWebSocket.instances[0].onmessage?.({ data: payload } as MessageEvent); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    };
+    await paint("■ Conversation interrupted\r\n\r\n› Ask Codex to do anything\r\n\r\n  gpt-5.2-codex medium · ~/work");
+    fireEvent.click(screen.getByRole("button", { name: "Start a new conversation" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+    expect(screen.queryByText(/the new conversation starts when this turn ends/)).toBeNull();
+    expect(screen.queryByText("add a clear button")).toBeNull();
+    expect(screen.getByRole("button", { name: "Bring back the conversation you just cleared" })).toBeTruthy();
   });
 
   it("offers Undo after a Claude clear: the desktop resumes the cleared chat and the Reader shows it again", async () => {

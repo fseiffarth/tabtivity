@@ -390,6 +390,12 @@
   font-size: var(--text-sm);
   color: var(--warning);
 }
+/* "Not signed in" and its Sign in button, in the warning colour of the row. */
+.agent-cron-signed-out {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 
 /* Installed-CLI version chip and the drift notice under it. Same 11px
    secondary scale as the other per-agent rows, and the warning colour is

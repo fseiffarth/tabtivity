@@ -12,6 +12,8 @@
     `9f537d75a`
   - [x] C. Shared `CliHandoffDialog`: limit notice + tab-menu entry, CLI picker,
     preview, short bootstrap prompt. `275d12367`
+  - [x] E. From one Chat message (the → beside its time; pill `agent.cliHandoffFrom`).
+    Later: the phone's Chat.
   - [ ] 🖐️ Manual: Claude → Codex, Codex → Claude, restart resumes the successor.
     - [ ] ✅ Works on Linux (X11)
     - [ ] ❌ Doesn't work on Linux (X11)
@@ -3215,8 +3217,8 @@ unchanged; the new agents are additive.
   changed: run `npm run backend:stale` and use a rebuilt binary; the phone
   also needs `npm run mobile:bundle`.
   - [x] 🤖 Automated test
-  - [ ] 🖐️ Manual test — desktop chat, cloud Claude and Codex. Settings → System → Experimental: Tabby on. A chat-bubble button appears
-    after the to-do button. Click it, New chat → Claude (signed in), Start. Ask
+  - [ ] 🖐️ Manual test — desktop chat, cloud Claude and Codex. Settings → System → Experimental: Tabby on. The Cockpit window has a
+    Tabby tab before Mail (Ctrl+Shift+Y opens it). Pick Claude (signed in). Ask
     "what files are in my home folder?": it says it cannot see them. Type
     `! ls ~` in the terminal: only the Tabby home's own files, no project or
     user file. Ask for today's news on a topic: it searches and cites pages
@@ -3314,7 +3316,7 @@ unchanged; the new agents are additive.
     - [ ] ❌ Doesn't work on Windows
     - [ ] ✅ Works on macOS
     - [ ] ❌ Doesn't work on macOS
-  - [ ] 🖐️ Manual test — flag off. Settings → System → Experimental: Tabby off. The header button goes, the
+  - [ ] 🖐️ Manual test — flag off. Settings → System → Experimental: Tabby off. The Cockpit window's Tabby tab goes, the
     Tabby page leaves Settings → Agents, the phone Home row goes, an open
     chat's web tools answer `off`. Switch it back on: the chats are still in
     the list. Independent of the switch: a new project named "assistant" is

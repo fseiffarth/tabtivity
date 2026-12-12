@@ -28,7 +28,7 @@ use crate::services::agent_sqlite::{Limits, open_read};
 use serde_json::Value;
 
 use crate::services::agent_chats::FolderChat;
-use crate::services::agent_transcript::{AgentTranscript, prompt_cut_off, transcript_entry};
+use crate::services::agent_transcript::{AgentTranscript, TranscriptUsage, prompt_cut_off, transcript_entry};
 use crate::services::home_io::{HomeDir, HomeFile};
 use crate::terminal::PtyOptions;
 
@@ -336,15 +336,39 @@ fn agy_by_folder(store: &AgyStore, ids: &[String], directory: &str, since: Optio
 /// for a tab that began fresh, else the folder's (the Resume menu's pick while
 /// the tab began none since, or the newest begun since `since`).
 pub fn antigravity_tab(home: &Path, directory: &str, project_id: Option<&str>, uid: &str, since: Option<i64>, version: Option<&str>, limit: usize) -> AgentTranscript {
-    antigravity_tab_by(home, directory, since, version, limit, |store, ids| tab_choice_for(store, ids, project_id, uid))
+    antigravity_tab_by(home, directory, since, version, limit, |store, ids| tab_choice_for(store, ids, project_id, uid), |id| {
+        crate::services::antigravity_line::recorded_line(project_id, uid, id)
+    })
 }
 
-/// [`antigravity_tab`] with the tab's [`TabChoice`] made by `choose`.
-fn antigravity_tab_by(home: &Path, directory: &str, since: Option<i64>, version: Option<&str>, limit: usize, choose: impl FnOnce(&AgyStore, &[String]) -> TabChoice) -> AgentTranscript {
+/// [`antigravity_tab`] with the tab's [`TabChoice`] made by `choose` and the
+/// status-line record (`antigravity_line`) of the conversation `id` read by
+/// `line`: its figures ride on the tab's own conversation's read, and its text
+/// is part of the version, so a figure that moved alone is a change.
+fn antigravity_tab_by(
+    home: &Path,
+    directory: &str,
+    since: Option<i64>,
+    version: Option<&str>,
+    limit: usize,
+    choose: impl FnOnce(&AgyStore, &[String]) -> TabChoice,
+    line: impl FnOnce(&str) -> Option<(crate::services::antigravity_line::Line, String)>,
+) -> AgentTranscript {
     let read = agy_store(home).and_then(|store| {
         let ids = agy_folder(&store, directory)?;
         match choose(&store, &ids) {
-            TabChoice::Own(id) => agy_read(&store, &id, "own", version, limit),
+            TabChoice::Own(id) => {
+                let line = line(&id);
+                let went_by = line.as_ref().map_or_else(|| "own".to_string(), |(_, text)| format!("own:{}", key(text)));
+                let mut read = agy_read(&store, &id, &went_by, version, limit)?;
+                if !read.unchanged {
+                    if let Some((line, _)) = line {
+                        read.usage = line.context_left.map(|left| TranscriptUsage { context_left: Some(left), ..Default::default() });
+                        read.effort = line.effort;
+                    }
+                }
+                Some(read)
+            }
             TabChoice::Fresh => Some(empty(format!("agy:new:{}:fresh:{limit}", key(directory)), version)),
             TabChoice::Picked(id, at) => agy_by_folder(&store, &ids, directory, since, Some((&id, at)), version, limit),
             TabChoice::Unknown => agy_by_folder(&store, &ids, directory, since, None, version, limit),
@@ -564,6 +588,11 @@ fn choice_conversation(store: &AgyStore, ids: &[String], choice: TabChoice) -> O
 /// registered, leaves the launch note. Remote, local-model and assistant tabs
 /// are left as they are.
 pub fn resolve(opts: PtyOptions) -> PtyOptions {
+    // `agy login …` (a sign-in tab) signs in and ends: no conversation to pin,
+    // no hook to register and no launch note for a tab that never has a chat.
+    if is_login_launch(&opts.args) {
+        return opts;
+    }
     let remote = !opts.local_only
         && opts.project_id.as_deref().is_some_and(|id| crate::services::remote::remote_target_for(id).is_some());
     if remote || opts.local_model || opts.assistant.is_some() {
@@ -579,6 +608,11 @@ pub fn resolve(opts: PtyOptions) -> PtyOptions {
         let ids = agy_folder(store, &directory)?;
         continue_onto(store, &ids, tab_choice_in(store, &ids, notes, project_id.as_deref(), uid))
     })
+}
+
+/// `agy login …`: the sign-in subcommand (`src/lib/agents/signInLaunch.ts`).
+fn is_login_launch(args: &[String]) -> bool {
+    args.first().is_some_and(|arg| arg == "login")
 }
 
 /// What a `--continue` becomes for a [`TabChoice`]: `--conversation <id>`
@@ -976,6 +1010,17 @@ mod tests {
         o
     }
 
+    #[test]
+    fn a_sign_in_launch_is_left_alone() {
+        let opts = agy_opts(&["login", "--no-browser"], Some(UID_A));
+        let resolved = resolve(opts.clone());
+        assert_eq!(resolved.args, opts.args);
+        assert!(!resolved.env.contains_key(crate::services::agent_session::TAB_AGENT_ENV), "no session env for a sign-in");
+        // Anything else that merely mentions it is still a session.
+        assert!(!is_login_launch(&["--continue".to_string(), "login".to_string()]));
+        assert!(is_login_launch(&["login".to_string()]));
+    }
+
     /// A folder with OLD (begun at +0 s) and NEW (+10 s), and a subagent of OLD.
     fn two_conversations(home: &Path) -> (AgyStore, Vec<String>) {
         const OLD: &str = "01234567-1234-1234-1234-0123456789ab";
@@ -1089,18 +1134,51 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         two_conversations(home.path());
         let directory = home.path().to_str().unwrap();
-        let read = |choice: TabChoice, since: Option<i64>| antigravity_tab_by(home.path(), directory, since, None, 60, |_, _| choice);
+        let read = |choice: TabChoice, since: Option<i64>| antigravity_tab_by(home.path(), directory, since, None, 60, |_, _| choice, |_| None);
         // The tab's own conversation, though the folder has a newer one begun
         // since its launch.
         let own = read(TabChoice::Own(OLD.into()), Some(1_791_979_205_000));
         assert_eq!(texts(&own), [("prompt", "old question")]);
-        assert!(antigravity_tab_by(home.path(), directory, None, own.version.as_deref(), 60, |_, _| TabChoice::Own(OLD.into())).unchanged);
+        assert!(antigravity_tab_by(home.path(), directory, None, own.version.as_deref(), 60, |_, _| TabChoice::Own(OLD.into()), |_| None).unchanged);
         // A fresh tab has none yet, not a sibling's.
         let fresh = read(TabChoice::Fresh, None);
         assert!(fresh.available && fresh.entries.is_empty());
         // No telling: the folder's newest, as before.
         assert_eq!(texts(&read(TabChoice::Unknown, None)), [("prompt", "new question")]);
         assert_eq!(texts(&read(TabChoice::Picked(OLD.into(), 1_791_979_212_000), None)), [("prompt", "old question")]);
+    }
+
+    #[test]
+    fn the_status_lines_figures_ride_on_the_tabs_own_conversation_and_move_its_version() {
+        use crate::services::antigravity_line::Line;
+        const OLD: &str = "01234567-1234-1234-1234-0123456789ab";
+        let home = tempfile::tempdir().unwrap();
+        two_conversations(home.path());
+        let directory = home.path().to_str().unwrap();
+        let read = |version: Option<&str>, record: Option<(u8, &'static str)>| {
+            antigravity_tab_by(home.path(), directory, None, version, 60, |_, _| TabChoice::Own(OLD.into()), move |_| {
+                record.map(|(left, text)| (Line { context_left: Some(left), effort: Some("high".into()), title: None }, text.to_string()))
+            })
+        };
+        // No record: no figure, as before.
+        let bare = read(None, None);
+        assert!(bare.usage.is_none() && bare.effort.is_none());
+        // A record: the context left in the usage, the effort beside the model.
+        let with = read(None, Some((62, "a")));
+        assert_eq!(with.usage, Some(TranscriptUsage { context_left: Some(62), ..Default::default() }));
+        assert_eq!(with.effort.as_deref(), Some("high"));
+        assert_eq!(texts(&with), [("prompt", "old question")]);
+        // The same record is unchanged; a figure that moved alone is a change of version.
+        assert!(read(with.version.as_deref(), Some((62, "a"))).unchanged);
+        let moved = read(with.version.as_deref(), Some((40, "b")));
+        assert!(!moved.unchanged && moved.usage.as_ref().and_then(|usage| usage.context_left) == Some(40));
+        // A record with no figure leaves the usage empty rather than drawing one.
+        let none = antigravity_tab_by(home.path(), directory, None, None, 60, |_, _| TabChoice::Own(OLD.into()),
+            |_| Some((Line { context_left: None, effort: None, title: Some("T".into()) }, "t".into())));
+        assert!(none.usage.is_none() && none.effort.is_none());
+        // Another choice than the tab's own never takes the record.
+        let folder = antigravity_tab_by(home.path(), directory, None, None, 60, |_, _| TabChoice::Unknown, |_| unreachable!());
+        assert!(folder.usage.is_none());
     }
 
     #[test]

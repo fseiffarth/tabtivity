@@ -42,7 +42,7 @@ import { resolveLocalMirror, resolveProjectDirectory } from "../types";
  * desk, not a preference worth syncing.
  */
 /** What the shared window shows: the root console itself, or one of the other
- *  ten views (`lib/cockpit/views`). */
+ *  views (`lib/cockpit/views`). */
 export type RootOverlayView = WindowView;
 
 interface RootOverlayState {

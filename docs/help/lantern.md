@@ -88,6 +88,6 @@ meetings and due to-dos, then **Go there** or **Back to now**.
 Tap a lamp (on Home, a Quay card or a chat's header) to bloom it: **Answer**,
 **Open**, **Stop**, **Continue**, each only where the phone offers it. On Home
 the bloom also names the tab, rings the lamp with the files the tab changed and
-the ones it sent with `tabtivity-send`, and shows the chat's latest turns with
-a field to message the tab: the words go in as a held prompt at the agent's
-next idle point. Calm motion lists the same rows in a sheet instead.
+the ones it sent with `tabtivity-send`, and shows the chat's latest turns (scroll
+up and earlier ones load as you go) with a field to message the tab: the words
+go in as a held prompt at the agent's next idle point. Calm motion lists the same rows in a sheet instead.

@@ -145,3 +145,48 @@ describe("adopting the transcript's timed prompts", () => {
     expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "agent_tab_last_prompt")).toBe(false);
   });
 });
+
+describe("adopting a local-model tab's prompts off its Chat transcript", () => {
+  const openCode: TabEntry = { key: "local-1", label: "OpenCode", cmd: "opencode", cwd: "/p", kind: "local_agent", localDriver: "opencode", scheduleTargetId: "target-9" };
+  const localClaude: TabEntry = { key: "local-1", label: "Claude", cmd: "ollama", cwd: "/p", kind: "local_agent", localDriver: "claude", sessionId: "session-local", scheduleTargetId: "target-8" };
+  const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+  /** One finished turn of `local`, and what it put on the history. */
+  const finishTurn = async (local: TabEntry, history: SentAgentPrompt[], entries: unknown[]) => {
+    const recorded: { entry: { message: string; sent: Record<string, unknown> } }[] = [];
+    vi.mocked(invoke).mockReset();
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "agent_tab_transcript") return { available: true, truncated: false, entries };
+      if (command === "agent_prompt_history_list") return history;
+      if (command === "agent_prompt_record") { recorded.push(args as (typeof recorded)[number]); return history; }
+      return null;
+    });
+    useTabsStore.setState((state) => ({ ...state, tabsByScope: { p: [local] } }));
+    useAgentPromptsStore.setState({ byProject: {}, historyByProject: {}, linksByProject: {}, loading: {} });
+    useActivityStore.setState({ busyByTab: {}, lastDoneByTab: {} });
+    useActivityStore.setState({ lastDoneByTab: { "p:local-1": Date.now() } });
+    await vi.waitFor(() => expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "agent_tab_transcript")).toBe(true));
+    for (let i = 0; i < 6; i += 1) await flush();
+    return recorded;
+  };
+
+  it("records an OpenCode tab's desktop prompt, and leaves the phone's as the phone's", async () => {
+    const fromPhone = row("from the phone", at(9), { tab_label: "OpenCode", session_id: undefined, tab_id: "target-9", phone_device: "phone-a" });
+    const recorded = await finishTurn(openCode, [fromPhone], [
+      { kind: "prompt", text: "from the phone", at: at(9) },
+      { kind: "answer", text: "done", at: at(8) },
+      { kind: "prompt", text: "from the desktop", at: at(5) },
+      { kind: "prompt", text: "no time, no place" },
+    ]);
+    expect(recorded.map((call) => call.entry.message)).toEqual(["from the desktop"]);
+    expect(recorded[0].entry.sent).toMatchObject({ tab_id: "target-9", agent: "opencode" });
+    expect(recorded[0].entry.sent).not.toHaveProperty("phone_device");
+    expect(vi.mocked(invoke).mock.calls.find(([command]) => command === "agent_tab_transcript")?.[1]).toMatchObject({ agent: "opencode", localModel: true });
+  });
+
+  it("reads a local Claude Code as Claude, though its command is the launcher's", async () => {
+    const recorded = await finishTurn(localClaude, [], [{ kind: "prompt", text: "a long one", at: at(3), cut: true }]);
+    expect(recorded.map((call) => call.entry.message)).toEqual(["a long one…"]);
+    expect(vi.mocked(invoke).mock.calls.find(([command]) => command === "agent_tab_transcript")?.[1]).toMatchObject({ agent: "claude", sessionId: "session-local" });
+  });
+});

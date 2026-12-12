@@ -8,6 +8,7 @@ import { HelpAgentButton } from "./HelpAgentButton";
 import { SettingsMenu } from "./SettingsMenu";
 import { LocalModelMenu } from "../layout/LocalModelMenu";
 import { AgentsButton } from "./AgentsButton";
+import { AssistantButton } from "./AssistantButton";
 import { AlertsToggle } from "./AlertsToggle";
 import { MobileIndicator } from "./MobileIndicator";
 import { VpnIndicator } from "./VpnIndicator";
@@ -47,6 +48,7 @@ export const APP_ICONS: Partial<Record<HeaderItemId, ReactNode>> = {
   mail: <MailIndicator />,
   calendar: <CalendarIndicator />,
   todo: <TodoIndicator />,
+  assistant: <AssistantButton />,
   cockpit: <CockpitIndicator />,
   inbox: <InboxIndicator />,
   agents: <AgentsButton />,

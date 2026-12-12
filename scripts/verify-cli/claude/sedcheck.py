@@ -22,6 +22,9 @@ import common  # noqa: E402
 
 SRC = os.path.join(common.ROOT, "src-tauri", "src", "services", "agent", "agent_session.rs")
 LINE = re.compile(r"""(\w+)=\$\(printf '%s' \\"\$input\\" \| sed -n '(.*?)'\)""")
+# The model and the context window's size are read from the payload's header
+# (everything before `hook_event_name`), one expression for the adjacent pair.
+WINDOW = re.compile(r"""win=\$\(printf '%s' \\"\$head\\" \| sed -n '(.*?)'\)""")
 
 
 def unrust(s):
@@ -64,7 +67,26 @@ def sed(e, text):
         os.unlink(t.name)
 
 
+def header(text):
+    return text.split('"hook_event_name"', 1)[0]
+
+
+def window_expr():
+    m = WINDOW.search(open(SRC, encoding="utf-8").read())
+    if not m:
+        sys.exit("the hook's model/context-window expression is gone from agent_session.rs")
+    return unrust(m.group(1))
+
+
+def window_want(d):
+    window = d.get("context_window")
+    if "model" not in d or not isinstance(window, dict) or "context_window_size" not in window:
+        return ""
+    return f"{window['context_window_size']} {d['model']}"
+
+
 checks = exprs()
+window = window_expr()
 print(f"{len(checks)} extractions read from {os.path.relpath(SRC, common.ROOT)}")
 bad_total = 0
 for label in sys.argv[1:]:
@@ -80,6 +102,10 @@ for label in sys.argv[1:]:
             if got != want:
                 bad += 1
                 print(f"MISMATCH {label} {os.path.basename(f)} {var} ({key}): sed=[{got[:80]}] json=[{want[:80]}]")
+        got, want = sed(window, header(text)), window_want(d)
+        if got != want:
+            bad += 1
+            print(f"MISMATCH {label} {os.path.basename(f)} win (model + context_window): sed=[{got[:80]}] json=[{want[:80]}]")
     print(f"{label}: payloads={len(files)} mismatches={bad}")
     bad_total += bad
 sys.exit(1 if bad_total else 0)

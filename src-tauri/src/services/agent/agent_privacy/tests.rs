@@ -2021,3 +2021,18 @@ fn a_host_model_tab_is_refused_in_a_locked_project_whatever_its_line_says() {
     open.cwd = s(&tmp.path().join("open"));
     assert!(gate_with(open, &projects, &probe, tmp.path()).is_ok());
 }
+
+#[test]
+fn a_local_vibe_launch_takes_the_tabs_pin_as_it_takes_a_resume() {
+    let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let id = "0b9c6a52-5d55-4c3e-9f57-3f2b1a0c9d11";
+    assert!(vibe_args_ok(&args(&[])));
+    assert!(vibe_args_ok(&args(&["--continue"])));
+    assert!(vibe_args_ok(&args(&["--resume", id])));
+    assert!(vibe_args_ok(&args(&["--session-id", id])));
+    // Only a key-shaped id: nothing a renderer could smuggle a path or flag through.
+    assert!(!vibe_args_ok(&args(&["--session-id", "../x"])));
+    assert!(!vibe_args_ok(&args(&["--session-id", "--remote"])));
+    assert!(!vibe_args_ok(&args(&["--session-id"])));
+    assert!(!vibe_args_ok(&args(&["--session-id", id, "--remote"])));
+}

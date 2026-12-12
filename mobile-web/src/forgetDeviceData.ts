@@ -27,6 +27,8 @@ import { forgetCovers } from "./thumbs";
 import { forgetOffline } from "./offline/store";
 import { forgetLinkedDesktops } from "./shell/linkedDesktops";
 import { forgetProjectSorting } from "./projectGroups";
+import { forgetRecentProjects } from "./wheel/recentProjects";
+import { forgetWheelData } from "./wheel/wheelCache";
 
 export async function forgetDeviceData(): Promise<void> {
   forgetLastPlace();
@@ -37,5 +39,7 @@ export async function forgetDeviceData(): Promise<void> {
   forgetLinkedDesktops();
   forgetProjectSorting();
   forgetNewTabPlaces();
+  forgetRecentProjects();
+  forgetWheelData();
   await Promise.allSettled([forgetCovers(), forgetLayers(), forgetOffline()]);
 }

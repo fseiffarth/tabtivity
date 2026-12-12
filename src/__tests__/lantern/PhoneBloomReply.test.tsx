@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../mobile-web/src/components/lantern/bloomFeed", async (original) => ({
   ...(await original<typeof import("../../../mobile-web/src/components/lantern/bloomFeed")>()),
-  useBloomChat: () => [],
+  useBloomChat: () => ({ turns: [], earlier: false, loading: false, loadEarlier: () => {} }),
   useBloomOrbit: () => [],
 }));
 

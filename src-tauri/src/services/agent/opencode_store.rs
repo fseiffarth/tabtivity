@@ -245,6 +245,7 @@ pub fn session_transcript_with(
         cut_prompt,
         running_agents,
         usage: None,
+        context_used: None,
         model: None,
         effort: None,
         tokens: None,
@@ -413,6 +414,12 @@ pub fn folder_chats(
     Some((chats, (read < rows.len()).then_some(offset + read)))
 }
 
+/// A `user` row's words as they were sent: without the `[Image N]` chip
+/// OpenCode writes for each inbox picture the composer pasted beside them.
+fn prompt_text(message: &Value) -> String {
+    crate::services::agent_session::drop_inbox_picture_chips(message["text"].as_str().unwrap_or_default())
+}
+
 /// The session's first prompt with its moment (epoch ms), and its last one
 /// when that is another message.
 fn session_prompts(conn: &Connection, session: &str) -> (Option<(String, i64)>, Option<String>) {
@@ -435,7 +442,7 @@ fn session_prompts(conn: &Connection, session: &str) -> (Option<(String, i64)>, 
             )
             .ok()?;
         let message: Value = serde_json::from_str(&data).ok()?;
-        let text = message.get("text").and_then(Value::as_str)?.to_string();
+        let text = prompt_text(&message);
         (!text.trim().is_empty()).then_some((text, at))
     };
     let first = prompt(false);
@@ -688,7 +695,7 @@ fn v2_messages(conn: &Connection, session: &str, tail: i64) -> Option<(Vec<(i64,
 fn v2_message_entries(message: &Value, created: i64, directory: &str, thinking: bool) -> Vec<TranscriptEntry> {
     let finished = message.pointer("/time/completed").is_some_and(|t| !t.is_null());
     match message["type"].as_str() {
-        Some("user") => transcript_entry("prompt", message["text"].as_str().unwrap_or_default(), Some(epoch_ms_to_iso(created)))
+        Some("user") => transcript_entry("prompt", &prompt_text(message), Some(epoch_ms_to_iso(created)))
             .into_iter().collect(),
         // The message still streaming: only its tool calls, which are the
         // turn's progress; its text waits until it is finished.

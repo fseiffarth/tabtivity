@@ -604,6 +604,7 @@ mod tests {
             id: id.to_string(),
             signed_in,
             account: None,
+            login_changed_at: None,
             importable: false,
             blocked: None,
             shared: true,

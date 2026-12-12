@@ -10,6 +10,7 @@ import {
   sidePanelViewAvailable,
   type SidePanelViewGates,
 } from "../../components/files/sidePanelViews";
+import { storedSidePanelView } from "../../lib/projects/sidePanelView";
 
 const REMOTE: SidePanelViewGates = {
   inBox: false,
@@ -19,7 +20,6 @@ const REMOTE: SidePanelViewGates = {
   slurm: false,
   remarks: false,
   todo: false,
-  assistant: false,
 };
 
 describe("side panel views", () => {
@@ -41,5 +41,11 @@ describe("side panel views", () => {
     const local = { ...REMOTE, remote: false };
     expect(sidePanelViewAvailable("orange", local)).toBe(false);
     expect(sidePanelViewAvailable("sessions", local)).toBe(false);
+  });
+
+  it("a panel last left on Tabby, now a cockpit view, opens on Files", () => {
+    expect(storedSidePanelView("assistant")).toBe("files");
+    expect(storedSidePanelView(undefined)).toBe("files");
+    expect(storedSidePanelView("git")).toBe("git");
   });
 });

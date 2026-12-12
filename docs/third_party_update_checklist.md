@@ -969,7 +969,9 @@ Claude's `/fast` — different thing.
   `agentPrompt.test.ts` "lights a multi-select question…". Unchanged: `hooks.sh`
   18 payloads, `sedcheck.py` 0 mismatches, `meta.py` the same record types;
   the only payload change is `model` and `context_window` on tool, permission,
-  Stop, StopFailure, SubagentStop and Interrupt events (read by nothing yet);
+  Stop, StopFailure, SubagentStop and Interrupt events (read since F1,
+  `docs/cli_new_features_plan.md`: the hook keeps `<size> <model>` in
+  `<uid>.window` for the context meter and the hook-model fallback);
   `turn_hooks.py` the same events in the same order in all 23 cases (an
   AskUserQuestion left open past 6 s also fires `Notification permission_prompt`,
   as the notice always did); `otel.py` the same span names; `claude doctor` the
@@ -1158,6 +1160,17 @@ tab and resume/fork remain tagged for live verification.
   (off by default), `/plugins` (Cloud), a restore of a saved chat in a
   "compatible terminal" (0.176.0; the raw pty start prints `OSC 7501
   state=blocked|clear|idle` as 0.175.0, no new sequence), Vim counts.
+  **Signed-out warm-up** (2026-12-12, scratch `HOME`, no login, no model turn;
+  `codex exec --skip-git-repo-check Test </dev/null`): 0.177.1 prints
+  ``Error: Not logged in. Run `codex login` or set CODEX_API_KEY.`` on stderr and
+  exits 1 after about 0.3 s (1.4 s with the scratch-home noise first); 0.175.0
+  retried the Responses socket for 15 s and ended exit 1 on a 401 with no such
+  line. Read by `services::warmup_watch` (a failed exit within 3 s whose stderr
+  holds an `Error…not logged in` line): the scheduled warm-up answers
+  `signed_out` and the agent's row says Not signed in; 0.175.0's late 401 is
+  not matched and stays "started". Unverified: a signed-in Codex that exits
+  within 3 s for another reason (never matched), and the same line through the
+  probe fence's bubblewrap (the fence passes stderr through, not run live).
 - **0.175.0 (2026-12-09), outside Tabtivity, beside 0.174.0** — the same
   release asset; release notes read (no 0.174.x between). `--help` of the top
   level, `exec`, `resume`, `fork`, `mcp`, `login`, `queue`, `app-server` and
@@ -1797,6 +1810,31 @@ Outside one (Windows, a Host session) a read-only flag does not stop agy, so
 every agy spawn gets `AGY_CLI_DISABLE_AUTO_UPDATE=1` (named in the binary,
 not documented; re-check the name on each release:
 `grep -a AGY_CLI_DISABLE_AUTO_UPDATE <agy>`).
+
+Antigravity's status-line command (`services::antigravity_line`, since 2026-12-12,
+1.5.29+, probed offline on the stub, never live): on each new release run
+`scripts/verify-cli/antigravity/statusline.py approval` (and `rate`, `compat`,
+`command`) and re-check:
+
+- `settings.json` `"statusLine": {"type":"command","command":…,
+  "stack_with_default":true}` still runs the command through a shell with the
+  JSON on stdin, and a command that prints nothing leaves every row as it was
+  (without `stack_with_default` it blanks the footer; a `command` that is no
+  string makes agy exit at start);
+- the payload still carries `conversation_id`, `conversation_title` (after the
+  first answer), `model.effort`, `context_window.context_window_size` and
+  `remaining_percentage` (0 and 0 before a model is chosen), `agent_state`
+  (`authenticating`, `initializing`, `idle`, `working`, `tool_use`) and, only
+  while a tool waits on its approval, `tool_confirmation_pending: true` (also
+  for a subagent's approval: from the changelog, not probed);
+- the order around an approval: hook `PreToolUse`, then the first flagged
+  payload; answered, a payload without the flag and `working` first; refused
+  or cancelled with Esc, a payload without the flag and `idle`, and no hook
+  event. If the flag ever shows when no wait is on screen, or lags behind an
+  answer by more than a redraw, the `decision` mark would flicker: drop the
+  approval part of `line.sh` and keep the figures;
+- the run rate stays event-driven (a few runs per state change, none while a
+  turn spins or on a keystroke).
 
 Antigravity's per-tab resume depends on its user hooks
 (`services::antigravity_session`, since 2026-11-16, probed on 1.5.2–1.5.11). On
@@ -3384,6 +3422,12 @@ needs a provider); MCP Apps `ui://` resources are hidden from the model's
 resource list. Not exercised: the quota and content-filter errors, a real
 provider.
 [OpenCode release notes](https://github.com/anomalyco/opencode/releases/tag/v2.5.1)
+Pictures, 2026-12-12 (`picture.py`, new): a pasted or typed `@<picture>`
+reaches the model as those words only; a pasted path, relative too, is
+attached as `[Image N]`, and the composer now sends one per inbox picture. A
+model entry without `modalities` is sent pictures all the same; with text
+alone it gets an error line in their place. Rerun `picture.py` (`none:app`,
+`textonly:app`, each also `-mini`) on every new version.
 
 Since 2026-10-22 (the user's call) install, Update and the remote bootstrap
 run `opencode.ai/v2/install` (Windows: `npm uninstall -g opencode-ai && npm
@@ -3985,6 +4029,33 @@ link now asks for one more scope (`…/auth/aicode`), which the phone's reader
 carries through (`signIn.url`, one more wrapped row at 42 columns). `signin.py`
 had pressed the menu's entries blind through `first_run` and so showed the link
 page, not the menu, on both versions: it now waits for the menu.
+`login` is now used (2026-12-12; 1.5.27 answers `unexpected argument "login"`,
+exit 2, 1.5.28 could not be fetched): a sign-in tab runs `agy login
+--no-browser` on a host `agy` 1.5.28 or later (`agent_versions::antigravity_has_login`),
+and `agy login --status` (exit 1 and `Error: not signed in; run 'agy login' to
+sign in` signed out; a login it could not verify exits 1 too, see below)
+refines the signed-in answer (`services::antigravity_login`). Probed with the new
+`scripts/verify-cli/antigravity/login.py` on 1.5.29 at 80 and 42 columns: an
+intro line (`Open this URL in a browser to sign in with Google:`), a blank row,
+the link on one line (the same `accounts.google.com/o/oauth2/auth` link with the
+`aicode` scope and the `antigravity.google/oauth-callback` redirect, which a pane
+wraps hard), a blank row, `Paste the authorization code (or full callback URL)
+and press Enter:`; an empty line is read past and the end of input ends it with
+`Error: login cancelled: no authorization code was entered`, exit 1. The phone decides
+a finished login by the CLIs overview, or by the line below.
+Stubbed (2026-12-12, 1.5.29: a made-up `antigravity-oauth-token`
+`{"token":{…},"auth_method":"consumer"}`, `HTTPS_PROXY` to a local CONNECT stub
+answering as `oauth2.googleapis.com` and `daily-cloudcode-pa.googleapis.com`,
+its certificate in `SSL_CERT_FILE`): `login --status` always refreshes the token.
+It exits 0 with `Signed in (Google OAuth).`; `agy login --no-browser` given a code
+the stub accepts ends with `Signed in as <account>.`, exit 0, which
+`saysSignedIn` already matches; a 400 `invalid_grant` is exit 1 and
+`Error: not signed in (saved credentials are expired or revoked); …`; offline or
+on a 500 it is **exit 1 as well**, `Error: could not verify saved credentials:
+…`, so only "not signed in" counts as signed out (`antigravity_login::from_run`).
+`agy usage --json` words all three as `Please sign in to view account usage`
+once the access token is past its expiry, so its `signed_out` is checked against
+`login --status` (`usage_failure`). Re-check all three when the words move.
 New: the opt-in `usageIndicators` setting (`["context","quota","reset"]` in
 `settings.json`, off by default) draws `ctx 19k/1M` into the rule under the
 input box (`ctx 19.1k/1M` in the next run). The footer, idle, working, queued
@@ -3997,9 +4068,17 @@ kept the empty box and the rule above the sheet. Fixed (`USAGE_DIVIDER` in
 line and need account quota data, so they could not be drawn offline: unverified.
 Changelog items near what Tabtivity reads, not exercised: the auto-generated
 conversation title applies at once (`conversation_title` in a custom
-`statusLine` and OSC 7501; Tabtivity sets neither), `agy usage` and the
-`statusLine` JSON omit `remaining_amount` when a bucket has no count (Tabtivity
-reads neither), `NON_RETRYABLE_QUOTA_EXCEEDED` answers fail at once instead of
+`statusLine`, now read: `services::antigravity_line`, and OSC 7501, which
+Tabtivity does not set), `agy usage` and the
+`statusLine` JSON omit `remaining_amount` when a bucket has no count (`agy usage
+--json` is now read: `agent_usage::antigravity_panel` for 1.5.29 and later, by
+field name; the signed-in envelope, seen from the same stub, is
+`command.data.groups[].buckets[]` with `name`, `remaining_fraction`,
+`reset_time`, a real account's names and figures unverified; signed out it is
+exit 1 and `Error: Please sign in to view account usage.`, re-checked on 1.5.29
+with `scripts/verify-cli/antigravity/quota.py`, which also lists the bucket-shaped
+objects of a signed-in answer; the `statusLine` JSON is read by
+`services::antigravity_line`, which takes no quota), `NON_RETRYABLE_QUOTA_EXCEEDED` answers fail at once instead of
 being retried (a Google-API code the stub's Gemini path never sends), queued
 prompts no longer stick after a cancel with subagents running, `/resume`,
 `/rewind`, `--continue` show a `Loading conversation` line, a resumed
@@ -4159,7 +4238,13 @@ in the changelog only, PyPI went 3.2.1 to 3.2.3 for the probes).**
 `resume.py` 11/11 on both, plus a new `--session-id <uuid>` case on 3.2.3 (the
 hook records that ID, `unified/<id>/CURRENT` exists, `--resume <id>` comes back
 in it, a second launch with the same ID is refused: "session/start failed:
-[conflict] Session already exists"). `turn_hooks.py` and `apierr`: the same hook
+[conflict] Session already exists"). **Read by the app (2026-12-12):** a local
+Vibe tab is launched on `--session-id <its key>` (`resolve_vibe_session_impl`,
+only for a host Vibe 3.2.3 or newer). `resume.py` also probes a tab closed before
+its first prompt: Vibe saves no session folder then (only `session_end`'s `idle`
+turn record), `--session-id <key>` is accepted again, `--resume <key>` fails with
+"Session not found", and any `unified/<key>` folder, even empty, refuses
+`--session-id`. `turn_hooks.py` and `apierr`: the same hook
 sequence with the same keys, step for step (`/clear`, now "instant", still ends
 the old session and starts the new one in the same order). Frame replay: 25 the
 same, 5 differ only in `live.screen` (the busy row loses "Esc/Ctrl+C to

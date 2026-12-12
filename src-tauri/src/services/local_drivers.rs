@@ -594,6 +594,19 @@ fn opencode_compaction(window: u64) -> Option<serde_json::Value> {
     })
 }
 
+/// A model entry's `modalities` in an OpenCode config, from what the runtime
+/// says about pictures; `None` when it could not say. The chat attaches a
+/// prompt's inbox pictures (`shared/agentComposer.ts`), and OpenCode 2.5.1
+/// sends one to a model it knows nothing about: Ollama answers a model without
+/// vision with HTTP 400, on that turn and, the picture being in the history,
+/// on every later one. Told the model reads text only, OpenCode puts a line
+/// saying so in the picture's place (`scripts/verify-cli/opencode/picture.py`,
+/// 2026-12-12). Pure.
+fn opencode_modalities(vision: Option<bool>) -> Option<serde_json::Value> {
+    let input: &[&str] = if vision? { &["text", "image"] } else { &["text"] };
+    Some(serde_json::json!({ "input": input, "output": ["text"] }))
+}
+
 /// The inline OpenCode config (`OPENCODE_CONFIG_CONTENT`) of a tab on `model`
 /// served by the saved runtime `runtime_id` at `base_url`: the
 /// `@ai-sdk/openai-compatible` provider [`opencode_ollama_config`] builds for
@@ -604,7 +617,8 @@ fn opencode_compaction(window: u64) -> Option<serde_json::Value> {
 /// model: it becomes `limit.context` (and an output cap of a quarter of it,
 /// at most 8192, the Phase 0 figure); without one OpenCode's own default
 /// stands — a guessed window is wrong with confidence. A small one also
-/// carries [`opencode_compaction`]. Its header wait is
+/// carries [`opencode_compaction`]. `vision` is what the runtime says about
+/// pictures ([`opencode_modalities`]). Its header wait is
 /// [`OPENCODE_LOCAL_HEADER_TIMEOUT_MS`]. `key_env` names the variable the
 /// key is read from (`{env:<name>}`: a runtime on a connected machine's relay
 /// token or a started runtime's key, which so never enters the config, a tmux
@@ -617,6 +631,7 @@ pub(crate) fn opencode_runtime_config(
     base_url: &str,
     model: &str,
     context: Option<u64>,
+    vision: Option<bool>,
     key_env: Option<&str>,
 ) -> Option<String> {
     let base_ok = crate::services::local_runtime::validate_base_url(base_url, true).is_ok_and(|b| b.url() == base_url);
@@ -627,6 +642,9 @@ pub(crate) fn opencode_runtime_config(
     let mut entry = serde_json::json!({ "name": model });
     if let Some(ctx) = context.filter(|c| *c > 0) {
         entry["limit"] = serde_json::json!({ "context": ctx, "output": (ctx / 4).clamp(1, 8192) });
+    }
+    if let Some(modalities) = opencode_modalities(vision) {
+        entry["modalities"] = modalities;
     }
     let mut models = serde_json::Map::new();
     models.insert(model.to_string(), entry);
@@ -1008,7 +1026,9 @@ pub(crate) fn loaded_models(ps_body: &str) -> Option<Vec<LoadedModel>> {
 /// over that discovery (checked on 2.3.2). A requested model not loaded
 /// yet carries `requested_window`, the window its first load will get
 /// ([`expected_context_length`]); without one it is left to OpenCode's own
-/// figure. Its header wait is [`OPENCODE_LOCAL_HEADER_TIMEOUT_MS`].
+/// figure. `vision` answers for each model whether it reads pictures
+/// ([`opencode_modalities`]). Its header wait is
+/// [`OPENCODE_LOCAL_HEADER_TIMEOUT_MS`].
 ///
 /// `compaction` ([`opencode_compaction`]) is one setting for the whole tab, so
 /// it follows the requested model's window, or the smallest one on offer when
@@ -1018,6 +1038,7 @@ pub(crate) fn opencode_ollama_config(
     loaded: &[LoadedModel],
     requested: Option<&str>,
     requested_window: Option<u64>,
+    vision: impl Fn(&str) -> Option<bool>,
 ) -> String {
     let mut names: Vec<&str> = loaded.iter().map(|m| m.name.as_str()).collect();
     let mut unloaded = None;
@@ -1038,6 +1059,9 @@ pub(crate) fn opencode_ollama_config(
             let mut entry = serde_json::json!({ "name": n });
             if let Some(ctx) = window(n) {
                 entry["limit"] = serde_json::json!({ "context": ctx });
+            }
+            if let Some(modalities) = opencode_modalities(vision(n)) {
+                entry["modalities"] = modalities;
             }
             (n.to_string(), entry)
         })
@@ -1075,7 +1099,7 @@ pub(crate) fn opencode_loaded_models_config(requested: Option<&str>) -> Option<S
     let requested_window = requested
         .filter(|r| !r.is_empty() && !loaded.iter().any(|m| m.name == *r))
         .and_then(expected_context_length);
-    Some(opencode_ollama_config(&addr, &loaded, requested, requested_window))
+    Some(opencode_ollama_config(&addr, &loaded, requested, requested_window, |m| model_has_capability(m, "vision")))
 }
 
 /// The inline OpenCode config an assistant chat merges its own settings into:
@@ -1085,7 +1109,7 @@ pub(crate) fn opencode_loaded_models_config(requested: Option<&str>) -> Option<S
 pub(crate) fn opencode_assistant_provider(requested: &str) -> String {
     opencode_loaded_models_config(Some(requested)).unwrap_or_else(|| {
         let addr = ollama_addr().unwrap_or_else(|_| DEFAULT_OLLAMA_ADDR.to_string());
-        opencode_ollama_config(&addr, &[], Some(requested), None)
+        opencode_ollama_config(&addr, &[], Some(requested), None, |_| None)
     })
 }
 

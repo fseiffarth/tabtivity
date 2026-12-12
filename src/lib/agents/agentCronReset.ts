@@ -1,5 +1,7 @@
 import { resolveResetAt, type UsageReport } from "../../../shared/usageReport";
 import { usageWindowKind, SESSION_WINDOW_MS } from "./agentUsageResets";
+import type { AgentCronOutcome } from "./agentCronRun";
+import { loginIdForCmd } from "./signInLaunch";
 
 /**
  * Reset mode of the scheduled warm-up (Manage CLIs → Scheduled warm-up, "As
@@ -126,4 +128,87 @@ const NOT_CAPABLE = new Set(["unknown_agent", "no_usage_readout", "cli_not_insta
 
 export function usageNotCapable(code: string | undefined): boolean {
   return code !== undefined && NOT_CAPABLE.has(code);
+}
+
+/** A send the backend refused for lack of a one-shot mode ends the agent's
+ *  chaining: a CLI can read its quota (`agent_usage`) without having a warm-up
+ *  recipe to open the next window with (Antigravity), and asking again every
+ *  check would read the panel for nothing. */
+export function warmupEndsChaining(outcome: AgentCronOutcome): boolean {
+  return outcome === "unsupported";
+}
+
+/** The agents reset mode reads at `now`: not known unable to name a reset, not
+ *  signed out (a signed-out CLI is looked at again once a login is stored,
+ *  never every 30 minutes: its warm-up would end at once each time), and due.
+ *  An agent not read yet is due. */
+export function resetDueCmds(input: {
+  cmds: readonly string[];
+  capable: (cmd: string) => boolean;
+  signedOut: ReadonlySet<string>;
+  nextCheckAt: (cmd: string) => number | undefined;
+  now: number;
+}): string[] {
+  return input.cmds.filter(
+    (cmd) => input.capable(cmd) && !input.signedOut.has(cmd) && (input.nextCheckAt(cmd) ?? 0) <= input.now,
+  );
+}
+
+/** What a send's outcome changes about the agent being signed out: `true` when
+ *  the CLI said so, `false` when it started, `null` when the outcome says
+ *  nothing about it (a refusal, a spawn failure). */
+export function warmupSignedOutVerdict(outcome: AgentCronOutcome): boolean | null {
+  if (outcome === "signed_out") return true;
+  if (outcome === "started") return false;
+  return null;
+}
+
+/** The part of an `agent_logins` row that says whether a login is stored. */
+export interface StoredLoginRow {
+  id: string;
+  shared?: boolean;
+  signed_in: boolean;
+  api_key?: boolean;
+  uses_admin_key?: boolean;
+  admin_key_offered?: boolean;
+  /** When the stored login was last written, ms; absent from an older backend. */
+  login_changed_at?: number | null;
+}
+
+/** What the stored login of a signed-out agent looked like when it was marked. */
+export type LoginBaseline = Map<string, { has: boolean; changedAt: number | null }>;
+
+/** Whether `agent` (registry id or binary) has a login or a key to run on, as
+ *  Manage CLIs reads a login: a CLI whose login Tabtivity does not track says
+ *  nothing, so it never counts as signed in. */
+export function agentHasStoredLogin(logins: readonly StoredLoginRow[], agent: string): boolean {
+  const row = logins.find((l) => l.id === loginIdForCmd(agent));
+  if (!row?.shared) return false;
+  const onKey = Boolean(row.api_key);
+  const onAdminKey = Boolean(row.uses_admin_key && row.admin_key_offered);
+  return row.signed_in || onKey || onAdminKey;
+}
+
+/** Which signed-out agents a look at the stored logins clears: those that had
+ *  no login when first looked at and have one now, or whose login was written
+ *  again since. One that already had a login when it was marked (the CLI refused
+ *  a login Tabtivity thinks it holds) is not cleared by that same login, or a
+ *  stale one would be tried again at every look; signing in again or a
+ *  successful start clears it. `baseline` is the per-agent first look, kept by
+ *  the caller across looks and pruned here. */
+export function signedOutToClear(
+  signedOut: readonly string[],
+  logins: readonly StoredLoginRow[],
+  baseline: LoginBaseline,
+): string[] {
+  const clear: string[] = [];
+  for (const cmd of signedOut) {
+    const has = agentHasStoredLogin(logins, cmd);
+    const changedAt = logins.find((l) => l.id === loginIdForCmd(cmd))?.login_changed_at ?? null;
+    const first = baseline.get(cmd);
+    if (first === undefined) baseline.set(cmd, { has, changedAt });
+    else if (has && (!first.has || (first.changedAt !== null && changedAt !== null && changedAt !== first.changedAt))) clear.push(cmd);
+  }
+  for (const cmd of [...baseline.keys()]) if (!signedOut.includes(cmd) || clear.includes(cmd)) baseline.delete(cmd);
+  return clear;
 }

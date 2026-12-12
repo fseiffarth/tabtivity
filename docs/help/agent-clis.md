@@ -217,6 +217,18 @@ home that way, the first start of this version renames it beside itself to
 Sign in again in the Host session, or copy your settings back from that file.
 Copilot's case is described under the sandbox below.
 
+**Antigravity** (`agy` 1.5.28 or later) has its own login command: the
+Sign in button (the first-run intro's Agents page, the root console, the phone's
+＋ → Sign in to an agent) opens a tab running `agy login --no-browser`. It prints
+Google's link and asks for the authorization code, or the whole address the page
+ends on; paste either into the tab (on the phone the sign-in sheet reads the
+link and types it for you), and the tab ends once you are signed in. An older
+`agy` is started plain and asks in its own window, as before. Whether a stored
+Antigravity login still works is asked of the CLI itself (`agy login --status`,
+cached for a few minutes and again when a sign-in tab ends): an expired or
+revoked login reads **Signed out** in Manage CLIs and the CLIs view, and any
+other answer (or no connection to check with) leaves what the stored file says.
+
 **API keys instead of a subscription.** If you pay per token, Settings → Agent
 sandbox → **API keys** keeps one key per provider (Anthropic, Google Gemini,
 OpenAI) in your system keyring (on a hosted server: your sealed server store), and a
@@ -407,9 +419,10 @@ Chat when OpenCode or Claude Code drives it.
   phone), and a finished turn ends in a **Finished · took …** line. A
   slash command shows as a thin rule marked **Session** (it applies to the
   prompts after it) or **Once**.
-- For a local-model OpenCode tab, the turn's reasoning, tool calls and the words
-  between them sit in one **work block** with time, calls, files edited and
-  failures; each call has a verb, its subject and expand and **Diff** buttons.
+- For a local-model OpenCode tab, and a Tabby chat on OpenCode, the turn's
+  reasoning, tool calls and the words between them sit in one **work block**
+  with time, calls, files edited and failures; each call has a verb, its
+  subject and expand and **Diff** buttons.
 - A prompt still queued behind a busy turn shows **Send now** (Claude sends
   it into the turn with its own Ctrl+X Ctrl+S, so a running command moves to
   the background; Codex takes it in at its next step; OpenCode stops the turn)
@@ -534,10 +547,23 @@ While AI is off:
 ## Resume after a restart
 
 Claude, Codex, Mistral, OpenCode and Copilot tabs reopen their exact
-conversation (an OpenCode tab that never got a prompt starts fresh).
+conversation (an OpenCode tab that never got a prompt starts fresh). A Mistral
+tab on Vibe 3.2.3 or newer owns its conversation from the first launch, so one
+closed before its first prompt reopens empty and never in another tab's chat;
+an older Vibe, or a tab from before that, continues the project's latest.
 Antigravity, Meta Muse Code and Cursor tabs reopen their own conversation once
 they have taken a prompt; before that they start fresh. Gemini, Qwen, Grok
 and Droid continue the project's most recent conversation. Others start fresh.
+
+## What Antigravity's status line adds
+
+On Antigravity 1.5.29 or newer, Tabtivity registers a silent status-line command
+in the tab's own agent home (never in your `~/.gemini`). It draws nothing, so
+the footer stays as Antigravity shows it, and a status line you set yourself is
+left alone. From it the facts rows show the context left, the tab takes the
+conversation's generated title as its name (see `tabs-and-panels`), and a tool
+waiting on your approval turns the tab's state to a question until you answer;
+an approval you refuse or cancel with Esc ends the turn as finished.
 
 ## Continue in a new session
 
@@ -549,6 +575,14 @@ The new tab reads a file with the first request, the newest prompts and
 answers, the agent's notes and `git status`, without tool output, so it starts
 with a much smaller context. The original tab stays open. When a CLI shows a
 usage-limit notice, the same dialog opens with only the other CLIs.
+
+To go on from an earlier point, click the **→** beside a message's time in the
+desktop Chat (**Continue in a new chat from here**). It is on every prompt and
+answer. The new tab gets the conversation up to that message and nothing after
+it. After an answer, the new agent says where things stand and waits for you;
+after a prompt of yours, it works on that prompt. Files are not changed back:
+the project stays as it is now. The **→** is there for agent tabs of local
+projects, not for local-model tabs or the phone's Chat.
 
 While the original session's prompt cache is still warm (Claude and Codex; it
 lasts up to an hour after the last answer), the dialog offers **Ask for a

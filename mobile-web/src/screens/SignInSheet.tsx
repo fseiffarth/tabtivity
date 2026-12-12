@@ -36,7 +36,7 @@ type Outcome = { text: string; error?: boolean };
  * asks before its link (`choice`: Antigravity's "Select login method") is
  * listed while the sheet waits, and a tap answers it in the session.
  */
-export function SignInSheet({ tabId, agent, signIn, done = false, ended = false, signInTab = false, alternate, error, choice, connected, onType, onChoose, onRetry, onFinish, onClose }: {
+export function SignInSheet({ tabId, agent, signIn, done = false, ended = false, signInTab = false, alternate, untested, error, choice, connected, onType, onChoose, onRetry, onFinish, onClose }: {
   tabId: string;
   agent: string;
   signIn: SignIn | null;
@@ -48,6 +48,8 @@ export function SignInSheet({ tabId, agent, signIn, done = false, ended = false,
   signInTab?: boolean;
   /** The CLI's other way in, when it has one (`signInLaunch.ts`). */
   alternate?: "console" | "browser";
+  /** The register id of a way in nobody has tried live yet (`lib/untested.ts`): its pill is shown beside the title. */
+  untested?: string;
   /** Why the last retry did not start. */
   error?: string;
   /** A choice the session asks before it prints its link. */
@@ -161,7 +163,7 @@ export function SignInSheet({ tabId, agent, signIn, done = false, ended = false,
       <span className="sheet-grip" aria-hidden="true" />
       <header>
         <button className="sheet-close" onClick={onClose} aria-label={t("common.close")}><CloseIcon size="1em" /></button>
-        <h2>{t("mobile.signIn.title", { agent })}{isUntested("mobile.signIn") && <small>{t("mobile.focus.untested")}</small>}</h2>
+        <h2>{t("mobile.signIn.title", { agent })}{isUntested("mobile.signIn") && <small>{t("mobile.focus.untested")}</small>}{untested && isUntested(untested) && <small>{t("mobile.focus.untested")}</small>}</h2>
         <span className="sheet-close" aria-hidden="true" />
       </header>
 

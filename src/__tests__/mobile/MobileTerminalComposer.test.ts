@@ -6,8 +6,8 @@ import {
   agentInputWrites,
   bracketsAgentMessage,
 } from "../../../mobile-web/src/terminal/composer";
-import { agentQueueWrites, newConversationCommand, openCodeBoxReset } from "../../../shared/agentComposer";
-import { BRAND } from "../../lib/brand";
+import { agentQueueWrites, newConversationCommand, openCodeBoxReset, openCodePictureChips } from "../../../shared/agentComposer";
+import { BRAND, LEGACY_NAMES, NAMES } from "../../lib/brand";
 
 describe(`${BRAND.display} Mobile agent composer writes`, () => {
   it("keeps the line reset, the text and the submit in separate writes", () => {
@@ -67,6 +67,19 @@ describe(`${BRAND.display} Mobile agent composer writes`, () => {
     expect(agentInputWrites("mail me@example.org", true, "opencode").slice(-2)).toEqual([`${PASTE_START}mail me@example.org${PASTE_END}`, "\r"]);
     expect(agentInputWrites(words, true, "claude").slice(-1)).toEqual(["\r"]);
     expect(agentInputWrites(words, true)).toEqual([AGENT_LINE_RESET, `${PASTE_START}${words}${PASTE_END}`, "\r"]);
+  });
+
+  it("pastes each inbox picture's path after the words for OpenCode alone", () => {
+    // A pasted `@path` reaches the model as words; a pasted path is attached (2.5.1).
+    const [a, b] = [`${NAMES.inboxDir}/a.jpg`, `${LEGACY_NAMES.inboxDir}/b.PNG`];
+    const paste = (text: string) => `${PASTE_START}${text}${PASTE_END}`;
+    const words = `@${a} and @${b}. Again @${a}, not @${NAMES.inboxDir}/notes.txt`;
+    expect(agentInputWrites(words, true, "OpenCode")).toEqual([openCodeBoxReset(), paste(`${words} `), paste(a), paste(b), "\r"]);
+    expect(agentInputWrites("see @src/a.png here", true, "opencode")).toEqual([openCodeBoxReset(), paste("see @src/a.png here"), "\r"]);
+    expect(agentInputWrites(`@${a} hi`, false, "opencode")).toEqual([openCodeBoxReset(), `@${a} hi`, "\r"]);
+    expect(agentInputWrites(`@${a} hi`, true, "codex")).toEqual([AGENT_LINE_RESET, paste(`@${a} hi`), "\r"]);
+    expect(openCodePictureChips(words)).toBe(" [Image 1] [Image 2]");
+    expect(openCodePictureChips("no picture")).toBe("");
   });
 
   it("empties every line of OpenCode's box, not just the cursor's", () => {

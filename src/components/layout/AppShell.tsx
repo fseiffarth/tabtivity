@@ -75,7 +75,6 @@ import { WorkspacePatchHost } from "./WorkspacePatchHost";
 import { CalDavConflictDialog } from "../calendar/CalDavConflictDialog";
 import { RootOverlayHost } from "./RootOverlay";
 import { AssistantScopeHost } from "./AssistantScopeHost";
-import { TOGGLE_ASSISTANT_EVENT } from "../../stores/assistantView";
 import { LocalLossDialog } from "../common/LocalLossDialog";
 import {
   RailChevronIcon,
@@ -133,7 +132,7 @@ import { ContextMenuPortal } from "../common/ContextMenuPortal";
 import { UntestedTag } from "../common/UntestedTag";
 import { ProjectSwitchToast } from "./ProjectSwitchToast";
 import { RailAiSwitch } from "./RailAiSwitch";
-import { sidePanelViewKey, sidePanelViewPatch } from "../../lib/projects/sidePanelView";
+import { sidePanelViewKey, sidePanelViewPatch, storedSidePanelView } from "../../lib/projects/sidePanelView";
 import type { FilesPanelView } from "../../types";
 import { noteTerminalOutputChars } from "../../dev/terminalOutputRate";
 import { BRAND, MOBILE_HOST_KEY } from "../../lib/brand";
@@ -326,8 +325,7 @@ export function AppShell() {
   // closes on mouse-leave, never reflows the workspace.
   const autoHide = useSettingsStore((s) => s.settings?.side_panel_auto_hide ?? false);
   const viewByScope = useSettingsStore((s) => s.settings?.side_panel_view_by_project);
-  const lastPanelView = useSettingsStore((s) => s.settings?.side_panel_view ?? "files");
-  const assistantEnabled = useExperimental("assistant");
+  const lastPanelView = useSettingsStore((s) => s.settings?.side_panel_view);
   const remarksEnabled = useExperimental("project_remarks");
   const devTodo = useDevTodoAvailable();
   const widthSetting = useSettingsStore(
@@ -382,7 +380,6 @@ export function AppShell() {
     slurm: activeSlurm,
     remarks: remarksEnabled,
     todo: devTodo,
-    assistant: assistantEnabled,
   });
   const panelTarget =
     activeId !== null || scope.startsWith(BOX_SCOPE_PREFIX) || (scope === ROOT_SCOPE && !!rootDir);
@@ -406,8 +403,6 @@ export function AppShell() {
   const setSidePanelOpenRef = useRef<(open: boolean) => void>(() => {});
   // Latest `openPanelOnView`, for the same listeners.
   const openPanelOnViewRef = useRef<(view: FilesPanelView) => void>(() => {});
-  // Latest `onRailActivate`, for the same listeners (`app:toggle-assistant`).
-  const railActivateRef = useRef<(view?: FilesPanelView) => void>(() => {});
   const [panelWidth, setPanelWidth] = useState(SIDE_PANEL_DEFAULT);
   const [resizingPanel, setResizingPanel] = useState(false);
   const latestPanelWidth = useRef(SIDE_PANEL_DEFAULT);
@@ -589,8 +584,8 @@ export function AppShell() {
 
   // Open the lessons picker on demand, and let a tour/lesson step force the
   // (otherwise hover-revealed) file panel open so it has something to spotlight.
-  // An event naming a view (`showAssistant`: a jump to a Tabby chat) opens the
-  // panel on that view.
+  // An event naming a view (`sidePanelReveal`: a path shown in the tree) opens
+  // the panel on that view.
   useEffect(() => {
     const openLessons = () => setShowLessons(true);
     const revealPanel = (e: Event) => {
@@ -598,15 +593,11 @@ export function AppShell() {
       if (view) openPanelOnViewRef.current(view);
       else setSidePanelOpenRef.current(true);
     };
-    // The Open Tabby chord (`useSteering`): the Tabby rail icon's own toggle.
-    const toggleAssistant = () => railActivateRef.current("assistant");
     window.addEventListener("app:open-lessons", openLessons);
     window.addEventListener("app:reveal-side-panel", revealPanel);
-    window.addEventListener(TOGGLE_ASSISTANT_EVENT, toggleAssistant);
     return () => {
       window.removeEventListener("app:open-lessons", openLessons);
       window.removeEventListener("app:reveal-side-panel", revealPanel);
-      window.removeEventListener(TOGGLE_ASSISTANT_EVENT, toggleAssistant);
     };
   }, []);
 
@@ -1100,7 +1091,7 @@ export function AppShell() {
     panelTarget && !panelsHidden && (sideChatHeld || (autoHide ? panelOpen : openSetting));
   // Docked: the open panel pushes the workspace aside. Auto-hide's overlay never does.
   const docked = revealPanel && !autoHide;
-  const panelView = viewByScope?.[sidePanelViewKey(activeId, scope)] ?? lastPanelView;
+  const panelView = storedSidePanelView(viewByScope?.[sidePanelViewKey(activeId, scope)] ?? lastPanelView);
 
   // The edge rail (the activity bar) is permanent: it has a gutter of its own,
   // reserved whenever the panels are shown, open or closed. A docked panel adds
@@ -1297,7 +1288,6 @@ export function AppShell() {
     }
     setSidePanelOpen(false);
   };
-  railActivateRef.current = onRailActivate;
 
   return (
     <div className="app-shell">

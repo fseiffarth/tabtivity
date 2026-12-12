@@ -84,6 +84,16 @@ describe(`${BRAND.display} Mobile — the terminal header stays on screen`, () =
     },
   );
 
+  it("names the project under the tab's name, and a tap on it opens the project wheel", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => String(input) === "/api/v1/projects/p1"
+      ? new Response(JSON.stringify({ project: { id: "p1", label: "Harbor map", status: "active", live_sessions: 1 }, tabs: [], agents: [], desktop_available: true }), { status: 200 })
+      : new Response(JSON.stringify({ error: "not_found" }), { status: 404 })));
+    const switchProject = vi.fn();
+    render(<Terminal tab={agent} project="p1" switchProject={switchProject} back={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Harbor map: switch project" }));
+    expect(switchProject).toHaveBeenCalledOnce();
+  });
+
   it("holds the lock while an agent's composer is focused from the ＋ sheet", async () => {
     render(<Terminal tab={agent} back={() => {}} />);
     await act(async () => {});

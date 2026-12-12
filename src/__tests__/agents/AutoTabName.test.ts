@@ -141,7 +141,7 @@ describe("autoTabNames", () => {
   beforeEach(() => {
     invokeMock.mockReset();
     _resetAutoTabNamesForTest();
-    useAgentModelsStore.setState({ recentByTab: {}, promptByTab: {} });
+    useAgentModelsStore.setState({ recentByTab: {}, promptByTab: {}, titleByTab: {} });
     useSettingsStore.setState({ settings: {} as Settings });
     stop = startAutoTabNames();
   });
@@ -271,5 +271,65 @@ describe("autoTabNames", () => {
     noteAutoNameRoll(PTY, "clear");
     read(["Second task"]);
     expect(tab()).toMatchObject({ label: "Mine", taskName: "First task" });
+  });
+
+  // Antigravity's own title (status line, `agent_tab_title`).
+  const title = (text: string | undefined) =>
+    useAgentModelsStore.setState((state) => {
+      const titleByTab = { ...state.titleByTab };
+      if (text === undefined) delete titleByTab[PTY];
+      else titleByTab[PTY] = text;
+      return { titleByTab };
+    });
+  const agy = (extra: Partial<TabEntry> = {}) => seed({ cmd: "agy", label: "Google Antigravity", autoLabel: "Google Antigravity", ...extra });
+
+  it("an Antigravity tab takes the title the CLI generated over its first prompt", () => {
+    agy();
+    read(["fix the settings scrollbar please"]);
+    expect(tab().taskName).toBe("fix the settings scrollbar please");
+    title("Settings scrollbar fix");
+    expect(tab()).toMatchObject({ label: "Google Antigravity", autoNamed: true, taskName: "Settings scrollbar fix" });
+    // Later prompts and an unchanged title change nothing; a new title follows.
+    read(["fix the settings scrollbar please", "and the phone"]);
+    title("Settings scrollbar fix");
+    expect(tab().taskName).toBe("Settings scrollbar fix");
+    title("Scrollbar and phone");
+    expect(tab().taskName).toBe("Scrollbar and phone");
+  });
+
+  it("a title names a tab with no prompt read yet, and is cut like a prompt", () => {
+    agy();
+    title("A very long generated title that goes on well past the limit of a tab name");
+    expect(tab().taskName?.endsWith("…")).toBe(true);
+    expect(Array.from(tab().taskName!).length).toBeLessThanOrEqual(AUTO_TAB_NAME_MAX + 1);
+  });
+
+  it("a title never replaces a name the user gave, and an empty one names nothing", () => {
+    agy({ label: "Mine", autoNamed: true, taskName: "First task" });
+    title("Generated");
+    expect(tab()).toMatchObject({ label: "Mine", taskName: "First task" });
+    title(undefined);
+    agy();
+    title("   ");
+    expect(tab().taskName).toBeUndefined();
+    title("/model");
+    expect(tab().taskName).toBeUndefined();
+  });
+
+  it("a /clear waits for the new conversation's prompt, not the cleared one's title", () => {
+    agy();
+    read(["First task"]);
+    title("First title");
+    expect(tab().taskName).toBe("First title");
+    noteAutoNameRoll(PTY, "clear");
+    // The title still read is the cleared conversation's.
+    title("First title");
+    read(["First task"]);
+    expect(tab().taskName).toBe("First title");
+    title(undefined);
+    read(["Second task"]);
+    expect(tab().taskName).toBe("Second task");
+    title("Second title");
+    expect(tab().taskName).toBe("Second title");
   });
 });
