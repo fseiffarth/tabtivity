@@ -611,6 +611,7 @@ stores stay at the top. No `index.ts` barrels.
 | `components/lantern/beamAsk.ts` | The Beam's `?`: open the assistant and send to its chat |
 | `components/lantern/LanternTide.tsx` | The Lantern Tide: a fixed 20 px strip along the bottom edge (dots on a hairline, "N away"/"N ahead" chips, scrub, one Go pill over the pick); `null` in Classic |
 | `components/lantern/LanternThreads.tsx` + `stores/lanternHandoffs.ts` | Threads: the SVG overlay of lines between lamps of agents that messaged (≤ 10 min) or handed off; the in-memory hand-off record `CliHandoffDialog` writes |
+| `components/lantern/lampBox.ts` | `shownLampBox`: a tab lamp's box, `null` when off the window or scrolled out of its `.tab-strip`; Threads and Surfacing both measure through it |
 | `components/lantern/useDocumentVisible.ts` | Whether the window's document is shown: the Quay and Tide hold their reads and Threads unmount while it is hidden |
 | `styles/lantern-chrome.css` | The desktop Lantern chrome's CSS (B1–B7), the last `@import` of `index.css` |
 | `hooks/useLockstepState.ts` | A remote project's Git lockstep state (`git_peer_status` + `git-peer-status`) for non-Git views: the Files panel says git-tracked files are Git sync's job and when it is out of step. |

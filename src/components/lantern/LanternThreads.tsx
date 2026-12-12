@@ -2,12 +2,13 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useLanternCalm, useUiStyle } from "../../hooks/useUiStyle";
 import { threadPairs, type ThreadMessageInput, type ThreadPair } from "../../lib/lantern/threads";
-import { centreOf, pointsAlong, threadCurve, visibleBox, type Box } from "../../lib/lantern/threadLayout";
+import { centreOf, pointsAlong, threadCurve, type Box } from "../../lib/lantern/threadLayout";
 import { useLanternHandoffs } from "../../stores/lanternHandoffs";
 import { useProjectsStore } from "../../stores/projects";
 import { useTabMessages } from "../../stores/tabMessages";
 import { useTabsStore, type TabEntry } from "../../stores/tabs";
 import type { TabMessage } from "../../lib/window/tabsMcp";
+import { LAMP_STRIP, shownLampBox } from "./lampBox";
 import { useDocumentVisible } from "./useDocumentVisible";
 
 /** How long the one travelling dot takes along its thread. */
@@ -21,7 +22,8 @@ const CLOCK_MS = 30_000;
  * (`stores/tabMessages`) or where one continued the other's session in
  * another CLI (`stores/lanternHandoffs`). A fresh message sends one dot along
  * its line once; calm motion draws the line still. Lines run only between
- * lamps on screen and never take a click (the overlay has no pointer events).
+ * lamps on screen (not scrolled out of their tab strip) and never take a
+ * click (the overlay has no pointer events).
  *
  * Main window only, held while the window is hidden. Nothing in Classic.
  */
@@ -56,11 +58,9 @@ export function messageThreads(scope: string, tabs: readonly TabEntry[], message
 /** Each lamp on screen, by pty id. */
 function measureLamps(): Map<string, Box> {
   const out = new Map<string, Box>();
-  const viewport = { width: window.innerWidth, height: window.innerHeight };
   for (const lamp of document.querySelectorAll<HTMLElement>(".ln-tab-lamp[data-ln-pty]")) {
-    const rect = lamp.getBoundingClientRect();
-    const box = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
-    if (lamp.dataset.lnPty && visibleBox(box, viewport)) out.set(lamp.dataset.lnPty, box);
+    const box = shownLampBox(lamp);
+    if (lamp.dataset.lnPty && box) out.set(lamp.dataset.lnPty, box);
   }
   return out;
 }
@@ -71,6 +71,7 @@ const boxesKey = (boxes: Map<string, Box>) =>
 function ThreadsOverlay({ scope, isProject }: { scope: string; isProject: boolean }) {
   const calm = useLanternCalm();
   const tabs = useTabsStore((s) => s.tabsByScope[scope]);
+  const layout = useTabsStore((s) => s.layoutByScope[scope]);
   const messages = useTabMessages(isProject ? scope : undefined);
   const handoffs = useLanternHandoffs((s) => s.handoffs);
   const [now, setNow] = useState(() => Date.now());
@@ -88,8 +89,8 @@ function ThreadsOverlay({ scope, isProject }: { scope: string; isProject: boolea
   }, [scope, tabs, messages, handoffs, now]);
 
   // The lamps move with layout: read them after every render that could
-  // have moved them and on resize or scroll (one frame at most), keeping the
-  // state only when a box really changed.
+  // have moved them, on window or strip resize and on scroll (one frame at
+  // most), keeping the state only when a box really changed.
   const [boxes, setBoxes] = useState<Map<string, Box>>(() => new Map());
   const lastKey = useRef("");
   const remeasure = useRef(() => {
@@ -101,7 +102,7 @@ function ThreadsOverlay({ scope, isProject }: { scope: string; isProject: boolea
   });
   useLayoutEffect(() => {
     if (pairs.length > 0) remeasure.current();
-  }, [pairs, tabs]);
+  }, [pairs, tabs, layout]);
   const active = pairs.length > 0;
   useEffect(() => {
     if (!active) return;
@@ -115,12 +116,18 @@ function ThreadsOverlay({ scope, isProject }: { scope: string; isProject: boolea
     };
     window.addEventListener("resize", schedule);
     window.addEventListener("scroll", schedule, true);
+    // A strip that narrows (a file viewer opens, a splitter moves) cuts off
+    // lamps that themselves stay where they were.
+    const strips = new ResizeObserver(schedule);
+    for (const strip of document.querySelectorAll(LAMP_STRIP)) strips.observe(strip);
     return () => {
+      strips.disconnect();
       window.removeEventListener("resize", schedule);
       window.removeEventListener("scroll", schedule, true);
       if (frame) window.cancelAnimationFrame(frame);
     };
-  }, [active]);
+    // `layout` brings and drops strips: observe the ones there now.
+  }, [active, layout]);
 
   const drawn = pairs.filter((pair) => boxes.has(pair.a) && boxes.has(pair.b));
   if (drawn.length === 0) return null;

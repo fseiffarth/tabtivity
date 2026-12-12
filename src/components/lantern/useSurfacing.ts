@@ -2,7 +2,8 @@ import { useLayoutEffect, useRef, type RefObject } from "react";
 
 import { useLanternCalm } from "../../hooks/useUiStyle";
 import { newlySurfaced } from "../../lib/lantern/quay";
-import { flipFrom, visibleBox } from "../../lib/lantern/threadLayout";
+import { flipFrom } from "../../lib/lantern/threadLayout";
+import { shownLampBox } from "./lampBox";
 
 /** `--ln-t-dock` / `--ln-ease-dock` (lantern-tokens.css), for the Web
  *  Animations call that cannot read a custom property itself. */
@@ -42,8 +43,8 @@ export function useSurfacing(band: RefObject<HTMLElement>, cards: readonly { id:
       const lamp = card.querySelector<HTMLElement>("[data-ln-quay-pty]");
       const source = [...document.querySelectorAll<HTMLElement>(".ln-tab-lamp[data-ln-pty]")].find((el) => el.dataset.lnPty === ptyId);
       if (!lamp || !source || typeof lamp.animate !== "function") continue;
-      const from = source.getBoundingClientRect();
-      if (!visibleBox(from, { width: window.innerWidth, height: window.innerHeight })) continue;
+      const from = shownLampBox(source);
+      if (!from) continue;
       const { dx, dy, scale } = flipFrom(from, lamp.getBoundingClientRect());
       lamp.animate([{ transform: `translate(${dx}px, ${dy}px) scale(${scale})` }, { transform: "none" }], {
         duration: DOCK_MS,
