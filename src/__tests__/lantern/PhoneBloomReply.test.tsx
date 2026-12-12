@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../mobile-web/src/components/lantern/bloomFeed", async (original) => ({
   ...(await original<typeof import("../../../mobile-web/src/components/lantern/bloomFeed")>()),
-  useBloomChat: () => [],
+  useBloomChat: () => ({ turns: [], earlier: false, loading: false, loadEarlier: () => {} }),
   useBloomOrbit: () => [],
 }));
 
@@ -19,7 +19,7 @@ import type { LanternLook } from "../../../src/lib/lantern";
 const LOOK = {} as LanternLook;
 
 function bloom(onReply?: (text: string) => Promise<void>, calm = false, onClose = () => {}) {
-  return render(<LanternBloom look={LOOK} label="Claude" title="ch4 figures" tabId="tab-1" agent actions={["open"]} calm={calm} onAction={() => {}} onReply={onReply} onClose={onClose} />);
+  return render(<LanternBloom look={LOOK} glyph={null} label="Claude" title="ch4 figures" tabId="tab-1" agent actions={["open"]} calm={calm} onAction={() => {}} onReply={onReply} onClose={onClose} />);
 }
 
 afterEach(cleanup);

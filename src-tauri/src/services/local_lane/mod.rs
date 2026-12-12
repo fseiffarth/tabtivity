@@ -147,19 +147,16 @@ pub fn socket_stem(tab_id: &str) -> String {
 }
 
 /// The Ollama target of a lane for the verified `endpoint`: every named model
-/// judged by `ollama_client::model_is_local_at` (cached), the listener's owner
-/// checked on every connection.
+/// judged by `ollama_client::model_is_local_at` (cached), the owner of the
+/// server end of every connection judged before a byte is relayed
+/// (`ollama_client::connect_ollama`, gap 162).
 pub fn ollama_target(endpoint: &str) -> Result<server::Target, String> {
     use crate::services::ollama_client as oc;
     relay_ports(endpoint, None)?;
     let (judge_addr, connect_addr) = (endpoint.to_string(), endpoint.to_string());
     Ok(server::Target::Ollama {
         judge: Arc::new(move |model| oc::model_is_local_at(&judge_addr, model)),
-        connect: Arc::new(move || {
-            let stream = oc::connect_ollama(&connect_addr)?;
-            oc::owner_gate(&connect_addr)?;
-            Ok(stream)
-        }),
+        connect: Arc::new(move || oc::connect_ollama(&connect_addr)),
         host: endpoint.to_string(),
     })
 }

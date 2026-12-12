@@ -1,4 +1,4 @@
-import { firstPromptTabName, holdsAutoLabel, isResumeLaunch } from "../../lib/agents/autoTabName";
+import { firstPromptTabName, holdsAutoLabel, isResumeLaunch, promptTabName } from "../../lib/agents/autoTabName";
 import { splitPtyId } from "../../lib/terminal/ptyId";
 import { useSettingsStore } from "../settings";
 import { useTabsStore } from "../tabs";
@@ -18,6 +18,13 @@ import { useAgentModelsStore } from "./agentModels";
  * its label is its CLI's own. The prompts read before the clear are its baseline — a read
  * still pointed at the cleared conversation brings nothing new. In memory
  * only: a relaunch before the next prompt simply keeps the old name.
+ *
+ * A CLI that names its conversations itself (Antigravity, whose status line
+ * hands over `conversation_title`: `titleByTab`) names the tab by that title
+ * instead of the first prompt, as soon as it exists and for as long as the tab
+ * holds its automatic label; the title follows the name rules of a prompt
+ * (`promptTabName`: one line, cut at a word). A user's rename ends it, as it
+ * ends the prompt's.
  *
  * Main window only (`AppShell`): the one heap that owns every tab, popouts'
  * included, so a name is written once.
@@ -71,6 +78,15 @@ export function autoNameTab(ptyId: string): void {
     clearedPrompts.delete(ptyId);
     return;
   }
+  // The CLI's own title, once it has one, outranks the first prompt. Not while
+  // a `/clear` waits for the new conversation's first prompt: the title still
+  // there is the cleared conversation's, and the baseline must stay.
+  const generated = useAgentModelsStore.getState().titleByTab[ptyId];
+  const titled = generated && !clearedPrompts.has(ptyId) ? promptTabName(generated) : null;
+  if (titled) {
+    if (tab.taskName !== titled || !tab.autoNamed) useTabsStore.getState().autoNameTabInScope(parts.scope, parts.key, titled);
+    return;
+  }
   const baseline = clearedPrompts.get(ptyId);
   if (tab.autoNamed && !baseline) return;
   const name = firstPromptTabName(namingPrompts(ptyId, baseline));
@@ -97,8 +113,12 @@ export function noteAutoNameRoll(ptyId: string, source: string): void {
 /** Follow the prompt reads; returns the unsubscribe. */
 export function startAutoTabNames(): () => void {
   const stopModels = useAgentModelsStore.subscribe((state, prev) => {
-    if (state.recentByTab === prev.recentByTab && state.promptByTab === prev.promptByTab) return;
+    if (state.recentByTab === prev.recentByTab && state.promptByTab === prev.promptByTab
+      && state.titleByTab === prev.titleByTab) return;
     const changed = new Set<string>();
+    for (const ptyId of Object.keys(state.titleByTab)) {
+      if (state.titleByTab[ptyId] !== prev.titleByTab[ptyId]) changed.add(ptyId);
+    }
     for (const ptyId of Object.keys(state.recentByTab)) {
       if (state.recentByTab[ptyId] !== prev.recentByTab[ptyId]) changed.add(ptyId);
     }

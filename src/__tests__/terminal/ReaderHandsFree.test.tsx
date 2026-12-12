@@ -34,6 +34,9 @@ import { setReaderDraft } from "../../lib/agents/readerDrafts";
 import { rememberSpokenLang, type VoiceStatus } from "../../lib/voice/desktopVoice";
 import type { Settings } from "../../types";
 
+/** A Chat send hands over the words it gives back if they never land (`submitLanding`). */
+const SENT_WITH_LOST = expect.objectContaining({ onLost: expect.any(Function) });
+
 const tab: TabEntry = { key: "agent-1", label: "Claude", cmd: "claude", cwd: "/p", kind: "agent", sessionId: "launch-1", launchedAt: 1000 };
 const PROMPT = { kind: "prompt", text: "fix the parser", at: "2026-09-30T08:00:00Z" };
 
@@ -116,7 +119,7 @@ describe("hands-free and read-aloud in the Chat", () => {
     expect(screen.getByRole("button", { name: /Sending/ })).toBeTruthy();
     expect(sendSteeringPrompt).not.toHaveBeenCalled();
     await wait(1600);
-    expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ key: "agent-1" }), "fix the login");
+    expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ key: "agent-1" }), "fix the login", SENT_WITH_LOST);
     // The gate's chime and cue; the mic is neither paused nor stopped.
     expect(chime).toHaveBeenCalledTimes(2);
     expect(screen.getByText(/Sent — say Tabby for your next prompt/)).toBeTruthy();

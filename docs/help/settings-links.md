@@ -115,6 +115,7 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | ollama | Context window | tabtivity://settings/ollama/ollama.contextTitle |
 | ollama | Keep a model loaded after its last use | tabtivity://settings/ollama/ollama.keepAliveTitle |
 | ollama | Context and prompt cache precision | tabtivity://settings/ollama/ollama.kvCacheTitle |
+| ollama | Reset Ollama settings | tabtivity://settings/ollama/ollama.resetTitle |
 | ollama | Storage | tabtivity://settings/ollama/ollama.storageTitle |
 | ollama | Model download location | tabtivity://settings/ollama/ollama.modelLocationTitle |
 | pdfMarkup | PDF markup | tabtivity://settings/pdfMarkup |

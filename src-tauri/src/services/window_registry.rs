@@ -119,6 +119,10 @@ pub struct WindowRegistry {
     /// Popouts that were minimized when a switch-away hid them, so the
     /// switch-back shows them minimized again instead of restoring them.
     pub detached_minimized: std::collections::HashSet<String>,
+    /// Popouts that were fullscreen when a switch-away hid them. The switch-back
+    /// leaves their rect to the fullscreen and puts them back into it if they
+    /// dropped out while parked (`plan_unpark_geometry`).
+    pub detached_fullscreen: std::collections::HashSet<String>,
     /// Wayland popouts parked without unmapping their compositor-owned surfaces.
     /// Only the fallback now: a popout holding unsaved work (or one that never
     /// answered the retire request) is minimized instead of closed.

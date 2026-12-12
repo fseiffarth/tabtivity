@@ -20,6 +20,16 @@ describe(`${BRAND.display} Mobile stored-session turns`, () => {
     ]);
   });
 
+  it("carries the model an answer names, and only an answer's", () => {
+    const turns = transcriptTurns([
+      { ...prompt("go", "1"), model: "claude-x" },
+      { ...answer("one", "2"), model: "claude-fable-5" },
+      answer("two", "3"),
+    ]);
+    expect(turns.map((turn) => turn.model)).toEqual([undefined, "claude-fable-5", undefined]);
+    expect("model" in turns[2]).toBe(false);
+  });
+
   it("folds a run of tool calls into one turn that keeps its first call's key", () => {
     const step = (role: string, text: string, at: string, more: Partial<TranscriptEntry> = {}): TranscriptEntry => ({ kind: "step", role, text, at, ...more });
     const first = transcriptTurns([prompt("check", "1"), step("read", "a.tex", "2"), step("bash", "List files", "3")]);

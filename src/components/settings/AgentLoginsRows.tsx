@@ -136,6 +136,7 @@ export function AgentLoginsRows({
                 >
                   {state}
                 </AgentsStatus>
+                {l.id === "antigravity" && <UntestedTag id="agents.antigravityLoginStatus" />}
                 {l.blocked && (
                   <span className="agents-row-note is-warn">
                     {l.blocked.config

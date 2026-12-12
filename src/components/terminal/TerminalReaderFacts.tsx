@@ -32,6 +32,7 @@ import { currentMode, modeChoices, modeFixed, modeOffered, shiftTabKey } from ".
 import { readableScreen } from "../../../mobile-web/src/terminal/readableScreen";
 import { sessionStatus } from "../../../mobile-web/src/terminal/statusLine";
 import { sessionLimits } from "../../../mobile-web/src/terminal/sessionUsage";
+import { CONTEXT_LOW_PERCENT, contextMeterPercent } from "../../../mobile-web/src/terminal/contextMeter";
 import { limitMeters, parseUsageReport, resolveResetAt, type LimitMeters } from "../../../shared/usageReport";
 import { STATUS_AGENTS, TerminalReaderStatus, type ReaderPanel } from "./TerminalReaderStatus";
 import { CONTEXT_AGENTS, TerminalReaderContext } from "./TerminalReaderContext";
@@ -368,6 +369,7 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
   };
 
   const contextLeft = status?.context ?? (usage?.contextLeft != null ? `${usage.contextLeft}%` : undefined);
+  const contextMeter = contextMeterPercent(contextLeft);
   // Claude's resume figures win (they carry its cost estimate); this covers
   // an open tab left idle past its cache's lifetime, and Codex. Gone while a
   // turn runs: the prompt that went in is what re-caches it.
@@ -683,7 +685,11 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
             <UntestedTag id="terminal.reader.worktreeSwitch" />
           </button>
         ) : status?.branch && <span className="terminal-reader-fact">⎇ {status.branch}</span>}
-        {contextLeft && <span className="terminal-reader-fact">{t("terminal.reader.contextLeft", { percent: contextLeft })}</span>}
+        {contextLeft && <span className={`terminal-reader-fact terminal-reader-context${contextMeter != null && contextMeter <= CONTEXT_LOW_PERCENT ? " high" : ""}`}>
+          {t("terminal.reader.contextLeft", { percent: contextLeft })}
+          {contextMeter != null && <span className="terminal-reader-context-bar" aria-hidden="true"><span style={{ width: `${contextMeter}%` }} /></span>}
+          {contextMeter != null && <UntestedTag id="terminal.reader.contextMeter" />}
+        </span>}
         {resumeCost && (
           <span
             className="terminal-reader-fact high"

@@ -104,3 +104,39 @@ describe("the GOAL mark of a /goal set mid-turn", () => {
     expect(vi.mocked(invoke)).not.toHaveBeenCalledWith("agent_tab_goal", expect.anything());
   });
 });
+
+describe("the title Antigravity generated for a tab's conversation", () => {
+  const PTY = "p:agent-1";
+  const agy: TabEntry = { key: "agent-1", label: "Google Antigravity", cmd: "agy", cwd: "/p", kind: "agent", sessionId: "s-1" };
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.mocked(invoke).mockReset();
+    useActivityStore.setState({ busyByTab: {}, lastDoneByTab: {} });
+    useAgentModelsStore.setState({ byTab: {}, promptByTab: {}, recentByTab: {}, screenByTab: {}, modeByTab: {}, goalByTab: {}, titleByTab: {} });
+    clearAgentModelFloorForTest();
+  });
+
+  it("is read for an Antigravity tab only, once more after the turn ends, and dropped when gone", async () => {
+    vi.useFakeTimers();
+    let title: string | null = null;
+    vi.mocked(invoke).mockImplementation(async (command: string) => (command === "agent_tab_title" ? title : null));
+    useTabsStore.setState((state) => ({ ...state, tabsByScope: { p: [agy, { ...agy, key: "agent-2", cmd: "claude" }] } }));
+    // The turn ends before the CLI has generated a title: the title read at the
+    // end finds none, the one a few seconds later finds it.
+    useActivityStore.setState({ lastDoneByTab: { [PTY]: 1, "p:agent-2": 1 } });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(useAgentModelsStore.getState().titleByTab).toEqual({});
+    title = "  Fix the reader  ";
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(useAgentModelsStore.getState().titleByTab).toEqual({ [PTY]: "Fix the reader" });
+    const asked = vi.mocked(invoke).mock.calls.filter(([command]) => command === "agent_tab_title");
+    expect(asked.every(([, args]) => (args as { sessionId: string }).sessionId === "s-1")).toBe(true);
+    expect(vi.mocked(invoke).mock.calls.some(([command, args]) => command === "agent_tab_title" && (args as { agent: string }).agent === "claude")).toBe(false);
+    // A new conversation without a title: the entry goes.
+    title = null;
+    useActivityStore.setState({ lastDoneByTab: { [PTY]: 2, "p:agent-2": 2 } });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(useAgentModelsStore.getState().titleByTab).toEqual({});
+  });
+});

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { type ReadableLine } from "../../terminal/readableScreen";
 import {
-  answerRowKeys, freeTextWrites, questionTabKeys, selectSignature, type SelectOption,
+  answerRowKeys, freeTextWrites, questionTabKeys, selectSignature, stashFirst, type SelectOption,
   type SelectPrompt,
 } from "../../terminal/selectPrompt";
 import { NO_QUESTION_PARTS, questionParts, type QuestionParts } from "../../terminal/questionParts";
@@ -113,7 +113,7 @@ export function useLiveQuestion({
    * PageUp/PageDown — so an answer already given can be changed before it is
    * sent. No row is pending, but none can be tapped until the session redraws. */
   const stepQuestion = (from: number, to: number) => {
-    const keys = questionTabKeys(from, to, questionStepKeys);
+    const keys = stashFirst(liveQuestion, questionTabKeys(from, to, questionStepKeys));
     if (!liveQuestion || liveQuestion.readOnly || questionHeld || keys.length === 0) return;
     clearPending();
     if (!deliver(keys)) return;
@@ -124,7 +124,7 @@ export function useLiveQuestion({
    * sends them (`freeTextWrites`). */
   const answerQuestionText = (option: SelectOption, text: string) => {
     if (!liveQuestion || liveQuestion.readOnly || questionHeld) return;
-    const writes = freeTextWrites(liveQuestion.current, option, text);
+    const writes = freeTextWrites(liveQuestion.current, option, text, !!liveQuestion.stash);
     if (writes.length === 0) return;
     clearPending();
     if (!deliver(writes)) return;

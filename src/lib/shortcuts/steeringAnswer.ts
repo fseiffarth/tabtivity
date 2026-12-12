@@ -19,7 +19,7 @@ import { answerKeys, freeTextRow, readReaderLive } from "../agents/readerLive";
 import { openQuestionField } from "../agents/readerSteering";
 import { typePaneKeys } from "../agents/paneKeys";
 import { dialogOnScreen } from "../agents/dialogOnScreen";
-import { optionForDigit, selectMoveKeys, type SelectPrompt } from "../../../mobile-web/src/terminal/selectPrompt";
+import { optionForDigit, selectMoveKeys, STASH_KEY, type SelectPrompt } from "../../../mobile-web/src/terminal/selectPrompt";
 import { agentTabLabel } from "../../stores/agents/agentModels";
 import { useActivityStore } from "../../stores/activity";
 import type { TabEntry } from "../../stores/tabs";
@@ -85,7 +85,9 @@ export function answerSteeringQuestion(scope: string, tab: TabEntry, n: number):
   if (freeTextRow(option) && !option.keys) {
     // Over the Chat view the terminal is hidden: the words go in its field.
     if (openQuestionField(ptyId, option.index)) return { kind: "freeTextField", ptyId };
-    const typed = typePaneKeys(ptyId, selectMoveKeys(question.current, option.index));
+    // A dialog the input box's draft holds takes no key until Ctrl+S stashes it.
+    const walk = selectMoveKeys(question.current, option.index);
+    const typed = typePaneKeys(ptyId, question.stash ? [STASH_KEY, ...walk] : walk);
     return { kind: "freeText", ptyId, typed };
   }
   const keys = answerKeys(question, option);

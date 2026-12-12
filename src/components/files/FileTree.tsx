@@ -25,6 +25,7 @@ import { useSidePanelRevealStore } from "../../stores/sidePanelReveal";
 import {
   dropFileTreeSnapshot,
   readFileTreeSnapshot,
+  reusableSizedFolders,
 } from "../../lib/projects/fileViewSnapshots";
 import { type TexCompileResult, lastLogLine } from "../../lib/viewers/tex/tex";
 import { basename, dirname, relativePathWithin, resolvePath } from "../../lib/paths";
@@ -759,7 +760,7 @@ export function FileTree({
   const tabScope = useTabScope();
   const {
     seedPending, snapshotKeyFor, rawEntries, setRawEntries, fastMode, dirSizes, setDirSizes,
-    requestedSizes, sizeGeneration, scanExcludedList, isScanExcluded, loadTargetRef,
+    requestedSizes, sizeGeneration, sizePassAt, scanExcludedList, isScanExcluded, loadTargetRef,
     dirIgnoredBytes, setDirIgnoredBytes, embedByExt, setEmbedByExt, relPath, setRelPath, selected,
     setSelected, anchorRef, loading, setLoading, error, setError, missingCrumbDepth,
     setMissingCrumbDepth, gitStatuses, setGitStatuses,
@@ -1054,7 +1055,7 @@ export function FileTree({
 
   useFileTreeMountLoad({
     projectDir, remoteBlocked, initialRelPath, seedPending, load, refresh, error, snapshotKeyFor,
-    relPath, rawEntries, gitStatuses, dirSizes, dirIgnoredBytes,
+    relPath, rawEntries, gitStatuses, dirSizes, dirIgnoredBytes, sizePassAt,
   });
 
   useFileTreeSyncStatus({
@@ -1065,7 +1066,10 @@ export function FileTree({
 
   useFileTreeFsWatch({ projectDir, remoteListing, active, relPath, refresh });
 
-  async function load(rel: string) {
+  /** List folder `rel`. `reuseSizes` (navigation) keeps the folder sizes its
+   *  snapshot measured within `SIZE_REUSE_MS` instead of walking them again; a
+   *  refresh or a file operation leaves it off and re-measures everything. */
+  async function load(rel: string, { reuseSizes = false }: { reuseSizes?: boolean } = {}) {
     // Never issue the (synchronous, main-thread) remote listing commands while the
     // pool is down — they would freeze the window. See `remoteBlocked`.
     if (remoteBlocked) return;
@@ -1080,8 +1084,8 @@ export function FileTree({
     // paths aren't on screen anymore). The quiet fs-watch `refresh()` deliberately
     // does NOT clear — a background re-list must not wipe an in-progress selection.
     clearSelection();
-    // Re-listing (navigation or an explicit refresh) recomputes folder sizes:
-    // drop the cache + in-flight guard so the effect re-requests them fresh, and
+    // Re-listing recomputes folder sizes (navigation keeps the recent ones, see
+    // `reuseSizes`): drop the cache + in-flight guard so the effect re-requests them, and
     // bump the generation so a call still walking the OLD folder can't land its
     // bytes on the new listing. The quiet fs-watch `refresh()` deliberately does
     // NOT do this — folder sizes stay put through watch churn.
@@ -1095,6 +1099,11 @@ export function FileTree({
     // wrong root. Everything is re-requested regardless (the dedupe set was just
     // cleared), so a seed only ever decides what is on screen in the meantime.
     const seed = readFileTreeSnapshot(snapshotKeyFor(rel));
+    // Sizes the seed measured recently are kept as they are: marking them
+    // requested is what stops the size effects from walking them again.
+    const reused = reuseSizes ? reusableSizedFolders(seed) : [];
+    for (const path of reused) requestedSizes.current.add(path);
+    sizePassAt.current = reused.length > 0 && seed?.sizedAt ? seed.sizedAt : Date.now();
     let announced = false;
     const announceRel = () => {
       if (announced) return;
@@ -1210,7 +1219,7 @@ export function FileTree({
     const abs = resolvePath(projectDir, raw);
     const rel = relativePathWithin(projectDir, abs);
     if (rel === null) return;
-    if (rel !== relPath) void load(rel);
+    if (rel !== relPath) void load(rel, { reuseSizes: true });
   }
 
   // Focus + select the path field when it opens so the copied path can be
@@ -1263,7 +1272,7 @@ export function FileTree({
     setSearch("");
     sharedSearch?.onSettled();
     if (isDir) {
-      load(rel);
+      load(rel, { reuseSizes: true });
       return;
     }
     const parts = rel.split("/").filter(Boolean);
@@ -1275,7 +1284,7 @@ export function FileTree({
     revealScaffold();
     setGitignoredExpanded(true);
     setPendingReveal({ parent, name });
-    if (parent !== relPath) load(parent);
+    if (parent !== relPath) load(parent, { reuseSizes: true });
   }
 
   // An agent tab's Ctrl+click on a path link asked the side panel to show it.
@@ -1325,7 +1334,7 @@ export function FileTree({
   function handleClick(entry: FileEntry) {
     if (entry.is_dir) {
       const rel = relPath ? `${relPath}/${entry.name}` : entry.name;
-      load(rel);
+      load(rel, { reuseSizes: true });
     } else if (entry.extension === ".zip") {
       // A zip "opens" by extracting in place into a sibling folder, then
       // navigating into it — rather than handing the archive to an external app.
@@ -1479,7 +1488,7 @@ export function FileTree({
   function goUp() {
     const parts = relPath.split("/").filter(Boolean);
     parts.pop();
-    load(parts.join("/"));
+    load(parts.join("/"), { reuseSizes: true });
   }
 
   // A tooltip opens on DWELL, never on mere entry. `tooltip` is state on THIS
@@ -2885,7 +2894,7 @@ export function FileTree({
                   className={`file-tree-crumb file-tree-crumb--home${!relPath ? " current" : ""}${moveTargetRel === "" ? " move-drop-target" : ""}`}
                   data-move-rel=""
                   {...moveTargetAttrs}
-                  onClick={() => load("")}
+                  onClick={() => load("", { reuseSizes: true })}
                   title={t("fileTree.projectRootTitle")}
                   aria-label={t("fileTree.projectRootTitle")}
                 >
@@ -2908,7 +2917,7 @@ export function FileTree({
                         className={`file-tree-crumb${isLast ? " current" : ""}${moveTargetRel === target ? " move-drop-target" : ""}${missing ? " crumb-missing" : ""}${onHost ? " crumb-on-host" : ""}`}
                         data-move-rel={target}
                         {...moveTargetAttrs}
-                        onClick={() => { if (!isLast) load(target); }}
+                        onClick={() => { if (!isLast) load(target, { reuseSizes: true }); }}
                         title={
                           missing
                             ? t("fileTree.crumbNotOnHost", { target })

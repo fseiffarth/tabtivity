@@ -35,14 +35,16 @@ function setKept(target: string, prompts: readonly SentPrompt[]): void {
   for (const watcher of [...watchers]) watcher();
 }
 
-export function noteSentPrompt(target: string, text: string): void {
+/** Returns the prompt's id, for {@link forgetSentPrompts}; none for blank text. */
+export function noteSentPrompt(target: string, text: string): number | undefined {
   const trimmed = text.trim();
-  if (!trimmed) return;
+  if (!trimmed) return undefined;
   lastId += 1;
   const prompt: SentPrompt = { id: lastId, text: trimmed, sentAt: Date.now() };
   const fresh = (kept.get(target) ?? NONE).filter((item) => prompt.sentAt - item.sentAt < KEPT_MS);
   setKept(target, [...fresh, prompt]);
   for (const listener of [...(listeners.get(target) ?? [])]) listener(prompt);
+  return prompt.id;
 }
 
 /** Calls `listener` for every prompt sent to `target`; returns the unsubscribe. */

@@ -40,6 +40,9 @@ export interface TranscriptTurn {
   worktree?: TabWorktree;
   /** On an `answer`: the plan the agent put up for approval. */
   plan?: boolean;
+  /** On an `answer`: the model it came from, when that is not the turn
+   * before's (`TranscriptEntry.model`). */
+  model?: string;
   /** On an `answer`: the questions it asked, as answered. */
   questions?: readonly AskedQuestion[];
   /** On a `questions` turn: still waiting for the reply (Codex's async question). */
@@ -232,6 +235,7 @@ function buildTurns(entries: readonly TranscriptEntry[]): TranscriptTurn[] {
       ...(entry.kind === "agent" ? { subagent: entry.subagent, role: entry.role, ...(entry.finished ? { finished: true } : {}), ...(entry.running ? { running: true } : {}), ...(entry.background ? { background: true } : {}), ...(entry.workflow ? { workflow: true } : {}), ...(entry.worktree ? { worktree: entry.worktree } : {}) } : {}),
       ...(entry.kind === "step" && stepRun ? { steps: stepRun } : {}),
       ...(entry.kind === "answer" && entry.plan === true ? { plan: true } : {}),
+      ...(entry.kind === "answer" && entry.model ? { model: entry.model } : {}),
       ...(entry.kind === "answer" && entry.questions?.length ? { questions: entry.questions, ...(entry.asking ? { asking: true } : {}) } : {}),
       ...(entry.pending !== undefined ? { pending: entry.pending, failed: entry.failed === true, retrying: entry.retrying === true, ...(entry.held ? { held: true } : {}), ...(entry.queued ? { queued: true } : {}) } : {}),
     }];

@@ -113,6 +113,8 @@ import {
 export type {
   DropEdge,
   GroupNode,
+  HostModel,
+  HostModelDriver,
   LayoutNode,
   SavedLayoutTree,
   SavedTabEntry,
@@ -377,6 +379,7 @@ export function toSavedTabEntry(t: TabEntry): SavedTabEntry {
     apiKey: t.apiKey,
     localLaunch: t.localLaunch,
     localRuntime: t.localRuntime,
+    hostModel: t.hostModel,
     assistant: t.assistant,
     signIn: t.signIn || undefined,
     cloud: t.cloud || undefined,
@@ -610,7 +613,7 @@ interface TabsStore {
     scope: string,
     key: string,
     args: string[],
-    patch?: Partial<Pick<TabEntry, "label" | "assistant" | "cwd" | "location" | "stopped" | "initialInput">>,
+    patch?: Partial<Pick<TabEntry, "label" | "assistant" | "cwd" | "location" | "stopped" | "initialInput" | "userStarted">>,
   ) => void;
   /** Mark an agent tab stopped (its pane unmounts and kills the PTY) or not,
    *  without respawning anything: the wake goes through `relaunchTabInScope`
@@ -2124,7 +2127,12 @@ export const useTabsStore = create<TabsStore>((set, get) => ({
       const { tabs, layout, focusedGroupId } = scopeState(s, scope);
       if (!tabs.some((t) => t.key === key)) return {};
       const nextTabs = tabs.map((t) =>
-        t.key === key ? { ...t, ...patch, args, relaunchSeq: (t.relaunchSeq ?? 0) + 1 } : t,
+        // `userStarted` never rides over from the tab's earlier start: only a
+        // relaunch the user asked for by hand passes it (a wake by click), so
+        // an automatic respawn cannot open a runtime's tunnel.
+        t.key === key
+          ? { ...t, ...patch, userStarted: patch?.userStarted, args, relaunchSeq: (t.relaunchSeq ?? 0) + 1 }
+          : t,
       );
       return writeScope(s, scope, nextTabs, layout, focusedGroupId);
     });

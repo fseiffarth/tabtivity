@@ -62,6 +62,18 @@ Out of scope: a tool-less plain chat tab (`docs/api_chat_plan.md` Part B).
 | U16 | Runtimes on this computer (LM Studio and the like) in the + menu | **Yes, too**: every saved runtime gets a group there, not only the remote ones. |
 | U17 | How a server on a connected machine is first found | **From the + menu too**: a row "Find models on <machine>" checks vLLM's port on a click, asks for the key and lists. The Models view's Add stays for another port. |
 | U18 | Order of picking in the + menu | **Model first**: the server's group, a model, then the agent. |
+| U19 | Title of a runtime's + menu group | **The name plus "models"**: "LM Studio models", "vLLM models · <machine>". |
+| U20 | Agents that are not installed, in the + menu | **Hidden** there; an agent blocked for another reason stays greyed with its reason. The Models view shows all. |
+| U21 | Tunnel opened through project A, A is deactivated, project B holds the same machine | **It stays** while any connection to the machine is held and something still uses it. |
+| U22 | A machine that is a project host and a Machines entry | **The Machines entry's**: its label, and its held connection may carry the tunnel. |
+| U23 | Label of a project host that has none | **The project's name**, never the SSH host name. |
+| U24 | Removing a runtime while the keyring is locked | **Refused** until it is unlocked; no key is left behind. |
+| U25 | A restored tab whose tunnel is closed | **It does not start**; it says the tunnel is down. |
+| U26 | A click on such a stopped tab | **Opens the tunnel** (owner check first) and starts it; an automatic wake-up opens nothing. |
+| U27 | Where a runtime's tunnel is shown | **On the runtime's status line only**, not in a project's Ports list. |
+| U28 | The recheck finds nobody listening | **The tunnel is closed**; the next open checks the owner again. |
+| U29 | The question before a runtime's first tunnel | **Once per runtime per app session**, remembered in the window. |
+| U30 | Removing the last runtime that names a Machines entry | **Ends that entry's connection**, whoever opened it. |
 
 ## The shared-server setup (answer to U1, "what is safer")
 

@@ -309,7 +309,7 @@ started refuses (open it again), moved off keeps the cut.
   `Content-Length`, no bare line feeds, `Expect: 100-continue` answered), a path allowlist, then the request
   is **rebuilt** and sent on to the verified loopback endpoint (only `Content-Type`, `Accept`, `User-Agent`
   and a `Host` of the lane's choosing; `Connection: close`; identity encoding), after
-  `ollama_client::owner_gate` on every connect. Streaming passes through byte for byte; a client that hangs
+  `ollama_client::connect_ollama` on every connect (the server end of that connection judged by its owner, gap 162). Streaming passes through byte for byte; a client that hangs
   up drops the upstream connection (the generation stops). Limits: 32 MiB body, 15 s head, 120 s body, 15 min
   idle, 4 h per exchange, 32 exchanges per lane. Refusals are JSON in the shape of the API asked
   (native, OpenAI, Anthropic).

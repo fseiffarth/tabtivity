@@ -1,16 +1,17 @@
 import { create } from "zustand";
 
-import type { FilesPanelView } from "../types";
+import { isDetachedWindow } from "./detachedContext";
+import { isViewShown, useRootOverlayStore } from "./rootOverlay";
 
 /**
- * The chat shown in **Tabby's side-panel view**
- * (`components/assistant/AssistantView`), opened by the panel's edge-rail icon
- * or its switcher, or by `showAssistant` (a `jumpToTab` aimed at one of its
+ * The chat shown in **Tabby's view** of the cockpit window
+ * (`components/assistant/AssistantView`), opened by the window's view strip,
+ * the Open Tabby chord, or `showAssistant` (a `jumpToTab` aimed at one of its
  * chats).
  *
- * A store rather than view state because the side panel remounts on every
- * project switch (it is keyed by project id) and the chat shown must survive
- * that. It holds only ids: the chats themselves are the assistant scope's tabs
+ * A store rather than view state because the window mounts only the view it
+ * shows, and the chat shown must survive a switch away and back. It holds only
+ * ids: the chats themselves are the assistant scope's tabs
  * (`stores/assistantScope`), and the CLI/model options are read by the view
  * while it is up.
  */
@@ -29,22 +30,18 @@ export const useAssistantViewStore = create<AssistantViewState>((set) => ({
   forget: (chatKey) => set((s) => (s.selectedKey === chatKey ? { selectedKey: null } : s)),
 }));
 
-const ASSISTANT_VIEW: FilesPanelView = "assistant";
-
-/** Open the side panel on the Tabby view — on `chatKey` when given, else on
- *  what it showed last. The shell owns the panel, so this asks it through the
- *  same `app:reveal-side-panel` event the tours use, naming the view. */
+/** Show Tabby's view of the cockpit window — on `chatKey` when given, else on
+ *  what it showed last. With the experiment off the window's gate refuses it
+ *  (`lib/cockpit/viewGates`); a popout has no cockpit window to open. */
 export function showAssistant(chatKey?: string) {
+  if (isDetachedWindow()) return;
   if (chatKey) useAssistantViewStore.getState().select(chatKey);
-  window.dispatchEvent(new CustomEvent("app:reveal-side-panel", { detail: { view: ASSISTANT_VIEW } }));
+  useRootOverlayStore.getState().openView("assistant");
 }
 
-/** The event `toggleAssistant` sends; the shell answers it. */
-export const TOGGLE_ASSISTANT_EVENT = "app:toggle-assistant";
-
-/** Toggle the side panel on the Tabby view, as its rail icon does: shown on
- *  that view it closes, else it opens on it (the Open Tabby chord,
- *  `useSteering`). The shell owns the panel's state, so this asks it. */
+/** The Open Tabby chord (`useSteering`), as `toggleRootConsole` is Root's:
+ *  closed -> Tabby; up on another view -> switch to Tabby; on Tabby -> close. */
 export function toggleAssistant() {
-  window.dispatchEvent(new CustomEvent(TOGGLE_ASSISTANT_EVENT));
+  if (isViewShown("assistant")) useRootOverlayStore.getState().close();
+  else showAssistant();
 }

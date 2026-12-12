@@ -3,7 +3,7 @@ import { agentWork } from "./agentBusy";
 import { isCursorTab } from "./cursorAgent";
 import { isOpenCodeTab, readOpenCodeNotice } from "./openCodeMini";
 import type { ReadableLine } from "./readableScreen";
-import { pressHintShown, readCodexHooksPage, readReviewStep, readSelectPrompt, readStrayDialog, type SelectPrompt } from "./selectPrompt";
+import { draftHoldsDialog, pressHintShown, readCodexHooksPage, readReviewStep, readSelectPrompt, readStrayDialog, type SelectPrompt } from "./selectPrompt";
 import { inputFrameStart } from "./statusLine";
 
 /**
@@ -23,8 +23,16 @@ import { inputFrameStart } from "./statusLine";
  * Chat would type into the prompt. The other CLIs keep (or draw) a `›`/`>` box
  * where a dialog sits, and have not been captured the same way. The desktop Reader
  * (`readReaderLive`) and the phone (`readLiveQuestion`) both ask this.
+ *
+ * One exception, Claude Code 2.1.339+: a dialog waits while the box holds
+ * unsent text, and then the box stays on screen under it, the dialog's own
+ * footer saying so (`draftHoldsDialog`, `Send or clear your message to
+ * answer`). `tail` is the screen above the frame; with that footer last in it
+ * the rows above are the dialog (the last row only: a sentence of output
+ * that ends alike is not one).
  */
-export function boxHidesDialog(agentLabel: string | undefined, frameFound: boolean): boolean {
+export function boxHidesDialog(agentLabel: string | undefined, frameFound: boolean, tail: readonly { text: string }[] = []): boolean {
+  if (frameFound && agentFamily(agentLabel ?? "") === "claude" && draftHoldsDialog(tail, 1)) return false;
   return frameFound && (agentFamily(agentLabel ?? "") === "claude" || isCursorTab(agentLabel));
 }
 
@@ -47,7 +55,7 @@ export function readLiveQuestion(
   if (hooksPage) return hooksPage;
   // A page that names its own keys (`Press enter to save`) holds no input box.
   const noFrame = pressHintShown(screen) || inputFrameStart(screen, agentLabel) >= screen.length;
-  if (boxHidesDialog(agentLabel, !noFrame)) return null;
+  if (boxHidesDialog(agentLabel, !noFrame, tail)) return null;
   // OpenCode's notice (`What's new`) takes every key until closed.
   return (isOpenCodeTab(agentLabel) ? readOpenCodeNotice(tail) : null)
     ?? readSelectPrompt(tail, agentLabel, columns) ?? readReviewStep(tail, agentLabel)

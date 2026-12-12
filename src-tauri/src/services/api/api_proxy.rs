@@ -37,6 +37,12 @@
 //! that redirects the base URL, a prompt-injected `env` dump — is worthless off
 //! this machine and dies with its tab.
 //!
+//! **The runtime route** (`/runtime/<rt-id>/…`, [`runtime_route`]): the relay
+//! to a runtime on a connected machine, through its forward's Unix socket
+//! only, with a token bound to that runtime ([`GrantRoute::Runtime`],
+//! [`issue_runtime`]) and the runtime's own key, if it has one. Unmetered;
+//! the remote owner is checked again under traffic (decision 10).
+//!
 //! **Its own listener**, not a route on the MCP listener (`commands::root_mcp`):
 //! that one is shaped for one small JSON-RPC message per socket — 30 s socket
 //! lifetime, `Connection: close`, a 1 MiB-class body bound, JSON-only — and a
@@ -135,10 +141,20 @@ pub fn upstream_host(provider: Provider) -> Option<&'static str> {
 // ---------------------------------------------------------------------------
 // Grants
 
+/// What a proxy token opens: one provider's routes, or one runtime's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GrantRoute {
+    /// `/<provider>/…`, forwarded with the provider's key.
+    Provider(Provider),
+    /// `/runtime/<id>/…`: the runtime on a connected machine with this id
+    /// ([`runtime_route`]). Never a provider route, and no other runtime's.
+    Runtime(String),
+}
+
 /// What a proxy token stands for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Grant {
-    pub provider: Provider,
+    pub route: GrantRoute,
     /// The agent home's scope (`agent_home::scope_of`).
     pub scope: String,
     /// The PTY id of the tab.
@@ -176,7 +192,7 @@ fn mint() -> Option<String> {
 /// [`issue`] hands a spawn — for other modules' teardown tests.
 #[cfg(test)]
 pub(crate) fn issue_for_test(scope: &str, tab: &str) -> Option<String> {
-    issue_grant(Grant { provider: Provider::Anthropic, scope: scope.to_string(), tab: tab.to_string(), tmux: None, admin: None })
+    issue_grant(Grant { route: GrantRoute::Provider(Provider::Anthropic), scope: scope.to_string(), tab: tab.to_string(), tmux: None, admin: None })
 }
 
 /// The token for `grant`: the one it already holds (a respawn of the same tab
@@ -214,13 +230,43 @@ pub fn issue(provider: Provider, admin: Option<&'static str>, scope: &str, tab: 
         key_for(provider)?;
     }
     let token = issue_grant(Grant {
-        provider,
+        route: GrantRoute::Provider(provider),
         scope: scope.to_string(),
         tab: tab.to_string(),
         tmux: tmux.map(str::to_string),
         admin,
     })?;
     Some((token, base))
+}
+
+/// A proxy token and the relay's address for a tab on the runtime `runtime_id`
+/// on a connected machine ([`runtime_route`]): bound to that runtime, `scope`
+/// and `tab` (and `tmux`, as [`issue`]'s), revoked as every grant is. `None`
+/// when the proxy is not running in this process or `runtime_id` is not a
+/// runtime id. Reads nothing: whether the runtime has a forward is the
+/// spawn's check, and every request's.
+pub fn issue_runtime(runtime_id: &str, scope: &str, tab: &str, tmux: Option<&str>) -> Option<(String, String)> {
+    let base = runtime_route::base_url(runtime_id)?;
+    let token = issue_grant(Grant {
+        route: GrantRoute::Runtime(runtime_id.to_string()),
+        scope: scope.to_string(),
+        tab: tab.to_string(),
+        tmux: tmux.map(str::to_string),
+        admin: None,
+    })?;
+    Some((token, base))
+}
+
+/// Revoke every grant for the runtime `runtime_id` (the runtime was removed:
+/// a tab started before must never reach a runtime saved later under the id).
+pub fn revoke_runtime(runtime_id: &str) {
+    grants().lock_ok().retain(|_, h| !matches!(&h.grant.route, GrantRoute::Runtime(id) if id == runtime_id));
+}
+
+/// The relay's address for the runtime `runtime_id` while the proxy runs here:
+/// `http://127.0.0.1:<port>/runtime/<id>` (a CLI appends `/v1/…`).
+pub fn runtime_base_url(runtime_id: &str) -> Option<String> {
+    runtime_route::base_url(runtime_id)
 }
 
 /// The tmux session a spawn's grant is bound to: the tab's `tmux_session`,
@@ -329,14 +375,14 @@ fn revoke_all() {
 /// holds a token for the slot number, and it must never send to an endpoint
 /// added under that number later.
 pub fn revoke_provider(provider: Provider) {
-    grants().lock_ok().retain(|_, h| h.grant.provider != provider);
+    grants().lock_ok().retain(|_, h| h.grant.route != GrantRoute::Provider(provider));
 }
 
 /// A grant for `provider` with no key, upstream or tmux session behind it,
 /// for the revocation tests.
 #[cfg(test)]
 pub(crate) fn issue_provider_for_test(provider: Provider, scope: &str, tab: &str) -> Option<String> {
-    issue_grant(Grant { provider, scope: scope.to_string(), tab: tab.to_string(), tmux: None, admin: None })
+    issue_grant(Grant { route: GrantRoute::Provider(provider), scope: scope.to_string(), tab: tab.to_string(), tmux: None, admin: None })
 }
 
 // ---------------------------------------------------------------------------
@@ -641,6 +687,11 @@ struct ProxyState {
     idle_wait: Duration,
     /// Who may hear a plain-HTTP custom endpoint's key ([`judge_by_owner`]).
     judge: Judge,
+    /// The runtime route's view of the forwards, records, keys and owner
+    /// check ([`runtime_route::Live`]; a fixed one in tests).
+    runtimes: Arc<dyn runtime_route::Backend>,
+    /// The runtime route's owner rechecks, per runtime id.
+    rechecks: Arc<runtime_route::Rechecks>,
 }
 
 impl ProxyState {
@@ -657,6 +708,8 @@ impl ProxyState {
             max_buffered: MAX_BUFFERED,
             idle_wait: IDLE_WAIT,
             judge: judge_by_owner,
+            runtimes: Arc::new(runtime_route::Live),
+            rechecks: Arc::new(runtime_route::Rechecks::default()),
         }
     }
 }
@@ -1822,6 +1875,10 @@ async fn handle(State(state): State<ProxyState>, request: Request) -> Response {
         .extensions
         .get::<axum::extract::ConnectInfo<Conn>>()
         .map(|c| Busy::new(&c.0 .0));
+    // A runtime on a connected machine: its own route, grants and rules.
+    if runtime_route::is_runtime_path(parts.uri.path()) {
+        return runtime_route::handle(&state, parts, body, busy).await;
+    }
     let Some((provider, rest)) = split_route(parts.uri.path()) else {
         return refuse(None, Refusal::NotFound);
     };
@@ -1831,7 +1888,7 @@ async fn handle(State(state): State<ProxyState>, request: Request) -> Response {
     let query = parts.uri.query();
     let grant = presented_token(&parts.headers, query)
         .and_then(|t| lookup(&t))
-        .filter(|g| g.provider == provider);
+        .filter(|g| g.route == GrantRoute::Provider(provider));
     let Some(grant) = grant else {
         return refuse(Some(provider), Refusal::Unauthorized);
     };
@@ -2205,6 +2262,10 @@ fn usage_end(_grant: &Grant, metered: Option<Metered>, how: StreamEnd) {
         metered.settle(how == StreamEnd::Complete);
     }
 }
+
+// The relay to a runtime on a connected machine (`/runtime/<id>/…`).
+mod runtime_route;
+pub use runtime_route::{RELAY_DOWN, RUNTIME_TOKEN_CARRIER, RUNTIME_TOKEN_ENV};
 
 #[cfg(test)]
 mod tests;

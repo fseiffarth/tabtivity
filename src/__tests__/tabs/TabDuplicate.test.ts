@@ -185,7 +185,18 @@ describe("duplicateSpec", () => {
     // frozen at creation — a copy still carrying either would collide with the
     // original's conversation.
     expect(spec.args).toEqual(["--session-id", spec.sessionId, "--verbose"]);
-    expect(spec.env).toEqual({ [envName("TAB_UID")]: spec.sessionId, TERM: "xterm" });
+    // …while the source's id rides along as the conversation the copy forks.
+    expect(spec.env).toEqual({
+      [envName("TAB_UID")]: spec.sessionId,
+      TERM: "xterm",
+      [envName("FORK_OF")]: "sess-1",
+    });
+  });
+
+  it("forks from the tab it copies, not from that tab's own source", () => {
+    const copy = { ...duplicateSpec(agent), key: "agent-2" } as TabEntry;
+    const second = duplicateSpec(copy);
+    expect(second.env?.[envName("FORK_OF")]).toBe(copy.sessionId);
   });
 
   it("drops the identities a second tab must not share", () => {

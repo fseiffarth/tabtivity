@@ -21,11 +21,11 @@ import { AGENT_CRON_MESSAGE } from "./agentCron";
  * but a session file under `<state_dir>/agent-cron/`.
  */
 
-/** What a run did, for the log line in the scheduler. Not surfaced in the UI:
- *  the panel says when the next run is, and the toggle is greyed for an agent
- *  the backend cannot drive (`AgentInfo.warmup`), so the failures left here are
- *  the ones nobody can act on from a settings panel. */
-export type AgentCronOutcome = "started" | "unsupported" | "not_installed" | "failed";
+/** What a run did, for the log line in the scheduler. Only `signed_out` is
+ *  surfaced (the agent's row says "Not signed in" and offers Sign in): the
+ *  toggle is greyed for an agent the backend cannot drive (`AgentInfo.warmup`),
+ *  so the other failures are the ones nobody can act on from a settings panel. */
+export type AgentCronOutcome = "started" | "unsupported" | "not_installed" | "signed_out" | "failed";
 
 /** The backend's reply: which process it started. */
 interface AgentWarmupLaunch {
@@ -35,9 +35,13 @@ interface AgentWarmupLaunch {
 }
 
 /** Map the backend's refusal text onto an outcome. The messages are the
- *  command's own (`agent_warmup`); anything else is a spawn failure. */
+ *  command's own (`agent_warmup`); anything else is a spawn failure. A
+ *  `signed_out` prefix is the fixed code of a CLI that ended at once on its
+ *  "not logged in" line (`services::warmup_watch`): not "unsupported", the
+ *  agent can be run once it is signed in. */
 export function classifyWarmupError(error: unknown): AgentCronOutcome {
   const text = typeof error === "string" ? error : error instanceof Error ? error.message : String(error);
+  if (/^signed_out\b/.test(text)) return "signed_out";
   if (/no known non-interactive mode|unknown agent/i.test(text)) return "unsupported";
   if (/is not installed/i.test(text)) return "not_installed";
   return "failed";

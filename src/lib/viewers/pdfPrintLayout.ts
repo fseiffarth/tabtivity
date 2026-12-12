@@ -34,6 +34,7 @@ import {
   type PDFPage,
 } from "pdf-lib";
 import { MARGIN_CM, clampCopies, clampScale, pageBoxCm, type PrintOptions } from "./print";
+import { flattenFormFields } from "./pdfScrub";
 import {
   GUTTER_CM,
   autoTurn,
@@ -137,6 +138,10 @@ export async function layoutPrintPdf(
   { bakeGrayscale = false }: { bakeGrayscale?: boolean } = {},
 ): Promise<Uint8Array> {
   const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
+  // An embedded page is its content stream only: annotations stay behind, and a
+  // form's widgets are annotations — a filled-in form printed blank (#pdf-forms).
+  // Burnt in first, as a rearranged save does, so each field prints as it shows.
+  flattenFormFields(src);
   const out = await PDFDocument.create();
   const [wCm, hCm] = pageBoxCm(opts);
   const paperW = wCm * PT_PER_CM;

@@ -3,9 +3,9 @@
  * filter and selection state) and `stores/rootOverlay` (which view the shared
  * window shows) can both name them without importing each other.
  *
- * Ten views in four groups (`VIEW_GROUPS`): Root, the cockpit's own three,
+ * Eleven views in four groups (`VIEW_GROUPS`): Root, the cockpit's own three,
  * the system pages (agents, machines, models) and the cross-project apps
- * (mail, to-do, calendar). Only the shown view is mounted (mail's unsent
+ * (Tabby — the id is `assistant` — mail, to-do, calendar). Only the shown view is mounted (mail's unsent
  * composers excepted, `MailView`).
  */
 export type CockpitView = "now" | "projects" | "tonight";
@@ -13,8 +13,8 @@ export const COCKPIT_VIEWS: readonly CockpitView[] = ["now", "projects", "tonigh
 
 /** The cross-project apps and system pages that used to float as overlays of
  *  their own and are views of the one window now. */
-export type AppView = "mail" | "calendar" | "todo" | "agents" | "models" | "machines";
-export const APP_VIEWS: readonly AppView[] = ["mail", "calendar", "todo", "agents", "models", "machines"];
+export type AppView = "assistant" | "mail" | "calendar" | "todo" | "agents" | "models" | "machines";
+export const APP_VIEWS: readonly AppView[] = ["assistant", "mail", "calendar", "todo", "agents", "models", "machines"];
 
 /** Every view but Root. */
 export type ConsoleView = CockpitView | AppView;
@@ -27,7 +27,7 @@ export const VIEW_GROUPS: readonly (readonly WindowView[])[] = [
   ["root"],
   ["now", "projects", "tonight"],
   ["agents", "machines", "models"],
-  ["mail", "todo", "calendar"],
+  ["assistant", "mail", "todo", "calendar"],
 ];
 
 export function isAppView(view: WindowView): view is AppView {

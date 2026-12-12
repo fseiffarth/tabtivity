@@ -73,6 +73,13 @@ describe("the Chat's thinking of a local model", () => {
     expect(block?.closest(".terminal-reader-turn")).toBeNull();
   });
 
+  it("asks for it in Tabby's OpenCode chat, a plain agent tab on a local model", async () => {
+    mount({ ...localTab, kind: "agent", localDriver: undefined, sessionId: "s-1", assistant: { cli: "opencode_local", model: "qwen3:8b" } });
+    await screen.findByText("Because.");
+    expect(invoke).toHaveBeenCalledWith("agent_tab_transcript", expect.objectContaining({ agent: "opencode", localModel: true, thinking: true }));
+    expect(document.querySelector("section.work-block")).not.toBeNull();
+  });
+
   it("sums the turn's tool calls up in the block's header and lists them when opened", async () => {
     mount(localTab);
     await screen.findByText("Because.");

@@ -42,7 +42,7 @@ pub fn resume_pinned(agent: &str, project_id: Option<&str>, uid: &str, cwd: &str
         }
         "vibe" => {
             let home = scope_home(project_id).join(".vibe");
-            recorded_pinned(read_live_session_for(project_id, uid), |id| agent_session::vibe_session_exists(&home, id))
+            vibe_pinned(read_live_session_for(project_id, uid), uid, |id| agent_session::vibe_session_exists(&home, id))
         }
         "opencode" => crate::services::opencode_session::resume_pinned(project_id, uid),
         // Copilot is always launched onto `--session-id <its record, else its
@@ -82,6 +82,14 @@ fn recorded_pinned(live: Option<String>, exists: impl Fn(&str) -> bool) -> bool 
     live.is_some_and(|id| exists(&id))
 }
 
+/// Vibe's rule (`resolve_vibe_session_impl`, rows 1 and 2): the recorded
+/// conversation while Vibe has it, else the tab's own key once saved. A tab
+/// that never prompted has neither and is not stopped, as before (its respawn
+/// would be a fresh session, which the sweep treats as losing the tab).
+fn vibe_pinned(live: Option<String>, uid: &str, exists: impl Fn(&str) -> bool) -> bool {
+    recorded_pinned(live, &exists) || exists(uid)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,6 +116,16 @@ mod tests {
         assert!(!recorded_pinned(None, |_| true));
         assert!(!recorded_pinned(Some(CLEARED.into()), |_| false));
         assert!(recorded_pinned(Some(CLEARED.into()), |id| id == CLEARED));
+    }
+
+    #[test]
+    fn vibe_is_pinned_by_its_record_or_its_own_saved_key() {
+        assert!(!vibe_pinned(None, KEY, |_| false));
+        assert!(vibe_pinned(None, KEY, |id| id == KEY));
+        assert!(vibe_pinned(Some(CLEARED.into()), KEY, |id| id == CLEARED));
+        // A record whose session is gone falls back to the key's own.
+        assert!(vibe_pinned(Some(CLEARED.into()), KEY, |id| id == KEY));
+        assert!(!vibe_pinned(Some(CLEARED.into()), KEY, |id| id == "other"));
     }
 
     #[test]

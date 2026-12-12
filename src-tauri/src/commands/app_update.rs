@@ -48,10 +48,25 @@ fn describe(staged: &app_update::Staged) -> StagedInfo {
     }
 }
 
-/// Ask GitHub whether a newer release exists.
+/// Ask GitHub whether a newer release exists. The answer is stored beside the
+/// daily lookup's, so the window's update card and that lookup start from it.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn check_app_update() -> Result<UpdateCheck, String> {
-    app_update::check().await
+    let check = app_update::check().await?;
+    if let Some(latest) = check.latest.clone() {
+        let _ = app_core::rt::spawn_blocking(move || app_update::remember_release(Ok(latest))).await;
+    }
+    Ok(check)
+}
+
+/// The last stored release lookup against the running build — the daily
+/// check's or a Settings → Updates click's — for the window's "a new version
+/// is out" card. Reads the store only; never asks GitHub.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn app_release_status() -> app_update::ReleaseStatus {
+    app_core::rt::spawn_blocking(app_update::release_status)
+        .await
+        .unwrap_or_else(|_| app_update::release_status_from(&Default::default(), app_update::current_version()))
 }
 
 /// The release page, for the "open on GitHub" link. A constant rather than

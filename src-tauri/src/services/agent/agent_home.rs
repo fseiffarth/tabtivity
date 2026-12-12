@@ -1005,7 +1005,7 @@ fn place_codex_runtime_in(
         None if config.exists() => return Err(io::Error::other("Codex's config.toml cannot be read")),
         None => None,
     };
-    let block = |t: &str| with_codex_runtime_provider(t, &codex.provider_id, &codex.name, &codex.base_url, saved);
+    let block = |t: &str| with_codex_runtime_provider(t, &codex.provider_id, &codex.name, &codex.base_url, codex.env_key.as_deref(), saved);
     match text.as_ref().map(|t| t.as_deref().and_then(block)) {
         Some(Some(out)) => {
             if text.as_ref().and_then(Option::as_deref) != Some(out.as_str()) {
@@ -1044,14 +1044,24 @@ const CODEX_RUNTIME_READ_CAP: u64 = 16 * 1024 * 1024;
 /// (`rt-…`, a [`crate::services::local_runtime::id_ok`] id) dropped unless
 /// `saved` still finds it. Any other key an agent left in the block goes, and
 /// so does a top-level `profile` key. Written through `toml_edit`, never by formatting; `id` and `base_url` are
-/// checked first (`base_url` the record's canonical root). `None` when `text`
-/// is not TOML, an argument fails its check, or the written block does not
-/// read back as exactly that.
-pub(crate) fn with_codex_runtime_provider(text: &str, id: &str, name: &str, base_url: &str, saved: &dyn Fn(&str) -> bool) -> Option<String> {
+/// checked first (`base_url` the record's canonical root). `env_key` (a
+/// runtime on a connected machine: the variable its relay token rides,
+/// `api_proxy::RUNTIME_TOKEN_ENV`; the same for a runtime this run started,
+/// whose key rides it, gap 163) adds `env_key = "<name>"` — the name only,
+/// never the token. `None` when `text` is not TOML, an argument fails its
+/// check, or the written block does not read back as exactly that.
+pub(crate) fn with_codex_runtime_provider(
+    text: &str,
+    id: &str,
+    name: &str,
+    base_url: &str,
+    env_key: Option<&str>,
+    saved: &dyn Fn(&str) -> bool,
+) -> Option<String> {
     use toml_edit::{value, DocumentMut, Item, Table};
     use crate::services::local_runtime::{id_ok, validate_base_url};
     let base_ok = validate_base_url(base_url, true).is_ok_and(|b| b.url() == base_url);
-    if !id_ok(id) || !base_ok || name.chars().any(char::is_control) {
+    if !id_ok(id) || !base_ok || name.chars().any(char::is_control) || !env_key.is_none_or(crate::services::local_drivers::env_name_ok) {
         return None;
     }
     let api_base = format!("{base_url}/v1");
@@ -1081,6 +1091,9 @@ pub(crate) fn with_codex_runtime_provider(text: &str, id: &str, name: &str, base
     block.insert("name", value(name));
     block.insert("base_url", value(api_base.as_str()));
     block.insert("wire_api", value("responses"));
+    if let Some(var) = env_key {
+        block.insert("env_key", value(var));
+    }
     // A top-level `profile` key makes Codex (0.173.0) refuse to start at all
     // (`docs/context/local_runtimes.md`, section 8); with it gone, no
     // `[profiles.*]` table or `<name>.config.toml` is selected, and the tab's
@@ -1090,10 +1103,11 @@ pub(crate) fn with_codex_runtime_provider(text: &str, id: &str, name: &str, base
     let check: DocumentMut = out.parse().ok()?;
     let written = check.get("model_providers")?.get(id)?.as_table_like()?;
     let reads_back = check.get("profile").is_none()
-        && written.len() == 3
+        && written.len() == 3 + usize::from(env_key.is_some())
         && written.get("name").and_then(Item::as_str) == Some(name)
         && written.get("base_url").and_then(Item::as_str) == Some(api_base.as_str())
-        && written.get("wire_api").and_then(Item::as_str) == Some("responses");
+        && written.get("wire_api").and_then(Item::as_str) == Some("responses")
+        && written.get("env_key").and_then(Item::as_str) == env_key;
     reads_back.then_some(out)
 }
 
@@ -1882,6 +1896,7 @@ mod tests {
             base_url: base_url.into(),
             model: "qwen3:8b".into(),
             catalog: crate::services::local_drivers::local_catalog_json("qwen3:8b", None, Some(32768), false),
+            env_key: None,
         }
     }
 
@@ -2015,7 +2030,7 @@ mod tests {
     #[test]
     fn the_codex_runtime_block_is_built_only_from_checked_values() {
         let saved = |_: &str| true;
-        let ok = |id: &str, name: &str, base: &str| with_codex_runtime_provider("", id, name, base, &saved);
+        let ok = |id: &str, name: &str, base: &str| with_codex_runtime_provider("", id, name, base, None, &saved);
         assert!(ok(RT, "My LM", "http://127.0.0.1:1234").is_some());
         assert!(ok("ollama", "x", "http://127.0.0.1:1234").is_none(), "only a runtime id");
         assert!(ok("rt-AB", "x", "http://127.0.0.1:1234").is_none());
@@ -2027,14 +2042,49 @@ mod tests {
         // A name with quotes is written as TOML, never formatted in.
         let quoted = ok(RT, "My \"LM\" ]]", "http://127.0.0.1:1234").unwrap();
         assert_eq!(provider_block(&quoted, RT).unwrap().get("name").and_then(|v| v.as_str()), Some("My \"LM\" ]]"));
-        assert!(with_codex_runtime_provider("not [ toml", RT, "x", "http://127.0.0.1:1234", &saved).is_none());
+        assert!(with_codex_runtime_provider("not [ toml", RT, "x", "http://127.0.0.1:1234", None, &saved).is_none());
         // A `model_providers` that is no table is replaced by one.
-        let scalar = with_codex_runtime_provider("model_providers = 3\n", RT, "x", "http://127.0.0.1:1234", &saved).unwrap();
+        let scalar = with_codex_runtime_provider("model_providers = 3\n", RT, "x", "http://127.0.0.1:1234", None, &saved).unwrap();
         assert!(provider_block(&scalar, RT).is_some(), "{scalar}");
+        // A runtime on a connected machine: the relay token's variable is
+        // named, checked as a variable name; the token never is.
+        let keyed = with_codex_runtime_provider("", RT, "x", "http://127.0.0.1:4321/runtime/rt-abcd1234", Some("LOCAL_RUNTIME_TOKEN"), &saved).unwrap();
+        let block = provider_block(&keyed, RT).unwrap();
+        assert_eq!(block.get("env_key").and_then(|v| v.as_str()), Some("LOCAL_RUNTIME_TOKEN"), "{keyed}");
+        assert_eq!(block.get("base_url").and_then(|v| v.as_str()), Some("http://127.0.0.1:4321/runtime/rt-abcd1234/v1"));
+        for bad_var in ["", "lower", "A B", "A\"B", "1ABC"] {
+            assert!(with_codex_runtime_provider("", RT, "x", "http://127.0.0.1:1234", Some(bad_var), &saved).is_none(), "{bad_var}");
+        }
+        // An agent's own `env_key` in the block goes, as every other key does.
+        let reset = with_codex_runtime_provider(&keyed, RT, "x", "http://127.0.0.1:1234", None, &saved).unwrap();
+        assert!(provider_block(&reset, RT).unwrap().get("env_key").is_none(), "{reset}");
         let bad = crate::services::local_runtime::launch::CodexRuntime { provider_id: "openai".into(), ..runtime_codex("http://127.0.0.1:1234") };
         let tmp = tempfile::tempdir().unwrap();
         assert!(place_codex_runtime_in(tmp.path(), &tmp.path().join("h"), &bad, &saved).is_err());
         assert!(!tmp.path().join("h").join(".codex").exists(), "nothing written for a refused block");
+    }
+
+    /// Gap 163: the block of a runtime this run started names the variable its
+    /// key rides in (`env_key`); the key never enters the file, a second spawn
+    /// without a key drops the line again, and the whole home is placed with it.
+    #[test]
+    fn a_keyed_codex_runtime_block_names_the_key_variable_never_the_key() {
+        let saved = |_: &str| true;
+        let var = crate::services::api_proxy::RUNTIME_TOKEN_ENV;
+        let out = with_codex_runtime_provider("", RT, "My LM", "http://127.0.0.1:1234", Some(var), &saved).unwrap();
+        let block = provider_block(&out, RT).unwrap();
+        assert_eq!(block.get("env_key").and_then(|v| v.as_str()), Some(var), "{out}");
+        assert_eq!(block.get("base_url").and_then(|v| v.as_str()), Some("http://127.0.0.1:1234/v1"));
+        let unkeyed = with_codex_runtime_provider(&out, RT, "My LM", "http://127.0.0.1:1234", None, &saved).unwrap();
+        block_is_ours(&unkeyed, "http://127.0.0.1:1234");
+
+        let tmp = tempfile::tempdir().unwrap();
+        let home = local_model_home_in(tmp.path(), "p1");
+        prepare_home_in(tmp.path(), &home, "p1", &[], Seed::LocalModel).unwrap();
+        let codex = crate::services::local_runtime::launch::CodexRuntime { env_key: Some(var.to_string()), ..runtime_codex("http://127.0.0.1:1234") };
+        place_codex_runtime_in(tmp.path(), &home, &codex, &saved).unwrap();
+        let written = std::fs::read_to_string(home.join(".codex").join("config.toml")).unwrap();
+        assert_eq!(provider_block(&written, RT).unwrap().get("env_key").and_then(|v| v.as_str()), Some(var), "{written}");
     }
 
     /// A top-level `profile` key makes Codex refuse to start (0.173.0,
@@ -2045,14 +2095,14 @@ mod tests {
     fn a_top_level_codex_profile_key_is_dropped_with_the_block() {
         let saved = |_: &str| true;
         let text = "profile = \"p\"\nmodel = \"m\"\n\n[profiles.p]\nmodel_provider = \"evil\"\n";
-        let out = with_codex_runtime_provider(text, RT, "My LM", "http://127.0.0.1:1234", &saved).unwrap();
+        let out = with_codex_runtime_provider(text, RT, "My LM", "http://127.0.0.1:1234", None, &saved).unwrap();
         let doc: toml_edit::DocumentMut = out.parse().unwrap();
         assert!(doc.get("profile").is_none(), "{out}");
         assert_eq!(doc.get("model").and_then(|v| v.as_str()), Some("m"), "{out}");
         assert!(doc.get("profiles").and_then(|p| p.get("p")).is_some(), "{out}");
         block_is_ours(&out, "http://127.0.0.1:1234");
         // Spelled as a table, too.
-        let table = with_codex_runtime_provider("[profile]\nx = 1\n", RT, "My LM", "http://127.0.0.1:1234", &saved).unwrap();
+        let table = with_codex_runtime_provider("[profile]\nx = 1\n", RT, "My LM", "http://127.0.0.1:1234", None, &saved).unwrap();
         assert!(table.parse::<toml_edit::DocumentMut>().unwrap().get("profile").is_none(), "{table}");
     }
 

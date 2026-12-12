@@ -33,6 +33,7 @@ import { copiedSignIn, osc52Text, type SignIn } from "../../terminal/signIn";
 import { type DictationSession } from "../../voiceSession";
 import { paintMicLevel } from "../../../../shared/voice";
 import { type VoiceNote, LINK_WAIT_MS } from "./terminalShared";
+import { selectionReaches } from "../../textSelection";
 
 const PING_INTERVAL = 20_000;
 
@@ -316,6 +317,8 @@ export function useTerminalSocket({
       if (stream && followOutput) {
         cancelAnimationFrame(readableScrollFrame);
         readableScrollFrame = requestAnimationFrame(() => {
+          // Words held selected stay under the phone's handles.
+          if (selectionReaches(stream)) return;
           stream.scrollTo({ top: stream.scrollHeight });
           followReadable(true);
         });

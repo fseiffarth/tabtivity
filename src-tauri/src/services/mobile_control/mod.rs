@@ -44,6 +44,7 @@ pub mod serve;
 pub mod shell_mask;
 pub mod push;
 pub mod sign_in;
+pub mod supervise;
 pub mod store;
 pub mod uploads;
 pub mod vpn;

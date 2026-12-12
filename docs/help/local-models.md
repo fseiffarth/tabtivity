@@ -1,7 +1,7 @@
 ---
 id: local-models
 title: Local models with Ollama
-keywords: [ollama, local model, model, gpu, vram, pull, download, offline, vibe, mistral, autocomplete, qwen, llama, gemma]
+keywords: [ollama, local model, model, gpu, vram, pull, download, offline, vibe, mistral, autocomplete, qwen, llama, gemma, vllm, runtime, model server, shared server]
 related: [agent-clis, files-and-viewers, root-console, mail-calendar]
 ---
 
@@ -89,11 +89,11 @@ dedicated GPU, otherwise system RAM. Sizes are approximate download sizes.
 | GPU with 16 GB or more | `qwen2.5-coder:14b` or `gemma3:12b` | about 8–9 GB |
 
 For autocomplete, a small model (1.5b–3b) answers fastest even on a big
-machine. For agent tabs other than Mistral, the model must support tool
-calling; the Models & agents menu tags models without it "no tools". A
-Mistral tab runs on any model: on a model with tool calling it can read
-files, edit and run commands in the project; on a "no tools" model it only
-chats.
+machine. For agent tabs, Mistral included, the model must support tool
+calling; the Models & agents menu tags models without it "no tools". Mistral
+sends its own file and shell tools with every request whatever its settings
+say, so a "no tools" model gets no Mistral tab (it used to open one that
+could only chat).
 
 ## 4. Load a model onto the GPU
 
@@ -155,7 +155,13 @@ page also offers **Install** cards for the three that Tabtivity can install.
   and version. **Start** and **Stop** work only on a copy Tabtivity installed
   itself, on a loopback address; a server you started some other way is only
   connected to, never stopped from here. Tabtivity stops the ones it started
-  when it quits. **Install** downloads and checks the program (llama.cpp and
+  when it quits. A llama.cpp or Lemonade server Tabtivity starts gets a new
+  random key each time and answers only requests that carry it: Tabtivity's
+  own, and the agent tabs you open on it (a tab that was open across a restart
+  of its runtime needs restarting too). Web pages and other agents get no
+  answer. Its downloads and settings stay in Tabtivity's folder for that
+  runtime, not your own `~/.cache`. LM Studio's server has no such key from the
+  command line. **Install** downloads and checks the program (llama.cpp and
   Lemonade against a pinned checksum), unpacks it into Tabtivity's own folder in
   the install sandbox, and shows the installer's last line; **Update** appears
   when a newer version is pinned. It says so where no install is offered.
@@ -176,6 +182,50 @@ page also offers **Install** cards for the three that Tabtivity can install.
   needs the setting that allows a server on another computer first. Runtimes
   are not available on a hosted server.
 
+## A model server on another machine (vLLM)
+
+A runtime can also be a server on a machine you reach over SSH: a remote
+project's host or one of the header's **Machines** entries. It is made for a
+shared **vLLM**: one account runs the server and several people use it, each
+through their own SSH login.
+
+- **Start the server on that machine's own loopback**, for example
+  `vllm serve <model> --host 127.0.0.1 --port 8000 --enable-auto-tool-choice
+  --tool-call-parser <parser>`. Give an API key in the `VLLM_API_KEY`
+  environment variable, not on the command line, which every account on the
+  machine can read.
+- **Add it.** Models view → **Add runtime…** → **Where: A connected machine**.
+  Pick the machine (**Connect…** when it is not connected), the server (vLLM
+  or another OpenAI-compatible one), its port, the account that runs the server
+  when that is not you, and the key if it has one. Tabtivity asks once, naming
+  the machine and the port, then connects and lists the models. In the `+` menu,
+  **Find models on <machine>** does the same for vLLM's usual port 8000.
+- **How it is reached.** The port is forwarded over your SSH connection to a
+  private socket on this computer; no network port is opened. Before it
+  connects, and again while the connection is in use, Tabtivity checks which
+  account runs the server on the machine: yours or the one you named. For any
+  other account nothing is sent, and the status line names that account with
+  **Use this account's server**.
+- **The key** is kept in the system keychain and is never shown again. An agent
+  on this computer does not get it; an agent that runs on the machine itself
+  can read it.
+- **Status line.** The runtime's tab shows the machine, the port and the state
+  with its action: **Connect…** for the machine, **Connect tunnel**,
+  **Disconnect**, or the key field when the server asks for a key. Nothing on
+  the machine is started, installed, downloaded or deleted from here.
+- **Tabs.** Once the runtime has listed its models, the `+` menu has a group
+  **<name> models · <machine>**: pick a model, then the agent. In a remote
+  project on that same machine, **<agent> on <machine>** (OpenCode, Claude Code
+  or Codex) runs the agent on the machine, beside the server and without a
+  tunnel; **<agent> on this computer** goes through the tunnel.
+- **After a restart** a tab whose tunnel is closed does not start by itself:
+  click the tab and the tunnel opens again. A connection that dropped and came
+  back reopens the tunnel while its tabs still run.
+- **Limits.** Prompts and every file the agent reads are sent to that machine,
+  and whoever runs the server can read them. Such a runtime is not a local
+  model: a **Local models only** project does not offer it. A Windows desktop
+  cannot reach a model on another machine yet.
+
 ## 5. Open a Local Model tab
 
 1. Install a runner. **OpenCode** is the first choice when installed; the
@@ -185,7 +235,7 @@ page also offers **Install** cards for the three that Tabtivity can install.
 2. Click `+` on a tab bar. The **Local Model · <model>** group lists the
    agents that can drive your Tabs/default model: **OpenCode** and **Pi**
    first, then **Mistral**, then any installed Claude Code, Codex, Droid,
-   OpenClaw or Cline (through `ollama launch`) — every one but Mistral only when the model
+   OpenClaw or Cline (through `ollama launch`) — every one only when the model
    supports tool calling. A ⚠ marks the agents built around hosted frontier
    models, which a local model may answer badly.
    The group's **Model:** row picks which local model the tabs use (a model
@@ -212,18 +262,31 @@ page also offers **Install** cards for the three that Tabtivity can install.
 ## Troubleshooting
 
 - **"unable to spawn vibe"** in a Local Model tab: install Vibe (step 5).
-- **The Local Model group has only Mistral**: the model has no tool calling,
-  or no other agent CLI is installed. Pick a tool-capable model (for example
+- **The Local Model group is empty**: the model has no tool calling,
+  or no agent CLI is installed. Pick a tool-capable model (for example
   `qwen2.5-coder`).
 - **"Running on CPU — load onto GPU"**: click it; if the model still lands on
   the CPU, it may not fit into VRAM — choose a smaller size.
 - **The agent forgets what you said, or writes tool calls as text**
   (`<google_search>…`): the model's context window is too small, and Ollama
   cuts the prompt without an error. Open **Manage models**: **Context window**
-  shows what each loaded model has. Pick a size (at least 16,384 tokens) and
+  shows what each loaded model has. **Automatic** gives 65,536 tokens on a
+  machine with 32 GB of memory or more (RAM plus a graphics card's own) and
+  32,768 below (a GPU with 48 GB keeps Ollama's own, larger default). Pick a size (at least 16,384 tokens) and
   press **Restart Ollama**, then open a new agent tab. It applies to the
   server Tabtivity starts; `OLLAMA_CONTEXT_LENGTH` set in your environment, or
   on a system service, wins.
+- **The agent compacts or fails on the first message** ("the prompt is longer
+  than the context length"): Ollama was started by something other than
+  Tabtivity, usually its own app after a login or an update, and runs with
+  4,096 tokens. Opening a local agent from **+** then asks to restart Ollama
+  under Tabtivity. An agent tab that was already open keeps the small size:
+  open a new one after the restart.
+- **Ollama behaves oddly after you tried some settings**: **Reset Ollama
+  settings** in the Ollama panel puts **Context window**, **Keep a model
+  loaded after its last use** and **Context and prompt cache precision** back
+  to automatic and restarts Ollama under Tabtivity. Your models, their folder
+  and Ollama's own settings stay as they are.
 - **Two subagents or several tabs on one model re-read their prompts on every
   switch**: Ollama keeps recent conversations in a cache that is too small at
   full precision. **Context and prompt cache precision** in the Ollama panel

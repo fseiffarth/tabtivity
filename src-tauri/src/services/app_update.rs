@@ -613,6 +613,69 @@ pub async fn check() -> Result<UpdateCheck, String> {
     parse_release_for(&body, current_version(), commit, kind)
 }
 
+/// What the last stored release lookup says about the running build, for the
+/// window's "a new version is out" card (`app_release_status`). Read from the
+/// store alone: no request leaves the machine to answer it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseStatus {
+    pub current: String,
+    /// The newest release a lookup has seen (a failed lookup keeps the last).
+    pub latest: Option<String>,
+    /// `latest` is genuinely newer than the running build.
+    pub update_available: bool,
+    /// Unix seconds of the last lookup, when one was made.
+    pub checked_at: Option<u64>,
+}
+
+/// [`ReleaseStatus`] of `current` against the stored lookup in `store`.
+pub fn release_status_from(store: &crate::services::agent_latest::Store, current: &str) -> ReleaseStatus {
+    let checked = store.get(crate::services::agent_latest::APP_RELEASE_KEY);
+    let latest = checked.and_then(|checked| checked.latest.clone());
+    ReleaseStatus {
+        current: current.to_string(),
+        update_available: latest.as_deref().is_some_and(|latest| is_newer(latest, current)),
+        latest,
+        checked_at: checked.map(|checked| checked.checked_at).filter(|at| *at > 0),
+    }
+}
+
+/// [`release_status_from`] the stored lookup, for the running build.
+pub fn release_status() -> ReleaseStatus {
+    release_status_from(&crate::services::agent_latest::load(), current_version())
+}
+
+/// Store what a check learned (Settings → Updates' click), so the card reads
+/// the freshest answer and the daily lookup waits a day from it.
+pub fn remember_release(found: Result<String, String>) {
+    crate::services::agent_latest::remember(crate::services::agent_latest::APP_RELEASE_KEY, Some(found));
+}
+
+/// The app's turn in the daily release check (`commands::agents`): when the
+/// last lookup is a day old, one HEAD to the release page's redirect (the
+/// REST API only when that fails), stored beside the CLIs' answers. Only the
+/// version is read; nothing is downloaded. True when it asked, so the caller
+/// tells the windows to re-read.
+pub async fn daily_release_check() -> bool {
+    use crate::services::agent_latest;
+
+    let due = app_core::rt::spawn_blocking(|| {
+        agent_latest::is_due(
+            &agent_latest::load(),
+            agent_latest::APP_RELEASE_KEY,
+            crate::clock::now_secs(),
+            agent_latest::DAILY_EVERY_SECS,
+        )
+    })
+    .await
+    .unwrap_or(false);
+    if !due {
+        return false;
+    }
+    let found = agent_latest::fetch_latest(agent_latest::Source::GitHub(REPO)).await;
+    app_core::rt::spawn_blocking(move || remember_release(found)).await.is_ok()
+}
+
 /// Fetch the latest-release JSON. Redirects are followed: after a repository
 /// rename or transfer GitHub answers the old API path with a 301.
 async fn fetch_latest(url: &str) -> Result<String, String> {
@@ -987,6 +1050,29 @@ fn swap_appimage(new: &Path, target: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_status_reads_the_stored_lookup_against_the_running_build() {
+        use crate::services::agent_latest::{Checked, Store, APP_RELEASE_KEY};
+
+        let none = release_status_from(&Store::new(), "0.2.132");
+        assert_eq!((none.latest, none.update_available, none.checked_at), (None, false, None));
+
+        let mut store = Store::new();
+        let at = |latest: &str| Checked { latest: Some(latest.into()), error: None, checked_at: 1_700_000_000 };
+        store.insert(APP_RELEASE_KEY.into(), at("0.2.140"));
+        let newer = release_status_from(&store, "0.2.132");
+        assert!(newer.update_available);
+        assert_eq!(newer.latest.as_deref(), Some("0.2.140"));
+        assert_eq!(newer.checked_at, Some(1_700_000_000));
+        // Installed since the lookup: the stored answer no longer offers it.
+        assert!(!release_status_from(&store, "0.2.140").update_available);
+        assert!(!release_status_from(&store, "0.2.141").update_available);
+        // A CLI's row never reads as the app's.
+        let mut other = Store::new();
+        other.insert("ollama".into(), at("9.9.9"));
+        assert!(!release_status_from(&other, "0.2.132").update_available);
+    }
 
     #[test]
     fn newer_versions_compare_numerically_not_lexically() {

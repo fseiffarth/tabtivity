@@ -6,6 +6,7 @@
  * `className`, which outranks the Frame's width and height attributes.
  */
 import {
+  AssistantIcon,
   BrainIcon,
   CalendarIcon,
   CheckboxIcon,
@@ -25,6 +26,8 @@ type GlyphProps = { className: string };
 export const MailGlyph = ({ className }: GlyphProps) => <MailIcon className={className} />;
 export const CalendarGlyph = ({ className }: GlyphProps) => <CalendarIcon className={className} />;
 export const TodoGlyph = ({ className }: GlyphProps) => <CheckboxIcon className={className} />;
+/** Tabby's face (`AssistantButton`, its cockpit view). */
+export const AssistantGlyph = ({ className }: GlyphProps) => <AssistantIcon className={className} />;
 /** A gauge — the cockpit's every-project overview (`CockpitIndicator`). */
 export const CockpitGlyph = ({ className }: GlyphProps) => <MeterIcon className={className} />;
 /** A tray — files the phone sent to this desktop (`InboxIndicator`). */

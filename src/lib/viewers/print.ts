@@ -14,7 +14,7 @@
 // which then print through the same path as everything else.
 
 import { createElement } from "react";
-import type { PDFDocumentProxy } from "pdfjs-dist";
+import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import { translateNow } from "../i18n";
 import { isUntested, type UntestedId } from "../untested";
 import { escapeHtml } from "../textSafety";
@@ -1790,12 +1790,24 @@ export async function renderPdfPagesToImages(
   }[],
   docFor: (src: string) => PDFDocumentProxy | undefined,
   scale = PDF_PRINT_SCALE,
+  {
+    annotationMode,
+    beforeRender,
+  }: {
+    /** pdf.js' `AnnotationMode` for every render. The PDF viewer passes its own
+     *  (`ENABLE_STORAGE`) so a sheet shows what was typed into its form fields
+     *  (#pdf-forms), as it does on screen; the default draws the file's own. */
+    annotationMode?: number;
+    /** Runs before a page is drawn (the viewer seeds its storage there). */
+    beforeRender?: (doc: PDFDocumentProxy, page: PDFPageProxy) => Promise<unknown>;
+  } = {},
 ): Promise<string[]> {
   const urls: string[] = [];
   for (const ref of refs) {
     const doc = docFor(ref.src);
     if (!doc) continue;
     const page = await doc.getPage(ref.page);
+    if (beforeRender) await beforeRender(doc, page);
     // The viewer's turn rides ON TOP of whatever the page already carried, and
     // pdf.js' `rotation` is the total — so the two are added, not substituted.
     const rotation = (((page.rotate + ref.rot) % 360) + 360) % 360;
@@ -1809,7 +1821,7 @@ export async function renderPdfPagesToImages(
     canvas.height = Math.ceil(viewport.height);
     const ctx = canvas.getContext("2d");
     if (!ctx) continue;
-    await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+    await page.render({ canvas, canvasContext: ctx, viewport, annotationMode }).promise;
     if (ref.marks?.length) {
       // In big points, so they follow the viewport that was actually used — which
       // is not `scale` when an outsized page had to be rasterised smaller.

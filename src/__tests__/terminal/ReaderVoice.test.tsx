@@ -32,6 +32,9 @@ import { useSettingsStore } from "../../stores/settings";
 import type { Settings } from "../../types";
 import { lockedSpokenLang, type VoiceStatus } from "../../lib/voice/desktopVoice";
 
+/** A Chat send hands over the words it gives back if they never land (`submitLanding`). */
+const SENT_WITH_LOST = expect.objectContaining({ onLost: expect.any(Function) });
+
 const tab: TabEntry = { key: "agent-1", label: "Claude", cmd: "claude", cwd: "/p", kind: "agent", sessionId: "launch-1", launchedAt: 1000 };
 
 function emit(event: string, payload: unknown) {
@@ -266,7 +269,7 @@ describe("dictating into the Chat's composer", () => {
     await act(async () => {
       emit("voice:final", { session: 11, segment: 1, text: "Fix the login. Go Tabby." });
     });
-    expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ key: "agent-1" }), "Fix the login.");
+    expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ key: "agent-1" }), "Fix the login.", SENT_WITH_LOST);
     // A late partial never lands in the emptied draft.
     emit("voice:partial", { session: 11, segment: 2, text: "late" });
     expect(box.value).toBe("");
@@ -324,7 +327,7 @@ describe("dictating into the Chat's composer", () => {
     await act(async () => {
       emit("voice:final", { session: 11, segment: 1, text: "Fix the login. Go Tabby." });
     });
-    expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ key: "agent-1" }), "Fix the login.");
+    expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ key: "agent-1" }), "Fix the login.", SENT_WITH_LOST);
     expect(invoke).toHaveBeenCalledWith("voice_listen_stop", { session: 11 });
     expect(screen.getByRole("button", { name: "Dictate" })).toBeTruthy();
   });

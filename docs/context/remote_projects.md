@@ -15,6 +15,25 @@ project state dir (`~/.local/share/tabtivity/remote-projects/<id>/`) that holds
 resolved explicitly by `services::remote::remote_target_for{,_dir}`, never by a
 path convention.
 
+## Machine connections
+
+A header Machines entry can hold a pooled connection of its own, which
+belongs to no project (`remote::connect_machine`; the pool's `machines` map,
+keyed by machine id; `docs/remote_runtime_chat_plan_part1.md` step 1c). Rules:
+the address always comes from `global_machines.json` by id, never from the
+caller; project-keyed readers (`is_connected_host`, `connected_targets`,
+`connected_ids`, `pooled_sftp*`) never see it, while "another connection
+rides this master" (`RemotePool::rides_master`), `live_spec_for_target` and
+`disconnect_all` count both maps. A click (`background: Some(false)`) may
+reach an HPC-tagged machine; the unattended path passes only
+`machine_auto_eligible` (auto-connect on, named by a saved host-bound runtime,
+not tagged HPC, read fail-closed from raw settings), declares no gesture so the
+argv builders refuse a tagged host as well, and uses key/agent auth or the
+keychain's saved password only, never a typed one: no prompt can be raised.
+Removing the entry, or changing its address, disconnects it. Desktop window
+only: the commands are `Off(DaemonLoopback)` and no phone path reaches them.
+Forward owners riding it record `conn_rider(machine_conn_key(id))`.
+
 ## Remote-only
 
 A remote project created with *Keep a local copy* off has **no local tree at

@@ -5,7 +5,7 @@ import { useSettingsStore } from "../../stores/settings";
 import { useTabsStore, type TabEntry } from "../../stores/tabs";
 import { useActivityStore } from "../../stores/activity";
 import { useLanternHandoffs } from "../../stores/lanternHandoffs";
-import { nextLimitCli, type HandoffCli } from "../../lib/agents/limitHandoff";
+import { nextLimitCli, quotableLine, type HandoffCli } from "../../lib/agents/limitHandoff";
 import {
   cliHandoffErrorIsFinal,
   cliHandoffErrorKey,
@@ -16,6 +16,7 @@ import {
   SUMMARY_WAIT_MS,
   summaryCacheLeftMs,
   summaryMarker,
+  type CliHandoffFrom,
   type CliHandoffPrepared,
   type CliHandoffPreview,
 } from "../../lib/agents/cliHandoff";
@@ -36,7 +37,11 @@ type SummaryState = "idle" | "waiting" | "timeout" | "sendFailed";
  * Continue a tab's work in a fresh session: the one dialog behind the tab
  * menu's "Continue in a new session…" (the source's own CLI preselected) and
  * the usage-limit notice (`terminal/TerminalLimitHandoff`, which passes the
- * quoted `line`; another CLI only, since a fresh session hits the same limit).
+ * quoted `line`; another CLI only, since a fresh session hits the same limit),
+ * and a Chat message's "Continue in a new chat from here" (`from`): the file
+ * then ends on that message, the new session is asked to pick up there rather
+ * than to finish the task, and no summary is offered — it would be of the
+ * whole session.
  *
  * The backend reads the source conversation itself and writes it to a
  * `HANDOFF.md` in the agent home (`agent_cli_handoff_prepare`); nothing of the
@@ -57,6 +62,7 @@ export function CliHandoffDialog({
   tab,
   cwd,
   line,
+  from,
   onClose,
 }: {
   scope: string;
@@ -64,6 +70,8 @@ export function CliHandoffDialog({
   cwd: string;
   /** The screen line a usage-limit notice matched; quoted when present. */
   line?: string;
+  /** The Chat message to continue from; the whole conversation without it. */
+  from?: CliHandoffFrom;
   onClose: () => void;
 }) {
   const t = useT();
@@ -76,6 +84,7 @@ export function CliHandoffDialog({
   const [now, setNow] = useState(0);
   const [askSummary, setAskSummary] = useState(true);
   const [summaryState, setSummaryState] = useState<SummaryState>("idle");
+  const fromKey = from?.key;
   const tabRef = useRef(tab);
   useEffect(() => { tabRef.current = tab; });
   /** The nonce of the summary prompt once it went in: every later prepare names it. */
@@ -118,7 +127,7 @@ export function CliHandoffDialog({
     const timer = setTimeout(() => {
       void (async () => {
         try {
-          const prepared = await invoke<CliHandoffPrepared>("agent_cli_handoff_prepare", cliHandoffRequest(scope, tabRef.current, cwd, pickBin, true, sentNonce.current));
+          const prepared = await invoke<CliHandoffPrepared>("agent_cli_handoff_prepare", cliHandoffRequest(scope, tabRef.current, cwd, pickBin, true, sentNonce.current, fromKey));
           if (stopped) return;
           setPreview(prepared.preview);
           setNow(Date.now());
@@ -130,7 +139,7 @@ export function CliHandoffDialog({
       })();
     }, PREVIEW_DELAY_MS);
     return () => { stopped = true; clearTimeout(timer); };
-  }, [pickBin, scope, cwd]);
+  }, [pickBin, scope, cwd, fromKey]);
 
   useEffect(() => () => { wait.current.closed = true; }, []);
 
@@ -142,7 +151,7 @@ export function CliHandoffDialog({
     onClose();
   };
 
-  const cacheLeft = line ? null : summaryCacheLeftMs(preview?.cache, now);
+  const cacheLeft = line || from ? null : summaryCacheLeftMs(preview?.cache, now);
   const summaryOffered = cacheLeft !== null && cacheLeft >= SUMMARY_MIN_CACHE_LEFT_MS && summaryState === "idle" && !sentNonce.current;
   const cacheCold = cacheLeft !== null && cacheLeft < SUMMARY_MIN_CACHE_LEFT_MS && summaryState === "idle";
 
@@ -191,7 +200,7 @@ export function CliHandoffDialog({
         setSummaryState("idle");
         if (aiIsOff()) return;
       }
-      const prepared = await invoke<CliHandoffPrepared>("agent_cli_handoff_prepare", cliHandoffRequest(scope, source, cwd, pick.bin, false, sentNonce.current));
+      const prepared = await invoke<CliHandoffPrepared>("agent_cli_handoff_prepare", cliHandoffRequest(scope, source, cwd, pick.bin, false, sentNonce.current, fromKey));
       if (!prepared.file) throw new Error("no_file");
       if (aiIsOff()) return;
       // The "+" menu's own tab spec: session id, tab uid env and session-id args, so the tab is
@@ -202,7 +211,7 @@ export function CliHandoffDialog({
       });
       const continued = useTabsStore.getState().addTabToScope(scope, {
         ...spec, location: source.location,
-        initialInput: t(pick.bin === source.cmd ? "cliHandoff.promptSame" : "cliHandoff.prompt", { agent: sourceLabel, file: prepared.file }),
+        initialInput: t(from ? "cliHandoff.from.prompt" : pick.bin === source.cmd ? "cliHandoff.promptSame" : "cliHandoff.prompt", { agent: sourceLabel, file: prepared.file }),
       });
       // Lantern's Threads draw the hand-off between the two lamps (in memory only).
       useLanternHandoffs.getState().note(`${scope}:${source.key}`, `${scope}:${continued.key}`);
@@ -215,6 +224,7 @@ export function CliHandoffDialog({
 
   const facts: string[] = preview ? [
     t("cliHandoff.preview.entries", { entries: preview.entries, total: preview.total }),
+    ...(preview.later ? [t("cliHandoff.from.later", { count: preview.later })] : []),
     ...(preview.truncated ? [t("cliHandoff.preview.truncated")] : []),
     t(preview.firstRequest ? "cliHandoff.preview.firstRequest" : "cliHandoff.preview.noFirstRequest"),
     t("cliHandoff.preview.changedFiles", { count: preview.changedFiles }),
@@ -225,11 +235,12 @@ export function CliHandoffDialog({
   return (
     <DialogShell
       frame="project-dialog"
-      title={<>{t(line ? "terminal.limitHandoff.title" : "cliHandoff.title")} {line ? <UntestedTag id="terminal.limitHandoff" /> : <UntestedTag id="agent.cliHandoff" />}</>}
+      title={<>{t(line ? "terminal.limitHandoff.title" : from ? "cliHandoff.from.title" : "cliHandoff.title")} {line ? <UntestedTag id="terminal.limitHandoff" /> : from ? <UntestedTag id="agent.cliHandoffFrom" /> : <UntestedTag id="agent.cliHandoff" />}</>}
       onDismiss={dismiss}
       closeDisabled={busy && !waiting}
     >
-      <p>{t(line ? "terminal.limitHandoff.body" : "cliHandoff.body", { agent: sourceLabel })}</p>
+      <p>{t(line ? "terminal.limitHandoff.body" : from ? "cliHandoff.from.body" : "cliHandoff.body", { agent: sourceLabel })}</p>
+      {from && <p data-testid="handoff-from">{t("cliHandoff.from.line", { text: quotableLine(from.text) })}</p>}
       {line && <p data-testid="limit-line">{t("terminal.limitHandoff.line", { line })}</p>}
       {rows && targets.length === 0 ? <p>{t("cliHandoff.noTargets")}</p> : (
         <label>

@@ -2,9 +2,9 @@
  * The local lock screen (`mobile-web/src/screens/LocalUnlock.tsx`), with the
  * keystore and WebAuthn behind it mocked away (`localLock.ts`'s pure half is
  * MobileLocalLock). What is pinned: digits-only entry, the setup gate on the
- * new-PIN length and the confirm match, the one-shot auto-submit when the exact
- * length is known — and never before it — and fingerprint as the default unlock
- * only once the app is in front of the reader.
+ * new-PIN length and the confirm match, no auto-submit (the PIN's length is
+ * not stored, gap 165) — Unlock or Enter submits — and fingerprint as the
+ * default unlock only once the app is in front of the reader.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,7 +14,6 @@ vi.mock("../../../mobile-web/src/localLock", () => ({
   validPin: (pin: string) => /^\d{4,12}$/.test(pin),
   configureLocalUnlock: vi.fn(),
   localUnlockBiometricEnabled: vi.fn(),
-  localUnlockPinLength: vi.fn(),
   maybeEnrollBiometric: vi.fn(),
   platformBiometricAvailable: vi.fn(),
   unlockLocal: vi.fn(),
@@ -24,7 +23,6 @@ vi.mock("../../../mobile-web/src/localLock", () => ({
 import {
   configureLocalUnlock,
   localUnlockBiometricEnabled,
-  localUnlockPinLength,
   maybeEnrollBiometric,
   platformBiometricAvailable,
   unlockLocal,
@@ -36,7 +34,6 @@ import { BRAND } from "../../lib/brand";
 const lock = {
   configure: vi.mocked(configureLocalUnlock),
   enrolled: vi.mocked(localUnlockBiometricEnabled),
-  pinLength: vi.mocked(localUnlockPinLength),
   enroll: vi.mocked(maybeEnrollBiometric),
   available: vi.mocked(platformBiometricAvailable),
   unlock: vi.mocked(unlockLocal),
@@ -46,7 +43,6 @@ const lock = {
 beforeEach(() => {
   lock.available.mockResolvedValue(true);
   lock.enrolled.mockResolvedValue(false);
-  lock.pinLength.mockResolvedValue(6);
   lock.enroll.mockResolvedValue(true);
   lock.unlock.mockResolvedValue(undefined);
   lock.biometric.mockResolvedValue(undefined);
@@ -70,13 +66,12 @@ function reduceMotion(reduce: boolean) {
 
 const type = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
-/** The auto-submit debounce in `mobile-web/src/screens/LocalUnlock.tsx` (a
- *  literal `250` there, not exported). */
+/** What the removed auto-submit waited before it fired. */
 const AUTO_SUBMIT_MS = 250;
 
-/** Types `value` under a fake clock and lets twice the auto-submit debounce
- *  pass, so "nothing was submitted" is proven past the production timer rather
- *  than raced against a real sleep. The clock is real again on return. */
+/** Types `value` under a fake clock and lets twice the old auto-submit delay
+ *  pass, so "nothing was submitted" is proven past any such timer rather than
+ *  raced against a real sleep. The clock is real again on return. */
 async function typeAndLetDebounceLapse(label: string | RegExp, value: string) {
   vi.useFakeTimers();
   try {
@@ -135,37 +130,7 @@ describe("Mobile local unlock — setup", () => {
 });
 
 describe("Mobile local unlock — unlock", () => {
-  it("submits once by itself at the recorded length, with no Unlock button in the way", async () => {
-    const onUnlocked = vi.fn();
-    render(<LocalUnlock setup={false} onUnlocked={onUnlocked} />);
-    const field = await screen.findByLabelText("PIN") as HTMLInputElement;
-    expect(screen.queryByRole("button", { name: "Unlock" })).toBeNull();
-    expect(field.maxLength).toBe(6);
-    // Five digits: valid as a PIN, but not the record's length, so nothing runs.
-    await typeAndLetDebounceLapse("PIN", "12345");
-    expect(lock.unlock).not.toHaveBeenCalled();
-    type("PIN", "1234567");
-    // Trimmed to the recorded length rather than submitting a 7-digit guess.
-    expect(field.value).toBe("123456");
-    await waitFor(() => expect(onUnlocked).toHaveBeenCalledOnce());
-    expect(lock.unlock).toHaveBeenCalledTimes(1);
-    expect(lock.unlock).toHaveBeenCalledWith("123456");
-    // A verified unlock also offers the fingerprint enrolment for next time.
-    expect(lock.enroll).toHaveBeenCalledOnce();
-  });
-
-  it("shows the failure of an auto-submitted PIN and does not unlock", async () => {
-    lock.unlock.mockRejectedValue(new Error("Incorrect PIN."));
-    const onUnlocked = vi.fn();
-    render(<LocalUnlock setup={false} onUnlocked={onUnlocked} />);
-    await screen.findByLabelText("PIN");
-    type("PIN", "123456");
-    expect((await screen.findByText(/Incorrect PIN/)).textContent).toBe("Incorrect PIN.");
-    expect(onUnlocked).not.toHaveBeenCalled();
-  });
-
-  it("falls back to an Unlock button for a record that never stored its length", async () => {
-    lock.pinLength.mockResolvedValue(null);
+  it("never submits by itself — the PIN's length is not stored — and unlocks with the Unlock button", async () => {
     const onUnlocked = vi.fn();
     render(<LocalUnlock setup={false} onUnlocked={onUnlocked} />);
     const button = await screen.findByRole("button", { name: "Unlock" }) as HTMLButtonElement;
@@ -173,13 +138,28 @@ describe("Mobile local unlock — unlock", () => {
     expect(button.disabled).toBe(true);
     type("PIN", "123");
     expect(button.disabled).toBe(true);
-    await typeAndLetDebounceLapse("PIN", "1234");
-    expect(button.disabled).toBe(false);
-    // Nothing auto-submits without a known length, however long the reader waits.
+    // A valid PIN typed and left alone: nothing runs, however long the reader waits.
+    await typeAndLetDebounceLapse("PIN", "123456");
     expect(lock.unlock).not.toHaveBeenCalled();
+    expect(button.disabled).toBe(false);
     fireEvent.click(button);
     await waitFor(() => expect(onUnlocked).toHaveBeenCalledOnce());
-    expect(lock.unlock).toHaveBeenCalledWith("1234");
+    expect(lock.unlock).toHaveBeenCalledTimes(1);
+    expect(lock.unlock).toHaveBeenCalledWith("123456");
+    // A verified unlock also offers the fingerprint enrolment for next time.
+    expect(lock.enroll).toHaveBeenCalledOnce();
+  });
+
+  it("submits on Enter, and shows a failure without unlocking", async () => {
+    lock.unlock.mockRejectedValue(new Error("Incorrect PIN."));
+    const onUnlocked = vi.fn();
+    render(<LocalUnlock setup={false} onUnlocked={onUnlocked} />);
+    await screen.findByRole("button", { name: "Unlock" });
+    type("PIN", "123456");
+    fireEvent.keyDown(screen.getByLabelText("PIN"), { key: "Enter" });
+    expect((await screen.findByText(/Incorrect PIN/)).textContent).toBe("Incorrect PIN.");
+    expect(lock.unlock).toHaveBeenCalledWith("123456");
+    expect(onUnlocked).not.toHaveBeenCalled();
   });
 
   it("raises the fingerprint prompt on its own once the app is in front, and offers the button as the way back in", async () => {

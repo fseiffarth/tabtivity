@@ -4,6 +4,7 @@ import type { TranslationKey } from "../../lib/i18n";
 import type { WindowView } from "../../lib/cockpit/views";
 import {
   AgentsGlyph,
+  AssistantGlyph,
   BrainGlyph,
   CalendarGlyph,
   CockpitGlyph,
@@ -17,6 +18,7 @@ export const VIEW_LABEL: Record<WindowView, TranslationKey> = {
   now: "cockpit.view.now",
   projects: "cockpit.view.projects",
   tonight: "cockpit.view.tonight",
+  assistant: "assistant.title",
   mail: "cockpit.view.mail",
   calendar: "cockpit.view.calendar",
   todo: "cockpit.view.todo",
@@ -35,6 +37,8 @@ export function ViewIcon({ view, className = "root-view-icon" }: { view: WindowV
       return <FolderIcon className={className} />;
     case "tonight":
       return <ClockIcon className={className} />;
+    case "assistant":
+      return <AssistantGlyph className={className} />;
     case "mail":
       return <MailGlyph className={className} />;
     case "calendar":

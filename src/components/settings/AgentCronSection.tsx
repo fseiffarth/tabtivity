@@ -25,6 +25,9 @@ import {
   type AgentCronMode,
 } from "../../lib/agents/agentCron";
 import { useAgentCronResetStore } from "../../stores/agentCronReset";
+import { signInLaunch } from "../../lib/agents/signInLaunch";
+import { openAgentSignInTab } from "../../lib/agents/signInTab";
+import { useSignInWays } from "../../lib/agents/signInWays";
 import { UntestedTag } from "../common/UntestedTag";
 import { formatTime } from "../../lib/calendar/calendarTime";
 import { useUse24h } from "../../lib/timeFormat";
@@ -325,7 +328,7 @@ export function AgentCronSection({ agents }: { agents: AgentInfo[] | null }) {
             {installed
               .filter((a) => a.warmup === true && cron?.agents?.[a.id]?.enabled === true)
               .map((a) => (
-                <AgentCronRow key={a.id} cmd={a.id} label={a.label} />
+                <AgentCronRow key={a.id} cmd={a.id} label={a.label} bin={a.bin} />
               ))}
           </>
         )}
@@ -337,7 +340,7 @@ export function AgentCronSection({ agents }: { agents: AgentInfo[] | null }) {
 /** One switched-on agent's own times: the list it runs on when the global one
  *  is not what it wants, and when it fires next. Rendered under the grid only
  *  for agents that are on — participation itself is the grid button. */
-function AgentCronRow({ cmd, label }: { cmd: string; label: string }) {
+function AgentCronRow({ cmd, label, bin }: { cmd: string; label: string; bin: string }) {
   const t = useT();
   const { settings, updateSettings } = useSettingsStore();
   const cron = settings?.agent_cron;
@@ -346,6 +349,18 @@ function AgentCronRow({ cmd, label }: { cmd: string; label: string }) {
   const effective = agentCronTimes(cron, cmd);
   const reset = useAgentCronResetStore((s) => s.agents[cmd]);
   const resetMode = master && agentCronResetMode(cron);
+  // The last warm-up ended at once because the CLI has no login: said next to
+  // the schedule, with the way to sign in (`AgentCronHost` sets and clears it).
+  const signedOut = useAgentCronResetStore((s) => s.signedOut[cmd] === true);
+  const ways = useSignInWays();
+  const notice = signedOut && (
+    <span className="agent-cron-warn agent-cron-signed-out" title={t("agentCron.signedOutTitle", { label })}>
+      {t("agentCron.signedOut")} <UntestedTag id="agentCron.signedOut" />
+      <button type="button" className="settings-btn sm" onClick={() => openAgentSignInTab(bin, label, signInLaunch(bin, false, ways), t)}>
+        {t("agentCron.signIn")}
+      </button>
+    </span>
+  );
 
   // Reset mode, and this CLI can (or may yet) say when its window resets: it
   // follows that, not the times, so the row says where the chain stands.
@@ -353,7 +368,7 @@ function AgentCronRow({ cmd, label }: { cmd: string; label: string }) {
     return (
       <div className="agent-cron-row">
         <span className="agent-cron-name">{label}</span>
-        <ResetChainLabel resetAt={reset?.resetAt ?? null} nextCheckAt={reset?.nextCheckAt} />
+        {notice || <ResetChainLabel resetAt={reset?.resetAt ?? null} nextCheckAt={reset?.nextCheckAt} />}
       </div>
     );
   }
@@ -376,6 +391,7 @@ function AgentCronRow({ cmd, label }: { cmd: string; label: string }) {
       ) : (
         <NextRunLabel cron={cron} cmd={cmd} />
       )}
+      {notice}
     </div>
   );
 }

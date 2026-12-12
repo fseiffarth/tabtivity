@@ -31,7 +31,7 @@
  * offers is one the phone offers too. Nothing here sends keystrokes.
  */
 
-import { signInLaunch } from "../../../src/lib/agents/signInLaunch";
+import { signInLaunch, type SignInWays } from "../../../src/lib/agents/signInLaunch";
 import { isSignInUrl, saysSignedIn } from "../../../src/lib/terminal/terminalUrls";
 
 export type SignInFlow = "device" | "code" | "callback" | "wait";
@@ -406,17 +406,36 @@ export function signInCommand(cli: string): string | null {
 /** The command a phone CLI key (`slashCli`) runs as, where the two differ. */
 const CLI_COMMANDS: Record<string, string> = { cursor: "cursor-agent", antigravity: "agy" };
 
+/** What the connected desktop says its CLIs' versions allow
+ * (`GET /api/v1/status`'s `sign_in_ways`, the window's `agent_sign_in_ways`),
+ * so the phone reads a sign-in tab the way the desktop started it. An older
+ * desktop sends none, which is today's launch. */
+let hostWays: SignInWays = {};
+
+/** Remember the status' `sign_in_ways`; anything that is not the flag set is none. */
+export function noteSignInWays(ways: unknown): void {
+  const flags = ways && typeof ways === "object" ? (ways as SignInWays) : {};
+  hostWays = flags.antigravity_login === true ? { antigravity_login: true } : {};
+}
+
 /** Whether the desktop opens a sign-in tab of its own for this CLI: one that
  * runs its login command in the flow a phone can finish, and ends with it
  * (`src/lib/agents/signInLaunch.ts`). A CLI without one signs in as it starts,
  * or through its slash command in the session. */
 export function hasSignInTab(cli: string): boolean {
-  return signInLaunch(CLI_COMMANDS[cli] ?? cli).exits;
+  return signInLaunch(CLI_COMMANDS[cli] ?? cli, false, hostWays).exits;
 }
 
 /** The CLI's other way in, when its sign-in tab has one. */
 export function signInAlternate(cli: string): "console" | "browser" | undefined {
-  return signInLaunch(CLI_COMMANDS[cli] ?? cli).alternate?.kind;
+  return signInLaunch(CLI_COMMANDS[cli] ?? cli, false, hostWays).alternate?.kind;
+}
+
+/** Whether the CLIs overview (`GET /api/v1/clis`) lists `id` as signed in. For
+ * a CLI whose own success line is not known (`agy login`), that is how the
+ * phone learns its login command worked. */
+export function overviewSaysSignedIn(rows: readonly { id: string; signedIn?: boolean }[], id: string): boolean {
+  return rows.some((row) => row.id === id && row.signedIn === true);
 }
 
 /** Whether the bottom of the screen says the sign-in went through. */

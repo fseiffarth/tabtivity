@@ -27,7 +27,8 @@ Tabtivity's tools.
 
 The title bar of that window has a strip of views: **Root**, then the cockpit's
 **Now**, **Projects** and **Tonight**, then **Agents**, **Machines** and
-**Models**, then **Mail**, **To-do** and **Calendar**. On a narrow window the
+**Models**, then **Tabby** (see `assistant`), **Mail**, **To-do** and
+**Calendar**. On a narrow window the
 strip folds into the current view and a ▾ menu with the rest. Root's tab shows
 a lamp while a root agent works or asks.
 

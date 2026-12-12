@@ -7,7 +7,7 @@ import { basename } from "../../lib/paths";
 import { formatSize } from "../../lib/window/printing";
 import { decidePrintRequest, type PrintRequest } from "../../lib/window/printMcp";
 import { reviewFailure, reviewPrintRequest } from "../../lib/viewers/printRequest";
-import { usePrintRequestsStore } from "../../stores/printRequests";
+import { shownPrintRequests, usePrintRequestsStore } from "../../stores/printRequests";
 import { useProjectsStore } from "../../stores/projects";
 import { useTabsStore } from "../../stores/tabs";
 import { stripInvisible, tabLabelForPty } from "../layout/RootReviewStrip";
@@ -141,7 +141,7 @@ export function PrintRequestsHost() {
   const putOff = usePrintRequestsStore((s) => s.putOff);
   const { review, reject, error } = useRequestActions();
   useEffect(() => start(), [start]);
-  const shown = requests.filter((r) => !later.includes(r.id) && r.id !== reviewing);
+  const shown = shownPrintRequests({ requests, later, reviewing });
   if (shown.length === 0) return null;
   return createPortal(
     <div className="cal-alarm-popup print-request-popup" role="alertdialog" aria-label={t("printRequest.cardTitle")}>

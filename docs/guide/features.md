@@ -249,8 +249,8 @@ remain; some Mobile UI has been live-tested.*
 - **Continue in a new session**: a local agent tab's right-click menu opens a
   fresh tab, in the same CLI or another, that picks the work up from a
   `HANDOFF.md` — optionally with the old agent's own summary while its prompt
-  cache is warm. A usage-limit notice offers the same, never switching on its
-  own.
+  cache is warm. The → beside any message in the desktop Chat does it from that
+  message. A usage-limit notice offers the same, never switching on its own.
 - **Tab archive and tab search**: right-click → **Archive** puts a tab away;
   `+` → **Archived tabs…** or the side panel's Archive view reopens it (an agent
   resumes its conversation, a viewer its file). `Ctrl+Shift+A` searches the
@@ -295,7 +295,7 @@ remain; some Mobile UI has been live-tested.*
   it re-docks on restart too). Closing the popped-out window instead closes its
   tabs for good — they are not docked back and do not restore on next launch.
 - **Tabby, the chat assistant** *(on by default; its own Settings page turns it
-  off)*: a chat in the side panel, opened from anywhere with `Ctrl+Shift+Y`,
+  off)*: a chat in the Cockpit window, opened from anywhere with `Ctrl+Shift+Y`,
   that can search and read the web and look things up in Tabtivity's help, with
   no access to your folders, projects, mail or calendar. See
   [docs/help/assistant.md](../help/assistant.md).

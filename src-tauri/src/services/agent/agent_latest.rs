@@ -373,14 +373,18 @@ pub struct Checked {
 }
 
 /// `<state_dir>/agent_latest.json`, keyed by registry `id` — and by
-/// [`OLLAMA_KEY`] for Ollama's own release. Deleting it costs one click per
-/// card.
+/// [`OLLAMA_KEY`] for Ollama's own release and [`APP_RELEASE_KEY`] for the
+/// app's. Deleting it costs one click per card.
 pub type Store = HashMap<String, Checked>;
 
 /// The store key of Ollama's own newest release (`commands::ollama`), which the
 /// daily check asks about beside the CLIs'. No agent in the registry has this
 /// `id`, and nothing iterates the store, so it never reads as a CLI row.
 pub const OLLAMA_KEY: &str = "ollama";
+
+/// The store key of the app's own newest release (`services::app_update`),
+/// asked by the same daily check. Like [`OLLAMA_KEY`], no registry id.
+pub const APP_RELEASE_KEY: &str = "app-release";
 
 pub fn store_path() -> PathBuf {
     crate::storage::state_dir().join("agent_latest.json")

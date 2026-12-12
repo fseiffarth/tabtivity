@@ -1,7 +1,7 @@
 import { useT } from "../../../../src/lib/i18n";
 import { isUntested } from "../../../../src/lib/untested";
 import type { ActivityTab } from "../../api";
-import { LampButton, lampLabel } from "./LampButton";
+import { LampButton, lampLabel, TabRowGlyph } from "./LampButton";
 import { tabLook } from "./phoneLantern";
 
 /** Asking first, then working, cut off, done: the lamp that wants the reader
@@ -29,7 +29,7 @@ export function MooringLamps({ projectLabel, tabs, onLamp, tagged }: {
   return <div className="ln-mooring" role="group" aria-label={t("lantern.phone.moorings.lamps", { project: projectLabel })}>
     {sorted.map((tab) => {
       const look = tabLook(tab);
-      return <LampButton key={tab.id} className="ln-mooring-lamp" look={look} size={32} label={lampLabel(t, tab, look)} caption={tab.label} tabId={tab.id} onClick={() => onLamp(tab)} />;
+      return <LampButton key={tab.id} className="ln-mooring-lamp" look={look} size={32} glyph={<TabRowGlyph tab={tab} />} label={lampLabel(t, tab, look)} caption={tab.label} tabId={tab.id} onClick={() => onLamp(tab)} />;
     })}
     {tagged && isUntested("lantern.phone.moorings") && <span className="untested">{t("mobile.newTab.untested")}</span>}
   </div>;

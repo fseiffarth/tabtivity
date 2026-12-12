@@ -987,7 +987,7 @@ fn meta_of(m: &std::fs::Metadata) -> Meta {
 // ---------------------------------------------------------------------------
 //
 // The live-session slice a fenced agent's hook writes (`<uid>`, `.turn`,
-// `.src`, `.mode`, `.prev`), a project's `.git/commondir` and `.git` pointer,
+// `.src`, `.mode`, `.prev`, `.window`), a project's `.git/commondir` and `.git` pointer,
 // a CLI's session metadata and its transcripts are all files an agent can
 // replace with a FIFO, a link or something huge. A plain `read_to_string`
 // blocks forever on the FIFO — on the turn watcher's one thread, that stops

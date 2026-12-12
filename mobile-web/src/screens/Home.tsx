@@ -62,7 +62,7 @@ import { usePhoneLantern, tabLook } from "../components/lantern/phoneLantern";
 import { MooringLamps } from "../components/lantern/MooringLamps";
 import { TidePill } from "../components/lantern/TidePill";
 import { LanternBloom } from "../components/lantern/LanternBloom";
-import { lampLabel } from "../components/lantern/LampButton";
+import { lampLabel, TabRowGlyph } from "../components/lantern/LampButton";
 import { bloomActions, type BloomAction } from "../components/lantern/bloom";
 import type { TideTarget } from "../../../src/lib/lantern";
 
@@ -835,6 +835,7 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
       const look = tabLook(bloom.tab);
       return <LanternBloom
         look={look}
+        glyph={<TabRowGlyph tab={bloom.tab} />}
         label={lampLabel(t, bloom.tab, look)}
         title={bloom.tab.label}
         tabId={bloom.tab.id}

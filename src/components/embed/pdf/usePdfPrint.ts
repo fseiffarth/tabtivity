@@ -13,6 +13,8 @@ import {
 } from "../../../lib/viewers/print";
 import type { PageList } from "../../../lib/viewers/pageModel";
 import { buildPdf, type PdfSources } from "./pdfDoc";
+import { paintStoredValues, type FormValue } from "./formFields";
+import { ANNOT_MODE } from "./PdfPageCanvas";
 import { nativePresets, printPdfNative } from "../../../lib/window/printing";
 import { layoutPrintPdf } from "../../../lib/viewers/pdfPrintLayout";
 import { basename } from "../../../lib/paths";
@@ -29,6 +31,7 @@ export function usePdfPrint({
   sources,
   redactDpi,
   stripMeta,
+  formValuesRef,
   setEditError,
 }: {
   path: string;
@@ -38,6 +41,8 @@ export function usePdfPrint({
   /** Resolution the blacked-out sheets are flattened at. */
   redactDpi: number;
   stripMeta: boolean;
+  /** The values typed into the form (#pdf-forms): a print shows them, as Save writes them. */
+  formValuesRef: { readonly current: ReadonlyMap<string, FormValue> };
   setEditError: (msg: string | null) => void;
 }) {
   const t = useT();
@@ -63,7 +68,13 @@ export function usePdfPrint({
       // The window's native print sends the vector PDF, so its preview images
       // need only screen sharpness; the browser client keeps paper's.
       const scale = isServerClient() ? PDF_PRINT_SCALE : PDF_PREVIEW_SCALE;
-      const images = await renderPdfPagesToImages(sheets, (id) => sources.get(id)?.doc, scale);
+      // The form as on screen: the typed values sit in the document's annotation
+      // storage (`usePdfForm`), which only `ANNOT_MODE` draws from.
+      const images = await renderPdfPagesToImages(sheets, (id) => sources.get(id)?.doc, scale, {
+        annotationMode: ANNOT_MODE,
+        beforeRender: paintStoredValues,
+      });
+      const formValues = formValuesRef.current;
       const body = images
         .map((src) => `<div class="print-page"><img src="${src}" alt=""></div>`)
         .join("");
@@ -75,6 +86,7 @@ export function usePdfPrint({
           sourceClosedMsg: t("pdfViewer.pdfSourceClosed"),
           redactDpi,
           stripMetadata: stripMeta,
+          formValues,
         });
         const laidOut = await layoutPrintPdf(bytes, sequence, opts, { bakeGrayscale: !nativePresets().grayscale });
         return printPdfNative(laidOut, title, {
@@ -98,7 +110,7 @@ export function usePdfPrint({
     } finally {
       setPrinting(false);
     }
-  }, [doc, printing, pages, sources, redactDpi, stripMeta, path, t, setEditError]);
+  }, [doc, printing, pages, sources, redactDpi, stripMeta, formValuesRef, path, t, setEditError]);
 
   return { printing, handlePrint };
 }

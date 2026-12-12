@@ -209,6 +209,63 @@ fn sh_word(s: &str) -> String {
 /// A CLI already installed in the real home is still found (it stays on `PATH`
 /// behind these); it just runs with its login and sessions in `home`.
 pub fn home_prelude(home: &str) -> String {
+    home_prelude_expr(&sh_word(home))
+}
+
+/// The folder name of a host's home for agent tabs on a model server there
+/// (`docs/remote_runtime_chat_plan_part2.md` decision 6): the host twin of the
+/// local `.local` home, apart from [`home_leaf`]'s, so such a tab never shares
+/// a config, a login or a session store with the host's ordinary agent tabs.
+fn local_home_leaf() -> String {
+    format!("{SLUG}-agent-home-local")
+}
+
+/// Where a host home sits: an absolute folder on the host, or a path relative
+/// to the login's own home (where SFTP starts, and what `$HOME` is before the
+/// swap).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HomeAt {
+    /// Below the machine's agent folder (already [`clean_agent_dir`]ed).
+    Abs(String),
+    /// Below the login's home, by this relative path.
+    UnderLogin(String),
+}
+
+impl HomeAt {
+    /// The path as SFTP takes it: absolute, or relative to the login's home.
+    pub fn sftp_path(&self) -> String {
+        match self {
+            HomeAt::Abs(path) | HomeAt::UnderLogin(path) => path.clone(),
+        }
+    }
+
+    /// The folder as one POSIX-sh word, evaluated before the swap (so a
+    /// relative one is below the login's `$HOME`).
+    fn shell_expr(&self) -> String {
+        match self {
+            HomeAt::Abs(path) => sh_word(path),
+            HomeAt::UnderLogin(rel) => format!("\"$HOME\"/{}", sh_word(rel)),
+        }
+    }
+}
+
+/// The home of a host's model-server agent tabs: `<agent folder>/<slug>-agent-home-local`
+/// when the machine has an agent folder (`agent_dir`, already
+/// [`clean_agent_dir`]ed), else `~/.local/share/<slug>/<slug>-agent-home-local`.
+pub fn local_agent_home(agent_dir: Option<&str>) -> HomeAt {
+    match agent_dir {
+        Some(dir) => HomeAt::Abs(format!("{dir}/{}", local_home_leaf())),
+        None => HomeAt::UnderLogin(format!(".local/share/{SLUG}/{}", local_home_leaf())),
+    }
+}
+
+/// [`home_prelude`] for a [`HomeAt`].
+pub fn home_prelude_at(home: &HomeAt) -> String {
+    home_prelude_expr(&home.shell_expr())
+}
+
+/// [`home_prelude`] with the new home as a shell expression (already quoted).
+fn home_prelude_expr(home: &str) -> String {
     let path: String = LAUNCHER_DIRS.iter().map(|d| format!("\"$HOME/{d}\":")).collect();
     format!(
         "__real_home=\"$HOME\"; export HOME={home}; \
@@ -221,8 +278,132 @@ pub fn home_prelude(home: &str) -> String {
          if [ -e \"$__real_home/$__l\" ] && [ ! -e \"$HOME/$__l\" ] && [ ! -L \"$HOME/$__l\" ]; then \
          mkdir -p \"$HOME/$(dirname \"$__l\")\" 2>/dev/null && ln -s \"$__real_home/$__l\" \"$HOME/$__l\" 2>/dev/null; fi; done; \
          export NPM_CONFIG_PREFIX=\"$HOME/npm\"; export PATH={path}\"$PATH\"",
-        home = sh_word(home),
     )
+}
+
+// ── Agent tabs on a model server of the host (part 2, step 2b) ─────────────
+
+/// One argument the CLI gets after its launch line: plain, or a path below
+/// the swapped `$HOME` (known only on the host when the home is the login's).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostArg {
+    Plain(String),
+    /// `prefix` then `$HOME/rel`, then `suffix`, as one word.
+    UnderHome { prefix: String, rel: String, suffix: String },
+}
+
+impl HostArg {
+    /// The argument as one POSIX-sh word (after the home swap).
+    pub fn shell_word(&self) -> String {
+        match self {
+            HostArg::Plain(arg) => sh_word(arg),
+            HostArg::UnderHome { prefix, rel, suffix } => format!("{}\"$HOME\"{}{}", sh_word(prefix), sh_word(&format!("/{rel}")), sh_word(suffix)),
+        }
+    }
+}
+
+/// What an agent tab on the host's model server needs set in its login shell,
+/// right before `exec` (decision 7): the home, the files written below it, the
+/// variables set and cleared, the arguments after the launch line, and the
+/// variable the runtime's key goes into. Holds no secret: the key itself rides
+/// ssh's environment channel as `carrier` and is moved by the script.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostWiring {
+    pub home: HomeAt,
+    /// `(path relative to the home, content)`, each written whole.
+    pub files: Vec<(String, String)>,
+    pub set: Vec<(String, String)>,
+    pub unset: Vec<String>,
+    /// Every variable whose name starts with one of these is cleared.
+    pub unset_prefixes: Vec<String>,
+    pub extra_args: Vec<HostArg>,
+    /// The variable the CLI reads the key from, when the runtime has one.
+    pub key_var: Option<String>,
+    /// The ssh environment channel's name for the key (`LC_*`).
+    pub carrier: String,
+}
+
+/// Whether `name` is a plain variable name (`[A-Za-z_][A-Za-z0-9_]*`).
+fn var_name_ok(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// The sentence a tab stops with when its runtime has a key and the host
+/// dropped it on the way (sshd `AcceptEnv`, tmux older than 3.0).
+pub fn key_not_delivered_sentence() -> String {
+    format!(
+        "{SLUG}: the model server's API key did not reach this machine (its SSH server or tmux dropped it), so the agent was not started (local_runtime_key_not_delivered)"
+    )
+}
+
+/// The script of a [`HostWiring`], one `; `-joined POSIX-sh line for the
+/// `-lc` script after the home swap and the bootstrap. In order: the key taken
+/// off its carrier into a shell variable (the carrier unset, and cleared from
+/// a tmux server's environments), the stop of decision 9 when a key is
+/// expected and none came; each file written under `umask 077` in a subshell
+/// through a fresh `.tmp` (a planted one removed) moved over the old; the
+/// unsets, the exports, and last the key into its variable. Every value is
+/// single-quoted; no secret is in it. `None` for a variable name that is not
+/// plain or a file path that is absolute or climbs.
+pub fn host_wiring_script(w: &HostWiring) -> Option<String> {
+    host_wiring_parts(w).map(|(intake, rest)| format!("{intake}; {rest}"))
+}
+
+/// [`host_wiring_script`] in its two halves, for a caller that runs something
+/// between them: the key's intake (off the carrier into a shell variable no
+/// child inherits, the carrier unset and cleared from tmux, the stop when a
+/// key is expected and none came), and the rest. The carrier is exported in
+/// the tab's shell, so whatever runs before the intake has the key in its
+/// environment: the intake goes first in the `-lc` script, ahead of the home
+/// swap and of the CLI's installer (`ssh_exec::remote_command_with`).
+pub fn host_wiring_parts(w: &HostWiring) -> Option<(String, String)> {
+    let names = w.set.iter().map(|(k, _)| k.as_str()).chain(w.unset.iter().map(String::as_str)).chain(w.key_var.as_deref()).chain([w.carrier.as_str()]);
+    if !names.into_iter().all(var_name_ok) || !w.unset_prefixes.iter().all(|p| var_name_ok(p)) {
+        return None;
+    }
+    let rel_ok = |rel: &str| !rel.is_empty() && !rel.starts_with('/') && rel.split('/').all(|part| !part.is_empty() && part != "." && part != "..");
+    if !w.files.iter().all(|(rel, _)| rel_ok(rel)) {
+        return None;
+    }
+    let carrier = &w.carrier;
+    let mut parts: Vec<String> = Vec::new();
+    parts.push(format!("__rt_key=\"${{{carrier}:-}}\"; unset {carrier}"));
+    parts.push(format!(
+        "if [ -n \"${{TMUX:-}}\" ]; then tmux set-environment -g -u {carrier} >/dev/null 2>&1; tmux set-environment -u {carrier} >/dev/null 2>&1; fi"
+    ));
+    if w.key_var.is_some() {
+        parts.push(format!("if [ -z \"$__rt_key\" ]; then echo {} >&2; exit 1; fi", sh_word(&key_not_delivered_sentence())));
+    }
+    let intake = parts.join("; ");
+    let mut parts: Vec<String> = Vec::new();
+    for (rel, content) in &w.files {
+        let path = format!("\"$HOME\"/{}", sh_word(rel));
+        let tmp = format!("\"$HOME\"/{}", sh_word(&format!("{rel}.tmp")));
+        let dir = rel.rsplit_once('/').map(|(dir, _)| format!("mkdir -p \"$HOME\"/{} && ", sh_word(dir))).unwrap_or_default();
+        parts.push(format!(
+            "(umask 077; {dir}rm -f {tmp} && printf %s {} > {tmp} && mv -f {tmp} {path}) || {{ echo {} >&2; exit 1; }}",
+            sh_word(content),
+            sh_word(&format!("{SLUG}: cannot write {rel} in the agent folder")),
+        ));
+    }
+    if !w.unset_prefixes.is_empty() {
+        let alternatives = w.unset_prefixes.join("|");
+        parts.push(format!(
+            "for __v in $(env | awk -F= '/^({alternatives})[A-Za-z0-9_]*=/ {{ print $1 }}'); do unset \"$__v\"; done; unset __v"
+        ));
+    }
+    if !w.unset.is_empty() {
+        parts.push(format!("unset {}", w.unset.join(" ")));
+    }
+    for (k, v) in &w.set {
+        parts.push(format!("export {k}={}", sh_word(v)));
+    }
+    if let Some(var) = &w.key_var {
+        parts.push(format!("export {var}=\"$__rt_key\""));
+    }
+    parts.push("unset __rt_key".to_string());
+    Some((intake, parts.join("; ")))
 }
 
 #[cfg(test)]
@@ -350,6 +531,121 @@ mod tests {
         let (ok, out) = run_prelude(&real, &home);
         assert!(!ok && !out.contains("ok"), "{out}");
         assert!(!missing.exists(), "the link's target was created");
+    }
+
+    #[test]
+    fn the_local_model_home_is_its_own_folder_beside_the_agent_home() {
+        assert_eq!(local_agent_home(Some("/scratch/me")), HomeAt::Abs(format!("/scratch/me/{SLUG}-agent-home-local")));
+        assert_eq!(local_agent_home(None), HomeAt::UnderLogin(format!(".local/share/{SLUG}/{SLUG}-agent-home-local")));
+        assert_ne!(local_agent_home(Some("/s")).sftp_path(), agent_home_in("/s"));
+        // The relative one is taken below the login's home, before the swap.
+        let p = home_prelude_at(&local_agent_home(None));
+        assert!(p.starts_with(&format!("__real_home=\"$HOME\"; export HOME=\"$HOME\"/'.local/share/{SLUG}/{SLUG}-agent-home-local';")), "{p}");
+        assert_eq!(home_prelude_at(&HomeAt::Abs("/a/b".into())), home_prelude("/a/b"));
+    }
+
+    fn wiring(key: bool) -> HostWiring {
+        HostWiring {
+            home: HomeAt::Abs("/unused".into()),
+            files: vec![(".codex/catalogs/rt-abcd.qwen~x+1.json".into(), "{\"it's\": 1}".into())],
+            set: vec![("CODEX_HOME".into(), "$HOME/not-expanded".into()), ("OPENCODE_CONFIG_CONTENT".into(), "{\"a\":\"{env:K}\"}".into())],
+            unset: vec!["OPENCODE_CONFIG".into()],
+            unset_prefixes: vec!["CODEX_".into(), "OPENAI_".into()],
+            extra_args: vec![],
+            key_var: key.then(|| "RT_KEY_VAR".into()),
+            carrier: "LC_TEST_RT_KEY".into(),
+        }
+    }
+
+    #[test]
+    fn the_wiring_script_holds_no_key_and_quotes_every_value() {
+        let s = host_wiring_script(&wiring(true)).unwrap();
+        assert!(!s.contains('\n'));
+        assert!(s.contains("export CODEX_HOME='$HOME/not-expanded'"), "{s}");
+        assert!(s.contains("export RT_KEY_VAR=\"$__rt_key\""));
+        // The hand-over comes first, the key's variable last.
+        let take = s.find("__rt_key=\"${LC_TEST_RT_KEY:-}\"").unwrap();
+        let stop = s.find("local_runtime_key_not_delivered").unwrap();
+        let unsets = s.find("for __v in").unwrap();
+        let key = s.find("export RT_KEY_VAR").unwrap();
+        assert!(take < stop && stop < unsets && unsets < key, "{s}");
+        // No key expected: no stop.
+        assert!(!host_wiring_script(&wiring(false)).unwrap().contains("local_runtime_key_not_delivered"));
+        // A name that is not plain, or a path that climbs, builds nothing.
+        let mut bad = wiring(true);
+        bad.set.push(("A; rm -rf ~".into(), "x".into()));
+        assert!(host_wiring_script(&bad).is_none());
+        let mut climbs = wiring(true);
+        climbs.files = vec![("../x".into(), "y".into())];
+        assert!(host_wiring_script(&climbs).is_none());
+        climbs.files = vec![("/etc/x".into(), "y".into())];
+        assert!(host_wiring_script(&climbs).is_none());
+    }
+
+    #[test]
+    fn a_home_relative_argument_is_one_word_with_home_expanded() {
+        let arg = HostArg::UnderHome { prefix: "model_catalog_json=\"".into(), rel: ".codex/c it's.json".into(), suffix: "\"".into() };
+        assert_eq!(arg.shell_word(), "'model_catalog_json=\"'\"$HOME\"'/.codex/c it'\\''s.json''\"'");
+        assert_eq!(HostArg::Plain("a b".into()).shell_word(), "'a b'");
+    }
+
+    /// The wiring run under `sh` in a temp home, the CLI a stub that prints
+    /// what it got.
+    #[cfg(unix)]
+    fn run_wiring(w: &HostWiring, carrier: Option<&str>, home: &std::path::Path) -> (bool, String, String) {
+        let script = format!("{}; echo \"got=${{RT_KEY_VAR:-}} carrier=${{LC_TEST_RT_KEY:-}} codex=${{CODEX_OLD:-}} openai=${{OPENAI_BASE_URL:-}} oc=${{OPENCODE_CONFIG:-}} home=$CODEX_HOME\"", host_wiring_script(w).unwrap());
+        let mut command = std::process::Command::new("sh");
+        command.arg("-c").arg(script).env("HOME", home).env("CODEX_OLD", "x").env("OPENAI_BASE_URL", "y").env("OPENCODE_CONFIG", "z").env_remove("TMUX");
+        match carrier {
+            Some(key) => command.env("LC_TEST_RT_KEY", key),
+            None => command.env_remove("LC_TEST_RT_KEY"),
+        };
+        let out = command.output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_wiring_moves_the_key_writes_private_files_and_clears_what_could_reaim_the_cli() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (ok, out, err) = run_wiring(&wiring(true), Some("s3cret"), tmp.path());
+        assert!(ok, "{err}");
+        assert_eq!(out.trim(), "got=s3cret carrier= codex= openai= oc= home=$HOME/not-expanded");
+        assert!(!err.contains("s3cret"));
+        let file = tmp.path().join(".codex/catalogs/rt-abcd.qwen~x+1.json");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{\"it's\": 1}");
+        assert_eq!(mode(&file), 0o600);
+        assert!(!tmp.path().join(".codex/catalogs/rt-abcd.qwen~x+1.json.tmp").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_key_that_did_not_arrive_stops_before_the_cli() {
+        let tmp = tempfile::tempdir().unwrap();
+        for carrier in [None, Some("")] {
+            let (ok, out, err) = run_wiring(&wiring(true), carrier, tmp.path());
+            assert!(!ok && out.is_empty(), "{out}");
+            assert!(err.contains(&key_not_delivered_sentence()), "{err}");
+        }
+        // No key saved: the CLI starts on none (the server answers 401).
+        let (ok, out, _) = run_wiring(&wiring(false), None, tmp.path());
+        assert!(ok && out.starts_with("got= carrier= "), "{out}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_planted_link_is_replaced_never_written_through() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tmp.path().join("outside");
+        std::fs::write(&outside, "keep").unwrap();
+        let dir = tmp.path().join("home/.codex/catalogs");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("rt-abcd.qwen~x+1.json.tmp")).unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("rt-abcd.qwen~x+1.json")).unwrap();
+        let (ok, _, err) = run_wiring(&wiring(true), Some("k"), &tmp.path().join("home"));
+        assert!(ok, "{err}");
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "keep");
+        assert!(!std::fs::symlink_metadata(dir.join("rt-abcd.qwen~x+1.json")).unwrap().file_type().is_symlink());
     }
 
     #[test]

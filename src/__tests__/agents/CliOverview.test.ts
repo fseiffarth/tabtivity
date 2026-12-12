@@ -31,6 +31,20 @@ describe("overviewMeters", () => {
     ]);
   });
 
+  it("reads Antigravity's quota lines as meters, a bucket with no figure as none", () => {
+    const row: CliOverviewRow = {
+      ...base,
+      id: "antigravity",
+      usage: {
+        raw: "Plan: Pro\nGemini 3.1 Pro: 75% used · resets Dec 12, 2026, 6:30pm (UTC)\nClaude Sonnet: 42 remaining\nFlash: no figure",
+        cached: false,
+      },
+    };
+    const meters = overviewMeters(row, now);
+    expect(meters.map((m) => [m.label, m.percent])).toEqual([["Gemini 3.1 Pro", 75]]);
+    expect(meters[0].resets).toBe("Dec 12, 2026, 6:30pm (UTC)");
+  });
+
   it("drops a Codex window that has rolled over since its last turn", () => {
     const at = (iso: string) => Date.parse(iso) / 1000;
     const row: CliOverviewRow = {

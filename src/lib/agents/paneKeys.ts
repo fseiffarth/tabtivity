@@ -1,6 +1,7 @@
 import { leavePtyCopyMode, writePtyInput } from "../terminal/terminalInput";
 import { isDialogNavigationInput, isInterruptInput, noteUserInput } from "../../stores/activity";
 import { noteInputFrom } from "./inputFrom";
+import { STASH_KEY, STASH_SETTLE_MS } from "../../../mobile-web/src/terminal/selectPrompt";
 
 /** The phone's key pacing for a dialog answer: arrows apart, Enter later. */
 const KEY_GAP_MS = 80;
@@ -25,7 +26,9 @@ export async function typePaneKeys(ptyId: string, keys: string[], stillAsking?: 
     noteInputFrom(ptyId, "desktop");
     await writePtyInput(ptyId, bytes);
     if (index + 1 < keys.length) {
-      await new Promise((resolve) => setTimeout(resolve, index + 2 === keys.length ? SUBMIT_GAP_MS : KEY_GAP_MS));
+      // Claude drops the keys right behind a stash (`STASH_SETTLE_MS`).
+      const gap = keys[index] === STASH_KEY ? STASH_SETTLE_MS : index + 2 === keys.length ? SUBMIT_GAP_MS : KEY_GAP_MS;
+      await new Promise((resolve) => setTimeout(resolve, gap));
     }
   }
 }

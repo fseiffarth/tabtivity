@@ -1,7 +1,8 @@
 import { openAuthDatabase } from "./auth";
 import { BRAND } from "../../src/lib/brand";
 import { translateNow } from "../../src/lib/i18n";
-import { offlineStore } from "./offline/store";
+import { offlineStore, type OfflineSession } from "./offline/store";
+import { PRF_BYTES, type PrfBinding } from "./offline/seal";
 
 const STORE = "keys";
 const KEY = "local-unlock-v1";
@@ -20,10 +21,12 @@ interface LocalUnlockRecord {
   version: 1;
   salt: string;
   verifier: string;
-  /** The PIN itself is never stored; its length lets the UI submit once. */
-  pinLength?: number;
   /** A WebAuthn credential bound to this exact Serve origin. */
   biometricCredentialId?: string;
+  /** Whether that credential yields a PRF secret (WebAuthn `prf`), which the
+   * offline files need (`offline/seal.ts`): `false` once the browser said it
+   * does not, absent while unknown. Not a secret. */
+  prf?: boolean;
   /** "device" once the credential is device-bound (`BIOMETRIC_SELECTION`);
    * "passkey" for one enrolled before that whose one-time re-enrollment did
    * not go through. Absent on a record from before either existed, whose
@@ -79,7 +82,7 @@ async function pinDigest(pin: string, salt: Uint8Array): Promise<Uint8Array> {
 
 async function readRecord(): Promise<LocalUnlockRecord | null> {
   const database = await openAuthDatabase();
-  return new Promise((resolve, reject) => {
+  const record = await new Promise<LocalUnlockRecord | null>((resolve, reject) => {
     const request = database.transaction(STORE).objectStore(STORE).get(KEY);
     request.onsuccess = () => {
       const record = request.result as Partial<LocalUnlockRecord> | undefined;
@@ -87,6 +90,14 @@ async function readRecord(): Promise<LocalUnlockRecord | null> {
     };
     request.onerror = () => reject(request.error);
   });
+  // An older build stored the PIN's length beside the verifier, a free hint
+  // to whoever copies the storage: it goes the first time the record is read.
+  if (record && "pinLength" in record) {
+    const { pinLength: _dropped, ...rest } = record as LocalUnlockRecord & { pinLength?: unknown };
+    await saveRecord(rest).catch(() => {});
+    return rest;
+  }
+  return record;
 }
 
 async function saveRecord(record: LocalUnlockRecord): Promise<void> {
@@ -104,13 +115,6 @@ export function validPin(pin: string): boolean {
 
 export async function hasLocalUnlock(): Promise<boolean> {
   return !!await readRecord();
-}
-
-/** The configured length is not secret and avoids trying every 4–12 digit
- * prefix while the user enters a PIN. Older records simply return null. */
-export async function localUnlockPinLength(): Promise<number | null> {
-  const length = (await readRecord())?.pinLength;
-  return typeof length === "number" && length >= 4 && length <= 12 ? length : null;
 }
 
 export async function localUnlockBiometricEnabled(): Promise<boolean> {
@@ -152,7 +156,24 @@ function forgetCredential(credentialId: string): void {
   void signal?.call(PublicKeyCredential, { rpId: location.hostname, credentialId }).catch(() => {});
 }
 
-async function enrollBiometric(): Promise<string | null> {
+/** A new credential, and what it said of PRF: `prf` whether it has it,
+ * `first` its output for the salt asked with, when the browser evaluates
+ * PRF at creation already. */
+interface Enrolled { id: string; prf: boolean; first?: Uint8Array }
+
+/** The PRF part of a credential's extension results; `undefined` when the
+ * browser does not know the extension at all. */
+function prfResults(credential: PublicKeyCredential): { enabled?: boolean; first?: Uint8Array } | undefined {
+  const prf = credential.getClientExtensionResults?.().prf;
+  if (!prf) return undefined;
+  const first = prf.results?.first;
+  const bytes = !first ? undefined
+    : ArrayBuffer.isView(first) ? new Uint8Array(first.buffer, first.byteOffset, first.byteLength).slice()
+      : new Uint8Array(first).slice();
+  return { enabled: prf.enabled, ...(bytes && bytes.byteLength >= PRF_BYTES ? { first: bytes } : {}) };
+}
+
+async function enrollBiometric(prfSalt?: Uint8Array): Promise<Enrolled | null> {
   if (!await platformBiometricAvailable()) return null;
   const publicKey: WithHints<PublicKeyCredentialCreationOptions> = {
     challenge: arrayBuffer(randomBytes(32)),
@@ -167,10 +188,14 @@ async function enrollBiometric(): Promise<string | null> {
     hints: BIOMETRIC_HINTS,
     attestation: "none",
     timeout: 60_000,
+    // The offline files' second secret (`offline/seal.ts`): asked for at
+    // creation, where a browser may already evaluate it.
+    extensions: { prf: prfSalt ? { eval: { first: arrayBuffer(prfSalt) } } : {} },
   };
   const credential = await navigator.credentials.create({ publicKey }) as PublicKeyCredential | null;
   if (!credential) throw new Error(translateNow("mobile.lock.enrollCancelled"));
-  return b64url(credential.rawId);
+  const prf = prfResults(credential);
+  return { id: b64url(credential.rawId), prf: prf?.enabled === true || !!prf?.first, ...(prf?.first ? { first: prf.first } : {}) };
 }
 
 async function verifyBiometric(credentialId: string, signal?: AbortSignal): Promise<void> {
@@ -199,12 +224,23 @@ export async function configureLocalUnlock(pin: string): Promise<LocalUnlockSetu
   if (!validPin(pin) || pin.length < MIN_NEW_PIN) throw new Error(translateNow("mobile.lock.choosePin", { min: MIN_NEW_PIN }));
   const salt = randomBytes(16);
   const verifier = await pinDigest(pin, salt);
-  const biometricCredentialId = await enrollBiometric();
-  await saveRecord({ version: 1, salt: b64url(salt), verifier: b64url(verifier), pinLength: pin.length, biometricCredentialId: biometricCredentialId ?? undefined, biometricKind: biometricCredentialId ? "device" : undefined });
-  // A new PIN: the offline files the old one's key sealed can never open
-  // again, so they go, and a new key pair is made (`offline/store.ts`).
-  void offlineStore().resetKey(pin).catch(() => {});
-  return { biometricEnrolled: !!biometricCredentialId };
+  const prfSalt = randomBytes(32);
+  const enrolled = await enrollBiometric(prfSalt);
+  await saveRecord({
+    version: 1, salt: b64url(salt), verifier: b64url(verifier),
+    biometricCredentialId: enrolled?.id, biometricKind: enrolled ? "device" : undefined,
+    ...(enrolled ? { prf: enrolled.prf } : {}),
+  });
+  // A new lock: the offline files the old key sealed can never open again,
+  // so they go. Where the browser gave the passkey's PRF output at creation,
+  // the PIN and it meet here and the new key pair is made at once; otherwise
+  // This device → Offline files makes it (`openOfflineFiles`).
+  const first = enrolled?.first;
+  void (async () => {
+    await offlineStore().forget();
+    if (enrolled && first) await offlineStore().ensureKey(pin, first, { credentialId: enrolled.id, prfSalt });
+  })().catch(() => {});
+  return { biometricEnrolled: !!enrolled };
 }
 
 /** Exponential backoff after `LOCKOUT_AFTER` misses, capped. Exported so the
@@ -237,10 +273,15 @@ export async function maybeEnrollBiometric(): Promise<boolean> {
   const previous = record.biometricCredentialId;
   if (previous && record.biometricKind) return true;
   try {
-    const biometricCredentialId = await enrollBiometric();
-    if (!biometricCredentialId) throw new Error("No platform authenticator.");
-    await saveRecord({ ...record, biometricCredentialId, biometricKind: "device" });
-    if (previous) forgetCredential(previous);
+    const enrolled = await enrollBiometric();
+    if (!enrolled) throw new Error("No platform authenticator.");
+    await saveRecord({ ...record, biometricCredentialId: enrolled.id, biometricKind: "device", prf: enrolled.prf });
+    if (previous) {
+      forgetCredential(previous);
+      // The offline files' key pair was wrapped with the old credential's
+      // PRF output, which this phone will not be asked for again.
+      await offlineStore().forget().catch(() => {});
+    }
     return true;
   } catch {
     if (previous) await saveRecord({ ...record, biometricKind: "passkey" }).catch(() => {});
@@ -260,6 +301,8 @@ export async function unlockLocalBiometric(signal?: AbortSignal): Promise<void> 
   if (record.failedAttempts || record.lockedUntil) {
     await saveRecord({ ...record, failedAttempts: 0, lockedUntil: undefined });
   }
+  // What an older build kept under the PIN alone goes at the next unlock.
+  void offlineStore().purgeLegacy();
 }
 
 /** PIN fallback unlock, for when the platform authenticator fails or is
@@ -287,7 +330,95 @@ export async function unlockLocal(pin: string, now = Date.now()): Promise<void> 
   if (record.failedAttempts || record.lockedUntil) {
     await saveRecord({ ...record, failedAttempts: 0, lockedUntil: undefined });
   }
-  // The PIN is the one secret the offline files can be sealed under: a phone
-  // whose lock predates them gets its key pair at its first PIN unlock.
-  void offlineStore().ensureKey(pin).catch(() => {});
+  // What an older build kept under the PIN alone goes at the next unlock;
+  // the PIN alone never makes a key pair (`openOfflineFiles`).
+  void offlineStore().purgeLegacy();
+}
+
+/** Whether this phone can keep offline files: its lock passkey must yield a
+ * PRF secret. `no` with no passkey, when the browser said its passkey has no
+ * PRF, or when it reports no PRF support at all; `unknown` until it was
+ * asked (a lock set up before offline files needed it). */
+export type OfflinePrfSupport = "yes" | "no" | "unknown";
+
+export async function offlinePrfSupport(): Promise<OfflinePrfSupport> {
+  const record = await readRecord();
+  if (!record?.biometricCredentialId || record.prf === false) return "no";
+  if (record.prf === true) return "yes";
+  const capabilities = typeof PublicKeyCredential === "undefined" ? undefined
+    : (PublicKeyCredential as unknown as { getClientCapabilities?: () => Promise<Record<string, boolean>> }).getClientCapabilities;
+  const known = await capabilities?.call(PublicKeyCredential).catch(() => undefined);
+  return known?.["extension:prf"] === false ? "no" : "unknown";
+}
+
+/** The passkey's PRF output is not offered on this browser. */
+export class PrfUnavailable extends Error {
+  constructor() { super(translateNow("mobile.offline.unavailable")); }
+}
+
+/** What opening the offline files asks the passkey: the credential and PRF
+ * salt of the key pair there is, or a fresh salt when there is none yet
+ * (`fresh`: the key pair is made at this opening). `null` when this phone
+ * cannot keep offline files (`offlinePrfSupport`). Read before the tap, so
+ * the passkey is asked first thing in it (Safari wants the tap's activation). */
+export interface OfflineTarget extends PrfBinding { fresh: boolean }
+
+export async function offlineTarget(): Promise<OfflineTarget | null> {
+  if (await offlinePrfSupport() === "no") {
+    // Nothing may rest here without the passkey's half: an older build's
+    // PIN-only files go.
+    await offlineStore().purgeLegacy();
+    return null;
+  }
+  const credentialId = (await readRecord())?.biometricCredentialId;
+  if (!credentialId) return null;
+  const binding = await offlineStore().binding();
+  if (binding?.credentialId === credentialId) return { ...binding, fresh: false };
+  // Wrapped with a passkey the lock no longer uses: it cannot open again.
+  if (binding) await offlineStore().forget();
+  return { credentialId, prfSalt: randomBytes(32), fresh: true };
+}
+
+/** The passkey's PRF output for `target`'s salt (one fingerprint or screen
+ * lock check). `PrfUnavailable`, recorded for next time, when the browser
+ * gives none. */
+async function offlinePrfSecret(target: PrfBinding): Promise<Uint8Array> {
+  const publicKey: WithHints<PublicKeyCredentialRequestOptions> = {
+    challenge: arrayBuffer(randomBytes(32)),
+    rpId: location.hostname,
+    allowCredentials: [{ type: "public-key", id: arrayBuffer(fromB64url(target.credentialId)) }],
+    userVerification: "required",
+    hints: BIOMETRIC_HINTS,
+    timeout: 60_000,
+    extensions: { prf: { eval: { first: arrayBuffer(target.prfSalt) } } },
+  };
+  const assertion = await navigator.credentials.get({ publicKey }) as PublicKeyCredential | null;
+  if (!assertion) throw new Error(translateNow("mobile.lock.verifyCancelled"));
+  const first = prfResults(assertion)?.first;
+  const record = await readRecord().catch(() => null);
+  if (record && record.biometricCredentialId === target.credentialId && record.prf !== !!first) {
+    await saveRecord({ ...record, prf: !!first }).catch(() => {});
+  }
+  if (!first) {
+    await offlineStore().forget().catch(() => {});
+    throw new PrfUnavailable();
+  }
+  return first;
+}
+
+/**
+ * Opens the offline files: the passkey first (its PRF output, inside the
+ * tap), then the PIN through the lock's own check and lockout, then the key
+ * pair — made here when there is none yet, the one place besides lock set-up
+ * where the PIN and the passkey meet. Throws the lock's error for a wrong
+ * PIN, `PrfUnavailable` without PRF, `WrongSecret` when the files were
+ * sealed under another PIN or passkey.
+ */
+export async function openOfflineFiles(pin: string, target: OfflineTarget): Promise<OfflineSession> {
+  const asking = offlinePrfSecret(target);
+  void asking.catch(() => {});
+  await unlockLocal(pin);
+  const prf = await asking;
+  if (target.fresh) await offlineStore().ensureKey(pin, prf, target);
+  return offlineStore().open(pin, prf);
 }

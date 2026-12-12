@@ -16,6 +16,7 @@ import {
 import { UntestedTag } from "../common/UntestedTag";
 import { useRuntimeLoadControls } from "./RuntimeLoadControls";
 import { useRuntimeOpenWith } from "./RuntimeOpenWith";
+import { hostStateSentence } from "./RuntimeHostStatus";
 import { SpeedChip, useModelSpeedsOnShow } from "./ModelSpeed";
 
 /**
@@ -62,12 +63,16 @@ export interface RuntimeSnapshot {
 /**
  * Reads one runtime when `active` turns on (the dropdown opening, the tab being
  * shown) and on `refresh()` — never on a timer. A runtime whose status is not
- * `ok` (an unsupported kind, an invalid record) is never dialled.
+ * `ok` (an unsupported kind, an invalid record) is never dialled, nor is a
+ * runtime on a connected machine whose `host.state` is not `ok` (`down`).
  */
 export function useRuntimeSnapshot(runtime: LocalRuntimeInfo, active: boolean, withProbe: boolean): RuntimeSnapshot {
   const paneVisible = usePaneVisible();
   const on = active && paneVisible;
-  const dialable = runtime.status === "ok";
+  // A runtime on a connected machine is read only over an open tunnel: a
+  // surface opening never opens one (the state says why it is not up).
+  const hostDown = !!runtime.host && runtime.host.state !== "ok";
+  const dialable = runtime.status === "ok" && !hostDown;
   const [state, setState] = useState<Omit<RuntimeSnapshot, "refresh">>({
     phase: "loading",
     models: [],
@@ -135,7 +140,9 @@ export function useRuntimeSnapshot(runtime: LocalRuntimeInfo, active: boolean, w
   const phase: RuntimePhase = !dialable
     ? runtime.status === "unsupported_kind"
       ? "unsupported_kind"
-      : "invalid"
+      : runtime.status === "ok" && hostDown
+        ? "down"
+        : "invalid"
     : state.phase;
   return { ...state, phase, refresh: read };
 }
@@ -312,7 +319,15 @@ export function RuntimeModelsBlock({
   const label = runtimeLabel(runtime, t);
   const openWith = useRuntimeOpenWith(runtime, snap, "menu", label, renderActions);
   const actions = useRuntimeLoadControls(runtime, snap, "menu", openWith);
-  const sentence = phaseSentence(snap, runtime, t);
+  // A runtime on a connected machine whose tunnel is not up: the dropdown never
+  // opens one, so it says "Not connected" (or why not, when the machine or the
+  // server is the reason) beside the Manage door.
+  const host = runtime.host && runtime.host.state !== "ok" ? runtime.host : null;
+  const sentence = host
+    ? host.state === "tunnel_down"
+      ? t("localRuntime.hostBlock.notConnected")
+      : hostStateSentence(host, t)
+    : phaseSentence(snap, runtime, t);
   return (
     <div className="local-model-provider" data-runtime={runtime.id}>
       <div className="tab-new-menu-group-label local-model-provider-label">
@@ -332,8 +347,9 @@ export function RuntimeModelsBlock({
           runtimeId={runtime.id}
         />
       ) : (
-        <div className="tab-new-menu-hint" title={phaseDetail(snap, runtime)}>
+        <div className="tab-new-menu-hint" title={phaseDetail(snap, runtime)} data-host-block={host ? host.state : undefined}>
           {sentence}
+          {host && <UntestedTag id="localRuntime.hostBlock" />}
         </div>
       )}
     </div>

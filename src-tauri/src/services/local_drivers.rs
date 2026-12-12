@@ -40,11 +40,13 @@ pub(crate) struct LocalDriver {
     /// a model with no `tools` capability cannot run it at all — Ollama refuses
     /// the very first request with `does not support tools` and the tab is dead
     /// on arrival. Every entry below is `true`, because every entry is a coding
-    /// agent; the flag is explicit rather than assumed because `vibe` — which is
-    /// deliberately *not* in this list — takes the opposite route and turns
-    /// tools off on a model without the `tools` capability
-    /// (`enabled_tools = ["__no_tools__"]`, [`vibe_local_config`]), which is
-    /// exactly why it still works on a completion-only model.
+    /// agent; the flag is explicit rather than assumed. `vibe` — which is
+    /// deliberately *not* in this list, it has its own home and config — needs
+    /// them too: it used to be offered on a model without the `tools`
+    /// capability with `enabled_tools = ["__no_tools__"]` ([`vibe_local_config`]),
+    /// but 3.1.5 to 3.2.3 send `read_file`, `bash`, `run_typescript` and the
+    /// rest whatever that says (it only denies their calls), so such a model is
+    /// refused like the others (`commands::ollama::prepare_local_agent`).
     pub(crate) needs_tools: bool,
     /// Extra **fallback** args that switch the agent's reasoning off, for the
     /// agents that send a reasoning effort whether or not the model can take
@@ -488,16 +490,18 @@ pub(crate) fn claude_session_tail_ok(tail: &[String]) -> bool {
 /// The `vibe` provider stanza for an Ollama at `addr` (`host:port`): the
 /// OpenAI-compatible endpoint of that server and no API key.
 pub(crate) fn vibe_provider_block(addr: &str) -> String {
-    vibe_named_provider_block("ollama", &format!("http://{addr}/v1"))
+    vibe_named_provider_block("ollama", &format!("http://{addr}/v1"), "")
 }
 
 /// A `vibe` provider stanza named `name` for the OpenAI-compatible API at
-/// `api_base` (with its `/v1`), no API key. `name` and `api_base` are written
-/// raw into TOML strings: the callers pass `ollama` and an address, or a
-/// checked runtime id and a validated base URL, never another process's text.
-fn vibe_named_provider_block(name: &str, api_base: &str) -> String {
+/// `api_base` (with its `/v1`), its key read from the variable `key_env`
+/// (`""`: no key). `name`, `api_base` and `key_env` are written raw into TOML
+/// strings: the callers pass `ollama` and an address, or a checked runtime id,
+/// a validated base URL and a checked variable name ([`env_name_ok`]), never
+/// another process's text.
+fn vibe_named_provider_block(name: &str, api_base: &str, key_env: &str) -> String {
     format!(
-        "\n[[providers]]\nname = \"{name}\"\napi_base = \"{api_base}\"\napi_key_env_var = \"\"\napi_style = \"openai\"\nbackend = \"generic\"\nreasoning_field_name = \"reasoning_content\"\nproject_id = \"\"\nregion = \"\"\n\n[providers.extra_headers]\n"
+        "\n[[providers]]\nname = \"{name}\"\napi_base = \"{api_base}\"\napi_key_env_var = \"{key_env}\"\napi_style = \"openai\"\nbackend = \"generic\"\nreasoning_field_name = \"reasoning_content\"\nproject_id = \"\"\nregion = \"\"\n\n[providers.extra_headers]\n"
     )
 }
 
@@ -522,24 +526,86 @@ fn vibe_named_model_block(model: &str, provider: &str, alias: &str) -> String {
 /// never vouches for it (plan decision 5). `None` for a runtime id or model
 /// that could not be written into TOML as is: refused, never quoted around.
 /// The shape is the one Phase 0 ran (`docs/context/local_runtimes.md` 3.1).
-pub(crate) fn vibe_runtime_config(model: &str, alias: &str, runtime_id: &str, base_url: &str, tools: bool) -> Option<String> {
+/// `key_env` names the variable Vibe reads the key from
+/// (`api_proxy::RUNTIME_TOKEN_ENV`): a runtime on a connected machine's relay
+/// token, or the key of a runtime this run started (gap 163) — never the
+/// secret itself; `None`: no key, as for the user's own server.
+pub(crate) fn vibe_runtime_config(model: &str, alias: &str, runtime_id: &str, base_url: &str, tools: bool, key_env: Option<&str>) -> Option<String> {
     let base_ok = crate::services::local_runtime::validate_base_url(base_url, true).is_ok_and(|b| b.url() == base_url);
-    if !crate::services::local_runtime::id_ok(runtime_id) || !model_name_ok(model) || alias != sanitize_alias(model) || !base_ok {
+    if !crate::services::local_runtime::id_ok(runtime_id)
+        || !model_name_ok(model)
+        || alias != sanitize_alias(model)
+        || !base_ok
+        || !key_env.is_none_or(env_name_ok)
+    {
         return None;
     }
     let mut cfg = format!("active_model = \"{alias}\"\n");
     if !tools {
         cfg.push_str(VIBE_NO_TOOLS);
     }
-    cfg.push_str(&vibe_named_provider_block(runtime_id, &format!("{base_url}/v1")));
+    cfg.push_str(&vibe_named_provider_block(runtime_id, &format!("{base_url}/v1"), key_env.unwrap_or("")));
     cfg.push_str(&vibe_named_model_block(model, runtime_id, alias));
     Some(cfg)
 }
 
-/// The OpenCode API key of a runtime provider: a fixed placeholder, never a
-/// key (the local servers ask for none; one that demands a real key is a
-/// cloud-shaped endpoint and belongs in the custom-endpoint rows).
+/// The OpenCode API key of a runtime provider the app did not start: a fixed
+/// placeholder, never a key (the user's own server asks for none; one that
+/// demands a real key is a cloud-shaped endpoint and belongs in the
+/// custom-endpoint rows). A runtime on a connected machine gets its relay
+/// token instead, and one this run started its own key (gap 163), both named
+/// by variable, never written ([`opencode_runtime_config`]'s `key_env`).
 pub(crate) const RUNTIME_PLACEHOLDER_KEY: &str = "placeholder";
+
+/// Whether `name` may be written into a config as the name of an environment
+/// variable: `[A-Z_][A-Z0-9_]*`, at most 64 bytes. Pure.
+pub(crate) fn env_name_ok(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// Below this window OpenCode's fixed compaction reserve costs too much of it
+/// ([`opencode_compaction`]); from here on its own defaults fit.
+const OPENCODE_DEFAULT_COMPACTION_WINDOW: u64 = 65_536;
+
+/// The `compaction` block for a local model running with a `window` token
+/// context, or `None` where OpenCode's own defaults fit. Pure + tested.
+///
+/// OpenCode keeps `max(15 %, 16000)` tokens free from a 32 000 token window up
+/// and carries the last 15 000 through a compaction. Its prompt in a tab here
+/// is about 12 000 tokens before the first message, so at 32 768 it compacted
+/// at 16 768, was over that again right after, and compacted on every message
+/// (2.5.1, measured 2026-12-12). With these values the same conversation runs
+/// to about 27 800 and compacts once. The background summary is off: a local
+/// model answers one request at a time, so it delays the next message, and
+/// most were thrown away unused.
+///
+/// `reserved` and `preserve_recent_tokens` are the 1.x names of `buffer` and
+/// `keep.tokens`; 2.x reads both, and this config is in the 1.x shape.
+fn opencode_compaction(window: u64) -> Option<serde_json::Value> {
+    (1..OPENCODE_DEFAULT_COMPACTION_WINDOW).contains(&window).then(|| {
+        serde_json::json!({
+            "reserved": window * 15 / 100,
+            "preserve_recent_tokens": window / 8,
+            "background": false,
+        })
+    })
+}
+
+/// A model entry's `modalities` in an OpenCode config, from what the runtime
+/// says about pictures; `None` when it could not say. The chat attaches a
+/// prompt's inbox pictures (`shared/agentComposer.ts`), and OpenCode 2.5.1
+/// sends one to a model it knows nothing about: Ollama answers a model without
+/// vision with HTTP 400, on that turn and, the picture being in the history,
+/// on every later one. Told the model reads text only, OpenCode puts a line
+/// saying so in the picture's place (`scripts/verify-cli/opencode/picture.py`,
+/// 2026-12-12). Pure.
+fn opencode_modalities(vision: Option<bool>) -> Option<serde_json::Value> {
+    let input: &[&str] = if vision? { &["text", "image"] } else { &["text"] };
+    Some(serde_json::json!({ "input": input, "output": ["text"] }))
+}
 
 /// The inline OpenCode config (`OPENCODE_CONFIG_CONTENT`) of a tab on `model`
 /// served by the saved runtime `runtime_id` at `base_url`: the
@@ -550,17 +616,35 @@ pub(crate) const RUNTIME_PLACEHOLDER_KEY: &str = "placeholder";
 /// placeholder key. `context` is the window the runtime reports for the
 /// model: it becomes `limit.context` (and an output cap of a quarter of it,
 /// at most 8192, the Phase 0 figure); without one OpenCode's own default
-/// stands — a guessed window is wrong with confidence. Its header wait is
-/// [`OPENCODE_LOCAL_HEADER_TIMEOUT_MS`]. `None` for an id,
-/// model or address that fails its check. Pure.
-pub(crate) fn opencode_runtime_config(runtime_id: &str, name: &str, base_url: &str, model: &str, context: Option<u64>) -> Option<String> {
+/// stands — a guessed window is wrong with confidence. A small one also
+/// carries [`opencode_compaction`]. `vision` is what the runtime says about
+/// pictures ([`opencode_modalities`]). Its header wait is
+/// [`OPENCODE_LOCAL_HEADER_TIMEOUT_MS`]. `key_env` names the variable the
+/// key is read from (`{env:<name>}`: a runtime on a connected machine's relay
+/// token or a started runtime's key, which so never enters the config, a tmux
+/// argv); `None`: the
+/// placeholder. `None` for an id, model, address or variable name that fails
+/// its check. Pure.
+pub(crate) fn opencode_runtime_config(
+    runtime_id: &str,
+    name: &str,
+    base_url: &str,
+    model: &str,
+    context: Option<u64>,
+    vision: Option<bool>,
+    key_env: Option<&str>,
+) -> Option<String> {
     let base_ok = crate::services::local_runtime::validate_base_url(base_url, true).is_ok_and(|b| b.url() == base_url);
-    if !crate::services::local_runtime::id_ok(runtime_id) || !model_name_ok(model) || !base_ok {
+    if !crate::services::local_runtime::id_ok(runtime_id) || !model_name_ok(model) || !base_ok || !key_env.is_none_or(env_name_ok) {
         return None;
     }
+    let api_key = key_env.map_or_else(|| RUNTIME_PLACEHOLDER_KEY.to_string(), |var| format!("{{env:{var}}}"));
     let mut entry = serde_json::json!({ "name": model });
     if let Some(ctx) = context.filter(|c| *c > 0) {
         entry["limit"] = serde_json::json!({ "context": ctx, "output": (ctx / 4).clamp(1, 8192) });
+    }
+    if let Some(modalities) = opencode_modalities(vision) {
+        entry["modalities"] = modalities;
     }
     let mut models = serde_json::Map::new();
     models.insert(model.to_string(), entry);
@@ -572,18 +656,25 @@ pub(crate) fn opencode_runtime_config(runtime_id: &str, name: &str, base_url: &s
             "name": name,
             "options": {
                 "baseURL": format!("{base_url}/v1"),
-                "apiKey": RUNTIME_PLACEHOLDER_KEY,
+                "apiKey": api_key,
                 "headerTimeout": OPENCODE_LOCAL_HEADER_TIMEOUT_MS,
             },
             "models": models,
             "whitelist": [model],
         }),
     );
-    Some(serde_json::json!({ "provider": providers }).to_string())
+    let mut config = serde_json::json!({ "provider": providers });
+    if let Some(compaction) = context.and_then(opencode_compaction) {
+        config["compaction"] = compaction;
+    }
+    Some(config.to_string())
 }
 
-/// The line that turns every Vibe tool off: no tool is named `__no_tools__`, and
-/// Vibe's `enabled_tools` is an allowlist of name globs.
+/// The line an older build wrote for a model without tools: no tool is named
+/// `__no_tools__`, and Vibe's `enabled_tools` is an allowlist of name globs. On
+/// 3.1.5 to 3.2.3 it drops only the Python tools and denies the native ones'
+/// calls, still sending them (`scripts/verify-cli/vibe/local_config.py`): nothing
+/// writes it for a new tab, the config check still reads it.
 const VIBE_NO_TOOLS: &str = "enabled_tools = [\"__no_tools__\"]\n";
 
 /// A whole `config.toml` for a local `vibe` tab on `model` at `addr`: the
@@ -935,12 +1026,19 @@ pub(crate) fn loaded_models(ps_body: &str) -> Option<Vec<LoadedModel>> {
 /// over that discovery (checked on 2.3.2). A requested model not loaded
 /// yet carries `requested_window`, the window its first load will get
 /// ([`expected_context_length`]); without one it is left to OpenCode's own
-/// figure. Its header wait is [`OPENCODE_LOCAL_HEADER_TIMEOUT_MS`].
+/// figure. `vision` answers for each model whether it reads pictures
+/// ([`opencode_modalities`]). Its header wait is
+/// [`OPENCODE_LOCAL_HEADER_TIMEOUT_MS`].
+///
+/// `compaction` ([`opencode_compaction`]) is one setting for the whole tab, so
+/// it follows the requested model's window, or the smallest one on offer when
+/// the tab names none.
 pub(crate) fn opencode_ollama_config(
     addr: &str,
     loaded: &[LoadedModel],
     requested: Option<&str>,
     requested_window: Option<u64>,
+    vision: impl Fn(&str) -> Option<bool>,
 ) -> String {
     let mut names: Vec<&str> = loaded.iter().map(|m| m.name.as_str()).collect();
     let mut unloaded = None;
@@ -962,10 +1060,17 @@ pub(crate) fn opencode_ollama_config(
             if let Some(ctx) = window(n) {
                 entry["limit"] = serde_json::json!({ "context": ctx });
             }
+            if let Some(modalities) = opencode_modalities(vision(n)) {
+                entry["modalities"] = modalities;
+            }
             (n.to_string(), entry)
         })
         .collect();
-    serde_json::json!({
+    let tab_window = match requested.filter(|r| !r.is_empty()) {
+        Some(r) => window(r),
+        None => loaded.iter().filter_map(|m| m.context).min(),
+    };
+    let mut config = serde_json::json!({
         "provider": {
             "ollama": {
                 "npm": "@ai-sdk/openai-compatible",
@@ -978,8 +1083,11 @@ pub(crate) fn opencode_ollama_config(
                 "whitelist": names,
             }
         }
-    })
-    .to_string()
+    });
+    if let Some(compaction) = tab_window.and_then(opencode_compaction) {
+        config["compaction"] = compaction;
+    }
+    config.to_string()
 }
 
 /// `OPENCODE_CONFIG_CONTENT` for an OpenCode spawn asking for `requested`, or
@@ -991,7 +1099,7 @@ pub(crate) fn opencode_loaded_models_config(requested: Option<&str>) -> Option<S
     let requested_window = requested
         .filter(|r| !r.is_empty() && !loaded.iter().any(|m| m.name == *r))
         .and_then(expected_context_length);
-    Some(opencode_ollama_config(&addr, &loaded, requested, requested_window))
+    Some(opencode_ollama_config(&addr, &loaded, requested, requested_window, |m| model_has_capability(m, "vision")))
 }
 
 /// The inline OpenCode config an assistant chat merges its own settings into:
@@ -1001,7 +1109,7 @@ pub(crate) fn opencode_loaded_models_config(requested: Option<&str>) -> Option<S
 pub(crate) fn opencode_assistant_provider(requested: &str) -> String {
     opencode_loaded_models_config(Some(requested)).unwrap_or_else(|| {
         let addr = ollama_addr().unwrap_or_else(|_| DEFAULT_OLLAMA_ADDR.to_string());
-        opencode_ollama_config(&addr, &[], Some(requested), None)
+        opencode_ollama_config(&addr, &[], Some(requested), None, |_| None)
     })
 }
 

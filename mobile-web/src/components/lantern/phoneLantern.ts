@@ -6,6 +6,7 @@
 import { useSyncExternalStore } from "react";
 import { AGENT_CLI_ROWS } from "../../../../src/lib/agents/agentCliTable";
 import { lanternLook, LOCAL_CLI, SHELL_CLI, type LanternLook } from "../../../../src/lib/lantern";
+import type { TabKind } from "../../../../src/stores/tabs/types";
 import type { TabRow } from "../../api";
 import { phoneLanternCalm } from "../../uiStyle";
 
@@ -68,4 +69,12 @@ export function tabLook(tab: Pick<TabRow, "kind" | "agent_label" | "local_model"
   const status = state ?? tab.agent_status ?? "idle";
   if (tab.kind === "shell") return lanternLook(status === "working" ? "shell-busy" : "shell-idle", SHELL_CLI);
   return lanternLook(status, tabCli(tab));
+}
+
+/** The tab kind whose symbol a phone tab row's lamp draws in its core
+ *  (`TabLampGlyph`, the desktop lamp's): a local-model agent is the desktop's
+ *  `local_agent`, though the phone lists it as an `agent` row. */
+export function tabGlyphKind(tab: Pick<TabRow, "kind" | "local_model">): TabKind {
+  if (tab.kind === "shell") return "shell";
+  return tab.local_model ? "local_agent" : "agent";
 }

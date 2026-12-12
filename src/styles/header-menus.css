@@ -390,6 +390,12 @@
   font-size: var(--text-sm);
   color: var(--warning);
 }
+/* "Not signed in" and its Sign in button, in the warning colour of the row. */
+.agent-cron-signed-out {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 
 /* Installed-CLI version chip and the drift notice under it. Same 11px
    secondary scale as the other per-agent rows, and the warning colour is
@@ -540,6 +546,33 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+}
+/* A runtime on a connected machine: the Add dialog's Where / Server switches,
+   the machine's Connect, the key field, the Find dialog's model and agent rows. */
+.runtime-add-where,
+.runtime-host-connect,
+.runtime-host-key-row,
+.runtime-find-models,
+.runtime-find-agents,
+.machines-runtime-conn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.runtime-host-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+.runtime-host-offline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.runtime-find-agents > .settings-help {
+  flex-basis: 100%;
 }
 .local-model-status-dot {
   position: absolute;

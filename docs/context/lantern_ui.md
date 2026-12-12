@@ -123,8 +123,9 @@ Desktop (step B), each a branch inside an existing component:
 Phone (step C):
 - `usePhoneLantern()` (`components/lantern/phoneLantern.ts`) follows the
   root's `data-ui`/`data-calm` live; `tabLook`/`tabCli` turn a phone tab row
-  into a `lanternLook` (the CLI id from the registry label, so the monogram
-  matches the desktop's).
+  into a `lanternLook` (the CLI id from the registry label, so its colour
+  matches the desktop's); `tabGlyphKind` picks the tab-kind symbol
+  (`TabLampGlyph`) every phone lamp draws in its core, as the desktop's do.
 - `NeedsYou` takes a `lantern` prop and draws its rows as `QuayDeck`;
   `Home` adds `MooringLamps`, `TidePill` and the bloom; `Terminal`'s header
   carries the 56 px lamp. Home passes the Lantern props only under Lantern,

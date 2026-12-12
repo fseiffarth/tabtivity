@@ -1,3 +1,5 @@
+import { inboxPicturePaths } from "./inboxReference";
+
 /** Ctrl-A, Ctrl-K: move to the start of the agent composer and remove its draft. */
 export const AGENT_LINE_RESET = "\u0001\u000b";
 
@@ -100,7 +102,7 @@ function typedPieces(line: string): string[] {
  * chunk that starts with a control key, and some absorb a CR into pasted text.
  * A typed line longer than {@link TYPED_CHUNK} goes in several writes.
  * `agent` (the launch command or tab label) lets a CLI's own quirks in: see
- * {@link OPENCODE_MENTION_OPEN}.
+ * {@link OPENCODE_MENTION_OPEN} and {@link openCodePicturePastes}.
  */
 export function agentInputWrites(draft: string, bracketedPaste = false, agent?: string): string[] {
   const text = sanitizeAgentMessage(draft);
@@ -124,7 +126,9 @@ export function agentInputWrites(draft: string, bracketedPaste = false, agent?: 
   // keys — Codex's pager ("q close"), an approval's "y" — ignores pasted text,
   // and one character cannot form the burst the markers guard against.
   if (bracketedPaste && Array.from(text).length > 1) {
-    return [...reset, `${PASTE_START}${text}${closeMention ? " " : ""}${PASTE_END}`, "\r"];
+    const pictures = openCode ? openCodePicturePastes(text) : [];
+    const space = closeMention || pictures.length > 0 ? " " : "";
+    return [...reset, `${PASTE_START}${text}${space}${PASTE_END}`, ...pictures, "\r"];
   }
   const writes = [...reset];
   text.split("\n").forEach((line, index) => {
@@ -133,6 +137,26 @@ export function agentInputWrites(draft: string, bracketedPaste = false, agent?: 
   });
   writes.push(...submit);
   return writes;
+}
+
+/**
+ * One paste per inbox picture `text` refers to: its path, alone. OpenCode 2
+ * sends a pasted `@<path>` to the model as those words and nothing else, so a
+ * model that did not think to read the file answered that no picture had
+ * come; a pasted path it opens itself and attaches as `[Image N]`, which the
+ * chat's reader drops again (`agent_session::drop_inbox_picture_chips`). The
+ * path may be relative to the tab's folder. Probed 2.5.1, full TUI and mini,
+ * one and two pictures of 12 MB, 2026-12-12
+ * (`scripts/verify-cli/opencode/picture.py`).
+ */
+function openCodePicturePastes(text: string): string[] {
+  return inboxPicturePaths(text).map((path) => `${PASTE_START}${path}${PASTE_END}`);
+}
+
+/** The `[Image N]` chips OpenCode puts behind a prompt whose inbox pictures
+ * went in as pastes ({@link openCodePicturePastes}), as its queue shows them. */
+export function openCodePictureChips(text: string): string {
+  return inboxPicturePaths(text).map((_, index) => ` [Image ${index + 1}]`).join("");
 }
 
 /** A last word that opens OpenCode's `@` file/agent picker. */
@@ -147,9 +171,10 @@ const CODEX_TAB_TAKES = /^\s*\/|(?:^|\s)[@$]\S*\s*$/u;
  * Codex keeps two lists of those (0.166.0): Enter puts one in `Messages to be
  * submitted after next tool call`, out of anyone's reach, and Tab in `Queued
  * follow-up inputs`, which can be taken back (`queuePull.ts`), so a chat's
- * prompt goes in with Tab. Tab on an idle Codex leaves the words in the box
- * and Enter on an empty one does nothing, so the Enter after it delivers the
- * prompt either way. OpenCode 2.4.2's full TUI takes a plain Enter mid-turn
+ * prompt goes in with Tab. Tab on an idle Codex left the words in the box
+ * (0.166.0) or submits them (0.171.0), and Enter on an empty box does
+ * nothing, so the Enter after it delivers the prompt either way. OpenCode
+ * 2.4.2's full TUI takes a plain Enter mid-turn
  * as a steer, into the running turn, which nothing can take back, and marks
  * nowhere; its `queue prompt` (Ctrl+X Enter) lists the prompt (`N queued`)
  * where the panel can delete or send it. The mini takes the same chord and

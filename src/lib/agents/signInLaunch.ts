@@ -18,6 +18,14 @@
  * Gemini's `NO_BROWSER` code flow. A CLI missing here has no login command:
  * it signs in when it starts, so its sign-in tab is a plain launch that stays
  * a session afterwards.
+ *
+ * Antigravity is both, by version: `agy login --no-browser` (1.5.28 and later;
+ * it prints the Google link, then asks for the authorization code or the full
+ * callback URL, and ends) where the host's `agy` has it, else the plain launch.
+ * The version is the backend's to read (`agent_sign_in_ways`; the phone gets the
+ * same answer in its status), so every caller passes the answer as `ways` —
+ * never a guess of its own. A caller that has no answer passes none, which is
+ * today's plain launch.
  */
 
 export interface SignInWay {
@@ -53,9 +61,26 @@ const SIGN_IN_LAUNCHES: Readonly<Record<string, SignInLaunch>> = {
 
 const PLAIN_LAUNCH: SignInLaunch = { args: [], exits: false };
 
+/** What a host's CLI versions allow, as the backend reads them
+ *  (`services::agent_registry::SignInWays`): a flag per CLI whose sign-in
+ *  launch depends on its version. Absent or false is today's launch. */
+export interface SignInWays {
+  /** `agy` takes `login --no-browser` (1.5.28 and later). */
+  antigravity_login?: boolean;
+}
+
+/** Launches that replace a table row where `ways` says the host's CLI has them. */
+const VERSIONED_LAUNCHES: Readonly<Record<string, { when: keyof SignInWays; launch: SignInLaunch }>> = {
+  agy: { when: "antigravity_login", launch: { args: ["login", "--no-browser"], exits: true } },
+};
+
 /** The sign-in launch of a built-in agent command; `alternate` picks its
- *  other way in, and falls back to the default where it has none. */
-export function signInLaunch(cmd: string, alternate = false): SignInLaunch {
+ *  other way in, and falls back to the default where it has none. `ways` is
+ *  the host's version answer: without it (or with a false flag) a CLI whose
+ *  login command is newer than the host's gets the plain launch. */
+export function signInLaunch(cmd: string, alternate = false, ways?: SignInWays): SignInLaunch {
+  const versioned = Object.prototype.hasOwnProperty.call(VERSIONED_LAUNCHES, cmd) ? VERSIONED_LAUNCHES[cmd] : undefined;
+  if (versioned && ways?.[versioned.when] === true) return versioned.launch;
   const launch = Object.prototype.hasOwnProperty.call(SIGN_IN_LAUNCHES, cmd)
     ? SIGN_IN_LAUNCHES[cmd]
     : PLAIN_LAUNCH;

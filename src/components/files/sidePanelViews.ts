@@ -4,7 +4,6 @@ import {
   RailAgentsIcon,
   RailAppsIcon,
   RailArchiveIcon,
-  RailAssistantIcon,
   RailClisIcon,
   RailDivergedIcon,
   RailFilesIcon,
@@ -39,7 +38,6 @@ export const SIDE_PANEL_VIEWS: ReadonlyArray<SidePanelViewDef> = [
   { view: "jobs", labelKey: "projectFilesView.tabJobs", Icon: RailJobsIcon },
   { view: "remarks", labelKey: "projectFilesView.tabRemarks", Icon: RailRemarksIcon },
   { view: "todo", labelKey: "projectFilesView.tabTodo", Icon: RailTodoIcon },
-  { view: "assistant", labelKey: "assistant.title", Icon: RailAssistantIcon },
 ];
 
 /** What decides which of the views a scope offers. */
@@ -54,8 +52,6 @@ export interface SidePanelViewGates {
   slurm: boolean;
   remarks: boolean;
   todo: boolean;
-  /** Tabby offered here (side panel only) and its experimental switch on. */
-  assistant: boolean;
 }
 
 export function sidePanelViewAvailable(view: FilesPanelView, g: SidePanelViewGates): boolean {
@@ -71,8 +67,6 @@ export function sidePanelViewAvailable(view: FilesPanelView, g: SidePanelViewGat
       return project && g.remarks;
     case "todo":
       return !g.inBox && g.todo;
-    case "assistant":
-      return g.assistant;
     default:
       return true;
   }

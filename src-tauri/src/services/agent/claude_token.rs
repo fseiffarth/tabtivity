@@ -268,7 +268,9 @@ pub(crate) fn injects_local(opts: &crate::terminal::PtyOptions, remote_agent_run
 /// Give a remote Claude spawn the saved token as [`REMOTE_ENV`], for
 /// `ssh_exec::wrap_pty_options` to send. The host decides whether to use it.
 pub(crate) fn inject_remote(opts: &mut crate::terminal::PtyOptions) {
-    if crate::services::agent_privacy::stamped(opts) {
+    // A tab on a model server of its machine never carries a cloud login
+    // (`local_runtime::host_spawn`).
+    if crate::services::agent_privacy::stamped(opts) || opts.host_runtime.is_some() {
         return;
     }
     let local_model = crate::services::agent_api_keys::is_local_model(opts);

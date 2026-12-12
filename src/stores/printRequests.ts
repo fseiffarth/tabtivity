@@ -57,3 +57,8 @@ export const usePrintRequestsStore = create<PrintRequestsState>((set, get) => ({
   putOff: (ids) => set((s) => ({ later: [...new Set([...s.later, ...ids])] })),
   setReviewing: (id) => set({ reviewing: id }),
 }));
+
+/** The requests the shell's popup shows: not put off, not under review. */
+export function shownPrintRequests(s: Pick<PrintRequestsState, "requests" | "later" | "reviewing">): PrintRequest[] {
+  return s.requests.filter((r) => !s.later.includes(r.id) && r.id !== s.reviewing);
+}

@@ -3,7 +3,9 @@ import type { LocalRuntimeInfo, RuntimeModel } from "../../types";
 import { useT, type TranslationKey } from "../../lib/i18n";
 import { listLocalDrivers, type LocalDriverInfo } from "../../lib/agents/localDrivers";
 import { driverReasonKey, errorKey, rootExcludedEntry, runtimeErrorCode, runtimeErrorDetail } from "../../lib/agents/localRuntimes";
-import { openModelOnRuntime } from "../../lib/agents/runtimeOpen";
+import { hostDriverRows, hostMatchOf, openModelOnHost, openModelOnRuntime, projectHostRuntimes } from "../../lib/agents/runtimeOpen";
+import type { ProjectHostRuntime } from "../../lib/agents/localRuntimes";
+import { isHostModelDriver } from "../../lib/agents/localTabSpec";
 import { isLocalModelsOnly, runtimeModelsOffered } from "../../lib/projects/localModelsOnly";
 import { ROOT_SCOPE } from "../../lib/terminal/ptyId";
 import { useModelsOverlayStore } from "../../stores/modelsOverlay";
@@ -27,6 +29,12 @@ import type { RuntimeRowActions, RuntimeSnapshot } from "./RuntimeModelRows";
  * the root console when the model is switched off there (`root_excluded_models`,
  * entry `<runtimeId>/<model>`). The switch is the Root chip of the panel's rows.
  * Nothing here starts a runtime: a runtime that is down has no rows to open from.
+ *
+ * A runtime on a connected machine, opened from a remote project whose host is
+ * that machine, lists "<agent> on <machine>" first (part 2 step 2c, U4): the
+ * agent runs there on the server there, nothing is forwarded and nothing asks.
+ * The start from here follows. Every agent shows here, installed or not (U20
+ * hides the ones not installed in the + menu only).
  */
 
 type TFn = (key: TranslationKey, params?: Record<string, string | number>) => string;
@@ -66,6 +74,7 @@ function OpenWith({
   );
   const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null);
   const [drivers, setDrivers] = useState<LocalDriverInfo[] | null>(null);
+  const [onHosts, setOnHosts] = useState<ProjectHostRuntime[]>([]);
   const [listFailed, setListFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<{ text: string; detail?: string } | null>(null);
@@ -89,6 +98,7 @@ function OpenWith({
     setAnchor({ x: r.left, y: r.bottom });
     setDrivers(null);
     setListFailed(false);
+    setOnHosts([]);
     // Read now, on the opening: the answer depends on what is installed and on
     // what the runtime serves at this moment.
     const mine = ++read.current;
@@ -99,6 +109,22 @@ function OpenWith({
       .catch(() => {
         if (mine === read.current && alive.current) setListFailed(true);
       });
+    // Whether this window's project is on the runtime's machine (dials nothing).
+    if (runtime.host) {
+      void projectHostRuntimes(scope).then((rows) => {
+        if (mine === read.current && alive.current) setOnHosts(rows);
+      });
+    }
+  };
+
+  const host = runtime.host ? hostMatchOf(onHosts, runtime.id) : null;
+
+  const pickHost = (d: LocalDriverInfo, hostId: string) => {
+    setAnchor(null);
+    setFailed(null);
+    if (!isHostModelDriver(d.id)) return;
+    openModelOnHost({ scope, runtimeId: runtime.id, hostId, driver: d.id, driverLabel: d.label, model: model.id });
+    useModelsOverlayStore.getState().close();
   };
 
   const pick = async (d: LocalDriverInfo) => {
@@ -151,7 +177,31 @@ function OpenWith({
           ) : drivers === null ? (
             <div className="tab-new-menu-hint">{t("localRuntime.open.checking")}</div>
           ) : (
-            drivers.map((d) => <DriverItem key={d.id} d={d} model={model.id} t={t} onPick={() => void pick(d)} />)
+            <>
+              {host &&
+                runtime.host &&
+                hostDriverRows(drivers).map((d) => (
+                  <DriverItem
+                    key={`${d.id}@host`}
+                    d={d}
+                    model={model.id}
+                    t={t}
+                    label={t("localRuntime.onHost.row", { agent: d.label, machine: runtime.host?.label ?? "" })}
+                    onHost
+                    onPick={() => pickHost(d, host.hostId)}
+                  />
+                ))}
+              {drivers.map((d) => (
+                <DriverItem
+                  key={d.id}
+                  d={d}
+                  model={model.id}
+                  t={t}
+                  label={host ? t("localRuntime.onHost.here", { agent: d.label }) : d.label}
+                  onPick={() => void pick(d)}
+                />
+              ))}
+            </>
           )}
         </ContextMenuPortal>
       )}
@@ -159,7 +209,21 @@ function OpenWith({
   );
 }
 
-function DriverItem({ d, model, t, onPick }: { d: LocalDriverInfo; model: string; t: TFn; onPick: () => void }) {
+function DriverItem({
+  d,
+  model,
+  t,
+  label,
+  onHost = false,
+  onPick,
+}: {
+  d: LocalDriverInfo;
+  model: string;
+  t: TFn;
+  label: string;
+  onHost?: boolean;
+  onPick: () => void;
+}) {
   const why = !d.available ? reasonText(t, d.reason ?? "", d.label, model) : null;
   return (
     <>
@@ -168,11 +232,13 @@ function DriverItem({ d, model, t, onPick }: { d: LocalDriverInfo; model: string
         role="menuitem"
         className="tab-new-menu-item"
         data-driver={d.id}
+        data-on-host={onHost ? "" : undefined}
         disabled={!d.available}
         title={why ?? undefined}
         onClick={onPick}
       >
-        {d.label}
+        {label}
+        {onHost && <UntestedTag id="localRuntime.onHost" />}
       </button>
       {why && <div className="tab-new-menu-hint">{why}</div>}
       {d.available && d.heavy_harness && <div className="tab-new-menu-hint">{t("newTabMenu.localDriverHeavyHarness", { agent: d.label })}</div>}

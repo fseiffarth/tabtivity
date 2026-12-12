@@ -43,6 +43,9 @@ import { setReaderDraft } from "../../lib/agents/readerDrafts";
 import type { Terminal } from "@xterm/xterm";
 import { NAMES, envName, storageKey } from "../../lib/brand";
 
+/** A Chat send hands over the words it gives back if they never land (`submitLanding`). */
+const SENT_WITH_LOST = expect.objectContaining({ onLost: expect.any(Function) });
+
 /** A pane's xterm as far as the Reader reads it: its active buffer, and the
  * write event it reads on — a splice into `rows` is this fake's write, as a
  * real write changes the buffer and then fires `onWriteParsed`. */
@@ -284,7 +287,7 @@ describe("the agent pane's Reader", () => {
     const box = screen.getByRole("textbox");
     fireEvent.change(box, { target: { value: "and add a test" } });
     await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
-    expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ key: "agent-1" }), "and add a test");
+    expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ key: "agent-1" }), "and add a test", SENT_WITH_LOST);
     expect(host.querySelector(".terminal-reader-turn.pending")?.textContent).toContain("and add a test");
     expect((box as HTMLTextAreaElement).value).toBe("");
   });
@@ -497,7 +500,7 @@ describe("the agent pane's Reader", () => {
     const box = screen.getByRole("textbox");
     fireEvent.change(box, { target: { value: "/com" } });
     await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
-    expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.anything(), "/com");
+    expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.anything(), "/com", SENT_WITH_LOST);
     expect(host.querySelector(".terminal-reader-turn.pending")?.textContent).toContain("/com");
     const compacted = {
       ...transcript,
@@ -726,7 +729,7 @@ describe("the agent pane's Reader", () => {
       });
       expect(sendSteeringPrompt).not.toHaveBeenCalled();
       await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
-      expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ key: "agent-1" }), "first prompt");
+      expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ key: "agent-1" }), "first prompt", SENT_WITH_LOST);
       const steering = useKeyboardSteeringStore.getState();
       expect(steering.active).toBe(true);
       expect(steering.level).toBe("tabs");
@@ -755,7 +758,7 @@ describe("the agent pane's Reader", () => {
       const box = screen.getByRole("textbox");
       fireEvent.change(box, { target: { value: "steered prompt" } });
       await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
-      expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ cmd: "codex" }), "steered prompt");
+      expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ cmd: "codex" }), "steered prompt", SENT_WITH_LOST);
     } finally {
       act(() => useKeyboardSteeringStore.getState().exit());
       unregisterTerminal("p:agent-1", term);
@@ -959,7 +962,7 @@ describe("the Reader's subagents", () => {
     const box = screen.getByRole("textbox");
     fireEvent.change(box, { target: { value: "now fix it" } });
     await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
-    expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ key: "agent-1" }), "now fix it");
+    expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ key: "agent-1" }), "now fix it", SENT_WITH_LOST);
     await screen.findByText("Both found.");
     expect(host.querySelector(".terminal-reader-turn.pending")?.textContent).toContain("now fix it");
   });
@@ -1203,7 +1206,7 @@ describe("the Reader's live rows", () => {
     expect(sendSteeringPrompt).not.toHaveBeenCalled();
     await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
     expect(sendSteeringPrompt).toHaveBeenCalledTimes(1);
-    expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ key: "agent-1" }), "and add a test");
+    expect(sendSteeringPrompt).toHaveBeenCalledWith(expect.objectContaining({ key: "agent-1" }), "and add a test", SENT_WITH_LOST);
   });
 
   it("takes the keyboard into a new tab's box once its CLI is up, not from a field the user moved to", async () => {
@@ -1612,6 +1615,46 @@ describe("the Reader's live rows", () => {
     fireEvent.click(screen.getByRole("button", { name: "week 6%" }));
     expect(facts.querySelector(".terminal-reader-limit-bar")).toBeNull();
     expect(facts.textContent).toContain("5h 29%");
+  });
+
+  it("draws the context left as a meter beside its words, from the screen's line or the stored record", async () => {
+    invoke.mockImplementation((command: string) => Promise.resolve(
+      command === "agent_tab_transcript" ? { ...transcript, truncated: false, usage: { contextLeft: 91 } } : []));
+    // The screen's own line wins; with none on screen the record fills the gap.
+    term = fakeTerminal(["> fix it", "", "✻ Thinking… (9s · ↓ 1.2k tokens · esc to interrupt)", ">", "~/p (develop) · Opus 4.1 · 85% context left"]);
+    registerTerminal("p:agent-1", term);
+    const first = reader(host);
+    await screen.findByText("Opus is working…");
+    const fact = () => host.querySelector(".terminal-reader-facts .terminal-reader-context");
+    expect(fact()?.textContent).toContain("85% context left");
+    expect(fact()?.querySelector<HTMLElement>(".terminal-reader-context-bar > span")?.style.width).toBe("85%");
+    expect(fact()?.classList.contains("high")).toBe(false);
+    first.unmount();
+    term = fakeTerminal(["> fix it", "", "✻ Thinking… (9s · ↓ 1.2k tokens · esc to interrupt)", ">", "~/p (develop) · Opus 4.1"]);
+    registerTerminal("p:agent-1", term);
+    reader(host);
+    await waitFor(() => expect(fact()?.textContent).toContain("91% context left"));
+    expect(fact()?.querySelector<HTMLElement>(".terminal-reader-context-bar > span")?.style.width).toBe("91%");
+  });
+
+  it("names the model under a final answer that ran on another one, and under no other", async () => {
+    invoke.mockImplementation((command: string) => Promise.resolve(command === "agent_tab_transcript"
+      ? {
+        ...transcript,
+        truncated: false,
+        entries: [
+          { kind: "prompt", text: "one", at: "2026-12-12T10:00:00Z" },
+          { kind: "answer", text: "First.", at: "2026-12-12T10:00:01Z" },
+          { kind: "prompt", text: "two", at: "2026-12-12T10:01:00Z" },
+          { kind: "answer", text: "Second.", model: "claude-fable-5", at: "2026-12-12T10:01:01Z" },
+        ],
+      } : []));
+    term = fakeTerminal(["> fix it", "", "Done.", "> ", "  ? for shortcuts"]);
+    registerTerminal("p:agent-1", term);
+    reader(host);
+    await screen.findByText("Second.");
+    const chips = [...host.querySelectorAll(".terminal-reader-turn.agent")].map((turn) => turn.querySelector(".terminal-reader-model-chip")?.textContent?.replace(/Untested$/i, "") ?? null);
+    expect(chips).toEqual([null, "Fable 5"]);
   });
 
   it("shows the mode, the effort the busy row named, the folder and its worktree", async () => {

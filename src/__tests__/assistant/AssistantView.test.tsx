@@ -1,6 +1,6 @@
 /**
- * Tabby's side-panel view (the rail icon that opens it is in
- * `shell/SidePanelEdgeRail.test.tsx`): polling only while shown, one chat —
+ * Tabby's cockpit view (the chord that opens it is in
+ * `shell/OpenAssistantChord.test.tsx`): polling only while shown, one chat —
  * the newest, started when shown (lazy spawn) or made on the default CLI when
  * there is none — the head's CLI/model dropdown and Relaunch replacing it, the
  * sign-in and search setup cards.
@@ -154,7 +154,7 @@ const own = (key: string) => document.querySelector(`[data-testid="pane-own-${ke
 const attached = () => Array.from(document.querySelectorAll('[data-testid^="pane-attach-"]'));
 const newChatCalls = () => calls.filter(([c]) => c === "assistant_new_chat").map(([, a]) => a);
 
-/** Show the view (the side panel mounts it only while it is on show),
+/** Show the view (the cockpit window mounts it only while it is on show),
  *  on `chatKey` when given. */
 async function show(chatKey?: string) {
   if (chatKey) useAssistantViewStore.getState().select(chatKey);
@@ -449,10 +449,10 @@ describe("typing at once", () => {
     expect(attached()[0].getAttribute("data-focused")).toBe("true");
   });
 
-  it("not while the root console is up", async () => {
-    useRootOverlayStore.setState({ open: true });
+  it("the keyboard is the chat's inside the open window too, its own place", async () => {
+    useRootOverlayStore.setState({ open: true, view: "assistant" });
     await show();
-    expect(attached()[0].getAttribute("data-focused")).toBe("false");
+    expect(attached()[0].getAttribute("data-focused")).toBe("true");
   });
 
   it("the warm-up starts the chat's own pane, draws no view and leaves focus where it was", async () => {

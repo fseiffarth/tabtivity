@@ -82,6 +82,25 @@ pub(crate) fn under(home: Option<&str>, rel: &str) -> String {
         None => rel.to_string(),
     }
 }
+
+/// The host home a tab's CLI keeps its store below: the machine's
+/// `-agent-home-local` one for a tab on the machine's own model server
+/// (`local_runtime::host_spawn`, noted at its spawn or by the reader's
+/// `hostModel`), else [`RemoteSpec::agent_home`](crate::schema::project::RemoteSpec::agent_home).
+/// What [`under`] takes.
+pub(crate) fn tab_home(spec: &crate::schema::project::RemoteSpec, launch_id: &str) -> Option<String> {
+    tab_home_for(spec, crate::services::local_runtime::host_spawn::is_host_tab(launch_id))
+}
+
+/// [`tab_home`] by what the tab is.
+pub(crate) fn tab_home_for(spec: &crate::schema::project::RemoteSpec, host_model: bool) -> Option<String> {
+    if host_model {
+        Some(spec.local_model_home().sftp_path())
+    } else {
+        spec.agent_home()
+    }
+}
+
 /// The most session records one ask reads, and the largest one it reads.
 const MAX_SESSION_RECORDS: usize = 200;
 const MAX_SESSION_RECORD_BYTES: u64 = 64 * 1024;
@@ -462,7 +481,7 @@ pub async fn host_tab_copy(
         match crate::services::remote::pooled_sftp_host(pool, project_id, host_id).await {
             Some(sftp) => {
                 mirror.checked = Some(Instant::now());
-                let home = target.spec.agent_home();
+                let home = tab_home(&target.spec, launch_id);
                 if let Err(reason) = sync(&sftp, mirror, &target.spec.remote_path, home.as_deref(), project_id, launch_id, &local).await {
                     if !copy_held(mirror) {
                         return Some(HostCopy::Unavailable(reason));
@@ -491,7 +510,7 @@ const MAX_CLAUDE_JSON_BYTES: u64 = 32 * 1024 * 1024;
 /// names no remote host: the tab runs here. Rides only a connected pool;
 /// anything it cannot read answers `false` — the caller then types nothing
 /// into a launch that may be asking (the dialog's default is `No, exit`).
-pub async fn claude_host_folder_trusted(pool: &RemotePoolState, project_id: &str, host_id: &str) -> Option<bool> {
+pub async fn claude_host_folder_trusted(pool: &RemotePoolState, project_id: &str, host_id: &str, host_model: bool) -> Option<bool> {
     use crate::services::remote::{remote_target_for, remote_target_for_host, PRIMARY_HOST};
     // Resolved as the spawn is (`ssh_exec::remote_target_of`): a worker id that
     // no longer resolves runs on the primary.
@@ -503,7 +522,8 @@ pub async fn claude_host_folder_trusted(pool: &RemotePoolState, project_id: &str
     let Some(sftp) = crate::services::remote::pooled_sftp_host(pool, project_id, host_id).await else {
         return Some(false);
     };
-    let home = target.spec.agent_home();
+    // A tab on the machine's model server runs in its own home (`tab_home_for`).
+    let home = tab_home_for(&target.spec, host_model);
     let cwd = target.spec.remote_path.trim_end_matches('/').to_string();
     for rel in [".claude.json", ".claude/.claude.json"] {
         let path = under(home.as_deref(), rel);

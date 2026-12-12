@@ -1469,6 +1469,22 @@ mod tests {
         write(&layer_file, "approvals_reviewer = \"user\"\n");
         set_codex_auto_review_in(&state, false).unwrap();
         assert_eq!(std::fs::read_to_string(&layer_file).unwrap(), "approvals_reviewer = \"user\"\n");
+        // The layer a Windows install holds (the elevated sandbox, a table
+        // only) and a home Codex itself wrote: the key lands at the top level
+        // of both, never inside `[windows]`.
+        write(&layer_file, "[windows]\nsandbox = \"elevated\"\n");
+        write(
+            &home.join(".codex/config.toml"),
+            "model = \"m\"\n\n[[hooks.Stop]]\n\n[[hooks.Stop.hooks]]\ntype = \"command\"\ncommand = 'x'\n\n[windows]\nsandbox = \"elevated\"\n\n[tui]\nscreen_reader_detection_done = true\n",
+        );
+        set_codex_auto_review_in(&state, true).unwrap();
+        assert!(codex_auto_review_in(&layer), "{}", std::fs::read_to_string(&layer_file).unwrap());
+        apply_to_home(&state, &home).unwrap();
+        let text = std::fs::read_to_string(home.join(".codex/config.toml")).unwrap();
+        let doc: toml_edit::DocumentMut = text.parse().unwrap();
+        assert_eq!(doc["approvals_reviewer"].as_str(), Some("auto_review"), "{text}");
+        assert_eq!(doc["windows"]["sandbox"].as_str(), Some("elevated"), "{text}");
+        assert!(doc["windows"].get("approvals_reviewer").is_none(), "{text}");
         // A broken config is refused, not overwritten.
         write(&layer_file, "not = [toml");
         assert!(set_codex_auto_review_in(&state, true).is_err());

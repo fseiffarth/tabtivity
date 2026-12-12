@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { useRootOverlayStore } from "./rootOverlay";
+import type { RuntimeMachine } from "../types";
 
 /**
  * Which section the **Agents** and **Models** views of the console window
@@ -56,6 +57,12 @@ interface ModelsOverlayState {
   openOverlay: (section?: ModelsOverlaySection) => void;
   /** Close the window if it is on one of these two views. */
   close: () => void;
+  /** The Models view's "Add runtime…" dialog, asked for from elsewhere (the +
+   *  menu's Find rows): open, with the machine to preselect. Null: closed. */
+  addRuntime: { machine?: RuntimeMachine } | null;
+  /** Open the Models view with its Add dialog, in machine mode when `machine` is given. */
+  openAddRuntime: (machine?: RuntimeMachine) => void;
+  closeAddRuntime: () => void;
 }
 
 export const useModelsOverlayStore = create<ModelsOverlayState>((set) => ({
@@ -77,4 +84,10 @@ export const useModelsOverlayStore = create<ModelsOverlayState>((set) => ({
     const { open, view } = useRootOverlayStore.getState();
     if (open && (view === "agents" || view === "models")) useRootOverlayStore.getState().close();
   },
+  addRuntime: null,
+  openAddRuntime: (machine) => {
+    set({ addRuntime: machine ? { machine } : {} });
+    useRootOverlayStore.getState().openView("models");
+  },
+  closeAddRuntime: () => set({ addRuntime: null }),
 }));

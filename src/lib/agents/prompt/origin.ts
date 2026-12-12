@@ -6,9 +6,9 @@ import { foldPrompt, rowOfTab, SAME_PROMPT_MS } from "./adopt";
  * Where each prompt of a chat was sent from — the desktop or a paired phone —
  * read off the project's prompt history. Every prompt reaches that history
  * with its sender: the phone's composer records its sends with its device
- * (`MobileBridgeHost` `recordTabPrompt`, the scheduler for a held one), the
- * desktop's composer archives its own, and one typed into the terminal is
- * adopted from the transcript (`adopt`). A row names the phone by
+ * (`MobileBridgeHost` `recordTabPrompt`, the scheduler for a held one), and
+ * one sent from the desktop's Chat or typed into the terminal is adopted from
+ * the transcript (`adopt`, run by `stores/agents/agentModels`). A row names the phone by
  * `phone_device`, and by `phone_name` as it was called when the row was
  * written. A bubble no row matches has no known origin and gets no mark.
  */

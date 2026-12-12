@@ -38,7 +38,7 @@ use app_core::CoreCtx;
 
 use crate::services::agent_session::{
     live_sessions_dir, project_live_sessions_dir, read_live_mode_in, read_live_resume_in, read_live_source_in,
-    ResumeCost, LIVE_MODE_SUFFIX, LIVE_SOURCE_SUFFIX,
+    ResumeCost, LIVE_MODE_SUFFIX, LIVE_SOURCE_SUFFIX, LIVE_WINDOW_SUFFIX,
 };
 use crate::services::home_io;
 
@@ -403,6 +403,7 @@ fn clear_paths(paths: &[PathBuf]) {
     for p in paths {
         let _ = std::fs::remove_file(p.with_extension(&BG_SUFFIX[1..]));
         let _ = std::fs::remove_file(p.with_extension(&ASK_SUFFIX[1..]));
+        let _ = std::fs::remove_file(p.with_extension(&LIVE_WINDOW_SUFFIX[1..]));
         let _ = std::fs::remove_file(p);
     }
 }

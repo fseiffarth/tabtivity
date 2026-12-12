@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { useT } from "../../../src/lib/i18n";
 import { isUntested } from "../../../src/lib/untested";
 import { CheckIcon, CopyIcon } from "../glyphs";
+import { selectionReaches } from "../textSelection";
 
 /**
  * Copy on a code block or a shell command: the whole of it, including what
@@ -53,10 +54,22 @@ export function withCodeBlocks(html: string): string {
  * (`CopyCodeButton`). The buttons are portaled into the blocks, so the
  * markup itself stays the allowlisted string; the rest of `props` (a chat's
  * link handlers, a class) go on the container.
+ *
+ * New markup replaces every node of the old, and with them a selection made
+ * in it. So an answer that grows, or whose paths become links, waits while
+ * some of its words are selected and catches up once they are not.
  */
 export function CodeMarkdown({ html, ...props }: { html: string } & Omit<HTMLAttributes<HTMLDivElement>, "dangerouslySetInnerHTML" | "children">) {
   const root = useRef<HTMLDivElement>(null);
-  const shown = useMemo(() => withCodeBlocks(html), [html]);
+  const latest = useMemo(() => withCodeBlocks(html), [html]);
+  const [shown, setShown] = useState(latest);
+  useLayoutEffect(() => {
+    if (latest === shown) return;
+    const catchUp = () => { if (!selectionReaches(root.current)) setShown(latest); };
+    catchUp();
+    document.addEventListener("selectionchange", catchUp);
+    return () => document.removeEventListener("selectionchange", catchUp);
+  }, [latest, shown]);
   const [blocks, setBlocks] = useState<HTMLElement[]>([]);
   useLayoutEffect(() => {
     const found = Array.from(root.current?.querySelectorAll<HTMLElement>(".md-code-block") ?? []);

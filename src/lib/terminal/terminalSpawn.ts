@@ -48,6 +48,22 @@ export interface TerminalSpawnInputs {
   zoomable?: boolean;
   /** The saved runtime other than Ollama a local-model tab runs on (`TabEntry.localRuntime`). */
   localRuntime?: string | null;
+  /**
+   * The user started this tab by hand (the new-tab funnel, a restore the user
+   * clicked): sent as `PtyOptions.user_started`, the one spawn of a runtime on
+   * a connected machine that may open its tunnel. Absent is no — a tab
+   * restored at launch opens nothing. Not part of {@link terminalSpawnKey}: it
+   * says why a spawn happens, not what it runs.
+   */
+  userStarted?: boolean;
+  /**
+   * An agent tab on the model server of the machine it runs on: sent as
+   * `PtyOptions.host_runtime` (`local_runtime::host_spawn`). Ids only; the
+   * backend builds the launch line, the address and the wiring. Part of
+   * {@link terminalSpawnKey}: another runtime, driver or model is another
+   * process, so a change of it respawns (as `localRuntime`'s does).
+   */
+  hostRuntime?: { runtimeId: string; driver: string; model: string } | null;
 }
 
 /**
@@ -81,6 +97,7 @@ export function terminalSpawnKey(p: TerminalSpawnInputs): string {
     p.relaunchSeq ?? 0,
     !!p.zoomable,
     p.localRuntime ?? null,
+    p.hostRuntime ? [p.hostRuntime.runtimeId, p.hostRuntime.driver, p.hostRuntime.model] : null,
   ]);
 }
 
@@ -144,5 +161,13 @@ export function tabTerminalSpawn(
     relaunchSeq: tab.relaunchSeq ?? 0,
     zoomable: tab.kind === "agent" || tab.kind === "local_agent",
     localRuntime: tab.kind === "local_agent" ? (tab.localRuntime ?? null) : null,
+    // A tab on its machine's own model server (`TabEntry.hostModel`): only an
+    // agent tab that runs on a host, never one moved to this computer.
+    hostRuntime:
+      tab.kind === "agent" && tab.hostModel && location !== "local"
+        ? { runtimeId: tab.hostModel.runtimeId, driver: tab.hostModel.driver, model: tab.hostModel.model }
+        : null,
+    // Only a tab the user started in this session; a popout never spawns.
+    userStarted: !derived.attachOnly && tab.userStarted === true,
   };
 }

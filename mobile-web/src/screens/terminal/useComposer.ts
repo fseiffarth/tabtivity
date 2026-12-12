@@ -22,6 +22,7 @@ import { type TerminalControl } from "../../terminal/protocol";
 import { isOpenCodeTab, openCodeDialogCloseKeys } from "../../terminal/openCodeMini";
 import { agentFamily, agentInputWrites, bracketsAgentMessage, newConversationCommand } from "../../terminal/composer";
 import { COMMIT_CHOICES, COMMIT_PROMPTS, type CommitChoice } from "../../terminal/commitPrompts";
+import { STASH_KEY, STASH_SETTLE_MS } from "../../terminal/selectPrompt";
 import { sendToSubagent, subagentViewed, viewSession, type SubagentSendFailure } from "../../terminal/subagentInput";
 import { finishSendNow, finishStop, pullQueuedPrompts, queueFamily, queuedHintShown, steerCodexQueue, takenPrompts } from "../../terminal/queuePull";
 import { inWorkflow, type SubagentStep } from "../../terminal/subagents";
@@ -292,7 +293,8 @@ export function useComposerSend({
       if (index >= writes.length) return;
       // The submit gets the longer pause: it is the one write whose arrival in
       // the same read as the text would be swallowed as part of a paste.
-      const gap = index === writes.length - 1 ? AGENT_SUBMIT_GAP : AGENT_KEY_GAP;
+      // Claude drops the keys right behind a stash (`STASH_SETTLE_MS`).
+      const gap = writes[index - 1] === STASH_KEY ? STASH_SETTLE_MS : index === writes.length - 1 ? AGENT_SUBMIT_GAP : AGENT_KEY_GAP;
       later(gap, () => {
         if (type(writes[index], prompt)) step(index + 1);
         // A later piece refused by a socket that has since closed: the bubble

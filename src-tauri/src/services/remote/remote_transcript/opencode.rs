@@ -816,7 +816,7 @@ pub(super) async fn host_transcript(
             Some(sftp) => {
                 store.checked = Some(Instant::now());
                 let base_every = if every > super::CHECK_EVERY { CAREFUL_BASE_EVERY } else { BASE_EVERY };
-                let agent_home = target.spec.agent_home();
+                let agent_home = super::tab_home(&target.spec, tab.launch_id);
                 let root = tab_root(tab.project_id, tab.host_id, tab.launch_id);
                 sync(&cell, &mut store, &sftp, &root, agent_home.as_deref(), tab.launch_id, base_every).await;
             }

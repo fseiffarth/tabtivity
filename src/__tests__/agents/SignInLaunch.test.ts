@@ -36,6 +36,25 @@ describe("sign-in launches", () => {
     expect(signInLaunch("toString")).toEqual({ args: [], exits: false });
   });
 
+  it("run Antigravity's own login only where the host's agy has it, and the plain launch otherwise", () => {
+    const login = { args: ["login", "--no-browser"], exits: true };
+    // The backend's version answer (`agent_sign_in_ways`); none or false is today's launch.
+    expect(signInLaunch("agy", false, { antigravity_login: true })).toEqual(login);
+    expect(signInLaunch("agy", true, { antigravity_login: true })).toEqual(login);
+    expect(signInLaunch("agy", false, { antigravity_login: false })).toEqual({ args: [], exits: false });
+    expect(signInLaunch("agy", false, {})).toEqual({ args: [], exits: false });
+    expect(signInLaunch("agy", false, undefined)).toEqual({ args: [], exits: false });
+    // The answer is Antigravity's alone.
+    expect(signInLaunch("claude", false, { antigravity_login: true })).toEqual(signInLaunch("claude"));
+    expect(signInLaunch("gemini", false, { antigravity_login: true })).toEqual(signInLaunch("gemini"));
+    const spec = buildSignInTabSpec(item("agy"), signInLaunch("agy", false, { antigravity_login: true }), "/p", t);
+    expect(spec).toMatchObject({ label: "newTabMenu.signInTabLabel(Google Antigravity)", cmd: "agy", args: ["login", "--no-browser"], signIn: true });
+    expect(isRestorableTab(spec)).toBe(false);
+    const plain = buildSignInTabSpec(item("agy"), signInLaunch("agy"), "/p", t);
+    expect(plain.args).toEqual([]);
+    expect(plain.label).not.toContain("signInTabLabel");
+  });
+
   it("name the login store the way agent_auth does", () => {
     expect(loginIdForCmd("agy")).toBe("antigravity");
     expect(loginIdForCmd("kiro-cli")).toBe("kiro");

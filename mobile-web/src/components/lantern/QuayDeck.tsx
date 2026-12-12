@@ -7,7 +7,7 @@ import type { ActivityTab, MobileAlertItem } from "../../api";
 import { CheckIcon, PlayMark } from "../../glyphs";
 import { since } from "../../needsYouGroups";
 import { ageLabel } from "../../terminal/fileLabels";
-import { LampButton, lampLabel } from "./LampButton";
+import { LampButton, lampLabel, TabRowGlyph } from "./LampButton";
 import { tabLook } from "./phoneLantern";
 import { deckOrder, pruneLater, sendLater, surfacingKey, type QuayCard } from "./quayOrder";
 
@@ -437,7 +437,7 @@ function QuayCardView({ card, index, count, now, canLater, onLater, cardRef, lam
   const state = card.kind === "asking" ? "lantern.phone.quay.asking" : card.kind === "interrupted" ? "lantern.phone.quay.interrupted" : "lantern.phone.quay.finished";
   return <article ref={cardRef} className="ln-quay-card" data-kind={card.kind} aria-label={position}>
     <header className="ln-quay-card-head">
-      <LampButton ref={lampRef} look={look} size={20} label={label} onClick={() => deck.onLamp(tab)} />
+      <LampButton ref={lampRef} look={look} size={20} glyph={<TabRowGlyph tab={tab} />} label={label} onClick={() => deck.onLamp(tab)} />
       <span className="ln-quay-who"><strong>{tab.label}</strong><span>{tab.project_label}</span></span>
       {at !== undefined && <time>{ageLabel((now - at) / 1000, t)}</time>}
     </header>

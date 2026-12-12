@@ -11,6 +11,7 @@ import { type SessionTranscript } from "../../api";
 import { type TerminalViewChoice } from "../../prefs";
 import { type ReadableLine } from "../../terminal/readableScreen";
 import { type HistoryChunk } from "../../terminal/readableHistory";
+import { selectionReaches } from "../../textSelection";
 
 /** Frozen history chunks each "Show earlier output" tap reveals (×400 lines). */
 const REVEAL_CHUNKS = 2;
@@ -43,7 +44,10 @@ export function useReadableFollow({
     const observer = new ResizeObserver(() => {
       if (!atBottomRef.current) return;
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => stream.scrollTo({ top: stream.scrollHeight }));
+      frame = requestAnimationFrame(() => {
+        // Words held selected stay under the phone's handles.
+        if (!selectionReaches(stream)) stream.scrollTo({ top: stream.scrollHeight });
+      });
     });
     observer.observe(stream);
     return () => {

@@ -19,6 +19,20 @@
 import { highlight, type Lang } from "./highlight";
 import { escapeHtml } from "../textSafety";
 import { APP_LINK_SCHEME, parseAppLink } from "../navigation/appLinks";
+import { isSpaceAt, MATH_MAX, replaceDelimited, replaceLinks, type Delimiters } from "./forwardScan";
+
+/** `$$x$$` on one line: no space just inside either `$$`, no line break. */
+const DISPLAY_DOLLARS: Delimiters = {
+  open: "$$",
+  close: "$$",
+  barrier: /\n/g,
+  openOk: (text, at) => at < text.length && !isSpaceAt(text, at),
+  closeOk: (text, at) => !isSpaceAt(text, at - 1),
+};
+/** `$x$`: the same, and no `$` inside. */
+const INLINE_DOLLAR: Delimiters = { ...DISPLAY_DOLLARS, open: "$", close: "$", barrier: /[$\n]/g };
+/** Sentence punctuation a bare URL leaves outside its link, as GitHub does. */
+const TRAILING_PUNCT = ".,;:!?)]}";
 
 /** An href as the URL parser will read it: leading and trailing C0 controls
  *  and spaces dropped, ASCII tab, LF and CR removed anywhere (WHATWG URL). A
@@ -275,17 +289,17 @@ function renderInline(raw: string, spans?: InlineSpans): string {
       ) - 1;
     return mark("M", idx);
   };
-  text = text.replace(/\$\$(?!\s)([^\n]+?)(?<!\s)\$\$/g, (_m, tex: string) =>
-    pushMath(tex, true),
-  );
-  text = text.replace(/\$(?!\s)([^$\n]+?)(?<!\s)\$/g, (_m, tex: string) =>
-    pushMath(tex, false),
-  );
+  // The scan is `replaceDelimited`'s, not a lazy pattern: a run of `$$` with
+  // no closer must not rescan the line from each one (threat model gap 166).
+  text = replaceDelimited(text, DISPLAY_DOLLARS, (tex) => pushMath(tex, true));
+  text = replaceDelimited(text, INLINE_DOLLAR, (tex) => pushMath(tex, false));
 
   // Pull links/images out next so their text/url are not mangled by emphasis.
   // A URL holding a marker (`[a]($x$)`, `![a](`x`)`) is left as literal text: the
   // marker would otherwise be restored as HTML inside the href/src attribute.
-  text = text.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, (m, alt: string, url: string) => {
+  // `replaceLinks` reads `![alt](url "title")` and `[label](url "title")` in one
+  // forward pass, not by a pattern that rescans from every `[` (gap 166).
+  text = replaceLinks(text, true, (m, alt, url) => {
     if (url.includes(NUL)) return m;
     const altEsc = attrText(alt, store);
     const img = imgSrc(url);
@@ -304,7 +318,7 @@ function renderInline(raw: string, spans?: InlineSpans): string {
     const idx = links.push(html) - 1;
     return mark("L", idx);
   });
-  text = text.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, (m, label: string, url: string) => {
+  text = replaceLinks(text, false, (m, label, url) => {
     if (url.includes(NUL)) return m;
     const href = safeHref(url);
     const inner = renderInline(label, store);
@@ -336,13 +350,12 @@ function renderInline(raw: string, spans?: InlineSpans): string {
   // against an earlier link's marker doesn't swallow it into its own href.
   const bareUrl = new RegExp(`(^|[\\s(\\u0000])((?:https?:\\/\\/|www\\.|${APP_LINK_SCHEME})[^\\s<\\u0000]+)`, "g");
   text = text.replace(bareUrl, (m, pre: string, rawUrl: string) => {
-    let url = rawUrl;
-    let trail = "";
-    const tm = url.match(/[.,;:!?)\]}]+$/);
-    if (tm) {
-      trail = url.slice(url.length - tm[0].length);
-      url = url.slice(0, url.length - tm[0].length);
-    }
+    // Walked back from the end, not matched by `/[.,;:!?)\]}]+$/`: that retries
+    // from every punctuation mark, so a URL of dots cost its length squared.
+    let cut = rawUrl.length;
+    while (cut > 0 && TRAILING_PUNCT.includes(rawUrl[cut - 1])) cut--;
+    const url = rawUrl.slice(0, cut);
+    const trail = rawUrl.slice(cut);
     if (parseAppLink(url)) {
       const idx = links.push(`<span class="md-link" data-app-link="${escapeHtml(url)}">${escapeHtml(url)}</span>`) - 1;
       return `${pre}${mark("L", idx)}${trail}`;
@@ -607,6 +620,10 @@ function renderBlocks(
     out.push(`<h${level}${idAttr}>${renderInline(text)}</h${level}>`);
   };
 
+  // Lines before this index open no multi-line `$$` block: a scan from an
+  // earlier opener already found none closing there.
+  let noMathBefore = 0;
+
   let paragraph: string[] = [];
   const flushParagraph = () => {
     if (paragraph.length) {
@@ -638,12 +655,17 @@ function renderBlocks(
 
     // Display math over several lines: a line opening with `$$` that does not
     // close on it, up to the line that ends with `$$`. An opener with no closer
-    // stays a paragraph (an answer still streaming, or prose about dollars).
-    const mathOpen = /^\s*\$\$(.*)$/.exec(line);
+    // stays a paragraph (an answer still streaming, or prose about dollars), as
+    // does a formula longer than `MATH_MAX`.
+    const mathOpen = i >= noMathBefore ? /^\s*\$\$(.*)$/.exec(line) : null;
     if (mathOpen && !/\$\$\s*$/.test(mathOpen[1])) {
       let end = i + 1;
-      while (end < lines.length && !/\$\$\s*$/.test(lines[end]) && !/^\s*$/.test(lines[end])) end++;
-      if (end < lines.length && /\$\$\s*$/.test(lines[end])) {
+      let size = mathOpen[1].length;
+      while (end < lines.length && !/\$\$\s*$/.test(lines[end]) && !/^\s*$/.test(lines[end])) {
+        size += lines[end].length + 1;
+        end++;
+      }
+      if (end < lines.length && /\$\$\s*$/.test(lines[end]) && size + lines[end].length <= MATH_MAX) {
         flushParagraph();
         const body = [mathOpen[1], ...lines.slice(i + 1, end), lines[end].replace(/\$\$\s*$/, "")];
         const tex = body.join("\n").trim();
@@ -651,6 +673,11 @@ function renderBlocks(
         i = end + 1;
         continue;
       }
+      // No opener up to `end` closes either: each would scan to that same
+      // line (or into the same overlong formula). Without this a run of
+      // unclosed `$$` lines rescans the rest of the run from every one
+      // (threat model gap 166).
+      noMathBefore = end + 1;
     }
 
     // Blank line: ends paragraph.

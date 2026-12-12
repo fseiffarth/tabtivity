@@ -241,7 +241,7 @@ describe("the composer docked under Diffs and Data", () => {
     await diffsShown();
     fireEvent.change(box(), { target: { value: "look at b.md" } });
     await act(async () => { fireEvent.keyDown(box(), { key: "Enter" }); });
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ key: "agent-1" }), "look at b.md");
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ key: "agent-1" }), "look at b.md", expect.objectContaining({ onLost: expect.any(Function) }));
     expect(box().value).toBe("");
     expect(onShowChat).not.toHaveBeenCalled();
     expect(host.querySelector(".terminal-changes")).not.toBeNull();

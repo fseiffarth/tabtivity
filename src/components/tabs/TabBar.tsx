@@ -32,9 +32,10 @@ import { SHELL_ITEMS, TAB_ACCENT, agentShortcutSlots, isFileTabKind, itemLabel, 
 import { useRemoteAgentMachines } from "./useRemoteAgentMachines";
 import { agentMachines, agentMenuEntries, compactAgentMenuEntries } from "./agentMenuEntries";
 import { isHostPinned } from "../../lib/projectTabHost";
-import { cloudRowsOffered, isCutNetwork, isLocalModelsOnly } from "../../lib/projects/localModelsOnly";
+import { cloudRowsOffered, isCutNetwork, isLocalModelsOnly, runtimeModelsOffered } from "../../lib/projects/localModelsOnly";
 import { AddTabMenuList, type AddMenuGroup } from "./AddTabMenuList";
 import { localModelMenuGroup, useLocalModelPlacement } from "./localModelGroup";
+import { useRuntimeModelGroups } from "./runtimeModelGroups";
 import { apiKeyMenuEntries, useKeyableAgents, withApiKeyRows } from "./apiKeyGroup";
 import { TabColorPicker } from "./TabColorPicker";
 import { TabMarkBadge } from "./TabMarkBadge";
@@ -92,10 +93,12 @@ import { useExperimental } from "../../lib/experimental";
 import { closeTabWithConfirm, closeTabsWithConfirm } from "../../lib/remote/closeRemoteTab";
 import { closedTabSlotHeld, noteTabClose, useClosedTabSlot } from "../../lib/tabs/closedTabSlot";
 import { reopenClosedAgentTab, useClosedAgentTabs } from "../../stores/agents/closedAgentTabs";
+import { wakeAgentTab } from "../../stores/agents/agentTabStop";
 import { archiveTabs, canArchiveTab, useTabArchive } from "../../stores/tabArchive";
 import { TabArchiveDialog } from "./TabArchiveList";
 import { registerHostBoundTab } from "../../lib/remote/hostBound";
 import { localLaunchTabSpec, vibeLocalTabSpec } from "../../lib/agents/localTabSpec";
+import { useOllamaContextGate } from "./useOllamaContextGate";
 import {
   attentionStateClass,
   busyStateClass,
@@ -694,6 +697,7 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
   const [nameMenu, setNameMenu] = useState<{ x: number; y: number } | null>(null);
   // Naming a new tab group, renaming one, or renaming a tab hidden in one.
   const { promptText, showMessage, dialogs } = useDialogs();
+  const contextGate = useOllamaContextGate();
   const [scheduleDialogKey, setScheduleDialogKey] = useState<string | null>(null);
   const [cliHandoffKey, setCliHandoffKey] = useState<string | null>(null);
   const addBtnRef = useRef<HTMLButtonElement>(null);
@@ -714,6 +718,22 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
   const localModelGpu = useLocalModelPlacement(localModel, menuOpen && !hostPinned);
   // The "(API)" rows' CLIs (a stored key can run them); asked while open.
   const keyableAgents = useKeyableAgents(menuOpen && !hostPinned);
+  // The saved runtimes' groups (LM Studio, llama.cpp, …): listed while the
+  // menu is open, wherever a runtime tab may start in this scope.
+  const runtimeGroups = useRuntimeModelGroups({
+    scope,
+    active: menuOpen,
+    offered: runtimeModelsOffered(localModelsOnly),
+    // A project that lives only on its host: only its host's runtimes, run there.
+    hereOffered: !hostPinned,
+    cwd: launchCwd,
+    add: (spec) => {
+      focusGroup(groupId);
+      addTab(spec);
+    },
+    onClose: () => setMenuPos(null),
+    t,
+  });
 
   const updateScrollState = useCallback(() => {
     const el = stripRef.current;
@@ -1143,6 +1163,7 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
     setMenuPos(null);
     const place = placement();
     try {
+      if (!(await contextGate.passes(model))) return;
       const spec = await vibeLocalTabSpec(scope, model, launchCwd);
       focusGroup(groupId);
       addTab(spec, place);
@@ -1157,6 +1178,7 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
     setMenuPos(null);
     const place = placement();
     try {
+      if (!(await contextGate.passes(model))) return;
       const spec = await localLaunchTabSpec(scope, agentId, label, model, launchCwd);
       focusGroup(groupId);
       addTab(spec, place);
@@ -1496,6 +1518,9 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
           focusGroup(groupId);
           setEditingKey(tab.key);
         } else {
+          // A stopped agent tab the user clicked wakes as the user's start
+          // (U26), before its pane is shown (whose own wake is automatic).
+          if (tab.kind === "agent" && tab.stopped) wakeAgentTab(scope, tab.key, { byUser: true });
           setGroupActive(groupId, tab.key);
         }
         return;
@@ -2014,6 +2039,7 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
                     onLaunch: (id, label, model) => void handleLocalLaunch(id, label, model),
                     t,
                   })]),
+              ...runtimeGroups,
               {
                 label: t("newTabMenu.groupShell"),
                 entries: [{
@@ -2220,6 +2246,7 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
         </ContextMenuPortal>
       )}
       {worktreePicker.dialogs}
+      {contextGate.dialogs}
       {archiveOpen && <TabArchiveDialog scope={scope} onClose={() => setArchiveOpen(false)} />}
       {scheduleDialogKey && (() => {
         const tab = tabs.find((item) => item.key === scheduleDialogKey);

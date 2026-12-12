@@ -72,3 +72,18 @@ No backend change: `agent_usage` and `agent_warmup` already exist.
   (now + 5 h). If so the step waits forever and sends nothing. That fails safe
   but isn't fresh; it would need a `usedPercent == 0` rule verified live.
 - Untested pill: `agentCron.resetMode`.
+
+## Signed out (F6 of `docs/cli_new_features_plan.md`, 2026-12-12)
+
+`agent_warmup` pipes the stderr of a CLI in `services::warmup_watch`'s table
+(Codex only: 0.176+ ends with `Error: Not logged in…` and exit 1 after about
+0.3 s) and answers `Err("signed_out: …")` when the CLI fails within 3 s with
+that line; a run still going is "started". The reader drains the pipe for the
+whole run, keeps 8 KiB and ends with the child. The only caller is
+`runAgentCronWarmup` (both loops of `AgentCronHost`; no headless caller).
+`stores/agentCronReset.signedOut` marks the agent (both modes set it; a started
+warm-up or a stored login that was missing when it was marked clears it, see
+`signedOutToClear`); the row in `AgentCronSection` shows Not signed in and a
+Sign in button (`lib/agents/signInTab.ts`). Reset mode leaves a signed-out agent
+out of its reads (`resetDueCmds`); the fixed times still try. A signed-out CLI
+is not "unsupported": `warmupEndsChaining` stays about the missing recipe.

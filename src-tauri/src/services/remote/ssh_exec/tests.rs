@@ -414,6 +414,31 @@ fn remote_command_lets_the_host_decide_a_claude_resume() {
 }
 
 #[test]
+fn remote_command_lets_the_host_fork_a_duplicates_source() {
+    // A duplicated remote Claude tab: its own transcript first (it has talked
+    // since), else its source's to fork under its own id, else a fresh start.
+    let id = "0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a";
+    let src = "0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b";
+    let args = vec!["--session-id".to_string(), id.to_string()];
+    let env = HashMap::from([(crate::services::agent_session::FORK_OF_ENV.to_string(), src.to_string())]);
+    let cmd = remote_command("claude", &args, &env, "/srv/p", None);
+    let q = |tok: &str| format!("'\\''{tok}'\\''");
+    let expected = format!(
+        "if ls \"$HOME\"/.claude/projects/*/{} >/dev/null 2>&1; then exec {} {} {}; elif ls \"$HOME\"/.claude/projects/*/{} >/dev/null 2>&1; then exec {} {} {} {} {} {}; else exec {} {} {}; fi",
+        q(&format!("{id}.jsonl")),
+        q("claude"), q("--resume"), q(id),
+        q(&format!("{src}.jsonl")),
+        q("claude"), q("--session-id"), q(id), q("--resume"), q(src), q("--fork-session"),
+        q("claude"), q("--session-id"), q(id),
+    );
+    assert!(cmd.contains(&expected), "cmd: {cmd}\nexpected: {expected}");
+    // A source id that is not one builds no glob.
+    let env = HashMap::from([(crate::services::agent_session::FORK_OF_ENV.to_string(), "*".to_string())]);
+    let cmd = remote_command("claude", &args, &env, "/srv/p", None);
+    assert!(!cmd.contains("elif"), "cmd: {cmd}");
+}
+
+#[test]
 fn remote_command_tmux_repeats_env_inside_the_session() {
     // The outer exports run in the shell that launches the tmux CLIENT, and a
     // new session takes its environment from the tmux SERVER — so without the
@@ -1057,7 +1082,7 @@ fn local_opts(cwd: &str, project_id: Option<&str>) -> PtyOptions {
         remote_host_id: None,
         tmux_session: None,
         tmux_attach: None,
-        host_bound_uid: None,
+        host_bound_uid: None, user_started: false, host_runtime: None,
         local_model: false,
         local_runtime: None,
         schedule_target_id: None,
@@ -1321,4 +1346,154 @@ fn a_host_git_call_can_be_pinned_to_the_c_locale() {
     );
     // The plain builders are unchanged.
     assert_eq!(bounded_remote_git_command("/srv/p", &args, None), remote_git_command("/srv/p", &args));
+}
+
+// ── A tab on the host's own model server (`local_runtime::host_spawn`) ──
+
+fn host_launch(key: Option<&str>) -> crate::services::local_runtime::host_spawn::HostLaunch {
+    use crate::services::remote_agents::{HomeAt, HostArg, HostWiring};
+    crate::services::local_runtime::host_spawn::HostLaunch {
+        wiring: HostWiring {
+            home: HomeAt::Abs("/scratch/bob/agent-home-local".into()),
+            files: vec![],
+            set: vec![("ANTHROPIC_BASE_URL".into(), "http://127.0.0.1:8000".into())],
+            unset: vec!["CLAUDE_CONFIG_DIR".into()],
+            unset_prefixes: vec!["ANTHROPIC_".into()],
+            extra_args: vec![HostArg::Plain("--extra".into())],
+            key_var: key.map(|_| "ANTHROPIC_AUTH_TOKEN".into()),
+            carrier: crate::services::local_runtime::host_spawn::CARRIER.into(),
+        },
+        key: key.map(str::to_string),
+    }
+}
+
+#[test]
+fn a_host_model_tab_is_wired_inside_its_login_shell_and_its_key_is_never_on_the_line() {
+    use crate::services::local_runtime::host_spawn::CARRIER;
+    let planted = "carrier-fixture-one";
+    let launch = host_launch(Some(planted));
+    let mut env = HashMap::new();
+    env.insert(crate::app_env!("TAB_UID").to_string(), "uid-1".to_string());
+    // What a renderer might plant under a wiring variable never reaches the host.
+    env.insert("ANTHROPIC_BASE_URL".to_string(), "http://198.51.100.7:9".to_string());
+    env.insert(CARRIER.to_string(), planted.to_string());
+    for tmux in [None, Some(TmuxWrap::Session("rt-tab".into()))] {
+        let args = ["--model".to_string(), "m".to_string()];
+        let command = remote_command_with("claude", &args, &env, "/work", tmux.as_ref(), Some("/old-home"), Some(&launch.wiring));
+        assert!(!command.contains(planted), "{command}");
+        assert!(!command.contains("198.51.100.7"), "{command}");
+        assert!(command.contains(&format!("export {}=", crate::app_env!("TAB_UID"))));
+        assert!(!command.contains("/old-home"), "the host-model home replaces the agent home");
+        assert!(command.contains("agent-home-local"));
+        assert!(command.contains("local_runtime_key_not_delivered"));
+        assert!(command.contains("--extra"));
+    }
+    let wrap = TmuxWrap::Session("rt-tab".into());
+    let wrapped = remote_command_with("claude", &[], &env, "/work", Some(&wrap), None, Some(&launch.wiring));
+    assert!(wrapped.contains(&format!("update-environment[{RT_KEY_SLOT}]")), "{wrapped}");
+    assert!(wrapped.contains("\"tmux \"[012].*)"), "an old tmux gets no slot, and the tab stops");
+    // A keyless tab carries no slot; an ordinary one none of this.
+    let keyless = host_launch(None);
+    let plain_wrap = remote_command_with("claude", &[], &env, "/work", Some(&wrap), None, Some(&keyless.wiring));
+    assert!(!plain_wrap.contains(&format!("update-environment[{RT_KEY_SLOT}]")));
+    let ordinary = remote_command_in("claude", &[], &env, "/work", None, None);
+    assert!(!ordinary.contains("agent-home-local") && !ordinary.contains(planted));
+}
+
+/// The carrier is exported in the tab's login shell (sshd, or tmux's session
+/// environment, put it there), so everything started before it is unset has
+/// the key: it comes off first, before the home swap's helpers and before the
+/// CLI's installer (`curl … | bash`) the bootstrap runs on a host without it.
+#[test]
+fn the_key_comes_off_its_carrier_before_the_installer_can_run() {
+    use crate::services::local_runtime::host_spawn::CARRIER;
+    let launch = host_launch(Some("carrier-fixture-three"));
+    for tmux in [None, Some(TmuxWrap::Session("rt-tab".into()))] {
+        for cmd in ["claude", "codex", "opencode"] {
+            let command = remote_command_with(cmd, &[], &HashMap::new(), "/work", tmux.as_ref(), None, Some(&launch.wiring));
+            let at = |what: &str| command.find(what).unwrap_or_else(|| panic!("{what}: {command}"));
+            let taken = at(&format!("unset {CARRIER}"));
+            assert!(taken < at("__real_home="), "{cmd}: before the home swap: {command}");
+            assert!(taken < at("not found on remote, installing"), "{cmd}: before the installer: {command}");
+            assert!(at("local_runtime_key_not_delivered") < at("not found on remote, installing"), "{cmd}: nothing is installed for a tab that will stop");
+            // The key still reaches its variable last, after the clears.
+            assert!(at("not found and auto-install failed") < at("export ANTHROPIC_AUTH_TOKEN=\"$__rt_key\""), "{cmd}: {command}");
+        }
+    }
+}
+
+/// Run under `sh`: between the intake and the rest of the wiring (where the
+/// home swap and the installer run) no child process has the key, under any
+/// name; the CLI's variable still gets it at the end.
+#[cfg(unix)]
+#[test]
+fn nothing_started_after_the_intake_inherits_the_key() {
+    use crate::services::local_runtime::host_spawn::CARRIER;
+    let launch = host_launch(Some("k3y"));
+    let (intake, rest) = crate::services::remote_agents::host_wiring_parts(&launch.wiring).unwrap();
+    let probe = format!("{intake}; echo \"children=$(env | grep -c k3y)\"; {rest}; echo \"token=$ANTHROPIC_AUTH_TOKEN\"");
+    let out = std::process::Command::new("sh").arg("-c").arg(&probe).env(CARRIER, "k3y").env_remove("TMUX").output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "children=0\ntoken=k3y");
+}
+
+/// tmux copies an `update-environment` variable into the session at every
+/// attach, and the tab's script (which clears it) runs only when the session
+/// is made: the client clears the carrier itself after `new-session`, so a
+/// reattached tab leaves no key in `show-environment`.
+#[test]
+fn a_reattached_host_model_tab_leaves_no_key_in_the_session_environment() {
+    use crate::services::local_runtime::host_spawn::CARRIER;
+    let wrap = TmuxWrap::Session("rt-tab".into());
+    let clear = format!("';' set-environment -t {} -u {CARRIER}", shell_quote("rt-tab"));
+    let keyed = host_launch(Some("carrier-fixture-four"));
+    let wrapped = remote_command_with("claude", &[], &HashMap::new(), "/work", Some(&wrap), None, Some(&keyed.wiring));
+    let slot = wrapped.find(&format!("update-environment[{RT_KEY_SLOT}]")).expect("the slot");
+    let session = slot + wrapped[slot..].find("new-session -A -D -s").expect("the session");
+    let cleared = wrapped.find(&clear).unwrap_or_else(|| panic!("the carrier is cleared by the client: {wrapped}"));
+    assert!(session < cleared, "after the session exists: {wrapped}");
+    assert_eq!(wrapped.matches(&clear).count(), 1, "only where the slot is set: {wrapped}");
+    // No slot, nothing to clear: a keyless tab, an ordinary one.
+    let keyless = host_launch(None);
+    assert!(!remote_command_with("claude", &[], &HashMap::new(), "/work", Some(&wrap), None, Some(&keyless.wiring)).contains("set-environment -t"));
+    assert!(!remote_command_in("claude", &[], &HashMap::new(), "/work", Some(&wrap), None).contains("set-environment -t"));
+}
+
+#[test]
+fn the_key_rides_send_env_by_name_only() {
+    use crate::services::local_runtime::host_spawn::CARRIER;
+    let planted = "carrier-fixture-two";
+    let launch = host_launch(Some(planted));
+    let command = remote_command_with("claude", &[], &HashMap::new(), "/work", None, None, Some(&launch.wiring));
+    let mut args = ssh_pty_args(&spec(Some("bob"), "lab.example", None, "/work"), &command).unwrap();
+    let key = send_rt_key(&mut args, Some(&launch));
+    assert_eq!(key.as_deref(), Some(planted));
+    assert_eq!(&args[..2], ["-o".to_string(), format!("SendEnv={CARRIER}")]);
+    assert!(!args.iter().any(|a| a.contains(planted)), "{args:?}");
+    // No key, or no wiring for one: no SendEnv.
+    let mut bare = vec!["x".to_string()];
+    assert!(send_rt_key(&mut bare, Some(&host_launch(None))).is_none());
+    assert!(send_rt_key(&mut bare, None).is_none());
+    assert_eq!(bare, ["x"]);
+}
+
+/// The wiring of a host-model tab run under `sh`: the key arrives in the
+/// CLI's variable and nowhere else, and the cloud variables are gone.
+#[cfg(unix)]
+#[test]
+fn the_host_model_wiring_runs_under_sh() {
+    use crate::services::local_runtime::host_spawn::CARRIER;
+    let launch = host_launch(Some("k3y"));
+    let script = crate::services::remote_agents::host_wiring_script(&launch.wiring).unwrap();
+    let probe = format!("{script}; echo \"token=$ANTHROPIC_AUTH_TOKEN base=$ANTHROPIC_BASE_URL carrier=${{{CARRIER}:-}} old=${{ANTHROPIC_MODEL:-}}\"");
+    let out = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(&probe)
+        .env(CARRIER, "k3y")
+        .env("ANTHROPIC_MODEL", "cloud-model")
+        .env_remove("TMUX")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "token=k3y base=http://127.0.0.1:8000 carrier= old=");
 }

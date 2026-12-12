@@ -41,7 +41,7 @@ const POINTER_WORD =
 const BARE_WORD_ROW = /(?:^|[\r\n]|[ \t]{2})[ \t]*([A-Za-z]+(?:'[A-Za-z]+)?)[ \t]*(?=\r?\n|$|[ \t]{2})/g;
 
 // Another menu row near a pointer row: a number and a word, as `MENU_OPTION`.
-const NUMBERED_ROW = /(?:\D|^)(\d{1,2})[.)][ \t]*[A-Za-z]/g;
+const NUMBERED_ROW = /(?:\D|^)(\d{1,2})[.)][ \t]*(?:\[[ ✔✓xX]?\][ \t]*)?[A-Za-z]/g;
 
 // How far either side of a pointer row its sibling options may sit: a menu's
 // rows are adjacent, apart from an option's one-line description.

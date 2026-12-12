@@ -531,6 +531,8 @@ fn sanitize_untrusted_layout_with(tabs: &mut [TabEntry], custom: &HashMap<String
         tab.extra.remove(ENV_KEY);
         tab.extra.remove(EMBED_EXEC_KEY);
         tab.extra.remove(API_KEY_KEY);
+        // A tab on a machine's model server is opened from this desktop only.
+        tab.extra.remove(HOST_MODEL_KEY);
         // Agent-authored tab notes are the host's: a folder or bundle cannot
         // author them (`services::cockpit_meta`).
         crate::services::cockpit_meta::strip(tab);
@@ -564,6 +566,7 @@ pub fn sanitize_tab_layout(
         if known.contains(&tab.cmd) {
             rebuild_resume_args(tab, custom);
             keep_valid_local_launch(tab);
+            keep_valid_host_model(tab);
             strip_persisted_env(tab, custom);
             continue;
         }
@@ -582,9 +585,30 @@ pub fn sanitize_tab_layout(
             HOST_BOUND_UID_KEY,
             SCHEDULE_TARGET_KEY,
             LOCAL_LAUNCH_KEY,
+            HOST_MODEL_KEY,
         ] {
             tab.extra.remove(key);
         }
+    }
+}
+
+/// The key of a persisted agent tab that runs on its machine's own model
+/// server (`TabEntry.hostModel`: `{ driver, model, runtimeId }`,
+/// `local_runtime::host_spawn`). Ids only; the spawn builds the rest.
+pub(crate) const HOST_MODEL_KEY: &str = "hostModel";
+
+/// Drop a persisted `hostModel` unless the tab is an `agent` tab whose `cmd`
+/// is the driver it names and every id passes its format check
+/// ([`crate::services::local_runtime::host_spawn::host_model_ok`]). Whether
+/// the runtime still exists and is on the tab's machine is the spawn's to
+/// decide, every time; the record itself carries no address.
+fn keep_valid_host_model(tab: &mut TabEntry) {
+    let Some(value) = tab.extra.get(HOST_MODEL_KEY) else {
+        return;
+    };
+    let agent = tab.extra.get("kind").and_then(Value::as_str) == Some("agent");
+    if !(agent && crate::services::local_runtime::host_spawn::host_model_ok(value, &tab.cmd)) {
+        tab.extra.remove(HOST_MODEL_KEY);
     }
 }
 
@@ -1702,5 +1726,37 @@ mod tests {
         sanitize_loaded_layout(&mut tabs);
         assert!(tabs[0].extra.len() <= before);
         assert!(tabs[0].extra.contains_key("assistant"), "the general rules do not know the block");
+    }
+
+    fn host_model_tab(cmd: &str, kind: &str, value: Value) -> TabEntry {
+        let mut tab = entry(cmd);
+        tab.extra.insert("kind".to_string(), Value::String(kind.to_string()));
+        tab.extra.insert(HOST_MODEL_KEY.to_string(), value);
+        tab
+    }
+
+    #[test]
+    fn a_host_model_record_survives_a_load_only_when_its_ids_pass() {
+        let good = serde_json::json!({ "driver": "claude", "model": "qwen3:8b", "runtimeId": "rt-abcd1234" });
+        let mut tabs = vec![
+            host_model_tab("claude", "agent", good.clone()),
+            // Not an agent tab, another binary, a driver no host tab runs, a
+            // bad id, a model that reads as a flag, a value of the wrong shape.
+            host_model_tab("claude", "local_agent", good.clone()),
+            host_model_tab("codex", "agent", good.clone()),
+            host_model_tab("vibe", "agent", serde_json::json!({ "driver": "vibe", "model": "m", "runtimeId": "rt-abcd1234" })),
+            host_model_tab("claude", "agent", serde_json::json!({ "driver": "claude", "model": "m", "runtimeId": "../x" })),
+            host_model_tab("claude", "agent", serde_json::json!({ "driver": "claude", "model": "--x", "runtimeId": "rt-abcd1234" })),
+            host_model_tab("claude", "agent", serde_json::json!({ "driver": "claude", "model": 1, "runtimeId": "rt-abcd1234" })),
+            host_model_tab("not-a-known-cli", "agent", good.clone()),
+        ];
+        sanitize_tab_layout(&mut tabs, &known_tab_commands(&no_custom()), &no_custom());
+        let kept: Vec<bool> = tabs.iter().map(|t| t.extra.contains_key(HOST_MODEL_KEY)).collect();
+        assert_eq!(kept, [true, false, false, false, false, false, false, false]);
+        assert_eq!(tabs[0].extra[HOST_MODEL_KEY], good);
+        // A folder copy or a bundle never brings one.
+        let mut copied = vec![host_model_tab("claude", "agent", good)];
+        sanitize_untrusted_layout_with(&mut copied, &no_custom());
+        assert!(!copied[0].extra.contains_key(HOST_MODEL_KEY));
     }
 }

@@ -31,7 +31,7 @@ place of Ctrl. **F1** opens the cheat sheet with every effective binding.
 | Ctrl+K | The command palette (left to a focused terminal or text field, where Ctrl+K is the shell's or the prompt's own) |
 | Ctrl+Shift+R | Open / close the root console |
 | Ctrl+Shift+S | The root console with a shell at the project's root — from a focused terminal too |
-| Ctrl+Shift+Y | Open / close Tabby in the side panel (like its edge-bar icon) — from a focused terminal too; over the root console it closes the console and shows Tabby |
+| Ctrl+Shift+Y | Open / close Tabby in the Cockpit window — from a focused terminal too; on another view of that window it switches to Tabby |
 | Ctrl+Shift+A | Search tabs: every project's tabs in one list (the command palette on `@`) — from a focused terminal too |
 | Ctrl+Shift+P | Quick open: the project's files by name (the command palette on `#`) — from a focused terminal too |
 | Ctrl+P | Print the viewer you are in (Markdown, text, TeX source, image, PDF); a terminal keeps the key |
@@ -85,7 +85,10 @@ Subwindows is left out with one subwindow — the move keys, the jumps, and the 
 that leave) and every other key shows as a small coloured cap on the control it
 fires: W on the tab, N O 1–9 + above the + button, Space L G K on the prompt line,
 M C T , on the top bar, B P on the side rail. **H** folds the bar down to its
-ladder. The app answers single keys, even while a terminal has focus. (Mid-word, with Shift still held
+ladder. The app answers single keys, even while a terminal has focus. Shortcuts
+with Ctrl, Alt or ⌘ keep their usual meaning and never reach the terminal:
+**Ctrl+P** prints the tab you are steering, Ctrl+K opens the command palette,
+Ctrl+B shows the side panel. (Mid-word, with Shift still held
 from a capital, Shift+Space stays a plain space.) The mode opens on the
 current project's tabs; **E S D F** work like **↑ ← ↓ →** throughout.
 

@@ -22,17 +22,20 @@ import { AGENT_LINE_RESET, agentDraftPrefixes, agentFamily, newConversationComma
 import { readableScreen } from "../../../mobile-web/src/terminal/readableScreen";
 import { codexComposerFrame } from "../../../mobile-web/src/terminal/statusLine";
 import {
+  AgentDialogOpenError,
   SessionPickerOpenError,
+  agentDialogOpen,
   pressScheduledAgentSubmit,
   scheduledAgentInput,
   sessionPickerOpen,
   submitScheduledAgentCommand,
   submitScheduledAgentMessage,
 } from "../agents/scheduledAgentInput";
-import { confirmFreshSubmit, freshStart } from "../agents/freshSubmit";
-import { noteSentPrompt } from "../agents/sentPrompts";
+import { confirmFreshSubmit, dropsFreshEnter, freshStart } from "../agents/freshSubmit";
+import { forgetSentPrompts, noteSentPrompt } from "../agents/sentPrompts";
+import { screenInput, watchPromptLanding, type LostReason } from "../agents/submitLanding";
 import { noteInputFrom } from "../agents/inputFrom";
-import { useActivityStore } from "../../stores/activity";
+import { agentDeliveryTurn, useActivityStore } from "../../stores/activity";
 import { agentTabLabel } from "../../stores/agents/agentModels";
 import { noteTypedClear } from "../../stores/agents/agentClearUndo";
 import { wakeStoppedForInput } from "../../stores/agents/agentTabStop";
@@ -154,14 +157,22 @@ function codexDraftReset(ptyId: string): string | undefined {
   return AGENT_LINE_RESET + "\u000b".repeat(2 * (last - caret)) + "\u0015".repeat(2 * (caret - start));
 }
 
+export interface SteeringSendOptions {
+  /** The prompt did not reach the agent after all (`watchPromptLanding`):
+   * typed into an idle box, no turn began, and the words are not in the box.
+   * Its sending bubble is already gone; the caller gives the words back. */
+  onLost?: (reason: LostReason) => void;
+}
+
 /**
  * Submit `text` into the agent tab as one prompt — also while the agent works,
  * as a prompt typed into its CLI then would be (the CLI queues it), and once
  * the pane is up when it is still starting. Throws when it did not go in (no
- * schedule binding, no pane in this window, a pane that never came up, nothing
- * left after sanitizing) — the box keeps the text and shows why.
+ * schedule binding, no pane in this window, a pane that never came up, a
+ * dialog up that would take the words, nothing left after sanitizing) — the
+ * box keeps the text and shows why.
  */
-export async function sendSteeringPrompt(tab: TabEntry, text: string): Promise<void> {
+export async function sendSteeringPrompt(tab: TabEntry, text: string, options: SteeringSendOptions = {}): Promise<void> {
   if (!steeringAgentOffer(tab).prompt || !tab.scheduleTargetId) throw new Error("not an agent tab");
   const { active, handedTo } = useKeyboardSteeringStore.getState();
   const steering = active || handedTo === "prompt";
@@ -169,6 +180,8 @@ export async function sendSteeringPrompt(tab: TabEntry, text: string): Promise<v
   // A picker up in the CLI would take the words as its own keys, and the
   // agent never see them: refuse at once rather than wait for it to go.
   if (sessionPickerOpen(target)) throw new SessionPickerOpenError();
+  // So would a dialog drawn over the box (a question, a settings form).
+  if (agentDialogOpen(target)) throw new AgentDialogOpenError();
   // A stopped tab (`agentTabStop`) has no pane to type into until it wakes.
   await wakeStoppedForInput(target);
   const deadline = Date.now() + START_WAIT_MS;
@@ -183,8 +196,13 @@ export async function sendSteeringPrompt(tab: TabEntry, text: string): Promise<v
   const fresh = !!input && freshStart(input.agent, input.ptyId) && !text.trimStart().startsWith("/");
   const since = Date.now();
   const draftReset = steering && input && agentFamily(input.agent ?? tab.cmd) === "codex" ? codexDraftReset(input.ptyId) : undefined;
+  // Watched after it goes: typed into an idle box of a CLI whose hooks have
+  // reported a turn here before, a prompt that began none did not go in.
+  const before = input?.liveScreen?.();
+  const watched = !!input && !fresh && dropsFreshEnter(input.agent) && !text.trimStart().startsWith("/")
+    && agentDeliveryTurn(input.ptyId) !== undefined && !!before && screenInput(before) === "box";
   await submitScheduledAgentMessage(target, text, { whileBusy: true, draftReset });
-  noteSentPrompt(target, text);
+  const sentId = noteSentPrompt(target, text);
   const ptyId = scheduledAgentInput(target)?.ptyId;
   if (ptyId) noteInputFrom(ptyId, "desktop");
   if (fresh && input) {
@@ -194,5 +212,18 @@ export async function sendSteeringPrompt(tab: TabEntry, text: string): Promise<v
       () => pressScheduledAgentSubmit(target),
       () => scheduledAgentInput(target) === input,
     );
+  } else if (watched && input) {
+    void watchPromptLanding({
+      ptyId: input.ptyId,
+      message: text,
+      since,
+      screen: () => (scheduledAgentInput(target) === input ? input.liveScreen?.() ?? null : null),
+      press: () => pressScheduledAgentSubmit(target),
+      stillOurs: () => scheduledAgentInput(target) === input,
+    }).then((outcome) => {
+      if (outcome !== "dialog" && outcome !== "dropped") return;
+      if (sentId !== undefined) forgetSentPrompts(target, [sentId]);
+      options.onLost?.(outcome);
+    }, () => {});
   }
 }

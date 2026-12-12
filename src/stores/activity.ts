@@ -790,7 +790,8 @@ export interface DialogInput {
 /** Arrows, Tab / Shift+Tab, Page Up / Down, Home / End: keys that move within
  *  a dialog and never answer it. */
 export function isDialogNavigationInput(data: string): boolean {
-  return data === "\t" || /^\x1b(?:\[(?:1;\d+)?[A-DHFZ]|O[A-DHF]|\[[1456]~)$/u.test(data);
+  // Ctrl+S stashes Claude's input-box draft so a held dialog takes keys: it answers nothing.
+  return data === "\t" || data === "\x13" || /^\x1b(?:\[(?:1;\d+)?[A-DHFZ]|O[A-DHF]|\[[1456]~)$/u.test(data);
 }
 
 /** The agent's next hook says what came of an answered decision (see

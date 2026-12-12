@@ -108,6 +108,11 @@ pub mod opencode_session;
 pub mod opencode_store;
 // Antigravity's PreInvocation hook: which conversation is each tab's own.
 pub mod antigravity_session;
+// Whether Antigravity's stored login still works: `agy login --status`.
+pub mod antigravity_login;
+// Antigravity's status-line command: context left, effort, title and an
+// approval wait, from its footer's JSON.
+pub mod antigravity_line;
 // The plans an Antigravity chat wrote, read back for the phone and the Chat.
 pub mod agent_artifacts;
 pub mod google_chat;
@@ -123,3 +128,5 @@ pub mod assistant_model_probe;
 pub mod model_rows;
 // Each CLI's model list as it prints it outside a session, refreshed as tabs open.
 pub mod model_catalog;
+// What the scheduled warm-up reads of a CLI that ends at once: its signed-out line.
+pub mod warmup_watch;

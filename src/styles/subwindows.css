@@ -1756,6 +1756,11 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
   background: var(--border-color);
   flex-shrink: 0;
 }
+/* Eleven labelled tabs fit the wide band from its first pixel (1180 px) only
+   with the tighter side padding. */
+.root-overlay .root-view-strip-expanded .root-view-tab {
+  padding: 0 var(--space-2);
+}
 /* A view's icon beside its label (`cockpit/viewIcons`). */
 .root-view-icon {
   width: 14px;
@@ -2707,6 +2712,23 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
 .terminal-reader-turn.user .terminal-reader-time {
   color: color-mix(in srgb, var(--accent) 45%, var(--text-secondary));
 }
+/* "Continue in a new chat from here", before a message's time: always there,
+   quiet until pointed at. In the footer strip, so no bubble grows or moves. */
+.terminal-reader-continue {
+  display: inline-flex;
+  margin-right: 6px;
+  padding: 1px 2px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  vertical-align: -2px;
+  cursor: var(--cur-pointer, pointer);
+}
+.terminal-reader-continue:hover,
+.terminal-reader-continue:focus-visible { color: var(--text-primary); background: var(--bg-hover); }
+/* Room for the button, the origin mark and the time under a one-word prompt. */
+.terminal-reader-turn:has(.terminal-reader-continue) { min-width: 108px; box-sizing: border-box; }
 /* Where the prompt was sent from (`PromptOriginMark`): the desktop's or a
    phone's icon before the time, its tooltip naming the phone. */
 .terminal-reader-origin {
@@ -3107,6 +3129,14 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* The model a turn's final answer ran on, where it differs from the turn before. */
+.terminal-reader-model-chip {
+  display: block;
+  width: fit-content;
+  margin-top: 4px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
 }
 .terminal-reader-plan-head {
   display: block;
@@ -5064,6 +5094,9 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   text-overflow: ellipsis;
 }
 .terminal-reader-fact.high { color: var(--warning); }
+/* Context left: its text and a bar of what is left, the limit bars' own style. */
+.terminal-reader-context { display: inline-flex; align-items: center; gap: 6px; }
+.terminal-reader-context.high .terminal-reader-context-bar > span { background: var(--warning); }
 .terminal-reader-fact.worktree { color: var(--accent); }
 /* A limit fact flips between its percentage and a bar of what is left. */
 .terminal-reader-limit {
@@ -5081,9 +5114,11 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
 }
 .terminal-reader-limit:hover { color: var(--text-primary); background: var(--bg-hover); }
 .terminal-reader-limit.high:hover { color: var(--warning); }
-.terminal-reader-limit-bar { width: 52px; height: 6px; overflow: hidden; background: var(--bg-hover); border-radius: 3px; }
+.terminal-reader-limit-bar,
+.terminal-reader-context-bar { width: 52px; height: 6px; overflow: hidden; background: var(--bg-hover); border-radius: 3px; }
 .terminal-reader-limit:hover .terminal-reader-limit-bar { background: var(--border-subtle); }
-.terminal-reader-limit-bar > span { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
+.terminal-reader-limit-bar > span,
+.terminal-reader-context-bar > span { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
 .terminal-reader-limit.high .terminal-reader-limit-bar > span { background: var(--warning); }
 .terminal-reader-fact-model {
   flex: none;

@@ -1,12 +1,14 @@
 // What a bloom shows of its tab besides the petals: the files the tab
-// changed and sent, on a ring around the lamp, and the chat's last turns in a
-// card under it, so the front page reads a tab without opening it. The same
+// changed and sent, on a ring around the lamp, and the chat in a card under it
+// (its latest turns, earlier ones read in as the reader scrolls up), so the
+// front page reads a tab without opening it. The same
 // reads as the tab card's Files sheet (`TabFilesSheet`) and the chat.
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { basename } from "../../../../src/lib/paths";
 import { getTranscript, listOutbox, sentName, type OutboxFile, type TranscriptEntry } from "../../api";
 import { sameOutbox, OUTBOX_POLL } from "../../outbox";
+import { TRANSCRIPT_STEP } from "../../screens/terminal/terminalShared";
 import { useChangedFiles } from "../../terminal/chatFiles";
 import { startVisiblePoll } from "../../visiblePoll";
 
@@ -51,21 +53,33 @@ export function orbitVector(angle: number): { x: number; y: number } {
   return { x: unit(Math.sin(radians)), y: unit(-Math.cos(radians)) };
 }
 
-/** How many of the chat's last turns the card shows. */
-export const CHAT_TAIL = 6;
+/** The chat's prompts and answers, oldest first: no subagent's, no question
+ *  still on the tab's own screen (the live card shows it), no empty text. */
+export function chatTurns(entries: readonly TranscriptEntry[]): TranscriptEntry[] {
+  return entries.filter((entry) => (entry.kind === "prompt" || entry.kind === "answer") && !entry.subagent && !entry.blocking && entry.text.trim() !== "");
+}
 
-/** The chat's last prompts and answers, oldest first: no subagent's, no
- *  question still on the tab's own screen (the live card shows it), no
- *  empty text. */
-export function chatTail(entries: readonly TranscriptEntry[], count = CHAT_TAIL): TranscriptEntry[] {
-  return entries
-    .filter((entry) => (entry.kind === "prompt" || entry.kind === "answer") && !entry.subagent && !entry.blocking && entry.text.trim() !== "")
-    .slice(-count);
+/** A key per turn that outlives a read: earlier turns put in front of it do
+ *  not change it, so its bubble stays the same element to hold the scroll by. */
+export function turnKeys(turns: readonly TranscriptEntry[]): string[] {
+  const seen = new Map<string, number>();
+  const keys: string[] = [];
+  // Counted from the newest, so a twin read in from further up takes the new number.
+  for (let index = turns.length - 1; index >= 0; index -= 1) {
+    const { kind, at, text } = turns[index];
+    const base = `${kind}:${at ?? text.slice(0, 80)}`;
+    const count = seen.get(base) ?? 0;
+    seen.set(base, count + 1);
+    keys[index] = count ? `${base}#${count}` : base;
+  }
+  return keys;
 }
 
 const CHAT_POLL = 5_000;
-/** Entries one read asks for: enough to find `CHAT_TAIL` turns past steps. */
-const CHAT_READ = 40;
+/** Entries the first read asks for: the latest turns, past their steps. */
+export const CHAT_READ = 40;
+/** The most entries the desktop answers (`agent_transcript::MAX_LIMIT`). */
+export const CHAT_MAX = 1000;
 
 /** The tab's changed and sent files as ring stops, re-read while open. */
 export function useBloomOrbit(tabId: string | undefined, agent: boolean): OrbitSlot[] {
@@ -86,24 +100,45 @@ export function useBloomOrbit(tabId: string | undefined, agent: boolean): OrbitS
   ), [changed.files, sent]);
 }
 
-/** The chat's tail (`chatTail`), re-read while open; null until the first
- *  read lands, `[]` for a tab with no chat to read. */
-export function useBloomChat(tabId: string | undefined, agent: boolean): TranscriptEntry[] | null {
-  const [entries, setEntries] = useState<TranscriptEntry[] | null>(null);
+export interface BloomFeed {
+  /** Null until the first read lands, `[]` for a tab with no chat to read. */
+  turns: TranscriptEntry[] | null;
+  /** Earlier turns exist that a longer read would bring. */
+  earlier: boolean;
+  /** A longer read is on its way. */
+  loading: boolean;
+  loadEarlier: () => void;
+}
+
+/** The chat's turns (`chatTurns`), re-read while open: the latest first, and
+ *  `TRANSCRIPT_STEP` entries further back with each `loadEarlier`. */
+export function useBloomChat(tabId: string | undefined, agent: boolean): BloomFeed {
+  const [limit, setLimit] = useState(CHAT_READ);
+  const [read, setRead] = useState<{ turns: TranscriptEntry[]; truncated: boolean; limit: number } | null>(null);
   useEffect(() => {
-    setEntries(null);
+    setRead(null);
+    setLimit(CHAT_READ);
+  }, [tabId, agent]);
+  useEffect(() => {
     if (!tabId || !agent) return;
+    // A longer read starts without a version: `unchanged` would bring nothing.
     let version: string | undefined;
-    return startVisiblePoll((signal) => getTranscript(tabId, version, CHAT_READ, signal).then(
+    return startVisiblePoll((signal) => getTranscript(tabId, version, limit, signal).then(
       (next) => {
         if (signal.aborted || next.unchanged) return;
         version = next.version;
-        setEntries(next.available ? chatTail(next.entries) : []);
+        setRead({ turns: next.available ? chatTurns(next.entries) : [], truncated: next.available && next.truncated, limit });
       },
       () => {
-        if (!signal.aborted) setEntries((current) => current ?? []);
+        // A failed longer read stays `loading`; the next tick asks again.
+        if (!signal.aborted) setRead((current) => current ?? { turns: [], truncated: false, limit });
       },
     ), CHAT_POLL).stop;
-  }, [tabId, agent]);
-  return entries;
+  }, [tabId, agent, limit]);
+  const loading = read !== null && read.limit < limit;
+  const earlier = read !== null && read.truncated && read.limit < CHAT_MAX;
+  const loadEarlier = useCallback(() => {
+    if (earlier && !loading) setLimit(Math.min(CHAT_MAX, limit + TRANSCRIPT_STEP));
+  }, [earlier, loading, limit]);
+  return { turns: read?.turns ?? null, earlier, loading, loadEarlier };
 }

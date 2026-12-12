@@ -78,7 +78,7 @@ describe("the merged window", () => {
     render(<RootOverlayHost />);
     await act(async () => useRootOverlayStore.getState().openView("now"));
     expect(screen.getByRole("dialog").getAttribute("aria-label")).toBe("Cockpit");
-    expect(screen.getAllByRole("tab")).toHaveLength(10);
+    expect(screen.getAllByRole("tab")).toHaveLength(11);
     expect(screen.getByRole("tab", { name: "Now" }).getAttribute("aria-selected")).toBe("true");
     expect(await screen.findByTestId("cockpit-body")).toBeTruthy();
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Tonight" }), { button: 0 });
@@ -88,6 +88,16 @@ describe("the merged window", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     expect(useRootOverlayStore.getState().open).toBe(false);
     expect(useCockpitStore.getState().lastClosedAt).not.toBeNull();
+  });
+
+  it("Escape inside Tabby's chat is the chat's: the window stays", async () => {
+    render(<RootOverlayHost />);
+    await act(async () => useRootOverlayStore.getState().openView("assistant"));
+    const chat = document.createElement("div");
+    chat.className = "assistant-chat-body";
+    (await screen.findByTestId("cockpit-body")).append(chat);
+    fireEvent.keyDown(chat, { key: "Escape" });
+    expect(useRootOverlayStore.getState()).toMatchObject({ open: true, view: "assistant" });
   });
 
   it("the Root tab shows the console; the cockpit body unmounts and the window stays up", async () => {

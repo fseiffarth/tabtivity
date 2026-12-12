@@ -25,7 +25,8 @@ import { actionMatches } from "../../lib/shortcuts/shortcuts";
 import { useShortcutOverrides } from "../../lib/shortcuts/shortcutHint";
 import { clearAgentTab, ledDraft, sendSteeringPrompt, type SteeringAgentCommand } from "../../lib/shortcuts/steeringAgent";
 import { isNewConversationCommand } from "../../lib/agents/typedClear";
-import { SessionPickerOpenError, submitScheduledAgentMessage } from "../../lib/agents/scheduledAgentInput";
+import { AgentDialogOpenError, SessionPickerOpenError, submitScheduledAgentMessage } from "../../lib/agents/scheduledAgentInput";
+import type { LostReason } from "../../lib/agents/submitLanding";
 import { agentFamily, agentInputWrites, bracketsAgentMessage } from "../../../shared/agentComposer";
 import { writeAppInput } from "../../lib/terminal/terminalInput";
 import { copyText } from "../../lib/terminal/copyText";
@@ -37,7 +38,10 @@ import { dialogOnScreen } from "../../lib/agents/dialogOnScreen";
 import { withWaitingEntry } from "../../lib/agents/liveCardGate";
 import { dialogSeenFor, entryStands, waitingQuestion } from "../../../mobile-web/src/terminal/askedQuestion";
 import { isPermissionDialog, permissionSubject, permissionSubjectLabel, type PermissionSubject } from "../../../mobile-web/src/terminal/permissionSubject";
-import { CheckboxIcon, DesktopIcon, PhoneIcon, SquareIcon } from "../common/icons/Icon";
+import { CliHandoffDialog } from "../agents/CliHandoffDialog";
+import { canContinueInAnotherCli } from "../agents/CliHandoffMenuItem";
+import { continuableTurn, type CliHandoffFrom } from "../../lib/agents/cliHandoff";
+import { ArrowRightIcon, CheckboxIcon, DesktopIcon, PhoneIcon, SquareIcon } from "../common/icons/Icon";
 import { promptOrigins, type PromptOrigin } from "../../lib/agents/prompt/origin";
 import { listen } from "@tauri-apps/api/event";
 import { subscribeTauri } from "../../hooks/useTauriListener";
@@ -52,6 +56,7 @@ import { useKeyboardSteeringStore, type SteeringBaseLevel } from "../../stores/k
 import { useTabsStore, type TabEntry } from "../../stores/tabs";
 import { AGENT_ITEMS, buildSignInTabSpec } from "../../lib/tabs/newTabItems";
 import { signInLaunch } from "../../lib/agents/signInLaunch";
+import { loadSignInWays } from "../../lib/agents/signInWays";
 import { readSignedOut, signInCommand } from "../../../mobile-web/src/terminal/signIn";
 import { hostTabCwd, hostTabId } from "../../stores/tabs/tabLocation";
 import { useProjectsStore } from "../../stores/projects";
@@ -80,6 +85,7 @@ import { chatWhen, RESUME_ERROR, resumeChatWithToast } from "./TerminalReaderCha
 import { chatPosition, chatsOffered, findResumeTarget, RESUME_REREAD_MS, resumeAgentChat, stepChat, useReaderChatsStore, withResumeRow } from "../../lib/agents/agentChats";
 import { resumeCommandOf } from "../../../shared/resumeCommand";
 import { UntestedTag } from "../common/UntestedTag";
+import { transcriptModelTag } from "../../lib/agents/agentModel";
 import { SuggestionSourceChip } from "./SuggestionSourceChip";
 import { PromptGhost } from "./PromptGhost";
 import { ReaderAnswerAlbum, ReaderAnswerFilesContext, useReaderAnswerFiles } from "./ReaderAnswerFiles";
@@ -313,6 +319,12 @@ function LiveQuestion({ ptyId, live, subject, answered, failure, busy, onAnswer,
       {question.body && <UntestedTag id="agents.opencode.notice" />}
       {question.readOnly && <UntestedTag id="terminal.reader.questionWaiting" />}
       {question.byNumber && <UntestedTag id="terminal.reader.questionByNumber" />}
+      {question.stash && (
+        <small className="terminal-reader-pending-hint">
+          {t("terminal.reader.questionStash")}
+          <UntestedTag id="terminal.reader.questionStash" />
+        </small>
+      )}
       {subject && (
         <p className="terminal-reader-question-subject">
           <small>{t(permissionSubjectLabel(subject.kind), { tool: subject.tool })} <UntestedTag id="terminal.reader.permissionSubject" /></small>
@@ -683,7 +695,7 @@ type SubagentPick = Pick<TranscriptTurn, "subagent" | "text" | "role" | "workflo
 
 /** Memoised: the Reader re-renders on every live-screen tick while an agent
  * streams, and a turn already drawn has nothing new to say then. */
-const Turn = memo(function Turn({ turn, lead, cutLabel, planLabel, interruptedLabel, agentLabel, use24h, onOpenAgent, action, restore, sentFrom, phoneName, pickAsync, asyncBusy, asyncSending, atWork = false }: {
+const Turn = memo(function Turn({ turn, onContinue, lead, cutLabel, planLabel, interruptedLabel, agentLabel, use24h, onOpenAgent, action, restore, sentFrom, phoneName, pickAsync, asyncBusy, asyncSending, atWork = false }: {
   /** On a prompt: where it was sent from, and the phone's name (`PromptOriginMark`). */
   sentFrom?: PromptOrigin["from"];
   phoneName?: string;
@@ -693,6 +705,8 @@ const Turn = memo(function Turn({ turn, lead, cutLabel, planLabel, interruptedLa
   restore?: ReactNode;
   action?: ReactNode;
   turn: TranscriptTurn;
+  /** "Continue in a new chat from here", beside a message's time. */
+  onContinue?: (turn: TranscriptTurn) => void;
   cutLabel: string;
   planLabel: string;
   interruptedLabel: string;
@@ -709,7 +723,12 @@ const Turn = memo(function Turn({ turn, lead, cutLabel, planLabel, interruptedLa
   const t = useT();
   const withFiles = useDrawsInbox(turn.text);
   const moment = chatMoment(turn.stamp);
-  const time = moment && <small className="terminal-reader-time">{chatTime(moment, use24h)}</small>;
+  const carryOn = onContinue && continuableTurn(turn) && (
+    <button type="button" className="terminal-reader-continue" onClick={() => onContinue(turn)} title={t("cliHandoff.from.button")} aria-label={t("cliHandoff.from.button")}>
+      <ArrowRightIcon size={12} />
+    </button>
+  );
+  const time = moment && <small className="terminal-reader-time">{carryOn}{chatTime(moment, use24h)}</small>;
   const cut = turn.cut && <small className="terminal-reader-cut">{cutLabel}</small>;
   if (turn.kind === "agent") {
     // The phone's `SubagentCard`: when it started, and a click opens its own
@@ -772,7 +791,7 @@ const Turn = memo(function Turn({ turn, lead, cutLabel, planLabel, interruptedLa
   if (turn.kind === "prompt") {
     const stamped = sentFrom ? (
       <small className="terminal-reader-time">
-        <PromptOriginMark from={sentFrom} phone={phoneName} />{moment && chatTime(moment, use24h)}
+        {carryOn}<PromptOriginMark from={sentFrom} phone={phoneName} />{moment && chatTime(moment, use24h)}
       </small>
     ) : time;
     return (
@@ -802,6 +821,7 @@ const Turn = memo(function Turn({ turn, lead, cutLabel, planLabel, interruptedLa
       {turn.plan && <small className="terminal-reader-plan-head">{planLabel}</small>}
       <AnswerText text={turn.text} />
       {action}
+      {turn.model && <small className="terminal-reader-model-chip" title={t("terminal.reader.modelChanged")}>{transcriptModelTag(turn.model, "claude")}<UntestedTag id="terminal.reader.modelChange" /></small>}
       {cut}
       {time}
     </div>
@@ -970,6 +990,13 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
   const undo = useRef(new DraftUndo());
   const draftRef = useRef(draft);
   const caretAt = useRef<number | null>(null);
+  /** Set below; a send outliving this box writes the tab's kept draft instead. */
+  const lostRef = useRef<(text: string, reason: LostReason) => void>(() => {});
+  const composerMounted = useRef(true);
+  useEffect(() => {
+    composerMounted.current = true;
+    return () => { composerMounted.current = false; };
+  }, []);
   /** Spoken edits are matched in the language listened in; with the
    * recognizer left to detect it, in the one it has heard (`spokenIn`, set by
    * `useReaderVoice` from the finals' language and `voice:lang`), else the app's. */
@@ -1403,8 +1430,17 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
         }
       } else {
         await backToSession();
-        // Shown as sending by the Reader's `onSentPrompt` listener.
-        await sendSteeringPrompt(current, text);
+        // Shown as sending by the Reader's `onSentPrompt` listener. Words that
+        // turn out not to have reached the agent come back to this box.
+        const keptScope = scope;
+        const keptTab = tabKey;
+        await sendSteeringPrompt(current, text, {
+          onLost: (reason) => {
+            if (composerMounted.current) { lostRef.current(text, reason); return; }
+            const kept = readerDraft(keptScope, keptTab);
+            setReaderDraft(keptScope, keptTab, kept ? `${text}\n${kept}` : text);
+          },
+        });
       }
       // Words still on their way from the mic must not land in the emptied draft.
       voice.end();
@@ -1503,6 +1539,7 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
   };
   const sendFailure = (error: unknown) =>
     t(error instanceof SessionPickerOpenError ? "terminal.reader.sendPickerOpen"
+      : error instanceof AgentDialogOpenError ? "terminal.reader.sendDialogOpen"
       : error instanceof SubagentViewedError ? "terminal.reader.subagentViewed" : "terminal.reader.sendFailed");
 
   /** The chip row (`ReaderComposerChips`): Plan / Goal only lead the draft,
@@ -1584,6 +1621,16 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
     }).finally(() => { pulling.current = false; });
   };
   pullRef.current = pullQueued;
+  /** A sent prompt that never reached the agent (`sendSteeringPrompt`'s
+   * `onLost`): back into the box ahead of what it holds, saying why. */
+  lostRef.current = (text, reason) => {
+    const current = draftRef.current;
+    const next = current ? `${text}\n${current}` : text;
+    historyAt.current = null;
+    editDraft(next);
+    caretAt.current = text.length;
+    setSendError(t(reason === "dialog" ? "terminal.reader.sendLostDialog" : "terminal.reader.sendLost"));
+  };
   takeBackRef.current = (text, cleared) => {
     const current = draftRef.current;
     const next = current ? `${text}\n${current}` : text;
@@ -1715,6 +1762,7 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
         <div key="error" className="terminal-reader-error" role="alert">
           {sendError}
           {sendError === t("terminal.reader.takenBack") && <UntestedTag id="terminal.reader.takenBack" />}
+          {(sendError === t("terminal.reader.sendLost") || sendError === t("terminal.reader.sendLostDialog") || sendError === t("terminal.reader.sendDialogOpen")) && <UntestedTag id="terminal.reader.sendLanding" />}
         </div>
       )}
     </FloatingBanners>
@@ -1879,6 +1927,9 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   const tab = useMemo(() => withAssistantPromptTarget(scope, paneTab), [scope, paneTab]);
   /** Per-turn checkpoints (experimental): a prompt bubble's restore action. */
   const checkpoints = useReaderCheckpoints({ uid: tab?.sessionId, ptyId, visible });
+  /** The message "Continue in a new chat from here" was clicked on. */
+  const [continueFrom, setContinueFrom] = useState<CliHandoffFrom | null>(null);
+  const onContinueFrom = useCallback((turn: TranscriptTurn) => setContinueFrom({ key: turn.key, text: turn.text }), []);
   const [transcript, setTranscript] = useState<SessionTranscript | null>(null);
   const [limit, setLimit] = useState(READER_STEP);
   // Every prompt sent to this tab — this composer's or steering's prompt box —
@@ -2169,10 +2220,12 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   const logIn = () => {
     if (loggingIn || !canLogIn || !signInItem) return;
     if (!loginCommand) {
-      if (cwd) useTabsStore.getState().addTabToScope(scope, {
-        ...buildSignInTabSpec(signInItem, signInLaunch(signInItem.cmd), cwd, t),
+      // The host's version answer picks the launch (Antigravity's `agy login`
+      // from 1.5.28), the same one the phone starts.
+      if (cwd) void loadSignInWays().then((ways) => useTabsStore.getState().addTabToScope(scope, {
+        ...buildSignInTabSpec(signInItem, signInLaunch(signInItem.cmd, false, ways), cwd, t),
         location: "local",
-      });
+      }));
       return;
     }
     setLoggingIn(true);
@@ -2813,6 +2866,9 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     }, target).catch(() => {});
   }, [shown, visible, ptyId]);
   const turns = useMemo(() => transcriptTurns(levelEntries), [levelEntries]);
+  // The tab's own conversation only: a subagent's and an earlier chat are not
+  // what the backend reads for the tab.
+  const continueOffered = !openStep && !browsed && !!tab && canContinueInAnotherCli(scope, tab);
   /** A local-model turn's calls, reasoning and words between them, one card
    * each (`workSteps`); the turns they cover are drawn inside it. */
   const blocks = useMemo(() => workBlocks(turns), [turns]);
@@ -3726,7 +3782,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
                     jump={workJump}
                     untested={<UntestedTag id="terminal.reader.workBlock" />}
                   />
-                ) : !runs.folded.has(index) && <Turn turn={turn} lead={runs.lead.get(index)} cutLabel={cutLabel} planLabel={planLabel} interruptedLabel={t("tabBar.statusInterrupted")} agentLabel={subagentLabel} use24h={use24h} onOpenAgent={openAgent}
+                ) : !runs.folded.has(index) && <Turn turn={turn} onContinue={continueOffered ? onContinueFrom : undefined} lead={runs.lead.get(index)} cutLabel={cutLabel} planLabel={planLabel} interruptedLabel={t("tabBar.statusInterrupted")} agentLabel={subagentLabel} use24h={use24h} onOpenAgent={openAgent}
                   pickAsync={turn.asking && canAnswerAsync ? asyncAsk.pick : undefined}
                   asyncBusy={turn.asking && (!!asyncAsk.sending || !!answered || held)}
                   asyncSending={turn.asking && asyncAsk.sending === turn.key}
@@ -4059,5 +4115,6 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       {workspacesMenu}
     </>, navigationSlot)}
     {checkpoints.dialog}
+    {continueFrom && tab && <CliHandoffDialog scope={scope} tab={tab} cwd={tab.cwd || cwd || ""} from={continueFrom} onClose={() => setContinueFrom(null)} />}
   </>, host);
 }

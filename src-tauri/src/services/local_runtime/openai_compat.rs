@@ -20,16 +20,17 @@
 //! * **locality is never `Local`** (decision 5): a proxy such as llama-swap or
 //!   LiteLLM can hide a cloud upstream behind a loopback port.
 
-use super::http_local::{self, Target, BAD_RESPONSE, LISTENER_REFUSED, NOT_RUNNING, STATUS_READ_TIMEOUT};
+use super::http_local::{self, Target, BAD_RESPONSE, LISTENER_REFUSED, NEEDS_KEY, NOT_RUNNING, STATUS_READ_TIMEOUT, TUNNEL_DOWN};
 use super::*;
 
 /// Whether `route` answers a POST of `{}`, judged by [`judge_answer`]. A
-/// listener that is not there or was refused fails the whole probe; a read
-/// that broke off or timed out says nothing about the route.
+/// listener that is not there or was refused, or a connected machine's forward
+/// that is down, fails the whole probe; a read that broke off or timed out
+/// says nothing about the route.
 fn route_state(target: &Target, prefix: &str, route: &str) -> Result<EndpointState, String> {
     match http_local::request(target, "POST", &format!("{prefix}{route}"), Some("{}"), STATUS_READ_TIMEOUT) {
         Ok(answer) => Ok(judge_answer(answer.status, &answer.body)),
-        Err(e) if e == NOT_RUNNING || e.starts_with(LISTENER_REFUSED) => Err(e),
+        Err(e) if e == NOT_RUNNING || e.starts_with(LISTENER_REFUSED) || e.starts_with(TUNNEL_DOWN) => Err(e),
         Err(_) => Ok(EndpointState::Unknown),
     }
 }
@@ -59,9 +60,13 @@ impl OpenAiCompat {
     }
 
     /// `GET <prefix>/v1/models`, as JSON. A non-2xx answer is an error naming
-    /// the status only: the body is another process's text.
+    /// the status only: the body is another process's text. A runtime on a
+    /// connected machine that answers 401 wants a key ([`NEEDS_KEY`]).
     fn listing(&self) -> Result<serde_json::Value, String> {
         let answer = http_local::request(&self.target, "GET", &format!("{}/v1/models", self.prefix), None, STATUS_READ_TIMEOUT)?;
+        if answer.status == 401 && self.target.tunnel.is_some() {
+            return Err(NEEDS_KEY.to_string());
+        }
         if !answer.is_success() {
             return Err(format!("{BAD_RESPONSE}: HTTP {}", answer.status));
         }
@@ -190,8 +195,12 @@ impl LocalRuntime for OpenAiCompat {
         Ok(Answer::unsupported(WHY_NO_DELETE_API))
     }
 
-    /// Never `Local`, and nothing is asked: the answer would not change it.
+    /// Never `Local`, and nothing is asked: the answer would not change it. A
+    /// runtime on a connected machine is known not to be on this one.
     fn locality(&self, _model: &str) -> Result<Answer<Locality>, String> {
+        if self.target.tunnel.is_some() {
+            return Ok(Answer::Known(Locality::NotLocal(WHY_OTHER_MACHINE.to_string())));
+        }
         Ok(Answer::unsupported(WHY_LOCALITY_UNATTESTED))
     }
 

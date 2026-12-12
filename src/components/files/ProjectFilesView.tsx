@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -269,11 +269,6 @@ interface SessionTooltip {
 
 type View = FilesPanelView;
 
-// Tabby's view is its own chunk, loaded the first time it is opened.
-const AssistantView = lazy(() =>
-  import("../assistant/AssistantView").then((m) => ({ default: m.AssistantView })),
-);
-
 // A single shared empty array for scopes with no registered tabs. Must be a
 // stable reference — a Zustand selector that returned a fresh `[]` here would
 // make `useSyncExternalStore` see a new snapshot every render and loop forever.
@@ -363,12 +358,6 @@ export interface ProjectFilesViewProps {
   view?: View;
   onViewChange?: (view: View) => void;
 
-  /** Offer the Tabby view (`assistant/AssistantView`). Set by the side panel
-   *  only: Tabby is not a project's, and a chat is drawn by one attach-only
-   *  view at a time (`assistantShownKeys` is a set, not a count), so a Files
-   *  tab beside the panel must not draw a second one. */
-  assistant?: boolean;
-
   /** Which host kind's remembered Downloads-section state this viewer seeds
    *  from and writes back (`lib/projects/downloadsShown`; shown by default).
    *  Unset (the docked compact column) → hidden, not remembered: that column
@@ -402,7 +391,6 @@ export function ProjectFilesView({
   compact,
   view: hostView,
   onViewChange,
-  assistant,
   downloadsHost,
   takeReveals = false,
 }: ProjectFilesViewProps) {
@@ -426,7 +414,6 @@ export function ProjectFilesView({
   const remarksEnabled = useExperimental("project_remarks");
   // The checkout's todo groups; only a dev build has a checkout to read.
   const devTodo = useDevTodoAvailable();
-  const assistantEnabled = useExperimental("assistant");
   // A box scope shows a multi-root file view (the box folder + every member
   // project's root) instead of one project tree; the pane renders it. Read here
   // rather than beside the tree because the view switcher below gates half its
@@ -472,7 +459,6 @@ export function ProjectFilesView({
     slurm: slurmSupported,
     remarks: remarksEnabled,
     todo: devTodo,
-    assistant: !!assistant && assistantEnabled,
   };
   const view: View = sidePanelViewAvailable(requestedView, viewGates) ? requestedView : "files";
   useEffect(() => {
@@ -3425,14 +3411,6 @@ export function ProjectFilesView({
       )}
 
       {view === "todo" && <DevTodoView active={active} />}
-
-      {/* Only while shown: the view polls the CLI options and its chat counts
-          as on screen (a closed panel stays mounted). */}
-      {view === "assistant" && active && (
-        <Suspense fallback={null}>
-          <AssistantView />
-        </Suspense>
-      )}
 
       {view === "agents" && <AgentSchedulesView scope={scope} active={active} />}
 

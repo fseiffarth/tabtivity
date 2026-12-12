@@ -55,6 +55,13 @@ function words(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
+/** Words with no whitespace at all, as compared: a CLI may drop a tab (a
+ * table copied from a page pastes its cells tab-separated; Claude Code
+ * records them run together), keep it or turn it into spaces. */
+function squashed(text: string): string {
+  return text.replace(/\s+/gu, "");
+}
+
 /** What the desktop shows for a block Claude Code took in as a paste
  * (`collapse_pasted_blocks`): any words may stand behind it. */
 const PASTED_BLOCK = /\[Pasted text #\d+(?: \+\d+ lines)?\]/u;
@@ -65,11 +72,12 @@ const PASTED_BLOCK = /\[Pasted text #\d+(?: \+\d+ lines)?\]/u;
  * with the desktop Reader's sending bubbles. */
 export function recordsPrompt(entry: Pick<TranscriptEntry, "text" | "cut">, text: string): boolean {
   const recorded = words(entry.text);
-  const sent = words(text);
+  const sent = squashed(text);
   if (!PASTED_BLOCK.test(recorded)) {
-    return entry.cut ? recorded !== "" && sent.startsWith(recorded) : recorded === sent;
+    const whole = squashed(recorded);
+    return entry.cut ? whole !== "" && sent.startsWith(whole) : whole === sent;
   }
-  const parts = recorded.split(new RegExp(PASTED_BLOCK.source, "gu")).map((part) => part.trim());
+  const parts = recorded.split(new RegExp(PASTED_BLOCK.source, "gu")).map(squashed);
   const first = parts[0];
   const last = parts[parts.length - 1];
   if (!sent.startsWith(first)) return false;

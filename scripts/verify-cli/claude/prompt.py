@@ -44,8 +44,11 @@ try:
             break
         if not trusted and "trust" in p.lower() and "Yes" in p:
             t.cap("trust")
-            t.keys("Enter")
+            # 2.1.345 no longer takes the stub home's parent folder as trusted; its first row is `No`.
+            t.keys("Down", "Enter") if "❯ No" in p else t.keys("Enter")
             trusted = True
+        elif "Allow external CLAUDE.md" in p:
+            t.keys("Enter")
         time.sleep(0.5)
     print(label, "prompt seen", seen, round(time.time() - t0, 1))
     t.cap("prompt_0")

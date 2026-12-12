@@ -12,10 +12,9 @@ import {
 } from "../../../lib/installCommand";
 import { AGENT_REGISTRY_CHANGED_EVENT } from "../../../lib/agents/agentRegistry";
 import { loginIdForCmd, signInLaunch } from "../../../lib/agents/signInLaunch";
-import { AGENT_ITEMS, buildSignInTabSpec } from "../../../lib/tabs/newTabItems";
+import { useSignInWays } from "../../../lib/agents/signInWays";
+import { openAgentSignInTab } from "../../../lib/agents/signInTab";
 import type { TranslationKey } from "../../../lib/i18n";
-import { useProjectsStore } from "../../../stores/projects";
-import { openTabInRootConsole, useRootOverlayStore } from "../../../stores/rootOverlay";
 import { useAgentInstaller } from "../../../hooks/useAgentInstaller";
 import { installFenceRefusal } from "../../../lib/agents/agentFence";
 import { InstallError } from "../../common/InstallError";
@@ -178,22 +177,14 @@ export function AgentsPage({ onClose }: { onClose: () => void }) {
   // The selected CLI's sign-in: its own login command (`signInLaunch`), opened
   // as the + menu's sign-in tab is (`buildSignInTabSpec`, env and all — Gemini's
   // NO_BROWSER) in the root console, where installs open too.
-  const launch = agent ? signInLaunch(agent.bin) : null;
+  const ways = useSignInWays();
+  const launch = agent ? signInLaunch(agent.bin, false, ways) : null;
   const signInCmd = agent && launch ? [agent.bin, ...launch.args].join(" ") : "";
   const alternate = agent && launch?.alternate ? launch.alternate : null;
   const alternateCmd = agent && alternate ? [agent.bin, ...alternate.args].join(" ") : "";
   const openSignIn = (useAlternate: boolean) => {
     if (!agent) return;
-    const way = signInLaunch(agent.bin, useAlternate);
-    const item = AGENT_ITEMS.find((i) => i.cmd === agent.bin);
-    if (item) {
-      const rootDir = useProjectsStore.getState().rootDir ?? "";
-      openTabInRootConsole({ ...buildSignInTabSpec(item, way, rootDir, t), location: "local" }, (tab) =>
-        useRootOverlayStore.getState().markInstallTab(tab.key),
-      );
-    } else {
-      runInstallInTab(t("intro.agents.signInTabLabel", { label: agent.label }), [agent.bin, ...way.args].join(" "), "default");
-    }
+    openAgentSignInTab(agent.bin, agent.label, signInLaunch(agent.bin, useAlternate, ways), t);
     onClose();
   };
   const login = agent ? logins?.get(loginIdForCmd(agent.id)) : undefined;
@@ -394,7 +385,14 @@ export function AgentsPage({ onClose }: { onClose: () => void }) {
             )}
             {!signInDone && (
               <>
-                <div className="settings-help">{t(SIGN_IN_HOW_KEYS[agent.id as FeaturedAgentId])}</div>
+                <div className="settings-help">
+                  {t(
+                    agent.id === "antigravity" && launch?.exits
+                      ? "intro.agents.signInHow.antigravityLogin"
+                      : SIGN_IN_HOW_KEYS[agent.id as FeaturedAgentId],
+                  )}
+                  {agent.id === "antigravity" && launch?.exits && <> <UntestedTag id="agents.antigravityLogin" /></>}
+                </div>
                 <div className="settings-help">{t("intro.agents.signInFallback")}</div>
                 {/* A login command ends by itself; a plain launch stays a session. */}
                 {!launch?.exits && AGENT_SIGN_IN_EXIT[agent.id as FeaturedAgentId] && (

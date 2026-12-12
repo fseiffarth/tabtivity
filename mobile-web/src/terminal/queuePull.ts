@@ -23,7 +23,7 @@
  */
 
 import { agentInputWrites } from "../../../shared/agentComposer";
-import { openCodeBoxReset } from "./composer";
+import { openCodeBoxReset, openCodePictureChips } from "./composer";
 import { isOpenCodePlaceholder, openCodeComposer } from "./openCodeMini";
 
 /** The CLIs whose queue can be read off the screen. Copilot marks nothing,
@@ -350,7 +350,7 @@ async function pullOpenCode(driver: QueuePullDriver, sent: readonly string[], ti
   }
   const prompts = sent.slice(-listed.length);
   const known = prompts.length === listed.length
-    && listed.every((row, index) => bare(prompts[index]).startsWith(bare(row).replace(/…$/u, "")));
+    && listed.every((row, index) => bare(prompts[index] + openCodePictureChips(prompts[index])).startsWith(bare(row).replace(/…$/u, "")));
   if (!known) {
     await close();
     return { ok: false, reason: "not_pulled" };
@@ -579,7 +579,8 @@ export async function takeBackStopped(
   family: TakeBackFamily = "claude",
 ): Promise<{ index: number; cleared: boolean } | null> {
   if (sent.length === 0) return null;
-  const known = sent.map(bare);
+  // OpenCode hands a prompt back with the chips of its pictures behind it.
+  const known = sent.map((text) => bare(family === "opencode" ? text + openCodePictureChips(text) : text));
   const boxOf = family === "opencode" ? openCodeBoxLines : inputBoxLines;
   const found = (box: string[] | null): number => {
     if (!box || box.length === 0 || QUEUED_HINT.test(box[0]) || words(box.join(" ")) === before) return -1;

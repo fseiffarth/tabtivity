@@ -272,6 +272,50 @@ describe("auto-continue", () => {
     });
   });
 
+  describe("an Antigravity tab, whose panel only lists every bucket's reset", () => {
+    const COMPOSER = ["", "> ", "  ? for shortcuts"];
+    const usageReads = () => invokeMock.mock.calls.filter(([command]) => command === "agent_usage");
+
+    beforeEach(() => {
+      seedTabs(tab({ cmd: "agy", label: "Antigravity" }));
+      usageAnswer = {
+        agent: "antigravity",
+        label: "Google Antigravity",
+        supported: true,
+        raw: "Gemini / Weekly Limit: 3% used · resets 6:20pm\nGemini / Five Hour Limit: 10% used · resets 4pm",
+        cached: false,
+      };
+    });
+
+    it("is not armed off a bucket's reset, and nothing is typed when that passes", async () => {
+      screen.lines = ["All done.", ...COMPOSER];
+      const { writes } = seedReadyTerminal();
+      await act(async () => {
+        render(<AgentContinueHost />);
+      });
+      expect(useAgentContinueStore.getState().byTarget[KEY]?.phase).toBe("unsupported");
+      expect(useAgentContinueStore.getState().byTarget[KEY]?.armedAt).toBeUndefined();
+      expect(usageReads()).toHaveLength(0);
+
+      vi.setSystemTime(new Date(2026, 8, 1, 16, 5));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(writes.join("")).not.toContain("continue");
+    });
+
+    it("still arms off the limit notice on its own screen", async () => {
+      screen.lines = ["Rate limit exceeded. Retry in 20 minutes.", ...COMPOSER];
+      seedReadyTerminal();
+      await act(async () => {
+        render(<AgentContinueHost />);
+      });
+      const status = useAgentContinueStore.getState().byTarget[KEY];
+      expect(status?.source).toBe("screen");
+      expect(status?.armedAt).toBe(NOW.getTime() + 21 * 60_000);
+    });
+  });
+
   it("reports a panel that named no time it could place", async () => {
     usageAnswer = { agent: "claude", label: "Claude Code", supported: true, raw: "Current session: 71% used", cached: false };
     invokeMock.mockImplementation(() => Promise.resolve(usageAnswer));

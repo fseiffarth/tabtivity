@@ -12,7 +12,6 @@ import {
   switchAssistantModel,
 } from "../../stores/assistantScope";
 import { useOverlayAgentStore } from "../../stores/overlayAgent";
-import { useRootOverlayStore } from "../../stores/rootOverlay";
 import { useSettingsStore } from "../../stores/settings";
 import { useTabsStore, type TabEntry } from "../../stores/tabs";
 import { Dropdown } from "../common/Dropdown";
@@ -29,19 +28,20 @@ interface Launch {
 }
 
 /**
- * **Tabby's side-panel view**: the panel's edge-rail icon (and its switcher's
- * button) opens it like Files or Git. Mounted by the side panel's
- * `ProjectFilesView` only while the panel is open on this view (and only with
- * the experimental switch on), so every effect below — the options poll
- * included — is visible-only.
+ * **Tabby's view** of the cockpit window (`lib/cockpit/views`, id
+ * `assistant`): its tab in the window's strip opens it, and so does the Open
+ * Tabby chord. Mounted by the window only while it shows this view (and only
+ * with the experimental switch on, `viewGates`), so every effect below — the
+ * options poll included — is visible-only. Nothing else draws a chat: a PTY has
+ * one attach-only view at a time (`assistantShownKeys` is a set, not a count).
  *
- * **One chat.** On top, the panel's toolbar row (`.sp-toolbar`): the CLI it
+ * **One chat.** On top, a toolbar row (`.sp-toolbar`): the CLI it
  * runs and its model as dropdowns, Relaunch at its end; below, the chat — an attach-only view of its tab
  * (`AttachedAgentPane` with `readerAlways`: the Reader is always on here; the
  * head's Terminal switch shows the CLI's own screen instead, to answer or fix
  * what the chat cannot, and is the view's own, never the per-CLI Chat
  * preference). The PTY belongs to the tab's pane
- * in `CenterPanel`; closing the panel or switching views ends nothing.
+ * in `CenterPanel`; closing the window or switching views ends nothing.
  *
  * Opening the view shows the last chat, started again if its CLI is not
  * running (`startAssistantChat` resumes it); with none it starts one on the
@@ -282,12 +282,11 @@ function ChatView({ chat, handle, terminal }: { chat: TabEntry; handle: Assistan
   const t = useT();
   const started = useOverlayAgentStore((s) => s.assistantStartedKeys.has(chat.key));
   const ended = useOverlayAgentStore((s) => s.assistantEndedKeys.has(chat.key));
-  const rootConsoleOpen = useRootOverlayStore((s) => s.open);
   const cli = options?.clis.find((c) => c.id === chat.assistant?.cli);
   const block = options && cli ? cliBlock(cli, options) : null;
 
   // The agent has the keyboard when the chat opens and after a press inside it;
-  // a press anywhere else (the workspace, the rest of the panel) takes it back
+  // a press anywhere else (the head, the window's title bar) takes it back
   // (the docked column's rule).
   const bodyRef = useRef<HTMLDivElement>(null);
   const [inside, setInside] = useState(true);
@@ -331,7 +330,7 @@ function ChatView({ chat, handle, terminal }: { chat: TabEntry; handle: Assistan
           <AttachedAgentPane
             scope={ASSISTANT_SCOPE}
             tab={chat}
-            focused={inside && !rootConsoleOpen}
+            focused={inside}
             readerAlways
             readerHidden={terminal}
           />

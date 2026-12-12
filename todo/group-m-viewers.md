@@ -3114,6 +3114,21 @@ default-app resolution), `src/types/index.ts`, `README.md`.*
     - [ ] Still blank there: printing, the phone's PDF view, Present, the mail preview
       and a rearranged save that flattens the fields (they use the file's appearance);
       a drop-down with an empty (not missing) appearance.
+  - [x] Print shows and prints the typed values (2026-12-10, uncommitted; never live):
+    the preview renders from the annotation storage, the printed PDF gets the values
+    through `buildPdf`, and `layoutPrintPdf` burns every widget into its page (an
+    embedded page dropped all annotations, so even the file's own fields printed blank;
+    agent print requests too). Still blank in print: a `/V`-only value (above).
+    - [x] 🤖 Automated test (`src/__tests__/pdf/PdfPrintLayout.test.ts`)
+    - [ ] 🖐️ Manual test — fill a field, Print: the preview and the paper show it.
+      - [ ] ✅ Works on Linux (X11)
+      - [ ] ❌ Doesn't work on Linux (X11)
+      - [ ] ✅ Works on Linux (Wayland)
+      - [ ] ❌ Doesn't work on Linux (Wayland)
+      - [ ] ✅ Works on Windows
+      - [ ] ❌ Doesn't work on Windows
+      - [ ] ✅ Works on macOS
+      - [ ] ❌ Doesn't work on macOS
   - [x] 🤖 Automated test (`src/__tests__/pdf/PdfForms.test.ts`)
   - [ ] 🖐️ Manual test — open a fillable PDF (a tax or visa form): fields are
     tinted, Fields toggles the tint. Type into a text field, Tab through a few,

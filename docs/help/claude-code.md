@@ -55,6 +55,15 @@ No Node.js needed; Claude uses its own native installer.
   Shift+Tab inside the tab. Tabtivity re-applies the mode Claude last recorded
   when it resumes the conversation.
 - In a box scope, Claude gets `--add-dir` for every member folder.
+- The facts row under the chat shows how much of the context window is left
+  as a small bar beside its percentage (it turns amber at 10 % or less). The
+  figure comes from Claude's own status line when the screen shows one; with
+  none, Tabtivity works it out from the last answer and the window size Claude
+  reports to its hooks (Claude 2.1.345 and later), and leaves it out until
+  the first answer and again after a compaction until the next one. When a
+  turn's final answer came from another model than the turn before (a fallback,
+  or a switch made outside the `/model` picker), a small model name sits under
+  it; a `/model` switch is already marked by its own line.
 
 ## Resume
 

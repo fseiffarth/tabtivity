@@ -138,6 +138,7 @@ pub const CONVERTED_COMMAND_FILES: &[&str] = &[
     "projects.rs",
     "python.rs",
     "remote.rs",
+    "remote_runtime.rs",
     "root_mcp.rs",
     "search.rs",
     "settings.rs",

@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useProjectsStore } from "../../stores/projects";
 import { boxScopeId, useBoxesStore } from "../../stores/boxes";
-import type { TabEntry } from "../../stores/tabs";
+import type { HostModel, HostModelDriver, TabEntry } from "../../stores/tabs";
+import { AGENT_ITEMS, buildStaticTabSpec } from "../tabs/newTabItems";
 import { registerHostBoundTab } from "../remote/hostBound";
 import { MOBILE_ACCESS_KEY, envName } from "../brand";
 import { localDriverKeyed, localSessionTail, runtimeSessionTail } from "../../stores/tabs/tabKinds";
@@ -150,5 +151,45 @@ export async function localLaunchTabSpec(
     ...(sessionId || mobileScope(scope)
       ? { localLaunch: { driver, model, args: [...args], ...(runtime ? { runtimeId: runtime.id } : {}) } }
       : {}),
+  };
+}
+
+/** The drivers a tab on a machine's own model server can run (`host_spawn`'s table). */
+export const HOST_MODEL_DRIVERS: readonly HostModelDriver[] = ["opencode", "claude", "codex"];
+
+/** Whether `driver` (a `list_local_drivers` id) can run on its machine's model server. */
+export function isHostModelDriver(driver: string): driver is HostModelDriver {
+  return (HOST_MODEL_DRIVERS as readonly string[]).includes(driver);
+}
+
+/**
+ * The tab of `model` on runtime `runtimeId`, run by `driver` ON the machine the
+ * runtime is on (remote runtime chat, part 2 step 2c): a plain `agent` tab of
+ * the project on host `hostId` (`primary` or a worker id), its session id and
+ * wiring variables minted as any new agent tab's are (`buildStaticTabSpec`),
+ * plus `hostModel`. The backend replaces the line at every spawn
+ * (`PtyOptions.host_runtime`); nothing is forwarded, so nothing asks. The tab
+ * is not host-bound (`hostBoundUid`): its CLI and its server are both there.
+ */
+export function hostModelTabSpec(opts: {
+  hostId: string;
+  driver: HostModelDriver;
+  driverLabel: string;
+  model: string;
+  runtimeId: string;
+  cwd: string;
+  projectName: string;
+}): Omit<TabEntry, "key"> {
+  const { hostId, driver, driverLabel, model, runtimeId } = opts;
+  const item = AGENT_ITEMS.find((row) => row.cmd === driver) ?? { label: driverLabel, cmd: driver, kind: "agent" as const };
+  const base = buildStaticTabSpec(item, opts.cwd, opts.projectName, () => driverLabel);
+  const hostModel: HostModel = { driver, model, runtimeId };
+  return {
+    ...base,
+    label: `${model} · ${driverLabel}`,
+    kind: "agent",
+    cmd: driver,
+    location: hostId === "primary" ? "remote" : `host:${hostId}`,
+    hostModel,
   };
 }

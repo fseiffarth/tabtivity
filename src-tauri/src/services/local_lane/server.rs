@@ -73,7 +73,8 @@ impl Default for Limits {
 /// The verdict on one model name: `Ok`, or the `ollama_client` verdict string.
 pub type Judge = Arc<dyn Fn(&str) -> Result<(), &'static str> + Send + Sync>;
 /// A connection to the one upstream this lane serves, already vouched for (for
-/// Ollama: the loopback listener's owner is checked, `ollama_client::owner_gate`).
+/// Ollama: the owner of the server end of the connection is judged,
+/// `ollama_client::connect_ollama`).
 pub type Connect = Arc<dyn Fn() -> Result<TcpStream, String> + Send + Sync>;
 
 /// What a lane socket forwards to.

@@ -36,7 +36,9 @@ vi.mock("../../stores/settings", () => {
 
 import { useProjectsStore } from "../../stores/projects";
 import { SidePanel } from "../../components/layout/SidePanel";
-import { clearFileViewSnapshots } from "../../lib/projects/fileViewSnapshots";
+import {
+  clearFileViewSnapshots, reusableSizedFolders, SIZE_REUSE_MS, type FileTreeSnapshot,
+} from "../../lib/projects/fileViewSnapshots";
 
 const mockUseProjectsStore = vi.mocked(useProjectsStore);
 
@@ -231,5 +233,63 @@ describe("file tree folder sizes", () => {
 
     fireEvent.click(container.querySelector(".file-tree-sort-dir") as HTMLElement);
     expect(rowNames()).toEqual(["big", "mid", "small"]);
+  });
+  it("keeps recently measured sizes when the panel is shown again, and re-walks stale ones", async () => {
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "list_dir") return Promise.resolve([dirEntry("src")]);
+      if (cmd === "git_file_statuses") return Promise.resolve({});
+      if (cmd === "dir_size_breakdown") return Promise.resolve({ total: 2048, ignored: 0 });
+      if (cmd === "dir_size") return Promise.resolve(2048);
+      if (cmd === "git_status")
+        return Promise.resolve({ staged: 0, unstaged: 0, untracked: 0, has_remote: false, is_repo: false });
+      if (cmd === "git_unpushed_commits") return Promise.resolve([]);
+      if (cmd === "get_project_panel_prefs") return Promise.resolve({});
+      if (cmd === "list_project_endings") return Promise.resolve([]);
+      return Promise.resolve(null);
+    });
+    const walks = () => mockInvoke.mock.calls.filter(([cmd]) => cmd === "dir_size_breakdown").length;
+    const sizeShown = (container: HTMLElement) =>
+      container.querySelector(".file-entry .file-size")?.textContent === "2.0 KB";
+
+    const first = await act(async () => render(<SidePanel open={true} />));
+    await waitFor(() => expect(sizeShown(first.container)).toBe(true));
+    expect(walks()).toBe(1);
+    first.unmount();
+
+    // Shown again at once: the seed's size stays, nothing is walked.
+    const second = await act(async () => render(<SidePanel open={true} />));
+    expect(sizeShown(second.container)).toBe(true);
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("list_dir", expect.anything()));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(walks()).toBe(1);
+    second.unmount();
+
+    // Past the reuse window the folder is measured again.
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + SIZE_REUSE_MS + 1);
+    try {
+      await act(async () => {
+        render(<SidePanel open={true} />);
+      });
+      await waitFor(() => expect(walks()).toBe(2));
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("reuses a snapshot's folders only within the reuse window", () => {
+    const snap: FileTreeSnapshot = {
+      entries: [],
+      gitStatuses: {},
+      dirSizes: { "/p/a": 1, "/p/b": 2 },
+      dirIgnoredBytes: {},
+      sizedAt: 1_000,
+    };
+    expect(reusableSizedFolders(snap, 1_000 + SIZE_REUSE_MS - 1)).toEqual(["/p/a", "/p/b"]);
+    expect(reusableSizedFolders(snap, 1_000 + SIZE_REUSE_MS)).toEqual([]);
+    expect(reusableSizedFolders({ ...snap, sizedAt: undefined }, 1_000)).toEqual([]);
+    expect(reusableSizedFolders(null)).toEqual([]);
   });
 });

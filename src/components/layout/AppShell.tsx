@@ -54,6 +54,8 @@ import { GlobalMachineMonitorDialogHost } from "../monitoring/GlobalMachineMonit
 import { BigFolderDialogHost } from "../projects/BigFolderExcludeDialog";
 import { PhoneShareDialogHost } from "../mobile/PhoneShareDialog";
 import { BoxEditorHost } from "../projects/BoxEditorDialog";
+import { RuntimeDialogsHost } from "../models/RuntimeDialogsHost";
+import { initHostRuntimes } from "../../lib/agents/hostRuntimeRefresh";
 import { BrowserDownloadHost } from "../browser/BrowserDownloadHost";
 import { ExecTrustHost } from "../common/ExecTrustHost";
 import { OpenExternalHost } from "../common/OpenExternalHost";
@@ -62,6 +64,7 @@ import { ArchiveDueDialog } from "../projects/ArchiveDueDialog";
 import { CalDavSyncHost } from "../calendar/CalDavSyncHost";
 import { PrinterNetworkDefaultsHost } from "../printing/PrinterNetworkDefaultsHost";
 import { PrintRequestsHost } from "../printing/PrintRequests";
+import { AppUpdateCard } from "./AppUpdateCard";
 import { AgentContinueHost } from "./AgentContinueHost";
 import { AgentCronHost } from "./AgentCronHost";
 import { AgentScheduleHost } from "./AgentScheduleHost";
@@ -72,7 +75,6 @@ import { WorkspacePatchHost } from "./WorkspacePatchHost";
 import { CalDavConflictDialog } from "../calendar/CalDavConflictDialog";
 import { RootOverlayHost } from "./RootOverlay";
 import { AssistantScopeHost } from "./AssistantScopeHost";
-import { TOGGLE_ASSISTANT_EVENT } from "../../stores/assistantView";
 import { LocalLossDialog } from "../common/LocalLossDialog";
 import {
   RailChevronIcon,
@@ -130,7 +132,7 @@ import { ContextMenuPortal } from "../common/ContextMenuPortal";
 import { UntestedTag } from "../common/UntestedTag";
 import { ProjectSwitchToast } from "./ProjectSwitchToast";
 import { RailAiSwitch } from "./RailAiSwitch";
-import { sidePanelViewKey, sidePanelViewPatch } from "../../lib/projects/sidePanelView";
+import { sidePanelViewKey, sidePanelViewPatch, storedSidePanelView } from "../../lib/projects/sidePanelView";
 import type { FilesPanelView } from "../../types";
 import { noteTerminalOutputChars } from "../../dev/terminalOutputRate";
 import { BRAND, MOBILE_HOST_KEY } from "../../lib/brand";
@@ -323,8 +325,7 @@ export function AppShell() {
   // closes on mouse-leave, never reflows the workspace.
   const autoHide = useSettingsStore((s) => s.settings?.side_panel_auto_hide ?? false);
   const viewByScope = useSettingsStore((s) => s.settings?.side_panel_view_by_project);
-  const lastPanelView = useSettingsStore((s) => s.settings?.side_panel_view ?? "files");
-  const assistantEnabled = useExperimental("assistant");
+  const lastPanelView = useSettingsStore((s) => s.settings?.side_panel_view);
   const remarksEnabled = useExperimental("project_remarks");
   const devTodo = useDevTodoAvailable();
   const widthSetting = useSettingsStore(
@@ -379,7 +380,6 @@ export function AppShell() {
     slurm: activeSlurm,
     remarks: remarksEnabled,
     todo: devTodo,
-    assistant: assistantEnabled,
   });
   const panelTarget =
     activeId !== null || scope.startsWith(BOX_SCOPE_PREFIX) || (scope === ROOT_SCOPE && !!rootDir);
@@ -403,8 +403,6 @@ export function AppShell() {
   const setSidePanelOpenRef = useRef<(open: boolean) => void>(() => {});
   // Latest `openPanelOnView`, for the same listeners.
   const openPanelOnViewRef = useRef<(view: FilesPanelView) => void>(() => {});
-  // Latest `onRailActivate`, for the same listeners (`app:toggle-assistant`).
-  const railActivateRef = useRef<(view?: FilesPanelView) => void>(() => {});
   const [panelWidth, setPanelWidth] = useState(SIDE_PANEL_DEFAULT);
   const [resizingPanel, setResizingPanel] = useState(false);
   const latestPanelWidth = useRef(SIDE_PANEL_DEFAULT);
@@ -586,8 +584,8 @@ export function AppShell() {
 
   // Open the lessons picker on demand, and let a tour/lesson step force the
   // (otherwise hover-revealed) file panel open so it has something to spotlight.
-  // An event naming a view (`showAssistant`: a jump to a Tabby chat) opens the
-  // panel on that view.
+  // An event naming a view (`sidePanelReveal`: a path shown in the tree) opens
+  // the panel on that view.
   useEffect(() => {
     const openLessons = () => setShowLessons(true);
     const revealPanel = (e: Event) => {
@@ -595,15 +593,11 @@ export function AppShell() {
       if (view) openPanelOnViewRef.current(view);
       else setSidePanelOpenRef.current(true);
     };
-    // The Open Tabby chord (`useSteering`): the Tabby rail icon's own toggle.
-    const toggleAssistant = () => railActivateRef.current("assistant");
     window.addEventListener("app:open-lessons", openLessons);
     window.addEventListener("app:reveal-side-panel", revealPanel);
-    window.addEventListener(TOGGLE_ASSISTANT_EVENT, toggleAssistant);
     return () => {
       window.removeEventListener("app:open-lessons", openLessons);
       window.removeEventListener("app:reveal-side-panel", revealPanel);
-      window.removeEventListener(TOGGLE_ASSISTANT_EVENT, toggleAssistant);
     };
   }, []);
 
@@ -626,6 +620,9 @@ export function AppShell() {
   // bring a tunnel up, so its `→ connected` transition is already being watched.
   useEffect(() => {
     initRemoteAutoReconnect();
+    // Runtimes on a connected machine: refresh on a connection change, and the
+    // unattended machine connection of armed Machines entries.
+    initHostRuntimes();
     initMachineSync();
     // App-registry changes (a launched app exiting) → scoped Apps-view refresh.
     installWindowsEvents();
@@ -1094,7 +1091,7 @@ export function AppShell() {
     panelTarget && !panelsHidden && (sideChatHeld || (autoHide ? panelOpen : openSetting));
   // Docked: the open panel pushes the workspace aside. Auto-hide's overlay never does.
   const docked = revealPanel && !autoHide;
-  const panelView = viewByScope?.[sidePanelViewKey(activeId, scope)] ?? lastPanelView;
+  const panelView = storedSidePanelView(viewByScope?.[sidePanelViewKey(activeId, scope)] ?? lastPanelView);
 
   // The edge rail (the activity bar) is permanent: it has a gutter of its own,
   // reserved whenever the panels are shown, open or closed. A docked panel adds
@@ -1291,7 +1288,6 @@ export function AppShell() {
     }
     setSidePanelOpen(false);
   };
-  railActivateRef.current = onRailActivate;
 
   return (
     <div className="app-shell">
@@ -1500,6 +1496,9 @@ export function AppShell() {
       <PhoneShareDialogHost />
       {/* Box editor (#41): rename / member list / explicit dissolve. */}
       <BoxEditorHost />
+      {/* Runtimes on a connected machine: the first-forward question, a + menu
+          pick's refusal, the "Find models on <machine>" dialog. */}
+      <RuntimeDialogsHost />
       {/* Same reason as the alarm below: lockstep/sync can delete a file from the local
           mirror during a background pass, and the user must hear about it wherever they
           are — including when the file panel it happened in is closed (#28q). */}
@@ -1533,6 +1532,8 @@ export function AppShell() {
       {/* Agent print requests (`services::print_mcp`): a popup wherever the
           user is, since nothing prints until they approve it. */}
       <PrintRequestsHost />
+      {/* "A new version is out" (the daily release check's stored answer). */}
+      <AppUpdateCard />
       {/* The agent warm-up cron (Manage CLIs → Scheduled warm-up). Renders
           nothing and starts no timer until an agent is scheduled — at the shell
           for `CalDavSyncHost`'s reason turned around: the panel that configures

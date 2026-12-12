@@ -112,10 +112,10 @@ describe("steering reaches the root window's chrome", () => {
       expect(el!.closest(".root-overlay-slot .tab-strip")).toBeNull();
       seen.push(el!.getAttribute("data-root-view") ?? el!.className);
     }
-    // The ten view tabs are all on the walk, in the strip's order (it wraps).
-    const order = ["root", "now", "projects", "tonight", "agents", "machines", "models", "mail", "todo", "calendar"];
+    // The eleven view tabs are all on the walk, in the strip's order (it wraps).
+    const order = ["root", "now", "projects", "tonight", "agents", "machines", "models", "assistant", "mail", "todo", "calendar"];
     const views = seen.filter((s) => order.includes(s));
-    expect(views.slice(0, 10)).toEqual(order);
+    expect(views.slice(0, order.length)).toEqual(order);
     // ... and the bar's buttons and the rail toggle sit on the same walk.
     expect(seen.some((c) => c.includes("cockpit-rail-expand"))).toBe(true);
     expect(seen.some((c) => c.includes("root-overlay-approvals"))).toBe(true);
@@ -126,7 +126,7 @@ describe("steering reaches the root window's chrome", () => {
     render(<><Harness /><RootOverlayHost /></>);
     press({ key: " ", shiftKey: true });
     press({ key: "ArrowUp" });
-    for (let i = 0; i < 14 && cursor()?.getAttribute("data-root-view") !== "now"; i++) press({ key: "ArrowLeft" });
+    for (let i = 0; i < 20 && cursor()?.getAttribute("data-root-view") !== "now"; i++) press({ key: "ArrowLeft" });
     expect(cursor()?.getAttribute("data-root-view")).toBe("now");
     press({ key: "Enter" });
     expect(view()).toBe("now");

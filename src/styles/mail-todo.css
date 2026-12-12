@@ -54,6 +54,7 @@
 .todo-indicator-btn,
 .cockpit-indicator-btn,
 .agents-indicator-btn,
+.assistant-indicator-btn,
 .inbox-indicator-btn,
 .alerts-toggle-btn {
   /* Positioning context for the badge. It must be the BUTTON and not the
@@ -66,6 +67,7 @@
 .todo-indicator-btn[aria-pressed="true"],
 .cockpit-indicator-btn[aria-pressed="true"],
 .agents-indicator-btn[aria-pressed="true"],
+.assistant-indicator-btn[aria-pressed="true"],
 .calendar-indicator-btn[aria-pressed="true"],
 .alerts-toggle-btn[aria-pressed="true"] {
   background: var(--control-hover-bg);
@@ -83,6 +85,7 @@
 .todo-indicator-btn,
 .cockpit-indicator-btn,
 .agents-indicator-btn,
+.assistant-indicator-btn,
 .inbox-indicator-btn,
 .alerts-toggle-btn,
 .local-model-btn,
@@ -103,6 +106,7 @@
 .todo-indicator-icon,
 .cockpit-indicator-icon,
 .agents-indicator-icon,
+.assistant-indicator-icon,
 .inbox-indicator-icon,
 .help-agent-icon,
 .settings-menu-icon,
@@ -1099,18 +1103,17 @@ button.machines-table-name:hover {
   color: var(--text-secondary);
   white-space: nowrap;
 }
-/* ── Tabby's side-panel view (assistant/AssistantView) ──────────────────────
-   One of the side panel's views, so it is stacked for the panel's width: the
-   kit's toolbar row (`.sp-toolbar`) with the chat's CLI (and model) dropdowns
-   and Relaunch at its end on top, the one chat filling what is left. The
-   cards wear the settings design system's (`.settings-card`, `.settings-btn`),
+/* ── Tabby's view of the cockpit window (assistant/AssistantView) ───────────
+   Stacked, filling the window's body: the side panel kit's toolbar row
+   (`.sp-toolbar`) with the chat's CLI (and model) dropdowns and Relaunch at
+   its end on top, the one chat filling what is left. The cards wear the settings design system's (`.settings-card`, `.settings-btn`),
    so only the layout is new. */
 .assistant-view {
   flex: 1 1 auto;
+  min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  border-top: 1px solid var(--border-color);
 }
 /* The layout is the kit's; the row keeps its rule over the chat. */
 .assistant-head {
@@ -1144,6 +1147,7 @@ button.machines-table-name:hover {
   flex-direction: column;
   gap: 12px;
   width: 100%;
+  max-width: 640px;
   box-sizing: border-box;
   padding: var(--space-3);
 }

@@ -5,9 +5,9 @@
 //! Everything here is read, never asked for: the plan comes off Tabtivity's
 //! own login store (`agent_auth`), which holds the one copy of each CLI's
 //! credential file, and Codex's windows off the newest rollouts in the agent
-//! homes, where every Codex turn writes them. Claude's windows are the
-//! `agent_usage` panel, which the caller adds — it spawns a CLI, this module
-//! does not.
+//! homes, where every Codex turn writes them. Claude's and Antigravity's
+//! windows are their `agent_usage` panels, which the caller adds — it spawns a
+//! CLI, this module does not.
 //!
 //! The credential files carry tokens. Only the named plan fields are taken
 //! out of them; nothing else from those files leaves this module.
@@ -75,7 +75,7 @@ pub struct CliOverviewRow {
     pub usage: Option<CliUsagePanel>,
 }
 
-/// Claude's `/usage` panel as `agent_usage` read it: the text as printed, or
+/// A CLI's usage panel (Claude's `/usage`, Antigravity's quota lines) as `agent_usage` read it: the text as printed, or
 /// the fixed refusal code (never the error text, which can name local paths).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -319,6 +319,7 @@ mod tests {
             id: id.to_string(),
             signed_in,
             account: signed_in.then(|| format!("{id}@example.org")),
+            login_changed_at: None,
             importable: false,
             blocked: None,
             shared: true,
@@ -443,6 +444,20 @@ mod tests {
         assert_eq!(usage.code, None);
         assert!(!names_local_path("Current week (all models): 54% used · resets Sep 17, 2pm (Europe/Berlin)"));
         assert!(!names_local_path("Last 24h: 41 requests · 6 sessions"));
+    }
+
+    #[test]
+    fn an_antigravity_panel_keeps_its_lines_on_the_phone_and_a_signed_out_code() {
+        let mut row = rows_in(tempfile::tempdir().unwrap().path(), &[login("antigravity", true)]).remove(0);
+        row.usage = Some(CliUsagePanel {
+            raw: Some("Plan: Pro\nGemini 3.1 Pro: 75% used · resets Dec 12, 2026, 6:30pm (UTC)\nFlash: no figure".into()),
+            code: None,
+            cached: false,
+        });
+        let kept = for_phone(vec![row.clone()]).remove(0).usage.unwrap();
+        assert_eq!(kept.raw, row.usage.as_ref().unwrap().raw);
+        row.usage = Some(CliUsagePanel { raw: None, code: Some("signed_out".into()), cached: false });
+        assert_eq!(for_phone(vec![row]).remove(0).usage.unwrap().code.as_deref(), Some("signed_out"));
     }
 
     #[test]

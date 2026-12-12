@@ -138,6 +138,28 @@ describe("layoutPrintPdf", () => {
     expect(text).toContain("/Subtype /Form");
     expect(text).not.toContain("/Subtype /Image");
   });
+
+  // A filled-in form printed blank: an embedded page leaves its annotations, the
+  // form's widgets among them, behind. They are burnt into the page first.
+  it("prints a form's filled-in fields", async () => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([300, 400]);
+    const field = doc.getForm().createTextField("date");
+    field.setText("10.12.2026");
+    field.addToPage(page, { x: 50, y: 300, width: 200, height: 20 });
+    const out = await PDFDocument.load(await layoutPrintPdf(await doc.save(), [{ page: 1, rot: 0 }], opts()));
+    /** The XObject names a resources dict draws, one level down per form. */
+    const xobjectNames = (resources: PDFDict | undefined): string[] => {
+      const xo = resources?.lookupMaybe(PDFName.of("XObject"), PDFDict);
+      if (!xo) return [];
+      return xo.keys().flatMap((key) => {
+        const stream = xo.lookup(key) as PDFRawStream;
+        return [key.asString(), ...xobjectNames(stream.dict.lookupMaybe(PDFName.of("Resources"), PDFDict))];
+      });
+    };
+    const names = xobjectNames(out.getPage(0).node.Resources());
+    expect(names.some((n) => n.startsWith("/FlatWidget"))).toBe(true);
+  });
 });
 
 describe("turnedOrigin", () => {

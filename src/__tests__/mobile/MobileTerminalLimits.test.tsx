@@ -166,6 +166,35 @@ describe(`${BRAND.display} Mobile facts row shows the account's 5h, weekly and F
     expect(facts?.querySelector(".fact-path")).toBeNull();
   });
 
+  it("draws the stored context figure as a meter beside its words, and omits one that is missing", async () => {
+    const storedFetch = (usage: object | undefined) => vi.fn((url: string) => url.endsWith("/status")
+      ? Promise.resolve(jsonResponse(200, {
+        report: { state: "idle", label: "Claude Code", project: "p", today: { prompts: 0, worked_s: 0, decisions: 0, done: 0 }, usage: { label: "Claude Code", supported: false, cached: false } },
+      }))
+      : url.includes("/transcript")
+        ? Promise.resolve(jsonResponse(200, { transcript: { available: true, version: "1:1", entries: [], truncated: false, ...(usage ? { usage } : {}) } }))
+        : Promise.resolve(jsonResponse(404, { error: "not_found" })));
+    vi.stubGlobal("fetch", storedFetch({ contextLeft: 91 }));
+    const first = render(<Terminal tab={TAB} back={() => {}} />);
+    await settle();
+    const fact = first.container.querySelector(".session-facts .fact-context");
+    expect(fact?.textContent).toBe("91% context left");
+    expect(fact?.classList.contains("high")).toBe(false);
+    expect(fact?.querySelector<HTMLElement>(".fact-context-bar > span")?.style.width).toBe("91%");
+    first.unmount();
+
+    vi.stubGlobal("fetch", storedFetch({ contextLeft: 7 }));
+    const low = render(<Terminal tab={TAB} back={() => {}} />);
+    await settle();
+    expect(low.container.querySelector(".session-facts .fact-context")?.classList.contains("high")).toBe(true);
+    low.unmount();
+
+    vi.stubGlobal("fetch", storedFetch(undefined));
+    const none = render(<Terminal tab={TAB} back={() => {}} />);
+    await settle();
+    expect(none.container.querySelector(".session-facts .fact-context")).toBeNull();
+  });
+
   it("shows a lone Fable week once, as Fable", async () => {
     vi.stubGlobal("fetch", statusFetch({ label: "Claude Code", supported: true, raw: "Current session: 10% used\nCurrent week (Fable): 30% used", cached: false }));
     const { container } = render(<Terminal tab={TAB} back={() => {}} />);

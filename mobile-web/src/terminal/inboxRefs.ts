@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { LEGACY_NAMES, NAMES } from "../../../src/lib/brand";
+import { INBOX_REFERENCE as REFERENCE, inboxLeaf as leafOf } from "../../../shared/inboxReference";
 import { describeInbox, type OutboxFile } from "../api";
 
 /**
@@ -17,19 +17,11 @@ import { describeInbox, type OutboxFile } from "../api";
  * A dot closing a sentence after it is not part of the leaf.
  */
 
-const PREFIXES = [...new Set([NAMES.inboxDir, LEGACY_NAMES.inboxDir])].map((dir) => dir.replace(/[.*+?^${}()|[\]\\/]/gu, "\\$&"));
-const REFERENCE = new RegExp(`(^|\\s)@(?:${PREFIXES.join("|")})/([\\p{L}\\p{N}._-]+)`, "gu");
-
-/** The leaf a matched reference names, without a sentence's closing dots. */
-function leafOf(raw: string): string {
-  return raw.replace(/\.+$/u, "");
-}
-
 /** The inbox leaves `text` refers to, first mention first, each once. */
 export function inboxLeaves(text: string): string[] {
   const leaves = new Set<string>();
   for (const match of text.matchAll(REFERENCE)) {
-    const leaf = leafOf(match[2]);
+    const leaf = leafOf(match[3]);
     if (leaf) leaves.add(leaf);
   }
   return [...leaves];
@@ -40,7 +32,7 @@ export function inboxLeaves(text: string): string[] {
  * reference inside a sentence ("Page 2: @…") leaves the sentence. */
 export function withoutInboxReferences(text: string): string {
   return text
-    .replace(REFERENCE, (_match, lead: string, raw: string) => `${lead}${raw.slice(leafOf(raw).length)}`)
+    .replace(REFERENCE, (_match, lead: string, _dir: string, raw: string) => `${lead}${raw.slice(leafOf(raw).length)}`)
     .split("\n")
     .map((line) => line.replace(/[ \t]+$/u, ""))
     .join("\n")
@@ -69,10 +61,10 @@ export function inboxSegments(text: string): InboxSegment[] {
   let at = 0;
   for (const match of text.matchAll(REFERENCE)) {
     const start = (match.index ?? 0) + match[1].length;
-    const leaf = leafOf(match[2]);
+    const leaf = leafOf(match[3]);
     const between = text.slice(at, start);
     // Past the reference; a sentence's closing dots stay with the words.
-    at = (match.index ?? 0) + match[0].length - (match[2].length - leaf.length);
+    at = (match.index ?? 0) + match[0].length - (match[3].length - leaf.length);
     if (!leaf || shown.has(leaf)) {
       words += between;
       continue;

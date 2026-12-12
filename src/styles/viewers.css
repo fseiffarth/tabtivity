@@ -4188,8 +4188,6 @@ select.file-viewer-run-args-input {
 }
 .file-viewer-tex-options-toggle,
 .file-viewer-tex-outdir-browse,
-.file-viewer-tex-preview-toggle,
-.file-viewer-tex-beamer-toggle,
 .file-viewer-tex-open-pdf,
 .file-viewer-tex-wordcount-btn,
 .file-viewer-beamer-bar button {
@@ -4204,10 +4202,6 @@ select.file-viewer-run-args-input {
 .file-viewer-tex-options-toggle.active,
 .file-viewer-tex-options-toggle:hover,
 .file-viewer-tex-outdir-browse:hover,
-.file-viewer-tex-preview-toggle.active,
-.file-viewer-tex-preview-toggle:hover,
-.file-viewer-tex-beamer-toggle.active,
-.file-viewer-tex-beamer-toggle:hover,
 .file-viewer-tex-open-pdf:hover,
 .file-viewer-tex-wordcount-btn:hover:not(:disabled),
 .file-viewer-beamer-bar button:hover:not(:disabled) {

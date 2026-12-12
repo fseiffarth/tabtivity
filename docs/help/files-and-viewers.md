@@ -19,6 +19,13 @@ current project. Types it has no viewer for open in your system's default app.
   to that line in the viewer, and the line is banded briefly so you can find
   it. In a terminal, Ctrl+click on a path shows it in the Files tree.
 
+## Folder sizes
+
+The file panel shows each folder's total size, with the part git ignores on
+hover. Sizes are measured when a folder is listed and then kept: going back to
+a folder within five minutes (or reopening the panel) shows the sizes measured
+before, without measuring again. The refresh button always measures afresh.
+
 ## Project docs
 
 The project root's standard files (`AGENTS.md`, `README.md`, `.gitignore`, …)

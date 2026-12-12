@@ -18,6 +18,12 @@ export interface LocalDriverInfo {
    */
   needs_tools_unsupported: boolean;
   /**
+   * The model is known to lack tool calling (on every row, installed or not).
+   * Mistral has no row of its own on an Ollama model, so this is what withholds
+   * it: Vibe sends its own tools whatever its config says (3.1.5 to 3.2.3).
+   */
+  model_lacks_tools?: boolean;
+  /**
    * This agent wraps every turn in a large system prompt built for a frontier
    * model, so it may answer badly on a local one however well the model does on
    * its own. Renders as a caution beside the entry and **never** hides it:

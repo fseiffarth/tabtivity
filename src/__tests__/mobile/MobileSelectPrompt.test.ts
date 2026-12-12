@@ -471,9 +471,31 @@ describe(`${BRAND.display} Mobile select dialog`, () => {
     expect(prompt?.options.map((option) => option.label)).toEqual(["Yes, and use auto mode", "Yes, manually approve edits", "Tell Claude what to change"]);
   });
 
+  it("reads 2.1.345's multi-select question, redrawn without the Chat row, in one pass", () => {
+    const prompt = readSelectPrompt(lines(
+      "  Ask  Colours ✔   Layout   Submit",
+      "  Which colours should the probe use?",
+      "  ❯ 1. [✔] Red",
+      "           warm",
+      "    2. [ ] Blue",
+      "           cool",
+      "    3. [ ] Green",
+      "           calm",
+      "    4. [ ] Type something else",
+      "       Next",
+      "  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel",
+    ), "Claude Code");
+    expect(prompt?.options.map((option) => option.label)).toEqual(["[✔] Red", "[ ] Blue", "[ ] Green", "[ ] Type something else", "Next"]);
+    expect(prompt?.options.filter(freeTextRow)).toHaveLength(1);
+    expect(dialogFooterShown(lines("  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel"))).toBe(true);
+    expect(dialogFooterShown(lines("  tab to amend · esc to cancel"))).toBe(false);
+  });
+
   it("tells a dialog on screen by its footer, read or not", () => {
     expect(dialogFooterShown(lines("❯ 1. A", "  2. B", "", "Enter to select · ↑/↓ to navigate · n to add notes ·", "Esc to cancel", ""))).toBe(true);
     expect(dialogFooterShown(lines("Accessing workspace:", "❯ No, exit", "", "Enter to confirm · Esc to cancel"))).toBe(true);
+    // 2.1.341 writes its key hints in lower case.
+    expect(dialogFooterShown(lines("Accessing workspace:", "❯ No, exit", "", "enter to confirm · esc to cancel"))).toBe(true);
     expect(dialogFooterShown(lines("Press enter to confirm or esc to go back"))).toBe(true);
     // The input box's own hints, and a footer scrolled up past the screen's
     // bottom, are not a dialog waiting.
@@ -995,7 +1017,10 @@ describe(`${BRAND.display} Mobile select dialog`, () => {
     expect(freeTextRow(box)).toBe(true);
     expect(freeTextWrites(multi!.current, box, "Blue")).toEqual([`${ESC}[B`, `${ESC}[B`, "Blue"]);
     // A row that only mentions it is an ordinary choice.
-    expect(freeTextRow({ index: 0, number: 1, label: "Type something else" })).toBe(false);
+    expect(freeTextRow({ index: 0, number: 1, label: "Type something nicer" })).toBe(false);
+    // 2.1.339 names the row `Type something else`; the walk is the same.
+    expect(freeTextRow({ index: 2, number: 3, label: "Type something else" })).toBe(true);
+    expect(freeTextRow({ index: 2, number: 3, label: "[ ] Type something else" })).toBe(true);
   });
 
   it("moves the highlight the way the arrow row does", () => {
@@ -1420,6 +1445,39 @@ describe(`${BRAND.display} Mobile question tabs`, () => {
       { label: "Scope", answered: true },
       { label: "Release tag", answered: false },
     ]);
+  });
+
+  it("reads 2.1.339's redrawn header row: `Ask`, headers, a ✔ once answered, a bare Submit", () => {
+    // Captured from 2.1.345 over a two-question AskUserQuestion; the step on screen is painted, not marked.
+    expect(readQuestionTabs("  Ask  Colours ✔   Layout   Submit")).toEqual([
+      { label: "Colours", answered: true },
+      { label: "Layout", answered: false },
+    ]);
+    expect(readQuestionTabs("  Ask  Colours ✔   Layout ✔   Submit ")).toEqual([
+      { label: "Colours", answered: true },
+      { label: "Layout", answered: true },
+    ]);
+    expect(questionTabsSubmit("  Ask  Colours ✔   Layout   Submit")).toBe(true);
+    expect(questionTabRowKeys("  Ask  Colours ✔   Layout   Submit")).toBe("arrows");
+    // A question asked alone has no steps.
+    expect(readQuestionTabs("  Ask · Pick")).toEqual([{ label: "Pick", answered: false }]);
+    expect(questionTabsSubmit("  Ask · Pick")).toBe(false);
+    // The painted chip (reverse video) carries a ✔ and padding; its step is found by the label.
+    const spans = [
+      { text: "  Ask" },
+      { text: "  " },
+      { text: " Colours ✔ ", background: "rgb(204,204,204)", color: "rgb(0,0,0)" },
+      { text: "  Layout   Submit" },
+    ];
+    const tabs = readQuestionTabs("  Ask   Colours ✔   Layout   Submit")!;
+    expect(questionTabFocus(spans, tabs)).toBe(0);
+    expect(questionTabFocus([{ text: "  Ask  Colours ✔  " }, { text: " Submit ", background: "rgb(204,204,204)" }], tabs)).toBe(2);
+  });
+
+  it("is not fooled by a sentence that starts with Ask", () => {
+    expect(readQuestionTabs("Ask  me anything")).toBeNull();
+    expect(readQuestionTabs("Ask  Colours   Layout")).toBeNull();
+    expect(readQuestionTabs("Ask for it")).toBeNull();
   });
 
   it("reads a row holding a line terminator in linear time", () => {

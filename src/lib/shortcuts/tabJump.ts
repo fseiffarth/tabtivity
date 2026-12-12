@@ -62,8 +62,8 @@ export function jumpToTab(scope: string, key: string): string {
     useRootOverlayStore.getState().show(key);
     return MAIN_TAB_HOME;
   }
-  // A Tabby chat is shown by the side panel's Tabby view, which a jump opens on
-  // that chat.
+  // A Tabby chat is shown by the cockpit window's Tabby view, which a jump
+  // opens on that chat: like a root tab's, the caller must not close it.
   if (scope === ASSISTANT_SCOPE) showAssistant(key);
   if (!tabs.revealTabInScope(scope, key) && tabs.scope === scope) tabs.setActive(key);
   void bringUpScope(scope);
@@ -77,7 +77,7 @@ function bringUpScope(scope: string): Promise<void> {
   const tabs = useTabsStore.getState();
   // The Tabby scope is no project and no box: there is nothing to bring up
   // (`setActive("assistant")` would try to activate a project by that name).
-  // Its chats are shown by the side panel's Tabby view, never by the tab bar.
+  // Its chats are shown by the cockpit's Tabby view, never by the tab bar.
   if (scope === ASSISTANT_SCOPE) return Promise.resolve();
   if (scope.startsWith(BOX_SCOPE_PREFIX)) {
     return tabs.scope === scope ? Promise.resolve() : useBoxesStore.getState().openBox(scope.slice(BOX_SCOPE_PREFIX.length));

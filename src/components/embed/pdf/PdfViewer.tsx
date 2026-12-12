@@ -834,7 +834,16 @@ function PdfCanvas({
   const {
     printing,
     handlePrint,
-  } = usePdfPrint({ path, doc, pages, sources, redactDpi, stripMeta, setEditError });
+  } = usePdfPrint({
+    path,
+    doc,
+    pages,
+    sources,
+    redactDpi,
+    stripMeta,
+    formValuesRef: form.valuesRef,
+    setEditError,
+  });
 
   /**
    * Write the arrangement back to the file. The ONLY place a PDF is written.

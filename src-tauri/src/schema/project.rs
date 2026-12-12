@@ -175,6 +175,15 @@ impl RemoteSpec {
         Some(crate::services::remote_agents::agent_home_in(&dir))
     }
 
+    /// The home of an agent tab on this machine's own model server
+    /// (`services::local_runtime::host_spawn`): beside
+    /// [`agent_home`](Self::agent_home) below the agent folder, else below the
+    /// login's `~/.local/share` (a bad agent folder counts as none).
+    pub fn local_model_home(&self) -> crate::services::remote_agents::HomeAt {
+        let dir = self.agent_dir.as_deref().and_then(|dir| crate::services::remote_agents::clean_agent_dir(dir).ok().flatten());
+        crate::services::remote_agents::local_agent_home(dir.as_deref())
+    }
+
     /// This spec's project keeps no local copy: always for a VM spec (a VM
     /// project is remote-only + boot, and its `vm` outranks the flag, as in the
     /// spawn guard's `Pin::of` and the cockpit's `isHostPinned`, so a stray

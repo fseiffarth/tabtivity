@@ -52,6 +52,38 @@ out (CSP perimeter, no site isolation, `frame-ancestors 'self'`).
    `mobile_control` route.
 8. **The HPC tag doesn't block it.** A forward is passive and click-started.
 
+## Runtime forwards (socket ends)
+
+A host-bound model runtime (`docs/remote_runtime_chat_plan_part1.md` step 1b)
+is reached through a forward whose local end is a Unix socket, not a port.
+
+- **Path:** `<control dir>/rt/rt-<runtime id>.sock` (`runtime_socket_path`),
+  built by the backend only. The `rt` folder is created `0700` and refused
+  unless it is a real folder of this uid that no one else can enter. The path
+  must be absolute, at most 103 bytes (macOS `sun_path`), with no `:` (splits
+  `-L`) and no `%`/`$`/`~`/whitespace (ssh expands or splits them).
+- **Out of every fence:** the control dir is under the state dir (masked
+  whole), `$XDG_RUNTIME_DIR` (`/run` is a tmpfs in the fence) or a private
+  `/tmp` folder (`/tmp` is a tmpfs). On macOS the shared `/tmp` is writable to
+  a fenced agent but unix-socket connect and bind there are denied, so it can
+  at worst unlink the file. A test pins that no fence mount names it.
+- **Remote end:** `127.0.0.1` or `::1` only, rendered from the `IpAddr` the
+  remote owner check chose (`local_runtime::remote_owner`), never a name.
+- **Identity:** one row per (ssh target, runtime id), `Scope::Runtime`. It never
+  joins a project forward of the same port, nor one joins it. The same runtime
+  to another end on the same machine replaces the row (owners carried); on
+  another machine it is refused until `close_runtime`.
+- **Open:** never dials (`alive` + replaced-master rules as `open_via`), no retry
+  on another end. A file at the path with no live row is unlinked first; the
+  file is unlinked after every cancel and when a dead master's row is dropped.
+  `SOCKET_FILES` serialises unlink-then-bind against cancel-then-unlink.
+- **Lifetime:** owners are the runtime's tabs and `runtime:<id>`; they record no
+  project connection. A connection leaving while another still rides the master
+  (`close_for_connection`, shared) does not touch the row; the master's teardown,
+  `close_runtime`, the last owner (`close_owner`, `close_for_tab`) and `close_all`
+  end it. The Ports-list row has `runtimeId`, an empty project and no
+  `localPort`; `is_forward_local_port` never counts it.
+
 ## Mechanics worth knowing
 
 - **It never dials.** `open_via` asks `ssh_exec::master_alive` (strict `-O

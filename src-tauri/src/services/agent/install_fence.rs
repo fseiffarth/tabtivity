@@ -297,16 +297,26 @@ pub(crate) fn launcher(
 /// The user's toolchain allowlist plus the hops of every one of `programs`
 /// (searched on `path`), `shown` excluded: the dirs the fence mounts itself.
 /// An installer passes the programs it calls ([`INSTALL_PROGRAMS`], and its
-/// own); a probe, the CLI it runs.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn toolchain_read_only(home: &Path, shown: &Path, path: &std::ffi::OsStr, programs: &[&str]) -> Vec<String> {
+/// own); a probe, the CLI it runs. `shown` and every install root under
+/// `state_dir` are data: a file in one leads the walk out of it only into a
+/// toolchain home (`agent_fence::INSTALL_ROOT_TOOLCHAINS`, gap 164).
+#[cfg(any(target_os = "linux", target_os = "macos", all(test, unix)))]
+pub(crate) fn toolchain_read_only(
+    home: &Path,
+    shown: &Path,
+    state_dir: &Path,
+    path: &std::ffi::OsStr,
+    programs: &[&str],
+) -> Vec<String> {
     use crate::services::agent_fence as fence;
     let mut out = fence::configured_read_only_paths();
     let mut visible = out.clone();
     visible.push(shown.to_string_lossy().into_owned());
+    let mut data_roots = fence::install_data_roots(state_dir);
+    data_roots.push(shown.to_path_buf());
     let search: Vec<PathBuf> = std::env::split_paths(path).collect();
     for name in programs {
-        for hop in fence::command_bind_paths(name, &search, home, &visible) {
+        for hop in fence::command_bind_paths(name, &search, home, &visible, &data_roots) {
             if !out.contains(&hop) {
                 out.push(hop);
             }
@@ -327,7 +337,7 @@ fn installer_read_only(run: &InstallRun, program: &str) -> Vec<String> {
     let host_path = std::env::join_paths(host_path).unwrap_or_default();
     let own = (!Path::new(program).starts_with(&run.root)).then_some(program);
     let programs: Vec<&str> = INSTALL_PROGRAMS.iter().copied().chain(own).collect();
-    toolchain_read_only(&run.home, &run.root, &host_path, &programs)
+    toolchain_read_only(&run.home, &run.root, &run.state_dir, &host_path, &programs)
 }
 
 #[cfg(target_os = "linux")]

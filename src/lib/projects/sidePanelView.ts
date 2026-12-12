@@ -11,6 +11,13 @@ export function sidePanelViewKey(activeId: string | null, scope: string): string
   return scope.startsWith("box:") ? scope : activeId ?? scope;
 }
 
+/** A stored view as the panel shows it: nothing stored is Files, and so is
+ *  `"assistant"`, which older settings hold from when Tabby was a side panel
+ *  view (it is the cockpit window's now, `lib/cockpit/views`). */
+export function storedSidePanelView(stored: string | undefined): FilesPanelView {
+  return !stored || stored === "assistant" ? "files" : (stored as FilesPanelView);
+}
+
 /** The settings patch that puts the panel on `view`: this scope's own entry, and
  *  the `side_panel_view` seed a scope with no entry of its own opens on. */
 export function sidePanelViewPatch(

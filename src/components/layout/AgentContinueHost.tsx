@@ -46,6 +46,9 @@ import { readableScreen } from "../../../mobile-web/src/terminal/readableScreen"
  * retries every `NOTICE_RETRY_MS` while the notice stays the last word. Reading
  * the screen spawns nothing, so it is checked every tick.
  *
+ * An Antigravity tab uses its screen only ({@link SCREEN_ONLY}), though its
+ * panel can be read.
+ *
  * A Claude tab arms off its own transcript instead (`agent_tab_limit`): only
  * when its last turn ended on Claude's usage-limit error, at the reset that
  * error names — the 5-hour, weekly or per-model limit, whichever it was — plus
@@ -126,6 +129,12 @@ export const RESEND_AFTER_MS = 10 * 60_000;
  *  screen is consulted in. A readable panel always wins over the screen. */
 const NO_PANEL = new Set(["unsupported", "unreadable", "error"]);
 
+/** CLIs whose panel is never armed off. `agy usage --json` lists a reset for
+ *  every bucket of every model group, spent or not, and which of them a tab
+ *  runs on is not in it: a continue at the soonest one would be typed into a
+ *  tab that hit no limit. The exhaustion notice on the tab's screen is. */
+const SCREEN_ONLY = new Set(["agy"]);
+
 interface Binding {
   projectId: string;
   scheduleTargetId: string;
@@ -156,6 +165,7 @@ async function readTabLimit(binding: Binding): Promise<TranscriptLimit | null | 
       projectId,
       sessionId: binding.tab.sessionId,
       remoteHost: hostTabId(binding.tab, project),
+      hostModel: binding.tab.hostModel ? true : null,
     });
     if (limit === null || limit === undefined) return null;
     return typeof limit === "object" && typeof (limit as TranscriptLimit).text === "string" ? limit as TranscriptLimit : undefined;
@@ -227,6 +237,10 @@ export function AgentContinueHost() {
     /** Read the panel and arm the next rollover, or record why we cannot. */
     const arm = async (binding: Binding, key: string, refresh: boolean): Promise<void> => {
       const patch = useAgentContinueStore.getState().patch;
+      if (SCREEN_ONLY.has(binding.tab.cmd)) {
+        patch(key, { phase: "unsupported", armedAt: undefined, error: undefined, checkAt: Date.now() + UNSUPPORTED_RETRY_MS });
+        return;
+      }
       patch(key, { phase: "reading" });
       const report = await readAgentUsage(binding.tab.cmd, refresh);
       if (disposed) return;

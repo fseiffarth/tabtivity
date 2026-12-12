@@ -11,6 +11,22 @@ import { looksLikeDecisionPromptStripped, stripAnsi } from "../../lib/agents/pro
 const looksLikeDecisionPrompt = (text: string): boolean => looksLikeDecisionPromptStripped(stripAnsi(text));
 
 describe("looksLikeDecisionPrompt", () => {
+  it("lights a multi-select question whose rows carry a checkbox (2.1.339 dropped its Chat row)", () => {
+    const frame = [
+      "  Ask  Colours ✔   Layout   Submit",
+      "  Which colours should the probe use?",
+      "  ❯ 1. [ ] Red",
+      "           warm",
+      "    2. [ ] Blue",
+      "           cool",
+      "    3. [ ] Type something else",
+      "       Next",
+      "  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel",
+    ].join("\n");
+    expect(looksLikeDecisionPrompt(frame)).toBe(true);
+    expect(looksLikeDecisionPrompt("1. [ ] a todo list\n2. [ ] with boxes")).toBe(false);
+  });
+
   it("detects OpenCode question and review footers without arrow markers or yes/no rows", () => {
     for (const action of ["submit", "confirm", "toggle"]) {
       expect(looksLikeDecisionPrompt(`1. Desktop Reader\n2. Phone model sheet\n↑↓ select  enter ${action}  esc dismiss`)).toBe(true);

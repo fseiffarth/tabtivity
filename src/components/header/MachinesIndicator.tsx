@@ -1,3 +1,4 @@
+import { MachineRuntimeConnection } from "./MachineRuntimeConnection";
 import { SkeletonRows } from "../common/SkeletonRows";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { targetLabel } from "../../lib/remote/machineLabel";
@@ -2314,6 +2315,13 @@ function MachinesSurface({ surface }: { surface: "menu" | "view" }) {
       ) : state === "unknown" && hpc && !awaitingSweep ? (
         t("machinesView.hpcChecksOff")
       ) : null;
+    // The machine connection a saved runtime's tunnels ride (nothing when none names it).
+    const activityWithRuntime = (
+      <>
+        {activity}
+        <MachineRuntimeConnection machineId={m.id} label={name} />
+      </>
+    );
     const button = (label: TranslationKey, run: () => void, extra?: { disabled?: boolean; title?: string }) => (
       <button type="button" className="settings-btn sm" disabled={extra?.disabled} title={extra?.title} onClick={run}>
         {t(label)}
@@ -2382,7 +2390,7 @@ function MachinesSurface({ surface }: { surface: "menu" | "view" }) {
       lamp: VIEW_LAMP[state],
       hpc,
       projects: row.projects,
-      activity,
+      activity: activityWithRuntime,
       primary,
       onShell: () => openMachineShell(m),
       onMonitor: () => openMonitor({ id: m.id, user: m.user, host: m.host, port: m.port, label: m.label }),
@@ -2904,6 +2912,8 @@ function MachinesSurface({ surface }: { surface: "menu" | "view" }) {
                 {rowError && !rowFormOpen && (
                   <div className="vpn-indicator-error machines-row-error">{rowError}</div>
                 )}
+                {/* The machine connection a saved runtime's tunnels ride. */}
+                {!rowFormOpen && <MachineRuntimeConnection machineId={m.id} label={name} />}
                 {expandedIds.has(m.id) && (
                   <>
                     <div className="vpn-indicator-holders">{targetLabel(m)}</div>

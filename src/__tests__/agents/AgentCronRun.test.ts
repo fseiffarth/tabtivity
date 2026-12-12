@@ -29,6 +29,15 @@ describe("agent cron — the send", () => {
     await expect(runAgentCronWarmup("claude")).resolves.toBe("failed");
   });
 
+  it("tells a signed-out CLI from one that cannot be warmed up at all", async () => {
+    invoke.mockRejectedValueOnce("signed_out: Codex is not signed in; sign in from Manage CLIs");
+    await expect(runAgentCronWarmup("codex")).resolves.toBe("signed_out");
+    expect(classifyWarmupError(new Error("signed_out: Codex is not signed in"))).toBe("signed_out");
+    // Only the fixed code counts, not the words.
+    expect(classifyWarmupError("Codex is not signed in")).toBe("failed");
+    expect(classifyWarmupError("cannot start /x/codex: not signed_out")).toBe("failed");
+  });
+
   it("classifies unknown agents as unsupported", () => {
     expect(classifyWarmupError("unknown agent: foo")).toBe("unsupported");
     expect(classifyWarmupError(undefined)).toBe("failed");
