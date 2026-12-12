@@ -1,6 +1,7 @@
 import { resolveResetAt, type UsageReport } from "../../../shared/usageReport";
 import { usageWindowKind, SESSION_WINDOW_MS } from "./agentUsageResets";
 import type { AgentCronOutcome } from "./agentCronRun";
+import { loginIdForCmd } from "./signInLaunch";
 
 /**
  * Reset mode of the scheduled warm-up (Manage CLIs → Scheduled warm-up, "As
@@ -135,4 +136,72 @@ export function usageNotCapable(code: string | undefined): boolean {
  *  check would read the panel for nothing. */
 export function warmupEndsChaining(outcome: AgentCronOutcome): boolean {
   return outcome === "unsupported";
+}
+
+/** The agents reset mode reads at `now`: not known unable to name a reset, not
+ *  signed out (a signed-out CLI is looked at again once a login is stored,
+ *  never every 30 minutes: its warm-up would end at once each time), and due.
+ *  An agent not read yet is due. */
+export function resetDueCmds(input: {
+  cmds: readonly string[];
+  capable: (cmd: string) => boolean;
+  signedOut: ReadonlySet<string>;
+  nextCheckAt: (cmd: string) => number | undefined;
+  now: number;
+}): string[] {
+  return input.cmds.filter(
+    (cmd) => input.capable(cmd) && !input.signedOut.has(cmd) && (input.nextCheckAt(cmd) ?? 0) <= input.now,
+  );
+}
+
+/** What a send's outcome changes about the agent being signed out: `true` when
+ *  the CLI said so, `false` when it started, `null` when the outcome says
+ *  nothing about it (a refusal, a spawn failure). */
+export function warmupSignedOutVerdict(outcome: AgentCronOutcome): boolean | null {
+  if (outcome === "signed_out") return true;
+  if (outcome === "started") return false;
+  return null;
+}
+
+/** The part of an `agent_logins` row that says whether a login is stored. */
+export interface StoredLoginRow {
+  id: string;
+  shared?: boolean;
+  signed_in: boolean;
+  api_key?: boolean;
+  uses_admin_key?: boolean;
+  admin_key_offered?: boolean;
+}
+
+/** Whether `agent` (registry id or binary) has a login or a key to run on, as
+ *  Manage CLIs reads a login: a CLI whose login Tabtivity does not track says
+ *  nothing, so it never counts as signed in. */
+export function agentHasStoredLogin(logins: readonly StoredLoginRow[], agent: string): boolean {
+  const row = logins.find((l) => l.id === loginIdForCmd(agent));
+  if (!row?.shared) return false;
+  const onKey = Boolean(row.api_key);
+  const onAdminKey = Boolean(row.uses_admin_key && row.admin_key_offered);
+  return row.signed_in || onKey || onAdminKey;
+}
+
+/** Which signed-out agents a look at the stored logins clears: those that had
+ *  no login when first looked at and have one now. One that already had a login
+ *  when it was marked (the CLI refused a login Tabtivity thinks it holds) is not
+ *  cleared by it, or a stale login would be tried again at every look; a
+ *  successful start clears it. `baseline` is the per-agent first look, kept by
+ *  the caller across looks and pruned here. */
+export function signedOutToClear(
+  signedOut: readonly string[],
+  logins: readonly StoredLoginRow[],
+  baseline: Map<string, boolean>,
+): string[] {
+  const clear: string[] = [];
+  for (const cmd of signedOut) {
+    const has = agentHasStoredLogin(logins, cmd);
+    const first = baseline.get(cmd);
+    if (first === undefined) baseline.set(cmd, has);
+    else if (has && !first) clear.push(cmd);
+  }
+  for (const cmd of [...baseline.keys()]) if (!signedOut.includes(cmd) || clear.includes(cmd)) baseline.delete(cmd);
+  return clear;
 }

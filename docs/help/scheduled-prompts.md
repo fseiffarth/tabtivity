@@ -94,7 +94,10 @@ limit notice has nothing to arm from. The row says why a continue is waiting
 a short message to chosen agent CLIs in the background at set times — for
 example so a subscription's usage window starts before your work day. Only
 CLIs with a non-interactive mode can be warmed up, and only while a Tabtivity
-window is open.
+window is open. When Codex has no login, its warm-up ends at once and the
+agent's row says **Not signed in** with a **Sign in** button that opens its
+sign-in tab. A fixed time still tries at its next slot; "as soon as the window
+resets" looks again once a login is stored (or a later warm-up starts).
 
 ## Letting an agent schedule its own prompts
 

@@ -18,13 +18,28 @@ export interface AgentCronResetInfo {
 
 interface AgentCronResetState {
   agents: Record<string, AgentCronResetInfo>;
+  /** Agents whose last warm-up ended at once on "not signed in" (`signed_out`,
+   *  F6 of `docs/cli_new_features_plan.md`). Kept apart from `agents`: both
+   *  schedule modes set it, and leaving reset mode does not make the CLI
+   *  signed in. Cleared by a later successful start or a stored login. */
+  signedOut: Record<string, true>;
   patch: (cmd: string, info: AgentCronResetInfo) => void;
+  setSignedOut: (cmd: string, signedOut: boolean) => void;
   clear: () => void;
 }
 
 export const useAgentCronResetStore = create<AgentCronResetState>((set) => ({
   agents: {},
+  signedOut: {},
   patch: (cmd, info) => set((s) => ({ agents: { ...s.agents, [cmd]: { ...s.agents[cmd], ...info } } })),
+  setSignedOut: (cmd, signedOut) =>
+    set((s) => {
+      if ((s.signedOut[cmd] === true) === signedOut) return s;
+      const next = { ...s.signedOut };
+      if (signedOut) next[cmd] = true;
+      else delete next[cmd];
+      return { signedOut: next };
+    }),
   clear: () => set({ agents: {} }),
 }));
 

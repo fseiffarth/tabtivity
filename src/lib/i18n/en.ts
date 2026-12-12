@@ -3743,6 +3743,9 @@ export const enSource = {
   "agentCron.checksAt": "After each reset · no window open, checks again at {time}",
   "agentCron.notReadYet": "After each reset · reads its usage at the next check",
   "agentCron.noResetReadout": "Can't report its reset, so it uses the times",
+  "agentCron.signedOut": "Not signed in",
+  "agentCron.signIn": "Sign in",
+  "agentCron.signedOutTitle": "The last warm-up ended at once: {label} has no login. A fixed time still tries; the reset mode looks again once you are signed in.",
 
   // Per-tab scheduled prompts (separate from the global warm-up above).
   "agentSchedule.title": "Scheduled prompts · {tab}",

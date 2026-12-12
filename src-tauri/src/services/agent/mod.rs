@@ -125,3 +125,5 @@ pub mod assistant_model_probe;
 pub mod model_rows;
 // Each CLI's model list as it prints it outside a session, refreshed as tabs open.
 pub mod model_catalog;
+// What the scheduled warm-up reads of a CLI that ends at once: its signed-out line.
+pub mod warmup_watch;

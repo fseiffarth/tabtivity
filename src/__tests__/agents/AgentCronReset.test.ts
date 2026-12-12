@@ -13,9 +13,13 @@ import {
   RESET_SETTLE_MS,
   VERIFY_AFTER_SEND_MS,
   openSessionReset,
+  agentHasStoredLogin,
   resetChainStep,
+  resetDueCmds,
+  signedOutToClear,
   usageNotCapable,
   warmupEndsChaining,
+  warmupSignedOutVerdict,
 } from "../../lib/agents/agentCronReset";
 import { SESSION_WINDOW_MS } from "../../lib/agents/agentUsageResets";
 import { parseUsageReport } from "../../../shared/usageReport";
@@ -161,5 +165,66 @@ describe("warmupEndsChaining", () => {
     expect(warmupEndsChaining("started")).toBe(false);
     expect(warmupEndsChaining("failed")).toBe(false);
     expect(warmupEndsChaining("not_installed")).toBe(false);
+  });
+});
+
+describe("agent cron — a signed-out agent", () => {
+  it("is not the same as an unsupported one: chaining continues, only the sends wait", () => {
+    expect(warmupEndsChaining("signed_out")).toBe(false);
+    expect(warmupEndsChaining("unsupported")).toBe(true);
+    expect(warmupSignedOutVerdict("signed_out")).toBe(true);
+    expect(warmupSignedOutVerdict("started")).toBe(false);
+    for (const outcome of ["unsupported", "not_installed", "failed"] as const) {
+      expect(warmupSignedOutVerdict(outcome)).toBeNull();
+    }
+  });
+
+  const base = {
+    cmds: ["claude", "codex"],
+    capable: () => true,
+    nextCheckAt: () => undefined,
+    now: 1_000,
+  };
+
+  it("is left out of reset mode's reads until it is cleared", () => {
+    expect(resetDueCmds({ ...base, signedOut: new Set() })).toEqual(["claude", "codex"]);
+    expect(resetDueCmds({ ...base, signedOut: new Set(["codex"]) })).toEqual(["claude"]);
+    // The usual gates still apply to the others.
+    expect(resetDueCmds({ ...base, signedOut: new Set(), capable: (c) => c !== "claude" })).toEqual(["codex"]);
+    expect(resetDueCmds({ ...base, signedOut: new Set(), nextCheckAt: (c) => (c === "claude" ? 5_000 : 900) })).toEqual(["codex"]);
+  });
+
+  const login = (over: Record<string, unknown> = {}) => ({ id: "codex", shared: true, signed_in: false, ...over });
+
+  it("reads a stored login as Manage CLIs does", () => {
+    expect(agentHasStoredLogin([], "codex")).toBe(false);
+    expect(agentHasStoredLogin([login()], "codex")).toBe(false);
+    expect(agentHasStoredLogin([login({ signed_in: true })], "codex")).toBe(true);
+    expect(agentHasStoredLogin([login({ api_key: true })], "codex")).toBe(true);
+    expect(agentHasStoredLogin([login({ uses_admin_key: true, admin_key_offered: true })], "codex")).toBe(true);
+    expect(agentHasStoredLogin([login({ uses_admin_key: true })], "codex")).toBe(false);
+    // A CLI whose login Tabtivity does not track says nothing.
+    expect(agentHasStoredLogin([login({ shared: false, signed_in: true })], "codex")).toBe(false);
+    // The binary name finds the registry id's row.
+    expect(agentHasStoredLogin([{ id: "antigravity", shared: true, signed_in: true }], "agy")).toBe(true);
+  });
+
+  it("is cleared by a login that appears, not by one it was already marked with", () => {
+    const baseline = new Map<string, boolean>();
+    // First look: no login. Nothing cleared.
+    expect(signedOutToClear(["codex"], [login()], baseline)).toEqual([]);
+    expect(signedOutToClear(["codex"], [login()], baseline)).toEqual([]);
+    // The user signs in.
+    expect(signedOutToClear(["codex"], [login({ signed_in: true })], baseline)).toEqual(["codex"]);
+    expect(baseline.size).toBe(0);
+
+    // Marked while a login was stored (the CLI refused it): looking again does
+    // not retry every minute.
+    const stale = new Map<string, boolean>();
+    expect(signedOutToClear(["codex"], [login({ signed_in: true })], stale)).toEqual([]);
+    expect(signedOutToClear(["codex"], [login({ signed_in: true })], stale)).toEqual([]);
+    // An agent that is no longer marked is forgotten.
+    expect(signedOutToClear([], [], stale)).toEqual([]);
+    expect(stale.size).toBe(0);
   });
 });

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { useSettingsStore } from "../../stores/settings";
 import {
   agentCronResetMode,
@@ -9,7 +10,16 @@ import {
   scheduledAgentCmds,
 } from "../../lib/agents/agentCron";
 import { runAgentCronWarmup } from "../../lib/agents/agentCronRun";
-import { resetChainStep, usageNotCapable, warmupEndsChaining, type ResetChainMemory } from "../../lib/agents/agentCronReset";
+import {
+  resetChainStep,
+  resetDueCmds,
+  signedOutToClear,
+  usageNotCapable,
+  warmupEndsChaining,
+  warmupSignedOutVerdict,
+  type ResetChainMemory,
+  type StoredLoginRow,
+} from "../../lib/agents/agentCronReset";
 import { readAgentUsage } from "../../lib/agents/agentUsage";
 import { parseUsageReport } from "../../../shared/usageReport";
 import { resetChainedCmds, useAgentCronResetStore } from "../../stores/agentCronReset";
@@ -22,6 +32,15 @@ import { storageKey } from "../../lib/brand";
  *  tick itself is a clock read and a set lookup for the common case of nothing
  *  scheduled at all. */
 const TICK_MS = 60_000;
+
+/** Send one warm-up and remember whether the CLI said it is not signed in (the
+ *  agent's row in Manage CLIs shows it). */
+async function sendWarmup(cmd: string) {
+  const outcome = await runAgentCronWarmup(cmd);
+  const signedOut = warmupSignedOutVerdict(outcome);
+  if (signedOut !== null) useAgentCronResetStore.getState().setSignedOut(cmd, signedOut);
+  return outcome;
+}
 
 /** Where the fired slots live. Deliberately **not** settings: a fire is a
  *  per-machine, per-day fact, and `updateSettings` writes the whole settings
@@ -180,7 +199,8 @@ export function AgentCronHost() {
       void (async () => {
         try {
           for (const run of due) {
-            await runAgentCronWarmup(run.cmd);
+            // A fixed time always tries, signed out or not.
+            await sendWarmup(run.cmd);
           }
         } finally {
           inFlight.current = false;
@@ -208,9 +228,13 @@ export function AgentCronHost() {
       const live = useSettingsStore.getState().settings?.agent_cron;
       if (!live?.enabled || !agentCronResetMode(live)) return;
       const known = useAgentCronResetStore.getState().agents;
-      const due = participatingAgentCmds(live).filter(
-        (cmd) => known[cmd]?.capable !== false && (nextCheck.get(cmd) ?? 0) <= Date.now(),
-      );
+      const due = resetDueCmds({
+        cmds: participatingAgentCmds(live),
+        capable: (cmd) => known[cmd]?.capable !== false,
+        signedOut: new Set(Object.keys(useAgentCronResetStore.getState().signedOut)),
+        nextCheckAt: (cmd) => nextCheck.get(cmd),
+        now: Date.now(),
+      });
       if (due.length === 0) return;
       inFlight.current = true;
       try {
@@ -236,7 +260,7 @@ export function AgentCronHost() {
           useAgentCronResetStore
             .getState()
             .patch(cmd, { capable: true, nextCheckAt: step.nextCheckAt, resetAt: step.resetAt });
-          if (step.send && warmupEndsChaining(await runAgentCronWarmup(cmd))) {
+          if (step.send && warmupEndsChaining(await sendWarmup(cmd))) {
             // A CLI that can say how much quota is left but has no one-shot
             // mode to open a window with (Antigravity) cannot be chained.
             nextCheck.set(cmd, Number.POSITIVE_INFINITY);
@@ -255,6 +279,32 @@ export function AgentCronHost() {
       clearInterval(id);
     };
   }, [resetKey]);
+
+  // A signed-out agent is cleared once a login is stored, whichever mode sent
+  // to it: the CLI cannot say "now signed in" itself, and a send into a missing
+  // login ends at once. Local reads, and only while an agent is marked.
+  const signedOutKey = useAgentCronResetStore((s) => Object.keys(s.signedOut).sort().join("|"));
+  const loginBaseline = useRef(new Map<string, boolean>());
+  useEffect(() => {
+    if (!signedOutKey) {
+      loginBaseline.current.clear();
+      return;
+    }
+    let disposed = false;
+    const look = async () => {
+      const logins = await invoke<StoredLoginRow[]>("agent_logins").catch(() => null);
+      if (disposed || !logins) return;
+      const store = useAgentCronResetStore.getState();
+      const marked = Object.keys(store.signedOut);
+      for (const cmd of signedOutToClear(marked, logins, loginBaseline.current)) store.setSignedOut(cmd, false);
+    };
+    void look();
+    const id = setInterval(() => void look(), TICK_MS);
+    return () => {
+      disposed = true;
+      clearInterval(id);
+    };
+  }, [signedOutKey]);
 
   return null;
 }

@@ -1106,6 +1106,14 @@ fn warmup_argv(spec: &AgentSpec, message: &str) -> Option<Vec<String>> {
     Some(argv)
 }
 
+/// The refusal `agent_warmup` answers when a watched CLI (`warmup_watch`) ended
+/// at once on its "not signed in" line. A fixed wording, never the CLI's own
+/// text: the frontend recognises the `signed_out` prefix
+/// (`lib/agents/agentCronRun.ts`).
+fn warmup_signed_out_refusal(label: &str) -> String {
+    format!("signed_out: {label} is not signed in; sign in from Manage CLIs")
+}
+
 /// What `agent_warmup` started, for the scheduler's log line.
 #[derive(serde::Serialize)]
 pub struct AgentWarmupLaunch {
@@ -1123,6 +1131,12 @@ pub struct AgentWarmupLaunch {
 /// process is reaped by a thread of its own: `std::process::Child` left
 /// unwaited is a zombie on Unix, and the same thread enforces
 /// `WARMUP_TIMEOUT`.
+///
+/// A CLI in `warmup_watch`'s table (Codex) has its stderr piped and drained for
+/// the whole run, and the reply waits up to `warmup_watch::EARLY_WAIT` for an
+/// early exit: a failed exit that printed the CLI's signed-out line answers
+/// `Err(signed_out…)`; anything else, a run still going included, is "started"
+/// as for every other CLI. Nothing the CLI printed is returned or logged.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn agent_warmup(agent: String, message: String) -> Result<AgentWarmupLaunch, String> {
     crate::services::ai_switch::check()?;
@@ -1143,9 +1157,10 @@ pub async fn agent_warmup(agent: String, message: String) -> Result<AgentWarmupL
     // Tabtivity's probe home with the stored login, not the user's own `$HOME`,
     // and the probe fence around it.
     let mut cmd = into_probe_fence(cmd, spec, &cwd).await?;
-    cmd.stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
+    let watched = crate::services::warmup_watch::watches_stderr(spec.id);
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(
+        if watched { std::process::Stdio::piped() } else { std::process::Stdio::null() },
+    );
     #[cfg(unix)]
     {
         // Its own process group: a signal aimed at Tabtivity's terminal group (a
@@ -1159,23 +1174,35 @@ pub async fn agent_warmup(agent: String, message: String) -> Result<AgentWarmupL
         .map_err(|e| format!("cannot start {}: {e}", path.display()))?;
     let pid = child.id();
     let label = spec.label;
+    let spec_id = spec.id;
+    // Drained from the start, so a CLI that writes a lot never blocks on a full pipe.
+    let watch = if watched {
+        child.stderr.take().map(crate::services::warmup_watch::StderrWatch::start)
+    } else {
+        None
+    };
+    let (early_tx, early_rx) = std::sync::mpsc::channel::<bool>();
     std::thread::spawn(move || {
-        let started = std::time::Instant::now();
-        loop {
-            match child.try_wait() {
-                Ok(Some(_)) | Err(_) => break,
-                Ok(None) if started.elapsed() > WARMUP_TIMEOUT => {
-                    eprintln!("agent warm-up: {label} (pid {pid}) still running after {WARMUP_TIMEOUT:?}, killing");
-                    // The whole subtree: a CLI's own children would outlive the leader.
-                    crate::terminal::reap_child_subtree(pid, crate::terminal::ReapMode::Immediate);
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break;
-                }
-                Ok(None) => std::thread::sleep(std::time::Duration::from_secs(1)),
-            }
-        }
+        crate::services::warmup_watch::supervise(
+            child,
+            label,
+            spec_id,
+            watch,
+            early_tx,
+            crate::services::warmup_watch::EARLY_WAIT,
+            WARMUP_TIMEOUT,
+        );
     });
+    if watched {
+        // The thread answers within the early window plus one poll; a closed
+        // channel (the thread died) is "started".
+        let ended_signed_out = tokio::task::spawn_blocking(move || early_rx.recv().unwrap_or(false))
+            .await
+            .unwrap_or(false);
+        if ended_signed_out {
+            return Err(warmup_signed_out_refusal(label));
+        }
+    }
 
     Ok(AgentWarmupLaunch {
         pid,

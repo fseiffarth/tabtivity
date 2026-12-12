@@ -1160,6 +1160,17 @@ tab and resume/fork remain tagged for live verification.
   (off by default), `/plugins` (Cloud), a restore of a saved chat in a
   "compatible terminal" (0.176.0; the raw pty start prints `OSC 7501
   state=blocked|clear|idle` as 0.175.0, no new sequence), Vim counts.
+  **Signed-out warm-up** (2026-12-12, scratch `HOME`, no login, no model turn;
+  `codex exec --skip-git-repo-check Test </dev/null`): 0.177.1 prints
+  ``Error: Not logged in. Run `codex login` or set CODEX_API_KEY.`` on stderr and
+  exits 1 after about 0.3 s (1.4 s with the scratch-home noise first); 0.175.0
+  retried the Responses socket for 15 s and ended exit 1 on a 401 with no such
+  line. Read by `services::warmup_watch` (a failed exit within 3 s whose stderr
+  holds an `Error…not logged in` line): the scheduled warm-up answers
+  `signed_out` and the agent's row says Not signed in; 0.175.0's late 401 is
+  not matched and stays "started". Unverified: a signed-in Codex that exits
+  within 3 s for another reason (never matched), and the same line through the
+  probe fence's bubblewrap (the fence passes stderr through, not run live).
 - **0.175.0 (2026-12-09), outside Tabtivity, beside 0.174.0** — the same
   release asset; release notes read (no 0.174.x between). `--help` of the top
   level, `exec`, `resume`, `fork`, `mcp`, `login`, `queue`, `app-server` and

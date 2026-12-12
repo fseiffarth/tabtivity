@@ -449,6 +449,7 @@ export const UNTESTED = {
   // --- layout — Settings, root console, menus, theming --------------
   "agentCron.title": { area: "layout", what: "SettingsSubPanels · Scheduled warm-up" },
   "agentCron.resetMode": { area: "layout", what: "Manage CLIs · Scheduled warm-up · When: As soon as the window resets — Claude/Codex read their usage (free) and get the warm-up once their 5 h window has ended (also at launch when idle); optional quiet hours; other agents keep the times; the agent row shows the reset or the next check" },
+  "agentCron.signedOut": { area: "layout", what: "Manage CLIs · Scheduled warm-up · an agent whose warm-up ended at once on its \"not logged in\" line (Codex 0.176+) says Not signed in with a Sign in button that opens its sign-in tab; a stored login or a later successful start clears it; reset mode leaves it alone until it is signed in, a fixed time still tries" },
   "agentSchedule.menu": { area: "layout", what: "DetachedCenterPanel · Schedule prompt…" },
   "detachedClose.title": { area: "layout", what: "DetachedCloseChoice · Close this window?" },
   "lessons.intro": { area: "layout", what: "LessonsMenu · Short guided walkthroughs for common tasks. Pick one — it points things out step by step,…" },
