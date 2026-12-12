@@ -84,7 +84,7 @@ agent tabs). Claude: once a turn ends on a usage limit, it sends one two
 minutes after that limit lifts, unless Claude's own auto-resume or you got
 there first. Other CLIs: it reads the agent's usage panel, or a usage-limit
 notice on the tab's screen, and sends a minute after the next window resets,
-then arms the next one. An agent that publishes neither a usage panel nor a
+then arms the next one; Antigravity goes by the notice only. An agent that publishes neither a usage panel nor a
 limit notice has nothing to arm from. The row says why a continue is waiting
 (its terminal is not open, it still reads as working, it waits on a question).
 
