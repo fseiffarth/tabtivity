@@ -1361,6 +1361,24 @@ pub async fn agent_tab_goal(
     .flatten()
 }
 
+/// The title Antigravity gave the conversation of the tab launched as `agent`
+/// with launch id `session_id` (`services::agent_session::agent_session_title`):
+/// what names the tab while it holds its automatic name. `None` for any other
+/// CLI, or while there is no title.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn agent_tab_title(
+    agent: String,
+    project_id: Option<String>,
+    session_id: String,
+) -> Option<String> {
+    app_core::rt::spawn_blocking(move || {
+        crate::services::agent_session::agent_session_title(&agent, project_id.as_deref(), &session_id)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 /// The usage limit the tab launched as `agent` with launch id `session_id`
 /// stands on: its last turn ended on the CLI's limit error and nothing went in
 /// since (`services::agent_session::agent_session_limit`). Claude only; `None`

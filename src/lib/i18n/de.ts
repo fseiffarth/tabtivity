@@ -3504,7 +3504,7 @@ export const dict: Dict = {
   "agents.lead": "Agent-CLIs, die {app} als Tabs öffnen kann. Installierte, eingeschaltete erscheinen im +-Menü, in der Reihenfolge der Pfeile.",
   "agents.settingsHeading": "Einstellungen",
   "agents.autoTabName": "Agent-Tabs nach ihrem ersten Prompt benennen",
-  "agents.autoTabNameHelp": "Der Tab bekommt diesen Namen, auf dem Desktop und auf dem Handy. Ein umbenannter Tab behält seinen Namen.",
+  "agents.autoTabNameHelp": "Der Tab bekommt diesen Namen, auf dem Desktop und auf dem Handy. Ein umbenannter Tab behält seinen Namen. Antigravity-Tabs übernehmen stattdessen den Titel, den Antigravity für die Unterhaltung erzeugt.",
   "agents.dailyReleaseCheck": "Täglich nach neuen Versionen suchen",
   "agents.dailyReleaseCheckHelp": "Fragt einmal am Tag den Release-Feed jeder installierten CLI, von Ollama und von {app}, ob es eine neuere Version gibt. Installiert wird nichts. Aus: nur „Nach Update suchen“ fragt an. Ein neueres {app} zeigt eine Karte in der Fensterecke.",
   "agents.groupAccounts": "Konten & Schlüssel",

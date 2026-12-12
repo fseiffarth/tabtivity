@@ -3503,7 +3503,7 @@ export const dict: Dict = {
   "agents.lead": "CLI d'agents que {app} peut ouvrir comme onglets. Les CLI installés et activés apparaissent dans le menu +, dans l'ordre fixé par les flèches.",
   "agents.settingsHeading": "Réglages",
   "agents.autoTabName": "Nommer les onglets d'agent d'après leur premier prompt",
-  "agents.autoTabNameHelp": "L'onglet prend ce nom, sur le bureau comme sur le téléphone. Un onglet renommé garde son nom.",
+  "agents.autoTabNameHelp": "L'onglet prend ce nom, sur le bureau comme sur le téléphone. Un onglet renommé garde son nom. Les onglets Antigravity prennent à la place le titre qu'Antigravity génère pour la conversation.",
   "agents.dailyReleaseCheck": "Chercher les nouvelles versions chaque jour",
   "agents.dailyReleaseCheckHelp": "Une fois par jour, demande au flux de versions de chaque CLI installé à celui d'Ollama et à celui de {app} si une version plus récente existe. Rien n'est installé. Désactivé : seul Rechercher une mise à jour interroge. Un {app} plus récent affiche une carte dans le coin de la fenêtre.",
   "agents.groupAccounts": "Comptes et clés",

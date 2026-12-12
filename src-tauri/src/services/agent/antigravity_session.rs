@@ -26,6 +26,11 @@
 //!   launch began. `google_chat::resolve` and the Reader read the note, the
 //!   record and the proof (the resolve table in `docs/context/agent_sessions.md`).
 //!
+//! - **The status line.** From 1.5.29 a second script, `antigravity_line`, is
+//!   registered as the home's `statusLine` command: it adds the context left,
+//!   the title and an approval wait this hook has no event for (it shares the
+//!   turn record, and never overwrites a `done` or `idle` this hook wrote).
+//!
 //! Registration merges into the home's file under its own name and leaves
 //! every other hook alone; a file that is not plain JSON is left untouched
 //! (Antigravity runs none of a file's hooks when it cannot parse it). It is
@@ -131,6 +136,13 @@ fn posix_script_in(live_dir: &str) -> String {
     fill(POSIX_TEMPLATE, live_dir, crate::quote::posix)
 }
 
+/// The POSIX script for `live_dir`, for the status line's own tests (they run
+/// the hook and the line on one tab).
+#[cfg(all(test, unix))]
+pub(crate) fn hook_script_for_tests(live_dir: &str) -> String {
+    posix_script_in(live_dir)
+}
+
 /// The PowerShell twin, for a Windows host.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn powershell_script_in(live_dir: &str) -> String {
@@ -140,6 +152,7 @@ fn powershell_script_in(live_dir: &str) -> String {
 /// Write the hook script beside the session hook. Idempotent; part of
 /// `agent_session::install_session_start_hook`.
 pub fn write_script() -> std::io::Result<()> {
+    crate::services::antigravity_line::write_script()?;
     let path = script_path();
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -168,6 +181,8 @@ pub fn write_script() -> std::io::Result<()> {
 /// it (read from the version store, never waiting on a probe); take it out
 /// otherwise. Part of `agent_session::register_hooks_in_home`.
 pub fn register_in_home(home: &Path) -> bool {
+    // The status-line command (`antigravity_line`), on a release that sends its payload.
+    crate::services::antigravity_line::register_in_home(home);
     register_in_home_gated(home, installed_runs_hooks(false))
 }
 
@@ -175,6 +190,7 @@ pub fn register_in_home(home: &Path) -> bool {
 /// stale version entry in the background. True when the hook is registered
 /// afterwards.
 pub fn register_for_spawn(home: &Path) -> bool {
+    crate::services::antigravity_line::register_for_spawn(home);
     register_in_home_gated(home, installed_runs_hooks(true))
 }
 

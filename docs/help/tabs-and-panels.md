@@ -53,7 +53,9 @@ Settings → Agents → Manage CLIs (see `agent-clis`).
   tab the same way. After `/clear` the next prompt names it again, and an agent
   may shorten the name once itself (see `agent-clis`, "Rename your agent tab").
   A tab you renamed yourself keeps your name. Turn it off with **Name agent
-  tabs after their first prompt** in Settings → Agents → Manage CLIs.
+  tabs after their first prompt** in Settings → Agents → Manage CLIs. An
+  Antigravity tab (1.5.29 or newer) takes the title Antigravity generates for
+  its conversation as soon as it has one, instead of the prompt's name.
 - A thin bar along the lower edge of an agent tab shows how recently you used
   it: full while it was used within the hour, shorter the longer it sits. The
   hover card says the same in words (**last used**).

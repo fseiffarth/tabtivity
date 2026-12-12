@@ -1697,7 +1697,7 @@ export const enSource = {
   "errors.connectionLost": "The connection dropped midway. Try again; if it keeps happening, check the network.",
   "errors.certificate": "The server's security certificate isn't trusted. Check the address; a self-hosted server needs its certificate trusted first.",
   "agents.autoTabName": "Name agent tabs after their first prompt",
-  "agents.autoTabNameHelp": "The tab takes that name, on the desktop and on the phone. A tab you renamed keeps its name.",
+  "agents.autoTabNameHelp": "The tab takes that name, on the desktop and on the phone. A tab you renamed keeps its name. Antigravity tabs take the title Antigravity generates for the conversation instead.",
   "agents.dailyReleaseCheck": "Check for new releases daily",
   "agents.dailyReleaseCheckHelp": "Once a day, asks each installed CLI's release feed, Ollama's and {app}'s whether a newer version is out. Nothing is installed. Off: only Check for update asks. A newer {app} shows a card in the window's corner.",
   "terminal.limitHandoff.title": "CLI usage limit reached",

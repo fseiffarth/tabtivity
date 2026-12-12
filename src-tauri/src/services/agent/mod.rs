@@ -110,6 +110,9 @@ pub mod opencode_store;
 pub mod antigravity_session;
 // Whether Antigravity's stored login still works: `agy login --status`.
 pub mod antigravity_login;
+// Antigravity's status-line command: context left, effort, title and an
+// approval wait, from its footer's JSON.
+pub mod antigravity_line;
 // The plans an Antigravity chat wrote, read back for the phone and the Chat.
 pub mod agent_artifacts;
 pub mod google_chat;

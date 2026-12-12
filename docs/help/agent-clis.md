@@ -554,6 +554,16 @@ Antigravity, Meta Muse Code and Cursor tabs reopen their own conversation once
 they have taken a prompt; before that they start fresh. Gemini, Qwen, Grok
 and Droid continue the project's most recent conversation. Others start fresh.
 
+## What Antigravity's status line adds
+
+On Antigravity 1.5.29 or newer, Tabtivity registers a silent status-line command
+in the tab's own agent home (never in your `~/.gemini`). It draws nothing, so
+the footer stays as Antigravity shows it, and a status line you set yourself is
+left alone. From it the facts rows show the context left, the tab takes the
+conversation's generated title as its name (see `tabs-and-panels`), and a tool
+waiting on your approval turns the tab's state to a question until you answer;
+an approval you refuse or cancel with Esc ends the turn as finished.
+
 ## Continue in a new session
 
 A long conversation gets expensive: every prompt sends the whole context

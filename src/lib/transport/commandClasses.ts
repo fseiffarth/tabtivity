@@ -104,6 +104,7 @@ export const COMMAND_CLASS_ROWS: readonly (readonly [string, CommandClass])[] = 
   ["agent_tab_last_prompt", "core"],
   ["agent_tab_limit", "core"],
   ["agent_tab_model", "core"],
+  ["agent_tab_title", "core"],
   ["agent_tab_recent_prompts", "core"],
   ["agent_tab_transcript", "core"],
   ["agent_next_prompt", "client"],

@@ -683,6 +683,20 @@ pub fn antigravity_usage_json(seen: Option<&Seen>) -> bool {
         .is_some_and(|v| version_cmp(v, ANTIGRAVITY_USAGE_JSON_SINCE) != std::cmp::Ordering::Less)
 }
 
+/// First Antigravity release whose `statusLine` command gets the payload the
+/// status-line record reads: `conversation_title` (1.5.29's changelog), beside
+/// `agent_state`, `tool_confirmation_pending` and the context window
+/// (`scripts/verify-cli/antigravity/statusline.py`). Older releases take the
+/// setting too but send no title; they get no registration.
+pub const ANTIGRAVITY_STATUS_LINE_SINCE: &str = "1.5.29";
+
+/// Whether the Antigravity a probe last read sends that payload: only a known
+/// version says yes, as for [`claude_takes_name_flag`].
+pub fn antigravity_status_line_json(seen: Option<&Seen>) -> bool {
+    seen.and_then(|seen| seen.version.as_deref())
+        .is_some_and(|v| version_cmp(v, ANTIGRAVITY_STATUS_LINE_SINCE) != std::cmp::Ordering::Less)
+}
+
 /// First Mistral Vibe release with `--session-id <UUID>`: the new session starts
 /// under that id, and a launch is refused (`[conflict] Session already exists`)
 /// once a saved session holds it. 3.2.0 and 3.2.1 have no such flag. Probed on
@@ -745,6 +759,16 @@ mod tests {
         assert!(!codex_takes_no_daemon(Some(&seen(Some("0.155.1")))));
         assert!(!codex_takes_no_daemon(Some(&seen(None))));
         assert!(!codex_takes_no_daemon(None));
+    }
+
+    #[test]
+    fn antigravity_status_line_json_from_1_5_29_on() {
+        let seen = |v: Option<&str>| Seen { version: v.map(str::to_string), ..Seen::default() };
+        assert!(antigravity_status_line_json(Some(&seen(Some("1.5.29")))));
+        assert!(antigravity_status_line_json(Some(&seen(Some("1.6.0")))));
+        assert!(!antigravity_status_line_json(Some(&seen(Some("1.5.28")))));
+        assert!(!antigravity_status_line_json(Some(&seen(None))));
+        assert!(!antigravity_status_line_json(None));
     }
 
     #[test]

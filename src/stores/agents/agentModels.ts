@@ -90,6 +90,11 @@ interface AgentModelsStore {
    *  same answer whatever the CLI's footer looks like, so it outranks the goal
    *  in `modeByTab` (`tabModeMarks`). Absent for a CLI that keeps no record. */
   goalByTab: Record<string, boolean>;
+  /** Composed PTY id → the title Antigravity generated for the tab's
+   *  conversation (`agent_tab_title`, from its status line's payload), one
+   *  clean line; what names the tab while it holds its automatic name
+   *  (`autoTabNames`). Absent for every other CLI and until one is generated. */
+  titleByTab: Record<string, string>;
   /** Record a reading of one tab's marks, when it differs from the last. */
   noteModes: (ptyId: string, marks: AgentModeMarks) => void;
   /** Re-read one tab's model off its live tmux screen, throttled unless
@@ -112,6 +117,12 @@ export function tabModeMarks(
   const goal = state.goalByTab[ptyId];
   if (goal === undefined) return screen;
   return { plan: screen?.plan ?? false, goal };
+}
+
+/** A CLI that names its conversations itself and tells Tabtivity the name
+ *  (Antigravity's status line): its tab's `titleByTab` is read. */
+export function hasGeneratedTitle(tab: Pick<TabEntry, "kind" | "cmd">): boolean {
+  return tab.kind === "agent" && tab.cmd === "agy";
 }
 
 export function isModelTaggedTab(tab: TabEntry): boolean {
@@ -217,6 +228,7 @@ export const useAgentModelsStore = create<AgentModelsStore>((set, get) => ({
   screenByTab: {},
   modeByTab: {},
   goalByTab: {},
+  titleByTab: {},
   noteModes: (ptyId, marks) => {
     const known = get().modeByTab[ptyId];
     if (known && known.plan === marks.plan && known.goal === marks.goal) return;
@@ -270,11 +282,18 @@ export const useAgentModelsStore = create<AgentModelsStore>((set, get) => ({
       hostModel: tab.kind === "agent" && tab.hostModel ? true : null,
     };
     // Reads of the same tail; a failure of one must not cost the others.
-    const [model, recent, goal] = await Promise.all([
+    const [model, recent, goal, generated] = await Promise.all([
       invoke("agent_tab_model", tailArgs).catch(() => null),
       invoke("agent_tab_recent_prompts", tailArgs).catch(() => null),
       invoke("agent_tab_goal", args).catch(() => null),
+      // Antigravity only, and only its local tabs: the title sits in a record
+      // its status line leaves on this machine.
+      hasGeneratedTitle(tab) && !tailArgs.remoteHost ? invoke("agent_tab_title", args).catch(() => null) : null,
     ]);
+    const title = typeof generated === "string" && generated.trim() ? generated.trim() : undefined;
+    if (get().titleByTab[ptyId] !== title) {
+      set((state) => ({ titleByTab: withEntry(state.titleByTab, ptyId, title) }));
+    }
     if (typeof goal === "boolean" ? get().goalByTab[ptyId] !== goal : ptyId in get().goalByTab) {
       set((state) => {
         const goalByTab = { ...state.goalByTab };
@@ -327,6 +346,10 @@ export const useAgentModelsStore = create<AgentModelsStore>((set, get) => ({
   },
 }));
 
+/** How long after a turn ends an Antigravity tab with no title yet is read
+ *  once more: the title is generated after the answer, a moment after `Stop`. */
+const TITLE_RECHECK_MS = 5_000;
+
 /** How long after a tab turns busy the transcript is read a second time: the
  * agent writes the prompt before its first output, but the two are separate
  * writers, and a read that lands between them must not lose the prompt. */
@@ -339,6 +362,15 @@ function refreshTab(ptyId: string, turnStarted = false): void {
   const store = useAgentModelsStore.getState();
   void store.refresh(parts.scope, tab, true, turnStarted);
   void store.refreshScreen(parts.scope, tab, true);
+}
+
+/** One more read of an Antigravity tab that has no generated title yet, a few
+ *  seconds after its turn ended (once per turn end, not a loop). */
+function recheckTitle(ptyId: string): void {
+  const parts = splitPtyId(ptyId);
+  const tab = parts && useTabsStore.getState().tabsByScope[parts.scope]?.find((entry) => entry.key === parts.key);
+  if (!tab || !hasGeneratedTitle(tab) || useAgentModelsStore.getState().titleByTab[ptyId]) return;
+  setTimeout(() => refreshTab(ptyId), TITLE_RECHECK_MS);
 }
 
 /** A prompt was submitted to an agent tab — typed, or sent by the composer.
@@ -360,7 +392,9 @@ export function noteAgentSubmit(ptyId: string): void {
 useActivityStore.subscribe((state, prev) => {
   if (state.lastDoneByTab !== prev.lastDoneByTab) {
     for (const [ptyId, at] of Object.entries(state.lastDoneByTab)) {
-      if (prev.lastDoneByTab[ptyId] !== at) refreshTab(ptyId);
+      if (prev.lastDoneByTab[ptyId] === at) continue;
+      refreshTab(ptyId);
+      recheckTitle(ptyId);
     }
   }
   if (state.busyByTab !== prev.busyByTab) {

@@ -3501,7 +3501,7 @@ export const dict: Dict = {
   "agents.lead": "CLI di agenti che {app} può aprire come schede. Quelle installate e attivate compaiono nel menu +, nell'ordine fissato dalle frecce.",
   "agents.settingsHeading": "Impostazioni",
   "agents.autoTabName": "Dai alle schede agente il nome del loro primo prompt",
-  "agents.autoTabNameHelp": "La scheda prende quel nome, sul desktop e sul telefono. Una scheda rinominata mantiene il suo nome.",
+  "agents.autoTabNameHelp": "La scheda prende quel nome, sul desktop e sul telefono. Una scheda rinominata mantiene il suo nome. Le schede di Antigravity prendono invece il titolo che Antigravity genera per la conversazione.",
   "agents.dailyReleaseCheck": "Cerca nuove versioni ogni giorno",
   "agents.dailyReleaseCheckHelp": "Una volta al giorno chiede al feed delle versioni di ogni CLI installata a quello di Ollama e a quello di {app} se c'è una versione più nuova. Non installa nulla. Disattivato: chiede solo Cerca aggiornamento. Un {app} più recente mostra una scheda nell'angolo della finestra.",
   "agents.groupAccounts": "Account e chiavi",

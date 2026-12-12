@@ -716,6 +716,18 @@ pub fn agent_session_goal(cmd: &str, project_id: Option<&str>, launch_id: &str) 
     }
 }
 
+/// The title Antigravity gave the conversation of the tab launched as `cmd` with
+/// launch id `launch_id` (its status line's `conversation_title`, left in the
+/// tab's `.agyline` record by `services::antigravity_line`), one clean line.
+/// `None` for any other CLI, a remote project (its record is on its host),
+/// or a conversation without a title yet.
+pub fn agent_session_title(cmd: &str, project_id: Option<&str>, launch_id: &str) -> Option<String> {
+    if cmd != "agy" || project_id.is_some_and(|id| crate::services::remote::remote_target_for(id).is_some()) {
+        return None;
+    }
+    crate::services::antigravity_line::tab_title(project_id, launch_id)
+}
+
 /// The usage limit a Claude tab's conversation stopped on, read off its
 /// transcript. What auto-continue arms from (`AgentContinueHost`): unlike the
 /// usage panel, it says the tab really hit a limit, which limit (5-hour,

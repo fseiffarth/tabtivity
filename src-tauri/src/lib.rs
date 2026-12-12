@@ -2819,6 +2819,7 @@ pub fn run() {
             commands::agents::update_agent,
             commands::agents::agent_tab_model,
             commands::agents::agent_tab_goal,
+            commands::agents::agent_tab_title,
             commands::agents::agent_tab_limit,
             commands::agents::agent_tab_last_prompt,
             commands::agents::agent_tab_recent_prompts,
