@@ -3,15 +3,14 @@ import { AGENT_ITEMS, buildSignInTabSpec } from "../tabs/newTabItems";
 import type { TranslationKey } from "../i18n";
 import { useProjectsStore } from "../../stores/projects";
 import { openTabInRootConsole, useRootOverlayStore } from "../../stores/rootOverlay";
-import { signInLaunch } from "./signInLaunch";
+import type { SignInLaunch } from "./signInLaunch";
 
 /**
- * Open the sign-in tab of a built-in agent CLI in the root console: its own
- * login command (`signInLaunch`), opened as the + menu's sign-in tab is
- * (`buildSignInTabSpec`, env and all), where installs open too. The one
- * button in Manage CLIs that sends someone to sign in — the scheduled
- * warm-up's "Not signed in" row — takes it; the first-run Agents page opens
- * the same tab by its own copy of these lines.
+ * Open the sign-in tab of a built-in agent CLI in the root console: `way`, the
+ * login command the caller read from `signInLaunch` (with the host's `ways`),
+ * opened as the + menu's sign-in tab is (`buildSignInTabSpec`, env and all),
+ * where installs open too. The first-run Agents page and the scheduled
+ * warm-up's "Not signed in" row both open it here.
  *
  * `bin` is the CLI's executable name (`AgentInfo.bin`); a CLI the menu does
  * not know falls back to its plain login command in a shell tab.
@@ -19,9 +18,9 @@ import { signInLaunch } from "./signInLaunch";
 export function openAgentSignInTab(
   bin: string,
   label: string,
+  way: SignInLaunch,
   t: (key: TranslationKey, vars?: Record<string, string>) => string,
 ): void {
-  const way = signInLaunch(bin);
   const item = AGENT_ITEMS.find((i) => i.cmd === bin);
   if (item) {
     const rootDir = useProjectsStore.getState().rootDir ?? "";

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve({})) }));
 vi.mock("@tauri-apps/api/event", () => ({ emit: vi.fn(() => Promise.resolve()), listen: vi.fn(() => Promise.resolve(() => {})) }));
 const openAgentSignInTab = vi.fn();
 vi.mock("../../lib/agents/signInTab", () => ({ openAgentSignInTab: (...a: unknown[]) => openAgentSignInTab(...a) }));
@@ -46,7 +46,7 @@ describe("the scheduled warm-up row of a signed-out agent", () => {
       expect(screen.getByText("Not signed in")).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
       expect(openAgentSignInTab).toHaveBeenCalledTimes(1);
-      expect(openAgentSignInTab.mock.calls[0].slice(0, 2)).toEqual(["codex", "Codex"]);
+      expect(openAgentSignInTab.mock.calls[0].slice(0, 3)).toMatchObject(["codex", "Codex", { args: ["login", "--device-auth"] }]);
     });
   }
 

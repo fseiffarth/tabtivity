@@ -13,10 +13,8 @@ import {
 import { AGENT_REGISTRY_CHANGED_EVENT } from "../../../lib/agents/agentRegistry";
 import { loginIdForCmd, signInLaunch } from "../../../lib/agents/signInLaunch";
 import { useSignInWays } from "../../../lib/agents/signInWays";
-import { AGENT_ITEMS, buildSignInTabSpec } from "../../../lib/tabs/newTabItems";
+import { openAgentSignInTab } from "../../../lib/agents/signInTab";
 import type { TranslationKey } from "../../../lib/i18n";
-import { useProjectsStore } from "../../../stores/projects";
-import { openTabInRootConsole, useRootOverlayStore } from "../../../stores/rootOverlay";
 import { useAgentInstaller } from "../../../hooks/useAgentInstaller";
 import { installFenceRefusal } from "../../../lib/agents/agentFence";
 import { InstallError } from "../../common/InstallError";
@@ -186,16 +184,7 @@ export function AgentsPage({ onClose }: { onClose: () => void }) {
   const alternateCmd = agent && alternate ? [agent.bin, ...alternate.args].join(" ") : "";
   const openSignIn = (useAlternate: boolean) => {
     if (!agent) return;
-    const way = signInLaunch(agent.bin, useAlternate, ways);
-    const item = AGENT_ITEMS.find((i) => i.cmd === agent.bin);
-    if (item) {
-      const rootDir = useProjectsStore.getState().rootDir ?? "";
-      openTabInRootConsole({ ...buildSignInTabSpec(item, way, rootDir, t), location: "local" }, (tab) =>
-        useRootOverlayStore.getState().markInstallTab(tab.key),
-      );
-    } else {
-      runInstallInTab(t("intro.agents.signInTabLabel", { label: agent.label }), [agent.bin, ...way.args].join(" "), "default");
-    }
+    openAgentSignInTab(agent.bin, agent.label, signInLaunch(agent.bin, useAlternate, ways), t);
     onClose();
   };
   const login = agent ? logins?.get(loginIdForCmd(agent.id)) : undefined;

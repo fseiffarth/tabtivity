@@ -25,7 +25,9 @@ import {
   type AgentCronMode,
 } from "../../lib/agents/agentCron";
 import { useAgentCronResetStore } from "../../stores/agentCronReset";
+import { signInLaunch } from "../../lib/agents/signInLaunch";
 import { openAgentSignInTab } from "../../lib/agents/signInTab";
+import { useSignInWays } from "../../lib/agents/signInWays";
 import { UntestedTag } from "../common/UntestedTag";
 import { formatTime } from "../../lib/calendar/calendarTime";
 import { useUse24h } from "../../lib/timeFormat";
@@ -350,10 +352,11 @@ function AgentCronRow({ cmd, label, bin }: { cmd: string; label: string; bin: st
   // The last warm-up ended at once because the CLI has no login: said next to
   // the schedule, with the way to sign in (`AgentCronHost` sets and clears it).
   const signedOut = useAgentCronResetStore((s) => s.signedOut[cmd] === true);
+  const ways = useSignInWays();
   const notice = signedOut && (
     <span className="agent-cron-warn agent-cron-signed-out" title={t("agentCron.signedOutTitle", { label })}>
       {t("agentCron.signedOut")} <UntestedTag id="agentCron.signedOut" />
-      <button type="button" className="settings-btn sm" onClick={() => openAgentSignInTab(bin, label, t)}>
+      <button type="button" className="settings-btn sm" onClick={() => openAgentSignInTab(bin, label, signInLaunch(bin, false, ways), t)}>
         {t("agentCron.signIn")}
       </button>
     </span>
