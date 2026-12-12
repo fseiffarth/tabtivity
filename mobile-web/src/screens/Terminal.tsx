@@ -93,6 +93,7 @@ import { CONTEXT_LOW_PERCENT, contextMeterPercent } from "../terminal/contextMet
 import { worktreeChoiceText, worktreeMoveNote } from "../../../src/lib/agents/agentWorktrees";
 import { sessionLimits } from "../terminal/sessionUsage";
 import { installFocusSwipe } from "../terminal/focusSwipe";
+import { cachedWheelData } from "../wheel/wheelCache";
 import { selectionReaches } from "../textSelection";
 import { BackNest } from "../backStack";
 import {
@@ -745,7 +746,7 @@ function AskedCard({ questions, label, notAnswered, untested, time, press, answe
  * model picker already up — once, as soon as the session has drawn.
  * `subagent`: one was picked off the tab card's subagent list, so the session
  * opens in Focus on that subagent's own conversation. */
-export function Terminal({ tab, project: projectOfTab, back, pickModel = false, subagent, signInTab: openedToSignIn = false, openTab, openProject, markupBack }: {
+export function Terminal({ tab, project: projectOfTab, back, pickModel = false, subagent, signInTab: openedToSignIn = false, openTab, openProject, switchProject, markupBack }: {
   tab: TabRow;
   /** The project the tab belongs to, for the files drawer a swipe from the
    * left of the output opens (`ProjectFiles`). */
@@ -761,6 +762,9 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   openTab?: (tab: TabRow, opts?: { signIn?: boolean; markupBack?: MarkupBack; project?: string }) => void;
   /** Shows a project's screen (spoken navigation to a project with no agent tab). */
   openProject?: (id: string) => void;
+  /** Opens the project wheel (`ProjectWheel`): the project's name under the
+   * tab's is the way to it that shows. */
+  switchProject?: () => void;
   /** Opened from a markup view's Open tab: that view, marking, is kept here
    * tucked away under the bar over the composer, which brings it back. */
   markupBack?: MarkupBack;
@@ -1375,6 +1379,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   splitRef.current = splitTier;
   /** The project's name, for the tablet header's line over the tab's. */
   const [projectName, setProjectName] = useState<string | null>(null);
+  /** The name in the head, from the wheel's list until the project answers. */
+  const headProject = projectName ?? cachedWheelData()?.rows.find((row) => row.id === project)?.label ?? null;
   /** An agent tab of a project (not Tabby's chat) has the session overview
    * in the pane beside a landscape chat, which switches to the files library;
    * any other tab's pane is the library alone. */
@@ -3020,6 +3026,11 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
           disabled: !connected || agentOccupied,
           expanded: assistantSheet,
         }} />
+        : switchProject && headProject
+        ? <div className="terminal-title can-switch"><h1>{tab.label}</h1><small className="project-switch-line">
+          <button type="button" className="project-switch" onClick={switchProject} aria-haspopup="dialog" aria-label={t("mobile.wheel.openFrom", { project: headProject })} title={t("mobile.wheel.title")}><span>{headProject}</span><span className="view-caret" aria-hidden="true" /></button>
+          {worktreeCaption.length > 0 && <span className="project-switch-rest">{["", ...worktreeCaption].join(" · ")}</span>}
+        </small></div>
         : <div className="terminal-title"><h1>{tab.label}</h1><small>{tablet && projectName ? [projectName, ...worktreeCaption].join(" · ") : [t(tab.kind === "agent" ? "mobile.focus.agentSession" : "mobile.focus.shellSession"), ...worktreeCaption].join(" · ")}</small></div>}
       {/* A tablet has the width to keep the model and the queue in the header
           (a phone has them in the facts row and under the queued bubbles). */}

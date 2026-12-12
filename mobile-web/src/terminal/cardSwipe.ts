@@ -77,7 +77,14 @@ export function installCardSwipe(
 
   const down = (event: PointerEvent) => {
     if (event.pointerType !== "touch" && event.pointerType !== "pen") return;
-    if (drag) { drag = null; return; }
+    if (drag) {
+      // A second finger (the project wheel's turn, a pinch): a card already
+      // following the first one springs back.
+      const current = drag;
+      drag = null;
+      if (current.mode === "drag") settle(current, false);
+      return;
+    }
     const target = event.target as Element | null;
     if (!target || target.closest(IGNORE)) return;
     const card = target.closest<HTMLElement>("[data-swipe-close]");

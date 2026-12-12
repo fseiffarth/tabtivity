@@ -4735,6 +4735,21 @@ Open gaps that are *not* decided: item 2442 (audit of 2026-11-12).
     - [ ] ✅ Works on iOS
     - [ ] ❌ Doesn't work on iOS
 
+- [~] **31cx — Project wheel on the phone** (2026-12-12; `components/ProjectWheel.tsx`,
+  `wheel/`). Two fingers turned in a tab or on a project's screen, the project's
+  name in a tab's head, or the ring button in a project's head open a wheel of
+  projects; help: "Switch project" in `docs/help/mobile.md`.
+  - [x] 🤖 Automated test
+  - [ ] 🖐️ Manual phone QA — draw a circle in a Chat, in the Terminal view and
+    over the tab cards: the wheel opens, steps with the turn, stays when the
+    fingers lift, and nothing behind it scrolled, zoomed or closed. A pinch and
+    a two-finger scroll never open it. Tap a project → its last tab; Back → its
+    screen. A thumb round the ring only chooses. The angles are the constants in
+    `wheel/turnGesture.ts`.
+    - [ ] ✅ Works on Android
+    - [ ] ❌ Doesn't work on Android
+    - [ ] ✅ Works on iPhone / iPad
+    - [ ] ❌ Doesn't work on iPhone / iPad
 - [~] **31cv — VPN reconnect from the phone** (2026-11-30;
   `docs/context/openvpn.md`, "The phone can reconnect it"). Home → Desktop → VPN:
   Connect a tunnel that is down, Restart a stuck one. Code-complete, tests

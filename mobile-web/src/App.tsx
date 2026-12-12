@@ -44,6 +44,9 @@ import type { MarkupBack } from "./components/OutboxViewer";
 import { BUNDLE_VERSION as SPLASH_VERSION } from "./buildInfo";
 import { BackNest, useBackLayer } from "./backStack";
 import { markDoneSeen } from "./seenDone";
+import { ProjectWheel, type ProjectWheelHandle } from "./components/ProjectWheel";
+import { noteProjectVisit } from "./wheel/recentProjects";
+import { isAssistantScope } from "./scopeKind";
 import { SteeringBar } from "./steering/SteeringBar";
 import { SteeringConfirm } from "./steering/SteeringConfirm";
 import { getSteering, requestFind, type Place } from "./steering/steeringState";
@@ -497,6 +500,14 @@ export function App() {
     if (auth !== "paired") return;
     rememberLastPlace(currentPlace(tab, projectView, terminal));
   }, [auth, tab, projectView, terminal]);
+  // The same, for the project wheel: which project, and which tab in it.
+  const visited = terminal?.project ?? (tab === "projects" && projectView.kind === "project" ? projectView.id : null);
+  const visitedTab = terminal?.tab.id;
+  useEffect(() => {
+    if (auth === "paired" && visited !== null && !isAssistantScope(visited)) noteProjectVisit(visited, visitedTab);
+  }, [auth, visited, visitedTab]);
+  const wheel = useRef<ProjectWheelHandle>(null);
+  const openWheel = useCallback(() => wheel.current?.open(), []);
 
   useVisiblePoll(
     () => getMobileStatus().then(({ show_untested_tags, color_scheme, ui_style, hidden_sections, host, linked_desktops, vpn, sign_in_ways }) => {
@@ -746,6 +757,15 @@ export function App() {
     }
     setTab(next);
   };
+  /** Home, at its search: the wheel's All projects and steering's `/`. */
+  const findProject = () => {
+    requestFind();
+    setTerminal(null);
+    setTabby(null);
+    setTodoCard(undefined);
+    setTab("projects");
+    setProjectView({ kind: "home" });
+  };
   // Keyboard steering (a Bluetooth keyboard on the phone). Called here, before
   // the early returns below, so its window listeners outlive every screen; it
   // reads this state through a ref and acts only once the reader presses the
@@ -783,15 +803,20 @@ export function App() {
       setTab(place.section);
       if (place.section === "projects") setProjectView(place.projectId ? { kind: "project", id: place.projectId } : { kind: "home" });
     },
-    findProject: () => {
-      requestFind();
-      setTerminal(null);
-      setTabby(null);
-      setTodoCard(undefined);
-      setTab("projects");
-      setProjectView({ kind: "home" });
-    },
+    findProject: () => findProject(),
   });
+  /** The project wheel (`ProjectWheel`), over a tab or a project's screen. */
+  const projectWheel = visited === null ? null : <ProjectWheel
+    handle={wheel}
+    project={visited}
+    inTab={terminal !== null}
+    onGo={(place) => {
+      // As a tap on a Needs you row: a finished tab opened here is seen.
+      if (place.tab?.agent_status === "done") markDoneSeen(place.tab.id, place.tab.done_at);
+      goTo(place);
+    }}
+    onAll={findProject}
+  />;
   // A failed sign-in after an unlock is retried as a sign-in while the unlock
   // holds: sending the reader back through the fingerprint for a network
   // hiccup made every failure cost two unlocks. A blocked key store never got
@@ -852,8 +877,9 @@ export function App() {
     openTab={(next, opts) => openTerminal(opts?.project ?? terminal.project, next, false, opts?.signIn, undefined, opts?.markupBack)}
     // Spoken navigation to a project with no agent tab: its screen, from here.
     openProject={(id) => { setTerminal(null); setTab("projects"); setProjectView({ kind: "project", id }); }}
+    switchProject={openWheel}
     back={() => setTerminal(null)}
-  /></BackNest><SteeringBar /></>;
+  />{projectWheel}</BackNest><SteeringBar /></>;
   if (tabby) return <><BackNest><TabbyOpen
     key={tabby}
     id={tabby}
@@ -876,7 +902,7 @@ export function App() {
     vpn={vpn}
   />;
   const project = projectView.kind === "project"
-    ? <Project key={`project:${projectView.id}`} id={projectView.id} back={leaveProject} splitList={splitTier ? { hidden: splitListHidden, toggle: toggleSplitList } : undefined} terminal={(row, opts) => openTerminal(projectView.id, row, opts?.pickModel, opts?.signIn, opts?.subagent, opts?.markupBack)} />
+    ? <Project key={`project:${projectView.id}`} id={projectView.id} back={leaveProject} switchProject={openWheel} splitList={splitTier ? { hidden: splitListHidden, toggle: toggleSplitList } : undefined} terminal={(row, opts) => openTerminal(projectView.id, row, opts?.pickModel, opts?.signIn, opts?.subagent, opts?.markupBack)} />
     : null;
   return <div className={splitProjects ? "tabbed split" : "tabbed"}><BackNest>
     {tab === "todo" ? <Todo key={reseed} card={todoCard} />
@@ -895,6 +921,7 @@ export function App() {
               <p>{t("mobile.split.emptyHint")}</p>
             </div> : null)}
           </>}
+    {projectWheel}
     {/* Inside the same nest as the screen, so its back layer wins over the screen's. */}
     <SteeringConfirm />
     </BackNest>

@@ -151,9 +151,12 @@ function cardViewerFile(file: FileTab, outbox: readonly OutboxFile[]): OutboxFil
     ?? { name: file.name, kind: file.kind, size: file.size, modified: file.modified, ...(file.label ? { original: file.label } : {}) };
 }
 
-export function Project({ id, back, splitList, terminal }: {
+export function Project({ id, back, switchProject, splitList, terminal }: {
   id: string;
   back: () => void;
+  /** Opens the project wheel (`ProjectWheel`). The name in this head is the
+   * order's dropdown already, so the wheel has a button of its own. */
+  switchProject?: () => void;
   /** Beside Home's list (the split tier): whether the list is folded away, and
    * the header button that folds it or brings it back (App.tsx). */
   splitList?: { hidden: boolean; toggle: () => void };
@@ -897,6 +900,13 @@ export function Project({ id, back, splitList, terminal }: {
             title={quickTitle}
           ><PlusIcon size="1em" /><span>{t(creates ? "mobile.newTab.title" : "mobile.projectInbox.send")}</span></button>}
         </>}
+        {switchProject && <button
+          className="drawer-open"
+          onClick={switchProject}
+          aria-haspopup="dialog"
+          aria-label={t("mobile.wheel.title")}
+          title={t("mobile.wheel.title")}
+        ><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M12 4h.01M17.7 6.3h.01M20 12h.01M17.7 17.7h.01M12 20h.01M6.3 17.7h.01M4 12h.01M6.3 6.3h.01" /></svg></button>}
         {/* What this project has besides its tabs — the agent's files (the
             🖼 the Focus screen carries), Git and the file browser — lives in
             the drawer a right→left swipe also pulls in. The 🔍 goes straight

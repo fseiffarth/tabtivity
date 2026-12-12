@@ -192,6 +192,18 @@ is refused. Works with the desktop window closed.
   **Subagents** and **Close tab**. Under the cards, **Recently closed (n)**
   unfolds to reopen one, and **◷ Collected prompts** opens the project's
   prompts. The hint line under the cards goes for good once you tap its ×.
+- **Switch project** without going back to the list: in a tab or on a project's
+  screen, draw a circle with two fingers (or twist them). A wheel of your
+  projects opens, the one you are in at the top and the ones you were in last
+  next to it, clockwise. Keep turning to choose. The wheel stays open when you
+  lift your fingers: tap a project, or the middle for the chosen one, and you
+  land in the tab you last had open there, or on its project screen. **Close**,
+  Back or a tap beside the wheel leaves you where you are, and **All projects**
+  opens the search. With one hand, tap the project's name under the tab's name,
+  or the ring button in a project's header, then tap a project or slide your
+  thumb round the ring. With Calm or reduced motion the wheel is a list. On
+  these screens two fingers no longer zoom the page; pictures, PDFs and
+  Mark up still zoom.
 - Attaching to a running tab keeps working while the desktop Tabtivity is closed
   or restarting.
 - **Keep running when Tabtivity is closed** (off unless you turn it on) leaves

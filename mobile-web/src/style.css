@@ -2012,7 +2012,7 @@ span.files-close { background:transparent; }
   .local-unlock.verifying .brand-head-mark .splash-orbit { animation-play-state:paused; }
   .local-unlock .brand-head-mark { transition:none; }
 }
-@media (max-width:480px) { .terminal-title small { display:none; } .terminal-screen header { padding-inline:6px; } .terminal-view-switch button { padding-inline:7px; } }
+@media (max-width:480px) { .terminal-title small:not(.project-switch-line) { display:none; } .terminal-screen header { padding-inline:6px; } .terminal-view-switch button { padding-inline:7px; } }
 /* A phone file on its way into the project inbox (composer + → From this
    phone), or one that did not arrive. Delivered ones leave the list: the `@`
    reference in the draft is the record. */
@@ -2683,6 +2683,55 @@ ul.option-list:not(.files-list) > li:not(.option-list-group) { overflow:hidden; 
 .offline-files-delete { flex:none; width:44px; display:grid; place-items:center; background:none; border:0; color:inherit; }
 .offline-files-empty { color:#c8ccdb; line-height:1.5; padding:8px 4px; }
 .offline-files-open { margin-top:8px; }
+
+/* The project wheel (`ProjectWheel`). Two fingers turned on a tab or a
+   project's screen open it, so there the browser keeps its scroll and gives up
+   its pinch; a viewer over the project screen keeps both. */
+.readable-output,.project-screen:not(:has(.outbox-viewer,.files-library)) { touch-action:pan-x pan-y; }
+/* The project's name under the tab's: the whole title is its hit box. */
+.terminal-title.can-switch { position:relative; }
+.terminal-title > .project-switch-line { display:flex; align-items:center; min-width:0; color:var(--ink-muted); font-size:var(--fs-caption); }
+.project-switch { display:inline-flex; align-items:center; min-width:0; padding:0; border:0; border-radius:0; background:transparent; color:inherit; font:inherit; }
+.project-switch::after { content:""; position:absolute; inset:-4px 0; }
+.project-switch > span:first-child { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.project-switch > .view-caret { flex:0 0 auto; }
+.project-switch-rest { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:pre; }
+.project-wheel { --wheel:min(330px,calc(100vw - 28px),calc(100dvh - 130px)); position:fixed; inset:0; z-index:40; display:flex; flex-direction:column; align-items:center; gap:var(--sp-4); padding:max(28px,calc(env(safe-area-inset-top) + 12px)) 14px max(28px,calc(env(safe-area-inset-bottom) + 12px)); background:rgba(4,5,9,.82); touch-action:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; animation:sheet-backdrop-in .16s ease-out; }
+/* Opened clear of the fingers, or low by a tap, where the thumb is. */
+.project-wheel[data-at="bottom"] { justify-content:flex-end; }
+.project-wheel-ring { position:relative; flex:0 0 auto; width:var(--wheel); height:var(--wheel); border:1px solid var(--edge); border-radius:50%; background:var(--surface-group); }
+.project-wheel-place { position:absolute; left:calc(50% + var(--x) * (var(--wheel) / 2 - 38px)); top:calc(50% + var(--y) * (var(--wheel) / 2 - 38px)); display:grid; place-items:center; width:52px; height:52px; margin:-26px 0 0 -26px; padding:0; border:1px solid transparent; border-radius:50%; background:var(--surface-raised); color:#e7e9f2; font-size:var(--fs-body); font-weight:650; }
+.project-wheel-place.here { border-color:#98a0b4; }
+.project-wheel-place.chosen { background:#6c5ce7; color:#fff; scale:1.16; }
+.project-wheel :is(.project-wheel-place,.project-wheel-hub):disabled { opacity:1; }
+.project-wheel-ring[aria-busy="true"] .project-wheel-place:not(.chosen) { opacity:.45; }
+.project-wheel-dot { position:absolute; top:0; right:0; width:14px; height:14px; border:2px solid var(--surface-group); border-radius:50%; background:#5d6478; }
+.project-wheel-dot.working { background:#6fe29c; }
+.project-wheel-dot.question { background:#ffd36b; }
+.project-wheel-dot.interrupted { background:#ff8a93; }
+.project-wheel-dot.done { background:#8fb8ff; }
+.project-wheel-hub { position:absolute; inset:24%; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; min-width:0; padding:8px; border:1px solid var(--edge); border-radius:50%; background:#0b0d13; color:#e7e9f2; line-height:1.2; text-align:center; }
+.project-wheel-hub > * { max-width:100%; overflow:hidden; text-overflow:ellipsis; }
+.project-wheel-hub > strong { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow-wrap:anywhere; font-size:var(--fs-headline); }
+.project-wheel-hub > small { white-space:nowrap; color:var(--ink-muted); font-size:var(--fs-foot); }
+.project-wheel-hub > .project-wheel-state { text-transform:capitalize; }
+.project-wheel-hub > .project-wheel-state.working { color:#6fe29c; }
+.project-wheel-hub > .project-wheel-state.question { color:#ffd36b; }
+.project-wheel-hub > .project-wheel-state.interrupted { color:#ff8a93; }
+.project-wheel-hub > .project-wheel-state.done { color:#8fb8ff; }
+.project-wheel-foot { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:var(--sp-2); }
+.project-wheel-foot > button { display:inline-flex; align-items:center; gap:8px; width:auto; min-height:var(--hit); padding:0 16px; border:1px solid var(--edge); border-radius:22px; background:var(--surface-raised); color:#e7e9f2; font-size:var(--fs-body); }
+.project-wheel-note { margin:0; color:#e7e9f2; font-size:var(--fs-sub); }
+/* Calm: the same projects, top to bottom. */
+.project-wheel[data-look="list"] { animation:none; }
+.project-wheel[data-look="list"] .project-wheel-ring { width:min(420px,100%); height:auto; border-radius:var(--r-md); overflow:hidden; }
+.project-wheel[data-look="list"] .project-wheel-place { position:relative; left:0; top:0; display:flex; align-items:center; gap:12px; width:100%; height:min(48px,calc((100dvh - 150px) / 8)); margin:0; padding:0 14px; border:0; border-radius:0; background:transparent; scale:none; text-align:left; }
+.project-wheel[data-look="list"] .project-wheel-place.chosen { background:#6c5ce7; }
+.project-wheel-initials { white-space:nowrap; }
+.project-wheel[data-look="list"] .project-wheel-initials { flex:0 0 30px; }
+.project-wheel-label { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500; }
+.project-wheel[data-look="list"] .project-wheel-dot { position:static; flex:0 0 auto; }
+@media (prefers-reduced-motion:reduce) { .project-wheel { animation:none; } }
 
 /* ---- Tablet tiers -------------------------------------------------------
    The one place the iPad layout lives; a phone matches neither query below and
