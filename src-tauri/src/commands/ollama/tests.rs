@@ -890,6 +890,7 @@ fn opencode_config_whitelists_the_loaded_models_plus_the_requested_one() {
         &[loaded("nemotron:30b", Some(32_768))],
         Some("qwen3:8b"),
         None,
+        |_| None,
     ))
     .unwrap();
     let p = &cfg["provider"]["ollama"];
@@ -902,7 +903,7 @@ fn opencode_config_whitelists_the_loaded_models_plus_the_requested_one() {
 
     // Nothing loaded: an empty whitelist, so stale config models drop out.
     let cfg: serde_json::Value =
-        serde_json::from_str(&opencode_ollama_config("h:1", &[], None, None)).unwrap();
+        serde_json::from_str(&opencode_ollama_config("h:1", &[], None, None, |_| None)).unwrap();
     assert_eq!(cfg["provider"]["ollama"]["whitelist"], serde_json::json!([]));
 }
 
@@ -910,13 +911,32 @@ fn opencode_config_whitelists_the_loaded_models_plus_the_requested_one() {
 fn opencode_measures_context_against_the_window_ollama_runs() {
     let loaded = [loaded("qwen3-coder:30b", Some(32_768)), loaded("old:1b", None)];
     let cfg: serde_json::Value =
-        serde_json::from_str(&opencode_ollama_config("h:1", &loaded, Some("qwen3:8b"), None)).unwrap();
+        serde_json::from_str(&opencode_ollama_config("h:1", &loaded, Some("qwen3:8b"), None, |_| None)).unwrap();
     let models = &cfg["provider"]["ollama"]["models"];
     // The loaded window, not the trained 262 144 OpenCode 2 discovers.
     assert_eq!(models["qwen3-coder:30b"]["limit"], serde_json::json!({ "context": 32_768 }));
     // No reported window, or not loaded yet: OpenCode keeps its own figure.
     assert!(models["old:1b"].get("limit").is_none());
     assert!(models["qwen3:8b"].get("limit").is_none());
+}
+
+/// A chat attaches a prompt's pictures, and Ollama refuses the whole request
+/// when the model has no vision: OpenCode is told, and left alone when Ollama
+/// could not say.
+#[test]
+fn opencode_is_told_which_models_read_pictures() {
+    let loaded = [loaded("qwen4:latest", None), loaded("qwen3-coder:30b", None)];
+    let vision = |m: &str| match m {
+        "qwen4:latest" => Some(true),
+        "qwen3-coder:30b" => Some(false),
+        _ => None,
+    };
+    let cfg: serde_json::Value =
+        serde_json::from_str(&opencode_ollama_config("h:1", &loaded, Some("new:1b"), None, vision)).unwrap();
+    let models = &cfg["provider"]["ollama"]["models"];
+    assert_eq!(models["qwen4:latest"]["modalities"], serde_json::json!({ "input": ["text", "image"], "output": ["text"] }));
+    assert_eq!(models["qwen3-coder:30b"]["modalities"], serde_json::json!({ "input": ["text"], "output": ["text"] }));
+    assert!(models["new:1b"].get("modalities").is_none());
 }
 
 #[test]
@@ -927,6 +947,7 @@ fn opencode_gets_the_first_load_window_of_a_model_not_loaded_yet() {
         &loaded,
         Some("qwen3:8b"),
         Some(32_768),
+        |_| None,
     ))
     .unwrap();
     let models = &cfg["provider"]["ollama"]["models"];

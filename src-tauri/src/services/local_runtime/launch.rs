@@ -727,8 +727,8 @@ pub fn prepare_spawn_via(
             RuntimeSpawn { runtime_id: record.id.clone(), opencode_config: None, codex: None }
         }
         SpawnPlan::OpenCode { model } => {
-            let context = capabilities(&record, &model).and_then(|c| c.context_length);
-            let config = drivers::opencode_runtime_config(&record.id, &record.display_name(), &base, &model, context, key_env)
+            let (context, vision) = capabilities(&record, &model).map_or((None, None), |c| (c.context_length, c.vision));
+            let config = drivers::opencode_runtime_config(&record.id, &record.display_name(), &base, &model, context, vision, key_env)
                 .ok_or_else(|| format!("{INVALID_MODEL}: `{}` cannot be written into an OpenCode config", shown(&model)))?;
             opts.env.remove(crate::services::agent_api_keys::OPENCODE_INLINE_ENV);
             RuntimeSpawn { runtime_id: record.id.clone(), opencode_config: Some(config), codex: None }

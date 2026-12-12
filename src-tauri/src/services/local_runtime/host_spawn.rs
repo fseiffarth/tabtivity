@@ -356,8 +356,9 @@ pub fn wiring_for(plan: &HostPlan, ip: IpAddr, has_key: bool, known: &Known, hom
         "opencode" => {
             // With a key, the provider's key option names the variable the
             // wiring fills on the host (the `{env:…}` form); the key itself
-            // is never in the config.
-            let config = drivers::opencode_runtime_config(id, &plan.record.display_name(), &url, model, known.context, has_key.then_some(KEY_VAR))
+            // is never in the config. The host's listing says nothing about
+            // pictures (vLLM's does not), so neither does the config.
+            let config = drivers::opencode_runtime_config(id, &plan.record.display_name(), &url, model, known.context, None, has_key.then_some(KEY_VAR))
                 .ok_or_else(|| bad_model("OpenCode"))?;
             if has_key {
                 w.key_var = Some(KEY_VAR.to_string());
