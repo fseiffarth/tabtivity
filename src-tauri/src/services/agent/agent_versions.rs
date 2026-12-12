@@ -683,6 +683,19 @@ pub fn antigravity_usage_json(seen: Option<&Seen>) -> bool {
         .is_some_and(|v| version_cmp(v, ANTIGRAVITY_USAGE_JSON_SINCE) != std::cmp::Ordering::Less)
 }
 
+/// First Mistral Vibe release with `--session-id <UUID>`: the new session starts
+/// under that id, and a launch is refused (`[conflict] Session already exists`)
+/// once a saved session holds it. 3.2.0 and 3.2.1 have no such flag. Probed on
+/// 3.2.3 (`scripts/verify-cli/vibe/resume.py`).
+pub const VIBE_SESSION_ID_SINCE: &str = "3.2.3";
+
+/// Whether the Vibe a probe last read takes `--session-id` — the same rule as
+/// [`claude_takes_name_flag`]: only a known version says yes.
+pub fn vibe_takes_session_id(seen: Option<&Seen>) -> bool {
+    seen.and_then(|seen| seen.version.as_deref())
+        .is_some_and(|v| version_cmp(v, VIBE_SESSION_ID_SINCE) != std::cmp::Ordering::Less)
+}
+
 /// Whether `args` start Codex's interactive TUI — nothing, an option, or its
 /// `resume`/`fork` subcommands — rather than a subcommand of its own (`login`,
 /// `exec`, `mcp`, …) that has no background server to opt out of.
@@ -694,6 +707,18 @@ pub fn codex_runs_tui(args: &[String]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vibe_takes_session_id_from_3_2_3_on() {
+        let seen = |v: Option<&str>| Seen { version: v.map(str::to_string), ..Seen::default() };
+        assert!(vibe_takes_session_id(Some(&seen(Some("3.2.3")))));
+        assert!(vibe_takes_session_id(Some(&seen(Some("3.10.0")))));
+        assert!(vibe_takes_session_id(Some(&seen(Some("4.0.0")))));
+        assert!(!vibe_takes_session_id(Some(&seen(Some("3.2.1")))));
+        assert!(!vibe_takes_session_id(Some(&seen(Some("3.1.5")))));
+        assert!(!vibe_takes_session_id(Some(&seen(None))));
+        assert!(!vibe_takes_session_id(None));
+    }
 
     #[test]
     fn codex_takes_no_daemon_from_0_156_0_on() {

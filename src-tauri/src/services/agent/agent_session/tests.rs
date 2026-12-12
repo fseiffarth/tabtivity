@@ -122,14 +122,137 @@ fn vibe_resumes_its_own_recorded_session_and_preserves_legacy_fallback() {
     let mut opts = opts_with_args(&["--continue"]);
     opts.cmd = "vibe".into();
     opts.env.insert(crate::app_env!("TAB_UID").into(), uid.into());
-    let exact = resolve_vibe_session_impl(opts.clone(), &home, |_| Some(own.into()));
+    let notes = home.join("notes");
+    let exact = resolve_vibe_session_impl(opts.clone(), &home, &notes, false, |_| Some(own.into()));
     assert_eq!(exact.args, ["--resume", own]);
     assert_eq!(exact.env.get(TAB_AGENT_ENV).map(String::as_str), Some("vibe"));
-    let legacy_exact = resolve_vibe_session_impl(opts.clone(), &home, |_| Some(other.into()));
+    let legacy_exact = resolve_vibe_session_impl(opts.clone(), &home, &notes, false, |_| Some(other.into()));
     assert_eq!(legacy_exact.args, ["--resume", other]);
-    let missing = resolve_vibe_session_impl(opts, &home, |_| Some("cccccccc-dddd-4eee-8fff-000000000000".into()));
+    let missing = resolve_vibe_session_impl(opts, &home, &notes, false, |_| Some("cccccccc-dddd-4eee-8fff-000000000000".into()));
     assert_eq!(missing.args, ["--continue"]);
     std::fs::remove_dir_all(home).unwrap();
+}
+
+/// One tab's launch args for a Vibe that takes `--session-id` (`pins`).
+fn vibe_launch(args: &[&str], uid: &str, home: &std::path::Path, notes: &std::path::Path, pins: bool, live: Option<&str>) -> Vec<String> {
+    let mut opts = opts_with_args(args);
+    opts.cmd = "vibe".into();
+    opts.env.insert(crate::app_env!("TAB_UID").into(), uid.into());
+    resolve_vibe_session_impl(opts, home, notes, pins, |_| live.map(str::to_string)).args
+}
+
+/// What Vibe 3.2.3 leaves for a session that took a prompt
+/// (`scripts/verify-cli/vibe/resume.py`).
+fn save_vibe_session(home: &std::path::Path, id: &str) {
+    let dir = home.join("logs/session/unified").join(id);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("CURRENT"), "{}").unwrap();
+}
+
+const VIBE_A: &str = "11111111-2222-4333-8444-555555555555";
+const VIBE_B: &str = "66666666-7777-4888-8999-000000000000";
+
+#[test]
+fn a_vibe_tab_pins_its_own_session_from_the_first_launch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, notes) = (tmp.path().join("vibe"), tmp.path().join("notes"));
+    // Row 3: a first launch is pinned and noted.
+    assert_eq!(vibe_launch(&[], VIBE_A, &home, &notes, true, None), ["--session-id", VIBE_A]);
+    assert!(vibe_was_pinned(&notes, VIBE_A));
+    // Closed before the first prompt Vibe saved nothing: restored on
+    // `--continue` it is pinned again (the folder's newest chat is not its own)…
+    assert_eq!(vibe_launch(&["--continue"], VIBE_A, &home, &notes, true, None), ["--session-id", VIBE_A]);
+    // …and a plain relaunch too.
+    assert_eq!(vibe_launch(&[], VIBE_A, &home, &notes, true, None), ["--session-id", VIBE_A]);
+    // After a prompt the session is saved: it is resumed, never pinned again
+    // (Vibe refuses `--session-id` once a saved session holds the id).
+    save_vibe_session(&home, VIBE_A);
+    assert_eq!(vibe_launch(&["--continue"], VIBE_A, &home, &notes, true, None), ["--resume", VIBE_A]);
+    assert_eq!(vibe_launch(&[], VIBE_A, &home, &notes, true, None), ["--resume", VIBE_A]);
+}
+
+#[test]
+fn a_vibe_tab_follows_its_record_before_its_own_key() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, notes) = (tmp.path().join("vibe"), tmp.path().join("notes"));
+    let moved = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    save_vibe_session(&home, VIBE_A);
+    save_vibe_session(&home, moved);
+    // Row 1: a `/clear` or `/resume` moved the record; it wins over the key.
+    assert_eq!(vibe_launch(&["--continue"], VIBE_A, &home, &notes, true, Some(moved)), ["--resume", moved]);
+    // A record Vibe no longer has falls to row 2.
+    let gone = "cccccccc-dddd-4eee-8fff-000000000000";
+    assert_eq!(vibe_launch(&["--continue"], VIBE_A, &home, &notes, true, Some(gone)), ["--resume", VIBE_A]);
+    // Row 1 holds on a Vibe too old for the flag, as before.
+    assert_eq!(vibe_launch(&["--continue"], VIBE_A, &home, &notes, false, Some(moved)), ["--resume", moved]);
+}
+
+#[test]
+fn an_old_vibe_tab_keeps_its_continue() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, notes) = (tmp.path().join("vibe"), tmp.path().join("notes"));
+    // Row 4: restored on `--continue` with no note and nothing saved under its key.
+    assert_eq!(vibe_launch(&["--continue"], VIBE_A, &home, &notes, true, None), ["--continue"]);
+    assert!(!vibe_was_pinned(&notes, VIBE_A));
+    assert!(!notes.exists(), "a launch left alone writes no note");
+    // A note whose text is not ours pins nothing.
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::write(notes.join(format!("{VIBE_A}.vibe")), "pinned soon").unwrap();
+    assert_eq!(vibe_launch(&["--continue"], VIBE_A, &home, &notes, true, None), ["--continue"]);
+}
+
+#[test]
+fn a_vibe_older_than_the_flag_or_unknown_is_never_given_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, notes) = (tmp.path().join("vibe"), tmp.path().join("notes"));
+    assert!(vibe_launch(&[], VIBE_A, &home, &notes, false, None).is_empty());
+    assert_eq!(vibe_launch(&["--continue"], VIBE_A, &home, &notes, false, None), ["--continue"]);
+    save_vibe_session(&home, VIBE_A);
+    assert_eq!(vibe_launch(&["--continue"], VIBE_A, &home, &notes, false, None), ["--continue"]);
+    assert!(!notes.exists());
+}
+
+#[test]
+fn a_vibe_launch_with_other_args_or_a_bad_key_is_left_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, notes) = (tmp.path().join("vibe"), tmp.path().join("notes"));
+    for args in [&["--remote", "task"][..], &["--continue", "--max-turns", "3"], &["-p", "hi"], &["--session-id", VIBE_B], &["--resume", VIBE_B]] {
+        assert_eq!(vibe_launch(args, VIBE_A, &home, &notes, true, None), args, "{args:?}");
+    }
+    // Even once its key is saved.
+    save_vibe_session(&home, VIBE_A);
+    assert_eq!(vibe_launch(&["--remote", "task"], VIBE_A, &home, &notes, true, None), ["--remote", "task"]);
+    for bad in ["../../etc", "not-a-uuid", ""] {
+        assert_eq!(vibe_launch(&[], bad, &home, &notes, true, None), Vec::<String>::new(), "{bad:?}");
+        assert_eq!(vibe_launch(&["--continue"], bad, &home, &notes, true, None), ["--continue"], "{bad:?}");
+    }
+    assert!(!notes.exists());
+}
+
+#[test]
+fn two_vibe_tabs_of_one_folder_pin_their_own_keys() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, notes) = (tmp.path().join("vibe"), tmp.path().join("notes"));
+    assert_eq!(vibe_launch(&[], VIBE_A, &home, &notes, true, None), ["--session-id", VIBE_A]);
+    assert_eq!(vibe_launch(&[], VIBE_B, &home, &notes, true, None), ["--session-id", VIBE_B]);
+    // A prompts, B is closed before its first: each comes back in its own.
+    save_vibe_session(&home, VIBE_A);
+    assert_eq!(vibe_launch(&["--continue"], VIBE_A, &home, &notes, true, None), ["--resume", VIBE_A]);
+    assert_eq!(vibe_launch(&["--continue"], VIBE_B, &home, &notes, true, None), ["--session-id", VIBE_B]);
+}
+
+/// Vibe refuses `--session-id` once `unified/<key>` exists in any state and
+/// `--resume` wants its `CURRENT` (probed on 3.2.3): a half-written one gets neither.
+#[test]
+fn a_vibe_key_taken_but_not_resumable_gets_no_session_flag() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, notes) = (tmp.path().join("vibe"), tmp.path().join("notes"));
+    std::fs::create_dir_all(home.join("logs/session/unified").join(VIBE_A)).unwrap();
+    assert!(vibe_launch(&[], VIBE_A, &home, &notes, true, None).is_empty());
+    assert_eq!(vibe_launch(&["--continue"], VIBE_A, &home, &notes, true, None), ["--continue"], "no note: row 4");
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::write(notes.join(format!("{VIBE_A}.vibe")), "pinned 1").unwrap();
+    assert!(vibe_launch(&["--continue"], VIBE_A, &home, &notes, true, None).is_empty());
 }
 
 #[test]

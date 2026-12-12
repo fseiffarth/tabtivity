@@ -68,9 +68,12 @@ pub fn resolve_agent_session_bounded(opts: PtyOptions) -> PtyOptions {
     crate::services::agent_sqlite::bounded(std::time::Duration::from_secs(3), move || resolve_agent_session(opts)).unwrap_or(fresh)
 }
 
-/// Vibe chooses its own session ID. Its post-agent hook records that ID under
-/// Tabtivity's stable tab key, including after an in-app `/resume` or `/branch`.
-/// Old tabs without a hook record retain their project-scoped `--continue`.
+/// Vibe chooses its own session ID unless told one (3.2.3: `--session-id`).
+/// Its post-agent hook records that ID under Tabtivity's stable tab key,
+/// including after an in-app `/resume` or `/branch`. A tab on a Vibe that takes
+/// the flag is pinned to its own key from its first launch
+/// ([`resolve_vibe_session_impl`]); an old tab without a record, or on an older
+/// Vibe, retains its project-scoped `--continue`.
 fn resolve_vibe_session(opts: PtyOptions) -> PtyOptions {
     let remote = !opts.local_only && opts.project_id.as_deref()
         .is_some_and(|id| crate::services::remote::remote_target_for(id).is_some());
@@ -81,8 +84,12 @@ fn resolve_vibe_session(opts: PtyOptions) -> PtyOptions {
     if let Err(e) = register_vibe_hook_in(&home) {
         eprintln!("agent_session: register vibe hook: {e}");
     }
+    // The host's Vibe only: a container or a far host runs another build.
+    let pins = !opts.sandbox
+        && opts.remote_host_id.is_none()
+        && crate::services::agent_registry::vibe_takes_session_id();
     let project_id = opts.project_id.clone();
-    resolve_vibe_session_impl(opts, &home, |uid| {
+    resolve_vibe_session_impl(opts, &home, &live_sessions_dir(), pins, |uid| {
         read_live_session_for(project_id.as_deref(), uid)
     })
 }
@@ -101,20 +108,86 @@ fn vibe_home_for(opts: &PtyOptions) -> PathBuf {
     }
 }
 
-fn resolve_vibe_session_impl<F>(mut opts: PtyOptions, home: &std::path::Path, live_lookup: F) -> PtyOptions
+/// Suffix of the host-only note beside a Vibe tab's record that says the tab was
+/// launched on `--session-id <its key>` (in `live_sessions/`, never mounted).
+const VIBE_PINNED_SUFFIX: &str = ".vibe";
+
+fn vibe_pinned_note(dir: &std::path::Path, uid: &str) -> PathBuf {
+    dir.join(format!("{uid}{VIBE_PINNED_SUFFIX}"))
+}
+
+/// Whether an earlier launch of the tab `uid` was pinned (its note is in `dir`).
+fn vibe_was_pinned(dir: &std::path::Path, uid: &str) -> bool {
+    is_uuid_shaped(uid)
+        && crate::services::home_io::read_record(&vibe_pinned_note(dir, uid))
+            .is_some_and(|raw| raw.trim().split_once(' ').is_some_and(|(word, at)| word == "pinned" && at.parse::<u64>().is_ok()))
+}
+
+fn note_vibe_pinned(dir: &std::path::Path, uid: &str) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(vibe_pinned_note(dir, uid), format!("pinned {}", crate::clock::now_ms()))
+}
+
+/// Testable core of [`resolve_vibe_session`]. A local tab's session, in order:
+///
+/// 1. The session its hook last recorded, while Vibe still has it:
+///    `--resume <id>` (follows an in-app `/resume`, `/branch` and `/clear`).
+/// 2. On a Vibe that takes `--session-id` (`pins`), and the tab's args are only
+///    what Tabtivity builds (none, or `--continue`): the tab's own key is a
+///    saved session: `--resume <key>`.
+/// 3. Else the tab was launched pinned before (its note), or this is its first
+///    launch (no args): `--session-id <key>`, with the note. A tab closed
+///    before its first prompt saves nothing (probed on 3.2.3,
+///    `scripts/verify-cli/vibe/resume.py`), so the same flag works again; and
+///    `--resume <key>` on it would only fail and open a random one.
+///    Vibe refuses `--session-id` once a folder `unified/<key>` exists in any
+///    state, and `--resume` wants its `CURRENT`: a half-written one gets no
+///    session flag at all (a fresh session) rather than either.
+/// 4. Else (a tab restored on `--continue` from before the flag) unchanged.
+///
+/// Anything else in the args (`--remote <task>`, a user's flags) is left alone.
+fn resolve_vibe_session_impl<F>(
+    mut opts: PtyOptions,
+    home: &std::path::Path,
+    notes: &std::path::Path,
+    pins: bool,
+    live_lookup: F,
+) -> PtyOptions
 where
     F: Fn(&str) -> Option<String>,
 {
     opts.env.insert(TAB_AGENT_ENV.to_string(), "vibe".to_string());
-    let Some(uid) = opts.env.get(crate::app_env!("TAB_UID")) else {
+    let Some(uid) = opts.env.get(crate::app_env!("TAB_UID")).cloned() else {
         return opts;
     };
-    if !is_uuid_shaped(uid) {
+    if !is_uuid_shaped(&uid) {
         return opts;
     }
-    if let Some(id) = live_lookup(uid).filter(|id| vibe_session_exists(home, id)) {
+    if let Some(id) = live_lookup(&uid).filter(|id| vibe_session_exists(home, id)) {
         opts.args = vec!["--resume".to_string(), id];
+        return opts;
     }
+    let ours = opts.args.is_empty() || opts.args == ["--continue"];
+    if !pins || !ours {
+        return opts;
+    }
+    if vibe_session_exists(home, &uid) {
+        opts.args = vec!["--resume".to_string(), uid];
+        return opts;
+    }
+    if !opts.args.is_empty() && !vibe_was_pinned(notes, &uid) {
+        return opts;
+    }
+    // Vibe's own check for "the ID is taken": any `unified/<key>` entry.
+    let taken = std::fs::symlink_metadata(home.join("logs/session/unified").join(&uid)).is_ok();
+    if taken {
+        opts.args.clear();
+        return opts;
+    }
+    if let Err(e) = note_vibe_pinned(notes, &uid) {
+        eprintln!("agent_session: vibe launch note: {e}");
+    }
+    opts.args = vec!["--session-id".to_string(), uid];
     opts
 }
 

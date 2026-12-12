@@ -534,7 +534,10 @@ While AI is off:
 ## Resume after a restart
 
 Claude, Codex, Mistral, OpenCode and Copilot tabs reopen their exact
-conversation (an OpenCode tab that never got a prompt starts fresh).
+conversation (an OpenCode tab that never got a prompt starts fresh). A Mistral
+tab on Vibe 3.2.3 or newer owns its conversation from the first launch, so one
+closed before its first prompt reopens empty and never in another tab's chat;
+an older Vibe, or a tab from before that, continues the project's latest.
 Antigravity, Meta Muse Code and Cursor tabs reopen their own conversation once
 they have taken a prompt; before that they start fresh. Gemini, Qwen, Grok
 and Droid continue the project's most recent conversation. Others start fresh.

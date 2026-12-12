@@ -13,7 +13,10 @@ the store must hold `logs/session/unified/<id>/CURRENT` for it (what
 run from the tab's bash tool must move neither record, a `/clear` moves the
 record at its next prompt, and the turn record reads `done` after a turn and
 `idle` once the window closed (`session_end`).
-Also: `VIBE_ACTIVE_MODEL` picks the model the request names (how a tab's model
+A tab closed before its first prompt saves nothing, so a relaunch on the same
+`--session-id <key>` is not refused, while `--resume <key>` on it fails
+(the app pins a Vibe tab's own key from its first launch and resumes only a
+saved one). Also: `VIBE_ACTIVE_MODEL` picks the model the request names (how a tab's model
 choice reaches Vibe), and the user-level `.vibe/AGENTS.md` (`agent_hint`'s
 instructions file) reaches the model. Prints PASS/FAIL per check.
 
@@ -27,6 +30,7 @@ folder, never the app's.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -69,7 +73,7 @@ UID_VAR, AGENT_VAR = common.ENV_PREFIX + "TAB_UID", common.ENV_PREFIX + "TAB_AGE
 # The turn word each tab's record held at the end of its last launch's steps,
 # before the window closed (closing fires `session_end`, which writes `idle`).
 at_end = {}
-TABS = {k: f"{n}0000000-0000-4000-8000-00000000000{n}" for n, k in enumerate("ABC", 1)}
+TABS = {k: f"{n}0000000-0000-4000-8000-00000000000{n}" for n, k in enumerate("ABCDE", 1)}
 stub_log = os.path.join(base, "stub.jsonl")
 stub = common.start_stub("stub_openai.py", port, stub_log)
 results = []
@@ -192,6 +196,42 @@ try:
         # Session already exists"), then an empty session opens under another ID.
         frame = open(os.path.join(base, "C3", "start" + "@110x36.esc"), errors="replace").read()
         check("--session-id: refused once a saved session has the ID", "Session already exists" in frame.replace("\n", " "))
+
+        # A tab closed before its first prompt. The app pins a Vibe tab to its own key at its first launch
+        # (`--session-id <key>`, services::agent_session `resolve_vibe_session_impl`), so what such a tab
+        # leaves on disk decides which flag a relaunch may pass without meeting the refusal above.
+        unified = os.path.join(vibe, "logs", "session", "unified")
+
+        def frame(name, which="start"):
+            raw = open(os.path.join(base, name, which + "@110x36.esc"), errors="replace").read()
+            return re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", raw).replace("\n", " ")
+
+        d, e = TABS["D"], TABS["E"]
+        launch("D", ["--session-id", d], ["sleep:1"], name="D1")
+        check("closed before the first prompt: Vibe saved no session under the key",
+              not os.path.exists(os.path.join(unified, d)) and record("D") is None,
+              f"record={record('D')} turn={turn_word('D')}")
+        launch("D", ["--session-id", d], ["sleep:1"], name="D2")
+        check("closed before the first prompt: --session-id <key> is accepted again",
+              "Session already exists" not in frame("D2") and not os.path.exists(os.path.join(unified, d)))
+        screen = launch("D", ["--resume", d], ["sleep:1"], name="D3")
+        check("closed before the first prompt: --resume <key> fails (never send it before the session is saved)",
+              "Session not found" in frame("D3") + screen)
+        launch("D", ["--session-id", d], ["delta one"], name="D4")
+        check("a prompt in the pinned session saves it under the key and the hook records it",
+              record("D") == d and os.path.isfile(os.path.join(unified, d, "CURRENT")), f"D={record('D')}")
+        launch("D", ["--session-id", d], ["sleep:1"], name="D5")
+        check("--session-id <key> is refused once the session is saved (resume it instead)",
+              "Session already exists" in frame("D5"))
+        screen = launch("D", ["--resume", d], ["sleep:1"], name="D6")
+        check("the pinned tab comes back in its own session on --resume <key>", "delta one" in screen and "alpha one" not in screen)
+
+        # Vibe's own "the ID is taken" is any `unified/<key>` entry, even an empty or half-written one; --resume wants CURRENT.
+        os.makedirs(os.path.join(unified, e))
+        launch("E", ["--session-id", e], ["sleep:1"], name="E1")
+        check("a half-written unified/<key> folder refuses --session-id too", "Session already exists" in frame("E1"))
+        screen = launch("E", ["--resume", e], ["sleep:1"], name="E2")
+        check("...and does not resume either (so such a tab gets no session flag)", "Session not found" in frame("E2") + screen)
 finally:
     stub.terminate()
 

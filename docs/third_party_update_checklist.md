@@ -4163,7 +4163,13 @@ in the changelog only, PyPI went 3.2.1 to 3.2.3 for the probes).**
 `resume.py` 11/11 on both, plus a new `--session-id <uuid>` case on 3.2.3 (the
 hook records that ID, `unified/<id>/CURRENT` exists, `--resume <id>` comes back
 in it, a second launch with the same ID is refused: "session/start failed:
-[conflict] Session already exists"). `turn_hooks.py` and `apierr`: the same hook
+[conflict] Session already exists"). **Read by the app (2026-12-12):** a local
+Vibe tab is launched on `--session-id <its key>` (`resolve_vibe_session_impl`,
+only for a host Vibe 3.2.3 or newer). `resume.py` also probes a tab closed before
+its first prompt: Vibe saves no session folder then (only `session_end`'s `idle`
+turn record), `--session-id <key>` is accepted again, `--resume <key>` fails with
+"Session not found", and any `unified/<key>` folder, even empty, refuses
+`--session-id`. `turn_hooks.py` and `apierr`: the same hook
 sequence with the same keys, step for step (`/clear`, now "instant", still ends
 the old session and starts the new one in the same order). Frame replay: 25 the
 same, 5 differ only in `live.screen` (the busy row loses "Esc/Ctrl+C to

@@ -886,6 +886,14 @@ pub(crate) fn antigravity_reads_usage_json() -> bool {
     host_agent_version_says("antigravity", &PROBING, crate::services::agent_versions::antigravity_usage_json)
 }
 
+/// Whether the host's `vibe` takes `--session-id` (3.2.3 on) — read the same
+/// way, never waiting on a probe.
+pub(crate) fn vibe_takes_session_id() -> bool {
+    use std::sync::atomic::AtomicBool;
+    static PROBING: AtomicBool = AtomicBool::new(false);
+    host_agent_version_says("vibe", &PROBING, crate::services::agent_versions::vibe_takes_session_id)
+}
+
 /// Answer `check` from the version store's entry for `agent`, refreshing a
 /// missing or day-old entry in the background (one probe per agent at a time).
 pub(crate) fn host_agent_version_says(

@@ -217,8 +217,20 @@ a prompt. Only the tab's own session counts: a subagent sets
 hooks with `VIBE_SESSION=1` (set by Vibe for its tools' shells, never for its
 own hooks) — before this guard such a run took the record over. A local tab
 with a recorded, still-present session resumes
-that exact ID (including after Vibe's in-app `/resume` or `/branch`). Existing
-tabs without a record retain the prior `--continue` fallback. Remote Vibe tabs
+that exact ID (including after Vibe's in-app `/resume` or `/branch`). Since Vibe
+3.2.3 (`--session-id <UUID>`, gated on the host's version store:
+`agent_versions::vibe_takes_session_id`; a container, a far host or an unknown
+version gets no new flag) a local tab is also pinned to its own key from its
+first launch (`resolve_vibe_session_impl`, args only none or `--continue`): its
+key saved as a session (`unified/<key>/CURRENT`) → `--resume <key>`; else a first
+launch, or one with the host-only `live_sessions/<key>.vibe` note → `--session-id
+<key>` and the note. A tab closed before its first prompt leaves nothing in the
+store (probed, `resume.py`), so the same flag works again; `--resume <key>` on it
+fails ("Session not found") and `--session-id <key>` is refused once any
+`unified/<key>` folder exists, even an empty one — such a half-written key gets no
+session flag at all. A tab restored on `--continue` from before the flag (no note,
+nothing saved under its key) and any launch with other args (`--remote <task>`,
+a user's flags) keep the prior `--continue`. Remote Vibe tabs
 also retain `--continue`, since no Tabtivity hook is installed on the host. Vibe's
 session logging must be enabled for either flag. Fenced/container tabs receive
 a per-project shadow of `hooks.toml`, like Claude/Codex hook config, so they can
