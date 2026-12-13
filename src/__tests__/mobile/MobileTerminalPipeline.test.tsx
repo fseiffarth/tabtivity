@@ -121,6 +121,12 @@ const composer = () => screen.getByLabelText("Message agent") as HTMLTextAreaEle
 const sentText = () => socket().sent.filter((value): value is string => typeof value === "string");
 const sentBytes = () => socket().sent.filter((value) => typeof value !== "string");
 const sentAgentInput = () => sentBytes().map((value) => new TextDecoder().decode(value as Uint8Array)).join("");
+/** Settles in short steps until the agent has been sent `text`, up to `maxMs`:
+ * the composer spaces its writes on real timers, which a loaded CI runner
+ * (macOS) stretches past any fixed wait sized to the gaps themselves. */
+async function settleUntilSent(text: string, maxMs = 3_000) {
+  for (let waited = 0; waited < maxMs && !sentAgentInput().includes(text); waited += 50) await settle(50);
+}
 
 describe(`${BRAND.display} Mobile terminal pipeline`, () => {
   beforeEach(() => {
@@ -205,7 +211,7 @@ describe(`${BRAND.display} Mobile terminal pipeline`, () => {
     await act(async () => {});
 
     fireEvent.click(screen.getByRole("button", { name: "Start a new conversation" }));
-    await settle(350);
+    await settleUntilSent("/clear\r");
     expect(sentAgentInput()).toContain("/clear\r");
     expect(sentAgentInput()).not.toContain("/new");
   });
