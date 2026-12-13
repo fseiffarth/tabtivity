@@ -19,6 +19,7 @@ import type {
   RuntimePullEvent,
 } from "../../types";
 import type { TranslationKey } from "../i18n";
+import { IS_HOST_MAC } from "../platform";
 
 /**
  * The saved local-model runtimes besides Ollama (`docs/local_runtimes_plan.md`;
@@ -43,6 +44,15 @@ export function addLocalRuntime(args: {
     label: args.label ?? null,
     listenerUid: args.listenerUid ?? null,
   });
+}
+
+/** The most requests at once `setLocalRuntimeParallel` takes (`parallel::MAX_PARALLEL`). */
+export const MAX_PARALLEL = 8;
+
+/** Save how many requests one loaded model of the runtime `id` answers at once. It applies when the
+ *  app next starts the llama.cpp server, or next loads the LM Studio model. */
+export function setLocalRuntimeParallel(id: string, parallel: number): Promise<void> {
+  return invoke<void>("set_local_runtime_parallel", { id, parallel });
 }
 
 /** Whether a runtime of that id was there. */
@@ -246,8 +256,11 @@ export function listenRuntimePull(cb: (event: RuntimePullEvent) => void): Promis
   return listen<RuntimePullEvent>(PULL_EVENT, (e) => cb(e.payload));
 }
 
-/** The kinds the Add dialog offers, in the order shown. */
-export const RUNTIME_KINDS: readonly LocalRuntimeKind[] = ["llama_server", "lmstudio", "lemonade", "openai_compat"];
+/** The kinds this build knows, in the order shown. */
+export const RUNTIME_KINDS: readonly LocalRuntimeKind[] = ["llama_server", "lmstudio", "lemonade", "omlx", "openai_compat"];
+
+/** The kinds the Add dialog offers here: oMLX runs on a Mac only. A saved one is shown anywhere. */
+export const OFFERED_KINDS: readonly LocalRuntimeKind[] = RUNTIME_KINDS.filter((k) => k !== "omlx" || IS_HOST_MAC);
 
 /**
  * The documented default address a kind is suggested with (plan decision 10).
@@ -259,8 +272,12 @@ export const SUGGESTED_ADDRESS: Record<LocalRuntimeKind, string | null> = {
   llama_server: null,
   lmstudio: "http://127.0.0.1:1234",
   lemonade: "http://127.0.0.1:13305",
+  omlx: "http://127.0.0.1:8000",
   openai_compat: null,
 };
+
+/** The kinds a model can be downloaded onto from here. oMLX's downloads are in its admin API, which this app never asks. */
+export const DOWNLOAD_KINDS: readonly string[] = ["llama_server", "lmstudio", "lemonade"];
 
 /** The kinds this app can install and start itself (the backend's install offer says whether it can here). */
 export const INSTALLABLE_KINDS: readonly LocalRuntimeKind[] = ["llama_server", "lmstudio", "lemonade"];
@@ -344,6 +361,8 @@ const KNOWN_ERROR_CODES = new Set([
   "local_runtime_not_host_bound",
   "local_runtime_tunnel_down",
   "local_runtime_needs_key",
+  "local_runtime_key_rejected",
+  "local_runtime_not_omlx",
   "local_runtime_remote_no_process",
   "local_runtime_tunnel_declined",
   "local_runtime_host_state",

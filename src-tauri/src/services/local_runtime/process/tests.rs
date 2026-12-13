@@ -2,7 +2,7 @@ use super::*;
 use crate::schema::settings::LocalRuntimeSetting;
 
 fn record_of(id: &str, kind: &str, url: &str) -> RuntimeRecord {
-    let setting = LocalRuntimeSetting { id: id.into(), kind: kind.into(), base_url: url.into(), listener_uid: None, label: None, extra: Default::default() };
+    let setting = LocalRuntimeSetting { id: id.into(), kind: kind.into(), base_url: url.into(), listener_uid: None, label: None, parallel: None, extra: Default::default() };
     super::super::validate_record(&setting, false).unwrap_or_else(|e| panic!("{e:?}"))
 }
 
@@ -52,6 +52,17 @@ fn llama_server_starts_as_a_loopback_router_with_a_window_and_one_slot() {
     assert_eq!(launch.dir, own);
     assert_eq!(env_of(&launch, "LD_LIBRARY_PATH"), None, "a binary outside the install root needs no library path");
     assert_eq!(launch.folders, [own.join("models"), own.join("cache")]);
+}
+
+/// `-c` is the context of all slots together, so it grows with them: each
+/// request keeps the window a single one gets.
+#[test]
+fn llama_server_with_parallel_requests_gets_a_window_for_each() {
+    let mut rec = record_of("rt-abcd1", "llama_server", "http://127.0.0.1:18080");
+    rec.parallel = 4;
+    let launch = launch_of(plan_of(&rec, &PathBuf::from("llama-server"), &state()).unwrap());
+    let at = launch.args.iter().position(|a| a == "-c").unwrap();
+    assert_eq!(launch.args[at..], ["-c", "131072", "-np", "4"]);
 }
 
 /// Gap 163: the router demands the start's key (from its environment, which
@@ -176,7 +187,7 @@ fn no_start_argument_carries_an_address_or_anything_the_renderer_sent() {
 #[test]
 fn only_a_loopback_address_without_a_path_is_started() {
     let why = |kind: &str, url: &str, allow_remote: bool| {
-        let setting = LocalRuntimeSetting { id: "rt-abcd5".into(), kind: kind.into(), base_url: url.into(), listener_uid: None, label: None, extra: Default::default() };
+        let setting = LocalRuntimeSetting { id: "rt-abcd5".into(), kind: kind.into(), base_url: url.into(), listener_uid: None, label: None, parallel: None, extra: Default::default() };
         let rec = super::super::validate_record(&setting, allow_remote).unwrap();
         plan_of(&rec, &PathBuf::from("bin"), &state()).unwrap_err()
     };

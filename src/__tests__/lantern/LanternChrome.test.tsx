@@ -256,6 +256,35 @@ describe("Threads (B7)", () => {
       rect.mockRestore();
     }
   });
+
+  it("draws no line to a lamp scrolled out of its tab strip, until it is scrolled back", async () => {
+    setStyle("lantern");
+    useProjectsStore.setState({ projects: [{ id: "p1", name: "Thesis", status: "active", position: 1, local_file: "/p1/project.json" } as ProjectEntry] });
+    useLanternHandoffs.getState().note("p1:a", "p1:b");
+    // The strip ends at 200; b's lamp sits past it, still inside the window.
+    let bLeft = 380;
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("tab-strip")) return { left: 0, top: 0, width: 200, height: 40 } as DOMRect;
+      return { left: this.dataset.lnPty === "p1:b" ? bLeft : 10, top: 10, width: 20, height: 20 } as DOMRect;
+    });
+    try {
+      const { container } = await renderSettled(
+        <>
+          <div className="tab-strip">
+            <TabLamp scope="p1" tab={agent("a")} />
+            <TabLamp scope="p1" tab={agent("b")} />
+          </div>
+          <LanternThreads />
+        </>,
+      );
+      expect(container.querySelector(".ln-thread")).toBeNull();
+      bLeft = 120;
+      fireEvent.scroll(container.querySelector(".tab-strip")!);
+      await waitFor(() => expect(container.querySelector(".ln-thread")).not.toBeNull());
+    } finally {
+      rect.mockRestore();
+    }
+  });
 });
 
 describe("Surfacing (B3)", () => {

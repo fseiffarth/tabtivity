@@ -111,7 +111,7 @@ export interface LocalRuntimeSetting {
 }
 
 /** The runtime kinds (`services::local_runtime::RuntimeKind`). */
-export type LocalRuntimeKind = "llama_server" | "lmstudio" | "lemonade" | "openai_compat";
+export type LocalRuntimeKind = "llama_server" | "lmstudio" | "lemonade" | "omlx" | "openai_compat";
 
 /** One answer of the runtime seam: known, or a reason code (`WHY_*` in
  *  `services::local_runtime`) the UI words. */
@@ -134,6 +134,12 @@ export interface LocalRuntimeInfo {
    *  `HostInfo`): which machine, its state, whether a key is saved. Absent for
    *  a runtime on this computer. */
   host?: RuntimeHostInfo;
+  /** Whether a key is saved, for a runtime on this computer that takes one (oMLX);
+   *  absent for any other. The key itself never crosses. */
+  hasKey?: boolean;
+  /** How many requests one loaded model answers at once, for a runtime that takes the
+   *  setting (llama.cpp on this computer, LM Studio); absent for any other. */
+  parallel?: number;
 }
 
 /** The one state vocabulary of a runtime on a connected machine (plan decision 16). */

@@ -122,3 +122,5 @@ a7dcb91c0f97d9f323de230fe968ec67a39f645a:src-tauri/src/services/local_runtime/fi
 3c48dc754674c46cff3287203e620ceab15a8946:src-tauri/src/services/mobile_control/host/tests.rs:github-pat:1029
 # a made-up 16-hex runtime key in a launch test, not a secret
 2074f1514b52e1314834cad51cf4dcf609f5bdc8:src-tauri/src/services/local_runtime/launch/tests.rs:generic-api-key:393
+# a made-up oMLX key in a launch test, not a secret
+d3a111d45808625b32d0af81a910f48f54871dd1:src-tauri/src/services/local_runtime/launch/tests.rs:generic-api-key:489

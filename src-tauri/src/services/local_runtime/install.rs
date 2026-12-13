@@ -43,7 +43,8 @@ use super::{Answer, RuntimeKind};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
-/// The kind has nothing to install (a generic server is whatever the user runs).
+/// The kind has nothing to install (a generic server is whatever the user runs;
+/// oMLX is its own app, or a Homebrew formula no fence can confine).
 pub const WHY_NO_INSTALL: &str = "no_install";
 /// No install was measured on this platform: install it by hand, it is then connect-only.
 pub const WHY_INSTALL_UNMEASURED: &str = "install_unmeasured";
@@ -164,7 +165,7 @@ pub fn install_dir(kind: RuntimeKind, root: &Path) -> Option<PathBuf> {
         RuntimeKind::LlamaServer => Some(runtimes_dir(kind, root)?.join(LLAMA_TAG)),
         RuntimeKind::Lemonade => Some(runtimes_dir(kind, root)?.join(LEMONADE_VERSION)),
         RuntimeKind::LmStudio => Some(root.join(".lmstudio")),
-        RuntimeKind::OpenAiCompat => None,
+        RuntimeKind::Omlx | RuntimeKind::OpenAiCompat => None,
     }
 }
 
@@ -173,7 +174,7 @@ pub fn runtimes_dir(kind: RuntimeKind, root: &Path) -> Option<PathBuf> {
     let leaf = match kind {
         RuntimeKind::LlamaServer => "llama.cpp",
         RuntimeKind::Lemonade => "lemonade",
-        RuntimeKind::LmStudio | RuntimeKind::OpenAiCompat => return None,
+        RuntimeKind::LmStudio | RuntimeKind::Omlx | RuntimeKind::OpenAiCompat => return None,
     };
     Some(root.join(leaf))
 }
@@ -203,7 +204,7 @@ pub fn plan_for(kind: RuntimeKind, platform: Platform, root: &Path) -> Answer<In
         Answer::Known(InstallPlan { script, version: version.map(str::to_string), dir: dir.clone() })
     };
     match kind {
-        RuntimeKind::OpenAiCompat => Answer::unsupported(WHY_NO_INSTALL),
+        RuntimeKind::Omlx | RuntimeKind::OpenAiCompat => Answer::unsupported(WHY_NO_INSTALL),
         RuntimeKind::LlamaServer if linux_x64 => {
             plan(archive_script(&dir, LLAMA_URL, LLAMA_SHA256, "llama-server"), Some(LLAMA_TAG))
         }

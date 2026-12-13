@@ -98,8 +98,8 @@ export function MachineConnectButton({ host, onConnected }: { host: RemoteRuntim
 }
 
 /**
- * The API key of a runtime on a connected machine: a password field that never
- * shows a stored value (`hasKey` says one is saved). Save stores it in the
+ * The API key of a runtime on a connected machine, or of an oMLX on this
+ * computer: a password field that never shows a stored value (`hasKey` says one is saved). Save stores it in the
  * keychain (`set_runtime_key`), which lists again over an open tunnel.
  */
 export function RuntimeKeyField({
@@ -115,7 +115,7 @@ export function RuntimeKeyField({
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const hasKey = !!runtime.host?.hasKey;
+  const hasKey = runtime.hasKey ?? !!runtime.host?.hasKey;
 
   const save = async () => {
     if (!key.trim()) return;
@@ -125,7 +125,8 @@ export function RuntimeKeyField({
       const answer = await setRuntimeKey(runtime.id, key.trim());
       upsert(answer.runtime);
       setKey("");
-      if (answer.problem) setError(hostErrorText(answer.problem, t));
+      // An oMLX's panel lists again and says the problem itself, until it is gone.
+      if (answer.problem && runtime.host) setError(hostErrorText(answer.problem, t));
       onAnswer?.(answer);
     } catch (err) {
       setError(hostErrorText(err, t));
@@ -137,7 +138,8 @@ export function RuntimeKeyField({
   return (
     <div className="runtime-host-key">
       <label>
-        {t("localRuntime.host.key")} <UntestedTag id="localRuntime.hostKey" />
+        {t("localRuntime.host.key")}{" "}
+        {runtime.host ? <UntestedTag id="localRuntime.hostKey" /> : <UntestedTag id="localRuntime.omlx" />}
         <input
           type="password"
           value={key}

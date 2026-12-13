@@ -616,6 +616,14 @@ describe(`${BRAND.display} Mobile — Antigravity 1.5.28, the context indicator 
     expect(picker!.frameStart).toBe(readAntigravityPicker(plain)!.frameStart);
   });
 
+  // 1.5.30 rounds the label to a percentage (its changelog's `ctx 42%`; the row is not captured).
+  it("reads 1.5.30's percentage label as the same divider", () => {
+    const percent = capturedScreen(rows(`${"─".repeat(90)} ctx 42% ──`));
+    expect(readAntigravityPicker(percent)?.options).toHaveLength(3);
+    expect(readAntigravityPicker(percent)!.frameStart).toBe(readAntigravityPicker(plain)!.frameStart);
+    expect(inputFrameStart(percent, LABEL)).toBe(inputFrameStart(plain, LABEL));
+  });
+
   it("still reads the footer's model and effort", () => {
     expect(sessionStatus(open, LABEL)).toEqual({ model: "Gemini 3.1 Pro", effort: "low" });
   });

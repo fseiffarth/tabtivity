@@ -2658,6 +2658,7 @@ pub fn run() {
             commands::local_runtime::local_runtime_process,
             commands::local_runtime::local_runtime_install_offer,
             commands::local_runtime::start_local_runtime,
+            commands::local_runtime::set_local_runtime_parallel,
             commands::local_runtime::stop_local_runtime,
             commands::local_runtime::pull_runtime_model,
             commands::local_runtime::delete_runtime_model,

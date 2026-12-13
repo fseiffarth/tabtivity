@@ -57,7 +57,7 @@ use std::time::{Duration, Instant};
 
 /// The binary is nowhere the lookup looks: the UI turns this into an install offer.
 pub const WHY_NOT_INSTALLED: &str = "not_installed";
-/// A generic OpenAI-compatible server is whatever the user runs: nothing to start.
+/// A generic OpenAI-compatible server or an oMLX is whatever the user runs: nothing to start.
 pub const WHY_NO_START: &str = "no_start";
 /// Only `127.0.0.1`, `localhost` and `[::1]` without a path prefix are started.
 pub const WHY_NOT_LOCAL_ADDRESS: &str = "not_local_address";
@@ -322,10 +322,11 @@ pub(crate) fn forget_for_test(id: &str) {
 
 // ── The key of a start ─────────────────────────────────────────────────────
 
-/// A random key a runtime this run started demands as `Authorization: Bearer`
-/// (gap 163): 32 bytes from the OS, written as 64 lowercase hex digits (so it
-/// can ride a header, an environment variable or TOML as is). Fresh per start,
-/// held in memory only. Its `Debug` hides it.
+/// The key a runtime on this computer demands as `Authorization: Bearer`: for
+/// one this run started (gap 163) 32 bytes from the OS, written as 64 lowercase
+/// hex digits (so it can ride a header, an environment variable or TOML as is),
+/// fresh per start and held in memory only; for an oMLX the one the user saved
+/// in the keychain ([`RuntimeKey::saved`]). Its `Debug` hides it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct RuntimeKey(String);
 
@@ -339,6 +340,12 @@ impl RuntimeKey {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// The key the user saved for a server they run ([`super::runtime_key`]):
+    /// visible ASCII, not the hex of a fresh one.
+    pub(super) fn saved(text: String) -> RuntimeKey {
+        RuntimeKey(text)
     }
 
     /// A fixed key for a test.
@@ -415,7 +422,7 @@ pub fn runtime_dir(state_dir: &Path, id: &str) -> PathBuf {
 /// environment, `keys` in the environment only. `Err` is the reason code when
 /// this kind or address is not started from here. Pure + tested.
 pub fn plan(record: &RuntimeRecord, binary: &Path, state_dir: &Path, keys: &StartKeys) -> Result<Plan, &'static str> {
-    if record.kind == RuntimeKind::OpenAiCompat {
+    if matches!(record.kind, RuntimeKind::Omlx | RuntimeKind::OpenAiCompat) {
         return Err(WHY_NO_START);
     }
     let host = bind_host(record).ok_or(WHY_NOT_LOCAL_ADDRESS)?;
@@ -433,7 +440,8 @@ pub fn plan(record: &RuntimeRecord, binary: &Path, state_dir: &Path, keys: &Star
     Ok(match record.kind {
         // Router mode (no `-m`): models from the folder and the Hub cache, loaded on
         // demand. Without `-c` a model loads at its trained window (42 GB for a 2.5 GB
-        // file was measured), and `-np 1` keeps one slot per model.
+        // file was measured). `-np` is the slots per model (`super::parallel`, 1 unless
+        // the user asked for more) and divides `-c`, so `-c` grows with it.
         //
         // The key and the switches ride the environment (`LLAMA_API_KEY`, b12952's
         // `--help`): the router strips `--api-key` from the children it starts per
@@ -449,8 +457,8 @@ pub fn plan(record: &RuntimeRecord, binary: &Path, state_dir: &Path, keys: &Star
             let mut args = strings(&["--models-dir"]);
             args.push(path(&models));
             args.extend(strings(&["--host", host, "--port", &port, "-c"]));
-            args.push(super::DEFAULT_LOAD_CONTEXT.to_string());
-            args.extend(strings(&["-np", "1"]));
+            args.push((super::DEFAULT_LOAD_CONTEXT * u64::from(record.parallel)).to_string());
+            args.extend(strings(&["-np", &record.parallel.to_string()]));
             env.push(var("LLAMA_API_KEY", keys.api.as_str().to_string()));
             env.push(var("LLAMA_ARG_CORS_ORIGINS", "localhost".to_string()));
             env.push(var("LLAMA_CACHE", path(&cache)));
@@ -483,7 +491,7 @@ pub fn plan(record: &RuntimeRecord, binary: &Path, state_dir: &Path, keys: &Star
             home: install_root_of(state_dir),
             server_start: strings(&["server", "start", "--port", &port, "--bind", host]),
         },
-        RuntimeKind::OpenAiCompat => return Err(WHY_NO_START),
+        RuntimeKind::Omlx | RuntimeKind::OpenAiCompat => return Err(WHY_NO_START),
     })
 }
 
@@ -515,7 +523,7 @@ pub fn find_binary_in(kind: RuntimeKind, state_dir: &Path) -> Option<PathBuf> {
         RuntimeKind::LlamaServer => "llama-server",
         RuntimeKind::LmStudio => "lms",
         RuntimeKind::Lemonade => "lemond",
-        RuntimeKind::OpenAiCompat => return None,
+        RuntimeKind::Omlx | RuntimeKind::OpenAiCompat => return None,
     });
     let root = install_root_of(state_dir);
     let mut dirs: Vec<PathBuf> = Vec::new();
@@ -534,7 +542,7 @@ pub fn find_binary_in(kind: RuntimeKind, state_dir: &Path) -> Option<PathBuf> {
             dirs.push(root.join(".lmstudio").join("bin"));
             dirs.push(root.join(".cache").join("lm-studio").join("bin"));
         }
-        RuntimeKind::OpenAiCompat => {}
+        RuntimeKind::Omlx | RuntimeKind::OpenAiCompat => {}
     }
     let real_root = root.canonicalize().ok()?;
     dirs.into_iter().map(|d| d.join(&name)).find(|p| p.is_file() && p.canonicalize().is_ok_and(|real| real.starts_with(&real_root)))
@@ -592,7 +600,7 @@ fn prune_now(record: &RuntimeRecord) -> bool {
 
 /// Whether the kind and address are ones that are started at all.
 fn plan_check(record: &RuntimeRecord) -> Result<(), &'static str> {
-    if record.kind == RuntimeKind::OpenAiCompat {
+    if matches!(record.kind, RuntimeKind::Omlx | RuntimeKind::OpenAiCompat) {
         return Err(WHY_NO_START);
     }
     bind_host(record).map(|_| ()).ok_or(WHY_NOT_LOCAL_ADDRESS)

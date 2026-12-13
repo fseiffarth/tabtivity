@@ -87,16 +87,31 @@ export function useSentPrompts(target: string | undefined): readonly SentPrompt[
  * was seen working (a prompt queued behind a long turn is recorded only once
  * the CLI takes it up). */
 export const PENDING_MS = 60_000;
-/** How long an OpenCode slash command shows as sending. OpenCode runs one at
- * once (a dialog, `/resume`'s session list, or its own action) and never
- * queues it behind the turn nor records the typed words, so the agent at work
- * must not keep its bubble up. */
-export const OPENCODE_COMMAND_MS = 4_000;
+/** How long a command the CLI runs at once ({@link runsAtOnce}) shows as
+ * sending: the agent at work must not keep its bubble up. */
+export const COMMAND_MS = 4_000;
+
+/** Whether `family`'s CLI acts on `text` the moment it is entered, its turn
+ * running or not: it never waits in the queue, and the session never records
+ * the typed words. OpenCode's every slash command (a dialog, `/resume`'s
+ * session list, or its own action); Codex's bare ones, which it runs or
+ * refuses ("disabled while a task is in progress") — `/permissions` opens and
+ * applies mid-turn (0.177.3, 2026-12-12, live rollouts). One with words
+ * (`/plan …`) may be a prompt. */
+export function runsAtOnce(text: string, family: string | null): boolean {
+  if (family === "opencode") return text.trimStart().startsWith("/");
+  return family === "codex" && /^\s*\/[\w-]+\s*$/u.test(text);
+}
+
+/** Codex's bare `/permissions`: what it sets holds from the next turn on. */
+export function isCodexPermissions(text: string, family: string | null): boolean {
+  return family === "codex" && text.trim() === "/permissions";
+}
 
 /** When `item`, never recorded, stops showing as sending: `family` is the
  * tab's CLI (`queueFamily`), `workingSeenAt` the last moment it was seen at work. */
 export function pendingDueAt(item: SentPrompt, family: string | null, workingSeenAt: number): number {
-  if (family === "opencode" && item.text.trimStart().startsWith("/")) return item.sentAt + OPENCODE_COMMAND_MS;
+  if (runsAtOnce(item.text, family)) return item.sentAt + COMMAND_MS;
   return Math.max(item.sentAt, workingSeenAt) + PENDING_MS;
 }
 

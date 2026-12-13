@@ -10,9 +10,11 @@
 //! * **Every answer's body is read**, not just its status: LM Studio answers a
 //!   route it lacks with **HTTP 200 and `{"error": …}`** ([`native::judge`]).
 //! * **Load:** `POST /api/v1/models/load` with an **explicit
-//!   `context_length`** ([`load_context`]) and `parallel: 1`: a chat on an
-//!   unloaded model otherwise loads it itself at 8192 with 4 slots, which an
-//!   agent's prompt does not fit. The call blocks until the model is ready.
+//!   `context_length`** and `parallel` ([`parallel::load_shape`], one slot
+//!   unless the user asked for more): a chat on an unloaded model otherwise
+//!   loads it itself at 8192 with 4 slots, which an agent's prompt does not
+//!   fit. The slots share the context, so the window reported is one
+//!   request's ([`parallel::share`]). The call blocks until the model is ready.
 //! * **Unload:** `POST /api/v1/models/unload` takes an `instance_id`, which is
 //!   read from the listing, never from the caller.
 //! * **Locality is never `Local`:** the REST listing has no local/remote
@@ -31,6 +33,8 @@ pub struct LmStudio {
     target: Target,
     prefix: String,
     pace: Pace,
+    /// How many requests a model loaded from here answers at once.
+    parallel: u32,
 }
 
 /// One listed model, reduced to what this adapter reads.
@@ -39,7 +43,7 @@ struct Entry {
     key: String,
     size: Option<u64>,
     max_window: Option<u64>,
-    /// `(instance id, loaded window)` per loaded instance.
+    /// `(instance id, window one request can rely on)` per loaded instance.
     instances: Vec<(String, Option<u64>)>,
     tools: Option<bool>,
     vision: Option<bool>,
@@ -57,8 +61,8 @@ impl Entry {
 }
 
 /// The chat models of a listing body, in order (embedding models are not
-/// offered). Pure + tested.
-fn entries_in(body: &Value) -> Vec<Entry> {
+/// offered), for a runtime set to `parallel` requests. Pure + tested.
+fn entries_in(body: &Value, parallel: u32) -> Vec<Entry> {
     let items = body["models"].as_array().map(Vec::as_slice).unwrap_or_default();
     native::cap_unique(
         items.iter().filter(|m| m["type"].as_str() != Some("embedding")).filter_map(|m| {
@@ -68,7 +72,11 @@ fn entries_in(body: &Value) -> Vec<Entry> {
                 .map(Vec::as_slice)
                 .unwrap_or_default()
                 .iter()
-                .filter_map(|i| Some((listed_id(&i["id"])?.to_string(), window(&i["config"]["context_length"]))))
+                .filter_map(|i| {
+                    let config = &i["config"];
+                    let one = window(&config["context_length"]).map(|all| parallel::share(all, config["parallel"].as_u64(), parallel));
+                    Some((listed_id(&i["id"])?.to_string(), one))
+                })
                 .collect();
             let caps = &m["capabilities"];
             Some(Entry {
@@ -89,7 +97,13 @@ fn entries_in(body: &Value) -> Vec<Entry> {
 
 impl LmStudio {
     pub fn new(target: Target, prefix: String) -> LmStudio {
-        LmStudio { target, prefix, pace: Pace::LIVE }
+        LmStudio { target, prefix, pace: Pace::LIVE, parallel: 1 }
+    }
+
+    /// The same server with the user's number of parallel requests.
+    pub fn with_parallel(mut self, parallel: u32) -> LmStudio {
+        self.parallel = parallel;
+        self
     }
 
     /// The same server with its own download pacing (tests poll at once).
@@ -103,7 +117,7 @@ impl LmStudio {
     }
 
     fn listing(&self) -> Result<Vec<Entry>, String> {
-        Ok(entries_in(&native::get(&self.target, &self.path("/api/v1/models"))?))
+        Ok(entries_in(&native::get(&self.target, &self.path("/api/v1/models"))?, self.parallel))
     }
 
     fn entry_of<'a>(listing: &'a [Entry], model: &str) -> Result<&'a Entry, String> {
@@ -152,10 +166,11 @@ impl LocalRuntime for LmStudio {
         if entry.loaded() {
             return Ok(Answer::Known(()));
         }
+        let (context, slots) = parallel::load_shape(entry.max_window, self.parallel);
         let body = json!({
             "model": entry.key,
-            "context_length": load_context(entry.max_window),
-            "parallel": 1,
+            "context_length": context,
+            "parallel": slots,
             "echo_load_config": false,
         });
         let answer = native::send(&self.target, "POST", &self.path("/api/v1/models/load"), &body, LOAD_READ_TIMEOUT).map_err(native::settle_err)?;

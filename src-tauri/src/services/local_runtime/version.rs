@@ -29,7 +29,7 @@ pub fn version_args(kind: RuntimeKind) -> Option<&'static [&'static str]> {
     match kind {
         RuntimeKind::LlamaServer | RuntimeKind::Lemonade => Some(&["--version"]),
         RuntimeKind::LmStudio => Some(&["version"]),
-        RuntimeKind::OpenAiCompat => None,
+        RuntimeKind::Omlx | RuntimeKind::OpenAiCompat => None,
     }
 }
 

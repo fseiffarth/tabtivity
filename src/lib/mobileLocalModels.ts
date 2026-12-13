@@ -70,7 +70,7 @@ export interface MobileLocalRuntime {
   id: string;
   /** The user's name for it; "" when it has none (the phone names the kind). */
   label: string;
-  /** `llama_server`, `lmstudio`, `lemonade`, `openai_compat`, else `other`. */
+  /** `llama_server`, `lmstudio`, `lemonade`, `omlx`, `openai_compat`, else `other`. */
   kind: string;
   state: MobileRuntimeState;
   /** Load and unload work on this runtime from here. */

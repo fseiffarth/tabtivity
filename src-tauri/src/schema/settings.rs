@@ -185,7 +185,7 @@ pub struct CustomEndpoint {
 pub struct LocalRuntimeSetting {
     /// `rt-<random>`; never a reserved scope id, never `ollama`.
     pub id: String,
-    /// `llama_server`, `lmstudio`, `lemonade` or `openai_compat`.
+    /// `llama_server`, `lmstudio`, `lemonade`, `omlx` or `openai_compat`.
     pub kind: String,
     /// `http://host:port[/prefix]`: plain HTTP, loopback unless
     /// `ollama_allow_remote_host` is on.
@@ -197,6 +197,10 @@ pub struct LocalRuntimeSetting {
     /// What the user calls it; unset shows the kind's name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// How many requests one loaded model answers at once
+    /// (`local_runtime::parallel`; llama.cpp and LM Studio); unset is 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parallel: Option<u32>,
     #[serde(flatten)]
     pub extra: HashMap<String, Value>,
 }
@@ -2609,7 +2613,7 @@ mod default_rule_tests {
         let want: Value = serde_json::from_str(json).unwrap();
         assert_eq!(back["local_runtimes"], want["local_runtimes"]);
         // An existing record writes back the same bytes.
-        let one = r#"{"id":"rt-abc123","kind":"lmstudio","base_url":"http://127.0.0.1:1234","listener_uid":7,"label":"LM"}"#;
+        let one = r#"{"id":"rt-abc123","kind":"lmstudio","base_url":"http://127.0.0.1:1234","listener_uid":7,"label":"LM","parallel":4}"#;
         let entry: LocalRuntimeEntry = serde_json::from_str(one).unwrap();
         assert_eq!(serde_json::to_string(&entry).unwrap(), one);
     }

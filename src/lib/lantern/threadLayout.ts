@@ -89,3 +89,9 @@ export function visibleBox(box: Box, viewport: { width: number; height: number }
     box.top < viewport.height
   );
 }
+
+/** Whether a box's centre, where a thread ends, lies within `clip`. */
+export function centreInside(box: Box, clip: Box): boolean {
+  const { x, y } = centreOf(box);
+  return x >= clip.left && x <= clip.left + clip.width && y >= clip.top && y <= clip.top + clip.height;
+}

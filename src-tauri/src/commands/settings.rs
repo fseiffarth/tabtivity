@@ -62,12 +62,14 @@ fn save_settings_at(path: &std::path::Path, settings: Settings) -> Result<(), St
         let rev = current.rev + 1;
         let git_token = current.git_token.take();
         let endpoints = current.agent_api_custom_endpoints.take();
+        let runtimes = current.local_runtimes.take();
         *current = settings.clone();
         current.rev = rev;
         // Never the renderer's to write: it is never sent one (`get_settings`).
         current.git_token = git_token;
         // Where a saved API key goes is the add/remove commands' to say.
         current.agent_api_custom_endpoints = endpoints;
+        current.local_runtimes = runtimes;
         Ok(current.clone())
     })?;
     if let Some(previous) = previous {
@@ -99,6 +101,8 @@ fn patch_settings_at(path: &std::path::Path, mut patch: Map<String, Value>) -> R
     // `agent_api_custom_endpoint_add`/`_remove`/`_refresh_models` change the
     // list, never a patch (a paired browser can send one too).
     patch.remove("agent_api_custom_endpoints");
+    // Likewise a saved runtime's address: the runtime commands' to change.
+    patch.remove("local_runtimes");
     let mut previous = None;
     let saved = storage::patch_json(path, Settings::default(), |settings| {
         seed_default_global_apps(settings);
@@ -561,6 +565,27 @@ mod tests {
         whole.agent_api_custom_endpoints = Some(vec![endpoint("https://llm.example.com/v1")]);
         save_settings_at(&path, whole).unwrap();
         assert_eq!(storage::read_json::<Settings>(&path).unwrap().agent_api_custom_endpoints, Some(vec![ours]));
+    }
+
+    /// Nor can either re-aim a saved runtime, whose key would go to the new
+    /// address, or drop one and leave its key behind.
+    #[test]
+    fn a_patch_or_a_save_cannot_retarget_a_saved_runtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let list = |port: u16| serde_json::json!([{ "id": "rt-omlx0001", "kind": "omlx", "base_url": format!("http://127.0.0.1:{port}") }]);
+        storage::write_json(&path, &serde_json::json!({ "local_runtimes": list(8000) })).unwrap();
+        let on_disk = || storage::read_json::<Value>(&path).unwrap()["local_runtimes"].clone();
+        let ours = on_disk();
+        for theirs in [list(9999), serde_json::json!([]), Value::Null] {
+            let patch = serde_json::from_value::<Map<String, Value>>(serde_json::json!({ "local_runtimes": theirs, "language": "de" })).unwrap();
+            assert_eq!(patch_settings_at(&path, patch).unwrap().language.as_deref(), Some("de"), "the rest of the patch lands");
+            assert_eq!(on_disk(), ours);
+        }
+        let mut whole = storage::read_json::<Settings>(&path).unwrap();
+        whole.local_runtimes = None;
+        save_settings_at(&path, whole).unwrap();
+        assert_eq!(on_disk(), ours);
     }
 
     /// The Mobile host block round-trips every key through a patch: the phone

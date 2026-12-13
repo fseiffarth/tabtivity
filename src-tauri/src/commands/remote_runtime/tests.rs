@@ -342,3 +342,17 @@ fn a_removed_record_that_no_longer_validates_still_ends_its_machine_connection()
     assert_eq!(machine_to_end("bob@lab.example:22", &globals(), &still), None);
     assert_eq!(machine_to_end("alice@gpu.example:2222", &globals(), &after), None);
 }
+
+/// Which runtime on this computer a key can be saved for: an oMLX at a
+/// loopback address, and nothing else.
+#[test]
+fn a_key_is_taken_for_an_omlx_here_and_refused_for_any_other_kind_here() {
+    let record = |kind: &str, url: &str| {
+        let setting = serde_json::from_value(json!({ "id": "rt-key00001", "kind": kind, "base_url": url })).unwrap();
+        rt::validate_record(&setting, true).unwrap()
+    };
+    assert!(takes_key(record("omlx", "http://127.0.0.1:8000")).is_ok());
+    for (kind, url) in [("omlx", "http://192.0.2.9:8000"), ("llama_server", "http://127.0.0.1:8080"), ("openai_compat", "http://127.0.0.1:8000")] {
+        assert_eq!(takes_key(record(kind, url)).unwrap_err(), tunnel::NOT_HOST_BOUND, "{kind} {url}");
+    }
+}

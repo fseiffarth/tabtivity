@@ -300,6 +300,7 @@ pub fn validate_host_record(record: &LocalRuntimeHostSetting, machines: &Machine
         base: no_local_address(&prefix),
         listener_uid: None,
         label,
+        parallel: 1,
         host: Some(HostBinding {
             spec,
             target_key: target_key.to_string(),

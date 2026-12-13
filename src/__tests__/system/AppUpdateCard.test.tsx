@@ -36,7 +36,7 @@ function backend(answer: AppReleaseStatus | null) {
   );
 }
 
-const title = (latest: string) => new RegExp(`${BRAND.display} ${latest.replace(/\./g, "\\.")} is out`);
+const title = (latest: string) => new RegExp(`${BRAND.display} ${latest.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} is out`);
 
 beforeEach(() => {
   invokeMock.mockReset();

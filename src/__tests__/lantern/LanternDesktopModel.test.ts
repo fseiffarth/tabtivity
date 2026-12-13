@@ -9,7 +9,7 @@ import { beamInput, beamScopes, parseBeam } from "../../lib/lantern/beam";
 import { BLOOM_ORDER, bloomActions, bloomMoved, isBloomKey, petalOffset } from "../../lib/lantern/bloom";
 import { newlySurfaced, quayCards, quayCount, quayHide, quayHideKey, quayPrimary, quayUnhidden, quayVisible } from "../../lib/lantern/quay";
 import { rollupLantern } from "../../lib/lantern/rollup";
-import { centreOf, flipFrom, pointsAlong, threadCurve, visibleBox } from "../../lib/lantern/threadLayout";
+import { centreInside, centreOf, flipFrom, pointsAlong, threadCurve, visibleBox } from "../../lib/lantern/threadLayout";
 import { tideChipTarget, tideCounts, tideHourTicks, tidePercent, tidePillAnchor, tideStep } from "../../lib/lantern/tideScrub";
 import { TIDE_AHEAD_MS, TIDE_PAST_MS } from "../../lib/lantern/tide";
 
@@ -262,5 +262,12 @@ describe("thread and flight geometry", () => {
     expect(visibleBox({ left: 10, top: 10, width: 0, height: 0 }, viewport)).toBe(false);
     expect(visibleBox({ left: -40, top: 10, width: 20, height: 20 }, viewport)).toBe(false);
     expect(visibleBox({ left: 900, top: 10, width: 20, height: 20 }, viewport)).toBe(false);
+  });
+
+  it("keeps a lamp only while its centre is inside its strip", () => {
+    const strip = { left: 100, top: 0, width: 200, height: 40 };
+    expect(centreInside({ left: 285, top: 10, width: 20, height: 20 }, strip)).toBe(true);
+    expect(centreInside({ left: 295, top: 10, width: 20, height: 20 }, strip)).toBe(false);
+    expect(centreInside({ left: 80, top: 10, width: 20, height: 20 }, strip)).toBe(false);
   });
 });

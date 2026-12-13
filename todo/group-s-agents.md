@@ -3776,6 +3776,15 @@ unchanged; the new agents are additive.
   - [ ] ✅ Works on macOS
   - [ ] ❌ Doesn't work on macOS
 
+### Antigravity updates itself from a quota read (Windows)
+
+- [ ] `agy usage` and `agy models` leave a detached `agy --bg-updater` that
+  swaps the binary, whatever `AGY_CLI_DISABLE_AUTO_UPDATE` says (1.5.13 and
+  1.5.29, 2026-12-12; `docs/third_party_update_checklist.md` §1.5). On Windows
+  nothing fences the app's `usage --json` read, so it can update agy behind
+  Manage CLIs. One way: run that probe in a kill-on-close job
+  (`services::session_host::win::job` has one), so the updater ends with it.
+
 ### Turn state from each CLI's own hooks — `docs/done/agent_tab_resume_plan.md` (follow-up run)
 
 - [x] Built 2026-11-16: Claude's failure and elicitation events, Codex's
@@ -4052,6 +4061,27 @@ unchanged; the new agents are additive.
   - [ ] ❌ Doesn't work on Linux (Wayland)
   - [ ] ✅ Works on Windows
   - [ ] ❌ Doesn't work on Windows
+  - [ ] ✅ Works on macOS
+  - [ ] ❌ Doesn't work on macOS
+
+### oMLX on a Mac — `docs/context/local_runtimes.md` (oMLX)
+
+- [x] Built 2026-12-12 (uncommitted) from oMLX's source, not measured:
+  `local_runtime/omlx.rs`, its saved key, the kind in Add runtime… on a Mac.
+- [ ] Measure a running oMLX on a Mac and replace the synthetic bodies in
+  `native_tests.rs` `omlx_tests` with recorded fixtures.
+- [ ] macOS: a key read while the login keychain is locked may raise the unlock
+  dialog from a passive listing (`remote_credentials::get_os` checks the lock
+  first on Linux only; connected-machine keys share it). Check on a Mac.
+- [ ] Download, delete and a fenced install: the first two need oMLX's admin
+  API (main key), the last a `.dmg` unpacked inside `sandbox-exec`.
+- [ ] 🖐️ Manual test — oMLX: with oMLX running and a model in it, Models view →
+  Add runtime… → Kind: oMLX suggests `http://127.0.0.1:8000`; Add. The tab says
+  the server asks for an API key. Save a sub key from oMLX's security settings:
+  the status turns to Running with oMLX's version, and its chat models list
+  (no embedding models). Load moves a model to Running, Unload back. Open
+  with … → Claude Code and OpenCode answer a message. Remove key: the tab asks
+  for a key again. There is no Start, Install, Download or Delete.
   - [ ] ✅ Works on macOS
   - [ ] ❌ Doesn't work on macOS
 

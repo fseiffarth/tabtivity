@@ -140,11 +140,12 @@ rates, time to first token, load time and when it was tested. The result
 survives a restart, and the `+` menu's Local Model group shows the tested speed
 beside the model.
 
-## Other runtimes (llama.cpp, LM Studio, Lemonade)
+## Other runtimes (llama.cpp, LM Studio, Lemonade, oMLX)
 
 Ollama is not the only server. In the Models view, **Add runtime…** (after the
 Ollama tab) saves another server that runs models on this machine: a **llama.cpp
-server**, **LM Studio**, **Lemonade** or any **OpenAI-compatible server**. Pick
+server**, **LM Studio**, **Lemonade**, on a Mac **oMLX**, or any
+**OpenAI-compatible server**. Pick
 the kind, type the address (it is pre-filled with the kind's usual port), press
 **Probe** to see whether it answers (engine, version, model count) and **Add**.
 Each saved runtime gets a tab beside Ollama and its own block in the Models &
@@ -170,6 +171,22 @@ page also offers **Install** cards for the three that Tabtivity can install.
   **Delete** after a confirmation (only models the runtime itself downloaded).
   **Download a model** takes `user/repo` or `user/repo:quant` (Hugging Face) for
   llama.cpp and LM Studio, or a catalog name for Lemonade, with progress.
+- **Parallel requests** (LM Studio, and a llama.cpp server Tabtivity starts)
+  is how many requests one loaded model answers at the same time, 1 to 8. With
+  1, two agent tabs on the same model take turns. Each request keeps its full
+  context window, so memory use grows with the number: try 2 first on a small
+  GPU. It applies when the model is next loaded from here (LM Studio: unload it
+  first) or the server next started from here (llama.cpp: **Stop**, then
+  **Start**). An LM Studio model with a small maximum context gets fewer. For many
+  people on one GPU machine, use a shared vLLM server (below).
+- **oMLX** (Macs with Apple Silicon) is only connected to: install it, start it
+  and download or delete its models in its own app, then add it here (it usually
+  listens on port 8000). oMLX's app has you set an API key when you first open
+  it. Create a **sub key** in its security settings and save that one in the
+  **API key** field of the runtime's tab; it goes into your keychain. Agent tabs
+  on this runtime get the key too, and the main key could also change oMLX's
+  settings. Its rows have **Load**, **Unload**, **Test speed** and **Open
+  with …**.
 - **Open with …** on a model row lists the coding agents that can run on that
   runtime and model; one that cannot is greyed with its reason (for example
   Pi, Cline, Droid and OpenClaw run on Ollama only for now, or the model lacks

@@ -945,6 +945,21 @@ Claude's `/fast` — different thing.
   Not exercised: the subscription `/usage`, a live tab, the phone, a real
   sign-in. [Claude Code changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md)
 
+- **2.1.346 (2026-12-12, Windows), outside Tabtivity, beside 2.1.345** (npm
+  `@anthropic-ai/claude-code-win32-x64`, `latest`; changelog read) — nothing
+  to fix. Run on both, stub model, no login: `--help` of every subcommand (no
+  change); `turn_hooks.py`'s ten headless cases (same events and keys;
+  `CwdChanged` and `PostToolUse` race in `cwd` on both, and nothing reads
+  `CwdChanged`); `pscheck.py` (only `PermissionDenied`'s two-word `reason` is
+  missed, on both; the hook needs `reason` for `SessionEnd` alone); `otel.py`
+  (same span names and token attributes; the app's own environment adds
+  `gen_ai.request.max_tokens`, `.reasoning.level`, `.stream` and
+  `gen_ai.response.time_to_first_chunk`, metadata only). Compared as strings in
+  the two binaries only, no screen drawn (no tmux there): the dialog, `/model`
+  and `/usage` texts, unchanged where found. Not exercised: every `tui_` case, the
+  frame replay, `hooks.sh` and `meta.py` (login), the subscription `/usage`, a
+  sign-in, a live tab, the phone.
+
 - **2.1.345 (2026-12-11, Linux), outside Tabtivity, beside 2.1.337** (npm
   `@anthropic-ai/claude-code-linux-x64`, the `next` tag; `latest` is 2.1.341,
   `stable` 2.1.332; 2.1.338 was never published, 2.1.339–2.1.341 read in the
@@ -1112,6 +1127,22 @@ tab and resume/fork remain tagged for live verification.
   with the highlight (PageUp/PageDown page it), drops the queue's heading and
   ends `enter submit ^] skip option N/M shift+→ main prompt` (wrapped on a
   narrow pane); rows are read by their printed number (`readQueuedPicker`).
+- **0.177.3 (2026-12-12, Windows), outside Tabtivity, beside 0.177.1** (npm
+  `@openai/codex@<v>-win32-x64`; 0.177.2 is a tag that was never released) —
+  the source diff between the tags is the model catalog, its test snapshots, a CI
+  step and the changelog: no TUI, rollout, resume, hook or config code. The
+  catalog gains `gpt-6.3-astra` (first row and default, effort `low`), whose
+  efforts end in a new `persistent`: added to Codex's default-effort choices
+  (`agent_defaults::capabilities`). `/model` has one row more, same layout. Run
+  on both, stub model, identical: `--help` of the six subcommands the app uses,
+  `config_keys.py`, `tools_offered.py` (Tabby's pin holds), `codex exec`'s hook
+  events and rollout sequence, `app-server generate-json-schema`. By source diff
+  only, no screen drawn (no tmux there): mode lines, title and approval rows,
+  the `/model` sheet, the writer lock. Not exercised: the signed-in model list
+  and `account/rateLimits/read`, the `C2_PROBE_CODEX` probes, a live tab.
+  Windows hook trust, both versions: a `hooks.state` key fires only in the
+  native spelling the app writes (`'C:\…\config.toml:stop:0:0'`); with forward
+  slashes, as `turn_hooks.py` would build it there, the hook is silently skipped.
 - **0.177.1 (2026-12-11), outside Tabtivity, beside 0.175.0** — the
   `codex-package-x86_64-unknown-linux-musl.tar.gz` release asset; release notes
   of 0.176.0, 0.177.0 and 0.177.1 (an empty changelog: a rebuild of 0.177.0)
@@ -1149,7 +1180,7 @@ tab and resume/fork remain tagged for live verification.
   `tool_mode: code_mode_only` made `exec`/`wait`, and `multi_agent_version` /
   `multi_agent_reasoning_effort` made `collaboration.*` (and 0.177.1's
   `list_agent_models`). `clean_codex_entry` no longer copies those three fields,
-  and the pin adds `features.multi_agent=false` (accepted on 0.169.0 to 0.177.1;
+  and the pin adds `features.multi_agent=false` (accepted on 0.169.0 to 0.177.3;
   older Codex ignores it). Probed with `tools_offered.py`: `pinned` offers `web_search` and
   `request_user_input`/`message_user` only (no `multi_agent_v1.*`), `tabby` on
   0.175.0 `request_user_input` alone and on 0.177.1 nothing (the stub's
@@ -1809,7 +1840,12 @@ is read-only, so neither `agy update` nor its background self-update can work.
 Outside one (Windows, a Host session) a read-only flag does not stop agy, so
 every agy spawn gets `AGY_CLI_DISABLE_AUTO_UPDATE=1` (named in the binary,
 not documented; re-check the name on each release:
-`grep -a AGY_CLI_DISABLE_AUTO_UPDATE <agy>`).
+`grep -a AGY_CLI_DISABLE_AUTO_UPDATE <agy>`). **It does not cover `agy usage`
+and `agy models`** (Windows, 1.5.13 and 1.5.29, 2026-12-12): each leaves a
+detached `agy --bg-updater` that swaps the binary within about three minutes,
+with the variable at `1`, `true` or empty. So the quota read (`usage --json`)
+can update an unfenced agy behind Manage CLIs. `--version`, `--help`,
+`login --status` and `login --no-browser` start none. Open: `todo/group-s-agents.md`.
 
 Antigravity's status-line command (`services::antigravity_line`, since 2026-12-12,
 1.5.29+, probed offline on the stub, never live): on each new release run
@@ -4087,6 +4123,26 @@ is written `0600`, the rest `agy acp`, Remote Control and `--remote-agent`
 only. Not reached: a Google sign-in, a real limit, the window, the phone.
 [Antigravity release notes](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.29)
 
+**1.5.30 (2026-12-12, Windows, headless only).** The updater manifest's
+`cli_windows_x64.exe` (sha512 checked) beside 1.5.29 from the GitHub release's
+`agy_cli_windows_x64.zip`. **One reader fix:** the opt-in `Usage Indicators`
+divider is now a rounded percentage (`ctx 42%`, was `ctx 420k/1M`), which
+`USAGE_DIVIDER` did not match; it takes both (test in `MobileAntigravity.test.ts`,
+the row built from the changelog's wording, not captured). Same changelog item:
+the status line's `used_percentage`/`remaining_percentage` now count to the
+auto-compaction ceiling while `context_window_size` stays the raw window, so
+"context left" reads as left before compaction. Run on both, Gemini stub or
+signed out: `--help` of every subcommand the same, `login --status` and `usage`
+the same words and exits, `-p` text and JSON, hook payload keys and order, the
+app's `hook.ps1` over a turn and a `--continue` the same. `login --no-browser`
+differs in its link alone, which asks the one scope `…/auth/flexible-api`. The
+dialog, footer and sign-in texts were compared as strings in the binaries, no
+screen drawn (no tmux there). Not exercised: `round.sh` and the frame replay,
+`statusline.py`, the footer and `/model` on a screen, an approval, a signed-in
+`usage --json` (shared-pool Workspace groups now print), a live tab, the phone.
+Holding a version on Windows: `icacls` denying write and delete on the copy and
+its folder kept the hash, and the binary still ran.
+
 `--version` alone updated nothing, which the daily probe relies on: a writable
 1.4.5 stayed 1.4.5 for 90 s after one, in an empty home and a configured one
 (2026-10-30). Since at least 1.2.9 an underline row
@@ -4483,6 +4539,8 @@ built by `install::fence_run`) into the runtimes' own install root
 | LM Studio install script (Linux, macOS), `HOME` = the runtime install root, lands in `<runtime root>/.lmstudio` | not pinned (`LMSTUDIO_SCRIPT`: `https://lmstudio.ai/install.sh --no-modify-path`) | Upstream pins its own `llmster` build inside the script; after a new release re-run the Phase 0 download and status calls with `HOME` set to a scratch dir (the installer must still honour it), and check `lms daemon status` still says "not running" when down (`process::daemon_down`). |
 | Version probes | `version::version_args` | `llama-server --version`, `lemond --version`, `lms version`, each asked through `wrap_probe`. |
 | Start flags | `process::plan` | `llama-server --help` (`--models-dir`, `--host`, `--port`, `-c`, `-np`), `lemond --help` (`--no-broadcast`), `lms server start --help` (`--bind`, `--port`). |
+
+**oMLX** (macOS, `local_runtime/omlx.rs`) is connect-only, so nothing is pinned. Its adapter was read from the source of 0.8.6rc1, never measured: on a new release diff `omlx/server.py` for `/api/status`, `/v1/models`, `/v1/models/status`, `/v1/models/{id}/load` and `/unload`, `engine_pool.py` `get_status` for the fields read, and whether a sub key still passes those routes.
 
 `brew install llama.cpp` and `winget install llama.cpp` are not offered: they write outside any install root and cannot be fenced. A runtime the user installed themselves is connect-only.
 

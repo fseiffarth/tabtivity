@@ -17,7 +17,7 @@ import { watchedReads } from "../../lib/agents/transcriptWatch";
 import { endedTurnKey, useLocalNextPrompt, usePromptComplete } from "../../lib/agents/nextPrompt";
 import { NO_LIVE, answerKeys, answerTextKeys, freeTextRow, readReaderLive, sameReaderLive, tabStepKeys, UNNUMBERED, type ReaderLive } from "../../lib/agents/readerLive";
 import { isAiOffRefusal } from "../../lib/aiSwitch";
-import { forgetSentPrompts, onSentPrompt, pendingDueAt, useSentPrompts, type SentPrompt } from "../../lib/agents/sentPrompts";
+import { forgetSentPrompts, isCodexPermissions, onSentPrompt, pendingDueAt, runsAtOnce, useSentPrompts, type SentPrompt } from "../../lib/agents/sentPrompts";
 import { replaceDictated } from "../../lib/voice/provisionalDraft";
 import { readerDraft, setReaderDraft } from "../../lib/agents/readerDrafts";
 import { DraftUndo, caretAfterSwap } from "../../lib/agents/draftUndo";
@@ -1944,6 +1944,9 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
    * turn is only in the terminal. The entry count at that moment — the
    * notice stays until the conversation gains a turn. */
   const [unrecordedAt, setUnrecordedAt] = useState<number | null>(null);
+  /** The session's newest prompt when Codex's `/permissions` went into its
+   * running turn, which keeps the approvals it began with. */
+  const [permissionsSentIn, setPermissionsSentIn] = useState<string | null>(null);
   const [readTick, setReadTick] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
   const stuck = useRef(true);
@@ -3106,7 +3109,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   const queueCli = live.working && (tabFamily !== "opencode" || live.openCodeQueued) ? tabFamily : null;
   /** What ↑ in the composer can take back out of the CLI's queue: the prompts
    * still sending while its turn runs. */
-  const queuedPrompts = useMemo(() => (queueCli ? pending : []), [queueCli, pending]);
+  const queuedPrompts = useMemo(() => (queueCli ? pending.filter((item) => !runsAtOnce(item.text, queueCli)) : []), [queueCli, pending]);
   /** A queued bubble's Send now: Claude's Ctrl+X Ctrl+S, which keeps the
    * turn's running command and never hands the prompt back; the others' stop. */
   const steeringQueue = useRef(false);
@@ -3117,7 +3120,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       return;
     }
     steeringQueue.current = true;
-    const queued = [...pending];
+    const queued = [...queuedPrompts];
     void steerCodexQueue(paneDriver(), queued.map((item) => item.text)).then((result) => {
       if (!result.unsent) return;
       dropPending(takenPrompts(queued, result).map((item) => item.id));
@@ -3138,17 +3141,29 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   // Keyboard steering's Send now / Cancel and edit act on the same queue the
   // bubbles' buttons do, and only while those buttons are drawn.
   const queueMovesLatest = useRef({ shown: false, send: sendQueued });
-  queueMovesLatest.current = { shown: !!queueCli && !openStep && !browsed && pending.length > 0, send: sendQueued };
+  queueMovesLatest.current = { shown: !openStep && !browsed && queuedPrompts.length > 0, send: sendQueued };
   useEffect(() => registerQueueMoves(ptyId, {
     available: () => queueMovesLatest.current.shown,
     send: () => queueMovesLatest.current.send(),
     pull: () => pullQueued.current?.(),
   }), [ptyId]);
 
+  const newestPrompt = useMemo(() => {
+    const prompts = entries.filter((entry) => entry.kind === "prompt");
+    const last = prompts[prompts.length - 1];
+    return last ? `${last.at ?? ""}:${last.text}` : "";
+  }, [entries]);
+  const newestPromptRef = useRef(newestPrompt);
+  newestPromptRef.current = newestPrompt;
+  /** Only while that turn runs: its picker and its approvals stand in for the
+   * working row meanwhile. */
+  const permissionsLater = permissionsSentIn === newestPrompt && (!!live.working || !!live.question);
+
   // A prompt sent while the chat shows scrolls it to the bottom.
   useEffect(() => {
     if (!sendTarget) return;
-    return onSentPrompt(sendTarget, () => {
+    return onSentPrompt(sendTarget, (prompt) => {
+      if (isCodexPermissions(prompt.text, tabFamily)) setPermissionsSentIn(workingRef.current ? newestPromptRef.current : null);
       stuck.current = true;
       setReadTick((tick) => tick + 1);
       // It went to the session, never to a subagent or an earlier chat: back
@@ -3156,7 +3171,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       setSubagentPath([]);
       useReaderChatsStore.getState().back(ptyId);
     });
-  }, [sendTarget, ptyId]);
+  }, [sendTarget, ptyId, tabFamily]);
 
   // A sent prompt shows until the transcript records it (by its words — a
   // long one's opening, the record cut at its bound — at or after the moment
@@ -3165,7 +3180,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   useEffect(() => {
     if (pending.length === 0 || !visible || !sendTarget) return;
     const now = Date.now();
-    // An OpenCode command is let go on its own short clock (`pendingDueAt`).
+    // A command the CLI runs at once is let go on its own short clock (`pendingDueAt`).
     const dueAt = (item: SentPrompt) => pendingDueAt(item, tabFamily, workingSeenAt.current);
     // A bare `/prefix` is recorded as the command the CLI's popup completed
     // it to (`/clea` → `/clear`).
@@ -3182,7 +3197,11 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     if (left.length !== pending.length) {
       const gone = pending.filter((item) => !left.includes(item));
       // An OpenCode command is never recorded: its going says nothing is missing.
-      if (gone.some((item) => !recorded(item) && !(tabFamily === "opencode" && item.text.startsWith("/")))) setUnrecordedAt(entries.length);
+      // Nor is a Codex one whose picker the chat shows; another's answer (or
+      // its refusal mid-turn) stands only in the terminal, as the notice says.
+      const missesNothing = (item: SentPrompt) => runsAtOnce(item.text, tabFamily)
+        && (tabFamily === "opencode" || isCodexPermissions(item.text, tabFamily) || !!live.question || picking);
+      if (gone.some((item) => !recorded(item) && !missesNothing(item))) setUnrecordedAt(entries.length);
       forgetSentPrompts(sendTarget, gone.map((item) => item.id));
       return;
     }
@@ -3829,14 +3848,14 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
                   (Claude's Ctrl+X Ctrl+S, the others' Esc); ↑ in the empty
                   composer takes it back. Both act on
                   the whole queue; every queued bubble carries them. */}
-              {queueCli && (
+              {queuedPrompts.includes(item) && (
                 <small className="terminal-reader-pending-hint">
                   {t("terminal.reader.sendNowHint")}
                   <UntestedTag id="terminal.reader.sendNowHint" />
                   <UntestedTag id="terminal.reader.queuePull" />
                 </small>
               )}
-              {queueCli && (
+              {queuedPrompts.includes(item) && (
                 <div className="terminal-reader-queued-actions">
                   <button type="button" className="terminal-reader-stop" onClick={sendQueued} title={t(queueCli === "claude" ? "terminal.reader.sendNowTitleClaude" : queueCli === "codex" ? "terminal.reader.sendNowTitleCodex" : "terminal.reader.sendNowTitle")}>
                     {t("terminal.reader.sendNow")}
@@ -3877,6 +3896,12 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
               </button>
               {transcriptWriteFailed ? <UntestedTag id="terminal.reader.transcriptWriteFailed" />
                 : strayShown ? <UntestedTag id="terminal.reader.stray" /> : <UntestedTag id="terminal.reader.unrecorded" />}
+            </div>
+          )}
+          {permissionsLater && !browsed && !openStep && (
+            <div className="terminal-reader-working terminal-reader-stray" role="status">
+              <span>{t("terminal.reader.permissionsNextTurn")}</span>
+              <UntestedTag id="terminal.reader.permissionsNextTurn" />
             </div>
           )}
           {!browsed && !openStep && lowLimits.map((warning) => (
