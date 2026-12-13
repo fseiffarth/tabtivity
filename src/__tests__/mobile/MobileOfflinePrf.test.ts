@@ -91,7 +91,9 @@ describe("the lock and the offline files' PRF", () => {
   it("makes the key pair at lock set-up when the passkey gives its PRF at creation", async () => {
     authenticator({ prf: "create" });
     await configureLocalUnlock("123456");
-    await vi.waitFor(async () => expect(await store.ready()).toBe(true));
+    // The key pair is made in the background behind a 210k-round PBKDF2; the
+    // default 1 s wait is too short on a loaded CI runner.
+    await vi.waitFor(async () => expect(await store.ready()).toBe(true), { timeout: 10_000 });
     expect(await offlinePrfSupport()).toBe("yes");
     expect(await store.keep("outbox/a", meta("a.pdf"), new Uint8Array([1, 2, 3, 4]).buffer, { project: "p1", files: false })).toBe(true);
     const target = (await offlineTarget())!;
