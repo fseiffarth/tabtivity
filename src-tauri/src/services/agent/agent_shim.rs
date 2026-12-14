@@ -230,7 +230,15 @@ fn windows_env_plan(cli: &str) -> Result<(std::path::PathBuf, Vec<(String, Strin
     let user_appdata = std::env::var_os("APPDATA").map(PathBuf::from);
     let mut scope_env = windows_scope_env(&home, &crate::paths::home_dir(), user_appdata.as_deref(), cli, &env);
     // The CLI is an agent from here on: one it starts itself steps aside.
-    scope_env.extend(unfenced_marker(true, &crate::services::agent_bin::bin_dir()));
+    let shims = crate::services::agent_bin::bin_dir();
+    scope_env.extend(unfenced_marker(true, &shims));
+    // The home's copy of the send command, for a CLI whose own sandbox
+    // cannot read `shims` (`agent_bin::HOME_HELPER_DIR`).
+    let helpers = home.join(crate::services::agent_bin::HOME_HELPER_DIR);
+    if let (true, Some(path)) = (helpers.is_dir(), std::env::var_os("PATH")) {
+        let path = crate::services::agent_bin::path_with_home_helpers(&path, &shims, &helpers);
+        scope_env.push(("PATH".to_string(), path.to_string_lossy().into_owned()));
+    }
     Ok((real()?, scope_env))
 }
 

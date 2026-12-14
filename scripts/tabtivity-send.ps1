@@ -41,11 +41,13 @@ foreach ($dir in @((Join-Path $root '.tabtivity'), $outbox)) {
 $tab = $env:TABTIVITY_TAB_UID
 if ($tab -cnotmatch '^[A-Za-z0-9-]{1,64}\z') { $tab = $null }
 # Where the user last typed into this tab (see the sh twin): the live-sessions
-# folder sits beside this script's. Unknown goes to both screens.
+# folder sits beside the bin folder this script's `lib` is in (kept off PATH:
+# PowerShell would run an unsigned `.ps1` before the `.cmd` beside it).
+# Unknown goes to both screens.
 if (-not $route) {
     $route = 'both'
     if ($tab) {
-        $from = Join-Path (Split-Path -Parent $PSScriptRoot) "live_sessions\$tab.from"
+        $from = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) "live_sessions\$tab.from"
         try {
             $item = Get-Item -Force -LiteralPath $from -ErrorAction Stop
             if (-not $item.PSIsContainer -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
