@@ -1516,6 +1516,7 @@ export const UNTESTED = {
   "lantern.phone.lampGlyph": { area: "lantern", what: "Phone under Lantern: every tab lamp (chat header, Quay card, mooring, bloom) draws its tab kind's symbol in the core, as the desktop's do — a sparkle for an agent, a chip for a local model, a prompt for a shell — not the CLI's letter; the lamp's name still says the CLI" },
   // lantern.phone end
 } as const satisfies Record<string, UntestedEntry>;
+  "diskUsage.projectsTitle": { area: "monitoring", what: "Disk Usage home · Projects section: every local project folder measured two at a time while the pane is shown (cached until Measure again), ranked largest first with a composition bar, a size bar, bytes and share; the pane's own project wears a This project chip; a row opens the full rings/treemap scan of that project; remote projects are never walked here, their row scans on the host when connected (HPC hosts ask first)" },
 
 // The phone shares this register but renders its tags in several shapes. Its
 // status request sets this once connected, and App re-renders when it changes.

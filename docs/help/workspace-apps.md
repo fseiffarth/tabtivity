@@ -55,6 +55,12 @@ row in **Machines**). The header can
 also show live CPU, RAM and GPU meters (Settings → System → Resource
 monitor).
 
+Disk Usage's start screen also lists your **Projects** by how much disk
+their folders take, largest first, with a bar showing each one's share. Local
+project folders are measured while the pane is open and remembered until you
+press **Measure again**. Click a project to scan it in detail. A remote
+project is measured on its host only when you click it while connected.
+
 ## Machines
 
 The header's **Machines** indicator lists your SSH machines that belong to no

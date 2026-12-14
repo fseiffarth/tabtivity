@@ -32,6 +32,7 @@ import { ErrorNote } from "../common/ErrorNote";
 import { basename, dirname } from "../../lib/paths";
 import { openErrorText } from "../../lib/openExternal";
 import { ChevronLeftIcon, GridIcon } from "../common/icons/Icon";
+import { ProjectSizes } from "./ProjectSizes";
 
 interface Props {
   /** Owning project, or `null` in the root scope. */
@@ -133,7 +134,8 @@ export function DiskUsagePane({ projectId, projectCwd, tabKey, visible }: Props)
   );
 
   const startScan = useCallback(
-    async (root: string, onHost: boolean, label: string) => {
+    /** `hostProjectId`: the remote project whose host runs the scan; `null` scans here. */
+    async (root: string, hostProjectId: string | null, label: string) => {
       // Retitle the tab after what it is measuring, so several open Disk Usage tabs
       // stay tellable apart. Done HERE, at scan start, and not on completion:
       // `renameTab` writes to the *current* scope, and panes stay mounted across
@@ -159,7 +161,7 @@ export function DiskUsagePane({ projectId, projectCwd, tabKey, visible }: Props)
           invoke<DuScan>("disk_usage_scan", {
             scanId,
             root,
-            projectId: onHost ? projectId : null,
+            projectId: hostProjectId,
             confirmed,
           }),
         );
@@ -192,7 +194,7 @@ export function DiskUsagePane({ projectId, projectCwd, tabKey, visible }: Props)
       title: t("diskUsage.scanFolderDialogTitle"),
     });
     if (typeof picked === "string") {
-      void startScan(picked, false, basename(picked) || picked);
+      void startScan(picked, null, basename(picked) || picked);
     }
   }
 
@@ -298,7 +300,7 @@ export function DiskUsagePane({ projectId, projectCwd, tabKey, visible }: Props)
             <button
               key={dev.path}
               className="du-target"
-              onClick={() => void startScan(dev.path, false, dev.label)}
+              onClick={() => void startScan(dev.path, null, dev.label)}
             >
               <span className="du-target-label">{dev.label}</span>
               <span className="du-target-path">{dev.path}</span>
@@ -328,7 +330,11 @@ export function DiskUsagePane({ projectId, projectCwd, tabKey, visible }: Props)
               className="du-target"
               disabled={isRemoteProject && !hostConnected}
               onClick={() =>
-                void startScan(projectScanRoot, isRemoteProject, project?.name ?? "project")
+                void startScan(
+                  projectScanRoot,
+                  isRemoteProject ? projectId : null,
+                  project?.name ?? "project",
+                )
               }
             >
               <span className="du-target-label">{t("diskUsage.thisProject")}</span>
@@ -348,6 +354,12 @@ export function DiskUsagePane({ projectId, projectCwd, tabKey, visible }: Props)
             <span className="du-target-caption">{t("diskUsage.pickAnyFolder")}</span>
           </button>
         </div>
+
+        <ProjectSizes
+          currentProjectId={projectId}
+          visible={visible}
+          onScan={(root, hostProjectId, label) => void startScan(root, hostProjectId, label)}
+        />
       </div>
     );
   }
