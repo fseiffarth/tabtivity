@@ -131,7 +131,11 @@ under the cards lists the project's archive.
   panel docks beside your work. Auto-hide (right-click the bar, or Settings)
   brings back the reveal-on-hover overlay. It can be resized (drag it narrow to
   close it, double-click the edge to reset) and moved to the left edge.
-- Views in its header and on the edge rail (the same glyphs in both): **Files**
+- In Classic, the edge rail switches views and the panel heading shows the
+  current view and its actions. On narrow windows the panel opens over the
+  workspace so a split keeps its width. Lantern also shows the view buttons
+  in the panel header.
+- The available views include **Files**
   (tree with git markers and a context menu; its 🔍 searches file names and
   contents; in a wide panel the tree shows Git, Modified, Size and Share-of-folder
   columns, and you drag a column header's edge to resize it, double-click to

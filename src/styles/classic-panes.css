@@ -1,3 +1,9 @@
+:root:not([data-ui="lantern"]) .app-shell .center-panel .tab-bar {
+  min-height: 38px;
+  padding-top: 0;
+  align-items: center;
+}
+
 :root:not([data-ui="lantern"]) .app-shell .pane-layout-button {
   display: grid;
   place-items: center;
@@ -11,4 +17,169 @@
 :root:not([data-ui="lantern"]) .app-shell .pane-layout-button:is(:hover, .active, [aria-expanded="true"]) {
   background: var(--pill-hover-bg);
   color: var(--accent);
+}
+
+:root:not([data-ui="lantern"], [data-steer]) .app-shell .center-panel:not(:has(.subwindow-number)) .focus-frame {
+  outline-width: 0;
+}
+
+:root:not([data-ui="lantern"]) .app-shell .tab-bar .tab {
+  border-top: 2px solid transparent;
+  border-bottom-width: 1px;
+  border-radius: 0;
+}
+
+:root:not([data-ui="lantern"]) .app-shell .center-panel .tab-bar .tab {
+  height: 37px;
+}
+
+:root:not([data-ui="lantern"], [data-steer]) .app-shell .tab-bar .tab.active {
+  background-color: var(--bg-main);
+  background-image: none;
+  border-bottom-color: transparent;
+  border-top-color: var(--border-color);
+  box-shadow: inset 1px 0 var(--border-subtle), inset -1px 0 var(--border-subtle);
+}
+
+:root:not([data-ui="lantern"], [data-steer]) .app-shell .subwindow.focused .tab.active {
+  border-top-color: var(--tab-accent, var(--subwindow-tab-active));
+}
+
+:root:not([data-ui="lantern"]) .app-shell .terminal-reader {
+  --reader-column: 720px;
+  --reader-gutter: clamp(var(--space-3), 4%, var(--space-8));
+  background: var(--bg-main);
+  font-size: var(--text-base);
+}
+
+:root:not([data-ui="lantern"]) .app-shell .terminal-reader-turns {
+  max-width: calc(var(--reader-column) + 2 * var(--space-8));
+  margin-inline: auto;
+  padding-inline: var(--reader-gutter);
+  padding-block-start: var(--space-6);
+  gap: var(--space-3);
+}
+
+:root:not([data-ui="lantern"]) .app-shell .terminal-reader-turn {
+  box-sizing: border-box;
+  line-height: 1.65;
+  box-shadow: none;
+}
+
+:root:not([data-ui="lantern"]) .app-shell .terminal-reader-turn.user:not(.pending) {
+  max-width: 90%;
+  background: var(--bg-panel);
+  border-color: transparent;
+}
+
+:root:not([data-ui="lantern"]) .app-shell .terminal-reader-turn.terminal-reader-pinned-prompt {
+  right: max(var(--reader-gutter), calc((100% - var(--reader-column)) / 2));
+  max-width: min(var(--reader-column), calc(100% - 2 * var(--reader-gutter)));
+}
+
+:root:not([data-ui="lantern"]) .app-shell .terminal-reader-turn.agent:not(.plan) {
+  align-self: stretch;
+  max-width: none;
+  padding: 0 0 var(--space-4);
+  border-color: transparent;
+  background: transparent;
+}
+
+:root:not([data-ui="lantern"]) .app-shell .terminal-reader-turn.agent:has(.terminal-reader-byline) {
+  display: flex;
+  flex-direction: column;
+}
+
+:root:not([data-ui="lantern"]) .app-shell .terminal-reader-byline {
+  order: -1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-block: var(--space-1) var(--space-2);
+}
+
+:root:not([data-ui="lantern"]) .app-shell .terminal-reader-byline-name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--text-md);
+}
+
+:root:not([data-ui="lantern"]) .app-shell .terminal-reader-byline > .terminal-reader-time {
+  position: static;
+  color: var(--text-secondary);
+}
+
+:root:not([data-ui="lantern"]) .app-shell .terminal-reader-byline-name > strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root:not([data-ui="lantern"]) .app-shell .terminal-reader-byline-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+:root:not([data-ui="lantern"]) .app-shell .terminal-reader-agent-dock-anchor > .terminal-reader-agent-dock {
+  background: var(--bg-main);
+}
+
+:root:not([data-ui="lantern"]) .app-shell .terminal-reader:not(.panel-open) .terminal-reader-composer {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: calc(var(--reader-column) + 2 * var(--space-8));
+  margin-inline: auto;
+  padding-inline: var(--reader-gutter);
+  padding-block-end: var(--space-4);
+  border: none;
+  background: var(--bg-main);
+}
+
+:root:not([data-ui="lantern"]) .app-shell .terminal-reader:not(.panel-open) .terminal-reader-input textarea {
+  border-radius: var(--radius-lg);
+}
+
+:root:not([data-ui="lantern"]) .app-shell .terminal-reader:not(.card-composer, .panel-open) .terminal-reader-input textarea {
+  min-height: calc(4 * 1.4em + var(--space-3));
+}
+
+:root:not([data-ui="lantern"]) .app-shell .terminal-reader .terminal-reader-send {
+  border-radius: var(--radius);
+}
+
+:root:not([data-ui="lantern"]) .app-shell .terminal-reader.card-composer:not(.panel-open) .terminal-reader-chips {
+  left: calc(var(--reader-gutter) + var(--space-3));
+  right: calc(var(--reader-gutter) + 88px);
+  bottom: calc(var(--space-4) + var(--space-3));
+}
+
+:root:not([data-ui="lantern"]) .app-shell .terminal-changes-card:not(.fresh) {
+  background: var(--bg-main);
+}
+
+:root:not([data-ui="lantern"]) .app-shell .terminal-changes-card-head {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: var(--bg-panel);
+}
+
+:root:not([data-ui="lantern"]) .app-shell .terminal-changes-diff {
+  padding-block: var(--space-2);
+  line-height: 1.8;
+}
+
+:root:not([data-ui="lantern"]) .app-shell .terminal-changes-diff .diff-line.is-add {
+  background: color-mix(in srgb, var(--success) 12%, var(--bg-main));
+}
+
+:root:not([data-ui="lantern"]) .app-shell .terminal-changes-diff .diff-line.is-del {
+  background: color-mix(in srgb, var(--danger) 12%, var(--bg-main));
 }

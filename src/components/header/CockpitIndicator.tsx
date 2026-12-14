@@ -42,6 +42,7 @@ export function CockpitIndicator() {
         title={label}
         aria-label={label}
         aria-pressed={open}
+        data-question={badge.asking + badge.agentAsks > 0 || undefined}
         onClick={() => {
           const overlay = useRootOverlayStore.getState();
           if (overlay.open && overlay.view !== "root") overlay.close();

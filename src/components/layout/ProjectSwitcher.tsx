@@ -672,6 +672,7 @@ export function ProjectSwitcher({
 
       <div
         className="project-switcher"
+        onMouseDown={startWindowDrag}
         onClick={() => {
           setShowSettings(false);
           closeHeaderMenu(ADD_MENU_ID);

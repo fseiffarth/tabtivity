@@ -41,7 +41,7 @@ import { isPermissionDialog, permissionSubject, permissionSubjectLabel, type Per
 import { CliHandoffDialog } from "../agents/CliHandoffDialog";
 import { canContinueInAnotherCli } from "../agents/CliHandoffMenuItem";
 import { continuableTurn, type CliHandoffFrom } from "../../lib/agents/cliHandoff";
-import { ArrowRightIcon, CheckboxIcon, DesktopIcon, PhoneIcon, SquareIcon } from "../common/icons/Icon";
+import { ArrowRightIcon, CheckboxIcon, CommentIcon, DesktopIcon, PhoneIcon, SquareIcon } from "../common/icons/Icon";
 import { promptOrigins, type PromptOrigin } from "../../lib/agents/prompt/origin";
 import { listen } from "@tauri-apps/api/event";
 import { subscribeTauri } from "../../hooks/useTauriListener";
@@ -695,7 +695,7 @@ type SubagentPick = Pick<TranscriptTurn, "subagent" | "text" | "role" | "workflo
 
 /** Memoised: the Reader re-renders on every live-screen tick while an agent
  * streams, and a turn already drawn has nothing new to say then. */
-const Turn = memo(function Turn({ turn, onContinue, lead, cutLabel, planLabel, interruptedLabel, agentLabel, use24h, onOpenAgent, action, restore, sentFrom, phoneName, pickAsync, asyncBusy, asyncSending, atWork = false }: {
+const Turn = memo(function Turn({ turn, onContinue, lead, cutLabel, planLabel, interruptedLabel, agentLabel, answerName, use24h, onOpenAgent, action, restore, sentFrom, phoneName, pickAsync, asyncBusy, asyncSending, atWork = false }: {
   /** On a prompt: where it was sent from, and the phone's name (`PromptOriginMark`). */
   sentFrom?: PromptOrigin["from"];
   phoneName?: string;
@@ -711,6 +711,7 @@ const Turn = memo(function Turn({ turn, onContinue, lead, cutLabel, planLabel, i
   planLabel: string;
   interruptedLabel: string;
   agentLabel: string;
+  answerName: string;
   use24h: boolean;
   onOpenAgent: (turn: SubagentPick) => void;
   pickAsync?: ReturnType<typeof useReaderAsyncAsk>["pick"];
@@ -823,7 +824,15 @@ const Turn = memo(function Turn({ turn, onContinue, lead, cutLabel, planLabel, i
       {action}
       {turn.model && <small className="terminal-reader-model-chip" title={t("terminal.reader.modelChanged")}>{transcriptModelTag(turn.model, "claude")}<UntestedTag id="terminal.reader.modelChange" /></small>}
       {cut}
-      {time}
+      {answerName && !turn.plan ? (
+        <div className="terminal-reader-byline">
+          <span className="terminal-reader-byline-name" hidden>
+            <span className="terminal-reader-byline-icon"><CommentIcon size={14} /></span>
+            <strong>{answerName}</strong>
+          </span>
+          {time}
+        </div>
+      ) : time}
     </div>
   );
 });
@@ -3801,7 +3810,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
                     jump={workJump}
                     untested={<UntestedTag id="terminal.reader.workBlock" />}
                   />
-                ) : !runs.folded.has(index) && <Turn turn={turn} onContinue={continueOffered ? onContinueFrom : undefined} lead={runs.lead.get(index)} cutLabel={cutLabel} planLabel={planLabel} interruptedLabel={t("tabBar.statusInterrupted")} agentLabel={subagentLabel} use24h={use24h} onOpenAgent={openAgent}
+                ) : !runs.folded.has(index) && <Turn turn={turn} onContinue={continueOffered ? onContinueFrom : undefined} lead={runs.lead.get(index)} cutLabel={cutLabel} planLabel={planLabel} interruptedLabel={t("tabBar.statusInterrupted")} agentLabel={subagentLabel} answerName={openStep?.role || agentLabel} use24h={use24h} onOpenAgent={openAgent}
                   pickAsync={turn.asking && canAnswerAsync ? asyncAsk.pick : undefined}
                   asyncBusy={turn.asking && (!!asyncAsk.sending || !!answered || held)}
                   asyncSending={turn.asking && asyncAsk.sending === turn.key}
