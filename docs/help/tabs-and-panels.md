@@ -27,6 +27,14 @@ Settings → Agents → Manage CLIs (see `agent-clis`).
 
 ## Arrange tabs
 
+In Classic, open **Pane layout** beside the file viewer button on a main
+window tab bar. **Split with terminal** opens a shell beside the current
+pane, or below it in a very narrow window. In a box, the menu shows the
+launch target. **Focus pane** keeps that pane's tabs and the project header
+visible while hiding the other panes and the side panel. Click **Restore
+pane layout** or press **Escape** outside an editor or dialog to return.
+Switching projects or moving to a different pane also ends Focus.
+
 - Drag a tab left/right in its bar to reorder it.
 - Drag a tab onto a pane's top/bottom/left/right edge to split; drop it in the
   middle to move it into that pane.

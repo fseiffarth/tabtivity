@@ -28,6 +28,7 @@ import { cycleProject, useSteering } from "./useSteering";
 export { STEERING_BLUR_GRACE_MS } from "./useSteering";
 
 interface KeyboardOptions {
+  onExitPaneFocus?: () => void;
   onTogglePanels: () => void;
   /** Open (showing the panels if they were hidden) or close the side panel —
    *  steering's B key, and Escape back out of it. */
@@ -156,7 +157,7 @@ function isSuperKey(key: string): boolean {
  */
 export const SUPER_RELEASE_SETTLE_MS = 150;
 
-export function useKeyboard({ onTogglePanels, onSidePanel, onToggleSidePanel }: KeyboardOptions) {
+export function useKeyboard({ onTogglePanels, onSidePanel, onToggleSidePanel, onExitPaneFocus }: KeyboardOptions) {
   // Steering first: its document capture listeners are added before this
   // hook's window ones, the order they had when both lived in one effect.
   useSteering({ surface: "main", onTogglePanels, onSidePanel });
@@ -261,6 +262,16 @@ export function useKeyboard({ onTogglePanels, onSidePanel, onToggleSidePanel }: 
       if (tabs.fullscreenGroupId && chordMatches(resolveChord("exitFullscreen", overrides), e)) {
         e.preventDefault();
         tabs.toggleFullscreen(null);
+        return;
+      }
+
+      if (onExitPaneFocus && !e.defaultPrevented && !e.isComposing &&
+          chordMatches(resolveChord("exitFullscreen", overrides), e) &&
+          !useRootOverlayStore.getState().open &&
+          !document.querySelector(".context-menu-portal, .modal-backdrop, [aria-modal=true]") &&
+          (!isEditableTarget(e.target) || isPaneTerminalTarget(e.target))) {
+        e.preventDefault();
+        onExitPaneFocus();
         return;
       }
 
@@ -571,7 +582,7 @@ export function useKeyboard({ onTogglePanels, onSidePanel, onToggleSidePanel }: 
       window.removeEventListener("mousedown", onMouseBack);
       window.removeEventListener("mouseup", onMouseBack);
     };
-  }, [onTogglePanels, onToggleSidePanel]);
+  }, [onTogglePanels, onToggleSidePanel, onExitPaneFocus]);
 }
 
 /** `MouseEvent.button` of the mouse's Back (thumb) button. */

@@ -1,0 +1,14 @@
+:root:not([data-ui="lantern"]) .app-shell .pane-layout-button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  cursor: var(--cur-pointer, pointer);
+}
+
+:root:not([data-ui="lantern"]) .app-shell .pane-layout-button:is(:hover, .active, [aria-expanded="true"]) {
+  background: var(--pill-hover-bg);
+  color: var(--accent);
+}

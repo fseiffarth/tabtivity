@@ -51,6 +51,7 @@ import {
   type NewTabSlotsDetail,
 } from "../../lib/shortcuts/newTabChord";
 import { useAgentWorktreePicker } from "./agentWorktrees";
+import { PaneLayoutButton } from "./PaneLayoutButton";
 import type { CloudLaunch } from "../../lib/agents/cloudSessions";
 import { BOX_SCOPE_PREFIX, ROOT_SCOPE } from "../../lib/terminal/ptyId";
 import { useModelsOverlayStore } from "../../stores/modelsOverlay";
@@ -923,6 +924,20 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
     // Adding always targets THIS group, so focus it first.
     focusGroup(groupId);
     setMenuPos({ x: r.left, y: r.bottom + 4 });
+  }
+
+  async function splitTerminal() {
+    // Same launch target as the + menu, including a box's active member.
+    const spec = await worktreePicker.specFor(SHELL_ITEM);
+    const state = useTabsStore.getState();
+    if (!spec || state.scope !== scope) return;
+    const single = state.layout?.type === "group";
+    const created = state.splitWithNewTab(spec, groupId, window.innerWidth <= 640 ? "bottom" : "right");
+    const next = useTabsStore.getState();
+    // Only the first split owns both fractions. Never resize another pair.
+    if (created && single && next.layout?.type === "split" && next.layout.children.length === 2) {
+      next.resizeSplit(next.layout.id, 0, 0.58);
+    }
   }
 
   function handleAdd(item: StaticMenuItem, location?: TabLocation) {
@@ -1923,6 +1938,13 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
         className="tab-controls"
         style={filesReserveWidth != null ? { width: filesReserveWidth } : undefined}
       >
+        {groupId !== EMPTY_GROUP_ID && tabs.length > 0 && (
+          <PaneLayoutButton
+            groupId={groupId}
+            target={memberTable && boxTarget ? targetHeading(boxTarget.member, memberTable, t).text : undefined}
+            onSplit={() => void splitTerminal()}
+          />
+        )}
         {groupId !== EMPTY_GROUP_ID && (
           <button
             className={`subwindow-files-toggle${filesOpen ? " open" : ""}`}
