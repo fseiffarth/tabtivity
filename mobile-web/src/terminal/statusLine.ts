@@ -123,16 +123,25 @@ function agentListStart(lines: readonly StatusLineLike[]): number {
   return found ? lines.length - tail.length + found.start : lines.length;
 }
 
+/** Codex's footer row: `  <model> <effort> · <dir>`, more segments after it
+ * on 0.177 (`· <thread title> · Main [default]`). */
+export function isCodexFooterRow(text: string): boolean {
+  const [model, directory = ""] = text.trim().split(/\s+·\s+/u, 2);
+  return /^ {2}\S/u.test(text) && codexModelSegment(model, {}, true) && PATH.test(directory.trim());
+}
+
+/** The full-width rule Codex 0.177 draws between its input box and footer. */
+export const CODEX_BOX_RULE = /^\s*─{8,}\s*$/u;
+
 /** Codex keeps its model and directory beneath even a draft taller than the
  * generic frame scan. Walk back from that footer through its indented rows. */
 export function codexComposerFrame(lines: readonly StatusLineLike[]): { start: number; footer: number } | null {
   let index = lines.length - 1;
   while (index >= 0 && !lines[index].text.trim()) index -= 1;
-  if (/^\s+(?:← for agents\b|\? for shortcuts\b|⚠.*\bf2 to view\b)/u.test(lines[index]?.text ?? "")) index -= 1;
+  if (/^\s+(?:← for agents\b|\? for shortcuts\b|tab to queue message\b|⚠.*\bf2 to view\b)/u.test(lines[index]?.text ?? "")) index -= 1;
   const footer = index;
-  const statusLine = lines[footer]?.text ?? "";
-  const [model, directory = ""] = statusLine.trim().split(/\s+·\s+/u, 2);
-  if (!/^ {2}\S/u.test(statusLine) || !codexModelSegment(model, {}, true) || !PATH.test(directory.trim())) return null;
+  if (!isCodexFooterRow(lines[footer]?.text ?? "")) return null;
+  if (CODEX_BOX_RULE.test(lines[index - 1]?.text ?? "")) index -= 1;
   for (index -= 1; index >= 0; index -= 1) {
     const { text } = lines[index];
     if (/^›(?:\s|$)/u.test(text)) return { start: index, footer };
@@ -212,7 +221,7 @@ function codexUpdatedMode(
  * `@anthropic-ai/claude-code`, a `\.claude\` path), and the chip said
  * `claude` instead of the session's model. */
 const MODEL =
-  /\b(claude[\w.-]*|(?:opus|sonnet|haiku|fable|mythos)(?:[ -][\w.]+)?|gpt-[\w.-]+|codex(?:-[\w.-]+)?|o[134](?:-mini)?|gemini[\w.-]*|qwen[\w.:-]*|llama[\w.:-]*|deepseek[\w.:-]*|mistral[\w.:-]*)\b/giu;
+  /\b(claude-(?!code\b)[\w.-]+|(?:opus|sonnet|haiku|fable|mythos)(?:[ -][\w.]+)?|gpt-[\w.-]+|codex(?:-[\w.-]+)?|o[134](?:-mini)?|gemini[\w.-]*|qwen[\w.:-]*|llama[\w.:-]*|deepseek[\w.:-]*|mistral[\w.:-]*)\b/giu;
 
 /** An environment variable's name (`CLAUDE_CODE_USE_POWERSHELL_TOOL`, from
  * Claude Code 2.1.337's tip under its box), or a token set like one
@@ -232,7 +241,7 @@ function modelToken(text: string): string | undefined {
 /** A working directory as the CLIs print one: `~`, `~/…`, `/…` or `C:\…` — alone
  * or after the `user@host:` a custom statusline copied from a shell prompt
  * opens with (`me@box:~/proj (main*)`). */
-const PATH = /(?:^|\s|[\w.-]+@[\w.-]+:)(~(?:\/[^\s]*)?|\/[^\s]+|[A-Za-z]:\\[^\s]+)(?=\s|$)/u;
+const PATH = /(?:^|\s|[\w.-]+@[\w.-]+:)(~(?:[/\\][^\s]*)?|\/[^\s]+|[A-Za-z]:\\[^\s]+)(?=\s|$)/u;
 
 /** `(branch)` — no spaces inside, at least one letter, so "(shift+tab to
  * cycle)" and "(3)" stay unmatched. */
@@ -553,7 +562,7 @@ export function sessionStatus(
   let read = 0;
   for (let index = composer?.footer ?? inputIndex + 1; index < bottom && read < MAX_STATUS_LINES; index += 1) {
     const text = lines[index].text.trim();
-    if (!text || isClaudeTmuxNotice(text) || (codex && codexOutputRow(text))) continue;
+    if (!text || isClaudeTmuxNotice(text) || (codex && (codexOutputRow(text) || CODEX_BOX_RULE.test(text)))) continue;
     read += 1;
     const effort = claudeEffortHint(text);
     if (effort) status.effort = effort;

@@ -25,6 +25,7 @@
 import { agentInputWrites } from "../../../shared/agentComposer";
 import { openCodeBoxReset, openCodePictureChips } from "./composer";
 import { isOpenCodePlaceholder, openCodeComposer } from "./openCodeMini";
+import { CODEX_BOX_RULE, isCodexFooterRow } from "./statusLine";
 
 /** The CLIs whose queue can be read off the screen. Copilot marks nothing,
  * and `ctrl+x q` quits OpenCode's full TUI when nothing is queued: only the
@@ -183,14 +184,22 @@ export function codexSteering(rows: readonly string[]): boolean {
   return rows.some((row) => CODEX_STEERING.test(codexRow(row)));
 }
 
+/** Where Codex's box ends without a blank row: 0.177.4 draws a rule straight
+ * under the draft, then its footer and hint (`tab to queue message`). Read as
+ * the draft, those rows were typed back into the turn by Send now. */
+function codexBoxEnd(row: string): boolean {
+  return !row.trim() || CODEX_BOX_RULE.test(row) || isCodexFooterRow(row);
+}
+
 /** The lines in Codex's input box — its last `›` row and the rows under it up
- * to the blank one closing it — or null when none is on the screen. */
+ * to the blank row, rule or footer closing it — or null when none is on the
+ * screen. */
 export function codexBoxLines(rows: readonly string[]): string[] | null {
   const plain = rows.map(codexRow);
   for (let index = plain.length - 1; index >= 0; index -= 1) {
     if (!CODEX_BOX.test(plain[index])) continue;
     const lines = [plain[index].replace(/^›[\s\u2800]?/u, "")];
-    for (let next = index + 1; next < plain.length && plain[next].trim(); next += 1) {
+    for (let next = index + 1; next < plain.length && !codexBoxEnd(plain[next]); next += 1) {
       lines.push(plain[next].replace(/^ {2}/u, ""));
     }
     return lines.map((line) => line.trimEnd());
