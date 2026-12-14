@@ -1825,6 +1825,62 @@ fn open_confined_walks_from_the_longest_root() {
 }
 
 #[test]
+fn open_download_reads_only_files_directly_in_a_downloads_folder() {
+    let (_d, downloads, outside) = confined_fixture();
+    let roots = vec![downloads.clone()];
+    fs::write(downloads.join("scan.pdf"), "%PDF").unwrap();
+    fs::write(downloads.join(".partial"), "x").unwrap();
+    fs::create_dir(downloads.join("unpacked")).unwrap();
+    fs::write(downloads.join("unpacked").join("deep.pdf"), "x").unwrap();
+    fs::write(outside.path().join("other.pdf"), "x").unwrap();
+
+    let file = open_download(&downloads.join("scan.pdf"), &roots, Confined::Read).unwrap();
+    assert_eq!(read_opened(file, 100).unwrap(), b"%PDF");
+    assert!(open_download(&downloads.join("scan.pdf"), &roots, Confined::Stat).is_ok());
+    for refused in [
+        downloads.join(".partial"),
+        downloads.join("unpacked"),
+        downloads.join("unpacked").join("deep.pdf"),
+        downloads.join("missing.pdf"),
+        outside.path().join("other.pdf"),
+    ] {
+        assert!(open_download(&refused, &roots, Confined::Read).is_err(), "{}", refused.display());
+    }
+    for mode in [Confined::Overwrite, Confined::Write, Confined::WriteOwnFolder] {
+        assert!(open_download(&downloads.join("scan.pdf"), &roots, mode).is_err(), "{mode:?}");
+    }
+    assert!(open_download(&downloads.join("scan.pdf"), &[], Confined::Read).is_err(), "no folders, nothing opens");
+    assert_eq!(fs::read(downloads.join("scan.pdf")).unwrap(), b"%PDF", "nothing was written");
+}
+
+#[cfg(unix)]
+#[test]
+fn open_download_follows_a_link_only_to_a_file_beside_it() {
+    use std::os::unix::fs::symlink;
+    let (_d, downloads, outside) = confined_fixture();
+    let roots = vec![downloads.clone()];
+    fs::write(downloads.join("real.pdf"), "ok").unwrap();
+    fs::write(outside.path().join("secret"), "no").unwrap();
+    symlink(downloads.join("real.pdf"), downloads.join("beside.pdf")).unwrap();
+    symlink(outside.path().join("secret"), downloads.join("away.pdf")).unwrap();
+    let file = open_download(&downloads.join("beside.pdf"), &roots, Confined::Read).unwrap();
+    assert_eq!(read_opened(file, 100).unwrap(), b"ok");
+    assert!(open_download(&downloads.join("away.pdf"), &roots, Confined::Read).is_err());
+}
+
+#[test]
+fn download_roots_take_the_setting_else_the_os_folder() {
+    let (_a, configured, _b) = confined_fixture();
+    let (_c, os_default, _d) = confined_fixture();
+    let listed = vec![configured.to_string_lossy().into_owned(), "relative".to_string()];
+    assert_eq!(compute_download_roots(&listed, Some(os_default.clone())), vec![configured]);
+    assert_eq!(compute_download_roots(&[], Some(os_default.clone())), vec![os_default.clone()]);
+    assert!(compute_download_roots(&[], None).is_empty());
+    let gone = os_default.join("gone");
+    assert!(compute_download_roots(&[], Some(gone)).is_empty());
+}
+
+#[test]
 fn read_opened_refuses_a_file_over_the_cap() {
     let (_p, root, _outside) = confined_fixture();
     fs::write(root.join("big"), vec![b'x'; 11]).unwrap();
