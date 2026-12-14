@@ -202,7 +202,8 @@ fn raise_open_window(workspace: &WorkspaceStateArc, ide: IdeId, names: &[String]
         .into_iter()
         .find(|w| ide_detect::window_shows_project(ide, &w.class, &w.title, names))?;
     // Back from a parking backend's hidden desktop first; a no-op elsewhere.
-    let _ = workspace.lock_ok().backend.show_window(window.id);
+    let backend = workspace.lock_ok().backend();
+    let _ = backend.show_window(window.id);
     match crate::platform::activate_window(window.id) {
         Ok(()) => Some(window.id),
         Err(e) => {
