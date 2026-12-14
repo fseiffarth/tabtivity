@@ -286,11 +286,15 @@ fn set_default_path_in(file: &std::path::Path, key: String, path: &str) -> Resul
 
 /// Open a web URL in the user's default browser. Refuses anything that is not an
 /// `http(s)` URL so it cannot be turned into a launcher for arbitrary local files
-/// or schemes.
+/// or schemes. The shell call runs off the main thread: a slow association
+/// handler or shell extension would otherwise hold the window still.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub fn open_external_url(url: String) -> Result<(), String> {
+pub async fn open_external_url(url: String) -> Result<(), String> {
     let url = web_url_to_open(&url)?;
-    opener::open(url.as_str()).map_err(|e| format!("failed to open {url}: {e}"))
+    app_core::rt::try_blocking("open url", move || {
+        opener::open(url.as_str()).map_err(|e| format!("failed to open {url}: {e}"))
+    })
+    .await
 }
 
 /// The URL [`open_external_url`] hands to the OS, parsed (so the OS gets the

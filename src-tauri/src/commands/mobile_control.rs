@@ -239,23 +239,31 @@ pub async fn global_inbox_list() -> Vec<inbox::GlobalInboxFile> {
 /// file and its name, so a launcher type or an executable is refused
 /// (`services::os_open`, gap 21 / C2); `check_only` answers only that, and
 /// the window asks the user before the real call.
+/// Off the main thread, like every shell open: a slow handler would hold the
+/// window still.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub fn global_inbox_open(name: String, check_only: Option<bool>) -> Result<(), String> {
-    let path = inbox::global_file(&storage::state_dir(), &name).ok_or("file_not_found")?;
-    crate::services::os_open::check(&path)?;
-    if check_only.unwrap_or(false) {
-        return Ok(());
-    }
-    opener::open(&path).map_err(|e| e.to_string())
+pub async fn global_inbox_open(name: String, check_only: Option<bool>) -> Result<(), String> {
+    app_core::rt::try_blocking("inbox open", move || {
+        let path = inbox::global_file(&storage::state_dir(), &name).ok_or("file_not_found")?;
+        crate::services::os_open::check(&path)?;
+        if check_only.unwrap_or(false) {
+            return Ok(());
+        }
+        opener::open(&path).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// Open the global inbox folder in the OS file manager, creating it first so
 /// the button works before the first file arrives.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub fn global_inbox_reveal() -> Result<(), String> {
-    let dir = storage::state_dir().join(inbox::GLOBAL_INBOX_DIR);
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    opener::open(&dir).map_err(|e| e.to_string())
+pub async fn global_inbox_reveal() -> Result<(), String> {
+    app_core::rt::try_blocking("inbox reveal", || {
+        let dir = storage::state_dir().join(inbox::GLOBAL_INBOX_DIR);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        opener::open(&dir).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// Delete one inbox file. `false` when it was already gone.
