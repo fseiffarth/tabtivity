@@ -338,12 +338,12 @@ describe("side panel rail — docked (default)", () => {
     expect(screen.queryByTestId("side-panel")).toBeNull();
   });
 
-  it("keeps the side switch at the top of the bar, outside the centred group", async () => {
+  it("keeps the side switch after the scrollable view group in Classic's tab order", async () => {
     await mount();
     const rail = document.querySelector(".side-panel-reveal-rail")!;
     const sw = screen.getByTitle("Move panel to the left edge");
     expect(sw.closest(".srr-group")).toBeNull();
-    expect(rail.firstElementChild).toBe(sw);
+    expect(rail.querySelector(".srr-group")?.nextElementSibling).toBe(sw);
   });
 
   it("right-click on the rail turns Auto-hide on from its menu", async () => {

@@ -74,7 +74,7 @@ const setPanel = (open: boolean) => {
 };
 const onSidePanel = (open: boolean) => setPanel(open);
 
-function Panel() {
+function Panel({ classic }: { classic: boolean }) {
   const [view, setViewState] = useState<View>(kept.view);
   const [dir, setDirState] = useState(kept.dir);
   const [loading, setLoading] = useState(false);
@@ -95,13 +95,15 @@ function Panel() {
   const parent = dir.includes("/") ? dir.slice(0, dir.lastIndexOf("/")) : "";
   const segments = dir.split("/").filter(Boolean);
   return (
+    <>
     <div className="side-panel open">
-      <div className="side-panel-header" data-y="0">
+      {classic && <h2 id="view-title" className="classic-dock-view-title" data-view={view} data-y="0" tabIndex={-1}>{view}</h2>}
+      <div className="side-panel-header" data-y={classic ? "20" : "0"}>
         <button id="menu" type="button">
           menu
         </button>
       </div>
-      <div className="side-panel-toolbars">
+      {!classic && <div className="side-panel-toolbars">
         <div className="side-panel-toolbar side-panel-views" data-y="20">
           {VIEWS.map((v, i) => (
             <button
@@ -118,7 +120,7 @@ function Panel() {
             </button>
           ))}
         </div>
-      </div>
+      </div>}
       {view === "files" && (
         <div className="side-panel-scroll" data-y="80" data-h="100">
           <div className="file-tree" tabIndex={0}>
@@ -194,10 +196,18 @@ function Panel() {
       )}
       {view === "windows" && <div className="side-panel-scroll" data-y="80" data-h="100" />}
     </div>
+    {classic && (
+      <div className="side-panel-reveal-rail">
+        {VIEWS.map((v) => (
+          <button key={v} type="button" data-rail-view={v} onClick={() => setView(v)}>{v}</button>
+        ))}
+      </div>
+    )}
+    </>
   );
 }
 
-function PanelHost() {
+function PanelHost({ classic }: { classic: boolean }) {
   const open = useSyncExternalStore(
     (cb) => {
       listeners.add(cb);
@@ -205,7 +215,7 @@ function PanelHost() {
     },
     () => panelOpen,
   );
-  return open ? <Panel /> : null;
+  return open ? <Panel classic={classic} /> : null;
 }
 
 /** Apart from everything that re-renders: the hook's effect re-running would
@@ -215,11 +225,11 @@ function Keyboard() {
   return null;
 }
 
-function mount() {
+function mount(classic = false) {
   render(
     <>
       <Keyboard />
-      <PanelHost />
+      <PanelHost classic={classic} />
     </>,
   );
 }
@@ -494,6 +504,22 @@ describe("steering in the side panel", () => {
     press({ key: "9" });
     expect(at()).toBe("docs");
     expect(kept.view).toBe("files");
+  });
+
+  it("switches Classic views through the activity rail and steers from the view title", async () => {
+    mount(true);
+    await openPanel();
+    press({ key: "2" });
+    await waitFor(() => expect(at()).toBe("git-row"));
+    press({ key: "ArrowUp" });
+    expect(at()).toBe("menu");
+    press({ key: "ArrowUp" });
+    expect(at()).toBe("view-title");
+    press({ key: "ArrowRight" });
+    await waitFor(() => expect(kept.view).toBe("windows"));
+    expect(at()).toBe("view-title");
+    press({ key: "1" });
+    await waitFor(() => expect(at()).toBe("docs"));
   });
 
   it("a view with nothing to land on holds the cursor on its tab", async () => {

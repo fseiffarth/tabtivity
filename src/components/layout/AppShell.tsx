@@ -120,6 +120,7 @@ import { BOX_SCOPE_PREFIX, useBoxesStore } from "../../stores/boxes";
 import { listenSettingsChanged, useSettingsStore } from "../../stores/settings";
 import { ROOT_SCOPE, activeLayoutPersistTarget, useTabsStore } from "../../stores/tabs";
 import { ClassicWorkspace, useWorkspaceLayout } from "./classicWorkspace";
+import { SideViewKey } from "../files/SideViewKey";
 import { useTimerStore } from "../../stores/timer";
 import { useHpcPipelineStore } from "../../stores/remote/hpc/hpcPipeline";
 import { useRemoteMachinesStore } from "../../stores/remote/remoteMachines";
@@ -1107,7 +1108,8 @@ export function AppShell() {
     panelTarget && !panelsHidden && (sideChatHeld || (overlay ? panelOpen : openSetting));
   // Docked: the open panel pushes the workspace aside. Auto-hide's overlay never does.
   const docked = revealPanel && !overlay;
-  const panelView = storedSidePanelView(viewByScope?.[sidePanelViewKey(activeId, scope)] ?? lastPanelView);
+  const rememberedView = storedSidePanelView(viewByScope?.[sidePanelViewKey(activeId, scope)] ?? lastPanelView);
+  const panelView = edgeViews.some(({ view }) => view === rememberedView) ? rememberedView : "files";
 
   // The edge rail (the activity bar) is permanent: it has a gutter of its own,
   // reserved whenever the panels are shown, open or closed. A docked panel adds
@@ -1346,6 +1348,7 @@ export function AppShell() {
         {panelTarget && !manuallyHidden && (
           <SidePanel
             open={revealPanel}
+            railViewSwitcher={workspace !== null}
             overlay={overlay}
             side={panelSide}
             width={panelWidth}
@@ -1372,9 +1375,8 @@ export function AppShell() {
             its own (`.app-body` reserves --side-rail-w there, open or closed), so
             what opens the panel can also close it — it never unmounts.
 
-            Icon buttons only: a side switch pinned to the top of the bar that
-            moves the panel (and this rail with it) to the other edge without
-            opening anything, then — centred — a chevron that toggles the panel on
+            The side switch moves the panel and rail to the other edge without
+            opening anything. A chevron toggles the panel on
             its remembered view and one tab per view the panel's own switcher
             offers. The tab for the view on show is `aria-pressed`; clicking it
             hides the panel, clicking another switches (see `onRailActivate`).
@@ -1396,6 +1398,39 @@ export function AppShell() {
               setRailMenu({ x: e.clientX, y: e.clientY });
             }}
           >
+            <div className="srr-group">
+              <button
+                type="button"
+                className="side-panel-reveal-handle srh-chevron"
+                data-rail-action="open"
+                aria-label={t(revealPanel ? "sidePanel.hideTitle" : "appShell.showPanel")}
+                title={t(revealPanel ? "sidePanel.hideTitle" : "appShell.showPanel")}
+                onClick={() => onRailActivate()}
+              >
+                <RailChevronIcon
+                  dir={(panelSide === "left") === revealPanel ? "left" : "right"}
+                />
+              </button>
+              {edgeViews.map(({ view, labelKey, Icon }, index) => {
+                const label = t(labelKey);
+                const active = revealPanel && panelView === view;
+                return (
+                  <button
+                    key={view}
+                    type="button"
+                    className={`side-panel-reveal-handle${active ? " active" : ""}`}
+                    data-rail-view={view}
+                    aria-pressed={active}
+                    aria-label={t("appShell.showPanelView", { view: label })}
+                    title={t("appShell.showPanelView", { view: label })}
+                    onClick={() => onRailActivate(view)}
+                  >
+                    <Icon />
+                    {workspace && <SideViewKey n={index} />}
+                  </button>
+                );
+              })}
+            </div>
             <button
               type="button"
               className="side-panel-reveal-handle srh-switch"
@@ -1415,38 +1450,6 @@ export function AppShell() {
             >
               <RailSwitchSideIcon side={panelSide} />
             </button>
-            <div className="srr-group">
-              <button
-                type="button"
-                className="side-panel-reveal-handle srh-chevron"
-                data-rail-action="open"
-                aria-label={t(revealPanel ? "sidePanel.hideTitle" : "appShell.showPanel")}
-                title={t(revealPanel ? "sidePanel.hideTitle" : "appShell.showPanel")}
-                onClick={() => onRailActivate()}
-              >
-                <RailChevronIcon
-                  dir={(panelSide === "left") === revealPanel ? "left" : "right"}
-                />
-              </button>
-              {edgeViews.map(({ view, labelKey, Icon }) => {
-                const label = t(labelKey);
-                const active = revealPanel && panelView === view;
-                return (
-                  <button
-                    key={view}
-                    type="button"
-                    className={`side-panel-reveal-handle${active ? " active" : ""}`}
-                    data-rail-view={view}
-                    aria-pressed={active}
-                    aria-label={t("appShell.showPanelView", { view: label })}
-                    title={t("appShell.showPanelView", { view: label })}
-                    onClick={() => onRailActivate(view)}
-                  >
-                    <Icon />
-                  </button>
-                );
-              })}
-            </div>
             <RailAiSwitch />
           </div>
         )}
