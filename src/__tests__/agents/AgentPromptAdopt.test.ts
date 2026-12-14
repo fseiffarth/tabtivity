@@ -10,7 +10,8 @@ import { useActivityStore } from "../../stores/activity";
 import { useAgentModelsStore } from "../../stores/agents/agentModels";
 import { useAgentPromptsStore, type SentAgentPrompt } from "../../stores/agents/agentPrompts";
 import { useTabsStore, type TabEntry } from "../../stores/tabs";
-import { BRAND } from "../../lib/brand";
+import { BRAND, envName } from "../../lib/brand";
+import { startAutoTabNames } from "../../stores/agents/autoTabNames";
 
 const tab: TabEntry = { key: "agent-1", label: "Claude", cmd: "claude", cwd: "/p", kind: "agent", sessionId: "session-abc", scheduleTargetId: "target-1" };
 const row = (message: string, sent_at: string, extra: Partial<SentAgentPrompt> = {}): SentAgentPrompt =>
@@ -188,5 +189,29 @@ describe("adopting a local-model tab's prompts off its Chat transcript", () => {
     const recorded = await finishTurn(localClaude, [], [{ kind: "prompt", text: "a long one", at: at(3), cut: true }]);
     expect(recorded.map((call) => call.entry.message)).toEqual(["a long one…"]);
     expect(vi.mocked(invoke).mock.calls.find(([command]) => command === "agent_tab_transcript")?.[1]).toMatchObject({ agent: "claude", sessionId: "session-local" });
+  });
+
+  it("names a keyed local OpenCode tab by its first Chat prompt, which the empty timed read leaves standing", async () => {
+    const stop = startAutoTabNames();
+    try {
+      // `ollama launch opencode` with a key: `refresh` runs, but its timed read
+      // knows nothing of OpenCode's prompts and answers with an empty list.
+      const local: TabEntry = {
+        key: "local-1", label: "qwen4:latest · OpenCode", autoLabel: "qwen4:latest · OpenCode", cmd: "ollama", cwd: "/p",
+        kind: "local_agent", localDriver: "opencode", sessionId: "session-oc", env: { [envName("LOCAL_MODEL")]: "qwen4:latest" },
+      };
+      useAgentModelsStore.setState({ byTab: {}, promptByTab: {}, recentByTab: {} });
+      await finishTurn(local, [], [
+        { kind: "prompt", text: "Rechne die Erbschaftsteuer aus", at: at(5) },
+        { kind: "answer", text: "done", at: at(4) },
+      ]);
+      expect(useAgentModelsStore.getState().recentByTab["p:local-1"]?.map((prompt) => prompt.text)).toEqual(["Rechne die Erbschaftsteuer aus"]);
+      expect(useTabsStore.getState().tabsByScope.p[0]).toMatchObject({ label: "qwen4:latest · OpenCode", taskName: "Rechne die Erbschaftsteuer aus" });
+      vi.mocked(invoke).mockImplementation(async (command) => (command === "agent_tab_recent_prompts" ? [] : null));
+      await useAgentModelsStore.getState().refresh("p", useTabsStore.getState().tabsByScope.p[0], true);
+      expect(useAgentModelsStore.getState().recentByTab["p:local-1"]).toHaveLength(1);
+    } finally {
+      stop();
+    }
   });
 });

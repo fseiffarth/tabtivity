@@ -131,22 +131,22 @@ const VERIFIED: &[Verified] = &[
     },
     Verified {
         agent: "codex",
-        version: "0.177.3",
+        version: "0.177.4",
         surface: "§1.2 — mobile mode lines and Shift+Tab (agentModes.ts)",
     },
     Verified {
         agent: "codex",
-        version: "0.177.3",
+        version: "0.177.4",
         surface: "§1.2 — decision lamp: title repaints, numbered approval rows",
     },
     Verified {
         agent: "codex",
-        version: "0.177.3",
+        version: "0.177.4",
         surface: "§1.2 — the two-step /model sheet read off the screen",
     },
     Verified {
         agent: "codex",
-        version: "0.177.3",
+        version: "0.177.4",
         surface: "§1.2 — resume writer lock: a second writer refused, a killed one released",
     },
     Verified {
@@ -926,13 +926,13 @@ mod tests {
         assert_eq!(state, DriftState::Moved);
         assert_eq!(stale.len(), 4);
         assert!(stale.iter().all(|note| note.direction == Direction::Older));
-        let (state, stale) = drift("codex", Some("0.177.3"));
+        let (state, stale) = drift("codex", Some("0.177.4"));
         assert_eq!(state, DriftState::Match);
         assert!(stale.is_empty());
-        let (state, stale) = drift("codex", Some("0.177.4"));
+        let (state, stale) = drift("codex", Some("0.177.5"));
         assert_eq!(state, DriftState::Moved);
         assert_eq!(stale.len(), 4);
-        assert!(stale.iter().all(|note| note.version == "0.177.3" && note.direction == Direction::Newer));
+        assert!(stale.iter().all(|note| note.version == "0.177.4" && note.direction == Direction::Newer));
     }
 
     #[test]

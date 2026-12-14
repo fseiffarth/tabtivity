@@ -1127,6 +1127,22 @@ tab and resume/fork remain tagged for live verification.
   with the highlight (PageUp/PageDown page it), drops the queue's heading and
   ends `enter submit ^] skip option N/M shift+→ main prompt` (wrapped on a
   narrow pane); rows are read by their printed number (`readQueuedPicker`).
+- **0.177.4 (2026-12-14, Windows), outside Tabtivity, beside 0.177.3** (npm
+  `@openai/codex@<v>-win32-x64`) — the release notes are empty; the source diff
+  between the tags is two commits, `Stop inheriting the source turn's access
+  program for composer predictions` (core client/session code, a removed
+  cyber-access continuation) and the version bump: no TUI, rollout, resume, hook,
+  config or catalog code. Run on both, identical: `--help` of the top level and
+  the eight subcommands the app uses, `config_keys.py` (every key `ok`, the two
+  unknown ones `rejected`, the `model_catalog_json` path `error` on both),
+  `tools_offered.py` (`pinned`: `web_search`, `message_user` and its
+  `request_user_input`; `tabby` none; `plain` unchanged), `app-server
+  generate-json-schema` (byte-identical tree). By source diff only, no screen
+  drawn (no tmux on Windows): mode lines, title and approval rows, the `/model`
+  sheet, the writer lock, hook events. Not exercised: the signed-in model list
+  and usage read, the `C2_PROBE_CODEX` probes, a live tab. `tools_offered.py`
+  now writes the work folder's trust table key as a TOML literal string, which
+  a Windows path with backslashes needs.
 - **0.177.3 (2026-12-12, Windows), outside Tabtivity, beside 0.177.1** (npm
   `@openai/codex@<v>-win32-x64`; 0.177.2 is a tag that was never released) —
   the source diff between the tags is the model catalog, its test snapshots, a CI
@@ -1180,7 +1196,7 @@ tab and resume/fork remain tagged for live verification.
   `tool_mode: code_mode_only` made `exec`/`wait`, and `multi_agent_version` /
   `multi_agent_reasoning_effort` made `collaboration.*` (and 0.177.1's
   `list_agent_models`). `clean_codex_entry` no longer copies those three fields,
-  and the pin adds `features.multi_agent=false` (accepted on 0.169.0 to 0.177.3;
+  and the pin adds `features.multi_agent=false` (accepted on 0.169.0 to 0.177.4;
   older Codex ignores it). Probed with `tools_offered.py`: `pinned` offers `web_search` and
   `request_user_input`/`message_user` only (no `multi_agent_v1.*`), `tabby` on
   0.175.0 `request_user_input` alone and on 0.177.1 nothing (the stub's

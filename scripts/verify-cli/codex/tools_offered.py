@@ -68,7 +68,7 @@ def run(label, binary, port, name, extra):
     cfg = (f'model = "stub"\nmodel_provider = "stub"\n\n[model_providers.stub]\nname = "stub"\n'
            f'base_url = "http://127.0.0.1:{port}/v1"\nenv_key = "STUB_API_KEY"\nwire_api = "responses"\n'
            f'requires_openai_auth = false\nsupports_websockets = false\nrequest_max_retries = 0\n'
-           f'stream_max_retries = 0\n\n[projects."{work}"]\ntrust_level = "trusted"\n')
+           f'stream_max_retries = 0\n\n[projects.\'{work}\']\ntrust_level = "trusted"\n')
     with open(os.path.join(home, ".codex", "config.toml"), "w") as f:
         f.write(cfg)
     env = common.clean_environ(common.scratch_env(home, {"CODEX_HOME": os.path.join(home, ".codex"), "STUB_API_KEY": "stub"}))
