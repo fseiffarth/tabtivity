@@ -570,6 +570,52 @@ under their own name. A row per file says **Uploading…**, then **Added to
   listing; an upload or Undo still on its way is refused ("uploads were
   switched off on the desktop").
 
+### Scan a document
+
+Photograph paper pages and get one PDF, made on the phone. Three places start
+it, and each opens the phone's own camera straight away (cancel the camera and
+nothing is left on screen):
+
+- **Scan here** in the Files drawer, under **Upload here**, in a folder that
+  takes uploads: the PDF lands in that folder as an ordinary upload row, with
+  **Undo**. Limit 1 GB.
+- **Scan a document** in the project header's **+** menu, just above **Send a
+  file**: the PDF goes to the project inbox like any sent file. Limit 24 MB.
+- **Scan** in a tab's composer **+** sheet: the PDF is attached like a phone
+  file, and its @reference goes with your next message. Limit 24 MB.
+
+The scanner then walks through these steps:
+
+1. **Corners.** The photo opens full-screen with the page outline it found, four
+   corner handles and four edge dots. Drag them onto the page; a loupe shows
+   what is under your finger, and a focused corner moves with the arrow keys.
+   If no page was found, the outline starts inset from the frame with a note.
+   An outline that is not a page turns red and dashed and **Next** stays off.
+   **Rotate** turns the photo a quarter turn clockwise; **Whole photo** puts
+   the corners on the photo's edges.
+2. **Clean-up.** **Next** straightens the page. Pick **Auto** (evens the
+   lighting and whitens the paper, keeping colour), **Grayscale**, **Black and
+   white** or **Original**; the last choice is remembered for the next page and
+   for later scans. **Keep page** adds it, **Adjust corners** goes back.
+3. **Pages.** Numbered thumbnails: tap one to edit it again, move it earlier or
+   later, or delete it. **Add page** opens the camera; **Add from photos**
+   takes one photo through the corner step, or several at once, added straight
+   away with detected corners and the current filter. A scan holds at most 40
+   pages.
+4. **Save.** The file name is prefilled (**Scan** and the date and time); the
+   page count and the approximate size show above **Save PDF**, which can be
+   cancelled while it works. If making the PDF fails, your pages are kept.
+   Over the limit, a sentence says to remove pages or save two scans.
+
+Back steps from clean-up to corners to pages; with pages made, leaving asks
+**Discard this scan?**.
+
+- Photos never leave the phone: only the finished PDF is sent, through the same
+  routes as an upload or a sent file.
+- There is no live viewfinder; the phone's camera app takes the photo.
+- Page detection assumes the paper is lighter than the surface under it. On a
+  white desk, or when it guesses wrong, drag the corners yourself.
+
 ## Offline files on the phone
 
 Every PDF, picture and text the phone opens (chat files, the outbox, the

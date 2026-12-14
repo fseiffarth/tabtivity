@@ -5,7 +5,7 @@ import { ArchiveIcon, BranchIcon, ChevronLeftIcon, ClockIcon, DiffIcon, PlusIcon
 import { AGENT_SORTS, DEFAULT_AGENT_SORT, isAgentSort, sortAgentTabs, type AgentSort } from "../../../shared/agentSort";
 import { DivergedSheet } from "./DivergedSheet";
 import { GitSheet } from "./GitSheet";
-import { ApiError, TAB_CREATE_TIMEOUT, activateScope, api, archiveTab, clearOutbox, closeTab, restoreArchivedTab, deleteOutboxFile, getProjectDetail, PROJECT_DETAIL_POLL, listOutbox, lookUpFileRow, reopenTab, reorderTab, type AgentRow, type ArchivedTabRow, type ClosedTabRow, type CreateVerdict, type ProjectHost, type OutboxFile, type ProjectDetail, type TabPlace, type TabRow, type ViewerScope } from "../api";
+import { ApiError, MAX_INBOX_FILE, TAB_CREATE_TIMEOUT, activateScope, api, archiveTab, clearOutbox, closeTab, restoreArchivedTab, deleteOutboxFile, getProjectDetail, PROJECT_DETAIL_POLL, listOutbox, lookUpFileRow, reopenTab, reorderTab, type AgentRow, type ArchivedTabRow, type ClosedTabRow, type CreateVerdict, type ProjectHost, type OutboxFile, type ProjectDetail, type TabPlace, type TabRow, type ViewerScope } from "../api";
 import { OUTBOX_POLL, sameOutbox } from "../outbox";
 import { readChoice, readFlag, writeChoice, writeFlag, type MobileFlag } from "../prefs";
 import { useRowDrag } from "../rowDrag";
@@ -15,6 +15,7 @@ import { NewTabSheet, type NewTabLaunch } from "./NewTabSheet";
 import { newTabTarget, readNewTabAgent, readNewTabLabel, rememberedPlace, useTapHold, writeNewTabAgent, writeNewTabPlace } from "../newTabDefault";
 import { isAssistantScope, rememberScopeKind } from "../scopeKind";
 import { useProjectInbox } from "../components/ProjectInbox";
+import { useDocumentScanner } from "../scan/useDocumentScanner";
 import { PromptsSheet } from "./PromptsSheet";
 import { SubagentsSheet } from "./SubagentsSheet";
 import { TabFilesSheet } from "./TabFilesSheet";
@@ -197,6 +198,8 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
   const [seenInterrupted, setSeenInterrupted] = useState(() => readSeenInterrupted());
   /** The ＋ sheet's "Send a file": its picker and a row per pick. */
   const projectInbox = useProjectInbox(id);
+  /** The ＋ sheet's "Scan a document": its PDF goes through the inbox's rows. */
+  const scanner = useDocumentScanner({ testId: "project-scan", maxBytes: MAX_INBOX_FILE, onDone: (file) => projectInbox.add([file]) });
   /** The agent tab being renamed. The desktop owns the tab layout, so the sheet
    * writes through the bridge and the next poll brings the new label back. */
   const [renameTab, setRenameTab] = useState<TabRow | null>(null);
@@ -970,6 +973,7 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
     {detail && isUntested("mobile.design.icons") && <p className="project-hint"><span className="untested">{t("mobile.newTab.untested")}</span></p>}
     <HintQueue hints={tips} vars={{ agentHold: { agent: quickLabel ?? "" } }} />
     {projectInbox.view}
+    {scanner.view}
     {/* An inactive project is activated before anything else here is worth
         doing, so the button leads the list rather than trailing it. */}
     {detail?.project.status === "inactive" && <div className="project-activate"><button className="primary" disabled={activating} onClick={() => void activate()}>{t("mobile.project.activate")}</button></div>}
@@ -1102,6 +1106,7 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
       onClose={() => setNewTabOpen(false)}
       onPick={(kind, agent, mode, launch) => { setNewTabOpen(false); void create(kind, agent, mode, launch); }}
       onSendFile={() => { projectInbox.open(); setNewTabOpen(false); }}
+      onScan={() => { scanner.open(); setNewTabOpen(false); }}
     />}
     {filesTab && !chatFile && <TabFilesSheet tab={filesTab} project={filesOffered ? id : undefined} onClose={() => setFilesTab(null)} onOpen={(row) => openChatFile(filesTab, row)} />}
     {subagentsTab && <SubagentsSheet tab={subagentsTab} onClose={() => setSubagentsTab(null)} onOpen={(step) => { const row = subagentsTab; setSubagentsTab(null); terminal(row, { subagent: step }); }} />}

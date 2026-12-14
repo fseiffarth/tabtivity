@@ -180,6 +180,7 @@ import { useVoiceNav } from "./terminal/useVoiceNav";
 import { useVoiceLanding } from "./terminal/useVoiceLanding";
 import { type SendGuard } from "../../../shared/handsFree";
 import { codexSteering, queueFamily, queuedHintShown } from "../terminal/queuePull";
+import { useDocumentScanner } from "../scan/useDocumentScanner";
 import {
   type VoiceNote, TRANSCRIPT_STEP, UNDO_RELOADS, LINK_WAIT_MS, type InboxUpload, leafOfReference,
   liftedDraft, uploadInFlight, withAttachments, type ChatInbox,
@@ -2186,6 +2187,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     }
     composerInput.current?.focus();
   };
+  /** The attach tray's **Scan**: the PDF is attached as a file from the phone is. */
+  const scanner = useDocumentScanner({ testId: "inbox-scan", maxBytes: MAX_INBOX_FILE, onDone: (file) => attachFromPhone([file]) });
   /** A file for the typed answer under a question (`QuestionRows`): into the
    * project inbox as the composer's are, its reference typed into the
    * answer rather than held for the next message. */
@@ -2246,6 +2249,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       cameraInput.current?.click();
     } else if (key === "gallery") {
       galleryInput.current?.click();
+    } else if (key === "scan") {
+      scanner.open();
     } else if (key === "desktop") {
       openDesktopSheet();
     } else {
@@ -2860,15 +2865,17 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     current: row.id === worktreeChoices?.current,
     pending: row.id === worktreeMoving,
   }));
-  /** The composer's ＋ sheet. The camera, gallery, phone and desktop tiles
-   * put a file in the mirror's inbox, which a tab on the remote host cannot
-   * read (`tab_on_host`): such a tab keeps only the project reference. A
-   * Tabby chat has no project to reference, so it keeps the other four. */
+  /** The composer's ＋ sheet. The camera, gallery, scan, phone and desktop
+   * tiles put a file in the mirror's inbox, which a tab on the remote host
+   * cannot read (`tab_on_host`): such a tab keeps only the project reference.
+   * A Tabby chat has no project to reference, so it keeps the other five. */
   const allAttachTiles: AttachTile[] = [
     { key: "camera", tone: "camera", label: t("mobile.add.camera"), hint: t("mobile.add.cameraHint"), untested: "mobile.add.camera",
       icon: <svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z" /><circle cx="12" cy="13" r="3.5" /></svg> },
     { key: "gallery", tone: "gallery", label: t("mobile.add.gallery"), hint: t("mobile.add.galleryHint"),
       icon: <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="8.5" cy="9.5" r="1.5" /><path d="m21 15-5-5-10 10" /></svg> },
+    { key: "scan", tone: "scan", label: t("mobile.scan.tile"), hint: t("mobile.scan.tileHint"), untested: "mobile.scan",
+      icon: <svg viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16" /></svg> },
     { key: "phone", tone: "files", label: t("mobile.add.phone"), hint: t("mobile.add.phoneHint"),
       icon: <svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" /><path d="M14 3v5h5" /></svg> },
     { key: "desktop", tone: "desktop", label: t("mobile.add.desktopTile"), hint: t("mobile.add.desktopHint"),
@@ -3635,6 +3642,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
         onClose={closeModelSheet}
       />}</div>}
     {speechLangSheet && <SpeechLangSheet chosen={speechLang} onChoose={setSpeechLang} onClose={() => setSpeechLangSheet(false)} />}
+    {scanner.view}
     {addSheet && <AttachSheet
       title={t("mobile.add.title")}
       tiles={attachTiles}

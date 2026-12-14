@@ -26,9 +26,10 @@ interface Upload extends PickedFile {
  * has no session to name, and a project with every tab closed still takes it.
  * `open` must run inside the tap that asked for it (the picker needs the
  * gesture); `view` is the row per pick, which stays until dismissed and
- * offers the `@` reference an agent reads it by.
+ * offers the `@` reference an agent reads it by. `add` sends files that came
+ * another way (a scan) through the same rows.
  */
-export function useProjectInbox(projectId: string): { open: () => void; view: ReactNode } {
+export function useProjectInbox(projectId: string): { open: () => void; add: (files: ArrayLike<File>) => void; view: ReactNode } {
   const t = useT();
   const picks = usePhonePicks<Upload>({
     testId: "project-inbox-input",
@@ -62,5 +63,5 @@ export function useProjectInbox(projectId: string): { open: () => void; view: Re
     })}
   </>;
 
-  return { open: () => picks.open(), view };
+  return { open: () => picks.open(), add: (files) => picks.add(files), view };
 }

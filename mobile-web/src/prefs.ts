@@ -126,8 +126,10 @@ export function readOverviewPane(storage?: FlagStorage): boolean {
  * rate, one of `speechOutput.ts` `READING_RATES`, stepped by "faster" /
  * "slower"; unset, the voice's own pace. `uiStyle` is the phone's own
  * interface (`uiStyle.ts`: Same as desktop, Classic or Lantern) and
- * `desktopUiStyle` the desktop's as `/status` last reported it. */
-export type MobileChoice = "agentsSort" | "projectTabsSort" | "speechLang" | "mailAccount" | "theme" | "desktopTheme" | "markupInstruction" | "markupApply" | "markupAsk" | "markupOpen" | "newTabAgent" | "newTabLabel" | "voiceRate" | "uiStyle" | "desktopUiStyle";
+ * `desktopUiStyle` the desktop's as `/status` last reported it. `scanFilter`
+ * is the clean-up the document scanner gives a new page (`scan/ScanView.tsx`),
+ * the one picked last; unset, `auto`. */
+export type MobileChoice = "agentsSort" | "projectTabsSort" | "speechLang" | "mailAccount" | "theme" | "desktopTheme" | "markupInstruction" | "markupApply" | "markupAsk" | "markupOpen" | "newTabAgent" | "newTabLabel" | "voiceRate" | "uiStyle" | "desktopUiStyle" | "scanFilter";
 
 export function readChoice<T extends string>(name: MobileChoice, accept: (value: unknown) => value is T, fallback: T, storage?: FlagStorage): T {
   try {

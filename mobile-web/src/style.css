@@ -1648,6 +1648,7 @@ button.voice-feedback.hands-free { display:block; box-sizing:border-box; width:c
 .attach-tile-files .attach-icon { background:#3b82f6; /* theme: fixed */ }
 .attach-tile-desktop .attach-icon { background:#22a565; /* theme: fixed */ }
 .attach-tile-project .attach-icon { background:#e09b1a; /* theme: fixed */ }
+.attach-tile-scan .attach-icon { background:#14a3a0; /* theme: fixed */ }
 .attach-label { text-align:center; line-height:1.2; overflow-wrap:anywhere; }
 .attach-tile .untested { margin-left:0; }
 .option-list { display:grid; gap:3px; margin:0; padding:0; list-style:none; }
@@ -2733,6 +2734,61 @@ ul.option-list:not(.files-list) > li:not(.option-list-group) { overflow:hidden; 
 .project-wheel[data-look="list"] .project-wheel-dot { position:static; flex:0 0 auto; }
 @media (prefers-reduced-motion:reduce) { .project-wheel { animation:none; } }
 
+/* The document scanner (`scan/ScanView.tsx`): full screen over whatever
+   opened it, above the files library (12) and the viewer (13); its own
+   discard sheet sits inside it. The photo and the page lie on the deepest
+   surface; the corner handles are 48px targets around a small ring. */
+.scan-layer { position:fixed; inset:0; z-index:15; display:flex; flex-direction:column; padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); background:#171a24; color:#e6e9f2; }
+.scan-loading { align-items:center; justify-content:center; gap:12px; padding-inline:24px; color:#98a0b4; font-size:var(--fs-sub); text-align:center; }
+.scan-head { display:grid; grid-template-columns:44px minmax(0,1fr) 44px; align-items:center; gap:4px; min-height:44px; padding:max(14px, calc(8px + env(safe-area-inset-top))) 10px 8px; border-bottom:1px solid #2b3040; }
+.scan-back { display:grid; place-items:center; width:44px; height:44px; padding:0; border:0; border-radius:50%; background:transparent; color:#8fb8ff; }
+.scan-head svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
+.scan-head h2 { display:flex; justify-content:center; align-items:center; gap:6px; min-width:0; margin:0; font-size:1.02rem; font-weight:650; }
+.scan-head h2 small { color:#8fb8ff; font-size:.62rem; text-transform:uppercase; }
+.scan-status { display:flex; align-items:center; justify-content:center; gap:8px; margin:0; padding:0 12px; color:#98a0b4; font-size:var(--fs-sub); }
+.scan-status.working { min-height:40px; }
+.scan-status button { padding:4px 12px; font-size:var(--fs-foot); }
+/* Turns only while work is running, and not at all where motion is costly. */
+.scan-spinner { flex:0 0 auto; width:14px; height:14px; border:2px solid #3a4157; border-top-color:#8fb8ff; border-radius:50%; animation:work-block-spin .8s linear infinite; }
+:root[data-software-paint] .scan-spinner { animation:none; }
+@media (prefers-reduced-motion: reduce) { .scan-spinner { animation:none; } }
+.scan-notice { margin:6px 12px 0; }
+.scan-body { flex:1; display:flex; flex-direction:column; gap:10px; width:100%; min-height:0; max-width:var(--screen-measure); margin:0 auto; padding:10px 12px 12px; }
+.scan-stage { position:relative; flex:1; display:flex; align-items:center; justify-content:center; min-height:0; overflow:hidden; border-radius:var(--r-md); background:#0b0d13; touch-action:none; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+.scan-photo { position:relative; width:100%; flex:0 0 auto; }
+.scan-photo img { display:block; width:100%; height:100%; pointer-events:none; -webkit-user-drag:none; }
+.scan-photo svg { position:absolute; inset:0; width:100%; height:100%; overflow:visible; pointer-events:none; }
+.scan-shade { fill:rgba(4,5,9,.55); }
+.scan-outline { fill:none; stroke:#8fb8ff; stroke-width:2; stroke-linejoin:round; }
+.scan-outline-bad { stroke:#ff8a9d; stroke-dasharray:6 5; }
+.scan-corner, .scan-edge { position:absolute; display:grid; place-items:center; width:48px; height:48px; margin:-24px 0 0 -24px; padding:0; border:0; border-radius:50%; background:transparent; touch-action:none; }
+.scan-corner i { width:20px; height:20px; border:2.5px solid #8fb8ff; border-radius:50%; background:rgba(23,26,36,.6); }
+.scan-corner.dragging i, .scan-corner:focus-visible i { background:#8fb8ff; }
+.scan-corner:focus-visible { outline:2px solid #8fb8ff; outline-offset:2px; }
+.scan-edge { width:40px; height:40px; margin:-20px 0 0 -20px; }
+.scan-edge i { width:12px; height:12px; border-radius:50%; background:#8fb8ff; opacity:.85; }
+.scan-loupe { position:absolute; top:10px; border:2px solid #8fb8ff; border-radius:50%; background-color:#0b0d13; background-repeat:no-repeat; pointer-events:none; }
+.scan-loupe-left { left:10px; }
+.scan-loupe-right { right:10px; }
+.scan-loupe span { position:absolute; left:50%; top:50%; width:16px; height:16px; margin:-8px 0 0 -8px; border:1.5px solid #ff8a9d; border-radius:50%; }
+.scan-result img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
+.scan-tools, .scan-add { display:flex; gap:8px; }
+.scan-tools button, .scan-add button { flex:1; display:flex; align-items:center; justify-content:center; gap:6px; min-width:0; min-height:var(--hit); }
+.scan-tools svg, .scan-add svg, .scan-page-tools svg { flex:0 0 auto; width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.scan-filters { display:flex; gap:6px; overflow-x:auto; padding-bottom:2px; }
+.scan-filters button { flex:0 0 auto; min-height:38px; padding:7px 14px; border-radius:999px; font-size:var(--fs-sub); }
+.scan-pages-body { overflow:auto; overscroll-behavior:contain; }
+.scan-pages { display:grid; grid-template-columns:repeat(auto-fill,minmax(112px,1fr)); gap:12px; margin:0; padding:0; list-style:none; }
+.scan-pages li { display:grid; gap:4px; }
+.scan-thumb { position:relative; display:grid; place-items:center; aspect-ratio:3 / 4; padding:4px; border-radius:var(--r-sm); background:#0b0d13; overflow:hidden; }
+.scan-thumb img { max-width:100%; max-height:100%; object-fit:contain; }
+.scan-page-no { position:absolute; left:6px; bottom:6px; min-width:22px; padding:1px 6px; border-radius:999px; background:rgba(4,5,9,.75); color:#e6e9f2; font-size:var(--fs-caption); font-weight:650; }
+.scan-page-tools { display:flex; gap:2px; }
+.scan-page-tools button { display:grid; place-items:center; flex:1; min-height:36px; padding:0; border:0; background:transparent; color:#c8cdda; }
+.scan-page-tools .scan-delete { color:#ffb4c0; }
+.scan-save { display:grid; gap:8px; margin-top:4px; padding-top:12px; border-top:1px solid #2b3040; }
+.scan-save label > span { font-size:var(--fs-sub); }
+
 /* ---- Tablet tiers -------------------------------------------------------
    The one place the iPad layout lives; a phone matches neither query below and
    keeps every rule above unchanged. The two queries are `TABLET_QUERY` and
@@ -3020,7 +3076,7 @@ ul.option-list:not(.files-list) > li:not(.option-list-group) { overflow:hidden; 
   .tabbed.split > .mobile-tabbar { inset:auto auto max(24px,calc(env(safe-area-inset-bottom) + 12px)) 24px; transform:none; width:296px; padding:4px; border-radius:18px; background:#0b0d13; box-shadow:none; }
   /* Under the list's own layers (z-index 7) the tray would paint over them: a
      sheet, and the files library or viewer Favorites opens. */
-  .tabbed.split:has(.sheet-backdrop,.files-library,.outbox-viewer) > .mobile-tabbar { visibility:hidden; }
+  .tabbed.split:has(.sheet-backdrop,.files-library,.outbox-viewer,.scan-layer) > .mobile-tabbar { visibility:hidden; }
 }
 
 /* A phone held sideways (844×390 and the like): too short for the tablet

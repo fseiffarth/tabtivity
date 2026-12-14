@@ -63,8 +63,8 @@ describe("Mobile project screen — a host with no tmux", () => {
     expect(within(more).queryByRole("button", { name: "Scheduled prompts" })).toBeNull();
     fireEvent.click(within(more).getByRole("button", { name: "Close" }));
     // The ＋ is still there, named for what it can do, and its sheet
-    // is the send-a-file row alone: no shell, no agent, no cloud or sign-in
-    // rows, and `launch-options` is never asked for.
+    // is the send-a-file and scan rows alone: no shell, no agent, no cloud or
+    // sign-in rows, and `launch-options` is never asked for.
     expect(screen.queryByRole("button", { name: "New tab" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Send a file from this phone" }));
     const plus = await screen.findByRole("dialog", { name: "Send a file from this phone" });
@@ -72,7 +72,7 @@ describe("Mobile project screen — a host with no tmux", () => {
     expect(within(plus).queryByRole("button", { name: "New shell" })).toBeNull();
     expect(within(plus).queryByRole("button", { name: "Claude Code" })).toBeNull();
     expect(within(plus).queryByText(/Opens in .* on your desktop/)).toBeNull();
-    expect(within(plus).getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual(["Close", expect.stringMatching(/^Send a file from this phone/)]);
+    expect(within(plus).getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual(["Close", expect.stringMatching(/^Scan a document/), expect.stringMatching(/^Send a file from this phone/)]);
     expect(fetch.mock.calls.some(([input]) => String(input).includes("launch-options"))).toBe(false);
     fireEvent.click(within(plus).getByRole("button", { name: "Close" }));
     // The project's collected prompts are files and stay; only Schedule goes.
