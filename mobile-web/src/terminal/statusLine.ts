@@ -206,7 +206,11 @@ function codexUpdatedMode(
   return undefined;
 }
 
-/** Model families the chip recognizes. A token, never a sentence. */
+/** Model families the chip recognizes. A token, never a sentence. A Claude
+ * id needs its suffix (`claude-opus-5-5`): bare `claude` is the CLI's own
+ * name, which footer notices print (`Try claude doctor`, `claude update`,
+ * `@anthropic-ai/claude-code`, a `\.claude\` path), and the chip said
+ * `claude` instead of the session's model. */
 const MODEL =
   /\b(claude[\w.-]*|(?:opus|sonnet|haiku|fable|mythos)(?:[ -][\w.]+)?|gpt-[\w.-]+|codex(?:-[\w.-]+)?|o[134](?:-mini)?|gemini[\w.-]*|qwen[\w.:-]*|llama[\w.:-]*|deepseek[\w.:-]*|mistral[\w.:-]*)\b/giu;
 
