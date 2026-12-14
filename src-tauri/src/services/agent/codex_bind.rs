@@ -21,7 +21,15 @@
 //!   with each other's sessions. Claims are exclusive within the pass, so they
 //!   cannot both be assigned the same conversation, and once a tab's hook
 //!   records the conversation a sibling was only guessed into, that guess is
-//!   withdrawn — two tabs never keep one conversation.
+//!   withdrawn — two tabs never keep one conversation. That holds for a
+//!   sibling the binder does not follow too (its hook was already trusted
+//!   when it spawned): every tab's record counts, not only tracked ones'.
+//!
+//! Whether to follow a tab is decided at its spawn, from the scope's hook
+//! trust; a fresh home trusts its hooks moments later. So a tab whose own
+//! hook has fired since it spawned is never guessed for again: its hook
+//! records its `/clear`s itself, and a guess beside it only takes a sibling's
+//! new conversation for this tab's.
 //! - A Codex started *outside* Tabtivity in a tracked tab's cwd can be mis-claimed
 //!   when that tab's `/clear` is being rebound.
 //!
@@ -99,6 +107,12 @@ struct Tracked {
     /// long as that record still holds it: a record equal to it is our cwd
     /// heuristic talking, not the hook.
     guessed: Option<String>,
+    /// What the tab's record held before [`guess`] overwrote it: put back if
+    /// the guess is withdrawn.
+    replaced: Option<String>,
+    /// The tab's own hook has fired since it spawned (or a hook id was
+    /// adopted): the binder no longer guesses for it.
+    hooked: bool,
     /// Bumped on every `track` of the same pty id, so a dying old PTY's teardown
     /// can't untrack the tab that just replaced it.
     seq: u64,
@@ -348,6 +362,8 @@ pub fn track(pty_id: &str, uid: &str, cwd: &Path, scope_id: Option<&str>, initia
                 known,
                 bound: initial,
                 guessed: None,
+                replaced: None,
+                hooked: false,
                 seq,
             },
         );
@@ -408,6 +424,8 @@ struct Snapshot {
     known: HashSet<String>,
     bound: Option<String>,
     guessed: Option<String>,
+    replaced: Option<String>,
+    hooked: bool,
 }
 
 /// A watch on one scope's sessions tree (see `QUIET_BACKSTOP`).
@@ -526,6 +544,8 @@ fn poll_once_in(root: &Path, live_dir: &Path, store: Option<&Path>, state: &Mute
                 known: t.known.clone(),
                 bound: t.bound.clone(),
                 guessed: t.guessed.clone(),
+                replaced: t.replaced.clone(),
+                hooked: t.hooked,
             })
             .collect()
     };
@@ -583,14 +603,26 @@ fn poll_once_in(root: &Path, live_dir: &Path, store: Option<&Path>, state: &Mute
         Some((t.pty.clone(), id))
     }).collect();
     claimed.extend(hook_ids.values().cloned());
+    // The records of tabs this pass does not follow — a Codex tab whose hook
+    // was trusted when it spawned is never tracked — claim their conversations
+    // just as firmly. Read only when something could be guessed or withdrawn.
+    let foreign = if !metas.is_empty() || tabs.iter().any(|t| t.guessed.is_some()) {
+        let own: HashSet<&str> = tabs.iter().map(|t| t.uid.as_str()).collect();
+        foreign_records(live_dir, &own, earliest)
+    } else {
+        HashSet::new()
+    };
+    claimed.extend(foreign.iter().cloned());
     for Snapshot {
         pty,
         uid,
         cwd,
-        since: _,
+        since,
         mut known,
         mut bound,
         guessed,
+        replaced,
+        mut hooked,
     } in tabs
     {
         // Our guess put this tab on a conversation some other tab's hook has
@@ -598,11 +630,16 @@ fn poll_once_in(root: &Path, live_dir: &Path, store: Option<&Path>, state: &Mute
         // two tabs stop showing (and resuming) one conversation, and let this
         // tab pick again below.
         if let Some(g) = guessed.as_ref().filter(|g| {
-            bound.as_ref() == Some(*g) && hook_ids.iter().any(|(other, id)| other != &pty && id == *g)
+            bound.as_ref() == Some(*g)
+                && (foreign.contains(*g) || hook_ids.iter().any(|(other, id)| other != &pty && id == *g))
         }) {
-            withdraw(state, live_dir, &pty, &uid, g);
+            bound = withdraw(state, live_dir, &pty, &uid, g, replaced.as_deref());
             known.insert(g.clone());
-            bound = None;
+        }
+
+        if !hooked && hook_started_since(live_dir, &uid, since) {
+            hooked = true;
+            mark_hooked(state, &pty);
         }
 
         // The trusted hook, if it is running, is strictly more precise than we
@@ -614,15 +651,23 @@ fn poll_once_in(root: &Path, live_dir: &Path, store: Option<&Path>, state: &Mute
         if let Some(hook_id) = hook_ids.get(&pty).cloned() {
             if Some(&hook_id) != bound.as_ref() && !known.contains(&hook_id) {
                 adopt(state, &pty, hook_id);
+                mark_hooked(state, &pty);
                 continue;
             }
+        }
+
+        let inspected: Vec<String> = metas.iter().map(|m| m.id.clone()).collect();
+        // This tab's own hook is live: it records the tab's `/clear`s itself,
+        // and any new rollout in its folder is some other tab's.
+        if hooked {
+            remember(state, &pty, inspected);
+            continue;
         }
 
         let mut mine = claimed.clone();
         if let Some(b) = &bound {
             mine.remove(b); // our own claim doesn't block us
         }
-        let inspected: Vec<String> = metas.iter().map(|m| m.id.clone()).collect();
 
         match pick_binding(&metas, &cwd, &known, &mine) {
             Some(id) => {
@@ -635,7 +680,7 @@ fn poll_once_in(root: &Path, live_dir: &Path, store: Option<&Path>, state: &Mute
                 // to every fresh tab in a cwd, making their next resumes collide.
                 claimed.insert(id.clone());
                 adopt(state, &pty, id.clone());
-                guess(state, &pty, id);
+                guess(state, &pty, id, bound);
             }
             None => remember(state, &pty, inspected),
         }
@@ -658,29 +703,86 @@ fn adopt(state: &Mutex<Binder>, pty_id: &str, id: String) {
     }
 }
 
-/// Mark the tab's bound session as one this binder wrote from its cwd guess.
-fn guess(state: &Mutex<Binder>, pty_id: &str, id: String) {
+/// Mark the tab's bound session as one this binder wrote from its cwd guess,
+/// over `replaced` — the session the record named before.
+fn guess(state: &Mutex<Binder>, pty_id: &str, id: String, replaced: Option<String>) {
     if let Some(t) = state.lock_ok().tabs.get_mut(pty_id) {
         t.guessed = Some(id);
+        t.replaced = replaced;
     }
 }
 
-/// Take back a wrong guess: unbind it and drop the record we wrote — unless
-/// the hook has rewritten that record since, in which case it stays.
-fn withdraw(state: &Mutex<Binder>, live_dir: &Path, pty_id: &str, uid: &str, id: &str) {
+/// The tab's own hook has fired: stop guessing for it.
+fn mark_hooked(state: &Mutex<Binder>, pty_id: &str) {
+    if let Some(t) = state.lock_ok().tabs.get_mut(pty_id) {
+        t.hooked = true;
+    }
+}
+
+/// Whether the tab's hook has started a session since `since`: the hook writes
+/// the `.src` record on every `SessionStart`, and the binder never does.
+fn hook_started_since(live_dir: &Path, uid: &str, since: SystemTime) -> bool {
+    agent_session::is_uuid_shaped(uid)
+        && std::fs::metadata(live_dir.join(format!("{uid}{}", agent_session::LIVE_SOURCE_SUFFIX)))
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t >= since)
+}
+
+/// The sessions recorded under keys not in `own`, by records written since
+/// `since` (a stat each): a rollout new to this pass was made after it, so an
+/// older record cannot name one.
+fn foreign_records(live_dir: &Path, own: &HashSet<&str>, since: SystemTime) -> HashSet<String> {
+    let Ok(entries) = std::fs::read_dir(live_dir) else {
+        return HashSet::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            if own.contains(name.as_str()) || !agent_session::is_uuid_shaped(&name) {
+                return None;
+            }
+            let modified = entry.metadata().ok()?.modified().ok()?;
+            if modified < since {
+                return None;
+            }
+            agent_session::read_live_session_in(live_dir, &name)
+        })
+        .collect()
+}
+
+/// Take back a wrong guess: unbind it and put back what the record named
+/// before we wrote it (or drop the record when it named nothing) — unless the
+/// hook has rewritten that record since, in which case it stays. Returns the
+/// tab's bound session afterwards.
+fn withdraw(
+    state: &Mutex<Binder>,
+    live_dir: &Path,
+    pty_id: &str,
+    uid: &str,
+    id: &str,
+    replaced: Option<&str>,
+) -> Option<String> {
+    let restored = replaced.filter(|prior| *prior != id).map(str::to_string);
     {
         let mut b = state.lock_ok();
         if let Some(t) = b.tabs.get_mut(pty_id) {
             t.known.insert(id.to_string());
             t.guessed = None;
-            t.bound = None;
+            t.replaced = None;
+            t.bound = restored.clone();
         }
     }
     if agent_session::read_live_session_in(live_dir, uid).as_deref() == Some(id) {
-        if let Err(e) = std::fs::remove_file(live_dir.join(uid)) {
+        let undone = match &restored {
+            Some(prior) => agent_session::write_live_session_in(live_dir, uid, prior),
+            None => std::fs::remove_file(live_dir.join(uid)),
+        };
+        if let Err(e) = undone {
             eprintln!("codex_bind: withdraw guessed session for {uid}: {e}");
         }
     }
+    restored
 }
 
 /// Write off rollouts this tab has now looked at and does not want, so a later
@@ -784,6 +886,8 @@ mod tests {
             known: HashSet::new(),
             bound: None,
             guessed: None,
+            replaced: None,
+            hooked: false,
             seq: since_secs,
         }
     }
@@ -831,6 +935,78 @@ mod tests {
         poll_once_in(&root, &live, None, &state);
         assert_eq!(agent_session::read_live_session_in(&live, one).as_deref(), Some(A));
         assert_eq!(agent_session::read_live_session_in(&live, two).as_deref(), Some(B));
+    }
+
+    #[test]
+    fn a_tab_whose_hook_fired_never_takes_a_siblings_new_rollout() {
+        // A fresh home: tab one spawned before its hooks were trusted, so the
+        // binder follows it, but its hook has since recorded A. Tab two spawned
+        // trusted (untracked) and opens B before its hook reports it. B is not
+        // tab one's `/clear`: tab one keeps A.
+        let dir = tempfile::tempdir().unwrap();
+        let (root, live) = (dir.path().join("sessions"), dir.path().join("live"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&live).unwrap();
+        write_rollout(&root, A, A, dir.path(), "2026-09-29T15:40:29.000Z", false);
+        write_rollout(&root, B, B, dir.path(), "2026-09-29T15:40:35.000Z", false);
+        let one = "11111111-1111-4111-8111-111111111111";
+        agent_session::write_live_session_in(&live, one, A).unwrap();
+        std::fs::write(live.join(format!("{one}{}", agent_session::LIVE_SOURCE_SUFFIX)), "startup").unwrap();
+        let state = Mutex::new(Binder::default());
+        {
+            let mut first = tracked(one, dir.path(), &root, 1);
+            first.known.insert(A.into());
+            first.bound = Some(A.into());
+            state.lock().unwrap().tabs.insert("pty-one".into(), first);
+        }
+        poll_once_in(&root, &live, None, &state);
+        poll_once_in(&root, &live, None, &state);
+        assert_eq!(agent_session::read_live_session_in(&live, one).as_deref(), Some(A));
+        assert!(state.lock().unwrap().tabs["pty-one"].hooked);
+    }
+
+    #[test]
+    fn an_untracked_tabs_record_withdraws_a_guess_and_puts_back_the_prior() {
+        // Tab one (on A) was guessed onto B; tab two, which the binder does
+        // not follow, has its hook record B. Tab one goes back to A, not to
+        // no record at all.
+        let dir = tempfile::tempdir().unwrap();
+        let (root, live) = (dir.path().join("sessions"), dir.path().join("live"));
+        std::fs::create_dir_all(&root).unwrap();
+        write_rollout(&root, A, A, dir.path(), "2026-09-29T15:40:29.000Z", false);
+        write_rollout(&root, B, B, dir.path(), "2026-09-29T15:40:35.000Z", false);
+        let (one, two) = ("11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222");
+        agent_session::write_live_session_in(&live, one, B).unwrap();
+        agent_session::write_live_session_in(&live, two, B).unwrap();
+        let state = Mutex::new(Binder::default());
+        {
+            let mut first = tracked(one, dir.path(), &root, 1);
+            first.known.extend([A.to_string(), B.to_string()]);
+            first.bound = Some(B.into());
+            first.guessed = Some(B.into());
+            first.replaced = Some(A.into());
+            state.lock().unwrap().tabs.insert("pty-one".into(), first);
+        }
+        poll_once_in(&root, &live, None, &state);
+        assert_eq!(agent_session::read_live_session_in(&live, one).as_deref(), Some(A));
+        assert_eq!(agent_session::read_live_session_in(&live, two).as_deref(), Some(B));
+        poll_once_in(&root, &live, None, &state);
+        assert_eq!(agent_session::read_live_session_in(&live, one).as_deref(), Some(A));
+        assert_eq!(state.lock().unwrap().tabs["pty-one"].bound.as_deref(), Some(A));
+    }
+
+    #[test]
+    fn an_untracked_tabs_record_is_never_guessed_onto() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, live) = (dir.path().join("sessions"), dir.path().join("live"));
+        std::fs::create_dir_all(&root).unwrap();
+        write_rollout(&root, B, B, dir.path(), "2026-09-29T15:40:35.000Z", false);
+        let (one, two) = ("11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222");
+        agent_session::write_live_session_in(&live, two, B).unwrap();
+        let state = Mutex::new(Binder::default());
+        state.lock().unwrap().tabs.insert("pty-one".into(), tracked(one, dir.path(), &root, 1));
+        poll_once_in(&root, &live, None, &state);
+        assert_eq!(agent_session::read_live_session_in(&live, one), None);
     }
 
     #[test]
@@ -884,7 +1060,7 @@ mod tests {
         for (seq, uid) in [A, B].into_iter().enumerate() {
             state.lock().unwrap().tabs.insert(uid.into(), Tracked {
                 uid: uid.into(), cwd: dir.path().into(), root: root.clone(), since: SystemTime::UNIX_EPOCH,
-                known: HashSet::new(), bound: None, guessed: None, seq: seq as u64,
+                known: HashSet::new(), bound: None, guessed: None, replaced: None, hooked: false, seq: seq as u64,
             });
             let header = serde_json::json!({"type": "session_meta", "payload": {
                 "session_id": uid, "cwd": dir.path(),
