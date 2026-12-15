@@ -4084,6 +4084,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
           usage={transcript?.available && !sinceClear ? transcript.usage : undefined}
           contextCard={transcript?.available && !sinceClear ? transcript.contextCard : undefined}
           visible={visible}
+          canReadPermissions={visible && focused && composerEmpty && !tabBusy && pending.length === 0}
           path={hostDir ?? tabDir}
           effort={seenEffort}
           onEffortPicked={setSeenEffort}

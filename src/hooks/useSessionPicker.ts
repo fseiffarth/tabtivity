@@ -406,7 +406,12 @@ export function useSessionPicker({ tab, ptyId, agentLabel, typeKeys }: {
         return opening.current === thisClosing && !!term
           && readModelPicker(term.buffer.active, agentLabel)?.title === CODEX_MODEL_TITLE;
       }).catch(() => {});
-    } else if (picker) void typeKeys(["\u001b"]).catch(() => {});
+    } else if (picker) {
+      void typeKeys(["\u001b"], command === "/permissions" ? () => {
+        const term = terminalFor(ptyId);
+        return !!term && readModelPicker(term.buffer.active, agentLabel)?.title === picker.title;
+      } : undefined).catch(() => {});
+    }
     else closeUnread();
     finish();
   };

@@ -55,6 +55,12 @@ hook" notice on the Codex row while the hook is not active, and a hint with an
 - Sandbox and approval policy are Codex's own settings. Tabtivity passes no mode
   flag.
 
+In **Chat**, the permission chip shows the mode Codex reports, such as **Ask
+for approval** or **Approve for me**. If Codex leaves it out of the footer,
+Tabtivity checks the current row in `/permissions` when the focused chat is idle
+and its composer is empty. The chip says **Permissions** until a mode is
+available. Click it to open Codex's picker.
+
 ## Troubleshooting
 
 - **Codex asks to run a command outside its sandbox** (Linux, sandboxed tab):

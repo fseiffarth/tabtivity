@@ -44,6 +44,8 @@ import { isActionRow, isChatRow, isStrayListRow, isUnnumberedRow } from "./selec
 import { scanAgentList } from "./subagentInput";
 
 export interface SessionStatus {
+  /** Codex's reported permission preset or approval mode, separate from Plan. */
+  codexPermission?: string;
   /** Working directory, as printed (`~/…` or absolute). */
   path?: string;
   /** Git branch, from `(branch)` beside the path or a ⎇/🌿-marked token. */
@@ -188,7 +190,9 @@ const MODES: [RegExp, string][] = [
  * Auto switch. Both workspace reviewers are the phone's `auto` choice; they
  * differ in who reviews a risky action, not in the workspace access it grants. */
 const CODEX_AGENT = /codex/iu;
-const CODEX_PERMISSION_UPDATE = /\bPermissions updated to (Read Only|Ask for approval|Approve for me|Default|Auto|Workspace|Full Access)\s*$/iu;
+const CODEX_PERMISSION_UPDATE = /^•\s+Permissions updated to (\S.*)$/u;
+const CODEX_APPROVAL_MODE = /^(?:Ask for approval|Approve for me)$/iu;
+const CODEX_PERMISSION_PROFILE = /^(?:Read Only|Workspace|Full Access)$/iu;
 const CODEX_UPDATE_REACH = 6;
 
 function codexUpdatedMode(
@@ -204,13 +208,7 @@ function codexUpdatedMode(
     seen += 1;
     const match = CODEX_PERMISSION_UPDATE.exec(text);
     if (!match) continue;
-    const mode = match[1].toLowerCase();
-    return mode === "ask for approval"
-      || mode === "approve for me"
-      || mode === "default"
-      || mode === "workspace"
-      ? "auto"
-      : mode;
+    return match[1];
   }
   return undefined;
 }
@@ -559,6 +557,8 @@ export function sessionStatus(
   }
   if (inputIndex < 0) return null;
   const status: SessionStatus = {};
+  let codexProfile: string | undefined;
+  let codexApproval: string | undefined;
   let read = 0;
   for (let index = composer?.footer ?? inputIndex + 1; index < bottom && read < MAX_STATUS_LINES; index += 1) {
     const text = lines[index].text.trim();
@@ -569,6 +569,8 @@ export function sessionStatus(
     let column = 0;
     for (const segment of withoutEffortHint(text).split(SEGMENT_SPLIT)) {
       const fact = segment.trim();
+      if (codex && CODEX_PERMISSION_PROFILE.test(fact)) codexProfile = fact;
+      if (codex && CODEX_APPROVAL_MODE.test(fact)) codexApproval = fact;
       // Codex's footer opens with its model and effort, whatever the model is called.
       const modelColumn = codex && codexModelSegment(fact, status, read === 1 && column === 0);
       column += 1;
@@ -591,7 +593,17 @@ export function sessionStatus(
     const mode = geminiIndicatorAbove(lines, inputIndex)?.mode;
     if (mode) status.mode = mode;
   }
-  if (!status.mode) status.mode = codexUpdatedMode(lines, inputIndex, agentLabel);
+  if (codex) {
+    const updated = codexUpdatedMode(lines, inputIndex, agentLabel);
+    const permission = codexProfile && codexProfile.toLowerCase() !== "workspace"
+      ? codexProfile : codexApproval ?? codexProfile ?? updated;
+    if (permission) status.codexPermission = permission;
+    const mode = updated?.toLowerCase();
+    if (!status.mode && mode) {
+      if (CODEX_APPROVAL_MODE.test(mode) || mode === "default" || mode === "workspace") status.mode = "auto";
+      else if (mode === "auto" || mode === "read only" || mode === "full access") status.mode = mode;
+    }
+  }
   const switched = modelJustSet(lines, inputIndex);
   if (switched && switched !== status.model) status.model = switched;
   return status;

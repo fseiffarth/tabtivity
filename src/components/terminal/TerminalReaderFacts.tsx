@@ -16,7 +16,7 @@ import {
 import { splitPtyId } from "../../lib/terminal/ptyId";
 import { useProjectsStore } from "../../stores/projects";
 import { agentBranchAt, agentSwitchChoicesIn, moveAgentToWorktree, worktreeMoveDir } from "../../stores/agents/agentWorktreeSwitch";
-import { terminalFor } from "../../lib/terminal/terminalRegistry";
+import { terminalFor, watchTerminal } from "../../lib/terminal/terminalRegistry";
 import { isClaudeCommand, isCodexCommand } from "../../lib/terminal/terminalControl";
 import { UntestedTag } from "../common/UntestedTag";
 import { storageKey } from "../../lib/brand";
@@ -30,7 +30,7 @@ import type { SessionUsage } from "../../../mobile-web/src/api";
 import { resetCountdown, resetText } from "../../../mobile-web/src/terminal/limitResets";
 import { currentMode, modeChoices, modeFixed, modeOffered, shiftTabKey } from "../../../mobile-web/src/terminal/agentModes";
 import { readableScreen } from "../../../mobile-web/src/terminal/readableScreen";
-import { sessionStatus } from "../../../mobile-web/src/terminal/statusLine";
+import { CODEX_BOX_RULE, codexComposerFrame, sessionStatus } from "../../../mobile-web/src/terminal/statusLine";
 import { sessionLimits } from "../../../mobile-web/src/terminal/sessionUsage";
 import { CONTEXT_LOW_PERCENT, contextMeterPercent } from "../../../mobile-web/src/terminal/contextMeter";
 import { limitMeters, parseUsageReport, resolveResetAt, type LimitMeters } from "../../../shared/usageReport";
@@ -63,6 +63,16 @@ const MODEL_SEARCH_FROM = 8;
  * take before the walk gives up. */
 const MODE_SETTLE_MS = 340;
 const MODE_CYCLE_LIMIT = 6;
+const CODEX_PERMISSIONS_TITLE = "Update Model Permissions";
+
+function emptyCodexComposer(ptyId: string): boolean {
+  const term = terminalFor(ptyId);
+  if (!term) return false;
+  const { lines } = readableScreen(term.buffer.active, term.rows, { plain: true });
+  const frame = codexComposerFrame(lines);
+  return !!frame && /^›(?:\s+Ask Codex to do anything)?$/u.test(lines[frame.start].text.trimEnd())
+    && lines.slice(frame.start + 1, frame.footer).every(({ text }) => !text.trim() || CODEX_BOX_RULE.test(text));
+}
 
 /**
  * The Reader's facts row — the phone's (`mobile-web` `Terminal.tsx`
@@ -79,7 +89,7 @@ const MODE_CYCLE_LIMIT = 6;
  * CLI's usage panel (`agent_usage`, which spends no quota), or — Codex, which
  * has none — from the figures its rollout stores.
  */
-export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, usage, contextCard, path, effort, onEffortPicked, visible, typeKeys, onPicking, statusOpen, statusRequest, onStatusRequest, onStatusClose, chipSlot }: {
+export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, usage, contextCard, path, effort, onEffortPicked, visible, canReadPermissions, typeKeys, onPicking, statusOpen, statusRequest, onStatusRequest, onStatusClose, chipSlot }: {
   tab: TabEntry;
   ptyId: string;
   agentLabel: string;
@@ -99,6 +109,7 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
   /** A level was sent from the effort list: shown until the session says. */
   onEffortPicked: (effort: string) => void;
   visible: boolean;
+  canReadPermissions: boolean;
   typeKeys: (keys: string[], canWrite?: (key: string) => boolean) => Promise<void>;
   /** Whether a session picker is up: the Reader then leaves it out of
    * its own answer buttons. */
@@ -166,6 +177,44 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
   const permissionPicking = picking && session.command === "/permissions";
   const modelPicking = picking && !permissionPicking;
   const codex = isCodexCommand(tab.cmd);
+  const [codexPermission, setCodexPermission] = useState<string>();
+  const [permissionsChecked, setPermissionsChecked] = useState(false);
+  const readingPermissions = useRef(false);
+  const openSessionPicker = useRef(session.open);
+  openSessionPicker.current = session.open;
+  const permissionPicker = permissionPicking && step?.title === CODEX_PERMISSIONS_TITLE ? step : null;
+  const reportedPermission = status?.codexPermission;
+  useEffect(() => {
+    if (!codex) return;
+    return watchTerminal(ptyId, () => {
+      setPermissionsChecked(false);
+      setCodexPermission(undefined);
+    });
+  }, [ptyId, codex]);
+  useEffect(() => {
+    if (reportedPermission) setCodexPermission(reportedPermission);
+  }, [reportedPermission]);
+  useEffect(() => {
+    if (!picking) readingPermissions.current = false;
+    if (!permissionPicker) return;
+    const active = permissionPicker.options.find(({ label }) => label.endsWith(" (current)"));
+    setCodexPermission(active?.label.slice(0, -" (current)".length));
+    if (readingPermissions.current) {
+      readingPermissions.current = false;
+      close();
+    }
+  }, [picking, permissionPicker, close]);
+  // The default Codex footer leaves permissions out. Read the marked row once
+  // when the user has an empty, idle Chat, and close that picker with Escape.
+  const readPermissions = useCallback(() => {
+    if (readingPermissions.current || !emptyCodexComposer(ptyId)) return;
+    setPermissionsChecked(true);
+    readingPermissions.current = true;
+    openSessionPicker.current("/permissions");
+  }, [ptyId]);
+  usePoll(readPermissions, 1_000, { immediate: false, saverFactor: 1,
+    enabled: codex && canReadPermissions && !!tab.scheduleTargetId && !!status && status.mode !== "plan"
+    && !permissionsChecked && !codexPermission && !reportedPermission && !live.question && !live.working && !picking && !statusOpen });
   const modelPickable = modelPickOffered(tab);
   const groupModels = modelPicking && isOpenCodeModelList(agentLabel, shownStep?.title);
   /** The search field over a long model list (OpenCode's runs past a hundred
@@ -216,7 +265,10 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
     closeWorktrees();
     if (codex) {
       if (permissionPicking) close();
-      else openPicker("/permissions");
+      else {
+        setPermissionsChecked(true);
+        openPicker("/permissions");
+      }
       return;
     }
     onStatusClose();
@@ -412,7 +464,9 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
   const taggedEffort = status?.model ? null : /^(.+) · (low|medium|high|xhigh|max)$/u.exec(modelTag ?? "");
   const modelLabel = status?.model ?? taggedEffort?.[1] ?? modelTag;
   const effortLabel = status?.effort ?? effort ?? taggedEffort?.[2];
-  const modeLabel = modes.find((choice) => choice.value === activeMode)?.label ?? status?.mode;
+  const modeLabel = codex
+    ? status?.mode === "plan" ? t("mobile.mode.plan") : reportedPermission ?? codexPermission ?? t("terminal.reader.status.permissions")
+    : modes.find((choice) => choice.value === activeMode)?.label ?? status?.mode;
   const shownPath = status?.path ?? path;
   const worktree = worktreeOfPath(shownPath);
   const failedMode = modes.find((choice) => choice.value === switchFailed);
@@ -476,7 +530,13 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
                   type="button"
                   className={!session.remembered && picker && option.index === picker.current ? "terminal-reader-option current" : "terminal-reader-option"}
                   disabled={busy}
-                  onClick={() => choose(option.index)}
+                  onClick={() => {
+                    if (permissionPicking) {
+                      setCodexPermission(undefined);
+                      setPermissionsChecked(false);
+                    }
+                    choose(option.index);
+                  }}
                 >
                   <span className="terminal-reader-option-number">{option.number}</span>
                   <span className="terminal-reader-option-label">
