@@ -1,0 +1,89 @@
+/**
+ * The control bar: faded until the pointer is near it, since the keys are the
+ * real interface and a talk should not be framed by chrome.
+ */
+
+import { useT } from "../../../../lib/i18n";
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CloseIcon,
+  FileTextIcon,
+  GridIcon,
+  KeyboardIcon,
+  NextScreenIcon,
+} from "../../../common/icons/Icon";
+
+export interface PresenterBarProps {
+  pos: number;
+  total: number;
+  notesOpen: boolean;
+  grid: boolean;
+  audienceOpen: boolean;
+  help: boolean;
+  onPrev: () => void;
+  onNext: () => void;
+  onNotes: () => void;
+  onGrid: () => void;
+  onAudience: () => void;
+  onHelp: () => void;
+  onExit: () => void;
+}
+
+export function PresenterBar(p: PresenterBarProps) {
+  const t = useT();
+  return (
+    // Clicks must not leave focus on a button: Space and Enter are talk keys,
+    // and a focused button would press itself again on top of them.
+    <div className="deck-presenter-bar" onMouseDown={(e) => e.preventDefault()}>
+      <button onClick={p.onPrev} title={t("deckPresenter.previousTitle")} aria-label={t("deckPresenter.previousAria")}>
+        <ChevronLeftIcon />
+      </button>
+      <span className="deck-presenter-pos">
+        {p.pos} / {p.total}
+      </span>
+      <button onClick={p.onNext} title={t("deckPresenter.nextTitle")} aria-label={t("deckPresenter.nextAria")}>
+        <ChevronRightIcon />
+      </button>
+      <button
+        className={p.notesOpen ? "active" : ""}
+        onClick={p.onNotes}
+        title={t("deckPresenter.speakerNotesTitle")}
+        aria-label={t("deckPresenter.speakerNotesAria")}
+        aria-pressed={p.notesOpen}
+      >
+        <FileTextIcon />
+      </button>
+      <button
+        className={p.grid ? "active" : ""}
+        onClick={p.onGrid}
+        title={t("deckPresenter.overviewTitle")}
+        aria-label={t("deckPresenter.overviewAria")}
+        aria-pressed={p.grid}
+      >
+        <GridIcon />
+      </button>
+      <button
+        className={p.audienceOpen ? "active" : ""}
+        onClick={p.onAudience}
+        title={t("deckPresenter.audienceViewTitle")}
+        aria-label={t("deckPresenter.secondDisplayAria")}
+        aria-pressed={p.audienceOpen}
+      >
+        <NextScreenIcon />
+      </button>
+      <button
+        className={p.help ? "active" : ""}
+        onClick={p.onHelp}
+        title={t("deckPresenter.shortcutsTitle")}
+        aria-label={t("deckPresenter.shortcutsAria")}
+        aria-pressed={p.help}
+      >
+        <KeyboardIcon />
+      </button>
+      <button onClick={p.onExit} title={t("deckPresenter.exitTitle")} aria-label={t("deckPresenter.exitAria")}>
+        <CloseIcon />
+      </button>
+    </div>
+  );
+}

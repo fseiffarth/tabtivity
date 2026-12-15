@@ -15,22 +15,24 @@
 import { beforeEach, describe, it, expect } from "vitest";
 import {
   PDF_PRESENT_READY,
-  TALK_TARGETS,
   clampPage,
-  clockElapsed,
-  clockTone,
-  formatClock,
   isPdfPresentLabel,
-  nextTarget,
   pdfPresentLabel,
   pdfPresentSeedEvent,
   readLastPresent,
-  resetClock,
-  startClock,
   takePresentResume,
-  toggleClock,
   writeLastPresent,
 } from "../../lib/viewers/pdfPresent";
+import {
+  TALK_TARGETS,
+  clockElapsed,
+  clockTone,
+  formatClock,
+  nextTarget,
+  resetClock,
+  startClock,
+  toggleClock,
+} from "../../lib/viewers/talkClock";
 import { parsePresentParam, presenterLabel } from "../../lib/viewers/deck/present";
 import { storageKey } from "../../lib/brand";
 

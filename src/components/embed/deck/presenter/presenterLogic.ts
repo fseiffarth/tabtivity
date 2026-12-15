@@ -1,0 +1,137 @@
+/**
+ * What a key means in the speaker's presenter window, as pure data, so the
+ * layering rules can be tested without a DOM.
+ *
+ * The speaker's keys are the audience window's (`keyToAction`, shared so a
+ * clicker means the same thing on either display) plus the ones this window
+ * owns alone: the overview grid (G), notes (N), the second display (D), the
+ * shortcut list (?), typed goto numbers, and Escape peeling one layer at a time.
+ */
+
+import type { Deck, Stop } from "../../../../lib/viewers/deck/model";
+import { type Blank, type NavAction, keyToAction, nextSlideOf } from "../../../../lib/viewers/deck/present";
+import { talkPosition } from "../PresentedStop";
+
+/** A layer Escape takes down, topmost first. */
+export type Layer = "help" | "goto" | "grid" | "blank";
+
+export type PresenterCommand =
+  | { kind: "toggle"; what: "grid" | "notes" | "audience" | "help" }
+  | { kind: "peel"; layer: Layer }
+  /** End the talk (and close the audience window). */
+  | { kind: "end" }
+  /** Jump to slide `slide` (0-based) and close the grid and goto prompt. */
+  | { kind: "goto"; slide: number }
+  /** Move the overview grid's cursor; the talk stays where it is. */
+  | { kind: "pick"; slide: number }
+  /** The goto number typed so far ("" clears it). */
+  | { kind: "typed"; goto: string }
+  | { kind: "blank"; mode: Exclude<Blank, null> }
+  /** Lift the blank screen without moving the talk. */
+  | { kind: "wake" }
+  | { kind: "move"; action: NavAction };
+
+export interface KeyContext {
+  help: boolean;
+  grid: boolean;
+  blank: Blank;
+  goto: string;
+  /** The grid cursor (a slide index). */
+  pick: number;
+  slideCount: number;
+  /** A marker or laser is armed (`isToolArmed()`). */
+  toolArmed: boolean;
+}
+
+const MODIFIERS = new Set(["Shift", "Control", "Alt", "AltGraph", "Meta", "CapsLock"]);
+
+/**
+ * A navigation request, from either window's keys, once the grid is out of the
+ * way. A blanked screen swallows the first next/prev: the key that wakes the
+ * room's screen must not also move the talk on behind it.
+ */
+export function navCommand(action: NavAction, blank: Blank): PresenterCommand {
+  if (action.kind === "close") return { kind: "end" };
+  if (action.kind === "blank") return { kind: "blank", mode: action.mode };
+  if (blank && (action.kind === "next" || action.kind === "prev")) return { kind: "wake" };
+  return { kind: "move", action };
+}
+
+/** Where a movement puts the grid cursor, clamped to the deck; null for a non-movement. */
+export function gridPickAfter(action: NavAction, pick: number, slideCount: number): number | null {
+  const last = Math.max(0, slideCount - 1);
+  const clamp = (n: number) => Math.min(Math.max(0, n), last);
+  switch (action.kind) {
+    case "next":
+      return clamp(pick + 1);
+    case "prev":
+      return clamp(pick - 1);
+    case "slide":
+      return clamp(pick + action.delta);
+    case "first":
+      return 0;
+    case "last":
+      return last;
+    default:
+      return null;
+  }
+}
+
+/** The command a key press in the speaker's window asks for, or null to leave
+ *  the key alone (it then reaches the overlay, the shell or the browser). */
+export function presenterKey(key: string, ctx: KeyContext): PresenterCommand | null {
+  if (MODIFIERS.has(key)) return null;
+  switch (key) {
+    case "Escape":
+      // An armed marker/laser is a layer too, but another component's: three
+      // window listeners see this key and none can see the others, so the
+      // presenter declines and the overlay's own handler disarms (TODO V #98).
+      if (ctx.toolArmed) return null;
+      if (ctx.help) return { kind: "peel", layer: "help" };
+      if (ctx.goto) return { kind: "peel", layer: "goto" };
+      if (ctx.grid) return { kind: "peel", layer: "grid" };
+      if (ctx.blank) return { kind: "peel", layer: "blank" };
+      return { kind: "end" };
+    case "Enter":
+      if (ctx.goto) return { kind: "goto", slide: Number(ctx.goto) - 1 };
+      // In the grid, arrows browse and Enter commits (TODO V #102).
+      if (ctx.grid) return { kind: "goto", slide: ctx.pick };
+      return null;
+    case "g":
+    case "G":
+      return { kind: "toggle", what: "grid" };
+    case "n":
+    case "N":
+      return { kind: "toggle", what: "notes" };
+    case "d":
+    case "D":
+      return { kind: "toggle", what: "audience" };
+    case "?":
+      return { kind: "toggle", what: "help" };
+    default:
+      break;
+  }
+
+  const action = keyToAction(key);
+  if (!action) return ctx.goto ? { kind: "typed", goto: "" } : null;
+  if (action.kind === "digit") return { kind: "typed", goto: (ctx.goto + action.digit).slice(-4) };
+  // The grid is a place to look, not to navigate from: browsing it used to
+  // advance the live talk (TODO V #102). Blank and close still act.
+  if (ctx.grid && action.kind !== "blank" && action.kind !== "close") {
+    const pick = gridPickAfter(action, ctx.pick, ctx.slideCount);
+    return pick === null ? null : { kind: "pick", slide: pick };
+  }
+  return navCommand(action, ctx.blank);
+}
+
+/**
+ * The next DIFFERENT slide after stop `at` and its 1-based place in the talk,
+ * or null on the last slide. Different, because the next stop of a slide with
+ * builds is the same slide's next step (TODO V #101); its talk place read off
+ * that slide itself, not "this one + 1".
+ */
+export function nextTalkSlide(deck: Deck, stops: readonly Stop[], at: number): { slide: number; n: number } | null {
+  const slide = nextSlideOf(stops, at);
+  if (slide < 0) return null;
+  return { slide, n: talkPosition(deck, slide).pos + 1 };
+}

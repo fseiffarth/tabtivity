@@ -7074,6 +7074,17 @@ select.file-viewer-run-args-input {
   padding: 0 24px;
 }
 
+/* Under the waiting line of either present window (the deck's audience window
+   too): nobody answered, and here is the way out. */
+.present-no-answer {
+  margin: 10px auto 0;
+  max-width: 36em;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+  opacity: 0.75;
+}
+
 .pdf-present-count,
 .pdf-present-hint {
   position: absolute;

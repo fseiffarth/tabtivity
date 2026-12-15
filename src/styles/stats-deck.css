@@ -1289,6 +1289,69 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* --- presenter: shortcut list (`?`) --- */
+
+.deck-presenter-help {
+  position: absolute;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.deck-presenter-help-card {
+  max-width: min(560px, 92vw);
+  max-height: 86vh;
+  overflow-y: auto;
+  padding: var(--space-4) var(--space-6);
+  color: var(--text-primary);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius);
+}
+
+.deck-presenter-help-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.deck-presenter-help-card dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 14px;
+  font-size: var(--text-sm);
+}
+
+.deck-presenter-help-row {
+  display: contents;
+}
+
+.deck-presenter-help-row dt {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.deck-presenter-help-row dd {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.deck-presenter-help-row kbd {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  padding: 1px 6px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--control-bg);
+}
+
 /* --- presenter: build entrances ---
    Transform and opacity only. Nothing here animates a blurred shadow: under
    software rendering that is a paint killer, and a stutter mid-talk is the one

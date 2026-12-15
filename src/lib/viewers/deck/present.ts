@@ -125,6 +125,50 @@ export interface PresentReady {
   label: string;
 }
 
+// --- ink: the speaker's laser and marker, mirrored -------------------------
+//
+// The speaker draws in their own window; the room has to see it. Coordinates
+// cross as fractions of the SLIDE's rendered rect (`[data-ink-frame]`), not of
+// either window's stage: the speaker stage has a notes column and the slide is
+// letterboxed differently in each window, so stage fractions would put the dot
+// beside what the speaker points at. Geometry and the receiver's reducer are in
+// `deck/ink.ts`.
+
+/** Main → audience, namespaced: laser samples and marker strokes. */
+export const presentInkEvent = (label: string) => `deck-present-ink-${label}`;
+/** Audience → main: "my ink layer is listening, send me the strokes" (carries
+ *  its label). Lets a window opened mid-talk show what is already drawn. */
+export const PRESENT_INK_READY = "deck-present-ink-ready";
+
+/** `[x, y]` as fractions of the slide's rendered width/height: 0..1 is on the
+ *  slide; a marker point may lie outside (it is clipped where it is drawn). */
+export type InkPoint = [number, number];
+
+export interface InkStroke {
+  color: string;
+  /** Line width as a fraction of the slide's rendered width — so a stroke is
+   *  as thick, relative to the slide, on the projector as on the laptop. */
+  w: number;
+  /** Ink opacity, 0..1. */
+  a: number;
+  pts: InkPoint[];
+}
+
+export type PresentInk =
+  /** Laser samples since the last message (`pts`, oldest first, on the slide
+   *  only) and where the dot now rests; `head: null` hides the dot (the pointer
+   *  left the slide, the laser was put away, or the stop is an interstitial). */
+  | { kind: "laser"; color: string; pts: InkPoint[]; head: InkPoint | null }
+  /** The stroke being drawn, streamed: `pts` continue it from point `start`.
+   *  A part that does not join up (a lost message) is ignored — the commit's
+   *  `strokes` message carries the whole stroke anyway. */
+  | { kind: "draft"; id: number; color: string; w: number; a: number; start: number; pts: InkPoint[] }
+  /** Every committed stroke on screen, replacing what the receiver shows; ends
+   *  any draft. Sent on commit, undo, clear, a slide change and a resync. */
+  | { kind: "strokes"; strokes: InkStroke[] }
+  /** The presenter closed the link (audience dropped, talk ended): wipe all. */
+  | { kind: "off" };
+
 // --- navigation (pure) -----------------------------------------------------
 
 export function clampStop(stops: readonly Stop[], i: number): number {
