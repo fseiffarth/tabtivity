@@ -45,8 +45,10 @@ export interface SelectOption {
    * (`answerRowKeys`). */
   keys?: string[];
   /** A row answered with words: OpenCode opens an editor for them first, the
-   * `Other` of Codex's queue picker takes them as they are typed. */
-  input?: "opencode" | "queued";
+   * `Other` of Codex's queue picker takes them as they are typed. `typed`:
+   * Claude Code's free-text row showing the words an earlier answer typed
+   * (`mergeAskedQuestion` knows it), cleared before new ones go in. */
+  input?: "opencode" | "queued" | "typed";
   /** The sample the agent put beside this answer (Claude's `preview`), from
    * the transcript's waiting entry (`askedQuestion`). Preformatted text, never
    * markdown or HTML. */
@@ -1381,7 +1383,10 @@ export function freeTextWrites(current: number, option: SelectOption, text: stri
     const reopen = /^\[[✓xX]\]\s/u.test(option.label) && option.description;
     return [...open, ...(reopen ? (option.keys ?? ["\r"]) : []), ...(option.description ? ["\u0015"] : []), line, "\r"];
   }
-  const writes = [...selectMoveKeys(current, option.index), line];
+  // A row holding earlier words: Ctrl+E then Ctrl+U empty its one-line field
+  // (the caret may sit anywhere in it) before the new words go in.
+  const clear = option.input === "typed" ? ["\u0005", "\u0015"] : [];
+  const writes = [...selectMoveKeys(current, option.index), ...clear, line];
   return CHECKBOX_LABEL.test(option.label) ? writes : [...writes, "\r"];
 }
 

@@ -2,7 +2,7 @@ import { agentFamily } from "../../../shared/agentComposer";
 import type { AskedQuestion, TranscriptEntry } from "../api";
 import { agentWork } from "./agentBusy";
 import type { ReadableLine } from "./readableScreen";
-import { selectSignature, type QuestionStepKeys, type QuestionTab, type SelectOption, type SelectPrompt } from "./selectPrompt";
+import { freeTextRow, selectSignature, type QuestionStepKeys, type QuestionTab, type SelectOption, type SelectPrompt } from "./selectPrompt";
 import { inputFrameStart } from "./statusLine";
 
 /**
@@ -122,6 +122,20 @@ function pageOf(asked: readonly AskedQuestion[], live: LiveDialog): number | nul
   return found >= 0 ? found : null;
 }
 
+/** Claude Code's rows that follow its free-text row and are never it. */
+const FIXED_ROW = /^(?:Chat about this|Next|Submit)$/u;
+
+/** The first screen row after the entry's answers: Claude Code's free-text
+ * row. Once an answer was typed it prints the words in place of `Type
+ * something.`, which `freeTextRow` no longer knows by its label; only the
+ * entry, which says where its own answers end, tells it apart. Marked
+ * `input: "typed"` so a click opens the field again and the new words
+ * replace the old ones. */
+function typedRow(row: SelectOption): SelectOption {
+  if (freeTextRow(row) || FIXED_ROW.test(row.label)) return row;
+  return { ...row, input: "typed" };
+}
+
 function mergedCard(asked: readonly AskedQuestion[], live: LiveDialog): AskedCard | null {
   const { question, tabs } = live;
   // The tab row is the dialog's identity: its labels are the entry's headers.
@@ -155,7 +169,7 @@ function mergedCard(asked: readonly AskedQuestion[], live: LiveDialog): AskedCar
       ...question,
       source: "entry",
       ...(multi ? { multiSelect: true as const } : {}),
-      options: [...options, ...question.options.slice(entryOptions.length)],
+      options: [...options, ...question.options.slice(entryOptions.length).map((row, at) => (at === 0 ? typedRow(row) : row))],
     },
     ask: asked[page].question.split("\n").map((line) => line.trimEnd()).filter((line) => line !== ""),
     context: [...live.context],

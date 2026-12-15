@@ -450,6 +450,7 @@ function LiveQuestion({ ptyId, live, subject, answered, failure, busy, onAnswer,
                   </button>
                   <UntestedTag id="terminal.reader.freeText" />
                   <UntestedTag id="terminal.reader.freeTextPaste" />
+                  {option.input === "typed" && <UntestedTag id="terminal.reader.freeTextRetype" />}
                 </form>
               )}
             </Fragment>
