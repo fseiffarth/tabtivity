@@ -6950,6 +6950,8 @@ export const enSource = {
   "diffNotes.prompt.removedOne": "removed line {range}",
   "diffNotes.prompt.more": "… ({n} more lines)",
   "terminal.changes.writeHint": "Written whole — the old content is not recorded, so every line shows as added.",
+  "terminal.changes.shellHint": "Changed while a shell command ran — an edit another program made meanwhile can be in this diff too.",
+  "terminal.changes.shellNoDiff": "Claude named this file but kept none of the changed lines, so no diff is shown here.",
   "terminal.changes.kind.edit": "Edited",
   "terminal.changes.kind.add": "Created",
   "terminal.changes.kind.delete": "Deleted",

@@ -57,6 +57,9 @@ export interface FileChange {
   at?: string;
   cut?: boolean;
   movedTo?: string;
+  /** Recorded around a shell command, not by an editing tool (Claude's
+   * `bashEditDiff`): another process's edit made meanwhile can be in it. */
+  shell?: boolean;
 }
 
 interface AgentChanges {
@@ -277,6 +280,8 @@ export const ChangeCard = memo(function ChangeCard({ change, cardKey, fresh, cur
         <small className="terminal-changes-note">{t("terminal.changes.moved", { path: shownPath(base, change.movedTo) })}</small>
       )}
       {open && change.kind === "write" && <small className="terminal-changes-note">{t("terminal.changes.writeHint")}</small>}
+      {open && change.shell && <small className="terminal-changes-note">{t("terminal.changes.shellHint")}</small>}
+      {open && change.shell && !change.diff && <small className="terminal-changes-note">{t("terminal.changes.shellNoDiff")}</small>}
       {open && (
         <div className="terminal-changes-diff">
           {hunks.map((hunk, hunkIndex) => {

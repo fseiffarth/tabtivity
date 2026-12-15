@@ -93,6 +93,8 @@ function ChangeCard({ change, open, fresh, onToggle }: { change: ChatChange; ope
     {open && <div className="chat-change-diff">
       {change.moved_to && <small className="chat-change-note">{t("terminal.changes.moved", { path: change.moved_to })}</small>}
       {change.kind === "write" && <small className="chat-change-note">{t("terminal.changes.writeHint")}</small>}
+      {change.shell && <small className="chat-change-note">{t("terminal.changes.shellHint")}</small>}
+      {change.shell && !change.diff && <small className="chat-change-note">{t("terminal.changes.shellNoDiff")}</small>}
       {lines.map((line, index) => line.type === "hunk" || line.type === "meta" || line.type === "nonewline"
         ? <div className="chat-diff-line note" key={index}><code>{line.text}</code></div>
         : <div className={`chat-diff-line ${line.type}`} key={index}>

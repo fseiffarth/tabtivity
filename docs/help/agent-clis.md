@@ -475,7 +475,13 @@ than a warm turn. To start over instead, type `/clear` (Claude) or `/new`
 (Codex). The chip goes away once you send the next message. A resumed Claude
 conversation shows Claude's own estimate in dollars instead.
 
-**Diffs** lists the files the conversation changed, newest first. Click the **+**
+**Diffs** lists the files the conversation changed, newest first. For Claude
+that includes files a shell command changed (a `sed` or a script, not only its
+edit tool); those cards say so, because Claude records them by comparing the
+folder before and after the command, so an edit another program made in the
+meantime can show up in them too. When one command changes many files, Claude
+keeps the lines of only the first few: the others get a card without a diff,
+and **±** opens the file's diff in the diff viewer. Click the **+**
 in the gutter of a diff line (Shift+click another line of the same hunk for a
 range) to write the agent a note; **Add to draft** in the header puts all your
 notes, each with the lines it is about, into the text box under Diffs for you

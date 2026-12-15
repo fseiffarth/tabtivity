@@ -6743,6 +6743,8 @@ export const dict: Dict = {
   "diffNotes.prompt.removedOne": "entfernte Zeile {range}",
   "diffNotes.prompt.more": "… ({n} weitere Zeilen)",
   "terminal.changes.writeHint": "Ganz neu geschrieben — der alte Inhalt ist nicht aufgezeichnet, daher erscheint jede Zeile als hinzugefügt.",
+  "terminal.changes.shellHint": "Geändert, während ein Shell-Befehl lief — eine Änderung, die ein anderes Programm in der Zeit machte, kann auch in diesem Diff stehen.",
+  "terminal.changes.shellNoDiff": "Claude hat diese Datei genannt, aber keine der geänderten Zeilen behalten, daher steht hier kein Diff.",
   "terminal.changes.kind.edit": "Bearbeitet",
   "terminal.changes.kind.add": "Erstellt",
   "terminal.changes.kind.delete": "Gelöscht",

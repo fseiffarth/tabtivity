@@ -6716,6 +6716,8 @@ export const dict: Dict = {
   "diffNotes.prompt.removedOne": "riga rimossa {range}",
   "diffNotes.prompt.more": "… ({n} righe in più)",
   "terminal.changes.writeHint": "Scritto per intero — il contenuto precedente non è registrato, quindi ogni riga appare come aggiunta.",
+  "terminal.changes.shellHint": "Modificato mentre girava un comando di shell — una modifica fatta nel frattempo da un altro programma può comparire anche in questo diff.",
+  "terminal.changes.shellNoDiff": "Claude ha nominato questo file ma non ha conservato nessuna delle righe modificate, quindi qui non c'è alcun diff.",
   "terminal.changes.kind.edit": "Modificato",
   "terminal.changes.kind.add": "Creato",
   "terminal.changes.kind.delete": "Eliminato",
