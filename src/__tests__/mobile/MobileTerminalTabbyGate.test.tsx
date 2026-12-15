@@ -1,11 +1,13 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubTerminalSideChannels } from "../helpers/mobileTerminalHost";
-import type {
-  MobileSpeechRecognition,
-  MobileSpeechRecognitionErrorEvent,
-  MobileSpeechRecognitionResultEvent,
+import {
+  UTTERANCE_SETTLE_MS,
+  type MobileSpeechRecognition,
+  type MobileSpeechRecognitionErrorEvent,
+  type MobileSpeechRecognitionResultEvent,
 } from "../../../mobile-web/src/voiceInput";
+import { HANDS_FREE_PAUSE_MS } from "../../../mobile-web/src/handsFree";
 
 // The pane's live bracketed-paste state, which the screen reads off xterm.
 const terminalModes = vi.hoisted(() => ({ bracketedPasteMode: false }));
@@ -297,10 +299,17 @@ describe(`${BRAND.display} Mobile Tabby gate`, () => {
   });
 
   it("does not open the pause while an utterance is held back", async () => {
+    // Only the test moves the clock: with wall time leaking in, a slow runner
+    // let the held words settle (and navigation mode open) mid-test.
+    vi.useFakeTimers();
     const speech = await dictate();
     await say(speech, ["fix the login", true]);
-    await say(speech, ["fix the login", true], [`${T} navigate`, true]);
-    await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+    // The recognizer re-reads the held words before they settle, for longer
+    // than the hands-free pause: no chime while they may still be a command.
+    for (let elapsed = 0; elapsed < HANDS_FREE_PAUSE_MS + 500; elapsed += UTTERANCE_SETTLE_MS / 2) {
+      await say(speech, ["fix the login", true], [`${T} navigate`, true]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(UTTERANCE_SETTLE_MS / 2); });
+    }
     expect(chime.calls).toBe(0);
   });
 });
