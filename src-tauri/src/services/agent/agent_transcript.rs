@@ -2679,10 +2679,20 @@ fn claude_tasks_ended(line: &str) -> Vec<String> {
 /// read the transcript watch fires on the record that started a shell comes
 /// within a second of that start: before an output is called closed, the
 /// processes a fresh walk adds are looked at too.
+///
+/// On Windows there is no `/proc`, but an open handle holds a sharing mode:
+/// the shell writing an output keeps it open for writing until it exits
+/// ([`outputs_held_for_writing`]).
 fn running_outputs(outputs: &[&str]) -> std::collections::HashSet<String> {
     use crate::services::proc_table;
     let mut open = std::collections::HashSet::new();
-    if outputs.is_empty() || !cfg!(target_os = "linux") {
+    if outputs.is_empty() {
+        return open;
+    }
+    if cfg!(windows) {
+        return outputs_held_for_writing(outputs);
+    }
+    if !cfg!(target_os = "linux") {
         return open;
     }
     // Each output under the name it was written down as and, where that runs
@@ -2709,6 +2719,45 @@ fn running_outputs(outputs: &[&str]) -> std::collections::HashSet<String> {
         .map(|p| p.pid);
     holders_of(new, &names, outputs.len(), &mut open);
     open
+}
+
+/// Which of `outputs` some process holds open for writing, on Windows: an
+/// open asking for read access that refuses to share write access fails
+/// with a sharing violation exactly while a writer's handle is open — the
+/// background shell's, inherited by whatever it runs (measured 2026-12-15 on
+/// Windows 11: held while the shell ran, free once it ended or was stopped). A
+/// reader's handle (the CLI tailing the output) shares reading and does not
+/// count. The paths come from a file the agent writes, so only a regular
+/// file on a drive path (`X:\…\<id>.output`) is opened: never a share
+/// (`\\host\…`, which would reach the network) or a device.
+#[cfg(windows)]
+fn outputs_held_for_writing(outputs: &[&str]) -> std::collections::HashSet<String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 0x1;
+    const FILE_SHARE_DELETE: u32 = 0x4;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    let on_a_drive = |path: &str| {
+        let bytes = path.as_bytes();
+        bytes.len() > 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/')
+    };
+    outputs
+        .iter()
+        .filter(|output| on_a_drive(output) && output.ends_with(".output"))
+        .filter(|output| std::fs::symlink_metadata(output).is_ok_and(|meta| meta.is_file()))
+        .filter(|output| {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+                .open(output)
+                .is_err_and(|err| err.raw_os_error() == Some(ERROR_SHARING_VIOLATION))
+        })
+        .map(|output| output.to_string())
+        .collect()
+}
+
+#[cfg(not(windows))]
+fn outputs_held_for_writing(_outputs: &[&str]) -> std::collections::HashSet<String> {
+    std::collections::HashSet::new()
 }
 
 /// Add to `open` each output one of `pids` holds open under one of its
