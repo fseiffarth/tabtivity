@@ -1160,6 +1160,7 @@ export function readOpenCodeNotice(lines: readonly PickerLine[]): SelectPrompt |
       current: 0,
       title,
       body,
+      untested: "agents.opencode.notice",
       start: footer,
       question: footer,
       context: footer,

@@ -316,7 +316,7 @@ function LiveQuestion({ ptyId, live, subject, answered, failure, busy, onAnswer,
     <div className="terminal-reader-question" role="group" aria-label={t("terminal.reader.question")}>
       <small className="terminal-reader-question-head">{t("terminal.reader.question")} <UntestedTag id="terminal.reader.questionKeys" /> <UntestedTag id="terminal.reader.trustPath" /></small>
       {question.source === "opencode" && <UntestedTag id="agents.opencode.questions" />}
-      {question.body && <UntestedTag id={question.untested ?? "agents.opencode.notice"} />}
+      {question.untested && <UntestedTag id={question.untested} />}
       {question.readOnly && <UntestedTag id="terminal.reader.questionWaiting" />}
       {question.byNumber && <UntestedTag id="terminal.reader.questionByNumber" />}
       {question.stash && (
