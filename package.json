@@ -1,7 +1,7 @@
 {
   "name": "tabtivity",
   "private": true,
-  "version": "0.2.142",
+  "version": "0.2.143",
   "license": "MIT OR Apache-2.0",
   "type": "module",
   "engines": {
