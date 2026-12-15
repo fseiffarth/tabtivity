@@ -1127,6 +1127,10 @@ tab and resume/fork remain tagged for live verification.
   the reviewer agent answers (one `guardian_review` thread per session; in
   the fence nearly every command asks to escalate): the hook writes nothing
   then (2026-11-17, live rollouts).
+  0.177.4 (2026-12-15): "Approve for me" picked at the session's start or in
+  `/permissions` stays out of `config.toml`; the rollout's `turn_context` and
+  `thread_settings_applied` rows carry `"approvals_reviewer":"auto_review"`,
+  and the hook reads their last one before the config.
 - **Async question, 0.169.0 (2026-11-17; 0.170.0 the same, 2026-11-18; offline: `codex/async_question.py`)**:
   the GPT-6 family is offered `request_user_input_async` (`questions[]` of
   `title` + string `options`); the call returns `{"accepted":true}` at once
