@@ -22,6 +22,7 @@
 import { sessionRow } from "./agentBusy";
 import { isCursorTab, readCursorDialog } from "./cursorAgent";
 import { readOpenCodeQuestion } from "./openCodeQuestion";
+import type { UntestedId } from "../../../src/lib/untested";
 
 export interface SelectOption {
   /** Position in the run, 0-based. The caller moves the highlight by the
@@ -121,6 +122,9 @@ export interface SelectPrompt {
    * (`readOpenCodeNotice`): cut out by column where it was read, it stands in
    * for `[context, start)` of the lines. */
   body?: string[];
+  /** The id of the untested pill (`src/lib/untested.ts`) a card drawn from
+   * this dialog carries, for a reader of one CLI's own screen. */
+  untested?: UntestedId;
 }
 
 /** One step of a dialog as far as it is known: every row seen of it, in the

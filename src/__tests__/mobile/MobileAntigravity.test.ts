@@ -9,8 +9,10 @@ import {
   isAntigravityHintRow,
   isAntigravityTab,
   readAntigravityEffort,
+  readAntigravityFirstRun,
   readAntigravityPicker,
 } from "../../../mobile-web/src/terminal/antigravity";
+import { readLiveQuestion } from "../../../mobile-web/src/terminal/liveDialog";
 import {
   readableScreen,
   type ReadableBufferLike,
@@ -399,6 +401,17 @@ describe(`${BRAND.display} Mobile — Antigravity 1.4.11, captured`, () => {
     ]);
     expect(sessionStatus(screen, LABEL)).toEqual({ model: "Gemini 3.1 Pro", effort: "low" });
     expect(readAntigravityPicker(screen)).toBeNull();
+    // The step is a question of its own: the schemes, the highlight on the
+    // first, the heading as its question.
+    const step = readAntigravityFirstRun(screen)!;
+    expect(step.options.map((option) => option.label)).toEqual([
+      "terminal", "light", "solarized light", "colorblind-friendly light",
+      "dark", "solarized dark", "colorblind-friendly dark", "tokyo night",
+    ]);
+    expect(step.current).toBe(0);
+    expect(step.title).toBe("Choose your color scheme:");
+    // The phone reads it off the whole screen, as `liveTail` hands it over.
+    expect(readLiveQuestion(screen, screen, LABEL)?.options).toHaveLength(8);
   });
 
   it("takes no key hint for a stop's description at phone width", () => {
@@ -432,6 +445,53 @@ describe(`${BRAND.display} Mobile — Antigravity 1.4.11, captured`, () => {
     ]);
     expect(readAntigravityPicker(screen)!.options).toHaveLength(5);
     expect(readAntigravityEffort(screen)).toEqual({ current: 0, stops: [{ label: "low" }, { label: "high" }] });
+  });
+});
+
+describe(`${BRAND.display} Mobile — Antigravity's first-run color scheme step`, () => {
+  /** The step at a wide pane, laid out from the user's screenshot
+   * (2026-12-15): the preview drawn in a box beside the list, on its rows. */
+  const WIDTH = 54;
+  const beside = (left: string, inner = "") => `${left.padEnd(30)}│ ${inner.padEnd(WIDTH - 4)} │`;
+  const wide = (highlight: string) => [
+    "Welcome to Antigravity CLI!",
+    "",
+    `${"Choose your color scheme:".padEnd(30)}┌${"─".repeat(WIDTH - 2)}┐`,
+    beside("", "> you: add a greeting function"),
+    ...["terminal", "light", "solarized light", "colorblind-friendly light", "dark", "solarized dark", "colorblind-friendly dark", "tokyo night"]
+      .map((scheme, at) => beside(`${scheme === highlight ? "  > " : "    "}${scheme}`, at === 1 ? "  Here's the change:" : at === 4 ? "5  -  func main() {" : "")),
+    beside("", "7     }"),
+    beside("", "▾ Thought Process"),
+    beside("", "• dim: press Enter to continue"),
+    `${"".padEnd(30)}└${"─".repeat(WIDTH - 2)}┘`,
+    "",
+    "    [Next]",
+    "",
+    "  ↑/↓ Navigate · enter Confirm",
+    `${"".padEnd(100)}auto · Gemini 4 Hydrogen · high`,
+  ];
+
+  it("reads the schemes without the preview beside them", () => {
+    const step = readAntigravityFirstRun(capturedScreen(wide("terminal")))!;
+    expect(step.options.map((option) => option.label)).toEqual([
+      "terminal", "light", "solarized light", "colorblind-friendly light",
+      "dark", "solarized dark", "colorblind-friendly dark", "tokyo night",
+    ]);
+    expect(step.current).toBe(0);
+    expect(step.title).toBe("Choose your color scheme:");
+    // The preview's own `> you: …` row is no highlight.
+    expect(readAntigravityFirstRun(capturedScreen(wide("tokyo night")))!.current).toBe(7);
+  });
+
+  it("takes neither the sign-in step nor a screen without its key hint", () => {
+    expect(readAntigravityFirstRun(capturedScreen([
+      " Select login method:",
+      " > 1. Google OAuth",
+      "   2. Use a Google Cloud project",
+      "",
+      "   ↑/↓ Navigate · enter Select",
+    ]))).toBeNull();
+    expect(readAntigravityFirstRun(capturedScreen(wide("terminal").slice(0, -2)))).toBeNull();
   });
 });
 

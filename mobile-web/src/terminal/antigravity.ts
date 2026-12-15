@@ -311,12 +311,117 @@ export function antigravityEffortKeys(current: number, target: number): string[]
   return Array.from({ length: Math.abs(target - current) }, () => key);
 }
 
+/** The key hint under a first-run step: `↑/↓ Navigate · enter Confirm`. The
+ * sign-in step's `enter Select` is read by `readSelectPrompt` (its rows are
+ * numbered), and `/model`'s `Keyboard: ↑/↓ Navigate …` starts with a word. */
+const FIRST_RUN_HINT = /^\s*↑\/↓ Navigate\s+·\s+enter\s+\p{L}+\s*$/u;
+/** How many non-blank rows may sit under the hint: the session's footer
+ * (`auto · Gemini 4 Hydrogen · high`) is drawn below it. */
+const FIRST_RUN_HINT_REACH = 3;
+/** How far above the hint the step's highlighted row may sit: eight schemes,
+ * a preview note, a `[Next]` button and the blanks between them. */
+const FIRST_RUN_REACH = 24;
+/** Where a row's own text ends at a wide pane: the step draws its preview in a
+ * box beside the list, on the same rows. */
+const PREVIEW_EDGE = /\s*[│┃┌┐└┘╭╮╰╯].*$/u;
+/** A row of the step's list: indented, the highlighted one marked `> `. */
+const FIRST_RUN_ROW = /^(\s*)(> )?(\S.*)$/u;
+/** A numbered row belongs to the sign-in step, which `readSelectPrompt` reads. */
+const NUMBERED_ROW = /^\d{1,2}[.)]\s/u;
+
+/**
+ * A first-run step of Antigravity's, which it draws in place of its input box
+ * before a session can start (1.4.5, and through 1.5.x by the user's
+ * screenshot, 2026-12-15) — the color scheme picker:
+ *
+ *   Welcome to Antigravity CLI!
+ *
+ *   Choose your color scheme:    ┌──────────────────────────┐
+ *                                │ > you: add a greeting …  │
+ *     > terminal                 │                          │
+ *       light                    │   Here's the change:     │
+ *       …                        │   …                      │
+ *       tokyo night              │                          │
+ *                                └──────────────────────────┘
+ *       [Next]
+ *
+ *     ↑/↓ Navigate · enter Confirm
+ *                               auto · Gemini 4 Hydrogen · high
+ *
+ * At a narrow pane the box is left out for `(widen the terminal to see a
+ * preview)` under the list. The rows carry no number and the highlight is the
+ * input box's own `>`, so neither `readSelectPrompt` nor `readStrayDialog`
+ * took it, and the Chat said only that the terminal shows something it can't
+ * draw. Found by its key hint, the list is the run of rows at the highlighted
+ * row's label column, each cut where the preview box starts; the heading right
+ * above it is its question. A row is answered by walking the highlight there
+ * and pressing Enter (`Confirm`).
+ */
+export function readAntigravityFirstRun(lines: readonly AntigravityLineLike[]): SelectPrompt | null {
+  let hint = -1;
+  for (let index = lines.length - 1, seen = 0; index >= 0 && seen < FIRST_RUN_HINT_REACH; index -= 1) {
+    const text = lines[index].text;
+    if (!text.trim()) continue;
+    seen += 1;
+    if (FIRST_RUN_HINT.test(text)) {
+      hint = index;
+      break;
+    }
+  }
+  if (hint < 0) return null;
+  const row = (index: number) => {
+    const match = FIRST_RUN_ROW.exec(lines[index].text.replace(PREVIEW_EDGE, "").trimEnd());
+    return match ? { column: match[1].length + (match[2]?.length ?? 0), marked: !!match[2], label: match[3] } : null;
+  };
+  let marked = -1;
+  for (let index = hint - 1; index >= Math.max(0, hint - FIRST_RUN_REACH); index -= 1) {
+    if (row(index)?.marked) {
+      marked = index;
+      break;
+    }
+  }
+  if (marked < 0) return null;
+  const column = row(marked)!.column;
+  const inRun = (index: number) => {
+    const at = row(index);
+    return !!at && !at.marked && at.column === column;
+  };
+  let start = marked;
+  while (start > 0 && inRun(start - 1)) start -= 1;
+  let end = marked;
+  while (end + 1 < hint && inRun(end + 1)) end += 1;
+  const rows = lines.slice(start, end + 1).map((_, at) => row(start + at)!.label.slice(0, MAX_LABEL));
+  if (rows.length < 2 || rows.length > MAX_ROWS || rows.some((label) => NUMBERED_ROW.test(label))) return null;
+  // The heading sits right above the list, or a row above it where the
+  // preview's first row (`> you: …`) shares the gap.
+  let question = start;
+  for (let above = start - 1; above >= 0 && start - above <= 2; above -= 1) {
+    const at = row(above);
+    if (!at) continue;
+    question = above;
+    break;
+  }
+  const title = question < start ? row(question)!.label : undefined;
+  return {
+    options: rows.map((label, at) => ({ index: at, number: at + 1, label })),
+    current: marked - start,
+    ...(title ? { title } : {}),
+    start,
+    question,
+    context: question,
+    // The heading row carries the preview box's top edge: the card asks
+    // with the heading as cut, and shows nothing of the screen behind it.
+    body: [],
+    untested: "agents.antigravity.firstRun",
+  };
+}
+
 /** The right-hand column of the row Antigravity keeps under its input box:
  * `? for shortcuts` on the left, the session's model on the right, with its
  * effort after a `·` where the model has one. A footer is right-aligned, so
  * the column is found by the run of spaces before it — the CLI's own key hints
  * are columned two spaces apart and are not one. */
-const FOOTER = /^(?:.*\S)? {4,}(\S.*)$/u;
+const FOOTER =/^(?:.*\S)? {4,}(\S.*)$/u;
 /** The hint the footer's left column carries: `? for shortcuts` idle,
  * `esc to cancel` mid-turn, `Press up to edit queued messages` while prompts
  * wait. The longer ones leave a narrow pane (the phone's) a two-space gap to

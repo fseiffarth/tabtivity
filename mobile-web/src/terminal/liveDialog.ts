@@ -1,5 +1,6 @@
 import { agentFamily } from "../../../shared/agentComposer";
 import { agentWork } from "./agentBusy";
+import { isAntigravityTab, readAntigravityFirstRun } from "./antigravity";
 import { isCursorTab } from "./cursorAgent";
 import { isOpenCodeTab, readOpenCodeNotice } from "./openCodeMini";
 import type { ReadableLine } from "./readableScreen";
@@ -51,8 +52,10 @@ export function readLiveQuestion(
   columns?: number,
 ): SelectPrompt | null {
   if (tail.length === 0) return null;
-  const hooksPage = readCodexHooksPage(tail, agentLabel);
-  if (hooksPage) return hooksPage;
+  // Both are read off the whole screen (`liveTail` hands it over whole).
+  const ownPage = readCodexHooksPage(tail, agentLabel)
+    ?? (isAntigravityTab(agentLabel) ? readAntigravityFirstRun(tail) : null);
+  if (ownPage) return ownPage;
   // A page that names its own keys (`Press enter to save`) holds no input box.
   const noFrame = pressHintShown(screen) || inputFrameStart(screen, agentLabel) >= screen.length;
   if (boxHidesDialog(agentLabel, !noFrame, tail)) return null;

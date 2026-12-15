@@ -3551,6 +3551,16 @@ link cut by that note and pages with Shift+↓/↑ (`ESC[1;2B`/`ESC[1;2A`, one
 line each, the logo scrolling too) until every line was on screen
 (`readSignInPage` in `signIn.ts`, which places the reading view's lines by the
 buffer row in their key: that view has dropped the logo, the rules and blank
+**Antigravity's first-run color scheme step** (`Choose your color scheme:`,
+unnumbered rows under a `>` highlight, `[Next]`, `↑/↓ Navigate · enter
+Confirm`) is a Chat question card on desktop and phone since 2026-12-15
+(`antigravity.ts::readAntigravityFirstRun`, found by that key hint). At a wide
+pane the step draws a preview box beside the list, cut off each row at its
+`│`. The wide layout was built from a screenshot, not a capture. On update,
+capture the step at 160 and 42 columns and check its box glyphs and whether
+Enter on a row confirms and moves on (the card's answer keys assume so):
+`npx vitest run src/__tests__/mobile/MobileAntigravity.test.ts`.
+
 runs, so until 2026-10-30 only raw fixture rows paged, no real frame did); a
 release that renames the note or its keys leaves a narrow phone tab without
 the link again). 1.4.11 on 2026-10-30, the same setup beside a pinned 1.4.5:

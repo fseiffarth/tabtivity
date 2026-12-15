@@ -22,7 +22,7 @@ import {
   type SelectOption,
   type SelectPrompt,
 } from "../../../mobile-web/src/terminal/selectPrompt";
-import { isAntigravityTab, readAntigravityEffort, readAntigravityPicker, type AntigravityEffort } from "../../../mobile-web/src/terminal/antigravity";
+import { isAntigravityTab, readAntigravityEffort, readAntigravityFirstRun, readAntigravityPicker, type AntigravityEffort } from "../../../mobile-web/src/terminal/antigravity";
 import { isOpenCodeTab, openCodePickKeys, readOpenCodeNotice, readOpenCodePicker, readOpenCodePickerPage, type OpenCodePickerPage } from "../../../mobile-web/src/terminal/openCodeMini";
 import { readPromptSuggestion } from "../../../mobile-web/src/terminal/promptSuggestion";
 import { queuedHintShown } from "../../../mobile-web/src/terminal/queuePull";
@@ -154,14 +154,16 @@ export function readReaderLive(
   screen.forEach((line, index) => { if (isLiveEcho(line, agentLabel)) start = index + 1; });
   // Codex's hooks page replaces the input box, whose `›` its highlighted row
   // reads as: it is read off the whole screen.
-  const hooksPage = readCodexHooksPage(lines, agentLabel);
-  const tail = hooksPage ? lines : screen.slice(start);
+  // So does Antigravity's first-run step, whose highlight is its box's `>`.
+  const ownPage = readCodexHooksPage(lines, agentLabel)
+    ?? (isAntigravityTab(agentLabel) ? readAntigravityFirstRun(lines) : null);
+  const tail = ownPage ? lines : screen.slice(start);
   // No input box and no busy row: the CLI has put a screen of its own in its
   // place — a first run's theme picker or notes — read without a footer.
   const noFrame = frameStart >= lines.length;
   // Claude Code hides its input box while a dialog is up: with one on screen
   // the rows above it are output, however a list in them is marked.
-  const question = hooksPage ?? (tail.length > 0 && !boxHidesDialog(agentLabel, !noFrame, tail)
+  const question = ownPage ?? (tail.length > 0 && !boxHidesDialog(agentLabel, !noFrame, tail)
     ? (isOpenCodeTab(agentLabel) ? readOpenCodeNotice(tail) : null)
       ?? readSelectPrompt(tail, agentLabel, columns) ?? readReviewStep(tail, agentLabel)
       ?? (noFrame && !agentWork(lines) ? readStrayDialog(tail, columns) : null)

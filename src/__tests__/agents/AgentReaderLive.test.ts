@@ -239,6 +239,39 @@ const AGY_SIGN_IN = [
   "   ↑/↓ Navigate · enter Select",
 ];
 
+/** Antigravity's first-run color scheme step at a wide pane, laid out from
+ * the user's screenshot (2026-12-15): the preview box beside the list. */
+const AGY_COLOR_SCHEME = (() => {
+  const beside = (left: string, inner = "") => `${left.padEnd(30)}│ ${inner.padEnd(50)} │`;
+  return [
+    "     ▄▀▀▄",
+    "  ▄▀▀    ▀▀▄",
+    "",
+    "Welcome to Antigravity CLI!",
+    "",
+    `${"Choose your color scheme:".padEnd(30)}┌${"─".repeat(52)}┐`,
+    beside("", "> you: add a greeting function"),
+    beside("  > terminal"),
+    beside("    light", "  Here's the change:"),
+    beside("    solarized light"),
+    beside("    colorblind-friendly light", "3     import \"fmt\""),
+    beside("    dark", "4"),
+    beside("    solarized dark", "5  -  func main() {"),
+    beside("    colorblind-friendly dark", "5  +  func greet(name string) {"),
+    beside("    tokyo night", "6  +      fmt.Printf(\"Hello, %s!\\n\", name)"),
+    beside("", "7     }"),
+    beside("", "▾ Thought Process"),
+    beside("", "⚙ tool: write_file main.go"),
+    beside("", "• dim: press Enter to continue"),
+    `${"".padEnd(30)}└${"─".repeat(52)}┘`,
+    "",
+    "    [Next]",
+    "",
+    "  ↑/↓ Navigate · enter Confirm",
+    `${"".padEnd(120)}auto · Gemini 4 Hydrogen · high`,
+  ];
+})();
+
 describe("the desktop Reader's live screen", () => {
   it("reads a question beside the fullscreen diff panel without the panel", () => {
     const live = readReaderLive(plainBuffer(DIFF_PANEL_QUESTION), "Claude", 130);
@@ -826,6 +859,18 @@ describe("the desktop Reader's live screen", () => {
     expect(answerKeys(codex.question!, codex.question!.options[2])).toEqual(["\u001b[B", "\u001b[B", "\r"]);
     const agy = readReaderLive(plainBuffer(AGY_SIGN_IN), "Antigravity", 120);
     expect(agy.question?.options.map((option) => option.label)).toEqual(["Google OAuth", "Use a Google Cloud project"]);
+    // Its color scheme step: unnumbered rows under the box's own `>`, a
+    // preview box beside them at a wide pane (the user's screenshot).
+    const scheme = readReaderLive(plainBuffer(AGY_COLOR_SCHEME), "Google Antigravity", 160);
+    expect(scheme.stray).toBe(false);
+    expect(scheme.question?.options.map((option) => option.label)).toEqual([
+      "terminal", "light", "solarized light", "colorblind-friendly light",
+      "dark", "solarized dark", "colorblind-friendly dark", "tokyo night",
+    ]);
+    expect(scheme.ask).toEqual(["Choose your color scheme:"]);
+    expect(scheme.context).toEqual([]);
+    expect(scheme.status).toEqual({ mode: "auto", model: "Gemini 4 Hydrogen", effort: "high" });
+    expect(answerKeys(scheme.question!, scheme.question!.options[4])).toEqual(["\u001b[B", "\u001b[B", "\u001b[B", "\u001b[B", "\r"]);
     // A page that takes typed words is shown, never taken for the input box.
     const key = readReaderLive(plainBuffer(CODEX_KEY_PAGE), "Codex", 120);
     expect(key.question).toBeNull();

@@ -111,7 +111,7 @@ import {
 import { isCopilotTab } from "../terminal/copilotStatus";
 import { isOpenCodeTab, openCodeDialogCloseKeys } from "../terminal/openCodeMini";
 import { groupOpenCodeModels, isOpenCodeModelList, openCodeModelGroupTitle } from "../terminal/openCodeModelGroups";
-import { isAntigravityTab } from "../terminal/antigravity";
+import { isAntigravityTab, readAntigravityFirstRun } from "../terminal/antigravity";
 import { isCursorTab } from "../terminal/cursorAgent";
 import { currentMode, modeChoices, modeFixed, modeOffered, shiftTabKey } from "../terminal/agentModes";
 import { agentFamily } from "../terminal/composer";
@@ -631,7 +631,7 @@ function QuestionList({ prompt, tabs, tabFocus, tabSubmit, question, sent, sendi
     [answered && "answered", index === tabFocus && "current"].filter(Boolean).join(" ") || undefined;
   return <>
     {prompt.source === "opencode" && isUntested("agents.opencode.questions") && <em>{t("mobile.focus.untested")}</em>}
-    {prompt.body && isUntested("agents.opencode.notice") && <em>{t("mobile.focus.untested")}</em>}
+    {prompt.body && isUntested(prompt.untested ?? "agents.opencode.notice") && <em>{t("mobile.focus.untested")}</em>}
     {tabs.length > 0 && !stepped && <div className="question-tabs">
       {tabs.map((tab, index) => <span key={index} className={tab.answered ? "answered" : undefined}>{tab.answered && "✓ "}{tab.label}</span>)}
     </div>}
@@ -2355,8 +2355,10 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const liveTail = useMemo(() => {
     if (!sessionFocus) return [];
     // Codex's hooks page replaces the input box, whose `›` its highlighted
-    // row reads as: it is read off the whole screen.
-    if (readCodexHooksPage(liveScreen, agentLabel)) return liveScreen;
+    // row reads as: it is read off the whole screen. So is Antigravity's
+    // first-run step, whose highlight is its box's `>`.
+    if (readCodexHooksPage(liveScreen, agentLabel)
+      || (isAntigravityTab(agentLabel) && readAntigravityFirstRun(liveScreen))) return liveScreen;
     // On the alternate screen that tail is the frame itself, cut at its input
     // box the way `painted` cuts the scrollback's: a fullscreen agent draws its
     // session there, so a question of its own reaches the phone in no other
