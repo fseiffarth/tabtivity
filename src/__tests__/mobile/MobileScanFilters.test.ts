@@ -120,10 +120,16 @@ describe("Mobile scan filters", () => {
 
   it("filters a full-size page in well under a second each", () => {
     const { image } = page(2200, 1600, 1.6, 3);
+    // Best of three: a CI runner busy with other test workers (macOS) can
+    // stall one run past the budget; a real slowdown slows all three.
     for (const f of ["auto", "gray", "bw"] as const) {
-      const t0 = performance.now();
-      applyFilter(image, f);
-      expect(performance.now() - t0, f).toBeLessThan(1500);
+      let best = Infinity;
+      for (let run = 0; run < 3 && best >= 1500; run++) {
+        const t0 = performance.now();
+        applyFilter(image, f);
+        best = Math.min(best, performance.now() - t0);
+      }
+      expect(best, f).toBeLessThan(1500);
     }
   });
 });

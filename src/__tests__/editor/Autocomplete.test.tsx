@@ -447,7 +447,10 @@ describe("local autocomplete (#45)", () => {
     await act(async () => { fireEvent.keyDown(el, { key: "Escape" }); });
     await act(async () => { fireEvent.keyDown(el, { key: " ", ctrlKey: true }); });
     expect(mockInvoke.mock.calls.filter(([cmd]) => cmd === "complete_text")).toHaveLength(2);
-    expect(mockInvoke).toHaveBeenLastCalledWith("cancel_text_completion", expect.anything());
+    // The second request released its reservation. Not "the last call": on a
+    // slow runner the next debounced request's import read can land after it.
+    const calls = mockInvoke.mock.calls.map(([cmd]) => cmd);
+    expect(calls.indexOf("cancel_text_completion", calls.lastIndexOf("complete_text"))).toBeGreaterThan(-1);
   });
 
   it("freezes references: a second automatic request reads no file", async () => {

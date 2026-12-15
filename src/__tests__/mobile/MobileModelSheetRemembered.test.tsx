@@ -213,7 +213,9 @@ describe(`${BRAND.display} Mobile — the model sheet before the session draws i
     render(<Terminal tab={claudeTab} back={() => {}} />);
     await act(async () => {});
     fireEvent.click(screen.getByRole("button", { name: "Model" }));
-    await settle(400);
+    // Until `/model`'s Enter has gone out: a fixed wait let a slow runner's
+    // late "\r" leak into the walk's keys below.
+    expect((await keysSentThrough(() => FakeWebSocket.sent, "\r", 400)).slice(-2)).toEqual(["/model", "\r"]);
     FakeWebSocket.sent = [];
 
     await paint(windowed([`   \u2191 ${FABLE}`, `     ${OPUS}`, `   \u276f ${SONNET}`]));
