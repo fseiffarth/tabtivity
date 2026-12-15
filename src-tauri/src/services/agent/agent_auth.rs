@@ -90,6 +90,13 @@ pub enum AuthKind {
     /// A directory holding the login; the files in it whose names
     /// [`DirNames`] admits are copied into every home, nothing else.
     Dir(DirNames),
+    /// An empty file whose presence is the login: the CLI keeps its token in
+    /// the OS credential store, which is one per user and does not follow
+    /// `$HOME`, and reads it only in a home holding this file (Antigravity's
+    /// `antigravity-unified-session`). Only whether it exists is shared,
+    /// never bytes: the store and every home get an empty file
+    /// ([`reconcile_marker`]).
+    Marker,
 }
 
 /// Which file names in a login directory are the login, read off each CLI's
@@ -146,6 +153,10 @@ pub const fn file(rel: &'static str) -> AuthPath {
 
 pub const fn dir(rel: &'static str, names: DirNames) -> AuthPath {
     AuthPath { rel, kind: AuthKind::Dir(names) }
+}
+
+pub const fn marker(rel: &'static str) -> AuthPath {
+    AuthPath { rel, kind: AuthKind::Marker }
 }
 
 /// `<state_dir>/agent-auth/`.
@@ -823,6 +834,44 @@ fn reconcile_dir(cli: &str, store_dir: &Path, store: &Path, rel: &str, names: Di
     }
 }
 
+/// Reconcile a presence-only login marker ([`AuthKind::Marker`]).
+///
+/// - **Adopt**: a home holding the marker the store did not place there (a
+///   sign-in in one of its tabs) gives the store one. A local-model home only
+///   receives, as for files.
+/// - **Place**: where the store holds it, every home that lacks it gets an
+///   empty one.
+///
+/// The home's bytes are never read, so nothing an agent writes into the file
+/// travels. A copy the store placed and then lost stays where it is, as a
+/// file's does; Sign out removes every copy and the store's records with them.
+fn reconcile_marker(cli: &str, store_dir: &Path, store: &Path, rel: &str, home: &Path, step: Step) {
+    let leaf = leaf_of(rel);
+    let stored = store.is_file();
+    let copy = if stored { HomeFile::open(home, rel) } else { HomeFile::open_existing(home, rel) };
+    let Some(copy) = copy else { return };
+    let present = copy.is_file();
+    let empty = crate::digest::sha256_hex(b"");
+    if present
+        && !stored
+        && step.adopts()
+        && !crate::services::agent_home::is_local_model_home(home)
+        && read_placed(store_dir, home, &leaf).is_none()
+    {
+        match write_store(store, b"") {
+            Ok(()) => write_placed(store_dir, home, &leaf, &empty),
+            Err(e) => eprintln!("agent_auth: {cli}: store {}: {e}", store.display()),
+        }
+        return;
+    }
+    if stored && !present && step.places() {
+        match copy.write(b"") {
+            Ok(()) => write_placed(store_dir, home, &leaf, &empty),
+            Err(e) => eprintln!("agent_auth: {cli}: place {}: {e}", copy.path().display()),
+        }
+    }
+}
+
 /// Reconcile one home against the store, both ways: adopt what its tabs
 /// wrote, then place the store's logins. Pure over `state_dir`/`home`.
 pub fn reconcile_home_in(state_dir: &Path, home: &Path) {
@@ -875,6 +924,7 @@ fn reconcile_home_with(state_dir: &Path, home: &Path, step: Step, holds_key: &Ho
                     }
                 }
                 AuthKind::Dir(names) => reconcile_dir(cli, &store_dir, &store, path.rel, names, home, step),
+                AuthKind::Marker => reconcile_marker(cli, &store_dir, &store, path.rel, home, step),
             }
         }
         if cli == "claude" && step.places() {
@@ -1103,6 +1153,7 @@ fn store_holds_login(state_dir: &Path, cli: &str, paths: &[AuthPath]) -> bool {
             }
             AuthKind::File => std::fs::metadata(&s).is_ok_and(|m| m.len() > 0),
             AuthKind::Dir(names) => !store_dir_logins(&s, names).is_empty(),
+            AuthKind::Marker => s.is_file(),
         }
     })
 }
@@ -1115,7 +1166,7 @@ fn login_changed_at(state_dir: &Path, cli: &str, paths: &[AuthPath]) -> Option<u
         .flat_map(|p| {
             let s = store_path_in(state_dir, cli, p);
             match p.kind {
-                AuthKind::File => vec![s],
+                AuthKind::File | AuthKind::Marker => vec![s],
                 AuthKind::Dir(names) => store_dir_logins(&s, names).into_iter().map(|name| s.join(name)).collect(),
             }
         })
@@ -1150,7 +1201,7 @@ pub fn status_with(state_dir: &Path, user_home: &Path, offered: &BTreeSet<String
             let importable = paths.iter().filter(|p| holds_a_login(cli, p)).any(|p| {
                 let src = home_path(user_home, p.rel);
                 match p.kind {
-                    AuthKind::File => src.exists(),
+                    AuthKind::File | AuthKind::Marker => src.exists(),
                     AuthKind::Dir(names) => !store_dir_logins(&src, names).is_empty(),
                 }
             });
@@ -1198,7 +1249,7 @@ pub fn status() -> Vec<LoginStatus> {
 fn remove_copies(home: &Path, paths: &[AuthPath]) {
     for path in paths {
         match path.kind {
-            AuthKind::File => {
+            AuthKind::File | AuthKind::Marker => {
                 if let Some(copy) = HomeFile::open_existing(home, path.rel) {
                     if copy.exists() {
                         let _ = copy.remove();
@@ -1245,6 +1296,12 @@ pub fn import_from_user_home_in(state_dir: &Path, user_home: &Path, cli: &str) -
                 if let Some(account) = account_of(cli, &bytes) {
                     let _ = write_store(&store_dir.join(ACCOUNT_FILE), account.as_bytes());
                 }
+                copied += 1;
+            }
+            // The user's own CLI signed in to the credential store this
+            // computer's homes share: the marker alone carries that over.
+            AuthKind::Marker if src.is_file() => {
+                write_store(&store, b"").map_err(|e| format!("{}: {e}", store.display()))?;
                 copied += 1;
             }
             AuthKind::Dir(names) if src.is_dir() => {

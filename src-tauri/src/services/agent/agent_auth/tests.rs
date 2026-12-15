@@ -1376,3 +1376,96 @@ fn the_end_of_the_stores_own_claude_login_signs_the_store_out() {
     assert_eq!(std::fs::read_to_string(b.join(CLAUDE_CREDS)).unwrap(), claude_login("2"));
     assert!(signed_in_in(state, "claude"));
 }
+
+/// A presence-only marker (`AuthKind::Marker`): a sign-in in one home gives
+/// every other home an empty one, a planted body never travels, a
+/// local-model home only receives, and after a sign-out (store and records
+/// gone) a new sign-in is adopted again.
+#[test]
+fn a_login_marker_is_shared_by_presence_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path();
+    let cli = "made-up";
+    let rel = ".made-up/unified-session";
+    let store_dir = store_dir_in(state, cli);
+    let store = store_path_in(state, cli, &marker(rel));
+    let a = crate::services::agent_home::scope_home_in(state, "a");
+    let b = crate::services::agent_home::scope_home_in(state, "b");
+    let local = crate::services::agent_home::local_model_home_in(state, "c");
+    for home in [&a, &b, &local] {
+        std::fs::create_dir_all(home).unwrap();
+    }
+    let pass = |step: Step| {
+        for home in [&a, &b, &local] {
+            reconcile_marker(cli, &store_dir, &store, rel, home, step);
+        }
+    };
+
+    // Nothing anywhere: nothing is created, not even the folder.
+    pass(Step::Both);
+    assert!(!store.exists() && !a.join(".made-up").exists());
+
+    // A local-model home's marker is never adopted.
+    std::fs::create_dir_all(local.join(".made-up")).unwrap();
+    std::fs::write(local.join(rel), b"").unwrap();
+    pass(Step::Both);
+    assert!(!store.exists() && !a.join(rel).exists());
+
+    // A sign-in in a, whatever it wrote into the file: the store holds an
+    // empty marker and b gets an empty one in the same adopt-then-place pass.
+    std::fs::create_dir_all(a.join(".made-up")).unwrap();
+    std::fs::write(a.join(rel), b"planted").unwrap();
+    pass(Step::Adopt);
+    pass(Step::Place);
+    assert_eq!(std::fs::read(&store).unwrap(), b"");
+    assert_eq!(std::fs::read(b.join(rel)).unwrap(), b"");
+    assert_eq!(std::fs::read(a.join(rel)).unwrap(), b"planted", "a home's own file is left as it is");
+
+    // Sign out: every copy and the store's records go; a new sign-in in b is
+    // adopted although the store had once placed b's marker.
+    for home in [&a, &b, &local] {
+        remove_copies(home, &[marker(rel)]);
+    }
+    std::fs::remove_dir_all(&store_dir).unwrap();
+    assert!(!b.join(rel).exists());
+    std::fs::write(b.join(rel), b"").unwrap();
+    pass(Step::Adopt);
+    pass(Step::Place);
+    assert!(store.is_file());
+    assert!(a.join(rel).is_file());
+}
+
+/// Antigravity off Linux keeps its token in the OS credential store and reads
+/// it only where `~/.gemini/antigravity-unified-session` exists: a sign-in in
+/// one project's home is a sign-in in every other, the Agents view says so,
+/// Sign out undoes it, and a user's own signed-in `agy` imports it.
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn an_antigravity_keyring_login_reaches_every_scope() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let user = tmp.path().join("user");
+    let rel = ".gemini/antigravity-unified-session";
+    let a = crate::services::agent_home::scope_home_in(&state, "a");
+    let b = crate::services::agent_home::scope_home_in(&state, "b");
+    std::fs::create_dir_all(a.join(".gemini")).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    std::fs::create_dir_all(&user).unwrap();
+    assert!(!signed_in_in(&state, "antigravity"));
+
+    std::fs::write(a.join(rel), b"").unwrap();
+    reconcile_all_in(&state);
+    assert!(b.join(rel).is_file(), "the other project's home is signed in too");
+    assert!(signed_in_in(&state, "antigravity"));
+
+    sign_out_in(&state, "antigravity").unwrap();
+    assert!(!a.join(rel).exists() && !b.join(rel).exists());
+    assert!(!signed_in_in(&state, "antigravity"));
+
+    std::fs::create_dir_all(user.join(".gemini")).unwrap();
+    std::fs::write(user.join(rel), b"").unwrap();
+    let row = status_in(&state, &user).into_iter().find(|s| s.id == "antigravity").unwrap();
+    assert!(row.importable && !row.signed_in);
+    assert_eq!(import_from_user_home_in(&state, &user, "antigravity"), Ok(1));
+    assert!(a.join(rel).is_file() && b.join(rel).is_file());
+}

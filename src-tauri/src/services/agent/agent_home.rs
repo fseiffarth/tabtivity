@@ -800,7 +800,7 @@ pub(crate) fn login_read_deny_rules() -> Vec<String> {
         .into_iter()
         .flat_map(|(_, paths)| paths.iter())
         .map(|path| match path.kind {
-            AuthKind::File => format!("Read(~/{})", path.rel),
+            AuthKind::File | AuthKind::Marker => format!("Read(~/{})", path.rel),
             AuthKind::Dir(_) => format!("Read(~/{}/**)", path.rel),
         })
         .collect();
