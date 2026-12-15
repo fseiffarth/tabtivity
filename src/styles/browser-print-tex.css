@@ -705,7 +705,6 @@
   gap: 6px;
   padding: 6px var(--space-2);
   border-bottom: 1px solid var(--border-color);
-  border-top: 2px solid var(--accent);
 }
 
 /* The header's ← (back) and ‹ (fold) buttons, and the same pair on the folded
@@ -763,7 +762,6 @@
   width: 26px;
   padding: 6px 0;
   border-right: 1px solid var(--border-color);
-  border-top: 2px solid var(--accent);
   background: var(--bg-panel);
 }
 

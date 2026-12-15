@@ -3051,9 +3051,6 @@ button.tab-todo-link {
 .tab-new-btn:hover {
   background: var(--pill-hover-bg);
   color: var(--text-primary);
-  border-top-color: var(--accent);
-  border-left-color: var(--control-border);
-  border-right-color: var(--control-border);
 }
 
 /* No tabs in this group yet: the + is the sole entry point, so breathe it in
