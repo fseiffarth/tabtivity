@@ -361,6 +361,35 @@ describe("the desktop Reader's live screen", () => {
     expect(live.status?.mode).toBe("auto");
   });
 
+  it("reads an idle box over a long list of background tasks as the input frame, not a stray screen", () => {
+    // 24 background tasks: the list draws a task's rows with no marker of their
+    // own under main. Read as the end of the list, the box sat past the frame
+    // window and the chat pointed at the terminal.
+    const rule = "─".repeat(120);
+    const rows = [
+      "✻ Waiting for 5 background agents to finish",
+      "",
+      `${"─".repeat(100)} SkiParkManager5.8 ─`,
+      "❯ ",
+      rule,
+      "  ⏵⏵ auto mode on · 24 background tasks · ↓ to manage",
+      "",
+      "  ● main",
+      "                Waiting for Shipping build                           50m 31s · ↓ 91.1k tokens",
+      "                waiting on 1 shell · Pause menu spike, localisation · since 11:11",
+      "                Waiting for imp_Grid4573.run.txt                     50m 31s · ↓ 234.2k tokens",
+      "                Waiting for editor build exit                        50m 30s · ↓ 73.9k tokens",
+      "                waiting on 1 shell · Editor checks · since 11:02",
+      "                Reading the hygiene lane's report                    44m 33s · ↓ 120.4k tokens",
+      "                Writing 22-third-party-licences.md                   37m 7s · ↓ 98.2k tokens",
+      "  ↓ 17 more",
+    ];
+    const live = readReaderLive(plainBuffer(rows), "Claude", 120);
+    expect(live.stray).toBe(false);
+    expect(live.question).toBeNull();
+    expect(live.status?.mode).toBe("auto");
+  });
+
   it("reads a permission prompt as its question, its context and its options", () => {
     const live = readReaderLive(plainBuffer(PERMISSION), "Claude");
     expect(live.question?.options.map((option) => option.label)).toEqual([

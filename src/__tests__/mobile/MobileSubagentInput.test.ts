@@ -185,6 +185,24 @@ describe("readAgentList", () => {
     expect(readAgentList(["  ↓ 3 more"])).toBeNull();
   });
 
+  it("reads past the rows a list draws under its agents, indented past main's marker", () => {
+    const rows = [
+      "  ● main",
+      "  ◯ general-purpose  Pause menu spike, localisation      50m 31s · ↓ 91.1k tokens",
+      "                waiting on 1 shell · Pause menu spike, localisation · since 11:11",
+      "  ◯ general-purpose  Waiting for imp_Grid4573.run.txt    50m 31s · ↓ 234.2k tokens",
+      "",
+    ];
+    expect(readAgentList(rows)?.map((row) => [row.main, row.task])).toEqual([
+      [true, ""],
+      [false, "Pause menu spike, localisation"],
+      [false, "Waiting for imp_Grid4573.run.txt"],
+    ]);
+    // Output indented under a `● main` it is not past is no list.
+    expect(readAgentList(["    ● main", "    some output"])).toBeNull();
+    expect(readAgentList(["  ● main", "plain output"])).toBeNull();
+  });
+
   it("is null when the bottom of the screen is a dialog, not the list", () => {
     expect(readAgentList([" Do you want to proceed?", " ❯ 1. Yes", "   2. No", " Esc to cancel · Tab to amend"])).toBeNull();
     expect(readAgentList(["❯ ", "  ⏸ manual mode on"])).toBeNull();
