@@ -54,17 +54,25 @@ export async function printSnapshot(): Promise<PrintSnapshot> {
   }
 }
 
-/** What a native PDF print came to. `opened` is Windows: the print window owns
- *  the rest and reports nothing back. `unsupported` means this platform (or an
+/** What a native PDF print came to. `opened` (a system print UI that reports
+ *  nothing back) was the old Windows path's; no backend sends it now. `unsupported` means this platform (or an
  *  older backend without the command) has no native path — the caller prints
  *  through its own preview instead. */
 export type NativePdfPrint = "sent" | "cancelled" | "opened" | "unsupported";
 
+/** Whether `platform` has a native PDF print path (`print_pdf_native`): Linux
+ *  (GTK) and macOS (PDFKit). Windows has none — WebView2's print pipeline
+ *  prints a PDF document's outer page, never the PDF (a blank sheet with the
+ *  spool file's URL in the footer) — so a PDF there prints through the preview
+ *  itself, from page images rendered at print resolution. */
+export function hasNativePdfPrint(platform: "windows" | "macos" | "linux" = PLATFORM): boolean {
+  return platform !== "windows";
+}
+
 /** Which print-preview settings the system print dialog can be opened preset
- *  to on `platform` (2442aa). Linux's GTK dialog takes all three. Windows
- *  (WebView2's `ShowPrintUI`, Edge's own preview) and macOS (PDFKit with the
- *  shared `NSPrintInfo`) take none of them: paper and two-sided are the user's
- *  to pick in that dialog, and grayscale is baked into the PDF instead
+ *  to on `platform` (2442aa). Linux's GTK dialog takes all three. macOS
+ *  (PDFKit with the shared `NSPrintInfo`) takes none of them: paper and
+ *  two-sided are the user's to pick in that dialog, and grayscale is baked into the PDF instead
  *  (`layoutPrintPdf`'s `bakeGrayscale`). The preview must not claim a preset
  *  it cannot make. */
 export function nativePresets(platform: "windows" | "macos" | "linux" = PLATFORM): {

@@ -15,10 +15,12 @@
 //!    gtk-rs 0.18 has no bindings for GTK 3's unix-print half, so the ten
 //!    functions used are declared here; they live in the `libgtk-3` the window
 //!    already links.
-//!  - **Windows** — WebView2 *is* Edge's engine, PDF viewer (PDFium) included:
-//!    a print window loads the PDF and opens its print preview
-//!    (`ShowPrintUI`), which is exactly Edge printing a PDF. The window stays
-//!    up afterwards showing the document, with the viewer's own print button.
+//!  - **Windows** — none: [`UNSUPPORTED`], and the frontend prints through its
+//!    own preview (`hasNativePdfPrint`). WebView2's print pipeline prints only
+//!    the outer page of a PDF document, never the PDF viewer's content: a
+//!    window that loaded the PDF and opened `ShowPrintUI` printed a blank sheet
+//!    with the spool file's URL in the footer, and `PrintToPdf` on such a window
+//!    writes blank pages however long it waits (WebView2 158, December 2026).
 //!  - **macOS** — PDFKit's `PDFDocument` print operation, the one Preview runs,
 //!    with the system print panel.
 //!
@@ -52,14 +54,11 @@ pub enum Duplex {
 /// two-sided printing. Linux only; the other paths ignore it. `duplex` defaults
 /// to single-sided so an older frontend that does not send it keeps working.
 ///
-/// Windows and macOS leave two-sided to the system dialog: WebView2's
-/// `ShowPrintUI` opens Edge's own preview with no way to preset it (the
-/// programmatic `ICoreWebView2PrintSettings` belong to `Print`/`PrintToPdf`,
-/// which skip the dialog), and PDFKit's print operation takes the shared
-/// `NSPrintInfo`, whose duplex lives in an opaque Core Printing dictionary.
-/// The pages are imposed either way; the user turns the sheet over there.
-/// The same holds for the paper, and for colour, which the frontend bakes
-/// into the PDF on those two instead (`layoutPrintPdf`'s `bakeGrayscale`); the
+/// macOS leaves two-sided to the system dialog: PDFKit's print operation takes
+/// the shared `NSPrintInfo`, whose duplex lives in an opaque Core Printing
+/// dictionary. The pages are imposed either way; the user turns the sheet over
+/// there. The same holds for the paper, and for colour, which the frontend
+/// bakes into the PDF there instead (`layoutPrintPdf`'s `bakeGrayscale`); the
 /// preview says what it cannot preset (`nativePresets`, 2442aa).
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -84,8 +83,8 @@ fn gtk_paper_name(paper: &str) -> Option<&'static str> {
 }
 
 /// Outcome of a native print: `"sent"` once the job reached the print system,
-/// `"cancelled"` when the user closed the dialog, `"opened"` where the system
-/// print UI owns the rest and reports nothing back (Windows).
+/// `"cancelled"` when the user closed the dialog. (`"opened"`, a system print
+/// UI that reports nothing back, was the old Windows path's.)
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn print_pdf_native(
     window: tauri::WebviewWindow,
@@ -99,9 +98,9 @@ pub async fn print_pdf_native(
     imp::print(window, bytes, title, setup).await
 }
 
-/// A private (0600, unique) spool file holding the PDF, for the print paths
-/// that hand the print system a file. Deleted when dropped.
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+/// A private (0600, unique) spool file holding the PDF, for the print path
+/// that hands the print system a file (Linux). Deleted when dropped.
+#[cfg(target_os = "linux")]
 async fn write_spool(bytes: Vec<u8>) -> Result<tempfile::NamedTempFile, String> {
     use std::io::Write;
     app_core::rt::try_blocking("print", move || {
@@ -117,7 +116,7 @@ async fn write_spool(bytes: Vec<u8>) -> Result<tempfile::NamedTempFile, String> 
     .await
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod imp {
     pub async fn print(
         _window: tauri::WebviewWindow,
@@ -178,76 +177,6 @@ mod imp {
         op.setShowsPrintPanel(true);
         op.setShowsProgressPanel(true);
         Ok(if op.runOperation() { "sent" } else { "cancelled" }.into())
-    }
-}
-
-#[cfg(target_os = "windows")]
-mod imp {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Mutex;
-
-    use tauri::webview::{NewWindowResponse, PageLoadEvent};
-    use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2_16, COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER,
-    };
-    use windows::core::Interface;
-
-    pub async fn print(
-        window: tauri::WebviewWindow,
-        bytes: Vec<u8>,
-        title: String,
-        _setup: Option<super::PrintSetup>,
-    ) -> Result<String, String> {
-        let spool = super::write_spool(bytes).await?;
-        let url = tauri::Url::from_file_path(spool.path())
-            .map_err(|_| "print spool: no file URL for it".to_string())?;
-        // Not in any capability's `webviews`, and a `file:` origin is remote to
-        // Tauri, so this window can reach no command and no plugin.
-        let label = format!("print-{}", crate::commands::projects::uuid_v4());
-        let allowed = url.clone();
-        let asked = AtomicBool::new(false);
-        let win = WebviewWindowBuilder::new(window.app_handle(), &label, WebviewUrl::External(url))
-            .title(format!("{title} — Print"))
-            .inner_size(900.0, 1000.0)
-            .incognito(true)
-            .browser_extensions_enabled(false)
-            // The document is attacker-controlled (anything in a project
-            // folder is): its links go nowhere, in this window or a new one.
-            .on_navigation(move |target| *target == allowed)
-            .on_new_window(|_, _| NewWindowResponse::Deny)
-            .on_page_load(move |win, payload| {
-                if !matches!(payload.event(), PageLoadEvent::Finished)
-                    || asked.swap(true, Ordering::SeqCst)
-                {
-                    return;
-                }
-                // SAFETY: COM calls on the live controller Tauri hands us, on
-                // the webview's own thread. A runtime older than
-                // `ICoreWebView2_16` just leaves the viewer up, whose toolbar
-                // prints the same way.
-                let _ = win.with_webview(|webview| unsafe {
-                    if let Ok(core) = webview.controller().CoreWebView2() {
-                        if let Ok(core16) = core.cast::<ICoreWebView2_16>() {
-                            let _ = core16.ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER);
-                        }
-                    }
-                });
-            })
-            .build()
-            .map_err(|e| format!("print window: {e}"))?;
-        crate::hook_webview_crash_reporter(&win);
-        crate::commands::browser::deny_all_permissions(&win);
-        // The spool lives exactly as long as the window showing it.
-        let spool = Mutex::new(Some(spool));
-        win.on_window_event(move |event| {
-            if matches!(event, tauri::WindowEvent::Destroyed) {
-                if let Ok(mut held) = spool.lock() {
-                    held.take();
-                }
-            }
-        });
-        Ok("opened".into())
     }
 }
 

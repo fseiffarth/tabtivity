@@ -835,7 +835,7 @@ export function printDocument(
     nup.wrap.append(...untestedTag("print.layoutNup"));
     booklet.wrap.append(...untestedTag("print.booklet"));
     duplex.wrap.append(...untestedTag("print.duplex"));
-    if (!nativePresets().grayscale) grayscale.wrap.append(...untestedTag("print.grayscaleBaked"));
+    if (native !== undefined && !nativePresets().grayscale) grayscale.wrap.append(...untestedTag("print.grayscaleBaked"));
 
     optionsRow.append(
       copies.wrap,
