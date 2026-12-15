@@ -203,7 +203,7 @@ describe("a stuck tunnel", () => {
     expect(steps[0]).toContain("Tailscale");
     expect(steps[1]).toContain("Force stop");
     expect(steps[2]).toContain("airplane mode");
-    expect(steps[steps.length - 1]).toContain("asleep");
+    expect(steps[steps.length - 1]).toContain("desktop");
   });
 
   it("links to the Tailscale app on Android only", () => {
