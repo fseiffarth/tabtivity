@@ -113,8 +113,13 @@ describe("desktop conversation toolbar", () => {
     expect(screen.getByRole("tab", { name: "Chat" }).getAttribute("aria-selected")).toBe("true");
     expect(host.querySelector(".terminal-changes")).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "Chat" }));
-    expect(screen.getByRole("tab", { name: "Terminal" }).getAttribute("aria-selected")).toBe("true");
+    const pill = screen.getByRole("tab", { name: "Terminal" });
+    expect(pill.getAttribute("aria-selected")).toBe("true");
     expect(screen.queryByRole("tab", { name: "Chat" })).toBeNull();
+    // Both words show, so the other view can be found; the current one leads.
+    expect(pill.textContent).toContain("Chat");
+    expect(pill.querySelector(".reader-view-flip-word.current")?.textContent).toBe("Terminal");
+    expect(pill.closest(".reader-view-tabs")?.getAttribute("data-view")).toBe("terminal");
     await act(async () => fireEvent.click(screen.getByRole("tab", { name: "Terminal" })));
     expect(screen.getByRole("textbox")).toBe(box);
     expect(box.value).toBe("keep this draft");

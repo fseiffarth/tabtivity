@@ -4911,9 +4911,15 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
 .reader-side-chat-switch > button:hover { color: var(--text-primary); }
 .reader-side-chat-switch > button[aria-pressed="true"] { background: var(--bg-input); color: var(--accent); box-shadow: var(--shadow-1); }
 .reader-side-chat-switch svg { width: 16px; height: calc(1em * 1.25); fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
-/* Chat ⇄ Terminal in one pill: the mark says a click flips it. */
+/* Chat ⇄ Terminal in one pill: both words always shown (the pill keeps its
+   width), the current one in the pill's ink, the other muted until hovered;
+   the mark between says a click flips it. */
 .reader-view-tabs > .reader-view-flip { display: inline-flex; align-items: center; gap: 5px; }
 .reader-view-flip-mark { font-size: 0.85em; line-height: 1; color: var(--text-muted); }
+.reader-view-flip-word { color: var(--text-muted); font-weight: 400; }
+.reader-view-flip-word.current { color: inherit; font-weight: 500; }
+.reader-view-flip[aria-selected="true"]:hover .reader-view-flip-word:not(.current),
+.reader-view-flip[aria-selected="true"]:focus-visible .reader-view-flip-word:not(.current) { color: var(--accent); }
 .reader-topbar .prompt-strip-reader { border-color: transparent; border-radius: var(--radius); }
 .reader-topbar .prompt-strip-panel { top: calc(100% + 6px); bottom: auto; height: min(560px, 65vh); max-height: 65vh; }
 .reader-topbar .prompt-strip-panel:not(:has(.prompt-strip-list)):not(.reader-chats-panel) { height: auto; }

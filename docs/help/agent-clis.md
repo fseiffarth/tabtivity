@@ -378,7 +378,8 @@ read as an option. The vendor's cloud needs a plan that includes it.
 
 Claude, Codex, OpenCode, Antigravity, Copilot, Meta Muse Code and Cursor tabs can be
 used as a chat instead of the terminal — the same chat view the phone's Focus uses. The prompt row above
-the terminal ends in a view strip: one **Chat ⇄ Terminal** switch, then **Data** and **Diffs**. Click **Chat**:
+the terminal ends in a view strip: one **Chat ⇄ Terminal** switch (the view you are on is the brighter word;
+click the switch to flip to the other), then **Data** and **Diffs**. Click **Chat**:
 your prompts show on the right, the agent's answers on the left as
 formatted text, and slash commands as thin rules (a picture from the inbox
 named in a command, such as `/design`, shows under its rule). Type into the box at the
