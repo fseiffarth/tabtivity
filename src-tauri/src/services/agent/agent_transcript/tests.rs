@@ -1595,6 +1595,30 @@ fn a_claude_background_shell_runs_while_its_output_is_held_open_and_no_notificat
 }
 
 #[test]
+fn a_claude_background_shells_output_is_found_on_posix_and_windows_paths() {
+    let record = |text: &str, meta: &str| {
+        let text = serde_json::to_string(text).unwrap();
+        serde_json::from_str::<Value>(&format!(
+            "{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_bg\",\"content\":{text}}}]}},\"toolUseResult\":{{\"backgroundTaskId\":\"b1\"{meta}}}}}"
+        ))
+        .unwrap()
+    };
+    let found = |text: &str, meta: &str| claude_backgrounded(&record(text, meta));
+    let posix = "Command running in background with ID: b1. Output is being written to: /tmp/claude/s/tasks/b1.output. You will be notified when it completes.";
+    assert_eq!(found(posix, ""), Some(("toolu_bg".into(), "/tmp/claude/s/tasks/b1.output".into())));
+    // Windows (measured on Claude Code under Windows 11): a drive path with
+    // backslashes, here under a user name that holds a space.
+    let windows = "Command did not complete within its 120s timeout and was moved to the background (ID: b1). Output is being written to: C:\\Users\\Jo Doe\\AppData\\Local\\Temp\\claude\\p\\s\\tasks\\b1.output. You will be notified when it completes.";
+    assert_eq!(found(windows, "").unwrap().1, "C:\\Users\\Jo Doe\\AppData\\Local\\Temp\\claude\\p\\s\\tasks\\b1.output");
+    // The record's own field outranks the text.
+    let field = ",\"backgroundOutputPath\":\"D:\\\\t\\\\tasks\\\\b1.output\"";
+    assert_eq!(found("no path here", field).unwrap().1, "D:\\t\\tasks\\b1.output");
+    // Another task's file is not this one's, in the text or the field.
+    assert_eq!(found("written to: C:\\t\\tasks\\xb1.output.", ""), None);
+    assert_eq!(found("written to: /t/xb1.output.", ",\"backgroundOutputPath\":\"/t/xb1.output\""), None);
+}
+
+#[test]
 fn codex_recovers_only_an_interrupted_turns_missing_prompt_from_its_own_history() {
     let dir = tempfile::tempdir().unwrap();
     let codex = dir.path().join(".codex");
