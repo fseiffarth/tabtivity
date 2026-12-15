@@ -245,8 +245,8 @@ export function TabHoverCard({
   // The name the tab's first prompt gave it: on the desktop it shows here
   // only, the tab itself keeps its CLI's name (`lib/agents/autoTabName`).
   const taskName = tabTaskName(tab);
-  // When the agent tab was last used, in words: what its age bar
-  // (`TabAgeBar`) draws as a length. Read at hover, which is when it is read.
+  // When the agent tab was last used, in words. Read at hover, which is when
+  // it is read.
   const lang = useI18nStore((s) => s.lang);
   const lastUsed = tabKindHasAge(tab.kind) && tab.lastUsedAt !== undefined
     ? relativeToNow(new Date(Math.min(tab.lastUsedAt, Date.now())), new Date(), lang)

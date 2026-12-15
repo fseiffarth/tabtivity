@@ -114,7 +114,6 @@ import { dividerFraction, stepOrderedTab } from "../../stores/tabs/layoutTree";
 import { attentionStateClass, busyStateClass, useActivityStore } from "../../stores/activity";
 import { resolveLocalMirror, resolveProjectDirectory } from "../../types";
 import { detachedNewTabCwd, detachedNewTabTarget, type DetachedRemoteInfo } from "../../stores/detached";
-import { TabAgeBar } from "../tabs/TabAgeBar";
 import { useUiStyle } from "../../hooks/useUiStyle";
 import { TabLamp } from "../lantern/TabLamp";
 import { isLampTab } from "../lantern/tabLantern";
@@ -1604,7 +1603,6 @@ export function DetachedCenterPanel({
                   }
                 >
                   {lantern && isLampTab(tab.kind) ? <TabLamp scope={scope} tab={tab} /> : <TabStatusMark stateClass={stateClass} />}
-                  <TabAgeBar tab={tab} />
                   <span className="tab-label">{tab.label}</span>
                   <TabMemberChip info={tabMemberInfo(tab, memberTable)} label={tab.label} />
                   <TabMarkBadge tab={tab} inPopout />
