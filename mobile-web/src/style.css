@@ -1936,6 +1936,10 @@ span.files-close { background:transparent; }
 /* The status/code pair, for reading back into a bug report. */
 .splash-detail { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.7rem; color:#6a6e7f; letter-spacing:.04em; }
 .connect-trace { max-width:100%; margin:0; white-space:pre-wrap; text-align:left; letter-spacing:0; }
+/* The trace, folded: a quiet toggle under the steps, opened for a bug report. */
+.connect-trace-fold { max-width:100%; color:#767a8b; font-size:.76rem; }
+.connect-trace-fold > summary { padding:6px 0; cursor:pointer; }
+.connect-trace-fold[open] > summary { margin-bottom:6px; }
 /* The running bundle's version and entry hash, to check the phone is on the
    desktop's current bundle. */
 .splash-version { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.72rem; color:#767a8b; letter-spacing:.04em; }

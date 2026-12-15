@@ -777,6 +777,10 @@ and turn on **Always-on VPN** for it (search Settings for "VPN", then tap the
 gear next to Tailscale; Samsung lists it under Connections → More connection
 settings → VPN).
 
+Under the steps, **Technical details** unfolds the connection log (each
+attempt's warm-up and sign-in requests with their timings). It is there for a
+bug report; you don't need it to get connected.
+
 The splash also shows the phone app's version and bundle id (`v0.1.x ·
 <8 characters>`), the same line as the home screen's header. The id changes
 whenever the phone app's code does, and only then. After the desktop updates,
