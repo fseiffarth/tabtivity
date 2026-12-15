@@ -72,7 +72,7 @@ fn the_runtime_allowlist_accepts_exactly_the_new_forms() {
     assert!(!runtime_launch_line_ok(ID, "opencode", MODEL, "/usr/bin/opencode", &line), "the plain command only");
     assert!(!runtime_launch_line_ok(ID, "vibe", MODEL, "vibe", &[]), "vibe keeps no launch line");
     // Not offered at all.
-    for driver in ["pi", "droid", "openclaw", "cline"] {
+    for driver in ["pi", "droid", "openclaw", "cline", "copilot"] {
         for cmd in [driver, "ollama"] {
             assert!(!runtime_launch_line_ok(ID, driver, MODEL, cmd, &v(&["--model", MODEL])), "{driver} via {cmd}");
             assert!(!runtime_launch_line_ok(ID, driver, MODEL, cmd, &v(&["launch", driver, "--model", MODEL])), "{driver} via {cmd}");
@@ -191,7 +191,7 @@ fn the_runtime_wiring_table() {
     assert_eq!((claude.cmd.as_str(), claude.args), ("claude", v(&["--model", MODEL])));
     let codex = drivers::runtime_launch_spec(driver("codex"), ID, MODEL).unwrap();
     assert_eq!((codex.cmd.as_str(), codex.args), ("codex", v(&["-c", "model_provider=\"rt-abcd1234\"", "--model", MODEL])));
-    for id in ["pi", "cline", "droid", "openclaw"] {
+    for id in ["pi", "cline", "droid", "openclaw", "copilot"] {
         assert_eq!(wiring_needs(wiring(id)), Err(drivers::WHY_NOT_OFFERED_ON_RUNTIME), "{id}");
     }
     let spec = drivers::runtime_launch_spec(LOCAL_DRIVERS.iter().find(|d| d.id == "opencode").unwrap(), ID, MODEL).unwrap();

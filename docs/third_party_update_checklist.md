@@ -2874,6 +2874,27 @@ frame, `screens.sh long`). Also unchecked: `reasoningSummary` setting, GPT-6.3
 Astra in the picker, `/model` keeping the saved default's effort, `/user
 switch` logout, sandbox `GH_CONFIG_DIR` isolation. The verified row stays 1.0.125.
 
+**`/model` picker** (2026-12-15, 1.0.125 signed in, isolated `COPILOT_HOME`
+holding a copy of a tab's `config.json`, captured through a ConPTY driver
+since this host has no tmux; nothing was picked but one session-only Copilot
+Fusion): the Chat chip and the phone sheet had never listed it. It is no
+numbered dialog: a scrolling table under group headings (`Local and
+self-hosted`, `Recommended models`, `Other models`, `Unavailable models`) with
+`Tier` and `Context  Reasoning  Status` column titles, a `❯  Search models…`
+field and wrapped `↑/↓ to navigate · … · esc to cancel` hints under it, no row
+numbers and no count of hidden rows. It opens on its first row (Copilot
+Fusion), not on the session's model (`✓`); ↓ wraps after the last row (43 on
+this account); the window scrolls only once the highlight passes its edge; the
+top row's group heading stays drawn above the window; the highlighted row adds
+a second context window and `←/→` round its effort. A row of only the
+scrollbar separates groups and reads as a rule (`afterRule`). Under BYOK (the
+probes' stub) `/model` is `Unknown command`, so `screens.sh` cannot draw it.
+Reader: `mobile-web/src/terminal/copilotPicker.ts`, put together by
+`OpenCodePickerWalk` with `COPILOT_WALK`; a tap walks the highlight and presses
+Enter when the frame shows it there (none on an Unavailable row). Frames:
+`src/__tests__/fixtures/copilot125Picker.json` (local model names replaced),
+held by `CopilotModelPicker.test.ts` and `CopilotSessionPicker.test.tsx`.
+
 The `tabtivity-send` hint (`services/agent_hint.rs`, 2026-10-01) leans on each
 CLI's session-start context channel; re-check it on update. Gemini, Qwen,
 Auggie, CodeBuddy: `settings.json` `hooks.SessionStart[].hooks[]`, stdout JSON

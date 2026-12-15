@@ -23,6 +23,7 @@ import { storageKey } from "../../lib/brand";
 import { formatTokens } from "../../lib/tokenStats";
 import { coldPromptCache, formatCacheWriteUsd, formatIdleTime, useAgentResumeCostStore } from "../../stores/agents/agentResumeCost";
 import { isOpenCodeTab } from "../../../mobile-web/src/terminal/openCodeMini";
+import { isCopilotTab } from "../../../mobile-web/src/terminal/copilotStatus";
 import { groupOpenCodeModels, isOpenCodeModelList, openCodeModelGroupTitle } from "../../../mobile-web/src/terminal/openCodeModelGroups";
 import { filterModelOptions } from "../../../mobile-web/src/terminal/modelRows";
 import type { TabEntry } from "../../stores/tabs";
@@ -496,6 +497,7 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
           <div className="terminal-reader-picker-head">
             <strong>{shownStep?.title ?? t(permissionPicking ? "terminal.reader.modeTitle" : "terminal.reader.modelTitle")}</strong>
             {isOpenCodeTab(agentLabel) && <UntestedTag id="agents.opencode.modelList" />}
+            {!isOpenCodeTab(agentLabel) && isCopilotTab(agentLabel) && <UntestedTag id="agents.copilot.modelList" />}
             {searchable && <UntestedTag id="agents.modelSearch" />}
             <button type="button" className="terminal-reader-picker-close" onClick={close} aria-label={t(permissionPicking ? "terminal.reader.modeClose" : "terminal.reader.modelClose")} title={t(permissionPicking ? "terminal.reader.modeClose" : "terminal.reader.modelClose")}><CloseIcon /></button>
           </div>

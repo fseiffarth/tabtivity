@@ -24,6 +24,8 @@ import {
 } from "../../../mobile-web/src/terminal/selectPrompt";
 import { isAntigravityTab, readAntigravityEffort, readAntigravityFirstRun, readAntigravityPicker, type AntigravityEffort } from "../../../mobile-web/src/terminal/antigravity";
 import { isOpenCodeTab, openCodePickKeys, readOpenCodeNotice, readOpenCodePicker, readOpenCodePickerPage, type OpenCodePickerPage } from "../../../mobile-web/src/terminal/openCodeMini";
+import { readCopilotPicker, readCopilotPickerPage, type CopilotPickerPage } from "../../../mobile-web/src/terminal/copilotPicker";
+import { isCopilotTab } from "../../../mobile-web/src/terminal/copilotStatus";
 import { readPromptSuggestion } from "../../../mobile-web/src/terminal/promptSuggestion";
 import { queuedHintShown } from "../../../mobile-web/src/terminal/queuePull";
 import { bufferRows } from "../../../mobile-web/src/terminal/subagentInput";
@@ -263,7 +265,8 @@ function sameStatus(a: SessionStatus | null, b: SessionStatus | null): boolean {
 export function readModelPicker(buffer: ReadableBufferLike, agentLabel: string): SelectPrompt | null {
   const { lines } = readableScreen(buffer, READER_ROWS);
   if (isAntigravityTab(agentLabel)) return readAntigravityPicker(lines);
-  return isOpenCodeTab(agentLabel) ? readOpenCodePicker(lines) : readSelectPrompt(lines, agentLabel);
+  if (isOpenCodeTab(agentLabel)) return readOpenCodePicker(lines);
+  return isCopilotTab(agentLabel) ? readCopilotPicker(lines) : readSelectPrompt(lines, agentLabel);
 }
 
 /** The effort slider Antigravity's `Switch Model` dialog draws under the row
@@ -277,6 +280,12 @@ export function readAntigravitySlider(buffer: ReadableBufferLike): AntigravityEf
  * what `OpenCodePickerWalk` puts the whole list together from. */
 export function readOpenCodeModelPage(buffer: ReadableBufferLike): OpenCodePickerPage | null {
   return readOpenCodePickerPage(readableScreen(buffer, READER_ROWS).lines);
+}
+
+/** The frame of Copilot's picker on screen: a slice of its list, which the
+ * walk (`OpenCodePickerWalk` with `COPILOT_WALK`) puts together. */
+export function readCopilotModelPage(buffer: ReadableBufferLike): CopilotPickerPage | null {
+  return readCopilotPickerPage(readableScreen(buffer, READER_ROWS).lines);
 }
 
 /** The keys that answer the picker with `option`: OpenCode's is answered by

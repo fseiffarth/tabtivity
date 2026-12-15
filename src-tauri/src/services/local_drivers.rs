@@ -365,6 +365,23 @@ pub(crate) const LOCAL_DRIVERS: &[LocalDriver] = &[
         heavy_harness: true,
         runtime: RuntimeWiring::NotOffered,
     },
+    LocalDriver {
+        id: "copilot",
+        label: "Copilot",
+        bin: "copilot",
+        // `ollama launch copilot` (Ollama 0.40) wires GitHub's Copilot CLI to
+        // the local server. Copilot 1.0.126 discovers Ollama models by itself
+        // (`copilot help providers-local`), but whether `--model <name>`
+        // selects a discovered, not-yet-added one is unverified, so there is
+        // no hand-rolled fallback.
+        launch_sub: Some("copilot"),
+        fallback: None,
+        needs_tools: true,
+        non_thinking_args: None,
+        wants_local_catalog: false,
+        heavy_harness: true,
+        runtime: RuntimeWiring::NotOffered,
+    },
 ];
 
 /// True when the installed Ollama exposes the `launch` subcommand (v0.15+).

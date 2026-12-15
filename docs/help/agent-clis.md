@@ -454,7 +454,10 @@ Chat when OpenCode or Claude Code drives it.
 effort and, in a git worktree, its name. Click the model or effort chip to
 change it from a list the CLI prints itself (OpenCode and Codex lists have a
 search field); a pick changes this session, and the list's **Default for new
-tabs** part changes what new sessions of the CLI start on. **Status** and
+tabs** part changes what new sessions of the CLI start on. Copilot's list
+scrolls, so the chip reads all of it first ("Reading the rest of the list…");
+a pick there applies to this session only (Copilot's `/config model` sets the
+default), and a model under **Unavailable models** cannot be picked. **Status** and
 **Context** (Claude and Codex show /status, Claude /context) open the session's
 meters. A remaining-percent chip says how much context is left, and limit chips
 show the 5-hour, weekly and, for Claude, Fable weekly allowance with the time

@@ -189,7 +189,7 @@ page also offers **Install** cards for the three that Tabtivity can install.
   with …**.
 - **Open with …** on a model row lists the coding agents that can run on that
   runtime and model; one that cannot is greyed with its reason (for example
-  Pi, Cline, Droid and OpenClaw run on Ollama only for now, or the model lacks
+  Pi, Cline, Droid, OpenClaw and Copilot run on Ollama only for now, or the model lacks
   tool calls). A pick opens the tab in the current project, the root console or
   the box, loading the model first when needed. In a **Local models only**
   project only Ollama models are offered for now.
@@ -252,7 +252,7 @@ through their own SSH login.
 2. Click `+` on a tab bar. The **Local Model · <model>** group lists the
    agents that can drive your Tabs/default model: **OpenCode** and **Pi**
    first, then **Mistral**, then any installed Claude Code, Codex, Droid,
-   OpenClaw or Cline (through `ollama launch`) — every one only when the model
+   OpenClaw, Cline or Copilot (through `ollama launch`) — every one only when the model
    supports tool calling. A ⚠ marks the agents built around hosted frontier
    models, which a local model may answer badly.
    The group's **Model:** row picks which local model the tabs use (a model
@@ -354,7 +354,7 @@ OpenCode cannot be kept on the local model while the project keeps its network
 a cloud provider): its local row is not offered there and an OpenCode tab is
 refused with a message naming the local agents that can run. It starts again when
 **Cut network** is on (below). With the network on, the other local agents run
-(Pi, Claude Code on Linux, Codex, Droid, OpenClaw, Cline, Mistral).
+(Pi, Claude Code on Linux, Codex, Droid, OpenClaw, Cline, Copilot, Mistral).
 
 It does not stop what a local agent does with its own network (a fetch tool, a
 `curl`, a `git push`, switching to an Ollama cloud model mid-session), and
@@ -371,7 +371,7 @@ an Ollama cloud model fails. The model lists the agent sees show local models
 only. The cockpit, help and markup tools and sending a file to your phone keep
 working; the web tool, git push and release, the schedule and the mail tools do
 not. Only **OpenCode, Claude Code and Codex** have been run with the network
-cut: Pi, Droid, Cline, OpenClaw and Mistral are refused in such a project,
+cut: Pi, Droid, Cline, OpenClaw, Copilot and Mistral are refused in such a project,
 naming themselves. The sandbox is built when a tab starts, so changing the
 switch asks whether to restart the project's running local tabs and never does
 it by itself. On macOS and Windows the switch cannot be turned on.

@@ -1750,6 +1750,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const openCode = tab.kind === "agent" && isOpenCodeTab(agentLabel);
   const antigravity = tab.kind === "agent" && isAntigravityTab(agentLabel);
   const cursorAgent = tab.kind === "agent" && isCursorTab(agentLabel);
+  const copilot = tab.kind === "agent" && !openCode && isCopilotTab(agentLabel);
   /** A choice a sign-in tab's CLI asks before it prints its link —
    * Antigravity opens on "Select login method" — which the sign-in sheet,
    * drawn over the session, answers while it waits. */
@@ -1817,18 +1818,18 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     </button>;
   };
   const {
-    openCodeWalk, picker, pickerStep, listedStep, listSettled, modelPreview, pickerAt, effortSlider,
+    openCodeWalk, copilotWalk, picker, pickerStep, listedStep, listSettled, modelPreview, pickerAt, effortSlider,
   } = useModelPicker({
     write, viewportRows, liveScreen, modelSheet, setModelSheet, answered, setAnswered, knownStep,
     setKnownStep, rememberedStep, setReveal, reveal, revealStuck, effortFor, effortStep, sawPicker,
-    clearPending, deliver, agentLabel, openCode, antigravity, cursorAgent,
+    clearPending, deliver, agentLabel, openCode, antigravity, cursorAgent, copilot,
   });
   useSignInPageWalk({ signInPage, deliver });
   const { selectModel, chooseModel, chooseEffort } = useModelPickerAnswers({
     tab, pickModel, bare, connected, liveScreen, modelSheet, setModelSheet, setAnswered, answered,
     setKnownStep, setRememberedStep, rememberedStep, setHeldPick, heldPick, sheetAnswered, keptStep,
     setReveal, reveal, revealStuck, effortFor, setEffortFor, setEffortStep, effortStep, sawPicker,
-    clearPending, deliver, sendAgentText, openCode, antigravity, openCodeWalk, pickerStep,
+    clearPending, deliver, sendAgentText, openCode, antigravity, copilot, openCodeWalk, copilotWalk, pickerStep,
     listedStep, listSettled, modelPreview, pickerAt, effortSlider, viewportRows,
   });
   /** The hidden-link notice's button: the key the CLI hands its link over
@@ -3633,7 +3634,12 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
               ...(picker?.hidden ? [t("terminal.reader.modelListing")] : []),
               ...(isUntested("agents.opencode.modelList") ? [t("mobile.focus.untested")] : []),
             ].join(" · ") }
-            : undefined}
+            : copilot && (picker?.hidden || isUntested("agents.copilot.modelList"))
+              ? { text: [
+                ...(picker?.hidden ? [t("terminal.reader.modelListing")] : []),
+                ...(isUntested("agents.copilot.modelList") ? [t("mobile.focus.untested")] : []),
+              ].join(" · ") }
+              : undefined}
         options={pickerOptions}
         waiting={t(!connected
           ? "mobile.model.waitingConnection"
