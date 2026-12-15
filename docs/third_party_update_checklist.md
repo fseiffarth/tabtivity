@@ -945,6 +945,22 @@ Claude's `/fast` — different thing.
   Not exercised: the subscription `/usage`, a live tab, the phone, a real
   sign-in. [Claude Code changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md)
 
+- **2.1.347 (2026-12-15, Windows), outside Tabtivity, beside 2.1.346** (npm
+  `@anthropic-ai/claude-code-win32-x64`; changelog read) — nothing to fix.
+  Run on both, stub model, no login: `--help` of every subcommand (no
+  change); `turn_hooks.py`'s ten headless cases (same events and keys in every
+  case; `SubagentStart` and `PostToolUse` race in `subagent` on both, nothing
+  reads `SubagentStart`); `pscheck.py` over those 56 payloads (only
+  `PermissionDenied`'s two-word `reason` missed, on both, as in 2.1.346);
+  `otel.py` (same span names and attributes; one addition, `gen_ai.response.id`
+  on `claude_code.llm_request`, metadata only; 2.1.347's OTLP retry when the
+  collector is down, the `dead` case, ends the same). Compared as strings in the
+  two binaries: every dialog and picker text the app reads is present in both
+  (the `ctrl+x y` / `ctrl+x o` allow prompt after auto mode blocks an action is
+  new, a post-Stop prompt the app does not read). Not exercised: every `tui_`
+  case, the frame replay, `hooks.sh` and `meta.py` (login), the subscription
+  `/usage`, a sign-in, a live tab, the phone.
+
 - **2.1.346 (2026-12-12, Windows), outside Tabtivity, beside 2.1.345** (npm
   `@anthropic-ai/claude-code-win32-x64`, `latest`; changelog read) — nothing
   to fix. Run on both, stub model, no login: `--help` of every subcommand (no
@@ -2846,6 +2862,18 @@ repository plugins and project agents no longer reach stored MCP secrets;
 authenticated remote clients may create sessions on a CLI host by default.
 Real sign-in, model pickers and a model's own output were not exercised.
 
+**1.0.126 not verified** (2026-12-15, Windows host without tmux or WSL, so none
+of the `round.sh` probes could run; `npm pack @github/copilot-win32-x64@1.0.126`
+beside 1.0.125 under `tmp/verify-cli/copilot/bin-<v>/`, both print their
+version): `--help` and `login --help` are identical apart from the version. The
+changelog item that can touch the reader: a permission prompt that must be
+scrolled to the end before approving draws its Yes like an unavailable answer
+until the end is reached, and the mouse wheel over it scrolls (check
+`selectPrompt.ts` and the Chat/phone approval card against a long `create`
+frame, `screens.sh long`). Also unchecked: `reasoningSummary` setting, GPT-6.3
+Astra in the picker, `/model` keeping the saved default's effort, `/user
+switch` logout, sandbox `GH_CONFIG_DIR` isolation. The verified row stays 1.0.125.
+
 The `tabtivity-send` hint (`services/agent_hint.rs`, 2026-10-01) leans on each
 CLI's session-start context channel; re-check it on update. Gemini, Qwen,
 Auggie, CodeBuddy: `settings.json` `hooks.SessionStart[].hooks[]`, stdout JSON
@@ -3523,6 +3551,16 @@ Enter submits. Check those shapes and keys together after updates; run
 Live QA: Chat choices and notes, custom answer, toggle several, switch headers,
 Confirm, return to change an answer, then Submit, on phone and desktop.
 
+**Antigravity's first-run color scheme step** (`Choose your color scheme:`,
+unnumbered rows under a `>` highlight, `[Next]`, `↑/↓ Navigate · enter
+Confirm`) is a Chat question card on desktop and phone since 2026-12-15
+(`antigravity.ts::readAntigravityFirstRun`, found by that key hint). At a wide
+pane the step draws a preview box beside the list, cut off each row at its
+`│`. The wide layout was built from a screenshot, not a capture. On update,
+capture the step at 160 and 42 columns and check its box glyphs and whether
+Enter on a row confirms and moves on (the card's answer keys assume so):
+`npx vitest run src/__tests__/mobile/MobileAntigravity.test.ts`.
+
 **Antigravity's model and effort** are read by the phone since 2026-09-20
 (`mobile-web/src/terminal/antigravity.ts`, verified against 1.2.7 by a pty
 capture; 1.2.14 by a tmux capture at 80×24 on 2026-09-30, run through
@@ -3551,16 +3589,6 @@ link cut by that note and pages with Shift+↓/↑ (`ESC[1;2B`/`ESC[1;2A`, one
 line each, the logo scrolling too) until every line was on screen
 (`readSignInPage` in `signIn.ts`, which places the reading view's lines by the
 buffer row in their key: that view has dropped the logo, the rules and blank
-**Antigravity's first-run color scheme step** (`Choose your color scheme:`,
-unnumbered rows under a `>` highlight, `[Next]`, `↑/↓ Navigate · enter
-Confirm`) is a Chat question card on desktop and phone since 2026-12-15
-(`antigravity.ts::readAntigravityFirstRun`, found by that key hint). At a wide
-pane the step draws a preview box beside the list, cut off each row at its
-`│`. The wide layout was built from a screenshot, not a capture. On update,
-capture the step at 160 and 42 columns and check its box glyphs and whether
-Enter on a row confirms and moves on (the card's answer keys assume so):
-`npx vitest run src/__tests__/mobile/MobileAntigravity.test.ts`.
-
 runs, so until 2026-10-30 only raw fixture rows paged, no real frame did); a
 release that renames the note or its keys leaves a narrow phone tab without
 the link again). 1.4.11 on 2026-10-30, the same setup beside a pinned 1.4.5:
@@ -4168,6 +4196,29 @@ screen drawn (no tmux there). Not exercised: `round.sh` and the frame replay,
 `usage --json` (shared-pool Workspace groups now print), a live tab, the phone.
 Holding a version on Windows: `icacls` denying write and delete on the copy and
 its folder kept the hash, and the binary still ran.
+
+**1.5.31 (2026-12-15, Windows, headless only).** The updater manifest's
+`cli_windows_x64.exe` (sha512 checked, unchanged after the run) beside 1.5.30's.
+No reader fix. New `antigravity/headless.py` runs both without tmux: `--help`
+of every subcommand identical, `login --status`/`--no-browser`, `-p` text and
+JSON, `--continue -p`, `models` (same ids) identical; `usage` the same exit 2
+and words on a Gemini API key; the hook events' payload keys and order the same
+(`SessionStart`, `PreInvocation`, `Stop`, a `--continue` without
+`SessionStart`); the stub saw three requests on each. `AGY_CLI_DISABLE_AUTO_UPDATE`,
+`ANTIGRAVITY_AGENT`, `You have exhausted your quota`, both 5-hour strings,
+`Switch Model`, `? for shortcuts` and `Loading quota summary` each still in the
+binary, counts equal. Changelog items near what Tabtivity reads, not exercised
+(no tmux): `/model` and `--model` now take a family's server default effort
+when switching family (Tabtivity passes no `--model`/`--effort`; the footer
+reader reads whatever effort shows); sign-in URLs on the waiting screen no
+longer padded with spaces (the phone's sign-in reader trims anyway); custom
+`statusLine` output keeps no trailing `\r` and clears on empty CRLF output
+(`antigravity_line` prints plain `\n`); `agy models`/`usage` text now stripped of
+control characters; unsandboxed shell commands get no credential-proxy
+`HTTP_PROXY` unless a plugin rule applies; `/usage` panel no longer stuck on
+`Loading quota summary...`; the rest `agy acp`, `--remote-agent`, Remote
+Control and `/swarm`. Not exercised: `round.sh`, frame replay, `statusline.py`,
+the footer, `/model` and sign-in screens, an approval, a live tab, the phone.
 
 `--version` alone updated nothing, which the daily probe relies on: a writable
 1.4.5 stayed 1.4.5 for 90 s after one, in an empty home and a configured one
