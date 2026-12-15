@@ -199,12 +199,9 @@ jobs:
           persist-credentials: false
 
       - name: Install Linux dependencies
+        # A stalled mirror fails an attempt and retries (the script says how).
         run: |
-          # The runner image's Microsoft apt repo can answer 403 and fail the
-          # update; nothing below comes from it.
-          grep -rl packages.microsoft.com /etc/apt/sources.list.d/ | xargs -r sudo rm -f
-          sudo apt-get update
-          sudo apt-get install -y \
+          bash scripts/ci-apt-install.sh \
             build-essential \
             libasound2-dev \
             libayatana-appindicator3-dev \
@@ -368,12 +365,9 @@ jobs:
           persist-credentials: false
 
       - name: Install Linux dependencies
+        # A stalled mirror fails an attempt and retries (the script says how).
         run: |
-          # The runner image's Microsoft apt repo can answer 403 and fail the
-          # update; nothing below comes from it.
-          grep -rl packages.microsoft.com /etc/apt/sources.list.d/ | xargs -r sudo rm -f
-          sudo apt-get update
-          sudo apt-get install -y \
+          bash scripts/ci-apt-install.sh \
             build-essential \
             libasound2-dev \
             libayatana-appindicator3-dev \
@@ -881,12 +875,9 @@ jobs:
           persist-credentials: false
 
       - name: Install Linux dependencies
+        # A stalled mirror fails an attempt and retries (the script says how).
         run: |
-          # The runner image's Microsoft apt repo can answer 403 and fail the
-          # update; nothing below comes from it.
-          grep -rl packages.microsoft.com /etc/apt/sources.list.d/ | xargs -r sudo rm -f
-          sudo apt-get update
-          sudo apt-get install -y \
+          bash scripts/ci-apt-install.sh \
             build-essential \
             libasound2-dev \
             libayatana-appindicator3-dev \

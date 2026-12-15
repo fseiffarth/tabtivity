@@ -491,9 +491,18 @@ describe("local autocomplete (#45)", () => {
     autocompleteOn = true;
     const source = "from helper import answer\nanswer = ";
     const original = mockInvoke.getMockImplementation()!;
-    let release!: (text: string) => void;
+    // Every read of the reference is held, and the release answers them all.
+    // The request is not its only reader: Python name links (`pythonLinks.ts`)
+    // read the import too, and on a slow runner that read came last, so
+    // keeping only the last resolver left the request's own read hanging.
+    // A read that starts after the release is answered at once.
+    const held: ((text: string) => void)[] = [];
+    let released: string | undefined;
+    const release = (text: string) => { released = text; for (const resolve of held.splice(0)) resolve(text); };
     mockInvoke.mockImplementation((cmd: string, args: { path?: string }) => cmd === "read_file_text"
-      ? args.path === "/p/helper.py" ? new Promise<string>((r) => { release = r; }) : Promise.resolve(source)
+      ? args.path === "/p/helper.py"
+        ? released !== undefined ? Promise.resolve(released) : new Promise<string>((r) => { held.push(r); })
+        : Promise.resolve(source)
       : original(cmd, args));
     await renderTextView();
     const el = await screen.findByRole("textbox") as HTMLTextAreaElement;
@@ -503,8 +512,17 @@ describe("local autocomplete (#45)", () => {
     expect(mockInvoke).toHaveBeenCalledWith("prepare_text_completion");
     expect(mockInvoke).toHaveBeenCalledWith("list_ollama_models_detailed");
     expect(mockInvoke.mock.calls.some(([cmd]) => cmd === "complete_text")).toBe(false);
+    expect(held.length).toBeGreaterThan(0);
     await act(async () => { release("answer = 42"); });
-    await waitFor(() => expect(screen.getByText("return 42")).toBeTruthy());
+    // A miss names what the editor did instead (a cancel, an error pill), so
+    // a slow runner's failure says which step it lost.
+    const why = (error: Error) => new Error(`${error.message}\ninvokes: ${
+      mockInvoke.mock.calls.map(([cmd]) => cmd).join(", ")}\nstatus: ${
+      document.querySelector(".file-viewer-ac-status")?.textContent ?? "(none)"}`);
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("complete_text", expect.objectContaining({
+      context: expect.arrayContaining([{ name: "helper.py", content: "answer = 42" }]),
+    })), { onTimeout: why });
+    await waitFor(() => expect(screen.getByText("return 42")).toBeTruthy(), { onTimeout: why });
   });
 
   it("sends a model no references once its stats said it drops them", async () => {
