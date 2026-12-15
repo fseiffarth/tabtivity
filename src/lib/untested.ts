@@ -220,6 +220,7 @@ export const UNTESTED = {
   "syncHandoff.newAgent": { area: "embed", what: "Sync resolver / side panel · Choose which local agent opens in a new tab with the handoff prompt" },
   "syncHandoff.panel": { area: "files", what: "ProjectFilesView · orange list · Hand N to an agent: the files both sides changed, exported in one folder" },
   "deckView.presentationTitle": { area: "embed", what: "DeckView · Presentation" },
+  "fileViewer.pathLinks": { area: "embed", what: "File paths a Markdown or text file names (`Scripts/Setup.ps1`, `../src/a.ts:12`, a folder) that exist in the file's folder or project: links in the Markdown preview (click opens the file's tab beside it at that line, a folder in a Files tab; hover shows the full path), Ctrl/Cmd+click in the text editor and Markdown Edit mode; none for SFTP-read files or files without an in-app viewer" },
   "fileViewer.autocompleteLabel": { area: "embed", what: "FileViewerPane · Autocomplete" },
   "fileViewer.autocompleteProvider": { area: "embed", what: "FileViewerPane · Autocomplete always shown: Local/Copilot picker, Auto/On request trigger, why-silent note" },
   "fileViewer.autocompleteRoleNotLoaded": { area: "embed", what: "FileViewerPane · autocomplete status pill: \"<role model> not loaded — Load\" on an automatic request, Load loads it and asks again" },

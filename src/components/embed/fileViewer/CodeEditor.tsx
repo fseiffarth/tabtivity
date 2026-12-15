@@ -115,15 +115,18 @@ const AC_KEY_LABELS = {
 export function LinkOpenHint({
   at,
   label,
+  children,
 }: {
   at: { left: number; top: number } | null;
   label?: string;
+  children?: React.ReactNode;
 }) {
   const t = useT();
   if (!at) return null;
   return (
     <div className="link-open-hint" role="tooltip" style={{ left: at.left, top: at.top }}>
       {label ?? t("fileViewer.linkOpenHint", { modifier: modifierLabel() })}
+      {children}
     </div>
   );
 }

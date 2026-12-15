@@ -3714,6 +3714,10 @@ select.file-viewer-run-args-input {
 .markdown-body a.file-link {
   color: var(--accent);
 }
+/* A path the text names (`useTextPathLinks`) is a link without an href. */
+.markdown-body a.file-link[data-path-link] {
+  cursor: pointer;
+}
 
 /* Hover hint advertising the source-editor open shortcut or the Markdown
    preview's resolved link destination. Anchored (position:fixed) just above the
