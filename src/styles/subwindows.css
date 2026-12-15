@@ -4622,7 +4622,9 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
 }
 /* Flat chips (2026-11-04): a soft fill, no outline, the button radius. */
 .terminal-reader-chip {
+  flex: none;
   padding: 2px 8px;
+  white-space: nowrap;
   font: inherit;
   font-size: var(--text-sm);
   font-weight: 500;
@@ -4955,6 +4957,27 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
 }
 :is(.terminal-reader.card-composer, .reader-side-chat-body) .terminal-reader-send { right: 10px; bottom: 10px; }
 :is(.terminal-reader.card-composer, .reader-side-chat-body) .terminal-reader-mic { right: 42px; bottom: 12px; }
+/* A narrow pane leaves the chips inside the box too little room (labels broke
+   onto two lines and crowded the mic): there they move to a row of their own
+   over the box, wrapping whole chips, and the box drops the strip it kept for
+   them. */
+:is(.terminal-reader.card-composer, .reader-side-chat-body) .terminal-reader-composer { container: reader-composer / inline-size; }
+@container reader-composer (max-width: 560px) {
+  :is(.terminal-reader.card-composer, .reader-side-chat-body) .terminal-reader-chips {
+    position: static;
+    flex: 0 0 100%;
+    flex-wrap: wrap;
+    row-gap: 6px;
+    width: 100%;
+  }
+  :is(.terminal-reader.card-composer, .reader-side-chat-body) .terminal-reader-input textarea {
+    padding: var(--space-2) 72px var(--space-2) 14px;
+    min-height: calc(3 * 1.4em + 2 * var(--space-2));
+  }
+  :is(.terminal-reader.card-composer, .reader-side-chat-body) .terminal-reader-input::before { content: none; }
+  :is(.terminal-reader.card-composer, .reader-side-chat-body) .terminal-reader-send { right: 8px; bottom: 8px; }
+  :is(.terminal-reader.card-composer, .reader-side-chat-body) .terminal-reader-mic { right: 40px; bottom: 11px; }
+}
 .terminal-reader-error {
   flex: none;
   padding: 4px 12px;
@@ -5086,6 +5109,10 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
   /* Scrolls, shows no bar: the path below gives way first, so it rarely
      scrolls, and a bar would take a third of this line's height. */
   scrollbar-width: none;
+  /* Facts that run past the edge fade out instead of being cut mid-word; the
+     fade sits on the right padding, so a row that fits shows none. Static. */
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
 }
 .terminal-reader-facts::-webkit-scrollbar {
   display: none;
