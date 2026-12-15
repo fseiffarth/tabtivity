@@ -42,6 +42,15 @@ related: [agent-clis, local-models, remote-projects, settings-and-appearance]
 - **"Login expired · Please run /login"**: run `/login` in that tab or reopen
   it.
 
+## A tab shows `[process exited]` and you don't know why
+
+`pty.log` in Tabtivity's state directory (see below) has one line for each
+start, restart, kill and exit of every terminal tab. Look up the tab's time:
+`exit` with a code means the program quit on its own. `kill` or `replace` means
+Tabtivity ended it, and `kill` names the code path that asked. A `spawn` with
+`respawn=true` is a restart of a tab that was already running. The log never
+holds command lines, only the program's name and a resumed session id.
+
 ## An agent tab came back as a fresh conversation
 
 Only some CLIs can resume (see `agent-clis`). For Codex, enable Tabtivity's

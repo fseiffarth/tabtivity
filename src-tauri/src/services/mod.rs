@@ -131,6 +131,8 @@ pub mod local_runtime;
 pub mod openvpn;
 pub mod process_lease;
 pub mod project_runtime;
+// `<state_dir>/pty.log`: one line per PTY spawn, replace, kill and exit.
+pub mod pty_log;
 // The projects.json write side: serialized read-modify-write + entry patches.
 pub mod project_registry;
 // The project scaffold catalog: the root docs a project can hold, their
