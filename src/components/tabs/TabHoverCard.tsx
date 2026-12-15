@@ -21,7 +21,7 @@ import { agentRosterFacts, type AgentRosterState } from "../../lib/agents/agentR
 import { turnDurationOf } from "../../../shared/turnDuration";
 import { turnLabel } from "../cockpit/cockpitFormat";
 import { useFileSourcesStore } from "../../stores/viewers/fileSources";
-import type { InternalViewer } from "../../lib/viewers/fileUtils";
+import { type InternalViewer, currentViewerId } from "../../lib/viewers/fileUtils";
 import { TAB_ACCENT } from "../../lib/tabs/newTabItems";
 import { useI18nStore, useT, type TranslationKey } from "../../lib/i18n";
 import { relativeToNow } from "../../lib/agents/agentSchedule";
@@ -78,14 +78,17 @@ const VIEWER_LABEL_KEY: Record<InternalViewer, TranslationKey> = {
   sqlite: "viewerLabel.sqlite",
   yaml: "viewerLabel.yaml",
   bib: "viewerLabel.bib",
-  eldeck: "viewerLabel.eldeck",
+  tabdeck: "viewerLabel.tabdeck",
 };
 
 /** The word for what a tab is: its viewer for a file tab ("PDF viewer"),
  *  else its kind ("Shell"). Also the Archive rows' kind word. */
 export function tabKindLabelKey(tab: { kind?: TabKind; viewer?: InternalViewer }): TranslationKey {
-  return tab.kind === "embed" && tab.viewer
-    ? VIEWER_LABEL_KEY[tab.viewer] ?? KIND_LABEL_KEY.embed
+  // `currentViewerId`: an Archive row is a saved tab, which an older build may
+  // have written under a legacy viewer id.
+  const viewer = currentViewerId(tab.viewer);
+  return tab.kind === "embed" && viewer
+    ? VIEWER_LABEL_KEY[viewer] ?? KIND_LABEL_KEY.embed
     : KIND_LABEL_KEY[tab.kind ?? "shell"] ?? KIND_LABEL_KEY.shell;
 }
 

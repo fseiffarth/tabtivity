@@ -66,7 +66,7 @@ vi.mock("../../components/embed/deck/deckBase", () => ({
   renderPdfPageToPng: vi.fn(async () => null),
 }));
 
-const DECK_PATH = "/p/talks/talk.eldeck.json";
+const DECK_PATH = "/p/talks/talk.tabdeck.json";
 
 beforeEach(() => {
   files.clear();
@@ -175,7 +175,7 @@ describe("DeckPresenter audience window after a rename mid-talk", () => {
     const opened = calls.find((c) => c.cmd === "open_presenter_window");
     expect(opened).toBeTruthy();
     // The deck file is renamed: the presenter now carries the new path.
-    view.rerender(<DeckPresenter {...props} path="/p/talks/renamed.eldeck.json" />);
+    view.rerender(<DeckPresenter {...props} path="/p/talks/renamed.tabdeck.json" />);
     await settle();
     return { view, label: opened!.args.label };
   }

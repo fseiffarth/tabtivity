@@ -84,10 +84,12 @@ export type InternalViewer =
   // editor when opted out, the way the YAML tree does: turning the cards off is a
   // vote against the cards, not against editing a `.bib` in Tabtivity.
   | "bib"
-  // The native presenter's deck sidecar (`*.eldeck.json`, EXPERIMENTAL — see
-  // `docs/deck_presenter_plan.md`). A deck is JSON, so this must be matched by
-  // FILENAME before the generic `.json` rule; see `naturalViewerFor`.
-  | "eldeck"
+  // The native presenter's deck sidecar (`*.tabdeck.json`, or an older
+  // `*.eldeck.json`; EXPERIMENTAL — see `docs/deck_presenter_plan.md`). A deck is
+  // JSON, so this must be matched by FILENAME before the generic `.json` rule;
+  // see `naturalViewerFor`. Saved layouts may still say `"eldeck"`: read them
+  // through `currentViewerId`.
+  | "tabdeck"
   // The LaTeX WORKSPACE: a single tab that hosts a main `.tex`, a left structure
   // sidebar of its `\input`/`\include`/`\subfile` children and `\includegraphics`
   // graphics, a center that switches between the TeX editor and the image viewer
@@ -187,16 +189,67 @@ const VIEWER_FALLBACK: Partial<Record<InternalViewer, InternalViewer>> = {
   gif: "image",
   // A deck IS JSON, so opting the presenter out should leave you editing the
   // sidecar by hand in the tree rather than handing a `.json` to an external app.
-  eldeck: "yaml",
+  tabdeck: "yaml",
 };
 
-/** A presentation deck sidecar: `<name>.eldeck.json`, case-insensitive.
- *  `.eldeck.json` alone (an empty stem) is deliberately NOT a deck. */
-const DECK_SUFFIX_RE = /.+\.eldeck\.json$/i;
+// ── Deck file names ─────────────────────────────────────────────────────────
+// The ONE place the deck suffixes are spelled; every regex and derived path
+// (sidecar, create, export, template, figures dir) is built from these, so a
+// future rename is one edit here plus a legacy entry.
 
-/** Whether `name` (or a path ending in one) is a deck sidecar. */
+/** What a deck is written as: `talk.pdf` → `talk.tabdeck.json`. */
+export const DECK_SUFFIX = ".tabdeck.json";
+/** What decks were written as before (the old app name's `el` prefix). Still
+ *  recognised and saved back in place under its own name; never written new. */
+export const LEGACY_DECK_SUFFIX = ".eldeck.json";
+/** Every suffix a deck file may carry, current first. */
+export const DECK_SUFFIXES: readonly string[] = [DECK_SUFFIX, LEGACY_DECK_SUFFIX];
+
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const DECK_SUFFIX_ALT = DECK_SUFFIXES.map(escapeRe).join("|");
+/** Any deck suffix at the end of a name or path, case-insensitive. */
+const DECK_SUFFIX_END_RE = new RegExp(`(?:${DECK_SUFFIX_ALT})$`, "i");
+/** A deck file: a non-empty stem before a deck suffix. `.tabdeck.json` alone
+ *  (an empty stem) is deliberately NOT a deck. */
+const DECK_FILE_RE = new RegExp(`.+(?:${DECK_SUFFIX_ALT})$`, "i");
+
+/** Whether `name` (or a path ending in one) is a deck sidecar, current or legacy. */
 export function isDeckFile(name: string): boolean {
-  return DECK_SUFFIX_RE.test(name);
+  return DECK_FILE_RE.test(name);
+}
+
+/** `name` without a trailing deck suffix (either one, any case); unchanged when
+ *  it has none. `/p/talk.eldeck.json` → `/p/talk`. */
+export function stripDeckSuffix(name: string): string {
+  return name.replace(DECK_SUFFIX_END_RE, "");
+}
+
+/** Viewer ids an older build persisted (saved tab layouts, `viewer_prefs`
+ *  keys), mapped to today's. */
+const LEGACY_VIEWER_IDS: Readonly<Record<string, InternalViewer>> = {
+  eldeck: "tabdeck",
+};
+
+/** A persisted viewer id as today's: a legacy id becomes its successor, any
+ *  other value passes through untouched (undefined stays undefined). */
+export function currentViewerId(id: InternalViewer | undefined): InternalViewer | undefined {
+  if (id === undefined) return id;
+  return Object.prototype.hasOwnProperty.call(LEGACY_VIEWER_IDS, id) ? LEGACY_VIEWER_IDS[id] : id;
+}
+
+/** The `viewer_prefs` row for viewer `id`: its own, else the one an older build
+ *  kept under the legacy id (so an opt-out made then still holds). */
+export function viewerPrefFor<P>(
+  viewerPrefs: Record<string, P> | null | undefined,
+  id: InternalViewer,
+): P | undefined {
+  if (!viewerPrefs) return undefined;
+  const own = viewerPrefs[id];
+  if (own !== undefined) return own;
+  for (const [legacy, current] of Object.entries(LEGACY_VIEWER_IDS)) {
+    if (current === id && viewerPrefs[legacy] !== undefined) return viewerPrefs[legacy];
+  }
+  return undefined;
 }
 
 /** The viewer a file *type* maps to, ignoring any user opt-out. */
@@ -252,14 +305,14 @@ function naturalViewerFor(entry: FileEntry): InternalViewer | null {
   // one. All three are also in TEXT_EXTS, so this specific return must win, like
   // .tex above. Opting it out (#48) falls back to the plain code editor, not the
   // external app (see VIEWER_FALLBACK).
-  // A presentation deck (`talk.eldeck.json`) is matched on the FILENAME, not the
+  // A presentation deck (`talk.tabdeck.json`) is matched on the FILENAME, not the
   // extension, and must win over the `.json` rule below. `entry.extension` is only
   // the last dotted component — the backend builds it with `Path::extension()` —
   // so a deck arrives here claiming to be a plain `.json` and would otherwise open
   // as a YAML tree. Opting the viewer out lands it there deliberately instead (see
   // VIEWER_FALLBACK); the experimental gate is applied at the dispatch site, not
   // here, so a deck still resolves to a viewer for drag-to-tab either way.
-  if (DECK_SUFFIX_RE.test(entry.name)) return "eldeck";
+  if (isDeckFile(entry.name)) return "tabdeck";
   if (ext === ".yaml" || ext === ".yml" || ext === ".json") return "yaml";
   if (ext && TEXT_EXTS.has(ext)) return "text";
   if (!ext && TEXT_FILENAMES.has(entry.name.toLowerCase())) return "text";
@@ -284,7 +337,7 @@ export function disabledViewers(
   const out = new Set<InternalViewer>();
   if (!viewerPrefs) return out;
   for (const t of VIEWER_PREF_TYPES) {
-    if (viewerPrefs[t.id]?.enabled === false) out.add(t.id);
+    if (viewerPrefFor(viewerPrefs, t.id)?.enabled === false) out.add(t.id);
   }
   return out;
 }
@@ -416,9 +469,9 @@ export const VIEWER_PREF_TYPES: ViewerTypeMeta[] = [
     autocomplete: false,
   },
   {
-    id: "eldeck",
-    labelKey: "viewerType.eldeck",
-    extensions: [".eldeck.json"],
+    id: "tabdeck",
+    labelKey: "viewerType.tabdeck",
+    extensions: [DECK_SUFFIX],
     autocomplete: false,
   },
 ];

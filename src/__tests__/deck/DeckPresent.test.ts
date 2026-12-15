@@ -80,11 +80,11 @@ function deckFixture(): Deck {
 
 describe("window identity", () => {
   it("derives one stable label per deck path", () => {
-    const a = presenterLabel("/home/x/talk.eldeck.json");
-    expect(a).toBe(presenterLabel("/home/x/talk.eldeck.json"));
+    const a = presenterLabel("/home/x/talk.tabdeck.json");
+    expect(a).toBe(presenterLabel("/home/x/talk.tabdeck.json"));
     // Opening the second display for a DIFFERENT deck must not re-use the window
     // already showing the first one.
-    expect(a).not.toBe(presenterLabel("/home/x/other.eldeck.json"));
+    expect(a).not.toBe(presenterLabel("/home/x/other.tabdeck.json"));
     // The prefix is load-bearing: it is what `capabilities/default.json` grants
     // window permissions by, and what the backend validates.
     expect(a.startsWith("present-")).toBe(true);
@@ -92,7 +92,7 @@ describe("window identity", () => {
   });
 
   it("accepts only a well-formed ?present= label", () => {
-    const label = presenterLabel("/tmp/t.eldeck.json");
+    const label = presenterLabel("/tmp/t.tabdeck.json");
     expect(parsePresentParam(`?present=${label}`)).toBe(label);
     // Absent → the ordinary shell renders.
     expect(parsePresentParam("")).toBeNull();

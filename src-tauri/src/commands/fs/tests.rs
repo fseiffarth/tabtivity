@@ -1653,7 +1653,7 @@ fn a_viewer_save_refuses_a_dangling_leaf_link_and_creates_nothing_at_its_target(
     let (_p, root, outside) = confined_fixture();
     let roots = vec![root.clone()];
     let victim = outside.path().join("autostart.desktop");
-    let link = root.join("deck.eldeck.json");
+    let link = root.join("deck.tabdeck.json");
     std::os::unix::fs::symlink(&victim, &link).unwrap();
     for mode in [Confined::Write, Confined::Overwrite] {
         let refused = save(&link, &roots, mode, b"payload").unwrap_err();

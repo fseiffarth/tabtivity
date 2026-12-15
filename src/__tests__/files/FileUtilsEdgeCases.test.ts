@@ -8,6 +8,13 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  DECK_SUFFIX,
+  DECK_SUFFIXES,
+  LEGACY_DECK_SUFFIX,
+  type InternalViewer,
+  currentViewerId,
+  stripDeckSuffix,
+  viewerPrefFor,
   disabledViewers,
   fileEntriesEqual,
   fmtModified,
@@ -186,18 +193,51 @@ describe("viewer mapping at the edges", () => {
   it("the opt-out fallback is a single step, never a chain", () => {
     expect(internalViewerFor(entry("a.gif"), new Set(["gif"]))).toBe("image");
     expect(internalViewerFor(entry("a.gif"), new Set(["gif", "image"]))).toBeNull();
-    expect(internalViewerFor(entry("t.eldeck.json"), new Set(["eldeck"]))).toBe("yaml");
+    expect(internalViewerFor(entry("t.tabdeck.json"), new Set(["tabdeck"]))).toBe("yaml");
     // yaml would fall back to text, but the deck's fallback stops at yaml.
-    expect(internalViewerFor(entry("t.eldeck.json"), new Set(["eldeck", "yaml"]))).toBeNull();
+    expect(internalViewerFor(entry("t.tabdeck.json"), new Set(["tabdeck", "yaml"]))).toBeNull();
     expect(internalViewerFor(entry("r.bib"), new Set(["bib", "text"]))).toBeNull();
   });
 
   it("a deck needs a stem, matches any case, and must END with the suffix", () => {
-    expect(isDeckFile(".eldeck.json")).toBe(false);
-    expect(isDeckFile("Talk.ELDECK.JSON")).toBe(true);
-    expect(isDeckFile("dir/talk.eldeck.json")).toBe(true);
-    expect(isDeckFile("talk.eldeck.json.bak")).toBe(false);
+    expect(isDeckFile(".tabdeck.json")).toBe(false);
+    expect(isDeckFile("Talk.TABDECK.JSON")).toBe(true);
+    expect(isDeckFile("dir/talk.tabdeck.json")).toBe(true);
+    expect(isDeckFile("talk.tabdeck.json.bak")).toBe(false);
     expect(isDeckFile("")).toBe(false);
+  });
+
+  it("an older .eldeck.json is still a deck, under the same rules", () => {
+    expect(isDeckFile("talk.eldeck.json")).toBe(true);
+    expect(isDeckFile("Talk.ELDECK.JSON")).toBe(true);
+    expect(isDeckFile(".eldeck.json")).toBe(false);
+    expect(isDeckFile("talk.eldeck.json.bak")).toBe(false);
+    expect(internalViewerFor(entry("t.eldeck.json"))).toBe("tabdeck");
+    expect(internalViewerFor(entry("t.eldeck.json"), new Set(["tabdeck"]))).toBe("yaml");
+  });
+
+  it("strips either deck suffix, and nothing else", () => {
+    expect(stripDeckSuffix("/p/talk.tabdeck.json")).toBe("/p/talk");
+    expect(stripDeckSuffix("/p/talk.eldeck.json")).toBe("/p/talk");
+    expect(stripDeckSuffix("/p/talk.ELDECK.JSON")).toBe("/p/talk");
+    expect(stripDeckSuffix("/p/talk.json")).toBe("/p/talk.json");
+    expect(stripDeckSuffix("/p/talk.tabdeck.json.bak")).toBe("/p/talk.tabdeck.json.bak");
+    expect(DECK_SUFFIXES).toEqual([DECK_SUFFIX, LEGACY_DECK_SUFFIX]);
+  });
+
+  it("maps the deck viewer's legacy id, persisted by an older build, to today's", () => {
+    expect(currentViewerId("eldeck" as InternalViewer)).toBe("tabdeck");
+    expect(currentViewerId("tabdeck")).toBe("tabdeck");
+    expect(currentViewerId("pdf")).toBe("pdf");
+    expect(currentViewerId(undefined)).toBeUndefined();
+    // An opt-out an older build saved under `eldeck` still opts the deck out…
+    expect(disabledViewers({ eldeck: { enabled: false } }).has("tabdeck")).toBe(true);
+    expect(viewerPrefFor({ eldeck: { enabled: false } }, "tabdeck")).toEqual({ enabled: false });
+    // …until a row under the current id says otherwise.
+    expect(
+      disabledViewers({ eldeck: { enabled: false }, tabdeck: { enabled: true } }).has("tabdeck"),
+    ).toBe(false);
+    expect(viewerPrefFor(undefined, "tabdeck")).toBeUndefined();
   });
 
   it("deferred office types are recognised whatever the case; unknown prefs are ignored", () => {

@@ -14,7 +14,9 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import {
   type BasePage,
+  deckPathCandidatesForPdf,
   deckPathForPdf,
+  resolveDeckPathForPdf,
   fingerprint,
   normalizeDeck,
   parseDeck,
@@ -113,9 +115,57 @@ describe("TeX-figure objects", () => {
 
 describe("paths", () => {
   it("pairs a deck with its base PDF, both ways", () => {
-    expect(deckPathForPdf("/p/talk.pdf")).toBe("/p/talk.eldeck.json");
-    expect(deckPathForPdf("/p/talk.PDF")).toBe("/p/talk.eldeck.json");
+    expect(deckPathForPdf("/p/talk.pdf")).toBe("/p/talk.tabdeck.json");
+    expect(deckPathForPdf("/p/talk.PDF")).toBe("/p/talk.tabdeck.json");
+    expect(pdfPathForDeck("/p/talk.tabdeck.json")).toBe("/p/talk.pdf");
+  });
+
+  it("finds the base PDF of an older .eldeck.json deck too", () => {
     expect(pdfPathForDeck("/p/talk.eldeck.json")).toBe("/p/talk.pdf");
+    expect(pdfPathForDeck("C:\\p\\Talk.ELDECK.JSON")).toBe("C:\\p\\Talk.pdf");
+  });
+
+  it("lists the sidecar names a PDF's deck may have, current first", () => {
+    expect(deckPathCandidatesForPdf("/p/talk.pdf")).toEqual([
+      "/p/talk.tabdeck.json",
+      "/p/talk.eldeck.json",
+    ]);
+  });
+});
+
+describe("resolveDeckPathForPdf", () => {
+  const existsIn = (paths: string[]) => {
+    const asked: string[] = [];
+    const exists = async (p: string) => {
+      asked.push(p);
+      return paths.includes(p);
+    };
+    return { exists, asked };
+  };
+
+  it("prefers a .tabdeck.json when both exist", async () => {
+    const { exists } = existsIn(["/p/talk.tabdeck.json", "/p/talk.eldeck.json"]);
+    await expect(resolveDeckPathForPdf("/p/talk.pdf", exists)).resolves.toEqual({
+      path: "/p/talk.tabdeck.json",
+      exists: true,
+    });
+  });
+
+  it("opens an existing older .eldeck.json in place rather than making a new deck", async () => {
+    const { exists } = existsIn(["/p/talk.eldeck.json"]);
+    await expect(resolveDeckPathForPdf("/p/talk.pdf", exists)).resolves.toEqual({
+      path: "/p/talk.eldeck.json",
+      exists: true,
+    });
+  });
+
+  it("names a new .tabdeck.json when the PDF has no deck", async () => {
+    const { exists, asked } = existsIn([]);
+    await expect(resolveDeckPathForPdf("/p/talk.pdf", exists)).resolves.toEqual({
+      path: "/p/talk.tabdeck.json",
+      exists: false,
+    });
+    expect(asked).toEqual(["/p/talk.tabdeck.json", "/p/talk.eldeck.json"]);
   });
 });
 

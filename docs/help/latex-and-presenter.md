@@ -1,7 +1,7 @@
 ---
 id: latex-and-presenter
 title: LaTeX workspaces and the deck presenter
-keywords: [latex, tex, compile, pdflatex, xelatex, lualatex, latexmk, synctex, input, include, bibtex, cite, ref, label, beamer, overlay, preview, structure, presenter, presentation, deck, slides, speaker notes, eldeck, second screen, screen sharing, privacy, hide windows, curtain]
+keywords: [latex, tex, compile, pdflatex, xelatex, lualatex, latexmk, synctex, input, include, bibtex, cite, ref, label, beamer, overlay, preview, structure, presenter, presentation, deck, slides, speaker notes, tabdeck, eldeck, second screen, screen sharing, privacy, hide windows, curtain]
 related: [pdf-and-markup, files-and-viewers, keyboard]
 ---
 
@@ -80,8 +80,9 @@ lines.
 Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
 
 - A PDF's toolbar has **Present**: it opens the PDF as a deck
-  (`<name>.eldeck.json` beside it) with editable layers on top — text, shapes,
-  icons, images and TeX figures — without changing the PDF.
+  (`<name>.tabdeck.json` beside it) with editable layers on top — text, shapes,
+  icons, images and TeX figures — without changing the PDF. A deck made by an
+  older version (`<name>.eldeck.json`) still opens, and keeps its name.
 - **New Presentation** in the file panel starts a deck from a starter LaTeX
   file.
 - **Builds** give objects steps (appear, fade in, rise, scale, wipe, draw);

@@ -81,7 +81,7 @@ image pan come back when you reopen the file or restart Tabtivity.
 | BibTeX | `.bib`, `.bibtex` | One card per entry, editable fields, filter, duplicate keys flagged |
 | LaTeX | `.tex` | A workspace tab per document — see `latex-and-presenter` |
 | PDF | `.pdf` | Zoom, find, contents, arrange pages, black out text, mark up, print — see `pdf-and-markup` |
-| Presentation deck | `.eldeck.json` | Slides over a PDF or LaTeX base (experimental) |
+| Presentation deck | `.tabdeck.json` | Slides over a PDF or LaTeX base (experimental); older `.eldeck.json` decks still open |
 | Images | `.png`, `.jpg`, `.webp`, `.bmp`, … | Zoom to the cursor, pan, **✎ Annotate**, **Mark up** |
 | Animated GIF | `.gif` | Play/pause, step frames, scrub, speed, loop |
 | Table | `.csv`, `.tsv` | Edit cells and headers, add/delete rows, filter, sort, resize columns |

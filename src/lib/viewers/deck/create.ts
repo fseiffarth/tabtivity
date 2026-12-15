@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emptyDeck } from "./model";
 import { serializeDeck } from "./sidecar";
+import { DECK_SUFFIX, stripDeckSuffix } from "../fileUtils";
 
 /**
  * Creating a deck from blank, shared by every file view that offers it.
@@ -12,21 +13,19 @@ import { serializeDeck } from "./sidecar";
  * rule belongs in one place rather than once per menu.
  */
 
-/** `talk`, `talk.pdf` and `talk.eldeck.json` all name the same deck. */
+/** `talk`, `talk.pdf`, `talk.tabdeck.json` and an older `talk.eldeck.json` all
+ *  name the same deck. */
 export function deckStem(input: string): string {
-  return input
-    .trim()
-    .replace(/\.eldeck\.json$/i, "")
-    .replace(/\.pdf$/i, "");
+  return stripDeckSuffix(input.trim()).replace(/\.pdf$/i, "");
 }
 
 /** The file a deck named `stem` lives in. */
 export function deckFileName(stem: string): string {
-  return `${stem}.eldeck.json`;
+  return `${stem}${DECK_SUFFIX}`;
 }
 
 /**
- * Write a valid, empty `<stem>.eldeck.json` inside `relDir` and hand back where
+ * Write a valid, empty `<stem>.tabdeck.json` inside `relDir` and hand back where
  * it landed, so the caller can refresh its listing and open the new file with
  * whatever opener it already has.
  */

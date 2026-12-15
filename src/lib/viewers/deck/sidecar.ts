@@ -46,19 +46,46 @@ import {
   DEFAULT_PAGE_HEIGHT,
 } from "./model";
 import { BRAND } from "../../brand";
+import { DECK_SUFFIX, DECK_SUFFIXES, stripDeckSuffix } from "../fileUtils";
 
 // ---------------------------------------------------------------------------
 // Paths
 // ---------------------------------------------------------------------------
 
-/** The deck sidecar beside a base PDF: `talk.pdf` → `talk.eldeck.json`. */
+/** The deck sidecar a base PDF gets when it has none yet: `talk.pdf` →
+ *  `talk.tabdeck.json`. To open the deck a PDF already has, use
+ *  {@link resolveDeckPathForPdf}, which also finds an older `talk.eldeck.json`. */
 export function deckPathForPdf(pdfPath: string): string {
-  return `${pdfPath.replace(/\.pdf$/i, "")}.eldeck.json`;
+  return `${pdfPath.replace(/\.pdf$/i, "")}${DECK_SUFFIX}`;
+}
+
+/** Every sidecar name a base PDF's deck may have on disk, in the order they
+ *  are preferred: the current suffix, then each legacy one. */
+export function deckPathCandidatesForPdf(pdfPath: string): string[] {
+  const stem = pdfPath.replace(/\.pdf$/i, "");
+  return DECK_SUFFIXES.map((suffix) => `${stem}${suffix}`);
+}
+
+/**
+ * The deck a base PDF opens as: the first candidate that exists (a
+ * `talk.tabdeck.json`, else an older `talk.eldeck.json`, which is then opened
+ * and saved in place under its own name — never renamed or copied), else the
+ * current-suffix path to create. `exists` is the caller's I/O, so this stays
+ * pure; it must answer "is something there" (a stat), not "can I read it".
+ */
+export async function resolveDeckPathForPdf(
+  pdfPath: string,
+  exists: (path: string) => Promise<boolean>,
+): Promise<{ path: string; exists: boolean }> {
+  for (const candidate of deckPathCandidatesForPdf(pdfPath)) {
+    if (await exists(candidate)) return { path: candidate, exists: true };
+  }
+  return { path: deckPathForPdf(pdfPath), exists: false };
 }
 
 /** The base PDF a deck sidecar names by convention, when it records none. */
 export function pdfPathForDeck(deckPath: string): string {
-  return `${deckPath.replace(/\.eldeck\.json$/i, "")}.pdf`;
+  return `${stripDeckSuffix(deckPath)}.pdf`;
 }
 
 // ---------------------------------------------------------------------------

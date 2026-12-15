@@ -80,7 +80,7 @@ describe("pdf present labels", () => {
     expect(isPdfPresentLabel(pdfPresentLabel("/home/x/talk.pdf"))).toBe(true);
     // A deck label carries exactly one hyphen, so it can never grow a `pdf-`
     // segment however its hash comes out.
-    expect(isPdfPresentLabel(presenterLabel("/home/x/talk.eldeck.json"))).toBe(false);
+    expect(isPdfPresentLabel(presenterLabel("/home/x/talk.tabdeck.json"))).toBe(false);
     expect(isPdfPresentLabel("present-pdf")).toBe(false);
     expect(isPdfPresentLabel("present-pdf-")).toBe(false);
     expect(isPdfPresentLabel("main")).toBe(false);

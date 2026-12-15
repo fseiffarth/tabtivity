@@ -929,7 +929,8 @@ pub struct Settings {
     pub python_run_debug: Option<bool>,
     /// EXPERIMENTAL, default OFF. The native presenter ("deck",
     /// `docs/deck_presenter_plan.md`): editable object layers over a base PDF, kept in
-    /// a `*.eldeck.json` sidecar, plus the animate mode and the fullscreen presenter.
+    /// a `*.tabdeck.json` sidecar (older decks: `*.eldeck.json`), plus the animate
+    /// mode and the fullscreen presenter.
     /// Purely a frontend gate — a deck is an ordinary text file the existing fs
     /// commands read and write, and its PDF export is built in the webview by pdf-lib,
     /// so nothing in the backend reads this.
@@ -1713,7 +1714,7 @@ impl Settings {
     }
 
     /// Whether the experimental native presenter ("deck") is offered — the
-    /// `*.eldeck.json` viewer and its fullscreen presenter. Off until ticked
+    /// `*.tabdeck.json` viewer and its fullscreen presenter. Off until ticked
     /// while the surface is still moving.
     pub fn deck_presenter(&self) -> bool {
         self.experimental(self.deck_presenter)

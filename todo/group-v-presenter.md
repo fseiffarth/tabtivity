@@ -447,7 +447,7 @@ backend `src-tauri/src/commands/{presenter,tex,fs}.rs`. *
      `generateBase()` can write and compile a starter Beamer `.tex`
      (`DeckView.tsx:608-640`, `template.ts:49-90`) but only renders when
      `deck.slides` is empty (`DeckView.tsx:1277-1303`), which requires an
-     `.eldeck.json` to already exist — and the file tree's "New file" produces an
+     `.tabdeck.json` to already exist — and the file tree's "New file" produces an
      *empty* file, which `parseDeck("")` rejects hard (`sidecar.ts:79-83`) with
      "This deck could not be read: not valid JSON". So the from-blank path the
      plan promised is unreachable in
@@ -455,7 +455,7 @@ backend `src-tauri/src/commands/{presenter,tex,fs}.rs`. *
      *Fix:* treat empty/whitespace/`{}` input as a fresh `emptyDeck` in
      `parseDeck`, and add a "New presentation" entry to the project **+** menu
      and/or the file tree's new-file path that writes
-     `serializeDeck(emptyDeck(null))` to `<name>.eldeck.json` and opens it —
+     `serializeDeck(emptyDeck(null))` to `<name>.tabdeck.json` and opens it —
      gated on `useExperimental("deck_presenter")` like the PDF button.
      - [x] 🤖 Automated test — `DeckSidecar.test.ts` — empty/whitespace/`{}` read as a fresh deck, malformed JSON still refused
      - [ ] 🖐️ Manual test — present a real deck and confirm it.

@@ -2023,7 +2023,7 @@ export function FileTree({
   }
 
   /**
-   * Create an empty `.eldeck.json` and open it in the deck editor.
+   * Create an empty `.tabdeck.json` and open it in the deck editor.
    *
    * The **only** way to start a presentation used to be the "Present" button
    * inside an already-open PDF viewer, which meant a deck could not exist
@@ -3695,7 +3695,7 @@ export function FileTree({
                   #107). Gated on the same experimental flag the PDF button is.
 
                   Captioned as its own group rather than left loose under "New
-                  File": a `.eldeck.json` is Tabtivity's own format, not a file type
+                  File": a `.tabdeck.json` is Tabtivity's own format, not a file type
                   the OS or the generic new-file path knows how to make, and the
                   caption is what says so at the point of choosing. */}
               {deckEnabled && (

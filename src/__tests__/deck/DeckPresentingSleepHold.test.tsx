@@ -53,7 +53,7 @@ vi.mock("../../components/embed/deck/deckBase", () => ({
   renderPdfPageToPng: vi.fn(async () => null),
 }));
 
-const DECK_PATH = "/p/talks/talk.eldeck.json";
+const DECK_PATH = "/p/talks/talk.tabdeck.json";
 
 beforeEach(() => {
   files.clear();
