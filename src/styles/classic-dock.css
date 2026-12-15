@@ -29,6 +29,10 @@
   scrollbar-width: none;
 }
 
+:root:not([data-ui="lantern"]) .app-shell .side-panel-reveal-rail .srr-group::-webkit-scrollbar {
+  display: none;
+}
+
 :root:not([data-ui="lantern"]) .app-shell .side-panel-reveal-rail .side-panel-reveal-handle {
   position: relative;
   inset: auto;
