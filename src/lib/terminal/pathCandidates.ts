@@ -43,6 +43,10 @@ export function findPathCandidates(text: string): PathCandidate[] {
     let word = m[0];
     if (URL_LIKE.test(word) || word.length > MAX_PATH_CHARS + 16) continue;
     word = word.replace(TRAILING, "");
+    // An agent CLI's file reference (`@src/a.ts`, a phone picture's
+    // `@.tabtivity/inbox/<leaf>`): the path is what follows the `@`.
+    const lead = word.startsWith("@") ? 1 : 0;
+    word = word.slice(lead);
     let line: number | undefined;
     let column: number | undefined;
     let path = word;
@@ -63,7 +67,8 @@ export function findPathCandidates(text: string): PathCandidate[] {
     if (!slashed && !EXTENSION.test(last)) continue;
     if (last === "." || last === "..") continue;
     const shown = line !== undefined ? word : path;
-    found.push({ start: m.index, end: m.index + shown.length, path, line, column });
+    const start = m.index + lead;
+    found.push({ start, end: start + shown.length, path, line, column });
   }
   return found;
 }

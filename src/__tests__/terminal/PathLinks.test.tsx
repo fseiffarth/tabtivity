@@ -26,6 +26,7 @@ import { useTabsStore, type TabEntry } from "../../stores/tabs";
 import { useAgentReaderStore } from "../../stores/agents/agentReader";
 import { useAgentClearUndoStore } from "../../stores/agents/agentClearUndo";
 import type { FileEntry } from "../../lib/viewers/fileUtils";
+import { NAMES } from "../../lib/brand";
 import type { ProjectEntry } from "../../types";
 
 const file = (path: string, isDir = false): FileEntry => {
@@ -55,6 +56,15 @@ describe("path-shaped words", () => {
     ]);
     expect(text.slice(found[0].start, found[0].end)).toBe("src/a.ts:120");
     expect(text.slice(found[1].start, found[1].end)).toBe("b.ts:7:3");
+  });
+
+  it("takes the path after an agent's `@`, leaving the `@` outside the link", () => {
+    const inboxed = `${NAMES.inboxDir}/shot.png`;
+    const text = `look at @${inboxed} and @src/a.ts:12`;
+    const found = findPathCandidates(text);
+    expect(found.map((c) => c.path)).toEqual([inboxed, "src/a.ts"]);
+    expect(text.slice(found[0].start, found[0].end)).toBe(inboxed);
+    expect(text.slice(found[1].start, found[1].end)).toBe("src/a.ts:12");
   });
 
   it("passes over URLs, numbers, versions and prose", () => {

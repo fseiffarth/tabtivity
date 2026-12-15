@@ -3742,6 +3742,28 @@ select.file-viewer-run-args-input {
   box-shadow: var(--shadow-2);
 }
 
+/* Near the top of the screen a hint with a picture hangs below the pointer. */
+.link-open-hint.below {
+  transform: none;
+  margin-top: 0;
+}
+
+/* A hovered picture file's thumbnail, above the hint's words. */
+.link-open-hint-picture {
+  display: block;
+  position: relative;
+  margin: 3px 0 4px;
+}
+
+.link-open-hint-picture img {
+  display: block;
+  max-width: 240px;
+  max-height: 180px;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+}
+
 /* #67 in-editor find bar: a small floating toolbar pinned to the editor's
    top-right (anchored to .file-viewer-code, position:relative). */
 .file-viewer-find {

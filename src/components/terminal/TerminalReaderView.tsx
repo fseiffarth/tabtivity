@@ -90,7 +90,7 @@ import { SuggestionSourceChip } from "./SuggestionSourceChip";
 import { PromptGhost } from "./PromptGhost";
 import { ReaderAnswerAlbum, ReaderAnswerFilesContext, useReaderAnswerFiles } from "./ReaderAnswerFiles";
 import { inboxEntry, ReaderInboxContext, ReaderPromptBody, useDrawsInbox, useReaderInbox } from "./ReaderInbox";
-import { PathLinkHint, type PathLinkHover } from "./PathLinkHint";
+import { hintPictureOf, PathLinkHint, type PathLinkHover } from "./PathLinkHint";
 import { PATH_LINK_ATTR, findPathCandidates, isLinkable, linkPathsInHtml, openPathLink, resolvePathCandidates, revealInSidePanel, sidePanelRevealOf, unknownPaths } from "../../lib/terminal/pathLinks";
 import { usePathLinkContext } from "../../lib/terminal/usePathLinkContext";
 import { isPathWithin, relativePathWithin, resolvePath } from "../../lib/paths";
@@ -2637,6 +2637,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       isDir: entry.is_dir,
       viewless: !entry.is_dir && !internalViewerFor(entry, pathContextRef.current.disabled),
       sidePanel: sidePanelRevealOf(entry, { scope, projectId, projectDir: pathContextRef.current.projectDir }) !== null,
+      picture: hintPictureOf(entry, pathContextRef.current.projectDir ? projectId ?? null : null),
     });
   };
   const onPathOut = (event: ReactMouseEvent) => {

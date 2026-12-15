@@ -515,6 +515,13 @@ an agent's file link to a tab of its own, that tab has a **Back to <agent>**
 button; it returns to the agent and closes the file tab if the link opened it
 (Shift+click keeps it open).
 
+**Picture previews on hover.** In Terminal and in Chat, resting the pointer on
+the path of a picture file shows the picture small in the hint above it: a
+picture your phone sent (its `@.tabtivity/inbox/…` reference), a plot the
+agent saved, or one it sent you. Pictures up to 24 MB in a local folder show;
+a remote host's files do not. A path written with a leading `@` (`@src/a.ts`)
+is a link too.
+
 **Chat in the side panel.** With a view other than Chat showing, the switch
 beside the view strip puts the agent's conversation in the side panel
 (**Conversation in the side panel**; its **‹ Chat** button returns), so you can read
