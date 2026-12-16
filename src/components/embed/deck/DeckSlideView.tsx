@@ -17,6 +17,7 @@ import { DeckObjectView } from "./DeckObjectView";
 import { renderPage } from "./deckBase";
 import { type DecodedGif, playGif } from "./gifPlayback";
 import { useT } from "../../../lib/i18n";
+import { INK_FRAME_ATTR } from "../../../lib/viewers/deck/ink";
 
 export interface PresentedSlideProps {
   slide: Slide;
@@ -86,6 +87,10 @@ export function PresentedSlide({
           !still && transition && transition !== "none" ? ` deck-trans-${transition}` : ""
         }`}
         style={{ width: size.w, height: size.h }}
+        // The frame the mirrored laser/marker measure in (`deck/ink.ts`): the
+        // slide itself, the one box both windows share. A `still` preview (the
+        // speaker's "next slide") is not a slide anyone is pointing at.
+        {...(still ? {} : { [INK_FRAME_ATTR]: "" })}
       >
         <canvas className="deck-stage-canvas" ref={canvasRef} />
         {footer && (

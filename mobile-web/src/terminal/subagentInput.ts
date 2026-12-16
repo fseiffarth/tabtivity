@@ -78,19 +78,33 @@ export function readAgentList(rows: readonly string[]): AgentListRow[] | null {
   return scanAgentList(rows)?.list ?? null;
 }
 
+/** A row of the list's that is not an agent: drawn under one, indented past
+ * the `● main` marker, with no marker of its own (`waiting on 1 shell · Pause
+ * menu spike · since 11:11`, a background task's line). Read as the end of the
+ * list, it hid the box over a long one. */
+const DETAIL_ROW = /^( {3,})\S/u;
+
 /** `readAgentList`, with the row its `● main` is on: the list's `more` rows
  * are rows of it too, so its length is not where it begins. */
 export function scanAgentList(rows: readonly string[]): { list: AgentListRow[]; start: number } | null {
   let end = rows.length;
   while (end > 0 && !rows[end - 1].trim()) end -= 1;
   const list: AgentListRow[] = [];
+  // The shallowest indent of a detail row seen: it has to sit past main's marker.
+  let detailIndent = Infinity;
   for (let index = end - 1; index >= 0; index -= 1) {
     if (MORE_ROW.test(rows[index])) continue;
     const match = ROW.exec(rows[index]);
-    if (!match) return null;
+    if (!match) {
+      const detail = DETAIL_ROW.exec(rows[index]);
+      if (!detail) return null;
+      detailIndent = Math.min(detailIndent, detail[1].length);
+      continue;
+    }
     const rest = match[3].trimEnd();
     const row = { cursor: !!match[1], viewed: match[2] === "●" };
     if (rest === "main") {
+      if (detailIndent <= rows[index].indexOf(match[2])) return null;
       list.unshift({ ...row, main: true, kind: "", task: "" });
       return { list, start: index };
     }

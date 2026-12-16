@@ -111,7 +111,7 @@ import {
 import { isCopilotTab } from "../terminal/copilotStatus";
 import { isOpenCodeTab, openCodeDialogCloseKeys } from "../terminal/openCodeMini";
 import { groupOpenCodeModels, isOpenCodeModelList, openCodeModelGroupTitle } from "../terminal/openCodeModelGroups";
-import { isAntigravityTab } from "../terminal/antigravity";
+import { isAntigravityTab, readAntigravityFirstRun } from "../terminal/antigravity";
 import { isCursorTab } from "../terminal/cursorAgent";
 import { currentMode, modeChoices, modeFixed, modeOffered, shiftTabKey } from "../terminal/agentModes";
 import { agentFamily } from "../terminal/composer";
@@ -180,6 +180,7 @@ import { useVoiceNav } from "./terminal/useVoiceNav";
 import { useVoiceLanding } from "./terminal/useVoiceLanding";
 import { type SendGuard } from "../../../shared/handsFree";
 import { codexSteering, queueFamily, queuedHintShown } from "../terminal/queuePull";
+import { useDocumentScanner } from "../scan/useDocumentScanner";
 import {
   type VoiceNote, TRANSCRIPT_STEP, UNDO_RELOADS, LINK_WAIT_MS, type InboxUpload, leafOfReference,
   liftedDraft, uploadInFlight, withAttachments, type ChatInbox,
@@ -630,7 +631,7 @@ function QuestionList({ prompt, tabs, tabFocus, tabSubmit, question, sent, sendi
     [answered && "answered", index === tabFocus && "current"].filter(Boolean).join(" ") || undefined;
   return <>
     {prompt.source === "opencode" && isUntested("agents.opencode.questions") && <em>{t("mobile.focus.untested")}</em>}
-    {prompt.body && isUntested("agents.opencode.notice") && <em>{t("mobile.focus.untested")}</em>}
+    {prompt.untested && isUntested(prompt.untested) && <em>{t("mobile.focus.untested")}</em>}
     {tabs.length > 0 && !stepped && <div className="question-tabs">
       {tabs.map((tab, index) => <span key={index} className={tab.answered ? "answered" : undefined}>{tab.answered && "✓ "}{tab.label}</span>)}
     </div>}
@@ -1749,6 +1750,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const openCode = tab.kind === "agent" && isOpenCodeTab(agentLabel);
   const antigravity = tab.kind === "agent" && isAntigravityTab(agentLabel);
   const cursorAgent = tab.kind === "agent" && isCursorTab(agentLabel);
+  const copilot = tab.kind === "agent" && !openCode && isCopilotTab(agentLabel);
   /** A choice a sign-in tab's CLI asks before it prints its link —
    * Antigravity opens on "Select login method" — which the sign-in sheet,
    * drawn over the session, answers while it waits. */
@@ -1816,18 +1818,18 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     </button>;
   };
   const {
-    openCodeWalk, picker, pickerStep, listedStep, listSettled, modelPreview, pickerAt, effortSlider,
+    openCodeWalk, copilotWalk, picker, pickerStep, listedStep, listSettled, modelPreview, pickerAt, effortSlider,
   } = useModelPicker({
     write, viewportRows, liveScreen, modelSheet, setModelSheet, answered, setAnswered, knownStep,
     setKnownStep, rememberedStep, setReveal, reveal, revealStuck, effortFor, effortStep, sawPicker,
-    clearPending, deliver, agentLabel, openCode, antigravity, cursorAgent,
+    clearPending, deliver, agentLabel, openCode, antigravity, cursorAgent, copilot,
   });
   useSignInPageWalk({ signInPage, deliver });
   const { selectModel, chooseModel, chooseEffort } = useModelPickerAnswers({
     tab, pickModel, bare, connected, liveScreen, modelSheet, setModelSheet, setAnswered, answered,
     setKnownStep, setRememberedStep, rememberedStep, setHeldPick, heldPick, sheetAnswered, keptStep,
     setReveal, reveal, revealStuck, effortFor, setEffortFor, setEffortStep, effortStep, sawPicker,
-    clearPending, deliver, sendAgentText, openCode, antigravity, openCodeWalk, pickerStep,
+    clearPending, deliver, sendAgentText, openCode, antigravity, copilot, openCodeWalk, copilotWalk, pickerStep,
     listedStep, listSettled, modelPreview, pickerAt, effortSlider, viewportRows,
   });
   /** The hidden-link notice's button: the key the CLI hands its link over
@@ -2186,6 +2188,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     }
     composerInput.current?.focus();
   };
+  /** The attach tray's **Scan**: the PDF is attached as a file from the phone is. */
+  const scanner = useDocumentScanner({ testId: "inbox-scan", maxBytes: MAX_INBOX_FILE, onDone: (file) => attachFromPhone([file]) });
   /** A file for the typed answer under a question (`QuestionRows`): into the
    * project inbox as the composer's are, its reference typed into the
    * answer rather than held for the next message. */
@@ -2246,6 +2250,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       cameraInput.current?.click();
     } else if (key === "gallery") {
       galleryInput.current?.click();
+    } else if (key === "scan") {
+      scanner.open();
     } else if (key === "desktop") {
       openDesktopSheet();
     } else {
@@ -2350,8 +2356,10 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const liveTail = useMemo(() => {
     if (!sessionFocus) return [];
     // Codex's hooks page replaces the input box, whose `›` its highlighted
-    // row reads as: it is read off the whole screen.
-    if (readCodexHooksPage(liveScreen, agentLabel)) return liveScreen;
+    // row reads as: it is read off the whole screen. So is Antigravity's
+    // first-run step, whose highlight is its box's `>`.
+    if (readCodexHooksPage(liveScreen, agentLabel)
+      || (isAntigravityTab(agentLabel) && readAntigravityFirstRun(liveScreen))) return liveScreen;
     // On the alternate screen that tail is the frame itself, cut at its input
     // box the way `painted` cuts the scrollback's: a fullscreen agent draws its
     // session there, so a question of its own reaches the phone in no other
@@ -2860,15 +2868,17 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     current: row.id === worktreeChoices?.current,
     pending: row.id === worktreeMoving,
   }));
-  /** The composer's ＋ sheet. The camera, gallery, phone and desktop tiles
-   * put a file in the mirror's inbox, which a tab on the remote host cannot
-   * read (`tab_on_host`): such a tab keeps only the project reference. A
-   * Tabby chat has no project to reference, so it keeps the other four. */
+  /** The composer's ＋ sheet. The camera, gallery, scan, phone and desktop
+   * tiles put a file in the mirror's inbox, which a tab on the remote host
+   * cannot read (`tab_on_host`): such a tab keeps only the project reference.
+   * A Tabby chat has no project to reference, so it keeps the other five. */
   const allAttachTiles: AttachTile[] = [
     { key: "camera", tone: "camera", label: t("mobile.add.camera"), hint: t("mobile.add.cameraHint"), untested: "mobile.add.camera",
       icon: <svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z" /><circle cx="12" cy="13" r="3.5" /></svg> },
     { key: "gallery", tone: "gallery", label: t("mobile.add.gallery"), hint: t("mobile.add.galleryHint"),
       icon: <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="8.5" cy="9.5" r="1.5" /><path d="m21 15-5-5-10 10" /></svg> },
+    { key: "scan", tone: "scan", label: t("mobile.scan.tile"), hint: t("mobile.scan.tileHint"), untested: "mobile.scan",
+      icon: <svg viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16" /></svg> },
     { key: "phone", tone: "files", label: t("mobile.add.phone"), hint: t("mobile.add.phoneHint"),
       icon: <svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" /><path d="M14 3v5h5" /></svg> },
     { key: "desktop", tone: "desktop", label: t("mobile.add.desktopTile"), hint: t("mobile.add.desktopHint"),
@@ -3624,7 +3634,12 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
               ...(picker?.hidden ? [t("terminal.reader.modelListing")] : []),
               ...(isUntested("agents.opencode.modelList") ? [t("mobile.focus.untested")] : []),
             ].join(" · ") }
-            : undefined}
+            : copilot && (picker?.hidden || isUntested("agents.copilot.modelList"))
+              ? { text: [
+                ...(picker?.hidden ? [t("terminal.reader.modelListing")] : []),
+                ...(isUntested("agents.copilot.modelList") ? [t("mobile.focus.untested")] : []),
+              ].join(" · ") }
+              : undefined}
         options={pickerOptions}
         waiting={t(!connected
           ? "mobile.model.waitingConnection"
@@ -3635,6 +3650,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
         onClose={closeModelSheet}
       />}</div>}
     {speechLangSheet && <SpeechLangSheet chosen={speechLang} onChoose={setSpeechLang} onClose={() => setSpeechLangSheet(false)} />}
+    {scanner.view}
     {addSheet && <AttachSheet
       title={t("mobile.add.title")}
       tiles={attachTiles}

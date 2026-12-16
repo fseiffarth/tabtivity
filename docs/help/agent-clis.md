@@ -378,7 +378,8 @@ read as an option. The vendor's cloud needs a plan that includes it.
 
 Claude, Codex, OpenCode, Antigravity, Copilot, Meta Muse Code and Cursor tabs can be
 used as a chat instead of the terminal — the same chat view the phone's Focus uses. The prompt row above
-the terminal ends in a view strip: one **Chat ⇄ Terminal** switch, then **Data** and **Diffs**. Click **Chat**:
+the terminal ends in a view strip: one **Chat ⇄ Terminal** switch (the view you are on is the brighter word;
+click the switch to flip to the other), then **Data** and **Diffs**. Click **Chat**:
 your prompts show on the right, the agent's answers on the left as
 formatted text, and slash commands as thin rules (a picture from the inbox
 named in a command, such as `/design`, shows under its rule). Type into the box at the
@@ -453,7 +454,10 @@ Chat when OpenCode or Claude Code drives it.
 effort and, in a git worktree, its name. Click the model or effort chip to
 change it from a list the CLI prints itself (OpenCode and Codex lists have a
 search field); a pick changes this session, and the list's **Default for new
-tabs** part changes what new sessions of the CLI start on. **Status** and
+tabs** part changes what new sessions of the CLI start on. Copilot's list
+scrolls, so the chip reads all of it first ("Reading the rest of the list…");
+a pick there applies to this session only (Copilot's `/config model` sets the
+default), and a model under **Unavailable models** cannot be picked. **Status** and
 **Context** (Claude and Codex show /status, Claude /context) open the session's
 meters. A remaining-percent chip says how much context is left, and limit chips
 show the 5-hour, weekly and, for Claude, Fable weekly allowance with the time
@@ -474,7 +478,13 @@ than a warm turn. To start over instead, type `/clear` (Claude) or `/new`
 (Codex). The chip goes away once you send the next message. A resumed Claude
 conversation shows Claude's own estimate in dollars instead.
 
-**Diffs** lists the files the conversation changed, newest first. Click the **+**
+**Diffs** lists the files the conversation changed, newest first. For Claude
+that includes files a shell command changed (a `sed` or a script, not only its
+edit tool); those cards say so, because Claude records them by comparing the
+folder before and after the command, so an edit another program made in the
+meantime can show up in them too. When one command changes many files, Claude
+keeps the lines of only the first few: the others get a card without a diff,
+and **±** opens the file's diff in the diff viewer. Click the **+**
 in the gutter of a diff line (Shift+click another line of the same hunk for a
 range) to write the agent a note; **Add to draft** in the header puts all your
 notes, each with the lines it is about, into the text box under Diffs for you
@@ -507,6 +517,13 @@ to open it, or out of the window to copy it into another app. When you follow
 an agent's file link to a tab of its own, that tab has a **Back to <agent>**
 button; it returns to the agent and closes the file tab if the link opened it
 (Shift+click keeps it open).
+
+**Picture previews on hover.** In Terminal and in Chat, resting the pointer on
+the path of a picture file shows the picture small in the hint above it: a
+picture your phone sent (its `@.tabtivity/inbox/…` reference), a plot the
+agent saved, or one it sent you. Pictures up to 24 MB in a local folder show;
+a remote host's files do not. A path written with a leading `@` (`@src/a.ts`)
+is a link too.
 
 **Chat in the side panel.** With a view other than Chat showing, the switch
 beside the view strip puts the agent's conversation in the side panel

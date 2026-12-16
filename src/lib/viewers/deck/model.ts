@@ -7,9 +7,9 @@
  * Three ideas are worth internalising before reading the types.
  *
  * **The PDF is a background plate, not the document.** A deck lives in its own
- * `*.eldeck.json` sidecar beside the base PDF. TeX regenerates that PDF on every
- * compile, so anything stored *inside* it dies the next time the author fixes a
- * typo. The sidecar survives arbitrarily many recompiles — and, being tracked
+ * `*.tabdeck.json` sidecar beside the base PDF (older decks: `*.eldeck.json`).
+ * TeX regenerates that PDF on every compile, so anything stored *inside* it dies
+ * the next time the author fixes a typo. The sidecar survives arbitrarily many recompiles — and, being tracked
  * text, it diffs, merges, and rides git lockstep to a remote host like any source
  * file.
  *

@@ -22,8 +22,10 @@ import {
   type SelectOption,
   type SelectPrompt,
 } from "../../../mobile-web/src/terminal/selectPrompt";
-import { isAntigravityTab, readAntigravityEffort, readAntigravityPicker, type AntigravityEffort } from "../../../mobile-web/src/terminal/antigravity";
+import { isAntigravityTab, readAntigravityEffort, readAntigravityFirstRun, readAntigravityPicker, type AntigravityEffort } from "../../../mobile-web/src/terminal/antigravity";
 import { isOpenCodeTab, openCodePickKeys, readOpenCodeNotice, readOpenCodePicker, readOpenCodePickerPage, type OpenCodePickerPage } from "../../../mobile-web/src/terminal/openCodeMini";
+import { readCopilotPicker, readCopilotPickerPage, type CopilotPickerPage } from "../../../mobile-web/src/terminal/copilotPicker";
+import { isCopilotTab } from "../../../mobile-web/src/terminal/copilotStatus";
 import { readPromptSuggestion } from "../../../mobile-web/src/terminal/promptSuggestion";
 import { queuedHintShown } from "../../../mobile-web/src/terminal/queuePull";
 import { bufferRows } from "../../../mobile-web/src/terminal/subagentInput";
@@ -154,14 +156,16 @@ export function readReaderLive(
   screen.forEach((line, index) => { if (isLiveEcho(line, agentLabel)) start = index + 1; });
   // Codex's hooks page replaces the input box, whose `›` its highlighted row
   // reads as: it is read off the whole screen.
-  const hooksPage = readCodexHooksPage(lines, agentLabel);
-  const tail = hooksPage ? lines : screen.slice(start);
+  // So does Antigravity's first-run step, whose highlight is its box's `>`.
+  const ownPage = readCodexHooksPage(lines, agentLabel)
+    ?? (isAntigravityTab(agentLabel) ? readAntigravityFirstRun(lines) : null);
+  const tail = ownPage ? lines : screen.slice(start);
   // No input box and no busy row: the CLI has put a screen of its own in its
   // place — a first run's theme picker or notes — read without a footer.
   const noFrame = frameStart >= lines.length;
   // Claude Code hides its input box while a dialog is up: with one on screen
   // the rows above it are output, however a list in them is marked.
-  const question = hooksPage ?? (tail.length > 0 && !boxHidesDialog(agentLabel, !noFrame, tail)
+  const question = ownPage ?? (tail.length > 0 && !boxHidesDialog(agentLabel, !noFrame, tail)
     ? (isOpenCodeTab(agentLabel) ? readOpenCodeNotice(tail) : null)
       ?? readSelectPrompt(tail, agentLabel, columns) ?? readReviewStep(tail, agentLabel)
       ?? (noFrame && !agentWork(lines) ? readStrayDialog(tail, columns) : null)
@@ -249,7 +253,7 @@ export function sameReaderLive(a: ReaderLive, b: ReaderLive): boolean {
 function sameStatus(a: SessionStatus | null, b: SessionStatus | null): boolean {
   if (!a || !b) return a === b;
   return a.model === b.model && a.effort === b.effort && a.branch === b.branch
-    && a.context === b.context && a.mode === b.mode && a.path === b.path && a.goal === b.goal;
+    && a.context === b.context && a.mode === b.mode && a.codexPermission === b.codexPermission && a.path === b.path && a.goal === b.goal;
 }
 
 /**
@@ -261,7 +265,8 @@ function sameStatus(a: SessionStatus | null, b: SessionStatus | null): boolean {
 export function readModelPicker(buffer: ReadableBufferLike, agentLabel: string): SelectPrompt | null {
   const { lines } = readableScreen(buffer, READER_ROWS);
   if (isAntigravityTab(agentLabel)) return readAntigravityPicker(lines);
-  return isOpenCodeTab(agentLabel) ? readOpenCodePicker(lines) : readSelectPrompt(lines, agentLabel);
+  if (isOpenCodeTab(agentLabel)) return readOpenCodePicker(lines);
+  return isCopilotTab(agentLabel) ? readCopilotPicker(lines) : readSelectPrompt(lines, agentLabel);
 }
 
 /** The effort slider Antigravity's `Switch Model` dialog draws under the row
@@ -275,6 +280,12 @@ export function readAntigravitySlider(buffer: ReadableBufferLike): AntigravityEf
  * what `OpenCodePickerWalk` puts the whole list together from. */
 export function readOpenCodeModelPage(buffer: ReadableBufferLike): OpenCodePickerPage | null {
   return readOpenCodePickerPage(readableScreen(buffer, READER_ROWS).lines);
+}
+
+/** The frame of Copilot's picker on screen: a slice of its list, which the
+ * walk (`OpenCodePickerWalk` with `COPILOT_WALK`) puts together. */
+export function readCopilotModelPage(buffer: ReadableBufferLike): CopilotPickerPage | null {
+  return readCopilotPickerPage(readableScreen(buffer, READER_ROWS).lines);
 }
 
 /** The keys that answer the picker with `option`: OpenCode's is answered by

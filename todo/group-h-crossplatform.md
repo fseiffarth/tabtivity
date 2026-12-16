@@ -4231,6 +4231,40 @@ Open gaps that are *not* decided: item 2442 (audit of 2026-11-12).
     - [ ] ✅ Works on macOS
     - [ ] ❌ Doesn't work on macOS
 
+- [ ] **31cy — Document scanner in the phone app** (2026-12-14; code-complete,
+  automated tests passing — `MobileScanDetect`, `MobileScanFilters`,
+  `MobileScanFlow`, `MobileScanPdf`, `MobileScanWarp`; ⚠️ never run on a phone).
+  Code `mobile-web/src/scan/`; entry points **Scan here** (Files library),
+  **Scan a document** (project ＋ menu), **Scan** (composer ＋ tile). No backend
+  change: the PDF goes through the existing upload and inbox routes. Untested id
+  `mobile.scan`. Needs the PWA rebuilt (`npm run mobile:bundle`).
+  - [ ] 🖐️ Manual QA, phone — (1) Android and iOS: each of the three starts opens
+    the camera straight from the tap; cancelling the camera leaves nothing on
+    screen. (2) A portrait photo and a landscape photo (EXIF) both show upright;
+    a HEIC photo opens (iOS) or says it cannot; a 48 MP photo does not run the
+    page out of memory. (3) Corner detection on real paper: a dark desk, a wood
+    desk, a light desk (the light one may miss: the note shows and Whole photo
+    works). (4) Drag a corner and an edge dot with a finger: the loupe shows
+    what is under it; a bow-tie outline turns red and Next is off; Rotate turns
+    a quarter clockwise. (5) Next → **Auto**, **Grayscale**, **Black and white**,
+    **Original** each look right; the choice sticks for the next page and the
+    next scan. (6) Three pages: reorder, delete, tap one to re-edit, **Add from
+    photos** with several photos; save → one PDF named "Scan YYYY-MM-DD HHMM"
+    lands in the folder as an upload row; **Undo** removes it. (7) ＋ → **Scan a
+    document** lands in the inbox; composer ＋ → **Scan** attaches it and the
+    next message carries its @reference. (8) A scan over 24 MB from the ＋ routes
+    is refused with the remove-pages sentence. (9) Android Back goes clean-up →
+    corners → pages, then asks **Discard this scan?**. (10) Tablet split layout
+    and the light, dark and other themes look right.
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
+
 - [~] **31cl — The phone's Diverged list** (2026-10-30; code-complete, automated
   tests passing — `MobileDiverged.test.ts`, `MobileDivergedSheet.test.tsx`,
   `mobile_control::diverged`, `the_diverged_list_goes_through_the_window_behind_its_switches`;

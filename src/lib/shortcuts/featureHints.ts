@@ -95,7 +95,9 @@ export const FEATURE_HINTS = [
   { id: "tab-cross-window", anchor: ".tab-strip", ambient: true },
   { id: "tab-restore", anchor: ".tab-strip", ambient: true },
   { id: "tab-search", anchor: ".tab-strip", ambient: true },
-  { id: "tab-chat", anchor: ".reader-view-tabs", ambient: true },
+  // Only while the agent tab shows its terminal (where a newcomer starts), and
+  // not ambient: it is about the tab the user has open, so it comes up early.
+  { id: "tab-chat", anchor: ".reader-view-tabs[data-view=\"terminal\"]" },
   { id: "tab-attach", anchor: ".reader-view-tabs", ambient: true },
   { id: "tab-data", anchor: ".reader-view-tabs", ambient: true },
   { id: "prompt-strip", anchor: ".prompt-strip", ambient: true },

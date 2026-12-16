@@ -402,7 +402,10 @@ export function TerminalPromptStrip({
           <span className="reader-topbar-actions" ref={actionSlot} />
         </>}
         {topBar && reader ? <>
-          <div className="reader-view-tabs" role="tablist" aria-label={t("terminal.reader.views")} onKeyDown={(event) => {
+          <div className="reader-view-tabs" role="tablist" aria-label={t("terminal.reader.views")}
+            // Which of Chat or Terminal the pill stands on: the "Prefer a
+            // chat?" hint points here only while it is Terminal.
+            data-view={reader.open ? "chat" : "terminal"} onKeyDown={(event) => {
             if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
             event.preventDefault();
             event.stopPropagation();
@@ -413,8 +416,12 @@ export function TerminalPromptStrip({
             tabs[next]?.click();
           }}>
             {/* Chat and Terminal share one pill: picked, a click flips it to
-                the other; from Data or Diffs, a click comes back to it. */}
+                the other; from Data or Diffs, a click comes back to it. Both
+                words always show, the current one in ink, so a newcomer on
+                Terminal sees there is a Chat to flip to. Its name is the
+                current one alone. */}
             <button type="button" role="tab" className="reader-view-flip"
+              aria-label={t(reader.open ? "terminal.reader.showReader" : "terminal.reader.showTerminal")}
               aria-selected={!reader.changes?.open && !reader.files?.open}
               tabIndex={!reader.changes?.open && !reader.files?.open ? 0 : -1}
               title={reader.changes?.open || reader.files?.open ? undefined : t(reader.open ? "terminal.reader.showTerminalHint" : "terminal.reader.showReaderHint")}
@@ -426,11 +433,9 @@ export function TerminalPromptStrip({
                 }
                 reader.onToggle();
               }}>
-              <span className="prompt-strip-mode">
-                <span aria-hidden={!reader.open}>{t("terminal.reader.showReader")}</span>
-                <span aria-hidden={reader.open}>{t("terminal.reader.showTerminal")}</span>
-              </span>
+              <span className={reader.open ? "reader-view-flip-word current" : "reader-view-flip-word"} aria-hidden="true">{t("terminal.reader.showReader")}</span>
               <span className="reader-view-flip-mark" aria-hidden="true">⇄</span>
+              <span className={reader.open ? "reader-view-flip-word" : "reader-view-flip-word current"} aria-hidden="true">{t("terminal.reader.showTerminal")}</span>
             </button>
             {reader.files && <button type="button" role="tab" aria-selected={reader.files.open}
               tabIndex={reader.files.open ? 0 : -1}

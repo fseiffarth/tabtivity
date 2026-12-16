@@ -1449,6 +1449,9 @@ export interface ChatChange {
   at?: string;
   cut?: boolean;
   moved_to?: string;
+  /** Recorded around a shell command, not by an editing tool: another
+   * process's edit made meanwhile can be in it. */
+  shell?: boolean;
   /** The file as the library rows it now, to open it by; absent for one the
    * library would not list: deleted since, in a worktree, a box's. */
   file?: PhoneMarkupFile;

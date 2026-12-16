@@ -2,6 +2,7 @@ import { StartHere } from "./StartHere";
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { subscribeTauri } from "../../hooks/useTauriListener";
 import { usePaneRects, type PaneRegionRect } from "./usePaneRects";
+import { useClassicWorkspace } from "./classicWorkspace";
 import { useDividerDrag } from "./useDividerDrag";
 import { createPortal, flushSync } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
@@ -249,9 +250,11 @@ function CenterPanelImpl() {
   // mounted in the flat pane layer below (its PTY survives). All measurement and
   // drop-target resolution keys off THIS tree so the previewed layout is what
   // the pointer hit-tests against.
+  const focusPane = useClassicWorkspace()?.groupId;
   const renderLayout = useMemo(
-    () => dragPreviewLayout(layout, dragKind, dragKey, dragFromGroup, fullscreenGroupId != null),
-    [layout, dragKind, dragKey, dragFromGroup, fullscreenGroupId],
+    () => (focusPane && findGroup(layout, focusPane)) ||
+      dragPreviewLayout(layout, dragKind, dragKey, dragFromGroup, fullscreenGroupId != null),
+    [layout, dragKind, dragKey, dragFromGroup, fullscreenGroupId, focusPane],
   );
 
   useEffect(() => {
@@ -1084,6 +1087,7 @@ function CenterPanelImpl() {
   return (
     <div
       ref={panelRef}
+      data-pane-focus={focusPane || undefined}
       className={`center-panel${dragging ? " dragging" : ""}${fsActive ? " fullscreen" : ""}${windowMoving ? " moving" : ""}`}
     >
       {/* Subwindow frame layer: the recursive layout tree for the current scope.
@@ -1161,6 +1165,7 @@ function CenterPanelImpl() {
             !(rootConsoleOpen && scopeKey === ROOT_SCOPE) &&
             !(scopeKey === ROOT_SCOPE && overlayAgentShown.has(tab.key)) &&
             groupId != null &&
+            (!focusPane || groupId === focusPane) &&
             activeKeyOfGroup.get(groupId) === tab.key &&
             (!fsActive || groupId === fullscreenGroupId);
           // A project's or box's tab the cockpit's detail pane draws stands

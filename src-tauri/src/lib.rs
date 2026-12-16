@@ -1470,7 +1470,7 @@ impl Singletons {
 /// as the user's and race the window's restore.
 pub fn standalone_core_state() -> app_core::CoreState {
     Singletons::new(WorkspaceState {
-        backend: Box::new(platform::null::NullBackend),
+        backend: std::sync::Arc::new(platform::null::NullBackend),
     })
     .core_state()
 }

@@ -31,17 +31,20 @@ describe("deckStem", () => {
     expect(deckStem("  talk  ")).toBe("talk");
     expect(deckStem("talk.pdf")).toBe("talk");
     expect(deckStem("talk.PDF")).toBe("talk");
+    expect(deckStem("talk.tabdeck.json")).toBe("talk");
     expect(deckStem("talk.eldeck.json")).toBe("talk");
+    // A new deck is always written under the current suffix.
+    expect(deckFileName(deckStem("talk.eldeck.json"))).toBe("talk.tabdeck.json");
   });
 
   it("leaves an unrelated extension alone — it is part of the name", () => {
     expect(deckStem("talk.v2")).toBe("talk.v2");
-    expect(deckFileName(deckStem("talk.v2"))).toBe("talk.v2.eldeck.json");
+    expect(deckFileName(deckStem("talk.v2"))).toBe("talk.v2.tabdeck.json");
   });
 });
 
 describe("createDeckFile", () => {
-  it("writes a parseable deck at <folder>/<stem>.eldeck.json", async () => {
+  it("writes a parseable deck at <folder>/<stem>.tabdeck.json", async () => {
     const out = await createDeckFile({
       projectDir: "/p",
       projectId: "proj",
@@ -51,18 +54,18 @@ describe("createDeckFile", () => {
 
     expect(out).toMatchObject({
       stem: "kickoff",
-      fileName: "kickoff.eldeck.json",
-      rel: "talks/kickoff.eldeck.json",
-      abs: "/p/talks/kickoff.eldeck.json",
+      fileName: "kickoff.tabdeck.json",
+      rel: "talks/kickoff.tabdeck.json",
+      abs: "/p/talks/kickoff.tabdeck.json",
     });
 
     expect(calls.map((c) => c.cmd)).toEqual(["create_file", "write_file_text"]);
     expect(calls[0].args).toMatchObject({
       projectDir: "/p",
-      relPath: "talks/kickoff.eldeck.json",
+      relPath: "talks/kickoff.tabdeck.json",
     });
     expect(calls[1].args).toMatchObject({
-      path: "/p/talks/kickoff.eldeck.json",
+      path: "/p/talks/kickoff.tabdeck.json",
       projectId: "proj",
     });
 
@@ -78,7 +81,7 @@ describe("createDeckFile", () => {
       relDir: "",
       name: "talk",
     });
-    expect(out.rel).toBe("talk.eldeck.json");
-    expect(out.abs).toBe("/p/talk.eldeck.json");
+    expect(out.rel).toBe("talk.tabdeck.json");
+    expect(out.abs).toBe("/p/talk.tabdeck.json");
   });
 });

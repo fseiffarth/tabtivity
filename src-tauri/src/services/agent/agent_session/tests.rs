@@ -1077,6 +1077,64 @@ fn the_powershell_hook_writes_the_bg_record() {
     );
 }
 
+/// Codex's "Approve for me" picked in the session lives only in its rollout
+/// (0.177.4 on Windows, 2026-12-15): its approval requests go to the reviewer
+/// agent, so they must not light the tab as a question; the rollout's last
+/// word outranks the config, and the JSON-escaped Windows path is read.
+#[cfg(windows)]
+#[test]
+fn the_powershell_hook_reads_codex_auto_review_from_the_rollout() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = dir.path().join("live");
+    let codex_home = dir.path().join("codex-home");
+    std::fs::create_dir_all(&codex_home).unwrap();
+    let script = dir.path().join("hook.ps1");
+    std::fs::write(&script, powershell_hook_script_body(&live.to_string_lossy(), "app.exe")).unwrap();
+    let uid = "88888888-8888-4888-8888-888888888888";
+    let sid = "01a279cc-2d2b-7f13-b1af-f6d2f040b87c";
+    let rollout = dir.path().join("rollout.jsonl");
+    let json_path = rollout.to_string_lossy().replace('\\', "\\\\");
+    let run = |event: &str, extra: &str| {
+        use std::io::Write;
+        let mut child = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(&script)
+            .env(crate::app_env!("TAB_UID"), uid)
+            .env(crate::app_env!("TAB_AGENT"), "codex")
+            .env("CODEX_HOME", &codex_home)
+            // Set when the tests run under Claude Code: the hook then drops a
+            // Codex tab's events as a nested Claude's.
+            .env_remove("CLAUDECODE")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let payload = format!(r#"{{"session_id":"{sid}","hook_event_name":"{event}"{extra}}}"#);
+        child.stdin.take().unwrap().write_all(payload.as_bytes()).unwrap();
+        assert!(child.wait().unwrap().success());
+    };
+    let turn = || {
+        std::fs::read_to_string(live.join(format!("{uid}.turn"))).unwrap_or_default().split(' ').next().unwrap_or("").to_string()
+    };
+    let context = |reviewer: &str| format!(r#"{{"type":"turn_context","payload":{{"approvals_reviewer":"{reviewer}"}}}}"#);
+    let quoted = r#"{"type":"response_item","payload":{"output":"{\"approvals_reviewer\":\"auto_review\"}"}}"#;
+    let ask = format!(r#","tool_name":"Bash","transcript_path":"{json_path}""#);
+    run("SessionStart", r#","source":"startup""#);
+    for (config, rows, asks) in [
+        ("", vec![context("auto_review")], false),
+        ("approvals_reviewer = \"auto_review\"\n", vec![context("auto_review"), context("user")], true),
+        ("", vec![context("auto_review"), quoted.to_string()], false),
+        ("", vec![quoted.to_string()], true),
+        ("approvals_reviewer = \"auto_review\"\n", vec![quoted.to_string()], false),
+    ] {
+        std::fs::write(codex_home.join("config.toml"), config).unwrap();
+        std::fs::write(&rollout, rows.join("\n") + "\n").unwrap();
+        run("UserPromptSubmit", "");
+        run("PermissionRequest", &ask);
+        assert_eq!(turn(), if asks { "decision" } else { "working" }, "{config} {rows:?}");
+    }
+}
+
 /// `/fork` starts a thread with no `SessionStart` the matcher lets through, so
 /// the fork's rollout is what moves the record (Codex 0.166.0, payloads and
 /// rollout header as captured). The move comes on the fork's first event, or a
@@ -1869,6 +1927,34 @@ fn hook_script_records_the_turn_state_for_the_tabs_own_session_only() {
         run_hook_with(&script, &live, codex_uid, Some("codex"), false, &home_env, &ev(codex_id, "PermissionRequest", approval));
         assert_eq!(cturn().as_deref(), Some(if asks { "decision" } else { "working" }), "{config}");
     }
+    // "Approve for me" picked in the session (at its start or in
+    // /permissions) never reaches the config, only the rollout's rows
+    // (0.177.4, 2026-12-15): their last word wins over the config either way,
+    // and a field quoted in a tool's output (escaped there) is no word.
+    let rollout = tmp.join("rollout.jsonl");
+    let with_rollout = format!(r#"{approval},"transcript_path":"{}""#, rollout.to_str().unwrap());
+    let context = |reviewer: &str| {
+        format!(r#"{{"type":"turn_context","payload":{{"approval_policy":"on-request","approvals_reviewer":"{reviewer}"}}}}"#)
+    };
+    let settings = |reviewer: &str| {
+        format!(r#"{{"type":"event_msg","payload":{{"type":"thread_settings_applied","thread_settings":{{"approvals_reviewer":"{reviewer}"}}}}}}"#)
+    };
+    let quoted = r#"{"type":"response_item","payload":{"type":"function_call_output","output":"{\"approvals_reviewer\":\"auto_review\"}"}}"#;
+    for (config, rows, asks) in [
+        ("approvals_reviewer = \"user\"\n", vec![context("auto_review")], false),
+        ("", vec![context("auto_review"), quoted.to_string()], false),
+        ("", vec![context("auto_review"), settings("user")], true),
+        ("approvals_reviewer = \"auto_review\"\n", vec![context("user")], true),
+        ("", vec![r#"{"type":"turn_context","payload":{}}"#.to_string(), quoted.to_string()], true),
+        ("approvals_reviewer = \"auto_review\"\n", vec![quoted.to_string()], false),
+    ] {
+        std::fs::write(codex_home.join("config.toml"), config).unwrap();
+        std::fs::write(&rollout, rows.join("\n") + "\n").unwrap();
+        run_hook(&script, &live, codex_uid, Some("codex"), false, &ev(codex_id, "UserPromptSubmit", ""));
+        run_hook_with(&script, &live, codex_uid, Some("codex"), false, &home_env, &ev(codex_id, "PermissionRequest", &with_rollout));
+        assert_eq!(cturn().as_deref(), Some(if asks { "decision" } else { "working" }), "{config} {rows:?}");
+    }
+    std::fs::write(codex_home.join("config.toml"), "").unwrap();
     run_hook(&script, &live, codex_uid, Some("codex"), false, &ev(codex_id, "PostToolUse", r#","tool_name":"Bash""#));
     // An async question (`request_user_input_async`, the shapes 0.169.0 sent):
     // the turn works on, but reads as a question until the reply names the

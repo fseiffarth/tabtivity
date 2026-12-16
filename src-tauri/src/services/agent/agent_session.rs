@@ -3440,11 +3440,20 @@ fn posix_hook_script_body_with(live_dir: &str, proc_root: &str) -> String {
          # fence every command asks to escalate, so each one lit the tab as a\n\
          # question for the seconds the review took. Under auto-review the turn\n\
          # stays working; a dialog that still reaches the user is read off the\n\
-         # screen. Only the home's top-level key counts (a profile's does not).\n\
-         if [ \"$event:${UPPER}_TAB_AGENT\" = PermissionRequest:codex ] &&\n\
-         \x20 sed -n -e '/^[[:space:]]*\\[/q' -e '/^[[:space:]]*approvals_reviewer[[:space:]]*=[[:space:]]*.auto_review.[[:space:]]*\\(#.*\\)\\{{0,1\\}}$/p' \\\n\
-         \x20   \"${{CODEX_HOME:-$HOME/.codex}}/config.toml\" 2>/dev/null | grep -q .; then\n\
-         \x20 turn=\n\
+         # screen. The session's own word wins: \"Approve for me\" picked at its\n\
+         # start or in /permissions is never written to the config, only to the\n\
+         # rollout's turn_context / thread_settings_applied rows (0.177.4,\n\
+         # 2026-12-15); a field quoted in a tool's output is escaped there, so\n\
+         # it does not match. Without one, the home's top-level key counts (a\n\
+         # profile's does not).\n\
+         if [ \"$event:${UPPER}_TAB_AGENT\" = PermissionRequest:codex ]; then\n\
+         \x20 rev=\n\
+         \x20 [ -n \"$tpath\" ] && rev=$(grep -o '\"approvals_reviewer\":\"[a-z_]*\"' \"$tpath\" 2>/dev/null | tail -n 1)\n\
+         \x20 case \"$rev\" in\n\
+         \x20   *'\"auto_review\"') turn= ;;\n\
+         \x20   '') sed -n -e '/^[[:space:]]*\\[/q' -e '/^[[:space:]]*approvals_reviewer[[:space:]]*=[[:space:]]*.auto_review.[[:space:]]*\\(#.*\\)\\{{0,1\\}}$/p' \\\n\
+         \x20     \"${{CODEX_HOME:-$HOME/.codex}}/config.toml\" 2>/dev/null | grep -q . && turn= ;;\n\
+         \x20 esac\n\
          fi\n\
          # Codex's async question (`request_user_input_async`, 0.169.0) leaves the\n\
          # turn running: asked, its PostToolUse comes at once, and the question\n\
@@ -3707,14 +3716,26 @@ fn powershell_hook_script_body(live_dir: &str, host_exe: &str) -> String {
          # The turn state, from the events the agent fires as it works (see the\r\n\
          # POSIX twin for the mapping). A Codex whose approvals go to its reviewer\r\n\
          # agent (`approvals_reviewer = \"auto_review\"`, top level) opens no dialog\r\n\
-         # on PermissionRequest: the turn stays working.\r\n\
+         # on PermissionRequest: the turn stays working. The session's own word\r\n\
+         # in its rollout wins over the config (see the POSIX twin).\r\n\
          $codexReviews = $false\r\n\
          if (($event -eq 'PermissionRequest') -and ($env:{UPPER}_TAB_AGENT -eq 'codex')) {{\r\n\
-         \x20 $cfgDir = $env:CODEX_HOME\r\n\
-         \x20 if ([string]::IsNullOrEmpty($cfgDir)) {{ $cfgDir = Join-Path $HOME '.codex' }}\r\n\
-         \x20 foreach ($line in @(Get-Content -LiteralPath (Join-Path $cfgDir 'config.toml') -ErrorAction SilentlyContinue)) {{\r\n\
-         \x20   if ($line -match '^\\s*\\[') {{ break }}\r\n\
-         \x20   if ($line -match '^\\s*approvals_reviewer\\s*=\\s*.auto_review.\\s*(#.*)?$') {{ $codexReviews = $true }}\r\n\
+         \x20 $rev = ''\r\n\
+         \x20 $rmt = [regex]::Match($payload, '\"transcript_path\"\\s*:\\s*\"([^\"]*)\"')\r\n\
+         \x20 if ($rmt.Success) {{\r\n\
+         \x20   $raw = Get-Content -LiteralPath ($rmt.Groups[1].Value -replace '\\\\\\\\', '\\') -Raw -ErrorAction SilentlyContinue\r\n\
+         \x20   $hits = [regex]::Matches([string]$raw, '\"approvals_reviewer\":\"([a-z_]*)\"')\r\n\
+         \x20   if ($hits.Count -gt 0) {{ $rev = $hits[$hits.Count - 1].Groups[1].Value }}\r\n\
+         \x20 }}\r\n\
+         \x20 if ($rev -ne '') {{\r\n\
+         \x20   $codexReviews = $rev -eq 'auto_review'\r\n\
+         \x20 }} else {{\r\n\
+         \x20   $cfgDir = $env:CODEX_HOME\r\n\
+         \x20   if ([string]::IsNullOrEmpty($cfgDir)) {{ $cfgDir = Join-Path $HOME '.codex' }}\r\n\
+         \x20   foreach ($line in @(Get-Content -LiteralPath (Join-Path $cfgDir 'config.toml') -ErrorAction SilentlyContinue)) {{\r\n\
+         \x20     if ($line -match '^\\s*\\[') {{ break }}\r\n\
+         \x20     if ($line -match '^\\s*approvals_reviewer\\s*=\\s*.auto_review.\\s*(#.*)?$') {{ $codexReviews = $true }}\r\n\
+         \x20   }}\r\n\
          \x20 }}\r\n\
          }}\r\n\
          $turn = ''\r\n\

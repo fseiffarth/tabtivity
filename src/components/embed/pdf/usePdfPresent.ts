@@ -7,7 +7,7 @@ import { subscribeTauri } from "../../../hooks/useTauriListener";
 import { writeFileBytes, fileMtime, describeFileErrorKey } from "../../../lib/files/fileAccess";
 import { useExperimental } from "../../../lib/experimental";
 import { emptyDeck } from "../../../lib/viewers/deck/model";
-import { deckPathForPdf, serializeDeck } from "../../../lib/viewers/deck/sidecar";
+import { resolveDeckPathForPdf, serializeDeck } from "../../../lib/viewers/deck/sidecar";
 import {
   type PdfPresentReady,
   type PdfPresentSeed,
@@ -47,13 +47,16 @@ export function usePdfPresent({
   const openAsDeck = useCallback(async () => {
     setMakingDeck(true);
     try {
-      const deckPath = deckPathForPdf(path);
       // "Is there a deck?" by stat, not by reading it: a read also fails for a
       // deck that is not UTF-8 text or is over the text cap, and that deck must
       // be opened (and shown broken), never written over with an empty one.
-      const exists = await fileMtime(deckPath, scope).then(
-        () => true,
-        () => false,
+      // `<stem>.tabdeck.json` first, then an older `<stem>.eldeck.json` (opened
+      // and saved in place under its own name); a new deck is always tabdeck.
+      const { path: deckPath, exists } = await resolveDeckPathForPdf(path, (p) =>
+        fileMtime(p, scope).then(
+          () => true,
+          () => false,
+        ),
       );
       if (!exists) {
         const deck = emptyDeck(basename(path));
@@ -71,7 +74,7 @@ export function usePdfPresent({
       const { openLinkedFile } = await import("../fileViewer/openLinked");
       openLinkedFile(tabKey, dirname(path) || "/", {
         path: deckPath,
-        viewer: "eldeck",
+        viewer: "tabdeck",
         label: basename(deckPath),
       });
     } catch (e) {

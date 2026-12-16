@@ -1,0 +1,235 @@
+/**
+ * The mirrored laser/marker's arithmetic (`deck/ink.ts`). The speaker's stage
+ * and the projector's stage differ in size and aspect, and the slide is
+ * letterboxed differently in each, so the only shared frame is the slide: a
+ * point must map pointer → slide fraction → the other window's slide and land
+ * on the same spot of the slide, and a stroke must keep its thickness relative
+ * to the slide. Pointer-rate input is coalesced to one message per frame, and
+ * the receiver's reducer has to survive lost or overlapping stroke parts.
+ */
+import { describe, expect, it, vi } from "vitest";
+import {
+  EMPTY_PICTURE,
+  applyInk,
+  createInkBatcher,
+  frameRectIn,
+  fromFrame,
+  laserScale,
+  onFrame,
+  roundFrac,
+  toFrame,
+  widthFrac,
+  widthPx,
+} from "../../lib/viewers/deck/ink";
+import type { PresentInk } from "../../lib/viewers/deck/present";
+
+describe("slide-fraction mapping", () => {
+  // Speaker: a 16:9 slide pillarboxed in a stage next to a notes column.
+  const speaker = { left: 40, top: 100, width: 800, height: 450 };
+  // Projector: the same slide letterboxed full screen.
+  const audience = { left: 0, top: 60, width: 1920, height: 1080 };
+
+  it("lands a point on the same spot of the slide in both windows", () => {
+    const f = toFrame(440, 325, speaker); // the slide's centre
+    expect(f).toEqual([0.5, 0.5]);
+    expect(fromFrame(f, audience)).toEqual({ x: 960, y: 600 });
+    const corner = toFrame(40 + 800 * 0.25, 100 + 450 * 0.75, speaker);
+    expect(fromFrame(corner, audience)).toEqual({ x: 480, y: 60 + 810 });
+  });
+
+  it("round-trips through the fraction", () => {
+    const p = fromFrame(toFrame(123.5, 456.25, speaker), speaker);
+    expect(p.x).toBeCloseTo(123.5, 9);
+    expect(p.y).toBeCloseTo(456.25, 9);
+  });
+
+  it("tells on-slide from the letterbox", () => {
+    expect(onFrame([0, 1])).toBe(true);
+    expect(onFrame([0.5, 0.5])).toBe(true);
+    expect(onFrame([-0.01, 0.5])).toBe(false);
+    expect(onFrame([0.5, 1.2])).toBe(false);
+  });
+
+  it("does not divide by an empty frame", () => {
+    expect(toFrame(5, 5, { left: 0, top: 0, width: 0, height: 0 })).toEqual([0, 0]);
+  });
+
+  it("rounds to four decimals", () => {
+    expect(roundFrac(0.123456)).toBe(0.1235);
+    expect(roundFrac(1 / 3)).toBe(0.3333);
+  });
+});
+
+describe("width scaling", () => {
+  it("keeps a stroke's thickness relative to the slide", () => {
+    const w = widthFrac(16, 800);
+    expect(w).toBe(0.02);
+    expect(widthPx(w, 1920)).toBeCloseTo(38.4, 9);
+    expect(widthPx(w, 800)).toBeCloseTo(16, 9);
+  });
+
+  it("never draws thinner than a hairline, and copes with no frame", () => {
+    expect(widthPx(0.0001, 100)).toBe(0.5);
+    expect(widthFrac(16, 0)).toBe(0);
+  });
+
+  it("grows the projector's laser with the slide, within bounds", () => {
+    expect(laserScale(450)).toBe(1);
+    expect(laserScale(1080)).toBe(1.5);
+    expect(laserScale(5000)).toBe(3);
+    expect(laserScale(0)).toBe(1);
+    expect(laserScale(Number.NaN)).toBe(1);
+  });
+});
+
+describe("frameRectIn", () => {
+  it("falls back to bounding rects when the offset chain misses the host", () => {
+    const host = document.createElement("div");
+    const frame = document.createElement("div");
+    host.appendChild(frame);
+    host.getBoundingClientRect = () => ({ left: 10, top: 20, width: 500, height: 300 }) as DOMRect;
+    frame.getBoundingClientRect = () => ({ left: 60, top: 45, width: 400, height: 225 }) as DOMRect;
+    expect(frameRectIn(frame, host)).toEqual({ left: 50, top: 25, width: 400, height: 225 });
+  });
+});
+
+/** A manual frame clock for the batcher. */
+function clock() {
+  let next = 1;
+  const queued = new Map<number, () => void>();
+  return {
+    schedule: (cb: () => void) => {
+      const h = next++;
+      queued.set(h, cb);
+      return h;
+    },
+    cancel: (h: number) => {
+      queued.delete(h);
+    },
+    frame: () => {
+      const cbs = [...queued.values()];
+      queued.clear();
+      cbs.forEach((cb) => cb());
+    },
+    pending: () => queued.size,
+  };
+}
+
+describe("createInkBatcher", () => {
+  it("coalesces pointer-rate laser samples into one message per frame", () => {
+    const c = clock();
+    const sent: PresentInk[] = [];
+    const b = createInkBatcher((m) => sent.push(m), c.schedule, c.cancel);
+    b.laser([0.1, 0.1], "#f00");
+    b.laser([0.2, 0.2], "#f00");
+    b.laser([0.30004, 0.3], "#f00");
+    expect(sent).toEqual([]);
+    expect(c.pending()).toBe(1);
+    c.frame();
+    expect(sent).toEqual([
+      { kind: "laser", color: "#f00", pts: [[0.1, 0.1], [0.2, 0.2], [0.3, 0.3]], head: [0.3, 0.3] },
+    ]);
+    c.frame();
+    expect(sent).toHaveLength(1);
+  });
+
+  it("keeps the trail short and hides the dot when the pointer leaves the slide", () => {
+    const c = clock();
+    const sent: PresentInk[] = [];
+    const b = createInkBatcher((m) => sent.push(m), c.schedule, c.cancel);
+    for (let i = 0; i < 20; i++) b.laser([i / 100, 0], "#f00");
+    b.laser(null, "#f00");
+    c.frame();
+    const msg = sent[0] as Extract<PresentInk, { kind: "laser" }>;
+    expect(msg.pts).toHaveLength(8);
+    expect(msg.pts[7]).toEqual([0.19, 0]);
+    expect(msg.head).toBeNull();
+  });
+
+  it("streams a stroke as parts that continue where the last one ended", () => {
+    const c = clock();
+    const sent: PresentInk[] = [];
+    const b = createInkBatcher((m) => sent.push(m), c.schedule, c.cancel);
+    const stroke = { color: "#ff0", w: 0.02, a: 0.4, pts: [[0, 0]] as Array<[number, number]> };
+    b.draft(1, stroke);
+    stroke.pts.push([0.1, 0.1]);
+    b.draft(1, stroke);
+    c.frame();
+    stroke.pts.push([0.2, 0.2]);
+    b.draft(1, stroke);
+    c.frame();
+    expect(sent).toEqual([
+      { kind: "draft", id: 1, color: "#ff0", w: 0.02, a: 0.4, start: 0, pts: [[0, 0], [0.1, 0.1]] },
+      { kind: "draft", id: 1, color: "#ff0", w: 0.02, a: 0.4, start: 2, pts: [[0.2, 0.2]] },
+    ]);
+    // A new stroke starts from 0.
+    b.draft(2, { ...stroke, pts: [[0.5, 0.5]] });
+    c.frame();
+    expect(sent[2]).toMatchObject({ kind: "draft", id: 2, start: 0, pts: [[0.5, 0.5]] });
+  });
+
+  it("flushes what is pending before an immediate message, so a commit is never overtaken", () => {
+    const c = clock();
+    const sent: PresentInk[] = [];
+    const b = createInkBatcher((m) => sent.push(m), c.schedule, c.cancel);
+    b.draft(1, { color: "#ff0", w: 0.02, a: 0.4, pts: [[0, 0]] });
+    b.send({ kind: "strokes", strokes: [] });
+    expect(sent.map((m) => m.kind)).toEqual(["draft", "strokes"]);
+    expect(c.pending()).toBe(0);
+    c.frame();
+    expect(sent).toHaveLength(2);
+  });
+
+  it("sends nothing after dispose", () => {
+    const c = clock();
+    const emit = vi.fn();
+    const b = createInkBatcher(emit, c.schedule, c.cancel);
+    b.laser([0.5, 0.5], "#f00");
+    b.dispose();
+    c.frame();
+    b.send({ kind: "off" });
+    expect(emit).not.toHaveBeenCalled();
+  });
+});
+
+describe("applyInk", () => {
+  const part = (id: number, start: number, pts: Array<[number, number]>): PresentInk => ({
+    kind: "draft",
+    id,
+    color: "#ff0",
+    w: 0.02,
+    a: 0.4,
+    start,
+    pts,
+  });
+
+  it("builds a draft from its parts, tolerating a resent overlap", () => {
+    let pic = applyInk(EMPTY_PICTURE, part(1, 0, [[0, 0], [0.1, 0.1]]));
+    pic = applyInk(pic, part(1, 2, [[0.2, 0.2]]));
+    pic = applyInk(pic, part(1, 1, [[0.15, 0.15], [0.25, 0.25]]));
+    expect(pic.draft?.stroke.pts).toEqual([[0, 0], [0.15, 0.15], [0.25, 0.25]]);
+  });
+
+  it("ignores a part that does not join up, and one with no start", () => {
+    let pic = applyInk(EMPTY_PICTURE, part(1, 0, [[0, 0]]));
+    const gap = applyInk(pic, part(1, 5, [[0.9, 0.9]]));
+    expect(gap).toBe(pic);
+    pic = applyInk(EMPTY_PICTURE, part(2, 3, [[0.9, 0.9]]));
+    expect(pic.draft).toBeNull();
+  });
+
+  it("replaces everything on a strokes message and ends the draft", () => {
+    let pic = applyInk(EMPTY_PICTURE, part(1, 0, [[0, 0]]));
+    const strokes = [{ color: "#0f0", w: 0.01, a: 1, pts: [[0.3, 0.3]] as Array<[number, number]> }];
+    pic = applyInk(pic, { kind: "strokes", strokes });
+    expect(pic).toEqual({ strokes, draft: null });
+    pic = applyInk(pic, { kind: "strokes", strokes: [] });
+    expect(pic.strokes).toEqual([]);
+  });
+
+  it("wipes on off, and leaves the picture alone for the laser", () => {
+    const pic = applyInk(EMPTY_PICTURE, part(1, 0, [[0, 0]]));
+    expect(applyInk(pic, { kind: "laser", color: "#f00", pts: [], head: null })).toBe(pic);
+    expect(applyInk(pic, { kind: "off" })).toEqual(EMPTY_PICTURE);
+  });
+});

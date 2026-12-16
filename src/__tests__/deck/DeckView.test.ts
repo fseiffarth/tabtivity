@@ -106,10 +106,11 @@ describe("withinProject (V #108)", () => {
 // Decision D3 (threat recheck gap 23): the deck writes a figure's PNG, and
 // compiles its `.tex`, only directly in its own `<deck>.tex-figures` folder.
 describe("figureTarget / figureSource", () => {
-  const deck = "/p/talks/talk.eldeck.json";
+  const deck = "/p/talks/talk.tabdeck.json";
 
   it("accepts a plain .png / .tex directly in the deck's own figure folder", () => {
     expect(texFigureDir(deck)).toBe("/p/talks/talk.tex-figures");
+    expect(texFigureDir("/p/talks/talk.eldeck.json")).toBe("/p/talks/talk.tex-figures");
     expect(figureTarget(deck, "talk.tex-figures/f1.png")).toBe("/p/talks/talk.tex-figures/f1.png");
     expect(figureTarget(deck, "talk.tex-figures/F1.PNG")).toBe("/p/talks/talk.tex-figures/F1.PNG");
     expect(figureSource(deck, "talk.tex-figures/f1.tex")).toBe("/p/talks/talk.tex-figures/f1.tex");
@@ -117,7 +118,7 @@ describe("figureTarget / figureSource", () => {
     const png = `${texFigureDir(deck)}/abc.png`;
     expect(figureTarget(deck, deckRelative("/p/talks", png))).toBe(png);
     // Windows paths: the deck's own folder is still the only one.
-    const win = "C:\\p\\talk.eldeck.json";
+    const win = "C:\\p\\talk.tabdeck.json";
     expect(figureTarget(win, "talk.tex-figures/f1.png")).toBe("C:\\p\\talk.tex-figures/f1.png");
     expect(figureTarget(win, "talk.tex-figures\\f1.png")).toBe("C:\\p\\talk.tex-figures/f1.png");
   });

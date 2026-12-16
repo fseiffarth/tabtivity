@@ -975,6 +975,16 @@ export function ListIcon(p: IconProps) {
   );
 }
 
+/** Aa — text size: a small A beside a large one. */
+export function TextSizeIcon(p: IconProps) {
+  return (
+    <Frame {...p}>
+      <path d="M2.5 19l3.5-8.5L9.5 19M3.8 16h4.4" />
+      <path d="M11 19l5-13 5 13M13 14.5h6" />
+    </Frame>
+  );
+}
+
 /** ☆ — a starred place (the phone's Favorites). */
 export function StarIcon(p: IconProps) {
   return (

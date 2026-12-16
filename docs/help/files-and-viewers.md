@@ -76,12 +76,12 @@ image pan come back when you reopen the file or restart Tabtivity.
 | Viewer | Files | What you can do |
 |---|---|---|
 | Text / code | `.txt`, `.py`, `.ts`, `.rs`, `.cpp`, `.toml` and many more, plus `Dockerfile` and similar | Edit with syntax highlighting, find, find and replace, save |
-| Markdown | `.md`, `.markdown`, `.mdx` | Rendered preview with an Edit/Preview toggle; `mermaid` diagrams and `$…$` math; links to local files open them |
+| Markdown | `.md`, `.markdown`, `.mdx` | Rendered preview with an Edit/Preview toggle; `mermaid` diagrams and `$…$` math; links to local files open them, and so do file paths written in the text |
 | YAML / JSON | `.yaml`, `.yml`, `.json` | Edit as a tree (Tree/Source toggle) |
 | BibTeX | `.bib`, `.bibtex` | One card per entry, editable fields, filter, duplicate keys flagged |
 | LaTeX | `.tex` | A workspace tab per document — see `latex-and-presenter` |
 | PDF | `.pdf` | Zoom, find, contents, arrange pages, black out text, mark up, print — see `pdf-and-markup` |
-| Presentation deck | `.eldeck.json` | Slides over a PDF or LaTeX base (experimental) |
+| Presentation deck | `.tabdeck.json` | Slides over a PDF or LaTeX base (experimental); older `.eldeck.json` decks still open |
 | Images | `.png`, `.jpg`, `.webp`, `.bmp`, … | Zoom to the cursor, pan, **✎ Annotate**, **Mark up** |
 | Animated GIF | `.gif` | Play/pause, step frames, scrub, speed, loop |
 | Table | `.csv`, `.tsv` | Edit cells and headers, add/delete rows, filter, sort, resize columns |
@@ -108,6 +108,12 @@ their external app.
   libraries installed in the project's own virtual environment. Only names
   that resolve are underlined; an environment outside the project (conda,
   pyenv, the system Python) and a compiled module without source stay plain.
+- A file path written in a file's text (`docs/plan.md`, `src/a.ts:120`,
+  `../notes.txt`, a folder) is a link when it exists in that file's folder or
+  its project: **Ctrl+click** it in the editor, or just click it in the
+  Markdown preview, to open it in a tab beside this one, at the line it names
+  (a folder opens in a Files tab). Only files a built-in viewer shows are
+  linked, and a file read straight from a remote host gets no path links.
 - Closing a tab with unsaved edits (autosave off) asks whether to save.
 - **A−** / **A+** in the header (or Ctrl + / Ctrl − and Ctrl+0) change the text
   size for that file type; the Markdown preview follows.

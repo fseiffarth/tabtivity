@@ -21,7 +21,7 @@ import { agentRosterFacts, type AgentRosterState } from "../../lib/agents/agentR
 import { turnDurationOf } from "../../../shared/turnDuration";
 import { turnLabel } from "../cockpit/cockpitFormat";
 import { useFileSourcesStore } from "../../stores/viewers/fileSources";
-import type { InternalViewer } from "../../lib/viewers/fileUtils";
+import { type InternalViewer, currentViewerId } from "../../lib/viewers/fileUtils";
 import { TAB_ACCENT } from "../../lib/tabs/newTabItems";
 import { useI18nStore, useT, type TranslationKey } from "../../lib/i18n";
 import { relativeToNow } from "../../lib/agents/agentSchedule";
@@ -78,14 +78,17 @@ const VIEWER_LABEL_KEY: Record<InternalViewer, TranslationKey> = {
   sqlite: "viewerLabel.sqlite",
   yaml: "viewerLabel.yaml",
   bib: "viewerLabel.bib",
-  eldeck: "viewerLabel.eldeck",
+  tabdeck: "viewerLabel.tabdeck",
 };
 
 /** The word for what a tab is: its viewer for a file tab ("PDF viewer"),
  *  else its kind ("Shell"). Also the Archive rows' kind word. */
 export function tabKindLabelKey(tab: { kind?: TabKind; viewer?: InternalViewer }): TranslationKey {
-  return tab.kind === "embed" && tab.viewer
-    ? VIEWER_LABEL_KEY[tab.viewer] ?? KIND_LABEL_KEY.embed
+  // `currentViewerId`: an Archive row is a saved tab, which an older build may
+  // have written under a legacy viewer id.
+  const viewer = currentViewerId(tab.viewer);
+  return tab.kind === "embed" && viewer
+    ? VIEWER_LABEL_KEY[viewer] ?? KIND_LABEL_KEY.embed
     : KIND_LABEL_KEY[tab.kind ?? "shell"] ?? KIND_LABEL_KEY.shell;
 }
 
@@ -242,8 +245,8 @@ export function TabHoverCard({
   // The name the tab's first prompt gave it: on the desktop it shows here
   // only, the tab itself keeps its CLI's name (`lib/agents/autoTabName`).
   const taskName = tabTaskName(tab);
-  // When the agent tab was last used, in words: what its age bar
-  // (`TabAgeBar`) draws as a length. Read at hover, which is when it is read.
+  // When the agent tab was last used, in words. Read at hover, which is when
+  // it is read.
   const lang = useI18nStore((s) => s.lang);
   const lastUsed = tabKindHasAge(tab.kind) && tab.lastUsedAt !== undefined
     ? relativeToNow(new Date(Math.min(tab.lastUsedAt, Date.now())), new Date(), lang)

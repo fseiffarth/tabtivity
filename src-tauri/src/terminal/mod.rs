@@ -1583,6 +1583,11 @@ impl PtyRegistry {
         let crash_times = match self.entries.remove(&id) {
             Some(mut old) => {
                 old.dead.store(true, Ordering::SeqCst);
+                crate::services::pty_log::record("replace", &id, &[
+                    ("old_seq", old.seq.to_string()),
+                    ("seq", seq.to_string()),
+                    ("old_pid", old.child.process_id().map_or_else(|| "-".to_string(), |p| p.to_string())),
+                ]);
                 // A respawn under the same id replaces the old child; reap its
                 // whole subtree, not just the leader, so a process it spawned
                 // does not survive the tab it belonged to.
@@ -1854,10 +1859,29 @@ impl PtyRegistry {
     /// down under it — a `/proc` walk per closed tab — stalled typing in every
     /// other tab for as long as a tab (or a whole project's tabs, one walk
     /// each) took to close.
+    ///
+    /// Records its caller's file and line, which the teardown logs
+    /// (`services::pty_log`): which path ended the tab.
+    #[track_caller]
     pub fn take(&mut self, id: &str) -> Option<TakenPty> {
+        let at = std::panic::Location::caller();
         let entry = self.entries.remove(id)?;
         entry.dead.store(true, Ordering::SeqCst);
-        Some(TakenPty { id: id.to_string(), entry })
+        Some(TakenPty { id: id.to_string(), entry, at })
+    }
+
+    /// Whether `id` was spawned before in this run (a later spawn of it is a
+    /// respawn: a remount, a restart, a reload).
+    pub fn seen(&self, id: &str) -> bool {
+        self.seen.contains(id)
+    }
+
+    /// Spawn `seq` of `id`'s exit code: `None` once the registry no longer
+    /// holds that spawn (killed or replaced), `Some(None)` while its program
+    /// has not been reaped yet.
+    pub fn exit_code_of(&mut self, id: &str, seq: u64) -> Option<Option<u32>> {
+        let entry = self.entries.get_mut(id).filter(|e| e.seq == seq)?;
+        Some(entry.child.try_wait().ok().flatten().map(|status| status.exit_code()))
     }
 
     /// Abort every live PTY and its process subtree. Called once at app exit so
@@ -1912,6 +1936,8 @@ impl PtyRegistry {
 pub struct TakenPty {
     id: String,
     entry: PtyEntry,
+    /// Where [`PtyRegistry::take`] was called, for the kill's log line.
+    at: &'static std::panic::Location<'static>,
 }
 
 impl TakenPty {
@@ -1948,7 +1974,12 @@ fn teardown_with(taken: Vec<TakenPty>, mode: ReapMode) {
     if !leaders.is_empty() {
         reap_pids(doomed_subtree(&leaders), mode);
     }
-    for TakenPty { id, mut entry } in taken {
+    for TakenPty { id, mut entry, at } in taken {
+        crate::services::pty_log::record("kill", &id, &[
+            ("seq", entry.seq.to_string()),
+            ("pid", entry.child.process_id().map_or_else(|| "-".to_string(), |p| p.to_string())),
+            ("at", format!("{}:{}", at.file(), at.line())),
+        ]);
         let _ = entry.child.kill();
         // An attach PTY (a server client's own tmux client onto a tab) is a
         // viewer: the tab's cleanups below belong to the tab's own PTY.
@@ -2388,6 +2419,7 @@ fn launch_opened(
     seq: u64,
 ) -> Result<(), String> {
     let Opened { master, mut reader, writer, child, on_refused } = opened;
+    let started = Instant::now();
     // The id the frontend knows this PTY by: the tab's, for an attach PTY too.
     let payload_id = meta.attach_of.clone().unwrap_or_else(|| id.to_string());
     let dead = Arc::new(AtomicBool::new(false));
@@ -2471,6 +2503,8 @@ fn launch_opened(
             .filter_map(|var| opts.env.get(*var).map(|token| (*var, token.clone())))
             .collect())
         .unwrap_or_default();
+    // Read once the output ends, for the exit's code (`log_exit`).
+    let exit_registry = registry;
     tokio::spawn(async move {
         let emitter = ctx.clone();
         batch_output(rx, |bytes| match route_chunk(&id, bytes, route_seq) {
@@ -2497,6 +2531,7 @@ fn launch_opened(
         // (Strict Mode/HMR and mode switches all reuse its PTY id). That old
         // task must not announce its own exit into the replacement terminal.
         let current_spawn_ended = route_close(&id, route_seq);
+        tokio::spawn(log_exit(exit_registry, id.clone(), route_seq, started, current_spawn_ended));
         // The child exited on its own; its subtree is gone, so the next CPU
         // sample must rebuild rather than count dead pids.
         invalidate_proc_tree_cache();
@@ -2527,6 +2562,34 @@ fn launch_opened(
     });
 
     Ok(())
+}
+
+/// Log the end of spawn `seq` of `id` (`services::pty_log`): its exit code
+/// once the registry sees it (an exit is often reaped a moment after the
+/// output ends, so it is asked a few times), how long it ran, and whether it
+/// was still the tab's current spawn. A spawn that was killed or replaced was
+/// already taken out of the registry, so its code reads `-`; the `kill` or
+/// `replace` line before it says why.
+async fn log_exit(registry: Arc<Mutex<PtyRegistry>>, id: String, seq: u64, started: Instant, current: bool) {
+    let ran = started.elapsed();
+    let mut code = None;
+    for _ in 0..10 {
+        match registry.lock_ok().exit_code_of(&id, seq) {
+            Some(Some(c)) => code = Some(c),
+            Some(None) => {}
+            None => break,
+        }
+        if code.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    crate::services::pty_log::record("exit", &id, &[
+        ("seq", seq.to_string()),
+        ("code", code.map_or_else(|| "-".to_string(), |c| c.to_string())),
+        ("ran_s", format!("{:.1}", ran.as_secs_f64())),
+        ("current", current.to_string()),
+    ]);
 }
 
 /// Drain a PTY's output channel into batched `flush` calls.

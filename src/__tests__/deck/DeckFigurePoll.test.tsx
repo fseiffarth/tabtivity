@@ -76,7 +76,7 @@ vi.mock("../../components/embed/deck/deckBase", () => ({
   renderPdfPageToPng: vi.fn(async () => ({ png: new Uint8Array([1, 2, 3]), width: 10, height: 10 })),
 }));
 
-const DECK_PATH = "/p/talks/talk.eldeck.json";
+const DECK_PATH = "/p/talks/talk.tabdeck.json";
 
 function figure(id: string, src: string, texSrc: string) {
   return { id, kind: "image", src, texSrc, fit: "contain", x: 0, y: 0, w: 0.2, h: 0.2, rot: 0, opacity: 1 };

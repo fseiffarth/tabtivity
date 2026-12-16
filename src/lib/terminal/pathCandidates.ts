@@ -43,6 +43,10 @@ export function findPathCandidates(text: string): PathCandidate[] {
     let word = m[0];
     if (URL_LIKE.test(word) || word.length > MAX_PATH_CHARS + 16) continue;
     word = word.replace(TRAILING, "");
+    // An agent CLI's file reference (`@src/a.ts`, a phone picture's
+    // `@.tabtivity/inbox/<leaf>`): the path is what follows the `@`.
+    const lead = word.startsWith("@") ? 1 : 0;
+    word = word.slice(lead);
     let line: number | undefined;
     let column: number | undefined;
     let path = word;
@@ -63,7 +67,8 @@ export function findPathCandidates(text: string): PathCandidate[] {
     if (!slashed && !EXTENSION.test(last)) continue;
     if (last === "." || last === "..") continue;
     const shown = line !== undefined ? word : path;
-    found.push({ start: m.index, end: m.index + shown.length, path, line, column });
+    const start = m.index + lead;
+    found.push({ start, end: start + shown.length, path, line, column });
   }
   return found;
 }
@@ -78,13 +83,16 @@ export const PATH_LINK_ATTR = "data-path-link";
  * handler, never an `href`. Text already inside a link is left alone. Pure
  * markup work on a detached template: nothing in it loads or runs.
  *
+ * `skip` names more elements whose text stays as it is (the markdown
+ * viewer's mermaid sources, which a later pass renders from their text).
+ *
  * `webLinks` (the desktop chat) also dresses the answer's web links — the
  * `.md-link[data-href]` `answerHtml` let through — to match (`dressWebLink`).
  */
 export function linkPathsInHtml(
   html: string,
   links: ReadonlyMap<string, unknown>,
-  { webLinks = false }: { webLinks?: boolean } = {},
+  { webLinks = false, skip }: { webLinks?: boolean; skip?: string } = {},
 ): string {
   const web = webLinks && html.includes("data-href=");
   if (!links.size && !web) return html;
@@ -108,7 +116,7 @@ export function linkPathsInHtml(
   let changed = targeted;
   const made: HTMLElement[] = [];
   for (const node of texts) {
-    if (node.parentElement?.closest("a, .md-link, .md-math")) continue;
+    if (node.parentElement?.closest(skip ? `a, .md-link, .md-math, ${skip}` : "a, .md-link, .md-math")) continue;
     const text = node.data;
     const found = findPathCandidates(text).filter((c) => links.get(c.path));
     if (!found.length) continue;

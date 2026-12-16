@@ -8,7 +8,10 @@
 //! - Claude: the `toolUseResult` of an `Edit`/`MultiEdit`/`Write` call — the
 //!   hunks it applied (`structuredPatch`, with line numbers), or a new file's
 //!   whole `content` (`type: "create"`). A call turned down or failed has no
-//!   such result, so only edits that landed are listed.
+//!   such result, so only edits that landed are listed. What a shell command
+//!   changed is in its result's `bashEditDiff` (the CLI diffs the tree around
+//!   the command): those files too, marked [`FileChange::shell`] — with their
+//!   hunks where it kept them, with no diff where it only names the file.
 //! - Codex: the `FileChange` items of its `item_completed` events — per path,
 //!   an `update` with its `unified_diff` (and `move_path`), or an `add` or
 //!   `delete` with the file's content. A change not `completed` is left out.
@@ -68,6 +71,11 @@ pub struct FileChange {
     /// Where the file was moved to, when the change renamed it (Codex).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved_to: Option<String>,
+    /// Recorded around a shell command rather than by an editing tool
+    /// (Claude's `bashEditDiff`): the CLI diffs the tree before and after the
+    /// command, so another process's edit made meanwhile can be in it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shell: bool,
 }
 
 /// What `agent_tab_changes` answers: always a value, never an error.
@@ -269,8 +277,9 @@ pub fn local_opencode_changes(
 /// subagents' files with it (Copilot's, Cursor's and OpenCode's: the newest
 /// diffs the Changes panel reads); no diff is kept. `None` for a CLI whose
 /// edits are not read here; an empty list for a session before its first edit.
-/// What the agent changed through a shell command is not in any of these
-/// records, so the list is a floor, never the whole tree's changes.
+/// What the agent changed through a shell command is left out (Claude's
+/// `bashEditDiff` can hold another process's edits), so the list is a floor,
+/// never the whole tree's changes.
 pub fn changed_paths(
     cmd: &str,
     project_id: Option<&str>,
@@ -361,7 +370,7 @@ fn scan_paths(path: &Path, kind: Store) -> Option<std::collections::BTreeSet<Str
     let mut changes = Vec::new();
     for line in lines {
         let candidate = match kind {
-            Store::Claude => line.contains("\"toolUseResult\"") && line.contains("\"filePath\""),
+            Store::Claude => line.contains("\"toolUseResult\"") && (line.contains("\"filePath\"") || line.contains("\"bashEditDiff\"")),
             Store::Codex => line.contains("\"FileChange\""),
             Store::Copilot => line.contains("\"fileEdits\""),
         };
@@ -372,7 +381,7 @@ fn scan_paths(path: &Path, kind: Store) -> Option<std::collections::BTreeSet<Str
             continue;
         };
         match kind {
-            Store::Claude => changes.extend(claude_change(&value)),
+            Store::Claude => claude_changes(&value, false, &mut changes),
             Store::Codex => codex_changes(&value, &mut changes),
             Store::Copilot => copilot_changes(&value, &mut changes),
         }
@@ -480,7 +489,7 @@ pub fn read_changes(path: &Path, kind: Store, version: Option<&str>, limit: usiz
     for line in text.lines() {
         // Most records are no change: only parse the ones that may be.
         let candidate = match kind {
-            Store::Claude => line.contains("\"toolUseResult\"") && line.contains("\"filePath\""),
+            Store::Claude => line.contains("\"toolUseResult\"") && (line.contains("\"filePath\"") || line.contains("\"bashEditDiff\"")),
             Store::Codex => line.contains("\"FileChange\""),
             Store::Copilot => line.contains("\"fileEdits\""),
         };
@@ -491,7 +500,7 @@ pub fn read_changes(path: &Path, kind: Store, version: Option<&str>, limit: usiz
             continue;
         };
         match kind {
-            Store::Claude => changes.extend(claude_change(&value)),
+            Store::Claude => claude_changes(&value, true, &mut changes),
             Store::Codex => codex_changes(&value, &mut changes),
             Store::Copilot => copilot_changes(&value, &mut changes),
         }
@@ -499,17 +508,76 @@ pub fn read_changes(path: &Path, kind: Store, version: Option<&str>, limit: usiz
     Some(AgentChanges::read(current, changes, cut, limit))
 }
 
-/// The change a Claude tool result records: an edit's applied hunks, or a
-/// file written new.
-fn claude_change(value: &Value) -> Option<FileChange> {
-    let result = value.get("toolUseResult")?.as_object()?;
-    let path = result.get("filePath")?.as_str()?;
-    let at = value.get("timestamp").and_then(Value::as_str).map(str::to_string);
-    if result.get("type").and_then(Value::as_str) == Some("create") {
-        let content = result.get("content")?.as_str()?;
-        return Some(whole_file(path, "add", content, at));
+/// The changes a Claude tool result records: an edit's applied hunks, a
+/// file written new, and — with `shell` — each file a shell command's
+/// `bashEditDiff` gives hunks for.
+fn claude_changes(value: &Value, shell: bool, out: &mut Vec<FileChange>) {
+    let Some(result) = value.get("toolUseResult").and_then(Value::as_object) else {
+        return;
+    };
+    let at = || value.get("timestamp").and_then(Value::as_str).map(str::to_string);
+    if let Some(path) = result.get("filePath").and_then(Value::as_str) {
+        if result.get("type").and_then(Value::as_str) == Some("create") {
+            if let Some(content) = result.get("content").and_then(Value::as_str) {
+                out.push(whole_file(path, "add", content, at()));
+            }
+            return;
+        }
+        let diff = result.get("structuredPatch").and_then(Value::as_array).map(|hunks| claude_hunks(hunks)).unwrap_or_default();
+        if !diff.is_empty() {
+            out.push(change(path, "edit", diff, at()));
+        }
+        return;
     }
-    let hunks = result.get("structuredPatch")?.as_array()?;
+    if !shell {
+        return;
+    }
+    let Some(record) = result.get("bashEditDiff") else {
+        return;
+    };
+    let named = |key: &str| -> Vec<&str> {
+        record.get(key).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect()
+    };
+    let (created, deleted) = (named("createdFiles"), named("deletedFiles"));
+    let mut listed = std::collections::HashSet::new();
+    // The first few files carry hunks; the rest (`moreFiles` counts them, the
+    // CLI's "… +N files changed") and any it kept no lines of are only named
+    // in `changedFiles`/`createdFiles`/`deletedFiles`: listed with no diff.
+    for file in record.get("files").and_then(Value::as_array).into_iter().flatten() {
+        let Some(path) = file.get("filePath").and_then(Value::as_str) else {
+            continue;
+        };
+        let diff = file.get("hunks").and_then(Value::as_array).map(|hunks| claude_hunks(hunks)).unwrap_or_default();
+        let flag = |key: &str| file.get(key).and_then(Value::as_bool) == Some(true);
+        let kind = if flag("created") || created.contains(&path) {
+            "add"
+        } else if flag("deleted") || deleted.contains(&path) {
+            "delete"
+        } else {
+            "edit"
+        };
+        if listed.insert(path) {
+            out.push(FileChange { shell: true, ..change(path, kind, diff, at()) });
+        }
+    }
+    for path in named("changedFiles").into_iter().chain(created.iter().copied()).chain(deleted.iter().copied()) {
+        if !listed.insert(path) {
+            continue;
+        }
+        let kind = if created.contains(&path) {
+            "add"
+        } else if deleted.contains(&path) {
+            "delete"
+        } else {
+            "edit"
+        };
+        out.push(FileChange { shell: true, ..change(path, kind, String::new(), at()) });
+    }
+}
+
+/// Claude's structured hunks (`structuredPatch`, `bashEditDiff`'s `hunks`) as
+/// unified-diff text, each opened by its `@@` line.
+fn claude_hunks(hunks: &[Value]) -> String {
     let mut diff = String::new();
     for hunk in hunks {
         let number = |key: &str| hunk.get(key).and_then(Value::as_u64).unwrap_or(0);
@@ -528,7 +596,7 @@ fn claude_change(value: &Value) -> Option<FileChange> {
             }
         }
     }
-    (!diff.is_empty()).then(|| change(path, "edit", diff, at))
+    diff
 }
 
 /// The changes a Codex `FileChange` item records, one per path.
@@ -783,6 +851,7 @@ pub(crate) fn change(path: &str, kind: &str, mut diff: String, at: Option<String
         at,
         cut,
         moved_to: None,
+        shell: false,
     }
 }
 
@@ -829,6 +898,57 @@ mod tests {
         // Asked again with its version: unchanged, nothing re-sent.
         let again = read_changes(&path, Store::Claude, read.version.as_deref(), DEFAULT_LIMIT).unwrap();
         assert!(again.unchanged && again.changes.is_empty());
+    }
+
+    #[test]
+    fn what_a_shell_command_changed_is_listed_marked_shell_but_not_counted_as_the_chats_own_paths() {
+        // A Bash result's `bashEditDiff` as Claude Code 2.1 records it.
+        let bash = serde_json::json!({
+            "type": "user", "timestamp": "2026-12-15T12:19:00Z",
+            "toolUseResult": {"stdout": "", "stderr": "", "interrupted": false, "isImage": false,
+                "bashEditDiff": {
+                    "files": [
+                        {"filePath": "/p/a.css", "hunks": [{"oldStart": 104, "oldLines": 4, "newStart": 104, "newLines": 2,
+                            "lines": [" border: 1px;", "-/* cap */", "-border-top: 4px;", " box-shadow: none;"]}]},
+                        {"filePath": "/p/new.ts", "created": true, "hunks": [{"oldStart": 0, "oldLines": 0, "newStart": 1, "newLines": 1, "lines": ["+x"]}]},
+                        {"filePath": "/p/old.ts", "deleted": true, "hunks": [{"oldStart": 1, "oldLines": 1, "newStart": 0, "newLines": 0, "lines": ["-y"]}]},
+                        {"filePath": "/p/bin.png", "hunks": []}
+                    ],
+                    "moreFiles": 1,
+                    "changedFiles": ["/p/a.css", "/p/new.ts", "/p/old.ts", "/p/bin.png", "/p/more.rs"],
+                    "screened": true, "shared": true
+                }}
+        });
+        let edit = serde_json::json!({"type": "user", "toolUseResult": {"filePath": "/p/b.rs",
+            "structuredPatch": [{"oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 1, "lines": ["-a", "+b"]}]}});
+        // One whose files all went past the kept few: no `filePath` in the line.
+        let named_only = serde_json::json!({"type": "user", "toolUseResult": {"stdout": "",
+            "bashEditDiff": {"files": [], "moreFiles": 2, "changedFiles": ["/p/c.rs"], "createdFiles": ["/p/d.rs"]}}});
+        let (_dir, path) = write_lines(&[bash.to_string(), edit.to_string(), named_only.to_string()]);
+        let read = read_changes(&path, Store::Claude, None, DEFAULT_LIMIT).unwrap();
+        let listed: Vec<_> =
+            read.changes.iter().map(|c| (c.path.as_str(), c.kind.as_str(), c.shell, c.diff.is_empty())).collect();
+        assert_eq!(
+            listed,
+            [
+                ("/p/a.css", "edit", true, false),
+                ("/p/new.ts", "add", true, false),
+                ("/p/old.ts", "delete", true, false),
+                // Named with no lines kept, and past the kept few: listed with no diff.
+                ("/p/bin.png", "edit", true, true),
+                ("/p/more.rs", "edit", true, true),
+                ("/p/b.rs", "edit", false, false),
+                ("/p/c.rs", "edit", true, true),
+                ("/p/d.rs", "add", true, true),
+            ]
+        );
+        let css = &read.changes[0];
+        assert_eq!(css.diff, "@@ -104,4 +104,2 @@\n border: 1px;\n-/* cap */\n-border-top: 4px;\n box-shadow: none;\n");
+        assert_eq!((css.added, css.removed), (0, 2));
+        assert_eq!(css.at.as_deref(), Some("2026-12-15T12:19:00Z"));
+        // The tree diff can hold another process's edits: not the chat's own paths.
+        let own = scan_paths(&path, Store::Claude).unwrap();
+        assert_eq!(own.iter().map(String::as_str).collect::<Vec<_>>(), ["/p/b.rs"]);
     }
 
     #[test]

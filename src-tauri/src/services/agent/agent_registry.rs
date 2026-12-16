@@ -5,6 +5,24 @@
 //! install/usage commands and re-exports these names.
 
 use crate::services::agent_auth::{dir as auth_dir, file as auth_file, AuthPath, DirNames};
+#[cfg(not(target_os = "linux"))]
+use crate::services::agent_auth::marker as auth_marker;
+
+/// Antigravity's login. Where `agy` reaches the OS credential store (Windows
+/// Credential Manager, checked 2026-12-15 on 1.5.31; the macOS Keychain) it
+/// keeps the token there, once per user, and writes no token file: only an
+/// empty `~/.gemini/antigravity-unified-session`, and it reads the credential
+/// store only in a home that has that file. Without the marker shared, every
+/// new scope home asked for a sign-in again. Off Linux only: in the bubblewrap
+/// fence `agy` reaches no keyring and keeps the token file, so Linux shares
+/// exactly what it did before.
+#[cfg(not(target_os = "linux"))]
+const ANTIGRAVITY_AUTH: &[AuthPath] = &[
+    auth_file(".gemini/antigravity-cli/antigravity-oauth-token"),
+    auth_marker(".gemini/antigravity-unified-session"),
+];
+#[cfg(target_os = "linux")]
+const ANTIGRAVITY_AUTH: &[AuthPath] = &[auth_file(".gemini/antigravity-cli/antigravity-oauth-token")];
 
 /// A single installable agent CLI.
 #[derive(Clone, Copy)]
@@ -143,7 +161,7 @@ pub(crate) const AGENTS: &[AgentSpec] = &[
         install_cmd_windows: Some("irm https://antigravity.google/cli/install.ps1 | iex"),
         extra_paths: &[".local/bin/agy", "AppData/Local/agy/bin/agy"],
         docs: "https://antigravity.google/docs/cli/install/",
-        auth_paths: &[auth_file(".gemini/antigravity-cli/antigravity-oauth-token")],
+        auth_paths: ANTIGRAVITY_AUTH,
     },
     AgentSpec {
         id: "gemini",

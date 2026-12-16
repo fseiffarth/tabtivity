@@ -52,6 +52,7 @@ import { ErrorNote } from "../../common/ErrorNote";
 import { YamlTree, YamlGrid, BibCards } from "./lazyViewers";
 import { useViewerState } from "./viewerState";
 import { usePythonLinks } from "./pythonLinks";
+import { useTextPathLinks } from "./textPathLinks";
 import { localMirrorRootFor, ViewerHeader } from "./ViewerHeader";
 import { useEditableFile, ExternalChangeBanner } from "./editableFile";
 import { FloatingBanners } from "../../common/FloatingBanners";
@@ -444,6 +445,34 @@ export function TextView({
     remote: isRemoteProject,
   });
 
+  // Ctrl/Cmd+Click a file path the text names (`docs/plan.md`, `src/a.ts:12`)
+  // that exists in the file's folder or project; in Python, beside the names.
+  const pathLinks = useTextPathLinks({ enabled: loaded, text: draft, path, projectId, tabKey });
+  const hasPathLinks = pathLinks.links.size > 0;
+  const { linkRanges: pathRanges, followAt: followPath } = pathLinks;
+  const { linkRanges: pyRanges, follow: pyFollow } = pyLinks;
+  const linkRanges = useMemo(
+    () =>
+      isPy
+        ? hasPathLinks
+          ? (source: string) => [...pathRanges(source), ...pyRanges(source)]
+          : pyRanges
+        : hasPathLinks
+          ? pathRanges
+          : undefined,
+    [isPy, hasPathLinks, pathRanges, pyRanges],
+  );
+  const onFollowLink = useMemo(
+    () =>
+      isPy || hasPathLinks
+        ? (caret: number) => {
+            if (hasPathLinks && followPath(draft, caret)) return;
+            if (isPy) void pyFollow(caret);
+          }
+        : undefined,
+    [isPy, hasPathLinks, followPath, pyFollow, draft],
+  );
+
   const fmt = useFormatter(path, draft, setDraft);
   const issue = useSyntaxCheck(path, draft, loaded);
   const previewKind = useMemo(() => previewKindForPath(path), [path]);
@@ -777,8 +806,8 @@ export function TextView({
             blame={blame}
             breakpoints={pyDebug ? bp.set : undefined}
             onToggleBreakpoint={pyDebug ? bp.toggle : undefined}
-            onFollowLink={isPy ? pyLinks.follow : undefined}
-            linkRanges={isPy ? pyLinks.linkRanges : undefined}
+            onFollowLink={onFollowLink}
+            linkRanges={linkRanges}
             // The LIVE offset (not `viewPos.initial`), so re-showing Source after
             // a trip through Tree restores where the editor was, not the stale
             // open-time snapshot.

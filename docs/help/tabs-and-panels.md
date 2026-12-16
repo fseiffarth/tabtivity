@@ -27,6 +27,14 @@ Settings → Agents → Manage CLIs (see `agent-clis`).
 
 ## Arrange tabs
 
+In Classic, open **Pane layout** beside the file viewer button on a main
+window tab bar. **Split with terminal** opens a shell beside the current
+pane, or below it in a very narrow window. In a box, the menu shows the
+launch target. **Focus pane** keeps that pane's tabs and the project header
+visible while hiding the other panes and the side panel. Click **Restore
+pane layout** or press **Escape** outside an editor or dialog to return.
+Switching projects or moving to a different pane also ends Focus.
+
 - Drag a tab left/right in its bar to reorder it.
 - Drag a tab onto a pane's top/bottom/left/right edge to split; drop it in the
   middle to move it into that pane.
@@ -123,7 +131,11 @@ under the cards lists the project's archive.
   panel docks beside your work. Auto-hide (right-click the bar, or Settings)
   brings back the reveal-on-hover overlay. It can be resized (drag it narrow to
   close it, double-click the edge to reset) and moved to the left edge.
-- Views in its header and on the edge rail (the same glyphs in both): **Files**
+- In Classic, the edge rail switches views and the panel heading shows the
+  current view and its actions. On narrow windows the panel opens over the
+  workspace so a split keeps its width. Lantern also shows the view buttons
+  in the panel header.
+- The available views include **Files**
   (tree with git markers and a context menu; its 🔍 searches file names and
   contents; in a wide panel the tree shows Git, Modified, Size and Share-of-folder
   columns, and you drag a column header's edge to resize it, double-click to

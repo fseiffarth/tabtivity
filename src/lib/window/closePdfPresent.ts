@@ -7,7 +7,7 @@
  * to a tab of the scope just left, which keeps no record of it to restore from,
  * and pressing Present again re-opens it on the sheet the reader is on.
  *
- * The sleep inhibitor goes first, as the window's own `closeSelf` does it:
+ * The sleep inhibitor goes first, as the window's own close does it (`usePresentWindow`'s `beforeClose`):
  * `close_presenter_window` destroys the renderer, so the window's unmount
  * cleanup that would release it is not guaranteed to run.
  */

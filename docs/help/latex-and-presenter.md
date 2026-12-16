@@ -1,7 +1,7 @@
 ---
 id: latex-and-presenter
 title: LaTeX workspaces and the deck presenter
-keywords: [latex, tex, compile, pdflatex, xelatex, lualatex, latexmk, synctex, input, include, bibtex, cite, ref, label, beamer, overlay, preview, structure, presenter, presentation, deck, slides, speaker notes, eldeck, second screen, screen sharing, privacy, hide windows, curtain]
+keywords: [latex, tex, compile, pdflatex, xelatex, lualatex, latexmk, synctex, input, include, bibtex, cite, ref, label, beamer, overlay, preview, structure, presenter, presentation, deck, slides, speaker notes, tabdeck, eldeck, second screen, screen sharing, privacy, hide windows, curtain]
 related: [pdf-and-markup, files-and-viewers, keyboard]
 ---
 
@@ -80,8 +80,9 @@ lines.
 Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
 
 - A PDF's toolbar has **Present**: it opens the PDF as a deck
-  (`<name>.eldeck.json` beside it) with editable layers on top — text, shapes,
-  icons, images and TeX figures — without changing the PDF.
+  (`<name>.tabdeck.json` beside it) with editable layers on top — text, shapes,
+  icons, images and TeX figures — without changing the PDF. A deck made by an
+  older version (`<name>.eldeck.json`) still opens, and keeps its name.
 - **New Presentation** in the file panel starts a deck from a starter LaTeX
   file.
 - **Builds** give objects steps (appear, fade in, rise, scale, wipe, draw);
@@ -91,6 +92,33 @@ Switch on **Deck presenter** in **Settings → System → Experimental**. Then:
 - Present in the tab, or across two displays or windows: the audience sees
   the slides fullscreen, you keep the speaker notes and a timer. The finished
   deck exports to PDF.
+
+### While presenting
+
+- Press **?** (or the keyboard button in the bar) to see every shortcut. Esc
+  or a click outside closes the list.
+- **Esc** closes the topmost thing first: the laser or marker, the shortcut
+  list, a slide number you were typing, the overview, a blank screen. It ends
+  the talk only when nothing is open.
+- After **B** or **W** blanks the screen, the next step (from either window or
+  a clicker) only brings the slide back; it does not move on.
+- The timer's target length and the notes text size are remembered for your
+  next talk.
+- With an audience window open, the **laser** and **marker** show on the
+  projector too, on the same spot of the slide, even though the two screens
+  are shaped differently. A window opened mid-talk shows what is already
+  drawn.
+- Marker strokes belong to the slide: they clear when you move to another
+  slide (build steps keep them), and Undo and Clear act on both screens. Over
+  an animation between slides the laser shows only on your screen and the
+  marker does not draw.
+- In the audience window, Esc on a blanked screen brings the screen back
+  first and a second Esc closes the window; Shift+Esc or Q ends the talk on
+  both screens. F11 makes it fullscreen even with one monitor; if the
+  projector is unplugged mid-talk it leaves fullscreen so you can move it.
+- If an audience window or a fullscreen PDF stays on "Waiting…" (the talk or
+  its tab closed while it came up), a second line says so after a few
+  seconds. Press Esc to close it.
 
 For a plain PDF without editing, **Fullscreen** in the PDF toolbar is enough
 (see `pdf-and-markup`).

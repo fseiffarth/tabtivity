@@ -91,6 +91,18 @@ async function renderPanel() {
 }
 
 describe("side panel view memory", () => {
+  it("uses the Classic rail as the only view switcher and keeps Files actions in the heading", async () => {
+    settingsState.settings = { side_panel_view_by_project: { "proj-1": "sessions" } };
+    await act(async () => { render(<SidePanel open railViewSwitcher />); });
+    const heading = screen.getByRole("heading", { name: "Files" });
+    expect(heading.dataset.view).toBe("files");
+    expect(document.querySelector(".side-panel-views")).toBeNull();
+    expect(heading.parentElement?.querySelector("[data-steering-search-toggle]")).toBeTruthy();
+    expect(settingsState.updateSettings).not.toHaveBeenCalledWith(
+      expect.objectContaining({ side_panel_view: "files" }),
+    );
+  });
+
   it("opens on this project's own stored view", async () => {
     // The global seed says Git, but this project was last left on Agents — the
     // per-project entry wins.

@@ -75,19 +75,25 @@ eight pending in the process.
 What the system print dialog can be opened preset to differs
 (`nativePresets` in `lib/window/printing.ts`, `print_mcp::native_presets_duplex`):
 
-| | Linux (GTK) | Windows (WebView2 `ShowPrintUI`) | macOS (PDFKit) |
+| | Linux (GTK) | macOS (PDFKit) | Windows (no native path: the preview prints its 300 dpi page images through Edge's dialog) |
 |---|---|---|---|
-| Paper | preset | not preset: the PDF is laid out on it, the user picks it in the dialog | same as Windows |
-| Grayscale | preset (colour off) | baked into the PDF (`layoutPrintPdf` `bakeGrayscale`: a `Saturation` blend rectangle per sheet over an opaque white one, vector kept) | same as Windows |
-| Two-sided | preset | not preset: the control is disabled with a hint, the user sets it in the dialog | same as Windows |
-| Copies, range, N-up, booklet | in the PDF | in the PDF | in the PDF |
+| Paper | preset | not preset: the PDF is laid out on it, the user picks it in the dialog | the preview's `@page` size |
+| Grayscale | preset (colour off) | baked into the PDF (`layoutPrintPdf` `bakeGrayscale`: a `Saturation` blend rectangle per sheet over an opaque white one, vector kept) | the preview's CSS filter |
+| Two-sided | preset | not preset: the control is disabled with a hint, the user sets it in the dialog | same as macOS |
+| Copies, range, N-up, booklet | in the PDF | in the PDF | in the preview's sheets |
+
+Windows had a native path, a WebView2 window on the PDF plus `ShowPrintUI`.
+It printed a blank sheet with the spool file's URL in the footer: WebView2's
+print pipeline prints a PDF document's outer page, never the PDF viewer's
+content (`PrintToPdf` on such a window writes blank pages at any delay;
+WebView2 158, December 2026). `hasNativePdfPrint` keeps Windows off it.
 
 The preview says so (the paper and two-sided hints) instead of claiming a
 preset. An approved `print_request` that asked for two-sided (or a booklet)
 on Windows or macOS reports `notApplied: ["duplex"]` and a message in
 `print_status`, so the agent does not report a two-sided print it cannot
-vouch for. Not verified on a real Windows or macOS printer: whether Edge's
-preview and PDFKit render the `Saturation` blend as gray (both implement the
+vouch for. Not verified on a real macOS printer: whether PDFKit renders the
+`Saturation` blend as gray (it implements the
 non-separable blend modes; a printer driver could still rasterise oddly).
 The white rectangle beneath the document is load-bearing: a page is an
 isolated transparency group, so without it the blend paints its own 50 % gray

@@ -196,6 +196,7 @@ gives its usage.
   copy's sha512 a few minutes after. `store.py <label> [<label>…]` reads `main.py`'s
   home the way the phone Chat does (`google_chat`'s queries and protobuf
   fields) and prints the schema statements that differ between labels.
+  `headless.py <label> <bin> <port>` is the no-tmux Windows round: headless commands, `-p`/`--continue` turns on the stub, the hook events' payload keys.
   `statusline.py approval|rate|compat|command <label> <bin> <port>`
   (1.5.29+) registers a probe `statusLine` command beside the app's hook and
   stamps every run and every hook event into one `timeline.log`: the payloads

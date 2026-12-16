@@ -1595,6 +1595,68 @@ fn a_claude_background_shell_runs_while_its_output_is_held_open_and_no_notificat
 }
 
 #[test]
+fn a_claude_background_shells_output_is_found_on_posix_and_windows_paths() {
+    let record = |text: &str, meta: &str| {
+        let text = serde_json::to_string(text).unwrap();
+        serde_json::from_str::<Value>(&format!(
+            "{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_bg\",\"content\":{text}}}]}},\"toolUseResult\":{{\"backgroundTaskId\":\"b1\"{meta}}}}}"
+        ))
+        .unwrap()
+    };
+    let found = |text: &str, meta: &str| claude_backgrounded(&record(text, meta));
+    let posix = "Command running in background with ID: b1. Output is being written to: /tmp/claude/s/tasks/b1.output. You will be notified when it completes.";
+    assert_eq!(found(posix, ""), Some(("toolu_bg".into(), "/tmp/claude/s/tasks/b1.output".into())));
+    // Windows (measured on Claude Code under Windows 11): a drive path with
+    // backslashes, here under a user name that holds a space.
+    let windows = "Command did not complete within its 120s timeout and was moved to the background (ID: b1). Output is being written to: C:\\Users\\Jo Doe\\AppData\\Local\\Temp\\claude\\p\\s\\tasks\\b1.output. You will be notified when it completes.";
+    assert_eq!(found(windows, "").unwrap().1, "C:\\Users\\Jo Doe\\AppData\\Local\\Temp\\claude\\p\\s\\tasks\\b1.output");
+    // The record's own field outranks the text.
+    let field = ",\"backgroundOutputPath\":\"D:\\\\t\\\\tasks\\\\b1.output\"";
+    assert_eq!(found("no path here", field).unwrap().1, "D:\\t\\tasks\\b1.output");
+    // Another task's file is not this one's, in the text or the field.
+    assert_eq!(found("written to: C:\\t\\tasks\\xb1.output.", ""), None);
+    assert_eq!(found("written to: /t/xb1.output.", ",\"backgroundOutputPath\":\"/t/xb1.output\""), None);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_claude_background_shell_runs_on_windows_while_its_output_is_held_open_for_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("s.jsonl");
+    let output = dir.path().join("tasks").join("b1.output");
+    std::fs::create_dir_all(output.parent().unwrap()).unwrap();
+    let output_text = serde_json::to_string(output.to_str().unwrap()).unwrap();
+    let output_text = &output_text[1..output_text.len() - 1];
+    let lines = [
+        "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"run the server\"}}\n".to_string(),
+        "{\"type\":\"assistant\",\"timestamp\":\"2026-10-01T10:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_bg\",\"name\":\"Bash\",\"input\":{\"command\":\"npm run dev\",\"run_in_background\":true}}]}}\n".to_string(),
+        format!("{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_bg\",\"content\":\"Command running in background with ID: b1. Output is being written to: {output_text}. You will be notified when it completes.\"}}]}},\"toolUseResult\":{{\"backgroundTaskId\":\"b1\"}}}}\n"),
+    ]
+    .concat();
+    std::fs::write(&main, lines).unwrap();
+    let read = |version: Option<&str>| read_transcript_in(&main, TranscriptKind::Claude, &Spawns::None, false, version, DEFAULT_LIMIT).unwrap();
+
+    // Missing, then present but held by nobody: not running.
+    assert!(read(None).shells.is_empty());
+    std::fs::write(&output, "").unwrap();
+    assert!(read(None).shells.is_empty());
+
+    // A writer's handle open: running. A reader's alone does not count.
+    let writer = std::fs::OpenOptions::new().append(true).open(&output).unwrap();
+    let running = read(None);
+    assert_eq!(running.shells.len(), 1);
+    assert_eq!(running.shells[0].command, "npm run dev");
+    assert!(running.shells[0].background);
+    assert!(read(running.version.as_deref()).unchanged);
+    drop(writer);
+    let gone = read(running.version.as_deref());
+    assert!(!gone.unchanged);
+    assert!(gone.shells.is_empty());
+    let _reader = std::fs::File::open(&output).unwrap();
+    assert!(read(None).shells.is_empty());
+}
+
+#[test]
 fn codex_recovers_only_an_interrupted_turns_missing_prompt_from_its_own_history() {
     let dir = tempfile::tempdir().unwrap();
     let codex = dir.path().join(".codex");

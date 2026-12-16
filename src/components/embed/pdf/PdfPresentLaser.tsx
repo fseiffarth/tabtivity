@@ -6,6 +6,11 @@
  * a laser on it still has its buttons. It follows the window's own pointer moves
  * and goes dark over the bar, where the reader is pressing buttons rather than
  * pointing at the sheet.
+ *
+ * Frames are drawn only while something changes: a moved pointer, a trail
+ * still fading, a resize. A resting dot is painted once and left there, so a
+ * laser left on through a long answer does not repaint a full-window canvas
+ * sixty times a second on the machine that is also driving the projector.
  */
 
 import { useEffect, useRef } from "react";
@@ -22,30 +27,41 @@ export function PdfPresentLaser() {
     if (!c) return;
     let trail: LaserPoint[] = [];
     let head: { x: number; y: number } | null = null;
+    let raf = 0;
+
+    const frame = () => {
+      raf = 0;
+      trail = paintLaserFrame(c, trail, head, LASER_COLOR, performance.now());
+      // The trail is still fading: keep going. Otherwise the last frame (the
+      // resting dot, or nothing) stays on the canvas until the next change.
+      if (trail.length > 0) paint();
+    };
+    const paint = () => {
+      if (!raf) raf = requestAnimationFrame(frame);
+    };
 
     const size = () => {
       const dpr = window.devicePixelRatio || 1;
       c.width = Math.max(1, Math.round(window.innerWidth * dpr));
       c.height = Math.max(1, Math.round(window.innerHeight * dpr));
+      // Sizing a canvas clears it.
+      paint();
     };
     size();
 
     const onMove = (e: PointerEvent) => {
       if (e.target instanceof Element && e.target.closest(".pdf-present-bar")) {
         head = null;
-        return;
+      } else {
+        head = { x: e.clientX, y: e.clientY };
+        trail.push({ ...head, t: performance.now() });
       }
-      head = { x: e.clientX, y: e.clientY };
-      trail.push({ ...head, t: performance.now() });
+      paint();
     };
     const onLeave = () => {
       head = null;
+      paint();
     };
-
-    let raf = requestAnimationFrame(function tick() {
-      trail = paintLaserFrame(c, trail, head, LASER_COLOR, performance.now());
-      raf = requestAnimationFrame(tick);
-    });
 
     window.addEventListener("resize", size);
     window.addEventListener("pointermove", onMove);

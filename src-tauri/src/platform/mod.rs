@@ -188,8 +188,21 @@ pub trait WorkspaceBackend: Send + Sync {
 // ── Factory ────────────────────────────────────────────────────────────────
 
 /// The window-manager backend as the app holds it in managed state.
+///
+/// Shared (`Arc`) so a caller that drives other windows can take the backend
+/// out of the lock first ([`WorkspaceState::backend`]): a window call made
+/// with the lock held waits on the window's owning thread, and when that is
+/// the main thread, itself waiting for this lock, nothing ever moves again —
+/// the project switch froze the window that way on Windows (2026-12-14).
 pub struct WorkspaceState {
-    pub backend: Box<dyn WorkspaceBackend>,
+    pub backend: std::sync::Arc<dyn WorkspaceBackend>,
+}
+
+impl WorkspaceState {
+    /// The backend, to call with the lock already released.
+    pub fn backend(&self) -> std::sync::Arc<dyn WorkspaceBackend> {
+        std::sync::Arc::clone(&self.backend)
+    }
 }
 
 pub type WorkspaceStateArc = std::sync::Arc<std::sync::Mutex<WorkspaceState>>;

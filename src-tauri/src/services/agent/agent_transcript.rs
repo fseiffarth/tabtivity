@@ -2572,24 +2572,47 @@ fn claude_messaged(value: &Value) -> Vec<String> {
 
 /// A Claude `user` record's shell results that went to the background
 /// (`toolUseResult.backgroundTaskId`): the call, and the output file the
-/// result names — `<…>/<task id>.output`, written to while it runs.
+/// result names — `<…>/<task id>.output`, written to while it runs. The
+/// record's `backgroundOutputPath` names it where the CLI writes one;
+/// otherwise the result's text does: a POSIX path, or on Windows a drive
+/// path (`C:\…\tasks\<id>.output`), which may hold spaces.
 fn claude_backgrounded(value: &Value) -> Option<(String, String)> {
-    let task = value.get("toolUseResult")?.get("backgroundTaskId")?.as_str()?;
+    let result_meta = value.get("toolUseResult")?;
+    let task = result_meta.get("backgroundTaskId")?.as_str()?;
     let Some(Value::Array(blocks)) = value.get("message").and_then(|m| m.get("content")) else {
         return None;
     };
     let result = blocks.iter().find(|b| b.get("type").and_then(Value::as_str) == Some("tool_result"))?;
     let call = result.get("tool_use_id")?.as_str()?;
+    let name = format!("{task}.output");
+    let names_task = |path: &str| path.strip_suffix(&name).is_some_and(|dir| dir.ends_with(['/', '\\']));
+    if let Some(path) = result_meta.get("backgroundOutputPath").and_then(Value::as_str).filter(|path| names_task(path)) {
+        return Some((call.to_string(), path.to_string()));
+    }
     let text = match result.get("content")? {
         Value::String(text) => text.clone(),
         Value::Array(parts) => parts.iter().filter_map(|p| p.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n"),
         _ => return None,
     };
-    let name = format!("/{task}.output");
-    let output = text
-        .split_whitespace()
-        .map(|word| word.trim_end_matches('.'))
-        .find(|word| word.starts_with('/') && word.ends_with(&name))?;
+    let output = text.match_indices(&name).find_map(|(at, _)| {
+        let head = &text[..at + name.len()];
+        if !names_task(head) {
+            return None;
+        }
+        let word = head.rsplit(char::is_whitespace).next()?;
+        if word.starts_with('/') {
+            return Some(word);
+        }
+        // A drive path: from the last `X:\` (or `X:/`) that starts a word.
+        let bytes = head.as_bytes();
+        let start = (0..bytes.len().saturating_sub(2)).rev().find(|&i| {
+            bytes[i].is_ascii_alphabetic()
+                && bytes[i + 1] == b':'
+                && matches!(bytes[i + 2], b'\\' | b'/')
+                && (i == 0 || bytes[i - 1].is_ascii_whitespace())
+        })?;
+        Some(&head[start..])
+    })?;
     Some((call.to_string(), output.to_string()))
 }
 
@@ -2656,10 +2679,20 @@ fn claude_tasks_ended(line: &str) -> Vec<String> {
 /// read the transcript watch fires on the record that started a shell comes
 /// within a second of that start: before an output is called closed, the
 /// processes a fresh walk adds are looked at too.
+///
+/// On Windows there is no `/proc`, but an open handle holds a sharing mode:
+/// the shell writing an output keeps it open for writing until it exits
+/// ([`outputs_held_for_writing`]).
 fn running_outputs(outputs: &[&str]) -> std::collections::HashSet<String> {
     use crate::services::proc_table;
     let mut open = std::collections::HashSet::new();
-    if outputs.is_empty() || !cfg!(target_os = "linux") {
+    if outputs.is_empty() {
+        return open;
+    }
+    if cfg!(windows) {
+        return outputs_held_for_writing(outputs);
+    }
+    if !cfg!(target_os = "linux") {
         return open;
     }
     // Each output under the name it was written down as and, where that runs
@@ -2686,6 +2719,45 @@ fn running_outputs(outputs: &[&str]) -> std::collections::HashSet<String> {
         .map(|p| p.pid);
     holders_of(new, &names, outputs.len(), &mut open);
     open
+}
+
+/// Which of `outputs` some process holds open for writing, on Windows: an
+/// open asking for read access that refuses to share write access fails
+/// with a sharing violation exactly while a writer's handle is open — the
+/// background shell's, inherited by whatever it runs (measured 2026-12-15 on
+/// Windows 11: held while the shell ran, free once it ended or was stopped). A
+/// reader's handle (the CLI tailing the output) shares reading and does not
+/// count. The paths come from a file the agent writes, so only a regular
+/// file on a drive path (`X:\…\<id>.output`) is opened: never a share
+/// (`\\host\…`, which would reach the network) or a device.
+#[cfg(windows)]
+fn outputs_held_for_writing(outputs: &[&str]) -> std::collections::HashSet<String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 0x1;
+    const FILE_SHARE_DELETE: u32 = 0x4;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    let on_a_drive = |path: &str| {
+        let bytes = path.as_bytes();
+        bytes.len() > 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/')
+    };
+    outputs
+        .iter()
+        .filter(|output| on_a_drive(output) && output.ends_with(".output"))
+        .filter(|output| std::fs::symlink_metadata(output).is_ok_and(|meta| meta.is_file()))
+        .filter(|output| {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+                .open(output)
+                .is_err_and(|err| err.raw_os_error() == Some(ERROR_SHARING_VIOLATION))
+        })
+        .map(|output| output.to_string())
+        .collect()
+}
+
+#[cfg(not(windows))]
+fn outputs_held_for_writing(_outputs: &[&str]) -> std::collections::HashSet<String> {
+    std::collections::HashSet::new()
 }
 
 /// Add to `open` each output one of `pids` holds open under one of its

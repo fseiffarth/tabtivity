@@ -1,0 +1,129 @@
+/* The window frame groups scope navigation on the left and shared controls on
+   the right. Full-height wrappers keep their menus aligned below the frame. */
+:root:not([data-ui="lantern"]) .app-shell .app-header {
+  --classic-header-height: 48px;
+  --classic-header-control: 32px;
+  height: var(--classic-header-height);
+  min-height: var(--classic-header-height);
+  box-shadow: 0 1px 0 var(--border-subtle);
+}
+
+:root:not([data-ui="lantern"]) .app-shell .app-header.is-autohide:not(.is-revealed, :has(:focus-visible)) {
+  top: calc(-1 * var(--classic-header-height));
+}
+
+:root:not([data-ui="lantern"]) .app-shell .app-header[data-width-tier="3"] {
+  --classic-header-control: 28px;
+}
+
+/* Keyboard steering can reveal the auto-hidden frame too. */
+:root:not([data-ui="lantern"]):is([data-steer="projects"], [data-steer-region="header"]) .app-shell .app-header.is-autohide {
+  top: 0;
+}
+
+:root:not([data-ui="lantern"]) .app-shell .header-right .global-apps-menu-btn {
+  height: var(--classic-header-control);
+  min-width: var(--classic-header-control);
+}
+
+:root:not([data-ui="lantern"]) .app-shell .header-right .global-apps-menu-btn > svg {
+  width: 16px;
+  height: 16px;
+}
+
+:root:not([data-ui="lantern"]) .app-shell .header-right .cockpit-indicator-btn[data-question] {
+  gap: var(--space-1);
+  background: color-mix(in srgb, var(--status-decision) 20%, var(--bg-header-solid));
+  color: var(--text-primary);
+}
+
+:root:not([data-ui="lantern"]) .app-shell .header-right .cockpit-indicator-btn[data-question] > .cockpit-indicator-badge {
+  position: static;
+  display: inline-flex;
+  padding: 0;
+  background: none;
+  color: inherit;
+}
+
+:root:not([data-ui="lantern"]) .app-shell .app-header :is(.project-switcher-separator, .pills-lead-sep) {
+  height: 18px;
+  background: var(--border-subtle);
+}
+
+:root:not([data-ui="lantern"]) .app-shell .project-switcher > .project-pills-region {
+  flex: 0 1 auto;
+}
+
+:root:not([data-ui="lantern"]) .app-shell .project-switcher > .project-search-wrap {
+  margin-inline-start: auto;
+}
+
+:root:not([data-ui="lantern"]) .app-shell .project-pills-scroll {
+  height: var(--classic-header-height);
+  align-items: center;
+  padding-inline: var(--space-1);
+}
+
+:root:not([data-ui="lantern"]) .app-shell .project-switcher :is(.project-pill, .box-chip) {
+  height: 34px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  font-size: var(--text-md);
+}
+
+:root:not([data-ui="lantern"]) .app-shell .project-switcher :is(.project-pill, .box-chip):hover:not(.drag-over, .drag-group) {
+  background: var(--control-hover-bg);
+}
+
+:root:not([data-ui="lantern"]) .app-shell .project-switcher :is(.project-pill, .box-chip).active:not(.drag-over, .drag-group) {
+  background: var(--bg-main);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+
+:root:not([data-ui="lantern"]) .app-shell .project-switcher .box-scope-pill.active:not(.drag-over) {
+  border-color: color-mix(in srgb, var(--box-color, var(--accent)) 40%, var(--border-subtle));
+}
+
+:root:not([data-ui="lantern"]) .app-shell .project-switcher .project-pill:is(.drag-over, .drag-group) {
+  border-color: var(--accent);
+}
+
+:root:not([data-ui="lantern"]) .app-shell .project-switcher .project-pill.drag-group::after {
+  inset: -1px;
+}
+
+:root:not([data-ui="lantern"]) .app-shell .project-switcher :is(.project-pill, .box-chip) .pill-status-bars {
+  height: 4px;
+  bottom: 1px;
+}
+
+:root:not([data-ui="lantern"]) .app-shell .project-switcher .project-pill-label,
+:root:not([data-ui="lantern"]) .app-shell .project-switcher .pill-folder-icon.git-clean {
+  color: inherit;
+}
+
+:root:not([data-ui="lantern"]) .app-shell .project-switcher .project-pill.active .pill-folder-icon.git-clean {
+  color: var(--accent);
+}
+
+:root:not([data-ui="lantern"]) .app-shell .project-switcher .pill-folder-icon:not(.git-unknown) > svg {
+  width: 12px;
+  height: 12px;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+}
+
+:root:not([data-ui="lantern"]) .app-shell .project-switcher .box-brand-chip {
+  margin-inline: var(--space-2) var(--space-1);
+  padding-inline: var(--space-1);
+  color: var(--text-primary);
+}
+
+:root:not([data-ui="lantern"]) .app-shell .app-header:not([data-width-tier="3"]) .box-brand-label {
+  display: inline;
+  font-weight: 700;
+}

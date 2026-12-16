@@ -31,6 +31,7 @@ import {
   type PDFImage,
 } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
+import { stripDeckSuffix } from "../fileUtils";
 import { type Deck, type DeckObject, customFontPath, footerObject, slidePageBox } from "./model";
 import {
   type TextMetrics,
@@ -467,7 +468,8 @@ function preview(text: string): string {
   return one.length > 40 ? `${one.slice(0, 40)}…` : one;
 }
 
-/** The export's default filename: `talk.eldeck.json` → `talk.export.pdf`. */
+/** The export's default filename: `talk.tabdeck.json` (or an older
+ *  `talk.eldeck.json`) → `talk.export.pdf`. */
 export function exportPathFor(deckPath: string): string {
-  return `${deckPath.replace(/\.eldeck\.json$/i, "")}.export.pdf`;
+  return `${stripDeckSuffix(deckPath)}.export.pdf`;
 }

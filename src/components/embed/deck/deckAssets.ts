@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readFileBytes } from "../../../lib/files/fileAccess";
 import { normalizePath } from "../../../lib/paths";
+import { stripDeckSuffix } from "../../../lib/viewers/fileUtils";
 import type { Deck, Interstitial } from "../../../lib/viewers/deck/model";
 import { type DecodedGif, decodeInterstitial, disposeGif } from "./gifPlayback";
 
@@ -37,7 +38,7 @@ export function resolveRel(dir: string, rel: string): string {
  *  sidecar — kept out of the main `.tex`'s own directory so a figure's build
  *  artifacts (`.aux`/`.log`) never clutter the deck's own folder listing. */
 export function texFigureDir(deckPath: string): string {
-  return `${deckPath.replace(/\.eldeck\.json$/i, "")}.tex-figures`;
+  return `${stripDeckSuffix(deckPath)}.tex-figures`;
 }
 
 /** `rel` as an absolute path when it names a file directly in the deck's own

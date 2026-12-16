@@ -8,6 +8,7 @@ import { useBoxEditorStore } from "../../stores/boxEditor";
 import { usePillDragStore } from "../../stores/drag/pillDrag";
 import { headerMenuCloseDelay, useHeaderHoverMenuStore } from "../../stores/headerHoverMenu";
 import { boxColor } from "../../lib/theme/boxColor";
+import { BRAND } from "../../lib/brand";
 import { boxPillBudget, type HeaderWidthTier } from "../../lib/headerPins";
 import { useT } from "../../lib/i18n";
 import { startWindowDrag } from "../../lib/window/startWindowDrag";
@@ -413,7 +414,7 @@ export function BoxScopeChip({
     <>
       <div
         ref={chipRef}
-        className={`box-chip${rootActive ? " active" : ""}${
+        className={`box-chip box-brand-chip${rootActive ? " active" : ""}${
           naming ? " filtering" : ""
         }`}
       >
@@ -424,6 +425,7 @@ export function BoxScopeChip({
           type="button"
           className="box-chip-main"
           title={chipTitle()}
+          aria-label={chipTitle()}
           draggable={false}
           onMouseDown={onLogoMouseDown}
           onClick={(e) => {
@@ -436,9 +438,8 @@ export function BoxScopeChip({
             onSelectRoot();
           }}
         >
-          {/* The logo alone, root scope included: root is reached by clicking
-              it (or Ctrl+Shift+R), not named here. */}
           <LogoIcon className="box-chip-icon" />
+          <span className="box-brand-label" aria-hidden="true" hidden>{BRAND.display}</span>
         </button>
         {/* The list's ONE trigger: hover or keyboard focus opens it, a click
             pins it open (a second click, a pick, Escape or a press elsewhere

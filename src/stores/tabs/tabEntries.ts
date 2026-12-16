@@ -13,6 +13,7 @@ import { restoredTaskName } from "../../lib/agents/autoTabName";
 import { readCockpitMeta } from "../../lib/cockpit/agentNotes";
 import type { CwdMove, HostModel, SavedTabEntry, TabEntry, TabKind } from "./types";
 import { isPathWithin } from "../../lib/paths";
+import { currentViewerId } from "../../lib/viewers/fileUtils";
 import { nextKey } from "./ids";
 import { FILES_TAB_CMD, cmdToKind, isRelaunchableLocalTab, isResumableAgentTab, resumeArgsOf } from "./tabKinds";
 
@@ -286,7 +287,9 @@ export function restoreSavedTab(
     // and how to open it so the pane rebuilds exactly.
     embedPath: t.embedPath,
     embedExec: t.embedExec,
-    viewer: t.viewer,
+    // A viewer id an older build saved (the deck's `eldeck`) comes back as
+    // today's, so the tab reopens in the same viewer.
+    viewer: currentViewerId(t.viewer),
     viewerState: t.viewerState,
     // SSH-sync Phase 0: restore the persisted per-tab locality.
     location: t.location,

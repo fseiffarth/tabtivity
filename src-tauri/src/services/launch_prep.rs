@@ -862,6 +862,24 @@ fn mark_unfenced_agent(env: &mut std::collections::HashMap<String, String>) {
     env.extend(crate::services::agent_shim::unfenced_marker(cfg!(windows), &crate::services::agent_bin::bin_dir()));
 }
 
+/// Windows: give an unfenced agent the agent PATH (or the PATH the tab
+/// brought) with its home's copy of the send command
+/// (`agent_bin::HOME_HELPER_DIR`) right after the shared one, so a CLI whose
+/// own sandbox cannot read the state dir (Codex's elevated sandbox) still
+/// finds `tabtivity-send`. A home without the copy (the assistant's) is left
+/// on the PATH `build_command` gives it.
+fn add_home_helpers_to_path(env: &mut std::collections::HashMap<String, String>, home: &std::path::Path) {
+    let helpers = home.join(crate::services::agent_bin::HOME_HELPER_DIR);
+    if !cfg!(windows) || !helpers.is_dir() {
+        return;
+    }
+    let base = env.get("PATH").map(std::ffi::OsString::from).or_else(crate::paths::agent_launch_path);
+    if let Some(base) = base {
+        let path = crate::services::agent_bin::path_with_home_helpers(&base, &crate::services::agent_bin::bin_dir(), &helpers);
+        env.insert("PATH".into(), path.to_string_lossy().into_owned());
+    }
+}
+
 /// Whether a Pusher binding records that its tab runs unfenced on a
 /// fence-less platform the user accepted (Windows; 2442g): only a local agent
 /// whose decision is the "platform" one. Not the Host session (it gets no
@@ -1907,6 +1925,7 @@ pub async fn prepare(
                 crate::services::agent_install::apply_unfenced_env(&opts.cmd, &mut opts.env);
                 opts.env.insert(crate::app_env!("HOST_SESSION").into(), "1".into());
                 mark_unfenced_agent(&mut opts.env);
+                add_home_helpers_to_path(&mut opts.env, &home.dir);
                 // Last: it may put `agent_exec` in front of the CLI.
                 inject_api_keys(&mut opts, &scope_id)?;
             }
@@ -1932,6 +1951,7 @@ pub async fn prepare(
                 crate::services::agent_auth::apply_fence_env(&opts.cmd, &mut opts.env);
                 crate::services::agent_install::apply_unfenced_env(&opts.cmd, &mut opts.env);
                 mark_unfenced_agent(&mut opts.env);
+                add_home_helpers_to_path(&mut opts.env, &home.dir);
                 inject_api_keys(&mut opts, &scope_id)?;
             }
             // Fail closed on a fence-less platform too: the tab that asked
@@ -2835,6 +2855,38 @@ mod tests {
         let start = source.find("pub async fn prepare(").expect("prepare");
         let body = &source[start..start + source[start..].find("\n}\n").expect("end of prepare")];
         assert_eq!(body.matches("mark_unfenced_agent(&mut opts.env);").count(), 2, "the Host session arm and the platform arm");
+    }
+
+    /// Codex's elevated Windows sandbox cannot read the state dir's `bin`:
+    /// both unfenced arms put the home's copy of the send command on PATH,
+    /// right after the shared one, and only when the home has that copy.
+    #[test]
+    fn an_unfenced_agent_finds_the_homes_send_command_after_the_shared_one() {
+        let source = include_str!("launch_prep.rs");
+        let start = source.find("pub async fn prepare(").expect("prepare");
+        let body = &source[start..start + source[start..].find("\n}\n").expect("end of prepare")];
+        assert_eq!(body.matches("add_home_helpers_to_path(&mut opts.env, &home.dir);").count(), 2, "the Host session arm and the platform arm");
+
+        let home = tempfile::tempdir().unwrap();
+        let mut env = HashMap::from([("PATH".to_string(), "unchanged".to_string())]);
+        add_home_helpers_to_path(&mut env, home.path());
+        assert_eq!(env["PATH"], "unchanged", "no copy in the home, no change");
+
+        let helpers = home.path().join(crate::services::agent_bin::HOME_HELPER_DIR);
+        std::fs::create_dir_all(&helpers).unwrap();
+        let shims = crate::services::agent_bin::bin_dir();
+        let other = home.path().join("other");
+        let mut env = HashMap::from([(
+            "PATH".to_string(),
+            std::env::join_paths([&shims, &other]).unwrap().to_string_lossy().into_owned(),
+        )]);
+        add_home_helpers_to_path(&mut env, home.path());
+        let dirs: Vec<_> = std::env::split_paths(&env["PATH"]).collect();
+        if cfg!(windows) {
+            assert_eq!(dirs, [shims, helpers, other]);
+        } else {
+            assert_eq!(dirs, [shims, other], "Windows only");
+        }
     }
 
     #[test]

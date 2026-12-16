@@ -92,6 +92,9 @@ pub struct PhoneChange {
     /// outside every checkout.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub moved_to: Option<String>,
+    /// Recorded around a shell command (`agent_changes::FileChange::shell`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub shell: bool,
     /// The file as the library rows it now, to open it by; absent for a file
     /// the library would not list (deleted since, in a worktree, a box's).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -174,6 +177,7 @@ pub fn for_phone(checkouts: &[(String, Option<TabWorktree>)], read: AgentChanges
             at: change.at,
             cut: change.cut,
             moved_to,
+            shell: change.shell,
             file: None,
             absolute,
         });

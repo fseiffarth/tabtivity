@@ -168,6 +168,7 @@ export function useLocalModelPlacement(
 const DRIVER_UNTESTED: Record<string, Pick<AddMenuEntry, "untested">> = {
   pi: { untested: "localDriver.pi" },
   cline: { untested: "localDriver.cline" },
+  copilot: { untested: "localDriver.copilot" },
 };
 
 /** Ollama says this model only embeds: it cannot run an agent at all. */

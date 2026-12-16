@@ -15,7 +15,7 @@ import type { PageList } from "../../../lib/viewers/pageModel";
 import { buildPdf, type PdfSources } from "./pdfDoc";
 import { paintStoredValues, type FormValue } from "./formFields";
 import { ANNOT_MODE } from "./PdfPageCanvas";
-import { nativePresets, printPdfNative } from "../../../lib/window/printing";
+import { hasNativePdfPrint, nativePresets, printPdfNative } from "../../../lib/window/printing";
 import { layoutPrintPdf } from "../../../lib/viewers/pdfPrintLayout";
 import { basename } from "../../../lib/paths";
 import { useT } from "../../../lib/i18n";
@@ -50,8 +50,8 @@ export function usePdfPrint({
   // selection) from page images — the webview can't show a PDF — but what goes to
   // the printer is the real PDF: `native` rebuilds the preview's sheets as vector
   // pages (`layoutPrintPdf`) and hands them to the system print UI
-  // (`printPdfNative`; GTK / WebView2 / PDFKit). Only where there is no native
-  // path does the preview print its images. `printing` disables the button while
+  // (`printPdfNative`; GTK / PDFKit). Only where there is no native path
+  // (Windows, the browser client) does the preview print its images. `printing` disables the button while
   // the (async) render runs.
   const [printing, setPrinting] = useState(false);
   // `fromSheet` (1-based, an arrangement position like the preview's range):
@@ -66,8 +66,10 @@ export function usePdfPrint({
       const sheets = pages;
       const title = basename(path);
       // The window's native print sends the vector PDF, so its preview images
-      // need only screen sharpness; the browser client keeps paper's.
-      const scale = isServerClient() ? PDF_PRINT_SCALE : PDF_PREVIEW_SCALE;
+      // need only screen sharpness; where the images are what prints (Windows,
+      // the browser client) they keep paper's.
+      const hasNative = !isServerClient() && hasNativePdfPrint();
+      const scale = hasNative ? PDF_PREVIEW_SCALE : PDF_PRINT_SCALE;
       // The form as on screen: the typed values sit in the document's annotation
       // storage (`usePdfForm`), which only `ANNOT_MODE` draws from.
       const images = await renderPdfPagesToImages(sheets, (id) => sources.get(id)?.doc, scale, {
@@ -78,7 +80,7 @@ export function usePdfPrint({
       const body = images
         .map((src) => `<div class="print-page"><img src="${src}" alt=""></div>`)
         .join("");
-      const native: NativePrint = async (sequence, opts) => {
+      const native: NativePrint | undefined = !hasNative ? undefined : async (sequence, opts) => {
         // The bytes Save and a page drag-out write — blackouts burned in, pending
         // metadata deletion applied — one page per viewer sheet, in its order.
         const bytes = await buildPdf(sheets, sources, {

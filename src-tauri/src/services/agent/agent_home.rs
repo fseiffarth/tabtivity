@@ -487,6 +487,12 @@ fn prepare_home_with(
     // runs no shell.
     if !matches!(seed, Seed::Assistant | Seed::Probe) {
         crate::services::agent_hint::write_skill_in_home(home);
+        // The send command where a CLI's own Windows sandbox can read it
+        // (`agent_bin::HOME_HELPER_DIR`); the spawn puts it on PATH.
+        #[cfg(windows)]
+        if let Err(e) = crate::services::agent_bin::install_home_helpers(home) {
+            eprintln!("agent_home: write the send command into {}: {e}", home.display());
+        }
         // The naming the agent hook asks for on every new conversation must
         // not stop at a permission dialog in a mode that asks for MCP tools
         // (plan mode). Best effort: an unwritable rule costs a prompt only.
@@ -794,7 +800,7 @@ pub(crate) fn login_read_deny_rules() -> Vec<String> {
         .into_iter()
         .flat_map(|(_, paths)| paths.iter())
         .map(|path| match path.kind {
-            AuthKind::File => format!("Read(~/{})", path.rel),
+            AuthKind::File | AuthKind::Marker => format!("Read(~/{})", path.rel),
             AuthKind::Dir(_) => format!("Read(~/{}/**)", path.rel),
         })
         .collect();

@@ -22,6 +22,7 @@ import { goBack, useBackLayer } from "../backStack";
 import { useTapHolds } from "../newTabDefault";
 import { useModalFocus } from "../modalFocus";
 import { useMediaQuery } from "../useMediaQuery";
+import { useDocumentScanner } from "../scan/useDocumentScanner";
 
 /** One folder on the way down: its sealed token (none for the project root)
  * and the name the reader tapped. */
@@ -608,6 +609,15 @@ export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, s
         if (RELIST.has(code)) relist();
       },
     ),
+  });
+
+  /** **Scan here**: the PDF lands as an upload row of the folder the tap was
+   * in, with its Undo, wherever the library stands when Save is pressed. */
+  const scanTarget = useRef<Pick<FolderUpload, "folder" | "place" | "visit">>({ place: "", visit: 0 });
+  const scanner = useDocumentScanner({
+    testId: "project-files-scan",
+    maxBytes: MAX_UPLOAD_FILE,
+    onDone: (file) => uploads.add([file], scanTarget.current),
   });
 
   const undo = (row: FolderUpload) => {
@@ -1420,6 +1430,7 @@ export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, s
     || isUntested("mobile.files.colors") || isUntested("mobile.files.share") || isUntested("mobile.files.sections")
     || isUntested("mobile.files.remember") || isUntested("mobile.files.keepPlace") || isUntested("mobile.files.pathBar")
     || isUntested("mobile.files.refresh") || isUntested("mobile.files.longPress") || isUntested("mobile.files.searchScope") || isUntested("mobile.files.wide") || isUntested("mobile.files.stream") || isUntested("mobile.files.split") || isUntested("mobile.files.keys") || isUntested("mobile.files.drop") || isUntested("mobile.files.newFolder") || isUntested("mobile.files.zip") || isUntested("mobile.files.select") || isUntested("mobile.files.bigUpload") || isUntested("mobile.files.search") || isUntested("mobile.files.searchButton") || isUntested("mobile.files.upload") || isUntested("mobile.files.docs")
+    || (listing?.uploads === true && isUntested("mobile.scan"))
     || ((onSide !== undefined || onHost) && isUntested("mobile.files.host"));
 
   return <><section ref={host} className={paned ? "files-library files-split" : "files-library"} role="dialog" aria-modal={!paned && !docked} data-docked={docked && !paned ? "" : undefined} aria-label={t("mobile.files.title")}>
@@ -1476,6 +1487,10 @@ export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, s
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5M5 20h14" /></svg>
         <span><strong>{t("mobile.files.upload.button")}</strong><small>{t("mobile.files.upload.hint")}</small></span>
       </button>}
+      {!searching && listing?.uploads && <button className="new-tab-file files-upload" onClick={() => { scanTarget.current = { folder: here.token, place: here.name, visit }; scanner.open(); }}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16" /></svg>
+        <span><strong>{t("mobile.scan.here")}{isUntested("mobile.scan") && <span className="untested">{t("mobile.newTab.untested")}</span>}</strong><small>{t("mobile.scan.hereHint")}</small></span>
+      </button>}
       {uploads.input}
       {uploads.rows.map(uploadRow)}
       <p className="sheet-note files-note">{t(!searching && listing?.uploads ? "mobile.files.addOnly" : "mobile.files.readOnly")}</p>
@@ -1530,7 +1545,10 @@ export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, s
     {sheet && sheetOver(sheet)}
     <ShareSizeSheet files={sharing.asking} onShare={sharing.confirm} onClose={sharing.cancel} />
     <ShareSizeSheet files={shareMany.asking} onShare={shareMany.confirm} onClose={shareMany.cancel} />
-  </section>{viewer}</>;
+  </section>{viewer}
+    {/* Beside the library, not inside it: a corner dragged to the right is
+        not the library's "up a folder" swipe, nor its keys the library's. */}
+    {scanner.view}</>;
 }
 
 /** The folders from the project root down to the one shown, as a row under

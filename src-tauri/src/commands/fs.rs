@@ -1846,13 +1846,19 @@ pub async fn read_file_text(
             }
         }
     }
-    read_file_text_local(&path, project_id.as_deref())
+    read_text_for_viewer(&path, project_id.as_deref(), reads_downloads(&ctx))
 }
 
 /// Local-fs text read through [`open_confined`] (an in-root link still reads).
 pub fn read_file_text_local(path: &str, scope_id: Option<&str>) -> Result<String, String> {
+    read_text_for_viewer(path, scope_id, false)
+}
+
+/// [`read_file_text_local`], and with `downloads` a file the Downloads
+/// section lists ([`open_for_viewer`]).
+fn read_text_for_viewer(path: &str, scope_id: Option<&str>, downloads: bool) -> Result<String, String> {
     let p = PathBuf::from(path);
-    let file = open_confined(&p, &allowed_roots(scope_id), Confined::Read)?;
+    let file = open_for_viewer(&p, scope_id, Confined::Read, downloads)?;
     let bytes = read_opened(file, MAX_TEXT_VIEW_BYTES)?;
     String::from_utf8(bytes).map_err(|_| "file is not valid UTF-8 text".to_string())
 }
@@ -2065,7 +2071,7 @@ pub async fn read_file_bytes(
     ctx: Ctx,
 ) -> Result<tauri::ipc::Response, String> {
     let pool = ctx.get::<RemotePoolState>();
-    read_file_bytes_any(path, project_id, pool)
+    read_file_bytes_any(path, project_id, pool, reads_downloads(&ctx))
         .await
         .map(tauri::ipc::Response::new)
 }
@@ -2079,7 +2085,7 @@ pub async fn read_file_bytes_for(
     path: String,
     project_id: Option<String>,
 ) -> Result<Vec<u8>, String> {
-    read_file_bytes_any(path, project_id, ctx.get::<RemotePoolState>()).await
+    read_file_bytes_any(path, project_id, ctx.get::<RemotePoolState>(), false).await
 }
 
 /// `write_file_bytes` for a host that is not Tauri (see [`read_file_bytes_for`]).
@@ -2099,6 +2105,7 @@ async fn read_file_bytes_any(
     path: String,
     project_id: Option<String>,
     pool: &RemotePoolState,
+    downloads: bool,
 ) -> Result<Vec<u8>, String> {
     if let ByteRoute::Remote(target) = byte_route(&path, project_id.as_deref())? {
         let (size, _) = remote_metadata(pool, &target, &path).await?;
@@ -2109,7 +2116,9 @@ async fn read_file_bytes_any(
         }
         return remote_read(pool, &target, &path, MAX_BINARY_VIEW_BYTES).await;
     }
-    read_file_bytes_local(&path, project_id.as_deref())
+    let p = PathBuf::from(&path);
+    let file = open_for_viewer(&p, project_id.as_deref(), Confined::Read, downloads)?;
+    read_opened(file, MAX_BINARY_VIEW_BYTES)
 }
 
 /// Where a viewer's absolute path is read from: this machine, or a remote
@@ -2244,13 +2253,18 @@ pub async fn file_mtime(
             }
         }
     }
-    file_mtime_local(&path, project_id.as_deref())
+    mtime_for_viewer(&path, project_id.as_deref(), reads_downloads(&ctx))
 }
 
 /// Local-fs mtime of a file or folder opened through [`open_confined`].
 pub fn file_mtime_local(path: &str, scope_id: Option<&str>) -> Result<u64, String> {
+    mtime_for_viewer(path, scope_id, false)
+}
+
+/// [`file_mtime_local`], and with `downloads` a listed download.
+fn mtime_for_viewer(path: &str, scope_id: Option<&str>, downloads: bool) -> Result<u64, String> {
     let p = PathBuf::from(path);
-    let meta = open_confined(&p, &allowed_roots(scope_id), Confined::Stat)?
+    let meta = open_for_viewer(&p, scope_id, Confined::Stat, downloads)?
         .metadata()
         .map_err(|e| e.to_string())?;
     Ok(crate::clock::unix_secs(meta.modified().map_err(|e| e.to_string())?))
@@ -2278,16 +2292,28 @@ pub async fn file_size(
             }
         }
     }
-    file_size_local(&path, project_id.as_deref())
+    size_for_viewer(&path, project_id.as_deref(), reads_downloads(&ctx))
 }
 
 /// Local-fs size, confined like `file_mtime_local`.
 pub fn file_size_local(path: &str, scope_id: Option<&str>) -> Result<u64, String> {
+    size_for_viewer(path, scope_id, false)
+}
+
+/// [`file_size_local`], and with `downloads` a listed download.
+fn size_for_viewer(path: &str, scope_id: Option<&str>, downloads: bool) -> Result<u64, String> {
     let p = PathBuf::from(path);
-    let meta = open_confined(&p, &allowed_roots(scope_id), Confined::Stat)?
+    let meta = open_for_viewer(&p, scope_id, Confined::Stat, downloads)?
         .metadata()
         .map_err(|e| e.to_string())?;
     Ok(meta.len())
+}
+
+/// Whether this call may view a file the Downloads section lists
+/// ([`open_for_viewer`]): a desktop window's only. A browser or the phone
+/// (`Caller::Client`) is never shown that section, so never served from it.
+fn reads_downloads(ctx: &Ctx) -> bool {
+    matches!(ctx.caller, app_core::Caller::Local(_))
 }
 
 // The confinement roots and the handle-based open live in

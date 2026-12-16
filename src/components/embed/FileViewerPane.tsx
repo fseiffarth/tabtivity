@@ -362,7 +362,7 @@ export function FileViewerPane({ viewer, path, projectId, tabKey, visible = true
     // HTML is now the editable base editor with a sandboxed live preview, keyed
     // to its own per-type prefs.
     view = <TextView path={effectivePath} onOpenExternally={openExternally} tabKey={tabKey} type="html" groupId={groupId} />;
-  } else if (viewer === "eldeck") {
+  } else if (viewer === "tabdeck") {
     // The presenter is experimental. Gated HERE rather than in `naturalViewerFor`
     // so a deck still resolves to a viewer for drag-to-tab and the hover card; with
     // the flag off it opens as what it physically is — JSON — in the structure tree.
@@ -440,7 +440,7 @@ export function FileViewerPane({ viewer, path, projectId, tabKey, visible = true
  *  source. Binary viewers (images, PDF, ODT, media, SQLite, spreadsheets) and
  *  the comparison views, whose `path` means something else, are left out. */
 const TEXT_SOURCE_VIEWERS: ReadonlySet<InternalViewer> = new Set<InternalViewer>([
-  "text", "markdown", "tex", "texworkspace", "html", "yaml", "bib", "eldeck", "notebook",
+  "text", "markdown", "tex", "texworkspace", "html", "yaml", "bib", "tabdeck", "notebook",
 ]);
 
 /** Views whose header has no "Open externally" (the merge resolvers: their

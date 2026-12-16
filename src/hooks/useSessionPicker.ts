@@ -6,7 +6,9 @@ import { antigravityEffortKeys, isAntigravityTab, type AntigravityEffort } from 
 import { sameSelectStep, selectMoveKeys, type SelectPrompt, type SelectStep } from "../../mobile-web/src/terminal/selectPrompt";
 import { bufferRows } from "../../mobile-web/src/terminal/subagentInput";
 import { catalogEffortStep, liveModelPick, modelRowsOf, modelRowsStep, sameModelRows, type ModelCatalog, type ModelRow, type ModelRows } from "../../mobile-web/src/terminal/modelRows";
-import { modelPickKeys, readAntigravitySlider, readModelPicker, readOpenCodeModelPage } from "../lib/agents/readerLive";
+import { COPILOT_WALK, type CopilotPickerPage } from "../../mobile-web/src/terminal/copilotPicker";
+import { isCopilotTab } from "../../mobile-web/src/terminal/copilotStatus";
+import { modelPickKeys, readAntigravitySlider, readCopilotModelPage, readModelPicker, readOpenCodeModelPage } from "../lib/agents/readerLive";
 import { useT } from "../lib/i18n";
 import { holdSessionPicker, submitScheduledAgentCommand } from "../lib/agents/scheduledAgentInput";
 import { terminalFor } from "../lib/terminal/terminalRegistry";
@@ -119,6 +121,10 @@ export function useSessionPicker({ tab, ptyId, agentLabel, typeKeys }: {
    * there (`effortFor`, by the row's printed number) and nothing is accepted
    * until the slider the dialog then draws for it has been read and answered. */
   const antigravity = isAntigravityTab(agentLabel);
+  /** Copilot's picker numbers nothing and scrolls: its walk lists it
+   * (`copilotWalk`), and a tap walks the highlight to the row and presses
+   * Enter once the screen shows it there — Antigravity's way, with no slider. */
+  const copilot = !isOpenCodeTab(agentLabel) && isCopilotTab(agentLabel);
   const [slider, setSlider] = useState<AntigravityEffort | null>(null);
   const [effortFor, setEffortFor] = useState<{ number: number; label: string } | null>(null);
   const sawPicker = useRef(false);
@@ -151,9 +157,15 @@ export function useSessionPicker({ tab, ptyId, agentLabel, typeKeys }: {
    * scrolls it and lists the slices put together (`OpenCodePickerWalk`). */
   const walk = useRef<OpenCodePickerWalk | null>(null);
   if (!walk.current) walk.current = new OpenCodePickerWalk((keys, live) => { void typeKeysNow.current(keys, live).catch(() => {}); });
+  /** …and so is Copilot's, which draws no row numbers. */
+  const copilotWalk = useRef<OpenCodePickerWalk<CopilotPickerPage> | null>(null);
+  if (!copilotWalk.current) {
+    copilotWalk.current = new OpenCodePickerWalk((keys, live) => { void typeKeysNow.current(keys, live).catch(() => {}); }, undefined, COPILOT_WALK);
+  }
   useEffect(() => () => {
     opening.current += 1;
     walk.current?.reset();
+    copilotWalk.current?.reset();
   }, []);
 
   // While the picker is up it owns the CLI's keyboard: no prompt may be typed
@@ -173,6 +185,9 @@ export function useSessionPicker({ tab, ptyId, agentLabel, typeKeys }: {
       if (openCode) {
         walk.current?.read(term ? readOpenCodeModelPage(term.buffer.active) : null);
         next = walk.current?.prompt() ?? null;
+      } else if (copilot) {
+        copilotWalk.current?.read(term ? readCopilotModelPage(term.buffer.active) : null);
+        next = copilotWalk.current?.prompt() ?? null;
       } else {
         next = term ? readModelPicker(term.buffer.active, agentLabel) : null;
         if (antigravity) {
@@ -191,8 +206,9 @@ export function useSessionPicker({ tab, ptyId, agentLabel, typeKeys }: {
     return () => {
       clearInterval(timer);
       walk.current?.reset();
+      copilotWalk.current?.reset();
     };
-  }, [picking, ptyId, agentLabel, antigravity]);
+  }, [picking, ptyId, agentLabel, antigravity, copilot]);
 
   const finish = useCallback(() => {
     opening.current += 1;
@@ -235,7 +251,9 @@ export function useSessionPicker({ tab, ptyId, agentLabel, typeKeys }: {
   const openCodeTab = isOpenCodeTab(agentLabel);
   const codexTab = agentFamily(tab.cmd) === "codex";
   const levelsLive = !!picker?.title?.startsWith(CODEX_LEVEL_TITLE);
-  const preview = picking && !effortOnly && !answered && !effortFor && (!picker || (openCodeTab && !!step?.hidden))
+  /** A walk is still putting the list together (`hidden`). */
+  const walkedList = openCodeTab || copilot;
+  const preview = picking && !effortOnly && !answered && !effortFor && (!picker || (walkedList && !!step?.hidden))
     ? rememberedStep
     // Codex's effort chip: its kept levels for the current model, while the
     // model list is still being passed through to the live levels.
@@ -357,6 +375,21 @@ export function useSessionPicker({ tab, ptyId, agentLabel, typeKeys }: {
     const option = step.options.find((entry) => entry.index === index);
     if (!option) return;
     answeredOnce.current = true;
+    if (copilot && picker) {
+      // Mid-walk the list is not all known: held, by its label, until it is
+      // and the walk's keys have stopped.
+      if (copilotWalk.current?.walking()) {
+        setHeldPick({ label: option.label, ...(option.description ? { description: option.description } : {}) });
+        return;
+      }
+      copilotWalk.current?.hold();
+      const at = picker.options[picker.current]?.number;
+      if (at === undefined) return;
+      setEffortFor({ number: option.number, label: option.label });
+      const keys = selectMoveKeys(at, option.number);
+      if (keys.length > 0) void typeKeys(keys).catch(() => setEffortFor(null));
+      return;
+    }
     if (antigravity && picker) {
       if (effortStep && slider) {
         // The slider's own ←/→, then the Enter that applies model and effort.
@@ -391,6 +424,7 @@ export function useSessionPicker({ tab, ptyId, agentLabel, typeKeys }: {
   };
   const close = () => {
     walk.current?.hold();
+    copilotWalk.current?.hold();
     // The picker is the session's own: close it there too.
     if (effortOnly && picker?.title?.startsWith("Select Reasoning Level for ")) {
       // Escape from this step goes back to Codex's model list. Only back out
@@ -406,7 +440,12 @@ export function useSessionPicker({ tab, ptyId, agentLabel, typeKeys }: {
         return opening.current === thisClosing && !!term
           && readModelPicker(term.buffer.active, agentLabel)?.title === CODEX_MODEL_TITLE;
       }).catch(() => {});
-    } else if (picker) void typeKeys(["\u001b"]).catch(() => {});
+    } else if (picker) {
+      void typeKeys(["\u001b"], command === "/permissions" ? () => {
+        const term = terminalFor(ptyId);
+        return !!term && readModelPicker(term.buffer.active, agentLabel)?.title === picker.title;
+      } : undefined).catch(() => {});
+    }
     else closeUnread();
     finish();
   };
@@ -417,14 +456,14 @@ export function useSessionPicker({ tab, ptyId, agentLabel, typeKeys }: {
   // has listed all of it.
   useEffect(() => {
     if (!picking || !rememberRows || !step || effortFor || answeredOnce.current || rowsKept.current) return;
-    if (openCodeTab && step.hidden) return;
+    if (walkedList && step.hidden) return;
     const keep = setTimeout(() => {
       rowsKept.current = true;
       if (rememberedStep && sameModelRows(rememberedStep, step)) return;
       void invoke("remember_model_rows", { agent: tab.cmd, scope, rows: modelRowsOf(step) }).catch(() => {});
     }, KEEP_SETTLE_MS);
     return () => clearTimeout(keep);
-  }, [picking, rememberRows, step, effortFor, openCodeTab, rememberedStep, tab.cmd, scope]);
+  }, [picking, rememberRows, step, effortFor, walkedList, rememberedStep, tab.cmd, scope]);
   const answerNow = useRef(answerLive);
   answerNow.current = answerLive;
   // The live list is in: answer the remembered row held for it, by label —
@@ -433,11 +472,13 @@ export function useSessionPicker({ tab, ptyId, agentLabel, typeKeys }: {
   useEffect(() => {
     if (!heldPick || !step) return;
     if (effortOnly && codexTab && !step.title?.startsWith(CODEX_LEVEL_TITLE)) return;
+    // Copilot's tap walks the highlight, which its walk's own ↓ would move on.
+    if (copilot && step.hidden) return;
     const index = liveModelPick(step, heldPick);
     if (index === null && openCodeTab && step.hidden) return;
     setHeldPick(null);
     if (index !== null) answerNow.current(index);
-  }, [heldPick, step, openCodeTab, effortOnly, codexTab]);
+  }, [heldPick, step, openCodeTab, copilot, effortOnly, codexTab]);
 
   const liveShown = step ?? (effortFor && picker ? { title: picker.title, options: picker.options } : answered && picker ? answered : null);
   return {
@@ -450,7 +491,7 @@ export function useSessionPicker({ tab, ptyId, agentLabel, typeKeys }: {
     remembered: !!preview,
     fromCatalog: !!preview && previewFromCatalog,
     busy: !!heldPick || (!preview && (advancingModel || !!answered || !step)),
-    listing: openCodeTab && !!step?.hidden,
+    listing: walkedList && !!step?.hidden,
     open,
     choose,
     close,

@@ -1860,6 +1860,7 @@ describe("the Reader's live rows", () => {
     registerTerminal("p:agent-1", term);
     reader(host);
     const chip = screen.getByTitle("Choose permissions — opens the session's own /permissions picker");
+    expect(chip.textContent).toContain("Permissions");
     await act(async () => { fireEvent.click(chip); });
     expect(submitCommand).toHaveBeenCalledWith("st-1", "/permissions");
     expect(written).toEqual([]);
@@ -1871,6 +1872,7 @@ describe("the Reader's live rows", () => {
       "  4. Read Only   Only read files.", "", "Press enter to confirm or esc to go back");
     await act(async () => { await vi.advanceTimersByTimeAsync(1_600); });
     const list = screen.getByRole("dialog", { name: "Update Model Permissions" });
+    expect(chip.textContent).toContain("Ask for approval");
     expect(within(list).getByRole("button", { name: /Approve for me/ })).toBeTruthy();
     expect(within(list).queryByRole("button", { name: /Plan/ })).toBeNull();
     expect(screen.queryByRole("group", { name: "Waiting for your answer" })).toBeNull();
@@ -1889,7 +1891,35 @@ describe("the Reader's live rows", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(300); });
     await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(chip.textContent).toContain("Full access");
+    expect(chip.textContent).toContain("Full Access");
+  });
+
+  it("reads the marked Codex permission from an empty idle Chat and dismisses the picker", async () => {
+    submitCommand.mockClear();
+    useActivityStore.setState({ busyByTab: {} });
+    setReaderDraft("p", "agent-1", "unsent draft");
+    useTabsStore.setState((state) => ({ ...state, tabsByScope: { p: [{ ...tab, cmd: "codex", label: "Codex", scheduleTargetId: "st-1" }] } }));
+    const footer = "  gpt-6 high · ~/work";
+    const rows = ["› Ask Codex to do anything", footer];
+    term = fakeTerminal(rows);
+    registerTerminal("p:agent-1", term);
+    reader(host);
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_600); });
+    expect(submitCommand).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_600); });
+    expect(submitCommand).toHaveBeenCalledExactlyOnceWith("st-1", "/permissions");
+
+    // The highlighted row is where Enter would go. Only the marked row is active.
+    rows.splice(0, rows.length, "Update Model Permissions", "",
+      "› 1. Ask for approval", "  2. Approve for me (current)", "", "Press enter to confirm or esc to go back");
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(written).toEqual(["\u001b"]);
+    rows.splice(0, rows.length, "› Ask Codex to do anything", footer);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+    expect(screen.getByTitle("Choose permissions — opens the session's own /permissions picker").textContent).toContain("Approve for me");
+    expect(submitCommand).toHaveBeenCalledTimes(1);
   });
 
   it("closes Codex's permission picker with Esc and does not open it during a turn", async () => {

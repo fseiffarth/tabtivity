@@ -427,6 +427,7 @@ describe("exportDeck", () => {
 
 describe("exportPathFor", () => {
   it("names the output beside the deck", () => {
+    expect(exportPathFor("/p/talk.tabdeck.json")).toBe("/p/talk.export.pdf");
     expect(exportPathFor("/p/talk.eldeck.json")).toBe("/p/talk.export.pdf");
   });
 });

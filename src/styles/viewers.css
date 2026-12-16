@@ -3714,6 +3714,10 @@ select.file-viewer-run-args-input {
 .markdown-body a.file-link {
   color: var(--accent);
 }
+/* A path the text names (`useTextPathLinks`) is a link without an href. */
+.markdown-body a.file-link[data-path-link] {
+  cursor: var(--cur-pointer, pointer);
+}
 
 /* Hover hint advertising the source-editor open shortcut or the Markdown
    preview's resolved link destination. Anchored (position:fixed) just above the
@@ -3736,6 +3740,28 @@ select.file-viewer-run-args-input {
   text-overflow: ellipsis;
   pointer-events: none;
   box-shadow: var(--shadow-2);
+}
+
+/* Near the top of the screen a hint with a picture hangs below the pointer. */
+.link-open-hint.below {
+  transform: none;
+  margin-top: 0;
+}
+
+/* A hovered picture file's thumbnail, above the hint's words. */
+.link-open-hint-picture {
+  display: block;
+  position: relative;
+  margin: 3px 0 4px;
+}
+
+.link-open-hint-picture img {
+  display: block;
+  max-width: 240px;
+  max-height: 180px;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
 }
 
 /* #67 in-editor find bar: a small floating toolbar pinned to the editor's
@@ -7068,6 +7094,17 @@ select.file-viewer-run-args-input {
   font-size: 13px;
   text-align: center;
   padding: 0 24px;
+}
+
+/* Under the waiting line of either present window (the deck's audience window
+   too): nobody answered, and here is the way out. */
+.present-no-answer {
+  margin: 10px auto 0;
+  max-width: 36em;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+  opacity: 0.75;
 }
 
 .pdf-present-count,

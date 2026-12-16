@@ -69,7 +69,7 @@ import { openPathLink, revealInSidePanel, sidePanelRevealOf } from "../../lib/te
 import { registerPathLinkProvider } from "../../lib/terminal/pathLinkProvider";
 import { usePathLinkContext } from "../../lib/terminal/usePathLinkContext";
 import { relativePathWithin } from "../../lib/paths";
-import { PathLinkHint, type PathLinkHover } from "./PathLinkHint";
+import { hintPictureOf, PathLinkHint, type PathLinkHover } from "./PathLinkHint";
 import { SIGN_IN_CARD_CLASS, TerminalSignInCard, TerminalSignInDoneCard } from "./TerminalSignInCard";
 import { SERVER_CHIPS_CLASS, TerminalServerChips } from "./TerminalServerChips";
 import { DEFAULT_PHONE_PORT, isLoopbackServerHost, localPageUrl, forwardedUrl, withoutOwnServers, type ServerUrl } from "../../lib/terminal/serverUrls";
@@ -801,7 +801,9 @@ export function TerminalView({ id, cmd, args = [], env = {}, initialInput, login
           const ctx = pathLinkContextRef.current;
           const name = relativePathWithin(ctx.projectDir || cwd, entry.path) || entry.path;
           const sidePanel = sidePanelRevealOf(entry, { scope: splitPtyId(id)?.scope ?? ROOT_SCOPE, projectId, projectDir: ctx.projectDir }) !== null;
-          setPathHover({ left: event.clientX, top: event.clientY - 4, name, line: at.line, isDir: entry.is_dir, sidePanel });
+          // A local project routes the picture's read; elsewhere it is a plain local read.
+          const picture = hintPictureOf(entry, ctx.projectDir ? projectId ?? null : null);
+          setPathHover({ left: event.clientX, top: event.clientY - 4, name, line: at.line, isDir: entry.is_dir, sidePanel, picture });
         },
         leave: () => {
           hoveredLink = null;

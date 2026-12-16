@@ -199,12 +199,9 @@ jobs:
           persist-credentials: false
 
       - name: Install Linux dependencies
+        # A stalled mirror fails an attempt and retries (the script says how).
         run: |
-          # The runner image's Microsoft apt repo can answer 403 and fail the
-          # update; nothing below comes from it.
-          grep -rl packages.microsoft.com /etc/apt/sources.list.d/ | xargs -r sudo rm -f
-          sudo apt-get update
-          sudo apt-get install -y \
+          bash scripts/ci-apt-install.sh \
             build-essential \
             libasound2-dev \
             libayatana-appindicator3-dev \
@@ -368,12 +365,9 @@ jobs:
           persist-credentials: false
 
       - name: Install Linux dependencies
+        # A stalled mirror fails an attempt and retries (the script says how).
         run: |
-          # The runner image's Microsoft apt repo can answer 403 and fail the
-          # update; nothing below comes from it.
-          grep -rl packages.microsoft.com /etc/apt/sources.list.d/ | xargs -r sudo rm -f
-          sudo apt-get update
-          sudo apt-get install -y \
+          bash scripts/ci-apt-install.sh \
             build-essential \
             libasound2-dev \
             libayatana-appindicator3-dev \
@@ -881,12 +875,9 @@ jobs:
           persist-credentials: false
 
       - name: Install Linux dependencies
+        # A stalled mirror fails an attempt and retries (the script says how).
         run: |
-          # The runner image's Microsoft apt repo can answer 403 and fail the
-          # update; nothing below comes from it.
-          grep -rl packages.microsoft.com /etc/apt/sources.list.d/ | xargs -r sudo rm -f
-          sudo apt-get update
-          sudo apt-get install -y \
+          bash scripts/ci-apt-install.sh \
             build-essential \
             libasound2-dev \
             libayatana-appindicator3-dev \
@@ -1001,7 +992,10 @@ jobs:
   package-macos:
     name: package-macos
     runs-on: macos-26
-    timeout-minutes: 90
+    # Sized for a build with no cache (the step's limit below plus setup):
+    # warm it took 67 minutes (2026-12-12), cold it ran past the old 90 on
+    # both 2026-12-14 runs, and a cut-off job saved no cache for the next.
+    timeout-minutes: 160
     # A test job ci-plan skipped counts as passed (its verdict stands).
     if: ${{ !cancelled() && github.event_name == 'push' && needs.privacy.result == 'success' && needs.brand.result == 'success' && (needs.test-macos.result == 'success' || (needs.test-macos.result == 'skipped' && needs.ci-plan.outputs.skip_macos == 'true')) }}
     needs: [ci-plan, test-macos, privacy, brand]
@@ -1027,11 +1021,18 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: . -> target
+          # A cut-off build still compiled most dependencies of both
+          # architectures: save them, or every run after a miss starts cold.
+          cache-on-failure: true
 
       - name: Install frontend dependencies
         run: npm ci --ignore-scripts
 
+      # A step timeout inside the job's: running out here fails the step,
+      # so the cache above is still saved; the job's own limit cancels the
+      # run and skips that save.
       - name: Build release bundles
+        timeout-minutes: 140
         # Unsigned alpha .dmg (matches the unsigned Windows NSIS today). macOS
         # bundle/window overrides come from src-tauri/tauri.macos.conf.json,
         # which Tauri auto-merges on macOS. To ship a signed + notarized build

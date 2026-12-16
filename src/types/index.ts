@@ -1024,7 +1024,7 @@ export interface Settings {
   python_run_debug?: boolean;
   /** EXPERIMENTAL, default OFF. The native presenter ("deck",
    *  `docs/deck_presenter_plan.md`): editable object layers over a base PDF, kept
-   *  in a `*.eldeck.json` sidecar, plus the animate mode and the fullscreen
+   *  in a `*.tabdeck.json` sidecar, plus the animate mode and the fullscreen
    *  presenter. Gated because it is the largest single viewer surface in the app
    *  and still moving — it registers a viewer, a file type, and a fullscreen mode. */
   deck_presenter?: boolean;

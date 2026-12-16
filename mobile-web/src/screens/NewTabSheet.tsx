@@ -80,7 +80,7 @@ export interface NewTabLaunch {
  * new session, and the sheet closes on the tap rather than waiting for the
  * desktop, so a slow create is a screen the reader can still read.
  */
-export function NewTabSheet({ projectId, agents: allAgents, localOnly = false, shells, busy, headless = false, creates = true, agentsOnly = false, remoteOnly = false, sendsFile = true, places = [], placesHidden = 0, initialPlace = "", defaultTarget, defaultLabel, onDefault, onPick, onSendFile, onClose }: {
+export function NewTabSheet({ projectId, agents: allAgents, localOnly = false, shells, busy, headless = false, creates = true, agentsOnly = false, remoteOnly = false, sendsFile = true, places = [], placesHidden = 0, initialPlace = "", defaultTarget, defaultLabel, onDefault, onPick, onSendFile, onScan, onClose }: {
   projectId: string;
   /** A box's members a tab can start in (`detail.project.places`); empty for
    *  every other scope. */
@@ -128,6 +128,9 @@ export function NewTabSheet({ projectId, agents: allAgents, localOnly = false, s
   onPick: (kind: "shell" | "agent", agent?: AgentRow, mode?: string, launch?: NewTabLaunch) => void;
   /** Opens the phone's file picker; runs inside the tap, which the picker needs. */
   onSendFile: () => void;
+  /** Opens the document scanner's camera (inside the tap); its PDF goes where
+   * Send a file's do. Absent: no scan row. */
+  onScan?: () => void;
   onClose: () => void;
 }) {
   useBackLayer(onClose);
@@ -240,6 +243,10 @@ export function NewTabSheet({ projectId, agents: allAgents, localOnly = false, s
         {/* At the sheet's foot, under everything that opens a tab. No desktop
             round trip — the sidecar writes the file itself — so neither a
             create in flight nor an absent desktop holds it back. */}
+        {sendsFile && onScan && <button className="new-tab-file" onClick={onScan}>
+          <span><strong>{t("mobile.scan.document")}{isUntested("mobile.scan") && <span className="untested">{t("mobile.newTab.untested")}</span>}</strong><small>{t("mobile.scan.documentHint")}</small></span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16" /></svg>
+        </button>}
         {sendsFile && <button className="new-tab-file" onClick={onSendFile}>
           <span><strong>{t("mobile.projectInbox.send")}{isUntested("mobile.project.sendFile") && <span className="untested">{t("mobile.newTab.untested")}</span>}</strong><small>{t("mobile.projectInbox.hint")}</small></span>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5M5 20h14" /></svg>

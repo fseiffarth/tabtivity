@@ -1,9 +1,29 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { emit, listen } from "@tauri-apps/api/event";
 import { UntestedTag } from "../common/UntestedTag";
+import { subscribeTauri } from "../../hooks/useTauriListener";
 import { usePresentationStore } from "../../stores/viewers/presentation";
 import { useT, type TranslationKey } from "../../lib/i18n";
 import { CloseIcon, TrashIcon } from "../common/icons/Icon";
-import { type LaserPoint, paintLaserFrame } from "./laserPaint";
+import { type LaserPoint, paintLaserFrame, paintStrokes } from "./laserPaint";
+import {
+  type InkStroke,
+  type PresentInk,
+  type PresentReady,
+  PRESENT_INK_READY,
+  presentInkEvent,
+} from "../../lib/viewers/deck/present";
+import {
+  type InkBatcher,
+  type Rect,
+  createInkBatcher,
+  findInkFrame,
+  frameRectIn,
+  onFrame,
+  toFrame,
+  widthFrac,
+  wirePoint,
+} from "../../lib/viewers/deck/ink";
 
 /**
  * A presentation / walkthrough aid layered over EVERY native viewer (image,
@@ -23,6 +43,16 @@ import { type LaserPoint, paintLaserFrame } from "./laserPaint";
  * only the small floating toolbar keeps pointer events so it can be reopened.
  * Marker strokes are session-only (component state) — a presentation aid, not a
  * saved annotation — and reset when the viewer tab closes.
+ *
+ * **In the deck presenter** (`resetKey` and/or `mirrorTo` given) two things
+ * change. Strokes are measured against the SLIDE (`[data-ink-frame]` beside the
+ * overlay in its host) instead of the pane, clipped to it, and cleared when
+ * `resetKey` (the slide) changes — otherwise a stroke made on one slide stays
+ * on screen over the next. With `mirrorTo` (the audience window's label) the
+ * laser and the strokes are also sent there in slide fractions and painted by
+ * `AudienceInk`, so the room sees what the speaker points at (`deck/ink.ts`
+ * has the geometry). Over an interstitial there is no slide: the laser shows on
+ * the speaker's screen only and the marker does not draw.
  */
 
 type Tool = "off" | "marker" | "laser";
@@ -35,8 +65,12 @@ interface Stroke {
   width: number;
   /** Ink opacity, 0..1. */
   alpha: number;
-  /** Points as [x,y] fractions of the pane's width/height (0..1). */
+  /** Points as [x,y] fractions of the pane's width/height (0..1) — of the
+   *  slide's, in the deck presenter. */
   pts: Array<[number, number]>;
+  /** Deck presenter only: the slide's CSS width when the stroke began, so the
+   *  stroke keeps its thickness relative to the slide when either resizes. */
+  frameW?: number;
 }
 
 /** Highlighter palette — translucent, so overlapping strokes read as ink. */
@@ -58,8 +92,21 @@ const MARKER_ALPHA = 0.38;
 const MIN_ALPHA = 0.1;
 const MAX_ALPHA = 1;
 
-export function PresentationOverlay() {
+export interface PresentationOverlayProps {
+  /** Deck presenter: the open audience window's label (null while there is
+   *  none). Set → laser and marker are mirrored to it. */
+  mirrorTo?: string | null;
+  /** Deck presenter: changing it clears the marker strokes (the tool stays
+   *  armed). The presenter passes the slide index. */
+  resetKey?: string | number;
+}
+
+export function PresentationOverlay({ mirrorTo, resetKey }: PresentationOverlayProps = {}) {
   const t = useT();
+  // Neither prop → the pane overlay, exactly as it always was.
+  const deckMode = mirrorTo !== undefined || resetKey !== undefined;
+  const deckModeRef = useRef(deckMode);
+  deckModeRef.current = deckMode;
   const [tool, setTool] = useState<Tool>("off");
   const [open, setOpen] = useState(false);
   const [color, setColor] = useState(PALETTE[0].value);
@@ -93,6 +140,9 @@ export function PresentationOverlay() {
   widthRef.current = width;
   const alphaRef = useRef(alpha);
   alphaRef.current = alpha;
+  // Mirroring: the sender while an audience is linked, and the draft's id.
+  const batcherRef = useRef<InkBatcher | null>(null);
+  const draftId = useRef(0);
 
   const active = tool !== "off";
 
@@ -117,36 +167,47 @@ export function PresentationOverlay() {
     }
   }, []);
 
+  /** The slide's box in the overlay's CSS px (deck mode), or null when this
+   *  stop has no slide. The pane overlay never calls it. */
+  const slideRect = useCallback((): Rect | null => {
+    const root = rootRef.current;
+    const host = root?.parentElement;
+    const frame = findInkFrame(host);
+    return host && frame ? frameRectIn(frame, host) : null;
+  }, []);
+
   const drawMarker = useCallback(() => {
     const c = markerRef.current;
     if (!c) return;
-    const ctx = c.getContext("2d");
-    if (!ctx) return;
     const dpr = window.devicePixelRatio || 1;
-    ctx.clearRect(0, 0, c.width, c.height);
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    const paint = (s: Stroke) => {
-      if (s.pts.length === 0) return;
-      ctx.strokeStyle = s.color;
-      ctx.globalAlpha = s.alpha;
-      ctx.lineWidth = s.width * dpr;
-      ctx.beginPath();
-      const [x0, y0] = s.pts[0];
-      ctx.moveTo(x0 * c.width, y0 * c.height);
-      if (s.pts.length === 1) {
-        // A tap: draw a dot so a single click still marks something.
-        ctx.lineTo(x0 * c.width + 0.01, y0 * c.height);
-      }
-      for (let i = 1; i < s.pts.length; i++) {
-        ctx.lineTo(s.pts[i][0] * c.width, s.pts[i][1] * c.height);
-      }
-      ctx.stroke();
-    };
-    for (const s of strokesRef.current) paint(s);
-    if (drawing.current) paint(drawing.current);
-    ctx.globalAlpha = 1;
-  }, []);
+    const all = drawing.current ? [...strokesRef.current, drawing.current] : strokesRef.current;
+    if (!deckModeRef.current) {
+      paintStrokes(
+        c,
+        all.map((s) => ({ color: s.color, alpha: s.alpha, lineWidth: s.width * dpr, pts: s.pts })),
+        { left: 0, top: 0, width: c.width, height: c.height },
+      );
+      return;
+    }
+    // Deck: strokes belong to the slide. With no slide on screen (an
+    // interstitial) they are kept but not shown — back on the slide, they are.
+    const r = slideRect();
+    if (!r) {
+      paintStrokes(c, [], { left: 0, top: 0, width: 0, height: 0 });
+      return;
+    }
+    paintStrokes(
+      c,
+      all.map((s) => ({
+        color: s.color,
+        alpha: s.alpha,
+        lineWidth: s.width * dpr * (s.frameW ? r.width / s.frameW : 1),
+        pts: s.pts,
+      })),
+      { left: r.left * dpr, top: r.top * dpr, width: r.width * dpr, height: r.height * dpr },
+      true,
+    );
+  }, [slideRect]);
 
   useLayoutEffect(() => {
     sizeCanvases();
@@ -166,9 +227,101 @@ export function PresentationOverlay() {
     drawMarker();
   }, [strokes, drawMarker]);
 
+  // Deck: the slide box is a sibling that resizes on its own (its fit runs
+  // after the host's resize) and is replaced on every slide change; follow it.
+  // No deps on purpose — one querySelector per render is the cheap way to
+  // notice a new box.
+  const observedFrame = useRef<HTMLElement | null>(null);
+  const frameRo = useRef<ResizeObserver | null>(null);
+  useEffect(() => {
+    if (!deckMode || typeof ResizeObserver === "undefined") return;
+    const frame = findInkFrame(rootRef.current?.parentElement);
+    if (frame === observedFrame.current) return;
+    observedFrame.current = frame;
+    frameRo.current?.disconnect();
+    frameRo.current = null;
+    if (frame) {
+      frameRo.current = new ResizeObserver(() => drawMarker());
+      frameRo.current.observe(frame);
+    }
+    drawMarker();
+  });
+  useEffect(
+    () => () => {
+      frameRo.current?.disconnect();
+      frameRo.current = null;
+      observedFrame.current = null;
+    },
+    [],
+  );
+
+  // A new slide clears the marker (and with it the undo stack); the tool stays
+  // armed. A LAYOUT effect so the speaker never sees one frame of the old
+  // strokes over the new slide, and so the audience's clear is emitted before
+  // the presenter's own (passive) state effect moves the projector on.
+  const lastResetKey = useRef(resetKey);
+  useLayoutEffect(() => {
+    if (lastResetKey.current === resetKey) return;
+    lastResetKey.current = resetKey;
+    drawing.current = null;
+    strokesRef.current = [];
+    setStrokes((prev) => (prev.length ? [] : prev));
+    drawMarker();
+    batcherRef.current?.send({ kind: "strokes", strokes: [] });
+  }, [resetKey, drawMarker]);
+
+  // ── Mirroring to the audience window ──────────────────────────────────────
+  // Everything Tauri lives behind `mirrorTo`: the pane overlay never emits.
+  const wireStrokes = useCallback(
+    (list: Stroke[]): InkStroke[] =>
+      list.map((s) => ({
+        color: s.color,
+        w: widthFrac(s.width, s.frameW ?? 0),
+        a: s.alpha,
+        pts: s.pts.map(wirePoint),
+      })),
+    [],
+  );
+  useEffect(() => {
+    if (!mirrorTo) return;
+    const label = mirrorTo;
+    const send = (msg: PresentInk) => {
+      try {
+        void emit(presentInkEvent(label), msg).catch(() => {});
+      } catch {
+        // No Tauri runtime: nothing to mirror to.
+      }
+    };
+    const batcher = createInkBatcher(send);
+    batcherRef.current = batcher;
+    // A window opened (or reloaded) mid-talk asks for what is already drawn.
+    const unlisten = subscribeTauri(() =>
+      listen<PresentReady>(PRESENT_INK_READY, (e) => {
+        if (e.payload.label === label) {
+          batcher.send({ kind: "strokes", strokes: wireStrokes(strokesRef.current) });
+        }
+      }),
+    );
+    return () => {
+      unlisten();
+      batcher.dispose();
+      if (batcherRef.current === batcher) batcherRef.current = null;
+      // The link is closing (audience dropped, talk over): leave nothing behind.
+      send({ kind: "off" });
+    };
+  }, [mirrorTo, wireStrokes]);
+
+  // Commit, undo, clear — and a newly linked audience — get the whole list.
+  useEffect(() => {
+    batcherRef.current?.send({ kind: "strokes", strokes: wireStrokes(strokes) });
+  }, [strokes, mirrorTo, wireStrokes]);
+
   // ── Laser animation ───────────────────────────────────────────────────────
   useEffect(() => {
     if (tool !== "laser") {
+      if (trail.current.length || laserPos.current) {
+        batcherRef.current?.laser(null, colorRef.current);
+      }
       trail.current = [];
       laserPos.current = null;
       if (rafRef.current != null) {
@@ -193,30 +346,54 @@ export function PresentationOverlay() {
   }, [tool]);
 
   // ── Pointer handling on the capture surface ───────────────────────────────
-  const relPoint = (e: React.PointerEvent): [number, number] => {
+  // In the pane: fractions of the pane. In the deck: fractions of the slide,
+  // or null when there is no slide (an interstitial).
+  const relPoint = (e: React.PointerEvent): [number, number] | null => {
     const root = rootRef.current;
     if (!root) return [0, 0];
     const r = root.getBoundingClientRect();
-    return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
+    if (!deckModeRef.current) return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
+    const frame = slideRect();
+    return frame ? toFrame(e.clientX - r.left, e.clientY - r.top, frame) : null;
   };
+
+  /** The in-progress stroke, as the wire carries it (`frameW` is set in deck mode). */
+  const draftWire = (s: Stroke): InkStroke => ({
+    color: s.color,
+    w: widthFrac(s.width, s.frameW ?? 0),
+    a: s.alpha,
+    pts: s.pts,
+  });
 
   const pushLaser = (e: React.PointerEvent) => {
     const r = rootRef.current!.getBoundingClientRect();
     const p = { x: e.clientX - r.left, y: e.clientY - r.top };
     laserPos.current = p;
     trail.current.push({ ...p, t: performance.now() });
+    const batcher = batcherRef.current;
+    if (batcher) {
+      // The room sees the dot only while it is on the slide.
+      const frame = slideRect();
+      const f = frame ? toFrame(p.x, p.y, frame) : null;
+      batcher.laser(f && onFrame(f) ? f : null, colorRef.current);
+    }
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (toolRef.current === "off") return;
     (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
     if (toolRef.current === "marker") {
+      const p = relPoint(e);
+      if (!p) return;
       drawing.current = {
         color: colorRef.current,
         width: widthRef.current,
         alpha: alphaRef.current,
-        pts: [relPoint(e)],
+        pts: [p],
+        ...(deckModeRef.current ? { frameW: slideRect()?.width } : {}),
       };
+      draftId.current += 1;
+      batcherRef.current?.draft(draftId.current, draftWire(drawing.current));
       drawMarker();
     } else if (toolRef.current === "laser") {
       pushLaser(e);
@@ -226,7 +403,10 @@ export function PresentationOverlay() {
   const onPointerMove = (e: React.PointerEvent) => {
     if (toolRef.current === "marker") {
       if (!drawing.current) return;
-      drawing.current.pts.push(relPoint(e));
+      const p = relPoint(e);
+      if (!p) return;
+      drawing.current.pts.push(p);
+      batcherRef.current?.draft(draftId.current, draftWire(drawing.current));
       drawMarker();
     } else if (toolRef.current === "laser") {
       pushLaser(e);
@@ -245,6 +425,7 @@ export function PresentationOverlay() {
   // whatever the mouse moved on to.
   const onPointerLeave = () => {
     laserPos.current = null;
+    if (toolRef.current === "laser") batcherRef.current?.laser(null, colorRef.current);
   };
 
   // The capture surface sits over the whole pane to receive marker/laser drags,
@@ -447,6 +628,7 @@ export function PresentationOverlay() {
               <CloseIcon />
             </button>
             <UntestedTag id="presentationOverlay.1" />
+            {deckMode && <UntestedTag id="presentationOverlay.deck" />}
           </div>
         )}
       </div>

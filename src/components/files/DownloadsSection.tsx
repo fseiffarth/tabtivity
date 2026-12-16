@@ -1,11 +1,15 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { downloadDir } from "@tauri-apps/api/path";
 import { useSettingsStore } from "../../stores/settings";
 import { useWindowsStore } from "../../stores/windows";
 import { useDragStore } from "../../stores/drag/drag";
 import { bindDragRelease } from "../../lib/window/dragPlatform";
-import { fmtModified, fmtSize, type FileEntry } from "../../lib/viewers/fileUtils";
+import { disabledViewers, fmtModified, fmtSize, type FileEntry } from "../../lib/viewers/fileUtils";
+import { downloadViewerFor } from "../../lib/files/downloadViewer";
+import { openFileEntry } from "../../lib/files/openFileEntry";
+import { useTabScope } from "../../lib/tabs/tabScopeContext";
+import { FileDropContext } from "./fileDropContext";
 import { useT, type TranslationKey } from "../../lib/i18n";
 import { FileIcon } from "../common/icons/FileIcon";
 import { ArrowRightIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, InboxIcon, RefreshIcon, SearchIcon } from "../common/icons/Icon";
@@ -184,8 +188,29 @@ export function DownloadsSection({
     [isRemote, projectDir, flashCopied],
   );
 
+  // A PDF or picture opens in the app's own viewer, which may read a file
+  // directly in a Downloads folder (`fs_confine::open_download`, desktop
+  // windows only); every other type still goes to the OS, after its ask.
+  const viewerPrefs = useSettingsStore((s) => s.settings?.viewer_prefs);
+  const disabled = useMemo(() => disabledViewers(viewerPrefs), [viewerPrefs]);
+  const fileDrop = useContext(FileDropContext);
+  const tabScope = useTabScope();
+
   function openPreview(entry: FileEntry) {
     if (entry.is_dir) return;
+    if (!isRemote && downloadViewerFor(entry, disabled)) {
+      openFileEntry({
+        entry,
+        projectDir,
+        projectId,
+        origin: "downloads",
+        external: false,
+        disabled,
+        placeTab: fileDrop ? fileDrop.openTab : undefined,
+        scope: tabScope,
+      });
+      return;
+    }
     void useWindowsStore
       .getState()
       .openFile(entry.path, undefined, projectId, "downloads")
@@ -436,6 +461,7 @@ export function DownloadsSection({
         {isRemote
           ? t("downloads.remoteNotSupported")
           : t("downloads.dragOrCopyInto", { target: targetLabel })}
+        {!isRemote && <UntestedTag id="downloads.view" />}
       </div>
 
       {error && <ErrorNote className="downloads-error" error={error} />}

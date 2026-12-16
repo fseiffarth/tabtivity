@@ -20,6 +20,7 @@ import {
   antigravityEffortKeys, readAntigravityEffort, readAntigravityPicker, type AntigravityEffort,
 } from "../../terminal/antigravity";
 import { readCursorPicker } from "../../terminal/cursorAgent";
+import { COPILOT_WALK, readCopilotPickerPage, type CopilotPickerPage } from "../../terminal/copilotPicker";
 import { MODEL_PICKER_WAIT } from "./terminalShared";
 
 /** How long a model list stays unchanged before it is kept for the next
@@ -56,7 +57,7 @@ function withUnavailableRow(step: SelectStep, live: SelectPrompt): SelectStep {
 export function useModelPicker({
   write, viewportRows, liveScreen, modelSheet, setModelSheet, answered, setAnswered, knownStep,
   setKnownStep, rememberedStep, setReveal, reveal, revealStuck, effortFor, effortStep, sawPicker,
-  clearPending, deliver, agentLabel, openCode, antigravity, cursorAgent,
+  clearPending, deliver, agentLabel, openCode, antigravity, cursorAgent, copilot,
 }: {
   write: MutableRefObject<(value: string, prompt?: number) => boolean>;
   viewportRows: MutableRefObject<() => string[]>;
@@ -82,6 +83,9 @@ export function useModelPicker({
   openCode: boolean;
   antigravity: boolean;
   cursorAgent: boolean;
+  /** Copilot's picker numbers nothing and scrolls: its walk lists it
+   * (`copilotWalk`), and a tap walks the highlight there, as Antigravity's. */
+  copilot: boolean;
 }) {
   /** The picker the model chip opened, read off the screen while the sheet is
    * up — a list of the session's own rows, not a list of models Tabtivity
@@ -107,6 +111,33 @@ export function useModelPicker({
   }
   useEffect(() => () => openCodeWalk.current?.reset(), []);
   const [walkedPicker, setWalkedPicker] = useState<SelectPrompt | null>(null);
+  const copilotPage = useMemo(
+    () => (modelSheet && copilot ? readCopilotPickerPage(liveScreen) : null),
+    [modelSheet, copilot, liveScreen],
+  );
+  const copilotWalk = useRef<OpenCodePickerWalk<CopilotPickerPage> | null>(null);
+  if (!copilotWalk.current) {
+    copilotWalk.current = new OpenCodePickerWalk(
+      (keys) => { deliverNow.current(keys); },
+      () => setWalked((count) => count + 1),
+      COPILOT_WALK,
+    );
+  }
+  useEffect(() => () => copilotWalk.current?.reset(), []);
+  const [copilotPicker, setCopilotPicker] = useState<SelectPrompt | null>(null);
+  useEffect(() => {
+    const walk = copilotWalk.current;
+    if (!walk) return;
+    if (!modelSheet || !copilot) {
+      walk.reset();
+      setCopilotPicker(null);
+      return;
+    }
+    walk.read(copilotPage);
+    setCopilotPicker(walk.prompt());
+  }, [modelSheet, copilot, copilotPage, walked]);
+  /** A walk puts the list together, not `mergeSelectRows`. */
+  const walkedList = openCode || copilot;
   useEffect(() => {
     const walk = openCodeWalk.current;
     if (!walk) return;
@@ -122,11 +153,12 @@ export function useModelPicker({
     () => {
       if (!modelSheet) return null;
       if (openCode) return walkedPicker;
+      if (copilot) return copilotPicker;
       if (antigravity) return readAntigravityPicker(liveScreen);
       if (cursorAgent) return readCursorPicker(liveScreen);
       return readSelectPrompt(liveScreen, agentLabel);
     },
-    [modelSheet, openCode, walkedPicker, antigravity, cursorAgent, liveScreen, agentLabel],
+    [modelSheet, openCode, walkedPicker, copilot, copilotPicker, antigravity, cursorAgent, liveScreen, agentLabel],
   );
   /** The step the sheet is showing: the picker on screen, unless it is the one
    * a tap just answered and the session has not redrawn yet. */
@@ -138,14 +170,14 @@ export function useModelPicker({
    * the whole list. */
   const walking = reveal !== null;
   const listedStep = useMemo<SelectStep | null>(
-    () => (!pickerStep ? null : openCode ? pickerStep : withUnavailableRow(mergeSelectRows(knownStep, pickerStep, walking), pickerStep)),
-    [pickerStep, openCode, knownStep, walking],
+    () => (!pickerStep ? null : walkedList ? pickerStep : withUnavailableRow(mergeSelectRows(knownStep, pickerStep, walking), pickerStep)),
+    [pickerStep, walkedList, knownStep, walking],
   );
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { if (listedStep && !openCode) setKnownStep(listedStep); }, [listedStep, openCode]);
+  useEffect(() => { if (listedStep && !walkedList) setKnownStep(listedStep); }, [listedStep, walkedList]);
   /** Whether the live list is all there: OpenCode's walk has listed it, or a
    * windowed picker's reveal walk has nothing left to show. */
-  const listSettled = !!pickerStep && !!listedStep && !reveal && (openCode
+  const listSettled = !!pickerStep && !!listedStep && !reveal && (walkedList
     ? !picker?.hidden
     : revealStuck.current || revealSelectRow(listedStep, pickerStep) === undefined);
   /** The remembered rows, listed until the live list is all there — a
@@ -221,7 +253,7 @@ export function useModelPicker({
    * walked to each one it hides, which scrolls it into view, and back. Only
    * arrow keys — nothing is accepted — and only while nothing was tapped. */
   useEffect(() => {
-    if (!modelSheet || openCode || answered || !pickerStep || !listedStep || pickerAt === undefined || pickerPosition === undefined || revealStuck.current) return;
+    if (!modelSheet || walkedList || answered || !pickerStep || !listedStep || pickerAt === undefined || pickerPosition === undefined || revealStuck.current) return;
     // Positions, not numbers: the walk's arrows also stop on an expander row.
     if (reveal && pickerPosition !== reveal.target) {
       // The keys have not landed yet. If they never do, stop walking.
@@ -244,8 +276,8 @@ export function useModelPicker({
     setReveal({ origin: reveal?.origin ?? pickerAt, target });
     // `deliver` is a fresh closure every render; the walk runs on the frames.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [modelSheet, openCode, answered, pickerStep, listedStep, pickerAt, pickerPosition, reveal]);
-  return { openCodeWalk, picker, pickerStep, listedStep, listSettled, modelPreview, pickerAt, effortSlider };
+  }, [modelSheet, walkedList, answered, pickerStep, listedStep, pickerAt, pickerPosition, reveal]);
+  return { openCodeWalk, copilotWalk, picker, pickerStep, listedStep, listSettled, modelPreview, pickerAt, effortSlider };
 }
 
 /** Opens the model sheet and answers it: a tap, a held remembered row, Antigravity's effort. */
@@ -253,7 +285,7 @@ export function useModelPickerAnswers({
   tab, pickModel, bare, connected, liveScreen, modelSheet, setModelSheet, setAnswered, answered,
   setKnownStep, setRememberedStep, rememberedStep, setHeldPick, heldPick, sheetAnswered, keptStep,
   setReveal, reveal, revealStuck, effortFor, setEffortFor, setEffortStep, effortStep, sawPicker,
-  clearPending, deliver, sendAgentText, openCode, antigravity, openCodeWalk, pickerStep,
+  clearPending, deliver, sendAgentText, openCode, antigravity, copilot, openCodeWalk, copilotWalk, pickerStep,
   listedStep, listSettled, modelPreview, pickerAt, effortSlider, viewportRows,
 }: {
   tab: TabRow;
@@ -285,7 +317,9 @@ export function useModelPickerAnswers({
   sendAgentText: (text: string, prompt?: number) => boolean;
   openCode: boolean;
   antigravity: boolean;
+  copilot: boolean;
   openCodeWalk: MutableRefObject<OpenCodePickerWalk | null>;
+  copilotWalk: MutableRefObject<OpenCodePickerWalk<CopilotPickerPage> | null>;
   pickerStep: SelectPrompt | null;
   listedStep: SelectStep | null;
   listSettled: boolean;
@@ -376,10 +410,18 @@ export function useModelPickerAnswers({
     clearPending();
     const picked = listedStep.options.find((option) => option.number === Number(key));
     if (!picked) return;
+    // Copilot's rows carry no number to walk by until its walk has listed
+    // them all: a tap before then is held, by its label, for the whole list.
+    if (copilot && copilotWalk.current?.walking()) {
+      setHeldPick(picked.label);
+      return;
+    }
+    if (copilot) copilotWalk.current?.hold();
     // Antigravity's dialog applies the model and its effort together, on one
     // Enter: the tap only walks the highlight there, and what happens next is
-    // the effort the dialog then draws for it.
-    if (antigravity) {
+    // the effort the dialog then draws for it. Copilot's is answered the same
+    // way, with no effort to ask: Enter goes once the highlight is there.
+    if (antigravity || copilot) {
       if (pickerAt === undefined || !deliver(selectMoveKeys(pickerAt, picked.number))) return;
       sheetAnswered.current = true;
       setEffortFor({ number: picked.number, label: picked.label });

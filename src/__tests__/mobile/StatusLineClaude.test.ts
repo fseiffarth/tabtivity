@@ -71,6 +71,29 @@ describe(`${BRAND.display} Claude Code status line`, () => {
     expect(sessionStatus(lines("❯ ", "  qwen3:8b-q4_K_M"), "Claude")?.model).toBe("qwen3:8b-q4_K_M");
   });
 
+  it("never reads the CLI's own name in a footer notice as the model", () => {
+    // A notice or tip under the box names the `claude` command or its
+    // package; the chip then said `claude` instead of the session's model.
+    for (const notice of [
+      "✗ Auto-update failed · Try claude doctor or npm i -g @anthropic-ai/claude-code",
+      "Update available! Run: claude update",
+      "Resume this session with claude --resume",
+      "C:\\Users\\me\\.claude\\settings.json has a syntax error",
+    ]) {
+      expect(sessionStatus(lines(
+        "❯ ",
+        `  ⏵⏵ auto mode on (shift+tab to cycle) · ${notice}`,
+      ), "Claude")?.model).toBeUndefined();
+      expect(sessionStatus(lines(
+        "❯ ",
+        "  me@box:~/work (develop) · Fable 5.2",
+        `  ${notice}`,
+      ), "Claude")?.model).toBe("Fable 5.2");
+    }
+    // A real model id that opens with `claude-` still counts.
+    expect(sessionStatus(lines("❯ ", "  claude-opus-5-5 · ~/work"), "Claude")?.model).toBe("claude-opus-5-5");
+  });
+
   it("reads `manual mode on` as the default mode", () => {
     expect(sessionStatus(lines(
       "❯ ",

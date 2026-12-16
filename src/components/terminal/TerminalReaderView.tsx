@@ -41,7 +41,7 @@ import { isPermissionDialog, permissionSubject, permissionSubjectLabel, type Per
 import { CliHandoffDialog } from "../agents/CliHandoffDialog";
 import { canContinueInAnotherCli } from "../agents/CliHandoffMenuItem";
 import { continuableTurn, type CliHandoffFrom } from "../../lib/agents/cliHandoff";
-import { ArrowRightIcon, CheckboxIcon, DesktopIcon, PhoneIcon, SquareIcon } from "../common/icons/Icon";
+import { ArrowRightIcon, CheckboxIcon, CommentIcon, DesktopIcon, PhoneIcon, SquareIcon } from "../common/icons/Icon";
 import { promptOrigins, type PromptOrigin } from "../../lib/agents/prompt/origin";
 import { listen } from "@tauri-apps/api/event";
 import { subscribeTauri } from "../../hooks/useTauriListener";
@@ -90,7 +90,7 @@ import { SuggestionSourceChip } from "./SuggestionSourceChip";
 import { PromptGhost } from "./PromptGhost";
 import { ReaderAnswerAlbum, ReaderAnswerFilesContext, useReaderAnswerFiles } from "./ReaderAnswerFiles";
 import { inboxEntry, ReaderInboxContext, ReaderPromptBody, useDrawsInbox, useReaderInbox } from "./ReaderInbox";
-import { PathLinkHint, type PathLinkHover } from "./PathLinkHint";
+import { hintPictureOf, PathLinkHint, type PathLinkHover } from "./PathLinkHint";
 import { PATH_LINK_ATTR, findPathCandidates, isLinkable, linkPathsInHtml, openPathLink, resolvePathCandidates, revealInSidePanel, sidePanelRevealOf, unknownPaths } from "../../lib/terminal/pathLinks";
 import { usePathLinkContext } from "../../lib/terminal/usePathLinkContext";
 import { isPathWithin, relativePathWithin, resolvePath } from "../../lib/paths";
@@ -316,7 +316,7 @@ function LiveQuestion({ ptyId, live, subject, answered, failure, busy, onAnswer,
     <div className="terminal-reader-question" role="group" aria-label={t("terminal.reader.question")}>
       <small className="terminal-reader-question-head">{t("terminal.reader.question")} <UntestedTag id="terminal.reader.questionKeys" /> <UntestedTag id="terminal.reader.trustPath" /></small>
       {question.source === "opencode" && <UntestedTag id="agents.opencode.questions" />}
-      {question.body && <UntestedTag id="agents.opencode.notice" />}
+      {question.untested && <UntestedTag id={question.untested} />}
       {question.readOnly && <UntestedTag id="terminal.reader.questionWaiting" />}
       {question.byNumber && <UntestedTag id="terminal.reader.questionByNumber" />}
       {question.stash && (
@@ -450,6 +450,7 @@ function LiveQuestion({ ptyId, live, subject, answered, failure, busy, onAnswer,
                   </button>
                   <UntestedTag id="terminal.reader.freeText" />
                   <UntestedTag id="terminal.reader.freeTextPaste" />
+                  {option.input === "typed" && <UntestedTag id="terminal.reader.freeTextRetype" />}
                 </form>
               )}
             </Fragment>
@@ -695,7 +696,7 @@ type SubagentPick = Pick<TranscriptTurn, "subagent" | "text" | "role" | "workflo
 
 /** Memoised: the Reader re-renders on every live-screen tick while an agent
  * streams, and a turn already drawn has nothing new to say then. */
-const Turn = memo(function Turn({ turn, onContinue, lead, cutLabel, planLabel, interruptedLabel, agentLabel, use24h, onOpenAgent, action, restore, sentFrom, phoneName, pickAsync, asyncBusy, asyncSending, atWork = false }: {
+const Turn = memo(function Turn({ turn, onContinue, lead, cutLabel, planLabel, interruptedLabel, agentLabel, answerName, use24h, onOpenAgent, action, restore, sentFrom, phoneName, pickAsync, asyncBusy, asyncSending, atWork = false }: {
   /** On a prompt: where it was sent from, and the phone's name (`PromptOriginMark`). */
   sentFrom?: PromptOrigin["from"];
   phoneName?: string;
@@ -711,6 +712,7 @@ const Turn = memo(function Turn({ turn, onContinue, lead, cutLabel, planLabel, i
   planLabel: string;
   interruptedLabel: string;
   agentLabel: string;
+  answerName: string;
   use24h: boolean;
   onOpenAgent: (turn: SubagentPick) => void;
   pickAsync?: ReturnType<typeof useReaderAsyncAsk>["pick"];
@@ -823,7 +825,15 @@ const Turn = memo(function Turn({ turn, onContinue, lead, cutLabel, planLabel, i
       {action}
       {turn.model && <small className="terminal-reader-model-chip" title={t("terminal.reader.modelChanged")}>{transcriptModelTag(turn.model, "claude")}<UntestedTag id="terminal.reader.modelChange" /></small>}
       {cut}
-      {time}
+      {answerName && !turn.plan ? (
+        <div className="terminal-reader-byline">
+          <span className="terminal-reader-byline-name" hidden>
+            <span className="terminal-reader-byline-icon"><CommentIcon size={14} /></span>
+            <strong>{answerName}</strong>
+          </span>
+          {time}
+        </div>
+      ) : time}
     </div>
   );
 });
@@ -2627,6 +2637,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       isDir: entry.is_dir,
       viewless: !entry.is_dir && !internalViewerFor(entry, pathContextRef.current.disabled),
       sidePanel: sidePanelRevealOf(entry, { scope, projectId, projectDir: pathContextRef.current.projectDir }) !== null,
+      picture: hintPictureOf(entry, pathContextRef.current.projectDir ? projectId ?? null : null),
     });
   };
   const onPathOut = (event: ReactMouseEvent) => {
@@ -3801,7 +3812,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
                     jump={workJump}
                     untested={<UntestedTag id="terminal.reader.workBlock" />}
                   />
-                ) : !runs.folded.has(index) && <Turn turn={turn} onContinue={continueOffered ? onContinueFrom : undefined} lead={runs.lead.get(index)} cutLabel={cutLabel} planLabel={planLabel} interruptedLabel={t("tabBar.statusInterrupted")} agentLabel={subagentLabel} use24h={use24h} onOpenAgent={openAgent}
+                ) : !runs.folded.has(index) && <Turn turn={turn} onContinue={continueOffered ? onContinueFrom : undefined} lead={runs.lead.get(index)} cutLabel={cutLabel} planLabel={planLabel} interruptedLabel={t("tabBar.statusInterrupted")} agentLabel={subagentLabel} answerName={openStep?.role || agentLabel} use24h={use24h} onOpenAgent={openAgent}
                   pickAsync={turn.asking && canAnswerAsync ? asyncAsk.pick : undefined}
                   asyncBusy={turn.asking && (!!asyncAsk.sending || !!answered || held)}
                   asyncSending={turn.asking && asyncAsk.sending === turn.key}
@@ -4075,6 +4086,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
           usage={transcript?.available && !sinceClear ? transcript.usage : undefined}
           contextCard={transcript?.available && !sinceClear ? transcript.contextCard : undefined}
           visible={visible}
+          canReadPermissions={visible && focused && composerEmpty && !tabBusy && pending.length === 0}
           path={hostDir ?? tabDir}
           effort={seenEffort}
           onEffortPicked={setSeenEffort}

@@ -941,6 +941,16 @@ function walkKeys(page: OpenCodePickerPage): string[] {
   return Array.from({ length: Math.max(1, Math.floor(page.rows.length / 3)) }, () => WALK_DOWN);
 }
 
+/** What a walk needs to know of one CLI's picker: the list its rows make
+ * (`prompt`, of the frame alone when `rows` is left out) and the keys of one
+ * step down it. OpenCode's is the default; Copilot's is `COPILOT_WALK`. */
+export interface PickerWalkShape<P extends OpenCodePickerPage> {
+  prompt(page: P, rows?: readonly OpenCodePickerRow[]): SelectPrompt;
+  keys(page: P): string[];
+}
+
+const OPENCODE_WALK: PickerWalkShape<OpenCodePickerPage> = { prompt: openCodePickerPrompt, keys: walkKeys };
+
 /**
  * Lists the whole of OpenCode's picker, not the slice its frame shows: walks
  * the highlight down with ↓ — nothing is picked, and the search field never
@@ -949,8 +959,8 @@ function walkKeys(page: OpenCodePickerPage): string[] {
  * (`hold`) before its own keys go in, and keys sent before those are harmless:
  * typing into the search field moves the highlight to the first match.
  */
-export class OpenCodePickerWalk {
-  private page: OpenCodePickerPage | null = null;
+export class OpenCodePickerWalk<P extends OpenCodePickerPage = OpenCodePickerPage> {
+  private page: P | null = null;
   private rows: OpenCodeWalkRows | null = null;
   private seen = "";
   private still = 0;
@@ -966,14 +976,16 @@ export class OpenCodePickerWalk {
    * highlight off the match it typed, and Enter took the row below (`Claude
    * Opus 5.5` answered as `Claude Opus 5.5 Fast`). `changed` says the list
    * grew or the walk ended without a new frame (a caller that reads only on
-   * frames). */
+   * frames). `shape` is the picker's (`PickerWalkShape`), OpenCode's
+   * unless given. */
   constructor(
     private readonly send: (keys: string[], live: () => boolean) => void,
     private readonly changed: () => void = () => {},
+    private readonly shape: PickerWalkShape<P> = OPENCODE_WALK,
   ) {}
 
   /** The picker the screen shows now, or null when it shows none. */
-  read(page: OpenCodePickerPage | null): void {
+  read(page: P | null): void {
     if (!page) {
       this.reset();
       return;
@@ -995,10 +1007,10 @@ export class OpenCodePickerWalk {
   prompt(): SelectPrompt | null {
     const page = this.page;
     if (!page) return null;
-    if (!this.rows) return openCodePickerPrompt(page);
+    if (!this.rows) return this.shape.prompt(page);
     const rows = walkedRows(this.rows);
-    if (this.held && within(rows, page.rows) < 0) return openCodePickerPrompt(page);
-    const prompt = openCodePickerPrompt(page, rows);
+    if (this.held && within(rows, page.rows) < 0) return this.shape.prompt(page);
+    const prompt = this.shape.prompt(page, rows);
     return this.walking() ? { ...prompt, hidden: 1 } : prompt;
   }
 
@@ -1034,7 +1046,7 @@ export class OpenCodePickerWalk {
     }
     this.steps += 1;
     const epoch = this.epoch;
-    this.send(walkKeys(this.page), () => this.epoch === epoch);
+    this.send(this.shape.keys(this.page), () => this.epoch === epoch);
     this.timer = setTimeout(() => {
       this.timer = null;
       this.still += 1;
@@ -1160,6 +1172,7 @@ export function readOpenCodeNotice(lines: readonly PickerLine[]): SelectPrompt |
       current: 0,
       title,
       body,
+      untested: "agents.opencode.notice",
       start: footer,
       question: footer,
       context: footer,

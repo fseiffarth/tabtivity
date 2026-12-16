@@ -28,6 +28,21 @@ use crate::services::ordered_lane::OrderedLane;
 #[cfg(feature = "desktop")]
 static LANE: OrderedLane = OrderedLane::new("persist-lane");
 
+/// The file-tree watch commands' own lane. A watch opens folder handles and
+/// walks the git dir, which a stalled filesystem (antivirus, a sleeping
+/// disk) can hold for seconds: off the main thread for that, and on a lane
+/// of their own so it never delays a save. Watch and unwatch of one folder
+/// keep their order, which a pool would not.
+#[cfg(feature = "desktop")]
+static WATCH_LANE: OrderedLane = OrderedLane::new("watch-lane");
+
+const WATCH_ORDERED: &[&str] = &["watch_dir", "unwatch_dir"];
+
+/// Whether `command` runs on the file-watch lane.
+pub fn is_watch_ordered(command: &str) -> bool {
+    WATCH_ORDERED.contains(&command)
+}
+
 /// The commands that read or write `settings.json`, `projects.json`, the
 /// per-scope session files, the timer lease, the schedules, the saved
 /// prompts, and the other state-dir stores (boxes, default apps, git hosts,
@@ -137,6 +152,8 @@ const ORDERED: &[&str] = &[
     "get_time_activity_all",
     "mobile_browser_client_link",
     "mobile_browser_client_rotate",
+    // Takes the alarms file lock (no timeout) and writes the file.
+    "calendar_alarms_claim",
 ];
 
 pub fn is_ordered(command: &str) -> bool {
@@ -144,7 +161,8 @@ pub fn is_ordered(command: &str) -> bool {
 }
 
 /// Wrap the generated invoke handler: [`ORDERED`] commands go through the
-/// lane, everything else is dispatched exactly as before.
+/// persist lane, [`WATCH_ORDERED`] ones through the watch lane, everything
+/// else is dispatched exactly as before.
 #[cfg(feature = "desktop")]
 pub fn ordered<R, F>(handler: F) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static
 where
@@ -153,11 +171,16 @@ where
 {
     let handler = Arc::new(handler);
     move |invoke| {
-        if !is_ordered(invoke.message.command()) {
+        let command = invoke.message.command();
+        let lane = if is_ordered(command) {
+            &LANE
+        } else if is_watch_ordered(command) {
+            &WATCH_LANE
+        } else {
             return handler(invoke);
-        }
+        };
         let handler = handler.clone();
-        LANE.run(move || {
+        lane.run(move || {
             handler(invoke);
         });
         true
@@ -184,6 +207,10 @@ mod tests {
         }
         for command in ["set_project_name", "save_boxes", "set_git_hosts", "save_side_panel_folder"] {
             assert!(is_ordered(command), "{command}");
+        }
+        assert!(is_ordered("calendar_alarms_claim"));
+        for command in WATCH_ORDERED {
+            assert!(is_watch_ordered(command) && !is_ordered(command), "{command}");
         }
         // A command that closes a window stays on the main thread.
         for command in ["terminal_write", "quit_app", "get_settings_extra", "connect_forget", ""] {

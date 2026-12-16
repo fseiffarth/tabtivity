@@ -1,6 +1,6 @@
 [package]
 name = "tabtivity"
-version = "0.2.140"
+version = "0.2.147"
 edition = "2021"
 description = "A tab for each project. A tab for everything in it."
 license = "MIT OR Apache-2.0"
@@ -142,6 +142,10 @@ tokio = { version = "1.52.3", features = ["full"] }
 mime_guess = "2.0.5"
 infer = "0.22"
 opener = "0.8.4"
+# The OS Downloads folder (a Windows known folder may be moved), the same one
+# Tauri's `downloadDir()` names to the Downloads section; already in the tree
+# through Tauri.
+dirs = "7"
 notify = "8"
 # Read images (e.g. screenshots) off the system clipboard for paste-into-tree.
 # wayland-data-control: without it arboard speaks only X11, so image copy/paste

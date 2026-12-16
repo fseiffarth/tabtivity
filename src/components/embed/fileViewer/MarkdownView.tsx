@@ -27,6 +27,8 @@ import { MdGraphView } from "./lazyViewers";
 import { useViewerState } from "./viewerState";
 import { openLinkedFile, openMarkdownTarget, viewerForPath } from "./openLinked";
 import { ViewerHeader } from "./ViewerHeader";
+import { useTextPathLinks } from "./textPathLinks";
+import { PATH_LINK_ATTR, linkPathsInHtml } from "../../../lib/terminal/pathLinks";
 import { type EditorApi, useEditableFile, ExternalChangeBanner } from "./editableFile";
 import { FloatingBanners } from "../../common/FloatingBanners";
 import { LinkOpenHint, CodeEditor } from "./CodeEditor";
@@ -156,13 +158,21 @@ export function MarkdownView({
     (scrollTop: number) => viewPos.persist({ scrollTop }),
     [viewPos],
   );
+  // File paths the text names (`Scripts/Setup.ps1`, `src/a.ts:12`) that exist
+  // in the file's folder or project: links in the preview, Ctrl+click in Edit.
+  const pathLinks = useTextPathLinks({ enabled: loaded, text: draft, path, projectId: scope, tabKey });
   // Keep the hidden DOM stable; regenerate from the latest draft on show.
   const lastPreview = useRef("");
-  const html = useMemo(() => {
+  const rendered = useMemo(() => {
     if (!loaded) lastPreview.current = "";
     else if (visible && mode === "preview") lastPreview.current = renderMarkdown(draft);
     return lastPreview.current;
   }, [loaded, draft, visible, mode]);
+  // A mermaid block keeps its source text: the enrich pass renders from it.
+  const html = useMemo(
+    () => (rendered ? linkPathsInHtml(rendered, pathLinks.links, { skip: 'pre[data-lang="mermaid"]' }) : rendered),
+    [rendered, pathLinks.links],
+  );
   // Register the preview scroller only while in preview mode, so it never fights
   // CodeEditor for the same group id (edit mode links via the textarea instead).
   const reportPreviewSync = useScrollSync(mode === "preview" ? groupId : null, bodyScrollRef);
@@ -201,6 +211,8 @@ export function MarkdownView({
     left: number;
     top: number;
     destination: string;
+    /** A path the text names (`useTextPathLinks`), not an authored link. */
+    named?: boolean;
   } | null>(null);
   // Kept local to the viewer rather than routed through AppShell's project toast:
   // Markdown tabs can live in detached windows, where the main shell's toast
@@ -354,6 +366,15 @@ export function MarkdownView({
       setLinkTip((current) => current ? null : current);
       return;
     }
+    const written = a.getAttribute(PATH_LINK_ATTR);
+    const found = written != null ? pathLinks.links.get(written) : undefined;
+    if (found) {
+      const rect = a.getBoundingClientRect();
+      setLinkTip((current) =>
+        current?.destination === found.path ? current : { left: rect.left, top: rect.top, destination: found.path, named: true },
+      );
+      return;
+    }
     const href = a.getAttribute("href") ?? "";
     const resolved = a.classList.contains("file-link")
       ? resolveLocalHref(path, href)
@@ -366,7 +387,7 @@ export function MarkdownView({
         ? current
         : { left: rect.left, top: rect.top, destination },
     );
-  }, [path]);
+  }, [path, pathLinks.links]);
 
   // Copy-on-select for the rendered preview, matching the native terminal.
   // Mouse-up covers drag and double/triple-click selection while keeping the
@@ -417,6 +438,18 @@ export function MarkdownView({
         if (nextSrc != null) setDraft(nextSrc);
         return;
       }
+      // A path the text names (`useTextPathLinks`): its file's tab, at its line.
+      const named = (e.target as HTMLElement).closest?.(`a[${PATH_LINK_ATTR}]`);
+      if (named) {
+        e.preventDefault();
+        const line = Number(named.getAttribute("data-line") ?? 0);
+        const column = Number(named.getAttribute("data-column") ?? 0);
+        pathLinks.open(named.getAttribute(PATH_LINK_ATTR) ?? "", {
+          line: line > 0 ? line : undefined,
+          column: column > 0 ? column : undefined,
+        });
+        return;
+      }
       // Links: `#anchor`s scroll here, local files open in a tab, and nothing
       // navigates the app window away (shared with every Markdown host).
       onMarkdownLinkClick(e, {
@@ -425,7 +458,7 @@ export function MarkdownView({
         open: openMarkdownTarget(tabKey, path),
       });
     },
-    [path, tabKey, draft, setDraft],
+    [path, tabKey, draft, setDraft, pathLinks],
   );
 
   return (
@@ -567,6 +600,8 @@ export function MarkdownView({
             decFont={font.dec}
             resetFont={font.reset}
             wrap
+            onFollowLink={pathLinks.links.size ? (caret) => void pathLinks.followAt(draft, caret) : undefined}
+            linkRanges={pathLinks.links.size ? pathLinks.linkRanges : undefined}
             editorApiRef={editorApi}
             initialScrollTop={viewPos.initial?.scrollTop}
             onScrollPersist={persistScroll}
@@ -591,7 +626,11 @@ export function MarkdownView({
           />
         )}
       </div>
-      {mode === "preview" && <LinkOpenHint at={linkTip} label={linkTip?.destination} />}
+      {mode === "preview" && (
+        <LinkOpenHint at={linkTip} label={linkTip?.destination}>
+          {linkTip?.named && <UntestedTag id="fileViewer.pathLinks" />}
+        </LinkOpenHint>
+      )}
       {copyNotice > 0 && (
         <div key={copyNotice} className="project-switch-toast" role="status" aria-live="polite">
           {t("fileViewer.copiedToClipboard")}

@@ -1007,7 +1007,7 @@ fn next_load_window_is_the_server_default_or_modelfile_capped_at_training() {
 #[test]
 fn launch_only_drivers_have_no_fallback() {
     // These need `ollama launch`; there is no hand-rolled spec.
-    for id in ["claude", "droid", "openclaw", "pi", "cline"] {
+    for id in ["claude", "droid", "openclaw", "pi", "cline", "copilot"] {
         let d = LOCAL_DRIVERS.iter().find(|d| d.id == id).unwrap();
         assert!(
             fallback_spec(d, "any:model", &[]).is_none(),
@@ -1058,7 +1058,7 @@ fn pi_leads_with_opencode_and_cline_is_cautioned() {
 
 #[test]
 fn an_agent_that_sends_no_reasoning_is_left_alone() {
-    for id in ["claude", "opencode", "droid", "openclaw", "pi", "cline"] {
+    for id in ["claude", "opencode", "droid", "openclaw", "pi", "cline", "copilot"] {
         let d = LOCAL_DRIVERS.iter().find(|d| d.id == id).unwrap();
         assert!(
             non_thinking_override(d, Some(false)).is_empty(),
@@ -1139,6 +1139,8 @@ fn a_persisted_local_launch_line_must_be_one_app_builds() {
     assert!(local_launch_line_ok("droid", m, "ollama", &v(&["launch", "droid", "--model", m])));
     assert!(local_launch_line_ok("pi", m, "ollama", &v(&["launch", "pi", "--model", m])));
     assert!(local_launch_line_ok("cline", m, "ollama", &v(&["launch", "cline", "--model", m])));
+    assert!(local_launch_line_ok("copilot", m, "ollama", &v(&["launch", "copilot", "--model", m])));
+    assert!(!local_launch_line_ok("copilot", m, "copilot", &v(&["--model", m])));
     assert!(!local_launch_line_ok("pi", m, "pi", &v(&["--model", m])));
     // Direct fallbacks, with and without the reasoning-off override.
     assert!(local_launch_line_ok("opencode", m, "opencode", &v(&["--model", &format!("ollama/{m}")])));

@@ -348,6 +348,8 @@ export interface ProjectFilesViewProps {
   cover?: React.ReactNode;
   /** Panel-only bottom frame chrome, rendered outside the scrollable viewer. */
   footer?: React.ReactNode;
+  /** The Classic desktop dock switches views on the activity rail. */
+  railViewSwitcher?: boolean;
 
   /** Host-owned view switcher selection. The side panel passes these so the view
    *  survives what remounts this component — a project switch (the panel is keyed
@@ -389,6 +391,7 @@ export function ProjectFilesView({
   cover,
   footer,
   compact,
+  railViewSwitcher = false,
   view: hostView,
   onViewChange,
   downloadsHost,
@@ -1858,6 +1861,19 @@ export function ProjectFilesView({
     </>
   );
 
+  const viewButtons = availableSidePanelViews(viewGates);
+  const currentView = viewButtons.find((button) => button.view === view);
+  const viewCount = (v: View) => {
+    switch (v) {
+      case "orange": return orangeFiles.length + newLocalFiles.length;
+      case "sessions": return sessionRows.length;
+      case "archive": return archivedTabs.length;
+      case "jobs": return jobRows.length;
+      default: return 0;
+    }
+  };
+  const currentCount = railViewSwitcher ? viewCount(view) : 0;
+
   return (
     <div
       className={`${containerClassName}${importDrop.dropActive ? " drop-active" : ""}${importDrop.dropFlash ? " drop-flash" : ""}`}
@@ -1869,6 +1885,18 @@ export function ProjectFilesView({
       {cover}
       {importDrop.conflictModal}
       {dialogs}
+      {railViewSwitcher && currentView && (
+        <div className="classic-dock-view">
+          <h2 className="classic-dock-view-title" data-view={view} tabIndex={-1}>
+            {t(currentView.labelKey)}
+            {currentCount > 0 && <span className="side-panel-orange-count">{currentCount}</span>}
+            {view === "git" && gitPendingColor && (
+              <span className="classic-dock-git-flag" style={{ backgroundColor: gitPendingColor }} aria-hidden="true" />
+            )}
+          </h2>
+          {view === "files" && <div className="classic-dock-view-actions">{filesActions}</div>}
+        </div>
+      )}
       {/* Compact (docked subwindow) viewer: only the project-name/tags/source-
           switch header row is stripped. The view strip and each view's own
           toolbar row (the Files view's: breadcrumb, import, open-in-OS,
@@ -2182,19 +2210,10 @@ export function ProjectFilesView({
           its label. A view's actions are not here: each view has at most one
           toolbar row of its own (the Files view's is the tree's breadcrumb
           row, `filesActions` at its end). */}
-      <div className="side-panel-toolbars">
+      {!railViewSwitcher && <div className="side-panel-toolbars">
       <div className="side-panel-toolbar side-panel-views">
-        {availableSidePanelViews(viewGates).map(({ view: v, labelKey, Icon }, i) => {
-          const count =
-            v === "orange"
-              ? orangeFiles.length + newLocalFiles.length
-              : v === "sessions"
-                ? sessionRows.length
-                : v === "archive"
-                  ? archivedTabs.length
-                  : v === "jobs"
-                    ? jobRows.length
-                    : 0;
+        {viewButtons.map(({ view: v, labelKey, Icon }, i) => {
+          const count = viewCount(v);
           const title =
             v === "orange"
               ? t("projectFilesView.divergedFilesTitle", { count })
@@ -2233,7 +2252,7 @@ export function ProjectFilesView({
             settings ride at the end of the view strip there instead. */}
         {compact && settingsButton}
       </div>
-      </div>
+      </div>}
 
       {/* The workspace clock. A workspace expiry does not merely delete "some
           data" — for a project whose root lives in one it deletes the host tree,
@@ -3402,7 +3421,7 @@ export function ProjectFilesView({
           searchOpen={searchOpen}
           onSearchOpenChange={setSearchOpen}
           refreshNonce={refreshNonce}
-          toolbarActions={filesActions}
+          toolbarActions={railViewSwitcher ? undefined : filesActions}
           takeReveals={takeReveals}
         />
       )}
