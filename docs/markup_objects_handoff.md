@@ -283,3 +283,175 @@ it passes alone and on the next run (load flake, no Rust touched here).
   Markups group uses `desktop.markup.markups` instead.
 - Contract addition `target` on `pdf_markup_submit` (above).
 - Mode-leaving rule: own eraser / Clear emptying the object keeps marking.
+
+## R2
+
+Branch `markup-objects-r2` (from `markup-objects` at `808c3e0f4`). Never run
+live; `npm run backend:stale` not run (a worktree: the main session's job).
+
+### Commits
+
+- `6cd7e5111` feat(markup): phone routes on markup objects — everything
+  below (routes, Submit, undo, old-route adapters, window bridge, R1/D1
+  fixes, plan §2.5 text, context docs, file map).
+- the next commit: this section.
+
+### Phone routes as built (`mobile_control/host/markup_objects.rs`)
+
+Every route: session cookie, the phone's catalog (`Catalog::for_device`),
+`has_folder`, reserved scopes (root, assistant) `404 not_a_project`; a file
+only by `?source=files:<token>` (the drawer's gates: `files_off` /
+`files_unavailable`, token unsealed per project) or `?source=outbox:<leaf>`
+(`markup::validate_source`), else `400 invalid_source`. Mutations need the
+exact origin (`403 invalid_origin`). Bodies: `PUT …/at` ≤
+`markup::MAX_MARKUP_BODY` (4 MiB), answer 16 KiB, others 1 KiB.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /api/v1/projects/{p}/markups` | | `{ markups: [{ id, fileName, kind, rev, updated, missing, unsent, sent, ticked, asks, rounds: [{ id, at, tab, state }], file, outbox }] }` newest first |
+| `GET …/markups/at?source=` | | `{ markup: null \| { v, id, kind, file, fileName, outbox, created, updated, rev, fingerprint, pages, sent: { pages, rounds, log, logRev }, message, messageRev, rounds: [{ id, at, tab, origin, mode, undo, noUndo, state }], ticks: [{ round, page, mark, at }] } }` |
+| `PUT …/markups/at?source=` | `{ base, change }` (deny unknown; `change` = `MarkupChange`) | `{ id, rev, ended }`; `409 conflict`, `409 markups_full`, `400 invalid_markup`, `404 file_not_found` (first write, file absent), `404 markup_not_found` |
+| `POST …/markups/{id}/finish` | ignored | `{}`; `404 markup_not_found` |
+| `POST …/markups/{id}/rounds/{round}` | `{ state: "done" \| "undone" }` | `{ rev, ended }`; `400 invalid_request`, `404 markup_not_found` |
+| `GET …/markups/{id}/questions` | | `{ asks: [{ id, file_name, questions: [{ question, header?, options: [{ label, description? }], multi_select, page?, quote? }], tab }] }` oldest first |
+| `POST …/markups/{id}/answer` | `{ ask_id, answers: [{ options, other? }] }` | `{ answered: true }`; `409 gone` (not open on this markup), `404 tab_not_found` (asking tab not this phone's), `409 superseded/answered/delivery_failed/not_delivered`, `503 desktop_unavailable` |
+| `POST …/markups/{id}/dismiss` | `{ ask_id }` | `{ dismissed: true }` (an ask not open is dismissed already) |
+| `GET /api/v1/markups/attention` | | `{ projects: { <public id>: { asks, ticked } } }`, only projects with either |
+
+- `file` = the drawer's `MobileMarkupFile` row (`token, name, kind, size,
+  modified, folder?, place`) when the drawer is open, the scope is a git
+  project and the object is a project file; else null. `outbox` = the
+  stamped leaf of an outbox-copy markup (else null).
+- `tab` (round, ask) = the public id of the catalog tab whose schedule
+  target is the round's `target` / the ask's asker, or null.
+- Listing rows: `GET …/files` entries and both outbox listings (`…/tabs/{t}/
+  outbox`, `…/projects/{p}/outbox`) carry `markup: "open" | "needs"` for a
+  file with an object (an outbox copy via `markups::identity`); `needs` = an
+  open ask on it or ticked marks. Search rows do not.
+- Phone Submit (`POST /api/v1/tabs/{tab}/markup`): body takes `markup: {
+  base, change }` (optional); answer adds `markup: { id, rev, saved }` when
+  the round was recorded. The round: origin `phone`, target the tab's
+  schedule target (validated; null when it has none), owner `Phone { tab,
+  project }` for an `apply` round with a snapshot. No `markup` key → the
+  request's pages move to the sent side (`record_legacy_submit`).
+- Phone undo (`…/markup/undo/{undo}` settle/preview/undo): the owner is the
+  round's recorded owner when any markup of the tab's project records that
+  undo id, else this tab's; a successful undo sets the round `undone`.
+
+### Window side
+
+- New `DesktopRequest::MarkupAsks { request_id, project_ids, markup_id? }` /
+  `DesktopResponse::MarkupAsks { projects: { <raw id>: AskView[] } }` on the
+  internal desktop socket (raw ids are fine there; nothing of it crosses to
+  the phone unfiltered). Answered in Rust by the window's bridge before the
+  webview relay (`commands::mobile_control::handle_desktop_stream` →
+  `commands::markup_mcp::own_asks`, ≤ 512 projects, own store only). Not a
+  mutation; 3 s / 2 s deadlines.
+- The host merges its own asks and the window's (`open_asks`, `merge_asks`:
+  one per asking tab, the newest) and keeps only well-formed ids/handles. A
+  server daemon (`web.on_server()`) never asks a window.
+- `DesktopRequest::MarkupQuestions` is no longer sent (variant and the
+  window's `markupQuestionsFor` / `listTabMarkupTicks` kept, now unused).
+
+### Decision 13 (old tab-scoped routes)
+
+- `GET …/tabs/{t}/markup/questions[?source]` is answered by the host: with a
+  source, the asks that tab made on the file's markup + every tick of that
+  markup; without (banner), every open ask the tab made (+ `file_row`) and
+  the ticks of rounds sent to the tab. Always `200 { asks, ticks }` — no
+  more `503 desktop_unavailable` with no window (the phone already read that
+  as "no card").
+- answer / dismiss unchanged on the wire; their bodies share `answer_body` /
+  `dismiss_body` with the new routes. `markup_held_here` / `markup_here` lost
+  their `MarkupQuestions` arm (the R1 adapter spots); the host's answer now
+  refuses `gone` for a host-held ask another tab made (before, it would have
+  held the prompt for the route's tab).
+
+### Wire cross-check R1 ↔ D1
+
+Field by field over `markups_*`, `pdf_markup_submit`, `markup_mcp_*`, the
+object / summary / change / saved / round-state shapes, `markupCallCode`,
+the events. Found:
+
+1. **Fixed (D1 vs plan §2.2)**: `emitMarkupChanged` (`MobileBridgeHost.tsx`)
+   rang only `markup-mcp-changed`, so a Mobile-host object write (a phone
+   save, Submit, Finish, an agent tick in a host tab) never refreshed the
+   desktop's open views or markups list. Now also `markups-changed {}` (no
+   project id: every project re-reads; both listeners accept that), each
+   emit independent. Test: `MobileMarkupPoke.test.ts` (2 new cases).
+2. **Fixed (R1 vs plan §1.1)**: `markups_finish` ended the object but left
+   its asks open. It now dismisses them in both processes
+   (`dismiss_markup_asks`); the phone's Finish does the same. Test:
+   `the_window_reaches_the_asks_the_host_holds` (extended).
+3. **Not fixed, now unreachable from the phone**: D1's `listTabMarkupTicks`
+   filters ticks by `by === tab`, R1's `tab_ticks` returns every tick of the
+   file's markup (or of rounds sent to the tab); and `markupsOf` matches a
+   file by `row.file === file`, which misses an outbox copy of a project file
+   (identity is the project file). Both live only on the window's
+   `MarkupQuestions` path, which the host no longer calls; the host's
+   adapter follows R1's semantics. Delete in a follow-up.
+4. Checked, no mismatch: `MarkupChange` keys and `PageChange { size, marks }`
+   (deny unknown both sides), `Saved { id, rev, ended }` (`id: ""` for a
+   no-op first write passes `sync.ts`'s string check), `Fingerprint`,
+   `WireRound` (pages/words pass through), round/tick casing (`noUndo`,
+   `logRev`, `messageRev`), `RoundState` lowercase, error codes (`conflict`,
+   `markups_full`, `invalid_markup`, `markup_not_found`), `SubmitMarkup {
+   base, change }` + `target`, `markups-changed` payload.
+
+### Daemon / browser client
+
+`markups_*` are `Core` with `core_dispatch` rows (R1), in
+`CONVERTED_COMMAND_FILES`; the daemon installs both hooks
+(`serve_everything`). The new routes run in the daemon too and ask no
+window there (`on_server`). No gap found; no new command (no
+`command_class` / `commandClasses.ts` change).
+
+### Choices and gotchas
+
+- Store shared across tests: `markup_mcp`'s asks are one process-wide store
+  keyed by raw project id, and every host test uses the same `RAW_PROJECT`.
+  Markup tests give their tab its own schedule target
+  (`bind_schedule_target_as`) and count asks per markup handle, never per
+  project. `attention` counts only asks on the project's open markups.
+- `mint_round` moved to `services::markups` (pub), shared by both Submits.
+- `markup_tab` now returns the resolved source (and root) instead of a
+  project-relative path; `markup_objects::phone_source` is the one parser.
+- A `PUT …/at` that leaves the object empty ends it only when no ask (either
+  process) holds it.
+- Finish dismisses after ending, so a closing ask cannot end it first.
+
+### Contract changes (written into plan §2.5)
+
+- **`outbox: <leaf> | null`** on `MobileMarkupSummary` and
+  `MobileMarkupObject` (and `fileName` on the object): the phone needs the
+  stamped leaf to open an outbox-copy markup it has no row for.
+- The object's phone fields spelled out (`rounds[].tab`, ticks without `by`).
+- Questions route asks named: `{ id, file_name, questions, tab }`.
+- `attention` leaves out projects with nothing.
+
+### Gates
+
+`scripts/gates.sh` (selected by the diff) on the tree of `6cd7e5111`: all
+passed — brand, whitespace, `npm run lint`, the three clippy runs at
+`-D warnings`, `npm run build`, vitest `--changed` (38 files, 325 tests),
+`cargo test -p tabtivity -p app-serverd`, the daemon build
+(`--no-default-features --lib --test server_secrets`). The lib alone: 7303
+passed, 23 ignored. Touched modules (`mobile_control`, `commands::markup*`,
+`commands::pdf_markup`, `services::markups`): 771 passed, 2 ignored. New or
+rewritten tests: `markup_object_routes_answer_from_the_files_and_leak_nothing`,
+`markup_asks_ask_the_window_by_project_and_read_its_views`, the three host
+markup-question tests, the two Submit tests, the window/host ask test, route
+tables (`AUTHENTICATED_GETS` +4, assistant-scope not-a-project +8).
+`scripts/privacy-check.sh` passed. Not run live; `backend:stale` not run.
+
+### Flagged for user
+
+- Contract addition `outbox` (and `fileName`) on the phone's summary/object,
+  and the ask's field name `tab` — P1 built against §2.5 in parallel and
+  may have mocked other names.
+- The tab-scoped questions route no longer answers `503` without a window.
+- Tick semantics differ between D1's window path (`by`) and R1's (file /
+  round) — see cross-check 3; the phone gets R1's.
+- `DesktopRequest::MarkupQuestions`, `markupQuestionsFor`,
+  `listTabMarkupTicks`, `commands::markup_mcp::tab_asks` / `tab_ticks` are
+  now dead on the phone path; removal left for a cleanup.
