@@ -12,7 +12,7 @@ Branch `markup-objects-d1` (from `markup-objects`). Never run live.
 |---|---|
 | `96340d7bf` | Another session's uncommitted work, carried byte for byte: `markupHostTab.ts` (the hosting agent tab as the default target), its hunks in `usePdfMarkup.ts` / `TerminalReaderView.tsx` / `PdfMarkupCore.test.ts`, one file-map row. Those lines are unchanged since. |
 | `ab6fcf9f6` | §3 shared core: `mobile-web/src/markup/{object,wire,sync}.ts` (new), `store.ts` additions; `src/__tests__/mobile/MarkupObjectCore.test.ts` (35 tests). |
-| (the commit after, "markup: desktop on markup objects") | §4 desktop, §7 desktop adoption, §8 desktop docs/strings/tags, test rewrites; small core additions (below). |
+| `b7c060676` | §4 desktop, §7 desktop adoption, §8 desktop docs/strings/tags, test rewrites; small core additions (below). |
 
 ### Shared core API (for P1)
 
