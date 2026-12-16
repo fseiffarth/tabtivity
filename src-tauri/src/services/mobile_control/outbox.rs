@@ -402,6 +402,17 @@ pub(super) fn read_probed(dir: &ProjectDir, name: &str, valid: fn(&str) -> bool)
     Ok((bytes, kind))
 }
 
+/// The project-relative path `tabtivity-send` recorded for the leaf `name`
+/// (`.<name>.src`), shape-checked only, as the listing's `source`: whoever
+/// uses it proves it against the tree (`services::markups::identity`).
+pub fn recorded_source(root: &Path, name: &str) -> Option<String> {
+    if !valid_name(name) {
+        return None;
+    }
+    let dir = outbox_dir(root).ok().flatten()?;
+    source(&dir, name)
+}
+
 /// Whether [`read`] would serve the leaf `name`, without reading it.
 pub fn exists(root: &Path, name: &str) -> bool {
     outbox_dir(root).ok().flatten().is_some_and(|dir| probe(&dir, name).is_some())

@@ -8530,7 +8530,7 @@ async fn markup_call(state: &HostState, request: DesktopRequest, tab: &ResolvedT
         // No window, or one that does not know the tab (a tab this host just
         // spawned): what this process holds for the tab is the answer.
         let lacks_tab = matches!(&asked, Ok(DesktopResponse::Error { code, .. }) if code == "tab_not_found");
-        if (desktop_down(&asked) || lacks_tab) && markup_held_here(&request, tab).await {
+        if (desktop_down(&asked) || lacks_tab) && markup_held_here(&state.config.state_dir, &request, tab).await {
             Ok(markup_here(state, request, tab).await)
         } else {
             asked
@@ -8550,7 +8550,7 @@ async fn markup_call(state: &HostState, request: DesktopRequest, tab: &ResolvedT
 /// ask or a tick for the tab (a list), the open ask the request names (an
 /// answer or a dismissal). Asked before [`markup_here`] answers in a window's
 /// place, so a tab with nothing to show stays the quiet `desktop_unavailable`.
-async fn markup_held_here(request: &DesktopRequest, tab: &ResolvedTab) -> bool {
+async fn markup_held_here(state_dir: &std::path::Path, request: &DesktopRequest, tab: &ResolvedTab) -> bool {
     use crate::commands::markup_mcp as commands;
     let Some(target) = tab.schedule_target_id.clone().filter(|id| !id.is_empty()) else { return false };
     let (project_id, ask_id) = match request {
@@ -8560,10 +8560,11 @@ async fn markup_held_here(request: &DesktopRequest, tab: &ResolvedTab) -> bool {
         }
         _ => return false,
     };
-    let asks = commands::markup_mcp_list(project_id.clone(), target.clone(), None).await.unwrap_or_default();
+    // R1 adapter (markup objects): the tab's own asks, the ticks of rounds sent to it.
+    let asks = commands::tab_asks(None, project_id.clone(), target.clone(), None).await.unwrap_or_default();
     match ask_id {
         Some(id) => asks.iter().any(|ask| ask.id == id),
-        None => !asks.is_empty() || !commands::markup_mcp_ticks(project_id, target, None).await.unwrap_or_default().is_empty(),
+        None => !asks.is_empty() || !commands::tab_ticks(state_dir.to_path_buf(), project_id, target, None).await.unwrap_or_default().is_empty(),
     }
 }
 
@@ -8587,8 +8588,9 @@ async fn markup_here(state: &HostState, request: DesktopRequest, tab: &ResolvedT
     match request {
         DesktopRequest::MarkupQuestions { project_id, path, .. } => {
             let banner = path.is_none();
-            let asks = commands::markup_mcp_list(project_id.clone(), target.clone(), path.clone()).await;
-            let ticks = commands::markup_mcp_ticks(project_id, target, path).await.unwrap_or_default();
+            // R1 adapter (markup objects): tab-scoped reads over the objects.
+            let asks = commands::tab_asks(None, project_id.clone(), target.clone(), path.clone()).await;
+            let ticks = commands::tab_ticks(state.config.state_dir.clone(), project_id, target, path).await.unwrap_or_default();
             let Ok(asks) = asks else { return error("markup_failed", "The markup questions could not be read") };
             DesktopResponse::MarkupQuestions {
                 ticks: ticks.into_iter().map(|t| MobileMarkupTick { round: t.round, page: t.page, mark: t.mark }).collect(),
@@ -8620,7 +8622,7 @@ async fn markup_here(state: &HostState, request: DesktopRequest, tab: &ResolvedT
                 .into_iter()
                 .map(|a| Answer { options: a.options.into_iter().map(|i| i as usize).collect(), other: a.other })
                 .collect();
-            let taken = match commands::markup_mcp_answer(project_id.clone(), target.clone(), ask_id.clone(), answers).await {
+            let taken = match commands::answer_with(None, project_id.clone(), ask_id.clone(), answers).await {
                 Ok(taken) => taken,
                 Err(code) if ask_codes.contains(&code.as_str()) => return error(&code, "The agent's questions did not take this answer"),
                 Err(code) => return error(&code, "The answer could not be taken"),
@@ -8634,14 +8636,14 @@ async fn markup_here(state: &HostState, request: DesktopRequest, tab: &ResolvedT
                 }
                 Err(why) => {
                     eprintln!("mobile: holding a markup answer failed: {why}");
-                    match commands::markup_mcp_reopen(project_id, target, ask_id, taken.receipt).await {
+                    match commands::reopen_with(None, project_id, ask_id, taken.receipt).await {
                         Ok(()) => error("delivery_failed", "The answer could not be queued; the questions are open again"),
                         Err(_) => error("not_delivered", "The answer could not be queued, and the questions have closed"),
                     }
                 }
             }
         }
-        DesktopRequest::MarkupDismiss { project_id, ask_id, .. } => match commands::markup_mcp_dismiss(project_id, target, ask_id).await {
+        DesktopRequest::MarkupDismiss { project_id, ask_id, .. } => match commands::dismiss_with(None, project_id, ask_id).await {
             Ok(()) => DesktopResponse::Seen,
             Err(code) if ask_codes.contains(&code.as_str()) => error(&code, "The agent's questions are no longer open"),
             Err(code) => error(&code, "The questions could not be closed"),

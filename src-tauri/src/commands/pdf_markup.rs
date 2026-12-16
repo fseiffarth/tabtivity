@@ -21,6 +21,14 @@
 //! the round got; `pdf_markup_undo_settle` / `_preview` / `pdf_markup_undo`
 //! settle, show and undo it. Their refusals are `{ code, files, more }`
 //! (`PdfMarkupUndoFailure`).
+//!
+//! **Markup objects** (`docs/markup_objects_plan.md` §2.3): a Submit records
+//! its round in the file's markup object (`services::markups`) — with the
+//! view's layer after the Submit (`markup: { base, change }`) in the same
+//! write, or, from a view that sends none, the request's pages moved to the
+//! sent side — and the prompt names the object's handle. An undo id is
+//! looked up among the project's rounds, so any view of the project undoes
+//! a round under the owner its snapshot was taken by.
 
 use std::path::{Path, PathBuf};
 
@@ -28,6 +36,7 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
 use crate::services::markup_rounds;
+use crate::services::markups::{self, MarkupChange, RoundRecorded};
 use crate::services::mobile_control::markup::{self, Anchor, LocalPage, Mark};
 use crate::services::remote;
 
@@ -62,6 +71,23 @@ pub struct PdfMarkupSubmitted {
     pub mode: markup::Mode,
     pub undo: Option<String>,
     pub no_undo: Option<&'static str>,
+    /// The markup object the round was recorded in (`{ id, rev, saved }`;
+    /// `saved: false` — the view's change conflicted: re-read and save it
+    /// again). Absent when the object could not be written; the Submit
+    /// itself stands.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub markup: Option<RoundRecorded>,
+}
+
+/// A Submit's markup half (§2.3): the view's whole layer change after this
+/// Submit, seen at `base` — its marks moved to the sent side, the round's
+/// log entry, the counter.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SubmitMarkup {
+    #[serde(default)]
+    pub base: Option<u64>,
+    pub change: MarkupChange,
 }
 
 /// The local project folder to submit into, from what `projects.json` says
@@ -93,12 +119,8 @@ fn submit_in_with(
     submit_in_with_undo(root, path, pages, None, instruction, ask, round, list)
 }
 
-/// Decodes the payload and runs the shared core. Blocking (file reads, the
-/// bake, inbox writes, an `apply` round's snapshot). `picture_png`: a picture
-/// source's composed copy, standard base64 (`markup::submit_local_with_undo`).
-/// `instruction`: the desktop's own Mark up prompt setting; `None` or blank is
-/// the mode's default. `ask`: its asking dial (`markup::ASK_LINES`); `None` is
-/// `DEFAULT_ASK`. `undo`: the switch's mode and where the snapshot goes.
+/// [`submit_core`] with no markup object, as the tests of the bake call it.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn submit_in_with_undo(
     root: &Path,
@@ -110,6 +132,38 @@ fn submit_in_with_undo(
     round: Option<String>,
     undo: markup::UndoRequest,
 ) -> Result<PdfMarkupSubmitted, String> {
+    submit_core(root, path, pages, picture_png, instruction, ask, round, None, undo).map(|done| submitted(done, None))
+}
+
+fn submitted(done: markup::Submitted, markup: Option<RoundRecorded>) -> PdfMarkupSubmitted {
+    PdfMarkupSubmitted {
+        prompt: done.prompt,
+        marked: done.marked,
+        mode: done.mode,
+        undo: done.undo,
+        no_undo: done.no_undo.map(markup_rounds::NoUndo::code),
+        markup,
+    }
+}
+
+/// Decodes the payload and runs the shared core. Blocking (file reads, the
+/// bake, inbox writes, an `apply` round's snapshot). `picture_png`: a picture
+/// source's composed copy, standard base64 (`markup::submit_local_with_undo`).
+/// `instruction`: the desktop's own Mark up prompt setting; `None` or blank is
+/// the mode's default. `ask`: its asking dial (`markup::ASK_LINES`); `None` is
+/// `DEFAULT_ASK`. `undo`: the switch's mode and where the snapshot goes.
+#[allow(clippy::too_many_arguments)]
+fn submit_core(
+    root: &Path,
+    path: &str,
+    pages: Vec<PdfMarkupPage>,
+    picture_png: Option<String>,
+    instruction: Option<String>,
+    ask: Option<u8>,
+    round: Option<String>,
+    handle: Option<String>,
+    undo: markup::UndoRequest,
+) -> Result<markup::Submitted, String> {
     if pages.is_empty() || pages.len() > markup::MAX_PAGES {
         return Err(markup::MarkupError::Invalid.code().into());
     }
@@ -136,19 +190,95 @@ fn submit_in_with_undo(
         }
         None => None,
     };
-    markup::submit_local_with_undo(root, Path::new(path), local, picture, instruction, ask, round, undo)
-        .map(|done| PdfMarkupSubmitted {
-            prompt: done.prompt,
-            marked: done.marked,
-            mode: done.mode,
-            undo: done.undo,
-            no_undo: done.no_undo.map(markup_rounds::NoUndo::code),
-        })
-        .map_err(|error| error.code().into())
+    markup::submit_local_with_undo(root, Path::new(path), local, picture, instruction, ask, round, handle, undo).map_err(|error| error.code().into())
 }
 
-/// `pdf_markup_submit({ projectId, path, pages, picturePng?, instruction?, ask?, round?, mode? })` →
-/// `{ prompt, marked, mode, undo, noUndo }`. `picturePng`: the image viewer's
+/// Where a Submit records its round: the state dir, the project, the asking
+/// tab (`target`, its schedule target id) and the owner an `apply` round's
+/// snapshot is taken under.
+struct Recording<'a> {
+    state_dir: &'a Path,
+    project: &'a str,
+    target: Option<String>,
+    owner: markup_rounds::Owner,
+}
+
+/// A round id for a Submit from a view that minted none: the round is still
+/// recorded, though its prompt names no round to tick.
+fn mint_round() -> String {
+    let nanos = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default().unsigned_abs();
+    let id = format!("d{:x}", nanos ^ u64::from(std::process::id()));
+    id.chars().take(markup::MAX_ROUND_CHARS).collect()
+}
+
+/// The whole desktop Submit (§2.3): the file's markup object is made first
+/// so the prompt names its handle; after the bake the round goes in with
+/// the view's change (`markup`) in one write, or — a view that sends none —
+/// the request's own pages move to the sent side. A failed bake leaves an
+/// object it made, still empty and asked about by nobody, ended; a failed
+/// record leaves the Submit standing (`markup` absent in the answer).
+#[allow(clippy::too_many_arguments)]
+fn submit_recorded(
+    rec: Recording,
+    root: &Path,
+    path: &str,
+    pages: Vec<PdfMarkupPage>,
+    picture_png: Option<String>,
+    instruction: Option<String>,
+    ask: Option<u8>,
+    round: Option<String>,
+    mode: markup::Mode,
+    change: Option<SubmitMarkup>,
+) -> Result<PdfMarkupSubmitted, String> {
+    let file = crate::commands::markups::file_of(root, path).ok();
+    let handle = file.as_ref().and_then(|file| markups::ensure(rec.state_dir, rec.project, file, None).ok());
+    let legacy: Vec<markups::SubmittedPage> = match change {
+        Some(_) => Vec::new(),
+        None => pages.iter().map(|p| markups::SubmittedPage { n: p.n, size: p.size, marks: p.marks.clone() }).collect(),
+    };
+    let round = round.filter(|r| markup::valid_round(r));
+    let undo = markup::UndoRequest { mode, target: Ok(markup::UndoTarget { state_dir: rec.state_dir, owner: rec.owner.clone() }) };
+    let done = match submit_core(root, path, pages, picture_png, instruction, ask, round.clone(), handle.clone(), undo) {
+        Ok(done) => done,
+        Err(code) => {
+            if let Some(id) = &handle {
+                let asked = !crate::services::markup_mcp::list(rec.project, id).is_empty();
+                let _ = markups::end_if_empty(rec.state_dir, rec.project, id, asked);
+            }
+            return Err(code);
+        }
+    };
+    let entry = markups::Round {
+        id: round.unwrap_or_else(mint_round),
+        at: chrono::Local::now().to_rfc3339(),
+        target: rec.target.clone(),
+        origin: markups::Origin::Desktop,
+        mode: done.mode,
+        undo: done.undo.clone(),
+        no_undo: done.no_undo.map(|n| n.code().to_string()),
+        marked: done.marked.clone(),
+        listing: done.listing.clone(),
+        state: markups::RoundState::Out,
+        owner: done.undo.is_some().then(|| rec.owner.clone()),
+    };
+    let recorded = match (&handle, change) {
+        (Some(id), Some(change)) => markups::record_round(rec.state_dir, rec.project, id, entry, Some((change.base, change.change))).ok(),
+        (Some(_), None) => file.as_ref().and_then(|file| markups::record_legacy_submit(rec.state_dir, rec.project, file, &legacy, entry).ok()),
+        (None, _) => None,
+    };
+    if let (Some(target), Some(recorded)) = (&rec.target, &recorded) {
+        crate::services::markup_mcp::note_markup(rec.project, target, &recorded.id);
+    }
+    Ok(submitted(done, recorded))
+}
+
+/// `pdf_markup_submit({ projectId, path, pages, picturePng?, instruction?, ask?, round?, mode?,
+/// markup?, target? })` → `{ prompt, marked, mode, undo, noUndo, markup? }`.
+/// `markup: { base, change }`: the view's layer change after this Submit
+/// (§2.3), recorded with the round in one write; absent (an older view), the
+/// pages' marks move to the sent side. `target`: the schedule target id of
+/// the tab the prompt goes to, kept on the round. The answer's `markup` is
+/// `{ id, rev, saved }`. `picturePng`: the image viewer's
 /// Mark up — the picture with its marks drawn on, base64; `marked` is then its
 /// inbox reference. `round` is the id the viewer
 /// minted for this Submit (`markup::valid_round`), under which the agent
@@ -165,6 +295,8 @@ pub async fn pdf_markup_submit(
     ask: Option<u8>,
     round: Option<String>,
     mode: Option<markup::Mode>,
+    markup: Option<SubmitMarkup>,
+    target: Option<String>,
 ) -> Result<PdfMarkupSubmitted, String> {
     app_core::rt::spawn_blocking(move || {
         let root = local_root(
@@ -177,11 +309,9 @@ pub async fn pdf_markup_submit(
             return Err(markup::MarkupError::LocalModelsOnly.code().to_string());
         }
         let state_dir = crate::storage::state_dir();
-        let undo = markup::UndoRequest {
-            mode: mode.unwrap_or_default(),
-            target: Ok(markup::UndoTarget { state_dir: &state_dir, owner: desktop_owner(&project_id) }),
-        };
-        submit_in_with_undo(&root, &path, pages, picture_png, instruction, ask, round, undo)
+        let target = target.filter(|t| crate::services::agent_tasks::validate_id("schedule target", t).is_ok());
+        let rec = Recording { state_dir: &state_dir, project: &project_id, target, owner: desktop_owner(&project_id) };
+        submit_recorded(rec, &root, &path, pages, picture_png, instruction, ask, round, mode.unwrap_or_default(), markup)
     })
     .await
     .map_err(|_| "markup_failed".to_string())?
@@ -213,24 +343,51 @@ impl From<markup_rounds::RoundError> for PdfMarkupUndoFailure {
     }
 }
 
-/// Runs one round call off the async runtime under the desktop owner.
+/// The owner the snapshot `undo_id` was taken under: the round of the
+/// project's markup that recorded it (a phone's Submit, too), else the
+/// desktop's own — and that round's markup, to mark it undone.
+fn round_owner(state_dir: &Path, project_id: &str, undo_id: &str) -> (markup_rounds::Owner, Option<(String, String)>) {
+    match markups::round_by_undo(state_dir, project_id, undo_id) {
+        Some((markup, round)) => (round.owner.unwrap_or_else(|| desktop_owner(project_id)), Some((markup, round.id))),
+        None => (desktop_owner(project_id), None),
+    }
+}
+
+/// [`round_call`] in a given state dir. `undoes`: a call that, done, set the
+/// round `undone`.
+fn round_call_in<T>(
+    state_dir: &Path,
+    project_id: &str,
+    undo_id: &str,
+    undoes: bool,
+    call: fn(&Path, &str, &markup_rounds::Owner) -> Result<T, markup_rounds::RoundError>,
+) -> Result<T, PdfMarkupUndoFailure> {
+    let (owner, round) = round_owner(state_dir, project_id, undo_id);
+    let done = call(state_dir, undo_id, &owner).map_err(PdfMarkupUndoFailure::from)?;
+    if let (true, Some((markup, round))) = (undoes, round) {
+        let _ = markups::set_round_state(state_dir, project_id, &markup, &round, markups::RoundState::Undone);
+    }
+    Ok(done)
+}
+
+/// Runs one round call off the async runtime under the owner its snapshot
+/// was taken by ([`round_owner`]).
 async fn round_call<T: Send + 'static>(
     project_id: String,
     undo_id: String,
+    undoes: bool,
     call: fn(&Path, &str, &markup_rounds::Owner) -> Result<T, markup_rounds::RoundError>,
 ) -> Result<T, PdfMarkupUndoFailure> {
-    app_core::rt::spawn_blocking(move || {
-        call(&crate::storage::state_dir(), &undo_id, &desktop_owner(&project_id)).map_err(PdfMarkupUndoFailure::from)
-    })
-    .await
-    .map_err(|_| PdfMarkupUndoFailure { code: "markup_failed", files: Vec::new(), more: 0 })?
+    app_core::rt::spawn_blocking(move || round_call_in(&crate::storage::state_dir(), &project_id, &undo_id, undoes, call))
+        .await
+        .map_err(|_| PdfMarkupUndoFailure { code: "markup_failed", files: Vec::new(), more: 0 })?
 }
 
 /// `pdf_markup_undo_settle({ projectId, undoId })` → `null`: the round's
 /// after-snapshot, each time its turn finishes (the last one wins).
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn pdf_markup_undo_settle(project_id: String, undo_id: String) -> Result<(), PdfMarkupUndoFailure> {
-    round_call(project_id, undo_id, markup_rounds::settle).await
+    round_call(project_id, undo_id, false, markup_rounds::settle).await
 }
 
 /// `pdf_markup_undo_preview({ projectId, undoId })` → `{ files: [{ path,
@@ -238,14 +395,14 @@ pub async fn pdf_markup_undo_settle(project_id: String, undo_id: String) -> Resu
 /// the round has not).
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn pdf_markup_undo_preview(project_id: String, undo_id: String) -> Result<markup_rounds::Changes, PdfMarkupUndoFailure> {
-    round_call(project_id, undo_id, markup_rounds::preview).await
+    round_call(project_id, undo_id, false, markup_rounds::preview).await
 }
 
 /// `pdf_markup_undo({ projectId, undoId })` → `{ files, more, pdf }`, or
 /// `{ code: "undo_conflict", files, more }` with nothing changed.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn pdf_markup_undo(project_id: String, undo_id: String) -> Result<markup_rounds::Changes, PdfMarkupUndoFailure> {
-    round_call(project_id, undo_id, markup_rounds::undo).await
+    round_call(project_id, undo_id, true, markup_rounds::undo).await
 }
 
 #[cfg(test)]
@@ -383,6 +540,7 @@ mod tests {
             mode: markup::Mode::List,
             // The phone's markup view without a chat to send to, like the desktop's.
             origin: markup::Origin::Viewer,
+            handle: None,
         };
         markup::validate(&phone).unwrap();
         let sidecar = markup::submit(&root, &markup::ResolvedSource::Files("docs/draft.pdf".into()), &phone, false).unwrap();
@@ -483,6 +641,7 @@ mod tests {
             })
             .collect();
         let text = markup::prompt(&markup::Prompt {
+            markup: None,
             source: "docs/paper/draft.pdf",
             picture: false,
             marked: Some(concat!(".", crate::app_slug!(), "/inbox/20261002-120000-draft-marked.pdf")),
@@ -528,6 +687,75 @@ mod tests {
         assert!(done.prompt.contains(markup::DEFAULT_APPLY_INSTRUCTION));
         assert_eq!(markup_rounds::settle(state.path(), &id, &desktop_owner("p")), Ok(()));
         assert_eq!(markup_rounds::settle(state.path(), &id, &desktop_owner("q")), Err(markup_rounds::RoundError::NotFound));
+    }
+
+    fn recording<'a>(state: &'a Path, project: &'a str) -> Recording<'a> {
+        Recording { state_dir: state, project, target: Some("t-submit".into()), owner: desktop_owner(project) }
+    }
+
+    #[test]
+    fn a_submit_records_its_round_in_the_files_markup_and_names_it() {
+        let (_dir, root, _pdf) = project();
+        let state = tempfile::tempdir().unwrap();
+        let path = path_of(&root, "docs/draft.pdf");
+        let list = markup::Mode::List;
+        // An older view: no layer change, the pages' marks go to the sent side.
+        let done = submit_recorded(recording(state.path(), "p"), &root, &path, vec![page(1)], None, None, None, Some("ab12".into()), list, None).unwrap();
+        let rec = done.markup.clone().expect("recorded");
+        assert!(rec.saved);
+        assert!(done.prompt.contains(&format!("markup `{}` of `docs/draft.pdf`, round `ab12`", rec.id)), "{}", done.prompt);
+        let wire = serde_json::to_value(&done).unwrap();
+        assert_eq!(wire["markup"], serde_json::json!({"id": rec.id, "rev": rec.rev, "saved": true}));
+        let object = markups::get(state.path(), "p", &rec.id).unwrap().unwrap();
+        assert_eq!((object.sent_marks(), object.unsent_marks(), object.sent.rounds), (1, 0, 1));
+        let round = &object.rounds[0];
+        assert_eq!((round.id.as_str(), round.target.as_deref(), round.state, round.owner.as_ref()), ("ab12", Some("t-submit"), markups::RoundState::Out, None));
+        assert!(round.listing.starts_with("- p1 m1: red pen mark"), "{}", round.listing);
+        // A current view: its change after the Submit goes in with the round,
+        // at the base it saw; a stale base still records the round.
+        let change = |marks: serde_json::Value| -> MarkupChange {
+            serde_json::from_value(serde_json::json!({"sentPages": {"1": {"size": [600, 800], "marks": marks}}, "sentRounds": 2})).unwrap()
+        };
+        let ink = serde_json::to_value(ink()).unwrap();
+        let body = SubmitMarkup { base: Some(rec.rev), change: change(serde_json::json!([ink.clone(), ink.clone()])) };
+        let next = submit_recorded(recording(state.path(), "p"), &root, &path, vec![page(1)], None, None, None, None, list, Some(body)).unwrap();
+        let next_rec = next.markup.unwrap();
+        assert_eq!((next_rec.id.as_str(), next_rec.saved), (rec.id.as_str(), true));
+        let object = markups::get(state.path(), "p", &rec.id).unwrap().unwrap();
+        assert_eq!((object.sent_marks(), object.sent.rounds, object.rounds.len()), (2, 2, 2));
+        assert!(markup::valid_round(&object.rounds[1].id), "a round id minted for a view that sent none");
+        let stale = SubmitMarkup { base: Some(rec.rev), change: change(serde_json::json!([ink])) };
+        let late = submit_recorded(recording(state.path(), "p"), &root, &path, vec![page(1)], None, None, None, None, list, Some(stale)).unwrap();
+        assert!(!late.markup.unwrap().saved, "the view re-reads and saves again");
+        assert_eq!(markups::get(state.path(), "p", &rec.id).unwrap().unwrap().rounds.len(), 3);
+        // A failed bake leaves no markup it made.
+        fs::write(root.join("docs/other.pdf"), b"not a pdf").unwrap();
+        let other = path_of(&root, "docs/other.pdf");
+        assert!(submit_recorded(recording(state.path(), "p"), &root, &other, vec![], None, None, None, None, list, None).is_err());
+        assert_eq!(markups::list(state.path(), "p").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_undo_from_any_view_runs_under_the_rounds_owner() {
+        let (_dir, root, _pdf) = project();
+        let state = tempfile::tempdir().unwrap();
+        let ok = std::process::Command::new("git").args(["init", "-q"]).current_dir(&root).env_remove("GIT_DIR").env_remove("GIT_INDEX_FILE").status().unwrap();
+        assert!(ok.success());
+        let path = path_of(&root, "docs/draft.pdf");
+        // The phone's Submit: its snapshot is the phone tab's.
+        let phone = markup_rounds::Owner::Phone { tab: "tab-1".into(), project: "p".into() };
+        let rec = Recording { state_dir: state.path(), project: "p", target: None, owner: phone.clone() };
+        let done = submit_recorded(rec, &root, &path, vec![page(1)], None, None, None, Some("r1".into()), markup::Mode::Apply, None).unwrap();
+        let undo = done.undo.clone().expect("an apply round");
+        let id = done.markup.unwrap().id;
+        assert_eq!(markups::get(state.path(), "p", &id).unwrap().unwrap().rounds[0].owner, Some(phone.clone()));
+        assert_eq!(round_owner(state.path(), "p", &undo).0, phone);
+        assert_eq!(round_owner(state.path(), "q", &undo).0, desktop_owner("q"), "another project's rounds are not looked at");
+        // The desktop settles and undoes it by the project id alone.
+        assert_eq!(round_call_in(state.path(), "p", &undo, false, markup_rounds::settle), Ok(()));
+        assert!(round_call_in(state.path(), "p", &undo, true, markup_rounds::undo).is_ok());
+        assert_eq!(markups::get(state.path(), "p", &id).unwrap().unwrap().rounds[0].state, markups::RoundState::Undone);
+        assert_eq!(round_call_in(state.path(), "q", &undo, false, markup_rounds::settle).unwrap_err().code, "round_not_found");
     }
 
     #[test]

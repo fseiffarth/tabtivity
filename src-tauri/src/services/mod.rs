@@ -35,6 +35,7 @@ pub use app_core::services::agent_usage;
 // snapshots of the work tree in the round's own object store under the state
 // dir, reverse-applied only when nothing changed since.
 pub mod markup_rounds;
+pub mod markups;
 // Landlock's abstract-socket scope (X11, D-Bus) the fence enters before bwrap.
 #[cfg(target_os = "linux")]
 pub use app_core::services::fence_scope;

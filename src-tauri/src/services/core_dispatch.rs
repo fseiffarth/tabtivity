@@ -450,9 +450,10 @@ const USER_CONFINED: &[(&str, &str, Kind)] = &[
     ("file_mtime", "path", BodyConfined),
     ("file_size", "path", BodyConfined),
     ("file_source", "path", BodyConfined), // only says which side holds it
-    ("markup_mcp_list", "path", BodyConfined), // resolved under the project or "elsewhere"
-    ("markup_mcp_ticks", "path", BodyConfined),
+    ("markups_read", "path", BodyConfined), // `resolve_local_source` under the project root
+    ("markups_save", "path", BodyConfined), // `resolve_local_source` under the project root
     ("pdf_markup_submit", "path", BodyConfined), // `resolve_local_source` under the project root
+    ("pdf_markup_submit", "target", NotAPath), // a schedule target id, kept on the markup round
     ("read_file_text", "path", BodyConfined),
     ("read_spreadsheet", "path", BodyConfined),
     ("sqlite_page", "path", BodyConfined),
@@ -559,11 +560,6 @@ const USER_CONFINED: &[(&str, &str, Kind)] = &[
     ("agent_schedule_upsert", "scheduleTargetId", NotAPath),
     ("agent_schedules_delete_target", "scheduleTargetId", NotAPath),
     ("agent_schedules_list", "scheduleTargetId", NotAPath),
-    ("markup_mcp_answer", "scheduleTargetId", NotAPath),
-    ("markup_mcp_dismiss", "scheduleTargetId", NotAPath),
-    ("markup_mcp_list", "scheduleTargetId", NotAPath),
-    ("markup_mcp_reopen", "scheduleTargetId", NotAPath),
-    ("markup_mcp_ticks", "scheduleTargetId", NotAPath),
     // Keys into a CLI's own stores (OpenCode's sessions by folder, Claude's
     // trust list by folder), compared, never opened; a remote tab's are
     // host paths. The Resume menu's (`services::agent_chats`) is slugged into a

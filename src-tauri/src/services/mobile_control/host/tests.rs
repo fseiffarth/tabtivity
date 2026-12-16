@@ -7181,10 +7181,14 @@ async fn a_server_daemon_answers_markup_from_its_own_asks() {
     let mut tab = catalog_unfiltered(&host.state).expect("catalog").tab(&tab_id).expect("the tab").1.clone();
     let target = "t-server-markup";
     tab.schedule_target_id = Some(target.into());
+    std::fs::write(host.root.join("draft.pdf"), b"%PDF-1.4\n%%EOF\n").unwrap();
     let ask = crate::services::markup_mcp::test_open_ask(
         "server-markup",
         RAW_PROJECT,
         target,
+        &host.state.config.state_dir,
+        &host.root,
+        "draft.pdf",
         json!([{ "question": "Which word?", "header": "Word", "page": 2, "quote": "the lede",
                  "options": [{ "label": "lead" }, { "label": "lede", "description": "as written" }] }]),
     );
@@ -7268,7 +7272,8 @@ async fn a_server_daemon_answers_markup_from_its_own_asks() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_tab_the_host_spawned_gets_its_markup_answered_by_the_host_without_a_window() {
-    use crate::services::markup_mcp::{test_open_ask, test_tick};
+    use crate::services::markup_mcp::test_open_ask;
+    use crate::services::markups;
     let host = Fixture::with_project();
     let cookie = host.pair_device(&signing_key(67)).await.0;
     let (_, tab_id) = project_and_tab(&host, &cookie).await;
@@ -7276,10 +7281,17 @@ async fn a_tab_the_host_spawned_gets_its_markup_answered_by_the_host_without_a_w
     let target = "t-host-markup";
     tab.schedule_target_id = Some(target.into());
     let questions = || json!([{ "question": "Which word?", "options": [{ "label": "lead" }, { "label": "lede" }] }]);
-    let ask = test_open_ask("host-markup", RAW_PROJECT, target, questions());
+    let state_dir = host.state.config.state_dir.clone();
     std::fs::write(host.root.join("draft.pdf"), b"%PDF-1.4\n%%EOF\n").unwrap();
-    let ticked = test_tick("host-markup-ticks", RAW_PROJECT, target, &host.root, "draft.pdf", "k3x9a0b1", &[(1, 1), (2, 3)]);
-    assert_eq!(ticked["count"], 2, "{ticked}");
+    let ask = test_open_ask("host-markup", RAW_PROJECT, target, &state_dir, &host.root, "draft.pdf", questions());
+    // A round of the draft's markup sent to the tab, two of its marks ticked.
+    let file = markups::FileRef::Files("draft.pdf".into());
+    let round = markups::Round {
+        id: "k3x9a0b1".into(), at: "2026-12-16T10:00:00+01:00".into(), target: Some(target.into()), origin: markups::Origin::Phone,
+        mode: markup::Mode::List, undo: None, no_undo: None, marked: None, listing: String::new(), state: markups::RoundState::Out, owner: None,
+    };
+    let recorded = markups::record_legacy_submit(&state_dir, RAW_PROJECT, &file, &[], round).expect("the round");
+    assert_eq!(markups::add_ticks(&state_dir, RAW_PROJECT, &recorded.id, "k3x9a0b1", &[(1, 1), (2, 3)], target).expect("ticked"), 2);
     let rid = || "r".to_string();
     let list = || DesktopRequest::MarkupQuestions { request_id: rid(), project_id: RAW_PROJECT.into(), tmux_session: tab.tmux_name.clone(), path: None };
     let answer = |ask_id: &str| DesktopRequest::MarkupAnswer {
@@ -7316,7 +7328,7 @@ async fn a_tab_the_host_spawned_gets_its_markup_answered_by_the_host_without_a_w
     assert_eq!(ticks.len(), 2, "answering an ask does not clear the ticks");
 
     // A window open: the request goes there, and the host holds nothing more.
-    let second = test_open_ask("host-markup", RAW_PROJECT, target, questions());
+    let second = test_open_ask("host-markup", RAW_PROJECT, target, &state_dir, &host.root, "draft.pdf", questions());
     let socket = host.state.config.control_dir.join("desktop-control.sock");
     let listener = tokio::net::UnixListener::bind(&socket).expect("bind");
     let seen: Arc<Mutex<Vec<DesktopRequest>>> = Arc::default();

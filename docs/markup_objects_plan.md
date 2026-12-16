@@ -213,6 +213,17 @@ Undo (`pdf_markup_undo_settle|preview|undo`, phone `…/markup/undo/…`): an
 undo id recorded on a round of a markup of project P may be used by any view
 of P; the backend calls `markup_rounds` with the round's stored `owner`.
 
+> **R1 contract additions (flagged).** `pdf_markup_submit` also takes
+> `target` (the schedule target id of the tab the prompt goes to; kept on
+> the round, and it sets that tab's "last markup" for `resolve_markup`). Its
+> answer carries `markup: { id, rev, saved }` whenever the round was
+> recorded (absent when the object could not be written — the Submit
+> stands). A Submit from a view that minted no round id gets one minted on
+> the backend (the prompt then names no round to tick). `markups_save`
+> answers `id: ""` with `ended: true` when a first write had nothing to keep
+> (no object made). `markups_read` with neither `path` nor `id` rejects
+> `invalid_markup`. An undo that succeeds sets its round `undone` itself.
+
 ### 2.4 The MCP lane (`services/mcp/markup_mcp.rs`, `commands/markup_mcp.rs`)
 
 Reach, wiring, token binding and the switch are unchanged. Tools:
@@ -248,6 +259,19 @@ scheduleTargetId }` (the tab to queue the prompt for); `markup_mcp_reopen`,
 asks over the admin socket (`AdminRequest::MarkupList` … re-keyed).
 
 `INSTRUCTIONS` and `docs/context/markup_mcp.md` are rewritten for the object.
+
+> **R1 contract deviations (flagged).** `markup_list` names the tab a round
+> went to as "this tab" / "another tab" / "no tab": the backend has no store
+> of tab labels. Rounds do not go `out → done` when their tab's session dies
+> (no backend view of whether a target lives across both processes): a view
+> sets `done` with `markups_round_state` on the turn's end, as §4 has it.
+> An empty markup ends when its last ask closes only if this process holds
+> no other ask on it; asks held by the other process are not seen there, so
+> such a markup stays until a later write or a view's save ends it.
+> `AdminRequest::MarkupList` takes `markup_id` optional (absent: every open
+> ask of the project, which `markups_list` counts); `AdminResponse::MarkupAnswered`
+> carries `target`. `Tick.by` is the ticking tab's schedule target id — the
+> phone routes must not pass it on.
 
 ### 2.5 Phone routes (`services/mobile_control/host.rs`)
 
