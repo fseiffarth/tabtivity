@@ -30,6 +30,11 @@ import { LanternBloom } from "../components/lantern/LanternBloom";
 import { bloomActions, type BloomAction } from "../components/lantern/bloom";
 import { ComposerThumb, InboxAlbum, viewableFile } from "../components/InboxPreview";
 import { ProjectFiles } from "../components/ProjectFiles";
+import { MarkupsSheet, factText } from "../components/MarkupsSheet";
+import { useProjectMarkups } from "../markup/projectMarkups";
+import { markupAttention } from "../markup/object";
+import { markupFacts, markupsOfTab, needsYouCount, tabStateOf } from "../markup/markupRows";
+import { markupOpenOf, withOutboxRow, type MarkupOpen } from "../markup/openTarget";
 import { ChatTabsRail } from "../components/ChatTabsRail";
 import { ChatOverview, type OverviewMode } from "../components/ChatOverview";
 import { SubagentIndexGroups } from "../components/SubagentIndexGroups";
@@ -2301,6 +2306,16 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const filesShown = filesOpen && !!project && filesLabel !== null;
   /** Landscape on a tablet: the drawer is the library in the pane beside the chat. */
   const filesDocked = splitTier && filesShown;
+  /** The project's markup list over the chat (`MarkupsSheet`): all of them
+   * (the drawer's row) or the ones this tab works on (the chat's bar). */
+  const [markupsSheet, setMarkupsSheet] = useState<"all" | "tab" | null>(null);
+  const outboxRows = useRef(outbox);
+  outboxRows.current = outbox;
+  /** A markup's file in Mark up, as an asked-about file opens. */
+  const openMarkup = useCallback((open: MarkupOpen) => {
+    const shown = withOutboxRow(open, outboxRows.current);
+    setAskedFile({ file: shown.file, place: shown.place, folder: shown.folder, scope: shown.scope, marking: true });
+  }, []);
   /** The pane button stands for an agent's overview, else for the library
    * where the project offers it. */
   const overviewOffered = splitTier && overviewPane;
@@ -2496,6 +2511,22 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const { asks: markupAsks } = useMarkupAsks(tab.kind === "agent" && !bare ? tab.id : undefined, undefined,
     view === "focus" && !outboxOpen && !inboxOpen && !filesOpen && !gallery && !askedFile, markupAgent);
   const markupAsk = markupAsks.find((ask) => ask.questions.length > 0);
+  /** The project's open markups (`projectMarkups.ts`): the drawer's ✎ Markups
+   * row, and the bar over the composer while this tab has rounds out on some
+   * or questions on them — read while the drawer or the chat is on screen. */
+  const chatOn = view === "focus" && !outboxOpen && !inboxOpen && !filesOpen && !gallery && !askedFile && tab.kind === "agent" && !bare;
+  const projectMarkupsOn = !!project && (chatOn || filesShown);
+  const drawerMarkups = useProjectMarkups(projectMarkupsOn ? project : "", projectMarkupsOn, markupAgent);
+  const tabMarkups = useMemo(() => markupsOfTab(drawerMarkups.markups ?? [], tab.id), [drawerMarkups.markups, tab.id]);
+  /** The banner's question by its markup, when neither the outbox nor the
+   * ask's own row has the file: a markup started on the desktop opens too. */
+  const markupAskOpen = useMemo(() => {
+    if (!markupAsk?.file_name || !project) return null;
+    const rows = drawerMarkups.markups ?? [];
+    const row = rows.find((one) => one.asks > 0 && one.fileName === markupAsk.file_name && one.rounds.some((round) => round.tab === tab.id))
+      ?? rows.find((one) => one.asks > 0 && one.fileName === markupAsk.file_name);
+    return row ? markupOpenOf(project, row) : null;
+  }, [markupAsk, project, drawerMarkups.markups, tab.id]);
   /** The file it is about, if this tab's outbox has it — the newest copy. */
   const markupAskFile = markupAsk?.file_name ? outbox.find((file) => sentName(file) === markupAsk.file_name) : undefined;
   /** Else the project file it is about, as the files drawer rows it (the
@@ -3372,12 +3403,13 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
         {view === "focus" && markupAsk && <div className="sign-in-notice markup-ask-notice" role="status">
           <span>
             {!markupAsk.file_name ? t("mobile.markup.questions.bannerAny")
-              : markupAskFile || markupAskRow ? t("mobile.markup.questions.banner", { file: markupAsk.file_name })
+              : markupAskFile || markupAskRow || markupAskOpen ? t("mobile.markup.questions.banner", { file: markupAsk.file_name })
                 : t("mobile.markup.questions.bannerElsewhere", { file: markupAsk.file_name })}
             {isUntested("mobile.markup.questions") && <> · <em>{t("mobile.focus.untested")}</em></>}
           </span>
           {markupAskFile && <button className="primary" onClick={() => setOutboxOpen(markupAskFile)}>{t("mobile.markup.questions.bannerOpen")}</button>}
           {markupAskRow && <button className="primary" onClick={() => openAskedRow(markupAskRow)}>{t("mobile.markup.questions.bannerOpen")}</button>}
+          {!markupAskFile && !markupAskRow && markupAskOpen && <button className="primary" onClick={() => openMarkup(markupAskOpen)}>{t("mobile.markup.questions.bannerOpen")}</button>}
         </div>}
         {markupAway !== null && <div className="sign-in-notice markup-away-notice" role="status">
           <span>
@@ -3386,6 +3418,22 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
           </span>
           <button className="primary" onClick={() => setMarkupAway(null)}>{t("mobile.markup.awayBack")}</button>
         </div>}
+        {/* The same bar, no viewer tucked away: the markups this tab works on
+            or asks about — one opens straight, several in their list. */}
+        {markupAway === null && view === "focus" && !markupAsk && project && tabMarkups.length > 0 && (() => {
+          const one = tabMarkups.length === 1 ? tabMarkups[0] : null;
+          const open = one ? markupOpenOf(project, one) : null;
+          const fact = one ? markupFacts(one, markupAttention(one, tabStateOf(drawerMarkups.tabs)), drawerMarkups.tabs)[0] : undefined;
+          return <div className="sign-in-notice markup-away-notice markup-tab-bar" role="status">
+            <span>
+              {one
+                ? `✎ ${one.file?.name ?? one.fileName}${fact ? ` · ${factText(fact, t)}` : ""}`
+                : t("mobile.markups.tabBar", { count: tabMarkups.length })}
+              {isUntested("mobile.markup.nav") && <> · <em>{t("mobile.focus.untested")}</em></>}
+            </span>
+            <button className="primary" onClick={() => (open ? openMarkup(open) : setMarkupsSheet("tab"))}>{t(open ? "mobile.markups.actionOpen" : "mobile.markups.tabBarShow")}</button>
+          </div>;
+        })()}
         {signInError && !signInSheet && <div className="inbox-upload error" role="alert"><strong>{t("mobile.signIn.open")}</strong><span>{signInError}</span><button onClick={() => setSignInError("")} aria-label={t("mobile.signIn.hide")}><CloseIcon size="1em" /></button></div>}
         {/* How the local model thinks the draft goes on: a tap appends it.
             Pointer-down is held back so the keyboard stays up. It floats with
@@ -3799,12 +3847,16 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     {inboxOpen && (!outboxOpen || markupAway !== null) && <div className="pane-file"><OutboxViewer key={`${tab.id}/inbox/${inboxOpen.name}`} scope={inboxScope} file={inboxOpen} onClose={() => setInboxOpen(null)} paned={filePaned} /></div>}
     {askedFile && (askedFile.scope ?? askedScope) && <div className={markupAway === null ? "markup-host pane-file" : "markup-host away pane-file"}><BackNest off={markupAway !== null}>
       <OutboxViewer key={`asked/${askedFile.file.ref ?? askedFile.file.name}`} scope={(askedFile.scope ?? askedScope)!} file={askedFile.file} onClose={() => setAskedFile(null)} startMarking={askedFile.marking} paned={filePaned}
+        onSwitch={openMarkup}
         markup={markupFor && { ...markupFor, place: askedFile.place, folder: askedFile.folder, refresh: refreshAskedFile }} />
     </BackNest></div>}
     {filesOpen && project && filesLabel !== null && <div className={markupAway === null ? "markup-host" : "markup-host away"}><BackNest off={markupAway !== null}>
       <ProjectFiles key={project} projectId={project} label={filesLabel} onClose={closeFiles} docked={filesDocked} here={filesSides.here} host={filesSides.host} hostLabel={filesSides.hostLabel}
-        markup={markupFor && { tabId: markupFor.tabId, onSend: markupFor.onSend, agent: markupFor.agent, model: markupFor.model, pickModel: markupFor.pickModel, toChat: markupFor.toChat, dialog: markupFor.dialog }} showTab={markupNewTab?.show} />
+        markup={markupFor && { tabId: markupFor.tabId, onSend: markupFor.onSend, agent: markupFor.agent, model: markupFor.model, pickModel: markupFor.pickModel, toChat: markupFor.toChat, dialog: markupFor.dialog }} showTab={markupNewTab?.show}
+        markups={drawerMarkups.markups?.length ? { count: drawerMarkups.markups.length, waiting: needsYouCount(drawerMarkups.markups), open: () => { closeFiles(); setMarkupsSheet("all"); } } : undefined} />
     </BackNest></div>}
+    {markupsSheet && project && <MarkupsSheet projectId={project} tabId={markupsSheet === "tab" ? tab.id : undefined} onClose={() => setMarkupsSheet(null)}
+      actions={{ onOpen: openMarkup }} />}
 
   </main>;
 }

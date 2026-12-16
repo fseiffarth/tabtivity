@@ -30,7 +30,7 @@ export { FileGlyph, asViewerFile } from "./FilesLibrary";
  * it opens on the one it was last put away on (`readFilesSide`), and its
  * root's switch moves between them.
  */
-export function ProjectFiles({ projectId, label, onClose, markup, showTab, linked, menu, browse = true, search = false, filesOff = false, here = true, host = false, hostLabel, docked = false }: {
+export function ProjectFiles({ projectId, label, onClose, markup, showTab, linked, markups, menu, browse = true, search = false, filesOff = false, here = true, host = false, hostLabel, docked = false }: {
   projectId: string;
   /** The project's name, the drawer's heading and the library root's title. */
   label: string;
@@ -43,6 +43,9 @@ export function ProjectFiles({ projectId, label, onClose, markup, showTab, linke
   showTab?: MarkupNewTab["show"];
   /** The agent tab a file's card sends its marks to (`MarkupNewTab`). */
   linked?: MarkupNewTab["linked"];
+  /** The project's open markups (`MarkupsSheet`): a row above Files, its
+   * count, how many wait on the reader, and what opens the sheet. */
+  markups?: { count: number; waiting: number; open: () => void };
   /** The project screen's own rows (＋ New tab, the agent's files, Git),
    * above the Files row; the drawer is then headed by the project's name. */
   menu?: ReactNode;
@@ -71,7 +74,7 @@ export function ProjectFiles({ projectId, label, onClose, markup, showTab, linke
     rememberFilesSide(projectId, next);
     setSide(next);
   }, [projectId]);
-  const direct = (!menu || search) && browse;
+  const direct = ((!menu && !markups) || search) && browse;
   const [library, setLibrary] = useState(direct);
   const closeLibrary = useCallback(() => setLibrary(false), []);
   const drawer = useRef<HTMLElement | null>(null);
@@ -107,6 +110,13 @@ export function ProjectFiles({ projectId, label, onClose, markup, showTab, linke
       </header>
       {menu}
       {filesOff && <p className="sheet-note">{t("mobile.project.filesOff")}{isUntested("mobile.project.filesOff") && <> <span className="untested">{t("mobile.newTab.untested")}</span></>}</p>}
+      {markups && <div className="option-list drawer-menu">
+        <button className="drawer-markups" onClick={markups.open}>
+          <span aria-hidden="true" className="project-menu-icon">✎</span>
+          <span><strong>{t("mobile.markups.drawer")}</strong>{markups.waiting > 0 && <small>{t("mobile.markups.drawerWaiting", { count: markups.waiting })}</small>}{isUntested("mobile.markup.nav") && <span className="untested">{t("mobile.newTab.untested")}</span>}</span>
+          <small className="project-menu-count">{markups.count}</small>
+        </button>
+      </div>}
       {browse && <div className="option-list drawer-menu">
         <button className="drawer-files" onClick={() => setLibrary(true)} aria-label={t("mobile.files.library.open")}>
           <span aria-hidden="true" className="project-menu-icon"><FolderIcon /></span>

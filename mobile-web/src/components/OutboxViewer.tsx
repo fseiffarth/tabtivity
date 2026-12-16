@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import type { MarkupOpen } from "../markup/openTarget";
 import { CloseIcon } from "../glyphs";
 import { useT } from "../../../src/lib/i18n";
 import { isMedia, markablePicture, openOutside, refreshProjectFile, sentName, viewLimits, viewerFileUrl, type OutboxFile, type TabRow, type ViewerScope } from "../api";
@@ -158,7 +159,7 @@ const UNSURE_PICTURES = new Set(["image/heic", "image/heif", "image/avif"]);
  * zooms the whole page and then cannot pan it. A swipe steps only while the
  * picture is at its fitted size; zoomed in, a drag moves the picture.
  */
-export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, newTab, startMarking = false, paned = false, offline }: {
+export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, newTab, startMarking = false, paned = false, offline, onSwitch }: {
   /** Where the bytes come from: the outbox, or the project's own tree (the
    * read-only file browser, `ProjectFiles`) — the same viewer for both. */
   scope: ViewerScope;
@@ -182,6 +183,9 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
    * or in the pane beside a landscape iPad's chat (`Terminal`), rather than
    * over it: not modal, and drawn in the pane's part of the screen. Marking
    * up still takes the whole screen. */
+  /** Another markup of the project in place of this file (`MarkupView`'s
+   * `onSwitch`): the host remounts the viewer on it. */
+  onSwitch?: (open: MarkupOpen) => void;
   paned?: boolean;
   /** A kept offline file (`offline/store.ts`): shown from its bytes, with
    * nothing asked of the host. Its marks are kept under the project and
@@ -437,7 +441,7 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
   } : undefined;
   if (marking && canMarkHere) {
     return <><MarkupView tabId={markup?.tabId} projectId={target} scope={marked.scope} file={marked.file} place={marked.place} folder={marked.folder}
-      offline={offlineSource} onSend={markup?.onSend ?? offlineSend} newTab={fresh} agent={markup?.agent} model={markup?.model} pickModel={markup?.pickModel} dialog={markup?.dialog} refresh={marked.refresh} legacyCopy={marked.legacyCopy} toChat={markup?.toChat} onClose={() => setMarking(false)} share={shareWhileMarking} />{sizeAsk}</>;
+      offline={offlineSource} onSend={markup?.onSend ?? offlineSend} newTab={fresh} agent={markup?.agent} model={markup?.model} pickModel={markup?.pickModel} dialog={markup?.dialog} refresh={marked.refresh} legacyCopy={marked.legacyCopy} toChat={markup?.toChat} onClose={() => setMarking(false)} share={shareWhileMarking} onSwitch={onSwitch} />{sizeAsk}</>;
   }
   /** Print: a picture, or a text once the whole of it is read in; a PDF's
    * pages are the reader's to print (`MarkupView`). */
@@ -464,7 +468,7 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
     return <><MarkupView tabId={markup?.tabId} projectId={target} place={marked.place} folder={marked.folder} onSend={markup?.onSend ?? offlineSend}
       offline={offlineSource} onBytes={keepPdf}
       newTab={fresh} agent={markup?.agent} model={markup?.model} pickModel={markup?.pickModel} dialog={markup?.dialog} toChat={markup?.toChat} refresh={marked.refresh} scope={marked.scope} file={marked.file} legacyCopy={marked.legacyCopy} onClose={onClose}
-      startMarking={startMarking} paned={paned} reader={{ actions, alert: sharing.failed === file.name ? t("mobile.outbox.shareError") : undefined }} share={shareWhileMarking} />{sizeAsk}</>;
+      startMarking={startMarking} paned={paned} reader={{ actions, alert: sharing.failed === file.name ? t("mobile.outbox.shareError") : undefined }} share={shareWhileMarking} onSwitch={onSwitch} />{sizeAsk}</>;
   }
   return <div className={`outbox-viewer${isText ? " outbox-text-sheet" : ""}${paned ? " paned" : ""}`} role="dialog" aria-modal={!paned} aria-label={sentName(file)}>
     <div className="outbox-viewer-head">

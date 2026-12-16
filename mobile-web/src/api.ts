@@ -1684,6 +1684,9 @@ export interface OutboxFile {
    * only for a file it would list: the viewer then reads and marks up that
    * file itself, so its marks are the drawer's (`OutboxViewer`). */
   file_row?: PhoneMarkupFile;
+  /** The file has an open markup object: `needs` while a question or ticked
+   * marks wait on the reader (`docs/markup_objects_plan.md` §2.5). */
+  markup?: "open" | "needs";
 }
 
 /** The name a file is shown, saved and shared as: an outbox leaf without the
@@ -1806,6 +1809,9 @@ export interface ProjectFileEntry {
   token: string; name: string; kind: string; size: number; modified: number; created?: number; ignored?: boolean
   /** A folder's item count, `MAX_ENTRIES + 1` (501) meaning "500+"; missing = unknown (not counted, or an older host) — never render it as 0. */
   items?: number
+  /** The file has an open markup object: `needs` while a question or ticked
+   * marks wait on the reader (`docs/markup_objects_plan.md` §2.5). */
+  markup?: "open" | "needs"
 }
 /** `uploads`: whether **Upload here** may add files to this folder — the
  * desktop's "Phone may add files to projects" switch is on and no folder on

@@ -463,10 +463,48 @@ marking. It opens that tab's own model list.
   stroke on its way can't approve it; a double tap approves one mark.
 - Ticks last as long as the agent's session, at most a day: when they go,
   the **✓** goes, never the mark. Undoing a round's changes clears its ticks.
-- Each device shows the **✓**s for the marks it sent itself. On the phone
-  they show in the markup view of the agent's own chat (or while the view
-  still follows the tab its send opened); a PDF opened again from the
-  file browser shows none — open it from that agent's chat.
+- The **✓**s, the rounds and the questions belong to the file's markup, so
+  they show wherever you open the file — the agent's chat, the file browser,
+  the 🖼 gallery or the **Markups** list — on the phone and on the desktop.
+
+## Markups on the phone
+
+A file's marks are its **markup**, one per file for the whole project
+(see [PDF viewer and marking up](pdf-and-markup)): the phone and the desktop
+show and change the same marks, rounds and ✓s, and a change made on one
+shows up on the other within a few seconds. Drawn while the phone has no
+link, marks stay on the phone ("Not on the desktop yet") and are sent once it
+answers. **⋯ → Finish markup…** ends it for every device after asking; when
+the last ticked marks are approved it ends by itself ("Markup finished") and
+the file stays open to read.
+
+Every open markup of a project is in one list, with several ways in:
+
+- The project screen shows up to three markups among its cards, the ones
+  that need you first, and **All markups (n)** opens the list. Each row says
+  in at most two facts what it needs ("1 question · 3 done", "Paper review
+  is working", "4 not sent"); its **⋯** has **Open**, **Go to the chat of
+  "…"** and **Finish…**. A file the phone may not open (project files
+  switched off) is dimmed: **Open it on the desktop**.
+- The list's sections: **Needs you** (a question, or marks the agent ticked),
+  **With an agent**, **Drafts** (marks not sent yet) and **Sent**.
+- The project drawer (and a tab's drawer) has a **✎ Markups** row that says
+  how many wait on you.
+- With more than one markup open, the file name at the top of Mark up is a
+  switcher (**paper.pdf ▾**): pick another to switch in place. Back still
+  returns to where you opened the first one.
+- A markup opens on the spot that needs you: the first question, then the
+  first ticked marks, then the first mark not sent, else the page you last
+  looked at. A chip over the tools walks you on: **Question 1 of 2 ›**,
+  **3 done · review ›**, then **Next: slides.pdf ›** — and **All caught up**
+  when nothing is left.
+- An agent's chat shows a bar over the composer while the tab works on a
+  markup or asks about one: **✎ paper.pdf · 2 done** opens it, **✎ 3
+  markups** shows them.
+- On Home, a project whose markups wait on you has a **✎** beside its name,
+  and **Needs you** has a **Markups** row.
+- In the files library and the 🖼 gallery a file with an open markup shows
+  **✎** (**✎!** while it waits on you).
 
 ## Project files on the phone
 

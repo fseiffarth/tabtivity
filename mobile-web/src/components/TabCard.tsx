@@ -323,40 +323,28 @@ export function tabMenuSubtitle(tab: TabRow): string | undefined {
 
 /** A phone-side file card: a PDF opened from the drawer or a file being
  * marked up. The desktop opens nothing for it, and ✕ only forgets it here. */
-export function FileTabCard({ file, swipeKey, swiped, unsent, linked, onOpen, onForget }: {
+export function FileTabCard({ file, swipeKey, swiped, onOpen, onForget }: {
   file: FileTab;
   /** The card's key, which a swipe closes it by. */
   swipeKey: string;
   /** A swipe is closing it: it slides out and collapses. */
   swiped: boolean;
-  /** Marks not yet submitted. */
-  unsent: number;
-  /** The agent tab its markup rounds went to, while it is open. */
-  linked: TabRow | undefined;
   onOpen: () => void;
   onForget: () => void;
 }) {
   const t = useT();
   const name = file.label ?? file.name;
-  const markup = file.from === "outbox" || file.tab !== undefined || unsent > 0;
   return <div className={`tab-card file-tab-card${swiped ? " swiped-out" : ""}`} data-swipe-close={swipeKey}>
     <div className="tab-card-head">
       <span className="tab-card-tile file" aria-hidden="true"><FileGlyph kind={file.kind} /></span>
       <div className="card tab-card-main">
         <span>
-          <span className="tab-card-title"><strong>{name}</strong>{(markup ? isUntested("mobile.markup.tabs") : isUntested("mobile.files.tabs")) && <span className="untested">{t("mobile.newTab.untested")}</span>}</span>
+          <span className="tab-card-title"><strong>{name}</strong>{isUntested("mobile.files.tabs") && <span className="untested">{t("mobile.newTab.untested")}</span>}</span>
           <small className="file-tab-place">{file.from === "outbox" ? t("mobile.outbox.region") : file.place || t("mobile.project.fileTab.root")}</small>
-          {(unsent > 0 || linked) && <small className="file-tab-markup">
-            {unsent > 0 && <span className="file-tab-unsent">{t(unsent === 1 ? "mobile.project.fileTab.unsentOne" : "mobile.project.fileTab.unsent", { count: unsent })}</span>}
-            {linked && <span>{t("mobile.project.fileTab.tab", { label: linked.label })}</span>}
-          </small>}
         </span>
       </div>
       <button className="tab-card-icon tab-card-close" data-steer-act="close" onClick={onForget} aria-label={t("mobile.project.fileTab.close", { name })} title={t("mobile.project.fileTab.close", { name })}><CloseIcon size="1em" /></button>
     </div>
     <button className="tab-card-open" data-steer-row={swipeKey} onClick={onOpen} aria-label={t("mobile.project.fileTab.open", { name })} />
-    {/* The linked agent's state, on the tile's corner as an agent tab's
-        card shows its own. */}
-    {linked?.agent_status && <AgentStatusMark status={linked.agent_status} />}
   </div>;
 }

@@ -88,8 +88,11 @@ export function useMarkupObjectAsks(projectId: string, markupId: string | null, 
   asks: PhoneMarkupAsk[];
   refresh: () => void;
   drop: (id: string) => void;
+  /** The asks of `markupId` were read at least once (or failed to be). */
+  read: boolean;
 } {
   const [asks, setAsks] = useState<PhoneMarkupAsk[]>([]);
+  const [readFor, setReadFor] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const on = !!projectId && !!markupId && active && !paused;
   useEffect(() => {
@@ -98,9 +101,14 @@ export function useMarkupObjectAsks(projectId: string, markupId: string | null, 
   useEffect(() => {
     if (!on || !markupId) return;
     return startVisiblePoll((signal) => readMarkupAsks(projectId, markupId, signal).then(
-      (next) => { if (!signal.aborted) setAsks((was) => (sameList(was, next) ? was : next)); },
+      (next) => {
+        if (signal.aborted) return;
+        setAsks((was) => (sameList(was, next) ? was : next));
+        setReadFor(markupId);
+      },
       (error: unknown) => {
         if (signal.aborted) return;
+        setReadFor(markupId);
         const code = error instanceof ApiError ? error.code : "";
         if (code === "offline" || code === "timeout") return;
         setAsks((was) => (was.length ? [] : was));
@@ -109,5 +117,5 @@ export function useMarkupObjectAsks(projectId: string, markupId: string | null, 
   }, [on, projectId, markupId, edge, tick]);
   const refresh = useCallback(() => setTick((was) => was + 1), []);
   const drop = useCallback((id: string) => setAsks((was) => was.filter((ask) => ask.id !== id)), []);
-  return { asks, refresh, drop };
+  return { asks, refresh, drop, read: !!markupId && readFor === markupId };
 }
