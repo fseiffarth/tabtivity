@@ -37,6 +37,17 @@ import { useSettingsStore } from "../../stores/settings";
 import { useTabsStore, type TabEntry } from "../../stores/tabs";
 import { SETTLE_MS } from "../../../mobile-web/src/markup/submitState";
 import { EMPTY_LAYER, addMark, type Mark } from "../../../mobile-web/src/markup/layer";
+import { markupsFake } from "../helpers/markupsFake";
+
+/** The `markups_*` commands (the file's markup object), bridged to the old
+ *  store's mocks: a file with no object reads `loadLayer`'s record once, and
+ *  every accepted write is heard by `saveLayer` with the whole layer. */
+const bridged = () =>
+  markupsFake({
+    legacy: (path) => mocks.loadLayer(path),
+    onSave: (path, layer) => void mocks.saveLayer(path, layer),
+  });
+let markups = bridged();
 
 const PATH = "/home/u/paper/paper.pdf";
 const SIZE: [number, number] = [595, 842];
@@ -66,11 +77,14 @@ const work = (on: boolean) => act(() => useActivityStore.setState({ busyByTab: o
 function backend(mode: "apply" | "list" = "apply") {
   const ids = [U1, U2];
   let n = 0;
-  mocks.invoke.mockImplementation(async (command: string) => {
+  mocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+    const fromMarkups = markups.handle(command, args as Record<string, unknown> | undefined);
+    if (fromMarkups) return fromMarkups;
     if (command === "file_mtime") return 1_790_000_000;
     if (command === "pdf_markup_submit") {
       const undo = ids[n++];
-      return mode === "apply" ? { prompt: "Look.", marked: null, mode, undo, noUndo: null } : { prompt: "Look.", marked: null, mode };
+      // The backend records the round on the file's markup object.
+      return markups.submitted(args, mode === "apply" ? { prompt: "Look.", marked: null, mode, undo, noUndo: null } : { prompt: "Look.", marked: null, mode });
     }
     if (command === "pdf_markup_undo_preview" || command === "pdf_markup_undo") return CHANGES;
     return null;
@@ -106,6 +120,7 @@ beforeEach(() => {
   mocks.queuePromptForTab.mockImplementation(async () => ({ pruned: 0, id: `sched-${++queued}` }));
   mocks.holdPhonePrompt.mockReset();
   mocks.loadLayer.mockReset();
+  markups = bridged();
   mocks.loadLayer.mockResolvedValue({ layer: LAYER, fingerprint: { size: 9_000, modified: 1_790_000_000 }, saved: 1 });
   mocks.saveLayer.mockClear();
   useTabsStore.setState({ tabsByScope: { p1: [{ key: "t1", label: "Claude", cmd: "claude", cwd: "/home/u/paper", kind: "agent", scheduleTargetId: "s1" } as TabEntry] } });

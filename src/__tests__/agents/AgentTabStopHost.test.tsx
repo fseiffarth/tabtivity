@@ -87,7 +87,7 @@ beforeEach(() => {
         return Promise.resolve(pinned(a.sessionId));
       case "agent_tab_transcript":
         return Promise.resolve({ available: true, runningAgents: 0, entries: [] });
-      case "markup_mcp_list":
+      case "markups_list":
         return Promise.resolve([]);
       case "machine_load_snapshot":
         return Promise.resolve({ supported: true, mem_total_bytes: 64 * GiB, mem_used_bytes: 64 * GiB - freeBytes });

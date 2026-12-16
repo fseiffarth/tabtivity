@@ -34,7 +34,7 @@ import { wakeAgentTab } from "../../stores/agents/agentTabStop";
 import { notePhoneSawTab } from "../../lib/agents/agentTabStopMarks";
 import { holdPhonePrompt } from "../../lib/agents/phoneHolds";
 import { noteInputFrom } from "../../lib/agents/inputFrom";
-import { answerMarkupQuestions, dismissMarkupQuestions, listMarkupQuestions, listMarkupTicks, MARKUP_MCP_CHANGED, reopenMarkupQuestions, type MarkupAnswer, type MarkupTick } from "../../lib/viewers/markupQuestions";
+import { answerMarkupAsk, dismissMarkupAsk, listTabMarkupAsks, listTabMarkupTicks, MARKUP_MCP_CHANGED, reopenMarkupAsk, type MarkupAnswer, type MarkupAnsweredTo, type MarkupTick } from "../../lib/viewers/markupQuestions";
 import { markupErrorCode } from "../../lib/viewers/pdfMarkup";
 import { queuePromptForTab, sendCollectedPrompt, useAgentPromptsStore, type ProjectAgentPrompt, type SentAgentPrompt } from "../../stores/agents/agentPrompts";
 import { isSessionCommand } from "../../lib/agents/prompt/chart";
@@ -2861,15 +2861,16 @@ function markupTarget(projectId: string, tmuxSession: string): { projectId: stri
  * no path, for its Focus banner. The file goes as its leaf name; for the
  * banner also as its path, which only the sidecar reads (it hands the phone a
  * sealed files row instead). Beside them the marks the agent ticked off with
- * `markup_done` for the same file — none when this backend cannot list them
- * (a window running an older build). */
+ * `markup_done` for the same file. Both are read off the project's markup
+ * objects (`docs/markup_objects_plan.md` §2.4): the asks and ticks whose tab
+ * is this one — none when this backend cannot list them. */
 async function markupQuestionsFor(projectId: string, tmuxSession: string, path: string | undefined): Promise<DesktopResponse> {
   const key = markupTarget(projectId, tmuxSession);
   if ("status" in key) return key;
   if (!mobileScope(projectId)?.project) return { status: "markup_questions", asks: [], ticks: [] };
   const [asks, ticks] = await Promise.all([
-    listMarkupQuestions(key.projectId, key.target, path),
-    listMarkupTicks(key.projectId, key.target, path).catch((): MarkupTick[] => []),
+    listTabMarkupAsks(key.projectId, key.target, path),
+    listTabMarkupTicks(key.projectId, key.target, path).catch((): MarkupTick[] => []),
   ]);
   return {
     status: "markup_questions",
@@ -2902,20 +2903,21 @@ async function answerMarkupFromPhone(projectId: string, tmuxSession: string, ask
   const shaped: MarkupAnswer[] = answers.map((answer) => (typeof answer.other === "string"
     ? { options: answer.options ?? [], other: answer.other }
     : { options: answer.options ?? [] }));
-  let taken: { prompt: string; receipt: string };
+  let taken: MarkupAnsweredTo;
   try {
-    taken = await answerMarkupQuestions(key.projectId, key.target, askId, shaped);
+    taken = await answerMarkupAsk(key.projectId, askId, shaped);
   } catch (cause) {
     const code = markupErrorCode(cause);
     if (MARKUP_ASK_CODES.has(code)) return { status: "error", code, message: "The agent's questions did not take this answer" };
     throw cause;
   }
   try {
-    const { id } = await queuePromptForTab(key.projectId, key.target, taken.prompt, { phoneDevice });
+    // The tab that asked takes the prompt (the answer names it).
+    const { id } = await queuePromptForTab(key.projectId, taken.scheduleTargetId || key.target, taken.prompt, { phoneDevice });
     holdPhonePrompt(id);
   } catch {
     try {
-      await reopenMarkupQuestions(key.projectId, key.target, askId, taken.receipt);
+      await reopenMarkupAsk(key.projectId, askId, taken.receipt);
       return { status: "error", code: "delivery_failed", message: "The answer could not be queued; the questions are open again" };
     } catch {
       return { status: "error", code: "not_delivered", message: "The answer could not be queued, and the questions have closed" };
@@ -2929,7 +2931,7 @@ async function dismissMarkupFromPhone(projectId: string, tmuxSession: string, as
   const key = markupTarget(projectId, tmuxSession);
   if ("status" in key) return key;
   try {
-    await dismissMarkupQuestions(key.projectId, key.target, askId);
+    await dismissMarkupAsk(key.projectId, askId);
   } catch (cause) {
     const code = markupErrorCode(cause);
     if (MARKUP_ASK_CODES.has(code)) return { status: "error", code, message: "The agent's questions are no longer open" };

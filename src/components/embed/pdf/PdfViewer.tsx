@@ -564,7 +564,7 @@ function PdfCanvas({
   // ── Mark up (`useMarkupHost`, `docs/done/pdf_markup_rounds_plan.md` §2.6) ────────
   // Marks drawn over the pages and sent, as a prompt with a marked copy, to an
   // agent tab of this project. Offered only where the sheets are the file's own
-  // pages (`markupGate`), one viewer per file per window. The third mode that
+  // pages (`markupGate`); two viewers of one file both write its markup. The third mode that
   // owns the plain drag, so it excludes the page rail's and the blackout tool's.
   /** The loaded file's size: the gate's 24 MB bound and the layer's fingerprint. */
   const [docBytes, setDocBytes] = useState<number | null>(null);
@@ -572,8 +572,6 @@ function PdfCanvas({
   const host = useMarkupHost({
     kind: "pdf",
     path,
-    name: basename(path),
-    tabKey,
     size: docBytes,
     pristine: doc != null && pages.length > 0 && isPristineExceptNotes(pages, doc.numPages),
     dirty,
@@ -2006,6 +2004,7 @@ function PdfCanvas({
               blocked={gate.blocked}
               disabled={!doc}
               onToggle={marking ? leaveMarkup : enterMarkup}
+              endedNote={host.endedNote}
             />
             <UntestedTag id="desktop.markup" />
           </>

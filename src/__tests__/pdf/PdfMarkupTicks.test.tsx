@@ -1,8 +1,9 @@
 /**
  * The agent's ticks on the desktop (`markup_done`,
  * `docs/done/markup_tick_approve_plan.md` §3): a Submit carries a fresh round id
- * and logs its marks; `usePdfMarkup` reads the ticks on `markup-mcp-changed`
- * and maps them onto the sent marks; each gets a ✓ (`PdfTickBadges`) whose
+ * and logs its marks; `usePdfMarkup` reads the ticks off the file's markup
+ * object (re-read on `markups-changed`, `docs/markup_objects_plan.md`) and maps
+ * them onto the sent marks; each gets a ✓ (`PdfTickBadges`) whose
  * click approves — removes — that mark, undoably; the strip says "n done ·
  * Approve all". A backend without the command shows no ticks, and an undone
  * apply round's ticks show nothing.
@@ -13,6 +14,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   listeners: new Map<string, () => void>(),
+  /** Every `markups-changed` subscriber (the view and the markups list). */
+  objectHandlers: new Set<(event: { payload: unknown }) => void>(),
   queuePromptForTab: vi.fn(),
   holdPhonePrompt: vi.fn(),
   loadLayer: vi.fn(),
@@ -20,8 +23,12 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({
-  listen: vi.fn(async (event: string, handler: () => void) => {
-    mocks.listeners.set(event, handler);
+  listen: vi.fn(async (event: string, handler: (event: { payload: unknown }) => void) => {
+    if (event === "markups-changed") {
+      mocks.objectHandlers.add(handler);
+      return () => mocks.objectHandlers.delete(handler);
+    }
+    mocks.listeners.set(event, handler as () => void);
     return () => mocks.listeners.delete(event);
   }),
 }));
@@ -51,6 +58,19 @@ import { SETTLE_MS } from "../../../mobile-web/src/markup/submitState";
 import { ARRIVAL_GUARD_MS } from "../../lib/viewers/markupQuestionPicks";
 import { EMPTY_LAYER, addMark, type Layer, type Mark } from "../../../mobile-web/src/markup/layer";
 import type { MarkupTick } from "../../lib/viewers/markupQuestions";
+import { markupsFake } from "../helpers/markupsFake";
+
+/** The `markups_*` commands (the file's markup object), bridged to the old
+ *  store's mocks: a file with no object reads `loadLayer`'s record once, and
+ *  every accepted write is heard by `saveLayer` with the whole layer. */
+const bridged = () =>
+  markupsFake({
+    legacy: (path) => mocks.loadLayer(path),
+    onSave: (path, layer) => void mocks.saveLayer(path, layer),
+    // The ticks every tab left on the object (`markup_done` writes them there).
+    ticks: () => (ticksFor ? [...ticksFor("s1"), ...ticksFor("s2")] : ticks === "missing" ? [] : ticks),
+  });
+let markups = bridged();
 
 const PATH = "/home/u/paper/paper.pdf";
 const SIZE: [number, number] = [595, 842];
@@ -99,7 +119,12 @@ let undoGate: Promise<void> | null = null;
 let ticksFor: ((target: string) => MarkupTick[]) | null = null;
 
 const calls = (command: string) => mocks.invoke.mock.calls.filter(([name]) => name === command);
-const ring = () => act(() => mocks.listeners.get("markup-mcp-changed")?.());
+/** A tick or an ask changed: the backend rings both events. */
+const ring = () =>
+  act(() => {
+    mocks.listeners.get("markup-mcp-changed")?.();
+    mocks.objectHandlers.forEach((handler) => handler({ payload: { projectId: "p1" } }));
+  });
 const submitButton = () => screen.getByRole("button", { name: "Send to agent" }) as HTMLButtonElement;
 const badges = () => within(screen.getByTestId("page-1")).queryAllByRole("button");
 const lastSaved = (): Layer | undefined => {
@@ -118,6 +143,8 @@ beforeEach(() => {
   mocks.listeners.clear();
   mocks.invoke.mockReset();
   mocks.invoke.mockImplementation(async (command: string, args: { scheduleTargetId: string }) => {
+    const fromMarkups = markups.handle(command, args as Record<string, unknown> | undefined);
+    if (fromMarkups) return fromMarkups;
     if (command === "file_mtime") return 1_790_000_000;
     if (command === "markup_mcp_list") return [];
     if (command === "markup_mcp_ticks") {
@@ -133,6 +160,7 @@ beforeEach(() => {
   mocks.queuePromptForTab.mockResolvedValue({ pruned: 0, id: "sched-1" });
   mocks.holdPhonePrompt.mockReset();
   mocks.loadLayer.mockReset();
+  markups = bridged();
   mocks.loadLayer.mockResolvedValue({ layer: LAYER, fingerprint: { size: 9_000, modified: 1_790_000_000 }, saved: 1 });
   mocks.saveLayer.mockClear();
   useTabsStore.setState({ tabsByScope: { p1: [agentTab("t1", "s1", "Claude")] } });
@@ -173,7 +201,8 @@ describe("desktop markup ticks", () => {
     // Just outside the box's top-right corner, clear of the words under it.
     expect(badges()[0].style.left).toBe(`${150 + 2}px`);
     expect(badges()[0].style.top).toBe(`${200 - 2 - 22}px`);
-    expect(calls("markup_mcp_ticks")[calls("markup_mcp_ticks").length - 1]?.[1]).toEqual({ projectId: "p1", scheduleTargetId: "s1", path: PATH });
+    // Read off the file's markup object, not per tab.
+    expect(calls("markup_mcp_ticks")).toHaveLength(0);
     settle();
     fireEvent.click(badges()[0]);
     await waitFor(() => expect(lastSaved()?.sent?.pages[1].marks).toEqual([STROKE]));
@@ -229,8 +258,6 @@ describe("desktop markup ticks", () => {
     ticksFor = (target) => (target === "s2" ? [{ round, page: 1, mark: 1 }] : []);
     ring();
     await waitFor(() => expect(badges()).toHaveLength(1));
-    const asked = new Set(calls("markup_mcp_ticks").map(([, args]) => (args as { scheduleTargetId: string }).scheduleTargetId));
-    expect(asked).toEqual(new Set(["s1", "s2"]));
   });
 
   it("Approve all removes every ticked mark and nothing else", async () => {
@@ -300,12 +327,13 @@ describe("desktop markup ticks", () => {
     expect(screen.queryByText("1 done")).toBeNull();
   });
 
-  it("tolerates a backend without the ticks command", async () => {
+  it("shows no ticks while the object holds none", async () => {
     ticks = "missing";
     render(<Harness />);
     await submitted();
+    const reads = calls("markups_read").length;
     ring();
-    await waitFor(() => expect(calls("markup_mcp_ticks").length).toBeGreaterThan(1));
+    await waitFor(() => expect(calls("markups_read").length).toBeGreaterThan(reads));
     expect(badges()).toHaveLength(0);
     expect(screen.getByText("Sent — waiting for the agent")).toBeTruthy();
   });

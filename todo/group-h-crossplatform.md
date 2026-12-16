@@ -5170,6 +5170,24 @@ Open gaps that are *not* decided: item 2442 (audit of 2026-11-12).
     - [ ] ❌ Doesn't work on Windows
     - [ ] ✅ Works on macOS
     - [ ] ❌ Doesn't work on macOS
+  - [ ] 🖐️ Manual QA, desktop — project-wide markup objects (2026-12-16; plan `docs/markup_objects_plan.md` §4, handoff `docs/markup_objects_handoff.md` D1; untested id `desktop.markup.objects`; ✅ automated: `MarkupObjectCore.test.ts`; ⚠️ needs the R1 backend in the running window — `npm run backend:stale` first): open a PDF of a local project in two panes side by side → Mark up in both (no "held in another pane" any more) → a stroke in the left pane appears in the right one after a moment, and the right pane's strip says its undo starts over. Close and reopen the PDF tab → the marks, the message, the pill of the last round and its Undo are still there. Submit from one pane → the agent asks with `markup_ask` → the card names the asking tab; answer → the prompt lands in that tab even if another tab is picked in **Send to**. **Finish** with marks left asks first naming the count, then both panes leave Mark up. Approve the agent's last ✓ group → the markup ends and Mark up closes with "Markup finished" beside the button. A file with an open markup shows a pen in the Files tree (accent while a question or ✓ waits); the Mark up button carries a dot then. An agent tab working on a markup shows **↩ <file>** above its prompt; click → the file opens straight into Mark up. Marks drawn by an older build (IndexedDB) appear once and are then kept by the markup.
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
+  - [ ] 🖐️ Manual QA, desktop — the cockpit's Markups group (2026-12-16; plan `docs/markup_objects_plan.md` §4; untested id `desktop.markup.markups`): with two open markups, one with an agent question, the root console's Needs-you rail shows **Markups** with count 1, the asked one on top and the other folded under "1 more open"; a row opens its file in Mark up; **Go to tab** brings up the tab of its last round; **Finish** asks first and the row goes.
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
 
 - [~] **31bu — A plain `opencode` tab's chat fills its facts and shows it working** (2026-10-01;
   ✅ code-complete, automated tests passing — `MobileOpenCodeMini.test.ts`

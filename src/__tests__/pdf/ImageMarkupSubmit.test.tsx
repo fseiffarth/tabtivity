@@ -39,6 +39,17 @@ import { useActivityStore } from "../../stores/activity";
 import { useSettingsStore } from "../../stores/settings";
 import { useTabsStore, type TabEntry } from "../../stores/tabs";
 import { EMPTY_LAYER, addMark } from "../../../mobile-web/src/markup/layer";
+import { markupsFake } from "../helpers/markupsFake";
+
+/** The `markups_*` commands (the file's markup object), bridged to the old
+ *  store's mocks: a file with no object reads `loadLayer`'s record once, and
+ *  every accepted write is heard by `saveLayer` with the whole layer. */
+const bridged = () =>
+  markupsFake({
+    legacy: (path) => mocks.loadLayer(path),
+    onSave: (path, layer) => void mocks.saveLayer(path, layer),
+  });
+let markups = bridged();
 
 const PATH = "/home/u/paper/figure.png";
 const SIZE: [number, number] = [1600, 900];
@@ -66,7 +77,9 @@ const submitButton = () => screen.getByRole("button", { name: "Send to agent" })
 
 beforeEach(() => {
   mocks.invoke.mockReset();
-  mocks.invoke.mockImplementation(async (command: string) => {
+  mocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+    const fromMarkups = markups.handle(command, args as Record<string, unknown> | undefined);
+    if (fromMarkups) return fromMarkups;
     if (command === "file_mtime") return 1_790_000_000;
     if (command === "pdf_markup_submit") return { prompt: "Look at the marked picture.", marked: null, mode: "list", noUndo: "not_pdf" };
     return null;
@@ -76,6 +89,7 @@ beforeEach(() => {
   mocks.holdPhonePrompt.mockReset();
   mocks.composedPng.mockClear();
   mocks.loadLayer.mockReset();
+  markups = bridged();
   mocks.loadLayer.mockResolvedValue({ layer: LAYER, fingerprint: { size: 9_000, modified: 1_790_000_000 }, saved: 1 });
   mocks.saveLayer.mockClear();
   useTabsStore.setState({ tabsByScope: { p1: [{ key: "t1", label: "Claude", cmd: "claude", cwd: "/home/u/paper", kind: "agent", scheduleTargetId: "s1" } as TabEntry] } });

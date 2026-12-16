@@ -65,7 +65,8 @@ import { RenameDialog, containingFolderLabel } from "./RenameDialog";
 import { useDialogs } from "../common/PromptDialogs";
 import { Dropdown } from "../common/Dropdown";
 import { FileIcon } from "../common/icons/FileIcon";
-import { ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, DiffIcon, HomeIcon, PlayIcon, PlusIcon, RefreshIcon, SearchIcon } from "../common/icons/Icon";
+import { ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, DiffIcon, HomeIcon, PencilIcon, PlayIcon, PlusIcon, RefreshIcon, SearchIcon } from "../common/icons/Icon";
+import { markupMarks, useProjectMarkups } from "../../stores/viewers/markups";
 import { useT, type TranslationKey } from "../../lib/i18n";
 import { ErrorNote } from "../common/ErrorNote";
 import { useProjectsStore } from "../../stores/projects";
@@ -409,6 +410,9 @@ export interface FileRowProps {
   remoteListing: boolean;
   /** Remark count for the action slot (0: none to show). */
   remarkCount: number;
+  /** The file has an open markup (`docs/markup_objects_plan.md` §4); `needs`:
+   *  it waits on the reader. */
+  markup?: "open" | "needs" | null;
   ctrlHeld: boolean;
   moveTargetAttrs: MoveTargetAttrs;
   rows: RowActions;
@@ -449,6 +453,7 @@ export const FileRow = React.memo(function FileRow({
   syncThisBusy,
   remoteListing,
   remarkCount,
+  markup,
   ctrlHeld,
   moveTargetAttrs,
   rows,
@@ -650,6 +655,16 @@ export const FileRow = React.memo(function FileRow({
       <span className="sp-row-main file-main">
         <span className="file-icon"><FileIcon ext={e.extension} isDir={e.is_dir} /></span>
         <span className="file-name">{e.name}</span>
+        {markup && (
+          <span
+            className={`file-markup-marker${markup === "needs" ? " needs" : ""}`}
+            title={t(markup === "needs" ? "markupObjects.markerNeeds" : "markupObjects.marker")}
+            aria-label={t(markup === "needs" ? "markupObjects.markerNeeds" : "markupObjects.marker")}
+            role="img"
+          >
+            <PencilIcon />
+          </span>
+        )}
         {(doc?.state === "template" || doc?.state === "pointer") && (
           <span
             className={`file-doc-badge file-doc-badge--${doc.state}`}
@@ -953,6 +968,10 @@ export function FileTree({
   // while this tree is on screen, lists that root, and is not the host's (a
   // remote listing needs no status, and a hidden pane must not probe).
   const paneVisible = usePaneVisible();
+  // The pen marker of each file with an open markup, kept current while the
+  // tree is on screen.
+  const markupRows = useProjectMarkups(projectId ?? null, paneVisible);
+  const markupByFile = useMemo(() => markupMarks(markupRows), [markupRows]);
   const { status: docsStatus, refresh: refreshDocsStatus } = useProjectDocsStatus({
     projectId,
     enabled: !!projectId && separateScaffold && !relPath && !remoteListing && active && paneVisible,
@@ -3383,6 +3402,7 @@ export function FileTree({
               syncThisBusy={syncProgress?.rel === rel}
               remoteListing={remoteListing}
               remarkCount={remarksEnabled && projectId && !e.is_dir ? (remarkCounts?.[rel] ?? 0) : 0}
+              markup={e.is_dir ? null : (markupByFile[rel] ?? null)}
               ctrlHeld={ctrlHeld}
               moveTargetAttrs={moveTargetAttrs}
               rows={rowActions}

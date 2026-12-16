@@ -56,6 +56,17 @@ import { MARKUP_SUBAGENT_LINE } from "../../../mobile-web/src/markupInstruction"
 import { useTabsStore, type TabEntry } from "../../stores/tabs";
 import { EMPTY_LAYER, addMark, type Layer } from "../../../mobile-web/src/markup/layer";
 import { BRAND, NAMES } from "../../lib/brand";
+import { markupsFake } from "../helpers/markupsFake";
+
+/** The `markups_*` commands (the file's markup object), bridged to the old
+ *  store's mocks: a file with no object reads `loadLayer`'s record once, and
+ *  every accepted write is heard by `saveLayer` with the whole layer. */
+const bridged = () =>
+  markupsFake({
+    legacy: (path) => mocks.loadLayer(path),
+    onSave: (path, layer) => void mocks.saveLayer(path, layer),
+  });
+let markups = bridged();
 
 const PATH = "/home/u/paper/paper.pdf";
 const SIZE: [number, number] = [595, 842];
@@ -91,7 +102,9 @@ beforeEach(() => {
   // Back to the real picture routine after a test that stood one in.
   vi.mocked(markupPagePicture).mockReset();
   mocks.invoke.mockReset();
-  mocks.invoke.mockImplementation(async (command: string) => {
+  mocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+    const fromMarkups = markups.handle(command, args as Record<string, unknown> | undefined);
+    if (fromMarkups) return fromMarkups;
     if (command === "file_mtime") return 1_790_000_000;
     if (command === "pdf_markup_submit") return { prompt: "Look at the marked copy.", marked: `${NAMES.inboxDir}/x-paper-marked.pdf` };
     return null;
@@ -100,6 +113,7 @@ beforeEach(() => {
   mocks.queuePromptForTab.mockResolvedValue({ pruned: 0, id: "sched-1" });
   mocks.holdPhonePrompt.mockReset();
   mocks.loadLayer.mockReset();
+  markups = bridged();
   mocks.loadLayer.mockResolvedValue({ layer: LAYER, fingerprint: { size: 9_000, modified: 1_790_000_000 }, saved: 1 });
   mocks.saveLayer.mockClear();
   mocks.rebuildTexSource.mockClear();
@@ -180,6 +194,10 @@ describe("desktop markup Submit", () => {
       round: expect.stringMatching(/^[a-z0-9]{8}$/),
       // Apply marks directly is on unset.
       mode: "apply",
+      // The round's tab, and the layer after the Submit as a write on the
+      // file's markup object (`docs/markup_objects_plan.md` §2.3).
+      target: "s1",
+      markup: { base: 1, change: expect.objectContaining({ pages: { 1: null }, sentPages: { 1: expect.anything() } }) },
     });
     expect(mocks.queuePromptForTab).toHaveBeenCalledWith("p1", "s1", "Look at the marked copy.");
     // Queued first, held second — the hold names the schedule just made.
@@ -222,7 +240,7 @@ describe("desktop markup Submit", () => {
     await waitFor(() => expect(mocks.holdPhonePrompt).toHaveBeenCalled());
     expect(mocks.queuePromptForTab).toHaveBeenCalledWith("p1", "s1", `${MARKUP_SUBAGENT_LINE}\n\nLook at the marked copy.`);
     const call = mocks.invoke.mock.calls.find(([command]) => command === "pdf_markup_submit")!;
-    expect(Object.keys(call[1]).sort()).toEqual(["mode", "pages", "path", "projectId", "round"]);
+    expect(Object.keys(call[1]).sort()).toEqual(["markup", "mode", "pages", "path", "projectId", "round", "target"]);
   });
 
   it("offers Make these changes once the agent is done, queues the follow-up and offers it once", async () => {
@@ -320,7 +338,9 @@ describe("desktop markup Submit", () => {
 
   it("rebuilds a PDF older than its .tex sources and keeps Submit off until the new pages are read", async () => {
     let status = { has_map: true, pdf_newer_than_map: false, newer_sources: ["/home/u/paper/main.tex"] };
-    mocks.invoke.mockImplementation(async (command: string) => {
+    mocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      const fromMarkups = markups.handle(command, args as Record<string, unknown> | undefined);
+      if (fromMarkups) return fromMarkups;
       if (command === "file_mtime") return 1_790_000_000;
       if (command === "synctex_status") return status;
       return null;
@@ -338,7 +358,9 @@ describe("desktop markup Submit", () => {
   });
 
   it("asks for Rebuild where an automatic build has no fence, and only the button builds outside it", async () => {
-    mocks.invoke.mockImplementation(async (command: string) => {
+    mocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      const fromMarkups = markups.handle(command, args as Record<string, unknown> | undefined);
+      if (fromMarkups) return fromMarkups;
       if (command === "file_mtime") return 1_790_000_000;
       if (command === "synctex_status") return { has_map: true, pdf_newer_than_map: false, newer_sources: ["/home/u/paper/main.tex"] };
       return null;
@@ -355,7 +377,9 @@ describe("desktop markup Submit", () => {
 
   it("checks again on Submit: a source saved since rebuilds first and sends nothing", async () => {
     let newer: string[] = [];
-    mocks.invoke.mockImplementation(async (command: string) => {
+    mocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      const fromMarkups = markups.handle(command, args as Record<string, unknown> | undefined);
+      if (fromMarkups) return fromMarkups;
       if (command === "file_mtime") return 1_790_000_000;
       if (command === "synctex_status") return { has_map: true, pdf_newer_than_map: false, newer_sources: newer };
       return null;
@@ -370,7 +394,9 @@ describe("desktop markup Submit", () => {
   });
 
   it("trusts no map the PDF outgrew: Submit goes on", async () => {
-    mocks.invoke.mockImplementation(async (command: string) => {
+    mocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      const fromMarkups = markups.handle(command, args as Record<string, unknown> | undefined);
+      if (fromMarkups) return fromMarkups;
       if (command === "file_mtime") return 1_790_000_000;
       if (command === "synctex_status") return { has_map: true, pdf_newer_than_map: true, newer_sources: ["/home/u/paper/main.tex"] };
       if (command === "pdf_markup_submit") return { prompt: "Look at the marked copy.", marked: null };
@@ -396,7 +422,9 @@ describe("desktop markup Submit", () => {
   });
 
   it("says why the backend refused, and sends nothing on", async () => {
-    mocks.invoke.mockImplementation(async (command: string) => {
+    mocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      const fromMarkups = markups.handle(command, args as Record<string, unknown> | undefined);
+      if (fromMarkups) return fromMarkups;
       if (command === "file_mtime") return 1_790_000_000;
       if (command === "pdf_markup_submit") throw "hidden_path";
       return null;
@@ -451,7 +479,9 @@ describe("desktop markup Undo (apply rounds)", () => {
   const undoButton = () => screen.queryByRole("button", { name: "Undo the agent's changes from this round" });
 
   function backend(overrides: Record<string, () => unknown> = {}) {
-    mocks.invoke.mockImplementation(async (command: string) => {
+    mocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      const fromMarkups = markups.handle(command, args as Record<string, unknown> | undefined);
+      if (fromMarkups) return fromMarkups;
       if (overrides[command]) return overrides[command]();
       if (command === "file_mtime") return 1_790_000_000;
       if (command === "pdf_markup_submit") return { prompt: "Look at the marked copy.", marked: null, mode: "apply", undo: UNDO_ID, noUndo: null };
