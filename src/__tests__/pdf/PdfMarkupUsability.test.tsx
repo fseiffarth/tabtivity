@@ -34,7 +34,7 @@ import { PdfMarkupBar, markupStripChord, markupStripKey, markupStripKeyUp } from
 import { PdfMarkupDock } from "../../components/embed/pdf/PdfMarkupDock";
 import { PdfMarkupList } from "../../components/embed/pdf/PdfMarkupList";
 import { PdfMarkupLayer } from "../../components/embed/pdf/PdfMarkupLayer";
-import { noteWidth, outlineBox, stepNoteSize } from "../../components/embed/pdf/markupEdit";
+import { markOutline, noteWidth, outlineBox, stepNoteSize } from "../../components/embed/pdf/markupEdit";
 import { PDF_MAX_CANVAS_PIXELS } from "../../components/embed/pdf/raster";
 import { usePdfMarkup, type MarkupEdit, type NoteDraft } from "../../components/embed/pdf/usePdfMarkup";
 import { useActivityStore } from "../../stores/activity";
@@ -430,6 +430,18 @@ describe("notes as objects", () => {
     expect(drawn[3]).toBe(estimate[3]);
     expect(drawn[2] - drawn[0]).toBeCloseTo(noteWidth(NOTE));
     expect(drawn[2]).not.toBe(estimate[2]);
+  });
+
+  it("gives one mark's corners, not markBox's width and height — the sent mark's highlight", () => {
+    // A mark far from the origin: read as [x, y, w, h] the highlight ran up
+    // and left of it, ending at its top-left corner.
+    expect(markOutline(BOX)).toEqual([100, 200, 150, 210]);
+    const [x0, y0, x1, y1] = markOutline(STROKE);
+    expect(x0).toBeLessThan(10);
+    expect(y0).toBeLessThan(10);
+    expect(x1).toBeGreaterThan(40);
+    expect(y1).toBeGreaterThan(30);
+    expect(markOutline(NOTE)).toEqual(outlineBox(noted.pages[1], [0]));
   });
 
   it("steps a note's text size by at least a half unit inside its bounds", () => {

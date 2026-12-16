@@ -61,7 +61,7 @@ import {
 } from "../../../../mobile-web/src/markup/layer";
 import { CommittedMarks, drawMark, INK, paintAppended, paintLayer } from "../../../../mobile-web/src/markup/rasterize";
 import { pdfRasterRatio } from "./raster";
-import { noteIndexAt, noteWidth, NOTE_LEADING, outlineBox } from "./markupEdit";
+import { markOutline, noteIndexAt, noteWidth, NOTE_LEADING, outlineBox } from "./markupEdit";
 import { UntestedTag } from "../../common/UntestedTag";
 import { colorsFor, eraserPx, inkStyle, penCursor, SNAP_HOLD_MS, SNAP_SLOP_PX, strokeWidth } from "../../../../mobile-web/src/markup/pen";
 import { StrokeBuilder, type InkSample } from "../../../../mobile-web/src/markup/stroke";
@@ -199,7 +199,7 @@ function dashedLoop(ctx: CanvasRenderingContext2D, loop: readonly [number, numbe
 
 /** The mark picked in the marks list: a soft wash of the accent under a
  *  solid accent line (white under it), a little off the mark — plain to
- *  see on any page. */
+ *  see on any page. `rect` is corners, `[x0, y0, x1, y1]` (`markOutline`). */
 function spotRect(ctx: CanvasRenderingContext2D, rect: readonly number[], k: number, dpr: number, accent: string) {
   const pad = 5 * dpr;
   const [x0, y0, x1, y1] = rect.map((v) => v * k);
@@ -293,7 +293,7 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
    *  the selection outlines it, a sent one by its own box. */
   const spot = edit.spot?.page === n ? edit.spot : null;
   const spotIndex = spot && !spot.sent ? page?.marks.indexOf(spot.mark) ?? -1 : -1;
-  const spotBox = !spot || noting ? null : spot.sent ? markBox(spot.mark) : spotIndex >= 0 ? outlineBox(page, [spotIndex]) : null;
+  const spotBox = !spot || noting ? null : spot.sent ? markOutline(spot.mark) : spotIndex >= 0 ? outlineBox(page, [spotIndex]) : null;
   const spotKey = spotBox?.join(",") ?? "";
   /** The selection's outline as drawn, padded a little off the marks. */
   const selPad = 3 / scale;
