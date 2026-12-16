@@ -489,6 +489,9 @@ export function TexView({
     return () => { cancelled = true; };
   }, [path, scope, pdfVersion, ownWalk]);
   const gathered = shared ?? ownGathered;
+  // The editor's view of it names this pane's file, so the usage ranking counts
+  // the live draft in place of the walked copy (`texDocumentUses`).
+  const editorCompletions = useMemo(() => ({ ...gathered, ownFile: path }), [gathered, path]);
 
   // #54 compiler options: an optional output folder (relative to the source or
   // absolute) and extra engine flags (space-separated), both above with the
@@ -1021,7 +1024,7 @@ export function TexView({
               redo={redo}
               autocomplete={ac}
               spellCheck={sc}
-              texCompletions={gathered}
+              texCompletions={editorCompletions}
               fontSize={font.fontSize}
               lineHeight={font.lineHeight}
               incFont={font.inc}
@@ -1332,7 +1335,7 @@ export function TexView({
             redo={redo}
             autocomplete={ac}
             spellCheck={sc}
-            texCompletions={gathered}
+            texCompletions={editorCompletions}
             hoverPreview={hoverPreview}
             fontSize={font.fontSize}
             lineHeight={font.lineHeight}

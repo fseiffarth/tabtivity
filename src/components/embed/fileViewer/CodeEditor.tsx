@@ -22,12 +22,16 @@ import { highlight, languageForPath, lineCommentMarker } from "../../../lib/view
 import { basename, isPathWithin, relativePathWithin } from "../../../lib/paths";
 import { resolveProjectDirectory, type AutocompleteMode, type AutocompleteTrigger, type GrammarIssue } from "../../../types";
 import { ContextFilePicker } from "../ContextFilePicker";
+import type { TexUseCounts } from "../../../lib/viewers/tex/texUsage";
 import { useFileScope, usePaneVisible, readFileText } from "../../../lib/files/fileAccess";
 import {
   type TexCompletions,
   type TexComplContext,
   findTexComplAt,
   texCompletionsFor,
+  texDocumentUses,
+  texContextAt,
+  rankTexCompletions,
   insertTexCommand,
   insertTexEnvironment,
   type TexCommandEntry,
@@ -568,6 +572,11 @@ export function CodeEditor({
     prefix: string;
     suffix: string;
     candidates: TexLabelEntry[] | BibEntry[] | TexCommandEntry[] | TexEnvEntry[];
+    /** The document's command/environment counts (commands and environments
+     *  only), for the usage ranking. */
+    uses: TexUseCounts | null;
+    /** Where the token is: its innermost environment and math or text. */
+    context: string[];
     mirror: CaretMirrorOffsets;
   } | null>(null);
   const complListRef = useRef<HTMLUListElement>(null);
@@ -2143,7 +2152,8 @@ export function CodeEditor({
 
   // Recompute the completion dropdown for the current caret. No-ops (closes the
   // dropdown) unless `texCompletions` is wired and the collapsed caret sits in a
-  // recognised \ref/\cite argument. Items are prefix-then-substring ranked; the
+  // recognised \ref/\cite argument. Keys are prefix-then-substring ranked,
+  // commands and environments by use (`rankTexCompletions`); the
   // highlighted index is preserved while the same token is being extended.
   const refreshCompl = useCallback(() => {
     const el = textareaRef.current;
@@ -2177,6 +2187,13 @@ export function CodeEditor({
             prefix: draft.slice(0, ctx.start),
             suffix: draft.slice(ctx.end),
             candidates: texCompletionsFor(texCompletions, draft, ctx.kind),
+            // Counted without the token being typed: `\sec` half-written is
+            // not a use of anything.
+            uses:
+              ctx.kind === "cmd" || ctx.kind === "env"
+                ? texDocumentUses(texCompletions, draft.slice(0, ctx.start) + draft.slice(ctx.end))
+                : null,
+            context: ctx.kind === "cmd" || ctx.kind === "env" ? texContextAt(draft, ctx.start) : [],
             mirror: textareaCaretMirrorOffsets(el, ctx.start),
           };
     complSession.current = session;
@@ -2196,9 +2213,17 @@ export function CodeEditor({
       // #245: a command is matched by PREFIX only. A substring match over a table
       // of two hundred names offers `\varepsilon` for `\ps`, which is noise on
       // every keystroke — a key list is browsed, a command name is typed.
-      items = (session.candidates as TexCommandEntry[])
-        .filter((c) => !q || c.name.toLowerCase().startsWith(q))
-        .map((c) => ({
+      // Ranked by use — where the caret is and overall, in this document and
+      // in the writer's others.
+      items = rankTexCompletions(
+        session.candidates as TexCommandEntry[],
+        ctx.query,
+        "cmd",
+        "prefix",
+        session.uses,
+        texCompletions.generalUses,
+        session.context,
+      ).map((c) => ({
           value: c.name,
           // The signature, not a description: it is the one thing about a command
           // that is not in its name, and it needs no translation.
@@ -2207,9 +2232,15 @@ export function CodeEditor({
           entry: c,
         }));
     } else if (ctx.kind === "env") {
-      items = (session.candidates as TexEnvEntry[])
-        .filter((e) => !q || e.name.toLowerCase().includes(q))
-        .map((e) => ({ value: e.name, detail: e.seed, local: e.local, entry: e }));
+      items = rankTexCompletions(
+        session.candidates as TexEnvEntry[],
+        ctx.query,
+        "env",
+        "substring",
+        session.uses,
+        texCompletions.generalUses,
+        session.context,
+      ).map((e) => ({ value: e.name, detail: e.seed, local: e.local, entry: e }));
     } else {
       items = (session.candidates as TexLabelEntry[])
         .filter(
@@ -2217,7 +2248,7 @@ export function CodeEditor({
         )
         .map((l) => ({ value: l.key, detail: l.section }));
     }
-    if (q) {
+    if (q && (ctx.kind === "ref" || ctx.kind === "cite")) {
       items.sort(
         (a, b) =>
           (a.value.toLowerCase().startsWith(q) ? 0 : 1) -

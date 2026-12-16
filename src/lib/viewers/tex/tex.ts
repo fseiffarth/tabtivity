@@ -2,6 +2,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { internalViewerFor, type FileEntry, type InternalViewer } from "../fileUtils";
 import { bibPlainValue, parseBib } from "./bib";
 import { isBeamerDocument } from "./beamer";
+import {
+  recordTexDocumentUsage,
+  texGeneralUsage,
+  texUsageDocKey,
+  texUseCountsEmpty,
+  type TexNameCounts,
+  type TexUseCounts,
+} from "./texUsage";
 import { basename, dirname, isAbsolute, normalizePath, resolvePath } from "../../paths";
 import { fileMtime, writeFileBytes, writeFileText } from "../../files/fileAccess";
 
@@ -2833,6 +2841,8 @@ export interface TexCommandEntry {
   name: string;
   /** Mandatory brace arguments seeded on accept. */
   args: number;
+  /** A math-mode command (the table's second half): ranked up inside math. */
+  math?: boolean;
   /** True when it came from the document's own definitions rather than the
    *  standard table — the dropdown says so, since a local macro is the one
    *  candidate whose meaning is not general knowledge. */
@@ -2888,6 +2898,7 @@ export const TEX_STANDARD_COMMANDS: TexCommandEntry[] = texCmdTable(`
   noindent indent linebreak newline pagebreak smallskip medskip bigskip
   hspace:1 vspace:1 hfill vfill rule:2
   tiny scriptsize footnotesize small normalsize large Large LARGE huge Huge
+`).concat(texCmdTable(`
   frac:2 dfrac:2 tfrac:2 binom:2 sqrt:1 sum prod int iint oint lim
   log ln exp sin cos tan arcsin arccos arctan sinh cosh tanh
   min max inf sup det dim ker deg gcd arg bmod pmod:1
@@ -2903,7 +2914,7 @@ export const TEX_STANDARD_COMMANDS: TexCommandEntry[] = texCmdTable(`
   alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa
   lambda mu nu xi pi rho sigma tau upsilon phi varphi chi psi omega
   Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega
-`);
+`).map((c) => ({ ...c, math: true })));
 
 /**
  * The beamer commands, offered ONLY in a document that is a deck. They are a
@@ -3038,6 +3049,227 @@ export function parseTexDocumentEnvironments(source: string): TexEnvEntry[] {
   return out;
 }
 
+// --- Usage-ranked command/environment completion ---------------------------
+//
+// The tables above are in reading order (structure, text, math…), which says
+// nothing about what THIS writer types next. The dropdown ranks by evidence
+// instead, all of it counted: how often a name is used where the caret is (the
+// innermost environment, and math or text) and overall, in this document and in
+// the writer's other documents (`texUsage.ts`). Nothing is known about any
+// particular environment: `\item` rises inside `itemize` because that is where
+// the writer's `\item`s are, and `\caption` inside `figure` for the same reason.
+// The only priors are general ones: names nearly every document uses, and the
+// math half of the table inside math. A fresh file still opens on `\section`
+// rather than `\scriptsize`.
+
+/** Environments whose body is math mode, by starless name. */
+const TEX_MATH_ENVS = new Set([
+  "equation", "align", "alignat", "flalign", "gather", "multline", "eqnarray",
+  "displaymath", "math", "split", "cases", "array", "matrix", "pmatrix", "bmatrix",
+  "Bmatrix", "vmatrix", "Vmatrix", "smallmatrix", "aligned", "gathered", "subequations",
+]);
+
+/** One lexical step of the use scan: `\begin{x}`, `\end{x}`, a control word, any
+ *  other escape (`\\`, `\(`, `\[`, `\$`…), `$$` or `$`. */
+const TEX_USE_RE = /\\begin\s*\{([^{}]+)\}|\\end\s*\{([^{}]+)\}|\\([a-zA-Z@]+)|\\[\s\S]|\$\$|\$/g;
+
+/** The context key of an environment name: starless, so `figure*` is `figure`. */
+function texCtxName(env: string): string {
+  return env.trim().replace(/\*$/, "");
+}
+
+/**
+ * Walk `scan` (comments already blanked) up to `end`, telling `visit` each
+ * command and opened environment with the context keys it sits in, and return
+ * the context keys at `end`. The keys are the innermost environment (starless)
+ * and `$math` or `$text`. Math is a `$…$`, `$$…$$`, `\(…\)`, `\[…\]` or a math
+ * environment; an unclosed one counts as open, so a formula being typed is math.
+ * The same "plain scan" depth as the rest of this module: `\text{}` inside math
+ * is still math.
+ */
+function walkTexUses(
+  scan: string,
+  end: number,
+  visit?: (family: "cmd" | "env", name: string, ctx: readonly string[]) => void,
+): string[] {
+  const envs: string[] = [];
+  let dollar = false;
+  let ddollar = false;
+  let delims = 0; // open \( and \[
+  let mathEnvs = 0;
+  const ctx = (): string[] => {
+    const inner = envs.length ? texCtxName(envs[envs.length - 1]) : null;
+    const mode = dollar || ddollar || delims > 0 || mathEnvs > 0 ? "$math" : "$text";
+    return inner ? [inner, mode] : [mode];
+  };
+  TEX_USE_RE.lastIndex = 0;
+  for (let m = TEX_USE_RE.exec(scan); m; m = TEX_USE_RE.exec(scan)) {
+    if (m.index + m[0].length > end) break;
+    const tok = m[0];
+    if (m[1] != null) {
+      const name = m[1].trim();
+      if (!name) continue;
+      visit?.("cmd", "begin", ctx());
+      visit?.("env", name, ctx());
+      envs.push(name);
+      if (TEX_MATH_ENVS.has(texCtxName(name))) mathEnvs++;
+    } else if (m[2] != null) {
+      const name = m[2].trim();
+      visit?.("cmd", "end", ctx());
+      const at = envs.lastIndexOf(name);
+      if (at < 0) continue; // an \end with no \begin: leave the stack alone
+      for (const closed of envs.splice(at)) if (TEX_MATH_ENVS.has(texCtxName(closed))) mathEnvs--;
+    } else if (m[3] != null) {
+      visit?.("cmd", m[3], ctx());
+    } else if (tok === "$$") {
+      ddollar = !ddollar;
+    } else if (tok === "$") {
+      dollar = !dollar;
+    } else if (tok === "\\(" || tok === "\\[") {
+      delims++;
+    } else if (tok === "\\)" || tok === "\\]") {
+      if (delims > 0) delims--;
+    }
+  }
+  return ctx();
+}
+
+function bump(m: Map<string, number>, k: string): void {
+  m.set(k, (m.get(k) ?? 0) + 1);
+}
+
+/**
+ * Count every command and environment `source` uses, overall and per context
+ * (see {@link walkTexUses}), comments blanked. `\\` is a line break, never the
+ * start of a command. Adds to `into` when given. Pure apart from `into`.
+ */
+export function texUseCounts(source: string, into: TexUseCounts = texUseCountsEmpty()): TexUseCounts {
+  const ctxMap = (into.ctx ??= new Map());
+  walkTexUses(blankTexComments(source), source.length, (family, name, ctx) => {
+    bump(into[family], name);
+    for (const c of ctx) {
+      let part = ctxMap.get(c);
+      if (!part) ctxMap.set(c, (part = { cmd: new Map(), env: new Map() }));
+      bump(part[family], name);
+    }
+  });
+  return into;
+}
+
+/** The context keys at `pos` in `source`: the innermost environment (starless)
+ *  and `$math` or `$text`. Pure. */
+export function texContextAt(source: string, pos: number): string[] {
+  return walkTexUses(blankTexComments(source), pos);
+}
+
+/** Add up several counts into a fresh one. */
+export function sumTexUseCounts(parts: Iterable<TexUseCounts>): TexUseCounts {
+  const out = texUseCountsEmpty();
+  const add = (into: TexNameCounts, from: TexNameCounts) => {
+    for (const [k, v] of from.cmd) into.cmd.set(k, (into.cmd.get(k) ?? 0) + v);
+    for (const [k, v] of from.env) into.env.set(k, (into.env.get(k) ?? 0) + v);
+  };
+  for (const p of parts) {
+    add(out, p);
+    for (const [c, part] of p.ctx ?? []) {
+      let into = out.ctx!.get(c);
+      if (!into) out.ctx!.set(c, (into = { cmd: new Map(), env: new Map() }));
+      add(into, part);
+    }
+  }
+  return out;
+}
+
+/**
+ * The document's counts as they are in the editor: every walked file's except
+ * the one on screen (`gathered.ownFile`), plus `draft`'s — the live text of
+ * that file, which the caller passes without the token being typed so a
+ * half-written `\sec` does not count. Pure.
+ */
+export function texDocumentUses(gathered: TexCompletions, draft: string): TexUseCounts {
+  const parts: TexUseCounts[] = [];
+  for (const [file, uses] of gathered.usesByFile ?? []) {
+    if (file !== gathered.ownFile) parts.push(uses);
+  }
+  parts.push(texUseCounts(draft));
+  return sumTexUseCounts(parts);
+}
+
+/** Commands and environments common enough in LaTeX at large to rank above
+ *  their neighbours when neither the document nor the writer's history says
+ *  anything yet. Worth less than one real use. */
+const TEX_COMMON_COMMANDS = new Set(
+  `begin end item label ref cite section subsection subsubsection textbf textit emph
+  frac includegraphics caption centering usepackage documentclass mathbf mathrm
+  footnote hline left right cdot alpha in leq geq sum int url href eqref cref
+  maketitle title author newcommand text quad vspace hspace sqrt infty`.split(/\s+/),
+);
+const TEX_COMMON_ENVIRONMENTS = new Set(
+  "itemize enumerate figure table tabular equation align center frame".split(" "),
+);
+
+/** Weights of the ranking score. Logarithmic in the counts: the twentieth
+ *  `\subsection` is weaker evidence than the second. Use in the caret's context
+ *  weighs twice use anywhere, so the context decides between names the writer
+ *  uses about as often, and a name used only elsewhere (`\int` in a list) does
+ *  not outrank one that belongs here. */
+const RANK_DOC = 1.5;
+const RANK_GENERAL = 0.75;
+const RANK_CTX_DOC = 3;
+const RANK_CTX_GENERAL = 1.5;
+const RANK_COMMON = 0.5;
+const RANK_MATH = 1;
+const RANK_LOCAL = 0.75;
+
+/**
+ * Filter `entries` to those matching `query` and order them for the dropdown:
+ * an exact name first, then (for substring matching) prefix matches before the
+ * rest, then by usage score, and finally the tables' own order. The score adds
+ * the use counts in `context` (the caret's keys, {@link texContextAt}) and
+ * overall, from the document (`doc`) and the writer's other documents
+ * (`general`), the common-name prior, the math prior for a `math` entry inside
+ * math, and a bonus for the document's own definitions. Pure.
+ */
+export function rankTexCompletions<T extends { name: string; local?: boolean; math?: boolean }>(
+  entries: readonly T[],
+  query: string,
+  family: "cmd" | "env",
+  match: "prefix" | "substring",
+  doc?: TexUseCounts | null,
+  general?: TexUseCounts | null,
+  context: readonly string[] = [],
+): T[] {
+  const q = query.toLowerCase();
+  const docUses = doc?.[family];
+  const generalUses = general?.[family];
+  const docCtx = context.map((c) => doc?.ctx?.get(c)?.[family]).filter((m) => m != null);
+  const generalCtx = context.map((c) => general?.ctx?.get(c)?.[family]).filter((m) => m != null);
+  const inMath = context.includes("$math");
+  const common = family === "cmd" ? TEX_COMMON_COMMANDS : TEX_COMMON_ENVIRONMENTS;
+  const scored: Array<{ e: T; tier: number; score: number; i: number }> = [];
+  entries.forEach((e, i) => {
+    const lower = e.name.toLowerCase();
+    let tier: number;
+    if (!q) tier = 2;
+    else if (e.name === query) tier = 0;
+    else if (lower === q) tier = 1;
+    else if (lower.startsWith(q)) tier = 2;
+    else if (match === "substring" && lower.includes(q)) tier = 3;
+    else return;
+    let score =
+      RANK_DOC * Math.log1p(docUses?.get(e.name) ?? 0) +
+      RANK_GENERAL * Math.log1p(generalUses?.get(e.name) ?? 0) +
+      (common.has(e.name) ? RANK_COMMON : 0) +
+      (inMath && e.math ? RANK_MATH : 0) +
+      (e.local ? RANK_LOCAL : 0);
+    for (const m of docCtx) score += RANK_CTX_DOC * Math.log1p(m.get(e.name) ?? 0);
+    for (const m of generalCtx) score += RANK_CTX_GENERAL * Math.log1p(m.get(e.name) ?? 0);
+    scored.push({ e, tier, score, i });
+  });
+  scored.sort((a, b) => a.tier - b.tier || b.score - a.score || a.i - b.i);
+  return scored.map((s) => s.e);
+}
+
 /** The document with a completion applied, and where the caret goes afterwards.
  *  Returned rather than applied so the whole decision stays pure and testable —
  *  the editor only splices the text in and moves the cursor. */
@@ -3167,6 +3399,14 @@ export interface TexCompletions {
   commands: TexCommandEntry[];
   /** The standard environment table plus the ones this document defines or uses. */
   envs: TexEnvEntry[];
+  /** How often each command and environment is used, per file the walk read —
+   *  the document half of the dropdown's ranking. Absent before a gather. */
+  usesByFile?: ReadonlyMap<string, TexUseCounts>;
+  /** The file the editor shows, set by the host: its walked counts are replaced
+   *  by its live draft's (`texDocumentUses`), so it is not counted twice. */
+  ownFile?: string;
+  /** The same counts summed over the writer's other documents (`texUsage.ts`). */
+  generalUses?: TexUseCounts;
   /** Does any file of the document load `\documentclass{beamer}`? Rides the same
    *  walk because the class line is regularly in a file the editor is not in —
    *  a child fragment of a deck is still a deck. Absent means unknown/not. */
@@ -3270,11 +3510,13 @@ export async function gatherTexCompletions(
   const seenEnv = new Set(TEX_STANDARD_ENVIRONMENTS.map((e) => e.name));
   let beamer = false;
   const files = new Set<string>();
+  const usesByFile = new Map<string, TexUseCounts>();
   const bibPaths = await walkTexSources(
     currentPath,
     projectId,
     (file, text) => {
       files.add(file);
+      usesByFile.set(file, texUseCounts(text));
       if (!beamer && isBeamerDocument(text)) beamer = true;
       for (const l of parseTexLabels(text)) {
         if (seenLabel.has(l.key)) continue;
@@ -3311,6 +3553,13 @@ export async function gatherTexCompletions(
     }
   }
 
+  // The first file the walk read is the build root (the walk starts there), so
+  // every pane of one document records under the same key and replaces, rather
+  // than adds to, the last snapshot.
+  const first = files.values().next().value;
+  const docKey = first != null ? texUsageDocKey(first) : undefined;
+  if (docKey) recordTexDocumentUsage(docKey, sumTexUseCounts(usesByFile.values()));
+
   // The document's own definitions come FIRST in each list: a `\newcommand` is
   // the one candidate a reader cannot look up, and it is the one they meant.
   return {
@@ -3320,6 +3569,8 @@ export async function gatherTexCompletions(
     envs: [...envs, ...TEX_STANDARD_ENVIRONMENTS],
     beamer,
     files,
+    usesByFile,
+    generalUses: texGeneralUsage(docKey),
   };
 }
 
