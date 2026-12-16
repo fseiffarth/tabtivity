@@ -8351,18 +8351,18 @@ async fn status_reports_the_desktop_interface_for_a_phone_that_follows_it() {
     let cookie = host.pair_device(&signing_key(203)).await.0;
     let settings = host.state.config.state_dir.join("settings.json");
 
-    // Unset is Classic.
-    let (_, _, body) = host.send(get_as("/api/v1/status", &cookie)).await;
-    assert_eq!(json(&body)["ui_style"], "classic");
-
-    std::fs::write(&settings, br#"{"ui_style":"lantern"}"#).expect("settings");
+    // Unset is Lantern, the default.
     let (_, _, body) = host.send(get_as("/api/v1/status", &cookie)).await;
     assert_eq!(json(&body)["ui_style"], "lantern");
+
+    std::fs::write(&settings, br#"{"ui_style":"classic"}"#).expect("settings");
+    let (_, _, body) = host.send(get_as("/api/v1/status", &cookie)).await;
+    assert_eq!(json(&body)["ui_style"], "classic");
 
     // Only the two words cross.
     std::fs::write(&settings, br#"{"ui_style":"<b>/etc/passwd</b>"}"#).expect("settings");
     let (_, _, body) = host.send(get_as("/api/v1/status", &cookie)).await;
-    assert_eq!(json(&body)["ui_style"], "classic");
+    assert_eq!(json(&body)["ui_style"], "lantern");
 }
 
 /// Home's VPN lamp: nothing while no config is stored, then the tunnel's state

@@ -18,7 +18,10 @@ CSS scoping of every Lantern stylesheet).
 
 **Setting → attributes.** `Settings.ui_style` (`"classic" | "lantern"`) and
 `Settings.lantern_calm` (bool), Rust `schema::settings`, both absent by
-default. `stores/settings.applyUiStyle` puts `data-ui="lantern"` and, with
+default. Lantern is the default interface (2026-12-17): only an explicit
+`"classic"` is Classic, here, on the phone (`readDesktopUiStyle`) and in the
+sidecar's `/status`; the pre-paint cache holds only `"classic"`, and
+`useUiStyle` follows the pre-painted root until settings load. `stores/settings.applyUiStyle` puts `data-ui="lantern"` and, with
 calm on, `data-calm="on"` on `<html>`; called on load, on a write, and in
 other windows through `UI_STYLE_CHANGED_EVENT` (`useCrossWindowAppearance`).
 `index.html` pre-paints both from localStorage (`storageDashKey("ui"/"calm")`).

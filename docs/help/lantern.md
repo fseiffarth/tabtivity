@@ -10,8 +10,8 @@ not what Tabtivity does: every control and shortcut is where it was.
 
 ## Switch it on
 
-**Settings → General → Interface**: **Classic** (the look Tabtivity has always
-had) or **Lantern**. It restyles the main window and every popped-out window at
+**Settings → General → Interface**: **Lantern** (the default) or **Classic**
+(the look Tabtivity had before Lantern). It restyles the main window and every popped-out window at
 once, in a night or day palette that follows your theme; a custom accent,
 corner style or Theme Customizer colour still wins. Back to Classic restores
 the old look. **Calm motion** (shown under Lantern) stills the turning rings,

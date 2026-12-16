@@ -14324,7 +14324,7 @@ export const enSource = {
 
   // lantern.foundation: Lantern's settings, lamp states and the phone's picker (step A; docs/context/lantern_ui.md).
   "settings.uiStyle": "Interface",
-  "settings.uiStyle.help": "Classic is the interface as it has always been. Lantern restyles the same window and adds lamps for agents, the Quay for what waits on you and the Tide for time. Night or Day follows your theme.",
+  "settings.uiStyle.help": "Lantern, the default, restyles the window and adds lamps for agents, the Quay for what waits on you and the Tide for time; Classic is the interface from before it. Night or Day follows your theme.",
   "settings.uiStyle.classic": "Classic",
   "settings.uiStyle.lantern": "Lantern",
   "settings.lanternCalm": "Calm motion",
