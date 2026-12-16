@@ -4,13 +4,19 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve([])) }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn(() => Promise.resolve("/home/u/out.md")) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})), emit: vi.fn(() => Promise.resolve()) }));
+const openMarkup = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("../../lib/viewers/markups", async (original) => ({
+  ...(await original<typeof import("../../lib/viewers/markups")>()),
+  openMarkup,
+}));
 
 import { TerminalPromptStrip } from "../../components/terminal/TerminalPromptStrip";
 import { useAgentPromptsStore, type SentAgentPrompt } from "../../stores/agents/agentPrompts";
 import { _resetPromptTrailForTest, notePromptTrailInput } from "../../stores/agents/promptTrail";
 import { useSettingsStore } from "../../stores/settings";
 import { useTabsStore, type TabEntry } from "../../stores/tabs";
-import { useMarkupLinksStore } from "../../stores/viewers/markupLinks";
+import { useMarkupsStore } from "../../stores/viewers/markups";
+import type { DesktopMarkupSummary } from "../../lib/viewers/markups";
 import { onReaderInsert } from "../../lib/terminal/terminalDrop";
 import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
@@ -30,7 +36,7 @@ describe("the prompt strip over an agent pane", () => {
     _resetPromptTrailForTest();
     useTabsStore.setState((state) => ({ ...state, tabsByScope: { p: [tab] } }));
     useAgentPromptsStore.setState({ historyByProject: { p: [sent] } });
-    useMarkupLinksStore.setState({ byPty: {} });
+    useMarkupsStore.setState({ byProject: { p: [] }, stale: {} });
   });
 
   it("shows the newest prompt and steps back to the older one", () => {
@@ -104,22 +110,22 @@ describe("the prompt strip over an agent pane", () => {
     expect(screen.getByText("No prompt in this tab yet")).toBeTruthy();
   });
 
-  it("leads back to the PDF whose marks the tab is working on, only while the link holds", () => {
-    const setActive = vi.spyOn(useTabsStore.getState(), "setActive").mockImplementation(() => {});
-    try {
-      strip();
-      expect(screen.queryByRole("button", { name: /paper\.pdf/ })).toBeNull();
-      act(() => useMarkupLinksStore.getState().set("p:agent-1", { tabKey: "pdf-7", name: "paper.pdf", owner: "viewer-a" }));
-      fireEvent.click(screen.getByRole("button", { name: /paper\.pdf/ }));
-      expect(setActive).toHaveBeenCalledWith("pdf-7");
-      // Only the viewer that set the link takes it back.
-      act(() => useMarkupLinksStore.getState().clear("p:agent-1", "viewer-b"));
-      expect(screen.getByRole("button", { name: /paper\.pdf/ })).toBeTruthy();
-      act(() => useMarkupLinksStore.getState().clear("p:agent-1", "viewer-a"));
-      expect(screen.queryByRole("button", { name: /paper\.pdf/ })).toBeNull();
-    } finally {
-      setActive.mockRestore();
-    }
+  it("leads back to the markup the tab works on, while its round is out, into Mark up", () => {
+    useTabsStore.setState((state) => ({ ...state, tabsByScope: { p: [{ ...tab, scheduleTargetId: "s-1" }] } }));
+    const row = (state: "out" | "done", target = "s-1"): DesktopMarkupSummary => ({
+      id: "mk-00000001", kind: "pdf", file: "paper/paper.pdf", fileName: "paper.pdf", missing: false, rev: 3, updated: iso,
+      unsent: 0, sent: 2, ticked: 0, asks: 0, rounds: [{ id: "r1", at: iso, state, target }],
+    });
+    strip();
+    expect(screen.queryByRole("button", { name: /paper\.pdf/ })).toBeNull();
+    act(() => useMarkupsStore.setState({ byProject: { p: [row("out")] } }));
+    fireEvent.click(screen.getByRole("button", { name: /paper\.pdf/ }));
+    expect(openMarkup).toHaveBeenCalledWith("p", "paper/paper.pdf");
+    // Another tab's round, or one that is done: no way back here.
+    act(() => useMarkupsStore.setState({ byProject: { p: [row("out", "s-2")] } }));
+    expect(screen.queryByRole("button", { name: /paper\.pdf/ })).toBeNull();
+    act(() => useMarkupsStore.setState({ byProject: { p: [row("done")] } }));
+    expect(screen.queryByRole("button", { name: /paper\.pdf/ })).toBeNull();
   });
 
   it("exports the whole session as Markdown where the save dialog says", async () => {

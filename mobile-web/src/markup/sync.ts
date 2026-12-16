@@ -51,6 +51,10 @@ export type MarkupDraft = {
   message?: string;
   fingerprint?: MarkupFingerprint | null;
   kind?: "pdf" | "image";
+  /** Write the fingerprint even when nothing else changed — the marks now sit
+   *  on a new version of the file (a Reload under them). Only an object that
+   *  exists is stamped. */
+  stamp?: boolean;
 };
 
 /** How saving goes: written (`saved`), a write under way (`saving`), or not
@@ -157,7 +161,8 @@ export function createMarkupSync<S, F>(transport: MarkupTransport<S, F>, source:
   const changeFor = (draft: MarkupDraft): MarkupChange => {
     const change = encodeChange(layerOf(), draft.layer);
     if (draft.message !== undefined && draft.message !== messageOf()) change.message = draft.message;
-    if (isEmptyChange(change)) return change;
+    const restamp = !!draft.stamp && !!server && !!draft.fingerprint && !sameFingerprint(draft.fingerprint, server.fingerprint);
+    if (isEmptyChange(change) && !restamp) return change;
     if (draft.fingerprint && !sameFingerprint(draft.fingerprint, server?.fingerprint)) change.fingerprint = draft.fingerprint;
     if (draft.kind && (!server || draft.kind !== server.kind)) change.kind = draft.kind;
     return change;
@@ -217,6 +222,8 @@ export function createMarkupSync<S, F>(transport: MarkupTransport<S, F>, source:
         let saved: MarkupSaved;
         try {
           saved = await transport.save(source, server ? server.rev : null, change);
+          // A host that answered nothing usable (an older backend) did not write.
+          if (!saved || typeof saved !== "object" || typeof saved.id !== "string" || typeof saved.rev !== "number") throw "invalid_answer";
         } catch (error) {
           if (disposed) return;
           if (isConflict(error) && rebases < maxRebases) {

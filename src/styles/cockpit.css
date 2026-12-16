@@ -158,6 +158,13 @@
 .cockpit-rail-row.selected {
   background: var(--control-hover-bg);
 }
+/* A markup row's Go to tab / Finish. */
+.cockpit-rail-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
 .cockpit-rail-pick {
   flex: 1;
   min-width: 0;

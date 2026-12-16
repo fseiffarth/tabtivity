@@ -17,7 +17,7 @@ import { type Layer, type MarkColor } from "../../../../mobile-web/src/markup/la
 import { colorsFor, type PressureCurve, type TextMarkMode } from "../../../../mobile-web/src/markup/pen";
 import { ROUND_KEYS as PHONE_ROUND_KEYS, undoSummary, type RoundPhase } from "../../../../mobile-web/src/markup/submitState";
 import { basename } from "../../../lib/paths";
-import { ConfirmDialog } from "../../common/PromptDialogs";
+import { ConfirmDialog, useDialogs } from "../../common/PromptDialogs";
 import { UntestedTag } from "../../common/UntestedTag";
 import { CloseIcon, PencilIcon } from "../../common/icons/Icon";
 import { useStepWords } from "./markupEdit";
@@ -275,34 +275,37 @@ export function markupStripChord(m: PdfMarkup, e: { key: string; shiftKey: boole
 }
 
 /** The viewer toolbar's **Mark up** button, for a PDF and for a picture
- *  (`markup.picture`): pressed while marking, armed while unsent marks or an
- *  agent tab's question wait behind it, and its title says why it is held
- *  back. `disabled`: the host has nothing loaded to mark. */
+ *  (`markup.picture`): pressed while marking, armed while unsent marks, an
+ *  agent tab's question or a ticked mark wait behind it, and its title says
+ *  why it is held back. `disabled`: the host has nothing loaded to mark. */
 export function MarkupToggle({
   marking,
   markup,
   blocked,
   disabled,
   onToggle,
+  endedNote = false,
 }: {
   marking: boolean;
   markup: PdfMarkup;
   /** `markupGate`'s verdict where the button shows. */
-  blocked: null | "arranged" | "claimed";
+  blocked: null | "arranged";
   disabled: boolean;
   onToggle: () => void;
+  /** The markup ended by itself while marking (`useMarkupHost`): said beside
+   *  the button until marking starts again. */
+  endedNote?: boolean;
 }) {
   const t = useT();
-  const waits = !marking && markup.askWaiting !== null;
+  const waits = !marking && markup.waiting;
   const title: TranslationKey =
     blocked === "arranged"
       ? "pdfMarkup.toggleArranged"
-      : blocked === "claimed"
-        ? markup.picture ? "pdfMarkup.picture.toggleClaimed" : "pdfMarkup.toggleClaimed"
-        : waits
-          ? markup.picture ? "pdfMarkup.picture.toggleAsks" : "pdfMarkup.toggleAsks"
-          : markup.picture ? "pdfMarkup.picture.toggleTitle" : "pdfMarkup.toggleTitle";
+      : waits
+        ? "markupObjects.toggleWaiting"
+        : markup.picture ? "pdfMarkup.picture.toggleTitle" : "pdfMarkup.toggleTitle";
   return (
+    <>
     <button
       className={`file-viewer-zoom-btn file-viewer-zoom-text file-viewer-mode-toggle${marking ? " active" : ""}${
         !marking && (markup.hasUnsent || waits) ? " is-armed" : ""
@@ -314,6 +317,12 @@ export function MarkupToggle({
     >
       <PencilIcon /> {t("pdfMarkup.toggle")}
     </button>
+    {endedNote && !marking && (
+      <span className="file-viewer-pdf-redact-hint" role="status">
+        {t("markupObjects.ended")} <UntestedTag id="desktop.markup.objects" />
+      </span>
+    )}
+    </>
   );
 }
 
@@ -353,11 +362,11 @@ export function markupStripKeyUp(m: PdfMarkup, e: { key: string; code?: string }
 }
 
 /** How many things the agent panel holds for the reader, for the badge: the
- *  agent's open questions, its ✓ groups and a listed round waiting for
- *  **Make these changes** — the go-ahead the agent asks for, which behind a
- *  bare dot went unseen. `attention` — something there waits on the reader
- *  without a count (a dialog in the tab, a changed PDF, a question in another
- *  tab, a note that went wrong, Undo offered). */
+ *  agent's open questions (from every tab), its ✓ groups and a listed round
+ *  waiting for **Make these changes** — the go-ahead the agent asks for,
+ *  which behind a bare dot went unseen. `attention` — something there waits
+ *  on the reader without a count (a dialog in the tab, a changed PDF, a note
+ *  that went wrong, Undo offered). */
 export function agentBadge(markup: PdfMarkup): { count: number; attention: boolean } {
   const questions = markup.questions.asks.reduce((sum, ask) => sum + ask.questions.length, 0);
   const count = questions + markup.ticks.groups.length + (markup.canApply ? 1 : 0);
@@ -366,7 +375,6 @@ export function agentBadge(markup: PdfMarkup): { count: number; attention: boole
     markup.stale ||
     markup.outdated !== null ||
     markup.storage === "unsaved" ||
-    markup.askElsewhere !== null ||
     !!markup.questions.failure ||
     !!markup.roundUndo.note?.alert ||
     markup.canApply ||
@@ -386,8 +394,22 @@ export function PdfMarkupBar({
   onDone: () => void;
 }) {
   const t = useT();
+  const { confirmAction, dialogs } = useDialogs();
   const { target, targets } = markup;
   const busy = markup.sending;
+  /** **Finish**: asked first when marks go with it, then the mode is left. */
+  const finish = async () => {
+    if (markup.markTotal > 0) {
+      const ok = await confirmAction({
+        title: t("markupObjects.finishTitle"),
+        body: t("markupObjects.finishBody", { count: markup.markTotal }),
+        confirmLabel: t("markupObjects.finish"),
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    if (await markup.finish()) onDone();
+  };
   // A changed file waits for Reload — the marks were drawn on the old pages —
   // and a PDF older than its sources for its rebuild.
   const canSubmit =
@@ -549,10 +571,25 @@ export function PdfMarkupBar({
           {t("mobile.markup.submit")}
         </button>
         <UntestedTag id="desktop.markup.anchors" />
+        {markup.canFinish && (
+          <>
+            <button
+              type="button"
+              className="file-viewer-zoom-btn file-viewer-zoom-text"
+              onClick={() => void finish()}
+              disabled={busy}
+              title={t("markupObjects.finishHint")}
+            >
+              {t("markupObjects.finish")}
+            </button>
+            <UntestedTag id="desktop.markup.objects" />
+          </>
+        )}
         <button type="button" className="file-viewer-zoom-btn file-viewer-zoom-text" onClick={onDone} disabled={busy}>
           {t("mobile.markup.done")}
         </button>
       </span>
+      {dialogs}
     </div>
   );
 }

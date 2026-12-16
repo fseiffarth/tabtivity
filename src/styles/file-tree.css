@@ -1812,6 +1812,22 @@
 }
 
 /* A small state pill after a doc's name: template / pointer / create. */
+/* A file with an open markup: a pen, in the accent while it waits on you. */
+.file-markup-marker {
+  flex-shrink: 0;
+  align-self: center;
+  display: inline-flex;
+  width: 12px;
+  height: 12px;
+  color: var(--text-muted);
+}
+.file-markup-marker svg {
+  width: 12px;
+  height: 12px;
+}
+.file-markup-marker.needs {
+  color: var(--accent);
+}
 .file-doc-badge {
   flex-shrink: 0;
   align-self: center;

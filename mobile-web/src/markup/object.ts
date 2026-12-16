@@ -327,26 +327,32 @@ export function rememberedPage(id: MarkupId, storage?: Pick<Storage, "getItem" |
  * the round decided, kept beside the object on that device
  * (`rememberCarry`). A view without it offers each round's own Undo.
  */
-export type RoundCarry = Record<string, { undo: string; also: string[] }>;
+export type RoundCarry = Record<string, { undo: string | null; also: string[] }>;
 
 /** The rounds as the pill and the rounds list need them: the newest round
  *  (`live`) and its Undo, and the earlier ones newest first (`past`). */
 export type ViewRounds = { live: MarkupRound | null; liveUndo: RoundUndo | undefined; past: PastRound[] };
 
-/** `rounds` (the object's, newest last) as a view's pill and rounds list. */
-export function viewRounds(rounds: readonly MarkupRound[], carry: RoundCarry = {}): ViewRounds {
+/** `rounds` (the object's, newest last) as a view's pill and rounds list.
+ *  `liveId`: the round the view's pill is about (it may not be in the object
+ *  yet, just after its Submit) — every other round is an earlier one;
+ *  without it the newest round is the live one. A carry with no `undo` gave
+ *  the joined rounds' undo up (the new round had no snapshot to carry it). */
+export function viewRounds(rounds: readonly MarkupRound[], carry: RoundCarry = {}, liveId?: string | null): ViewRounds {
   const joined = new Set(Object.values(carry).flatMap((entry) => entry.also));
   const undoOf = (round: MarkupRound): RoundUndo | undefined => {
     if (joined.has(round.id)) return undefined;
     const carried = carry[round.id];
-    const id = carried?.undo ?? round.undo;
+    const id = carried ? carried.undo : round.undo;
     if (!id) return undefined;
     const undo: RoundUndo = { id, state: round.state === "undone" ? "done" : "ready", logId: round.id };
     return carried?.also.length ? { ...undo, also: carried.also } : undo;
   };
-  const live = rounds.length ? rounds[rounds.length - 1] : null;
+  const liveAt = liveId === undefined ? rounds.length - 1 : rounds.findIndex((round) => round.id === liveId);
+  const live = liveAt >= 0 ? rounds[liveAt] : null;
   const past: PastRound[] = [];
-  for (let i = rounds.length - 2; i >= 0 && past.length < MAX_PAST_ROUNDS; i -= 1) {
+  for (let i = rounds.length - 1; i >= 0 && past.length < MAX_PAST_ROUNDS; i -= 1) {
+    if (i === liveAt) continue;
     const round = rounds[i];
     const undo = undoOf(round);
     const row: PastRound = { logId: round.id, sentAt: Date.parse(round.at) || 0, finished: round.state !== "out" };
@@ -378,13 +384,13 @@ export function roundCarry(id: MarkupId, storage?: Pick<Storage, "getItem" | "se
   const found = readCarries(store).find(([key]) => key === id)?.[1] ?? {};
   const out: RoundCarry = {};
   for (const [round, entry] of Object.entries(found)) {
-    if (entry && typeof entry.undo === "string" && Array.isArray(entry.also)) out[round] = { undo: entry.undo, also: entry.also.filter((one): one is string => typeof one === "string") };
+    if (entry && (typeof entry.undo === "string" || entry.undo === null) && Array.isArray(entry.also)) out[round] = { undo: entry.undo, also: entry.also.filter((one): one is string => typeof one === "string") };
   }
   return out;
 }
 
 /** Keeps that round `round` of markup `id` carries `undo` (`RoundCarry`). */
-export function rememberCarry(id: MarkupId, round: string, entry: { undo: string; also: readonly string[] }, storage?: Pick<Storage, "getItem" | "setItem"> | null): void {
+export function rememberCarry(id: MarkupId, round: string, entry: { undo: string | null; also: readonly string[] }, storage?: Pick<Storage, "getItem" | "setItem"> | null): void {
   const store = pageStore(storage);
   if (!store) return;
   const all = readCarries(store);

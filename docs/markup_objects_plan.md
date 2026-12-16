@@ -209,6 +209,11 @@ shows it again (worded in `mobile_control/markup.rs` beside `tick_line`).
 A Submit with no `markup` field (old phone bundle) creates/updates the
 object from the request's pages on the backend side (marks → sent).
 
+**Contract addition (D1, flagged):** the window queues the Submit's prompt
+itself, so `pdf_markup_submit` also takes `target: <scheduleTargetId>` — the
+tab the view queues the prompt for — and records it as the round's `target`
+(absent: `null`). The phone's route knows its tab from the path.
+
 Undo (`pdf_markup_undo_settle|preview|undo`, phone `…/markup/undo/…`): an
 undo id recorded on a round of a markup of project P may be used by any view
 of P; the backend calls `markup_rounds` with the round's stored `owner`.

@@ -5,7 +5,8 @@ import { isAgentProposal } from "../agents/agentSchedule";
 import { ASSISTANT_SCOPE } from "../assistant";
 import { isRosterAgentKind } from "../agents/agentRoster";
 import type { AlertItem } from "../alerts";
-import type { MarkupAsk } from "../viewers/markupQuestions";
+import type { DesktopMarkupSummary } from "../viewers/markups";
+import { needsYou, sortMarkups } from "../../../mobile-web/src/markup/object";
 import type { GitPushProposal } from "../../types";
 import type { RosterRow } from "./roster";
 import { currentAttention } from "./agentNotes";
@@ -116,11 +117,12 @@ export interface PushRequestRef {
   proposal: GitPushProposal;
 }
 
-/** An open `markup_ask` of one agent tab. */
-export interface MarkupAskRef {
+/** An open markup object of one project (`docs/markup_objects_plan.md` §4):
+ *  `needs` when it waits on the reader (a question, ticks to approve). */
+export interface MarkupRef {
   projectId: string;
-  ptyId: string;
-  ask: MarkupAsk;
+  markup: DesktopMarkupSummary;
+  needs: boolean;
 }
 
 export interface DecisionsInput {
@@ -128,7 +130,8 @@ export interface DecisionsInput {
   rows: readonly RosterRow[];
   push: readonly PushRequestRef[];
   schedules: readonly ScheduleProposalRef[];
-  markup: readonly MarkupAskRef[];
+  /** Every open markup of the projects shown. */
+  markup: readonly Pick<MarkupRef, "projectId" | "markup">[];
   alerts: readonly AlertItem[];
   /** Scope id → the name its rows show. */
   names: Record<string, string>;
@@ -142,7 +145,7 @@ export type DecisionItems = {
   interrupted: RosterRow[];
   push: PushRequestRef[];
   schedule: ScheduleProposalRef[];
-  markup: MarkupAskRef[];
+  markup: MarkupRef[];
   unseen: RosterRow[];
   alerts: AlertItem[];
 };
@@ -166,7 +169,9 @@ const newest = (at: (row: RosterRow) => number | undefined) => (a: RosterRow, b:
  * interrupted newest first (by the last working edge before they stopped),
  * unseen finished turns by when they finished. A push request counts while it
  * waits (pending or running); a finished one is history the card's own
- * Dismiss clears, so it is listed but not counted.
+ * Dismiss clears, so it is listed but not counted. Markups likewise: every
+ * open one is listed (those that need the reader first, `sortMarkups`), and
+ * only those count.
  */
 export function buildDecisions(input: DecisionsInput): Decisions {
   const asking = input.rows.filter((row) => row.state === "question").sort(newest((row) => row.facts.workingAt));
@@ -190,7 +195,9 @@ export function buildDecisions(input: DecisionsInput): Decisions {
     interrupted,
     push,
     schedule: [...input.schedules],
-    markup: [...input.markup],
+    markup: sortMarkups(input.markup.map((ref) => ref.markup)).flatMap((markup) =>
+      input.markup.filter((ref) => ref.markup === markup).map((ref) => ({ ...ref, needs: needsYou(markup) })),
+    ),
     unseen,
     alerts: [...input.alerts],
   };
@@ -200,11 +207,12 @@ export function buildDecisions(input: DecisionsInput): Decisions {
     interrupted: interrupted.length,
     push: waitingPush,
     schedule: items.schedule.length,
-    markup: items.markup.length,
+    markup: items.markup.filter((ref) => ref.needs).length,
     unseen: unseen.length,
     alerts: items.alerts.length,
   };
-  const groups = DECISION_GROUPS.filter((id) => (id === "push" ? push.length > 0 : counts[id] > 0)).map((id) => ({
+  const listed = (id: DecisionGroupId) => (id === "push" ? push.length > 0 : id === "markup" ? items.markup.length > 0 : counts[id] > 0);
+  const groups = DECISION_GROUPS.filter(listed).map((id) => ({
     id,
     count: counts[id],
   }));

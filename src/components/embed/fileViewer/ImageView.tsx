@@ -208,8 +208,6 @@ export function ImageView({
   const host = useMarkupHost({
     kind: "image",
     path,
-    name: fileName,
-    tabKey,
     size,
     pageCount: natural ? 1 : 0,
     docVersion: loads,
@@ -465,6 +463,7 @@ export function ImageView({
                 blocked={gate.blocked}
                 disabled={!natural || annotating}
                 onToggle={marking ? leaveMarkup : enterMarkup}
+                endedNote={host.endedNote}
               />
               <UntestedTag id="desktop.markup.picture" />
             </>

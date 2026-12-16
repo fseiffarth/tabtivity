@@ -33,6 +33,7 @@ import { useRootOverlayStore } from "../../stores/rootOverlay";
 import { useRootReviewStore } from "../../stores/rootReview";
 import { useTabsStore, type TabEntry } from "../../stores/tabs";
 import type { ProjectEntry } from "../../types";
+import { useMarkupsStore } from "../../stores/viewers/markups";
 
 const agent = (key: string, label = key): TabEntry => ({ key, label, cmd: "claude", cwd: "/p", kind: "agent" });
 const project = (id: string): ProjectEntry =>
@@ -54,6 +55,7 @@ beforeEach(() => {
   invokeMock.mockImplementation(invokeDefault);
   localStorage.clear();
   useProjectsStore.setState({ projects: [project("p1")], activeId: "p1", rootDir: "/r" });
+  useMarkupsStore.setState({ byProject: {}, stale: {} });
   useBoxesStore.setState({ boxes: [] });
   useTabsStore.setState({
     scope: "p1",
@@ -107,7 +109,7 @@ describe("the icon rail", () => {
   it("reads nothing from the backend while collapsed", async () => {
     await openRoot();
     const reads = invokeMock.mock.calls.map(([cmd]) => cmd);
-    for (const cmd of ["git_push_mcp_proposals", "agent_schedules_list", "markup_mcp_list"]) {
+    for (const cmd of ["git_push_mcp_proposals", "agent_schedules_list", "markups_list"]) {
       expect(reads).not.toContain(cmd);
     }
   });
@@ -139,11 +141,11 @@ describe("opening the rail", () => {
     }
   });
 
-  it("the open rail reads the groups that need a read (push, schedules, markup)", async () => {
+  it("the open rail reads the groups that need a read (push, schedules, markups)", async () => {
     await openRoot();
     await act(async () => fireEvent.click(screen.getByLabelText("Open the Needs-you rail")));
     const reads = invokeMock.mock.calls.map(([cmd]) => cmd);
-    for (const cmd of ["git_push_mcp_proposals", "agent_schedules_list", "markup_mcp_list"]) {
+    for (const cmd of ["git_push_mcp_proposals", "agent_schedules_list", "markups_list"]) {
       expect(reads).toContain(cmd);
     }
   });
@@ -208,7 +210,7 @@ describe("an empty rail", () => {
     expect(reads()).not.toContain("git_push_mcp_proposals");
     await act(async () => fireEvent.click(chip()!));
     expect(document.querySelector(".cockpit-needs-popover .cockpit-rail")).toBeTruthy();
-    for (const cmd of ["git_push_mcp_proposals", "agent_schedules_list", "markup_mcp_list"]) {
+    for (const cmd of ["git_push_mcp_proposals", "agent_schedules_list", "markups_list"]) {
       expect(reads()).toContain(cmd);
     }
   });

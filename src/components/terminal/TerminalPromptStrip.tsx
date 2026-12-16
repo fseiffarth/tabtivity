@@ -7,9 +7,10 @@ import { useUse24h } from "../../lib/timeFormat";
 import { buildPromptTrail, type TrailPrompt } from "../../lib/agents/prompt/trail";
 import { useAgentPromptsStore } from "../../stores/agents/agentPrompts";
 import { usePromptTrailStore } from "../../stores/agents/promptTrail";
-import { useTabsStore } from "../../stores/tabs";
 import { useSettingsStore } from "../../stores/settings";
-import { useMarkupLinksStore } from "../../stores/viewers/markupLinks";
+import { markupsForTab, useProjectMarkups } from "../../stores/viewers/markups";
+import { openMarkup } from "../../lib/viewers/markups";
+import { usePaneVisible } from "../../lib/files/fileAccess";
 import { usePaneTab } from "../tabs/paneTabContext";
 import { UntestedTag } from "../common/UntestedTag";
 import { TerminalReaderChats } from "./TerminalReaderChats";
@@ -131,9 +132,13 @@ export function TerminalPromptStrip({
   const history = useAgentPromptsStore((state) => state.historyByProject[scope]);
   const typed = usePromptTrailStore((state) => state.typedByPty[ptyId]);
   const trail = useMemo(() => (tab ? buildPromptTrail(history ?? [], typed ?? [], tab) : []), [history, typed, tab]);
-  // A PDF whose marks this tab is working on (`stores/viewers/markupLinks`):
-  // one click back to it, as its markup strip's Go to tab came here.
-  const markupLink = useMarkupLinksStore((state) => state.byPty[ptyId]);
+  // A markup this tab works on — its newest round went here and is out, or
+  // waits on the reader (`markupsForTab`): one click opens the file in Mark
+  // up, as its markup strip's Go to tab came here.
+  const markupProject = projectIdOfScope(scope);
+  const paneVisible = usePaneVisible();
+  const tabMarkups = useProjectMarkups(markupProject, paneVisible);
+  const markupLink = useMemo(() => markupsForTab(tabMarkups, tab?.scheduleTargetId)[0] ?? null, [tabMarkups, tab?.scheduleTargetId]);
   // The prompt picked with ‹ ›, by identity so a new prompt does not move
   // it; none = follow the newest.
   const [picked, setPicked] = useState<{ at: number; text: string } | null>(null);
@@ -384,10 +389,10 @@ export function TerminalPromptStrip({
             type="button"
             className="prompt-strip-reader prompt-strip-markup"
             onMouseDown={keepFocus}
-            onClick={() => useTabsStore.getState().setActive(markupLink.tabKey)}
-            title={`${t("terminal.promptStrip.markupHint")} — ${markupLink.name}`}
+            onClick={() => markupProject && void openMarkup(markupProject, markupLink.file)}
+            title={`${t("terminal.promptStrip.markupHint")} — ${markupLink.fileName}`}
           >
-            <span>{t("terminal.promptStrip.markup", { name: markupLink.name })}</span>
+            <span>{t("terminal.promptStrip.markup", { name: markupLink.fileName })}</span>
             <UntestedTag id="desktop.markup.link" />
           </button>
         )}

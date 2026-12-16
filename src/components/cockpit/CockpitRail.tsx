@@ -14,8 +14,13 @@ import type { AlertsFeed } from "../files/useAlertsFeed";
 import { RefreshIcon } from "../common/icons/Icon";
 import { UntestedTag } from "../common/UntestedTag";
 import { dismissAttention } from "../../lib/cockpit/attention";
-import type { AgentAskRef } from "../../lib/cockpit/decisions";
+import type { AgentAskRef, MarkupRef } from "../../lib/cockpit/decisions";
 import { formatAgo } from "./cockpitFormat";
+import { useTabsStore } from "../../stores/tabs";
+import { useMarkupsStore } from "../../stores/viewers/markups";
+import { finishMarkup, openMarkup } from "../../lib/viewers/markups";
+import { newestRound } from "../../../mobile-web/src/markup/object";
+import { useDialogs } from "../common/PromptDialogs";
 
 /** Each group's heading, also the icon rail's labels. */
 export const GROUP_LABEL: Record<DecisionGroupId, TranslationKey> = {
@@ -108,6 +113,68 @@ function AgentAskRow({ ask, selected, onPick }: { ask: AgentAskRef; selected: bo
   );
 }
 
+/** An open markup: the row opens its file in Mark up (`openMarkup`); Go to
+ *  tab brings up the tab its newest round went to, Finish ends it (asked
+ *  first when marks go with it). */
+function MarkupRow({ entry, scopeName }: { entry: MarkupRef; scopeName: string }) {
+  const t = useT();
+  const { confirmAction, dialogs } = useDialogs();
+  const { projectId, markup } = entry;
+  const target = newestRound(markup.rounds)?.target ?? null;
+  const tab = useTabsStore((s) => (target ? (s.tabsByScope[projectId] ?? []).find((one) => one.scheduleTargetId === target) : undefined));
+  const marks = markup.unsent + markup.sent;
+  const finish = async () => {
+    if (marks > 0) {
+      const ok = await confirmAction({
+        title: t("markupObjects.finishTitle"),
+        body: t("markupObjects.finishBody", { count: marks }),
+        confirmLabel: t("markupObjects.finish"),
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    try {
+      await finishMarkup(projectId, markup.id);
+      useMarkupsStore.getState().drop(projectId, markup.id);
+    } catch {
+      // Already gone, or refused: the list's next read says how it stands.
+      useMarkupsStore.getState().touch(projectId);
+    }
+  };
+  return (
+    <div className="cockpit-rail-row">
+      <button
+        type="button"
+        className="cockpit-rail-pick"
+        disabled={markup.missing}
+        onClick={() => {
+          useRootOverlayStore.getState().close();
+          void openMarkup(projectId, markup.file);
+        }}
+        title={markup.file}
+      >
+        <span className="cockpit-rail-scope">{scopeName}</span>
+        <span className="cockpit-rail-tab">{markup.fileName}</span>
+        <span className="cockpit-rail-text">
+          {t("cockpit.rail.markupCounts", { unsent: markup.unsent, sent: markup.sent, asks: markup.asks, ticked: markup.ticked })}
+        </span>
+      </button>
+      <span className="cockpit-rail-actions">
+        {tab && (
+          <button type="button" className="toolbar-btn toolbar-btn--sm" onClick={() => jumpToRow(`${projectId}:${tab.key}`)}>
+            {t("cockpit.rail.markupGoToTab")}
+          </button>
+        )}
+        <button type="button" className="toolbar-btn toolbar-btn--sm" onClick={() => void finish()} title={t("markupObjects.finishHint")}>
+          {t("markupObjects.finish")}
+        </button>
+        <UntestedTag id="desktop.markup.markups" />
+      </span>
+      {dialogs}
+    </div>
+  );
+}
+
 /**
  * The Decisions inbox (`docs/desktop_cockpit_plan.md`, View 1 · Needs you): the
  * eight groups in the phone's urgency order, each with its own action in place
@@ -194,18 +261,18 @@ export function CockpitRail({
             case "markup":
               return (
                 <Group key={id} id={id} count={count}>
-                  {items.markup.map(({ projectId, ptyId, ask }) => (
-                    <div key={ask.id} className="cockpit-rail-row">
-                      <button
-                        type="button"
-                        className="cockpit-rail-pick"
-                        onClick={() => jumpToRow(ptyId)}
-                      >
-                        <span className="cockpit-rail-scope">{decisions.names[projectId] ?? projectId}</span>
-                        <span className="cockpit-rail-tab">{ask.fileName ?? t("cockpit.rail.markupAny")}</span>
-                      </button>
-                    </div>
+                  {/* Those that wait on the reader, then the others folded. */}
+                  {items.markup.filter((entry) => entry.needs).map((entry) => (
+                    <MarkupRow key={entry.markup.id} entry={entry} scopeName={decisions.names[entry.projectId] ?? entry.projectId} />
                   ))}
+                  {items.markup.some((entry) => !entry.needs) && (
+                    <details className="cockpit-rail-fold" open={count === 0}>
+                      <summary>{t("cockpit.rail.markupOthers", { count: items.markup.filter((entry) => !entry.needs).length })}</summary>
+                      {items.markup.filter((entry) => !entry.needs).map((entry) => (
+                        <MarkupRow key={entry.markup.id} entry={entry} scopeName={decisions.names[entry.projectId] ?? entry.projectId} />
+                      ))}
+                    </details>
+                  )}
                 </Group>
               );
             case "unseen":
