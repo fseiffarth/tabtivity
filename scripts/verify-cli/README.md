@@ -346,6 +346,11 @@ gives its usage.
   replay; 1.0.123 adds the command and its description above the path.
   `ask.sh <label> <bin> [port]` draws an `ask_user` form with a short and a
   40-line question (110x40, Page Down, 110x14); 1.0.124 keeps the answers on screen.
+  `scroll.sh <label> <bin> [port]` draws a 30-line `create` approval in a terminal
+  that starts 110x14 (`VERIFY_ROWS=<n>`; `VERIFY_TOOL=bash` for a shell command),
+  presses Enter at once, then Page Down and Enter on a second one: the clipped
+  approval's hint (`pgdn/space to scroll`, or `to view before approving` over a
+  shell command, which Enter does not answer yet) for the decision lamp.
   Run a probe through its script: a bare `copilot` in your shell loads the
   user's cached update from `~/.cache/copilot/pkg`, whatever binary it was.
   Get a binary without installing it: `npm pack @github/copilot-linux-x64@<v>`,
