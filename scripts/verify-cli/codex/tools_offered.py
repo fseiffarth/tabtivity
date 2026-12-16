@@ -1,7 +1,7 @@
 """Codex: which tools a turn offers the model, plain and under Tabby's pin.
 
     python3 scripts/verify-cli/codex/tools_offered.py <label> <bin> <port>
-    → tmp/verify-cli/codex/<label>/tools/{plain,pinned,tabby}.txt (one tool per line)
+    → tmp/verify-cli/codex/<label>/tools/{plain,pinned,tabby,tabby-nonlite}.txt (one tool per line)
 
 Offline: `codex exec` against `stub_openai.py` (its log lists every tool of the
 request, namespaced ones as `<ns>.<tool>`). `plain` is a bare launch, `pinned`
@@ -35,21 +35,23 @@ PIN = [
 ]
 
 
-def tabby_catalog(binary, out):
-    """A one-model catalog for the stub, shaped like the assistant's."""
+def tabby_catalog(binary, out, bundled=None, name="tabby-catalog.json"):
+    """A one-model catalog for the stub, shaped like the assistant's: the first bundled model, or
+    the one named `bundled` (`gpt-5.5` is not a `use_responses_lite` entry, so it keeps `web_search`)."""
     home = os.path.join(out, "h-catalog")
     os.makedirs(os.path.join(home, ".codex"), exist_ok=True)
     env = common.clean_environ(common.scratch_env(home, {"CODEX_HOME": os.path.join(home, ".codex")}))
     raw = subprocess.run([binary, "debug", "models"], env=env, cwd=home, stdin=subprocess.DEVNULL,
                          capture_output=True, text=True, timeout=60).stdout
-    model = json.loads(raw)["models"][0]
+    models = json.loads(raw)["models"]
+    model = next((m for m in models if m["slug"] == bundled), models[0])
     model.update({"slug": "stub", "display_name": "stub", "shell_type": "disabled", "apply_patch_tool_type": None,
                   "experimental_supported_tools": [], "node_repl_disabled": True})
     # Fields that switch tools on by themselves: `code_mode_only` offers `exec`/`wait`, the multi-agent
     # ones offer `collaboration.*` (and 0.177.1's `list_agent_models`). `clean_codex_entry` leaves them out.
     for field in ("tool_mode", "multi_agent_version", "multi_agent_reasoning_effort"):
         model.pop(field, None)
-    path = os.path.join(out, "tabby-catalog.json")
+    path = os.path.join(out, name)
     with open(path, "w") as f:
         json.dump({"models": [model]}, f)
     return path
@@ -108,6 +110,8 @@ def main():
     run(label, binary, port + 1, "pinned", PIN)
     catalog = tabby_catalog(binary, common.out_dir("codex", label, "tools"))
     run(label, binary, port + 2, "tabby", PIN + [f"model_catalog_json={json.dumps(catalog)}"])
+    catalog = tabby_catalog(binary, common.out_dir("codex", label, "tools"), "gpt-5.5", "tabby-nonlite-catalog.json")
+    run(label, binary, port + 3, "tabby-nonlite", PIN + [f"model_catalog_json={json.dumps(catalog)}"])
 
 
 if __name__ == "__main__":

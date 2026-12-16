@@ -114,6 +114,15 @@ gives its usage.
   and phone's writes) and `remote` (`--remote-control`). `prompt.py`, `model.py`
   and `chat_send.py` now answer the trust and external-imports questions a binary
   asks of a folder under the repo (2.1.345 trusts no parent folder).
+  `repo_trust.py <label> <bin> <port> [case…]` (no login, stub model) starts Claude in a
+  trusted folder inside a git repository (the repo untrusted) and records whether the
+  repository question comes and which row is highlighted: 2.1.348 puts `No, exit` first
+  where the repository's settings pre-approve tools and add skills or MCP servers
+  (`sub_all`), earlier builds `No, continue without trusting the repository`. Keep the
+  probe's tree outside this repo (`VERIFY_OUT=` elsewhere) for any probe that presses a bare
+  Enter, `turn_hooks.py`'s TUI cases stop on that default. `attach.py <label> <bin> <port>`
+  (no login) sends a stream-json prompt with a picture and dumps the hook payload:
+  2.1.348's `UserPromptSubmit` carries `attachments`.
 - **OpenCode** (`opencode/`): `round.sh <label> <bin> <port>` runs the whole
   set below except `db.py` for one binary into `probe-<label>.log` (eight
   ports from `<port>`); run old and new at once, ports 100 apart, and diff the
@@ -299,7 +308,8 @@ gives its usage.
   only loads together; the Tabby `features.*` pin keys are in the list).
   `tools_offered.py <label> <bin> <port>` lists the tools a `codex exec` turn
   offers a stub, bare, under Tabby's `-c` pin, and with its catalog shape
-  (`tools/{plain,pinned,tabby}.txt`): diff two labels for a tool the pin missed.
+  (`tools/{plain,pinned,tabby,tabby-nonlite}.txt`; the last takes `gpt-5.5`, a
+  non-`use_responses_lite` entry): diff two labels for a tool the pin missed.
   `title.py <label> <bin> <port>` polls the pane title (tmux `#{pane_title}`)
   at idle, at a stub-forced approval dialog and after the answer: the
   decision lamp relies on a blocked tab painting only `[ ! ]`/`[ . ] Action
@@ -393,7 +403,9 @@ gives its usage.
   queued input come from `tui.py muse <label> busy --home <a trusted home> --step
   'enter:slow turn' --step cap:busy --step 'enter:queued' --step cap:queued … -- <bin>
   --provider echo --echo-delay-ms 6000` (the trust question needs `key:Enter` first in
-  a fresh home). Fetch a binary from the public
+  a fresh home); `frames.sh <label> <bin>` takes all of those screens plus the `/`
+  menu, `/model`, `/settings`, `/help`, `/permissions`, a `!` escape and 60/42
+  columns in one go (`ui/`, `busy/`) for the frame replay. Fetch a binary from the public
   channel manifest (checklist §1.5, Meta Muse Code). Run the binary, not the
   launcher, and drive other checks with `tui.py … -- <bin> --provider echo`,
   which answers offline. Don't use its `meta` provider from a probe: with

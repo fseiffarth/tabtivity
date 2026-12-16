@@ -168,6 +168,9 @@ def tui(binary, work, env, out, args, prompt, after, settle=8):
     try:
         for _ in range(60):
             s = t.plain()
+            if "❯ No, exit" in s:
+                # 2.1.348: a repository whose settings pre-approve tools asks, and Enter ends Claude.
+                raise RuntimeError("trust question defaults to `No, exit`: run with VERIFY_OUT outside the repo")
             if "enter to confirm" in s.lower() or ("trust" in s.lower() and "folder" in s.lower()):
                 # The folder question, or the repo's CLAUDE.md importing files
                 # from outside (the outputs live under the repo): the default.
@@ -242,6 +245,9 @@ def tui_ask(binary, work, home, sid, dump, env, out, args, keys, tool="AskUserQu
     try:
         for _ in range(60):
             s = t.plain()
+            if "❯ No, exit" in s:
+                # 2.1.348: a repository whose settings pre-approve tools asks, and Enter ends Claude.
+                raise RuntimeError("trust question defaults to `No, exit`: run with VERIFY_OUT outside the repo")
             if "enter to confirm" in s.lower() or ("trust" in s.lower() and "folder" in s.lower()):
                 t.keys("Enter")
             elif "─" in s and ("for agents" in s or "for shortcuts" in s):
