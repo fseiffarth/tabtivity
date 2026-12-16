@@ -1637,10 +1637,11 @@ describe("the Reader's live rows", () => {
 
     expect(facts.textContent).toContain("Fable 88%");
 
-    // A click on any limit flips the row to bars of what is left, and back.
+    // A click on any limit flips the row to bars of what is left, and back;
+    // the context left flips with them.
     fireEvent.click(screen.getByRole("button", { name: "5h 29%" }));
     const bars = [...facts.querySelectorAll<HTMLElement>(".terminal-reader-limit-bar > span")];
-    expect(bars.map((bar) => bar.style.width)).toEqual(["29%", "6%", "88%"]);
+    expect(bars.map((bar) => bar.style.width)).toEqual(["85%", "29%", "6%", "88%"]);
     expect(facts.textContent).not.toContain("5h 29%");
     expect(screen.getByRole("button", { name: "week 6%" }).getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "week 6%" }));
@@ -1648,7 +1649,7 @@ describe("the Reader's live rows", () => {
     expect(facts.textContent).toContain("5h 29%");
   });
 
-  it("draws the context left as a meter beside its words, from the screen's line or the stored record", async () => {
+  it("shows the context left as the limits do, words or a bar on their toggle, from the screen's line or the stored record", async () => {
     invoke.mockImplementation((command: string) => Promise.resolve(
       command === "agent_tab_transcript" ? { ...transcript, truncated: false, usage: { contextLeft: 91 } } : []));
     // The screen's own line wins; with none on screen the record fills the gap.
@@ -1656,16 +1657,23 @@ describe("the Reader's live rows", () => {
     registerTerminal("p:agent-1", term);
     const first = reader(host);
     await screen.findByText("Opus is working…");
-    const fact = () => host.querySelector(".terminal-reader-facts .terminal-reader-context");
+    const fact = () => host.querySelector<HTMLElement>(".terminal-reader-facts .terminal-reader-context-fact");
     expect(fact()?.textContent).toContain("85% context left");
-    expect(fact()?.querySelector<HTMLElement>(".terminal-reader-context-bar > span")?.style.width).toBe("85%");
+    expect(fact()?.querySelector(".terminal-reader-limit-bar")).toBeNull();
     expect(fact()?.classList.contains("high")).toBe(false);
+    // Its click flips it, with the limits, to a bar of what is left.
+    fireEvent.click(fact()!);
+    expect(fact()?.textContent).not.toContain("85% context left");
+    expect(fact()?.querySelector<HTMLElement>(".terminal-reader-limit-bar > span")?.style.width).toBe("85%");
+    fireEvent.click(fact()!);
     first.unmount();
     term = fakeTerminal(["> fix it", "", "✻ Thinking… (9s · ↓ 1.2k tokens · esc to interrupt)", ">", "~/p (develop) · Opus 4.1"]);
     registerTerminal("p:agent-1", term);
     reader(host);
     await waitFor(() => expect(fact()?.textContent).toContain("91% context left"));
-    expect(fact()?.querySelector<HTMLElement>(".terminal-reader-context-bar > span")?.style.width).toBe("91%");
+    fireEvent.click(fact()!);
+    expect(fact()?.querySelector<HTMLElement>(".terminal-reader-limit-bar > span")?.style.width).toBe("91%");
+    fireEvent.click(fact()!);
   });
 
   it("names the model under a final answer that ran on another one, and under no other", async () => {

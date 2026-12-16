@@ -3512,10 +3512,13 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
         {/* As the desktop tab's ⌂/☁ badge: where a remote project's agent runs. */}
         {tab.location_movable && <button className="fact-action" disabled={!connected || agentOccupied} onClick={openLocationSheet} aria-haspopup="dialog" aria-expanded={locationSheet} title={t("mobile.location.hint")}><span className="fact-action-label">{tab.on_host && tab.host_label ? t("mobile.location.remoteNamed", { name: tab.host_label }) : t(tab.on_host ? "mobile.location.remote" : "mobile.location.here")}</span></button>}
         {tab.location_movable && isUntested("mobile.facts.locationSwitch") && <em className="composer-untested">{t("mobile.focus.untested")}</em>}
-        {contextLeft && <span className={`fact-context${contextMeter != null && contextMeter <= CONTEXT_LOW_PERCENT ? " high" : ""}`}>
-          {t("terminal.reader.contextLeft", { percent: contextLeft })}
-          {contextMeter != null && <span className="fact-context-bar" aria-hidden="true"><span style={{ width: `${contextMeter}%` }} /></span>}
-        </span>}
+        {/* Context left reads as the limits do: its words, or with their
+            bar toggle on a bar of what is left. */}
+        {contextLeft && (contextMeter == null
+          ? <span className="fact-context">{t("terminal.reader.contextLeft", { percent: contextLeft })}</span>
+          : <button type="button" className={`fact-context${contextMeter <= CONTEXT_LOW_PERCENT ? " high" : ""}`} onClick={toggleLimitBars} aria-pressed={limitBars} aria-label={limitBars ? t("terminal.reader.contextLeft", { percent: contextLeft }) : undefined}>
+            {limitBars ? <>{t("terminal.reader.contextLabel")}<span className="fact-limit-bar" aria-hidden="true"><span style={{ width: `${contextMeter}%` }} /></span></> : t("terminal.reader.contextLeft", { percent: contextLeft })}
+          </button>)}
         {contextLeft && contextMeter != null && isUntested("terminal.reader.contextMeter") && <em className="composer-untested">{t("mobile.focus.untested")}</em>}
         {limitFact(shownLimits.session, sessionReset, "mobile.facts.session", "mobile.facts.sessionLabel")}
         {limitFact(shownLimits.week, weekReset, "mobile.facts.week", "mobile.facts.weekLabel")}
