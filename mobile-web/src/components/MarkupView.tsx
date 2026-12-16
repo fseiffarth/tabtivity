@@ -1469,8 +1469,9 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     if (!held) {
       if (canvas.width !== pixelsW) canvas.width = pixelsW;
       if (canvas.height !== pixelsH) canvas.height = pixelsH;
-      // A hint for the low-latency path, ignored where unsupported.
-      const ctx = canvas.getContext("2d", { desynchronized: true });
+      // No `desynchronized` hint: Chrome on Android shows such a canvas as an
+      // opaque overlay, black wherever it is transparent (`wetInk.ts`).
+      const ctx = canvas.getContext("2d");
       if (!ctx) return null;
       held = { n, canvas, ink: new WetInk(ctx) };
       wet.current = held;

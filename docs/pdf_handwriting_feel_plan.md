@@ -152,8 +152,10 @@ New **`wetInk.ts`** — the stroke in flight, imperative, no React state:
   drawing the finished stroke gets, so nothing moves at lift. Works for every
   ink style and for a snapped-shape preview.
 - `clear()` when the gesture ends; `drop()` gives the backing store back.
-- The context is asked for with `{ desynchronized: true }` where the host
-  creates the canvas (a hint; ignored where unsupported).
+- The context is a plain `getContext("2d")`. (It first asked for
+  `{ desynchronized: true }`; Chrome on Android shows such a canvas as an
+  opaque overlay, black where transparent, so the page went black under the
+  first stroke. Dropped 2026-12-17.)
 - `rasterize.ts`: export what `WetInk` needs; `paintStrokePiece` may stay for
   callers not yet moved, and goes once both hosts are on `WetInk`.
 

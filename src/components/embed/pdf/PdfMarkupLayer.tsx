@@ -453,8 +453,9 @@ export function PdfMarkupLayer({ n, size, scale, edit }: { n: number; size: Size
       return live.ink;
     }
     fitWet(canvas);
-    // A hint for a low-latency path; ignored where unsupported.
-    const ctx = canvas.getContext("2d", { desynchronized: true });
+    // No `desynchronized` hint: a Chromium webview may show such a canvas as
+    // an opaque overlay, black wherever it is transparent (`wetInk.ts`).
+    const ctx = canvas.getContext("2d");
     if (!ctx) {
       canvas.width = 0;
       canvas.height = 0;
