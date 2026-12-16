@@ -73,6 +73,7 @@ import {
 } from "../../../lib/viewers/markupQuestions";
 import { useSettingsStore } from "../../../stores/settings";
 import { agentTabStateOf, lastTabReadAt, useActivityStore } from "../../../stores/activity";
+import { useMarkupHostTab } from "./markupHostTab";
 import { queuePromptForTab } from "../../../stores/agents/agentPrompts";
 import { useTabsStore, type TabEntry } from "../../../stores/tabs";
 import { isPromptTargetTab } from "../../agents/promptTarget";
@@ -249,12 +250,16 @@ export function agentTargets(projectId: string, tabs: readonly TabEntry[] | unde
   );
 }
 
-/** The tab a Submit goes to when the reader has not picked one: the one last
- *  deliberately opened (`lastTabReadAt`), else the first. */
+/** The tab a Submit goes to when the reader has not picked one: the agent tab
+ *  the viewer is embedded in (`host`, the Reader's Data view), else the one
+ *  last deliberately opened (`lastTabReadAt`), else the first. */
 export function defaultTarget(
   targets: readonly MarkupTarget[],
   readAt: (ptyId: string) => number | undefined = lastTabReadAt,
+  host: string | null = null,
 ): MarkupTarget | null {
+  const hosting = host ? targets.find((target) => target.ptyId === host) : undefined;
+  if (hosting) return hosting;
   let best: MarkupTarget | null = null;
   let bestAt = -1;
   for (const target of targets) {
@@ -713,12 +718,13 @@ export function usePdfMarkup({
   const targets = useMemo(() => (projectId ? agentTargets(projectId, tabs) : []), [projectId, tabs]);
   // The default is fixed when markup comes on (or the chosen tab closes), so
   // looking at another tab meanwhile does not move it under the reader.
+  const hostTab = useMarkupHostTab();
   useEffect(() => {
     if (!active) return;
     if (chosen && targets.some((target) => target.scheduleTargetId === chosen)) return;
-    const next = defaultTarget(targets)?.scheduleTargetId ?? null;
+    const next = defaultTarget(targets, lastTabReadAt, hostTab)?.scheduleTargetId ?? null;
     if (next !== chosen) setChosen(next);
-  }, [active, targets, chosen]);
+  }, [active, targets, chosen, hostTab]);
   const target = targets.find((entry) => entry.scheduleTargetId === chosen) ?? null;
   const targetPty = target?.ptyId ?? null;
   const showTab = useCallback(

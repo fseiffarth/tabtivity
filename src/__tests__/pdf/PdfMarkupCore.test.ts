@@ -161,6 +161,13 @@ describe("Submit targets", () => {
     expect(defaultTarget([], () => 1)).toBeNull();
   });
 
+  it("defaults to the agent tab the viewer is embedded in, over the last opened", () => {
+    const targets = agentTargets("p1", [tab("t1", "agent", "s1"), tab("t2", "agent", "s2")]);
+    expect(defaultTarget(targets, (pty) => (pty === "p1:t2" ? 50 : 10), "p1:t1")?.scheduleTargetId).toBe("s1");
+    // A host that takes no prompts (gone, or not an agent tab) falls back.
+    expect(defaultTarget(targets, (pty) => (pty === "p1:t2" ? 50 : 10), "p1:t9")?.scheduleTargetId).toBe("s2");
+  });
+
   it("reads the tab's live state off the activity lamps", () => {
     expect(agentTabStateOf({ busyByTab: { a: true }, attentionByTab: {} }, "a")).toBe("working");
     expect(agentTabStateOf({ busyByTab: {}, attentionByTab: { a: "decision" } }, "a")).toBe("question");

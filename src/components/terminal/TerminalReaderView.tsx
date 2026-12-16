@@ -75,6 +75,7 @@ import { CONTEXT_AGENTS } from "./TerminalReaderContext";
 import { TerminalReaderChanges } from "./TerminalReaderChanges";
 import { useCheckpointNow, useReaderCheckpoints } from "./ReaderCheckpoints";
 import { TerminalReaderFiles, type ReaderFile } from "./TerminalReaderFiles";
+import { MarkupHostTabContext } from "../embed/pdf/markupHostTab";
 import { startFilePointerDrag } from "../files/fileTreeDrag";
 import { FileDropContext } from "../files/fileDropContext";
 import { setLinkDragData } from "../../lib/terminal/linkDrag";
@@ -4042,6 +4043,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
         />
       )}
       {filesOpen && shown && (
+        <MarkupHostTabContext.Provider value={ptyId}>
         <TerminalReaderFiles
           tabKey={tabKey}
           files={readerFiles}
@@ -4062,6 +4064,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
           steerId={ptyId}
           onClose={() => onShowChat?.()}
         />
+        </MarkupHostTabContext.Provider>
       )}
       {/* The dock's place; the dock itself is in `dockHost`, here or under
           the chat in the side panel (`dockSide`). */}
