@@ -201,8 +201,15 @@ pub(crate) const AGENTS: &[AgentSpec] = &[
         // login (3.2.2+, `$VIBE_HOME/oidc_tokens.json` 0600, plus
         // `auth_mechanism.json`, which says OIDC is the mechanism: the tokens
         // alone are ignored on a fresh home) is JSON that names no command
-        // and no path, so it is shared like the other CLIs' logins.
-        auth_paths: &[auth_file(".vibe/oidc_tokens.json"), auth_file(".vibe/auth_mechanism.json")],
+        // and no path, so it is shared like the other CLIs' logins. 3.2.4 on
+        // Windows (keyring mode) keeps the bundle encrypted in
+        // `oidc_tokens.sealed.json` instead, its key in the user's Credential
+        // Manager: the same file shared, the key already is.
+        auth_paths: &[
+            auth_file(".vibe/oidc_tokens.json"),
+            auth_file(".vibe/oidc_tokens.sealed.json"),
+            auth_file(".vibe/auth_mechanism.json"),
+        ],
     },
     AgentSpec {
         id: "kiro",
