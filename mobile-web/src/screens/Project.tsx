@@ -34,7 +34,7 @@ import { markDoneSeen, markInterruptedSeen, readSeenDone, readSeenInterrupted, s
 import { OutboxGallery } from "../components/OutboxGallery";
 import { OutboxViewer, type MarkupBack, type MarkupNewTab } from "../components/OutboxViewer";
 import { ProjectFiles, asViewerFile } from "../components/ProjectFiles";
-import { closeFileTab, findFileTab, onFileTabs, readFileTabs, refreshFileTab, type FileTab } from "../filesPlace";
+import { closeFileTab, onFileTabs, readFileTabs, refreshFileTab, type FileTab } from "../filesPlace";
 import { recoverMarkupTabs } from "../markup/recoverCards";
 import { markCount } from "../markup/layer";
 import { layerKey, loadLayer } from "../markup/store";
@@ -516,18 +516,15 @@ export function Project({ id, back, switchProject, splitList, terminal }: {
   tabRows.current = detail?.tabs ?? [];
   /** Mark up from here has no chat to send to: its Submit opens a new tab of
    * the desktop's default agent, which its Open tab shows — offered once
-   * there is one. A file whose card names an agent tab still open sends
-   * there instead (`linked`). */
+   * there is one. A markup whose newest round went to an agent tab still
+   * open sends there instead (`linked`). */
   const markupNewTab = useMemo<MarkupNewTab | undefined>(
     () => detail?.agents.length && creates ? {
       projectId: id,
       // The tab opens with the view tucked away under its bar: the way back.
       show: (tab: TabRow, markupBack?: MarkupBack) => terminal(tab, { markupBack }),
-      linked: (file) => {
-        const tabId = findFileTab(id, file)?.tab;
-        // Never a tab on the remote host: it cannot read the marked pages.
-        return tabId ? tabRows.current.find((row) => row.id === tabId && row.kind === "agent" && !row.on_host) : undefined;
-      },
+      // Never a tab on the remote host: it cannot read the marked pages.
+      linked: (tabId) => tabRows.current.find((row) => row.id === tabId && row.kind === "agent" && !row.on_host),
     } : undefined,
     [detail?.agents.length, creates, id, terminal],
   );

@@ -7,6 +7,7 @@
  */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetPhoneMarkups } from "../helpers/phoneMarkupsFake";
 
 import { EMPTY_LAYER, addMark, hasSent, type Layer } from "../../../mobile-web/src/markup/layer";
 
@@ -17,6 +18,12 @@ const store = vi.hoisted(() => ({
 vi.mock("../../../mobile-web/src/markup/store", async (original) => ({
   ...(await original<typeof import("../../../mobile-web/src/markup/store")>()),
   ...store,
+  ...(await import("../helpers/phoneMarkupsFake")).legacyStoreBridge(store),
+}));
+// The file's markup object, on an in-memory host (`phoneMarkupsFake.ts`).
+vi.mock("../../../mobile-web/src/api", async (original) => ({
+  ...(await original<typeof import("../../../mobile-web/src/api")>()),
+  ...(await import("../helpers/phoneMarkupsFake")).markupApiFakes(),
 }));
 vi.mock("../../../mobile-web/src/markup/rasterize", async (original) => ({
   ...(await original<typeof import("../../../mobile-web/src/markup/rasterize")>()),
@@ -94,6 +101,7 @@ function showPicture() {
 const submitButton = () => screen.getByRole("button", { name: "Send to agent" }) as HTMLButtonElement;
 
 beforeEach(() => {
+  resetPhoneMarkups();
   localStorage.clear();
   store.loadLayer.mockReset();
   store.loadLayer.mockResolvedValue({ layer: LAYER, fingerprint: { size: PICTURE.size, modified: PICTURE.modified }, saved: 1 });

@@ -583,9 +583,9 @@ export type LegacyAdoption = "none" | "adopted" | "dropped" | "kept";
 export async function adoptLegacyLayer<F>(
   key: string,
   sync: MarkupSync<F>,
-  extra: { kind?: "pdf" | "image"; message?: string } = {},
+  extra: { kind?: "pdf" | "image"; message?: string; fingerprint?: Fingerprint } = {},
   backend: LayerBackend = indexedDbBackend,
-): Promise<{ result: LegacyAdoption; layer: Layer | null }> {
+): Promise<{ result: LegacyAdoption; layer: Layer | null; past?: Layer[] }> {
   const stored = await loadLayer(key, backend);
   if (stored === "unavailable") return { result: "kept", layer: null };
   if (!stored) {
@@ -599,8 +599,10 @@ export async function adoptLegacyLayer<F>(
   if (!target) {
     return { result: (await clearLayer(key, backend)) ? "dropped" : "kept", layer: null };
   }
-  sync.save({ layer: target, message: extra.message ?? object?.message, fingerprint: object ? undefined : stored.fingerprint, kind: extra.kind });
+  sync.save({ layer: target, message: extra.message ?? object?.message, fingerprint: object ? undefined : extra.fingerprint ?? stored.fingerprint, kind: extra.kind });
   await sync.flush();
   if (sync.unsaved()) return { result: "kept", layer: null };
-  return { result: (await clearLayer(key, backend)) ? "adopted" : "kept", layer: target };
+  // The record's undo steps come along while the object is just what it held.
+  const past = target === stored.layer && stored.past?.length ? stored.past : undefined;
+  return { result: (await clearLayer(key, backend)) ? "adopted" : "kept", layer: target, ...(past ? { past } : {}) };
 }

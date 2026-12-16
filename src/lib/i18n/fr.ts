@@ -1369,6 +1369,7 @@ export const dict: Dict = {
   "mobile.markup.submitTitle": "Envoyer les marques dans ce chat",
   "mobile.markup.modelTitle": "Changer le modèle de l'agent de ce chat",
   "mobile.markup.unsaved": "Non enregistré sur ce téléphone — son stockage est indisponible. Envoie les marques avant de fermer.",
+  "mobile.markup.pending": "Pas encore sur le bureau — gardé sur ce téléphone et enregistré là-bas dès qu'il répond.",
   "mobile.markup.changed": "Ce fichier a changé depuis que tu l’as marqué.",
   "mobile.markup.limit": "Un envoi ne peut pas en porter davantage.",
   "mobile.markup.loading": "Ouverture des pages…",

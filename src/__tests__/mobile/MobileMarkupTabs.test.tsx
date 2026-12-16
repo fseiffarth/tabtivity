@@ -6,6 +6,7 @@
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { phoneMarkups, resetPhoneMarkups } from "../helpers/phoneMarkupsFake";
 
 import { EMPTY_LAYER, addMark } from "../../../mobile-web/src/markup/layer";
 
@@ -17,6 +18,12 @@ const store = vi.hoisted(() => ({
 vi.mock("../../../mobile-web/src/markup/store", async (original) => ({
   ...(await original<typeof import("../../../mobile-web/src/markup/store")>()),
   ...store,
+  ...(await import("../helpers/phoneMarkupsFake")).legacyStoreBridge(store),
+}));
+// The file's markup object, on an in-memory host (`phoneMarkupsFake.ts`).
+vi.mock("../../../mobile-web/src/api", async (original) => ({
+  ...(await original<typeof import("../../../mobile-web/src/api")>()),
+  ...(await import("../helpers/phoneMarkupsFake")).markupApiFakes(),
 }));
 vi.mock("../../../mobile-web/src/markup/rasterize", async (original) => ({
   ...(await original<typeof import("../../../mobile-web/src/markup/rasterize")>()),
@@ -31,12 +38,6 @@ import { keyedFile, recoverMarkupTabs } from "../../../mobile-web/src/markup/rec
 import { storageKey } from "../../../src/lib/brand";
 import type { TabRow } from "../../../mobile-web/src/api";
 
-/** The round, the ticks and the agent's card wait behind the head's Agent
- * badge while marking: open its sheet (it stays open while marking). */
-const openAgent = () => {
-  const badge = screen.queryByRole("button", { name: /^Agent/ });
-  if (badge && badge.getAttribute("aria-pressed") !== "true") fireEvent.click(badge);
-};
 
 
 const PICTURE = { name: "20261001-120000-plot.png", original: "plot.png", kind: "image/png", size: 4_000, modified: 1_790_000_000 };
@@ -87,6 +88,7 @@ function showPicture() {
 const submitButton = () => screen.getByRole("button", { name: "Send to agent" }) as HTMLButtonElement;
 
 beforeEach(() => {
+  resetPhoneMarkups();
   localStorage.clear();
   store.loadLayer.mockReset();
   store.loadLayer.mockResolvedValue({ layer: LAYER, fingerprint: { size: PICTURE.size, modified: PICTURE.modified }, saved: 1 });
@@ -199,27 +201,16 @@ describe("recoverCards · markups that lost their card", () => {
   });
 });
 
-describe("MarkupView · the file's card", () => {
-  it("keeps a card for a marked file, naming the tab a Submit opened", async () => {
-    desktop();
-    render(<MarkupView projectId="p1" scope={{ project: "p1" }} file={PICTURE} newTab={{ projectId: "p1", show: vi.fn() }} onClose={vi.fn()} />);
-    openAgent();
-    showPicture();
-    await waitFor(() => expect(findFileTab("p1", { from: "outbox", place: "", name: PICTURE.name })).toMatchObject({ label: "plot.png" }));
-    await waitFor(() => expect(submitButton().disabled).toBe(false));
-    fireEvent.click(submitButton());
-    await screen.findByText("Sent to a new Claude Code tab.");
-    expect(findFileTab("p1", { from: "outbox", place: "", name: PICTURE.name })?.tab).toBe("tab-new");
-  });
-
-  it("sends a card's next round to the tab it names, opening none", async () => {
+describe("MarkupView · the tab the markup's rounds went to", () => {
+  it("sends the next round to the tab the markup's newest round went to, opening none", async () => {
     const calls = desktop([LINKED]);
-    keepMarkupTab("p1", { ...OUTBOX_CARD, tab: LINKED.id });
+    phoneMarkups.current.seed(`outbox:${PICTURE.name}`, LAYER);
+    phoneMarkups.current.round(`outbox:${PICTURE.name}`, { id: "r1", tab: LINKED.id, state: "done" });
     const show = vi.fn();
     render(<MarkupView projectId="p1" scope={{ project: "p1" }} file={PICTURE} onClose={vi.fn()}
-      newTab={{ projectId: "p1", show, linked: (file) => findFileTab("p1", file)?.tab === LINKED.id ? LINKED : undefined }} />);
+      newTab={{ projectId: "p1", show, linked: (tabId) => (tabId === LINKED.id ? LINKED : undefined) }} />);
     showPicture();
-    expect(screen.getByText("Marks go to the Paper review tab.")).toBeTruthy();
+    expect(await screen.findByText("Marks go to the Paper review tab.")).toBeTruthy();
     expect(screen.queryByText(/Send to agent opens a new tab of your default agent/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open tab" }));
     expect(show).toHaveBeenCalledWith(LINKED, expect.objectContaining({ file: PICTURE }));

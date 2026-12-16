@@ -1363,6 +1363,7 @@ export const enSource = {
   "mobile.markup.submitTitle": "Send the marks to this chat",
   "mobile.markup.modelTitle": "Change the model of this chat's agent",
   "mobile.markup.unsaved": "Not saved on this phone — its storage is unavailable. Send the marks before you close this.",
+  "mobile.markup.pending": "Not on the desktop yet — kept on this phone and saved there once it answers.",
   "mobile.markup.changed": "This file changed since you marked it.",
   "mobile.markup.limit": "That is as much as one send can carry.",
   "mobile.markup.loading": "Opening the pages…",
