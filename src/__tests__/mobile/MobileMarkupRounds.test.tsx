@@ -7,6 +7,7 @@
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { phoneMarkups, resetPhoneMarkups } from "../helpers/phoneMarkupsFake";
 
 import { EMPTY_LAYER, addMark, markSent, type Layer } from "../../../mobile-web/src/markup/layer";
 import { SETTLE_MS } from "../../../mobile-web/src/markup/submitState";
@@ -22,6 +23,12 @@ const store = vi.hoisted(() => ({
 vi.mock("../../../mobile-web/src/markup/store", async (original) => ({
   ...(await original<typeof import("../../../mobile-web/src/markup/store")>()),
   ...store,
+  ...(await import("../helpers/phoneMarkupsFake")).legacyStoreBridge(store),
+}));
+// The file's markup object, on an in-memory host (`phoneMarkupsFake.ts`).
+vi.mock("../../../mobile-web/src/api", async (original) => ({
+  ...(await original<typeof import("../../../mobile-web/src/api")>()),
+  ...(await import("../helpers/phoneMarkupsFake")).markupApiFakes(),
 }));
 vi.mock("../../../mobile-web/src/markup/rasterize", async (original) => ({
   ...(await original<typeof import("../../../mobile-web/src/markup/rasterize")>()),
@@ -107,6 +114,7 @@ const markupBodies = (calls: Call[]) => calls.filter((call) => call.url.endsWith
 const submitButton = () => screen.getByRole("button", { name: "Send to agent" }) as HTMLButtonElement;
 
 beforeEach(() => {
+  resetPhoneMarkups();
   localStorage.clear();
   store.loadLayer.mockReset();
   store.loadLayer.mockResolvedValue({ layer: LAYER, fingerprint: { size: PICTURE.size, modified: PICTURE.modified }, saved: 1 });
@@ -147,7 +155,7 @@ describe("MarkupView · rounds", () => {
     await waitFor(() => expect(onSend).toHaveBeenCalledWith("Round 2"));
 
     const [, second] = markupBodies(calls);
-    expect(Object.keys(second).sort()).toEqual(["mode", "pages", "picture", "round", "source"]);
+    expect(Object.keys(second).sort()).toEqual(["markup", "mode", "pages", "picture", "round", "source"]);
     // Apply marks directly is on unset: each Submit asks for an apply round.
     expect(second.mode).toBe("apply");
     expect(second.pages).toHaveLength(1);
@@ -182,7 +190,7 @@ describe("MarkupView · rounds", () => {
     await waitFor(() => expect(onSend).toHaveBeenCalledWith(markupForSubagent("Round 1")));
     expect(markupForSubagent("Round 1").startsWith(`${MARKUP_SUBAGENT_LINE}\n\n`)).toBe(true);
     // The wrapper is the viewer's: the desktop's request is unchanged.
-    expect(Object.keys(markupBodies(calls)[0]).sort()).toEqual(["mode", "pages", "picture", "round", "source"]);
+    expect(Object.keys(markupBodies(calls)[0]).sort()).toEqual(["markup", "mode", "pages", "picture", "round", "source"]);
   });
 
   it("shows what the agent does with the round, in a pill that follows it", async () => {
@@ -279,7 +287,7 @@ describe("MarkupView · rounds", () => {
       if (ask.type === "text") queueMicrotask(() => say({ type: "text", id: ask.id, page: ask.page, runs: [{ str: "Hello world", x: 5, y: 8, w: 66, h: 12 }] }));
     });
     // The bytes arrive, then the frame says it is up and what the pages are.
-    await waitFor(() => expect(calls.some((call) => call.url.endsWith(".pdf"))).toBe(true));
+    await waitFor(() => expect(calls.some((call) => call.url.includes("/outbox/") && call.url.includes(".pdf"))).toBe(true));
     act(() => { say({ type: "ready" }); say({ type: "meta", pages: [{ w: 800, h: 600 }] }); });
     await waitFor(() => expect(asked).toContain("open"));
     await waitFor(() => expect(submitButton().disabled).toBe(false));
@@ -317,7 +325,7 @@ describe("MarkupView · rounds", () => {
       if (ask.type === "snapshot") queueMicrotask(() => say({ type: "snapshot", id: ask.id, n: ask.n }));
       if (ask.type === "text") queueMicrotask(() => say({ type: "text", id: ask.id, page: ask.page, runs: [] }));
     });
-    await waitFor(() => expect(calls.some((call) => call.url.endsWith(".pdf"))).toBe(true));
+    await waitFor(() => expect(calls.some((call) => call.url.includes("/outbox/") && call.url.includes(".pdf"))).toBe(true));
     act(() => { say({ type: "ready" }); say({ type: "meta", pages: [{ w: 800, h: 600 }, { w: 800, h: 600 }, { w: 800, h: 600 }] }); });
     await waitFor(() => expect(asked).toContain("open"));
     await waitFor(() => expect(submitButton().disabled).toBe(false));
@@ -462,25 +470,22 @@ describe("MarkupView · rounds", () => {
     expect(screen.getByRole("switch", { name: "Show sent marks" }).getAttribute("aria-checked")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: /Reload PDF/ }));
 
-    await waitFor(() => expect(store.moveLayer).toHaveBeenCalledWith(
-      `p1:outbox:${PDF.name}`, `p1:outbox:${NEWER.name}`, { size: NEWER.size, modified: NEWER.modified },
-    ));
-    expect(refresh).toHaveBeenCalledWith(expect.objectContaining({ name: PDF.name }));
+    await waitFor(() => expect(refresh).toHaveBeenCalledWith(expect.objectContaining({ name: PDF.name })));
     // A new frame for the new bytes; the layer is not read back over itself.
     await waitFor(() => expect(screen.getByTitle("pdf")).not.toBe(frame));
     await waitFor(() => expect(calls.some((call) => call.url.includes(`/outbox/${NEWER.name}?`))).toBe(true));
-    // Read once more for the moved record's stamp (the next save is checked
-    // against it); the marks in hand are the ones kept, not read back.
-    expect(store.loadLayer.mock.calls.map((call) => call[0])).toEqual([`p1:outbox:${PDF.name}`, `p1:outbox:${NEWER.name}`]);
+    // The marks stay on the file's markup object — nothing moves, nothing is
+    // read back — stamped with the newer copy.
+    expect(store.moveLayer).not.toHaveBeenCalled();
+    expect(store.loadLayer.mock.calls.map((call) => call[0])).toEqual([`p1:outbox:${PDF.name}`]);
     expect(screen.queryByText("This file changed since you marked it.")).toBeNull();
     await waitFor(() => {
-      const saves = store.saveLayer.mock.calls as unknown as [string, Layer, { size: number; modified: number }][];
-      const saved = saves[saves.length - 1];
-      expect(saved[0]).toBe(`p1:outbox:${NEWER.name}`);
-      expect(saved[2]).toEqual({ size: NEWER.size, modified: NEWER.modified });
+      const object = phoneMarkups.current.object(`outbox:${PDF.name}`)!;
+      expect(object.fingerprint).toEqual({ size: NEWER.size, modified: NEWER.modified });
+      const layer = phoneMarkups.current.layer(`outbox:${PDF.name}`)!;
       // The unsent box is still there to send, and the sent marks too.
-      expect(saved[1].pages[1].marks).toHaveLength(1);
-      expect(saved[1].sent?.pages[1].marks.length).toBeGreaterThan(0);
+      expect(layer.pages[1].marks).toHaveLength(1);
+      expect(layer.sent?.pages[1].marks.length).toBeGreaterThan(0);
     });
     // The sent marks stay on show to check the changes against; only the
     // reader erases or hides them.
@@ -534,10 +539,10 @@ describe("MarkupView · apply rounds and Undo", () => {
   const undoButton = () => screen.queryByRole("button", { name: "Undo the agent's changes from this round" });
 
   /** A PDF view, Submitted, through one turn of the agent to finished. */
-  async function finishedRound(calls: Call[], onSend: (text: string) => MarkupSend, refresh = vi.fn(async (file: OutboxFile) => file)) {
+  async function finishedRound(calls: Call[], onSend: (text: string) => MarkupSend, refresh = vi.fn(async (file: OutboxFile) => file), projectId = "p1") {
     writeFlag("markupAutoReload", false);
     store.loadLayer.mockResolvedValue({ layer: LAYER, fingerprint: { size: PDF.size, modified: PDF.modified }, saved: 1 });
-    const view = (agent: AgentSignal) => <MarkupView tabId="t1" projectId="p1" scope={{ tab: "t1" }} file={PDF} onSend={onSend} agent={agent} refresh={refresh} onClose={() => {}} />;
+    const view = (agent: AgentSignal) => <MarkupView tabId="t1" projectId={projectId} scope={{ tab: "t1" }} file={PDF} onSend={onSend} agent={agent} refresh={refresh} onClose={() => {}} />;
     const { rerender } = render(view("idle"));
     openAgent();
     await waitFor(() => expect(submitButton().disabled).toBe(false));
@@ -608,8 +613,7 @@ describe("MarkupView · apply rounds and Undo", () => {
     openAgent();
     await act(async () => { vi.advanceTimersByTime(SETTLE_MS); });
     vi.useRealTimers();
-    // Auto-reload drew the agent's copy.
-    await waitFor(() => expect(store.moveLayer).toHaveBeenCalledWith(`p1:outbox:${PDF.name}`, `p1:outbox:${NEWER.name}`, expect.anything()));
+    // Auto-reload drew the agent's copy (the marks stay on the markup object).
     await waitFor(() => expect(calls.some((call) => call.url.includes(`/outbox/${NEWER.name}?`))).toBe(true));
     store.moveLayer.mockClear();
     const copyFetches = () => calls.filter((call) => call.url.includes(`/outbox/${PDF.name}?`)).length;
@@ -618,8 +622,8 @@ describe("MarkupView · apply rounds and Undo", () => {
     fireEvent.click(within(await screen.findByRole("dialog", { name: "Undo the agent's changes from these marks?" })).getByRole("button", { name: "Undo" }));
     expect(await screen.findByText("Undone — the files are back as they were before the round.")).toBeTruthy();
     // Back on the copy the round's marks were drawn on, not the agent's.
-    await waitFor(() => expect(store.moveLayer).toHaveBeenCalledWith(`p1:outbox:${NEWER.name}`, `p1:outbox:${PDF.name}`, { size: PDF.size, modified: PDF.modified }));
     await waitFor(() => expect(copyFetches()).toBeGreaterThan(fetchedBefore));
+    await waitFor(() => expect(phoneMarkups.current.object(`outbox:${PDF.name}`)?.fingerprint).toEqual({ size: PDF.size, modified: PDF.modified }));
     // The agent's turn on the note finishes: its old copy is no new version.
     store.moveLayer.mockClear();
     const looks = refresh.mock.calls.length;
@@ -678,7 +682,8 @@ describe("MarkupView · apply rounds and Undo", () => {
 
   it("saves the record when only the undo steps change: an Undo forgets the round in the steps behind the present", async () => {
     const calls = undoDesktop();
-    await finishedRound(calls, () => "sent");
+    // A tab with no project: its marks stay in this phone's store with their steps.
+    await finishedRound(calls, () => "sent", undefined, "tab:t1");
     const saved = () => store.saveLayer.mock.calls as unknown as [string, Layer, { size: number; modified: number }, undefined, Layer[]][];
     const logged = (past: Layer[]) => past.some((step) => (step.sent?.log?.length ?? 0) > 0);
     // Clearing the sent marks leaves the logged round only in the steps behind.
@@ -872,16 +877,28 @@ describe("MarkupView · when the layer is saved", () => {
   const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
   const saves = () => store.saveLayer.mock.calls as unknown as [string, Layer, { size: number; modified: number }, undefined, Layer[]][];
 
-  it("writes the empty layer once for a file with no record (a delete), and nothing more", async () => {
+  it("writes nothing for a file with no markup until a mark is drawn", async () => {
     desktop();
     store.loadLayer.mockResolvedValue(null);
     store.saveLayer.mockClear();
     render(<MarkupView tabId="t1" projectId="p1" scope={{ tab: "t1" }} file={PICTURE} onSend={() => "sent"} onClose={() => {}} />);
     showPicture();
+    await waitFor(() => expect(phoneMarkups.current.reads).toContain(`outbox:${PICTURE.name}`));
+    await flush();
+    expect(store.saveLayer).not.toHaveBeenCalled();
+    expect(phoneMarkups.current.saves).toEqual([]);
+  });
+
+  it("writes the empty layer once for a file with no record in a tab with no project (a delete), and nothing more", async () => {
+    desktop();
+    store.loadLayer.mockResolvedValue(null);
+    store.saveLayer.mockClear();
+    render(<MarkupView tabId="t1" projectId="tab:t1" scope={{ tab: "t1" }} file={PICTURE} onSend={() => "sent"} onClose={() => {}} />);
+    showPicture();
     await waitFor(() => expect(store.saveLayer).toHaveBeenCalledTimes(1));
     await flush();
     expect(store.saveLayer).toHaveBeenCalledTimes(1);
-    expect(saves()[0][0]).toBe(`p1:outbox:${PICTURE.name}`);
+    expect(saves()[0][0]).toBe(`tab:t1:outbox:${PICTURE.name}`);
     expect(saves()[0][1]).toEqual(EMPTY_LAYER);
     expect(saves()[0][2]).toEqual({ size: PICTURE.size, modified: PICTURE.modified });
     expect(saves()[0][4]).toEqual([]);
@@ -912,11 +929,11 @@ describe("MarkupView · when the layer is saved", () => {
     expect(store.saveLayer).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "More" }));
     fireEvent.click(screen.getByRole("button", { name: /Reload PDF/ }));
-    await waitFor(() => expect(store.saveLayer).toHaveBeenCalled());
-    const last = saves()[saves().length - 1];
-    expect(last[0]).toBe(`p1:outbox:${PDF.name}`);
-    expect(last[2]).toEqual({ size: 9_600, modified: 1_790_050_000 });
-    expect(last[1]).toBe(sent);
+    // One write: the stamp alone, no page.
+    await waitFor(() => expect(phoneMarkups.current.saves).toHaveLength(1));
+    expect(phoneMarkups.current.saves[0].change).toEqual({ fingerprint: { size: 9_600, modified: 1_790_050_000 } });
+    expect(phoneMarkups.current.object(`outbox:${PDF.name}`)!.fingerprint).toEqual({ size: 9_600, modified: 1_790_050_000 });
+    expect(phoneMarkups.current.layer(`outbox:${PDF.name}`)).toEqual(sent);
     expect(store.moveLayer).not.toHaveBeenCalled();
     expect(store.loadLayer).toHaveBeenCalledTimes(1);
   });

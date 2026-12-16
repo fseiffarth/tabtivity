@@ -8,6 +8,7 @@
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetPhoneMarkups } from "../helpers/phoneMarkupsFake";
 
 import { EMPTY_LAYER, addMark, type Layer } from "../../../mobile-web/src/markup/layer";
 
@@ -20,6 +21,12 @@ const store = vi.hoisted(() => ({
 vi.mock("../../../mobile-web/src/markup/store", async (original) => ({
   ...(await original<typeof import("../../../mobile-web/src/markup/store")>()),
   ...store,
+  ...(await import("../helpers/phoneMarkupsFake")).legacyStoreBridge(store),
+}));
+// The file's markup object, on an in-memory host (`phoneMarkupsFake.ts`).
+vi.mock("../../../mobile-web/src/api", async (original) => ({
+  ...(await original<typeof import("../../../mobile-web/src/api")>()),
+  ...(await import("../helpers/phoneMarkupsFake")).markupApiFakes(),
 }));
 
 import { MarkupView } from "../../../mobile-web/src/components/MarkupView";
@@ -62,6 +69,7 @@ const lastSaved = (): unknown[] | undefined => {
 };
 
 beforeEach(() => {
+  resetPhoneMarkups();
   localStorage.clear();
   writeMarkupOpen("reading");
   store.saveLayer.mockClear();

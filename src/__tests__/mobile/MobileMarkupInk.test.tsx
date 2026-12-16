@@ -10,6 +10,7 @@
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetPhoneMarkups } from "../helpers/phoneMarkupsFake";
 
 import { EMPTY_LAYER, addMark, type InkMark, type Layer } from "../../../mobile-web/src/markup/layer";
 import { readPenPrefs } from "../../../mobile-web/src/markup/pen";
@@ -23,6 +24,12 @@ const store = vi.hoisted(() => ({
 vi.mock("../../../mobile-web/src/markup/store", async (original) => ({
   ...(await original<typeof import("../../../mobile-web/src/markup/store")>()),
   ...store,
+  ...(await import("../helpers/phoneMarkupsFake")).legacyStoreBridge(store),
+}));
+// The file's markup object, on an in-memory host (`phoneMarkupsFake.ts`).
+vi.mock("../../../mobile-web/src/api", async (original) => ({
+  ...(await original<typeof import("../../../mobile-web/src/api")>()),
+  ...(await import("../helpers/phoneMarkupsFake")).markupApiFakes(),
 }));
 
 import { MarkupView } from "../../../mobile-web/src/components/MarkupView";
@@ -80,6 +87,7 @@ async function open(layer: Layer | null = null, past?: Layer[], reader?: { actio
 const frames = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
 
 beforeEach(() => {
+  resetPhoneMarkups();
   localStorage.clear();
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "not_found" }), { status: 404 })));
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {

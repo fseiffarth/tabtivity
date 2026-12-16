@@ -6,6 +6,7 @@
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { phoneMarkups, resetPhoneMarkups } from "../helpers/phoneMarkupsFake";
 
 import { EMPTY_LAYER } from "../../../mobile-web/src/markup/layer";
 
@@ -18,6 +19,12 @@ const store = vi.hoisted(() => ({
 vi.mock("../../../mobile-web/src/markup/store", async (original) => ({
   ...(await original<typeof import("../../../mobile-web/src/markup/store")>()),
   ...store,
+  ...(await import("../helpers/phoneMarkupsFake")).legacyStoreBridge(store),
+}));
+// The file's markup object, on an in-memory host (`phoneMarkupsFake.ts`).
+vi.mock("../../../mobile-web/src/api", async (original) => ({
+  ...(await original<typeof import("../../../mobile-web/src/api")>()),
+  ...(await import("../helpers/phoneMarkupsFake")).markupApiFakes(),
 }));
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
@@ -38,6 +45,7 @@ vi.mock("@xterm/xterm", () => ({
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
 vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
 
+import { ApiError, type PhoneMarkupAsk } from "../../../mobile-web/src/api";
 import { MarkupView } from "../../../mobile-web/src/components/MarkupView";
 import { ARRIVAL_GUARD_MS } from "../../lib/viewers/markupQuestionPicks";
 import type { MarkupSend } from "../../../mobile-web/src/components/OutboxViewer";
@@ -82,6 +90,21 @@ function desktop(asks: () => unknown[], answer: () => Answer = () => ({ status: 
     if (url.endsWith("/schedules")) return jsonResponse(200, { schedules: [], time_zone: "UTC", next_runs: {} });
     return jsonResponse(200, {});
   }));
+  // The file's markup object holds the asks (`…/markups/{id}/questions`),
+  // whichever tab asked; answers and dismissals go through its routes.
+  const host = phoneMarkups.current;
+  for (const file of [PICTURE, PDF]) host.seed(`outbox:${file.name}`, EMPTY_LAYER);
+  host.asksOf = (id: string) => {
+    calls.push({ url: `/api/v1/projects/p1/markups/${id}/questions`, method: "GET" });
+    return asks() as (PhoneMarkupAsk & { tab: string | null })[];
+  };
+  host.settle = (id: string, askId: string, answers?: unknown) => {
+    const dismiss = answers === undefined;
+    calls.push({ url: `/api/v1/projects/p1/markups/${id}/${dismiss ? "dismiss" : "answer"}`, method: "POST", body: JSON.stringify(dismiss ? { ask_id: askId } : { ask_id: askId, answers }) });
+    if (dismiss) return;
+    const { status, body } = answer();
+    if (status >= 400) throw new ApiError(status, (body as { error?: string }).error ?? "other");
+  };
   return calls;
 }
 
@@ -101,6 +124,7 @@ const TWO = {
 };
 
 beforeEach(() => {
+  resetPhoneMarkups();
   localStorage.clear();
   store.loadLayer.mockReset();
   store.loadLayer.mockResolvedValue(null);
@@ -213,8 +237,8 @@ describe("MarkupView · the agent's questions", () => {
     expect(within(card).getByText("Recommended")).toBeTruthy();
     // A picture has no text to pin to: no chip, no pin.
     expect(within(card).queryByRole("button", { name: /Show on page/ })).toBeNull();
-    const asked = calls.find((call) => call.url.includes("/markup/questions"))!;
-    expect(asked.url).toBe(`/api/v1/tabs/t1/markup/questions?source=${encodeURIComponent(`outbox:${PICTURE.name}`)}`);
+    const asked = calls.find((call) => call.url.endsWith("/questions"))!;
+    expect(asked.url).toBe(`/api/v1/projects/p1/markups/${phoneMarkups.current.object(`outbox:${PICTURE.name}`)!.id}/questions`);
 
     // One tap only picks, even for a lone single-select question: the card
     // opens under a pen that is busy marking.
@@ -223,11 +247,11 @@ describe("MarkupView · the agent's questions", () => {
     fireEvent.click(within(card).getByRole("button", { name: /The paragraph/ }));
     expect(within(card).getByRole("button", { name: /The paragraph/ }).getAttribute("aria-pressed")).toBe("true");
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
-    expect(posted(calls, "/markup/answer")).toEqual([]);
+    expect(posted(calls, "/answer")).toEqual([]);
     asks = [];
     expect(send.disabled).toBe(false);
     fireEvent.click(send);
-    await waitFor(() => expect(posted(calls, "/markup/answer")).toEqual([{ ask_id: ASK, answers: [{ options: [1] }] }]));
+    await waitFor(() => expect(posted(calls, "/answer")).toEqual([{ ask_id: ASK, answers: [{ options: [1] }] }]));
     await waitFor(() => expect(screen.queryByRole("region", { name: "The agent's questions about your marks" })).toBeNull());
     // The chat gets nothing from the phone: the desktop queued the answer.
     expect(onSend).not.toHaveBeenCalled();
@@ -259,7 +283,7 @@ describe("MarkupView · the agent's questions", () => {
     fireEvent.click(within(card).getByRole("button", { name: "OK" }));
     expect(send.disabled).toBe(false);
     fireEvent.click(send);
-    await waitFor(() => expect(posted(calls, "/markup/answer")).toEqual([
+    await waitFor(() => expect(posted(calls, "/answer")).toEqual([
       { ask_id: ASK, answers: [{ options: [0, 1] }, { options: [], other: "only in the appendix" }] },
     ]));
   });
@@ -292,14 +316,14 @@ describe("MarkupView · the agent's questions", () => {
     fireEvent.click(within(card).getByRole("button", { name: "Previous question" }));
     expect(within(card).getByRole("button", { name: /colour/ }).getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(within(card).getByRole("button", { name: "Send answers" }));
-    await waitFor(() => expect(posted(calls, "/markup/answer")).toEqual([{ ask_id: ASK, answers: [{ options: [0] }, { options: [0] }] }]));
+    await waitFor(() => expect(posted(calls, "/answer")).toEqual([{ ask_id: ASK, answers: [{ options: [0] }, { options: [0] }] }]));
   });
 
   it("keeps the card when the answer could not be delivered, and closes it to answer in the chat", async () => {
     // Like the desktop, stop listing the ask once it is dismissed: a poll that
     // lands after the dismissal must not bring the card back.
     const calls: Call[] = desktop(
-      () => (posted(calls, "/markup/dismiss").length ? [] : [TWO]),
+      () => (posted(calls, "/dismiss").length ? [] : [TWO]),
       () => ({ status: 409, body: { error: "delivery_failed" } }),
     );
     render(<MarkupView tabId="t1" projectId="p1" scope={{ tab: "t1" }} file={PICTURE} onSend={() => "sent"} onClose={() => {}} />);
@@ -315,7 +339,7 @@ describe("MarkupView · the agent's questions", () => {
     expect(within(card).getByRole("alert").textContent).toContain("still open");
 
     fireEvent.click(within(card).getByRole("button", { name: "Answer in chat instead" }));
-    await waitFor(() => expect(posted(calls, "/markup/dismiss")).toEqual([{ ask_id: ASK }]));
+    await waitFor(() => expect(posted(calls, "/dismiss")).toEqual([{ ask_id: ASK }]));
     await waitFor(() => expect(screen.queryByRole("region", { name: "The agent's questions about your marks" })).toBeNull());
   });
 
@@ -330,8 +354,8 @@ describe("MarkupView · the agent's questions", () => {
     expect(within(card).getByRole("button", { name: /The paragraph/ }).getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(within(card).getByRole("button", { name: "Answer in chat instead" }));
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
-    expect(posted(calls, "/markup/answer")).toEqual([]);
-    expect(posted(calls, "/markup/dismiss")).toEqual([]);
+    expect(posted(calls, "/answer")).toEqual([]);
+    expect(posted(calls, "/dismiss")).toEqual([]);
     settle();
     fireEvent.click(within(card).getByRole("button", { name: /The paragraph/ }));
     expect(within(card).getByRole("button", { name: /The paragraph/ }).getAttribute("aria-pressed")).toBe("true");
@@ -351,20 +375,20 @@ describe("MarkupView · the agent's questions", () => {
     await waitFor(() => expect(within(card).getByText("Move the figure or the paragraph?")).toBeTruthy(), { timeout: 5_000 });
   });
 
-  it("never asks while the page is hidden, and not in a view that cannot answer", async () => {
+  it("never asks while the page is hidden, and shows the markup's questions in any view of it", async () => {
     const calls = desktop(() => [ONE]);
     const hidden = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
     const { unmount } = render(<MarkupView tabId="t1" projectId="p1" scope={{ tab: "t1" }} file={PICTURE} onSend={() => "sent"} onClose={() => {}} />);
     openAgent();
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
-    expect(calls.some((call) => call.url.includes("/markup/questions"))).toBe(false);
+    expect(calls.some((call) => call.url.endsWith("/questions"))).toBe(false);
     hidden.mockRestore();
     unmount();
-    // No agent tab to answer into (a new-tab Submit): no card, no poll.
+    // No agent tab of its own (a new-tab Submit): the markup's questions are
+    // the file's, whichever tab asked — the card answers through the markup.
     render(<MarkupView projectId="p1" scope={{ tab: "t1" }} file={PICTURE} newTab={{ projectId: "p1", show: () => {} }} onClose={() => {}} />);
     openAgent();
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
-    expect(calls.some((call) => call.url.includes("/markup/questions"))).toBe(false);
+    expect(await screen.findByRole("region", { name: "The agent's questions about your marks" })).toBeTruthy();
   });
 
   it("pins a PDF question at the words the sealed frame found, and the pin opens its question", async () => {

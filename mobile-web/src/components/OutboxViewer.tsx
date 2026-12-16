@@ -1,15 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import type { MarkupOpen } from "../markup/openTarget";
 import { CloseIcon } from "../glyphs";
 import { useT } from "../../../src/lib/i18n";
 import { isMedia, markablePicture, openOutside, refreshProjectFile, sentName, viewLimits, viewerFileUrl, type OutboxFile, type TabRow, type ViewerScope } from "../api";
-import { layerKey } from "../markup/store";
 import { shareAs, shareSize, useOutboxShare } from "../outboxShare";
 import { ShareSizeSheet } from "./ShareSizeSheet";
 import { formatBytes } from "../../../src/lib/formatBytes";
 import { isUntested } from "../../../src/lib/untested";
 import { MarkupView } from "./MarkupView";
 import type { AgentSignal } from "../markup/submitState";
-import type { FileTabFile } from "../filesPlace";
 import { openingOutsideStrands } from "../platform";
 import { canPrint, clearPrint, printContent } from "../print";
 import { useBackLayer } from "../backStack";
@@ -69,9 +68,10 @@ export type MarkupNewTab = {
   folder?: string;
   show: (tab: TabRow, back?: MarkupBack) => void;
   refresh?: (file: OutboxFile) => Promise<OutboxFile | null>;
-  /** The open agent tab the file's card says its earlier rounds went to
-   * (`filesPlace.ts`): Submit sends there rather than opening another. */
-  linked?: (file: FileTabFile) => TabRow | undefined;
+  /** The open agent tab of this public id — the tab the markup's newest
+   * round went to (`MarkupView`): Submit sends there rather than opening
+   * another. Undefined for a tab that is gone or cannot take marks. */
+  linked?: (tabId: string) => TabRow | undefined;
 };
 
 const INLINE_LIMIT = 1024 * 1024;
@@ -159,7 +159,7 @@ const UNSURE_PICTURES = new Set(["image/heic", "image/heif", "image/avif"]);
  * zooms the whole page and then cannot pan it. A swipe steps only while the
  * picture is at its fitted size; zoomed in, a drag moves the picture.
  */
-export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, newTab, startMarking = false, paned = false, offline }: {
+export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, newTab, startMarking = false, paned = false, offline, onSwitch }: {
   /** Where the bytes come from: the outbox, or the project's own tree (the
    * read-only file browser, `ProjectFiles`) — the same viewer for both. */
   scope: ViewerScope;
@@ -183,6 +183,9 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
    * or in the pane beside a landscape iPad's chat (`Terminal`), rather than
    * over it: not modal, and drawn in the pane's part of the screen. Marking
    * up still takes the whole screen. */
+  /** Another markup of the project in place of this file (`MarkupView`'s
+   * `onSwitch`): the host remounts the viewer on it. */
+  onSwitch?: (open: MarkupOpen) => void;
   paned?: boolean;
   /** A kept offline file (`offline/store.ts`): shown from its bytes, with
    * nothing asked of the host. Its marks are kept under the project and
@@ -400,8 +403,9 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
    * the PDF reader and Mark up open that file itself, through the drawer's
    * door, so one project file has one layer wherever it is opened from — the
    * drawer, the chat, the gallery, the Focus banner — and Submit's SyncTeX
-   * lines and Reload see the file, not a copy of it. The copy's own marks
-   * move over once (`adoptFrom`). Plain viewing — a picture, its stepping,
+   * lines and Reload see the file, not a copy of it. A layer an older build
+   * kept under the copy's name is adopted into the file's markup object
+   * (`legacyCopy`). Plain viewing — a picture, its stepping,
    * Save and Share — stays on the copy. */
   const inFiles = "files" in scope;
   const shared = useMemo(() => {
@@ -413,12 +417,12 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
       place: row.place,
       folder: row.folder,
       refresh: refreshProjectFile(target, row.folder),
-      adoptFrom: layerKey(target, { outbox: file.name }),
+      legacyCopy: file.name as string | undefined,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the row's fields, not its object: a listing poll hands a new one
   }, [row?.token, row?.name, row?.kind, row?.size, row?.modified, row?.place, row?.folder, inFiles, target, file.name]);
   /** What Mark up (and a PDF's reader) shows: the project file, or the file. */
-  const marked = shared ?? { scope, file, place: markup?.place ?? fresh?.place ?? offline?.place, folder: markup?.folder ?? fresh?.folder ?? offline?.folder, refresh: markup?.refresh ?? fresh?.refresh, adoptFrom: undefined };
+  const marked = shared ?? { scope, file, place: markup?.place ?? fresh?.place ?? offline?.place, folder: markup?.folder ?? fresh?.folder ?? offline?.folder, refresh: markup?.refresh ?? fresh?.refresh, legacyCopy: undefined };
   // Mark up and a PDF's reader are a `MarkupView`, which takes Back itself.
   useBackLayer(onClose, !(marking && canMarkHere) && !isPdf);
   // Everything opened is kept for offline (`offline/keep.ts`): a picture or
@@ -437,7 +441,7 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
   } : undefined;
   if (marking && canMarkHere) {
     return <><MarkupView tabId={markup?.tabId} projectId={target} scope={marked.scope} file={marked.file} place={marked.place} folder={marked.folder}
-      offline={offlineSource} onSend={markup?.onSend ?? offlineSend} newTab={fresh} agent={markup?.agent} model={markup?.model} pickModel={markup?.pickModel} dialog={markup?.dialog} refresh={marked.refresh} adoptFrom={marked.adoptFrom} toChat={markup?.toChat} onClose={() => setMarking(false)} share={shareWhileMarking} />{sizeAsk}</>;
+      offline={offlineSource} onSend={markup?.onSend ?? offlineSend} newTab={fresh} agent={markup?.agent} model={markup?.model} pickModel={markup?.pickModel} dialog={markup?.dialog} refresh={marked.refresh} legacyCopy={marked.legacyCopy} toChat={markup?.toChat} onClose={() => setMarking(false)} share={shareWhileMarking} onSwitch={onSwitch} />{sizeAsk}</>;
   }
   /** Print: a picture, or a text once the whole of it is read in; a PDF's
    * pages are the reader's to print (`MarkupView`). */
@@ -463,8 +467,8 @@ export function OutboxViewer({ scope, file, pictures, onStep, onClose, markup, n
   if (isPdf) {
     return <><MarkupView tabId={markup?.tabId} projectId={target} place={marked.place} folder={marked.folder} onSend={markup?.onSend ?? offlineSend}
       offline={offlineSource} onBytes={keepPdf}
-      newTab={fresh} agent={markup?.agent} model={markup?.model} pickModel={markup?.pickModel} dialog={markup?.dialog} toChat={markup?.toChat} refresh={marked.refresh} scope={marked.scope} file={marked.file} adoptFrom={marked.adoptFrom} onClose={onClose}
-      startMarking={startMarking} paned={paned} reader={{ actions, alert: sharing.failed === file.name ? t("mobile.outbox.shareError") : undefined }} share={shareWhileMarking} />{sizeAsk}</>;
+      newTab={fresh} agent={markup?.agent} model={markup?.model} pickModel={markup?.pickModel} dialog={markup?.dialog} toChat={markup?.toChat} refresh={marked.refresh} scope={marked.scope} file={marked.file} legacyCopy={marked.legacyCopy} onClose={onClose}
+      startMarking={startMarking} paned={paned} reader={{ actions, alert: sharing.failed === file.name ? t("mobile.outbox.shareError") : undefined }} share={shareWhileMarking} onSwitch={onSwitch} />{sizeAsk}</>;
   }
   return <div className={`outbox-viewer${isText ? " outbox-text-sheet" : ""}${paned ? " paned" : ""}`} role="dialog" aria-modal={!paned} aria-label={sentName(file)}>
     <div className="outbox-viewer-head">

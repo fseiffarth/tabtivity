@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { CloseIcon } from "../glyphs";
 import { useT, type TranslationKey } from "../../../src/lib/i18n";
 import { isUntested } from "../../../src/lib/untested";
-import { ApiError, holdPrompt, listProjectFiles, markupUndoConflict, previewMarkupUndo, runMarkupUndo, saveRemarks, sentName, settleMarkupUndo, submitMarkup, uploadProjectFile, uploadToInbox, viewerFileUrl, type MarkupSource, type MarkupUndoChanges, type OutboxFile, type TabRow, type ViewerScope } from "../api";
+import { ApiError, finishMarkup, holdPrompt, listProjectFiles, markupSourceParam, markupsTransport, markupUndoConflict, previewMarkupUndo, runMarkupUndo, saveRemarks, sentName, setMarkupRoundState, settleMarkupUndo, submitMarkup, uploadProjectFile, uploadToInbox, viewerFileUrl, type MarkupAnswer, type MarkupBody, type MarkupSource, type MarkupUndoChanges, type OutboxFile, type PhoneMarkupFile, type TabRow, type ViewerScope } from "../api";
 import { pdfFrameUrl } from "../buildInfo";
 import { MAX_RENDER_WIDTH } from "../markup/frameProtocol";
 import { useSealedPdfFrame, type Failure, type Picture, type Size } from "../markup/useSealedPdfFrame";
@@ -32,16 +32,26 @@ import {
   type DockTool, type PenKind, type PenPreset, type PenPrefs, type PenTool,
 } from "../markup/pen";
 import { openMarkupTab, useOpenedTabAgent } from "../markup/newTab";
-import { REDACT_KEY, REMARKS_KEY, clearLayer, layerKey, loadLayer, moveLayer, saveLayer, stale, stampOf, type Fingerprint, type SaveResult, type SaveStamp } from "../markup/store";
-import { canApply, canUndo, followRound, holdsUndo, nextCheck, NO_UNDO_KEYS, pastHoldsUndo, ROUND_KEYS, stackRound, startRound, stepRound, undoLogIds, undonePast, undoneRound, undoFailureNote, undoSummary, type AgentSignal, type PastRound, type Round, type RoundPhase, type RoundUndo } from "../markup/submitState";
+import { REDACT_KEY, REMARKS_KEY, adoptLegacyLayer, clearLayer, clearPending, clearUndo, fingerprintChanged, layerKey, loadLayer, loadPending, loadUndo, moveLayer, pendingKey, saveLayer, savePending, saveUndo, stale, stampOf, type Fingerprint, type SaveResult, type SaveStamp } from "../markup/store";
+import { createMarkupSync, type MarkupSync } from "../markup/sync";
+import { encodeChange, internSteps, type DecodedMarkup } from "../markup/wire";
+import { landing, newestRound, rememberCarry, roundCarry, viewRounds } from "../markup/object";
+import { nextMarkup, tabStateOf } from "../markup/markupRows";
+import { caughtUp, nextChip, questionStops, type NextChip } from "../markup/nextChip";
+import { markupOpenOf, type MarkupOpen } from "../markup/openTarget";
+import { forgetPage, rememberPage, rememberedPage } from "../markup/lastPage";
+import { MARKUPS_POLL, useProjectMarkups } from "../markup/projectMarkups";
+import { startVisiblePoll } from "../visiblePoll";
+import { canApply, canUndo, followRound, holdsUndo, nextCheck, NO_UNDO_KEYS, pastHoldsUndo, ROUND_KEYS, stackRound, startRound, stepRound, undoLogIds, undoneRound, undoFailureNote, undoSummary, type AgentSignal, type PastRound, type Round, type RoundPhase, type RoundUndo } from "../markup/submitState";
 import { DEFAULT_MARKUP_APPLY, DEFAULT_MARKUP_ASK, markupForSubagent, markupMessageRoom, markupUndoNote, readMarkupApply, readMarkupAsk, readMarkupDirect, readMarkupInstruction, withMarkupMessage } from "../markupInstruction";
 import { readMarkupOpen } from "../markupOpen";
-import { keepMarkupTab, type FileTabFile } from "../filesPlace";
 import { formatBytes } from "../../../src/lib/formatBytes";
 import { AGENT_STATUS_GLYPH } from "./AgentStatusPill";
 import type { MarkupBack, MarkupNewTab, MarkupSend } from "./OutboxViewer";
 import { storageDashKey } from "../../../src/lib/brand";
-import { useMarkupAsks } from "../markup/questions";
+import { MarkupsSheet } from "./MarkupsSheet";
+import { ConfirmSheet, type Confirm } from "./ConfirmSheet";
+import { useMarkupObjectAsks } from "../markup/questions";
 import { MarkupQuestionsCard, type QuestionFocus } from "./MarkupQuestionsCard";
 import { arrivalGuard } from "../../../src/lib/viewers/markupQuestionPicks";
 import { EraserIcon } from "../markup/EraserIcon";
@@ -390,7 +400,7 @@ type Gesture =
  * the new marks. Once the agent has finished, **Reload PDF** draws the file
  * as it is now (or its newer copy, `refresh`) under the same layer.
  */
-export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file: givenFile, place, folder, onSend, newTab, agent: givenAgent = "idle", model: givenModel, pickModel, dialog, refresh, onClose, reader, share, adoptFrom, toChat, startMarking = false, paned = false, offline, onBytes }: {
+export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file: givenFile, place, folder, onSend, newTab, agent: givenAgent = "idle", model: givenModel, pickModel, dialog, refresh, onClose, reader, share, legacyCopy, toChat, startMarking = false, paned = false, offline, onBytes, onSwitch }: {
   tabId?: string;
   /** The project the file belongs to — the phone-side layer's key. */
   projectId?: string;
@@ -399,8 +409,8 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   /** A project file's folder trail (names), for its layer's key: a file
    * token is sealed afresh with every listing. */
   place?: string;
-  /** The token of that file's folder (none at the root), which the file's
-   * card among the project's tabs lists it again by (`keepMarkupTab`). */
+  /** The token of that file's folder (none at the root), for a fresh row of
+   * the file (Reload) and a copy put beside it. */
   folder?: string;
   /** Sends the desktop's prompt into the chat: `"queued"` behind the
    * agent's current step, `"sent"` straight in, `false` when it could not.
@@ -435,10 +445,11 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
    * its Share) gives way to Submit/Done then. The file as stored is shared,
    * not the marks on screen. `OutboxViewer`'s `useOutboxShare` runs it. */
   share?: { run: () => void; busy: boolean; ready: boolean; failed: boolean };
-  /** The layer key of the outbox copy this project file is shown in place of
-   * (`OutboxViewer`): marks drawn on the copy before the swap move over once,
-   * while the project file has none of its own — never merged into some. */
-  adoptFrom?: string;
+  /** The leaf of the outbox copy this project file is shown in place of
+   * (`OutboxViewer`): a layer an older build kept on this phone under the
+   * copy's name is adopted into the file's markup object once, as the file's
+   * own is (`docs/markup_objects_plan.md` §7). */
+  legacyCopy?: string;
   /** Tucks the view away behind the host tab's chat, still mounted, with the
    * file for the chat's way back (`Terminal`'s `markupAway`) — kept past the
    * tab being left, so the way back is there when it opens again. */
@@ -449,6 +460,11 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   /** Read beside the files library's folder on a wide screen (`OutboxViewer`'s
    * `paned`); marking still takes the whole screen. */
   paned?: boolean;
+  /** Opens another markup of the project in place of this one (its host
+   * remounts the viewer on it, and its Back layer replaces this one's): the
+   * head's file switcher and the Next chip's "Next: file" go through it.
+   * Absent, neither is offered. */
+  onSwitch?: (open: MarkupOpen) => void;
 }) {
   const t = useT();
   /** The file shown — the host's, until a Reload finds a newer one. */
@@ -496,40 +512,37 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   const key = useMemo(() => keyOf(file.name), [keyOf, file.name]);
   const keyRef = useRef(key);
   keyRef.current = key;
-  /** The file as its card among the project screen's tabs knows it
-   * (`filesPlace.ts`) — none for a tab without a project. */
-  const cardFile = useMemo<FileTabFile | null>(
-    () => !canMark || !projectId || projectId.startsWith("tab:") ? null
-      : "files" in scope ? { place: place ?? "", name: file.name } : { from: "outbox", place: "", name: file.name },
-    [canMark, projectId, scope, place, file.name],
-  );
-  /** A file with marks — or one whose round just went to `tab` — keeps a
-   * card among the project's tabs, so the markup is found again there. */
-  const keepCard = (tab?: string) => {
-    // Remarks and blackouts go to no agent: no markup card.
-    if (!cardFile || own) return;
-    keepMarkupTab(projectId, {
-      ...cardFile,
-      token: cardFile.from === "outbox" ? file.name : file.ref ?? "",
-      kind: file.kind,
-      size: file.size,
-      modified: file.modified,
-      ...(cardFile.from === "outbox" ? { label: sentName(file) !== file.name ? sentName(file) : undefined } : { folder }),
-      ...(tab ? { tab } : {}),
-    });
-  };
-  const keepCardRef = useRef(keepCard);
-  keepCardRef.current = keepCard;
+  /** The file's markup object (`docs/markup_objects_plan.md` §5): every view
+   * of the file on every device reads and writes it — not for a tab with no
+   * project, whose marks stay in this view. Named by the file the view was
+   * opened on, so a Reload onto a newer outbox copy keeps the same object. */
+  const objectsOn = canMark && !!projectId && !projectId.startsWith("tab:");
+  const [objectSource] = useState(() => markupSourceParam("files" in scope ? { files: givenFile.ref ?? "" } : { outbox: givenFile.name }));
+  /** The legacy record's key and the pending draft's: by folder names and
+   * leaf, which stay — a files token is sealed afresh with every listing. */
+  const [stableName] = useState(() => ("files" in scope ? `files:${place ?? ""}/${givenFile.name}` : `outbox:${givenFile.name}`));
+  const [legacyKey] = useState(() => layerKey(projectId, "files" in scope ? { files: `${place ?? ""}/${givenFile.name}` } : { outbox: givenFile.name }));
+  const draftKey = pendingKey(projectId, stableName);
+  /** The layer lives in this phone's store (`store.ts`): the reader's own
+   * (Remarks, Black out), and the agent's of a tab with no project. */
+  const legacyPath = canLayer && (own || !objectsOn);
   const fingerprint = useMemo<Fingerprint>(() => ({ size: file.size, modified: file.modified }), [file.size, file.modified]);
   const fingerprintRef = useRef(fingerprint);
   fingerprintRef.current = fingerprint;
+  /** A file opened by its name alone (an outbox copy from the markups list,
+   * before the outbox was read) has no size or time: nothing is stamped or
+   * compared until it has. */
+  const printKnown = file.size > 0 || file.modified > 0;
+  const objectPrint = printKnown ? fingerprint : undefined;
   const stem = stemOf(sentName(file));
 
   const [history, setHistory] = useState<History>(() => startHistory());
   const [scratch, setScratch] = useState<Layer | null>(null);
   const [preview, setPreview] = useState<{ n: number; marks: readonly Mark[] } | null>(null);
   const [loaded, setLoaded] = useState(false);
-  const [storage, setStorage] = useState<"saved" | "unsaved">("saved");
+  /** `pending`: the agent's marks are not on the desktop yet but kept on this
+   * phone and sent once it answers; `unsaved`: not kept anywhere. */
+  const [storage, setStorage] = useState<"saved" | "pending" | "unsaved">("saved");
   /** Another view of this file saved its marks after the ones in hand were
    * read: its record is shown now (`persist`), and the reader is told once. */
   const [savedElsewhere, setSavedElsewhere] = useState(false);
@@ -611,18 +624,34 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   /** The last Submit's round, as the agent has taken it; `null` until one
    * went out from this view, or the agent is seen at work over sent marks. */
   const [submitted, setSubmitted] = useState<Round | null>(null);
-  /** The rounds sent before the live one while this view has been open, newest
-   * first (`stackRound`): each with its own Undo in the Agent sheet. In memory,
-   * like the round itself. */
-  const [past, setPast] = useState<PastRound[]>([]);
+  /** The file's markup object as last read or written (`sync.ts`): its
+   * rounds, ticks and revision — null while the file has none. */
+  const [object, setObject] = useState<DecodedMarkup<PhoneMarkupFile | null> | null>(null);
+  const objectRef = useRef(object);
+  objectRef.current = object;
+  /** Undos that went through here, before the object's rounds say so. */
+  const [undoneHere, setUndoneHere] = useState<ReadonlySet<string>>(() => new Set());
+  /** Bumped when a round's carried undo was kept (`rememberCarry`). */
+  const [carryTick, setCarryTick] = useState(0);
+  /** The earlier rounds of this markup, newest first (`PastRound`): the
+   * object's rounds but the live one, each with its own Undo — or the one it
+   * carried on to a newer round (`stackRound`, this phone's `roundCarry`). */
+  const liveLogId = submitted?.logId ?? null;
+  const past = useMemo<PastRound[]>(() => {
+    if (!object) return [];
+    const rows = viewRounds(object.rounds, roundCarry(object.id), liveLogId).past;
+    return rows.map((row) => (row.undo && undoneHere.has(row.undo.id) && row.undo.state !== "done" ? { ...row, undo: { ...row.undo, state: "done" as const } } : row));
+    // `carryTick`: a carry kept since is read again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [object, liveLogId, undoneHere, carryTick]);
   const pastRef = useRef(past);
   pastRef.current = past;
   /** The tab a `newTab` Submit opened, and the key its create went out with:
    * a retry after a later step failed, and every later round, sends to that
    * tab, not a second one. The ref is read mid-Submit; the state renders. */
-  /** The agent tab this file's card says its rounds went to, while that tab
-   * is still open: the next Submit goes there too, not to a second new tab. */
-  const [linkedTab] = useState<TabRow | null>(() => (!onSend && cardFile && newTab?.linked?.(cardFile)) || null);
+  /** The agent tab the markup's newest round went to, while that tab is still
+   * open: the next Submit goes there too, not to a second new tab. */
+  const [linkedTab, setLinkedTab] = useState<TabRow | null>(null);
   const markupTab = useRef<TabRow | null>(linkedTab);
   const markupTabKey = useRef(crypto.randomUUID());
   const [openedTab, setOpenedTab] = useState<TabRow | null>(linkedTab);
@@ -655,9 +684,24 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
    * that tab. Polled while the view
    * is up and the page visible, and on each agent edge. */
   const askTab = onSend !== undefined ? givenTabId : openedTab?.id ?? "";
-  const asksOn = askTab !== "";
+  /** Every agent tab's questions on this markup, whoever asked — a file
+   * opened from anywhere shows them. */
+  const asksOn = objectsOn && !own;
   const [questionBusy, setQuestionBusy] = useState(false);
-  const { asks, ticks, refresh: refreshAsks, drop: dropAsk } = useMarkupAsks(asksOn ? askTab : undefined, source, asksOn, agent, questionBusy);
+  const { asks, refresh: refreshAsks, drop: dropAsk, read: asksRead } = useMarkupObjectAsks(projectId, object?.id ?? null, asksOn, agent, questionBusy);
+  /** The project's open markups and tabs (`projectMarkups.ts`), read while
+   * this view is up: a markup whose revision moved is read again. */
+  const markups = useProjectMarkups(objectsOn ? projectId : "", objectsOn, agent);
+  const tabLabel = useCallback((tab: string) => markups.tabs.find((row) => row.id === tab)?.label, [markups.tabs]);
+  /** The project's markup list over the view (the head's file switcher). */
+  const [markupsSheet, setMarkupsSheet] = useState(false);
+  /** Finish… from ⋯: its confirm, and the finish under way. */
+  const [finishConfirm, setFinishConfirm] = useState<Confirm | null>(null);
+  const [finishBusy, setFinishBusy] = useState(false);
+  /** More than one markup is open in the project: the head's name switches. */
+  const switchable = !!onSwitch && objectsOn && (markups.markups?.length ?? 0) > 1;
+  /** The agent's ticks on the sent marks, as the object holds them. */
+  const ticks = useMemo(() => object?.ticks ?? [], [object]);
   const ticksRef = useRef(ticks);
   ticksRef.current = ticks;
   /** When each shown ✓ badge first appeared (`ARRIVAL_GUARD_MS`), and the
@@ -821,29 +865,14 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     [near, current],
   );
 
-  // The saved layer, once per file — not again when a Reload gives the same
-  // file a new fingerprint, which would call the marks drawn on it stale.
+  // The reader's own layer (Remarks, Black out), once per file — not again
+  // when a Reload gives the same file a new fingerprint, which would call the
+  // marks drawn on it stale. The agent's marks are the markup object's (below).
   useEffect(() => {
-    if (!canLayer) return;
+    if (!legacyPath) return;
     if (movedTo.current === key) { movedTo.current = null; return; }
     let live = true;
-    void loadLayer(key).then(async (stored) => {
-      if (stored === null && !own && adoptFrom && adoptFrom !== key) {
-        // The copy's marks, once: moved under this file's key (`moveLayer`
-        // takes the record off the copy). Stamped with this file when the
-        // copy was the same size, else with the copy's — so a file that has
-        // changed since says so.
-        const copy = await loadLayer(adoptFrom);
-        if (copy && copy !== "unavailable" && (!isEmpty(copy.layer) || hasSent(copy.layer))) {
-          const now = fingerprintRef.current;
-          const fingerprint = copy.fingerprint.size === now.size ? now : copy.fingerprint;
-          if (await moveLayer(adoptFrom, key, fingerprint)) {
-            // Written by the move: its stamp is read back, not guessed.
-            const moved = await loadLayer(key);
-            stored = moved && moved !== "unavailable" ? moved : { ...copy, fingerprint };
-          }
-        }
-      }
+    void loadLayer(key).then((stored) => {
       if (!live) return;
       // A record read under the other layer's key would be saved blind: the
       // stamp is this key's own, and a failed read leaves none.
@@ -857,14 +886,228 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
         handled.current = { key, layer: first.present, past: first.past, fingerprint: fingerprintRef.current };
         setHistory(first);
         setChanged(stale(stored, fingerprintRef.current));
-        if (opensOnMarks.current && !isEmpty(stored.layer)) setMarking(true);
-        if (!isEmpty(stored.layer) || hasSent(stored.layer)) keepCardRef.current();
       }
-      opensOnMarks.current = false;
       setLoaded(true);
     });
     return () => { live = false; };
-  }, [canLayer, key, own, adoptFrom]);
+  }, [legacyPath, key]);
+
+  // --- The agent's marks: the file's markup object (`sync.ts`) ---------------
+  /** The save queue of the file's object, while the agent's layer is in hand. */
+  const syncRef = useRef<MarkupSync<PhoneMarkupFile | null> | null>(null);
+  /** The layer and message last handed to the queue (or read): a render that
+   * holds the very same has nothing to write. */
+  const handed = useRef<{ layer: Layer; message: string } | null>(null);
+  /** The undo steps each handed-over layer had, for the undo cache once a
+   * write of that layer landed (`saveUndo`). */
+  const pastOf = useRef(new WeakMap<Layer, Layer[]>());
+  /** A pending draft is kept on this phone (a write that could not go). */
+  const pendingKept = useRef(false);
+  /** The reader's own approvals end the view's marking when they empty the
+   * object; an eraser or Clear that empties it keeps marking (the next mark
+   * starts a new object), as on the desktop. */
+  const endsMode = useRef(false);
+  /** A finished round restored from the object, not seen finishing here: its
+   * undo is not settled again, nor its round set done. */
+  const restoredFinish = useRef<number | null>(null);
+  /** A Reload is under way: the next write stamps the file's new fingerprint
+   * under the marks (`MarkupDraft.stamp`). */
+  const restamp = useRef(false);
+  /** The object could not be read when the view opened (no link): read again
+   * once the desktop answers. */
+  const unread = useRef(false);
+  const tRef = useRef(t);
+  tRef.current = t;
+  const historyRef = useRef(history);
+  historyRef.current = history;
+  const messageRef = useRef(message);
+  messageRef.current = message;
+  const readingRef = useRef(reading);
+  readingRef.current = reading;
+  const kindRef = useRef<"pdf" | "image">(isPdf ? "pdf" : "image");
+  kindRef.current = isPdf ? "pdf" : "image";
+  /** "Markup finished": the object ended by itself (its last marks approved,
+   * finished elsewhere) — a toast, and a reader falls back to reading. */
+  const endedHere = () => {
+    setToast({ action: "undo", at: Date.now(), text: tRef.current("markupObjects.ended") });
+    if (readingRef.current) setMarking(false);
+  };
+  const endedHereRef = useRef(endedHere);
+  endedHereRef.current = endedHere;
+
+  /** Shows `layer` in place of what is on screen, with `steps` as its undo
+   * steps; drafts and the selection were about the old marks and go. */
+  const showLayer = useCallback((layer: Layer, text: string, steps?: readonly Layer[]) => {
+    // Steps read back apart from the layer share its marks (`internSteps`).
+    const next = startHistory(layer, steps?.length ? internSteps(layer, steps) : steps);
+    // Nothing to write back until the first change.
+    handed.current = { layer: next.present, message: text };
+    setScratch(null);
+    setNote(null);
+    setSelection(null);
+    setHistory(next);
+    setMessage(text);
+  }, []);
+
+  /** The live round and its tab as the object's newest round left them: a
+   * view opened again keeps the pill, the Undo and where the next Submit goes. */
+  const restoreRounds = useCallback((state: DecodedMarkup<PhoneMarkupFile | null> | null) => {
+    const view = state ? viewRounds(state.rounds, roundCarry(state.id)) : null;
+    const live = view?.live ?? null;
+    if (!live || !view) {
+      restoredFinish.current = null;
+      setSubmitted(null);
+      return;
+    }
+    const now = Date.now();
+    const out = live.state === "out";
+    restoredFinish.current = out ? null : now;
+    setSubmitted({ phase: out ? "sent" : "finished", since: now, sentAt: Date.parse(live.at) || now, idleSince: null, ...(view.liveUndo ? { undo: view.liveUndo } : {}), logId: live.id });
+    setNoUndo(live.noUndo);
+    // The round's own tab holds its undo snapshot.
+    if (live.tab && !undoTab.current) undoTab.current = live.tab;
+  }, []);
+
+  useEffect(() => {
+    if (legacyPath || !canMark) return;
+    let live = true;
+    const sync = createMarkupSync(markupsTransport(projectId), objectSource, {
+      view: () => ({ layer: historyRef.current.present, message: messageRef.current }),
+      onState: (state, cause) => {
+        if (!live) return;
+        const before = objectRef.current;
+        objectRef.current = state;
+        setObject(state);
+        if (state && cause === "saved") {
+          endsMode.current = false;
+          const steps = pastOf.current.get(state.layer);
+          if (steps) void saveUndo(state.id, state.rev, steps);
+        }
+        if (!state && before && cause === "ended") {
+          void clearUndo(before.id);
+          if (endsMode.current) endedHereRef.current();
+          endsMode.current = false;
+        }
+      },
+      onForeign: (layer, text, state) => {
+        if (!live) return;
+        showLayer(layer, text);
+        if (state) setSavedElsewhere(true);
+        else endedHereRef.current();
+      },
+      onStatus: (status) => {
+        if (!live) return;
+        if (status !== "unsaved") setStorage("saved");
+        if (status === "unsaved") {
+          // Not written (no link, a refusal): kept on this phone and sent
+          // again — drawing offline never loses ink.
+          const draft = sync.unsaved();
+          setStorage("pending");
+          if (draft) {
+            pendingKept.current = true;
+            void savePending(draftKey, draft).then((kept) => { if (live && !kept) setStorage("unsaved"); });
+          }
+        } else if (status === "saved" && pendingKept.current) {
+          pendingKept.current = false;
+          void clearPending(draftKey);
+        }
+      },
+    });
+    syncRef.current = sync;
+    handed.current = null;
+    void (async () => {
+      let readable = true;
+      try {
+        await sync.load();
+      } catch {
+        readable = false;
+      }
+      if (!live) return;
+      unread.current = !readable;
+      const pending = await loadPending(draftKey);
+      if (!live) return;
+      // §7: a layer an older build kept on this phone is adopted once — the
+      // file's own, then the outbox copy's it was opened through.
+      let adopted: Layer[] | null = null;
+      if (readable) {
+        for (const at of legacyCopy ? [legacyKey, layerKey(projectId, { outbox: legacyCopy })] : [legacyKey]) {
+          // A copy's record is stamped with the file shown, not the copy.
+          const result = await adoptLegacyLayer(at, sync, { kind: kindRef.current, ...(at !== legacyKey ? { fingerprint: fingerprintRef.current } : {}) });
+          if (!live) return;
+          // The record's undo steps come along with its marks.
+          if (result.result === "adopted") adopted = result.past ?? adopted ?? [];
+        }
+      }
+      const state = sync.current();
+      const steps = adopted ?? (state ? await loadUndo(state.id, state.rev) : []);
+      if (!live) return;
+      showLayer(state?.layer ?? EMPTY_LAYER, state?.message ?? "", steps);
+      restoreRounds(state);
+      if (pending && pending !== "unavailable") {
+        // What could not be written last time: shown, and sent again on top of
+        // the object as it is now (`replay` merges, never dropping ink).
+        pendingKept.current = true;
+        showLayer(pending.layer, pending.message ?? state?.message ?? "");
+        if (readable) sync.replay(pending);
+      }
+      const shown = pending && pending !== "unavailable" ? pending.layer : state?.layer ?? EMPTY_LAYER;
+      setChanged(!!state?.fingerprint && (fingerprintRef.current.size > 0 || fingerprintRef.current.modified > 0) && fingerprintChanged(state.fingerprint, fingerprintRef.current) && (!isEmpty(shown) || hasSent(shown)));
+      if (opensOnMarks.current && !isEmpty(shown)) setMarking(true);
+      opensOnMarks.current = false;
+      setStorage(sync.unsaved() !== null ? "pending" : "saved");
+      setLoaded(true);
+    })();
+    return () => {
+      live = false;
+      // A write still waiting goes out unheard: ink is never dropped.
+      sync.dispose();
+      if (syncRef.current === sync) syncRef.current = null;
+    };
+    // One queue per file and layer: the file's name and row are the source's.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [legacyPath, canMark, projectId, objectSource, showLayer, restoreRounds]);
+
+  // --- Another view, device or agent changed the object: read it again -------
+  // The list's revision moved past the object's, a markup appeared while the
+  // file had none, or the object left the list (finished elsewhere).
+  const listed = markups.markups;
+  const listedRow = object && listed ? listed.find((row) => row.id === object.id) : undefined;
+  const listedIds = listed ? listed.map((row) => row.id).join(",") : null;
+  useEffect(() => {
+    const sync = syncRef.current;
+    if (!loaded || own || !sync || listed === null || markups.unreachable) return;
+    // A write that could not go before goes now the desktop answers.
+    if (sync.unsaved()) { sync.retry(); return; }
+    if (unread.current) { unread.current = false; void sync.adopt(); return; }
+    const state = objectRef.current;
+    if (state && !listedRow) void sync.adopt();
+    else if (state && listedRow && listedRow.rev > state.rev) void sync.adopt(listedRow.rev);
+    else if (!state && listed.length) void sync.adopt();
+    // `listedIds` / the row's rev say what moved; the list itself is new on each read that changed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, own, listedIds, listedRow?.rev, markups.unreachable]);
+  // Back online: what waits goes out — and while a write waits, it is tried
+  // again with the list's beat (the desktop may answer again unseen).
+  useEffect(() => {
+    if (online && loaded && !legacyPath) syncRef.current?.retry();
+  }, [online, loaded, legacyPath]);
+  useEffect(() => {
+    if (storage !== "pending" || legacyPath) return;
+    const poll = startVisiblePoll(async () => { syncRef.current?.retry(); }, MARKUPS_POLL, { immediate: false });
+    return () => poll.stop();
+  }, [storage, legacyPath]);
+  // The tab the newest round went to takes the next new-tab Submit.
+  useEffect(() => {
+    if (onSend || !newTab?.linked || markupTab.current || !object) return;
+    const round = newestRound(object.rounds);
+    const row = round?.tab ? newTab.linked(round.tab) : undefined;
+    if (!row) return;
+    markupTab.current = row;
+    setLinkedTab(row);
+    setOpenedTab(row);
+    // The object's rounds are what can name a tab; the callbacks are the host's.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [object]);
 
   /** Puts a layer to the store, after the saves before it and checked against
    * what this view last saw of the key's record (`saveLayer`'s `seen`): `null`
@@ -890,14 +1133,11 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   persistRef.current = persist;
   /** What a save did, shown: unsaved storage says so; a newer record replaces
    * the marks in hand and says that once. */
-  const settleSave = (at: string, layer: Layer, result: SaveResult | null) => {
+  const settleSave = (at: string, result: SaveResult | null) => {
     if (keyRef.current !== at) return;
     if (!result || result.status === "failed") { setStorage("unsaved"); return; }
     setStorage("saved");
-    if (result.status === "saved") {
-      if (!isEmpty(layer) || hasSent(layer)) keepCardRef.current();
-      return;
-    }
+    if (result.status === "saved") return;
     const first = startHistory(result.stored.layer, result.stored.past);
     handled.current = { key: at, layer: first.present, past: first.past, fingerprint: fingerprintRef.current };
     setSelection(null);
@@ -921,15 +1161,39 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     return () => { live = false; };
   }, [marking, own, canAnnotate, canRedactPdf, keyFor, file.name]);
 
-  // Saved as each change lands — never before the saved one was read.
+  // Saved as each change lands — never before the saved one was read: the
+  // reader's own layer to this phone's store, the agent's to the object.
   useEffect(() => {
-    if (!loaded || !canLayer) return;
+    if (!loaded || !legacyPath) return;
     const last = handled.current;
     if (last && last.key === key && last.layer === history.present && last.past === history.past && last.fingerprint === fingerprint) return;
     const layer = history.present;
     handled.current = { key, layer, past: history.past, fingerprint };
-    void persistRef.current(key, layer, history.past, fingerprint).then((result) => settleSave(key, layer, result));
-  }, [loaded, canLayer, key, history.present, history.past, fingerprint]);
+    void persistRef.current(key, layer, history.past, fingerprint).then((result) => settleSave(key, result));
+  }, [loaded, legacyPath, key, history.present, history.past, fingerprint]);
+  useEffect(() => {
+    const sync = syncRef.current;
+    if (!loaded || legacyPath || !sync) return;
+    // Reloaded: the marks sit on the file's new version from now on.
+    const stamp = restamp.current;
+    restamp.current = false;
+    const present = history.present;
+    if (!stamp && handed.current && handed.current.layer === present && handed.current.message === message) return;
+    handed.current = { layer: present, message };
+    pastOf.current.set(present, history.past);
+    sync.save({ layer: present, message, fingerprint: objectPrint, kind: kindRef.current, stamp });
+    // `history.past` moves with `present`: no dependency of its own.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, legacyPath, history.present, message, fingerprint]);
+  // Only the steps behind the marks changed (an Undo forgot a round in them):
+  // the undo cache of the object's revision takes them.
+  useEffect(() => {
+    const state = objectRef.current;
+    if (!loaded || legacyPath || !state || syncRef.current?.busy() || state.layer !== history.present) return;
+    void saveUndo(state.id, state.rev, history.past);
+    // Keyed on the steps alone: a new present goes through the save above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, legacyPath, history.past]);
 
   useLayoutEffect(() => {
     const element = scroller.current;
@@ -1778,10 +2042,19 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       if (close) onClose();
       return;
     }
+    const sync = syncRef.current;
+    // The open note lands in the object (the save effect would run too late
+    // for a view that goes away).
+    if (note && loaded && sync) {
+      handed.current = { layer: next, message };
+      sync.save({ layer: next, message, fingerprint: objectPrint, kind: kindRef.current });
+    }
     if (reading && !close) { setMarking(false); return; }
-    // The view goes away before the save effect would run.
-    if (note && loaded) void persist(key, next, next === history.present ? history.past : [...history.past, history.present]).finally(onClose);
-    else onClose();
+    // The store's layer: the view goes away before the save effect would run.
+    if (note && loaded && legacyPath) { void persist(key, next, next === history.present ? history.past : [...history.past, history.present]).finally(onClose); return; }
+    // What waits to be written to the object still goes out after the view
+    // (and its queue) went: a disposed queue writes on, unheard (`sync.ts`).
+    onClose();
   };
   /** The sheet's choice on Done with marks not saved: save them where they
    * were meant to go (the view stays), keep them for later, or throw them away. */
@@ -2089,8 +2362,28 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     // This Submit's id: the prompt names its marks under it, and the agent's
     // ticks (`markup_done`) come back with it.
     const roundId = mintRound();
+    // The object as it is after this Submit — the round's marks on the sent
+    // side, the message gone — written by the host with the round in one
+    // patch (`docs/markup_objects_plan.md` §2.3). What waited to be written
+    // goes first; a mark drawn since stays unsent.
+    const sync = syncRef.current;
+    await sync?.flush();
+    const latest = historyRef.current.present;
+    const after = markSentSnapshot(latest, present, marked, roundId, words);
+    const known = sync?.current() ?? null;
+    let recorded: MarkupAnswer["markup"];
+    const markupChange = (): MarkupBody["markup"] => {
+      if (!sync) return undefined;
+      const change = encodeChange(known?.layer ?? EMPTY_LAYER, after);
+      if (known?.message) change.message = "";
+      if (!known) change.kind = kindRef.current;
+      return { base: known ? known.rev : null, change };
+    };
+    const sentMessage = message;
     try {
+      const markup = markupChange();
       answer = await submitMarkup(tabId, {
+        ...(markup ? { markup } : {}),
         source,
         pages: marked.map((n) => ({
           n, size: present.pages[n].size, marks: present.pages[n].marks, layer: refs.get(n)!,
@@ -2107,6 +2400,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
         ...(onSend ? {} : { origin: "viewer" as const }),
       });
       prompt = answer.prompt;
+      recorded = answer.markup;
       if (subagents) prompt = markupForSubagent(prompt);
     } catch (error) {
       fail(t("mobile.markup.sendFailed.marks", { reason: reason(error) }));
@@ -2130,9 +2424,17 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     // meanwhile (then its ticks would point at the wrong marks: none kept).
     // Only the mark objects the request held move: a stroke that lifted, or a
     // mark an undo brought back, while it was going out stays unsent.
-    setHistory((now) => startHistory(markSentSnapshot(now.present, present, marked, roundId, words)));
-    // The round is out with its message: the next one starts with none.
-    setMessage("");
+    // The host wrote the object after the Submit with the round: that is the
+    // object now. Otherwise (it moved on meanwhile, an older host) the queue
+    // writes it as any change.
+    if (sync && recorded?.saved && typeof recorded.id === "string") {
+      sync.acknowledge({ layer: after, message: "" }, { id: recorded.id, rev: recorded.rev, ended: false });
+      handed.current = { layer: after, message: "" };
+    }
+    setHistory((now) => startHistory(now.present === latest ? after : markSentSnapshot(now.present, present, marked, roundId, words)));
+    // The round is out with its message: the next one starts with none — a
+    // message typed since stays.
+    setMessage((now) => (now === sentMessage ? "" : now));
     setMessageOpen(false);
     setShowSent(true);
     setCheck(null);
@@ -2147,11 +2449,19 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     setUndoSheet(null);
     // The round before goes into the list; one still under way hands its undo
     // on to this one, which then puts both back (`stackRound`).
-    const stacked = stackRound(pastRef.current, submittedRef.current, { logId: roundId, undo: undo ? { id: undo, state: "ready", logId: roundId } : undefined });
-    setPast(stacked.past);
+    const before = submittedRef.current;
+    const stacked = stackRound(pastRef.current, before, { logId: roundId, undo: undo ? { id: undo, state: "ready", logId: roundId } : undefined });
+    // A round sent while the one before was still under way carries its undo
+    // on: this phone keeps that carry beside the object (`rememberCarry`).
+    const markupId = recorded?.id ?? objectRef.current?.id;
+    if (markupId && stacked.past[0]?.joined && before?.undo) {
+      rememberCarry(markupId, roundId, { undo: stacked.undo?.id ?? null, also: stacked.undo?.also ?? undoLogIds(before.undo) });
+      setCarryTick((n) => n + 1);
+    }
+    restoredFinish.current = null;
     setSubmitted(startRound(sent === "queued", Date.now(), false, stacked.undo, roundId));
     setSending(null);
-    keepCard(tabId);
+    markups.refresh();
   };
 
   /** Puts `text` to the agent: held in the tab a new-tab Submit opened (not
@@ -2183,7 +2493,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     const note = undoFailureNote({ code: error instanceof ApiError ? error.code : "", conflict: markupUndoConflict(error) }, step, reason(error), t);
     if (note.gone) {
       setSubmitted((was) => was && undoneRound(was, id));
-      setPast((was) => undonePast(was, id));
+      setUndoneHere((was) => new Set(was).add(id));
     }
     setUndoNote({ text: note.text, alert: note.alert });
   };
@@ -2194,7 +2504,8 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     // The live round's undo, or that of a row of the rounds list.
     const own: RoundUndo | undefined = row ? row.undo : submitted?.undo;
     const id = own?.id;
-    const tab = undoTab.current;
+    // Any tab of the project may run an undo of its markups' rounds.
+    const tab = undoTab.current || askTab;
     if (!own || !id || undoBusyRef.current || !tab) return;
     const logIds = undoLogIds(own);
     undoBusyRef.current = true;
@@ -2217,7 +2528,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   const runUndo = async () => {
     const id = undoSheet?.id;
     const logIds = undoSheet?.logIds;
-    const tab = undoTab.current;
+    const tab = undoTab.current || askTab;
     setUndoSheet(null);
     if (!id || !logIds?.length || undoBusyRef.current || !tab) return;
     undoBusyRef.current = true;
@@ -2231,7 +2542,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
         return;
       }
       setSubmitted((was) => was && undoneRound(was, id));
-      setPast((was) => undonePast(was, id));
+      setUndoneHere((was) => new Set(was).add(id));
       // Its ticks mean nothing now — nor those of the rounds it covered: they
       // leave the log (the marks stay).
       setHistory((now) => logIds.reduce((acc, logId) => forgetRoundInHistory(acc, logId), now));
@@ -2327,9 +2638,21 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   const settleId = submitted?.undo?.state === "ready" ? submitted.undo.id : null;
   useEffect(() => {
     const tab = undoTab.current;
-    if (finishedAt === null || !settleId || !tab) return;
+    if (finishedAt === null || finishedAt === restoredFinish.current || !settleId || !tab) return;
     void settleMarkupUndo(tab, settleId).catch(() => {});
   }, [finishedAt, settleId]);
+  // The round is done as far as the object goes once its tab finished the
+  // turn here (`docs/markup_objects_plan.md` §1.1; the host never sets it by
+  // itself) — once per finish, beside the undo's settle, as the desktop does.
+  useEffect(() => {
+    if (finishedAt === null || finishedAt === restoredFinish.current || !objectsOn || !liveLogId) return;
+    const state = objectRef.current;
+    if (!state || state.rounds.find((entry) => entry.id === liveLogId)?.state !== "out") return;
+    void setMarkupRoundState(projectId, state.id, liveLogId, "done").then(
+      (answer) => { if (answer.ended) void syncRef.current?.adopt(); },
+      () => {},
+    );
+  }, [finishedAt, liveLogId, projectId, objectsOn]);
   useEffect(() => {
     setCheck(null);
     setReloaded(false);
@@ -2360,7 +2683,11 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
       // The listing failed: the same file, fetched again, is still a reload.
     }
     const nextKey = keyOf(next.name);
-    if (nextKey !== key && canLayer) {
+    // The agent's marks stay on the file's markup object, stamped with the
+    // new version at the next write; the reader's own layer moves with a
+    // newer copy's name.
+    if (!legacyPath) restamp.current = true;
+    else if (nextKey !== key) {
       // Before `file` changes: the save effect then writes the marks in hand
       // under the new key, and the load effect leaves them be.
       await moveLayer(key, nextKey, fingerprintOf(next));
@@ -2436,7 +2763,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
   const untested = (reading && isUntested("mobile.outbox.pdf")) || (isPdf && isUntested("mobile.markup.frame"))
     || (canMark && (isUntested("mobile.markup") || isUntested("mobile.markup.send") || isUntested("mobile.markup.native") || isUntested("mobile.markup.anchors")
       || (reading && (isUntested("mobile.markup.penSwitch") || isUntested("mobile.markup.opensIn")))))
-    || (adoptFrom !== undefined && isUntested("mobile.markup.sharedLayer")) || (jumpShown && isUntested("mobile.markup.jump"));
+    || (legacyCopy !== undefined && isUntested("mobile.markup.sharedLayer")) || (jumpShown && isUntested("mobile.markup.jump"));
   const roundUntested = isUntested("mobile.markup.rounds");
   /** Nothing to reload: the look after the agent finished found the file as
    * shown, or it was reloaded since and nothing finished again. */
@@ -2548,6 +2875,109 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     }
     return byPage;
   }, [tickedGroups, sentSide]);
+  // --- Moving through what needs the reader (`docs/markup_objects_plan.md` §6.3)
+  const objectId = object?.id ?? null;
+  /** Landing: once the object, its asks and the pages are in, a markup
+   * opens on the spot that needs the reader (`landing`) — never blindly on
+   * page 1. Once per markup. */
+  const landed = useRef<string | null>(null);
+  useEffect(() => {
+    if (!objectId || landed.current === objectId || !loaded || !isPdf || !places.length) return;
+    if (asksOn && !asksRead) return;
+    landed.current = objectId;
+    const where = landing(history.present, asks, ticks, rememberedPage(objectId));
+    const question = where.why === "question" ? questionStops(asks).find((stop) => stop.page === where.page) : undefined;
+    if (question) showPin(question.askId, question.index);
+    else if (where.page > 1) jumpTo(places[where.page - 1]?.top);
+    // The page alone: what is on it is the landing's own reading.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [objectId, loaded, isPdf, places, asksOn, asksRead]);
+  /** The page looked at, remembered per markup for the next landing. */
+  useEffect(() => {
+    if (objectId && landed.current === objectId && isPdf) rememberPage(objectId, current);
+  }, [objectId, current, isPdf]);
+  useEffect(() => {
+    if (!object && objectRef.current === null && landed.current) {
+      forgetPage(landed.current);
+      landed.current = null;
+    }
+  }, [object]);
+  /** Where the reader's taps on the chip have got to. */
+  const [chipAt, setChipAt] = useState({ question: 0, group: 0 });
+  const stops = useMemo(() => (asksOn ? questionStops(asks) : []), [asksOn, asks]);
+  const nextOne = useMemo(() => {
+    if (!switchable || !markups.markups) return null;
+    const row = nextMarkup(markups.markups, objectId, tabStateOf(markups.tabs));
+    return row && markupOpenOf(projectId, row) ? row : null;
+  }, [switchable, markups.markups, markups.tabs, objectId, projectId]);
+  const chip: NextChip = marking && !own && loaded
+    ? nextChip({ questions: stops.length, questionAt: chipAt.question, groups: tickedGroups.length, groupAt: chipAt.group, next: nextOne })
+    : null;
+  /** "All caught up" when the chip goes from something to nothing. */
+  const lastChip = useRef<NextChip>(null);
+  useEffect(() => {
+    const before = lastChip.current;
+    lastChip.current = chip;
+    if (caughtUp(before, chip) && marking) setToast({ action: "undo", at: Date.now(), text: tRef.current("mobile.markups.caughtUp") });
+    // Compared by what it says, not by identity.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chip?.kind, chip && "id" in chip ? chip.id : null, marking]);
+  const pressChip = () => {
+    if (!chip) return;
+    if (chip.kind === "question") {
+      const stop = stops[chip.at];
+      if (!stop) return;
+      setAgentOpen(true);
+      setQuestionFocus({ askId: stop.askId, index: stop.index, nonce: Date.now() });
+      showPin(stop.askId, stop.index);
+      setChipAt((was) => ({ ...was, question: chip.at + 1 }));
+    } else if (chip.kind === "review") {
+      const group = tickedGroups[chip.at];
+      const spot = group ? places[group.page - 1] : undefined;
+      const size = group ? sizes?.[group.page - 1] : undefined;
+      if (spot && size && group) jumpTo(Math.max(0, spot.top + group.box[1] * cssWidth / size[0] - viewHeight / 3));
+      setChipAt((was) => ({ ...was, group: chip.at + 1 }));
+    } else {
+      const row = markups.markups?.find((one) => one.id === chip.id);
+      const open = row ? markupOpenOf(projectId, row) : null;
+      if (open) switchTo(open);
+    }
+  };
+  /** Another markup in place of this one: what waits is written first, then
+   * the host remounts the viewer on it. */
+  const switchTo = (open: MarkupOpen) => {
+    if (!onSwitch || open.id === objectId) return;
+    void syncRef.current?.flush().catch(() => {});
+    onSwitch(open);
+  };
+  /** Finish… from ⋯ (`markupObjects.finish`): every mark goes, for every view
+   * and tab; the view falls back to reading the file. */
+  const askFinish = () => {
+    if (!objectId) return;
+    setPopover(null);
+    setFinishConfirm({
+      title: t("markupObjects.finishTitle"),
+      note: t("markupObjects.finishBody", { count: marksTotal }),
+      label: t("markupObjects.finish"),
+      danger: true,
+      run: async () => {
+        setFinishBusy(true);
+        try {
+          await syncRef.current?.flush().catch(() => {});
+          await finishMarkup(projectId, objectId);
+          endsMode.current = true;
+          setFinishConfirm(null);
+          await syncRef.current?.adopt().catch(() => {});
+          markups.refresh();
+        } catch (error) {
+          setFinishConfirm(null);
+          setToast({ action: "undo", at: Date.now(), text: t("markupObjects.finishFailed", { reason: error instanceof Error ? error.message : String(error) }) });
+        } finally {
+          setFinishBusy(false);
+        }
+      },
+    });
+  };
   /** The words each sent mark was on at its Submit (`SentRound.words`), by
    * the mark object the log and the sent side share. */
   const loggedWords = useMemo(() => {
@@ -2630,10 +3060,12 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
    * and still ticked in the layer the change lands on. */
   const approveTicked = (page: number, marks: readonly Mark[]) => {
     if (!approvable(marks)) return;
+    endsMode.current = true;
     setHistory((now) => commit(now, approveShown(now.present, ticksRef.current, page, marks)));
   };
   const approveAllTicked = () => {
     if (!approvable(null)) return;
+    endsMode.current = true;
     setHistory((now) => {
       const marks = tickedMarks(now.present, ticksRef.current);
       return marks.length ? commit(now, approveMarks(now.present, marks)) : now;
@@ -2864,7 +3296,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
    * sheet is open — or always, reading. */
   const agentShown = !agentTucked || agentOpen;
   const agentAttention = !!submitted && (asking || applyNow || undoNow || !!pillReload);
-  const questionsCard = cardShown && <MarkupQuestionsCard tabId={askTab} asks={asks} online={online} focus={questionFocus}
+  const questionsCard = cardShown && object && <MarkupQuestionsCard tabId={askTab} markup={{ projectId, id: object.id }} tabLabel={tabLabel} asks={asks} online={online} focus={questionFocus}
     onShowPin={isPdf ? showPin : undefined} onAnswered={questionsAnswered} onClosed={dropAsk} onRefresh={refreshAsks} onBusy={setQuestionBusy} />;
   /** The live round's number, and the earlier rounds the live round's Undo
    * (or the sheet's) puts back too. */
@@ -2913,7 +3345,12 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     <div className="outbox-viewer-head">
       <button className="sheet-close" onClick={() => (marking ? done(false, true) : onClose())} aria-label={t("mobile.outbox.close")} disabled={sending !== null}><CloseIcon size="1em" /></button>
       <div className="outbox-viewer-title">
-        <h2>{sentName(file)}</h2>
+        {/* With more than one markup open in the project, the name opens their
+            list, this one checked; picking another switches in place. */}
+        {switchable
+          ? <h2><button className="markup-switcher" onClick={() => setMarkupsSheet(true)} aria-haspopup="dialog"
+            title={t("mobile.markups.switchTitle")}>{sentName(file)} ▾{isUntested("mobile.markup.nav") && <span className="untested">{t("mobile.outbox.untested")}</span>}</button></h2>
+          : <h2>{sentName(file)}</h2>}
         <small>
           {marking
             ? t(redacting ? "mobile.redact.subtitle" : annotating ? "mobile.remarks.subtitle" : "mobile.markup.subtitle")
@@ -2969,6 +3406,7 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     </div>
     <div className="markup-notes">
       {!agentTucked && agentItems}
+      {storage === "pending" && <p role="status">{t("mobile.markup.pending")}</p>}
       {storage === "unsaved" && <p role="status">{t(redacting ? "mobile.redact.unsaved" : annotating ? "mobile.remarks.unsaved" : "mobile.markup.unsaved")}</p>}
       {savedElsewhere && <p role="status">{t("mobile.markup.savedElsewhere")}</p>}
       {marking && !own && message.trim() && <p role="status" className="markup-message-line">{t("markupMessage.added")}
@@ -3228,7 +3666,19 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
         {!own && sentShown && <button disabled={!canStep} onClick={() => { if (!stepNow()) return; setHistory((now) => commit(now, clearSent(now.present))); setPopover(null); }}>
           <span aria-hidden="true">⌧</span>{t("mobile.markup.clearSent")}
         </button>}
+        {/* The whole markup, for every view and tab: after a confirm. */}
+        {!own && objectId && <button className="markup-more-danger" onClick={askFinish} disabled={sending !== null || finishBusy}>
+          <span aria-hidden="true">✓</span>{t("mobile.markups.finishMenu")}
+          {isUntested("mobile.markup.objects") && <span className="untested">{t("mobile.outbox.untested")}</span>}
+        </button>}
       </div>}
+      {/* What needs the reader next, one tap at a time (`nextChip`). */}
+      {!popover && chip && <button className="markup-next-chip" onClick={pressChip}>
+        {chip.kind === "question" ? t("mobile.markups.chipQuestion", { n: chip.at + 1, count: chip.count })
+          : chip.kind === "review" ? t("mobile.markups.chipReview", { count: chip.count })
+          : t("mobile.markups.chipNext", { name: chip.name })} ›
+        {isUntested("mobile.markup.nav") && <span className="untested">{t("mobile.outbox.untested")}</span>}
+      </button>}
       {/* Where these marks will go, while the layer has none. */}
       {!popover && loaded && empty && <p className="markup-hint markup-destination">
         {t(redacting ? "mobile.redact.destination" : annotating ? "mobile.remarks.destination" : "mobile.markup.destination")}
@@ -3300,6 +3750,9 @@ export function MarkupView({ tabId: givenTabId = "", projectId = "", scope, file
     />}
     {messageOpen && marking && !own && <MessageSheet value={message} room={markupMessageRoom(readMarkupInstruction(), readMarkupDirect())}
       onChange={setMessage} onClose={() => setMessageOpen(false)} />}
+    {markupsSheet && switchable && <MarkupsSheet projectId={projectId} current={objectId ?? undefined} onClose={() => setMarkupsSheet(false)}
+      actions={{ onOpen: switchTo }} />}
+    {finishConfirm && <ConfirmSheet confirm={finishConfirm} busy={finishBusy} onClose={() => setFinishConfirm(null)} />}
     {undoSheet && <OptionSheet
       title={t("mobile.markup.undo.confirmTitle")}
       note={{ text: [undoSummary(undoSheet.changes, t), ...(sheetAlso.length ? [t("markupRounds.undoAlso", { rounds: sheetAlso.join(", ") })] : [])].join("\n") }}

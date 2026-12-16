@@ -287,6 +287,48 @@ export function relinkLog(log: readonly SentRound[], sent: Record<number, PageLa
   });
 }
 
+/** `pages` with each mark that equals an unclaimed one of `from`'s same page
+ *  replaced by that one — the page itself kept when nothing changed. */
+function internPages(pages: Record<number, PageLayer>, from: Record<number, PageLayer>): Record<number, PageLayer> {
+  const out: Record<number, PageLayer> = {};
+  for (const [key, page] of Object.entries(pages)) {
+    const n = Number(key);
+    const there = from[n]?.marks ?? [];
+    const claimed = new Set<number>();
+    let changed = false;
+    const marks = page.marks.map((mark) => {
+      const at = there.findIndex((candidate, i) => !claimed.has(i) && sameMarkValue(candidate, mark));
+      if (at < 0) return mark;
+      claimed.add(at);
+      if (there[at] !== mark) changed = true;
+      return there[at];
+    });
+    out[n] = changed ? { ...page, marks } : page;
+  }
+  return out;
+}
+
+/** Undo steps read back beside a freshly decoded layer (`loadUndo`, a
+ *  legacy record's `past`), each sharing the marks of the step after it:
+ *  the history tells its steps apart by mark identity (`stepInfo`), and a
+ *  mark read twice is two objects. Oldest first, as given. */
+export function internSteps(layer: Layer, steps: readonly Layer[]): Layer[] {
+  const out: Layer[] = new Array<Layer>(steps.length);
+  let newer = layer;
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const step = steps[i];
+    const pages = internPages(step.pages, newer.pages);
+    let next: Layer = { ...step, pages };
+    if (step.sent) {
+      const sentPages = internPages(step.sent.pages, newer.sent?.pages ?? {});
+      next = { ...next, sent: { ...step.sent, pages: sentPages, ...(step.sent.log ? { log: relinkLog(step.sent.log, sentPages) } : {}) } };
+    }
+    out[i] = next;
+    newer = next;
+  }
+  return out;
+}
+
 /** What `rebaseLayer` and `rebaseMessage` need to know about `theirs`:
  *  which of its pieces someone else wrote since the writer's base. */
 export type Foreign = {

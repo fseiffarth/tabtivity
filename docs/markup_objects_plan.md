@@ -331,12 +331,17 @@ to a row whose file has an object.
   conflict are sent again; a page both changed keeps **both**: the writer's
   marks not already on the newer page are appended — ink is never dropped) →
   `onForeign`; `adopt(rev)` when a change event or poll shows a newer `rev`
-  and nothing is waiting.
+  and nothing is waiting. `acknowledge(draft, saved)` takes a write the host made for the
+  view (a Submit's round) as its own, then re-reads without writing the view's
+  older layer back. `dispose()` drops no ink: a write still waiting goes out,
+  unheard (P1).
 - `store.ts`: the IndexedDB store keeps (a) the undo cache `{ rev, past }`
   under `markup:<id>`, (b) the phone's **pending change** under
   `pending:<project>:<source>` — what could not be saved yet (no link),
   replayed on the next reachable save, so drawing offline never loses ink —
-  and (c) the legacy records until adopted (§7).
+  and (c) the legacy records until adopted (§7). `adoptLegacyLayer` hands back the record's undo steps
+  (`past`, re-interned with `wire.ts` `internSteps`) and takes the fingerprint
+  to stamp when the record is someone else's copy (P1).
 
 ## 4. Desktop (`src/`)
 

@@ -11,7 +11,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_LAYER, addMark } from "../../../mobile-web/src/markup/layer";
 import { acceptFrameMessage, acceptToFrame } from "../../../mobile-web/src/markup/frameProtocol";
 import { redactPages, redactWords } from "../../../mobile-web/src/markup/redact";
-import { keyedFile } from "../../../mobile-web/src/markup/recoverCards";
 import { redactedCopy } from "../../../mobile-web/src/pdfFrame/redact";
 
 const store = vi.hoisted(() => ({
@@ -116,11 +115,6 @@ describe("Black out's areas", () => {
   it("reach past the words dragged over, within the page", () => {
     const [grown] = redactWords([{ ...AREA, rect: [0, 100, 600, 20] }], [600, 800]);
     expect(grown).toMatchObject({ rect: [0, 97, 600, 26] });
-  });
-
-  it("are no markup card", () => {
-    expect(keyedFile("p1", "p1:files:docs/paper.pdf")).not.toBeNull();
-    expect(keyedFile("p1", "p1:files:docs/paper.pdf#redact")).toBeNull();
   });
 
   it("pass the frame's checks only in range", () => {

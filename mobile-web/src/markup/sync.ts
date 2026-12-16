@@ -110,7 +110,8 @@ export interface MarkupSync<F> {
   replay(draft: UnsavedDraft): void;
   /** Sends the last failed draft again. */
   retry(): void;
-  /** No more callbacks; a write in flight is let finish unheard. */
+  /** No more callbacks and no new drafts; a write in flight, and the draft
+   *  waiting behind it, are let go out unheard. */
   dispose(): void;
 }
 
@@ -175,7 +176,6 @@ export function createMarkupSync<S, F>(transport: MarkupTransport<S, F>, source:
    *  object ended with nothing new on top. */
   const reread = async (latest: () => MarkupDraft, base: Layer, baseMessage: string, baseRev: number, own: ReadonlySet<number>): Promise<MarkupDraft | null> => {
     const wire = await transport.read(source);
-    if (disposed) return null;
     stale = false;
     const mine = latest();
     if (!wire) {
@@ -185,7 +185,7 @@ export function createMarkupSync<S, F>(transport: MarkupTransport<S, F>, source:
       // Finished elsewhere: the marks go with it — but what the view drew
       // since its last write is its own and starts a new object.
       const added = rebaseLayer(base, mine.layer, decodeObject(emptyWire()), { page: () => true, sentPage: () => true, log: true, message: true, any: true });
-      if (hadObject) options.onForeign?.(added, mine.message ?? "", null);
+      if (hadObject && !disposed) options.onForeign?.(added, mine.message ?? "", null);
       return blank(added) ? null : { ...mine, layer: added };
     }
     const theirs = decodeObject(wire);
@@ -202,13 +202,15 @@ export function createMarkupSync<S, F>(transport: MarkupTransport<S, F>, source:
     return { ...mine, layer, message };
   };
 
+  // A disposed queue still writes what was handed to it — unheard (no
+  // callbacks), so a view that goes away right after a stroke loses no ink.
   const pump = async () => {
-    if (flying || disposed) return;
+    if (flying) return;
     let rebases = 0;
     let wrote = false;
     flying = true;
     try {
-      while (waiting && !disposed) {
+      while (waiting) {
         const draft = waiting;
         waiting = null;
         const change = changeFor(draft);
@@ -225,7 +227,6 @@ export function createMarkupSync<S, F>(transport: MarkupTransport<S, F>, source:
           // A host that answered nothing usable (an older backend) did not write.
           if (!saved || typeof saved !== "object" || typeof saved.id !== "string" || typeof saved.rev !== "number") throw "invalid_answer";
         } catch (error) {
-          if (disposed) return;
           if (isConflict(error) && rebases < maxRebases) {
             rebases += 1;
             try {
@@ -244,7 +245,6 @@ export function createMarkupSync<S, F>(transport: MarkupTransport<S, F>, source:
           status("unsaved", markupCallCode(error));
           continue;
         }
-        if (disposed) return;
         failed = null;
         rebases = 0;
         if (saved.ended) {
@@ -287,6 +287,35 @@ export function createMarkupSync<S, F>(transport: MarkupTransport<S, F>, source:
     }
   };
 
+  /** `adopt`, with `hint` standing in for the view: right after
+   *  `acknowledge` the view has not drawn the acknowledged layer yet, and
+   *  reading it then would write the old one back over the host's write. */
+  const adoptWith = async (rev: number | undefined, hint: MarkupDraft | null): Promise<void> => {
+    if (disposed || flying || waiting) return;
+    if (!stale && rev !== undefined && server && rev <= server.rev) return;
+    const base = layerOf();
+    const baseMessage = messageOf();
+    const baseRev = server?.rev ?? 0;
+    const latest = (): MarkupDraft => {
+      if (waiting) return waiting;
+      if (hint) return hint;
+      const view = options.view?.();
+      return { layer: view?.layer ?? base, message: view?.message ?? baseMessage };
+    };
+    try {
+      flying = true;
+      // The view's changes not written yet go on top (an empty change when
+      // there were none).
+      waiting = await reread(latest, base, baseMessage, baseRev, new Set());
+    } catch {
+      // Unreadable now: the next event tries again.
+    } finally {
+      flying = false;
+    }
+    if (waiting) void pump();
+    else settle();
+    };
+
   return {
     async load() {
       const wire = await transport.read(source);
@@ -305,28 +334,7 @@ export function createMarkupSync<S, F>(transport: MarkupTransport<S, F>, source:
       return new Promise((resolve) => flushers.push(resolve));
     },
     async adopt(rev) {
-      if (disposed || flying || waiting) return;
-      if (!stale && rev !== undefined && server && rev <= server.rev) return;
-      const base = layerOf();
-      const baseMessage = messageOf();
-      const baseRev = server?.rev ?? 0;
-      const latest = (): MarkupDraft => {
-        if (waiting) return waiting;
-        const view = options.view?.();
-        return { layer: view?.layer ?? base, message: view?.message ?? baseMessage };
-      };
-      try {
-        flying = true;
-        // The view's changes not written yet go on top (an empty change when
-        // there were none).
-        waiting = await reread(latest, base, baseMessage, baseRev, new Set());
-      } catch {
-        // Unreadable now: the next event tries again.
-      } finally {
-        flying = false;
-      }
-      if (waiting) void pump();
-      else settle();
+      await adoptWith(rev, null);
     },
     acknowledge(draft, saved) {
       if (disposed) return;
@@ -353,7 +361,7 @@ export function createMarkupSync<S, F>(transport: MarkupTransport<S, F>, source:
       // The Submit also recorded a round, which only a read brings: the next
       // `adopt` reads whatever revision it is told, and one is tried now.
       stale = true;
-      void this.adopt();
+      void adoptWith(undefined, { layer: draft.layer, message: draft.message ?? messageOf() });
     },
     busy: () => flying || waiting !== null,
     unsaved: () => (failed ? { ...failed.draft, base: failed.base, baseMessage: failed.baseMessage, rev: failed.rev } : null),
@@ -381,7 +389,8 @@ export function createMarkupSync<S, F>(transport: MarkupTransport<S, F>, source:
     },
     dispose() {
       disposed = true;
-      waiting = null;
+      // What waits goes out unheard (`pump`); nothing new is taken.
+      if (waiting && !flying) void pump();
       settle();
     },
   };

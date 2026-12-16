@@ -5188,6 +5188,24 @@ Open gaps that are *not* decided: item 2442 (audit of 2026-11-12).
     - [ ] ❌ Doesn't work on Windows
     - [ ] ✅ Works on macOS
     - [ ] ❌ Doesn't work on macOS
+  - [ ] 🖐️ Manual QA, phone — markup objects (2026-12-16; plan `docs/markup_objects_plan.md` §5, handoff `docs/markup_objects_handoff.md` P1; untested id `mobile.markup.objects`; ✅ automated: `MobileMarkupObjectView.test.tsx`, `MobileMarkupObjectsApi.test.ts`; ⚠️ needs the R1/R2 backend in the running window — `npm run backend:stale` — and `npm run mobile:bundle`): open a project PDF on the phone from the 📁 drawer → Mark up → draw two strokes → open the same PDF in Mark up on the desktop → the strokes are there within ~3 s; draw on the desktop → the phone shows it with "Another view saved…". Put the phone in airplane mode, draw → "Not on the desktop yet…"; back online → the note goes and the desktop shows the stroke. Send to agent → the agent asks with `markup_ask` → open the PDF from the file browser (not the chat) → the question card shows, naming the asking tab. The agent ticks marks → the ✓s show from the file browser too. ⋯ → **Finish markup…** → confirm → "Markup finished", the PDF stays open to read, and the desktop's Mark up ends too.
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
+  - [ ] 🖐️ Manual QA, phone — navigating markups (2026-12-16; plan `docs/markup_objects_plan.md` §6; untested id `mobile.markup.nav`; ✅ automated: `MobileMarkupTabs.test.tsx`, `MobileMarkupRows.test.ts`): with three or more open markups in a project (one with an agent question), open the project on the phone → up to three Markup cards under the tabs, the one with the question first ("1 question"), **All markups (n)** → the sheet in sections; a card's ⋯ → Open · Go to the chat of "…" · Finish…. Swipe in the drawer → **✎ Markups** with "n wait on you" → the sheet. Open one markup → its name at the top reads **name ▾** → pick another → it switches in place; Back returns to the project screen, not through each markup. It lands on the question's page; the chip **Question 1 of 1 ›** opens it; after answering and approving the ✓s, **Next: other.pdf ›** switches, and after the last one "All caught up". An agent chat with a round out shows **✎ file · …** over the composer → Open. Home: the project row has a ✎, Needs you has a **Markups** row (two projects: it asks which). Files library rows and 🖼 gallery tiles show ✎ (✎! while waiting). Switch project files off on the desktop → a project-file markup is dimmed with **Open it on the desktop**.
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
 
 - [~] **31bu — A plain `opencode` tab's chat fills its facts and shows it working** (2026-10-01;
   ✅ code-complete, automated tests passing — `MobileOpenCodeMini.test.ts`
