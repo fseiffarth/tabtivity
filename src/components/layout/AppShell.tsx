@@ -119,7 +119,7 @@ import { listenSourceJump, listenTexPdfChannels } from "../embed/fileViewer/sour
 import { BOX_SCOPE_PREFIX, useBoxesStore } from "../../stores/boxes";
 import { listenSettingsChanged, useSettingsStore } from "../../stores/settings";
 import { ROOT_SCOPE, activeLayoutPersistTarget, useTabsStore } from "../../stores/tabs";
-import { ClassicWorkspace, useWorkspaceLayout } from "./classicWorkspace";
+import { PaneWorkspace, useWorkspaceLayout } from "./paneWorkspace";
 import { SideViewKey } from "../files/SideViewKey";
 import { useTimerStore } from "../../stores/timer";
 import { useHpcPipelineStore } from "../../stores/remote/hpc/hpcPipeline";
@@ -356,7 +356,7 @@ export function AppShell() {
   const activeId = useProjectsStore((s) => s.activeId);
   const rootDir = useProjectsStore((s) => s.rootDir);
   const scope = useTabsStore((s) => s.scope);
-  const { workspace, focusing, compact } = useWorkspaceLayout(scope);
+  const { workspace, classic, focusing, compact } = useWorkspaceLayout(scope);
   // A narrow split borrows the overlay, without enabling hover or changing
   // the user's preference for the next wide workspace.
   const overlay = autoHide || compact;
@@ -1342,13 +1342,13 @@ export function AppShell() {
             : undefined
         }
       >
-        <ClassicWorkspace.Provider value={workspace}>
+        <PaneWorkspace.Provider value={workspace}>
           <CenterPanel />
-        </ClassicWorkspace.Provider>
+        </PaneWorkspace.Provider>
         {panelTarget && !manuallyHidden && (
           <SidePanel
             open={revealPanel}
-            railViewSwitcher={workspace !== null}
+            railViewSwitcher={classic}
             overlay={overlay}
             side={panelSide}
             width={panelWidth}
@@ -1426,7 +1426,7 @@ export function AppShell() {
                     onClick={() => onRailActivate(view)}
                   >
                     <Icon />
-                    {workspace && <SideViewKey n={index} />}
+                    {classic && <SideViewKey n={index} />}
                   </button>
                 );
               })}

@@ -3,7 +3,7 @@ import { useT } from "../../lib/i18n";
 import { ContextMenuPortal } from "../common/ContextMenuPortal";
 import { SidebarIcon, SquareIcon, TerminalIcon, WindowIcon } from "../common/icons/Icon";
 import { UntestedTag } from "../common/UntestedTag";
-import { useClassicWorkspace } from "../layout/classicWorkspace";
+import { usePaneWorkspace } from "../layout/paneWorkspace";
 
 interface Props {
   groupId: string;
@@ -13,7 +13,7 @@ interface Props {
 
 /** One compact control even when several narrow panes share the window. */
 export function PaneLayoutButton({ groupId, target, onSplit }: Props) {
-  const workspace = useClassicWorkspace();
+  const workspace = usePaneWorkspace();
   const t = useT();
   const trigger = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);

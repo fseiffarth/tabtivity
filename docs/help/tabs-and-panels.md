@@ -27,11 +27,12 @@ Settings → Agents → Manage CLIs (see `agent-clis`).
 
 ## Arrange tabs
 
-In Classic, open **Pane layout** beside the file viewer button on a main
-window tab bar. **Split with terminal** opens a shell beside the current
-pane, or below it in a very narrow window. In a box, the menu shows the
-launch target. **Focus pane** keeps that pane's tabs and the project header
-visible while hiding the other panes and the side panel. Click **Restore
+In Classic and Lantern alike, open **Pane layout** beside the file viewer
+button on a main window tab bar. **Split with terminal** opens a shell beside
+the current pane, or below it in a very narrow window. In a box, the menu shows
+the launch target. **Focus pane** keeps that pane's tabs and the project header
+visible while hiding the other panes and the side panel; in Lantern the Quay
+row and the Tide strip stay too, as they belong to the window. Click **Restore
 pane layout** or press **Escape** outside an editor or dialog to return.
 Switching projects or moving to a different pane also ends Focus.
 

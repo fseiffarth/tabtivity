@@ -1,17 +1,23 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ClassicWorkspace, useWorkspaceLayout } from "../../components/layout/classicWorkspace";
+import { PaneWorkspace, useWorkspaceLayout } from "../../components/layout/paneWorkspace";
+import { LanternTide } from "../../components/lantern/LanternTide";
 import { PaneLayoutButton } from "../../components/tabs/PaneLayoutButton";
 import { useKeyboard } from "../../hooks/useKeyboard";
 import { terminalYieldsChord } from "../../lib/shortcuts/terminalTabChord";
+import { useActivityStore } from "../../stores/activity";
+import { useBoxesStore } from "../../stores/boxes";
+import { useProjectsStore } from "../../stores/projects";
 import { useSettingsStore } from "../../stores/settings";
 import { useTabsStore } from "../../stores/tabs";
-import type { Settings } from "../../types";
+import type { ProjectEntry, Settings } from "../../types";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({ isFullscreen: vi.fn().mockResolvedValue(false) }),
 }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}), emit: vi.fn() }));
+vi.mock("../../components/cockpit/CockpitRoster", () => ({ jumpToRow: vi.fn() }));
 
 const shell = { kind: "shell", label: "Shell", cmd: "bash", cwd: "/p" } as const;
 const initialWidth = window.innerWidth;
@@ -31,16 +37,16 @@ function Workspace({ groupId }: { groupId: string }) {
     onExitPaneFocus: focusing ? () => workspace?.focus(null) : undefined,
   });
   return (
-    <ClassicWorkspace.Provider value={workspace}>
+    <PaneWorkspace.Provider value={workspace}>
       <div className="center-panel" data-pane-focus={workspace?.groupId} data-compact={compact}>
         <PaneLayoutButton groupId={groupId} onSplit={() => useTabsStore.getState().splitWithNewTab(shell, groupId, "right")} />
         <textarea className="xterm-helper-textarea" />
       </div>
-    </ClassicWorkspace.Provider>
+    </PaneWorkspace.Provider>
   );
 }
 
-describe("Classic workspace", () => {
+describe("Pane workspace", () => {
   let groupId: string;
   beforeEach(() => {
     useSettingsStore.setState({ settings: null });
@@ -91,7 +97,7 @@ describe("Classic workspace", () => {
     expect(useSettingsStore.getState().settings).toBeNull();
   });
 
-  it("ends focus after pane navigation and leaves Lantern controls alone", () => {
+  it("ends focus after pane navigation", () => {
     useTabsStore.getState().splitWithNewTab(shell, groupId, "right");
     const other = useTabsStore.getState().focusedGroupId!;
     render(<Workspace groupId={groupId} />);
@@ -99,7 +105,43 @@ describe("Classic workspace", () => {
     expect(screen.getByRole("button", { name: "Restore pane layout" })).toBeTruthy();
     act(() => useTabsStore.getState().focusGroup(other));
     expect(screen.getByRole("button", { name: "Pane layout" })).toBeTruthy();
-    act(() => { useSettingsStore.setState({ settings: { ui_style: "lantern" } as Settings }); });
-    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("focuses and restores in Lantern without borrowing the overlay", () => {
+    useSettingsStore.setState({ settings: { ui_style: "lantern" } as Settings });
+    resize(850);
+    const { container } = render(<Workspace groupId={groupId} />);
+    const panel = () => container.querySelector(".center-panel")!;
+    choose("Split with terminal");
+    expect(useTabsStore.getState().tabs).toHaveLength(2);
+    expect(panel().getAttribute("data-compact")).toBe("false");
+    act(() => useTabsStore.getState().focusGroup(groupId));
+    choose("Focus pane");
+    expect(panel().getAttribute("data-pane-focus")).toBe(groupId);
+    fireEvent.click(screen.getByRole("button", { name: "Restore pane layout" }));
+    expect(panel().hasAttribute("data-pane-focus")).toBe(false);
+    expect(useSettingsStore.getState().settings).toEqual({ ui_style: "lantern" });
+  });
+
+  it("leaves the Tide's Escape to the Tide", async () => {
+    useSettingsStore.setState({ settings: { ui_style: "lantern" } as Settings, loaded: true });
+    // A finished agent turn in another project gives the strip one event.
+    useProjectsStore.setState({ projects: [{ id: "q", name: "Q", status: "active", position: 1, local_file: "/q/project.json" } as ProjectEntry] });
+    useBoxesStore.setState({ boxes: [] });
+    useTabsStore.setState((s) => ({ tabsByScope: { ...s.tabsByScope, q: [{ key: "a", label: "a", cmd: "claude", cwd: "/q", kind: "agent" }] } }));
+    useActivityStore.setState({ busyByTab: {}, attentionByTab: {}, lastDoneByTab: { "q:a": Date.now() - 3_600_000 } });
+    const { container } = render(<><Workspace groupId={groupId} /><LanternTide /></>);
+    await act(async () => {});
+    choose("Focus pane");
+    const panel = container.querySelector(".center-panel")!;
+    fireEvent.click(container.querySelector<HTMLButtonElement>(".ln-tide-chip[data-side='past']")!);
+    const pill = container.querySelector<HTMLButtonElement>(".ln-tide-pill")!;
+    expect(pill).toBeTruthy();
+    fireEvent.keyDown(pill, { key: "Escape" });
+    expect(container.querySelector(".ln-tide-pill")).toBeNull();
+    expect(panel.getAttribute("data-pane-focus")).toBe(groupId);
+    // With the strip at rest, the next Escape is the pane's again.
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(panel.hasAttribute("data-pane-focus")).toBe(false);
   });
 });

@@ -5,10 +5,11 @@ import { findGroup, useTabsStore } from "../../stores/tabs";
 type FocusTarget = { scope: string; groupId: string };
 type PaneLayout = { groupId: string | null; focus: (groupId: string | null) => void };
 
-// Only the main workspace owns the dock. A popout or the root overlay has
+// Pane focus and the split menu work in both styles. Only the main workspace
+// owns the dock: a popout or the root overlay gets no provider, since it has
 // its own layout and must never offer a control that changes the main one.
-export const ClassicWorkspace = createContext<PaneLayout | null>(null);
-export const useClassicWorkspace = () => useContext(ClassicWorkspace);
+export const PaneWorkspace = createContext<PaneLayout | null>(null);
+export const usePaneWorkspace = () => useContext(PaneWorkspace);
 
 function subscribeWidth(notify: () => void) {
   window.addEventListener("resize", notify);
@@ -29,7 +30,7 @@ export function useWorkspaceLayout(scope: string) {
   const valid = useTabsStore((s) => !!target && s.scope === target.scope &&
     !s.fullscreenGroupId && s.focusedGroupId === target.groupId &&
     !!findGroup(s.layout, target.groupId));
-  const groupId = classic && valid && target?.scope === scope ? target.groupId : null;
+  const groupId = valid && target?.scope === scope ? target.groupId : null;
   useEffect(() => {
     if (target && !groupId) setTarget(null);
   }, [target, groupId]);
@@ -37,10 +38,12 @@ export function useWorkspaceLayout(scope: string) {
     if (id) useTabsStore.getState().focusGroup(id);
     setTarget(id ? { scope, groupId: id } : null);
   }, [scope]);
-  const workspace = useMemo(() => classic ? { groupId, focus } : null, [classic, groupId, focus]);
+  const workspace = useMemo(() => ({ groupId, focus }), [groupId, focus]);
   return {
     workspace,
+    classic,
     focusing: groupId !== null,
+    // Borrowing the overlay on a narrow window is a Classic behavior.
     compact: classic && (tier === "narrow" || (tier === "medium" && split)),
   };
 }

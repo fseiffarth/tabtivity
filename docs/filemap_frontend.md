@@ -121,7 +121,7 @@ stores stay at the top. No `index.ts` barrels.
 | File | Purpose |
 |------|---------|
 | `AppShell.tsx` | Top-level layout: header, center, side-panel wiring. Overlay hosts that render null while closed (mail, to-do, Machines, Remote machines, HPC wizard, Models) and the intro pages are `React.lazy`, mounted only once their store flag / local state opens them (`LazyWhen`, perf plan §6). Classic uses a temporary overlay for narrow workspaces and keeps the dock mounted during pane focus. |
-| `layout/classicWorkspace.ts` + `tabs/PaneLayoutButton.tsx` | Classic pane focus, split menu and temporary dock behavior by window width. |
+| `layout/paneWorkspace.ts` + `tabs/PaneLayoutButton.tsx` | Pane focus and split menu (both styles); Classic-only narrow-window dock borrowing. |
 | `styles/classic-header.css` + `styles/classic-dock.css` + `styles/classic-panes.css` | Classic desktop frame, rail, pane and Reader styling, loaded before Lantern. |
 | `PdfLoadWarningHost.tsx` | The soft "many PDFs loaded" toast, mounted in `AppShell` (main window): follows `subscribeLoadedPdfCount` through `pdfWarnStep` (fires at 8, re-arms at 5, quiet the first 2 min, then one look when that grace ends via a one-shot timeout), shows the `conn-toast` class in its own slot below it (`.pdf-warn-toast`), one-shot 3.2 s clear; both timers cleared on unmount. |
 | `ProjectSwitchToast.tsx` | The project-switch toast (`switchToast`, its optional action button, its clear timer), mounted in `AppShell`: its own component so a switch's toast set/clear re-renders it alone, not the shell. |
