@@ -283,3 +283,154 @@ it passes alone and on the next run (load flake, no Rust touched here).
   Markups group uses `desktop.markup.markups` instead.
 - Contract addition `target` on `pdf_markup_submit` (above).
 - Mode-leaving rule: own eraser / Clear emptying the object keeps marking.
+
+## P1
+
+Phone views and navigation (plan §5, §6, phone half of §7–§8), branch
+`markup-objects-p1` from `markup-objects` at 808c3e0f4. Checked against R2's
+section as built (`git show markup-objects:docs/markup_objects_handoff.md`,
+`## R2`, and its plan §2.5): the transport, the fake host in the tests and
+the view use R2's shapes; this branch does not contain R2 itself.
+
+### Commits
+
+- `ef05d4b09` markup(phone): Mark up view on the file's markup object —
+  item 1 (transport + view on the object, poll, offline pending, legacy
+  adoption).
+- `319b0b721` markup(phone): navigate the project's markups — items 2–5
+  (list and all seven doors, landing / Next chip / switch in place /
+  Finish, strings, untested ids, help, context, file map, QA boxes). One
+  commit: the items share `MarkupView`, `Project.tsx` and `Terminal.tsx`.
+
+### Requests and answers (as `mobile-web/src/api.ts` sends them)
+
+Base `/api/v1/projects/{p}/markups`.
+
+- `GET {base}` → `{ markups: Summary[] }`, a summary
+  `{ id: "mk-…", kind, file: Row | null, outbox: leaf | null, fileName,
+  missing, rev, updated, unsent, sent, ticked, asks, rounds: [{ id, at,
+  state, tab }] }` (`listMarkups`, rows validated in `readSummary`).
+- `GET {base}/at?source=files:<token>|outbox:<leaf>` → `{ markup: Object |
+  null }` (`readMarkupAt`); `PUT` same URL `{ base, change }` →
+  `{ id, rev, ended }` (`saveMarkupAt`; `409 conflict` → `isConflict`).
+- `POST {base}/{id}/finish` (no body) (`finishMarkup`).
+- `POST {base}/{id}/rounds/{round}` `{ state: "done" | "undone" }` →
+  `{ rev, ended }` (`setMarkupRoundState`; the view sends `done` on the
+  tab's finish edge for a round still `out`).
+- `GET {base}/{id}/questions` → `{ asks: [{ id, file_name, questions, tab }] }`;
+  `POST {base}/{id}/answer` `{ ask_id, answers }`; `POST {base}/{id}/dismiss`
+  `{ ask_id }`.
+- `GET /api/v1/markups/attention` → `{ projects: { <id>: { asks, ticked } } }`
+  (missing = zero; `readMarkupAttention` keeps the nonzero ones).
+- Submit `POST /api/v1/tabs/{t}/markup` adds `markup: { base, change }`
+  (`change` = `encodeChange(known, after)`: the sent side and log after the
+  round, `message: ""` when the object had one, `kind` for a new object);
+  the answer's `markup: { id, rev, saved }` is taken through
+  `sync.acknowledge` when `saved`.
+- Listing rows (`…/files`, both outbox listings) are read for
+  `markup: "open" | "needs"` (`OutboxFile.markup`, `ProjectFileEntry.markup`).
+
+### What each part does
+
+- `MarkupView`: source fixed at mount; agent layer through
+  `createMarkupSync(markupsTransport(p), source)`; rounds/ticks/message
+  from the object (`viewRounds`, `roundCarry`), asks for every tab
+  (`useMarkupObjectAsks`, the card names the tab via `tabLabel`); the next
+  Submit goes to the newest round's tab (`MarkupNewTab.linked`); a write
+  that fails → `savePending` (storage "pending", strings
+  `mobile.markup.pending`), retried on `online` and every 3 s while
+  pending, replayed on the next open; legacy record adopted once for the
+  file's key and, through an outbox copy, the copy's key (`legacyCopy`
+  replaces `adoptFrom`). Remarks, Black out and `tab:` projects keep the
+  phone store (no project = no object; stamps and `moveLayer` stay).
+- `markup/projectMarkups.ts`: one cached list per project, ref-counted 3 s
+  visible poll, agent edges read at once; tabs come from `noteTabs` or the
+  project detail (≤ every 15 s when a row names an unknown tab).
+- `MarkupsSheet.tsx`: `MarkupsSheet` (sections, ⋯ → `MarkupActionsSheet`,
+  `current` checks a row, `tabId` filters to a tab's markups),
+  `MarkupCard` (the strip), `factText`.
+- Doors: Project strip (3 + All markups), drawer row (`ProjectFiles`
+  `markups`, project screen and Focus), head switcher + Next chip
+  (`onSwitch` on `OutboxViewer`/`MarkupView`; hosts: Project's viewers and
+  Terminal's asked-file viewer), chat bar (`Terminal` `tabMarkups`, shown
+  when no viewer is tucked away and no question banner shows), Home ✎ +
+  Needs you row (`markupsRequest.ts`), `MarkupDot` on library rows and
+  outbox tiles, Focus banner falls back to the project list's markup with
+  that file name (`markupAskOpen`).
+- Landing: `landing()` once per markup after the object, its asks and the
+  pages are in; the last page per markup in `markup/lastPage.ts`
+  (localStorage, 100, forgotten when it ends and by Forget this device).
+
+### Shared-core changes (`mobile-web/src/markup/`, desktop imports them)
+
+Plan §3 text updated in the same commit:
+- `sync.ts`: `dispose()` no longer drops a waiting draft — it is written,
+  unheard (a view closed right after a stroke kept the stroke only in
+  memory). `acknowledge` re-reads with an adopt hint (the acknowledged
+  layer), so the view's older layer is not written back over the host's
+  Submit write. **The desktop had the same race** (D1's Submit path); it is
+  fixed for both by this change — worth a desktop click-through.
+- `store.ts` `adoptLegacyLayer`: extra `fingerprint` (stamped when the
+  record is a copy's) and returns the record's undo steps (`past`).
+- `wire.ts`: `internSteps` (undo steps read back apart share the decoded
+  layer's marks, so undo labels "Undo draw" stay right).
+- New pure modules: `markupRows.ts`, `nextChip.ts`, `openTarget.ts`,
+  `lastPage.ts`, `markupsRequest.ts`, `projectMarkups.ts`.
+
+No §2.5 contract change: an earlier draft's `PhoneMarkupFile.from` was
+dropped for R2's `outbox` leaf.
+
+### Choices and gotchas
+
+- A file opened by name alone (an outbox copy from the list before the
+  outbox was read) has size/time 0: no fingerprint is stamped or compared
+  then (`printKnown`); hosts pass the listed row when they have it
+  (`withOutboxRow`).
+- Old phone-only markup cards (`marked`, `tab`) are read as plain file
+  cards, not dropped: a never-reopened legacy layer keeps a door; it is
+  adopted when the file opens. `recoverCards.ts` is gone, so a legacy layer
+  whose card is gone is reached only through the files library / gallery.
+- Finish from a view that opened straight into Mark up (a picture) leaves
+  the view in Mark up, emptied, with "Markup finished" — "back to reading"
+  applies to a view opened as a reader (the existing ended path).
+- The Needs you Markups row is in the Classic list only; Lantern's Quay
+  deck does not show it (the project rows' ✎ shows in both).
+- The chat bar and the Focus banner never show together; the banner wins.
+- `MobileMarkupTabs.test.tsx` now covers the strip, the sheet and the drawer
+  row instead of the cards.
+
+### Gates
+
+`scripts/gates.sh` (changed set) green for both commits: brand,
+whitespace, lint (no new warnings; the Terminal `exhaustive-deps` warning
+predates this), build, vitest `--changed`; for the second also clippy ×3,
+`cargo test -p tabtivity -p app-serverd`, the daemon lib test (docs/help
+counts as backend). Full mobile suite before the last test file: 321 files,
+3484 tests passed; `MobileMarkupNav.test.tsx` adds 4. Test files: base
+808c3e0f4 had 1467 under `src/__tests__`, now 1473 (6 new: ObjectView,
+ObjectsApi, ProjectMarkups, Rows, Nav, the fake helper). Not run live.
+
+### Flagged for the user
+
+- The acknowledge race fix changes the shared queue the desktop uses.
+- Legacy cards kept as plain cards (above) instead of dropped.
+- `mobile.markup.tabs` register row reworded (the cards are gone; the id
+  still tags the "Marks go to the … tab" line).
+- The 3 s list poll also runs while an agent tab's Focus chat of a project
+  is on screen (the chat bar), beside the question banner's own poll.
+
+### Click-through (phone, after `npm run backend:stale` says the window has
+R1/R2 and `npm run mobile:bundle`)
+
+1. Project screen: draw on a project PDF from the 📁 drawer, close → a
+   Markup card under the tabs ("2 not sent"); ⋯ → Open / Finish…
+2. Drawer: swipe left → **✎ Markups** (count) → the sheet.
+3. Two markups open: in Mark up the name reads **name ▾** → pick the other
+   → switches; Back → the project screen.
+4. Send to agent, then open that agent's chat → bar "✎ file · … is
+   working" → Open.
+5. Home: with an agent question on a markup → ✎ beside the project, Needs
+   you → **Markups** → the project opens with the sheet up.
+6. Files library / 🖼 gallery: ✎ beside the marked file, ✎! while it waits.
+7. Focus banner "The agent asks about file" for a markup started on the
+   desktop → **Open** opens it.
