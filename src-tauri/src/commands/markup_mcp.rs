@@ -261,6 +261,44 @@ pub async fn markup_mcp_dismiss(project_id: String, ask_id: String) -> Result<()
     dismiss_with(host_peer(), project_id, ask_id).await
 }
 
+/// A finished markup's open asks close with it (`docs/markup_objects_plan.md`
+/// §1.1): this process's and the peer's. Best-effort; nothing is typed.
+pub async fn dismiss_markup_asks(peer: Option<&Path>, project_id: String, markup_id: String) {
+    for ask in asks_with(peer, project_id.clone(), Some(markup_id)).await.unwrap_or_default() {
+        let _ = dismiss_with(peer, project_id.clone(), ask.id).await;
+    }
+}
+
+/// The most projects one `DesktopRequest::MarkupAsks` may name.
+pub const MAX_ASKED_PROJECTS: usize = 512;
+
+/// The window's answer to the Mobile host's `DesktopRequest::MarkupAsks`
+/// (`docs/markup_objects_plan.md` §2.5): the open asks this process holds,
+/// per project asked — on the markup `markup_id`, or every one — never the
+/// peer's (the host asking holds those itself). Answered by the window's
+/// bridge in Rust (`commands::mobile_control`), so no webview is involved.
+/// Blocking: a list prunes, and a pruned ask may end its empty markup.
+pub fn own_asks(project_ids: &[String], markup_id: Option<&str>) -> crate::services::mobile_control::protocol::DesktopResponse {
+    use crate::services::mobile_control::protocol::DesktopResponse;
+    if project_ids.len() > MAX_ASKED_PROJECTS || markup_id.is_some_and(|id| !markups::valid_handle(id)) {
+        return DesktopResponse::Error { code: "invalid_request".into(), message: "Not a markup ask listing".into() };
+    }
+    let mut projects = std::collections::BTreeMap::new();
+    for project in project_ids {
+        if valid_project(project).is_err() {
+            continue;
+        }
+        let asks = match markup_id {
+            Some(id) => markup_mcp::list(project, id),
+            None => markup_mcp::list_project(project),
+        };
+        if !asks.is_empty() {
+            projects.insert(project.clone(), asks);
+        }
+    }
+    DesktopResponse::MarkupAsks { projects }
+}
+
 // ── Tab-scoped adapters (plan decision 13) ──────────────────────────────────
 //
 // The phone's old routes (`…/tabs/{id}/markup/questions|answer|dismiss`,
@@ -462,6 +500,26 @@ mod tests {
         dismiss_with(peer, project.into(), host_ask.clone()).await.unwrap();
         assert!(as_host::run(|| markup_mcp::list(project, &handle)).is_empty());
         dismiss_with(peer, project.into(), "ask-unknown".into()).await.unwrap();
+
+        // The Mobile host's `MarkupAsks`: the window answers its own asks
+        // only (the host holds the rest itself), per project asked.
+        use crate::services::mobile_control::protocol::DesktopResponse;
+        let host_again = as_host::run(|| test_open_ask("two-host", project, host_tab, state.path(), files.path(), "draft.pdf", questions("Again, host?")));
+        let window_again = test_open_ask("two-window", project, window_tab, state.path(), files.path(), "draft.pdf", questions("Again, window?"));
+        // The first markup ended with its last ask: these opened a new one.
+        let handle = markups::list(state.path(), project).unwrap()[0].id.clone();
+        let DesktopResponse::MarkupAsks { projects } = own_asks(&[project.to_string(), "p-nothing".into()], Some(&handle)) else { panic!("asks") };
+        assert_eq!(projects.keys().collect::<Vec<_>>(), [project], "a project with none is left out");
+        assert_eq!(projects[project].iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), [window_again.as_str()]);
+        let DesktopResponse::MarkupAsks { projects } = own_asks(&[project.to_string()], None) else { panic!("asks") };
+        assert_eq!(projects[project].len(), 1);
+        assert!(matches!(own_asks(&[project.to_string()], Some("../x")), DesktopResponse::Error { .. }));
+        assert!(matches!(own_asks(&vec![project.to_string(); MAX_ASKED_PROJECTS + 1], None), DesktopResponse::Error { .. }));
+        // Finish closes the markup's asks in both processes (plan §1.1).
+        dismiss_markup_asks(peer, project.into(), handle.clone()).await;
+        assert!(markup_mcp::list(project, &handle).is_empty(), "the window's ask closed");
+        assert!(as_host::run(|| markup_mcp::list(project, &handle)).is_empty(), "the host's ask closed");
+        let _ = (host_again, window_again);
         assert!(matches!(admin_markup(&AdminRequest::Status), AdminResponse::Error { .. }));
         let bad = AdminRequest::MarkupDismiss { project_id: "".into(), ask_id: "x".into() };
         assert!(matches!(admin_markup(&bad), AdminResponse::MarkupRefused { code } if code == "invalid_target"));

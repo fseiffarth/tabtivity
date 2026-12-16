@@ -355,6 +355,26 @@ pub struct MarkupChange {
     pub message: Option<String>,
 }
 
+/// A view's write as a request body carries it: the change and the revision
+/// it was made against (`null`: none — the file's first mark). The phone's
+/// `PUT …/markups/at` body and the `markup` of a phone Submit (§2.3, §2.5).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ViewChange {
+    #[serde(default)]
+    pub base: Option<u64>,
+    pub change: MarkupChange,
+}
+
+/// A round id for a Submit from a view that minted none (`markup::valid_round`
+/// takes it): the round is still recorded, though its prompt names no round
+/// to tick.
+pub fn mint_round() -> String {
+    let nanos = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default().unsigned_abs();
+    let id = format!("d{:x}", nanos ^ u64::from(std::process::id()));
+    id.chars().take(markup::MAX_ROUND_CHARS).collect()
+}
+
 impl MarkupChange {
     fn adds_marks(&self) -> bool {
         let any = |pages: &BTreeMap<u32, Option<PageChange>>| pages.values().flatten().any(|p| !p.marks.is_empty());

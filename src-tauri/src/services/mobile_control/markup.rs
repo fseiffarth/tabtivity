@@ -403,6 +403,12 @@ pub struct MarkupRequest {
     /// its markup view has no chat to send to; absent is `chat`.
     #[serde(default)]
     pub origin: Origin,
+    /// The view's layer as it is after this Submit (`markup: { base, change
+    /// }`, `docs/markup_objects_plan.md` §2.3): recorded with the round in one
+    /// write of the file's markup object. Absent (an older phone bundle): the
+    /// pages' marks move to the object's sent side on the host.
+    #[serde(default)]
+    pub markup: Option<crate::services::markups::ViewChange>,
     /// The markup object these marks belong to (`services::markups`), set by
     /// the caller after resolving it, never read from the wire: the prompt
     /// names its handle.
@@ -1016,6 +1022,7 @@ pub fn submit_local_with_undo(
         mode: undo.mode,
         // The desktop viewer is never the agent's chat.
         origin: Origin::Viewer,
+        markup: None,
         handle,
     };
     validate_body(&request)?;
@@ -1510,7 +1517,7 @@ mod tests {
     }
 
     fn request(source: MarkupSource, pages: Vec<MarkupPage>) -> MarkupRequest {
-        MarkupRequest { source, pages, picture: None, instruction: None, ask: None, round: None, mode: Mode::List, origin: Origin::Chat, handle: None }
+        MarkupRequest { source, pages, picture: None, instruction: None, ask: None, round: None, mode: Mode::List, origin: Origin::Chat, markup: None, handle: None }
     }
 
     fn project() -> tempfile::TempDir {

@@ -203,14 +203,6 @@ struct Recording<'a> {
     owner: markup_rounds::Owner,
 }
 
-/// A round id for a Submit from a view that minted none: the round is still
-/// recorded, though its prompt names no round to tick.
-fn mint_round() -> String {
-    let nanos = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default().unsigned_abs();
-    let id = format!("d{:x}", nanos ^ u64::from(std::process::id()));
-    id.chars().take(markup::MAX_ROUND_CHARS).collect()
-}
-
 /// The whole desktop Submit (§2.3): the file's markup object is made first
 /// so the prompt names its handle; after the bake the round goes in with
 /// the view's change (`markup`) in one write, or — a view that sends none —
@@ -249,7 +241,7 @@ fn submit_recorded(
         }
     };
     let entry = markups::Round {
-        id: round.unwrap_or_else(mint_round),
+        id: round.unwrap_or_else(markups::mint_round),
         at: chrono::Local::now().to_rfc3339(),
         target: rec.target.clone(),
         origin: markups::Origin::Desktop,
@@ -540,6 +532,7 @@ mod tests {
             mode: markup::Mode::List,
             // The phone's markup view without a chat to send to, like the desktop's.
             origin: markup::Origin::Viewer,
+            markup: None,
             handle: None,
         };
         markup::validate(&phone).unwrap();

@@ -1337,3 +1337,35 @@ fn an_api_key_row_carries_its_budget_flag_and_nothing_more() {
         json!([{"agent_id": "a1"}, {"agent_id": "a2", "budget_reached": true}])
     );
 }
+
+/// The Mobile host asks the window for the markup asks it holds: by raw
+/// project ids (an internal socket, never the browser API), the markup
+/// handle left out for a whole project; the answer carries the window's
+/// `AskView`s as they are, which the sidecar filters before anything crosses.
+#[test]
+fn markup_asks_ask_the_window_by_project_and_read_its_views() {
+    let whole = DesktopRequest::MarkupAsks { request_id: "r-asks".into(), project_ids: vec!["raw-project".into()], markup_id: None };
+    assert_eq!(whole.request_id(), "r-asks");
+    assert!(!whole.is_mutation());
+    let json = serde_json::to_value(&whole).expect("serialize");
+    assert_eq!(json, serde_json::json!({ "type": "markup_asks", "request_id": "r-asks", "project_ids": ["raw-project"] }));
+    let one: DesktopRequest = serde_json::from_value(serde_json::json!({
+        "type": "markup_asks", "request_id": "r", "project_ids": [], "markup_id": "mk-0123abcd",
+    }))
+    .expect("decode");
+    assert!(matches!(one, DesktopRequest::MarkupAsks { markup_id: Some(ref id), .. } if id == "mk-0123abcd"));
+    assert!(serde_json::from_value::<DesktopRequest>(serde_json::json!({ "type": "markup_asks", "request_id": "r", "project_ids": [], "path": "x" })).is_err());
+    let answer: DesktopResponse = serde_json::from_value(serde_json::json!({
+        "status": "markup_asks",
+        "projects": { "raw-project": [{
+            "id": "ask-0123456789abcdef", "markup": "mk-0123abcd", "file": "docs/draft.pdf", "fileName": "draft.pdf",
+            "createdAt": "2026-12-16T10:00:00+01:00", "asker": { "scheduleTargetId": "t-1" },
+            "questions": [{ "question": "Which?", "options": [{ "label": "a" }, { "label": "b" }], "multiSelect": false }],
+        }] },
+    }))
+    .expect("decode the answer");
+    let DesktopResponse::MarkupAsks { projects } = answer else { panic!("asks") };
+    assert_eq!(projects["raw-project"][0].asker.schedule_target_id, "t-1");
+    let empty: DesktopResponse = serde_json::from_value(serde_json::json!({ "status": "markup_asks" })).expect("none");
+    assert!(matches!(empty, DesktopResponse::MarkupAsks { ref projects } if projects.is_empty()));
+}

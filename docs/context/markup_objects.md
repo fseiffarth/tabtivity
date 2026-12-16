@@ -37,7 +37,9 @@ log and counters carry their own revs the same way.
 
 - Made by a view's first save, a Submit, or `markup_ask` on a file with no
   object (held open by the ask).
-- Ends on **Finish** (`markups_finish`), or when it holds nothing — no mark
+- Ends on **Finish** (`markups_finish`, the phone's `…/finish`), which also
+  dismisses the asks still open on it in either process, or when it holds
+  nothing — no mark
   on either side, no round out, no message draft — and no ask is open in
   this process (`end_if_empty`, called after a save, a round's settling, a
   dismissed or withdrawn ask, a swept session).
@@ -54,7 +56,9 @@ object first so the prompt names its handle, bakes, then records the round
 `undo`, `target` and, for an `apply` round, the server-only `owner` its
 snapshot was taken under — with the view's layer change in one write. A view
 that sends no change (an old bundle) has the request's pages moved to the
-sent side instead (`record_legacy_submit`). Undo looks the undo id up among
+sent side instead (`record_legacy_submit`). The phone's Submit
+(`mobile_control/host.rs` `submit_recorded`) does the same with origin
+`phone`, its tab's schedule target and the phone owner. Undo looks the undo id up among
 the project's rounds (`round_by_undo`) and calls `markup_rounds` with that
 owner, so any view of the project undoes a round; success sets it `undone`.
 `client_view` strips `owner` from everything a client reads.
@@ -65,7 +69,31 @@ The service rings one change hook per accepted write, with the project id.
 The window emits `markups-changed { projectId }`
 (`commands::markup_mcp::install_change_hook`); the Mobile host sends
 `Notice::Markup`, which pokes the window (`commands::root_mcp`
-`markup_mcp_changes`). No content rides the event; views re-read.
+`markup_mcp_changes`), and the window's bridge (`emitMarkupChanged`) rings
+both `markup-mcp-changed` and `markups-changed {}` — no project id, so every
+project's views re-read. No content rides the event; views re-read.
+
+## The phone (plan §2.5, `mobile_control/host/markup_objects.rs`)
+
+- The host answers every object route from the files itself, window open or
+  not. Its view types (`PhoneSummary`, `PhoneObject`, `PhoneAsk`) are the only
+  shapes that cross: no path, raw project id, `target`, `listing`, `marked`,
+  `owner` or tick `by`; a round's and an ask's tab is the public tab id the
+  phone's catalog has for that schedule target, or null. `file` is the files
+  drawer's sealed row (drawer open, a project file), `outbox` the stamped
+  leaf of an outbox copy's markup.
+- Open asks: this process's (`markup_mcp::list*`) merged with the window's,
+  read by `DesktopRequest::MarkupAsks`, which the window's bridge answers in
+  Rust (`commands::mobile_control::handle_desktop_stream` →
+  `markup_mcp::own_asks`), never the webview. A server daemon has no window
+  and asks none. Answering or dismissing goes to the asking tab's process
+  (`markup_call`).
+- The old tab-scoped routes (`…/tabs/{id}/markup/questions|answer|dismiss`)
+  are adapters (decision 13): the list is read from the objects and both
+  processes' asks; an answer still goes by the route's tab, and a host-held
+  ask another tab made is `gone` there.
+- File rows: the files listing and both outbox listings mark a file with an
+  object `markup: "open"`, or `"needs"` while a question or ticked marks wait.
 
 ## Known limits
 
@@ -74,5 +102,5 @@ The window emits `markups-changed { projectId }`
 - Asks live in the memory of the process that spawned the asking tab. An
   empty object ends on ask-close only when this process holds no other ask;
   the other process's asks are not seen there.
-- The phone routes still read per tab (`commands::markup_mcp` `tab_asks` /
-  `tab_ticks`, plan decision 13) until the phone moves to the object.
+- `DesktopRequest::MarkupQuestions` (and the window's `markupQuestionsFor`,
+  `listTabMarkupTicks`) is no longer sent by the host; kept for one release.

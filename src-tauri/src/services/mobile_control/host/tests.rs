@@ -404,6 +404,10 @@ const AUTHENTICATED_GETS: &[&str] = &[
     "/api/v1/projects/anything/prompts",
     "/api/v1/tabs/anything/desktop-images",
     "/api/v1/tabs/anything/markup/questions",
+    "/api/v1/projects/anything/markups",
+    "/api/v1/projects/anything/markups/at?source=outbox:a.pdf",
+    "/api/v1/projects/anything/markups/mk-0123abcd/questions",
+    "/api/v1/markups/attention",
     "/api/v1/local-models",
     "/api/v1/clis",
 ];
@@ -1918,6 +1922,12 @@ async fn a_phone_has_shells_only_while_its_own_switch_allows_them() {
 
 /// Bind the `with_project` host's agent tab to schedule target `tgt-1`.
 fn bind_schedule_target(host: &Fixture) {
+    bind_schedule_target_as(host, "tgt-1");
+}
+
+/// Bind the `with_project` host's agent tab to schedule target `target` — a
+/// test of the markup asks names its own: they share the process's store.
+fn bind_schedule_target_as(host: &Fixture, target: &str) {
     std::fs::write(
         host.state.config.state_dir.join("sessions").join(RAW_PROJECT).join("terminals.json"),
         serde_json::to_vec(&json!({
@@ -1927,7 +1937,7 @@ fn bind_schedule_target(host: &Fixture) {
                 "cwd": host.root.to_string_lossy(),
                 "kind": "agent",
                 "sessionId": "9d0f-session",
-                "scheduleTargetId": "tgt-1",
+                "scheduleTargetId": target,
                 "tmuxSession": format!("{}{RAW_PROJECT}--agent-abcdef123", crate::brand::TMUX_PREFIX),
             }]
         }))
@@ -2849,6 +2859,14 @@ async fn the_assistant_scope_is_no_project_to_any_folder_route() {
         ("GET", format!("/api/v1/tabs/{t}/markup/questions"), Value::Null, &["not_a_project"]),
         ("POST", format!("/api/v1/tabs/{t}/markup/answer"), any.clone(), &["not_a_project", "invalid_request"]),
         ("POST", format!("/api/v1/tabs/{t}/markup/dismiss"), any.clone(), &["not_a_project", "invalid_request"]),
+        ("GET", format!("/api/v1/projects/{p}/markups"), Value::Null, &["not_a_project"]),
+        ("GET", format!("/api/v1/projects/{p}/markups/at?source=outbox:a.pdf"), Value::Null, &["not_a_project"]),
+        ("PUT", format!("/api/v1/projects/{p}/markups/at?source=outbox:a.pdf"), json!({ "base": null, "change": {} }), &["not_a_project"]),
+        ("POST", format!("/api/v1/projects/{p}/markups/mk-0123abcd/finish"), any.clone(), &["not_a_project"]),
+        ("POST", format!("/api/v1/projects/{p}/markups/mk-0123abcd/rounds/r1"), json!({ "state": "done" }), &["not_a_project"]),
+        ("GET", format!("/api/v1/projects/{p}/markups/mk-0123abcd/questions"), Value::Null, &["not_a_project"]),
+        ("POST", format!("/api/v1/projects/{p}/markups/mk-0123abcd/answer"), json!({ "ask_id": "ask-01", "answers": [{ "options": [0] }] }), &["not_a_project"]),
+        ("POST", format!("/api/v1/projects/{p}/markups/mk-0123abcd/dismiss"), json!({ "ask_id": "ask-01" }), &["not_a_project"]),
         // Worktrees, activation, sign-in, schedules, collected prompts.
         ("POST", format!("/api/v1/projects/{p}/activate"), Value::Null, &["desktop_unavailable"]),
         ("POST", format!("/api/v1/tabs/{t}/sign-in"), json!({ "idempotency_key": "s5a-signin-0123456789abcdef" }), &["unsupported_sign_in"]),
@@ -6897,6 +6915,41 @@ async fn a_markup_submit_bakes_a_copy_into_the_inbox_and_answers_a_prompt() {
     assert!(copy.starts_with(&pdf) && copy.len() > pdf.len());
     assert_eq!(std::fs::read(host.root.join("docs/draft.pdf")).unwrap(), pdf, "the source is never written");
     assert_eq!(std::fs::metadata(host.root.join("docs/draft.pdf")).unwrap().modified().unwrap(), before);
+    // The round is recorded on the file's markup object (§2.3), whose handle
+    // the prompt names; a body without `markup` (an older bundle) moved its
+    // marks to the sent side.
+    let handle = answer["markup"]["id"].as_str().expect("the round's markup").to_string();
+    assert!(crate::services::markups::valid_handle(&handle), "{body}");
+    assert!(prompt.contains(&format!("markup `{handle}`")), "{prompt}");
+    let state_dir = host.state.config.state_dir.clone();
+    let object = crate::services::markups::get(&state_dir, RAW_PROJECT, &handle).expect("readable").expect("the object");
+    assert_eq!(object.file, crate::services::markups::FileRef::Files("docs/draft.pdf".into()));
+    assert_eq!(object.sent.pages.get(&2).map(|p| p.marks.len()), Some(2), "the pages' marks are on the sent side");
+    assert_eq!(object.rounds.len(), 1);
+    assert_eq!((object.rounds[0].origin, object.rounds[0].marked.as_deref()), (crate::services::markups::Origin::Phone, Some(marked)));
+    assert_eq!(object.rounds[0].target, None, "a tab with no schedule target");
+    // A body with `markup`: the view's change goes in with the round.
+    let rev = answer["markup"]["rev"].as_u64().unwrap();
+    let with_change = serde_json::to_vec(&serde_json::json!({
+        "source": { "files": token },
+        "pages": [{ "n": 2, "size": [800, 600], "layer": layer, "marks": marks }],
+        "round": "k3x9a0b2",
+        "markup": { "base": rev, "change": { "message": "tighter, please" } },
+    })).unwrap();
+    let (status, _, body) = host.send(submit(ORIGIN, with_change)).await;
+    assert_eq!(status, StatusCode::OK, "answered: {body}");
+    assert_eq!(json(&body)["markup"]["id"], handle.as_str(), "{body}");
+    assert_eq!(json(&body)["markup"]["saved"], true, "{body}");
+    let object = crate::services::markups::get(&state_dir, RAW_PROJECT, &handle).expect("readable").expect("the object");
+    assert_eq!(object.message, "tighter, please");
+    assert_eq!(object.rounds.len(), 2, "the first Submit's round under a minted id, this one under its own");
+    assert_eq!(object.rounds.last().map(|r| r.id.as_str()), Some("k3x9a0b2"));
+    let (status, _, body) = host.send(submit(ORIGIN, serde_json::to_vec(&serde_json::json!({
+        "source": { "files": token },
+        "pages": [{ "n": 2, "size": [800, 600], "layer": layer, "marks": marks }],
+        "markup": { "base": rev, "change": {}, "extra": true },
+    })).unwrap())).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "a malformed markup is refused: {body}");
 
     // A forged token, an outbox leaf with a separator, a bad origin and an
     // oversized body are all refused before anything is written.
@@ -6915,7 +6968,7 @@ async fn a_markup_submit_bakes_a_copy_into_the_inbox_and_answers_a_prompt() {
     let (status, _, body) = host.send(submit(ORIGIN, b"{\"source\":1}".to_vec())).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "answered: {body}");
     let inbox: Vec<_> = std::fs::read_dir(host.root.join(inbox::INBOX_DIR)).unwrap().flatten().collect();
-    assert_eq!(inbox.len(), 2, "the layer and one marked copy");
+    assert_eq!(inbox.len(), 3, "the layer and two marked copies");
 }
 
 /// **Apply marks directly** over the wire: an `apply` Submit in a git
@@ -7007,20 +7060,31 @@ async fn an_apply_submit_answers_an_undo_the_phone_can_settle_preview_and_run() 
     let (status, _, body) = host.send(call("POST", base.clone(), ORIGIN)).await;
     assert_eq!(status, StatusCode::OK, "answered: {body}");
     assert_eq!(std::fs::read_to_string(host.root.join("docs/draft.tex")).unwrap(), "teh cat\n");
+    // The round on the file's markup object: owned by this tab, now undone.
+    let handle = answer["markup"]["id"].as_str().expect("the round's markup");
+    let object = crate::services::markups::get(&host.state.config.state_dir, RAW_PROJECT, handle).expect("readable").expect("the object");
+    let round = object.rounds.iter().find(|r| r.undo.as_deref() == Some(undo.as_str())).expect("the round");
+    assert_eq!(round.state, crate::services::markups::RoundState::Undone);
+    assert_eq!(round.owner, Some(markup_rounds::Owner::Phone { tab: tab_id.clone(), project: RAW_PROJECT.into() }));
     let (status, _, body) = host.send(call("POST", base, ORIGIN)).await;
     assert_eq!(status, StatusCode::GONE, "undone once: {body}");
     assert_eq!(json(&body)["error"], "undo_gone");
 }
 
-/// The markup questions routes on a desktop's Mobile host: with no window, a quiet
-/// `desktop_unavailable` (the phone shows no card); with one, the view's
-/// source goes to the desktop as a project-relative path, the asks come
-/// back with a bare leaf name and nothing else of the path, and an answer
-/// crosses as indices and typed text only — shaped here before it goes.
+/// The tab-scoped markup questions routes on a desktop's Mobile host (plan
+/// decision 13: adapters over the markup objects). The list is the host's
+/// own answer from the objects on disk and the open asks of both processes —
+/// with no window, none open: an empty card, never `desktop_unavailable`.
+/// With one, the window's asks arrive by `markup_asks` (the view's file
+/// named by its markup handle, never a path), cross with a bare leaf name
+/// and nothing else of the path, and an answer crosses as indices and typed
+/// text only — shaped here before it goes.
 #[cfg(unix)]
 #[tokio::test]
 async fn markup_questions_cross_as_leaf_names_and_answers_as_indices() {
+    use crate::services::markups;
     let host = Fixture::with_project();
+    bind_schedule_target_as(&host, "tgt-questions");
     let cookie = host.pair_device(&signing_key(64)).await.0;
     let (_, tab_id) = project_and_tab(&host, &cookie).await;
     let questions = format!("/api/v1/tabs/{tab_id}/markup/questions");
@@ -7031,12 +7095,12 @@ async fn markup_questions_cross_as_leaf_names_and_answers_as_indices() {
 
     // No window: no asks to read, nothing to answer.
     let (status, _, body) = host.send(get_as(&questions, &cookie)).await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "answered: {body}");
-    assert_eq!(json(&body)["error"], "desktop_unavailable");
+    assert_eq!(status, StatusCode::OK, "answered: {body}");
+    assert_eq!(json(&body), json!({ "asks": [], "ticks": [] }));
     let (status, _, body) = host.send(request_as("POST", &answer_uri, &cookie, Some(good.clone()))).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "answered: {body}");
 
-    // Refused before the desktop is asked.
+    // Refused before anything is read.
     let outbox_leaf = "20261003-101500-draft.pdf";
     for (uri, code) in [
         (format!("{questions}?source=elsewhere:x"), "invalid_source"),
@@ -7066,10 +7130,28 @@ async fn markup_questions_cross_as_leaf_names_and_answers_as_indices() {
     let (status, ..) = host.send(foreign).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
+    // The outbox copy's markup: one round sent to the tab, two marks ticked.
+    let state_dir = host.state.config.state_dir.clone();
+    std::fs::create_dir_all(host.root.join(outbox::OUTBOX_DIR)).unwrap();
+    std::fs::write(host.root.join(outbox::OUTBOX_DIR).join(outbox_leaf), b"%PDF-1.4\n%%EOF\n").unwrap();
+    let round = markups::Round {
+        id: "k3x9a0b1".into(), at: "2026-12-16T10:00:00+01:00".into(), target: Some("tgt-questions".into()), origin: markups::Origin::Phone,
+        mode: markup::Mode::List, undo: None, no_undo: None, marked: None, listing: "p2 m1".into(), state: markups::RoundState::Out, owner: None,
+    };
+    let handle = markups::record_legacy_submit(&state_dir, RAW_PROJECT, &markups::FileRef::Outbox(outbox_leaf.into()), &[], round).expect("the round").id;
+    assert_eq!(markups::add_ticks(&state_dir, RAW_PROJECT, &handle, "k3x9a0b1", &[(2, 1), (3, 2)], "tgt-questions").expect("ticked"), 2);
+
     let socket = host.state.config.control_dir.join("desktop-control.sock");
     let listener = tokio::net::UnixListener::bind(&socket).expect("bind");
     let seen: Arc<Mutex<Vec<DesktopRequest>>> = Arc::default();
     let log = seen.clone();
+    let window_asks = json!({ RAW_PROJECT: [
+        { "id": ask, "markup": handle, "file": "docs/paper/draft.pdf", "fileName": "docs/paper/20261003-101500-draft.pdf",
+          "createdAt": "2026-12-16T10:00:00+01:00", "asker": { "scheduleTargetId": "tgt-questions" },
+          "questions": [{ "question": "Figure or paragraph?", "options": [{ "label": "Figure" }, { "label": "Paragraph" }], "multiSelect": false, "page": 2, "quote": "Figure 2" }] },
+        { "id": "not-an-ask-id", "markup": handle, "createdAt": "x", "asker": { "scheduleTargetId": "tgt-questions" }, "questions": [] },
+        { "id": "ask-00000000000000ff", "markup": handle, "createdAt": "x", "asker": { "scheduleTargetId": "another-tab" }, "questions": [] },
+    ] });
     let desktop = tokio::spawn(async move {
         let mut answered = 0;
         while answered < 6 {
@@ -7079,22 +7161,7 @@ async fn markup_questions_cross_as_leaf_names_and_answers_as_indices() {
                 continue;
             };
             let response: DesktopResponse = match &request {
-                DesktopRequest::MarkupQuestions { .. } => serde_json::from_value(json!({
-                    "status": "markup_questions",
-                    "asks": [
-                        { "id": ask, "path": "docs/paper/draft.pdf", "file_name": "docs/paper/20261003-101500-draft.pdf",
-                          "questions": [{ "question": "Figure or paragraph?", "options": [{ "label": "Figure" }, { "label": "Paragraph" }], "page": 2, "quote": "Figure 2" }] },
-                        { "id": "not-an-ask-id", "questions": [] },
-                    ],
-                    "ticks": [
-                        { "round": "k3x9a0b1", "page": 2, "mark": 1, "file": "docs/paper/draft.pdf" },
-                        { "round": "k3x9a0b1", "page": 3, "mark": 2 },
-                        { "round": "NOT-A-ROUND", "page": 1, "mark": 1 },
-                        { "round": "k3x9a0b1", "page": 0, "mark": 1 },
-                        { "round": "k3x9a0b1", "page": 1, "mark": 0 },
-                    ],
-                }))
-                .expect("asks"),
+                DesktopRequest::MarkupAsks { .. } => serde_json::from_value(json!({ "status": "markup_asks", "projects": window_asks })).expect("asks"),
                 DesktopRequest::MarkupAnswer { .. } if answered == 3 => DesktopResponse::Error { code: "superseded".into(), message: "replaced".into() },
                 DesktopRequest::MarkupAnswer { .. } | DesktopRequest::MarkupDismiss { .. } => DesktopResponse::Seen,
                 other => panic!("unexpected request {other:?}"),
@@ -7108,19 +7175,23 @@ async fn markup_questions_cross_as_leaf_names_and_answers_as_indices() {
     let (status, _, body) = host.send(get_as(&format!("{questions}?source=outbox:{outbox_leaf}"), &cookie)).await;
     assert_eq!(status, StatusCode::OK, "answered: {body}");
     let asks = json(&body)["asks"].clone();
-    assert_eq!(asks.as_array().unwrap().len(), 1, "the malformed id is dropped: {body}");
+    assert_eq!(asks.as_array().unwrap().len(), 1, "the malformed id and another tab's ask are dropped: {body}");
     assert_eq!(asks[0]["file_name"], "draft.pdf");
     assert_eq!(asks[0]["questions"][0]["page"], 2);
     assert_eq!(
         json(&body)["ticks"],
         json!([{ "round": "k3x9a0b1", "page": 2, "mark": 1 }, { "round": "k3x9a0b1", "page": 3, "mark": 2 }]),
-        "malformed ticks are dropped, nothing but round, page and mark crosses"
+        "nothing but round, page and mark crosses"
     );
-    assert!(!body.contains("docs/") && !body.contains("\"file\"") && !body.contains(RAW_PROJECT), "{body}");
-    // The Focus banner, drawer off: no row, and still no path.
+    for leak in ["docs/", "\"file\"", RAW_PROJECT, handle.as_str(), "tgt-questions", "scheduleTargetId"] {
+        assert!(!body.contains(leak), "{leak} leaked: {body}");
+    }
+    // The Focus banner, drawer off: no row, and still no path; the ticks of
+    // the rounds sent to this tab.
     let (status, _, body) = host.send(get_as(&questions, &cookie)).await;
     assert_eq!(status, StatusCode::OK, "answered: {body}");
     assert!(json(&body)["asks"][0].get("file_row").is_none(), "{body}");
+    assert_eq!(json(&body)["ticks"].as_array().map(Vec::len), Some(2), "{body}");
     assert!(!body.contains("docs/") && !body.contains("\"path\""), "{body}");
 
     let (status, _, body) = host.send(request_as("POST", &answer_uri, &cookie, Some(good.clone()))).await;
@@ -7155,10 +7226,10 @@ async fn markup_questions_cross_as_leaf_names_and_answers_as_indices() {
     desktop.await.expect("fake desktop");
 
     let seen = seen.lock().unwrap();
-    let DesktopRequest::MarkupQuestions { project_id, path, .. } = &seen[0] else { panic!("{:?}", seen[0]) };
-    assert_eq!(project_id, RAW_PROJECT);
-    assert_eq!(path.as_deref(), Some(format!("{}/{outbox_leaf}", outbox::OUTBOX_DIR).as_str()));
-    assert!(matches!(&seen[1], DesktopRequest::MarkupQuestions { path: None, .. }));
+    let DesktopRequest::MarkupAsks { project_ids, markup_id, .. } = &seen[0] else { panic!("{:?}", seen[0]) };
+    assert_eq!(project_ids, &[RAW_PROJECT.to_string()]);
+    assert_eq!(markup_id.as_deref(), Some(handle.as_str()), "the view's file goes as its markup's handle");
+    assert!(matches!(&seen[1], DesktopRequest::MarkupAsks { markup_id: None, .. }));
     let DesktopRequest::MarkupAnswer { ask_id, answers, .. } = &seen[2] else { panic!("{:?}", seen[2]) };
     assert_eq!(ask_id, ask);
     assert_eq!(answers[1].options, vec![0, 2]);
@@ -7168,8 +7239,7 @@ async fn markup_questions_cross_as_leaf_names_and_answers_as_indices() {
 
 /// A server daemon has no window: it serves the markup lane itself, so
 /// the phone's markup requests read and answer this process's asks
-/// (`markup_here`), never a desktop socket. The asks cross as the
-/// window's bridge builds them (the path for the Focus banner only), an
+/// (`markup_objects::open_asks`, `markup_here`), never a desktop socket. An
 /// answer is held for the tab as a phone prompt is, and a closed ask is
 /// refused with its code.
 #[cfg(unix)]
@@ -7199,24 +7269,26 @@ async fn a_server_daemon_answers_markup_from_its_own_asks() {
         auth: state.auth.clone(),
     });
     let rid = || "r".to_string();
-    let list = DesktopRequest::MarkupQuestions { request_id: rid(), project_id: RAW_PROJECT.into(), tmux_session: tab.tmux_name.clone(), path: None };
-    let Ok(DesktopResponse::MarkupQuestions { asks, ticks }) = markup_call(&state, list, &tab).await else { panic!("the daemon answers") };
-    assert!(ticks.is_empty());
-    assert_eq!(asks.len(), 1);
-    assert_eq!(asks[0].id, ask);
-    let question = &asks[0].questions[0];
+    // (Other tests' asks share this process's store under the same raw id:
+    // only this one is looked for.)
+    let mine = |asks: &std::collections::BTreeMap<String, Vec<crate::services::markup_mcp::AskView>>| {
+        asks.get(RAW_PROJECT).and_then(|asks| asks.iter().find(|a| a.id == ask).cloned())
+    };
+    let listed = mine(&super::markup_objects::open_asks(&state, &[RAW_PROJECT.to_string()], None).await).expect("the daemon's own ask");
+    let shown = super::markup_objects::mobile_ask(&listed);
+    let question = &shown.questions[0];
     assert_eq!((question.header.as_deref(), question.page, question.quote.as_deref()), (Some("Word"), Some(2), Some("the lede")));
     assert_eq!(question.options[1].description.as_deref(), Some("as written"));
-    // Without the server link the same request goes to a window first, and
-    // there is none: a desktop's Mobile host answers from the asks it holds
-    // for the tab itself, and a tab it holds nothing for is the desktop's
-    // quiet `desktop_unavailable`.
-    let desktop = DesktopRequest::MarkupQuestions { request_id: rid(), project_id: RAW_PROJECT.into(), tmux_session: tab.tmux_name.clone(), path: None };
-    let Ok(DesktopResponse::MarkupQuestions { asks, .. }) = markup_call(&host.state, desktop.clone(), &tab).await else { panic!("the host answers") };
-    assert_eq!(asks.len(), 1);
+    assert_eq!((shown.file_name.as_deref(), shown.path.as_deref()), (Some("draft.pdf"), None));
+    // Without the server link a window is asked too, and there is none: a
+    // desktop's Mobile host still lists the asks it holds itself, and a tab
+    // it holds nothing for cannot be answered (the desktop's quiet
+    // `desktop_unavailable`).
+    assert!(mine(&super::markup_objects::open_asks(&host.state, &[RAW_PROJECT.to_string()], None).await).is_some());
     let mut quiet = tab.clone();
     quiet.schedule_target_id = Some("t-server-markup-quiet".into());
-    let refused = markup_call(&host.state, desktop, &quiet).await.expect_err("no window, nothing asked");
+    let dismiss_quiet = DesktopRequest::MarkupDismiss { request_id: rid(), project_id: RAW_PROJECT.into(), tmux_session: tab.tmux_name.clone(), ask_id: ask.clone() };
+    let refused = markup_call(&host.state, dismiss_quiet, &quiet).await.expect_err("no window, nothing asked by that tab");
     assert_eq!(refused.0, StatusCode::SERVICE_UNAVAILABLE);
 
     let answer = DesktopRequest::MarkupAnswer {
@@ -7254,36 +7326,37 @@ async fn a_server_daemon_answers_markup_from_its_own_asks() {
     assert!(local_models_closed(&state, &role(Some("user"))));
     assert!(!local_models_closed(&state, &role(Some("admin"))), "the administrator's phone");
 
-    // A tab with no schedule target has no asks to read.
+    // A tab with no schedule target has no asks to answer.
     tab.schedule_target_id = None;
-    let list = DesktopRequest::MarkupQuestions { request_id: rid(), project_id: RAW_PROJECT.into(), tmux_session: tab.tmux_name.clone(), path: None };
-    let none = markup_call(&state, list, &tab).await.expect_err("no target");
+    let dismiss = DesktopRequest::MarkupDismiss { request_id: rid(), project_id: RAW_PROJECT.into(), tmux_session: tab.tmux_name.clone(), ask_id: "ask-00".into() };
+    let none = markup_call(&state, dismiss, &tab).await.expect_err("no target");
     assert_eq!(refused_code(&none), "tab_not_found");
 }
 
 /// A tab the Mobile host spawned asks of the host (`docs/headless_mcp_plan.md`
-/// phase 1b), so its asks and ticks live in this process: with no window open
-/// the phone's markup routes answer from them (the answer held for the tab
-/// as a phone prompt is with no window); a tab with nothing asked stays the
-/// quiet `desktop_unavailable`. With a window open the request goes to the
-/// window — whose commands read this store over the admin socket — and this
-/// process holds nothing; a window that does not know the tab is no answer
-/// either, so the host answers.
+/// phase 1b), so its asks live in this process: they are listed beside the
+/// window's (`markup_objects::open_asks`), and with no window open the
+/// phone's answer is taken here (held for the tab as a phone prompt is with
+/// no window); a tab with nothing asked stays the quiet
+/// `desktop_unavailable`. With a window open an answer goes to the window —
+/// whose commands reach this store over the admin socket — and a window that
+/// does not know the tab is no answer, so the host answers what it holds.
+/// The tab-scoped list maps the ticks of the rounds sent to the tab.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_tab_the_host_spawned_gets_its_markup_answered_by_the_host_without_a_window() {
     use crate::services::markup_mcp::test_open_ask;
     use crate::services::markups;
     let host = Fixture::with_project();
+    bind_schedule_target_as(&host, "tgt-host-spawned");
     let cookie = host.pair_device(&signing_key(67)).await.0;
     let (_, tab_id) = project_and_tab(&host, &cookie).await;
-    let mut tab = catalog_unfiltered(&host.state).expect("catalog").tab(&tab_id).expect("the tab").1.clone();
-    let target = "t-host-markup";
-    tab.schedule_target_id = Some(target.into());
+    let tab = catalog_unfiltered(&host.state).expect("catalog").tab(&tab_id).expect("the tab").1.clone();
+    let target = "tgt-host-spawned";
+    assert_eq!(tab.schedule_target_id.as_deref(), Some(target));
     let questions = || json!([{ "question": "Which word?", "options": [{ "label": "lead" }, { "label": "lede" }] }]);
     let state_dir = host.state.config.state_dir.clone();
     std::fs::write(host.root.join("draft.pdf"), b"%PDF-1.4\n%%EOF\n").unwrap();
-    let ask = test_open_ask("host-markup", RAW_PROJECT, target, &state_dir, &host.root, "draft.pdf", questions());
     // A round of the draft's markup sent to the tab, two of its marks ticked.
     let file = markups::FileRef::Files("draft.pdf".into());
     let round = markups::Round {
@@ -7292,8 +7365,11 @@ async fn a_tab_the_host_spawned_gets_its_markup_answered_by_the_host_without_a_w
     };
     let recorded = markups::record_legacy_submit(&state_dir, RAW_PROJECT, &file, &[], round).expect("the round");
     assert_eq!(markups::add_ticks(&state_dir, RAW_PROJECT, &recorded.id, "k3x9a0b1", &[(1, 1), (2, 3)], target).expect("ticked"), 2);
+    let ask = test_open_ask("host-markup", RAW_PROJECT, target, &state_dir, &host.root, "draft.pdf", questions());
     let rid = || "r".to_string();
-    let list = || DesktopRequest::MarkupQuestions { request_id: rid(), project_id: RAW_PROJECT.into(), tmux_session: tab.tmux_name.clone(), path: None };
+    let open = |asks: std::collections::BTreeMap<String, Vec<crate::services::markup_mcp::AskView>>| -> Vec<String> {
+        asks.get(RAW_PROJECT).map(|asks| asks.iter().filter(|a| a.markup == recorded.id).map(|a| a.id.clone()).collect()).unwrap_or_default()
+    };
     let answer = |ask_id: &str| DesktopRequest::MarkupAnswer {
         request_id: rid(),
         project_id: RAW_PROJECT.into(),
@@ -7303,16 +7379,18 @@ async fn a_tab_the_host_spawned_gets_its_markup_answered_by_the_host_without_a_w
         device_id: Some("phone-1".into()),
     };
 
-    // No window: the host's own ask and ticks.
-    let Ok(DesktopResponse::MarkupQuestions { asks, ticks }) = markup_call(&host.state, list(), &tab).await else { panic!("the host answers") };
-    assert_eq!(asks.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), [ask.as_str()]);
-    assert_eq!(ticks.len(), 2);
-    // A tab that asked nothing is the quiet `desktop_unavailable`, for a
-    // list, an answer and a dismissal alike.
+    // No window: the host's own ask, on the draft's markup; the tab's card.
+    assert_eq!(open(super::markup_objects::open_asks(&host.state, &[RAW_PROJECT.to_string()], Some(&recorded.id)).await), std::slice::from_ref(&ask));
+    let (status, _, body) = host.send(get_as(&format!("/api/v1/tabs/{tab_id}/markup/questions"), &cookie)).await;
+    assert_eq!(status, StatusCode::OK, "answered: {body}");
+    assert_eq!(json(&body)["asks"].as_array().map(Vec::len), Some(1), "{body}");
+    assert_eq!(json(&body)["ticks"].as_array().map(Vec::len), Some(2), "{body}");
+    // A tab that asked nothing is the quiet `desktop_unavailable`, for an
+    // answer and a dismissal alike.
     let mut quiet = tab.clone();
     quiet.schedule_target_id = Some("t-host-markup-quiet".into());
     let dismiss = |ask_id: &str| DesktopRequest::MarkupDismiss { request_id: rid(), project_id: RAW_PROJECT.into(), tmux_session: tab.tmux_name.clone(), ask_id: ask_id.into() };
-    for request in [list(), answer(&ask), dismiss(&ask)] {
+    for request in [answer(&ask), dismiss(&ask)] {
         let refused = markup_call(&host.state, request, &quiet).await.expect_err("nothing asked by that tab");
         assert_eq!((refused.0, refused_code(&refused)), (StatusCode::SERVICE_UNAVAILABLE, "desktop_unavailable".to_string()));
     }
@@ -7323,24 +7401,30 @@ async fn a_tab_the_host_spawned_gets_its_markup_answered_by_the_host_without_a_w
     assert!(held[0].message.contains("lede"), "{}", held[0].message);
     assert_eq!(held[0].phone_device.as_deref(), Some("phone-1"));
     assert!(host.state.holds.due(&held[0].id));
-    let Ok(DesktopResponse::MarkupQuestions { asks, ticks }) = markup_call(&host.state, list(), &tab).await else { panic!("ticks stay") };
-    assert!(asks.is_empty());
-    assert_eq!(ticks.len(), 2, "answering an ask does not clear the ticks");
+    assert!(open(super::markup_objects::open_asks(&host.state, &[RAW_PROJECT.to_string()], None).await).is_empty());
+    let (_, _, body) = host.send(get_as(&format!("/api/v1/tabs/{tab_id}/markup/questions"), &cookie)).await;
+    assert_eq!(json(&body)["ticks"].as_array().map(Vec::len), Some(2), "answering an ask does not clear the ticks: {body}");
 
-    // A window open: the request goes there, and the host holds nothing more.
+    // A window open: an answer goes there; the asks are both processes'.
     let second = test_open_ask("host-markup", RAW_PROJECT, target, &state_dir, &host.root, "draft.pdf", questions());
+    let window_ask = "ask-00000000000000aa";
     let socket = host.state.config.control_dir.join("desktop-control.sock");
     let listener = tokio::net::UnixListener::bind(&socket).expect("bind");
     let seen: Arc<Mutex<Vec<DesktopRequest>>> = Arc::default();
     let log = seen.clone();
+    let markup_id = recorded.id.clone();
     let desktop = tokio::spawn(async move {
         for turn in 0..3 {
             let (mut stream, _) = listener.accept().await.expect("accept");
             let Ok(request) = admin::read_frame::<DesktopRequest>(&mut stream).await else { continue };
             let response = match (&request, turn) {
+                (DesktopRequest::MarkupAsks { .. }, _) => serde_json::from_value(json!({ "status": "markup_asks", "projects": { RAW_PROJECT: [
+                    // Another tab's: a tab has one open ask, the newest.
+                    { "id": window_ask, "markup": markup_id, "createdAt": "x", "asker": { "scheduleTargetId": "t-window-tab" }, "questions": [] },
+                ] } }))
+                .expect("asks"),
                 // A window that has not met the tab yet.
-                (DesktopRequest::MarkupQuestions { .. }, 2) => DesktopResponse::Error { code: "tab_not_found".into(), message: "unknown".into() },
-                (DesktopRequest::MarkupQuestions { .. }, _) => DesktopResponse::MarkupQuestions { asks: Vec::new(), ticks: Vec::new() },
+                (DesktopRequest::MarkupAnswer { .. }, 2) => DesktopResponse::Error { code: "tab_not_found".into(), message: "unknown".into() },
                 (DesktopRequest::MarkupAnswer { .. }, _) => DesktopResponse::Seen,
                 (other, _) => panic!("unexpected request {other:?}"),
             };
@@ -7349,17 +7433,180 @@ async fn a_tab_the_host_spawned_gets_its_markup_answered_by_the_host_without_a_w
         }
     });
     assert!(matches!(markup_call(&host.state, answer(&second), &tab).await, Ok(DesktopResponse::Seen)));
-    let Ok(DesktopResponse::MarkupQuestions { asks, .. }) = markup_call(&host.state, list(), &tab).await else { panic!("the window answers") };
-    assert!(asks.is_empty(), "the window's answer stands: it reads the host's asks itself");
     let held = crate::services::agent_tasks::list_at(&host.state.config.state_dir, RAW_PROJECT, target).expect("the tab's rules");
     assert_eq!(held.len(), 1, "the window queued it, not the host");
-    // The window does not know the tab: the host's own ask is the answer.
-    let Ok(DesktopResponse::MarkupQuestions { asks, .. }) = markup_call(&host.state, list(), &tab).await else { panic!("the host answers") };
-    assert_eq!(asks.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), [second.as_str()]);
+    let mut both = open(super::markup_objects::open_asks(&host.state, &[RAW_PROJECT.to_string()], Some(&recorded.id)).await);
+    both.sort();
+    let mut expected = vec![second.clone(), window_ask.to_string()];
+    expected.sort();
+    assert_eq!(both, expected, "the host's own ask beside the window's");
+    // The window does not know the tab: the host answers the ask it holds.
+    assert!(matches!(markup_call(&host.state, answer(&second), &tab).await, Ok(DesktopResponse::Seen)));
+    let held = crate::services::agent_tasks::list_at(&host.state.config.state_dir, RAW_PROJECT, target).expect("the tab's rules");
+    assert_eq!(held.len(), 2, "the host held this one");
     desktop.await.expect("fake window");
     let seen = seen.lock().unwrap();
     assert!(matches!(&seen[0], DesktopRequest::MarkupAnswer { ask_id, .. } if *ask_id == second));
-    assert!(matches!(&seen[1], DesktopRequest::MarkupQuestions { .. }));
+    assert!(matches!(&seen[1], DesktopRequest::MarkupAsks { .. }));
+}
+
+/// The phone's markup object routes (`docs/markup_objects_plan.md` §2.5),
+/// window closed: the host answers from the objects on disk and the asks it
+/// holds. A page-level compare-and-swap write, the object and its list row
+/// with the file's sealed row and the round's tab as its public id, the
+/// counts for Home and the files drawer's marker, a round's state, the asks
+/// on one markup and their answer, Finish closing the asks with it — and
+/// none of a path, the raw project id, a round's listing, marked copy,
+/// owner or schedule target, or a tick's author crossing.
+#[cfg(unix)]
+#[tokio::test]
+async fn markup_object_routes_answer_from_the_files_and_leak_nothing() {
+    use crate::services::markup_mcp::test_open_ask;
+    use crate::services::markups;
+    let host = Fixture::with_project();
+    bind_schedule_target_as(&host, "tgt-objects");
+    std::fs::write(
+        host.state.config.state_dir.join("settings.json"),
+        json!({ concat!(crate::app_slug!(), "_mobile_host"): { "enabled": true, "project_files": true } }).to_string(),
+    )
+    .unwrap();
+    let cookie = host.pair_device(&signing_key(68)).await.0;
+    let (project_id, tab_id) = project_and_tab(&host, &cookie).await;
+    let state_dir = host.state.config.state_dir.clone();
+    std::fs::create_dir_all(host.root.join("docs")).unwrap();
+    std::fs::write(host.root.join("docs").join("draft.pdf"), b"%PDF-1.4\n%%EOF\n").unwrap();
+    let key = host.state.auth.lock().unwrap().host_key().to_vec();
+    let token = files::seal(&key, RAW_PROJECT, "docs/draft.pdf").expect("a token");
+    let base = format!("/api/v1/projects/{project_id}/markups");
+    let at = format!("{base}/at?source=files:{token}");
+    let leaks = |body: &str| {
+        let root = host.root.to_string_lossy().to_string();
+        for leak in [RAW_PROJECT, root.as_str(), "docs/draft.pdf", "tgt-objects", "scheduleTargetId", "listing", "secret-listing", "marked", "owner", "\"by\"", "target", "\"asker\"", "\"path\""] {
+            assert!(!body.contains(leak), "{leak} leaked: {body}");
+        }
+    };
+    let ink = json!({ "kind": "ink", "color": "red", "width": 2, "points": [[10, 10, 0.5], [40, 30, 0.7]] });
+
+    let (status, _, body) = host.send(get_as(&base, &cookie)).await;
+    assert_eq!((status, json(&body)), (StatusCode::OK, json!({ "markups": [] })), "{body}");
+    let (status, _, body) = host.send(get_as(&at, &cookie)).await;
+    assert_eq!((status, json(&body)), (StatusCode::OK, json!({ "markup": null })), "{body}");
+
+    // The first write makes the object; a stale one is a conflict.
+    let first = json!({ "base": null, "change": { "pages": { "1": { "size": [600, 800], "marks": [ink] } } } });
+    let (status, _, body) = host.send(request_as("PUT", &at, &cookie, Some(first.clone()))).await;
+    assert_eq!(status, StatusCode::OK, "answered: {body}");
+    let id = json(&body)["id"].as_str().unwrap().to_string();
+    assert!(markups::valid_handle(&id), "{body}");
+    assert_eq!((json(&body)["rev"].as_u64(), json(&body)["ended"].as_bool()), (Some(1), Some(false)), "{body}");
+    let (status, _, body) = host.send(request_as("PUT", &at, &cookie, Some(first))).await;
+    assert_eq!((status, json(&body)["error"].as_str()), (StatusCode::CONFLICT, Some("conflict")), "{body}");
+
+    // A round sent to the tab, with what never crosses, and a tick.
+    let round = markups::Round {
+        id: "k3x9a0b1".into(), at: "2026-12-16T10:00:00+01:00".into(), target: Some("tgt-objects".into()), origin: markups::Origin::Phone,
+        mode: markup::Mode::List, undo: None, no_undo: None, marked: Some(".x/inbox/secret-marked.pdf".into()), listing: "secret-listing".into(),
+        state: markups::RoundState::Out, owner: Some(markup_rounds::Owner::Phone { tab: tab_id.clone(), project: RAW_PROJECT.into() }),
+    };
+    let sent = markups::SubmittedPage { n: 1, size: [600.0, 800.0], marks: vec![serde_json::from_value::<markup::Mark>(ink.clone()).expect("a mark")] };
+    markups::record_legacy_submit(&state_dir, RAW_PROJECT, &markups::FileRef::Files("docs/draft.pdf".into()), &[sent], round).expect("the round");
+    assert_eq!(markups::add_ticks(&state_dir, RAW_PROJECT, &id, "k3x9a0b1", &[(1, 1)], "tgt-objects").expect("ticked"), 1);
+
+    let (status, _, body) = host.send(get_as(&at, &cookie)).await;
+    assert_eq!(status, StatusCode::OK, "answered: {body}");
+    leaks(&body);
+    let object = json(&body)["markup"].clone();
+    assert_eq!((object["id"].as_str(), object["fileName"].as_str(), object["outbox"].clone()), (Some(id.as_str()), Some("draft.pdf"), Value::Null), "{body}");
+    assert_eq!(object["sent"]["pages"]["1"]["marks"].as_array().map(Vec::len), Some(1), "the Submit's mark is sent: {body}");
+    assert_eq!(object["pages"], json!({}), "{body}");
+    assert_eq!(object["rounds"][0]["tab"], tab_id.as_str(), "the round's tab as this phone's id: {body}");
+    assert_eq!(object["rounds"][0]["state"], "out");
+    assert_eq!(object["ticks"], json!([{ "round": "k3x9a0b1", "page": 1, "mark": 1, "at": object["ticks"][0]["at"] }]), "{body}");
+    assert_eq!(files::unseal(&key, RAW_PROJECT, object["file"]["token"].as_str().unwrap()).as_deref(), Some("docs/draft.pdf"));
+    assert_eq!(object["file"]["place"], "docs");
+
+    // An agent asks about the draft: the list row, Home's counts, the drawer's marker.
+    let ask = test_open_ask("phone-objects", RAW_PROJECT, "tgt-objects", &state_dir, &host.root, "docs/draft.pdf", json!([{ "question": "Which word?", "options": [{ "label": "lead" }, { "label": "lede" }] }]));
+    let (status, _, body) = host.send(get_as(&base, &cookie)).await;
+    assert_eq!(status, StatusCode::OK, "answered: {body}");
+    leaks(&body);
+    let row = json(&body)["markups"][0].clone();
+    assert_eq!((row["id"].as_str(), row["fileName"].as_str()), (Some(id.as_str()), Some("draft.pdf")), "{body}");
+    assert_eq!((row["unsent"].as_u64(), row["ticked"].as_u64(), row["asks"].as_u64(), row["missing"].as_bool()), (Some(0), Some(1), Some(1), Some(false)), "{body}");
+    assert_eq!(row["rounds"], json!([{ "id": "k3x9a0b1", "at": "2026-12-16T10:00:00+01:00", "tab": tab_id, "state": "out" }]), "{body}");
+    assert_eq!(row["file"]["name"], "draft.pdf");
+    let (status, _, body) = host.send(get_as("/api/v1/markups/attention", &cookie)).await;
+    assert_eq!(status, StatusCode::OK, "answered: {body}");
+    assert_eq!(json(&body)["projects"][project_id.as_str()], json!({ "asks": 1, "ticked": 1 }), "{body}");
+    leaks(&body);
+    let docs = files::seal(&key, RAW_PROJECT, "docs").expect("the folder token");
+    let (_, _, body) = host.send(get_as(&format!("/api/v1/projects/{project_id}/files?dir={docs}"), &cookie)).await;
+    let entry = json(&body)["entries"].as_array().unwrap().iter().find(|e| e["name"] == "draft.pdf").cloned().expect("the row");
+    assert_eq!(entry["markup"], "needs", "{body}");
+
+    // The asks on the markup, each with its tab's public id.
+    let (status, _, body) = host.send(get_as(&format!("{base}/{id}/questions"), &cookie)).await;
+    assert_eq!(status, StatusCode::OK, "answered: {body}");
+    leaks(&body);
+    let asks = json(&body)["asks"].clone();
+    assert_eq!((asks[0]["id"].as_str(), asks[0]["tab"].as_str(), asks[0]["file_name"].as_str()), (Some(ask.as_str()), Some(tab_id.as_str()), Some("draft.pdf")), "{body}");
+    assert!(asks[0].get("markup").is_none() && asks[0].get("file").is_none(), "{body}");
+
+    // A round's state: done, refused shapes.
+    let (status, _, body) = host.send(request_as("POST", &format!("{base}/{id}/rounds/k3x9a0b1"), &cookie, Some(json!({ "state": "done" })))).await;
+    assert_eq!(status, StatusCode::OK, "answered: {body}");
+    assert_eq!(json(&body)["ended"], false, "{body}");
+    for bad in [json!({ "state": "out" }), json!({ "state": "done", "by": "x" })] {
+        let (status, _, body) = host.send(request_as("POST", &format!("{base}/{id}/rounds/k3x9a0b1"), &cookie, Some(bad.clone()))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad} answered: {body}");
+    }
+
+    // Answered from the markup: held for the asking tab (no window open).
+    let (status, _, body) = host.send(request_as("POST", &format!("{base}/{id}/answer"), &cookie, Some(json!({ "ask_id": ask, "answers": [{ "options": [1] }] })))).await;
+    assert_eq!((status, json(&body)), (StatusCode::OK, json!({ "answered": true })), "{body}");
+    let held = crate::services::agent_tasks::list_at(&state_dir, RAW_PROJECT, "tgt-objects").expect("the tab's rules");
+    assert!(held.iter().any(|h| h.message.contains("lede")), "the prompt is held for the asking tab");
+    let (status, _, body) = host.send(request_as("POST", &format!("{base}/{id}/answer"), &cookie, Some(json!({ "ask_id": ask, "answers": [{ "options": [1] }] })))).await;
+    assert_eq!((status, json(&body)["error"].as_str()), (StatusCode::CONFLICT, Some("gone")), "{body}");
+    let (status, _, body) = host.send(request_as("POST", &format!("{base}/{id}/dismiss"), &cookie, Some(json!({ "ask_id": ask })))).await;
+    assert_eq!((status, json(&body)), (StatusCode::OK, json!({ "dismissed": true })), "a closed ask is dismissed already: {body}");
+
+    // Refused before anything is written.
+    let mut foreign = request_as("PUT", &at, &cookie, Some(json!({ "base": 1, "change": {} })));
+    foreign.headers_mut().insert(header::ORIGIN, HeaderValue::from_static("https://elsewhere.example"));
+    assert_eq!(host.send(foreign).await.0, StatusCode::FORBIDDEN);
+    let missing = files::seal(&key, RAW_PROJECT, "docs/missing.pdf").expect("a token");
+    for (method, uri, body, status, code) in [
+        ("PUT", at.clone(), json!({ "base": 1, "change": { "pages": {} }, "extra": 1 }), StatusCode::BAD_REQUEST, "invalid_markup"),
+        ("PUT", at.clone(), json!({ "base": 1, "change": { "pages": { "1": { "size": [600, 800], "marks": [{ "kind": "nope" }] } } } }), StatusCode::BAD_REQUEST, "invalid_markup"),
+        ("PUT", format!("{base}/at?source=files:{missing}"), json!({ "base": null, "change": { "pages": { "1": { "size": [600, 800], "marks": [ink] } } } }), StatusCode::NOT_FOUND, "file_not_found"),
+        ("PUT", format!("{base}/at?source=outbox:..%2Fx.pdf"), json!({ "base": null, "change": {} }), StatusCode::BAD_REQUEST, "invalid_source"),
+        ("GET", format!("{base}/at"), Value::Null, StatusCode::BAD_REQUEST, "invalid_source"),
+        ("POST", format!("{base}/not-a-handle/finish"), json!({}), StatusCode::NOT_FOUND, "markup_not_found"),
+        ("POST", format!("{base}/{id}/rounds/NOT-A-ROUND"), json!({ "state": "done" }), StatusCode::NOT_FOUND, "markup_not_found"),
+        ("POST", format!("{base}/{id}/answer"), json!({ "ask_id": "ask-01", "answers": [] }), StatusCode::BAD_REQUEST, "invalid_answer"),
+        ("POST", format!("{base}/{id}/dismiss"), json!({ "ask_id": "held-1" }), StatusCode::BAD_REQUEST, "invalid_request"),
+        ("GET", "/api/v1/projects/nope/markups".to_string(), Value::Null, StatusCode::NOT_FOUND, "project_not_found"),
+    ] {
+        let (got, _, answer) = host.send(request_as(method, &uri, &cookie, (!body.is_null()).then_some(body))).await;
+        assert_eq!((got, json(&answer)["error"].as_str()), (status, Some(code)), "{method} {uri}: {answer}");
+    }
+    let mut big = request_as("PUT", &at, &cookie, None);
+    *big.body_mut() = Body::from(vec![b' '; markup::MAX_MARKUP_BODY + 1]);
+    big.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    assert_eq!(host.send(big).await.0, StatusCode::PAYLOAD_TOO_LARGE);
+
+    // Finish: the markup ends and a question still open on it closes with it.
+    let again = test_open_ask("phone-objects", RAW_PROJECT, "tgt-objects", &state_dir, &host.root, "docs/draft.pdf", json!([{ "question": "Which?", "options": [{ "label": "a" }, { "label": "b" }] }]));
+    let (status, _, body) = host.send(request_as("POST", &format!("{base}/{id}/finish"), &cookie, Some(json!({})))).await;
+    assert_eq!((status, json(&body)), (StatusCode::OK, json!({})), "{body}");
+    assert!(!crate::services::markup_mcp::list_project(RAW_PROJECT).iter().any(|a| a.id == again), "the ask closed with its markup");
+    let (_, _, body) = host.send(get_as(&at, &cookie)).await;
+    assert_eq!(json(&body), json!({ "markup": null }), "{body}");
+    let (_, _, body) = host.send(get_as(&base, &cookie)).await;
+    assert_eq!(json(&body), json!({ "markups": [] }), "{body}");
+    let (_, _, body) = host.send(get_as("/api/v1/markups/attention", &cookie)).await;
+    assert!(json(&body)["projects"].get(project_id.as_str()).is_none(), "nothing left to attend to: {body}");
 }
 
 #[cfg(unix)]

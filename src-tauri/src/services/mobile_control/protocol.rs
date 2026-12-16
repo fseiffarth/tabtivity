@@ -1693,6 +1693,19 @@ pub enum DesktopRequest {
         tmux_session: String,
         ask_id: String,
     },
+    /// The open markup asks the window's own process holds
+    /// (`services::markup_mcp`, `docs/markup_objects_plan.md` §2.5): for each
+    /// of `project_ids`, on the markup `markup_id` or every one. Answered by
+    /// the window's bridge in Rust, never the webview (`MarkupAsks`), so the
+    /// phone's markup routes read the asks of the window's tabs beside the
+    /// host's own. Asks carry the asking tab's schedule target, which the
+    /// sidecar maps to a public tab id before anything crosses.
+    MarkupAsks {
+        request_id: String,
+        project_ids: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        markup_id: Option<String>,
+    },
     /// The desktop's installed Ollama models, their residency and the
     /// server's state (`lib/mobileLocalModels.ts`). Host-wide: no project or
     /// path is involved. Answered `LocalModels`; there is no headless answer.
@@ -1931,6 +1944,7 @@ impl DesktopRequest {
             | Self::MarkupQuestions { request_id, .. }
             | Self::MarkupAnswer { request_id, .. }
             | Self::MarkupDismiss { request_id, .. }
+            | Self::MarkupAsks { request_id, .. }
             | Self::LocalModels { request_id }
             | Self::Vpn { request_id }
             | Self::VpnMutate { request_id, .. }
@@ -1982,7 +1996,7 @@ impl DesktopRequest {
             Self::GitStates { .. } => 3,
             // Polled every few seconds while a markup view or the Focus chat
             // is on screen; a wedged window just shows no card.
-            Self::MarkupQuestions { .. } => 3,
+            Self::MarkupQuestions { .. } | Self::MarkupAsks { .. } => 3,
             // One SFTP stat per tracked file; the window then answers with
             // what it last knew.
             Self::SyncDiverged { .. } => 15,
@@ -2009,7 +2023,7 @@ impl DesktopRequest {
             Self::ResumeChat { .. } => 20,
             Self::MoveLocation { .. } => 30,
             Self::AssistantModels { .. } => 28,
-            Self::GitStates { .. } | Self::MarkupQuestions { .. } => 2,
+            Self::GitStates { .. } | Self::MarkupQuestions { .. } | Self::MarkupAsks { .. } => 2,
             Self::SyncDiverged { .. } => 12,
             Self::SyncPreview { .. } | Self::SyncDiff { .. } => 25,
             Self::SyncResolve { .. } => 120,
@@ -2082,6 +2096,7 @@ impl DesktopRequest {
             | Self::DesktopImages { .. }
             | Self::AttachDesktopImage { .. }
             | Self::MarkupQuestions { .. }
+            | Self::MarkupAsks { .. }
             | Self::LocalModels { .. }
             | Self::Vpn { .. }
             | Self::CliOverview { .. }
@@ -2569,6 +2584,14 @@ pub enum DesktopResponse {
         asks: Vec<MobileMarkupAsk>,
         #[serde(default)]
         ticks: Vec<MobileMarkupTick>,
+    },
+    /// Answers [`DesktopRequest::MarkupAsks`]: per project id asked, the open
+    /// asks the window's process holds (`services::markup_mcp::AskView`). The
+    /// sidecar keeps only what it asked for and never passes an ask's path or
+    /// schedule target on.
+    MarkupAsks {
+        #[serde(default)]
+        projects: std::collections::BTreeMap<String, Vec<crate::services::markup_mcp::AskView>>,
     },
     /// Answers [`DesktopRequest::Vpn`] and a [`DesktopRequest::VpnMutate`]
     /// that opened no tab. `connect` is how a connect would run: `direct`,

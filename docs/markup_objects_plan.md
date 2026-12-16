@@ -294,14 +294,20 @@ target (a round's tab leaves as the public tab id, or null).
 | `PUT /api/v1/projects/{p}/markups/at` | `?source=…`, `{ base, change }` (≤ `MAX_MARKUP_BODY`) | `{ id, rev, ended }`, `409 conflict` |
 | `POST /api/v1/projects/{p}/markups/{id}/finish` | | `{}` |
 | `POST /api/v1/projects/{p}/markups/{id}/rounds/{round}` | `{ state }` | `{ rev, ended }` |
-| `GET /api/v1/projects/{p}/markups/{id}/questions` | | `{ asks }` (each with the asking tab's public id) |
+| `GET /api/v1/projects/{p}/markups/{id}/questions` | | `{ asks: [{ id, file_name, questions, tab }] }` (the tab-scoped card's ask, plus `tab`: the asking tab's public id, or null) |
 | `POST …/markups/{id}/answer`, `…/dismiss` | as today's | as today's |
-| `GET /api/v1/markups/attention` | | `{ projects: { <public id>: { asks, ticked } } }` for Home |
+| `GET /api/v1/markups/attention` | | `{ projects: { <public id>: { asks, ticked } } }` for Home (a project with neither is left out) |
 
 `MobileMarkupSummary { id, fileName, kind, rev, updated, missing, unsent,
 sent, ticked, asks, rounds: [{ id, at, tab, state }], file: MobileMarkupFile
-\| null }`. `MobileMarkupObject` = the object minus the server-only and
-path-bearing fields, plus `file`. The host answers these from the files
+\| null, outbox: <leaf> \| null }`. `MobileMarkupObject` = the object minus the
+server-only and path-bearing fields, plus `file` (that row, or null),
+`fileName` and `outbox`: `{ v, id, kind, file, fileName, outbox, created,
+updated, rev, fingerprint, pages, sent, message, messageRev, rounds: [{ id,
+at, tab, origin, mode, undo, noUndo, state }], ticks: [{ round, page, mark,
+at }] }`. `outbox` (R2 addition) is the stamped leaf of an outbox copy's
+markup — the phone's `outbox:<leaf>` source for a file it has no row for.
+The host answers these from the files
 itself, window open or not; only answering an ask still goes to the process
 that holds it (`markup_call` / `markup_here`, unchanged in spirit). The
 file-listing routes (files library, outbox) add `markup: "open" | "needs"`

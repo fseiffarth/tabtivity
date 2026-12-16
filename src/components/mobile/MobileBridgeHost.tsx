@@ -35,6 +35,7 @@ import { notePhoneSawTab } from "../../lib/agents/agentTabStopMarks";
 import { holdPhonePrompt } from "../../lib/agents/phoneHolds";
 import { noteInputFrom } from "../../lib/agents/inputFrom";
 import { answerMarkupAsk, dismissMarkupAsk, listTabMarkupAsks, listTabMarkupTicks, MARKUP_MCP_CHANGED, reopenMarkupAsk, type MarkupAnswer, type MarkupAnsweredTo, type MarkupTick } from "../../lib/viewers/markupQuestions";
+import { MARKUPS_CHANGED } from "../../lib/viewers/markups";
 import { markupErrorCode } from "../../lib/viewers/pdfMarkup";
 import { queuePromptForTab, sendCollectedPrompt, useAgentPromptsStore, type ProjectAgentPrompt, type SentAgentPrompt } from "../../stores/agents/agentPrompts";
 import { isSessionCommand } from "../../lib/agents/prompt/chart";
@@ -3323,14 +3324,15 @@ export async function emitSchedulesChanged(): Promise<void> {
 
 /** A tab the Mobile host spawned asked or ticked (`markup_ask` /
  * `markup_done` in the host's own memory, `docs/headless_mcp_plan.md` phase
- * 1b): ring the event the markup views already re-read on, as the window's own
- * listener does for its tabs. Best-effort. */
+ * 1b), or the host wrote a markup object (a phone's write, Submit or Finish):
+ * ring the events the markup views already re-read on, as the window's own
+ * listeners do for its tabs — `markup-mcp-changed` for the asks and
+ * `markups-changed` for the objects (no `projectId`: the host's poke names
+ * none, so every project's views re-read). Best-effort. */
 export async function emitMarkupChanged(): Promise<void> {
-  try {
-    await emit(MARKUP_MCP_CHANGED);
-  } catch {
-    // No IPC to ring over: the views re-read on their next trigger.
-  }
+  // Each on its own: one that cannot be sent leaves the other standing. No
+  // IPC to ring over: the views re-read on their next trigger.
+  await Promise.allSettled([emit(MARKUP_MCP_CHANGED), emit(MARKUPS_CHANGED, {})]);
 }
 
 async function refreshSlices(projectId: string | null | undefined, slices: string[]): Promise<DesktopResponse> {

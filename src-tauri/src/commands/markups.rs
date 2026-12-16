@@ -133,14 +133,18 @@ pub async fn markups_save(project_id: String, path: String, base: Option<u64>, c
 }
 
 /// `markups_finish({ projectId, id })` → `null`: the user's **Finish** —
-/// the markup ends with whatever it holds.
+/// the markup ends with whatever it holds, and its open asks close with it
+/// (plan §1.1: nothing is left to answer on a markup that is gone).
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn markups_finish(project_id: String, id: String) -> Result<(), String> {
+    let (project, markup) = (project_id.clone(), id.clone());
     blocking(move || {
         project_root(&project_id)?;
         markups::finish(&crate::storage::state_dir(), &project_id, &id).map_err(code)
     })
-    .await
+    .await?;
+    crate::commands::markup_mcp::dismiss_markup_asks(crate::commands::markup_mcp::host_peer(), project, markup).await;
+    Ok(())
 }
 
 /// A round's new state as a view sets it.

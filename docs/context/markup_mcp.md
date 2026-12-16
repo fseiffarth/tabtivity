@@ -108,11 +108,14 @@ prompt's second line names the handle and round and points at `markup_read`
   object. `markup_mcp_ticks` is gone.
 - `markup-mcp-changed` rings when an ask opens or closes; `markups-changed
   { projectId }` on every object write.
-- **Phone routes, until the phone moves to objects** (plan decision 13):
-  `host.rs` reads per tab through `tab_asks` (the asks that tab made, for the
-  shown file) and `tab_ticks` (the ticks of the shown file's markup; without
-  a file, of the rounds sent to the tab). What crosses is unchanged: the
-  ask's random id, questions, the file's leaf; ticks `{ round, page, mark }`.
+- **Phone routes** (plan §2.5, `docs/context/markup_objects.md` "The
+  phone"): the markup-scoped `…/projects/{p}/markups/{id}/questions|answer|
+  dismiss` list every tab's asks on one markup, each with its tab's public
+  id. The tab-scoped routes are adapters (decision 13), answered by the host
+  from the objects: the asks that tab made on the shown file's markup (all
+  its asks for the banner), the ticks of that markup (of the rounds sent to
+  the tab for the banner). What crosses is unchanged: the ask's random id,
+  questions, the file's leaf; ticks `{ round, page, mark }`.
 
 ## Two processes
 
@@ -132,10 +135,13 @@ host for a tab it started with no window (`docs/headless_mcp_plan.md` phase
   before this answers an error, read as no asks.
 - **The host tells the window.** Its ask hook and its markups hook both send
   `Notice::Markup` → `poke_desktop(["markup"])` → the window re-emits.
-- **The phone path** (`host.rs` `markup_call`): a window open → the request
-  goes there. No window, or one that does not know the tab → the host
-  answers from its own store (`markup_here`, an answer held with
-  `headless::hold_prompt`) when it holds something for the request
+- **The phone path.** Lists: the host reads its own asks and the window's
+  (`DesktopRequest::MarkupAsks`, answered by the window's bridge in Rust from
+  its own store only) and merges them (`markup_objects::open_asks`). Answer
+  and dismiss (`host.rs` `markup_call`): a window open → the request goes
+  there. No window, or one that does not know the tab → the host answers
+  from its own store (`markup_here`, an answer held with
+  `headless::hold_prompt`) when it holds that ask, asked by that tab
   (`markup_held_here`); else the quiet `desktop_unavailable`.
 - **A server daemon** serves the lane itself (`Runtime::serves_markup`): its
   browser client's commands and the phone routes read the same process.
