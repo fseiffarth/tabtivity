@@ -34,7 +34,8 @@ export function CockpitMessages({ row }: { row: RosterRow }) {
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   if (!scope || !tabId) return null;
-  const messages = all.filter((m) => m.toTab === tabId || m.fromTab === tabId);
+  // Tab to tab only: the user's posts, host events and the board are the Board's (a later view).
+  const messages = all.filter((m) => (m.toTab === tabId || m.fromTab === tabId) && (!m.kind || m.kind === "tab") && !m.board);
   if (messages.length === 0) return null;
   const unread = unreadFor(messages, tabId);
   const labelOf = (id: string) => tabs?.find((tab) => tab.id === id)?.label ?? t("tabsMcp.closedTab");

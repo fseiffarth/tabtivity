@@ -884,9 +884,12 @@ static TABLE: &[(&str, CommandClass)] = &[
     // (`Runtime::serves_tabs`); its state, the Deliver button and the idle
     // wake live where the window runs. Nothing crosses the phone.
     ("set_project_tab_messages_wake", Client),
+    ("tabs_mcp_board", Client),
     ("tabs_mcp_clear", Client),
     ("tabs_mcp_deliver", Client),
+    ("tabs_mcp_hold", Client),
     ("tabs_mcp_human_input", Client),
+    ("tabs_mcp_post", Client),
     ("tabs_mcp_traffic", Client),
     ("tabs_mcp_wake_claim", Client),
     // commands/project_runtime.rs

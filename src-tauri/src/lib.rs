@@ -2493,6 +2493,9 @@ pub fn run() {
             commands::tabs_mcp::tabs_mcp_clear,
             commands::tabs_mcp::tabs_mcp_wake_claim,
             commands::tabs_mcp::tabs_mcp_human_input,
+            commands::tabs_mcp::tabs_mcp_post,
+            commands::tabs_mcp::tabs_mcp_board,
+            commands::tabs_mcp::tabs_mcp_hold,
             commands::tabs_mcp::set_project_tab_messages_wake,
             // Disk usage analyzer (commands::disk_usage)
             commands::disk_usage::disk_usage_scan,

@@ -262,7 +262,8 @@ export function lastSenderTo(messages: readonly TabMessage[], tabId: string | un
   if (!tabId) return null;
   let newest: TabMessage | null = null;
   for (const message of messages) {
-    if (message.toTab !== tabId || message.fromTab === tabId) continue;
+    // A user's or the app's message has no sending tab.
+    if (message.toTab !== tabId || !message.fromTab || message.fromTab === tabId) continue;
     const at = Date.parse(message.sentAt);
     if (!(at >= now - THREAD_MESSAGE_MS && at <= now)) continue;
     if (!newest || at > Date.parse(newest.sentAt)) newest = message;

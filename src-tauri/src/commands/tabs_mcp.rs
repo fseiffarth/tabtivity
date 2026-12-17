@@ -1,8 +1,9 @@
 //! The window's half of tab messaging (`services::tabs_mcp`): list a scope's
 //! messages for the cockpit's Messages fold and the hover card, hand the
 //! Deliver button and the per-project idle wake the host's fixed
-//! [`tabs_mcp::NOTICE`] with the tab's schedule target, clear a scope's
-//! mailbox, and store the wake opt-in. All `client`: the lane is served by the
+//! [`tabs_mcp::NOTICE`] with the tab's schedule target, take the user's own
+//! posts (`kind` user) and the board's Stop, clear a scope's mailbox, and
+//! store the wake opt-in. All `client`: the lane is served by the
 //! window alone (`Runtime::serves_tabs`), so its state lives where the window
 //! runs and nothing crosses the phone. The service rings `tabs-mcp-changed`
 //! through the hook installed here.
@@ -15,7 +16,7 @@ use app_core::CoreCtx;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::services::tabs_mcp::{self, MessageView};
+use crate::services::tabs_mcp::{self, BoardState, MessageView};
 
 /// The `projects.json` key of the per-project idle wake (absent = off). Never
 /// copied into the project tree: authority stays in the registry.
@@ -42,6 +43,16 @@ pub struct Delivery {
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Wake {
+    pub notice: &'static str,
+    pub schedule_target_ids: Vec<String>,
+}
+
+/// What the window queues after the user's post: the notice, through the
+/// idle gate of each live recipient's schedule target. The user's text is
+/// stored and read by the tabs through their inbox; it is never typed.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Post {
     pub notice: &'static str,
     pub schedule_target_ids: Vec<String>,
 }
@@ -83,6 +94,50 @@ fn schedule_target_in(state: &std::path::Path, scope: &str, tab_id: &str) -> Opt
     let path = crate::services::mobile_control::headless::session_file(state, scope);
     let tab = crate::services::workspace::read_tab_in(&path, tab_id, || Ok(())).ok()?;
     tab.extra.get("scheduleTargetId").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+/// The user posts into the lane (`kind` user): to one live tab (`to_tab_id`,
+/// a saved tab id) or, without it, to the board once per class that has live
+/// members. Leaves a notice out for every live recipient exactly as Deliver
+/// does, and a person's post starts their rounds over and ends a Stop.
+/// `off`, `invalid`, `too_large`, `not_found` (no live tab fits),
+/// `inbox_full` or `unavailable` otherwise.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn tabs_mcp_post(scope: String, to_tab_id: Option<String>, text: String) -> Result<Post, String> {
+    app_core::rt::spawn_blocking(move || {
+        post_in(&crate::storage::state_dir(), &scope, to_tab_id.as_deref(), &text, &crate::services::root_mcp::session_alive)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn post_in(state: &std::path::Path, scope: &str, to: Option<&str>, text: &str, alive: &dyn Fn(&str) -> bool) -> Result<Post, String> {
+    if !tabs_mcp::enabled_in(&state.join("settings.json")) { return Err("off".into()); }
+    tabs_mcp::check_text(text).map_err(str::to_string)?;
+    let posted = tabs_mcp::post_user(state, scope, to, text, tabs_mcp::Now::real(), alive).map_err(str::to_string)?;
+    let schedule_target_ids = posted.tabs.iter().filter_map(|tab| schedule_target_in(state, scope, tab)).collect();
+    Ok(Post { notice: tabs_mcp::NOTICE, schedule_target_ids })
+}
+
+/// The board's round counter and Stop for `scope`, and whether its mailbox
+/// can be read at all (when it cannot, the window offers Clear).
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn tabs_mcp_board(scope: String) -> Result<BoardState, String> {
+    app_core::rt::spawn_blocking(move || {
+        tabs_mcp::board_state_in(&crate::storage::state_dir(), &scope, &crate::services::root_mcp::session_alive)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Stop (`hold` true) or Resume (false) the automatic turns of `scope`: no
+/// wake and no helper delivery is claimed while held; messages keep flowing.
+/// The user typing into one of its tabs, or posting, resumes it too.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn tabs_mcp_hold(scope: String, hold: bool) -> Result<(), String> {
+    app_core::rt::spawn_blocking(move || tabs_mcp::set_hold(&crate::storage::state_dir(), &scope, hold))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Empty `scope`'s mailbox (the fold's Clear). How many messages went.
@@ -170,6 +225,21 @@ mod tests {
         // The serialized shapes carry the fixed notice under fixed keys.
         let json = serde_json::to_value(Delivery { notice: tabs_mcp::NOTICE, schedule_target_id: "s".into() }).unwrap();
         assert_eq!(json, serde_json::json!({"notice": tabs_mcp::NOTICE, "scheduleTargetId": "s"}));
+    }
+
+    #[test]
+    fn the_users_post_is_checked_and_needs_a_live_tab() {
+        let state = tempfile::tempdir().unwrap();
+        std::fs::write(state.path().join("settings.json"), "{}").unwrap();
+        let post = |to: Option<&str>, text: &str| post_in(state.path(), "p", to, text, &|_| true);
+        assert_eq!(post(None, "  "), Err("invalid".to_string()));
+        assert_eq!(post(None, &"x".repeat(tabs_mcp::MAX_TEXT_CHARS + 1)), Err("too_large".to_string()));
+        assert_eq!(post(Some("t1"), "hello"), Err("not_found".to_string()), "no live tab");
+        assert_eq!(post(None, "hello"), Err("not_found".to_string()), "no live tab on the board either");
+        std::fs::write(state.path().join("settings.json"), r#"{"tabs_mcp": false}"#).unwrap();
+        assert_eq!(post(None, "hello"), Err("off".to_string()));
+        let json = serde_json::to_value(Post { notice: tabs_mcp::NOTICE, schedule_target_ids: vec!["s".into()] }).unwrap();
+        assert_eq!(json, serde_json::json!({"notice": tabs_mcp::NOTICE, "scheduleTargetIds": ["s"]}));
     }
 
     #[test]

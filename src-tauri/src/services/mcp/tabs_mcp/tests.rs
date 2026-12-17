@@ -127,6 +127,7 @@ fn send_inbox_and_ack() {
     assert_eq!(listed["status"], "ok");
     assert_eq!(listed["self"]["handle"], a.binding.handle.as_str());
     assert_eq!(listed["tabs"], json!([{"handle": b.binding.handle, "label": "Cloud tab", "cli": "claude"}]));
+    assert_eq!(listed["rounds"], json!({"used": 0, "max": MAX_ROUNDS}));
 
     let sent = w.send(&a, &b, "ping\nwith a second line\tand a tab");
     assert_eq!(sent["status"], "queued");
@@ -143,7 +144,7 @@ fn send_inbox_and_ack() {
     assert_eq!(first["notice"], FROM_PEERS);
     let row = &first["messages"][0];
     assert_eq!(row["id"], id.as_str());
-    assert_eq!(row["from"], json!({"handle": a.binding.handle, "label": "Cloud tab"}));
+    assert_eq!(row["from"], json!({"kind": "tab", "handle": a.binding.handle, "label": "Cloud tab"}));
     assert_eq!(row["text"], "ping\nwith a second line\tand a tab");
     assert!(row.get("replyTo").is_none());
     let back = w.call(&a, TOOL_INBOX, json!({}));
@@ -497,7 +498,7 @@ fn a_wake_is_claimed_once_per_unread_batch_and_budgeted() {
     assert_eq!(w.wakes(state.path()), vec!["b".to_string()]);
     assert!(w.wakes(state.path()).is_empty(), "the batch is covered");
     let mut claims = 1;
-    for i in 0..10 {
+    for i in 0..WAKES_PER_HOUR + 4 {
         w.read_all(&b);
         w.send(&a, &b, &format!("more {i}"));
         if w.wakes(state.path()) == vec!["b".to_string()] { claims += 1; }
@@ -609,39 +610,6 @@ fn a_notice_out_covers_later_messages_until_the_inbox_is_read() {
     assert_eq!(*w.unmarks.borrow(), vec![b.pty.clone()]);
     assert!(w.wakes(state.path()).is_empty(), "nothing new since the read");
     w.send(&a, &b, "fourth, after the read");
-    assert_eq!(w.wakes(state.path()), vec!["b".to_string()]);
-}
-
-/// What a tab sends in a turn the idle wake started never wakes its
-/// recipient, so two opted-in tabs cannot keep waking each other; once the
-/// user types into it (or presses Deliver), its sends may wake again.
-#[test]
-fn a_woken_turn_does_not_wake_its_recipient() {
-    let _serial = serial();
-    let state = tempfile::tempdir().unwrap();
-    let a = grant(state.path(), "p", "a", Class::Cloud);
-    let b = grant(state.path(), "p", "b", Class::Cloud);
-    let w = World2::new();
-    // The user's turn in a: its message wakes b (one hop).
-    w.send(&a, &b, "ping");
-    assert_eq!(w.wakes(state.path()), vec!["b".to_string()]);
-    // b's woken turn reads and answers: the answer does not wake a.
-    w.read_all(&b);
-    w.send(&b, &a, "pong");
-    assert!(w.wakes(state.path()).is_empty(), "a reply from a woken turn wakes no one");
-    assert_eq!(w.call(&a, TOOL_INBOX, json!({}))["unread"], 1, "it is still delivered");
-    // The user types into b: its next message wakes a again.
-    human_input(&b.pty);
-    w.send(&b, &a, "the user asked me to tell you");
-    assert_eq!(w.wakes(state.path()), vec!["a".to_string()]);
-    // a reads in its woken turn; then the user presses Deliver for a: the turn
-    // Deliver starts is the user's, so a's reply wakes b.
-    w.read_all(&a);
-    w.send(&b, &a, "one more");
-    assert!(deliver_claim_in(state.path(), "p", "a", &session_alive).is_ok());
-    assert!(w.wakes(state.path()).is_empty(), "Deliver's notice is already out for a");
-    w.read_all(&a);
-    w.send(&a, &b, "answer from a Deliver turn");
     assert_eq!(w.wakes(state.path()), vec!["b".to_string()]);
 }
 
@@ -890,4 +858,365 @@ fn a_reserved_scope_has_no_mailbox_file() {
     assert!(persist::path_of(state.path(), "root").is_none());
     assert!(persist::path_of(state.path(), "").is_none());
     assert!(persist::load(state.path(), "root").is_err());
+}
+
+// ── Kinds, board, rounds ────────────────────────────────────────────────────
+
+fn all(w: &World2, from: &Tab, text: &str) -> Value {
+    w.call(from, TOOL_SEND, json!({"to": TO_ALL, "text": text}))
+}
+
+fn used(w: &World2, tab: &Tab) -> u64 {
+    w.call(tab, TOOL_LIST, json!({}))["rounds"]["used"].as_u64().expect("rounds.used")
+}
+
+fn user_post(w: &World2, state: &Path, to: Option<&str>, text: &str) -> Result<UserPost, &'static str> {
+    post_user(state, "p", to, text, w.now, &session_alive)
+}
+
+fn host_event(w: &World2, state: &Path, tab: &str, event: Value) -> bool {
+    post_host_event(state, "p", tab, event, w.now, &session_alive, &|_| {})
+}
+
+#[test]
+fn no_tool_argument_yields_a_user_or_host_message() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let b = grant(state.path(), "p", "b", Class::Cloud);
+    let w = World2::new();
+    let to = b.binding.handle.clone();
+    for args in [
+        json!({"to": to, "text": "x", "kind": "user"}),
+        json!({"to": to, "text": "x", "kind": "host"}),
+        json!({"to": to, "text": "x", "from": {"kind": "user"}}),
+        json!({"to": to, "text": "x", "depth": 0}),
+        json!({"to": to, "text": "x", "class": "cloud"}),
+        json!({"to": TO_ALL, "text": "x", "board": false}),
+        json!({"to": TO_ALL, "text": "x", "event": {"event": "claim_conflict"}}),
+        json!({"to": "host", "text": "x"}),
+        json!({"to": "user", "text": "x"}),
+        json!({"to": "ALL", "text": "x"}),
+    ] {
+        assert_eq!(w.call(&a, TOOL_SEND, args.clone())["category"], INVALID, "{args}");
+    }
+    assert_eq!(w.call(&a, TOOL_SEND, json!({"to": to, "text": "direct"}))["status"], "queued");
+    assert_eq!(all(&w, &a, "board")["status"], "queued");
+    let stored = persist::load(state.path(), "p").unwrap().messages;
+    assert_eq!(stored.len(), 2);
+    assert!(stored.iter().all(|m| m.kind == Kind::Tab), "{stored:?}");
+    // The window's post is not a tool of the lane, whoever asks.
+    let msg = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tabs_mcp_post","arguments":{"text":"x"}}});
+    assert_eq!(w.reply(&a, &msg)["result"]["isError"], true);
+    let inbox = w.call(&b, TOOL_INBOX, json!({}));
+    assert!(inbox["messages"].as_array().unwrap().iter().all(|m| m["from"]["kind"] == "tab"));
+}
+
+#[test]
+fn a_board_post_reaches_the_senders_class_never_claims_a_wake_and_is_read_per_member() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let b = grant(state.path(), "p", "b", Class::Cloud);
+    let local = grant(state.path(), "p", "c", Class::Local);
+    let elsewhere = grant(state.path(), "q", "d", Class::Cloud);
+    let w = World2::new();
+    assert_eq!(all(&w, &a, "gates are running")["status"], "queued");
+    assert_eq!(*w.marks.borrow(), vec![b.pty.clone()], "the hook marker of the same-class sibling only");
+    assert!(w.wakes(state.path()).is_empty(), "a board post never claims a wake");
+    let seen = w.call(&b, TOOL_INBOX, json!({}));
+    assert_eq!(seen["unread"], 1);
+    assert_eq!(seen["messages"][0]["board"], true);
+    assert_eq!(seen["messages"][0]["from"], json!({"kind": "tab", "handle": a.binding.handle, "label": "Cloud tab"}));
+    for other in [&a, &local, &elsewhere] {
+        assert_eq!(w.call(other, TOOL_INBOX, json!({}))["unread"], 0, "not the sender, another class or another project");
+    }
+    // A tab that joins later still finds the post; b's ack is b's own.
+    let late = grant(state.path(), "p", "e", Class::Cloud);
+    let id = seen["messages"][0]["id"].as_str().unwrap().to_string();
+    assert_eq!(w.call(&b, TOOL_INBOX, json!({"ack": [id.clone()]}))["unread"], 0);
+    assert_eq!(w.call(&late, TOOL_INBOX, json!({}))["unread"], 1);
+    let view = traffic_of(state.path(), "p", None).into_iter().find(|m| m.id == id).unwrap();
+    assert!(view.board && view.to_tab.is_empty() && view.from_tab == "a");
+    assert_eq!(view.read_by, vec!["b".to_string()]);
+    // The per-tab fold lists the post for the sender and for a same-class tab, not for another class.
+    assert_eq!(traffic_of(state.path(), "p", Some("e")).len(), 1);
+    assert_eq!(traffic_of(state.path(), "p", Some("c")).len(), 0);
+}
+
+#[test]
+fn board_posts_have_their_own_hourly_budget() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let _b = grant(state.path(), "p", "b", Class::Cloud);
+    let w = World2::new();
+    for i in 0..BOARD_POSTS_PER_HOUR {
+        assert_eq!(all(&w, &a, &format!("post {i}"))["status"], "queued", "{i}");
+    }
+    let over = all(&w, &a, "one too many");
+    assert_eq!(over["category"], BUDGET);
+    assert!(over["retryAfterSecs"].as_u64().is_some_and(|s| s > 0));
+}
+
+#[test]
+fn the_board_keeps_fifty_posts_per_class_and_read_ones_make_room_first() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let b = grant(state.path(), "p", "b", Class::Cloud);
+    let w = World2::new();
+    for i in 0..MAX_BOARD_POSTS {
+        user_post(&w, state.path(), None, &format!("note {i}")).unwrap();
+    }
+    let board = || traffic_of(state.path(), "p", None).into_iter().filter(|m| m.board).map(|m| m.text).collect::<Vec<_>>();
+    assert_eq!(board().len(), MAX_BOARD_POSTS);
+    // Everyone reads note 3: it is the one that goes.
+    for tab in [&a, &b] {
+        let page = w.call(tab, TOOL_INBOX, json!({}));
+        let third = page["messages"].as_array().unwrap().iter().find(|m| m["text"] == "note 3").unwrap()["id"].clone();
+        w.call(tab, TOOL_INBOX, json!({"ack": [third]}));
+    }
+    assert_eq!(all(&w, &a, "overflow")["status"], "queued");
+    let now = board();
+    assert_eq!(now.len(), MAX_BOARD_POSTS);
+    assert!(!now.contains(&"note 3".to_string()) && now.contains(&"note 0".to_string()) && now.contains(&"overflow".to_string()));
+    // With nothing fully read, the oldest post goes.
+    assert_eq!(all(&w, &a, "overflow again")["status"], "queued");
+    assert!(!board().contains(&"note 0".to_string()));
+    assert_eq!(board().len(), MAX_BOARD_POSTS);
+    assert_eq!(persist::load(state.path(), "p").unwrap().messages.len(), MAX_BOARD_POSTS, "the file agrees");
+}
+
+#[test]
+fn the_user_posts_to_one_tab_or_the_board_once_per_class() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let b = grant(state.path(), "p", "b", Class::Cloud);
+    let c = grant(state.path(), "p", "c", Class::Local);
+    let w = World2::new();
+    assert_eq!(user_post(&w, state.path(), Some("ghost"), "hi"), Err("not_found"));
+    assert_eq!(user_post(&w, state.path(), Some("a"), "hello a").unwrap().tabs, vec!["a".to_string()]);
+    let hello = w.call(&a, TOOL_INBOX, json!({}));
+    assert_eq!(hello["messages"][0]["from"], json!({"kind": "user"}));
+    assert_eq!(hello["messages"][0]["text"], "hello a");
+    assert!(hello["messages"][0].get("board").is_none());
+    assert_eq!(w.call(&b, TOOL_INBOX, json!({}))["unread"], 0);
+    let reached = user_post(&w, state.path(), None, "all hands").unwrap().tabs;
+    assert_eq!(reached.len(), 3, "{reached:?}");
+    let posts: Vec<MessageView> = traffic_of(state.path(), "p", None).into_iter().filter(|m| m.board).collect();
+    let mut classes: Vec<&str> = posts.iter().map(|m| m.class.as_str()).collect();
+    classes.sort();
+    assert_eq!(classes, vec!["cloud", "local"], "one post per class that has live members");
+    assert!(posts.iter().all(|m| m.kind == Kind::User && m.from_tab.is_empty()));
+    for tab in [&b, &c] {
+        let seen = w.call(tab, TOOL_INBOX, json!({}));
+        assert_eq!(seen["unread"], 1);
+        assert_eq!(seen["messages"][0]["board"], true);
+        assert_eq!(seen["messages"][0]["from"], json!({"kind": "user"}));
+    }
+    // A notice is out for each, as Deliver leaves one: no wake doubles it.
+    assert!(w.wakes(state.path()).is_empty());
+    assert!(deliver_claim_in(state.path(), "p", "a", &session_alive).is_ok());
+}
+
+#[test]
+fn a_chain_the_user_started_runs_six_hops_and_stops() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let b = grant(state.path(), "p", "b", Class::Cloud);
+    let w = World2::new();
+    user_post(&w, state.path(), Some("a"), "go").unwrap();
+    w.read_all(&a);
+    let (mut from, mut to) = (&a, &b);
+    let mut hops = 0;
+    loop {
+        assert_eq!(w.send(from, to, "ping")["status"], "queued");
+        let claimed = w.wakes(state.path());
+        if claimed.is_empty() { break; }
+        assert_eq!(claimed, vec![to.binding.seat.id.clone()]);
+        hops += 1;
+        w.read_all(to);
+        (from, to) = (to, from);
+    }
+    assert_eq!(hops, MAX_ROUNDS as usize);
+    assert_eq!(w.call(to, TOOL_INBOX, json!({}))["unread"], 1, "the last message is delivered, only the wake stops");
+}
+
+#[test]
+fn a_read_raises_depth_a_user_message_resets_it_and_a_read_without_a_tab_message_leaves_it() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let b = grant(state.path(), "p", "b", Class::Cloud);
+    let c = grant(state.path(), "p", "c", Class::Cloud);
+    let w = World2::new();
+    assert_eq!(used(&w, &b), 0);
+    w.send(&a, &b, "one");
+    // A plain mid-turn read, no wake involved, carries the chain.
+    w.call(&b, TOOL_INBOX, json!({}));
+    assert_eq!(used(&w, &b), 1);
+    w.send(&b, &c, "two");
+    w.read_all(&c);
+    assert_eq!(used(&w, &c), 2);
+    w.call(&c, TOOL_INBOX, json!({}));
+    assert_eq!(used(&w, &c), 2, "a read that returns nothing new leaves it");
+    // Host events change nothing.
+    assert!(host_event(&w, state.path(), "c", json!({"event": "claim_conflict", "tab": "a", "paths": ["x"]})));
+    w.call(&c, TOOL_INBOX, json!({}));
+    assert_eq!(used(&w, &c), 2);
+    // A user's board post changes nothing at the read (the post itself reset it) ...
+    user_post(&w, state.path(), None, "everyone").unwrap();
+    assert_eq!(used(&w, &c), 0, "a person's post starts the chain over");
+    w.send(&a, &c, "again");
+    w.call(&c, TOOL_INBOX, json!({}));
+    assert_eq!(used(&w, &c), 1, "the board post did not zero the read");
+    w.read_all(&c);
+    // ... and a user's own message to the tab wins over a tab's on the same page.
+    w.read_all(&b);
+    w.send(&a, &b, "a colleague");
+    user_post(&w, state.path(), Some("b"), "the user").unwrap();
+    w.call(&b, TOOL_INBOX, json!({}));
+    assert_eq!(used(&w, &b), 0);
+}
+
+#[test]
+fn a_person_resets_depth_and_a_host_delivery_does_not() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let b = grant(state.path(), "p", "b", Class::Cloud);
+    let w = World2::new();
+    let read_one = |text: &str| { w.send(&a, &b, text); w.call(&b, TOOL_INBOX, json!({})); };
+    read_one("1");
+    assert_eq!(used(&w, &b), 1);
+    human_input(&b.pty);
+    assert_eq!(used(&w, &b), 0, "typing into the tab");
+    read_one("2");
+    assert_eq!(used(&w, &b), 1);
+    assert!(deliver_claim_in(state.path(), "p", "b", &session_alive).is_ok());
+    assert_eq!(used(&w, &b), 0, "the user's Deliver click");
+    read_one("3");
+    w.send(&a, &b, "4");
+    assert!(host_claim_in(state.path(), "p", "b", &session_alive).is_ok());
+    assert_eq!(used(&w, &b), 1, "a host delivery keeps it");
+    user_post(&w, state.path(), Some("b"), "u").unwrap();
+    assert_eq!(used(&w, &b), 0, "a user post");
+}
+
+#[test]
+fn a_chain_of_host_deliveries_stops_at_six_with_the_wake_off() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let b = grant(state.path(), "p", "b", Class::Cloud);
+    let w = World2::new();
+    let (mut from, mut to) = (&a, &b);
+    let mut hops = 0;
+    loop {
+        w.send(from, to, "parent to helper and back");
+        if host_claim_in(state.path(), "p", &to.binding.seat.id, &session_alive).is_err() { break; }
+        hops += 1;
+        w.read_all(to);
+        (from, to) = (to, from);
+    }
+    assert_eq!(hops, MAX_ROUNDS as usize);
+}
+
+#[test]
+fn stop_holds_the_scope_until_a_person_acts_and_messages_keep_flowing() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let b = grant(state.path(), "p", "b", Class::Cloud);
+    let w = World2::new();
+    let held = || board_state_in(state.path(), "p", &session_alive);
+    assert!(held().available && !held().held && held().max_rounds == MAX_ROUNDS);
+    w.send(&a, &b, "while stopped");
+    set_hold(state.path(), "p", true);
+    assert!(held().held);
+    assert!(w.wakes(state.path()).is_empty(), "no wake while held");
+    assert_eq!(host_claim_in(state.path(), "p", "b", &session_alive), Err("held"), "no helper delivery either");
+    assert_eq!(w.send(&a, &b, "still delivered")["status"], "queued");
+    // Deliver is the user's own click: it works.
+    assert!(deliver_claim_in(state.path(), "p", "b", &session_alive).is_ok());
+    w.read_all(&b);
+    // Typing into a tab of the scope ends the Stop.
+    w.send(&a, &b, "after the read");
+    human_input(&a.pty);
+    assert!(!held().held);
+    assert_eq!(w.wakes(state.path()), vec!["b".to_string()]);
+    // A user post ends it too; Resume does.
+    set_hold(state.path(), "p", true);
+    user_post(&w, state.path(), Some("a"), "go on").unwrap();
+    assert!(!held().held);
+    set_hold(state.path(), "p", true);
+    set_hold(state.path(), "p", false);
+    assert!(!held().held);
+}
+
+#[test]
+fn the_board_state_reports_the_highest_live_depth() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let b = grant(state.path(), "p", "b", Class::Cloud);
+    let w = World2::new();
+    w.send(&a, &b, "1");
+    w.read_all(&b);
+    w.send(&b, &a, "2");
+    w.read_all(&a);
+    w.send(&a, &b, "3");
+    w.read_all(&b);
+    assert_eq!(board_state_in(state.path(), "p", &session_alive).round, 3);
+    revoke_tab(&b.pty);
+    assert_eq!(board_state_in(state.path(), "p", &session_alive).round, 2, "a closed tab's depth no longer counts");
+}
+
+#[test]
+fn host_events_do_not_crowd_out_mail_and_a_repeat_replaces_the_older() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let b = grant(state.path(), "p", "b", Class::Cloud);
+    let w = World2::new();
+    for i in 0..20 {
+        assert!(host_event(&w, state.path(), "b", json!({"event": "claim_conflict", "tab": format!("tab-{i}"), "paths": ["src"]})));
+    }
+    let events = || traffic_of(state.path(), "p", Some("b")).into_iter().filter(|m| m.kind == Kind::Host).collect::<Vec<_>>();
+    assert!(w.wakes(state.path()).is_empty(), "an event is born covered: marker only, no wake");
+    assert_eq!(events().len(), MAX_HOST_EVENTS, "a recipient keeps five");
+    assert_eq!(events()[0].event.as_ref().unwrap()["tab"], "tab-15", "the newest stand");
+    for i in 0..MAX_UNREAD_PER_TAB {
+        assert_eq!(w.send(&a, &b, &format!("m{i}"))["status"], "queued", "{i}: events left the 20 unread slots free");
+    }
+    assert_eq!(w.send(&a, &b, "21st")["category"], INBOX_FULL);
+    // The same kind about the same tab replaces the older.
+    assert!(host_event(&w, state.path(), "b", json!({"event": "claim_conflict", "tab": "tab-19", "paths": ["lib"]})));
+    let now = events();
+    assert_eq!(now.len(), MAX_HOST_EVENTS);
+    let about: Vec<_> = now.iter().filter(|m| m.event.as_ref().unwrap()["tab"] == "tab-19").collect();
+    assert_eq!(about.len(), 1);
+    assert_eq!(about[0].event.as_ref().unwrap()["paths"], json!(["lib"]));
+    assert!(!host_event(&w, state.path(), "ghost", json!({"event": "claim_conflict"})), "not a live tab");
+    // What the tab reads: structured fields, no prose, a handle for the tab.
+    let page = w.call(&b, TOOL_INBOX, json!({}));
+    let row = page["messages"].as_array().unwrap().iter().find(|m| m["from"]["kind"] == "host").unwrap();
+    assert_eq!(row["event"], "claim_conflict");
+    assert!(valid_handle(row["tab"].as_str().unwrap()), "{row}");
+    assert!(row.get("text").is_none());
+}
+
+#[test]
+fn a_host_event_leaves_the_hook_marker() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let _a = grant(state.path(), "p", "a", Class::Cloud);
+    let b = grant(state.path(), "p", "b", Class::Cloud);
+    let w = World2::new();
+    let marks = RefCell::new(Vec::<String>::new());
+    assert!(post_host_event(state.path(), "p", "b", json!({"event": "claim_conflict", "tab": "a"}), w.now, &session_alive, &|pty| marks.borrow_mut().push(pty.to_string())));
+    assert_eq!(*marks.borrow(), vec![b.pty.clone()]);
 }

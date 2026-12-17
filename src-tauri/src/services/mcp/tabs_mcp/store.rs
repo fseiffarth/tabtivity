@@ -15,7 +15,9 @@ use serde_json::Value;
 
 use super::identity::{Binding, Class, Sender};
 use super::persist::{self, Dest, Kind, Op, StoredMessage};
-use super::{INBOX_PAGE, MAX_PER_PROCESS, MAX_PER_SCOPE, MAX_UNREAD_PER_TAB, WAKES_PER_HOUR};
+use super::{
+    INBOX_PAGE, MAX_BOARD_POSTS, MAX_HOST_EVENTS, MAX_PER_PROCESS, MAX_PER_SCOPE, MAX_ROUNDS, MAX_UNREAD_PER_TAB, WAKES_PER_HOUR,
+};
 use crate::services::root_mcp_security::{admit_keyed, RollingWindows, HOUR};
 
 /// A moment on both clocks: the monotonic one for the budgets, the wall clock
@@ -45,11 +47,12 @@ pub(super) struct Member {
     pub(super) pty: String,
     /// The lane session's id (`Session::id`), checked live for listing.
     pub(super) session: String,
-    /// The tab is in a turn an idle wake started: it read its inbox while a
-    /// wake's notice was out for it, and the user has not typed into it since
-    /// ([`human_input`]). What it sends then never wakes the recipient, so two
-    /// opted-in tabs cannot keep waking each other.
-    pub(super) woken_turn: bool,
+    /// How many hops of an agent-to-agent chain this tab is in: after each
+    /// read the highest `depth + 1` of the `tab` messages returned, 0 once the
+    /// user's own message was. A wake is claimed only for a message whose
+    /// depth is under [`MAX_ROUNDS`], so a chain the user started runs a
+    /// bounded number of hops.
+    pub(super) depth: u8,
 }
 
 pub(super) struct Message {
@@ -72,8 +75,6 @@ pub(super) struct Message {
     /// was loaded from the file at a start): no later wake is claimed for it
     /// ([`wake_claims_in`]).
     pub(super) woken: bool,
-    /// Sent during the sender's wake-started turn: it never wakes anyone.
-    pub(super) from_woken_turn: bool,
 }
 
 impl Message {
@@ -144,7 +145,6 @@ impl Message {
             depth: s.depth,
             read_by: s.read_by,
             woken: true,
-            from_woken_turn: false,
         })
     }
 }
@@ -152,10 +152,12 @@ impl Message {
 /// A notice queued for a tab and not yet answered by an inbox read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Pending {
-    /// The idle wake queued it: the turn it starts is a woken turn.
+    /// The idle wake queued it.
     Wake,
-    /// The user's Deliver click queued it: a turn the user started.
+    /// The user's Deliver click, or a user's post, queued it.
     Deliver,
+    /// The host queued it for a helper and its parent ([`host_claim_in`]).
+    Host,
 }
 
 #[derive(Default)]
@@ -167,6 +169,8 @@ pub(super) struct World {
     /// them all. Cleared when the tab next reads its inbox, when it is
     /// respawned, and when its scope is purged.
     pub(super) pending: HashMap<String, Pending>,
+    /// The scopes the user stopped (`set_hold`): no automatic turn is claimed.
+    pub(super) held: HashSet<(PathBuf, String)>,
     /// The scopes (state dir, scope) whose file was read into `messages`.
     loaded: HashSet<(PathBuf, String)>,
 }
@@ -231,7 +235,7 @@ pub(super) fn enrol_with(binding: Binding, pty: &str, session: &str, mark: &dyn 
     w.pending.remove(&seat_key(&binding.seat.state, &binding.seat.scope, &binding.seat.id));
     let loaded = ensure_loaded(&mut w, &binding.seat.state, &binding.seat.scope, now_ms).is_ok();
     let unread = loaded && w.messages.iter().any(|m| m.unread_for(&binding) && !m.expired(now_ms));
-    w.members.push(Member { binding, pty: pty.to_string(), session: session.to_string(), woken_turn: false });
+    w.members.push(Member { binding, pty: pty.to_string(), session: session.to_string(), depth: 0 });
     drop(w);
     if unread { mark(pty); }
     changed();
@@ -370,9 +374,15 @@ pub fn traffic_in(state: &Path, scope: &str, tab: Option<&str>) -> Result<Vec<Me
     let mut w = world().lock_ok();
     ensure_loaded(&mut w, state, scope, now.ms).map_err(|()| "unavailable")?;
     let expired = prune_at(&mut w, now.ms);
+    let tab_class = tab.and_then(|t| w.members.iter()
+        .find(|m| m.binding.seat.state == state && m.binding.seat.scope == scope && m.binding.seat.id == t)
+        .map(|m| m.binding.class.clone()));
     let views = w.messages.iter()
         .filter(|m| m.in_scope(state, scope))
-        .filter(|m| tab.is_none_or(|t| matches!(&m.to, Dest::Tab(to) if to == t) || m.sender_tab() == Some(t)))
+        .filter(|m| tab.is_none_or(|t| match &m.to {
+            Dest::Tab(to) => to == t || m.sender_tab() == Some(t),
+            Dest::Board => m.sender_tab() == Some(t) || tab_class.as_ref() == Some(&m.class),
+        }))
         .map(Message::view)
         .collect();
     drop(w);
@@ -390,13 +400,15 @@ fn wake_budgets() -> &'static Mutex<RollingWindows> {
 /// notice queued for it would wait for a tab that may never return. A tab is
 /// claimed when no notice is already out for it, it has an unread message it
 /// can read (its class) that no earlier wake or inbox read covered and that
-/// was not sent from a woken turn, and its [`WAKES_PER_HOUR`] budget admits
-/// one. Its unread messages are then covered and a notice is out for it until
+/// was a direct message of a tab under [`MAX_ROUNDS`] hops, and its
+/// [`WAKES_PER_HOUR`] budget admits one. Nothing is claimed while the scope is
+/// held (Stop). Its unread messages are then covered and a notice is out for it until
 /// it reads its inbox. The saved tab ids claimed, each at most once. The
 /// caller has checked the project's opt-in; what it queues is the notice.
 pub fn wake_claims_in(state: &Path, scope: &str, now: Now, alive: &dyn Fn(&str) -> bool) -> Vec<String> {
     let mut w = world().lock_ok();
     if ensure_loaded(&mut w, state, scope, now.ms).is_err() { return Vec::new(); }
+    if w.held.contains(&(state.to_path_buf(), scope.to_string())) { return Vec::new(); }
     prune_at(&mut w, now.ms);
     let live: Vec<Binding> = w.members.iter()
         .filter(|m| m.binding.seat.state == state && m.binding.seat.scope == scope && alive(&m.session))
@@ -406,7 +418,10 @@ pub fn wake_claims_in(state: &Path, scope: &str, now: Now, alive: &dyn Fn(&str) 
     for tab in live {
         let key = seat_key(state, scope, &tab.seat.id);
         if w.pending.contains_key(&key) { continue; }
-        let wakes = |m: &Message| m.unread_for(&tab) && !m.woken && !m.from_woken_turn;
+        // Only a tab's direct message under the round bound can start a turn.
+        let wakes = |m: &Message| {
+            m.unread_for(&tab) && !m.woken && m.kind == Kind::Tab && matches!(m.to, Dest::Tab(_)) && m.depth < MAX_ROUNDS
+        };
         if !w.messages.iter().any(wakes) { continue; }
         if !admit_keyed(&mut wake_budgets().lock_ok(), &key, WAKES_PER_HOUR, HOUR, now.at) { continue; }
         for m in w.messages.iter_mut().filter(|m| m.unread_for(&tab)) { m.woken = true; }
@@ -429,17 +444,45 @@ pub fn deliver_claim_in(state: &Path, scope: &str, tab: &str, alive: &dyn Fn(&st
         .map(|m| m.binding.clone())
     else { return Err("not_found") };
     if !w.messages.iter().any(|m| m.unread_for(&binding)) { return Err("nothing_unread"); }
-    // Asked for by the user: whatever the tab sends next may wake again.
-    if let Some(member) = w.members.iter_mut().find(|m| m.binding.same_seat(&binding)) { member.woken_turn = false; }
+    // Asked for by the user: their chain starts over for this tab.
+    if let Some(member) = w.members.iter_mut().find(|m| m.binding.same_seat(&binding)) { member.depth = 0; }
     w.pending.insert(seat_key(state, scope, tab), Pending::Deliver);
     Ok(())
 }
 
+/// A notice for a helper's message to its parent or the reverse (plan step 7):
+/// like [`deliver_claim_in`], left out by the host with the project's wake off
+/// too, but **no person asked for it**: the tab's depth is kept, so a parent
+/// and its helper cannot run each other forever, and a Stop holds it.
+pub fn host_claim_in(state: &Path, scope: &str, tab: &str, alive: &dyn Fn(&str) -> bool) -> Result<(), &'static str> {
+    let mut w = world().lock_ok();
+    ensure_loaded(&mut w, state, scope, crate::clock::now_ms()).map_err(|()| "unavailable")?;
+    if w.held.contains(&(state.to_path_buf(), scope.to_string())) { return Err("held"); }
+    let Some(binding) = w.members.iter()
+        .find(|m| m.binding.seat.state == state && m.binding.seat.scope == scope && m.binding.seat.id == tab && alive(&m.session))
+        .map(|m| m.binding.clone())
+    else { return Err("not_found") };
+    if !w.messages.iter().any(|m| m.unread_for(&binding)) { return Err("nothing_unread"); }
+    // The same depth rule as the wake: a chain of host deliveries is bounded too.
+    if !w.messages.iter().any(|m| m.unread_for(&binding) && m.kind == Kind::Tab && m.depth < MAX_ROUNDS) { return Err("rounds"); }
+    w.pending.insert(seat_key(state, scope, tab), Pending::Host);
+    Ok(())
+}
+
 /// The user typed into PTY `pty` (the window's `noteInputFrom`, desktop or
-/// phone): a turn the user started, so its tab's woken turn is over.
+/// phone): a person started the turn, so the tab's rounds start over and a
+/// Stop on its scope ends.
 pub fn human_input(pty: &str) {
     let mut w = world().lock_ok();
-    for member in w.members.iter_mut().filter(|m| m.pty == pty) { member.woken_turn = false; }
+    let mut scopes: Vec<(PathBuf, String)> = Vec::new();
+    for member in w.members.iter_mut().filter(|m| m.pty == pty) {
+        member.depth = 0;
+        scopes.push((member.binding.seat.state.clone(), member.binding.seat.scope.clone()));
+    }
+    let mut resumed = false;
+    for key in &scopes { resumed |= w.held.remove(key); }
+    drop(w);
+    if resumed { changed(); }
 }
 
 // ── What the tools do ───────────────────────────────────────────────────────
@@ -453,48 +496,102 @@ pub(super) enum Refusal {
     InboxFull(&'static str),
 }
 
-/// The id of the oldest read direct message `select` picks, other than those
-/// already chosen.
-fn oldest_read(messages: &[Message], select: &dyn Fn(&Message) -> bool, chosen: &[String]) -> Option<String> {
-    messages.iter().find(|m| m.is_read() && select(m) && !chosen.contains(&m.id)).map(|m| m.id.clone())
+/// Where a tab's message goes.
+pub(super) enum Target<'a> {
+    /// One sibling of the sender.
+    Tab(&'a Binding),
+    /// The project's board, for every member of the sender's class.
+    Board,
 }
 
-/// Leave `to` (a sibling of `me`) a plain-text message: the caps are checked,
-/// then the file patched, then memory changed. The new message's id.
-pub(super) fn post_tab_message(me: &Binding, to: &Binding, text: String, reply_to: Option<String>, now: Now) -> Result<String, Refusal> {
+impl World {
+    /// Whether everyone `m` is for has read it: a direct message's recipient,
+    /// every live member a board post reaches (none left counts as read).
+    fn fully_read(&self, m: &Message) -> bool {
+        match &m.to {
+            Dest::Tab(_) => m.is_read(),
+            Dest::Board => self.members.iter()
+                .filter(|member| m.readable_by(&member.binding))
+                .all(|member| m.read_by_tab(&member.binding.seat.id)),
+        }
+    }
+
+    /// The id of the oldest fully read message `select` picks, other than
+    /// those already `chosen`: what makes room first.
+    fn oldest_read(&self, select: &dyn Fn(&Message) -> bool, chosen: &[String]) -> Option<String> {
+        self.messages.iter().find(|m| select(m) && !chosen.contains(&m.id) && self.fully_read(m)).map(|m| m.id.clone())
+    }
+
+    /// Unread direct mail of `tab` (host events have a cap of their own).
+    fn unread_mail(&self, state: &Path, scope: &str, class: &Class, tab: &str) -> usize {
+        self.messages.iter()
+            .filter(|m| m.in_scope(state, scope) && m.class == *class && m.kind != Kind::Host)
+            .filter(|m| matches!(&m.to, Dest::Tab(to) if to == tab) && !m.read_by_tab(tab))
+            .count()
+    }
+}
+
+/// What a post needs besides where it goes.
+struct Draft {
+    kind: Kind,
+    from: Option<Sender>,
+    class: Class,
+    to: Dest,
+    text: String,
+    reply_to: Option<String>,
+    event: Option<Value>,
+    depth: u8,
+}
+
+/// Store a new message in `state`'s `scope`: the caps are checked (read
+/// messages make room first, a board past its own cap drops its oldest post),
+/// then the file is patched, then memory changes. The new message's id.
+/// A board post, a host event and a user's message never claim a wake: they
+/// are born covered, and leave the hook marker or a notice out instead.
+fn commit(w: &mut World, state: &Path, scope: &str, draft: Draft, now: Now) -> Result<String, Refusal> {
     let Some(id) = super::identity::new_message_id() else { return Err(Refusal::Unavailable) };
-    let (state, scope) = (&me.seat.state, &me.seat.scope);
-    let mut w = world().lock_ok();
-    ensure_loaded(&mut w, state, scope, now.ms).map_err(|()| Refusal::Unavailable)?;
-    prune_at(&mut w, now.ms);
-    let from_woken_turn = w.members.iter().any(|m| m.binding.same_seat(me) && m.woken_turn);
-    let unread = w.messages.iter().filter(|m| m.unread_for(to)).count();
-    if unread >= MAX_UNREAD_PER_TAB {
-        return Err(Refusal::InboxFull("That tab has 20 unread messages. Wait until it has read them."));
+    ensure_loaded(w, state, scope, now.ms).map_err(|()| Refusal::Unavailable)?;
+    prune_at(w, now.ms);
+    let in_scope = |m: &Message| m.in_scope(state, scope);
+    let mut evict: Vec<String> = Vec::new();
+    match &draft.to {
+        Dest::Tab(tab) if draft.kind != Kind::Host => {
+            if w.unread_mail(state, scope, &draft.class, tab) >= MAX_UNREAD_PER_TAB {
+                return Err(Refusal::InboxFull("That tab has 20 unread messages. Wait until it has read them."));
+            }
+        }
+        Dest::Tab(_) => {}
+        Dest::Board => {
+            let board = |m: &Message| in_scope(m) && m.class == draft.class && matches!(m.to, Dest::Board);
+            if w.messages.iter().filter(|m| board(m)).count() >= MAX_BOARD_POSTS {
+                let victim = w.oldest_read(&board, &evict).or_else(|| w.messages.iter().find(|m| board(m)).map(|m| m.id.clone()));
+                evict.extend(victim);
+            }
+        }
     }
     // The scope's and the process's caps: the oldest read messages make room;
     // a store full of unread ones refuses.
-    let mut evict: Vec<String> = Vec::new();
-    let in_scope = |m: &Message| m.in_scope(state, scope);
-    if w.messages.iter().filter(|m| in_scope(m)).count() >= MAX_PER_SCOPE {
-        let Some(victim) = oldest_read(&w.messages, &in_scope, &evict) else {
+    if w.messages.iter().filter(|m| in_scope(m) && !evict.contains(&m.id)).count() >= MAX_PER_SCOPE {
+        let Some(victim) = w.oldest_read(&in_scope, &evict) else {
             return Err(Refusal::InboxFull("This project holds too many unread messages. Wait until they are read."));
         };
         evict.push(victim);
     }
     let mut elsewhere: Option<(PathBuf, String, String)> = None;
     if w.messages.len() - evict.len() >= MAX_PER_PROCESS {
-        let Some(victim) = oldest_read(&w.messages, &|_| true, &evict) else {
+        let Some(victim) = w.oldest_read(&|_| true, &evict) else {
             return Err(Refusal::InboxFull("Too many unread messages are waiting. Wait until they are read."));
         };
         if let Some(m) = w.messages.iter().find(|m| m.id == victim) {
             if in_scope(m) { evict.push(victim); } else { elsewhere = Some((m.state.clone(), m.scope.clone(), victim)); }
         }
     }
+    // Only a tab's direct message can start a turn by the wake.
+    let woken = draft.kind != Kind::Tab || matches!(draft.to, Dest::Board);
     let message = Message {
-        state: state.clone(), scope: scope.clone(), id: id.clone(), kind: Kind::Tab, from: Some(me.sender()), class: me.class.clone(),
-        to: Dest::Tab(to.seat.id.clone()), sent_ms: now.ms, reply_to, text, event: None, depth: 0, read_by: Vec::new(),
-        woken: false, from_woken_turn,
+        state: state.to_path_buf(), scope: scope.to_string(), id: id.clone(), kind: draft.kind, from: draft.from, class: draft.class,
+        to: draft.to, sent_ms: now.ms, reply_to: draft.reply_to, text: draft.text, event: draft.event, depth: draft.depth,
+        read_by: Vec::new(), woken,
     };
     persist::apply(state, scope, &[Op::Remove(evict.clone()), Op::Insert(Box::new(message.to_stored()))], now.ms)
         .map_err(|_| Refusal::Unavailable)?;
@@ -508,13 +605,114 @@ pub(super) fn post_tab_message(me: &Binding, to: &Binding, text: String, reply_t
     Ok(id)
 }
 
+/// A tab leaves a sibling (or the board) a plain-text message. `from.kind` is
+/// `tab` here and nowhere else: no argument of any tool reaches it.
+pub(super) fn post_tab_message(me: &Binding, target: Target, text: String, reply_to: Option<String>, now: Now) -> Result<String, Refusal> {
+    let mut w = world().lock_ok();
+    let depth = w.members.iter().find(|m| m.binding.same_seat(me)).map_or(0, |m| m.depth);
+    let to = match target {
+        Target::Tab(to) => Dest::Tab(to.seat.id.clone()),
+        Target::Board => Dest::Board,
+    };
+    let draft = Draft { kind: Kind::Tab, from: Some(me.sender()), class: me.class.clone(), to, text, reply_to, event: None, depth };
+    commit(&mut w, &me.seat.state, &me.seat.scope, draft, now)
+}
+
+/// An event the app recorded for saved tab `tab` of `scope` (`kind` host): the
+/// event's `event` name and its `tab` field (a saved tab id) name what it is
+/// about, and a newer one of the same kind about the same tab replaces the
+/// older. At most [`MAX_HOST_EVENTS`] stand per recipient, kept apart from the
+/// 20 unread messages, so a sibling cannot fill an inbox with them. It leaves
+/// the hook marker (`mark`, by PTY id) and never claims a wake. `false` when
+/// the tab is not a live member or the scope's file refuses.
+pub fn post_host_event(
+    state: &Path, scope: &str, tab: &str, event: Value, now: Now, alive: &dyn Fn(&str) -> bool, mark: &dyn Fn(&str),
+) -> bool {
+    let mut w = world().lock_ok();
+    let Some((class, pty)) = w.members.iter()
+        .find(|m| m.binding.seat.state == state && m.binding.seat.scope == scope && m.binding.seat.id == tab && alive(&m.session))
+        .map(|m| (m.binding.class.clone(), m.pty.clone()))
+    else { return false };
+    if ensure_loaded(&mut w, state, scope, now.ms).is_err() { return false; }
+    let same = |m: &Message| m.kind == Kind::Host && m.in_scope(state, scope) && matches!(&m.to, Dest::Tab(to) if to == tab) && m.class == class;
+    let about = |m: &Message| m.event.as_ref().map(|e| (e.get("event"), e.get("tab"))) == Some((event.get("event"), event.get("tab")));
+    let mut replaced: Vec<String> = w.messages.iter().filter(|m| same(m) && about(m)).map(|m| m.id.clone()).collect();
+    let mut standing: Vec<&Message> = w.messages.iter().filter(|m| same(m) && !replaced.contains(&m.id)).collect();
+    while standing.len() + 1 > MAX_HOST_EVENTS {
+        replaced.push(standing.remove(0).id.clone());
+    }
+    let draft = Draft { kind: Kind::Host, from: None, class, to: Dest::Tab(tab.to_string()), text: String::new(), reply_to: None, event: Some(event), depth: 0 };
+    // The replaced events go first, so the new one never meets a full store
+    // with them still counted.
+    if !replaced.is_empty() {
+        if persist::apply(state, scope, &[Op::Remove(replaced.clone())], now.ms).is_err() { return false; }
+        w.messages.retain(|m| !replaced.contains(&m.id));
+    }
+    let posted = commit(&mut w, state, scope, draft, now).is_ok();
+    drop(w);
+    if posted { mark(&pty); changed(); }
+    posted
+}
+
+/// What the user's post reached.
+#[derive(Debug, PartialEq, Eq)]
+pub struct UserPost {
+    /// The saved tabs a notice is now out for (the window queues the fixed
+    /// notice through each one's idle gate).
+    pub tabs: Vec<String>,
+}
+
+/// The user posts from the window (`kind` user): to one live tab, or to the
+/// board, once per class that has live members (the user has none of their
+/// own). Every live recipient gets a notice left out exactly as a Deliver
+/// does, and a person's post resets their rounds and ends a Stop. The text is
+/// never typed into a prompt by this path. `not_found` when no live tab fits.
+pub fn post_user(
+    state: &Path, scope: &str, to: Option<&str>, text: &str, now: Now, alive: &dyn Fn(&str) -> bool,
+) -> Result<UserPost, &'static str> {
+    let mut w = world().lock_ok();
+    ensure_loaded(&mut w, state, scope, now.ms).map_err(|()| "unavailable")?;
+    let live: Vec<(Binding, String)> = w.members.iter()
+        .filter(|m| m.binding.seat.state == state && m.binding.seat.scope == scope && alive(&m.session))
+        .filter(|m| to.is_none_or(|tab| m.binding.seat.id == tab))
+        .map(|m| (m.binding.clone(), m.pty.clone()))
+        .collect();
+    if live.is_empty() { return Err("not_found"); }
+    let refuse = |r: Refusal| match r { Refusal::Unavailable => "unavailable", Refusal::InboxFull(_) => "inbox_full" };
+    let mut classes: Vec<Class> = Vec::new();
+    for (binding, _) in &live {
+        if !classes.contains(&binding.class) { classes.push(binding.class.clone()); }
+    }
+    let dest = match to {
+        Some(tab) => Dest::Tab(tab.to_string()),
+        None => Dest::Board,
+    };
+    for class in &classes {
+        let draft = Draft { kind: Kind::User, from: None, class: class.clone(), to: dest.clone(), text: text.to_string(), reply_to: None, event: None, depth: 0 };
+        commit(&mut w, state, scope, draft, now).map_err(refuse)?;
+    }
+    let mut tabs = Vec::new();
+    for (binding, _) in &live {
+        if let Some(member) = w.members.iter_mut().find(|m| m.binding.same_seat(binding)) { member.depth = 0; }
+        w.pending.insert(seat_key(state, scope, &binding.seat.id), Pending::Deliver);
+        tabs.push(binding.seat.id.clone());
+    }
+    w.held.remove(&(state.to_path_buf(), scope.to_string()));
+    drop(w);
+    changed();
+    Ok(UserPost { tabs })
+}
+
 /// One message as `tabs_inbox` returns it.
 pub(super) struct InboxRow {
     pub(super) id: String,
-    pub(super) from: Sender,
+    pub(super) kind: Kind,
+    pub(super) from: Option<Sender>,
     pub(super) sent_ms: u64,
     pub(super) reply_to: Option<String>,
     pub(super) text: String,
+    pub(super) event: Option<Value>,
+    pub(super) board: bool,
 }
 
 pub(super) struct Inbox {
@@ -528,7 +726,11 @@ pub(super) struct Inbox {
 
 /// The inbox of `me`: the ids in `ack` that are `me`'s are acked first (the
 /// file patched before memory), then what is unread is returned, oldest first,
-/// one page, with the total.
+/// one page, with the total. **Depth travels with reading**, whatever the path
+/// (wake, hint, a plain read): afterwards the tab's depth is the highest of
+/// `depth + 1` over the `tab` messages returned, or 0 when a `user` message
+/// to it was returned; host events and the user's board posts change nothing,
+/// and a read with no such message leaves it as it was.
 pub(super) fn read_inbox(me: &Binding, ack: &[String], now: Now) -> Result<Inbox, Refusal> {
     let (state, scope) = (&me.seat.state, &me.seat.scope);
     let mut w = world().lock_ok();
@@ -541,21 +743,65 @@ pub(super) fn read_inbox(me: &Binding, ack: &[String], now: Now) -> Result<Inbox
         for m in w.messages.iter_mut().filter(|m| acked.contains(&m.id)) { m.read_by.push(me.seat.id.clone()); }
         changed = true;
     }
-    // The notice out for this tab is answered. A wake's starts a woken turn.
-    let answered = w.pending.remove(&seat_key(state, scope, &me.seat.id));
-    let mut pty = None;
-    if let Some(member) = w.members.iter_mut().find(|m| m.binding.same_seat(me)) {
-        if answered == Some(Pending::Wake) { member.woken_turn = true; }
-        pty = Some(member.pty.clone());
-    }
+    // The notice out for this tab is answered.
+    w.pending.remove(&seat_key(state, scope, &me.seat.id));
     // What the inbox returns has been seen: no later wake is claimed for it.
     for m in w.messages.iter_mut().filter(|m| m.unread_for(me)) { m.woken = true; }
     let unread: Vec<&Message> = w.messages.iter().filter(|m| m.unread_for(me)).collect();
     let total = unread.len();
-    let rows = unread.into_iter().take(INBOX_PAGE).filter_map(|m| {
-        Some(InboxRow { id: m.id.clone(), from: m.from.clone()?, sent_ms: m.sent_ms, reply_to: m.reply_to.clone(), text: m.text.clone() })
+    let page: Vec<&Message> = unread.into_iter().take(INBOX_PAGE).collect();
+    let reached = if page.iter().any(|m| m.kind == Kind::User && matches!(m.to, Dest::Tab(_))) {
+        Some(0)
+    } else {
+        page.iter().filter(|m| m.kind == Kind::Tab).map(|m| m.depth.saturating_add(1)).max()
+    };
+    let rows = page.into_iter().map(|m| InboxRow {
+        id: m.id.clone(), kind: m.kind, from: m.from.clone(), sent_ms: m.sent_ms, reply_to: m.reply_to.clone(),
+        text: m.text.clone(), event: m.event.clone(), board: matches!(m.to, Dest::Board),
     }).collect();
+    let mut pty = None;
+    if let Some(member) = w.members.iter_mut().find(|m| m.binding.same_seat(me)) {
+        if let Some(depth) = reached { member.depth = depth; }
+        pty = Some(member.pty.clone());
+    }
     Ok(Inbox { rows, total, pty, changed })
+}
+
+/// How many hops `me`'s conversation has run (its depth).
+pub(super) fn depth_of(me: &Binding) -> u8 {
+    world().lock_ok().members.iter().find(|m| m.binding.same_seat(me)).map_or(0, |m| m.depth)
+}
+
+/// The board's round counter and Stop for the window.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardState {
+    /// The scope's mailbox file can be read; `false` means Clear is offered.
+    pub available: bool,
+    /// Stop is on: no wake and no helper delivery is claimed for the scope.
+    pub held: bool,
+    /// The highest depth among the scope's live tabs.
+    pub round: u8,
+    pub max_rounds: u8,
+}
+
+pub fn board_state_in(state: &Path, scope: &str, alive: &dyn Fn(&str) -> bool) -> BoardState {
+    let mut w = world().lock_ok();
+    let available = ensure_loaded(&mut w, state, scope, crate::clock::now_ms()).is_ok();
+    let round = w.members.iter()
+        .filter(|m| m.binding.seat.state == state && m.binding.seat.scope == scope && alive(&m.session))
+        .map(|m| m.depth).max().unwrap_or(0);
+    BoardState { available, held: w.held.contains(&(state.to_path_buf(), scope.to_string())), round, max_rounds: MAX_ROUNDS }
+}
+
+/// Stop (`true`) or Resume (`false`) the automatic turns of `scope`: while
+/// held, no wake and no helper delivery is claimed. Messages keep flowing.
+pub fn set_hold(state: &Path, scope: &str, hold: bool) {
+    let mut w = world().lock_ok();
+    let key = (state.to_path_buf(), scope.to_string());
+    let moved = if hold { w.held.insert(key) } else { w.held.remove(&key) };
+    drop(w);
+    if moved { changed(); }
 }
 
 /// A restart of the process, for a test: everything held in memory for
@@ -568,4 +814,5 @@ pub(super) fn forget_state(state: &Path) {
     w.loaded.retain(|(s, _)| s != state);
     let prefix = format!("{}\0", state.display());
     w.pending.retain(|key, _| !key.starts_with(&prefix));
+    w.held.retain(|(s, _)| s != state);
 }

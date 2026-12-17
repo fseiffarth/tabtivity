@@ -12,8 +12,14 @@ import { invoke } from "@tauri-apps/api/core";
 /** `services::tabs_mcp::CHANGED_EVENT`. */
 export const TABS_MCP_CHANGED = "tabs-mcp-changed";
 
+/** Who wrote a message, decided by the app from the way it came in. */
+export type TabMessageKind = "tab" | "user" | "host";
+
 /** One message (`services::tabs_mcp::MessageView`). Tab ids are saved
- *  workspace tab ids (`TabEntry.id`), never handles. */
+ *  workspace tab ids (`TabEntry.id`), never handles. An empty `fromTab` is a
+ *  `user` or `host` message, an empty `toTab` a post on the board. The fields
+ *  after `read` are always sent by this backend; they are optional here so
+ *  older fixtures and consumers of the tab-to-tab fold keep compiling. */
 export interface TabMessage {
   id: string;
   fromTab: string;
@@ -21,10 +27,40 @@ export interface TabMessage {
   /** RFC 3339, UTC. */
   sentAt: string;
   replyTo?: string;
-  /** Written by the sending agent: shown as plain text only. */
+  /** Written by the sending agent (`kind` tab): shown as plain text only.
+   *  Empty for a host event. */
   text: string;
-  /** The recipient acked it. */
+  /** The recipient acked it (a board post: somebody did). */
   read: boolean;
+  kind?: TabMessageKind;
+  /** A post to every tab of the class. */
+  board?: boolean;
+  /** `cloud`, `local` or `locked:<project>`. */
+  class?: string;
+  sentAtMs?: number;
+  /** A host event's structured fields (saved tab ids, not handles). */
+  event?: Record<string, unknown>;
+  /** The sender's hops when it wrote it. */
+  depth?: number;
+  /** Saved tab ids that read it. */
+  readBy?: string[];
+}
+
+/** The board's round counter and Stop (`tabs_mcp_board`). */
+export interface TabMessagesBoard {
+  /** False when the mailbox file cannot be read: offer Clear. */
+  available: boolean;
+  /** Stop is on: no automatic turn is claimed for the scope. */
+  held: boolean;
+  /** The highest hop count among the scope's live tabs. */
+  round: number;
+  maxRounds: number;
+}
+
+/** What the window queues after the user's post. */
+export interface TabMessagesPost {
+  notice: string;
+  scheduleTargetIds: string[];
 }
 
 /** What Deliver queues: the host's fixed notice for one schedule target. */
@@ -47,6 +83,28 @@ export async function tabMessages(scope: string, tabId?: string): Promise<TabMes
   } catch {
     return [];
   }
+}
+
+/** The user posts into the lane (`kind` user): to one tab (`toTabId`, a saved
+ *  tab id) or to the board. Rejects with `off`, `invalid`, `too_large`,
+ *  `not_found`, `inbox_full` or `unavailable`. Queue `notice` through each
+ *  returned schedule target's idle gate; the text itself is never typed. */
+export function postTabMessage(scope: string, text: string, toTabId?: string): Promise<TabMessagesPost> {
+  return invoke<TabMessagesPost>("tabs_mcp_post", { scope, toTabId: toTabId ?? null, text });
+}
+
+/** The board's round counter and Stop for `scope` (null on an older backend). */
+export async function tabMessagesBoard(scope: string): Promise<TabMessagesBoard | null> {
+  try {
+    return await invoke<TabMessagesBoard>("tabs_mcp_board", { scope });
+  } catch {
+    return null;
+  }
+}
+
+/** Stop (`true`) or Resume (`false`) the automatic turns of `scope`. */
+export function holdTabMessages(scope: string, hold: boolean): Promise<void> {
+  return invoke<void>("tabs_mcp_hold", { scope, hold });
 }
 
 /** The notice and the tab's schedule target for the user's Deliver click.
