@@ -3074,6 +3074,43 @@ kept across `/clear`, `/new`, `/resume`; sandbox `GH_CONFIG_DIR` always isolated
 Backspace after a pasted path. Real sign-in, model pickers and a model's own
 output were not exercised.
 
+Re-checked **1.0.128** (2026-12-17, `npm pack @github/copilot-linux-x64`, beside
+1.0.127, offline against the stub, `round.sh` plus `stop.py`, `pathaccess.sh`,
+`ask.sh`, `scroll.sh` (default, `VERIFY_TOOL=bash`, `VERIFY_ROWS=9`) and the new
+`assisted.sh` and `help_topics.py`): all six probes exit 0, all 12 events/turn
+checks and `chat_send.py` pass (`hooks.py turn` samples `working` in a different
+step than yesterday's run, as before); `--help` differs in the version and the
+`--attachment` wording (audio now allowed, non-interactive only), `login --help`
+not at all; `help config`/`environment` differ by one model name and the plugin
+variables; `stop.py`, `pathaccess.sh`, `scroll*.sh` print the same, `ask.sh`
+only in the branch marker; `remote_store.py` the same (lock text is the pid).
+The unpacked runtime names `authTokens` (2), `storeTokenPlaintext` (3),
+`lastLoggedInUser` (1), `copilotTokens` (1), `COPILOT_GITHUB_TOKEN` (3) and
+`COPILOT_AGENT_SESSION_ID` (2) as often as 1.0.127. Frame replay: 74 the same;
+the rest differ only by the scratch folder's name, the trust row's place, or the
+moment a capture was taken (`chat_send` after Enter caught the finished turn).
+`COPILOT_CLIPPED_APPROVAL` still holds on the 110x14 `scroll`/`scroll-bash`
+frames (lamp on, `Copilot127Contract.test.ts`); the 110x9 case is dark on both
+versions, as noted for 1.0.127. **`assisted.sh`** (new): under BYOK `/model` opens
+the settings pane, not a picker; `/permissions` option 2 enables Assisted
+Permissions, and a compound shell call reading outside the folder draws the
+`Approval check` row and the `Allow path access` box with `No (Esc)` and
+`ctrl+e explain`, identically on 1.0.127; the app reads it as a three-answer
+question with the lamp on (`Copilot128Contract.test.ts`). Not covered: the judge
+never answered (the stub is no judge: "Automatic review failed; no verdict
+received"), so 1.0.128's summary of a long or compound command in that prompt
+and "no second prompt after approving a shell command outside the workspace"
+were not drawn. Changelog items near what Tabtivity reads, not exercised:
+Agent Plugins 1.1 (portable hooks and skills; the app's own turn/session hooks
+fired as before); the `/model` picker's loading and retry state (needs a
+signed-in account); `!` shell commands waiting before a background completion
+(the footer's `Waiting for background shells`, `stop.py shells`, is unchanged
+for model-started shells); non-PNG clipboard images; audio attachments; org
+setting for the saved model; model-retired fallback; `copilot` entering the
+alternate screen under device policy; remote sessions following the host's
+policies. Real sign-in, model pickers and a model's own output were not
+exercised.
+
 **`/model` picker** (2026-12-15, 1.0.125 signed in, isolated `COPILOT_HOME`
 holding a copy of a tab's `config.json`, captured through a ConPTY driver
 since this host has no tmux; nothing was picked but one session-only Copilot

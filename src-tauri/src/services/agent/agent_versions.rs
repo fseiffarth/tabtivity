@@ -156,7 +156,7 @@ const VERIFIED: &[Verified] = &[
     },
     Verified {
         agent: "copilot",
-        version: "1.0.127",
+        version: "1.0.128",
         surface: "§1.5 — -p/--session-id/--continue, session-state store, authTokens login layout",
     },
     Verified {

@@ -74,7 +74,7 @@ const FRONTEND_VERIFIED: Readonly<Record<string, string>> = {
   codex: "0.178.0",
   opencode: "2.5.1",
   antigravity: "1.5.32",
-  copilot: "1.0.127",
+  copilot: "1.0.128",
   muse: "1.5.0",
   "cursor-agent": "2026.12.15-99da7c2",
   vibe: "3.2.4",

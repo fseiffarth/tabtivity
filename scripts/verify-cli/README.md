@@ -377,6 +377,15 @@ gives its usage.
 
 - **Vibe** (`vibe/`): `turn_hooks.py <label> <bin> <port> [apierr]` gives
   a scratch `VIBE_HOME` a provider at `stub_openai.py` and a dumping hook of
+  `assisted.sh <label> <bin> [port]` types `/model` (under BYOK it opens the settings
+  pane, not the picker, which needs a signed-in account), switches the session to
+  Assisted Permissions through `/permissions` and forces a compound shell call
+  reading outside the folder: the `Allow path access` approval with its `Approval
+  check` row and `No (Esc)`; the stub gives no judge verdict, so a judge's summary
+  is not drawn. `help_topics.py <label> <bin> [topic…]` saves `help config`,
+  `environment`, `permissions`, `providers`, `logging`, `monitoring`, `hooks` (no
+  model) for `diff -ru` between two labels: the settings and variables the app
+  leans on are documented only there, not in `--help`.
   each of Vibe's hook types (seven; 3.1.3 adds `pre_llm` and `post_llm`, registered
   only for a binary that names 3.1.3 or later), with the hook's `VIBE*` environment, then
   plays a prompt, an approval accepted and one declined, `/clear`, a `vibe -p`
