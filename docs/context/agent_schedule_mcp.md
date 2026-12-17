@@ -31,7 +31,12 @@ The three tools are `schedule_prompt`, `list_my_schedules`, `cancel_schedule`.
 Arguments are strict, every schema field carries a description, and they contain
 no scope selectors. Weekdays are numbered 1 = Monday … 7 = Sunday, the numbering
 `ScheduledAgentPrompt` persists and the schedule dialog uses — deliberately not
-the calendar tools' 0 = Sunday, and the schema and `CONTRACT` say so. Agent messages have invisible
+the calendar tools' 0 = Sunday, and the schema and `CONTRACT` say so. `when` is one
+flat object whose `type` names the fields it uses, never a `oneOf`: Codex and
+Gemini silently drop a tool whose schema they cannot convert, which once left
+agents with list and cancel but no `schedule_prompt`. Every schema node carries a
+`type` (`tool_schemas_are_portable_to_every_cli`); unused fields sent as `null` are
+dropped before the strict parse. Agent messages have invisible
 controls removed and whitespace collapsed; leading `/`, `!`, `#`, `$` and `@`
 are refused. Agent rows cannot carry a preface. Cancellation cannot touch a user
 row or an outstanding delivery claim. User-authored messages are listed only as
