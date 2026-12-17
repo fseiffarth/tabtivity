@@ -151,8 +151,9 @@ What travels is an allowlist, `services::agent_history::ROOTS`: per CLI, the
 folders and files that hold conversations — Claude's `projects/` (transcripts
 and the per-folder `memory/`), Codex's rollouts, `session_index.jsonl` and
 thread store (`state_<n>.sqlite`), Copilot's `session-state/`,
-`session-store.db` and prompt history, OpenCode's `opencode.db`, old JSON
-`storage/` and prompt history, Gemini's and Qwen's `tmp/<project>/chats` and
+`session-store.db` and prompt history, OpenCode's `opencode.db`, the
+`blobs/` folder its media rows name (one file per sha256), old JSON `storage/`
+and prompt history, Gemini's and Qwen's `tmp/<project>/chats` and
 logs (never `tmp/bin`, which holds a downloaded ripgrep), Antigravity's
 conversations, Cursor's `chats/`, Droid's `sessions/` (minus each session's
 `.settings.json`, which holds its autonomy level), and the session folders of
@@ -170,7 +171,7 @@ are copied through `home_io` handles into a private scratch dir under the
 state dir (copied again if they change meanwhile), opened there, emptied of
 every table not listed as conversation (`agent_history::DATABASES`: OpenCode's
 `account`, `credential`, `control_account`, `session_share` and `permission`
-rows, Codex's remote-control enrollments, Copilot's skill proposals), and
+rows and its `job` table, Codex's remote-control enrollments, Copilot's skill proposals), and
 written out with `VACUUM INTO` — one consistent file, no sidecar, no freed
 page still holding a deleted token. Import strips again (a crafted bundle must
 not plant an account the user's agent would then sign in with) and blanks

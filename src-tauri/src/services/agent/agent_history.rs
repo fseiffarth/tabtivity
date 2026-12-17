@@ -80,6 +80,12 @@ pub const ROOTS: &[Root] = &[
     // OpenCode (the database, and the JSON storage older releases kept).
     root(".local/share/opencode/opencode.db"),
     root(".local/share/opencode/storage"),
+    // The bytes of its `blob_v2` rows (pictures, video, large outputs), one
+    // file per content, named by its sha256. A `.part` is a write under way.
+    Root {
+        path: ".local/share/opencode/blobs",
+        skip_suffixes: &[".part"],
+    },
     root(".local/state/opencode/prompt-history.jsonl"),
     // Gemini CLI and Qwen Code: chats and logs only — `tmp/` also holds a
     // downloaded ripgrep binary.
@@ -166,7 +172,8 @@ pub const DATABASES: &[Database] = &[
     Database {
         path: ".local/share/opencode/opencode.db",
         // Left behind: accounts, their tokens and credentials, share
-        // secrets, and the permissions the user granted.
+        // secrets, the permissions the user granted, and `job` (background
+        // work of the machine it ran on).
         keep: &[
             "migration",
             "data_migration",
@@ -183,6 +190,11 @@ pub const DATABASES: &[Database] = &[
             "session_part",
             "blob",
             "blob_ref",
+            // 2.5 and 2.6: `blob_v2` names the files in `blobs/` (a root
+            // above), the other two tie them to a session's messages.
+            "blob_v2",
+            "blob_ref_v2",
+            "session_asset",
             "instruction_blob",
             "instruction_entry",
             "instruction_state",
@@ -922,6 +934,7 @@ mod tests {
             ".gemini/tmp/abc/chats/session-1.json",
             ".gemini/tmp/abc/logs.json",
             ".local/share/opencode/opencode.db",
+            ".local/share/opencode/blobs/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
             ".factory/sessions/-home-a-p/s.jsonl",
         ] {
             assert!(allowed(ok), "{ok}");
@@ -936,6 +949,7 @@ mod tests {
             ".gemini/tmp/bin/rg",
             ".gemini/oauth_creds.json",
             ".local/share/opencode/auth.json",
+            ".local/share/opencode/blobs/blob_01.part",
             ".factory/sessions/-home-a-p/s.settings.json",
             ".claude/projects/../settings.json",
             ".claude/projects//x",
@@ -1040,6 +1054,14 @@ mod tests {
              CREATE TABLE session_message (id TEXT, session_id TEXT, data TEXT);
              CREATE TABLE session_part (message_id TEXT, data TEXT);
              CREATE TABLE migration (id TEXT);
+             CREATE TABLE blob_v2 (id TEXT, session_id TEXT, hash TEXT);
+             CREATE TABLE blob_ref_v2 (session_id TEXT, message_id TEXT, blob_id TEXT);
+             CREATE TABLE session_asset (id TEXT, session_id TEXT, blob_id TEXT, path TEXT);
+             CREATE TABLE job (id TEXT, session_id TEXT, output TEXT);
+             INSERT INTO blob_v2 VALUES ('b1', 'ses_v2', 'abc');
+             INSERT INTO blob_ref_v2 VALUES ('ses_v2', 'msg_v2', 'b1');
+             INSERT INTO session_asset VALUES ('as1', 'ses_v2', 'b1', '/home/a/proj/out.png');
+             INSERT INTO job VALUES ('j1', 'ses_v2', 'running');
              CREATE TRIGGER t AFTER UPDATE ON session BEGIN INSERT INTO account VALUES ('x', 'planted'); END;
              INSERT INTO session VALUES ('s1', '/home/a/proj', '{\"allow\":\"*\"}', '{\"cwd\":\"/home/a/proj/src\"}');
              INSERT INTO account VALUES ('a1', 'secret-token');
@@ -1078,6 +1100,10 @@ mod tests {
         assert_eq!(messages, 1);
         let parts: i64 = conn.query_row("SELECT COUNT(*) FROM session_part", [], |r| r.get(0)).unwrap();
         assert_eq!(parts, 1);
+        for (table, rows) in [("blob_v2", 1), ("blob_ref_v2", 1), ("session_asset", 1), ("job", 0)] {
+            let n: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)).unwrap();
+            assert_eq!(n, rows, "{table}");
+        }
         let perm: Option<String> = conn.query_row("SELECT permission FROM session", [], |r| r.get(0)).unwrap();
         assert_eq!(perm, None);
         drop(conn);
@@ -1095,6 +1121,8 @@ mod tests {
             .unwrap();
         assert_eq!(directory, "/srv/b/proj");
         assert!(data.contains("/srv/b/proj/src"));
+        let asset: String = conn.query_row("SELECT path FROM session_asset", [], |r| r.get(0)).unwrap();
+        assert_eq!(asset, "/srv/b/proj/out.png", "a generated file is found at the new folder");
         let accounts: i64 = conn.query_row("SELECT COUNT(*) FROM account", [], |r| r.get(0)).unwrap();
         assert_eq!(accounts, 0, "the planted trigger did not run");
     }

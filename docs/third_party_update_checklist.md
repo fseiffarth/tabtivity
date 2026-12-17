@@ -3807,10 +3807,14 @@ the same on both; the frame replay reads 179 frames the same and 8 differ in
   every forced call to `bash`, `shell`, `subagent`, `execute` and `question` is
   refused, markers `[]`. Nothing new to add to `OPENCODE_TOOLS_OFF`: the `*`
   deny covers `execute`.
-- The export's table list (`agent_history.rs`) keeps neither `blob_v2` (already
-  in 2.5.1), `blob_ref_v2`, `session_asset` nor `job`: a moved conversation
-  loses generated media and large stored outputs, text is carried. Open, a
-  design question (nothing wrote a row to compare).
+- **The export left media behind** (`agent_history.rs`, already so on 2.5.1):
+  `blob_v2` only names files, whose bytes sit in `~/.local/share/opencode/blobs/<sha256>`
+  (read out of 2.6.1's `BlobStore`). The tables `blob_v2`, `blob_ref_v2` and
+  `session_asset` and that folder now travel, a `.part` (a write under way) and
+  the `job` table (the old machine's background work) do not
+  (`a_database_snapshot_keeps_conversation_and_drops_secrets`). No probe wrote a
+  blob, so a conversation with real media has not been moved. On a later
+  release re-check the folder's name (`"blobs"` beside `BlobStore` in the binary).
 Changelog items checked and not reached by a tab: Code Mode's new default
 (`tools.shell()` without `shellID`/`pid`; the foreground `shell` tool's 10
 minute cap before it moves to the background); auto-compaction near 367k
