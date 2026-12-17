@@ -1,5 +1,6 @@
 use super::*;
 use crate::services::cockpit_mcp;
+use crate::services::cockpit_meta::{self as meta, Meta};
 use crate::services::root_mcp::{revoke_tab, session_alive, test_session_tabs};
 use std::cell::RefCell;
 
@@ -18,6 +19,7 @@ fn seat(state: &Path, scope: &str, tab: &str, class: Class) -> Binding {
         class,
         handle: handle_of(state, scope, tab).expect("a handle key"),
         cli: "claude".into(),
+        launch: Launch::default(),
     }
 }
 
@@ -42,19 +44,24 @@ struct World2 {
     now: Now,
     marks: RefCell<Vec<String>>,
     unmarks: RefCell<Vec<String>>,
+    /// Turn states by launch uid, and activity lines by saved tab id.
+    states: RefCell<std::collections::HashMap<String, &'static str>>,
+    activities: RefCell<std::collections::HashMap<String, String>>,
 }
 
 impl World2 {
-    fn new() -> Self { World2 { enabled: true, registry: Registry::Open, now: Now::real(), marks: RefCell::default(), unmarks: RefCell::default() } }
+    fn new() -> Self { World2 { enabled: true, registry: Registry::Open, now: Now::real(), marks: RefCell::default(), unmarks: RefCell::default(), states: RefCell::default(), activities: RefCell::default() } }
 
     fn reply(&self, tab: &Tab, message: &Value) -> Value {
         let registry = |_: &Path, _: &str| self.registry;
         let label = |b: &Binding| if b.class == Class::Cloud { "Cloud tab".to_string() } else { "Local tab".to_string() };
         let mark = |pty: &str| self.marks.borrow_mut().push(pty.to_string());
         let unmark = |pty: &str| self.unmarks.borrow_mut().push(pty.to_string());
+        let turn_state = |uid: &str| self.states.borrow().get(uid).copied();
+        let activity = |b: &Binding| self.activities.borrow().get(&b.seat.id).cloned();
         let ctx = Context {
             enabled: self.enabled, registry: &registry, label: &label, alive: &session_alive, mark: &mark, unmark: &unmark,
-            now: self.now,
+            turn_state: &turn_state, activity: &activity, now: self.now,
         };
         handle_with(&tab.session, message, &ctx).expect("a reply")
     }
@@ -1219,4 +1226,66 @@ fn a_host_event_leaves_the_hook_marker() {
     let marks = RefCell::new(Vec::<String>::new());
     assert!(post_host_event(state.path(), "p", "b", json!({"event": "claim_conflict", "tab": "a"}), w.now, &session_alive, &|pty| marks.borrow_mut().push(pty.to_string())));
     assert_eq!(*marks.borrow(), vec![b.pty.clone()]);
+}
+
+// ── Awareness ───────────────────────────────────────────────────────────────
+
+/// A granted tab whose spawn carried launch uid `uid`.
+fn grant_uid(state: &Path, scope: &str, tab: &str, class: Class, uid: &str) -> Tab {
+    let mut binding = seat(state, scope, tab, class);
+    binding.launch.uid = Some(uid.to_string());
+    let pty = format!("{scope}:{tab}-{}", binding.handle);
+    let (_, session) = test_session_tabs(&pty, binding.clone());
+    Tab { binding, session, pty }
+}
+
+fn listed_tab(w: &World2, from: &Tab, of: &Tab) -> Value {
+    let listed = w.call(from, TOOL_LIST, json!({}));
+    listed["tabs"].as_array().unwrap().iter().find(|t| t["handle"] == of.binding.handle.as_str()).cloned().expect("listed")
+}
+
+#[test]
+fn tabs_list_shows_state_and_activity_only_where_the_host_has_a_reading() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let b = grant_uid(state.path(), "p", "b", Class::Cloud, "uid-b");
+    let hookless = grant(state.path(), "p", "c", Class::Cloud);
+    let local = grant_uid(state.path(), "p", "d", Class::Local, "uid-d");
+    let w = World2::new();
+    let row = listed_tab(&w, &a, &b);
+    assert!(row.get("state").is_none() && row.get("activity").is_none(), "no reading: absent, not empty: {row}");
+    w.states.borrow_mut().insert("uid-b".into(), "working");
+    w.states.borrow_mut().insert("uid-d".into(), "done");
+    w.activities.borrow_mut().insert("b".into(), "rebasing the branch".into());
+    w.activities.borrow_mut().insert("c".into(), "a line for a tab with no uid".into());
+    w.activities.borrow_mut().insert("d".into(), "a local tab's note".into());
+    let row = listed_tab(&w, &a, &b);
+    assert_eq!((row["state"].as_str(), row["activity"].as_str()), (Some("working"), Some("rebasing the branch")));
+    let plain = listed_tab(&w, &a, &hookless);
+    assert!(plain.get("state").is_none(), "a CLI whose hooks never spoke has no state: {plain}");
+    // Another class's tab is not listed at all, so none of its notes is returned.
+    assert!(!w.call(&a, TOOL_LIST, json!({})).to_string().contains("a local tab's note"));
+    assert_eq!(w.call(&local, TOOL_LIST, json!({}))["tabs"], json!([]));
+    // The caller's own state and activity are not echoed back.
+    assert!(w.call(&b, TOOL_LIST, json!({}))["self"].get("state").is_none());
+}
+
+#[test]
+fn a_stale_or_foreign_activity_line_is_absent() {
+    let _serial = serial();
+    let now = 10_000_000_000u64;
+    let with = |spawn: &str, set_at: u64, text: &str| Meta {
+        activity: Some(meta::Activity { text: text.into(), set_at, spawn: spawn.into() }),
+        ..Meta::default()
+    };
+    let minutes = |m: u64| m * 60 * 1000;
+    assert_eq!(awareness::activity_of(&with("s1", now - minutes(5), "editing"), "s1", now).as_deref(), Some("editing"));
+    assert_eq!(awareness::activity_of(&with("s1", now - minutes(31), "editing"), "s1", now), None, "over 30 minutes old");
+    assert_eq!(awareness::activity_of(&with("other", now - minutes(5), "editing"), "s1", now), None, "another spawn's line");
+    assert_eq!(awareness::activity_of(&Meta::default(), "s1", now), None);
+    assert_eq!(awareness::activity_of(&with("s1", now, "ok\u{202e}"), "s1", now), None, "a hand-edited line with a bidi mark is left out");
+    assert_eq!(awareness::activity_of(&with("s1", now, "two\nlines"), "s1", now), None);
+    assert_eq!(awareness::activity_of(&with("s1", now, &"x".repeat(meta::ACTIVITY_MAX_CHARS + 1)), "s1", now), None, "over the cap");
+    assert_eq!(awareness::turn_state("no-hook-has-spoken-for-this-uid"), None);
 }

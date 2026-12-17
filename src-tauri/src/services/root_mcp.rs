@@ -1786,7 +1786,11 @@ pub fn tabs_endpoint_url(port: u16) -> String {
 /// its class and its handle; no binding or no handle key, no grant. The seat
 /// is enrolled so its siblings can list it.
 pub(crate) fn grant_tabs(opts: &mut PtyOptions, runtime: &Runtime, store: &TokenStore, state: &Path, tool_models: &[String]) {
-    let Some(binding) = super::tabs_mcp::binding_for_spawn(state, opts) else { return };
+    let Some(mut binding) = super::tabs_mcp::binding_for_spawn(state, opts) else { return };
+    // The activity line a sibling published through the cockpit lane carries
+    // that lane's spawn nonce: the tabs seat takes it, so `tabs_list` can tell
+    // this spawn's line from an older one's (granted just before this).
+    if let Some(spawn) = cockpit_spawn_of(store, &opts.id) { binding.seat.spawn = spawn; }
     let Some(token) = mint_token() else { return };
     apply_tabs_to_spawn_with(opts, runtime, &token, tool_models);
     if opts.env.get(TABS_TOKEN_ENV) != Some(&token) { return; }
@@ -1799,6 +1803,14 @@ pub(crate) fn grant_tabs(opts: &mut PtyOptions, runtime: &Runtime, store: &Token
         session.id.clone()
     };
     super::tabs_mcp::enrol(binding, &opts.id, &session);
+}
+
+/// The spawn nonce of the live cockpit session of PTY `tab`, if it has one.
+fn cockpit_spawn_of(store: &TokenStore, tab: &str) -> Option<String> {
+    let map = store.map();
+    map.values()
+        .filter(|s| s.identity.caller == Caller::Cockpit && s.identity.tab == tab && s.check().is_ok())
+        .find_map(|s| s.cockpit.as_ref().map(|c| c.spawn.clone()))
 }
 
 /// The guest-side address of the root MCP port inside a `mail_reader` VM: a

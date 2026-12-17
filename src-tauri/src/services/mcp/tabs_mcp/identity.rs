@@ -77,7 +77,32 @@ impl Sender {
     pub(super) fn binding(&self, state: &Path, scope: &str) -> Option<Binding> {
         let handle = handle_of(state, scope, &self.tab)?;
         let seat = cockpit_mcp::Binding { state: state.into(), scope: scope.into(), id: self.tab.clone(), spawn: String::new() };
-        Some(Binding { seat, class: self.class.clone(), handle, cli: self.cli.clone() })
+        Some(Binding { seat, class: self.class.clone(), handle, cli: self.cli.clone(), launch: Launch::default() })
+    }
+}
+
+/// What the grant knew about the spawn, kept for the reads that need it: the
+/// launch uid (the turn hooks' and the conversation's key), the working
+/// directory and the launch moment a transcript read starts from. Never in a
+/// reply.
+#[derive(Debug, Clone, Default)]
+#[allow(dead_code)] // `session`, `cwd` and `since` are read by the changed-files read (`files`)
+pub(crate) struct Launch {
+    pub uid: Option<String>,
+    /// The agent conversation's session id, from the saved tab.
+    pub session: Option<String>,
+    pub cwd: Option<String>,
+    /// Milliseconds, from the saved tab (`discovery::fresh_since_of`).
+    pub since: Option<i64>,
+}
+
+impl Launch {
+    fn of_spawn(seat: &cockpit_mcp::Binding, opts: &crate::terminal::PtyOptions) -> Launch {
+        let uid = opts.env.get(crate::app_env!("TAB_UID")).filter(|u| crate::services::agent_session::is_uuid_shaped(u)).cloned();
+        let saved = crate::services::workspace::read_tab_in(&seat.path(), &seat.id, || Ok(())).ok();
+        let since = saved.as_ref().and_then(crate::services::mobile_control::discovery::fresh_since_of);
+        let session = saved.and_then(|tab| tab.session_id).filter(|id| !id.is_empty());
+        Launch { uid, session, since, cwd: Some(opts.cwd.clone()).filter(|c| !c.is_empty()) }
     }
 }
 
@@ -90,6 +115,9 @@ pub(crate) struct Binding {
     pub handle: String,
     /// The agent CLI's name (`claude`, `codex`, …), shown in `tabs_list`.
     pub cli: String,
+    /// What the grant knew about the spawn (empty for a seat rebuilt from a
+    /// stored sender).
+    pub launch: Launch,
 }
 
 impl Binding {
@@ -107,7 +135,8 @@ impl Binding {
 pub(crate) fn binding_for_spawn(state: &Path, opts: &crate::terminal::PtyOptions) -> Option<Binding> {
     let seat = cockpit_mcp::binding_for_spawn(state, opts)?;
     let handle = handle_of(&seat.state, &seat.scope, &seat.id)?;
-    Some(Binding { class: Class::of_spawn(opts), handle, cli: cli_name(&opts.cmd), seat })
+    let launch = Launch::of_spawn(&seat, opts);
+    Some(Binding { class: Class::of_spawn(opts), handle, cli: cli_name(&opts.cmd), launch, seat })
 }
 
 /// The CLI's file stem when it is a plain short name, else `agent`.

@@ -106,6 +106,7 @@ const MAX_ACK: usize = 50;
 /// The longest label a reply carries (the tab label bound).
 const LABEL_MAX_CHARS: usize = crate::services::mobile_control::protocol::MAX_TAB_LABEL;
 
+mod awareness;
 mod identity;
 mod persist;
 mod store;
@@ -256,6 +257,11 @@ pub(crate) struct Context<'a> {
     /// Remove a tab's hook markers once it read its inbox
     /// (`agent_turn::clear_mail`), by PTY id.
     pub unmark: &'a dyn Fn(&str),
+    /// A tab's turn state by launch uid (`agent_turn::state_of`): absent for a
+    /// CLI whose hooks have not spoken.
+    pub turn_state: &'a dyn Fn(&str) -> Option<&'static str>,
+    /// A sibling's fresh activity line, its own spawn's only.
+    pub activity: &'a dyn Fn(&Binding) -> Option<String>,
     pub now: Now,
 }
 
@@ -286,7 +292,8 @@ pub fn handle_message(session: &Session, message: &Value) -> Option<Value> {
     let mark = |pty: &str| { let _ = crate::services::agent_turn::note_mail(pty); };
     handle_with(session, message, &Context {
         enabled, registry: &registry_at, label: &label, alive: &crate::services::root_mcp::session_alive, mark: &mark,
-        unmark: &crate::services::agent_turn::clear_mail, now: Now::real(),
+        unmark: &crate::services::agent_turn::clear_mail, turn_state: &awareness::turn_state, activity: &awareness::sibling_activity,
+        now: Now::real(),
     })
 }
 
@@ -357,9 +364,13 @@ fn list(me: &Binding, args: &Value, ctx: &Context) -> Value {
         return refused(INVALID, "tabs_list takes no arguments.");
     }
     if let Err(retry) = admit(read_budgets(), &me.handle, READS_PER_HOUR, ctx.now.at) { return budget(retry); }
-    let tabs: Vec<Value> = siblings(me, ctx).iter()
-        .map(|(b, _)| json!({"handle": b.handle, "label": (ctx.label)(b), "cli": b.cli}))
-        .collect();
+    let tabs: Vec<Value> = siblings(me, ctx).iter().map(|(b, _)| {
+        let mut row = json!({"handle": b.handle, "label": (ctx.label)(b), "cli": b.cli});
+        // Absent, never empty, when the host has no reading.
+        if let Some(state) = b.launch.uid.as_deref().and_then(|uid| (ctx.turn_state)(uid)) { row["state"] = json!(state); }
+        if let Some(activity) = (ctx.activity)(b) { row["activity"] = json!(activity); }
+        row
+    }).collect();
     json!({"status": "ok", "self": {"handle": me.handle, "label": (ctx.label)(me)}, "tabs": tabs,
         "rounds": {"used": depth_of(me), "max": MAX_ROUNDS}})
 }

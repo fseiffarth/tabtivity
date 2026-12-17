@@ -239,6 +239,13 @@ fn fresh_since(tab: &SavedTab) -> Option<i64> {
     tab.launched_at.as_ref().and_then(|at| at.as_i64().or_else(|| at.as_f64().map(|ms| ms as i64)))
 }
 
+/// [`fresh_since`] for a saved tab record read straight from the workspace
+/// (tab messaging's changed-files read).
+pub(crate) fn fresh_since_of(tab: &crate::schema::project::TabEntry) -> Option<i64> {
+    let saved: SavedTab = serde_json::from_value(serde_json::to_value(tab).ok()?).ok()?;
+    fresh_since(&saved)
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct LiveTmux {
     activity: u64,

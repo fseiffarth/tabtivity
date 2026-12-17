@@ -3663,6 +3663,21 @@ fn cockpit_switch_and_revocation_are_rechecked_inside_the_workspace_lock() {
     assert_eq!(meta::update_in(&f.path, "p", &id, 1, 6, &again, cockpit::guard(&f.session, &binding)).unwrap_err(), "unavailable");
 }
 
+/// The tabs seat adopts the live cockpit session's spawn nonce, so the activity
+/// line a tab published through the cockpit lane is recognised as that spawn's
+/// by `tabs_list`; a tab with no cockpit session keeps its own.
+#[test]
+fn the_tabs_seat_adopts_the_cockpit_spawn_nonce() {
+    let f = CockpitFixture::new();
+    let nonce = f.session.cockpit.as_ref().unwrap().spawn.clone();
+    assert!(!nonce.is_empty());
+    assert_eq!(cockpit_spawn_of(&f.store, &f.session.identity.tab), Some(nonce));
+    assert_eq!(cockpit_spawn_of(&f.store, "another-pty"), None);
+    // A replaced spawn's token is revoked: it lends nothing.
+    f.store.register("replacement-cockpit-token".into(), f.session.identity.clone(), false);
+    assert_eq!(cockpit_spawn_of(&f.store, &f.session.identity.tab), None, "the replacement holds no binding");
+}
+
 /// The tab messages lane (`services::tabs_mcp`): who is granted it, with which
 /// class, and that every other row of the plan's grant table gets nothing.
 #[test]
