@@ -216,101 +216,48 @@ html:root[data-ui="lantern"] {
 :root[data-ui="lantern"] .ln-quay-card[data-kind="finished"] {
   border-color: var(--ln-working);
 }
-/* The drum: the card in front whole, its neighbours tilted away above and
-   below it as on a wheel, tucked under its edges; a static shadow only. */
+/* The drum: a picker wheel of whole cards. QuayDeck draws every slot from the
+   drum's continuous turn (`paintSlot`: transform, opacity and a clip, written
+   per frame); the card in front is whole, its neighbours are cut down to their
+   heads, tipped away above and below it and tucked under its edges. All slots
+   share one grid cell, so the wheel is as tall as its tallest card; a static
+   shadow only. */
 :root[data-ui="lantern"] .ln-quay-drum {
   position: relative;
   display: grid;
   justify-items: stretch;
-  perspective: 900px;
   touch-action: pan-x;
   outline: none;
 }
-:root[data-ui="lantern"] .ln-quay-drum:focus-visible > .ln-quay-card {
+:root[data-ui="lantern"] .ln-quay-stage {
+  display: grid;
+  padding: calc(52px - 12px) 0;
+  perspective: 900px;
+}
+:root[data-ui="lantern"] .ln-quay-drum[data-count="1"] > .ln-quay-stage {
+  padding: 0;
+}
+/* Two cards: the other one rests below; it shows above only while turning. */
+:root[data-ui="lantern"] .ln-quay-drum[data-count="2"] > .ln-quay-stage {
+  padding-top: 0;
+}
+:root[data-ui="lantern"] .ln-quay-slot {
+  position: relative;
+  display: grid;
+  grid-area: 1 / 1;
+  min-width: 0;
+  will-change: transform, opacity;
+}
+:root[data-ui="lantern"] .ln-quay-slot[role="button"] {
+  cursor: var(--cur-pointer, pointer);
+}
+:root[data-ui="lantern"] .ln-quay-drum:focus-visible .ln-quay-slot[data-side="front"] > .ln-quay-card {
   outline: 2px solid var(--ln-accent);
   outline-offset: 2px;
-}
-:root[data-ui="lantern"] .ln-quay-ghost {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  min-height: 44px;
-  margin: 0 18px;
-  padding: 0 16px;
-  border: 1px solid var(--ln-hairline);
-  border-radius: var(--ln-r-md);
-  background: var(--ln-surface-1);
-  color: var(--ln-text-2);
-  font-size: 0.8125rem;
-  text-align: left;
-  opacity: 0.62;
-}
-:root[data-ui="lantern"] .ln-quay-ghost[data-side="above"] {
-  margin-bottom: -10px;
-  padding-bottom: 10px;
-  transform: rotateX(34deg) scale(0.94);
-  transform-origin: 50% 100%;
-}
-:root[data-ui="lantern"] .ln-quay-ghost[data-side="below"] {
-  margin-top: -10px;
-  padding-top: 10px;
-  transform: rotateX(-34deg) scale(0.94);
-  transform-origin: 50% 0;
 }
 :root[data-ui="lantern"] .ln-quay-drum[data-dragging] {
   cursor: grabbing;
   user-select: none;
-}
-/* Under a finger the drum leans by --ln-drum-pull (-1..1, set per move; up is
-   negative): the front card slides and tips away, the neighbour it turns
-   toward flattens and brightens, the other tips further. Drawn through
-   translate/rotate so the turn's own transform animation composes with it;
-   eased back on release, unbound while dragging. */
-:root[data-ui="lantern"] .ln-quay-drum > .ln-quay-card,
-:root[data-ui="lantern"] .ln-quay-drum > .ln-quay-ghost {
-  transition: translate 240ms var(--ln-ease-out, ease-out), rotate 240ms var(--ln-ease-out, ease-out), opacity 240ms ease-out;
-}
-:root[data-ui="lantern"] .ln-quay-drum[data-dragging] > .ln-quay-card,
-:root[data-ui="lantern"] .ln-quay-drum[data-dragging] > .ln-quay-ghost {
-  transition: none;
-}
-:root[data-ui="lantern"] .ln-quay-drum > .ln-quay-card {
-  translate: 0 calc(var(--ln-drum-pull, 0) * 26px);
-  rotate: x calc(var(--ln-drum-pull, 0) * -22deg);
-}
-:root[data-ui="lantern"] .ln-quay-drum > .ln-quay-ghost {
-  translate: 0 calc(var(--ln-drum-pull, 0) * 14px);
-  rotate: x calc(var(--ln-drum-pull, 0) * -26deg);
-}
-:root[data-ui="lantern"] .ln-quay-drum > .ln-quay-ghost[data-side="above"] {
-  opacity: clamp(0.3, calc(0.62 + var(--ln-drum-pull, 0) * 0.34), 0.96);
-}
-:root[data-ui="lantern"] .ln-quay-drum > .ln-quay-ghost[data-side="below"] {
-  opacity: clamp(0.3, calc(0.62 - var(--ln-drum-pull, 0) * 0.34), 0.96);
-}
-:root[data-ui="lantern"] .ln-quay-ghost[data-kind="asking"] {
-  border-color: var(--ln-asking);
-}
-:root[data-ui="lantern"] .ln-quay-ghost[data-kind="interrupted"],
-:root[data-ui="lantern"] .ln-quay-ghost[data-urgent] {
-  border-color: var(--ln-error);
-}
-:root[data-ui="lantern"] .ln-quay-ghost[data-kind="finished"] {
-  border-color: var(--ln-working);
-}
-:root[data-ui="lantern"] .ln-quay-ghost-who {
-  overflow: hidden;
-  min-width: 0;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-:root[data-ui="lantern"] .ln-quay-ghost-who > strong {
-  color: var(--ln-text-1);
-  font-weight: 600;
-}
-:root[data-ui="lantern"] .ln-quay-ghost-who > span {
-  color: var(--ln-text-3);
 }
 :root[data-ui="lantern"] .ln-quay-dots {
   display: flex;

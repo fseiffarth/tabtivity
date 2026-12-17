@@ -82,7 +82,8 @@ palette ignores `>` and `?`.
 
 Under Lantern the phone's Home replaces the Needs you list with the Quay as a
 **card drum**: the front card whole, the others tilted above and below; swipe
-up or down, or tap a tilted card, to turn it. **Answer** and **Open** go to
+up or down, or tap a tilted card, to turn it. It rolls with your finger like a
+picker wheel and slows to a stop on the nearest card. **Answer** and **Open** go to
 the tab, **Later** sends a card to the back, **Show all** lays the deck out.
 Each project row shows a lamp per agent tab the desktop reports working,
 asking, cut off or done. The **Tide** pill under the deck names the time and
