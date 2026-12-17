@@ -14,6 +14,8 @@ on `<port>`. The folder Claude starts in is marked trusted in `.claude.json` (wh
   sub_skills a subfolder of a repository with a skill in `.claude/skills`
   sub_all    skills, tool pre-approvals and `enableAllProjectMcpServers` in the repository's
              `.claude/settings.local.json` together (this repository's own shape)
+  home       the scratch HOME is itself the git repository (a dotfiles repo) and the folder is
+             a subfolder of it (2.1.352's `git status` approval names a command that trusts it)
 
 2.1.347 asks the repository question with `No, continue without trusting the repository` as the
 default row. 2.1.348 asks with `No, exit` where the repository's settings pre-approve tools, so a bare
@@ -32,7 +34,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import common  # noqa: E402
 
-CASES = ["plain", "sub", "sub_perms", "sub_hooks", "sub_skills", "sub_all"]
+CASES = ["plain", "sub", "sub_perms", "sub_hooks", "sub_skills", "sub_all", "home"]
 
 
 def git_init(path):
@@ -41,8 +43,8 @@ def git_init(path):
 
 def run_case(case, label, binp, port):
     out = common.out_dir("claude", label, "repo_trust", case)
-    repo = os.path.join(out, "repo")
     home = os.path.join(out, "home")
+    repo = home if case == "home" else os.path.join(out, "repo")
     work = repo if case == "plain" else os.path.join(repo, "sub")
     os.makedirs(os.path.join(home, ".claude"), exist_ok=True)
     os.makedirs(work, exist_ok=True)

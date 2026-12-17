@@ -988,6 +988,36 @@ Claude's `/fast` — different thing.
   whether the Tabby assistant's `--strict-mcp-config` keeps it out needs a subscription login),
   MCP event subscriptions, a live tab, the phone.
 
+- **2.1.352 (2026-12-17, Linux), outside Tabtivity, beside 2.1.351** (npm
+  `@anthropic-ai/claude-code-linux-x64`, `latest` and `next`, integrity matches the registry;
+  changelog read) — nothing to fix; one test added. Run on both, stub model, no login, outside this
+  repo (`VERIFY_OUT`): `--help` of the command and all 15 subcommands identical; `turn_hooks.py` all
+  24 cases (same events and keys; the `subagent` order races on both, 6 reruns each);
+  `sedcheck.py`/`pscheck.py` over 172 payloads (the same three misses as in 2.1.348); `otel.py` the
+  same span names, attributes and token values; `claude doctor` the same `API connectivity` section
+  in all three cases, with a new `This machine` section after the blank line the parser stops at;
+  `stubbed.py` prompt, `/model` (also expanded) and all five Chat sends the same; `startup.py` all
+  12 cases, `attach.py`, `login.sh` and `pins.py` the same; `repo_trust.py` the same questions
+  (`sub_all` still `No, exit` first); frame replay: 145 frames the same, 17 differ, by the login
+  link's token, the stub's port in the auto-mode text, and the approval and plan screens below.
+  **Changed upstream that the app can meet:** (1) the approval of `git status`/`diff`/`log` in an
+  untrusted repository is reworded and names `claude --permission-mode manual` as the way to trust
+  it, one line longer where the project sits below a home folder that is a git repository; the three
+  rows, the title and the highlighted row are the same and nothing reads the warning
+  (`MobileSelectPrompt.test.ts`, "reads 2.1.352's reworded approval of `git status`…";
+  `repo_trust.py … home` with `VERIFY_REPO_MODE=default` and `VERIFY_REPO_CALL`). (2) A command
+  stopped with Esc while running says so in its `tool_result` ("Correction to the text above: this
+  call was stopped while running…"), and a declined or stopped tool writes a new `declined-call`
+  record; the `[Request interrupted by user for tool use]` record the app reads is unchanged and
+  unknown record types are skipped. (3) `ExitPlanMode` with no plan file returns an error instead of
+  drawing a blank `Exit plan mode?` dialog; with the file, the `Ready to code?` dialog is the same.
+  Also new, not reaching the app: `OTEL_LOG_TOOL_NAMES` (log events only), deny/ask rules on one MCP
+  parameter, `pluginRedirects`, `/diff` tabs, `/code-review --stack`. Not exercised: `hooks.sh` and
+  `meta.py` (login), the subscription `/usage`, `esc_early.py` and `send_now.py` (login home; the
+  changelog's Esc and `/clear` message fixes bear on them), the built-in Claude Platform plugin
+  (whether the Tabby assistant's `--strict-mcp-config` keeps it out still needs a subscription
+  login), MCP event subscriptions, a live tab, the phone.
+
 - **2.1.348 (2026-12-16, Linux), outside Tabtivity, beside 2.1.347** (npm
   `@anthropic-ai/claude-code-linux-x64`, `latest` and `next`; changelog read) —
   nothing to fix. Run on both, stub model, no login: `--help` (one wording, `--allow-account-switch`);

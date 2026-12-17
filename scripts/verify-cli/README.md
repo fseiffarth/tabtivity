@@ -130,7 +130,9 @@ gives its usage.
   check actions in this session"): 2.1.349 asks before `git status`/`diff` in a trusted subfolder
   of an untrusted repository (a three-row approval under a warning), 2.1.348 ran them;
   `turn_hooks.py tui_auto` shows its hooks (`Notification` `agent_needs_input`, no
-  `PermissionRequest`). `startup.py tasks` runs a Python sleep (2.1.349 stopped blocking a long
+  `PermissionRequest`). `repo_trust.py … home` makes the scratch HOME itself the repository (a
+  dotfiles repo): 2.1.352's approval of `git status` there names `claude --permission-mode manual`
+  as the way to trust it. `startup.py tasks` runs a Python sleep (2.1.349 stopped blocking a long
   `sleep`, so the old `sleep 45` task now ran) and adds `done`, `/tasks` after it finished;
   `otel.py … err` is a refused turn's span.
 - **OpenCode** (`opencode/`): `round.sh <label> <bin> <port>` runs the whole
