@@ -200,6 +200,29 @@ describe("insertTexEnvironment", () => {
     expect(out.caret).toBe("\\begin{align}".length);
   });
 
+  it("renames the \\end of an existing block instead of opening a second one", () => {
+    // Retyping an existing `\begin{itemize}` mirrored each keystroke into its
+    // `\end`, so the `\end` spells the half-typed name, not the completion.
+    const src = "\\begin{enu|}\n  \\item x\n\\end{enu}\n";
+    const { text, ctx } = ctxAt(src);
+    const out = insertTexEnvironment(text, ctx!, { name: "enumerate", item: "\\item " });
+    expect(out.text).toBe("\\begin{enumerate}\n  \\item x\n\\end{enumerate}\n");
+    expect(out.caret).toBe("\\begin{enumerate}".length);
+  });
+
+  it("renames the \\begin when completing a mirrored \\end", () => {
+    const { text, ctx } = ctxAt("\\begin{al}\nx\n\\end{al|}\n");
+    const out = insertTexEnvironment(text, ctx!, { name: "align" });
+    expect(out.text).toBe("\\begin{align}\nx\n\\end{align}\n");
+    expect(out.caret).toBe(out.text.length - 1);
+  });
+
+  it("renames a pair whose names were cleared before the completion", () => {
+    const { text, ctx } = ctxAt("\\begin{|}\nx\n\\end{}\n");
+    const out = insertTexEnvironment(text, { ...ctx!, query: "" }, { name: "center" });
+    expect(out.text).toBe("\\begin{center}\nx\n\\end{center}\n");
+  });
+
   it("still opens a block when the only \\end ahead already belongs to a nested pair", () => {
     // The `\end{align}` below closes the `\begin{align}` between it and the
     // caret, so this block genuinely has none and one must be written.
