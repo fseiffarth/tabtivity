@@ -36,6 +36,7 @@ import { useRendererWatchdog } from "../../lib/window/rendererWatchdog";
 import { livePanelToggleLabel } from "../../lib/shortcuts/shortcutHint";
 import { CenterPanel } from "./CenterPanel";
 import { HeaderBar } from "./HeaderBar";
+import { StatusBar } from "./StatusBar";
 import { LanternQuay } from "../lantern/LanternQuay";
 import { LanternThreads } from "../lantern/LanternThreads";
 import { LanternTide } from "../lantern/LanternTide";
@@ -1496,6 +1497,9 @@ export function AppShell() {
         )}
       </div>
       <LanternTide />
+      {/* The window's foot: apps, menus, machine state, the clock and the
+          active project's context, under everything (the Tide included). */}
+      <StatusBar />
       <LanternThreads />
       <VpnPasswordPrompt />
       {/* Windows: the once-per-machine "agents run with your full rights"

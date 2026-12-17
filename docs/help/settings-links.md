@@ -30,7 +30,7 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | layout | Min subwindow width (px) | tabtivity://settings/layout/settings.minSubWidth |
 | layout | Min subwindow height (px) | tabtivity://settings/layout/settings.minSubHeight |
 | clock | Clock | tabtivity://settings/clock |
-| clock | Show seconds in header clock | tabtivity://settings/clock/settings.showClockSeconds |
+| clock | Show seconds in status bar clock | tabtivity://settings/clock/settings.showClockSeconds |
 | clock | 24-hour clock | tabtivity://settings/clock/settings.clock24 |
 | hintsOnboarding | Hints & onboarding | tabtivity://settings/hintsOnboarding |
 | hintsOnboarding | Show contextual hints | tabtivity://settings/hintsOnboarding/settings.showHints |
@@ -57,8 +57,8 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | mail | Mail client | tabtivity://settings/mail/settings.mailClient |
 | mail | Check for new mail | tabtivity://settings/mail/settings.mailCheckInterval |
 | calendar | Calendar | tabtivity://settings/calendar |
-| calendar | Calendar in the header | tabtivity://settings/calendar/settings.calendarGlobalApp |
-| calendar | To-do board button in the header | tabtivity://settings/calendar/settings.todoBoard |
+| calendar | Calendar in the status bar | tabtivity://settings/calendar/settings.calendarGlobalApp |
+| calendar | To-do board button in the status bar | tabtivity://settings/calendar/settings.todoBoard |
 | calendar | Week starts on | tabtivity://settings/calendar/settings.weekStartsOn |
 | calendar | Default view | tabtivity://settings/calendar/settings.defaultView |
 | calendar | Day grid starts at | tabtivity://settings/calendar/settings.dayGridStart |
@@ -162,7 +162,7 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | vm | QEMU and VM prerequisites | tabtivity://settings/vm/settings.vmPrerequisites |
 | vm | Install the missing packages in a tab | tabtivity://settings/vm/projectDialog.vmInstallBtn |
 | mobile | Mobile | tabtivity://settings/mobile |
-| mobile | Show Mobile connection in header | tabtivity://settings/mobile/settings.mobileIndicator |
+| mobile | Show Mobile connection in the status bar | tabtivity://settings/mobile/settings.mobileIndicator |
 | mobile | Only these phones | tabtivity://settings/mobile/mobile.phones.only |
 | mobile | Sections on this phone | tabtivity://settings/mobile/mobile.device.sections |
 | mobile | Projects on this phone | tabtivity://settings/mobile/mobile.device.projects |
@@ -202,7 +202,7 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | resourceMonitor | Show CPU usage | tabtivity://settings/resourceMonitor/settings.showCpu |
 | resourceMonitor | Show RAM usage | tabtivity://settings/resourceMonitor/settings.showRam |
 | resourceMonitor | Show GPU usage | tabtivity://settings/resourceMonitor/settings.showGpu |
-| resourceMonitor | Collapse header status indicators | tabtivity://settings/resourceMonitor/statusCluster.settingLabel |
+| resourceMonitor | Collapse the status bar's indicators | tabtivity://settings/resourceMonitor/statusCluster.settingLabel |
 | experimental | Experimental | tabtivity://settings/experimental |
 | experimental | Debug mode | tabtivity://settings/experimental/settings.debug |
 | experimental | WebGL terminal renderer | tabtivity://settings/experimental/settings.terminalWebgl |

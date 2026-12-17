@@ -101,7 +101,7 @@ describe("HeaderSlot", () => {
   it("right-click offers to pin a folded item", () => {
     render(<HeaderSlot id="battery"><i data-testid="battery" /></HeaderSlot>);
     fireEvent.contextMenu(screen.getByTestId("battery"));
-    fireEvent.click(screen.getByText("Always show in the top bar"));
+    fireEvent.click(screen.getByText("Always show in the status bar"));
     expect(updateSettings).toHaveBeenCalledWith({ header_pins: { battery: true } });
   });
 

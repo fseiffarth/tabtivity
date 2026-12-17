@@ -76,6 +76,10 @@ const ADD_TAB_SUBMENU = "[data-steer-add-tab-submenu]";
  *  (dock back, hide, minimize, maximize, close), never the logo, the grip or
  *  the name. */
 const popoutChromeFrames = new WeakSet<HTMLElement>();
+/** The app shell while the header region walks it: only its two bars, the top
+ *  one first (`BARS`). */
+const barFrames = new WeakSet<HTMLElement>();
+const BARS = [".app-header", ".app-statusbar"];
 const POPOUT_CHROME_ZONE = ".detached-titlebar-actions, .detached-titlebar-controls";
 
 /** The root console's window frame (the cockpit, its apps and its chrome), when open. */
@@ -116,8 +120,14 @@ export function regionRoot(region: SteeringRegion): HTMLElement | null {
       }
       return menu;
     }
-    case "header":
-      return document.querySelector<HTMLElement>(".app-header");
+    case "header": {
+      // The top bar and the bottom status bar together: the apps, menus and
+      // machine state moved down there, and ↑ from the projects still reaches
+      // them. The shell stands for both (`regionTargets` walks the two bars).
+      const shell = document.querySelector<HTMLElement>(".app-shell");
+      if (shell) barFrames.add(shell);
+      return shell ?? document.querySelector<HTMLElement>(".app-header");
+    }
     case "chrome": {
       // A popout's chrome is its own title bar (`POPOUT_CHROME_ZONE`).
       if (isDetachedWindow()) {
@@ -188,8 +198,9 @@ const LAYER =
   ".modal-backdrop, [aria-modal='true'], .context-menu-portal, .context-menu:not(.dropdown-menu)";
 /** The top bar's drop-down menus: in the header's own tree, so they come first
  *  in the document — any window-wide layer is above them. */
-const HEADER_POPUP =
-  ".app-header [role='menu'], .app-header .tab-new-menu, .app-header .project-switcher-add-menu";
+const HEADER_POPUP = BARS.map(
+  (bar) => `${bar} [role='menu'], ${bar} .tab-new-menu, ${bar} .project-switcher-add-menu`,
+).join(", ");
 
 function lastShown(selector: string, skip?: (el: HTMLElement) => boolean): HTMLElement | null {
   const all = document.querySelectorAll<HTMLElement>(selector);
@@ -499,6 +510,12 @@ const NOT_A_TARGET = ".app-header .project-pill, .wm-controls";
  *  targets of their own — while a real control nested in it (a row's × button)
  *  is one. */
 export function regionTargets(root: HTMLElement): HTMLElement[] {
+  if (barFrames.has(root)) {
+    return BARS.flatMap((sel) => {
+      const bar = root.querySelector<HTMLElement>(sel);
+      return bar ? regionTargets(bar) : [];
+    });
+  }
   const out: HTMLElement[] = [];
   const chrome = chromeFrames.has(root);
   const popoutChrome = popoutChromeFrames.has(root);
@@ -606,7 +623,8 @@ export function regionCursor(): HTMLElement | null {
  *  message, a dialog's `data-steering-default` button), else its first one.
  *  False when there is nothing to land on yet. */
 export function placeRegionCursor(root: HTMLElement): boolean {
-  if (cursor?.isConnected && root.contains(cursor)) return true;
+  if (cursor?.isConnected && root.contains(cursor) && (!barFrames.has(root) || cursor.closest(BARS.join(", "))))
+    return true;
   const targets = regionTargets(root);
   if (targets.length === 0) return false;
   const selected = targets.find((el) =>
@@ -730,7 +748,10 @@ export function focusRegionSearch(root: HTMLElement): boolean {
  *  its trigger — what Escape does before it leaves the surface. False when
  *  none is open. */
 export function closeRegionDropdown(root: HTMLElement): boolean {
-  const trigger = root.querySelector<HTMLElement>('.dropdown-trigger[aria-expanded="true"]');
+  const open = '.dropdown-trigger[aria-expanded="true"]';
+  const trigger = root.querySelector<HTMLElement>(
+    barFrames.has(root) ? BARS.map((bar) => `${bar} ${open}`).join(", ") : open,
+  );
   if (!trigger) return false;
   trigger.click();
   setCursor(trigger);

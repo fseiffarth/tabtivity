@@ -44,7 +44,7 @@ owes (passed, failed, pending or not run, with an optional note); the detail
 pane words it as reported by the agent at a time, and the app runs or verifies
 nothing. `tab_request_attention` is how an agent says it cannot go on without
 you: one question (up to 500 characters) that shows in **Needs you** as **Agent
-asks**, in the header badge and in the detail pane. It is only a notice, with
+asks**, in the status bar's cockpit badge and in the detail pane. It is only a notice, with
 no options or answer: clicking it opens that tab's conversation, where you
 answer as usual, and **Dismiss** hides it for good (the same question sent
 again stays hidden). A tab the app already detects as asking is counted once.
@@ -106,8 +106,8 @@ most six times an hour.
 
 ## Install an agent CLI
 
-1. Open the **Agents** view of the Cockpit window (the header's Agents
-   button) — or hover the **Models & agents** button in the header (chip icon)
+1. Open the **Agents** view of the Cockpit window (the status bar's Agents
+   button) — or hover the **Models & agents** button in the status bar (chip icon)
    and pick **Manage CLIs…**. The same list is also in **Settings → Agents →
    Manage CLIs**.
 2. Find the agent. Installed ones are listed first; use the search box for

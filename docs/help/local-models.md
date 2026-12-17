@@ -11,7 +11,7 @@ autocomplete and the mail assistant.
 
 ## 1. Install Ollama
 
-1. Click the **Models & agents** button in the header (chip icon) and pick
+1. Click the **Models & agents** button in the status bar (chip icon) and pick
    the **Ollama** tile (hovering it and picking **Install Ollama…** lands on
    the same section) — or open **Settings → Agents → Ollama Models**.
 2. Click **Run in terminal** to run the installer in a visible terminal tab:
@@ -202,7 +202,7 @@ page also offers **Install** cards for the three that Tabtivity can install.
 ## A model server on another machine (vLLM)
 
 A runtime can also be a server on a machine you reach over SSH: a remote
-project's host or one of the header's **Machines** entries. It is made for a
+project's host or one of the status bar's **Machines** entries. It is made for a
 shared **vLLM**: one account runs the server and several people use it, each
 through their own SSH login.
 

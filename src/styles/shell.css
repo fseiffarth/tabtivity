@@ -224,6 +224,124 @@ html[data-steer-region="header"] .app-header.is-autohide {
 
 }
 
+/* The top bar's right end: only the window's own controls (and the fullscreen
+   pin). Everything global moved to the bottom status bar. */
+.header-wm {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 4px;
+  flex-shrink: 0;
+}
+
+/* ── Bottom status bar (layout/StatusBar.tsx) ─────────────────────────────
+   The window's foot: the active project's context on the left, then the global
+   apps and menus, the machine-state cluster and the clock (its right group keeps
+   `.header-right`, so those rules hold here). The same frame as the top bar —
+   its fill and its ink — with the seam on its top edge. 32px: the controls drop
+   to 26px squares to fit. Stays docked in fullscreen. */
+.app-statusbar {
+  --classic-header-control: 26px;
+  --text-primary: var(--top-frame-text);
+  --text-secondary: var(--top-frame-text-secondary);
+  --text-muted: var(--top-frame-text-muted);
+  flex: none;
+  height: 32px;
+  min-height: 32px;
+  display: flex;
+  align-items: stretch;
+  position: relative;
+  z-index: 80;
+  background: var(--top-frame-bg);
+  box-shadow: 0 -1px 0 var(--top-frame-seam);
+}
+.app-statusbar .header-right {
+  gap: 4px;
+  padding: 0 6px;
+}
+.app-statusbar
+  :is(
+    .global-apps-menu-btn,
+    .mail-indicator-btn,
+    .calendar-indicator-btn,
+    .todo-indicator-btn,
+    .cockpit-indicator-btn,
+    .agents-indicator-btn,
+    .assistant-indicator-btn,
+    .inbox-indicator-btn,
+    .alerts-toggle-btn,
+    .local-model-btn,
+    .help-agent-btn,
+    .vpn-indicator-btn,
+    .machines-indicator-btn,
+    .mobile-indicator-btn,
+    .dev-build-btn
+  ) {
+  height: 26px;
+  min-width: 26px;
+}
+.app-statusbar .global-apps-menu-btn > svg {
+  width: 16px;
+  height: 16px;
+}
+/* Its menus rise from the bar's top edge instead of hanging off the top bar's
+   bottom one (`.global-apps-menu .tab-new-menu` sets `top: 100%`), and take the
+   theme's ink back like the top bar's menus do. */
+.app-statusbar .global-apps-menu > :is(.tab-new-menu, .project-switcher-add-menu) {
+  top: auto;
+  bottom: 100%;
+}
+.app-statusbar .tab-new-menu,
+.app-statusbar .project-switcher-add-menu,
+.app-statusbar .context-menu {
+  --text-primary: var(--text-primary-base);
+  --text-secondary: var(--text-secondary-base);
+  --text-muted: var(--text-muted-base);
+}
+.statusbar-left {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  overflow: hidden;
+}
+.statusbar-context {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.statusbar-context-name {
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.statusbar-context-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+}
+.statusbar-context-sync {
+  color: var(--text-secondary);
+}
+.statusbar-context-agents.is-working {
+  color: var(--status-working, var(--success));
+}
+.statusbar-context-agents.is-waiting {
+  color: var(--status-decision, var(--warning));
+}
+/* Narrow windows keep the project's name and drop the rest first. */
+.app-statusbar[data-width-tier="3"] :is(.statusbar-context-branch, .statusbar-context-agents) {
+  display: none;
+}
+
 /* macOS draws native traffic-light buttons over the top-left of the window
    (Overlay title-bar style; see tauri.macos.conf.json). Reserve room so the
    logo chip that opens the bar doesn't sit under them, and the custom

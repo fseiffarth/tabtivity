@@ -63,7 +63,7 @@ project is measured on its host only when you click it while connected.
 
 ## Machines
 
-The header's **Machines** indicator lists your SSH machines that belong to no
+The status bar's **Machines** indicator lists your SSH machines that belong to no
 single project, with their state and a live load bar. Click it for the
 Machines view: this machine's meters on top, then one list of every SSH host
 your projects use and every machine you added, merged by host name and sorted

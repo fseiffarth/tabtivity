@@ -23,7 +23,7 @@ settings.
 
 ## Set it up
 
-Until Mobile is set up, clicking the Mobile indicator in the header opens a
+Until Mobile is set up, clicking the Mobile indicator in the status bar opens a
 **Set up Tabtivity Mobile** guide with these same steps and a button for the
 Tailscale command.
 
@@ -55,7 +55,7 @@ Tailscale command.
    phones**, including ones you pair later; to limit it, press the
    **All phones ▾** button beside it and pick **Only these phones**, then tick
    the phones. The side panel's phone button opens the same choice.
-6. **Add the phone.** Press **Add device** (Settings → Mobile, or the header's
+6. **Add the phone.** Press **Add device** (Settings → Mobile, or the status bar's
    phone menu): it makes a one-time pairing code and shows it as a QR code.
    Scan it with the phone's camera (Tailscale must be connected there); the
    page opens with the code already filled in. Name the phone and pair. The
@@ -209,7 +209,7 @@ is refused. Works with the desktop window closed.
 - **Keep running when Tabtivity is closed** (off unless you turn it on) leaves
   the Mobile host up after you quit, so the phone, scheduled prompts and
   reminders go on with no window; open tabs still close on quit. Tabtivity
-  asks once, at the first start with Mobile on; the switch is in the header's
+  asks once, at the first start with Mobile on; the switch is in the status bar's
   phone menu and in Settings → Mobile.
 - Creating a new tab from the phone needs Tabtivity up, or the switch above
   on. With no window open, the phone's ＋ still starts a shell, a plain
@@ -598,7 +598,7 @@ under their own name. A row per file says **Uploading…**, then **Added to
   in that folder; leave the folder and the row's Undo is gone (the desktop's
   stays). An Undo is refused ("Kept — it was changed or moved since") once the
   file was edited, moved or renamed.
-- On the desktop, the header's inbox (the tray for what **Send to desktop**
+- On the desktop, the status bar's inbox (the tray for what **Send to desktop**
   sent) lists every upload of the last 24 hours under **Added to projects**:
   project · path, size, how long ago and which phone. **Undo** (click twice)
   deletes the file while it is still exactly as the phone sent it; **Keep**
@@ -828,7 +828,7 @@ close and reopen the app.
 The desktop keeps the phone's server up to date by itself: each time Tabtivity
 starts, a server older than Tabtivity is replaced (phones reconnect within
 seconds). If that fails — Tailscale down, say — the old server keeps running
-and **Update** in the header's Mobile menu (or **Settings → Mobile → Update
+and **Update** in the status bar's Mobile menu (or **Settings → Mobile → Update
 mobile host**) does it by hand; either appears only while the server is behind.
 **Reconnect** in that menu restarts the server if it stopped.
 
@@ -899,7 +899,7 @@ section shown.
 
 ## If a phone goes missing
 
-The header's Mobile button shows the host status. **Revoke** drops one device;
+The status bar's Mobile button shows the host status. **Revoke** drops one device;
 **Lock down** forgets every paired device and stops the host. Both also cancel
 the prompts that phone was holding for an agent, the schedules it made or
 last edited, and the collected prompts it wrote once they are sent, so

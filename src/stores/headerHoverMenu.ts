@@ -40,11 +40,14 @@ function trackPointer() {
   );
 }
 
-/** Mostly sideways or upward: running along the bar to the next icon, not down
- *  into this one's list. An unknown direction counts as heading down. */
-function goingAlongBar(): boolean {
+/** Mostly sideways or away from the menus: running along the bar to the next
+ *  icon, not into this one's list. The top bar's lists hang below it (`down`
+ *  is the way in), the status bar's rise above it (`up`). An unknown direction
+ *  counts as heading in. */
+function goingAlongBar(way: "down" | "up" = "down"): boolean {
   if (step.dx === 0 && step.dy === 0) return false;
-  return step.dy <= 0 || 2 * step.dy < Math.abs(step.dx);
+  const inward = way === "down" ? step.dy : -step.dy;
+  return inward <= 0 || 2 * inward < Math.abs(step.dx);
 }
 
 /**
@@ -59,12 +62,22 @@ function goingAlongBar(): boolean {
  * 0, so a `mouseenter` in the same pointer move (into a portaled list, or back
  * onto the wrapper) still cancels it. No event (a non-pointer path) keeps the
  * grace.
+ *
+ * The apps, menus and machine state live in the bottom status bar
+ * (`.app-statusbar`), whose lists open upward: the same rule, mirrored. Which
+ * bar a leave belongs to is whichever the pointer is nearer.
  */
 export function headerMenuCloseDelay(e?: Pick<MouseEvent, "clientY">): number {
   if (!e) return BAR_LEAVE_GRACE_MS;
   const bar = document.querySelector(".app-header");
-  if (!bar) return BAR_LEAVE_GRACE_MS;
-  const bottom = bar.getBoundingClientRect().bottom;
+  const foot = document.querySelector(".app-statusbar");
+  const bottom = bar?.getBoundingClientRect().bottom;
+  const top = foot?.getBoundingClientRect().top;
+  if (top !== undefined && (bottom === undefined || e.clientY > (bottom + top) / 2)) {
+    if (e.clientY <= top - BAR_LEAVE_SLACK_PX) return 0;
+    return e.clientY > top && goingAlongBar("up") ? 0 : BAR_LEAVE_GRACE_MS;
+  }
+  if (bottom === undefined) return BAR_LEAVE_GRACE_MS;
   if (e.clientY >= bottom + BAR_LEAVE_SLACK_PX) return 0;
   return e.clientY < bottom && goingAlongBar() ? 0 : BAR_LEAVE_GRACE_MS;
 }

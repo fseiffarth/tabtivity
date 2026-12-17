@@ -206,11 +206,13 @@ export function setHeaderPin(
 }
 
 /**
- * How far the top bar folds itself at a width, in px of `.app-header`: tier 1
- * folds the apps' badges, tier 2 the clock too, tier 3 collapses the status
- * cluster. Automatic and never stored; the user's pins stay what they are.
- * Read off the window's real width by a ResizeObserver (`HeaderBar`), because
- * the window is what resizes and a media query answers for the screen's zoom.
+ * How far a bar folds itself at a width, in px of the bar. The bottom status
+ * bar (`StatusBar`, `.app-statusbar`): tier 1 folds the apps' badges, tier 2
+ * the clock too, tier 3 collapses the status cluster. The top bar (`HeaderBar`)
+ * reads its own tier only for the box-pill budget (`boxPillBudget`).
+ * Automatic and never stored; the user's pins stay what they are. Read off the
+ * bar's real width by a ResizeObserver, because the window is what resizes and
+ * a media query answers for the screen's zoom.
  */
 export function headerWidthTier(width: number): HeaderWidthTier {
   if (width >= 1280) return 0;

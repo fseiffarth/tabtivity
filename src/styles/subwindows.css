@@ -1359,7 +1359,7 @@ html:is([data-steer="panes"], [data-steer="scroll"]) .focus-frame {
    center panel clips the spread to itself. Nothing here animates. */
 /* The header's contents fade, not the bar: its fill stays solid, which the
    fullscreen header floating over the panes depends on. */
-html:is([data-steer="panes"], [data-steer="tabs"], [data-steer="scroll"]) .app-header > * {
+html:is([data-steer="panes"], [data-steer="tabs"], [data-steer="scroll"]) :is(.app-header, .app-statusbar) > * {
   opacity: 0.4;
 }
 html[data-steer="scroll"] .side-panel.open {
@@ -1377,7 +1377,7 @@ html[data-steer="scroll"] .focus-frame::before {
   box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--bg-main) 65%, transparent);
 }
 html[data-steer-region="side"] .side-panel.open,
-html[data-steer-region="header"] .app-header,
+html[data-steer-region="header"] :is(.app-header, .app-statusbar),
 html[data-steer-region="chrome"] .root-console-backdrop .root-overlay-bar:not(.root-overlay-subbar),
 html[data-steer-region="chrome"] .detached-titlebar,
 html[data-steer-region="overlay"] .steer-layer,

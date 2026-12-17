@@ -80,11 +80,11 @@ the **Root** chip). See `mail-calendar`.
 ## Tabtivity navigation
 
 Press **Shift+Space**. A bar docks under the panes (the level ladder
-Projects › Subwindows › Tabs › Inside — Top bar leads it on the project level,
+Projects › Subwindows › Tabs › Inside — Bars leads it on the project level,
 Subwindows is left out with one subwindow — the move keys, the jumps, and the keys
 that leave) and every other key shows as a small coloured cap on the control it
 fires: W on the tab, N O 1–9 + above the + button, Space L G K on the prompt line,
-M C T , on the top bar, B P on the side rail. **H** folds the bar down to its
+M C T , on the status bar, B P on the side rail. **H** folds the bar down to its
 ladder. The app answers single keys, even while a terminal has focus. Shortcuts
 with Ctrl, Alt or ⌘ keep their usual meaning and never reach the terminal:
 **Ctrl+P** prints the tab you are steering, Ctrl+K opens the command palette,
@@ -96,7 +96,7 @@ current project's tabs; **E S D F** work like **↑ ← ↓ →** throughout.
 |---|---|
 | (unbound) | Next / previous tab (Shift: back), running on into the next subwindow past the last one, on the subwindow level too. No default key — Tab cycles the Reader views; bind one in Settings → Keyboard |
 | S F / ← → | Previous / next tab within the subwindow, wrapping — never into another one; Shift+←/→ switches the subwindow (on the subwindow level: subwindow; on the project level: project) |
-| E / ↑ | Up a level: tabs → subwindows → projects → the top bar (the subwindow level only exists with two or more subwindows; with one, ↑/↓ skip it) |
+| E / ↑ | Up a level: tabs → subwindows → projects → the bars (the top bar and the status bar, walked as one row; the subwindow level only exists with two or more subwindows; with one, ↑/↓ skip it) |
 | D / ↓ | Back down a level |
 | 1–9 | Tabs: new agent tab — or, on a tab that is asking, pick that option of its question at once (the free-text option opens the Chat view's field, or on the Terminal view moves the highlight there and hands you the terminal). Projects: jump to a station (1 = root, 2 = first pill) |
 | K / L | On an agent tab whose Chat shows prompts still queued behind a busy turn: **K** Send now (a Claude tab sends the queue into the turn with Claude's own Ctrl+X Ctrl+S, so a running command moves to the background; a Codex tab takes the queue in at its next step, nothing stopped; OpenCode stops the turn so the queue goes at once; steering stays on), **L** Cancel and edit (takes the queued prompts back into the text box and hands you the keyboard). Shown only while the bubbles' buttons are |
@@ -153,7 +153,7 @@ Dialogs and menus don't end the mode. Whatever comes up on top — a confirm, th
 New project dialog, a right-click menu, a top-bar menu, the root console — gets
 the highlight: E D go row to row, S F along a row, Enter presses, and Esc closes
 it the way its own Escape would. The mode then returns to where the dialog was
-opened. On the top bar, S F walk its buttons and D drops a button's menu.
+opened. On the bars, S F walk the top bar's buttons and then the status bar's, and D drops a button's menu.
 A text field takes your typing whenever the caret is in it: a dialog that
 opens with one focused (New Folder, Rename project), an inline field a menu
 pick opened (a tab's or box's rename), or Enter on any text field. Esc in a

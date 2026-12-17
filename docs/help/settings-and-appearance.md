@@ -5,7 +5,7 @@ keywords: [settings, preferences, theme, dark, light, colors, customize, languag
 related: [getting-started, keyboard, troubleshooting, files-and-viewers, lantern]
 ---
 
-Open Settings with the gear in the project bar. The left column groups the
+Open Settings with the gear in the status bar at the bottom of the window. The left column groups the
 pages: **General**, **Workspace & apps**, **Agents**, **Remote & mobile** and
 **System**; **Search settings…** at the top finds any setting by name, and
 each result has a copy-link icon that copies a link straight to that setting
@@ -73,9 +73,9 @@ see `lantern`) and **Classic**, the look from before Lantern.
 - **What open tabs hold** estimates each tab's memory, largest first; **Show**
   jumps to one.
 
-**Resource monitor** chooses whether the header shows CPU, RAM and GPU use
-(all three are off until you switch them on), and can collapse the header's
-status indicators.
+**Resource monitor** chooses whether the status bar shows CPU, RAM and GPU use
+(all three are off until you switch them on), and can collapse the status bar's
+indicators.
 
 ## Experimental
 

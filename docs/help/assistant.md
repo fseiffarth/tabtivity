@@ -16,7 +16,7 @@ that need no project ("what does this error mean", "find me the paper on X",
 
 1. Tabby is on in a new install. If it was switched off, switch it on
    again at the top of **Settings → Agents → Tabby**.
-2. A **Tabby** button (a hexagon with a face) appears in the top bar, the
+2. A **Tabby** button (a hexagon with a face) appears in the status bar at the bottom of the window, the
    Cockpit window's title bar gets a **Tabby** tab before Mail, and
    **Settings → Agents** gets a **Tabby** page.
 3. Click the button to open the Cockpit window on Tabby, or press
@@ -128,7 +128,7 @@ off removes the button. There is no phone chat on Windows (it needs tmux).
 ## Troubleshooting
 
 - **No Tabby button or tab**: its switch (Settings → Agents → Tabby) was turned
-  off, or the button was folded behind the top bar's ‹ chevron. On a narrow window the tabs fold into the ▾ menu.
+  off, or the button was folded behind the status bar's ‹ chevron. On a narrow window the tabs fold into the ▾ menu.
   Tabby is no longer in the side panel.
 - **A model says it cannot search**: local models need a search service set up.
 - **`not_public` on a page you can open in your browser**: the address is on

@@ -184,7 +184,7 @@ Host session, the tools and their settings.
 
 ## The Models & agents menu
 
-The chip-icon button in the header hubs local Ollama models (load, unload,
+The chip-icon button in the status bar hubs local Ollama models (load, unload,
 pull, role chips), installed agent CLIs (Default, "+ tab", Root and MCP
 chips), **Manage CLIs…**, **Skills library…**, and live CPU/RAM/GPU meters.
 Hover it for the quick menu; **click** it to open the **Models** view of the

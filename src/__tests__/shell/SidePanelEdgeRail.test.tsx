@@ -107,6 +107,7 @@ vi.mock("../../stores/timer", () => ({
 
 // The panel itself is not under test here — only the rail that opens it.
 vi.mock("../../components/layout/HeaderBar", () => ({ HeaderBar: () => null }));
+vi.mock("../../components/layout/StatusBar", () => ({ StatusBar: () => null }));
 vi.mock("../../components/layout/CenterPanel", () => ({ CenterPanel: () => null }));
 vi.mock("../../components/layout/SidePanel", () => ({
   SidePanel: (p: {
