@@ -53,7 +53,8 @@ pub struct Wake {
 pub async fn tabs_mcp_traffic(scope: String, tab_id: Option<String>) -> Result<Vec<MessageView>, String> {
     app_core::rt::spawn_blocking(move || tabs_mcp::traffic(&scope, tab_id.as_deref()))
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?
+        .map_err(str::to_string)
 }
 
 /// The user's Deliver click: the notice and the tab's schedule target, which
@@ -115,7 +116,7 @@ fn wake_opted_in(extra: &std::collections::HashMap<String, Value>) -> bool {
 fn wake_in(state: &std::path::Path, scope: &str, opted_in: bool, alive: &dyn Fn(&str) -> bool) -> Wake {
     let mut wake = Wake { notice: tabs_mcp::NOTICE, schedule_target_ids: Vec::new() };
     if !opted_in || !tabs_mcp::enabled_in(&state.join("settings.json")) { return wake; }
-    wake.schedule_target_ids = tabs_mcp::wake_claims_in(state, scope, std::time::Instant::now(), alive)
+    wake.schedule_target_ids = tabs_mcp::wake_claims_in(state, scope, tabs_mcp::Now::real(), alive)
         .iter()
         .filter_map(|tab| schedule_target_in(state, scope, tab))
         .collect();

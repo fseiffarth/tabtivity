@@ -39,13 +39,13 @@ fn grant(state: &Path, scope: &str, tab: &str, class: Class) -> Tab {
 struct World2 {
     enabled: bool,
     registry: Registry,
-    now: Instant,
+    now: Now,
     marks: RefCell<Vec<String>>,
     unmarks: RefCell<Vec<String>>,
 }
 
 impl World2 {
-    fn new() -> Self { World2 { enabled: true, registry: Registry::Open, now: Instant::now(), marks: RefCell::default(), unmarks: RefCell::default() } }
+    fn new() -> Self { World2 { enabled: true, registry: Registry::Open, now: Now::real(), marks: RefCell::default(), unmarks: RefCell::default() } }
 
     fn reply(&self, tab: &Tab, message: &Value) -> Value {
         let registry = |_: &Path, _: &str| self.registry;
@@ -153,7 +153,7 @@ fn send_inbox_and_ack() {
     let after = w.call(&b, TOOL_INBOX, json!({"ack": [id]}));
     assert_eq!(after["unread"], 0);
     assert_eq!(after["messages"], json!([]));
-    let traffic = traffic_in(state.path(), "p", Some("b"));
+    let traffic = traffic_of(state.path(), "p", Some("b"));
     assert_eq!(traffic.len(), 2);
     assert!(traffic.iter().any(|m| m.id == id && m.read && m.from_tab == "a" && m.to_tab == "b"));
     // Someone else's id in ack is ignored: a's message to b stays b's to ack.
@@ -163,8 +163,12 @@ fn send_inbox_and_ack() {
     assert_eq!(unread_count_in(state.path(), "p", "a"), 1);
 }
 
+fn traffic_of(state: &Path, scope: &str, tab: Option<&str>) -> Vec<MessageView> {
+    traffic_in(state, scope, tab).expect("a readable mailbox")
+}
+
 fn unread_count_in(state: &Path, scope: &str, tab: &str) -> usize {
-    traffic_in(state, scope, Some(tab)).iter().filter(|m| m.to_tab == tab && !m.read).count()
+    traffic_of(state, scope, Some(tab)).iter().filter(|m| m.to_tab == tab && !m.read).count()
 }
 
 #[test]
@@ -278,7 +282,7 @@ fn budgets_answer_retry_after_and_survive_a_regrant() {
     assert_eq!(again.binding.handle, a.binding.handle);
     assert_eq!(w.send(&again, &b, "still over")["category"], BUDGET);
     // An hour on, it is admitted again.
-    let later = World2 { now: w.now + HOUR, ..World2::new() };
+    let later = World2 { now: w.now.plus(HOUR), ..World2::new() };
     assert_eq!(later.send(&again, &b, "later")["status"], "queued");
 }
 
@@ -297,18 +301,30 @@ fn reads_have_their_own_budget() {
 }
 
 #[test]
-fn messages_expire_after_a_day() {
+fn read_messages_expire_after_a_day_and_unread_ones_after_a_week() {
     let _serial = serial();
     let state = tempfile::tempdir().unwrap();
     let a = grant(state.path(), "p", "a", Class::Cloud);
     let b = grant(state.path(), "p", "b", Class::Cloud);
     let w = World2::new();
-    w.send(&a, &b, "soon gone");
-    let almost = World2 { now: w.now + LIFE - Duration::from_secs(1), ..World2::new() };
+    let read = w.send(&a, &b, "read, then gone")["id"].as_str().unwrap().to_string();
+    w.send(&a, &b, "unread, stays a week");
+    w.call(&b, TOOL_INBOX, json!({"ack": [read]}));
+    let second = Duration::from_secs(1);
+    let almost = World2 { now: w.now.plus(LIFE - second), ..World2::new() };
     assert_eq!(almost.call(&b, TOOL_INBOX, json!({}))["unread"], 1);
-    let later = World2 { now: w.now + LIFE, ..World2::new() };
-    assert_eq!(later.call(&b, TOOL_INBOX, json!({}))["unread"], 0);
-    assert!(traffic_in(state.path(), "p", None).is_empty());
+    assert_eq!(traffic_of(state.path(), "p", None).len(), 2, "a day less a second: both kept");
+    let later = World2 { now: w.now.plus(LIFE), ..World2::new() };
+    assert_eq!(later.call(&b, TOOL_INBOX, json!({}))["unread"], 1, "the unread one is still there");
+    assert_eq!(traffic_of(state.path(), "p", None).len(), 1, "the read one went after a day");
+    let week = World2 { now: w.now.plus(UNREAD_LIFE - second), ..World2::new() };
+    assert_eq!(week.call(&b, TOOL_INBOX, json!({}))["unread"], 1);
+    let past = World2 { now: w.now.plus(UNREAD_LIFE), ..World2::new() };
+    assert_eq!(past.call(&b, TOOL_INBOX, json!({}))["unread"], 0);
+    assert!(traffic_of(state.path(), "p", None).is_empty());
+    // The file lost them too, with the next write.
+    past.send(&a, &b, "a new one");
+    assert_eq!(persist::load(state.path(), "p").unwrap().messages.len(), 1);
 }
 
 #[test]
@@ -348,8 +364,8 @@ fn purge_scope_empties_the_mailbox() {
     w.send(&c, &d, "elsewhere");
     assert_eq!(purge_scope("p-purge"), 2);
     assert_eq!(w.call(&b, TOOL_INBOX, json!({}))["unread"], 0);
-    assert!(traffic_in(state.path(), "p-purge", None).is_empty());
-    assert_eq!(traffic_in(state.path(), "p-kept", None).len(), 1);
+    assert!(traffic_of(state.path(), "p-purge", None).is_empty());
+    assert_eq!(traffic_of(state.path(), "p-kept", None).len(), 1);
     assert_eq!(purge_scope("p-purge"), 0);
 }
 
@@ -544,11 +560,11 @@ fn retry_after_is_rounded_up_so_the_call_then_is_admitted() {
     for i in 0..READS_PER_HOUR {
         assert_eq!(w.call(&a, TOOL_LIST, json!({}))["status"], "ok", "{i}");
     }
-    let at = w.now + Duration::from_millis(500);
+    let at = w.now.plus(Duration::from_millis(500));
     let over = World2 { now: at, ..World2::new() }.call(&a, TOOL_LIST, json!({}));
     assert_eq!(over["category"], BUDGET);
     let secs = over["retryAfterSecs"].as_u64().unwrap();
-    let then = World2 { now: at + Duration::from_secs(secs), ..World2::new() };
+    let then = World2 { now: at.plus(Duration::from_secs(secs)), ..World2::new() };
     assert_eq!(then.call(&a, TOOL_LIST, json!({}))["status"], "ok", "retry after {secs}s");
 }
 
@@ -693,4 +709,185 @@ fn only_the_scopes_own_registry_entry_can_make_it_unreadable() {
     assert_eq!(registry_at(state.path(), "r"), Registry::Open, "no entry");
     write(json!({"not": "a list"}));
     assert_eq!(registry_at(state.path(), "p"), Registry::Unreadable);
+}
+
+// ── Persistence ─────────────────────────────────────────────────────────────
+
+fn mailbox_file(state: &Path, scope: &str) -> std::path::PathBuf {
+    persist::path_of(state, scope).expect("a project scope has a mailbox")
+}
+
+#[test]
+fn the_mailbox_is_a_private_file_in_the_session_folder_and_round_trips() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let b = grant(state.path(), "p", "b", Class::Cloud);
+    let w = World2::new();
+    let file = mailbox_file(state.path(), "p");
+    assert_eq!(file, state.path().join("sessions").join("p").join("tab_messages.json"));
+    assert!(!file.exists(), "nothing is written before the first message");
+    let id = w.send(&a, &b, "kept on disk")["id"].as_str().unwrap().to_string();
+    let loaded = persist::load(state.path(), "p").unwrap();
+    assert_eq!(loaded.v, 1);
+    assert_eq!(loaded.messages.len(), 1);
+    let stored = &loaded.messages[0];
+    assert_eq!((stored.id.as_str(), stored.kind, stored.text.as_deref()), (id.as_str(), Kind::Tab, Some("kept on disk")));
+    assert_eq!(stored.to, persist::Dest::Tab("b".into()));
+    let from = stored.from.as_ref().unwrap();
+    assert_eq!((from.tab.as_str(), from.class.as_str(), from.cli.as_str()), ("a", "cloud", "claude"));
+    assert!(stored.read_by.is_empty());
+    // Handles are never stored, nor any tab-id-free secret.
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(!text.contains(&a.binding.handle) && !text.contains(&b.binding.handle), "{text}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    // An ack lands in `readBy`.
+    w.call(&b, TOOL_INBOX, json!({"ack": [id]}));
+    assert_eq!(persist::load(state.path(), "p").unwrap().messages[0].read_by, vec!["b".to_string()]);
+}
+
+/// What a restart leaves: unread messages, handles derived again, no wake, and
+/// the hook marker for a tab that comes up with unread mail.
+#[test]
+fn a_restart_keeps_unread_mail_derives_handles_again_wakes_nothing_and_leaves_the_marker() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let b = grant(state.path(), "p", "b", Class::Cloud);
+    let w = World2::new();
+    w.send(&a, &b, "survives");
+    let read = w.send(&a, &b, "already read")["id"].as_str().unwrap().to_string();
+    w.call(&b, TOOL_INBOX, json!({"ack": [read]}));
+    store::forget_state(state.path());
+    // The first use of the scope loads the file.
+    assert_eq!(traffic_of(state.path(), "p", None).len(), 2);
+    let marks = RefCell::new(Vec::<String>::new());
+    let mark = |pty: &str| marks.borrow_mut().push(pty.to_string());
+    let a2 = grant(state.path(), "p", "a", Class::Cloud);
+    let b2 = grant(state.path(), "p", "b", Class::Cloud);
+    store::enrol_with(a2.binding.clone(), &a2.pty, &a2.session.id, &mark, w.now.ms);
+    assert!(marks.borrow().is_empty(), "a tab with nothing unread gets no marker");
+    store::enrol_with(b2.binding.clone(), &b2.pty, &b2.session.id, &mark, w.now.ms);
+    assert_eq!(*marks.borrow(), vec![b2.pty.clone()], "unread mail leaves the hook marker");
+    assert!(w.wakes(state.path()).is_empty(), "a restart wakes nothing");
+    let inbox = w.call(&b2, TOOL_INBOX, json!({}));
+    assert_eq!(inbox["unread"], 1);
+    assert_eq!(inbox["messages"][0]["text"], "survives");
+    assert_eq!(inbox["messages"][0]["from"]["handle"], a2.binding.handle.as_str(), "the handle is derived again");
+}
+
+#[test]
+fn an_unparsable_mailbox_fails_closed_and_is_never_overwritten() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let file = mailbox_file(state.path(), "p");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, b"{not json at all").unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let b = grant(state.path(), "p", "b", Class::Cloud);
+    let w = World2::new();
+    for tool in [TOOL_LIST, TOOL_INBOX] {
+        assert_eq!(w.call(&a, tool, json!({}))["category"], UNAVAILABLE, "{tool}");
+    }
+    assert_eq!(w.send(&a, &b, "x")["category"], UNAVAILABLE);
+    assert_eq!(traffic_in(state.path(), "p", None), Err("unavailable"));
+    assert!(w.wakes(state.path()).is_empty());
+    assert_eq!(deliver_claim_in(state.path(), "p", "b", &session_alive), Err("unavailable"));
+    assert_eq!(std::fs::read(&file).unwrap(), b"{not json at all", "left exactly as it was");
+    // Another scope of the same state dir is unaffected.
+    let c = grant(state.path(), "q", "c", Class::Cloud);
+    assert_eq!(w.call(&c, TOOL_LIST, json!({}))["status"], "ok");
+    // A newer file version is refused the same way.
+    purge_scope_in(state.path(), "p");
+    std::fs::write(&file, br#"{"v": 2, "messages": []}"#).unwrap();
+    assert_eq!(w.call(&a, TOOL_LIST, json!({}))["category"], UNAVAILABLE);
+    assert_eq!(std::fs::read(&file).unwrap(), br#"{"v": 2, "messages": []}"#);
+    // Clear is the way out.
+    purge_scope_in(state.path(), "p");
+    assert!(!file.exists());
+    assert_eq!(w.send(&a, &b, "after clear")["status"], "queued");
+    assert_eq!(traffic_of(state.path(), "p", None).len(), 1);
+}
+
+#[test]
+fn a_failed_write_answers_unavailable_and_changes_nothing() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let b = grant(state.path(), "p", "b", Class::Cloud);
+    let w = World2::new();
+    let kept = w.send(&a, &b, "kept")["id"].as_str().unwrap().to_string();
+    persist::fail_writes(true);
+    assert_eq!(w.send(&a, &b, "lost")["category"], UNAVAILABLE);
+    assert_eq!(w.call(&b, TOOL_INBOX, json!({"ack": [kept.clone()]}))["category"], UNAVAILABLE);
+    persist::fail_writes(false);
+    assert!(w.marks.borrow().len() == 1, "only the first send marked the recipient");
+    assert_eq!(traffic_of(state.path(), "p", None).len(), 1, "the failed send left no message");
+    let inbox = w.call(&b, TOOL_INBOX, json!({}));
+    assert_eq!(inbox["unread"], 1, "the failed ack left the message unread");
+    assert_eq!(persist::load(state.path(), "p").unwrap().messages.len(), 1);
+}
+
+#[test]
+fn purge_and_clear_remove_the_messages_from_disk_too() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let b = grant(state.path(), "p", "b", Class::Cloud);
+    let w = World2::new();
+    w.send(&a, &b, "one");
+    w.send(&b, &a, "two");
+    assert_eq!(persist::load(state.path(), "p").unwrap().messages.len(), 2);
+    assert_eq!(purge_scope_in(state.path(), "p"), 2);
+    assert!(persist::load(state.path(), "p").unwrap().messages.is_empty());
+    // A scope nothing loaded still clears its file.
+    persist::apply(state.path(), "r", &[persist::Op::Insert(Box::new(persist::StoredMessage {
+        id: "m_0123456789abcdef".into(), kind: Kind::Tab, from: None, class: "cloud".into(), to: persist::Dest::Tab("x".into()),
+        sent_at: w.now.ms, reply_to: None, text: Some("t".into()), event: None, depth: 0, read_by: vec![],
+    }))], w.now.ms).unwrap();
+    assert_eq!(purge_scope_in(state.path(), "r"), 1);
+    assert!(persist::load(state.path(), "r").unwrap().messages.is_empty());
+}
+
+/// A second window process on the same state dir patches by id: what it wrote
+/// is still in the file after this process writes, and the reverse.
+#[test]
+fn two_processes_patching_one_file_lose_no_message() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let b = grant(state.path(), "p", "b", Class::Cloud);
+    let w = World2::new();
+    w.send(&a, &b, "from this process");
+    // The other process inserts its own message ...
+    persist::apply(state.path(), "p", &[persist::Op::Insert(Box::new(persist::StoredMessage {
+        id: "m_ffffffffffffffff".into(), kind: Kind::Tab, from: Some(persist::StoredSender { tab: "z".into(), class: "cloud".into(), cli: "codex".into() }),
+        class: "cloud".into(), to: persist::Dest::Tab("b".into()), sent_at: w.now.ms, reply_to: None, text: Some("from the other".into()),
+        event: None, depth: 0, read_by: vec![],
+    }))], w.now.ms).unwrap();
+    // ... and this one writes again.
+    w.send(&a, &b, "second from this process");
+    let ids: Vec<String> = persist::load(state.path(), "p").unwrap().messages.into_iter().map(|m| m.id).collect();
+    assert_eq!(ids.len(), 3, "{ids:?}");
+    assert!(ids.contains(&"m_ffffffffffffffff".to_string()));
+    // An ack by this process leaves the other's message as it was.
+    w.read_all(&b);
+    let file = persist::load(state.path(), "p").unwrap();
+    for m in &file.messages {
+        let expected: Vec<String> = if m.id == "m_ffffffffffffffff" { vec![] } else { vec!["b".to_string()] };
+        assert_eq!(m.read_by, expected, "{}", m.id);
+    }
+}
+
+#[test]
+fn a_reserved_scope_has_no_mailbox_file() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    assert!(persist::path_of(state.path(), "root").is_none());
+    assert!(persist::path_of(state.path(), "").is_none());
+    assert!(persist::load(state.path(), "root").is_err());
 }

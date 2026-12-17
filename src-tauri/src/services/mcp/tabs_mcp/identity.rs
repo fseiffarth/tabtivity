@@ -33,6 +33,54 @@ impl Class {
     }
 }
 
+impl Class {
+    /// How a class is written in the mailbox file: `cloud`, `local` or
+    /// `locked:<project>`.
+    pub fn to_stored(&self) -> String {
+        match self {
+            Class::Cloud => "cloud".into(),
+            Class::Local => "local".into(),
+            Class::Locked(project) => format!("locked:{project}"),
+        }
+    }
+
+    /// The class a file's text names; `None` for anything else.
+    pub fn from_stored(text: &str) -> Option<Class> {
+        match text {
+            "cloud" => Some(Class::Cloud),
+            "local" => Some(Class::Local),
+            _ => text.strip_prefix("locked:").filter(|p| !p.is_empty()).map(|p| Class::Locked(p.to_string())),
+        }
+    }
+}
+
+/// Who wrote a message, as the mailbox file keeps it: the saved tab id, the
+/// class and the CLI name. A handle is not part of it: it is derived again
+/// from the tab id wherever a reply needs one, and means nothing after a
+/// restart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Sender {
+    pub tab: String,
+    pub class: Class,
+    pub cli: String,
+}
+
+impl Sender {
+    pub(super) fn to_stored(&self) -> super::persist::StoredSender {
+        super::persist::StoredSender { tab: self.tab.clone(), class: self.class.to_stored(), cli: self.cli.clone() }
+    }
+    pub(super) fn from_stored(s: &super::persist::StoredSender) -> Option<Sender> {
+        Some(Sender { tab: s.tab.clone(), class: Class::from_stored(&s.class)?, cli: s.cli.clone() })
+    }
+    /// The seat this sender held in `state`'s `scope`, for a label lookup and
+    /// a handle (its spawn nonce is not kept: nothing here reads it).
+    pub(super) fn binding(&self, state: &Path, scope: &str) -> Option<Binding> {
+        let handle = handle_of(state, scope, &self.tab)?;
+        let seat = cockpit_mcp::Binding { state: state.into(), scope: scope.into(), id: self.tab.clone(), spawn: String::new() };
+        Some(Binding { seat, class: self.class.clone(), handle, cli: self.cli.clone() })
+    }
+}
+
 /// A tab's seat in the lane: the cockpit binding (state dir, scope, saved tab
 /// id), its class and the handle siblings know it by.
 #[derive(Debug, Clone)]
@@ -45,6 +93,9 @@ pub(crate) struct Binding {
 }
 
 impl Binding {
+    pub(super) fn sender(&self) -> Sender {
+        Sender { tab: self.seat.id.clone(), class: self.class.clone(), cli: self.cli.clone() }
+    }
     pub(super) fn same_seat(&self, other: &Binding) -> bool {
         self.seat.state == other.seat.state && self.seat.scope == other.seat.scope && self.seat.id == other.seat.id
     }

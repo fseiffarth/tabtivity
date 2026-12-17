@@ -26,10 +26,12 @@
 //!   result marked as written by another agent tab. What may reach a prompt is
 //!   [`NOTICE`] alone, one fixed host-built sentence.
 //!
-//! State is in memory in the granting process (the window): members, messages
-//! and budgets die with it. A respawn of a saved tab keeps its handle and its
-//! inbox. `AppHandle`-free: the window learns of changes through
-//! [`set_change_hook`].
+//! The working copy is in memory in the granting process (the window): members
+//! and budgets die with it. The mailbox is also written to the project's
+//! session folder (`persist`), so unread messages survive a restart; handles
+//! are not stored and are derived again. A respawn of a saved tab keeps its
+//! handle and its inbox. `AppHandle`-free: the window learns of changes
+//! through [`set_change_hook`].
 
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
@@ -75,7 +77,10 @@ pub const MAX_TEXT_CHARS: usize = 4000;
 pub const MAX_UNREAD_PER_TAB: usize = 20;
 pub const MAX_PER_SCOPE: usize = 200;
 pub const MAX_PER_PROCESS: usize = 2000;
-pub const LIFE: Duration = Duration::from_secs(24 * 3600);
+/// How long a read message is kept (from its sending) ...
+pub const LIFE: Duration = persist::READ_LIFE;
+/// ... and an unread one, in the mailbox file as in memory.
+pub const UNREAD_LIFE: Duration = persist::UNREAD_LIFE;
 pub const SENDS_PER_HOUR: usize = 30;
 pub const READS_PER_HOUR: usize = 120;
 /// Automatic wakes per tab per hour (the per-project opt-in, step 7).
@@ -88,12 +93,15 @@ const MAX_ACK: usize = 50;
 const LABEL_MAX_CHARS: usize = crate::services::mobile_control::protocol::MAX_TAB_LABEL;
 
 mod identity;
+mod persist;
 mod store;
 
 pub use identity::Class;
+pub use persist::Kind;
 pub(crate) use identity::{binding_for_spawn, Binding};
 pub use store::{
-    deliver_claim_in, human_input, purge_scope, set_change_hook, sweep, traffic, traffic_in, wake_claims_in, MessageView,
+    deliver_claim_in, human_input, purge_scope, purge_scope_in, set_change_hook, sweep, traffic, traffic_in, wake_claims_in, MessageView,
+    Now,
 };
 pub(crate) use store::{enrol, rebind_pty};
 use identity::*;
@@ -133,6 +141,7 @@ const UNAVAILABLE: &str = "unavailable";
 
 /// The one `not_found` reply: an unknown handle, a handle of another project
 /// and one of another class answer it byte for byte.
+const UNAVAILABLE_MESSAGE: &str = "Messages are unavailable right now.";
 const NOT_FOUND_MESSAGE: &str = "No tab you can reach has that handle. Call tabs_list for the current handles.";
 
 fn refused(category: &'static str, message: &str) -> Value {
@@ -229,7 +238,7 @@ pub(crate) struct Context<'a> {
     /// Remove a tab's hook markers once it read its inbox
     /// (`agent_turn::clear_mail`), by PTY id.
     pub unmark: &'a dyn Fn(&str),
-    pub now: Instant,
+    pub now: Now,
 }
 
 /// A label as a reply carries it: invisible and control characters dropped
@@ -259,7 +268,7 @@ pub fn handle_message(session: &Session, message: &Value) -> Option<Value> {
     let mark = |pty: &str| { let _ = crate::services::agent_turn::note_mail(pty); };
     handle_with(session, message, &Context {
         enabled, registry: &registry_at, label: &label, alive: &crate::services::root_mcp::session_alive, mark: &mark,
-        unmark: &crate::services::agent_turn::clear_mail, now: Instant::now(),
+        unmark: &crate::services::agent_turn::clear_mail, now: Now::real(),
     })
 }
 
@@ -296,6 +305,9 @@ fn call(me: &Binding, name: &str, args: &Value, ctx: &Context) -> Value {
         }
         _ => {}
     }
+    // The scope's mailbox file, read on its first use: one that cannot be read
+    // or parsed fails closed (the window offers Clear) and is never replaced.
+    if !scope_available(me, ctx.now) { return refused(UNAVAILABLE, UNAVAILABLE_MESSAGE); }
     match name {
         TOOL_LIST => list(me, args, ctx),
         TOOL_SEND => send(me, args, ctx),
@@ -326,7 +338,7 @@ fn list(me: &Binding, args: &Value, ctx: &Context) -> Value {
     if !(args.is_null() || args.as_object().is_some_and(|o| o.is_empty())) {
         return refused(INVALID, "tabs_list takes no arguments.");
     }
-    if let Err(retry) = admit(read_budgets(), &me.handle, READS_PER_HOUR, ctx.now) { return budget(retry); }
+    if let Err(retry) = admit(read_budgets(), &me.handle, READS_PER_HOUR, ctx.now.at) { return budget(retry); }
     let tabs: Vec<Value> = siblings(me, ctx).iter()
         .map(|(b, _)| json!({"handle": b.handle, "label": (ctx.label)(b), "cli": b.cli}))
         .collect();
@@ -364,45 +376,25 @@ fn send(me: &Binding, args: &Value, ctx: &Context) -> Value {
         Err(_) => return refused(INVALID, "A message is plain text: not empty; newlines and tabs allowed, no other control or invisible characters."),
         Ok(()) => {}
     }
-    if let Err(retry) = admit(send_budgets(), &me.handle, SENDS_PER_HOUR, ctx.now) { return budget(retry); }
+    if let Err(retry) = admit(send_budgets(), &me.handle, SENDS_PER_HOUR, ctx.now.at) { return budget(retry); }
     if args.to == me.handle { return refused(SELF, "That is your own handle."); }
     let Some((to, pty)) = siblings(me, ctx).into_iter().find(|(b, _)| b.handle == args.to) else {
         return refused(NOT_FOUND, NOT_FOUND_MESSAGE);
     };
-    let Some(id) = new_message_id() else { return refused(UNAVAILABLE, "Messages are unavailable right now.") };
-    let mut w = world().lock_ok();
-    prune_at(&mut w, ctx.now);
-    let from_woken_turn = w.members.iter().any(|m| m.binding.same_seat(me) && m.woken_turn);
-    let unread = w.messages.iter().filter(|m| m.unread_for(&to)).count();
-    if unread >= MAX_UNREAD_PER_TAB {
-        return refused(INBOX_FULL, "That tab has 20 unread messages. Wait until it has read them.");
+    match post_tab_message(me, &to, args.text, args.reply_to, ctx.now) {
+        Ok(id) => {
+            (ctx.mark)(&pty);
+            changed();
+            json!({"status": "queued", "id": id})
+        }
+        Err(refusal) => refusal_reply(refusal),
     }
-    // The scope's and the process's caps: the oldest read messages make room;
-    // a store full of unread ones refuses.
-    let scope = |m: &Message| m.in_scope(&me.seat.state, &me.seat.scope);
-    let in_scope = w.messages.iter().filter(|m| scope(m)).count();
-    if in_scope >= MAX_PER_SCOPE && !drop_oldest_read(&mut w.messages, &scope) {
-        return refused(INBOX_FULL, "This project holds too many unread messages. Wait until they are read.");
-    }
-    if w.messages.len() >= MAX_PER_PROCESS && !drop_oldest_read(&mut w.messages, &|_| true) {
-        return refused(INBOX_FULL, "Too many unread messages are waiting. Wait until they are read.");
-    }
-    w.messages.push(Message {
-        id: id.clone(), from: me.clone(), to: to.seat.id.clone(), sent: ctx.now,
-        sent_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-        reply_to: args.reply_to, text: args.text, acked: false, woken: false, from_woken_turn,
-    });
-    drop(w);
-    (ctx.mark)(&pty);
-    changed();
-    json!({"status": "queued", "id": id})
 }
 
-/// Drop the oldest acked message `select` picks; whether one went.
-fn drop_oldest_read(messages: &mut Vec<Message>, select: &dyn Fn(&Message) -> bool) -> bool {
-    match messages.iter().position(|m| m.acked && select(m)) {
-        Some(at) => { messages.remove(at); true }
-        None => false,
+fn refusal_reply(refusal: Refusal) -> Value {
+    match refusal {
+        Refusal::Unavailable => refused(UNAVAILABLE, UNAVAILABLE_MESSAGE),
+        Refusal::InboxFull(message) => refused(INBOX_FULL, message),
     }
 }
 
@@ -423,38 +415,18 @@ fn inbox(me: &Binding, args: &Value, ctx: &Context) -> Value {
     if ack.len() > MAX_ACK || ack.iter().any(|id| !valid_message_id(id)) {
         return refused(INVALID, "`ack` is a list of at most 50 message ids (m_ and 16 hex digits).");
     }
-    if let Err(retry) = admit(read_budgets(), &me.handle, READS_PER_HOUR, ctx.now) { return budget(retry); }
-    let mut w = world().lock_ok();
-    let mut acked = prune_at(&mut w, ctx.now);
-    for m in w.messages.iter_mut().filter(|m| m.unread_for(me) && ack.contains(&m.id)) {
-        m.acked = true;
-        acked = true;
-    }
-    // The notice out for this tab is answered. A wake's starts a woken turn.
-    let answered = w.pending.remove(&seat_key(&me.seat.state, &me.seat.scope, &me.seat.id));
-    let mut pty = None;
-    if let Some(member) = w.members.iter_mut().find(|m| m.binding.same_seat(me)) {
-        if answered == Some(Pending::Wake) { member.woken_turn = true; }
-        pty = Some(member.pty.clone());
-    }
-    // What the inbox returns has been seen: no later wake is claimed for it.
-    for m in w.messages.iter_mut().filter(|m| m.unread_for(me)) { m.woken = true; }
-    // The sender's class is checked again at read (`unread_for`): a message
-    // whose class no longer matches this tab's is not returned.
-    let unread: Vec<(String, Binding, String, Option<String>, String)> = w.messages.iter()
-        .filter(|m| m.unread_for(me))
-        .map(|m| (m.id.clone(), m.from.clone(), m.sent_at.clone(), m.reply_to.clone(), m.text.clone()))
-        .collect();
-    drop(w);
-    if let Some(pty) = pty { (ctx.unmark)(&pty); }
-    if acked { changed(); }
-    let total = unread.len();
-    let messages: Vec<Value> = unread.into_iter().take(INBOX_PAGE).map(|(id, from, sent_at, reply_to, text)| {
-        let mut row = json!({"id": id, "from": {"handle": from.handle, "label": (ctx.label)(&from)}, "sentAt": sent_at, "text": text});
-        if let Some(reply_to) = reply_to { row["replyTo"] = json!(reply_to); }
-        row
+    if let Err(retry) = admit(read_budgets(), &me.handle, READS_PER_HOUR, ctx.now.at) { return budget(retry); }
+    let inbox = match read_inbox(me, &ack, ctx.now) { Ok(inbox) => inbox, Err(refusal) => return refusal_reply(refusal) };
+    if let Some(pty) = &inbox.pty { (ctx.unmark)(pty); }
+    if inbox.changed { changed(); }
+    let messages: Vec<Value> = inbox.rows.into_iter().filter_map(|row| {
+        let from = row.from.binding(&me.seat.state, &me.seat.scope)?;
+        let mut value = json!({"id": row.id, "from": {"handle": from.handle, "label": (ctx.label)(&from)},
+            "sentAt": rfc3339(row.sent_ms), "text": row.text});
+        if let Some(reply_to) = row.reply_to { value["replyTo"] = json!(reply_to); }
+        Some(value)
     }).collect();
-    json!({"status": "ok", "notice": FROM_PEERS, "messages": messages, "unread": total})
+    json!({"status": "ok", "notice": FROM_PEERS, "messages": messages, "unread": inbox.total})
 }
 
 #[cfg(test)]
