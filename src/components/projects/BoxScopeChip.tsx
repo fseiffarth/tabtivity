@@ -22,8 +22,8 @@ import { useRootOverlayStore } from "../../stores/rootOverlay";
 import { BoxColorPicker } from "./BoxColorPicker";
 import { BoxMemberChecklist } from "./BoxMemberChecklist";
 import { useBoxNameCheck, useQuickCreateBox } from "./useQuickCreateBox";
-import { BoxSwatch, CheckboxIcon, CheckIcon, ChevronLeftIcon, CloseIcon, MoreIcon, PlusIcon, SquareIcon } from "../common/icons/Icon";
-import { setBoxBarHidden, useBarHidden } from "../../lib/projects/barHidden";
+import { BoxSwatch, CheckboxIcon, CheckIcon, ChevronLeftIcon, CloseIcon, EyeIcon, MoreIcon, PlusIcon, SquareIcon } from "../common/icons/Icon";
+import { setBarSolo, setBoxBarHidden, useBarHidden } from "../../lib/projects/barHidden";
 import { BarHiddenSection, BarSoloToggle, type BarHiddenSet } from "./BarHiddenList";
 
 /** This chip's entry in the shared header hover-menu id (stores/headerHoverMenu). */
@@ -285,7 +285,10 @@ export function BoxScopeChip({
   // The boxes in row order, and the ones that get a pill under the width
   // tier's budget (`boxPillsShown`: the selected box always among them).
   const ordered = useMemo(() => [...boxes].sort((a, b) => a.position - b.position), [boxes]);
-  const budget = boxPillBudget(widthTier);
+  // Hide mode (`bar_solo`) clears the box pills off the row too, as the
+  // narrowest header does: only the box being looked at keeps its pill, the
+  // rest are counted on the caret and wait in the list.
+  const budget = barHidden.solo ? 1 : boxPillBudget(widthTier);
   const shown = useMemo(
     () => boxPillsShown(ordered, selectedId, budget),
     [ordered, selectedId, budget],
@@ -475,6 +478,24 @@ export function BoxScopeChip({
             </>
           )}
         </button>
+        {/* Hide mode's way out on the row itself: while it is on, an eye
+            beside the caret turns it off, so the hidden projects and boxes
+            come back without opening the list. */}
+        {barHidden.solo && (
+          <button
+            type="button"
+            className="box-chip-caret-btn box-chip-unhide-btn"
+            title={t("barHidden.unhideTitle")}
+            aria-label={t("barHidden.unhide")}
+            onClick={(e) => {
+              e.stopPropagation();
+              void setBarSolo(false);
+            }}
+          >
+            <EyeIcon className="box-chip-unhide-icon" />
+            <UntestedTag id="barHidden.unhide" />
+          </button>
+        )}
         {/* Steering-mode station number, for the built-in scope the chip is
             naming — the root pill used to carry its own. */}
         {station != null && (

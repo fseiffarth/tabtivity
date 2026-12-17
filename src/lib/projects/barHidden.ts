@@ -11,6 +11,9 @@
  * project at once: the strip keeps only the project in scope, wherever the
  * user goes. It is one switch, not a third list, so turning it off restores
  * exactly the strip the lists describe. Slices ignore it like the lists.
+ * It also clears the box pills off the row (`BoxScopeChip`: only the box
+ * being looked at keeps one) and puts an eye beside the logo's caret that
+ * turns it off.
  */
 import { useMemo } from "react";
 import { useBoxesStore, boxMembership } from "../../stores/boxes";

@@ -456,6 +456,18 @@
   opacity: 1;
 }
 
+/* Hide mode's eye beside the caret (BoxScopeChip): the caret's own button
+   shape, one click leaves hide mode. */
+.box-chip-unhide-btn {
+  padding-right: 2px;
+  color: var(--accent);
+}
+.box-chip-unhide-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
 /* "+N": the boxes past the width budget (or hidden from the row), counted on
    the caret; only the list it opens reaches them. */
 .box-chip-overflow {

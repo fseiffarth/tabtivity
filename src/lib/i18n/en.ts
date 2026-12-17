@@ -5736,6 +5736,8 @@ export const enSource = {
   "barHidden.solo": "Show only the current project",
   "barHidden.soloTitle": "Hide mode: keep every other open project off this row. They stay open and are listed under “hidden”.",
   "barHidden.soloGroup": "Hidden by hide mode",
+  "barHidden.unhide": "Show everything",
+  "barHidden.unhideTitle": "Leave hide mode: every open project and box is back on the row",
   "boxPill.membersGroup": "Members",
   "boxPill.colorGroup": "Colour",
   "boxPill.colorAuto": "Automatic colour",

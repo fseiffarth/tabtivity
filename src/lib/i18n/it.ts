@@ -5536,6 +5536,8 @@ export const dict: Dict = {
   "barHidden.solo": "Mostra solo il progetto attuale",
   "barHidden.soloTitle": "Modalità nascondi: togli da questa barra tutti gli altri progetti aperti. Restano aperti e sono elencati sotto «nascosti».",
   "barHidden.soloGroup": "Nascosti dalla modalità nascondi",
+  "barHidden.unhide": "Mostra tutto",
+  "barHidden.unhideTitle": "Esci dalla modalità nascondi: tutti i progetti aperti e i box tornano nella barra",
   "boxPill.membersGroup": "Membri",
   "boxPill.colorGroup": "Colore",
   "boxPill.colorAuto": "Colore automatico",

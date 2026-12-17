@@ -5538,6 +5538,8 @@ export const dict: Dict = {
   "barHidden.solo": "Afficher seulement le projet actuel",
   "barHidden.soloTitle": "Mode masquage : retirer de cette barre tous les autres projets ouverts. Ils restent ouverts et sont listés sous « masqués ».",
   "barHidden.soloGroup": "Masqués par le mode masquage",
+  "barHidden.unhide": "Tout afficher",
+  "barHidden.unhideTitle": "Quitter le mode masquage : tous les projets ouverts et les boîtes reviennent dans la barre",
   "boxPill.membersGroup": "Membres",
   "boxPill.colorGroup": "Couleur",
   "boxPill.colorAuto": "Couleur automatique",

@@ -5558,6 +5558,8 @@ export const dict: Dict = {
   "barHidden.solo": "Nur das aktuelle Projekt zeigen",
   "barHidden.soloTitle": "Ausblendmodus: alle anderen offenen Projekte aus dieser Leiste nehmen. Sie bleiben offen und stehen unter „ausgeblendet“.",
   "barHidden.soloGroup": "Vom Ausblendmodus ausgeblendet",
+  "barHidden.unhide": "Alles zeigen",
+  "barHidden.unhideTitle": "Ausblendmodus beenden: alle offenen Projekte und Boxen wieder in der Leiste",
   "boxPill.membersGroup": "Mitglieder",
   "boxPill.colorGroup": "Farbe",
   "boxPill.colorAuto": "Automatische Farbe",

@@ -87,8 +87,10 @@ guided SLURM wizard. See `remote-projects`.
   a pill → **Hide other projects** (that pill's project stays), or pick the
   command palette row of the same name. The row follows you as you switch
   projects; the others stay open and wait under **N hidden** → **Hidden by
-  hide mode**. Untick it, or **Show other projects**, to bring them back. A
-  box's own row ignores hide mode.
+  hide mode**. The box pills leave the row too (only the box you are in keeps
+  its pill; the ▾ counts the rest). While it is on, an eye stands beside the
+  logo's ▾: click it, untick the box, or pick **Show other projects** to bring
+  everything back. A box's own row ignores hide mode.
 - Drop one pill on another (Alt-drag) to group them into a box. See
   `containers-boxes`.
 
