@@ -5,7 +5,7 @@ import { keepAliveKey, loadedNames, placementKey, pollDelay, runtimeKindKey, run
 import { useVisiblePoll } from "../visiblePoll";
 import { formatBytes } from "../../../src/lib/formatBytes";
 import { isUntested } from "../../../src/lib/untested";
-import { useT, type TranslationKey } from "../../../src/lib/i18n";
+import { dateLocale, useT, type TranslationKey } from "../../../src/lib/i18n";
 import { useBackLayer } from "../backStack";
 
 type Translate = ReturnType<typeof useT>;
@@ -342,7 +342,7 @@ function RuntimeGroup({ runtime, pending, rowError, onAct, t }: {
       const loading = row.state === "loading" || asked === "load";
       const loaded = row.state === "loaded";
       const state = runtimeRowState(row, loading, t);
-      const meta = [row.size ? formatBytes(row.size) : null, row.context_length ? t("mobile.localModels.runtimeContext", { tokens: row.context_length.toLocaleString() }) : null].filter(Boolean).join(" · ");
+      const meta = [row.size ? formatBytes(row.size) : null, row.context_length ? t("mobile.localModels.runtimeContext", { tokens: row.context_length.toLocaleString(dateLocale()) }) : null].filter(Boolean).join(" · ");
       return <li key={row.name}>
         <div className="local-model-info">
           <strong>{row.name}</strong>
