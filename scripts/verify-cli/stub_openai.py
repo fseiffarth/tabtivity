@@ -118,7 +118,8 @@ class H(BaseHTTPRequestHandler):
                 inner=[i.get('name') for i in t.get('tools',[])] if t.get('type')=='namespace' else [t.get('name')]
                 tools+=[n if t.get('type')!='namespace' or t.get('name')=='functions' else f"{t.get('name')}.{n}" for n in inner if n]
         rec={'path':self.path,'tools':tools,'prompt':prompt[-300:],'last_role':(items[-1].get('role') or items[-1].get('type')) if items else None,
-             'tool_results':[str(x.get('output'))[:700] for x in outs]}
+             'tool_results':[str(x.get('output'))[:700] for x in outs],
+             'marks':sorted(set(re.findall(r'STUBMARK-[A-Z0-9-]+',json.dumps(d))))}
         log.write(json.dumps(rec)+'\n')
         if self.fail(prompt): return
         seq=[]

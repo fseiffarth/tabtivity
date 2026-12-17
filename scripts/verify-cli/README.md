@@ -23,7 +23,7 @@ and the new version through the same probe, then compare the two labels.
 | `tui.py <cli> <label> <name> [--step …] -- <bin> [args]` | Drives the TUI with steps (`sleep:`, `wait:TEXT[:SECS]`, `cap:`, `key:`, `type:`, `enter:`, `size:COLSxROWS`) and saves frames as `<name>/<frame>@<cols>x<rows>.esc`. `--home DIR` reuses a home (resume tests); `--env K=V`; `--stub openai\|gemini --port N` starts a stub. Default steps: one frame each at 120, 60 and 42 columns. |
 | `stub_openai.py <port> <log>` | OpenAI-compatible streaming model at `http://127.0.0.1:<port>/v1` (chat completions and `/v1/responses`) plus MCP at `/mcp/web` and `/mcp/help`. A prompt `STUB:CALL <tool> <json>` makes it call that tool, `STUB:SEQ a {…} ;; b {…}` several, `STUB:FAIL <status>` answers that HTTP status (400 is not retried, 500 is), `STUB:SLOW <secs>` sends nothing for that long first (a chat completion's first request of a turn: a stop before the first token); a Responses tool inside a namespace is `<namespace>.<tool>` (Codex's `multi_agent_v1.spawn_agent`; the GPT-6 family's `functions` namespace is plain names). It logs every request (offered tools, tool results; a chat completion also its `model` and every `STUBMARK-<WORD>` it carries), so you can force calls no real model would make. `STUB_CACHED=<n>` (chat completions) reports n of its 100 prompt tokens as cached (OpenCode 2.6's cache-hit rate). |
 | `hookdump.py <log> <event>` | A hook command that appends its event, pid, environment names (and the tab, Copilot and hook-depth values) and stdin payload to a JSONL log. Register it for every event to see which fire, with what. |
-| `stub_anthropic.py <port> <log>` | Anthropic Messages API (`ANTHROPIC_BASE_URL=http://127.0.0.1:<port>`), streaming or not. `STUB:CALL`/`STUB:SEQ` as above (only in a request that offers tools), `STUB:ERR <status> <type>` answers that API error. Lets Claude run with no login and no paid turn. |
+| `stub_anthropic.py <port> <log>` | Anthropic Messages API (`ANTHROPIC_BASE_URL=http://127.0.0.1:<port>`), streaming or not. `STUB:CALL`/`STUB:SEQ` as above (only in a request that offers tools), `STUB:ERR <status> <type>` answers that API error. Each request's log line also lists every `STUBMARK-<WORD>` it carries (what a hook injected). Lets Claude run with no login and no paid turn. |
 | `stub_gemini.py <port> <log>` | Gemini streaming endpoint (`GOOGLE_GEMINI_BASE_URL`), answers `stub answer done`. A prompt `STUB:CALL <tool> <json>` anywhere in the current user turn (agy's `-p`
 adds a system message after the prompt) makes it call that tool once first, `STUB:FAIL` answers HTTP 500 (`STUB:FAIL <status>` that status, 429 a `RESOURCE_EXHAUSTED` quota answer; `STUB_FAIL_BODY=<file>` replaces its `error` object), `STUB:SLOW <secs>` waits first, `STUB:HOLD <secs>` beside a `STUB:CALL` waits before answering the tool's result (a screen mid-turn). `STUB_DECLS=<file>` writes the first request's tool declarations there. Each request's log line lists the tools offered and every `STUBMARK-<WORD>` the request carries (what a hook injected). |
 | `parsers/frames.probe.ts` | Replays every frame of two labels through the app's own readers (Reader live view, model pickers, decision lamp, cold-resume dialog, Antigravity picker/effort, phone sign-in) and lists the frames and fields that read differently. See below. |
@@ -135,6 +135,14 @@ gives its usage.
   as the way to trust it. `startup.py tasks` runs a Python sleep (2.1.349 stopped blocking a long
   `sleep`, so the old `sleep 45` task now ran) and adds `done`, `/tasks` after it finished;
   `otel.py … err` is a refused turn's span.
+- **Hook delivery** (`inject.py` in `claude/`, `codex/`, `copilot/`): `inject.py <label>
+  <bin> <port> [case…]` registers a hook that prints `STUBMARK-<WORD>`, runs a `-p`/`exec` turn
+  that calls one tool (`STUB:CALL`) against the stub and prints, per model request, the markers it
+  carried: a marker first seen in the request holding the tool result was injected mid-turn
+  (post-tool event), one in the first request beside the prompt (prompt event). Cases: the post-tool
+  hook printing JSON `additionalContext` or a bare word, the prompt hook likewise. No login, no
+  paid turn. It is the evidence for the tab-messages hint (`docs/third_party_update_checklist.md`
+  §1.7); Antigravity has `antigravity/inject.py` (written, never run: it needs a read-only copy of the binary); OpenCode and Muse have none yet.
 - **OpenCode** (`opencode/`): `round.sh <label> <bin> <port>` runs the whole
   set below except `db.py` for one binary into `probe-<label>.log` (eleven
   ports from `<port>`); run old and new at once, ports 100 apart, and diff the
