@@ -32,18 +32,20 @@ vi.mock("@tauri-apps/api/event", () => ({
 import { AgentApiKeysRows } from "../../components/settings/AgentApiKeysRows";
 import { AgentLoginsRows } from "../../components/settings/AgentLoginsRows";
 import { useSettingsStore } from "../../stores/settings";
+import { dateLocale } from "../../lib/i18n";
 import type { Settings } from "../../types";
 
 const invokeMock = vi.mocked(invoke);
-/** Counts render in the runtime's locale (`toLocaleString`, compact
- * notation); build the expected text the same way, so the suite holds under
- * any `LANG`, as a regex fragment. Testing Library collapses whitespace in the
- * page's text, the narrow no-break spaces some locales group digits with
- * included, so the expectation does too. */
+/** Plain counts render in the runtime's locale (`toLocaleString`), compact
+ * token counts in the app's (`tokenCount`, `dateLocale`); build the expected
+ * text the same way, so the suite holds under any `LANG`, as a regex fragment.
+ * Testing Library collapses whitespace in the page's text, the narrow
+ * no-break spaces some locales group digits with included, so the
+ * expectation does too. */
 const escape = (text: string) => text.replace(/\s+/g, " ").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const count = (n: number) => escape(n.toLocaleString());
 const compact = (n: number) =>
-  escape(new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(n));
+  escape(new Intl.NumberFormat(dateLocale(), { notation: "compact", maximumFractionDigits: 1 }).format(n));
 const calls = (cmd: string) => invokeMock.mock.calls.filter(([name]) => name === cmd);
 
 // Placeholder words only: never a real-looking key shape.
