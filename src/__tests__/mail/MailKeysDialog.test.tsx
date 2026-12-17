@@ -94,6 +94,17 @@ describe("revoked and expired keys (gap 88)", () => {
   });
 });
 
+describe("importing an RSA private key", () => {
+  it("warns about the timing weakness", async () => {
+    serve([], { mail_pgp_import: [key({ algorithm: "RSA", notes: ["imported-rsa-secret"] })] });
+    render(<MailKeysDialog account={account} onClose={() => {}} />);
+    const box = await screen.findByPlaceholderText("-----BEGIN PGP PUBLIC KEY BLOCK-----");
+    fireEvent.change(box, { target: { value: "-----BEGIN PGP PRIVATE KEY BLOCK-----" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add pasted key" }));
+    expect(await screen.findByText(/known timing weakness/)).toBeTruthy();
+  });
+});
+
 describe("a re-import that reset the trust (gap 76)", () => {
   it("says the tick and the binding are gone", async () => {
     serve([], {

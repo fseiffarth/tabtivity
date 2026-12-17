@@ -9636,6 +9636,7 @@ export const dict: Dict = {
   "mail.keys.noteIdentitiesChangedUnverified": "{name}: Diese Kopie nennt andere Personen als die geprüfte, deshalb gilt sie wieder als ungeprüft. Vergleiche den Fingerabdruck mit dem Inhaber und kreuze das Kästchen erneut an.",
   "mail.keys.noteIdentitiesChangedUnbound": "{name}: Seine Benutzer-IDs haben sich geändert, deshalb wird er für kein Konto mehr verwendet. Wähle „Für dieses Konto verwenden“ erneut, um ihn zu nutzen.",
   "mail.keys.noteBoundImportedUnverified": "{name} wird jetzt für dieses Konto verwendet, ist aber noch ungeprüft. Kreuze sein Fingerabdruck-Kästchen an, sobald du ihn mit deiner eigenen Kopie verglichen hast.",
+  "mail.keys.noteImportedRsaSecret": "{name}: Dieser private Schlüssel verwendet RSA. Beim Entschlüsseln mit RSA gibt es eine bekannte Timing-Schwachstelle, über die ein Angreifer in seltenen Fällen den Schlüssel ermitteln könnte. Behalte ihn bei Bedarf für ältere Nachrichten und verwende für neue einen hier erzeugten Schlüssel.",
   "mail.keys.verifiedCheckbox": "Ich habe diesen Fingerabdruck mit dem Inhaber abgeglichen",
   "mail.keys.noIdentity": "(kein Name auf dem Schlüssel)",
   "mail.keys.export": "Herauskopieren",

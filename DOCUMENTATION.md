@@ -930,8 +930,10 @@ enforced by the type.
 - **End to end.** The ordering `decrypt → parse → sanitize → render` is
   non-negotiable: decryption confers no trust, and a decrypted body may have been
   encrypted *to* the victim by the attacker. Decrypted plaintext is never written
-  to disk. Curve25519 only, deliberately — `pgp`'s unconditional `rsa` dependency
-  carries an unpatched timing oracle (RUSTSEC-2023-0071).
+  to disk. Keys made here are Curve25519 only, deliberately — `pgp`'s
+  unconditional `rsa` 0.9 dependency carries a timing oracle in RSA decryption
+  (RUSTSEC-2023-0071). An imported RSA private key still uses that code, so
+  importing one shows a warning.
 
 **CalDAV** is hand-rolled on `reqwest` + `roxmltree` rather than a crate (the
 Rust landscape is unmaintained or WebDAV-generic, and a `PROPFIND` body is a

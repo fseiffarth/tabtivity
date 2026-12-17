@@ -319,6 +319,7 @@ const KEY_NOTE_KEYS: Record<string, TranslationKey> = {
   "identities-changed-unverified": "mail.keys.noteIdentitiesChangedUnverified",
   "identities-changed-unbound": "mail.keys.noteIdentitiesChangedUnbound",
   "bound-imported-unverified": "mail.keys.noteBoundImportedUnverified",
+  "imported-rsa-secret": "mail.keys.noteImportedRsaSecret",
 };
 
 function KeyRow({

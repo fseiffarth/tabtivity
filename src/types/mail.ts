@@ -223,7 +223,8 @@ export interface PgpKeyInfo {
   expired: boolean;
   /** What the call that returned this key just did to its trust (import, bind):
    *  `identities-changed-unverified`, `identities-changed-unbound`,
-   *  `bound-imported-unverified`. Empty on every later read. */
+   *  `bound-imported-unverified`; or `imported-rsa-secret`, a warning about the
+   *  private key just imported. Empty on every later read. */
   notes: string[];
 }
 
