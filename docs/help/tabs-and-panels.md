@@ -127,6 +127,13 @@ The archive is kept per project across restarts; × on a row deletes it. On the
 phone, a card's ⋯ → **Archive tab** does the same, and the **Archived** fold
 under the cards lists the project's archive.
 
+## The chat on a wide window
+
+An agent tab's **Chat** stands in one centred column: answers as plain text,
+your prompts as bubbles at the right, the message box under them and the model,
+limits and context left in the line below it. Under each answer, the first
+button copies it and **→** continues from it in a new chat.
+
 ## The file panel
 
 - Click an icon on the edge bar (or press Ctrl+B / ⌘B; Alt+1 also works from a

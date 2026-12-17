@@ -41,7 +41,7 @@ import { isPermissionDialog, permissionSubject, permissionSubjectLabel, type Per
 import { CliHandoffDialog } from "../agents/CliHandoffDialog";
 import { canContinueInAnotherCli } from "../agents/CliHandoffMenuItem";
 import { continuableTurn, type CliHandoffFrom } from "../../lib/agents/cliHandoff";
-import { ArrowRightIcon, CheckboxIcon, CommentIcon, DesktopIcon, PhoneIcon, SquareIcon } from "../common/icons/Icon";
+import { ArrowRightIcon, CheckIcon, CheckboxIcon, CopyIcon, DesktopIcon, PhoneIcon, SquareIcon } from "../common/icons/Icon";
 import { promptOrigins, type PromptOrigin } from "../../lib/agents/prompt/origin";
 import { listen } from "@tauri-apps/api/event";
 import { subscribeTauri } from "../../hooks/useTauriListener";
@@ -669,6 +669,23 @@ const PromptText = memo(function PromptText({ text, unlinked = false }: { text: 
   return <div ref={root} className="markdown-body terminal-reader-md" dangerouslySetInnerHTML={{ __html: html }} />;
 });
 
+/** Copies an answer as its agent wrote it (Markdown). */
+function CopyAnswer({ text }: { text: string }) {
+  const t = useT();
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  const label = t(copied ? "mobile.focus.copied" : "terminal.reader.copyAnswer");
+  return (
+    <button type="button" className="terminal-reader-continue" onClick={() => { void copyText(text).then(() => setCopied(true), () => {}); }} title={label} aria-label={label}>
+      {copied ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
+    </button>
+  );
+}
+
 /** The chat's setting row uses readable labels; command text stays intact
  * in the transcript and in data-prompt for restoring it to the composer. */
 function readerCommandLabel(command: NonNullable<TranscriptTurn["command"]>, t: ReturnType<typeof useT>): string {
@@ -731,7 +748,8 @@ const Turn = memo(function Turn({ turn, onContinue, lead, cutLabel, planLabel, i
       <ArrowRightIcon size={12} />
     </button>
   );
-  const time = moment && <small className="terminal-reader-time">{carryOn}{chatTime(moment, use24h)}</small>;
+  const clock = moment && chatTime(moment, use24h);
+  const time = clock && <small className="terminal-reader-time">{carryOn}{clock}</small>;
   const cut = turn.cut && <small className="terminal-reader-cut">{cutLabel}</small>;
   if (turn.kind === "agent") {
     // The phone's `SubagentCard`: when it started, and a click opens its own
@@ -828,11 +846,10 @@ const Turn = memo(function Turn({ turn, onContinue, lead, cutLabel, planLabel, i
       {cut}
       {answerName && !turn.plan ? (
         <div className="terminal-reader-byline">
-          <span className="terminal-reader-byline-name" hidden>
-            <span className="terminal-reader-byline-icon"><CommentIcon size={14} /></span>
-            <strong>{answerName}</strong>
-          </span>
-          {time}
+          <CopyAnswer text={turn.text} />
+          {carryOn}
+          <strong>{answerName}</strong>
+          {clock && <small className="terminal-reader-time">{clock}</small>}
         </div>
       ) : time}
     </div>
@@ -4078,30 +4095,6 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       {/* The dock: no box of its own (`display: contents`), only where a press
           or focus inside it engages it (`engageDock`). */}
       <div className="terminal-reader-dock" onPointerDown={engageDock} onClick={engageDock} onFocus={engageDock} onBlur={leaveDock}>
-      {/* No facts row in a Tabby chat: the view's own model dropdown says enough. */}
-      {tab && !browsed && scope !== ASSISTANT_SCOPE && (
-        <TerminalReaderFacts
-          tab={tab}
-          ptyId={ptyId}
-          agentLabel={agentLabel}
-          live={live}
-          modelTag={modelTag}
-          usage={transcript?.available && !sinceClear ? transcript.usage : undefined}
-          contextCard={transcript?.available && !sinceClear ? transcript.contextCard : undefined}
-          visible={visible}
-          canReadPermissions={visible && focused && composerEmpty && !tabBusy && pending.length === 0}
-          path={hostDir ?? tabDir}
-          effort={seenEffort}
-          onEffortPicked={setSeenEffort}
-          typeKeys={typeIntoPane}
-          onPicking={setPicking}
-          statusOpen={statusOpen}
-          statusRequest={statusRequest}
-          onStatusRequest={requestStatus}
-          onStatusClose={closeStatus}
-          chipSlot={setChipSlot}
-        />
-      )}
       {browsed ? (
         <div className="terminal-reader-chat-foot" role="note">
           <span>{t("terminal.chats.readOnly")}</span>
@@ -4144,6 +4137,30 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
         pullRef={pullQueued}
         takeBackRef={takeBackRef}
       />}
+      {/* Under the message box. No facts row in a Tabby chat: the view's own model dropdown says enough. */}
+      {tab && !browsed && scope !== ASSISTANT_SCOPE && (
+        <TerminalReaderFacts
+          tab={tab}
+          ptyId={ptyId}
+          agentLabel={agentLabel}
+          live={live}
+          modelTag={modelTag}
+          usage={transcript?.available && !sinceClear ? transcript.usage : undefined}
+          contextCard={transcript?.available && !sinceClear ? transcript.contextCard : undefined}
+          visible={visible}
+          canReadPermissions={visible && focused && composerEmpty && !tabBusy && pending.length === 0}
+          path={hostDir ?? tabDir}
+          effort={seenEffort}
+          onEffortPicked={setSeenEffort}
+          typeKeys={typeIntoPane}
+          onPicking={setPicking}
+          statusOpen={statusOpen}
+          statusRequest={statusRequest}
+          onStatusRequest={requestStatus}
+          onStatusClose={closeStatus}
+          chipSlot={setChipSlot}
+        />
+      )}
       </div>
       </>, dockHost)}
     </div>

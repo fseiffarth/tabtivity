@@ -6848,6 +6848,7 @@ export const dict: Dict = {
   "terminal.reader.sideChatOff": "Ne plus afficher la conversation dans le panneau latéral",
   "terminal.reader.sideChatTitle": "Conversation de {tab}",
   "terminal.reader.sideChatBack": "Chat",
+  "terminal.reader.copyAnswer": "Copier la réponse",
   "terminal.reader.dockBlocked": "Répondez d'abord à la question de l'agent",
   "terminal.reader.dockQuestion": "L'agent pose une question",
   "terminal.reader.dockQuestionHint": "Les messages attendent qu'elle ait une réponse",

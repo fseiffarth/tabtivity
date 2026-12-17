@@ -7071,6 +7071,7 @@ export const enSource = {
   "terminal.reader.sideChatOff": "Stop showing the conversation in the side panel",
   "terminal.reader.sideChatTitle": "Conversation of {tab}",
   "terminal.reader.sideChatBack": "Chat",
+  "terminal.reader.copyAnswer": "Copy answer",
   "terminal.reader.dockBlocked": "Answer the agent's question first",
   "terminal.reader.dockQuestion": "The agent asks a question",
   "terminal.reader.dockQuestionHint": "Messages wait until it is answered",

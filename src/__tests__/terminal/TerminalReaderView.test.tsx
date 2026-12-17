@@ -129,6 +129,17 @@ describe("the agent pane's Reader", () => {
     expect(screen.queryByRole("navigation", { name: "Subagents in this conversation" })).toBeNull();
   });
 
+  it("says under an answer who wrote it and copies it as written", async () => {
+    reader(host);
+    await screen.findByText("fix the parser");
+    const byline = host.querySelector<HTMLElement>(".terminal-reader-byline")!;
+    expect(byline.querySelector("strong")?.textContent).toBe("Claude");
+    expect(byline.querySelector(".terminal-reader-time")?.textContent).toMatch(/\d/);
+    fireEvent.click(within(byline).getByRole("button", { name: "Copy answer" }));
+    expect(await within(byline).findByRole("button", { name: "Copied" })).toBeTruthy();
+    expect(invoke).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ text: "Done — **two** changes." }));
+  });
+
   it("recovers the completed reply when Claude cannot save it and drops the copy once recorded", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const echo = "❯ what is a probe?";
