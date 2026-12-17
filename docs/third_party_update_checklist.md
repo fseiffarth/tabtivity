@@ -944,6 +944,48 @@ Claude's `/fast` — different thing.
   Not exercised: the subscription `/usage`, a live tab, the phone, a real
   sign-in. [Claude Code changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md)
 
+- **2.1.351 (2026-12-17, Linux), outside Tabtivity, beside 2.1.348** (npm
+  `@anthropic-ai/claude-code-linux-x64`, `latest` and `next`; changelog of 2.1.349, 2.1.350
+  (no entry) and 2.1.351 (no entry) read) — nothing to fix; two tests added. Run on both, stub model,
+  no login, outside this repo (`VERIFY_OUT`): `--help` of every subcommand (only `mcp list` now
+  prints `[options]`); `turn_hooks.py` all 23 cases plus the new `tui_auto` (same events and
+  keys; `SubagentStop` against `Stop`/`PostToolUse` races on both in `subagent`, 7 reruns each);
+  `sedcheck.py`/`pscheck.py` over ~310 payloads (the same three misses as in 2.1.348);
+  `otel.py` the same span names and attributes (token values equal, subagent `agent_id` kept)
+  and the new `err` case (a 429 gives one failed `llm_request` span with no tokens, the same on
+  both; the app counts only spans with tokens); `claude doctor` the same `API connectivity`
+  section in all three cases; `stubbed.py` prompt, `/model` (also expanded) and all five Chat
+  sends the same; `startup.py` all cases the same frames; `repo_trust.py` the same answers
+  (`sub_all` still `No, exit` first); `attach.py` the same `attachments` key; `login.sh` the
+  same link; `pins.py` the same; frame replay 131 frames, only the `/tasks` ones differ, and
+  that is the probe: from 2.1.349 a long `sleep` runs instead of being blocked, so
+  `startup.py tasks` (it ran `sleep 45`) now holds a running task where 2.1.348 held a task that
+  ended at once. The probe now runs a Python sleep (a task running on both) and a `done`
+  capture: with one running task `/tasks` opens its details directly (`← to go back · x to stop ·
+  f to foreground · enter/space to close · esc to close`, no list), on 2.1.348 as well; the
+  finished list reads as before (`MobileSubagentInput.test.ts`, "reads the finished row of
+  2.1.351…", built from those frames). **Changed upstream that the app can meet:** `git status`,
+  `diff` and `log` ask first (2.1.349). With the stub, in a trusted subfolder of an untrusted
+  repository, 2.1.348 ran `git status` and `git diff`; in default mode 2.1.351 draws a three-row
+  approval (`Yes` / `Yes, and switch to auto mode` / `No`, no `don't ask again`) under a warning
+  ("This project's git repository isn't trusted. Its settings can make git run programs…" and
+  the repository's folder), which the Reader and the phone read (`MobileSelectPrompt.test.ts`,
+  "reads 2.1.349's approval of `git status`…"; `repo_trust.py` with `VERIFY_REPO_MODE=default`
+  and `VERIFY_REPO_CALL`); in auto mode it goes through the check: "Auto mode can't check
+  actions in this session" (`enter to stay in auto mode · shift+tab to leave for accept edits
+  mode and stop · esc to cancel`, the dialog any other command gets on both builds), which
+  fires `Notification` `agent_needs_input` and no `PermissionRequest` (`turn_hooks.py tui_auto`,
+  same on both), which the tab lamp reads; the screen readers do not read it as a decision on
+  either build. A local-model Claude tab in auto mode (whose check is the local model) now
+  meets it for `git status` too. Also new, not reaching the app: a sandbox network prompt
+  (`Ctrl+X O`/`Y`), the subagent limit 20 → 64, `PostToolUse` of a backgrounded `sleep` with
+  little output, a pasted multi-line answer to a question (the app sends one line), the OTel
+  `api_request` events and the span tokens of retried, failed and stopped replies,
+  `CLAUDE_CODE_WEB_SEARCH_MODEL`. Not exercised: `hooks.sh` and `meta.py` (login), the
+  subscription `/usage`, the new built-in Claude Platform plugin (Pro/Max/Ultra, interactive;
+  whether the Tabby assistant's `--strict-mcp-config` keeps it out needs a subscription login),
+  MCP event subscriptions, a live tab, the phone.
+
 - **2.1.348 (2026-12-16, Linux), outside Tabtivity, beside 2.1.347** (npm
   `@anthropic-ai/claude-code-linux-x64`, `latest` and `next`; changelog read) —
   nothing to fix. Run on both, stub model, no login: `--help` (one wording, `--allow-account-switch`);

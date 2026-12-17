@@ -123,6 +123,15 @@ gives its usage.
   Enter, `turn_hooks.py`'s TUI cases stop on that default. `attach.py <label> <bin> <port>`
   (no login) sends a stream-json prompt with a picture and dumps the hook payload:
   2.1.348's `UserPromptSubmit` carries `attachments`.
+  `VERIFY_REPO_CALL='STUB:CALL Bash {…}'` makes `repo_trust.py` also type that call into a case
+  with no question and save the next screen (`call@…esc`, `call dialog:` in `result.txt`; `VERIFY_REPO_MODE=default` pins the mode, else the scratch
+  home opens in auto mode, where the stub has no classifier and a command gets "Auto mode can't
+  check actions in this session"): 2.1.349 asks before `git status`/`diff` in a trusted subfolder
+  of an untrusted repository (a three-row approval under a warning), 2.1.348 ran them;
+  `turn_hooks.py tui_auto` shows its hooks (`Notification` `agent_needs_input`, no
+  `PermissionRequest`). `startup.py tasks` runs a Python sleep (2.1.349 stopped blocking a long
+  `sleep`, so the old `sleep 45` task now ran) and adds `done`, `/tasks` after it finished;
+  `otel.py … err` is a refused turn's span.
 - **OpenCode** (`opencode/`): `round.sh <label> <bin> <port>` runs the whole
   set below except `db.py` for one binary into `probe-<label>.log` (eight
   ports from `<port>`); run old and new at once, ports 100 apart, and diff the

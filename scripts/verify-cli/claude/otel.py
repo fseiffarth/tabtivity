@@ -23,10 +23,12 @@ input 100, output 10), so the counts can be told apart in what arrives. Cases:
   subagent    an Agent tool call: what a subagent's llm_request span says about session and agent
   app         the exact environment the app injects (docs/claude_otel_tokens_plan.md): the
               per-signal TRACES_* variables and a bearer header, and the request headers that arrive
+  err         `json` with a turn the API refuses (429): the span of a failed request (2.1.349 fixed
+              failed, retried and stopped replies having none, or none with tokens)
   dead        the same with nothing listening (an agent a restart left behind): `run.out`
               and `elapsed.txt` say whether the turn is slower or noisier
 
-Default: json, protobuf, nobeta, tools, content, twosess, subagent, app, dead. The tab variables are
+Default: json, protobuf, nobeta, tools, content, twosess, subagent, app, dead, err. The tab variables are
 unset (common.clean_environ); the receiver answers 200 with an empty partial-success
 body, which is all the exporter looks at.
 """
@@ -43,7 +45,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import common  # noqa: E402
 
-CASES = ["json", "protobuf", "nobeta", "tools", "content", "twosess", "subagent", "app", "dead"]
+CASES = ["json", "protobuf", "nobeta", "tools", "content", "twosess", "subagent", "app", "dead", "err"]
 STUB_TOKEN = "stub-token-0123"
 BASH = json.dumps({"command": "echo probe-ok", "description": "probe"})
 
@@ -229,6 +231,9 @@ def main():
                 elif case == "subagent":
                     arg = json.dumps({"description": "probe", "prompt": "reply with ok", "subagent_type": "general-purpose"})
                     run(binary, work, env, out, "run", *args, "--session-id", str(uuid.uuid4()), f"STUB:CALL Agent {arg}")
+                elif case == "err":
+                    # A reply the API refuses: 2.1.349 gives a failed or retried request its own span too.
+                    run(binary, work, env, out, "run", *args, "--session-id", str(uuid.uuid4()), "STUB:ERR 429 rate_limit_error")
                 elif case == "twosess":
                     for i in (1, 2):
                         run(binary, work, env, out, f"run{i}", *args, "--session-id", str(uuid.uuid4()), "say hi")

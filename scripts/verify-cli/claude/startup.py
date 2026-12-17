@@ -12,7 +12,8 @@ on `<port>`. Cases (default: all):
   imports    a trusted folder whose CLAUDE.md imports a file from outside it: the
              "Allow external CLAUDE.md file imports?" question (its footer too)
   tasks      a subagent run in the background, then `/tasks`: the dialog's footer
-             (`subagentInput.ts` reads `Enter to view · Esc to close`; lower case since 2.1.341?)
+             (`subagentInput.ts` reads `Enter to view · Esc to close`; lower case since 2.1.341?);
+             the task runs 30 s (`agent`, `tasks`, `detail`), then `done` is `/tasks` after it finished
   ask        an AskUserQuestion answered in the free-text row with `freeTextWrites`'
              walk (Down, Down, the words, Enter) as the phone and the Chat write it: one
              question (`ask`) and a multi-select one (`askmulti`; typing ticks the box,
@@ -195,7 +196,9 @@ def run_case(case, label, binp, port):
             t.size(110, 36)
             # The subagent's own first request carries this prompt, so the stub has it run a Bash `sleep`:
             # a task that is still running when `/tasks` opens.
-            sleep = json.dumps({"command": "sleep 45", "description": "probe"})
+            # A Python sleep: from 2.1.349 a long `sleep` runs, but until then Claude blocked it, so the
+            # task finished at once and the dialog was only ever read with a finished task.
+            sleep = json.dumps({"command": "python3 -c 'import time; time.sleep(30)'", "description": "probe"})
             call = json.dumps({"description": "probe", "prompt": f"STUB:CALL Bash {sleep}",
                                "subagent_type": "general-purpose", "run_in_background": True})
             skip_questions(t)
@@ -212,6 +215,14 @@ def run_case(case, label, binp, port):
             t.keys("Enter")
             time.sleep(2)
             t.cap("detail")
+            # The task finishing under the dialog, then `/tasks` again: the finished row (`✔ probe   done`).
+            t.keys("Escape")
+            time.sleep(30)
+            t.type("/tasks")
+            time.sleep(1)
+            t.keys("Enter")
+            time.sleep(3)
+            t.cap("done")
         print(case, "->", out)
     finally:
         t.close()

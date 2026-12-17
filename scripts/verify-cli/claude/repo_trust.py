@@ -19,6 +19,9 @@ on `<port>`. The folder Claude starts in is marked trusted in `.claude.json` (wh
 default row. 2.1.348 asks with `No, exit` where the repository's settings pre-approve tools, so a bare
 Enter (the tab's `/rename`) ends the tab. The probe never answers: it waits, then saves the frame
 and what Claude printed last (`EXITED`), and the line it found highlighted in `result.txt`.
+`VERIFY_REPO_CALL='STUB:CALL Bash {"command":"git status","description":"probe"}'` types that line into a
+case that came up with no question and saves the next screen as the `call` frame (`call dialog:` in `result.txt`).
+`VERIFY_REPO_MODE=default` starts Claude with that `--permission-mode` (the scratch home otherwise opens in auto mode).
 """
 import json
 import os
@@ -74,7 +77,8 @@ def run_case(case, label, binp, port):
     }))
     for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDECODE"):
         env.pop(k, None)
-    t = common.Tui(out, [binp, "--model", "claude-stub"], work, env, size=(110, 36))
+    mode = os.environ.get("VERIFY_REPO_MODE")
+    t = common.Tui(out, [binp, "--model", "claude-stub", *(["--permission-mode", mode] if mode else [])], work, env, size=(110, 36))
     try:
         time.sleep(12)
         t.cap("first")
@@ -85,6 +89,19 @@ def run_case(case, label, binp, port):
         with open(os.path.join(out, "result.txt"), "w") as f:
             f.write(f"question: {asks}\nhighlighted: {marked}\n")
         print(case, "question" if asks else "no question", marked)
+        call = os.environ.get("VERIFY_REPO_CALL")
+        if call and not asks:
+            # A tool call the stub makes in that folder (2.1.349 changed `git status`, `diff` and `log` to
+            # ask first, auto mode aside): does a dialog come?
+            t.type(call)
+            t.keys("Enter")
+            time.sleep(8)
+            t.cap("call")
+            dialog = "Do you want to proceed" in t.plain()
+            with open(os.path.join(out, "result.txt"), "a") as f:
+                f.write(f"call dialog: {dialog}\n")
+            print(case, "call dialog" if dialog else "call ran without a dialog")
+            t.keys("Escape")
     finally:
         t.close()
 
