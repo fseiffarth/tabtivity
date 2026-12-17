@@ -1,4 +1,5 @@
 use super::*;
+use crate::services::cockpit_mcp;
 use crate::services::root_mcp::{revoke_tab, session_alive, test_session_tabs};
 use std::cell::RefCell;
 
