@@ -857,6 +857,26 @@ fn vibes_oidc_login_is_shared_and_signed_out_with_its_mechanism_file() {
     assert!(!vibe(state).signed_in);
 }
 
+/// Vibe 3.2.4 on Windows keeps its OIDC bundle encrypted in
+/// `oidc_tokens.sealed.json` (the key sits in Credential Manager, shared by
+/// the user): that file alone is a login and reaches every scope's home.
+#[test]
+fn vibes_sealed_oidc_bundle_is_shared_as_a_login() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path();
+    let sealed = ".vibe/oidc_tokens.sealed.json";
+    let a = crate::services::agent_home::scope_home_in(state, "a");
+    let b = crate::services::agent_home::scope_home_in(state, "b");
+    std::fs::create_dir_all(a.join(".vibe")).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    std::fs::write(a.join(sealed), r#"{"version":1,"ciphertext":"c1"}"#).unwrap();
+    reconcile_all_in(state);
+    assert_eq!(std::fs::read(b.join(sealed)).unwrap(), std::fs::read(a.join(sealed)).unwrap());
+    assert!(status_in(state, tmp.path()).into_iter().find(|r| r.id == "vibe").unwrap().signed_in);
+    sign_out_in(state, "vibe").unwrap();
+    assert!(!a.join(sealed).exists() && !b.join(sealed).exists());
+}
+
 /// Gap 16: a login folder shares only the names its CLI writes a login
 /// under. A temporary caught mid-write, a dotenv file an agent planted,
 /// CodeBuddy's logout backup and its `.logged-out` marker are neither

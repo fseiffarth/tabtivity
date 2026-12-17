@@ -1,5 +1,6 @@
 import type { DocStatus } from "../../src/lib/projects/docStatus";
 import type { Mark, MarkTick } from "./markup/layer";
+import { MARKUP_ID, type MarkupChange, type MarkupObject, type MarkupSaved, type MarkupSummary, type MarkupTransport } from "./markup/object";
 import { appleTouchDevice } from "./platform";
 import { noteProjectLabels } from "./offline/labels";
 import { storageKey } from "../../src/lib/brand";
@@ -1683,6 +1684,9 @@ export interface OutboxFile {
    * only for a file it would list: the viewer then reads and marks up that
    * file itself, so its marks are the drawer's (`OutboxViewer`). */
   file_row?: PhoneMarkupFile;
+  /** The file has an open markup object: `needs` while a question or ticked
+   * marks wait on the reader (`docs/markup_objects_plan.md` §2.5). */
+  markup?: "open" | "needs";
 }
 
 /** The name a file is shown, saved and shared as: an outbox leaf without the
@@ -1805,6 +1809,9 @@ export interface ProjectFileEntry {
   token: string; name: string; kind: string; size: number; modified: number; created?: number; ignored?: boolean
   /** A folder's item count, `MAX_ENTRIES + 1` (501) meaning "500+"; missing = unknown (not counted, or an older host) — never render it as 0. */
   items?: number
+  /** The file has an open markup object: `needs` while a question or ticked
+   * marks wait on the reader (`docs/markup_objects_plan.md` §2.5). */
+  markup?: "open" | "needs"
 }
 /** `uploads`: whether **Upload here** may add files to this folder — the
  * desktop's "Phone may add files to projects" switch is on and no folder on
@@ -2077,7 +2084,14 @@ export interface MarkupPageBody { n: number; size: [number, number]; marks: Mark
  * ticks (`markup_done`, `docs/done/markup_tick_approve_plan.md`); `origin`
  * `viewer` when the markup view has no agent chat to send to, so the prompt
  * tells the agent to ask only through `markup_ask` (absent = `chat`). */
-export interface MarkupBody { source: MarkupSource; pages: MarkupPageBody[]; picture?: string; instruction?: string; ask?: number; mode?: MarkupMode; round?: string; origin?: MarkupOrigin }
+export interface MarkupBody {
+  source: MarkupSource; pages: MarkupPageBody[]; picture?: string; instruction?: string; ask?: number; mode?: MarkupMode; round?: string; origin?: MarkupOrigin;
+  /** The file's markup object as it is after this Submit (the marks moved to
+   * the sent side, the message gone): the host writes it with the round in
+   * one patch (`docs/markup_objects_plan.md` §2.3). `base` null for a file
+   * with no object yet. */
+  markup?: { base: number | null; change: MarkupChange };
+}
 /** Where a markup round was started: an agent tab's chat, or a viewer whose
  * reader is looking at the PDF rather than the chat (`markup::Origin`). */
 export type MarkupOrigin = "chat" | "viewer";
@@ -2089,7 +2103,14 @@ export type MarkupMode = "apply" | "list";
  * an `undo` snapshot id — and `noUndo` why an asked-for `apply` runs as
  * `list` (`not_git`, `no_git`, `too_big`, `filtered`, `git_failed`, `remote`,
  * `not_pdf`). An older desktop answers neither: a `list` round. */
-export interface MarkupAnswer { prompt: string; marked?: string | null; mode?: MarkupMode; undo?: string | null; noUndo?: string | null }
+export interface MarkupAnswer {
+  prompt: string; marked?: string | null; mode?: MarkupMode; undo?: string | null; noUndo?: string | null;
+  /** The round was recorded on the file's markup object `id` at `rev`;
+   * `saved` whether the Submit's `markup` change went in with it (false: the
+   * object moved on meanwhile — the view writes it again). Absent from an
+   * older host, or when the object could not be written (the Submit stands). */
+  markup?: { id: string; rev: number; saved: boolean };
+}
 /** A bake of a long PDF takes a while on the desktop (its own deadline is 20 s). */
 const MARKUP_TIMEOUT = 60_000;
 
@@ -2178,8 +2199,12 @@ export interface PhoneMarkupQuestion {
 /** The project file an ask is about, as the files drawer rows it — sealed by
  * the sidecar for the Focus banner (`protocol::MobileMarkupFile`). `place` is
  * its folder trail, `folder` its folder's token (none at the root). */
-export interface PhoneMarkupFile { token: string; name: string; kind: string; size: number; modified: number; folder?: string; place: string }
-export interface PhoneMarkupAsk { id: string; file_name?: string; file_row?: PhoneMarkupFile; questions: PhoneMarkupQuestion[] }
+export interface PhoneMarkupFile {
+  token: string; name: string; kind: string; size: number; modified: number; folder?: string; place: string;
+}
+/** `tab`: the public id of the agent tab that asked (a markup object's
+ * questions, `…/markups/{id}/questions`); absent from the tab-scoped route. */
+export interface PhoneMarkupAsk { id: string; file_name?: string; file_row?: PhoneMarkupFile; questions: PhoneMarkupQuestion[]; tab?: string | null }
 /** One question's answer: option indices and/or a typed **Other…**. */
 export interface PhoneMarkupAnswer { options: number[]; other?: string }
 
@@ -2233,6 +2258,146 @@ export function answerMarkupQuestions(tabId: string, askId: string, answers: Pho
 /** `POST /api/v1/tabs/{id}/markup/dismiss` — **Answer in chat instead**. */
 export function dismissMarkupQuestions(tabId: string, askId: string): Promise<unknown> {
   return api(`${markupBase(tabId)}/dismiss`, { method: "POST", body: JSON.stringify({ ask_id: askId }) });
+}
+
+// ── Markup objects (`docs/markup_objects_plan.md` §2.5) ─────────────────────
+// One project-wide object per marked file, kept on the desktop machine and
+// read and written by every view of the file, the phone's too. A file is
+// named only by its sealed files token or an outbox leaf (`source`); what
+// comes back is a handle (`mk-…`), a leaf and — where this phone may open
+// the file — its row.
+
+/** A markup object as the phone gets it: no paths, its own file row (or
+ * null where this phone may not open the file). */
+/** `file`: the drawer's row of a project file (null while the drawer is off,
+ * or for an outbox copy); `outbox`: an outbox copy's stamped leaf (else null),
+ * the `outbox:<leaf>` source it opens by. Ticks come without `by`. */
+export type MobileMarkupObject = MarkupObject<PhoneMarkupFile | null> & { fileName?: string; outbox?: string | null };
+/** A row of a project's open markups (`GET …/markups`), with `outbox` as the
+ * object's. */
+export type MobileMarkupSummary = MarkupSummary<PhoneMarkupFile | null> & { outbox: string | null };
+/** What `GET /api/v1/markups/attention` says per project: open questions and
+ * ticked marks waiting for approval. */
+export type MarkupAttentionCounts = { asks: number; ticked: number };
+
+/** The `source` query a markup route names its file by: `files:<token>` or
+ * `outbox:<leaf>`. */
+export function markupSourceParam(source: MarkupSource): string {
+  return "files" in source ? `files:${source.files}` : `outbox:${source.outbox}`;
+}
+
+function markupsBase(projectId: string): string {
+  return `/api/v1/projects/${encodeURIComponent(projectId)}/markups`;
+}
+
+const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0);
+
+/** One summary row as this build reads it, or null. A row naming no handle,
+ * no file name or no revision is dropped; counts default to zero. */
+function readSummary(value: unknown): MobileMarkupSummary | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as Partial<MobileMarkupSummary>;
+  if (typeof row.id !== "string" || !MARKUP_ID.test(row.id) || typeof row.fileName !== "string" || typeof row.rev !== "number") return null;
+  const rounds = Array.isArray(row.rounds)
+    ? row.rounds.filter((round): round is MobileMarkupSummary["rounds"][number] => !!round && typeof round === "object"
+      && typeof round.id === "string" && typeof round.at === "string" && (round.state === "out" || round.state === "done" || round.state === "undone"))
+      .map((round) => ({ id: round.id, at: round.at, state: round.state, tab: typeof round.tab === "string" ? round.tab : null }))
+    : [];
+  const file = row.file && typeof row.file === "object" && typeof row.file.token === "string" && typeof row.file.name === "string" ? row.file : null;
+  return {
+    id: row.id,
+    kind: row.kind === "image" ? "image" : "pdf",
+    file,
+    fileName: row.fileName,
+    missing: row.missing === true,
+    rev: row.rev,
+    updated: typeof row.updated === "string" ? row.updated : "",
+    unsent: count(row.unsent),
+    sent: count(row.sent),
+    ticked: count(row.ticked),
+    asks: count(row.asks),
+    rounds,
+    outbox: typeof row.outbox === "string" && row.outbox ? row.outbox : null,
+  };
+}
+
+/** `GET /api/v1/projects/{p}/markups` — the project's open markups. */
+export async function listMarkups(projectId: string, signal?: AbortSignal): Promise<MobileMarkupSummary[]> {
+  const { markups } = await api<{ markups?: unknown }>(markupsBase(projectId), signal ? { signal } : undefined);
+  return Array.isArray(markups) ? markups.map(readSummary).filter((row): row is MobileMarkupSummary => row !== null) : [];
+}
+
+/** `GET /api/v1/projects/{p}/markups/at?source=…` — the object of the file
+ * `source` names, or null when it has none. */
+export async function readMarkupAt(projectId: string, source: string, signal?: AbortSignal): Promise<MobileMarkupObject | null> {
+  const { markup } = await api<{ markup?: MobileMarkupObject | null }>(`${markupsBase(projectId)}/at?source=${encodeURIComponent(source)}`, signal ? { signal } : undefined);
+  if (!markup || typeof markup !== "object" || typeof markup.id !== "string" || typeof markup.rev !== "number") return null;
+  return markup;
+}
+
+/** `PUT /api/v1/projects/{p}/markups/at?source=…` — one write (§1.2), the
+ * pieces changed since `base`. Refused `409 conflict` when one moved on. */
+export async function saveMarkupAt(projectId: string, source: string, base: number | null, change: MarkupChange): Promise<MarkupSaved> {
+  return api<MarkupSaved>(`${markupsBase(projectId)}/at?source=${encodeURIComponent(source)}`, { method: "PUT", body: JSON.stringify({ base, change }) });
+}
+
+/** `POST /api/v1/projects/{p}/markups/{id}/finish` — **Finish**: the object
+ * and every mark in it go, for every view and agent tab. */
+export async function finishMarkup(projectId: string, id: string): Promise<void> {
+  await api(`${markupsBase(projectId)}/${encodeURIComponent(id)}/finish`, { method: "POST" });
+}
+
+/** `POST /api/v1/projects/{p}/markups/{id}/rounds/{round}` — a round
+ * finished (`done`) or was put back (`undone`). */
+export async function setMarkupRoundState(projectId: string, id: string, round: string, state: "done" | "undone"): Promise<{ rev: number; ended: boolean }> {
+  const answer = await api<{ rev?: unknown; ended?: unknown }>(`${markupsBase(projectId)}/${encodeURIComponent(id)}/rounds/${encodeURIComponent(round)}`, { method: "POST", body: JSON.stringify({ state }) });
+  return { rev: typeof answer.rev === "number" ? answer.rev : 0, ended: answer.ended === true };
+}
+
+/** `GET /api/v1/projects/{p}/markups/{id}/questions` — the markup's open asks
+ * from every agent tab, each naming the asking tab's public id (`tab`). */
+export async function readMarkupAsks(projectId: string, id: string, signal?: AbortSignal): Promise<PhoneMarkupAsk[]> {
+  const { asks } = await api<{ asks?: unknown }>(`${markupsBase(projectId)}/${encodeURIComponent(id)}/questions`, signal ? { signal } : undefined);
+  return !Array.isArray(asks) ? [] : asks.filter((ask): ask is PhoneMarkupAsk => !!ask && typeof ask === "object"
+    && typeof (ask as PhoneMarkupAsk).id === "string" && Array.isArray((ask as PhoneMarkupAsk).questions));
+}
+
+/** `POST /api/v1/projects/{p}/markups/{id}/answer` — as the tab-scoped
+ * route: one answer per question; the desktop queues the prompt for the tab
+ * that asked. */
+export function answerMarkupAsk(projectId: string, id: string, askId: string, answers: PhoneMarkupAnswer[]): Promise<unknown> {
+  return api(`${markupsBase(projectId)}/${encodeURIComponent(id)}/answer`, { method: "POST", body: JSON.stringify({ ask_id: askId, answers }) });
+}
+
+/** `POST /api/v1/projects/{p}/markups/{id}/dismiss` — **Answer in chat instead**. */
+export function dismissMarkupAsk(projectId: string, id: string, askId: string): Promise<unknown> {
+  return api(`${markupsBase(projectId)}/${encodeURIComponent(id)}/dismiss`, { method: "POST", body: JSON.stringify({ ask_id: askId }) });
+}
+
+/** `GET /api/v1/markups/attention` — per project (public id), the open
+ * questions and ticked marks its markups wait on, for Home. */
+export async function readMarkupAttention(signal?: AbortSignal): Promise<Record<string, MarkupAttentionCounts>> {
+  const { projects } = await api<{ projects?: unknown }>("/api/v1/markups/attention", signal ? { signal } : undefined);
+  const out: Record<string, MarkupAttentionCounts> = {};
+  if (!projects || typeof projects !== "object" || Array.isArray(projects)) return out;
+  for (const [id, value] of Object.entries(projects)) {
+    if (!value || typeof value !== "object") continue;
+    const { asks, ticked } = value as Record<string, unknown>;
+    if (count(asks) || count(ticked)) out[id] = { asks: count(asks), ticked: count(ticked) };
+  }
+  return out;
+}
+
+/** The phone's `MarkupTransport` (`mobile-web/src/markup/object.ts`) for one
+ * project: a file is named by its `source` (`markupSourceParam`). */
+export function markupsTransport(projectId: string): MarkupTransport<string, PhoneMarkupFile | null, PhoneMarkupFile | null> {
+  return {
+    list: () => listMarkups(projectId),
+    read: (source) => readMarkupAt(projectId, source),
+    save: (source, base, change) => saveMarkupAt(projectId, source, base, change),
+    finish: (id) => finishMarkup(projectId, id),
+    roundState: (id, round, state) => setMarkupRoundState(projectId, id, round, state),
+  };
 }
 
 /** A file the phone sent to the desktop's global inbox: its stored name and

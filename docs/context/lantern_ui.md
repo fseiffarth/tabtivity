@@ -18,7 +18,10 @@ CSS scoping of every Lantern stylesheet).
 
 **Setting → attributes.** `Settings.ui_style` (`"classic" | "lantern"`) and
 `Settings.lantern_calm` (bool), Rust `schema::settings`, both absent by
-default. `stores/settings.applyUiStyle` puts `data-ui="lantern"` and, with
+default. Lantern is the default interface (2026-12-17): only an explicit
+`"classic"` is Classic, here, on the phone (`readDesktopUiStyle`) and in the
+sidecar's `/status`; the pre-paint cache holds only `"classic"`, and
+`useUiStyle` follows the pre-painted root until settings load. `stores/settings.applyUiStyle` puts `data-ui="lantern"` and, with
 calm on, `data-calm="on"` on `<html>`; called on load, on a write, and in
 other windows through `UI_STYLE_CHANGED_EVENT` (`useCrossWindowAppearance`).
 `index.html` pre-paints both from localStorage (`storageDashKey("ui"/"calm")`).
@@ -117,6 +120,10 @@ Desktop (step B), each a branch inside an existing component:
 - Shared actions the chrome reuses: `AlertsMenu` `openAlertTarget`,
   `RootRail` `RootRailPopover` (the Quay's full rail), `CockpitRoster`
   `jumpToRow`, `CliHandoffDialog` (also writes `lanternHandoffs`).
+- Pane focus/split (`components/layout/paneWorkspace.ts`,
+  `tabs/PaneLayoutButton.tsx`) is shared by both styles, Lantern look in
+  `lantern-chrome.css`; only the narrow-window dock borrowing (`compact`) is
+  Classic-only. Focus leaves the Quay and Tide (window chrome) in place.
 - The bloom (`useLanternBloom`) spreads handlers on a lamp and renders its
   surface beside it; calm opens the same rows as a `ContextMenuPortal` menu.
 

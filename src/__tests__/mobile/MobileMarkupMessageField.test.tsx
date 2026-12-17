@@ -7,6 +7,7 @@
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetPhoneMarkups } from "../helpers/phoneMarkupsFake";
 
 import { EMPTY_LAYER, addMark } from "../../../mobile-web/src/markup/layer";
 import { readMarkupDirect, readMarkupInstruction, withMarkupMessage, writeMarkupInstruction } from "../../../mobile-web/src/markupInstruction";
@@ -21,6 +22,12 @@ const store = vi.hoisted(() => ({
 vi.mock("../../../mobile-web/src/markup/store", async (original) => ({
   ...(await original<typeof import("../../../mobile-web/src/markup/store")>()),
   ...store,
+  ...(await import("../helpers/phoneMarkupsFake")).legacyStoreBridge(store),
+}));
+// The file's markup object, on an in-memory host (`phoneMarkupsFake.ts`).
+vi.mock("../../../mobile-web/src/api", async (original) => ({
+  ...(await original<typeof import("../../../mobile-web/src/api")>()),
+  ...(await import("../helpers/phoneMarkupsFake")).markupApiFakes(),
 }));
 vi.mock("../../../mobile-web/src/markup/rasterize", async (original) => ({
   ...(await original<typeof import("../../../mobile-web/src/markup/rasterize")>()),
@@ -67,7 +74,10 @@ const type = (text: string) => {
   fireEvent.click(sheet().getByRole("button", { name: "Done" }));
 };
 
-beforeEach(() => localStorage.clear());
+beforeEach(() => {
+  resetPhoneMarkups();
+  localStorage.clear();
+});
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -124,6 +134,8 @@ describe("MarkupView · the message with a round", () => {
     expect(sentBody(calls).instruction).toBe("Fix only the typos.");
     cleanup();
     localStorage.clear();
+    // A fresh file: the first one's marks went out with its round.
+    resetPhoneMarkups();
     const plain = desktop();
     await open();
     fireEvent.click(screen.getByRole("button", { name: "Send to agent" }));

@@ -9,6 +9,7 @@
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetPhoneMarkups } from "../helpers/phoneMarkupsFake";
 
 import { EMPTY_LAYER, addMark, markSent, type InkMark, type Layer, type Mark } from "../../../mobile-web/src/markup/layer";
 
@@ -21,6 +22,12 @@ const store = vi.hoisted(() => ({
 vi.mock("../../../mobile-web/src/markup/store", async (original) => ({
   ...(await original<typeof import("../../../mobile-web/src/markup/store")>()),
   ...store,
+  ...(await import("../helpers/phoneMarkupsFake")).legacyStoreBridge(store),
+}));
+// The file's markup object, on an in-memory host (`phoneMarkupsFake.ts`).
+vi.mock("../../../mobile-web/src/api", async (original) => ({
+  ...(await original<typeof import("../../../mobile-web/src/api")>()),
+  ...(await import("../helpers/phoneMarkupsFake")).markupApiFakes(),
 }));
 
 import { MarkupView } from "../../../mobile-web/src/components/MarkupView";
@@ -71,6 +78,7 @@ const SMALL: Mark = { kind: "box", color: "blue", rect: [150, 130, 40, 20] };
 const stroke = (x: number): InkMark => ({ kind: "ink", color: "red", width: 2, points: [[x, 100, 0.5], [x + 10, 102, 0.5]] });
 
 beforeEach(() => {
+  resetPhoneMarkups();
   localStorage.clear();
   clock = 1_000;
   vi.spyOn(Date, "now").mockImplementation(() => clock);
@@ -174,7 +182,8 @@ describe("MarkupView · the resize handle", () => {
     // Still selected, in the layer the resize left; one undo takes it back.
     expect(q(".markup-selection")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-    await waitFor(() => expect(lastSaved()?.pages[1].marks[0]).toBe(ink));
+    // The object holds the mark read back: the same in value.
+    await waitFor(() => expect(lastSaved()?.pages[1].marks[0]).toEqual(ink));
   });
 
   it("stops at the page edge when the pull would leave the page", async () => {

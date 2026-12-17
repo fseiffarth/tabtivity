@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# Which OS test jobs of ci-cd.yml a push can skip. Run by its ci-plan job:
+# Which OS test jobs and package jobs of ci-cd.yml a push can skip. Run by its
+# ci-plan job:
 #
 #   scripts/ci-skip.sh plan        # write ci-plan's outputs to $GITHUB_OUTPUT
 #   scripts/ci-skip.sh key <rev>   # print a commit's content key (debugging)
+#   scripts/ci-skip.sh pkgkey <rev>
+#                                  # print a commit's packaging key (debugging)
 #   scripts/ci-skip.sh carry <before> <head>
 #                                  # print the OSes the trailers carry (debugging)
 #
@@ -27,8 +30,19 @@
 # the first still carries). This looks them up across the repo's runs,
 # counting only runs of this repository's own branches.
 #
-# Fails safe: anything this cannot work out leaves an OS to run its tests,
-# and the caller turns an error here into "run everything".
+# Package jobs (package-linux, -server, -windows, -macos) skip on a branch
+# push other than main when they already passed on the same packaging input:
+# the packaging key hashes only PACKAGING paths (bundler config, icons,
+# manifests and lockfiles bump-normalized as above, the toolchain, the code
+# only release builds compile, the package scripts, this workflow). Packaging
+# on a branch is an early warning only: release.yml releases main's own push
+# run, and main always packages. Verdicts are package-passed-<job>-<key>
+# artifacts, uploaded by a green package job; a cancelled run records none,
+# so its packaging is retried by the next push.
+#
+# Fails safe: anything this cannot work out leaves an OS to run its tests
+# and every package job to run, and the caller turns an error here into
+# "run everything".
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -53,6 +67,24 @@ neutral() {
     *) return 1 ;;
   esac
 }
+
+# Inputs of the package jobs that the test jobs do not exercise, or not as
+# the bundles are built (release profile, GPU voice features, the bundler).
+# A change here re-packages on the next branch push.
+packaging_path() {
+  case "$1" in
+    .github/workflows/ci-cd.yml|scripts/ci-skip.sh|rust-toolchain.toml|.nvmrc) return 0 ;;
+    Cargo.toml|*/Cargo.toml|Cargo.lock|package.json|package-lock.json) return 0 ;;
+    src-tauri/build.rs|src-tauri/tauri*.conf.json|src-tauri/*.plist) return 0 ;;
+    src-tauri/icons/*|src-tauri/patches/*) return 0 ;;
+    # Compiled with `voice-vulkan`/`voice-metal` only in the package jobs.
+    src-tauri/src/services/voice/*) return 0 ;;
+    scripts/package-server-deb.sh|scripts/lib/brand.sh|scripts/ci-apt-install.sh) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+not_neutral() { ! neutral "$1"; }
 
 is_version_file() {
   local f
@@ -80,12 +112,13 @@ normalized_blob() {
   esac
 }
 
-content_key() {
-  local rev="$1" mode type oid path
+# A hash of the paths at <rev> that <include> admits, version bumps blanked.
+tree_key() {
+  local rev="$1" include="$2" mode type oid path
   git rev-parse -q --verify "$rev^{commit}" >/dev/null || return 1
   {
     while IFS=$' \t' read -r -d '' mode type oid path; do
-      neutral "$path" && continue
+      "$include" "$path" || continue
       if is_version_file "$path"; then
         oid="$(normalized_blob "$rev" "$path" | git hash-object --stdin)" || return 1
       fi
@@ -93,6 +126,9 @@ content_key() {
     done < <(git ls-tree -r -z --full-tree "$rev")
   } | sha256sum | cut -c1-40
 }
+
+content_key() { tree_key "$1" not_neutral; }
+package_key() { tree_key "$1" packaging_path; }
 
 # 0 when <commit> changes only neutral or version files (a version bump, a
 # docs commit). A merge never counts as one.
@@ -140,22 +176,29 @@ trailer_carry() {
   printf '%s' "${out% }"
 }
 
-# 0 when a green verdict for <os> on <key> exists in this repo.
-passed() {
-  local os="$1" key="$2" count
-  [ -n "$key" ] || return 1
-  count="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=ci-passed-$os-$key&per_page=30" \
+# 0 when an unexpired artifact <name> of this repo's own runs exists.
+has_artifact() {
+  local count
+  count="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$1&per_page=30" \
     --jq "[.artifacts[] | select(.expired | not)
            | select(.workflow_run.head_repository_id == $GITHUB_REPOSITORY_ID)] | length")" || return 1
   [ "${count:-0}" -gt 0 ]
 }
 
+# 0 when a green verdict for <os> on <key> exists in this repo.
+passed() {
+  [ -n "$2" ] || return 1
+  has_artifact "ci-passed-$1-$2"
+}
+
 plan() {
   : "${GITHUB_OUTPUT:?}" "${GITHUB_REPOSITORY:?}" "${GITHUB_REPOSITORY_ID:?}"
   local head="${HEAD_SHA:-$(git rev-parse HEAD)}" before="${PUSH_BEFORE:-}"
-  local key before_key="" carry="" eligible=0 os out="" summary="" reason
+  local key pkey before_key="" carry="" eligible=0 os job out="" summary="" pkg_summary="" reason
   key="$(content_key "$head")" || { warn "no content key for $head"; key=""; }
+  pkey="$(package_key "$head")" || { warn "no packaging key for $head"; pkey=""; }
   out+="key=$key"$'\n'
+  out+="package_key=$pkey"$'\n'
   if [ "${EVENT_NAME:-}" = push ] && [[ "${REF:-}" == refs/heads/* ]] && [ "${REF:-}" != refs/heads/main ]; then
     eligible=1
     carry="$(trailer_carry "$before" "$head")"
@@ -178,11 +221,23 @@ plan() {
     out+="record_$(tr '[:upper:]' '[:lower:]' <<<"$os")=$record"$'\n'
     summary+="| $os | $reason |"$'\n'
   done
+  for job in linux server windows macos; do
+    local skip=false
+    reason="runs"
+    if [ "$eligible" = 1 ] && [ -n "$pkey" ] && has_artifact "package-passed-$job-$pkey"; then
+      skip=true reason="skipped: this packaging input already packaged"
+      echo "::notice title=package-$job $reason::A packaging change or a push to main packages again."
+    fi
+    out+="skip_package_$job=$skip"$'\n'
+    pkg_summary+="| package-$job | $reason |"$'\n'
+  done
   # All at once, at the end: a failure above leaves no partial plan.
   printf '%s' "$out" >>"$GITHUB_OUTPUT"
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     printf '### OS test plan\n\nContent key `%s`%s.\n\n| OS | tests |\n|---|---|\n%s' \
       "${key:-none}" "${carry:+, CI-Only carries: $carry}" "$summary" >>"$GITHUB_STEP_SUMMARY"
+    printf '\n### Packaging plan\n\nPackaging key `%s`.\n\n| job | packaging |\n|---|---|\n%s' \
+      "${pkey:-none}" "$pkg_summary" >>"$GITHUB_STEP_SUMMARY"
   fi
   printf '%s' "$out"
 }
@@ -190,6 +245,7 @@ plan() {
 case "${1:-}" in
   plan) plan ;;
   key) content_key "${2:-HEAD}" ;;
+  pkgkey) package_key "${2:-HEAD}" ;;
   carry) trailer_carry "${2:?before}" "${3:-HEAD}"; echo ;;
-  *) echo "usage: $0 plan | key [<rev>] | carry <before> [<head>]" >&2; exit 2 ;;
+  *) echo "usage: $0 plan | key [<rev>] | pkgkey [<rev>] | carry <before> [<head>]" >&2; exit 2 ;;
 esac

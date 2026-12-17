@@ -119,6 +119,8 @@ function AskCard({ ask, questions, pinned }: { ask: MarkupAsk; questions: Markup
   const question = ask.questions[qi];
   const pick = picks[qi] ?? NO_PICK;
   const hasPin = pinned.has(pinKey(ask.id, qi));
+  /** The tab that asked: its answer goes there. */
+  const asker = questions.asker(ask);
 
   return (
     <div ref={cardRef} className="terminal-reader-question" role="group" aria-label={t("pdfMarkup.questions.title")}>
@@ -126,6 +128,13 @@ function AskCard({ ask, questions, pinned }: { ask: MarkupAsk; questions: Markup
         <small className="terminal-reader-question-head">
           {ask.fileName ? t("pdfMarkup.questions.headFile", { file: ask.fileName }) : t("pdfMarkup.questions.head")}{" "}
           <UntestedTag id="desktop.markup.questions" />
+          {asker && (
+            <>
+              {" "}
+              <span>{t("markupObjects.askedBy", { tab: asker })}</span>{" "}
+              <UntestedTag id="desktop.markup.objects" />
+            </>
+          )}
         </small>
         {count > 1 && (
           <div className="file-viewer-pdf-markup-question-pager" role="toolbar" aria-label={t("terminal.reader.questionSteps")}>

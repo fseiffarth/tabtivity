@@ -10,14 +10,18 @@ not what Tabtivity does: every control and shortcut is where it was.
 
 ## Switch it on
 
-**Settings → General → Interface**: **Classic** (the look Tabtivity has always
-had) or **Lantern**. It restyles the main window and every popped-out window at
+**Settings → General → Interface**: **Lantern** (the default) or **Classic**
+(the look Tabtivity had before Lantern). It restyles the main window and every popped-out window at
 once, in a night or day palette that follows your theme; a custom accent,
 corner style or Theme Customizer colour still wins. Back to Classic restores
 the old look. **Calm motion** (shown under Lantern) stills the turning rings,
 breathing halos and flights; reduced motion in your system settings does the
 same. On the phone it is **This device → Interface** (**Same as desktop**,
 **Classic** or **Lantern**, and full or calm motion).
+
+**Pane layout** on each tab bar (**Focus pane**, **Split with terminal**)
+works as in Classic; Focus keeps the Quay and the Tide in view (see
+`tabs-and-panels`).
 
 ## Lamps
 
@@ -78,7 +82,8 @@ palette ignores `>` and `?`.
 
 Under Lantern the phone's Home replaces the Needs you list with the Quay as a
 **card drum**: the front card whole, the others tilted above and below; swipe
-up or down, or tap a tilted card, to turn it. **Answer** and **Open** go to
+up or down, or tap a tilted card, to turn it. It rolls with your finger like a
+picker wheel and slows to a stop on the nearest card. **Answer** and **Open** go to
 the tab, **Later** sends a card to the back, **Show all** lays the deck out.
 Each project row shows a lamp per agent tab the desktop reports working,
 asking, cut off or done. The **Tide** pill under the deck names the time and

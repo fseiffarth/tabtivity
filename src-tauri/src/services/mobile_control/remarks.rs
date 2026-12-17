@@ -122,6 +122,8 @@ fn checked_pages(request: RemarksRequest) -> Result<Vec<MarkupPage>, RemarksErro
         round: None,
         mode: Mode::List,
         origin: Origin::Viewer,
+        markup: None,
+        handle: None,
     };
     markup::validate_body(&shaped).map_err(|_| RemarksError::Invalid)?;
     Ok(shaped.pages)

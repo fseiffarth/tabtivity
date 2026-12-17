@@ -9,6 +9,7 @@
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetPhoneMarkups } from "../helpers/phoneMarkupsFake";
 
 import { EMPTY_LAYER, addMark, type Layer } from "../../../mobile-web/src/markup/layer";
 import { NAMES } from "../../lib/brand";
@@ -22,6 +23,12 @@ const store = vi.hoisted(() => ({
 vi.mock("../../../mobile-web/src/markup/store", async (original) => ({
   ...(await original<typeof import("../../../mobile-web/src/markup/store")>()),
   ...store,
+  ...(await import("../helpers/phoneMarkupsFake")).legacyStoreBridge(store),
+}));
+// The file's markup object, on an in-memory host (`phoneMarkupsFake.ts`).
+vi.mock("../../../mobile-web/src/api", async (original) => ({
+  ...(await original<typeof import("../../../mobile-web/src/api")>()),
+  ...(await import("../helpers/phoneMarkupsFake")).markupApiFakes(),
 }));
 
 vi.mock("../../../mobile-web/src/markup/rasterize", async (original) => ({
@@ -73,6 +80,7 @@ function stroke(layer: Element, from: [number, number], to: [number, number], in
 }
 
 beforeEach(() => {
+  resetPhoneMarkups();
   localStorage.clear();
   store.saveLayer.mockImplementation(async () => ({ status: "saved", stamp: 2 }));
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "not_found" }), { status: 404 })));
@@ -114,7 +122,7 @@ describe("MarkupView · undo, redo and Clear are off while they would pull marks
     fireEvent.click(submit);
     await waitFor(() => expect((screen.getByRole("button", { name: "Undo" }) as HTMLButtonElement).disabled).toBe(true));
     hold.release();
-    await waitFor(() => expect(screen.queryByRole("status", { name: "" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("status", { name: "" })?.textContent ?? null).toBeNull());
   });
 });
 
@@ -144,7 +152,7 @@ describe("MarkupView · a Submit moves only what it sent", () => {
     // The new stroke was never sent: it stays unsent, to go with the next round.
     expect(saved.pages[1].marks).toHaveLength(1);
     expect(saved.pages[1].marks[0]).not.toBe(LAYER.pages[1].marks[0]);
-    expect(saved.sent!.pages[1].marks[0]).toBe(LAYER.pages[1].marks[0]);
+    expect(saved.sent!.pages[1].marks[0]).toEqual(LAYER.pages[1].marks[0]);
     // The round is logged with the marks the request listed.
     expect(saved.sent!.log).toHaveLength(1);
     expect(saved.sent!.log![0].pages[1]).toEqual(LAYER.pages[1].marks);
@@ -174,9 +182,13 @@ describe("MarkupView · a pointer that never lifted", () => {
   });
 });
 
+// This phone's own store keeps the layer of a tab with no project (and the
+// reader's own layers); a project's file is its markup object's.
+const NO_PROJECT: Props = { projectId: "tab:t1" };
+
 describe("MarkupView · saves are checked against the record the view last saw", () => {
   it("hands the loaded record's stamp to the save, then each save's own", async () => {
-    const { layer } = await open(record(LAYER, 5));
+    const { layer } = await open(record(LAYER, 5), NO_PROJECT);
     store.saveLayer.mockResolvedValueOnce({ status: "saved", stamp: 6 });
     stroke(layer, [300, 300], [400, 320]);
     await waitFor(() => expect(store.saveLayer).toHaveBeenCalledTimes(1));
@@ -188,14 +200,14 @@ describe("MarkupView · saves are checked against the record the view last saw",
   });
 
   it("stamps a key with no record as null", async () => {
-    const { layer } = await open(null);
+    const { layer } = await open(null, NO_PROJECT);
     stroke(layer, [300, 300], [400, 320]);
     await waitFor(() => expect(store.saveLayer).toHaveBeenCalledTimes(1));
     expect(store.saveLayer.mock.calls[0][5]).toBeNull();
   });
 
   it("does not save at all when the record could not be read, and says so", async () => {
-    const { layer } = await open("unavailable");
+    const { layer } = await open("unavailable", NO_PROJECT);
     expect(await screen.findByText(/Not saved on this phone/)).toBeTruthy();
     stroke(layer, [300, 300], [400, 320]);
     await act(async () => {});
@@ -206,7 +218,7 @@ describe("MarkupView · saves are checked against the record the view last saw",
 
   it("shows a newer record in place of the marks in hand, once told", async () => {
     const theirs = addMark(EMPTY_LAYER, 1, [800, 600], { kind: "box", color: "yellow", rect: [10, 10, 50, 50] });
-    const { layer } = await open(record(LAYER, 5));
+    const { layer } = await open(record(LAYER, 5), NO_PROJECT);
     store.saveLayer.mockResolvedValueOnce({ status: "newer", stored: { layer: theirs, fingerprint: FINGERPRINT, saved: 9 } });
     stroke(layer, [300, 300], [400, 320]);
     expect(await screen.findByText(/Another view of this file saved its marks meanwhile/)).toBeTruthy();

@@ -126,52 +126,52 @@ const VERIFIED: &[Verified] = &[
     },
     Verified {
         agent: "claude",
-        version: "2.1.347",
+        version: "2.1.348",
         surface: "§1.1 — SessionStart/Stop hook payload, --resume, /usage envelope",
     },
     Verified {
         agent: "codex",
-        version: "0.177.4",
+        version: "0.178.0",
         surface: "§1.2 — mobile mode lines and Shift+Tab (agentModes.ts)",
     },
     Verified {
         agent: "codex",
-        version: "0.177.4",
+        version: "0.178.0",
         surface: "§1.2 — decision lamp: title repaints, numbered approval rows",
     },
     Verified {
         agent: "codex",
-        version: "0.177.4",
+        version: "0.178.0",
         surface: "§1.2 — the two-step /model sheet read off the screen",
     },
     Verified {
         agent: "codex",
-        version: "0.177.4",
+        version: "0.178.0",
         surface: "§1.2 — resume writer lock: a second writer refused, a killed one released",
     },
     Verified {
         agent: "antigravity",
-        version: "1.5.31",
+        version: "1.5.32",
         surface: "§1.5 — footer model/effort and the /model dialog (antigravity.ts)",
     },
     Verified {
         agent: "copilot",
-        version: "1.0.125",
+        version: "1.0.127",
         surface: "§1.5 — -p/--session-id/--continue, session-state store, authTokens login layout",
     },
     Verified {
         agent: "muse",
-        version: "1.4.28",
+        version: "1.5.0",
         surface: "§1.5 — launcher's no-update switch, --model/--reasoning-effort, login file, the ⟩ menu lamp",
     },
     Verified {
         agent: "cursor-agent",
-        version: "2026.12.10-bbb5732",
+        version: "2026.12.15-99da7c2",
         surface: "§1.5 — --disable-auto-update, --continue/--resume <id>, chat store (store.db), beforeSubmitPrompt hook, Write/StrReplace diffs",
     },
     Verified {
         agent: "vibe",
-        version: "3.2.3",
+        version: "3.2.4",
         surface: "§1.5 — hooks.toml session hooks, --resume <id> and the unified store, VIBE_ACTIVE_MODEL, .vibe/AGENTS.md",
     },
 ];
@@ -926,13 +926,13 @@ mod tests {
         assert_eq!(state, DriftState::Moved);
         assert_eq!(stale.len(), 4);
         assert!(stale.iter().all(|note| note.direction == Direction::Older));
-        let (state, stale) = drift("codex", Some("0.177.4"));
+        let (state, stale) = drift("codex", Some("0.178.0"));
         assert_eq!(state, DriftState::Match);
         assert!(stale.is_empty());
-        let (state, stale) = drift("codex", Some("0.177.5"));
+        let (state, stale) = drift("codex", Some("0.178.1"));
         assert_eq!(state, DriftState::Moved);
         assert_eq!(stale.len(), 4);
-        assert!(stale.iter().all(|note| note.version == "0.177.4" && note.direction == Direction::Newer));
+        assert!(stale.iter().all(|note| note.version == "0.178.0" && note.direction == Direction::Newer));
     }
 
     #[test]
@@ -944,17 +944,17 @@ mod tests {
 
     #[test]
     fn matching_every_note_is_a_match_and_no_notes_is_unverified() {
-        assert_eq!(drift("claude", Some("2.1.347")).0, DriftState::Match);
+        assert_eq!(drift("claude", Some("2.1.348")).0, DriftState::Match);
         // A recipe with no recorded check — the honest answer is "nobody has
         // verified this", not a tick.
         assert_eq!(drift_in(&[], "muse", Some("1.3.0")).0, DriftState::Unverified);
-        // Muse's first check was 1.4.15 (now 1.4.28); the 1.3.0 many still run is older.
+        // Muse's first check was 1.4.15 (now 1.5.0); the 1.3.0 many still run is older.
         let (state, stale) = drift("muse", Some("1.3.0"));
         assert_eq!(state, DriftState::Moved);
         assert!(stale.iter().all(|note| note.direction == Direction::Older));
         assert_eq!(drift("claude", None).0, DriftState::Unknown);
         // Cursor's first check: its dated builds, `<year>.<month>.<day>-<hash>`.
-        assert_eq!(drift("cursor-agent", Some("2026.12.10-bbb5732")).0, DriftState::Match);
+        assert_eq!(drift("cursor-agent", Some("2026.12.15-99da7c2")).0, DriftState::Match);
         let (state, stale) = drift("cursor-agent", Some("2026.09.28-64d2043"));
         assert_eq!(state, DriftState::Moved);
         assert!(stale.iter().all(|note| note.direction == Direction::Older));

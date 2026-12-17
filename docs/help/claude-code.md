@@ -56,7 +56,8 @@ No Node.js needed; Claude uses its own native installer.
   when it resumes the conversation.
 - In a box scope, Claude gets `--add-dir` for every member folder.
 - The facts row under the chat shows how much of the context window is left
-  as a small bar beside its percentage (it turns amber at 10 % or less). The
+  as a percentage; click it, like the usage limits beside it, to switch
+  between percent and bar (it turns amber at 10 % or less). The
   figure comes from Claude's own status line when the screen shows one; with
   none, Tabtivity works it out from the last answer and the window size Claude
   reports to its hooks (Claude 2.1.345 and later), and leaves it out until

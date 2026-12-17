@@ -12,6 +12,7 @@
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { phoneMarkups, resetPhoneMarkups } from "../helpers/phoneMarkupsFake";
 
 import { EMPTY_LAYER, addMark, stampSize, type Layer } from "../../../mobile-web/src/markup/layer";
 import { DEFAULT_PRESETS, readPenPrefs, strokeWidth } from "../../../mobile-web/src/markup/pen";
@@ -21,10 +22,17 @@ const store = vi.hoisted(() => ({
   saveLayer: vi.fn(async (..._args: unknown[]) => ({ status: "saved", stamp: 2 })),
   clearLayer: vi.fn(async () => true),
   moveLayer: vi.fn(async () => true),
+  saveUndo: vi.fn(async (..._args: unknown[]) => true),
 }));
 vi.mock("../../../mobile-web/src/markup/store", async (original) => ({
   ...(await original<typeof import("../../../mobile-web/src/markup/store")>()),
   ...store,
+  ...(await import("../helpers/phoneMarkupsFake")).legacyStoreBridge(store),
+}));
+// The file's markup object, on an in-memory host (`phoneMarkupsFake.ts`).
+vi.mock("../../../mobile-web/src/api", async (original) => ({
+  ...(await original<typeof import("../../../mobile-web/src/api")>()),
+  ...(await import("../helpers/phoneMarkupsFake")).markupApiFakes(),
 }));
 vi.mock("../../../mobile-web/src/markup/rasterize", async (original) => ({
   ...(await original<typeof import("../../../mobile-web/src/markup/rasterize")>()),
@@ -69,6 +77,7 @@ function showPicture() {
 }
 
 beforeEach(() => {
+  resetPhoneMarkups();
   localStorage.clear();
   store.loadLayer.mockResolvedValue({ layer: LAYER, fingerprint: { size: PICTURE.size, modified: PICTURE.modified }, saved: 1 });
   store.clearLayer.mockClear();
@@ -107,6 +116,9 @@ describe("MarkupView", () => {
       round: expect.stringMatching(/^[a-z0-9]{8}$/),
       // From the chat (`onSend`): no `origin`, so the prompt's asking line is
       // the chat's own.
+      // The markup object after the Submit, written by the host with the
+      // round (`docs/markup_objects_plan.md` §2.3): the marks on the sent side.
+      markup: { base: 1, change: expect.objectContaining({ pages: { 1: null }, sentPages: { 1: expect.objectContaining({ marks: LAYER.pages[1].marks }) } }) },
     });
     // The view stays open; the marks are kept as sent, not cleared.
     await waitFor(() => {
@@ -445,20 +457,24 @@ describe("OutboxViewer · Mark up", () => {
     // The project file's bytes, through the drawer's door — not the copy's.
     await waitFor(() => expect(calls.some((call) => call.url === "/api/v1/projects/p1/files/raw?f=sealed-file")).toBe(true));
     expect(calls.some((call) => call.url.includes("/outbox/"))).toBe(false);
-    // Same size: stamped with the project file, so it is not called changed.
-    await waitFor(() => expect(store.moveLayer).toHaveBeenCalledWith(copyKey, filesKey, { size: 9_000, modified: 1_780_000_000 }));
+    // The copy's record is adopted into the project file's markup object.
+    await waitFor(() => expect(store.loadLayer).toHaveBeenCalledWith(copyKey));
     await waitFor(() => expect(screen.getByRole("button", { name: "Mark up paper.pdf" }).classList.contains("has-marks")).toBe(true));
+    expect(phoneMarkups.current.layer("files:sealed-file")).toEqual(LAYER);
+    // Stamped with the project file, so it is not called changed.
+    expect(phoneMarkups.current.object("files:sealed-file")!.fingerprint).toEqual({ size: 9_000, modified: 1_780_000_000 });
     expect(screen.queryByText(/changed since/)).toBeNull();
     // Save still hands over the copy.
     expect(screen.getByRole("link", { name: "Save" }).getAttribute("href")).toBe("/api/v1/tabs/t1/outbox/20261004-120000-paper.pdf?v=1790000000-9000&download=1");
     cleanup();
 
-    // The project file has marks of its own: they win, nothing is merged.
+    // Opened again: the object holds the marks; the same marks in a record
+    // add nothing (never doubled).
     store.loadLayer.mockImplementation(async () => ({ layer: LAYER, fingerprint: { size: 9_000, modified: 1_780_000_000 }, saved: 1 }));
-    store.moveLayer.mockClear();
     render(<OutboxViewer scope={{ tab: "t1" }} file={copy} onClose={() => {}} markup={markup} />);
     await waitFor(() => expect(store.loadLayer).toHaveBeenCalledWith(filesKey));
     await waitFor(() => expect(screen.getByRole("button", { name: "Mark up paper.pdf" }).classList.contains("has-marks")).toBe(true));
+    expect(phoneMarkups.current.layer("files:sealed-file")).toEqual(LAYER);
     expect(store.moveLayer).not.toHaveBeenCalled();
     cleanup();
 
@@ -753,10 +769,15 @@ describe("MarkupView · tools round 2", () => {
     await waitFor(() => expect(undoButton.disabled).toBe(false));
     fireEvent.click(undoButton);
     await waitFor(() => expect(lastSaved()?.[1]).toEqual(EMPTY_LAYER));
-    expect(lastSaved()?.[4]).toEqual([]);
+    store.saveUndo.mockClear();
     fireEvent.click(screen.getByRole("button", { name: "Redo" }));
     await waitFor(() => expect(lastSaved()?.[1]).toEqual(LAYER));
-    expect(lastSaved()?.[4]).toEqual([EMPTY_LAYER]);
+    // The steps go to this phone's undo cache of the object's revision.
+    await waitFor(() => expect(store.saveUndo).toHaveBeenCalled());
+    const [id, rev, steps] = store.saveUndo.mock.calls[store.saveUndo.mock.calls.length - 1] as [string, number, Layer[]];
+    expect(id).toMatch(/^mk-/);
+    expect(rev).toBe(phoneMarkups.current.only()!.rev);
+    expect(steps).toEqual([EMPTY_LAYER]);
   });
 
   it("marks the words a drag runs across, snapped to their line", async () => {

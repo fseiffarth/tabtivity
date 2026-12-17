@@ -22,6 +22,12 @@ document (opening another of its files switches inside the same tab):
   main document.
 - `\ref` and `\cite` complete from the document's `\label`s and the `.bib`
   entries it uses.
+- Typing `\` and a letter offers commands, and `\begin{` offers
+  environments, including the ones the document defines itself. The list
+  puts what you use most first, and most of all what you use in the same
+  place: inside the same environment, or in math versus text. It learns this
+  from this document and your other LaTeX documents, so a list offers `\item`
+  first, a figure `\caption`, a formula your math commands.
 - **Ctrl+Click** on an `\input{…}`-style command opens that file, with no
   compile needed.
 

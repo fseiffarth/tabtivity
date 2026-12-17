@@ -1,44 +1,33 @@
 /**
  * **Mark up**, as a viewer hosts it (`PdfViewer`, `ImageView`): the mode's one
  * on/off switch and everything that follows from it. Whether the button shows
- * and when it is held back (`markupGate`), the one marking viewer per file per
- * window (the claim, taken over by `enter`), the two ways in and out, the door
- * an on-disk change of the file goes through while marks are on it
- * (`diskChangeAction`), and the way back from the agent tab a round is with
- * (`usePdfMarkupLink`). The marks, rounds and storage are `usePdfMarkup`,
- * called here with `active` = the mode.
+ * and when it is held back (`markupGate`), the two ways in and out — and the
+ * third: a pending "enter Mark up" request (`openMarkup`: the Markups list,
+ * a file's marker, an agent tab's way back) taken once this viewer of that
+ * file is shown — the door an on-disk change of the file goes through while
+ * marks are on it (`diskChangeAction`), and leaving the mode when the markup
+ * object ended by itself. Two viewers of one file are two writers of its
+ * markup object (`docs/markup_objects_plan.md` decision 9): no claims. The
+ * marks, rounds and storage are `usePdfMarkup`, called here with `active` =
+ * the mode.
  *
  * A host adds only what is its own: `PdfViewer` puts the blackout tool and
  * the page rail away on the way in, `ImageView` focuses its viewport.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { useFileScope, useFileSource, usePaneVisible } from "../../../lib/files/fileAccess";
-import {
-  claimMarkup,
-  diskChangeAction,
-  markupGate,
-  markupHolder,
-  releaseMarkup,
-  subscribeMarkupClaims,
-  takeMarkup,
-} from "../../../lib/viewers/pdfMarkup";
+import { diskChangeAction, markupGate } from "../../../lib/viewers/pdfMarkup";
 import { isDetachedWindow } from "../../../stores/detachedContext";
 import { useSettingsStore } from "../../../stores/settings";
-import { usePdfMarkupLink } from "../../../stores/viewers/markupLinks";
+import { useMarkupsStore } from "../../../stores/viewers/markups";
 import { markupStripKeyUp } from "./PdfMarkupBar";
 import { tickBadgesByPage } from "./PdfMarkupTicks";
 import { usePdfMarkup } from "./usePdfMarkup";
 
-// Tells two viewers of the same file apart (a split view): each is its own
-// claim owner.
-let ownerSeq = 0;
-
 export function useMarkupHost({
   kind,
   path,
-  name,
-  tabKey,
   size,
   pristine,
   dirty = false,
@@ -51,10 +40,8 @@ export function useMarkupHost({
 }: {
   /** A PDF's pages or a picture (the one page, in its natural pixels). */
   kind: "pdf" | "image";
-  /** The file's absolute path, and its name for the agent tab's way back. */
+  /** The file's absolute path. */
   path: string;
-  name: string;
-  tabKey?: string;
   /** The loaded file's size in bytes; `null` until it is loaded. */
   size: number | null;
   /** The sheets are the file's own pages, in order (`markupGate`); a picture
@@ -79,7 +66,6 @@ export function useMarkupHost({
   const [marking, setMarking] = useState(false);
   const markingRef = useRef(marking);
   markingRef.current = marking;
-  const [owner] = useState(() => `${kind}markup:${tabKey ?? path}:${++ownerSeq}`);
   const gateInput = { scope, source, detached: isDetachedWindow(), size, pristine, dirty };
   const markup = usePdfMarkup({
     projectId: markupGate(gateInput).show ? scope : null,
@@ -94,7 +80,6 @@ export function useMarkupHost({
     picture,
     isPicture: kind === "image",
   });
-  const key = markup.key;
   // The latest of each, for the callbacks below: they are handed to polls and
   // key handlers that outlive a render.
   const markupRef = useRef(markup);
@@ -102,19 +87,8 @@ export function useMarkupHost({
   const hostRef = useRef({ reload, onStale, dirty });
   hostRef.current = { reload, onStale, dirty };
 
-  // One viewer per file per window marks: a second pane on the same file is
-  // held back meanwhile (its button says why, and pressing it takes over).
-  const holder = useSyncExternalStore(subscribeMarkupClaims, () => (key ? markupHolder(key) : undefined));
-  const gate = markupGate({ ...gateInput, claimedElsewhere: holder !== undefined && holder !== owner });
+  const gate = markupGate(gateInput);
   const allowed = gate.show && gate.blocked === null;
-  // The claim lasts while this viewer marks. A claim that another pane holds
-  // is not taken here: the gate then says `claimed`, and the effect below
-  // leaves.
-  useEffect(() => {
-    if (!marking || !key) return;
-    claimMarkup(key, owner);
-    return () => releaseMarkup(key, owner);
-  }, [marking, key, owner]);
 
   /** Leave the mode: the one way out, whoever asks (the button, Done, Escape,
    *  the blackout tool, the gate). A note still being typed is kept; a new
@@ -130,25 +104,37 @@ export function useMarkupHost({
     if (host.dirty) host.onStale?.();
     else host.reload();
   }, []);
-  // Anything that makes the sheets stop being the file's pages ends the mode,
-  // and so does another pane taking it over (`takeMarkup`).
+  // Anything that makes the sheets stop being the file's pages ends the mode.
   useEffect(() => {
     if (marking && !allowed) leave();
   }, [marking, allowed, leave]);
 
-  const enter = useCallback(() => {
-    const m = markupRef.current;
-    // Held by another pane (often one out of sight): Mark up moves it here.
-    if (m.key) takeMarkup(m.key, owner);
-    // An agent tab asks about this file: the strip opens on that tab.
-    if (m.askWaiting) m.chooseTarget(m.askWaiting);
-    setMarking(true);
-  }, [owner]);
+  /** The markup ended by itself while marking — finished elsewhere, emptied
+   *  by an approval, its last question closed: the mode is left, and the
+   *  toolbar says why until marking starts again. */
+  const [endedNote, setEndedNote] = useState(false);
+  const endedSeen = useRef(markup.ended);
+  useEffect(() => {
+    if (markup.ended === endedSeen.current) return;
+    endedSeen.current = markup.ended;
+    if (!markingRef.current) return;
+    leave();
+    setEndedNote(true);
+  }, [markup.ended, leave]);
 
-  // While a round of these marks is with an agent tab, that tab's prompt strip
-  // offers the way back here (`stores/viewers/markupLinks`).
-  const linkTarget = marking && markup.round && tabKey ? markup.roundTarget : null;
-  usePdfMarkupLink(linkTarget?.ptyId ?? null, linkTarget && tabKey ? { tabKey, name, owner } : null);
+  const enter = useCallback(() => {
+    setEndedNote(false);
+    setMarking(true);
+  }, []);
+
+  // A pending "enter Mark up" for this file (`openMarkup`): taken once this
+  // viewer is shown and allowed to mark.
+  const enterRequest = useMarkupsStore((s) => s.enter);
+  const projectId = gate.show ? scope : null;
+  useEffect(() => {
+    if (!enterRequest || !projectId || !visible || !allowed || marking) return;
+    if (useMarkupsStore.getState().takeEnter(projectId, path)) enter();
+  }, [enterRequest, projectId, path, visible, allowed, marking, enter]);
 
   /** **Reload** under the marks: the host's own same-path reload, with the
    *  marks told first. */
@@ -202,5 +188,5 @@ export function useMarkupHost({
     [],
   );
 
-  return { marking, markingRef, markup, markupRef, gate, enter, leave, reloadUnderMarks, diskChanged, tickBadges, holdProps };
+  return { marking, markingRef, markup, markupRef, gate, enter, leave, reloadUnderMarks, diskChanged, tickBadges, holdProps, endedNote };
 }

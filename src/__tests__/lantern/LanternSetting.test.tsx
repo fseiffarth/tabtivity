@@ -24,7 +24,7 @@ const root = () => document.documentElement;
 
 beforeEach(() => {
   localStorage.clear();
-  applyUiStyle(null, null);
+  applyUiStyle("classic", null);
 });
 
 afterEach(() => {
@@ -39,7 +39,7 @@ describe("applyUiStyle", () => {
     applyUiStyle("lantern", true);
     expect(root().getAttribute("data-ui")).toBe("lantern");
     expect(root().getAttribute("data-calm")).toBe("on");
-    expect(localStorage.getItem(storageDashKey("ui"))).toBe("lantern");
+    expect(localStorage.getItem(storageDashKey("ui"))).toBeNull();
     expect(localStorage.getItem(storageDashKey("calm"))).toBe("on");
 
     applyUiStyle("lantern", false);
@@ -47,19 +47,26 @@ describe("applyUiStyle", () => {
     expect(localStorage.getItem(storageDashKey("calm"))).toBeNull();
   });
 
-  it("leaves a Classic root without either attribute or cache entry", () => {
+  it("leaves a Classic root without either attribute, and caches only Classic", () => {
     applyUiStyle("lantern", true);
-    for (const classic of ["classic", null, undefined, "from-a-newer-build"]) {
-      applyUiStyle(classic, true);
-      expect(root().hasAttribute("data-ui")).toBe(false);
-      expect(root().hasAttribute("data-calm")).toBe(false);
+    applyUiStyle("classic", true);
+    expect(root().hasAttribute("data-ui")).toBe(false);
+    expect(root().hasAttribute("data-calm")).toBe(false);
+    expect(localStorage.getItem(storageDashKey("ui"))).toBe("classic");
+    expect(localStorage.getItem(storageDashKey("calm"))).toBeNull();
+  });
+
+  it("paints Lantern by default: unset or unknown values are Lantern", () => {
+    for (const lantern of [null, undefined, "from-a-newer-build"]) {
+      applyUiStyle("classic", null);
+      applyUiStyle(lantern, null);
+      expect(root().getAttribute("data-ui")).toBe("lantern");
       expect(localStorage.getItem(storageDashKey("ui"))).toBeNull();
-      expect(localStorage.getItem(storageDashKey("calm"))).toBeNull();
     }
   });
 
-  it("reads anything but lantern as classic", () => {
-    expect(["lantern", "classic", "", undefined, 3].map(normalizeUiStyle)).toEqual(["lantern", "classic", "classic", "classic", "classic"]);
+  it("reads anything but classic as lantern", () => {
+    expect(["lantern", "classic", "", undefined, 3].map(normalizeUiStyle)).toEqual(["lantern", "classic", "lantern", "lantern", "lantern"]);
   });
 });
 
@@ -87,11 +94,13 @@ describe("a write of the interface", () => {
 });
 
 describe("useUiStyle / useLanternCalm", () => {
-  it("is classic until the settings say lantern", () => {
+  it("follows the pre-painted root until the settings load, then the setting", () => {
     const { result } = renderHook(() => useUiStyle());
     expect(result.current).toBe("classic");
-    act(() => useSettingsStore.setState({ settings: { ui_style: "lantern" } as Settings, loaded: true }));
+    act(() => useSettingsStore.setState({ settings: {} as Settings, loaded: true }));
     expect(result.current).toBe("lantern");
+    act(() => useSettingsStore.setState({ settings: { ui_style: "classic" } as Settings, loaded: true }));
+    expect(result.current).toBe("classic");
   });
 
   it("is calm on the switch, on the CPU paint path and under Energy Saver", async () => {

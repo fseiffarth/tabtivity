@@ -20,7 +20,7 @@ import {
   useCockpitNow,
   useCockpitScopes,
   useLoadSchedules,
-  useMarkupAsks,
+  useMarkupRefs,
   usePushRequests,
   useRosterInputs,
   useScheduleProposals,
@@ -39,7 +39,7 @@ const MID_DETAIL_MAX = "55%";
  * The Now view (`docs/desktop_cockpit_plan.md`, View 1): the Decisions rail,
  * the roster, and the detail pane, the rail and detail widths resizable and
  * remembered. Mounted only while the cockpit shows this view, so its loads
- * (push requests, schedules, markup asks) and its clock run only then.
+ * (push requests, schedules, markups) and its clock run only then.
  *
  * The window's band (`lib/window/frameBand`) decides which of the three
  * columns exist: `wide` all three; `mid` the rail is the 40 px icon rail (its
@@ -66,7 +66,7 @@ export function CockpitNow() {
   const inputs = useRosterInputs(scopes, now);
   const push = usePushRequests(scopes);
   const schedules = useScheduleProposals(scopes);
-  const markup = useMarkupAsks(scopes);
+  const markup = useMarkupRefs(scopes);
   const alerts = useAlertsFeed();
   const stateFilter = useCockpitStore((s) => s.stateFilter);
   const sort = useCockpitStore((s) => s.sort);

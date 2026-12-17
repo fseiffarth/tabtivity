@@ -1407,15 +1407,13 @@ body.terminal-open { min-height:0; overflow:hidden; }
 .session-facts::-webkit-scrollbar { display:none; }
 .session-facts .fact-branch,.session-facts .fact-worktree,.session-facts .fact-context,.session-facts .fact-limit,.session-facts .fact-model { flex:0 0 auto; }
 .session-facts .fact-limit.high { color:#f0a35e; }
-.session-facts .fact-context { display:inline-flex; align-items:center; gap:5px; }
 .session-facts .fact-context.high { color:#f0a35e; }
-.fact-context.high .fact-context-bar > span { background:#f0a35e; }
-/* A limit taps between its percentage and a bar of what is left. */
-.session-facts .fact-limit { display:flex; align-items:center; gap:5px; margin:0 -4px; padding:5px 4px; border:0; border-radius:6px; background:transparent; color:inherit; font:inherit; }
-.session-facts .fact-limit:active { background:rgba(255,255,255,.08); }
-.fact-limit-bar,.fact-context-bar { width:40px; height:5px; overflow:hidden; border-radius:3px; background:#2c3040; }
-.fact-limit-bar > span,.fact-context-bar > span { display:block; height:100%; border-radius:inherit; background:#8c7df4; }
-.fact-limit.high .fact-limit-bar > span { background:#f0a35e; }
+/* A limit, and the context left, tap between a percentage and a bar of what is left. */
+.session-facts .fact-limit,.session-facts button.fact-context { display:flex; align-items:center; gap:5px; margin:0 -4px; padding:5px 4px; border:0; border-radius:6px; background:transparent; color:inherit; font:inherit; }
+.session-facts .fact-limit:active,.session-facts button.fact-context:active { background:rgba(255,255,255,.08); }
+.fact-limit-bar { width:40px; height:5px; overflow:hidden; border-radius:3px; background:#2c3040; }
+.fact-limit-bar > span { display:block; height:100%; border-radius:inherit; background:#8c7df4; }
+.fact-limit.high .fact-limit-bar > span,.fact-context.high .fact-limit-bar > span { background:#f0a35e; }
 /* A fact you can tap: the row's own type and colour, a shade brighter, with a
    hit area padded out past the glyphs. The row's own padding and trimmed
    margin absorb it, so plain facts sit where they did; a negative margin
@@ -1812,9 +1810,10 @@ span.files-close { background:transparent; }
 .file-tab-card .tab-card-main > span { display:grid; gap:2px; min-width:0; }
 .file-tab-card .tab-card-title strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .file-tab-place { overflow:hidden; color:#8b93aa; font-size:.76rem; text-overflow:ellipsis; white-space:nowrap; }
-.file-tab-markup { display:flex; flex-wrap:wrap; gap:2px 10px; min-width:0; color:#8b93aa; font-size:.76rem; }
-.file-tab-markup > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.file-tab-unsent { color:#f28b82; }
+/* A markup whose file this phone may not open: dimmed, and its words say so. */
+.markup-card.is-desktop-only .tab-card-main { opacity:.6; }
+.markups-strip-all { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; padding:10px 14px; border:0; background:transparent; color:inherit; font:inherit; text-align:left; }
+.markups-strip-all small { color:#8b93aa; }
 .files-list small { font-size:.76rem; }
 .option-list .files-chevron { width:17px; height:17px; color:#6f7790; }
 /* A folded section's head: the desktop tree's divider, not a card. */
@@ -2390,6 +2389,15 @@ span.files-close { background:transparent; }
 .markup-toast-jump { pointer-events:auto; padding:6px 4px; border:0; background:transparent; color:inherit; font:inherit; text-decoration:underline; text-underline-offset:3px; }
 @keyframes markup-toast-in { from { opacity:0; } to { opacity:1; } }
 @media (prefers-reduced-motion:reduce) { .markup-toast { animation:none; } }
+/* The Next chip: what needs the reader next, over the dock (§6.3). */
+.markup-next-chip { align-self:center; min-height:36px; padding:6px 14px; border:1px solid var(--accent, #8ab4f8); border-radius:999px; background:rgba(11,14,21,.92); color:#e6e9f2; font:600 .8rem/1.2 Inter,ui-sans-serif,system-ui,sans-serif; }
+.markup-more button.markup-more-danger { color:#f28b82; }
+/* A file with an open markup (door 6): ✎, and ✎! in the accent while it waits on the reader. */
+.markup-dot { display:inline-block; margin-left:6px; color:#8b93aa; font-size:.85em; font-weight:600; }
+.markup-dot.needs { color:var(--accent, #8ab4f8); }
+.home-markup-mark { color:var(--accent, #8ab4f8); }
+/* The head's file name, a switcher while more than one markup is open. */
+.markup-switcher { max-width:100%; overflow:hidden; padding:0; border:0; background:transparent; color:inherit; font:inherit; text-align:left; text-overflow:ellipsis; white-space:nowrap; }
 .markup-preset .markup-fav-dot { display:block; border-radius:50%; box-shadow:0 0 0 1.5px rgba(255,255,255,.55); }
 .markup-preset { justify-content:center; min-width:44px; height:44px; padding:0; }
 .markup-preset.markup-preset-add { border-style:dashed; color:#8fb8ff; font-size:1.2rem; }

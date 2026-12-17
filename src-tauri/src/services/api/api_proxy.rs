@@ -688,9 +688,12 @@ struct ProxyState {
     /// Who may hear a plain-HTTP custom endpoint's key ([`judge_by_owner`]).
     judge: Judge,
     /// The runtime route's view of the forwards, records, keys and owner
-    /// check ([`runtime_route::Live`]; a fixed one in tests).
+    /// check ([`runtime_route::Live`]; a fixed one in tests). Read only where
+    /// the route forwards (Unix); Windows refuses before it.
+    #[cfg_attr(not(unix), allow(dead_code))]
     runtimes: Arc<dyn runtime_route::Backend>,
     /// The runtime route's owner rechecks, per runtime id.
+    #[cfg_attr(not(unix), allow(dead_code))]
     rechecks: Arc<runtime_route::Rechecks>,
 }
 

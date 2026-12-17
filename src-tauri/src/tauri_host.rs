@@ -124,6 +124,7 @@ pub const CONVERTED_COMMAND_FILES: &[&str] = &[
     "local_loss.rs",
     "markdown.rs",
     "markup_mcp.rs",
+    "markups.rs",
     "mobile_control.rs",
     "monitor.rs",
     "net_usage.rs",

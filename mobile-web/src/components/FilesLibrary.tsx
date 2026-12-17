@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type FormEvent, type ReactNode } from "react";
+import { MarkupDot } from "./MarkupDot";
 import { CloseIcon } from "../glyphs";
 import { ArrowUpRightIcon } from "../../../src/components/common/icons/Icon";
 import { useI18nStore, useT, type Language, type TranslationKey } from "../../../src/lib/i18n";
@@ -1120,7 +1121,7 @@ export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, s
         aria-pressed={pickedState(entry, hit, saved)} aria-current={shownBeside(entry) || undefined}>
         <FileGlyph kind={entry.kind} color={colorOf(entry, atOf(hit, saved))} />
         <span>
-          <strong>{entry.name}{docBadge(doc)}</strong>
+          <strong>{entry.name}{docBadge(doc)}<MarkupDot markup={entry.markup} /></strong>
           {above && hitPlace(above)}
           {saved?.from !== "favorite" && <small>{rowMeta(entry, t, lang)}</small>}
         </span>
@@ -1151,7 +1152,7 @@ export function FilesLibrary({ projectId, label, onClose, markup: markupOffer, s
       <button className="files-tile-open" {...pressOf(entry, hit, saved)} aria-label={ticks(entry, hit, saved) ? t("mobile.files.select.pick", { name: entry.name }) : openLabel(entry)}
         aria-pressed={pickedState(entry, hit, saved)} aria-current={shownBeside(entry) || undefined}>
         <LibraryCover projectId={projectId} entry={entry} place={placeOf(at)} thumbs={thumbs} color={colorOf(entry, at)} side={side} />
-        <strong>{entry.name}{docBadge(doc)}</strong>
+        <strong>{entry.name}{docBadge(doc)}<MarkupDot markup={entry.markup} /></strong>
         {above && hitPlace(above)}
         {meta && <small>{meta}</small>}
       </button>

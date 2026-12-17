@@ -34,7 +34,7 @@ import { PdfMarkupBar, markupStripChord, markupStripKey, markupStripKeyUp } from
 import { PdfMarkupDock } from "../../components/embed/pdf/PdfMarkupDock";
 import { PdfMarkupList } from "../../components/embed/pdf/PdfMarkupList";
 import { PdfMarkupLayer } from "../../components/embed/pdf/PdfMarkupLayer";
-import { noteWidth, outlineBox, stepNoteSize } from "../../components/embed/pdf/markupEdit";
+import { markOutline, noteWidth, outlineBox, stepNoteSize } from "../../components/embed/pdf/markupEdit";
 import { PDF_MAX_CANVAS_PIXELS } from "../../components/embed/pdf/raster";
 import { usePdfMarkup, type MarkupEdit, type NoteDraft } from "../../components/embed/pdf/usePdfMarkup";
 import { useActivityStore } from "../../stores/activity";
@@ -42,6 +42,17 @@ import { useSettingsStore } from "../../stores/settings";
 import { useTabsStore, type TabEntry } from "../../stores/tabs";
 import { EMPTY_LAYER, addMark, selectionBox, type Layer, type Mark, type TextMark } from "../../../mobile-web/src/markup/layer";
 import { DEFAULT_PEN_PREFS } from "../../../mobile-web/src/markup/pen";
+import { markupsFake } from "../helpers/markupsFake";
+
+/** The `markups_*` commands (the file's markup object), bridged to the old
+ *  store's mocks: a file with no object reads `loadLayer`'s record once, and
+ *  every accepted write is heard by `saveLayer` with the whole layer. */
+const bridged = () =>
+  markupsFake({
+    legacy: (path) => mocks.loadLayer(path),
+    onSave: (path, layer) => void mocks.saveLayer(path, layer),
+  });
+let markups = bridged();
 
 const PATH = "/home/u/paper/paper.pdf";
 const SIZE: [number, number] = [600, 800];
@@ -80,7 +91,9 @@ let gate: Promise<void> | null = null;
 beforeEach(() => {
   gate = null;
   mocks.invoke.mockReset();
-  mocks.invoke.mockImplementation(async (command: string) => {
+  mocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+    const fromMarkups = markups.handle(command, args as Record<string, unknown> | undefined);
+    if (fromMarkups) return fromMarkups;
     if (command === "file_mtime") return 1_790_000_000;
     if (command === "pdf_markup_submit") {
       await gate;
@@ -92,6 +105,7 @@ beforeEach(() => {
   mocks.queuePromptForTab.mockResolvedValue({ pruned: 0, id: "sched-1" });
   mocks.holdPhonePrompt.mockReset();
   mocks.loadLayer.mockReset();
+  markups = bridged();
   mocks.loadLayer.mockResolvedValue(record(LAYER));
   mocks.saveLayer.mockReset();
   mocks.saveLayer.mockResolvedValue({ status: "saved", stamp: 2 });
@@ -181,39 +195,40 @@ describe("stability", () => {
     expect(toolNow()).toBe(before);
   });
 
-  it("serialises saves, each checked against the stamp the one before left", async () => {
-    mocks.saveLayer.mockResolvedValueOnce({ status: "saved", stamp: 5 }).mockResolvedValueOnce({ status: "saved", stamp: 6 });
+  it("serialises writes, each against the revision the one before left", async () => {
     const view = mount();
     await ready(view);
     draw(view, BOX);
-    await waitFor(() => expect(mocks.saveLayer).toHaveBeenCalledTimes(1));
     draw(view, { kind: "box", color: "red", rect: [10, 300, 20, 20] });
-    await waitFor(() => expect(mocks.saveLayer).toHaveBeenCalledTimes(2));
-    const seen = (mocks.saveLayer.mock.calls as unknown[][]).map((call) => call[5]);
-    expect(seen).toEqual([1, 5]);
+    await waitFor(() => expect(markups.objects.get(PATH)!.pages[1].marks).toHaveLength(3));
+    const bases = markups.saves.map((save) => save.base);
+    // One write at a time: each names the revision the last one left.
+    bases.slice(1).forEach((base, index) => expect(base).toBe((bases[index] ?? 0) + 1));
   });
 
-  it("shows the newer record instead of overwriting it, and says so once", async () => {
-    const theirs = layerOf(STROKE, BOX);
-    mocks.saveLayer.mockResolvedValueOnce({ status: "newer", stored: { layer: theirs, fingerprint: FINGERPRINT, saved: 9 } });
+  it("rebases on a write from elsewhere instead of overwriting it, and keeps both", async () => {
     const view = mount();
     await ready(view);
+    // Another view writes the same page first.
+    markups.foreign(PATH, { pages: { 1: { size: SIZE, marks: [STROKE, BOX] } } });
     draw(view, { kind: "box", color: "red", rect: [10, 300, 20, 20] });
-    await waitFor(() => expect(view.result.current.edit.base).toBe(theirs));
-    expect(view.result.current.failure).toMatch(/another window/);
-    // Nothing is written for the adopted record.
-    await flush();
-    expect(mocks.saveLayer).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(markups.objects.get(PATH)!.pages[1].marks).toHaveLength(3));
+    await waitFor(() => expect(view.result.current.edit.base.pages[1].marks).toHaveLength(3));
+    expect(view.result.current.failure).toMatch(/another view/);
   });
 
-  it("keeps saving off after a load that failed, and says so", async () => {
-    mocks.loadLayer.mockResolvedValue("unavailable");
+  it("keeps writing off after a read that failed, and says so", async () => {
+    const original = mocks.invoke.getMockImplementation()!;
+    mocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      if (command === "markups_read") throw "unavailable";
+      return original(command, args);
+    });
     const view = mount();
     await waitFor(() => expect(view.result.current.storage).toBe("unsaved"));
     await waitFor(() => expect(view.result.current.failure).toMatch(/could not be read/));
     draw(view, BOX);
     await flush();
-    expect(mocks.saveLayer).not.toHaveBeenCalled();
+    expect(markups.saves).toHaveLength(0);
     expect(view.result.current.storage).toBe("unsaved");
   });
 });
@@ -415,6 +430,18 @@ describe("notes as objects", () => {
     expect(drawn[3]).toBe(estimate[3]);
     expect(drawn[2] - drawn[0]).toBeCloseTo(noteWidth(NOTE));
     expect(drawn[2]).not.toBe(estimate[2]);
+  });
+
+  it("gives one mark's corners, not markBox's width and height — the sent mark's highlight", () => {
+    // A mark far from the origin: read as [x, y, w, h] the highlight ran up
+    // and left of it, ending at its top-left corner.
+    expect(markOutline(BOX)).toEqual([100, 200, 150, 210]);
+    const [x0, y0, x1, y1] = markOutline(STROKE);
+    expect(x0).toBeLessThan(10);
+    expect(y0).toBeLessThan(10);
+    expect(x1).toBeGreaterThan(40);
+    expect(y1).toBeGreaterThan(30);
+    expect(markOutline(NOTE)).toEqual(outlineBox(noted.pages[1], [0]));
   });
 
   it("steps a note's text size by at least a half unit inside its bounds", () => {

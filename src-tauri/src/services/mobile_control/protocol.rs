@@ -1693,6 +1693,19 @@ pub enum DesktopRequest {
         tmux_session: String,
         ask_id: String,
     },
+    /// The open markup asks the window's own process holds
+    /// (`services::markup_mcp`, `docs/markup_objects_plan.md` §2.5): for each
+    /// of `project_ids`, on the markup `markup_id` or every one. Answered by
+    /// the window's bridge in Rust, never the webview (`MarkupAsks`), so the
+    /// phone's markup routes read the asks of the window's tabs beside the
+    /// host's own. Asks carry the asking tab's schedule target, which the
+    /// sidecar maps to a public tab id before anything crosses.
+    MarkupAsks {
+        request_id: String,
+        project_ids: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        markup_id: Option<String>,
+    },
     /// The desktop's installed Ollama models, their residency and the
     /// server's state (`lib/mobileLocalModels.ts`). Host-wide: no project or
     /// path is involved. Answered `LocalModels`; there is no headless answer.
@@ -1931,6 +1944,7 @@ impl DesktopRequest {
             | Self::MarkupQuestions { request_id, .. }
             | Self::MarkupAnswer { request_id, .. }
             | Self::MarkupDismiss { request_id, .. }
+            | Self::MarkupAsks { request_id, .. }
             | Self::LocalModels { request_id }
             | Self::Vpn { request_id }
             | Self::VpnMutate { request_id, .. }
@@ -1982,7 +1996,7 @@ impl DesktopRequest {
             Self::GitStates { .. } => 3,
             // Polled every few seconds while a markup view or the Focus chat
             // is on screen; a wedged window just shows no card.
-            Self::MarkupQuestions { .. } => 3,
+            Self::MarkupQuestions { .. } | Self::MarkupAsks { .. } => 3,
             // One SFTP stat per tracked file; the window then answers with
             // what it last knew.
             Self::SyncDiverged { .. } => 15,
@@ -2009,7 +2023,7 @@ impl DesktopRequest {
             Self::ResumeChat { .. } => 20,
             Self::MoveLocation { .. } => 30,
             Self::AssistantModels { .. } => 28,
-            Self::GitStates { .. } | Self::MarkupQuestions { .. } => 2,
+            Self::GitStates { .. } | Self::MarkupQuestions { .. } | Self::MarkupAsks { .. } => 2,
             Self::SyncDiverged { .. } => 12,
             Self::SyncPreview { .. } | Self::SyncDiff { .. } => 25,
             Self::SyncResolve { .. } => 120,
@@ -2082,6 +2096,7 @@ impl DesktopRequest {
             | Self::DesktopImages { .. }
             | Self::AttachDesktopImage { .. }
             | Self::MarkupQuestions { .. }
+            | Self::MarkupAsks { .. }
             | Self::LocalModels { .. }
             | Self::Vpn { .. }
             | Self::CliOverview { .. }
@@ -2570,6 +2585,14 @@ pub enum DesktopResponse {
         #[serde(default)]
         ticks: Vec<MobileMarkupTick>,
     },
+    /// Answers [`DesktopRequest::MarkupAsks`]: per project id asked, the open
+    /// asks the window's process holds (`services::markup_mcp::AskView`). The
+    /// sidecar keeps only what it asked for and never passes an ask's path or
+    /// schedule target on.
+    MarkupAsks {
+        #[serde(default)]
+        projects: std::collections::BTreeMap<String, Vec<crate::services::markup_mcp::AskView>>,
+    },
     /// Answers [`DesktopRequest::Vpn`] and a [`DesktopRequest::VpnMutate`]
     /// that opened no tab. `connect` is how a connect would run: `direct`,
     /// `terminal` or `unavailable`.
@@ -2682,25 +2705,20 @@ pub enum AdminRequest {
     Presence,
     /// The window's half of the markup questions of tabs the sidecar spawned
     /// (`docs/headless_mcp_plan.md`, phase 1b): the sidecar holds those
-    /// tabs' asks and ticks in its own memory, and the window's markup views
-    /// read, answer and dismiss them through these. Keyed as the window's own
-    /// commands are, by project and schedule target. A sidecar older than
-    /// this answers an error, which the window reads as no asks.
+    /// tabs' asks in its own memory, and the window's markup views read,
+    /// answer and dismiss them through these. Keyed as the window's own
+    /// commands are, by project and markup (`docs/markup_objects_plan.md`
+    /// §2.4); `markup_id` absent lists every open ask of the project. The
+    /// ticks are in the markup objects on disk, which both processes read.
+    /// A sidecar older than this answers an error, which the window reads as
+    /// no asks.
     MarkupList {
         project_id: String,
-        target: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        path: Option<String>,
-    },
-    MarkupTicks {
-        project_id: String,
-        target: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        path: Option<String>,
+        markup_id: Option<String>,
     },
     MarkupAnswer {
         project_id: String,
-        target: String,
         ask_id: String,
         answers: Vec<crate::services::markup_mcp::Answer>,
         /// The receipt the window minted for this answer, so it can reopen
@@ -2711,13 +2729,11 @@ pub enum AdminRequest {
     },
     MarkupReopen {
         project_id: String,
-        target: String,
         ask_id: String,
         receipt: String,
     },
     MarkupDismiss {
         project_id: String,
-        target: String,
         ask_id: String,
     },
 }
@@ -2748,16 +2764,14 @@ pub enum AdminResponse {
     MarkupAsks {
         asks: Vec<crate::services::markup_mcp::AskView>,
     },
-    /// Answer to [`AdminRequest::MarkupTicks`], newest
-    /// `markup_mcp::MAX_PEER_TICKS` at most.
-    MarkupTicks {
-        ticks: Vec<crate::services::markup_mcp::TickView>,
-    },
     /// Answer to [`AdminRequest::MarkupAnswer`]: the prompt for the caller to
-    /// queue into the tab and the receipt that reopens the ask.
+    /// queue into the asking tab (`target`, its schedule target id) and the
+    /// receipt that reopens the ask.
     MarkupAnswered {
         prompt: String,
         receipt: String,
+        #[serde(default)]
+        target: String,
     },
     /// A markup request the ask did not take, by its wire code (`gone`,
     /// `answered`, `superseded`, `invalid_answer`, `invalid_target`).

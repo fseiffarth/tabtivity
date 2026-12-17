@@ -47,6 +47,13 @@ pub enum When {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Create { message: String, when: When }
+/// `schedule_prompt`'s arguments. `when` is advertised as one flat object, so a
+/// client that fills in every listed field sends the unused ones as `null`:
+/// those are dropped before the strict parse, anything else still refuses.
+fn parse_create(mut args: Value) -> Result<Create, String> {
+    if let Some(when) = args.get_mut("when").and_then(Value::as_object_mut) { when.retain(|_, v| !v.is_null()); }
+    serde_json::from_value(args).map_err(|e| e.to_string())
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Cancel { id: String }
@@ -182,14 +189,17 @@ pub fn refusal_reason(reply: &Value) -> Option<&'static str> {
 }
 pub fn tools() -> Value {
     let object = |properties: Value, required: Value| json!({"type":"object","properties":properties,"required":required,"additionalProperties":false});
-    let time = |what: &str| json!({"type":"string","description":format!("{what}, desktop-local \"HH:MM\" (24-hour).")});
-    let when = json!({"description":"When the prompt fires. Exactly one shape; `type` picks it.","oneOf":[
-        object(json!({"type":{"const":"once","description":"One time, at `at`."},"at":{"type":"string","description":"Desktop-local \"YYYY-MM-DDTHH:MM\", at least five minutes ahead."}}),json!(["type","at"])),
-        object(json!({"type":{"const":"daily","description":"Every day at `time`."},"time":time("The daily time")}),json!(["type","time"])),
-        object(json!({"type":{"const":"weekdays","description":"On the listed weekdays at `time`."},"time":time("The time on each listed day"),"weekdays":{"type":"array","items":{"type":"integer","minimum":1,"maximum":7},"minItems":1,"maxItems":7,"description":"1 = Monday … 7 = Sunday, no repeats. Not the calendar tools' 0 = Sunday numbering."}}),json!(["type","time","weekdays"])),
-        object(json!({"type":{"const":"in","description":"After `minutes`, rounded up to the next whole minute."},"minutes":{"type":"integer","minimum":5,"maximum":525600,"description":"Minutes from now: at least 5, at most a year."}}),json!(["type","minutes"])),
-        object(json!({"type":{"const":"after_usage_reset","description":"One minute after this agent CLI's next usage-window reset, read from its own usage panel; refused as `unsupported` when that cannot be read."}}),json!(["type"]))
-    ]});
+    // One flat object, every node typed, no oneOf/anyOf: Codex and Gemini drop
+    // a tool whose schema they cannot convert, which left agents with only
+    // list and cancel. `type` says which of the other fields apply.
+    let mut when = object(json!({
+        "type":{"type":"string","enum":["once","daily","weekdays","in","after_usage_reset"],"description":"The shape. once: one time, at `at`. daily: every day at `time`. weekdays: on the listed `weekdays` at `time`. in: after `minutes`, rounded up to the next whole minute. after_usage_reset: one minute after this agent CLI's next usage-window reset, read from its own usage panel; refused as `unsupported` when that cannot be read."},
+        "at":{"type":"string","description":"For once only: desktop-local \"YYYY-MM-DDTHH:MM\", at least five minutes ahead."},
+        "time":{"type":"string","description":"For daily and weekdays only: desktop-local \"HH:MM\" (24-hour)."},
+        "weekdays":{"type":"array","items":{"type":"integer","minimum":1,"maximum":7},"minItems":1,"maxItems":7,"description":"For weekdays only: 1 = Monday … 7 = Sunday, no repeats. Not the calendar tools' 0 = Sunday numbering."},
+        "minutes":{"type":"integer","minimum":5,"maximum":525600,"description":"For in only: minutes from now, at least 5, at most a year."}
+    }), json!(["type"]));
+    when["description"] = json!("When the prompt fires. Give `type` and only the fields that shape uses; leave the others out.");
     json!([
         {"name":"schedule_prompt","description":format!("Propose a prompt for this tab only. {CONTRACT}"),"inputSchema":object(json!({"message":{"type":"string","maxLength":16384,"description":"The prompt text this tab is to be given, as the user would type it. No slash, !, #, $ or @ prefix; line breaks are collapsed."},"when":when}),json!(["message","when"]))},
         {"name":"list_my_schedules","description":"List this tab's schedules, with only an 80-character preview of user-authored messages.","inputSchema":object(json!({}),json!([])),"annotations":{"readOnlyHint":true}},
@@ -208,7 +218,7 @@ pub fn admit(session: &Session, message: &Value) -> Result<(), String> {
     let args = message["params"].get("arguments").cloned().unwrap_or(json!({}));
     match name {
         "schedule_prompt" => {
-            let create: Create = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            let create = parse_create(args)?;
             sanitize_prompt(&create.message)?;
             if !matches!(create.when, When::AfterUsageReset) { resolve(create.when, Local::now(), None)?; }
             if !session.admit_schedule_rate() { return Err("hourly_limit: twelve schedule calls per session per hour".into()); }
@@ -249,7 +259,7 @@ pub fn handle_admitted(session: &Session, message: &Value, reset: Option<DateTim
             let now = Local::now();
             prune_proposals(file, &now.to_rfc3339());
             match name {
-                "schedule_prompt" => apply_create(file, session, serde_json::from_value(args).map_err(|e| e.to_string())?, policy, now, reset),
+                "schedule_prompt" => apply_create(file, session, parse_create(args)?, policy, now, reset),
                 "cancel_schedule" => {
                     let args: Cancel = serde_json::from_value(args).map_err(|e| e.to_string())?;
                     apply_cancel(file, project, &binding.target, &args.id)
@@ -405,6 +415,38 @@ mod tests {
         assert!(admit(&s, &call(json!({"message":"go","when":{"type":"after_usage_reset"}}))).unwrap_err().starts_with("hourly_limit"));
         assert!(admit(&s, &json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).is_ok());
         assert!(admit(&s, &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"cancel_schedule","arguments":{"id":"a","tab":"x"}}})).is_err());
+    }
+
+    /// Codex and Gemini skip a tool whose schema they cannot convert, so every
+    /// schema node names a `type` and none uses a schema combinator.
+    #[test]
+    fn tool_schemas_are_portable_to_every_cli() {
+        fn walk(node: &Value, path: &str) {
+            let Some(map) = node.as_object() else { return };
+            for key in ["oneOf", "anyOf", "allOf", "not", "$ref"] { assert!(!map.contains_key(key), "{path} uses {key}"); }
+            assert!(map.get("type").is_some_and(Value::is_string), "{path} has no type");
+            if let Some(props) = map.get("properties").and_then(Value::as_object) {
+                for (name, prop) in props { walk(prop, &format!("{path}.{name}")); }
+            }
+            if let Some(items) = map.get("items") { walk(items, &format!("{path}[]")); }
+        }
+        let tools = tools();
+        let names: Vec<&str> = tools.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(names, tool_names());
+        for tool in tools.as_array().unwrap() { walk(&tool["inputSchema"], tool["name"].as_str().unwrap()); }
+    }
+
+    /// The flat `when` invites clients to send the unused fields as `null`;
+    /// those parse, while a real stray field or a wrong one still refuses.
+    #[test]
+    fn flat_when_accepts_null_placeholders_only() {
+        let args = |when: Value| json!({"message":"go","when":when});
+        let create = parse_create(args(json!({"type":"in","minutes":30,"at":null,"time":null,"weekdays":null}))).unwrap();
+        assert!(matches!(create.when, When::In { minutes: 30 }));
+        assert!(parse_create(args(json!({"type":"in","minutes":30,"at":"2026-09-20T13:00"}))).is_err());
+        assert!(parse_create(args(json!({"type":"in","minutes":30,"tab":null}))).is_ok());
+        assert!(parse_create(args(json!({"type":"once","at":null}))).is_err());
+        assert!(parse_create(json!({"message":"go","when":{"type":"after_usage_reset"},"target":null})).is_err());
     }
 
     /// The user's own rows are listed as an 80-character preview; an agent's

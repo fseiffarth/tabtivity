@@ -109,15 +109,40 @@ What Submit does:
 3. Markup mode stays open. Each Submit is a **round**; you can keep marking
    while the agent works.
 
-Your marks live only in this window until you submit — never in the project
-folder. When the agent rebuilds the PDF, Tabtivity loads the new pages under
-your marks (or offers **Reload PDF**, if you turned that off). Marking works
-on local projects in the main window, on the PDF as saved (save page changes
-first), one pane per file: **Mark up** in a second pane moves the marking
-there, and the first pane leaves the mode. Leaving the mode (**Done**, the
-**Mark up** button or Escape) keeps your marks, the message and the rounds;
-the agent panel, the marks list and a selection are put away, so coming back
-starts with the pages and the tools only.
+When the agent rebuilds the PDF, Tabtivity loads the new pages under your
+marks (or offers **Reload PDF**, if you turned that off). Marking works on
+local projects in the main window, on the PDF as saved (save page changes
+first). Leaving the mode (**Done**, the **Mark up** button or Escape) keeps
+your marks, the message and the rounds; the agent panel, the marks list and a
+selection are put away, so coming back starts with the pages and the tools
+only.
+
+### One markup per file, for the whole project
+
+The first mark on a file starts its **markup**: the marks, the message, the
+rounds and the agent's ticks, kept by Tabtivity for the project (never in the
+project folder) and saved as you draw. It stays until you finish it, whichever
+pane, window or phone shows the file: open the file in a second pane or on the
+phone and the same marks are there, and a change made in one shows up in the
+other (the bar says so; Undo then starts over from there). Every agent tab of
+the project can ask about it, and the question card names the tab that asked —
+the answer goes to that tab.
+
+- **Finish** (beside **Done**) ends the markup: every mark on the file goes,
+  sent or not, for every pane and agent tab. It asks first while marks are
+  left.
+- A markup also ends by itself once nothing is left in it — for example when
+  you approve the last ticked marks. Markup mode then closes with a short note
+  beside the **Mark up** button.
+- A file with an open markup has a pen beside its name in the **Files** tree
+  (in the accent colour while it waits on you), and the **Mark up** button
+  shows a dot while a question or ticked marks wait.
+- The **Markups** group in the root console's Needs-you rail lists every open
+  markup: the ones waiting on you first, the others folded below. Click a row to
+  open the file in markup mode; **Go to tab** brings up the agent tab of its
+  last round, **Finish** ends it there.
+- While an agent tab works on a markup, **↩ <file>** above its prompt opens the
+  file in markup mode.
 
 **Marks** in the bar lists every mark of the file: the ones not sent yet by
 page, then the sent ones by round. Click a row to jump to its page; the mark

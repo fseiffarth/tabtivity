@@ -887,10 +887,12 @@ pub async fn start_headless(
     start_headless_on(LOOPBACK, notify, server.cloned(), shutdown, memory).await
 }
 
-/// A desktop's Mobile host: whenever one of its tabs' asks or ticks changes,
-/// say so to `notify` (which pokes an open window).
+/// A desktop's Mobile host: whenever one of its tabs' asks changes, or it
+/// writes a markup object (`services::markups`), say so to `notify` (which
+/// pokes an open window: `markup-mcp-changed` and `markups-changed`).
 fn markup_mcp_changes(notify: NoticeSink) {
-    crate::services::markup_mcp::set_change_hook(markup_notice_hook(notify));
+    crate::services::markup_mcp::set_change_hook(markup_notice_hook(notify.clone()));
+    crate::services::markups::set_change_hook(Box::new(move |_project| notify(Notice::Markup)));
 }
 
 fn markup_notice_hook(notify: NoticeSink) -> Box<dyn Fn() + Send + Sync> {

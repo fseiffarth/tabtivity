@@ -281,7 +281,6 @@ fn admin_response(request: Result<AdminRequest, String>, context: &AdminContext)
         }
         Ok(
             request @ (AdminRequest::MarkupList { .. }
-            | AdminRequest::MarkupTicks { .. }
             | AdminRequest::MarkupAnswer { .. }
             | AdminRequest::MarkupReopen { .. }
             | AdminRequest::MarkupDismiss { .. }),

@@ -1,7 +1,7 @@
 import { useState, type ComponentType, type ReactNode } from "react";
 import type { IconProps } from "../../../src/components/common/icons/Icon";
 import { lastPrompt } from "../agentPrompts";
-import { getActivity, holdPrompt, resolveAlert, wasApplied, type ActivityTab, type MobileAlertItem, type MobileAlerts } from "../api";
+import { getActivity, holdPrompt, readMarkupAttention, resolveAlert, wasApplied, type ActivityTab, type MarkupAttentionCounts, type MobileAlertItem, type MobileAlerts } from "../api";
 import { describeFailure } from "../connection";
 import { CheckIcon, PlayMark, SECTION_ICON } from "../glyphs";
 import { ageLabel } from "../terminal/fileLabels";
@@ -77,7 +77,7 @@ const CONTINUE_PROMPT = "continue";
  * The agent rows are the Agents view's own list (`getActivity`), polled on its
  * cadence only while this view is mounted and the page is shown.
  */
-export function NeedsYou({ onTabs, onAiOff, alerts, onAlerts, seen, open, todo, mail, showAgents, lantern }: {
+export function NeedsYou({ onTabs, onAiOff, alerts, onAlerts, seen, open, todo, mail, showAgents, lantern, onMarkups, markups }: {
   onTabs?: (tabs: ActivityTab[]) => void;
   /** The desktop's AI switch, as each poll reads it (the lamp bloom's ▶). */
   onAiOff?: (off: boolean) => void;
@@ -91,6 +91,12 @@ export function NeedsYou({ onTabs, onAiOff, alerts, onAlerts, seen, open, todo, 
   todo: (card?: string) => void;
   mail: () => void;
   showAgents: () => void;
+  /** The projects whose markups wait on the reader (`GET /api/v1/markups/
+   * attention`), read with this view's poll; a project missing has none. */
+  onMarkups?: (counts: Record<string, MarkupAttentionCounts>) => void;
+  /** The Markups row: the projects it is about, by name, and what opens one's
+   * markup list (several: a short list of them first). */
+  markups?: { projects: { id: string; label: string }[]; open: () => void };
 }) {
   const t = useT();
   /** Null until the first answer: no rows are guessed before it. */
@@ -111,7 +117,11 @@ export function NeedsYou({ onTabs, onAiOff, alerts, onAlerts, seen, open, todo, 
   // back for a later cut of the same tab.
   const [continuing, setContinuing] = useState<string | null>(null);
   const [continued, setContinued] = useState<ReadonlySet<string>>(() => new Set());
-  useVisiblePoll((signal) => getActivity(signal)
+  useVisiblePoll((signal) => {
+    // The markups that wait on the reader, beside the agents: a failed read
+    // keeps the last counts.
+    if (onMarkups) void readMarkupAttention(signal).then((counts) => { if (!signal.aborted) onMarkups(counts); }, () => undefined);
+    return getActivity(signal)
     .then((body) => {
       if (signal.aborted) return;
       const nextTabs = Array.isArray(body.tabs) ? body.tabs : [];
@@ -123,7 +133,8 @@ export function NeedsYou({ onTabs, onAiOff, alerts, onAlerts, seen, open, todo, 
     })
     // Keep the last answer: the project list's own notice says the link
     // is down, and one dropped packet should not empty the group.
-    .catch(() => undefined), POLL_MS);
+    .catch(() => undefined);
+  }, POLL_MS);
   const finish = async (alertId: string) => {
     if (finishing) return;
     setFinishing(alertId);
@@ -163,7 +174,19 @@ export function NeedsYou({ onTabs, onAiOff, alerts, onAlerts, seen, open, todo, 
   const working = listed.filter((tab) => tab.agent_status === "working").length;
   const alertItems = alerts?.enabled ? alerts.items : [];
 
+  const markupProjects = markups?.projects ?? [];
   const rows: { key: string; node: ReactNode }[] = [
+    // The project's markups that wait on the reader: one row, first.
+    ...(markups && markupProjects.length ? [{
+      key: "markups",
+      node: <button className="home-needs-row home-needs-markups" onClick={markups.open}>
+        <span className="home-needs-mark" aria-hidden="true">✎</span>
+        <span className="home-needs-copy">
+          <span className="home-needs-title">{t("mobile.markups.title")}{isUntested("mobile.markup.nav") && <span className="untested">{t("mobile.newTab.untested")}</span>}</span>
+          <small>{markupProjects.length === 1 ? t("mobile.markups.homeOne", { project: markupProjects[0].label }) : t("mobile.markups.homeMany", { count: markupProjects.length })}</small>
+        </span>
+      </button>,
+    }] : []),
     ...[...asking, ...finished].map((tab, index) => {
       const at = since(tab);
       const asked = lastPrompt(tab);

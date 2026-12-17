@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   holdPhonePrompt: vi.fn(),
   loadLayer: vi.fn(),
   saveLayer: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ status: "saved", stamp: 2 })),
+  loadUndo: vi.fn(async (..._args: unknown[]): Promise<unknown[]> => []),
+  saveUndo: vi.fn(async (..._args: unknown[]): Promise<void> => {}),
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("../../stores/agents/agentPrompts", () => ({ queuePromptForTab: mocks.queuePromptForTab }));
@@ -22,6 +24,8 @@ vi.mock("../../../mobile-web/src/markup/store", async (original) => ({
   ...(await original<typeof import("../../../mobile-web/src/markup/store")>()),
   loadLayer: mocks.loadLayer,
   saveLayer: mocks.saveLayer,
+  loadUndo: mocks.loadUndo,
+  saveUndo: mocks.saveUndo,
 }));
 vi.mock("../../components/embed/pdf/markupPage", async (original) => {
   const real = await original<typeof import("../../components/embed/pdf/markupPage")>();
@@ -53,6 +57,17 @@ import {
   type TickGroup,
 } from "../../../mobile-web/src/markup/layer";
 import { DEFAULT_PEN_PREFS, readPenPrefs, strokeWidth } from "../../../mobile-web/src/markup/pen";
+import { markupsFake } from "../helpers/markupsFake";
+
+/** The `markups_*` commands (the file's markup object), bridged to the old
+ *  store's mocks: a file with no object reads `loadLayer`'s record once, and
+ *  every accepted write is heard by `saveLayer` with the whole layer. */
+const bridged = () =>
+  markupsFake({
+    legacy: (path) => mocks.loadLayer(path),
+    onSave: (path, layer) => void mocks.saveLayer(path, layer),
+  });
+let markups = bridged();
 
 const PATH = "/home/u/paper/paper.pdf";
 const SIZE: [number, number] = [600, 800];
@@ -326,7 +341,9 @@ const pageLayer = () => document.querySelector(".file-viewer-pdf-markup-layer") 
 describe("the strip's new tools over the real hook", () => {
   beforeEach(() => {
     mocks.invoke.mockReset();
-    mocks.invoke.mockImplementation(async (command: string) => {
+    mocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      const fromMarkups = markups.handle(command, args as Record<string, unknown> | undefined);
+      if (fromMarkups) return fromMarkups;
       if (command === "file_mtime") return 1_790_000_000;
       if (command === "pdf_markup_submit") return { prompt: "Look at the marked copy." };
       return null;
@@ -335,6 +352,7 @@ describe("the strip's new tools over the real hook", () => {
     mocks.queuePromptForTab.mockResolvedValue({ pruned: 0, id: "sched-1" });
     mocks.holdPhonePrompt.mockReset();
     mocks.loadLayer.mockReset();
+  markups = bridged();
     mocks.loadLayer.mockResolvedValue({ layer: LAYER, fingerprint: { size: 9_000, modified: 1_790_000_000 }, saved: 1 });
     mocks.saveLayer.mockClear();
     useTabsStore.setState({ tabsByScope: { p1: [agentTab("t1", "s1", "Claude")] } });
@@ -564,19 +582,22 @@ describe("the strip's new tools over the real hook", () => {
     expect(screen.queryByRole("button", { name: "Colour: Yellow" })).toBeNull();
   });
 
-  it("brings the stored undo steps back and stores them with each change", async () => {
-    mocks.loadLayer.mockResolvedValue({ layer: LAYER, fingerprint: { size: 9_000, modified: 1_790_000_000 }, saved: 1, past: [EMPTY_LAYER] });
+  it("brings the cached undo steps of the revision read back, and caches them with each write", async () => {
+    mocks.loadUndo.mockResolvedValueOnce([EMPTY_LAYER]);
     render(<Harness />);
     await waitFor(() => expect(submitButton().disabled).toBe(false));
+    // Asked for the revision the object was read at.
+    expect(mocks.loadUndo).toHaveBeenCalledWith(expect.stringMatching(/^mk-/), 1);
     const undo = screen.getByRole("button", { name: "Undo" }) as HTMLButtonElement;
     expect(undo.disabled).toBe(false);
     fireEvent.click(undo);
     await waitFor(() => expect(lastSaved()).toEqual(EMPTY_LAYER));
-    // Redo puts the layer back, saved with the step before it.
+    // Redo puts the layer back, cached with the step before it.
     fireEvent.click(screen.getByRole("button", { name: "Redo" }));
-    await waitFor(() => expect(lastSaved()).toBe(LAYER));
-    const calls = mocks.saveLayer.mock.calls as unknown as [string, Layer, unknown, unknown, Layer[]][];
-    expect(calls[calls.length - 1][4]).toEqual([EMPTY_LAYER]);
+    await waitFor(() => expect(lastSaved()).toEqual(LAYER));
+    await waitFor(() => expect(mocks.saveUndo).toHaveBeenCalled());
+    const calls = mocks.saveUndo.mock.calls as unknown as [string, number, Layer[]][];
+    expect(calls[calls.length - 1][2]).toEqual([EMPTY_LAYER]);
   });
 
   it("logs the words each mark was on with the round", async () => {

@@ -407,6 +407,32 @@ describe(`${BRAND.display} Mobile Reader opens the subagents an agent spawned`, 
     expect(fetch.mock.calls.some(([url]) => String(url).includes("limit=240"))).toBe(true);
   });
 
+  it("shows earlier turns of a session whose file has not moved", async () => {
+    // As the desktop answers: `unchanged` for the version the file still has,
+    // whatever the limit; a longer read of the same file keeps its version.
+    const fetch = vi.fn((url: string) => {
+      if (url.endsWith("/outbox")) return Promise.resolve(jsonResponse(200, { files: [] }));
+      if (url.includes("/transcript")) {
+        const query = new URL(url, "http://phone").searchParams;
+        if (query.get("version") === "still:1") return Promise.resolve(jsonResponse(200, { transcript: { available: true, version: "still:1", unchanged: true, entries: [], truncated: false } }));
+        const expanded = query.get("limit") === "240";
+        return Promise.resolve(jsonResponse(200, { transcript: {
+          available: true, version: "still:1", truncated: !expanded,
+          entries: expanded ? MAIN.entries : MAIN.entries.slice(-1),
+        } }));
+      }
+      return Promise.resolve(jsonResponse(404, { error: "not_found" }));
+    });
+    vi.stubGlobal("fetch", fetch);
+    render(<Terminal tab={TAB} back={() => {}} />);
+    await settle();
+    expect(screen.queryByText("look around")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show earlier turns" }));
+    await settle();
+    screen.getByText("look around");
+    expect(screen.queryByRole("button", { name: "Show earlier turns" })).toBeNull();
+  });
+
   it("shows no index for a long session that never spawned a subagent", async () => {
     vi.stubGlobal("fetch", vi.fn((url: string) => {
       if (url.endsWith("/outbox")) return Promise.resolve(jsonResponse(200, { files: [] }));

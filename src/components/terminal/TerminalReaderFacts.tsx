@@ -747,11 +747,25 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
             <UntestedTag id="terminal.reader.worktreeSwitch" />
           </button>
         ) : status?.branch && <span className="terminal-reader-fact">⎇ {status.branch}</span>}
-        {contextLeft && <span className={`terminal-reader-fact terminal-reader-context${contextMeter != null && contextMeter <= CONTEXT_LOW_PERCENT ? " high" : ""}`}>
-          {t("terminal.reader.contextLeft", { percent: contextLeft })}
-          {contextMeter != null && <span className="terminal-reader-context-bar" aria-hidden="true"><span style={{ width: `${contextMeter}%` }} /></span>}
-          {contextMeter != null && <UntestedTag id="terminal.reader.contextMeter" />}
-        </span>}
+        {/* Context left reads as the limits do: its words, or with the
+            limits' bar toggle on a bar of what is left. A reading that is
+            not a percentage stays words and has nothing to toggle. */}
+        {contextLeft && (contextMeter == null
+          ? <span className="terminal-reader-fact terminal-reader-context-fact">{t("terminal.reader.contextLeft", { percent: contextLeft })}</span>
+          : <button
+            type="button"
+            className={`terminal-reader-fact terminal-reader-limit terminal-reader-context-fact${contextMeter <= CONTEXT_LOW_PERCENT ? " high" : ""}`}
+            onClick={toggleLimitBars}
+            aria-pressed={limitBars}
+            aria-label={limitBars ? t("terminal.reader.contextLeft", { percent: contextLeft }) : undefined}
+            title={t("mobile.facts.limitToggle")}
+          >
+            {limitBars ? <>
+              {t("terminal.reader.contextLabel")}
+              <span className="terminal-reader-limit-bar" aria-hidden="true"><span style={{ width: `${contextMeter}%` }} /></span>
+            </> : t("terminal.reader.contextLeft", { percent: contextLeft })}
+            <UntestedTag id="terminal.reader.contextMeter" />
+          </button>)}
         {resumeCost && (
           <span
             className="terminal-reader-fact high"

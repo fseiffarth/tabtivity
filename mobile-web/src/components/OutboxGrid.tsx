@@ -1,4 +1,5 @@
 import { PdfFileCover } from "./PdfFileCover";
+import { MarkupDot } from "./MarkupDot";
 import { useState } from "react";
 import { ArrowUpRightIcon, TrashIcon } from "../../../src/components/common/icons/Icon";
 
@@ -82,7 +83,7 @@ export function OutboxGrid({ scope, files, onOpen, onDetails, onDelete }: {
         {preview
           ? <>{preview}<FileName name={sentName(file)} max={CAPTION_CHARS} /></>
           : <FileNameCover name={sentName(file)} />}
-        <span>{meta}</span>
+        <span>{meta}<MarkupDot markup={file.markup} /></span>
       </>;
       return <div key={file.name} className="outbox-entry">
         {download

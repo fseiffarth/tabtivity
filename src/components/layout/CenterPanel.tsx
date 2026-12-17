@@ -2,7 +2,7 @@ import { StartHere } from "./StartHere";
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { subscribeTauri } from "../../hooks/useTauriListener";
 import { usePaneRects, type PaneRegionRect } from "./usePaneRects";
-import { useClassicWorkspace } from "./classicWorkspace";
+import { usePaneWorkspace } from "./paneWorkspace";
 import { useDividerDrag } from "./useDividerDrag";
 import { createPortal, flushSync } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
@@ -250,7 +250,7 @@ function CenterPanelImpl() {
   // mounted in the flat pane layer below (its PTY survives). All measurement and
   // drop-target resolution keys off THIS tree so the previewed layout is what
   // the pointer hit-tests against.
-  const focusPane = useClassicWorkspace()?.groupId;
+  const focusPane = usePaneWorkspace()?.groupId;
   const renderLayout = useMemo(
     () => (focusPane && findGroup(layout, focusPane)) ||
       dragPreviewLayout(layout, dragKind, dragKey, dragFromGroup, fullscreenGroupId != null),

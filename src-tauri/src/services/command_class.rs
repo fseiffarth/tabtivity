@@ -744,7 +744,14 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("markup_mcp_dismiss", Core),
     ("markup_mcp_list", Core),
     ("markup_mcp_reopen", Core),
-    ("markup_mcp_ticks", Core),
+    // commands/markups.rs — the markup objects (`services::markups`), files
+    // under the state dir every process of the user reads: the class
+    // `markup_mcp_list` has.
+    ("markups_finish", Core),
+    ("markups_list", Core),
+    ("markups_read", Core),
+    ("markups_round_state", Core),
+    ("markups_save", Core),
     // commands/mobile_control.rs
     ("global_inbox_delete", Core),
     ("global_inbox_list", Core),

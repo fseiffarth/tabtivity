@@ -25,6 +25,7 @@ use serde_json::json;
 use crate::commands::projects::PhoneProjectRefusal;
 use crate::services::desktop_images;
 use crate::services::markup_rounds;
+use crate::services::markups;
 use crate::terminal::PtyOptions;
 
 use super::{
@@ -1132,11 +1133,11 @@ async fn status(State(state): State<HostState>, headers: HeaderMap) -> impl Into
         .filter(|scheme| scheme.len() <= 32 && scheme.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
         .unwrap_or("light_lavender")
         .to_string();
-    // The desktop's interface, for a phone that follows it: one of two words,
-    // anything else (unset included) reads as Classic.
+    // The desktop's interface, for a phone that follows it: one of two words.
+    // Lantern is the default, so only an explicit "classic" reads as Classic.
     let ui_style = match settings.as_ref().and_then(|settings| settings.get("ui_style")).and_then(|value| value.as_str()) {
-        Some("lantern") => "lantern",
-        _ => "classic",
+        Some("classic") => "classic",
+        _ => "lantern",
     };
     // From the settings read above, not a second read (`linked`).
     let linked_desktops: Vec<_> = match &settings {
@@ -7786,7 +7787,9 @@ async fn outbox_list(
     // Every file is listed — the gallery holds them all — but only what this
     // tab sent is marked `from_tab`, the files its chat shows.
     let rows = row_seal(&state, project);
-    outbox_listing(project.root.clone(), tab.session_id.clone(), rows).await
+    let (root, session) = (project.root.clone(), tab.session_id.clone());
+    let markers = markup_objects::file_markers(&state, &project.raw_id).await;
+    outbox_listing(root, session, rows, markers).await
 }
 
 /// `GET /api/v1/projects/{project_id}/outbox` — the same listing by the
@@ -7811,20 +7814,26 @@ async fn project_outbox_list(
         return error;
     }
     let rows = row_seal(&state, project);
-    outbox_listing(project.root.clone(), None, rows).await
+    let root = project.root.clone();
+    let markers = markup_objects::file_markers(&state, &project.raw_id).await;
+    outbox_listing(root, None, rows, markers).await
 }
 
 /// One outbox file as a listing hands it to the phone: the file's own fields
 /// and, for a copy `tabtivity-send` made of a project file the files drawer
 /// would list, that file's sealed row — the phone opens the project file in
 /// its place, so its marks are the drawer's (one layer per project file, not
-/// one per copy). The path the copy recorded never crosses.
+/// one per copy). The path the copy recorded never crosses. `markup`: the
+/// copy's markup object (its project file's, for a copy of one) is open —
+/// `"needs"` while a question or ticked marks wait on it.
 #[derive(Serialize)]
 struct ListedOutboxFile {
     #[serde(flatten)]
     file: outbox::OutboxFile,
     #[serde(skip_serializing_if = "Option::is_none")]
     file_row: Option<MobileMarkupFile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    markup: Option<&'static str>,
 }
 
 /// What a listing seals a copy's project file with — the project's raw id
@@ -7842,6 +7851,7 @@ async fn outbox_listing(
     root: PathBuf,
     tab: Option<String>,
     rows: Option<(String, Vec<u8>)>,
+    markers: markup_objects::Markers,
 ) -> (StatusCode, Json<serde_json::Value>) {
     // A directory walk that opens every candidate, and each copy's project
     // file proven and sealed: off the connection executor.
@@ -7852,7 +7862,12 @@ async fn outbox_listing(
             .map(|file| {
                 let file_row = rows.as_ref().zip(file.source.as_deref())
                     .and_then(|((raw_id, key), rel)| file_row(&root, rel, key, raw_id));
-                ListedOutboxFile { file, file_row }
+                let markup = if markers.is_empty() {
+                    None
+                } else {
+                    markers.get(&markups::identity(&root, &markup::ResolvedSource::Outbox(file.name.clone()))).copied()
+                };
+                ListedOutboxFile { file, file_row, markup }
             })
             .collect::<Vec<_>>())
     })
@@ -8197,6 +8212,15 @@ const INBOX_FILE_CACHE: &str = "private, max-age=86400, immutable";
 /// its project; a remote project gets none). The answer adds `mode` (what the
 /// round got), `undo` (the snapshot's id) and `noUndo` (why a requested
 /// `apply` runs as `list`).
+///
+/// The Submit records its round on the file's markup object
+/// (`docs/markup_objects_plan.md` §2.3): the object is made first so the
+/// prompt names its handle; after the bake the round (sent to this tab,
+/// origin phone) goes in with the request's `markup: { base, change }` in one
+/// write, and the answer adds `markup: { id, rev, saved }`. A body without
+/// `markup` (an older phone bundle) moves its pages' marks to the object's
+/// sent side instead. A failed record leaves the Submit standing (`markup`
+/// absent).
 async fn markup_submit(
     State(state): State<HostState>,
     headers: HeaderMap,
@@ -8216,7 +8240,7 @@ async fn markup_submit(
     if let Err(error) = markup::validate(&request) {
         return api_error(StatusCode::BAD_REQUEST, error.code());
     }
-    let (root, inbox_root, raw_id, kind, send_back) = {
+    let (root, inbox_root, raw_id, kind, send_back, target) = {
         let catalog = match catalog(&state, &phone) {
             Ok(catalog) => catalog,
             Err(error) => return error,
@@ -8237,8 +8261,10 @@ async fn markup_submit(
             Ok(root) => root,
             Err(error) => return error,
         };
+        // The round remembers the tab it went to by its schedule target.
+        let target = tab.schedule_target_id.clone().filter(|id| crate::services::agent_tasks::validate_id("schedule target", id).is_ok());
         // A tab with a session id is one `tabtivity-send` can answer into.
-        (project.root.clone(), inbox_root, project.raw_id.clone(), project.public.kind, tab.session_id.is_some())
+        (project.root.clone(), inbox_root, project.raw_id.clone(), project.public.kind, tab.session_id.is_some(), target)
     };
     let source = match &request.source {
         markup::MarkupSource::Files(token) => {
@@ -8261,26 +8287,26 @@ async fn markup_submit(
     // Reads, a bake bounded by its own deadline, an inbox write, and an
     // `apply` round's snapshot (git calls bounded by theirs).
     let submitted = tokio::task::spawn_blocking(move || {
-        let undo = if crate::services::remote::remote_target_for(&raw_id).is_some() {
-            Err(markup_rounds::NoUndo::Remote)
-        } else {
-            Ok(markup::UndoTarget { state_dir: &state_dir, owner })
-        };
+        let remote = crate::services::remote::remote_target_for(&raw_id).is_some();
+        let undo = if remote { Err(markup_rounds::NoUndo::Remote) } else { Ok(markup::UndoTarget { state_dir: &state_dir, owner: owner.clone() }) };
         markup::not_foreign(&state_dir, &root, &source)?;
-        markup::submit_in(&root, &inbox_root, &source, &request, send_back, undo)
+        submit_recorded(&state_dir, &raw_id, target, owner, &root, &inbox_root, &source, request, send_back, undo)
     })
     .await;
     match submitted {
-        Ok(Ok(done)) => (
-            StatusCode::OK,
-            Json(json!({
+        Ok(Ok((done, recorded))) => {
+            let mut answer = json!({
                 "prompt": done.prompt,
                 "marked": done.marked,
                 "mode": done.mode,
                 "undo": done.undo,
                 "noUndo": done.no_undo.map(markup_rounds::NoUndo::code),
-            })),
-        ),
+            });
+            if let Some(recorded) = recorded {
+                answer["markup"] = json!(recorded);
+            }
+            (StatusCode::OK, Json(answer))
+        }
         Ok(Err(markup::MarkupError::Files(error))) => files_error(error),
         Ok(Err(markup::MarkupError::Outbox(error))) => outbox_error(error),
         Ok(Err(error @ markup::MarkupError::Unsupported)) => api_error(StatusCode::UNSUPPORTED_MEDIA_TYPE, error.code()),
@@ -8289,12 +8315,77 @@ async fn markup_submit(
     }
 }
 
+/// The phone Submit's object half (§2.3), as the desktop's
+/// (`commands::pdf_markup::submit_recorded`): the file's markup is made
+/// first, so the prompt names its handle; a failed bake ends an object it
+/// made that is still empty and asked about by nobody; after the bake the
+/// round goes in with the request's `markup` change, or — an older bundle —
+/// the request's pages move to the sent side.
+#[allow(clippy::too_many_arguments)]
+fn submit_recorded(
+    state_dir: &std::path::Path,
+    raw_id: &str,
+    target: Option<String>,
+    owner: markup_rounds::Owner,
+    root: &std::path::Path,
+    inbox_root: &std::path::Path,
+    source: &markup::ResolvedSource,
+    mut request: markup::MarkupRequest,
+    send_back: bool,
+    undo: Result<markup::UndoTarget<'_>, markup_rounds::NoUndo>,
+) -> Result<(markup::Submitted, Option<markups::RoundRecorded>), markup::MarkupError> {
+    let file = markups::identity(root, source);
+    let handle = markups::ensure(state_dir, raw_id, &file, None).ok();
+    request.handle = handle.clone();
+    let change = request.markup.take();
+    let legacy: Vec<markups::SubmittedPage> = match change {
+        Some(_) => Vec::new(),
+        None => request.pages.iter().map(|p| markups::SubmittedPage { n: p.n, size: p.size, marks: p.marks.clone() }).collect(),
+    };
+    let done = match markup::submit_in(root, inbox_root, source, &request, send_back, undo) {
+        Ok(done) => done,
+        Err(error) => {
+            if let Some(id) = &handle {
+                let asked = !crate::services::markup_mcp::list(raw_id, id).is_empty();
+                let _ = markups::end_if_empty(state_dir, raw_id, id, asked);
+            }
+            return Err(error);
+        }
+    };
+    let entry = markups::Round {
+        id: request.round.clone().filter(|r| markup::valid_round(r)).unwrap_or_else(markups::mint_round),
+        at: chrono::Local::now().to_rfc3339(),
+        target: target.clone(),
+        origin: markups::Origin::Phone,
+        mode: done.mode,
+        undo: done.undo.clone(),
+        no_undo: done.no_undo.map(|n| n.code().to_string()),
+        marked: done.marked.clone(),
+        listing: done.listing.clone(),
+        state: markups::RoundState::Out,
+        owner: done.undo.is_some().then_some(owner),
+    };
+    let recorded = match (&handle, change) {
+        (Some(id), Some(change)) => markups::record_round(state_dir, raw_id, id, entry, Some((change.base, change.change))).ok(),
+        (Some(_), None) => markups::record_legacy_submit(state_dir, raw_id, &file, &legacy, entry).ok(),
+        (None, _) => None,
+    };
+    if let (Some(target), Some(recorded)) = (&target, &recorded) {
+        crate::services::markup_mcp::note_markup(raw_id, target, &recorded.id);
+    }
+    Ok((done, recorded))
+}
+
 // ── Markup undo (`services::markup_rounds`, the phone's half) ───────────────
 
-/// The owner of the undo snapshot `undo_id` a phone route names: this tab, of
-/// this tab's project. A malformed id is `round_not_found`, as another tab's
-/// round is (`markup_rounds::load`).
-fn markup_undo_owner(state: &HostState, phone: &Phone, tab_id: &str, undo_id: &str) -> Result<markup_rounds::Owner, ApiRefusal> {
+/// The owner of the undo snapshot `undo_id` a phone route names, and the
+/// round of the project's markup that recorded it (to mark it undone): any
+/// round of this tab's project recorded on a markup object goes under the
+/// owner it was taken by — another tab's, a desktop Submit's — so Undo works
+/// from every view of the markup (§2.3); one no object records is this tab's.
+/// A malformed id is `round_not_found`, as another project's round is
+/// (`markup_rounds::load`).
+fn markup_undo_owner(state: &HostState, phone: &Phone, tab_id: &str, undo_id: &str) -> Result<UndoOwner, ApiRefusal> {
     if !markup_rounds::valid_id(undo_id) {
         return Err(api_error(StatusCode::NOT_FOUND, markup_rounds::RoundError::NotFound.code()));
     }
@@ -8303,7 +8394,21 @@ fn markup_undo_owner(state: &HostState, phone: &Phone, tab_id: &str, undo_id: &s
         return Err(api_error(StatusCode::NOT_FOUND, "tab_not_found"));
     };
     has_folder(project)?;
-    Ok(markup_rounds::Owner::Phone { tab: tab_id.to_string(), project: project.raw_id.clone() })
+    let raw_id = project.raw_id.clone();
+    let mine = markup_rounds::Owner::Phone { tab: tab_id.to_string(), project: raw_id.clone() };
+    Ok(match markups::round_by_undo(&state.config.state_dir, &raw_id, undo_id) {
+        Some((markup, round)) => UndoOwner { raw_id, owner: round.owner.unwrap_or(mine), round: Some((markup, round.id)) },
+        None => UndoOwner { raw_id, owner: mine, round: None },
+    })
+}
+
+/// Whose snapshot a phone undo route acts on: the tab's project (raw id),
+/// the owner the snapshot was taken under, and the markup round that
+/// recorded it (markup handle, round id), when one did.
+struct UndoOwner {
+    raw_id: String,
+    owner: markup_rounds::Owner,
+    round: Option<(String, String)>,
 }
 
 /// A refused settle, preview or undo under the status the phone reads it by:
@@ -8323,19 +8428,28 @@ fn markup_undo_error(error: markup_rounds::RoundError) -> ApiRefusal {
 }
 
 /// One undo call for a phone route, after its gates: off the async runtime.
+/// `undoes`: a call that, done, sets the markup's round `undone`.
 async fn markup_undo_call<T: Serialize + Send + 'static>(
     state: &HostState,
     phone: &Phone,
     tab_id: &str,
     undo_id: String,
+    undoes: bool,
     call: fn(&std::path::Path, &str, &markup_rounds::Owner) -> Result<T, markup_rounds::RoundError>,
 ) -> ApiRefusal {
-    let owner = match markup_undo_owner(state, phone, tab_id, &undo_id) {
-        Ok(owner) => owner,
+    let UndoOwner { raw_id, owner, round } = match markup_undo_owner(state, phone, tab_id, &undo_id) {
+        Ok(found) => found,
         Err(error) => return error,
     };
     let state_dir = state.config.state_dir.clone();
-    match tokio::task::spawn_blocking(move || call(&state_dir, &undo_id, &owner)).await {
+    let ran = tokio::task::spawn_blocking(move || {
+        let done = call(&state_dir, &undo_id, &owner)?;
+        if let (true, Some((markup, round))) = (undoes, round) {
+            let _ = markups::set_round_state(&state_dir, &raw_id, &markup, &round, markups::RoundState::Undone);
+        }
+        Ok(done)
+    });
+    match ran.await {
         Ok(Ok(answer)) => (StatusCode::OK, Json(json!(answer))),
         Ok(Err(error)) => markup_undo_error(error),
         Err(_) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "markup_failed"),
@@ -8359,7 +8473,7 @@ async fn markup_undo_settle(
     let settle = |dir: &std::path::Path, id: &str, owner: &markup_rounds::Owner| {
         markup_rounds::settle(dir, id, owner).map(|()| serde_json::Map::new())
     };
-    markup_undo_call(&state, &phone, &tab_id, undo_id, settle).await
+    markup_undo_call(&state, &phone, &tab_id, undo_id, false, settle).await
 }
 
 /// `GET /api/v1/tabs/{tab_id}/markup/undo/{undo_id}` → `{ files: [{ path,
@@ -8379,7 +8493,7 @@ async fn markup_undo_preview(
     let preview = |dir: &std::path::Path, id: &str, owner: &markup_rounds::Owner| {
         markup_rounds::preview(dir, id, owner).map(markup_rounds::Changes::outside_counted)
     };
-    markup_undo_call(&state, &phone, &tab_id, undo_id, preview).await
+    markup_undo_call(&state, &phone, &tab_id, undo_id, false, preview).await
 }
 
 /// `POST /api/v1/tabs/{tab_id}/markup/undo/{undo_id}` → `{ files, more, pdf,
@@ -8401,7 +8515,7 @@ async fn markup_undo(
     let undo = |dir: &std::path::Path, id: &str, owner: &markup_rounds::Owner| {
         markup_rounds::undo(dir, id, owner).map(markup_rounds::Changes::outside_counted)
     };
-    markup_undo_call(&state, &phone, &tab_id, undo_id, undo).await
+    markup_undo_call(&state, &phone, &tab_id, undo_id, true, undo).await
 }
 
 // ── Markup questions (`services::markup_mcp`, the phone's half) ──────────────
@@ -8439,16 +8553,15 @@ fn valid_tick(tick: &MobileMarkupTick) -> bool {
 type ApiRefusal = (StatusCode, Json<serde_json::Value>);
 
 /// The agent tab a markup question route names — its raw project id and
-/// record — and, given the view's `source`, the project-relative path of the
-/// file it shows: a files token unsealed under the file browser's own gates
-/// (as the markup Submit does), or an outbox leaf (`markup::validate_source`).
-/// Only that path goes on to the desktop; nothing of it comes back.
+/// record — and, given the view's `source`, the file it shows: a files token
+/// unsealed under the file browser's own gates (as the markup Submit does),
+/// or an outbox leaf (`markup::validate_source`). Nothing of it goes back.
 fn markup_tab(
     state: &HostState,
     phone: &Phone,
     tab_id: &str,
     source: Option<&str>,
-) -> Result<(String, ResolvedTab, Option<String>), ApiRefusal> {
+) -> Result<(String, PathBuf, ResolvedTab, Option<markup::ResolvedSource>), ApiRefusal> {
     let catalog = catalog(state, phone)?;
     let Some((project, tab)) = catalog.tab(tab_id) else {
         return Err(api_error(StatusCode::NOT_FOUND, "tab_not_found"));
@@ -8457,36 +8570,58 @@ fn markup_tab(
     if tab.public.kind != "agent" {
         return Err(api_error(StatusCode::BAD_REQUEST, "agent_tab_required"));
     }
-    let (raw_id, kind, tab) = (project.raw_id.clone(), project.public.kind, tab.clone());
+    let (raw_id, root, kind, tab) = (project.raw_id.clone(), project.root.clone(), project.public.kind, tab.clone());
     let Some(source) = source else {
-        return Ok((raw_id, tab, None));
+        return Ok((raw_id, root, tab, None));
     };
-    let source = match source.split_once(':') {
-        Some(("files", token)) => markup::MarkupSource::Files(token.to_string()),
-        Some(("outbox", leaf)) => markup::MarkupSource::Outbox(leaf.to_string()),
-        _ => return Err(api_error(StatusCode::BAD_REQUEST, "invalid_source")),
+    let source = markup_objects::phone_source(state, &raw_id, kind, Some(source))?;
+    Ok((raw_id, root, tab, Some(source)))
+}
+
+/// The shape-checked body of a markup answer (`{ ask_id, answers }`), the
+/// tab-scoped route's and the markup-scoped one's: `invalid_request` for a
+/// body that is not one, `invalid_answer` for answers no ask could take.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MarkupAnswerBody {
+    ask_id: String,
+    answers: Vec<super::protocol::MobileMarkupAnswer>,
+}
+
+fn answer_body(body: &[u8]) -> Result<MarkupAnswerBody, ApiRefusal> {
+    use crate::services::markup_mcp::{MAX_OPTIONS, MAX_OTHER_CHARS, MAX_QUESTIONS};
+    let Ok(request) = request_body::parse_json::<MarkupAnswerBody>(body) else {
+        return Err(api_error(StatusCode::BAD_REQUEST, "invalid_request"));
     };
-    if markup::validate_source(&source).is_err() {
-        return Err(api_error(StatusCode::BAD_REQUEST, "invalid_source"));
+    if !valid_ask_id(&request.ask_id) {
+        return Err(api_error(StatusCode::BAD_REQUEST, "invalid_request"));
     }
-    let rel = match source {
-        markup::MarkupSource::Files(token) => {
-            if !files::files_open(&state.config.state_dir) {
-                return Err(api_error(StatusCode::NOT_FOUND, "files_off"));
-            }
-            if kind != ScopeKind::Project {
-                return Err(api_error(StatusCode::NOT_FOUND, "files_unavailable"));
-            }
-            let rel = files_rel(state, &raw_id, Some(&token))?;
-            if rel.is_empty() {
-                // The root folder's own token names no file.
-                return Err(api_error(StatusCode::BAD_REQUEST, "invalid_source"));
-            }
-            rel
-        }
-        markup::MarkupSource::Outbox(leaf) => format!("{}/{leaf}", outbox::OUTBOX_DIR),
-    };
-    Ok((raw_id, tab, Some(rel)))
+    let shaped = !request.answers.is_empty()
+        && request.answers.len() <= MAX_QUESTIONS
+        && request.answers.iter().all(|answer| {
+            answer.options.len() <= MAX_OPTIONS
+                && answer.options.iter().all(|&index| (index as usize) < MAX_OPTIONS)
+                && answer.other.as_deref().is_none_or(|text| {
+                    text.chars().count() <= MAX_OTHER_CHARS && !text.chars().any(char::is_control)
+                })
+        });
+    if !shaped {
+        return Err(api_error(StatusCode::BAD_REQUEST, "invalid_answer"));
+    }
+    Ok(request)
+}
+
+/// The ask id of a dismissal body (`{ ask_id }`), or `invalid_request`.
+fn dismiss_body(body: &[u8]) -> Result<String, ApiRefusal> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct DismissBody {
+        ask_id: String,
+    }
+    match request_body::parse_json::<DismissBody>(body) {
+        Ok(request) if valid_ask_id(&request.ask_id) => Ok(request.ask_id),
+        _ => Err(api_error(StatusCode::BAD_REQUEST, "invalid_request")),
+    }
 }
 
 /// The name the phone is shown for an ask's file: its bare leaf, without the
@@ -8546,81 +8681,58 @@ async fn markup_call(state: &HostState, request: DesktopRequest, tab: &ResolvedT
     }
 }
 
-/// Whether this process holds something a markup request is about: an open
-/// ask or a tick for the tab (a list), the open ask the request names (an
-/// answer or a dismissal). Asked before [`markup_here`] answers in a window's
-/// place, so a tab with nothing to show stays the quiet `desktop_unavailable`.
+/// Whether this process holds the open ask an answer or a dismissal names,
+/// asked by the tab the request names. Asked before [`markup_here`] answers
+/// in a window's place, so a tab with nothing to answer stays the quiet
+/// `desktop_unavailable`.
 async fn markup_held_here(request: &DesktopRequest, tab: &ResolvedTab) -> bool {
-    use crate::commands::markup_mcp as commands;
     let Some(target) = tab.schedule_target_id.clone().filter(|id| !id.is_empty()) else { return false };
     let (project_id, ask_id) = match request {
-        DesktopRequest::MarkupQuestions { project_id, .. } => (project_id.clone(), None),
-        DesktopRequest::MarkupAnswer { project_id, ask_id, .. } | DesktopRequest::MarkupDismiss { project_id, ask_id, .. } => {
-            (project_id.clone(), Some(ask_id.clone()))
-        }
+        DesktopRequest::MarkupAnswer { project_id, ask_id, .. } | DesktopRequest::MarkupDismiss { project_id, ask_id, .. } => (project_id.clone(), ask_id.clone()),
         _ => return false,
     };
-    let asks = commands::markup_mcp_list(project_id.clone(), target.clone(), None).await.unwrap_or_default();
-    match ask_id {
-        Some(id) => asks.iter().any(|ask| ask.id == id),
-        None => !asks.is_empty() || !commands::markup_mcp_ticks(project_id, target, None).await.unwrap_or_default().is_empty(),
-    }
+    tokio::task::spawn_blocking(move || asked_here_by(&project_id, &ask_id, &target)).await.unwrap_or(false)
 }
 
-/// A markup request answered in this process — a server daemon's, or a
-/// desktop's Mobile host with no window open: it holds the asks its tabs made
-/// (`services::markup_mcp`). The window's bridge
-/// steps (`MobileBridgeHost.tsx`: `markupQuestionsFor`,
-/// `answerMarkupFromPhone`, `dismissMarkupFromPhone`) over the same
-/// `markup_mcp_*` commands, keyed by the tab's schedule target; an answer's
-/// prompt is held for the tab as a phone prompt is with no window
-/// (`headless::hold_prompt`), and a hold that fails reopens the ask.
+/// Whether the open ask `ask_id` of the project, held in this process, was
+/// asked by the tab `target` — the one an answer's prompt would be held for.
+fn asked_here_by(project_id: &str, ask_id: &str, target: &str) -> bool {
+    crate::services::markup_mcp::list_project(project_id).iter().any(|ask| ask.id == ask_id && ask.asker.schedule_target_id == target)
+}
+
+/// A markup answer or dismissal taken in this process — a server daemon's,
+/// or a desktop's Mobile host with no window open: it holds the asks its tabs
+/// made (`services::markup_mcp`). The window's bridge steps
+/// (`MobileBridgeHost.tsx`: `answerMarkupFromPhone`,
+/// `dismissMarkupFromPhone`) over the same `markup_mcp_*` commands; an
+/// answer's prompt is held for the asking tab as a phone prompt is with no
+/// window (`headless::hold_prompt`), and a hold that fails reopens the ask.
+/// An ask another tab made is `gone` here: its prompt is not this tab's.
+/// (The asks themselves are read by the routes from both processes,
+/// `markup_objects::open_asks`.)
 async fn markup_here(state: &HostState, request: DesktopRequest, tab: &ResolvedTab) -> DesktopResponse {
     use crate::commands::markup_mcp as commands;
     use crate::services::markup_mcp::Answer;
-    use super::protocol::{MobileMarkupAsk, MobileMarkupChoice, MobileMarkupQuestion};
     let error = |code: &str, message: &str| DesktopResponse::Error { code: code.to_string(), message: message.to_string() };
     let Some(target) = tab.schedule_target_id.clone().filter(|id| !id.is_empty()) else {
         return error("tab_not_found", "Agent tab is unavailable");
     };
     let ask_codes = ["superseded", "answered", "gone", "invalid_answer"];
     match request {
-        DesktopRequest::MarkupQuestions { project_id, path, .. } => {
-            let banner = path.is_none();
-            let asks = commands::markup_mcp_list(project_id.clone(), target.clone(), path.clone()).await;
-            let ticks = commands::markup_mcp_ticks(project_id, target, path).await.unwrap_or_default();
-            let Ok(asks) = asks else { return error("markup_failed", "The markup questions could not be read") };
-            DesktopResponse::MarkupQuestions {
-                ticks: ticks.into_iter().map(|t| MobileMarkupTick { round: t.round, page: t.page, mark: t.mark }).collect(),
-                asks: asks
-                    .into_iter()
-                    .map(|ask| MobileMarkupAsk {
-                        id: ask.id,
-                        file_name: ask.file_name,
-                        path: if banner { ask.file } else { None },
-                        file_row: None,
-                        questions: ask
-                            .questions
-                            .into_iter()
-                            .map(|q| MobileMarkupQuestion {
-                                question: q.question,
-                                header: q.header,
-                                options: q.options.into_iter().map(|o| MobileMarkupChoice { label: o.label, description: o.description }).collect(),
-                                multi_select: q.multi_select,
-                                page: q.page,
-                                quote: q.quote,
-                            })
-                            .collect(),
-                    })
-                    .collect(),
-            }
-        }
         DesktopRequest::MarkupAnswer { project_id, ask_id, answers, device_id, .. } => {
+            // An open ask another tab made: its prompt is not this tab's.
+            let (p, a, t) = (project_id.clone(), ask_id.clone(), target.clone());
+            let others = tokio::task::spawn_blocking(move || {
+                crate::services::markup_mcp::list_project(&p).iter().any(|ask| ask.id == a && ask.asker.schedule_target_id != t)
+            });
+            if others.await.unwrap_or(false) {
+                return error("gone", "The agent's questions did not take this answer");
+            }
             let answers: Vec<Answer> = answers
                 .into_iter()
                 .map(|a| Answer { options: a.options.into_iter().map(|i| i as usize).collect(), other: a.other })
                 .collect();
-            let taken = match commands::markup_mcp_answer(project_id.clone(), target.clone(), ask_id.clone(), answers).await {
+            let taken = match commands::answer_with(None, project_id.clone(), ask_id.clone(), answers).await {
                 Ok(taken) => taken,
                 Err(code) if ask_codes.contains(&code.as_str()) => return error(&code, "The agent's questions did not take this answer"),
                 Err(code) => return error(&code, "The answer could not be taken"),
@@ -8634,14 +8746,14 @@ async fn markup_here(state: &HostState, request: DesktopRequest, tab: &ResolvedT
                 }
                 Err(why) => {
                     eprintln!("mobile: holding a markup answer failed: {why}");
-                    match commands::markup_mcp_reopen(project_id, target, ask_id, taken.receipt).await {
+                    match commands::reopen_with(None, project_id, ask_id, taken.receipt).await {
                         Ok(()) => error("delivery_failed", "The answer could not be queued; the questions are open again"),
                         Err(_) => error("not_delivered", "The answer could not be queued, and the questions have closed"),
                     }
                 }
             }
         }
-        DesktopRequest::MarkupDismiss { project_id, ask_id, .. } => match commands::markup_mcp_dismiss(project_id, target, ask_id).await {
+        DesktopRequest::MarkupDismiss { project_id, ask_id, .. } => match commands::dismiss_with(None, project_id, ask_id).await {
             Ok(()) => DesktopResponse::Seen,
             Err(code) if ask_codes.contains(&code.as_str()) => error(&code, "The agent's questions are no longer open"),
             Err(code) => error(&code, "The questions could not be closed"),
@@ -8651,12 +8763,19 @@ async fn markup_here(state: &HostState, request: DesktopRequest, tab: &ResolvedT
 }
 
 /// `GET /api/v1/tabs/{tab_id}/markup/questions[?source=…]` — the agent tab's
-/// open markup question (`services::markup_mcp`) for the phone's markup card,
-/// or every open one for the Focus banner. Each ask carries its random id,
-/// its questions and its file's leaf name — never a path. Beside them,
-/// `ticks: [{ round, page, mark }]`: the marks the agent ticked off with
-/// `markup_done` for the same file (every file's for the banner), which the
-/// phone maps onto the marks it sent in that round.
+/// open markup questions (`services::markup_mcp`) for the phone's markup card:
+/// with a `source`, its asks on that file's markup; without, every open one
+/// it asked, for the Focus banner. Each ask carries its random id, its
+/// questions and its file's leaf name — never a path; for the banner, a
+/// project file the drawer could open is handed over as its row. Beside
+/// them, `ticks: [{ round, page, mark }]`: the marks ticked off on the
+/// file's markup (with a source; whichever tab ticked them, the round ties
+/// a tick to its Submit) or on rounds sent to this tab (the banner), which
+/// the phone maps onto the marks it sent in that round.
+///
+/// Plan decision 13: a thin adapter over the markup objects, answered by
+/// this process from the objects on disk and the open asks of both
+/// processes (`markup_objects::open_asks`), window open or not.
 async fn markup_questions(
     State(state): State<HostState>,
     headers: HeaderMap,
@@ -8667,38 +8786,58 @@ async fn markup_questions(
         Ok(phone) => phone,
         Err(error) => return error,
     };
-    let (project_id, tab, path) = match markup_tab(&state, &phone, &tab_id, query.source.as_deref()) {
+    let (project_id, root, tab, source) = match markup_tab(&state, &phone, &tab_id, query.source.as_deref()) {
         Ok(target) => target,
         Err(error) => return error,
     };
-    let banner = path.is_none();
-    let request_id = new_request_id();
-    let request = DesktopRequest::MarkupQuestions { request_id, project_id: project_id.clone(), tmux_session: tab.tmux_name.clone(), path };
-    match markup_call(&state, request, &tab).await {
-        Ok(DesktopResponse::MarkupQuestions { asks, ticks }) => {
-            let ticks: Vec<_> = ticks.into_iter().filter(valid_tick).collect();
-            let mut asks: Vec<_> = asks.into_iter().filter(|ask| valid_ask_id(&ask.id)).collect();
-            // The path never crosses; for the Focus banner (no source) a
-            // project file the drawer could open is handed over as its row.
-            let paths: Vec<Option<String>> = asks
-                .iter_mut()
-                .map(|ask| {
-                    ask.file_row = None;
-                    ask.file_name = ask.file_name.as_deref().and_then(markup_file_name);
-                    ask.path.take()
-                })
-                .collect();
-            if banner {
-                let rows = markup_banner_files(&state, &phone, &tab_id, &project_id, paths).await;
-                for (ask, row) in asks.iter_mut().zip(rows) {
-                    ask.file_row = row;
-                }
+    let nothing = || (StatusCode::OK, Json(json!({ "asks": [], "ticks": [] })));
+    let Some(target) = tab.schedule_target_id.clone().filter(|id| !id.is_empty()) else { return nothing() };
+    let banner = source.is_none();
+    let (dir, raw, to) = (state.config.state_dir.clone(), project_id.clone(), target.clone());
+    // The file's markup (with a source: `None` when the file has none) and
+    // the ticks the card maps.
+    let read = tokio::task::spawn_blocking(move || {
+        let view = |t: &markups::Tick| MobileMarkupTick { round: t.round.clone(), page: t.page, mark: t.mark };
+        match source {
+            Some(source) => {
+                let file = markups::identity(&root, &source);
+                let object = markups::find(&dir, &raw, &file).ok().flatten();
+                let ticks = object.as_ref().map(|o| o.ticks.iter().map(view).collect::<Vec<_>>()).unwrap_or_default();
+                (Some(object.map(|o| o.id)), ticks)
             }
-            (StatusCode::OK, Json(json!({ "asks": asks, "ticks": ticks })))
+            None => {
+                let ticks = markups::list(&dir, &raw)
+                    .unwrap_or_default()
+                    .iter()
+                    .flat_map(|o| {
+                        let rounds: Vec<&str> = o.rounds.iter().filter(|r| r.target.as_deref() == Some(to.as_str())).map(|r| r.id.as_str()).collect();
+                        o.ticks.iter().filter(|t| rounds.contains(&t.round.as_str())).map(view).collect::<Vec<_>>()
+                    })
+                    .collect();
+                (None, ticks)
+            }
         }
-        Ok(_) => api_error(StatusCode::SERVICE_UNAVAILABLE, "desktop_unavailable"),
-        Err(error) => error,
+    })
+    .await;
+    let Ok((markup, ticks)) = read else { return nothing() };
+    let ticks: Vec<MobileMarkupTick> = ticks.into_iter().filter(valid_tick).collect();
+    let markup: Option<String> = match markup {
+        // A file with no markup has no asks on it.
+        Some(None) => return (StatusCode::OK, Json(json!({ "asks": [], "ticks": ticks }))),
+        Some(Some(id)) => Some(id),
+        None => None,
+    };
+    let asked = markup_objects::open_asks(&state, std::slice::from_ref(&project_id), markup.as_deref()).await.remove(&project_id).unwrap_or_default();
+    let asked: Vec<_> = asked.into_iter().filter(|ask| ask.asker.schedule_target_id == target).collect();
+    let mut asks: Vec<super::protocol::MobileMarkupAsk> = asked.iter().map(markup_objects::mobile_ask).collect();
+    if banner {
+        let paths = asked.into_iter().map(|ask| ask.file).collect();
+        let rows = markup_banner_files(&state, &phone, &tab_id, &project_id, paths).await;
+        for (ask, row) in asks.iter_mut().zip(rows) {
+            ask.file_row = row;
+        }
     }
+    (StatusCode::OK, Json(json!({ "asks": asks, "ticks": ticks })))
 }
 
 /// The Focus banner's file rows: each ask's project-relative path sealed as
@@ -8766,7 +8905,6 @@ async fn markup_answer(
     Path(tab_id): Path<String>,
     body: Bytes,
 ) -> impl IntoResponse {
-    use crate::services::markup_mcp::{MAX_OPTIONS, MAX_OTHER_CHARS, MAX_QUESTIONS};
     let phone = match authenticate(&headers, &state) {
         Ok(phone) => phone,
         Err(error) => return error,
@@ -8777,31 +8915,11 @@ async fn markup_answer(
     if !exact_origin(&headers, &state) {
         return api_error(StatusCode::FORBIDDEN, "invalid_origin");
     }
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct AnswerBody {
-        ask_id: String,
-        answers: Vec<super::protocol::MobileMarkupAnswer>,
-    }
-    let Ok(request) = request_body::parse_json::<AnswerBody>(&body) else {
-        return api_error(StatusCode::BAD_REQUEST, "invalid_request");
+    let request = match answer_body(&body) {
+        Ok(request) => request,
+        Err(error) => return error,
     };
-    if !valid_ask_id(&request.ask_id) {
-        return api_error(StatusCode::BAD_REQUEST, "invalid_request");
-    }
-    let shaped = !request.answers.is_empty()
-        && request.answers.len() <= MAX_QUESTIONS
-        && request.answers.iter().all(|answer| {
-            answer.options.len() <= MAX_OPTIONS
-                && answer.options.iter().all(|&index| (index as usize) < MAX_OPTIONS)
-                && answer.other.as_deref().is_none_or(|text| {
-                    text.chars().count() <= MAX_OTHER_CHARS && !text.chars().any(char::is_control)
-                })
-        });
-    if !shaped {
-        return api_error(StatusCode::BAD_REQUEST, "invalid_answer");
-    }
-    let (project_id, tab, _) = match markup_tab(&state, &phone, &tab_id, None) {
+    let (project_id, _, tab, _) = match markup_tab(&state, &phone, &tab_id, None) {
         Ok(target) => target,
         Err(error) => return error,
     };
@@ -8836,23 +8954,16 @@ async fn markup_dismiss(
     if !exact_origin(&headers, &state) {
         return api_error(StatusCode::FORBIDDEN, "invalid_origin");
     }
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct DismissBody {
-        ask_id: String,
-    }
-    let Ok(request) = request_body::parse_json::<DismissBody>(&body) else {
-        return api_error(StatusCode::BAD_REQUEST, "invalid_request");
+    let ask_id = match dismiss_body(&body) {
+        Ok(ask_id) => ask_id,
+        Err(error) => return error,
     };
-    if !valid_ask_id(&request.ask_id) {
-        return api_error(StatusCode::BAD_REQUEST, "invalid_request");
-    }
-    let (project_id, tab, _) = match markup_tab(&state, &phone, &tab_id, None) {
+    let (project_id, _, tab, _) = match markup_tab(&state, &phone, &tab_id, None) {
         Ok(target) => target,
         Err(error) => return error,
     };
     let request_id = new_request_id();
-    let request = DesktopRequest::MarkupDismiss { request_id, project_id, tmux_session: tab.tmux_name.clone(), ask_id: request.ask_id };
+    let request = DesktopRequest::MarkupDismiss { request_id, project_id, tmux_session: tab.tmux_name.clone(), ask_id };
     match markup_call(&state, request, &tab).await {
         Ok(DesktopResponse::Seen) => (StatusCode::OK, Json(json!({ "dismissed": true }))),
         Ok(_) => api_error(StatusCode::SERVICE_UNAVAILABLE, "desktop_unavailable"),
@@ -8983,7 +9094,9 @@ fn files_rel(
 /// switch is on and no segment of the folder starts with a dot. `remarks`
 /// says whether the reader may write remarks into a PDF of it
 /// (`project_files_remarks`). `hidden_ext` names the rows the desktop side
-/// panel hides by ending (`hidden_ext_of`), which the phone folds away.
+/// panel hides by ending (`hidden_ext_of`), which the phone folds away. A
+/// file row with an open markup object carries `markup: "open" | "needs"`
+/// (`needs`: a question waits on it or ticked marks wait for approval).
 ///
 /// `&on=host` lists the remote side instead: the project's tree on its
 /// primary host (`host_files`), with host-side tokens and never `uploads`.
@@ -9036,6 +9149,8 @@ async fn project_files_list(
     // group): names and states, read under the same deadline. A stalled read
     // leaves the array out, which the phone shows as the plain group.
     let docs_root = rel.is_empty().then(|| root.clone());
+    let markers = markup_objects::file_markers(&state, &raw_id).await;
+    let folder = rel.clone();
     // A directory walk that opens every kept file to type it: off the
     // executor, under the local deadline (a stalled mount answers `timeout`).
     let listed = deadline::local(move || {
@@ -9047,7 +9162,22 @@ async fn project_files_list(
     .await;
     match listed {
         Ok((listing, hidden_ext)) => {
+            let marked: Vec<Option<&str>> = listing
+                .entries
+                .iter()
+                .map(|entry| {
+                    let rel = if folder.is_empty() { entry.name.clone() } else { format!("{folder}/{}", entry.name) };
+                    (entry.kind != "dir").then(|| markers.get(&markups::FileRef::Files(rel)).copied()).flatten()
+                })
+                .collect();
             let mut answer = json!(listing);
+            if let Some(rows) = answer["entries"].as_array_mut() {
+                for (row, marker) in rows.iter_mut().zip(marked) {
+                    if let Some(marker) = marker {
+                        row["markup"] = json!(marker);
+                    }
+                }
+            }
             answer["hidden_ext"] = json!(hidden_ext);
             if let Some(root) = docs_root {
                 if let Ok(docs) = deadline::local(move || Ok(project_docs::status(&root))).await {
@@ -9907,6 +10037,31 @@ fn router(state: HostState) -> Router {
             "/api/v1/tabs/{tab_id}/markup/dismiss",
             post(markup_dismiss).layer(DefaultBodyLimit::max(1024)),
         )
+        // Markup objects (`host/markup_objects.rs`): a write carries a
+        // layer's vectors, bounded as a Submit's are.
+        .route("/api/v1/projects/{project_id}/markups", get(markup_objects::project_markups))
+        .route(
+            "/api/v1/projects/{project_id}/markups/at",
+            get(markup_objects::markup_at).merge(put(markup_objects::markup_at_save).layer(DefaultBodyLimit::max(markup::MAX_MARKUP_BODY))),
+        )
+        .route(
+            "/api/v1/projects/{project_id}/markups/{markup_id}/finish",
+            post(markup_objects::markup_finish).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/api/v1/projects/{project_id}/markups/{markup_id}/rounds/{round}",
+            post(markup_objects::markup_round).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route("/api/v1/projects/{project_id}/markups/{markup_id}/questions", get(markup_objects::markup_questions_of))
+        .route(
+            "/api/v1/projects/{project_id}/markups/{markup_id}/answer",
+            post(markup_objects::markup_answer_of).layer(DefaultBodyLimit::max(MAX_MARKUP_ANSWER_BODY)),
+        )
+        .route(
+            "/api/v1/projects/{project_id}/markups/{markup_id}/dismiss",
+            post(markup_objects::markup_dismiss_of).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route("/api/v1/markups/attention", get(markup_objects::markups_attention))
         .route(
             "/api/v1/tabs/{tab_id}/desktop-images",
             get(desktop_images).post(attach_desktop_image),
@@ -10408,6 +10563,9 @@ fn adopt_activation_fd(fd: i32) -> Result<tokio::net::UnixListener, String> {
     std_listener.set_nonblocking(true).map_err(|e| format!("activation socket: {e}"))?;
     tokio::net::UnixListener::from_std(std_listener).map_err(|e| format!("activation socket: {e}"))
 }
+
+/// The phone's routes on markup objects (`docs/markup_objects_plan.md` §2.5).
+mod markup_objects;
 
 #[cfg(test)]
 mod tests;

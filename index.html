@@ -27,15 +27,15 @@
       } catch (_) {
         document.documentElement.setAttribute("data-theme", "light_lavender");
       }
-      // The interface (stores/settings.applyUiStyle): only the one known
-      // value sets anything, so Classic's <html> stays exactly as it was.
+      // The interface (stores/settings.applyUiStyle): Lantern is the default,
+      // so only a cached "classic" leaves <html> without the attributes.
       try {
-        if (stored("ui") === "lantern") {
+        if (stored("ui") !== "classic") {
           document.documentElement.setAttribute("data-ui", "lantern");
           if (stored("calm") === "on") document.documentElement.setAttribute("data-calm", "on");
         }
       } catch (_) {
-        // localStorage unavailable — worst case is a one-frame Classic flash.
+        // localStorage unavailable — worst case is a one-frame flash of the other look.
       }
       // Same bargain for the appearance overrides (custom accent color, the
       // Theme Customizer's per-token colors, corner style —

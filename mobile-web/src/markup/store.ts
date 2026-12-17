@@ -1,4 +1,21 @@
 /**
+ * The view-local half of markup storage, in this device's own IndexedDB.
+ * The marks themselves live in the project's markup object
+ * (`docs/markup_objects_plan.md`, `object.ts` / `sync.ts`); what stays here:
+ *
+ * - **the undo cache** (`loadUndo` / `saveUndo`): a view's undo steps for a
+ *   markup, `{ rev, past }` under `markup:<id>`, used only while `rev` is
+ *   still the object's (decision 12) — a change from elsewhere ends them;
+ * - **the pending draft** (`loadPending` / `savePending`, `pendingKey`): what
+ *   a write could not save yet (no link), with the object it was made on,
+ *   replayed by `MarkupSync.replay` on the next reachable save — drawing
+ *   offline never loses ink;
+ * - **the legacy records** (`layerKey`, `loadLayer`, …) until adopted into
+ *   the object once (`adoptLegacyLayer`, §7), and the phone's own Annotate
+ *   (`REMARKS_KEY`) and Black out (`REDACT_KEY`) layers, which stay local.
+ *
+ * The legacy record's story, as it was:
+ *
  * Where a markup layer waits between strokes: the phone's own IndexedDB,
  * never the desktop (`docs/done/mobile_pdf_markup_plan.md` §2.7). Handwriting is
  * many points, and Safari allows `localStorage` only a few MB for the whole
@@ -12,7 +29,9 @@
  * here resolves rather than throws.
  */
 
-import { hasSent, isEmpty, isLayer, LIMITS, SENT_LIMITS, within, type Layer } from "./layer";
+import { hasSent, isEmpty, isLayer, LIMITS, SENT_LIMITS, within, type Layer, type Mark, type PageLayer } from "./layer";
+import type { MarkupSync, UnsavedDraft } from "./sync";
+import { sameMarkValue } from "./wire";
 import { LEGACY_NAMES, NAMES } from "../../../src/lib/brand";
 import { adoptLegacyDatabase, databaseHost, databasePort } from "../../../src/lib/brandMigration";
 
@@ -427,4 +446,163 @@ export function fingerprintChanged(a: Fingerprint, b: Fingerprint): boolean {
 /** Whether the file changed since its layer was drawn. */
 export function stale(stored: StoredLayer, current: Fingerprint): boolean {
   return fingerprintChanged(stored.fingerprint, current);
+}
+
+// ── The undo cache (decision 12) ─────────────────────────────────────────
+
+/** The undo cache's key for markup `id`. */
+export function undoKey(id: string): string {
+  return `markup:${id}`;
+}
+
+/** A view's undo steps for a markup, and the object's revision they were
+ *  saved at. */
+export type UndoCache = { rev: number; past: Layer[] };
+
+/** The undo steps kept for markup `id` — only when they were saved at `rev`,
+ *  the object's revision now (a change from elsewhere since ends them);
+ *  `[]` otherwise, and when the storage cannot be read. An unreadable step is
+ *  dropped, never the rest. */
+export async function loadUndo(id: string, rev: number, backend: LayerBackend = indexedDbBackend): Promise<Layer[]> {
+  try {
+    const value = await backend.get(undoKey(id));
+    if (!value || typeof value !== "object" || (value as { rev?: unknown }).rev !== rev) return [];
+    const past = (value as { past?: unknown }).past;
+    return Array.isArray(past) ? past.slice(-MAX_STORED_UNDO).map(readLayer).filter((step): step is Layer => step !== null) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Keeps `past` (the last `MAX_STORED_UNDO`, steps within the limits) as
+ *  markup `id`'s undo steps at revision `rev`; none left removes the entry.
+ *  `false` when the storage said no. */
+export async function saveUndo(id: string, rev: number, past: readonly Layer[], backend: LayerBackend = indexedDbBackend): Promise<boolean> {
+  try {
+    const steps = past.slice(-MAX_STORED_UNDO).filter(withinLimits);
+    if (steps.length) await backend.put(undoKey(id), { rev, past: steps } satisfies UndoCache);
+    else await backend.delete(undoKey(id));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Markup `id`'s undo steps gone (it was finished). */
+export async function clearUndo(id: string, backend: LayerBackend = indexedDbBackend): Promise<boolean> {
+  return clearLayer(undoKey(id), backend);
+}
+
+// ── The pending draft (offline) ──────────────────────────────────────────
+
+/** The pending draft's key: the project and the source as the host names
+ *  them (`files:<…>` / `outbox:<leaf>` on the phone). */
+export function pendingKey(projectId: string, source: string): string {
+  return `pending:${projectId}:${source}`;
+}
+
+/** A stored draft as one this build reads, or null. */
+function readPending(value: unknown): UnsavedDraft | null {
+  if (!value || typeof value !== "object") return null;
+  const v = value as Partial<UnsavedDraft>;
+  const layer = readLayer(v.layer);
+  const base = readLayer(v.base);
+  if (!layer || !base) return null;
+  const draft: UnsavedDraft = {
+    layer,
+    base,
+    baseMessage: typeof v.baseMessage === "string" ? v.baseMessage : "",
+    rev: typeof v.rev === "number" ? v.rev : null,
+  };
+  if (typeof v.message === "string") draft.message = v.message;
+  if (v.fingerprint && typeof v.fingerprint.size === "number" && typeof v.fingerprint.modified === "number") draft.fingerprint = v.fingerprint;
+  if (v.kind === "pdf" || v.kind === "image") draft.kind = v.kind;
+  return draft;
+}
+
+/** The draft kept under `key`; null when there is none, `"unavailable"`
+ *  when the storage could not be read. */
+export async function loadPending(key: string, backend: LayerBackend = indexedDbBackend): Promise<UnsavedDraft | null | "unavailable"> {
+  try {
+    return readPending(await backend.get(key));
+  } catch {
+    return "unavailable";
+  }
+}
+
+/** Keeps `draft` (`MarkupSync.unsaved()`) under `key`. `false` when it could
+ *  not be: the view then says its marks are not saved. */
+export async function savePending(key: string, draft: UnsavedDraft, backend: LayerBackend = indexedDbBackend): Promise<boolean> {
+  if (!withinLimits(draft.layer)) return false;
+  try {
+    await backend.put(key, { ...draft, saved: Date.now() });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The draft under `key` gone (it was saved). */
+export async function clearPending(key: string, backend: LayerBackend = indexedDbBackend): Promise<boolean> {
+  return clearLayer(key, backend);
+}
+
+// ── Adopting a legacy record into the object (§7) ────────────────────────
+
+/** What a legacy layer adds to `object` (the object's layer, null when the
+ *  file has none): with no object, the whole record — its sent side and log
+ *  included; with one, the object plus the record's **unsent** marks not
+ *  already on it, page by page (the record's sent side is dropped). `null`
+ *  when it adds nothing. */
+export function legacyAdoption(legacy: Layer, object: Layer | null): Layer | null {
+  if (!object) return isEmpty(legacy) && !hasSent(legacy) ? null : legacy;
+  let pages: Record<number, PageLayer> | null = null;
+  for (const [key, page] of Object.entries(legacy.pages)) {
+    const n = Number(key);
+    const there = object.pages[n];
+    const fresh = page.marks.filter((mark: Mark) => !there?.marks.some((other) => sameMarkValue(other, mark)));
+    if (!fresh.length) continue;
+    pages ??= { ...object.pages };
+    pages[n] = there ? { size: there.size, marks: [...there.marks, ...fresh] } : { size: page.size, marks: fresh };
+  }
+  return pages ? { ...object, pages } : null;
+}
+
+/** How a legacy adoption went: nothing there (`none`), written into the
+ *  object and the record deleted (`adopted`), nothing new so only the record
+ *  deleted (`dropped`), or left alone (`kept`: unreadable storage, or the
+ *  write did not go through — tried again next time, never lost). */
+export type LegacyAdoption = "none" | "adopted" | "dropped" | "kept";
+
+/**
+ * Moves the legacy record under `key` into the object `sync` holds (call it
+ * after `sync.load()`): `legacyAdoption`, one write through the queue, and
+ * the record deleted only once the write went through. Remarks and Black out
+ * records are never passed here. `fingerprint` and `kind` ride the write.
+ */
+export async function adoptLegacyLayer<F>(
+  key: string,
+  sync: MarkupSync<F>,
+  extra: { kind?: "pdf" | "image"; message?: string; fingerprint?: Fingerprint } = {},
+  backend: LayerBackend = indexedDbBackend,
+): Promise<{ result: LegacyAdoption; layer: Layer | null; past?: Layer[] }> {
+  const stored = await loadLayer(key, backend);
+  if (stored === "unavailable") return { result: "kept", layer: null };
+  if (!stored) {
+    // A key holding a value this build cannot read is no layer to adopt — and
+    // not one to delete either: it is left for a later build.
+    return { result: "none", layer: null };
+  }
+  await sync.flush();
+  const object = sync.current();
+  const target = legacyAdoption(stored.layer, object?.layer ?? null);
+  if (!target) {
+    return { result: (await clearLayer(key, backend)) ? "dropped" : "kept", layer: null };
+  }
+  sync.save({ layer: target, message: extra.message ?? object?.message, fingerprint: object ? undefined : extra.fingerprint ?? stored.fingerprint, kind: extra.kind });
+  await sync.flush();
+  if (sync.unsaved()) return { result: "kept", layer: null };
+  // The record's undo steps come along while the object is just what it held.
+  const past = target === stored.layer && stored.past?.length ? stored.past : undefined;
+  return { result: (await clearLayer(key, backend)) ? "adopted" : "kept", layer: target, ...(past ? { past } : {}) };
 }

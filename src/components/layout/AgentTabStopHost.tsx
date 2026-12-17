@@ -29,7 +29,7 @@ import {
 } from "../../lib/agents/agentTabStop";
 import { takeRestoredStopped } from "../../lib/agents/agentTabStopMarks";
 import { readerRequest } from "../../lib/agents/agentReader";
-import { listMarkupQuestions } from "../../lib/viewers/markupQuestions";
+import { listTabMarkupAsks } from "../../lib/viewers/markupQuestions";
 import { projectIdOfScope } from "../../lib/terminal/ptyId";
 
 /** The sweep's cadence, and while free memory is low. */
@@ -100,7 +100,7 @@ async function finalChecks(a: Agent): Promise<FinalStopChecks> {
   }
   let markupAsk = false;
   if (projectId && a.tab.scheduleTargetId) {
-    markupAsk = await listMarkupQuestions(projectId, a.tab.scheduleTargetId).then(
+    markupAsk = await listTabMarkupAsks(projectId, a.tab.scheduleTargetId).then(
       (asks) => asks.length > 0,
       () => true,
     );

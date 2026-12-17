@@ -99,9 +99,11 @@ const CURSOR_TRUST = /\[a\]\s*Trust\s*this\s*workspace[\s\S]{0,100}?\[q\]\s*Quit
 // "↓ 31 more lines below · pgdn/space to scroll" over the question and only the
 // selected row, "❯ 1. Yes": the other answers are below the fold, so there is
 // no yes/no pair to match. The scroll hint, the question and the pointer on
-// answer 1 are the menu. Space-tolerant, as a PTY tail may have lost its
-// cursor moves.
-const COPILOT_CLIPPED_APPROVAL = /more\s*lines?\s*below\s*·\s*pgdn\/space\s*to\s*scroll[\s\S]{0,400}?Do\s*you\s*want[\s\S]{0,400}?❯\s*1\.\s*Yes/u;
+// answer 1 are the menu. The hint reads "pgdn/space to view before approving"
+// over a shell command (answering waits until it is scrolled to the end) and
+// "pgup/pgdn to scroll" once scrolled ("↑ 4 above · ↓ 27 more lines below").
+// Space-tolerant, as a PTY tail may have lost its cursor moves.
+const COPILOT_CLIPPED_APPROVAL = /more\s*lines?\s*below\s*·\s*(?:pgdn\/space|pgup\/pgdn)\s*to\s*(?:scroll|view\s*before\s*approving)[\s\S]{0,400}?Do\s*you\s*want[\s\S]{0,400}?❯\s*1\.\s*Yes/u;
 
 // OpenCode questions have no pointer or yes/no pair. Their footer identifies
 // the choice/toggle page and the final review. Cursor moves can omit spaces.

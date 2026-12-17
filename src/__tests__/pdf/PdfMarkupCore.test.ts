@@ -1,21 +1,17 @@
 /**
  * The desktop markup mode's pure rules (`docs/done/pdf_markup_rounds_plan.md` §2.6,
  * `lib/viewers/pdfMarkup.ts`): when the viewer offers Mark up, where an on-disk
- * change goes while marks are on the pages, one marking viewer per file, the
- * command's refusal codes, and which agent tab a Submit goes to.
+ * change goes while marks are on the pages, the command's refusal codes, and
+ * which agent tab a Submit goes to. (Two panes of one file are two writers of
+ * its markup object: no claims, `docs/markup_objects_plan.md` decision 9.)
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
-  _clearMarkupClaimsForTest,
-  claimMarkup,
   diskChangeAction,
   markupErrorCode,
   markupGate,
-  markupHolder,
   markupReasonKey,
   MAX_MARKUP_PDF,
-  releaseMarkup,
-  takeMarkup,
 } from "../../lib/viewers/pdfMarkup";
 import { agentTargets, defaultTarget } from "../../components/embed/pdf/usePdfMarkup";
 import { agentTabStateOf } from "../../stores/activity";
@@ -29,7 +25,6 @@ const OPEN = {
   size: 40_000,
   pristine: true,
   dirty: false,
-  claimedElsewhere: false,
 };
 
 describe("markupGate", () => {
@@ -57,8 +52,8 @@ describe("markupGate", () => {
     expect(markupGate({ ...OPEN, dirty: true })).toEqual({ show: true, blocked: "arranged" });
   });
 
-  it("holds it back while another pane marks the same file", () => {
-    expect(markupGate({ ...OPEN, claimedElsewhere: true })).toEqual({ show: true, blocked: "claimed" });
+  it("never holds it back for another pane of the same file (no claims)", () => {
+    expect(markupGate({ ...OPEN, claimedElsewhere: true } as Parameters<typeof markupGate>[0])).toEqual({ show: true, blocked: null });
   });
 });
 
@@ -82,34 +77,6 @@ describe("diskChangeAction — the three reload paths share it", () => {
     expect(diskChangeAction({ dirty: false, markupHolds: true, autoReload: false })).toBe("markup");
     expect(diskChangeAction({ dirty: true, markupHolds: true, autoReload: true })).toBe("stale");
     expect(diskChangeAction({ dirty: false, markupHolds: false, autoReload: true })).toBe("reload");
-  });
-});
-
-describe("one marking viewer per file per window", () => {
-  afterEach(() => _clearMarkupClaimsForTest());
-
-  it("refuses a second pane, and lets it in once the first lets go", () => {
-    expect(claimMarkup("p1:files:/p/a.pdf", "pane-1")).toBe(true);
-    expect(claimMarkup("p1:files:/p/a.pdf", "pane-1")).toBe(true);
-    expect(claimMarkup("p1:files:/p/a.pdf", "pane-2")).toBe(false);
-    expect(markupHolder("p1:files:/p/a.pdf")).toBe("pane-1");
-    // Another file is free.
-    expect(claimMarkup("p1:files:/p/b.pdf", "pane-2")).toBe(true);
-    // Only the holder releases.
-    releaseMarkup("p1:files:/p/a.pdf", "pane-2");
-    expect(markupHolder("p1:files:/p/a.pdf")).toBe("pane-1");
-    releaseMarkup("p1:files:/p/a.pdf", "pane-1");
-    expect(claimMarkup("p1:files:/p/a.pdf", "pane-2")).toBe(true);
-  });
-
-  it("lets Mark up in a held-back pane take the file over", () => {
-    expect(claimMarkup("p1:files:/p/a.pdf", "pane-1")).toBe(true);
-    takeMarkup("p1:files:/p/a.pdf", "pane-2");
-    expect(markupHolder("p1:files:/p/a.pdf")).toBe("pane-2");
-    // The old holder's cleanup does not give the taker's claim away.
-    releaseMarkup("p1:files:/p/a.pdf", "pane-1");
-    expect(markupHolder("p1:files:/p/a.pdf")).toBe("pane-2");
-    expect(claimMarkup("p1:files:/p/a.pdf", "pane-1")).toBe(false);
   });
 });
 
@@ -159,6 +126,13 @@ describe("Submit targets", () => {
     expect(defaultTarget(targets, () => undefined)?.scheduleTargetId).toBe("s1");
     expect(defaultTarget(targets, (pty) => (pty === "p1:t2" ? 50 : 10))?.scheduleTargetId).toBe("s2");
     expect(defaultTarget([], () => 1)).toBeNull();
+  });
+
+  it("defaults to the agent tab the viewer is embedded in, over the last opened", () => {
+    const targets = agentTargets("p1", [tab("t1", "agent", "s1"), tab("t2", "agent", "s2")]);
+    expect(defaultTarget(targets, (pty) => (pty === "p1:t2" ? 50 : 10), "p1:t1")?.scheduleTargetId).toBe("s1");
+    // A host that takes no prompts (gone, or not an agent tab) falls back.
+    expect(defaultTarget(targets, (pty) => (pty === "p1:t2" ? 50 : 10), "p1:t9")?.scheduleTargetId).toBe("s2");
   });
 
   it("reads the tab's live state off the activity lamps", () => {

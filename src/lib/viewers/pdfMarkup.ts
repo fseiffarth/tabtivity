@@ -2,8 +2,9 @@
  * The desktop PDF viewer's markup mode, the parts with no React in them
  * (`docs/done/pdf_markup_rounds_plan.md` §2.6): when the Mark up button shows and
  * when it is held back, where an on-disk change of the PDF goes while marks are
- * on it, which viewer of a window may mark a given file, and the typed call
- * into `pdf_markup_submit` with its refusal codes in the reader's words.
+ * on it, and the typed call into `pdf_markup_submit` with its refusal codes in
+ * the reader's words. Two views of one file are two writers of its markup
+ * object (`docs/markup_objects_plan.md` decision 9): no claims.
  *
  * The layer itself — marks, rounds, storage, the pill's machine — is the
  * phone's pure core in `mobile-web/src/markup/`, imported as is.
@@ -11,6 +12,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { TranslationKey } from "../i18n";
 import type { Mark } from "../../../mobile-web/src/markup/layer";
+import type { MarkupChange, MarkupId } from "../../../mobile-web/src/markup/object";
 import type { Anchor } from "../../../mobile-web/src/markup/anchors";
 import { BOX_SCOPE_PREFIX, ROOT_SCOPE } from "../terminal/ptyId";
 
@@ -21,7 +23,7 @@ export const MAX_MARKUP_PDF = 24 * 1024 * 1024;
 /** Why the Mark up button is not offered, or offered but held back. */
 export type MarkupGate =
   | { show: false }
-  | { show: true; blocked: null | "arranged" | "claimed" };
+  | { show: true; blocked: null | "arranged" };
 
 /**
  * Whether this viewer offers Mark up. Hidden — not merely disabled — where v1
@@ -30,7 +32,7 @@ export type MarkupGate =
  * scheduler's hold that types the prompt in lives in the main window), and a
  * PDF past what the backend reads. Held back where it would mark the wrong
  * pages: an arrangement that is not the file's own page order, or unsaved
- * edits — sheet *i* must be file page *i*. And one viewer per file per window.
+ * edits — sheet *i* must be file page *i*.
  */
 export function markupGate(input: {
   scope: string | null;
@@ -42,16 +44,12 @@ export function markupGate(input: {
    *  has no arrangement: left out, it is). */
   pristine?: boolean;
   dirty?: boolean;
-  /** Another viewer of this window marks the file; left out while only
-   *  whether Mark up shows is asked. */
-  claimedElsewhere?: boolean;
 }): MarkupGate {
   const { scope } = input;
   if (!scope || scope === ROOT_SCOPE || scope.startsWith(BOX_SCOPE_PREFIX)) return { show: false };
   if (input.source !== "none" || input.detached) return { show: false };
   if (input.size === null || input.size > MAX_MARKUP_PDF) return { show: false };
   if (input.pristine === false || input.dirty) return { show: true, blocked: "arranged" };
-  if (input.claimedElsewhere) return { show: true, blocked: "claimed" };
   return { show: true, blocked: null };
 }
 
@@ -74,67 +72,6 @@ export function diskChangeAction(state: { dirty: boolean; markupHolds: boolean; 
   return "reload";
 }
 
-// ── One marking viewer per file per window ────────────────────────────────
-// Two panes marking one PDF would both write its one IndexedDB record, each
-// over the other's strokes. Module state, so it is per window — which is the
-// scope of that risk: a popout never offers Mark up.
-
-const claims = new Map<string, string>();
-const claimListeners = new Set<() => void>();
-
-function claimsChanged(): void {
-  for (const listener of claimListeners) listener();
-}
-
-/** Takes `key` for `owner`; `false` when another viewer holds it. */
-export function claimMarkup(key: string, owner: string): boolean {
-  const holder = claims.get(key);
-  if (holder !== undefined && holder !== owner) return false;
-  if (holder === undefined) {
-    claims.set(key, owner);
-    claimsChanged();
-  }
-  return true;
-}
-
-/** Takes `key` for `owner` even from another viewer: Mark up pressed in a pane
- *  held back by a claim (the holder may be a hidden pane, or one left long
- *  ago). The holder sees its claim gone and leaves the mode (`markupGate`
- *  then says `claimed` to it); the store's save stamp (`saveLayer` with
- *  `seen`) keeps its last write from landing over the taker's. */
-export function takeMarkup(key: string, owner: string): void {
-  if (claims.get(key) === owner) return;
-  claims.set(key, owner);
-  claimsChanged();
-}
-
-/** Gives `key` back — only by the viewer that holds it. */
-export function releaseMarkup(key: string, owner: string): void {
-  if (claims.get(key) !== owner) return;
-  claims.delete(key);
-  claimsChanged();
-}
-
-/** Who marks `key` in this window, if anyone: with `subscribeMarkupClaims`,
- *  the snapshot a viewer reads for its own file, so a claim on another file
- *  does not draw it again. */
-export function markupHolder(key: string): string | undefined {
-  return claims.get(key);
-}
-
-/** For `useSyncExternalStore`: hear a claim change. */
-export function subscribeMarkupClaims(listener: () => void): () => void {
-  claimListeners.add(listener);
-  return () => {
-    claimListeners.delete(listener);
-  };
-}
-
-export function _clearMarkupClaimsForTest(): void {
-  claims.clear();
-  claimsChanged();
-}
-
 // ── The command ───────────────────────────────────────────────────────────
 
 /** One marked page for `pdf_markup_submit` (the phone's own shape, the PNG
@@ -148,7 +85,21 @@ export type PdfMarkupMode = "apply" | "list";
 /** `mode` is the one the round got — `apply` only with an `undo` snapshot id
  *  — and `noUndo` why an asked-for `apply` runs as `list` (the phone's codes:
  *  `not_git`, `no_git`, `too_big`, `filtered`, `git_failed`, `not_pdf`). */
-export type PdfMarkupResult = { prompt: string; marked: string | null; mode?: PdfMarkupMode; undo?: string | null; noUndo?: string | null };
+export type PdfMarkupResult = {
+  prompt: string;
+  marked: string | null;
+  mode?: PdfMarkupMode;
+  undo?: string | null;
+  noUndo?: string | null;
+  /** The markup object the round was recorded on, its revision after, and
+   *  whether the Submit's `markup` change was applied with it (`false`: the
+   *  object moved on — the view saves its layer again). Absent from an older
+   *  backend. */
+  markup?: { id: MarkupId; rev: number; saved: boolean };
+};
+/** The layer as it is after the Submit (`markSentSnapshot`), as a write on
+ *  the markup object (`docs/markup_objects_plan.md` §2.3). */
+export type PdfMarkupObjectChange = { base: number | null; change: MarkupChange };
 
 /**
  * Bakes the marked copy of `path` into the project's `.tabtivity/inbox/` and
@@ -159,9 +110,33 @@ export type PdfMarkupResult = { prompt: string; marked: string | null; mode?: Pd
  * them off (`markup_done`, `docs/done/markup_tick_approve_plan.md`).
  * `picturePng`: for a picture (the image viewer's Mark up), the picture with
  * its marks drawn on, base64 — what the backend keeps as the marked copy.
+ * `objects`: the round's tab (`target`, the schedule target the prompt is
+ * queued for) and the markup object's write after the Submit (`markup`) —
+ * the backend records the round on the file's object with them.
  */
-export function submitPdfMarkup(projectId: string, path: string, pages: PdfMarkupPage[], instruction?: string | null, ask?: number | null, mode?: PdfMarkupMode, round?: string, picturePng?: string): Promise<PdfMarkupResult> {
-  return invoke<PdfMarkupResult>("pdf_markup_submit", { projectId, path, pages, ...(picturePng ? { picturePng } : {}), ...(instruction ? { instruction } : {}), ...(ask != null ? { ask } : {}), ...(round ? { round } : {}), ...(mode ? { mode } : {}) });
+export function submitPdfMarkup(
+  projectId: string,
+  path: string,
+  pages: PdfMarkupPage[],
+  instruction?: string | null,
+  ask?: number | null,
+  mode?: PdfMarkupMode,
+  round?: string,
+  picturePng?: string,
+  objects?: { target?: string | null; markup?: PdfMarkupObjectChange },
+): Promise<PdfMarkupResult> {
+  return invoke<PdfMarkupResult>("pdf_markup_submit", {
+    projectId,
+    path,
+    pages,
+    ...(picturePng ? { picturePng } : {}),
+    ...(instruction ? { instruction } : {}),
+    ...(ask != null ? { ask } : {}),
+    ...(round ? { round } : {}),
+    ...(mode ? { mode } : {}),
+    ...(objects?.target ? { target: objects.target } : {}),
+    ...(objects?.markup ? { markup: objects.markup } : {}),
+  });
 }
 
 // ── The undo of an `apply` round (`docs/done/pdf_markup_direct_apply_plan.md`) ──

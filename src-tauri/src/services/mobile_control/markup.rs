@@ -22,7 +22,7 @@ use crate::brand::SLUG;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::{files, inbox, markup_pdf, outbox};
 use crate::services::markup_rounds::{self, NoUndo};
@@ -161,8 +161,16 @@ pub fn valid_round(round: &str) -> bool {
 fn tick_line(round: &str, picture: bool) -> String {
     let reference = if picture { "`m<mark>`, all on page 1" } else { "`p<page> m<mark>`" };
     format!(
-        "This is markup round `{round}`; each mark above has its reference ({reference}); a range such as `m4–m9` is one mark drawn in several strokes. Once you have made the change a mark asks for, tick it off with the `markup_done` tool if you have it (this round, the file, each mark's page and mark number — every number of a range), so I can approve it and clear it from the page."
+        "This is markup round `{round}`; each mark above has its reference ({reference}); a range such as `m4–m9` is one mark drawn in several strokes. Once you have made the change a mark asks for, tick it off with the `markup_done` tool if you have it (this round, the markup or the file, each mark's page and mark number — every number of a range), so I can approve it and clear it from the page."
     )
+}
+
+/// The prompt's second line when the marks belong to a markup object
+/// (`services::markups`): its handle, which every agent tab of the project
+/// can name to `markup_read`, `markup_ask` and `markup_done`.
+fn handle_line(handle: &str, source: &str, round: Option<&str>) -> String {
+    let round = round.map(|round| format!(", round `{round}`")).unwrap_or_default();
+    format!("These marks are markup `{handle}` of `{source}`{round}; the `markup_read` tool shows it again, if you have it.")
 }
 
 /// The asking line for a dial stop; `None` (or out of range, which
@@ -188,7 +196,7 @@ pub fn ink_width(base: f64, pressure: f64) -> f64 {
     base * (0.3 + 1.4 * pressure.clamp(0.0, 1.0))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Color {
     Red,
@@ -219,7 +227,7 @@ impl Color {
 
 /// How a pen stroke is drawn (`mobile-web/src/markup/layer.ts` `PenStyle`):
 /// left out of the wire for the plain pen.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PenStyle {
     /// Follows the stylus's pressure.
@@ -233,9 +241,15 @@ pub enum PenStyle {
     Arrow,
 }
 
+impl PenStyle {
+    fn is_pen(&self) -> bool {
+        *self == PenStyle::Pen
+    }
+}
+
 /// The proofreader's symbol a stamp places (`mobile-web/src/markup/layer.ts`
 /// `StampSymbol`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StampSymbol {
     /// A caret: insert something here.
@@ -251,7 +265,7 @@ pub enum StampSymbol {
 /// The reader's comment on a drawn mark rides on the mark itself, absent for
 /// none — every mark from before comments, and what an older desktop still
 /// takes. A typed note says what it wants in its own words and takes none.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Mark {
     /// A pen stroke: `[x, y, pressure]` samples, `width` its base width.
@@ -259,16 +273,16 @@ pub enum Mark {
         color: Color,
         width: f64,
         points: Vec<[f64; 3]>,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "PenStyle::is_pen")]
         style: PenStyle,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         comment: Option<String>,
     },
     /// A highlighter box, `[x, y, width, height]`.
     Box {
         color: Color,
         rect: [f64; 4],
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         comment: Option<String>,
     },
     /// A typed note anchored at its top-left corner; `\n` breaks lines.
@@ -279,7 +293,7 @@ pub enum Mark {
         at: [f64; 2],
         size: f64,
         symbol: StampSymbol,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         comment: Option<String>,
     },
 }
@@ -389,6 +403,17 @@ pub struct MarkupRequest {
     /// its markup view has no chat to send to; absent is `chat`.
     #[serde(default)]
     pub origin: Origin,
+    /// The view's layer as it is after this Submit (`markup: { base, change
+    /// }`, `docs/markup_objects_plan.md` §2.3): recorded with the round in one
+    /// write of the file's markup object. Absent (an older phone bundle): the
+    /// pages' marks move to the object's sent side on the host.
+    #[serde(default)]
+    pub markup: Option<crate::services::markups::ViewChange>,
+    /// The markup object these marks belong to (`services::markups`), set by
+    /// the caller after resolving it, never read from the wire: the prompt
+    /// names its handle.
+    #[serde(skip)]
+    pub handle: Option<String>,
 }
 
 /// Why a submit was refused, as the phone's wire code.
@@ -490,68 +515,12 @@ pub fn validate_body(request: &MarkupRequest) -> Result<(), MarkupError> {
     let mut numbers = std::collections::HashSet::new();
     let (mut marks, mut points) = (0usize, 0usize);
     for page in &request.pages {
-        let [width, height] = page.size;
-        if page.n == 0
-            || page.n > 100_000
-            || !numbers.insert(page.n)
-            || !finite(&page.size)
-            || !(1.0..=20_000.0).contains(&width)
-            || !(1.0..=20_000.0).contains(&height)
-            || page.marks.is_empty()
-            || inbox_leaf(&page.layer).is_none()
-        {
+        if page.n == 0 || !numbers.insert(page.n) || page.marks.is_empty() || inbox_leaf(&page.layer).is_none() {
             return invalid;
         }
-        marks += page.marks.len();
-        let mut text_chars = 0usize;
-        for mark in &page.marks {
-            // A comment is the reader's one line about the mark: bounded,
-            // no control characters (`layer.ts` `cleanComment`).
-            let comment = match mark {
-                Mark::Ink { comment, .. } | Mark::Box { comment, .. } | Mark::Stamp { comment, .. } => comment.as_deref(),
-                Mark::Text { .. } => None,
-            };
-            if comment.is_some_and(|text| text.chars().count() > MAX_COMMENT || text.chars().any(char::is_control)) {
-                return invalid;
-            }
-            match mark {
-                Mark::Stamp { at: [x, y], size, .. } => {
-                    if !finite(&[*x, *y, *size]) || !(2.0..=200.0).contains(size) || !inside(*x, *y, page.size) {
-                        return invalid;
-                    }
-                }
-                Mark::Ink { width, points: samples, .. } => {
-                    if samples.is_empty() || !width.is_finite() || !(0.1..=100.0).contains(width) {
-                        return invalid;
-                    }
-                    points += samples.len();
-                    for [x, y, pressure] in samples {
-                        if !finite(&[*x, *y, *pressure]) || !inside(*x, *y, page.size) || !(0.0..=1.0).contains(pressure) {
-                            return invalid;
-                        }
-                    }
-                }
-                Mark::Box { rect: [x, y, w, h], .. } => {
-                    if !finite(&[*x, *y, *w, *h]) || *w <= 0.0 || *h <= 0.0 || !inside(*x, *y, page.size) || !inside(x + w, y + h, page.size) {
-                        return invalid;
-                    }
-                }
-                Mark::Text { at: [x, y], size, text, .. } => {
-                    text_chars += text.chars().count();
-                    if !finite(&[*x, *y, *size])
-                        || !(4.0..=200.0).contains(size)
-                        || !inside(*x, *y, page.size)
-                        || text.trim().is_empty()
-                        || text.chars().any(|c| c.is_control() && c != '\n')
-                    {
-                        return invalid;
-                    }
-                }
-            }
-        }
-        if text_chars > MAX_PAGE_TEXT {
-            return invalid;
-        }
+        let (page_marks, page_points) = check_page(page.n, page.size, &page.marks)?;
+        marks += page_marks;
+        points += page_points;
         let mut anchored = std::collections::HashSet::new();
         for anchor in &page.anchors {
             let one_line = |text: &str, max: usize| text.chars().count() <= max && !text.chars().any(char::is_control);
@@ -569,6 +538,69 @@ pub fn validate_body(request: &MarkupRequest) -> Result<(), MarkupError> {
         return invalid;
     }
     Ok(())
+}
+
+/// One page's size and marks against the bounds every layer meets — the
+/// phone's Submit, the desktop's, and a markup object's pages
+/// (`services::markups`): a page number in `1..=100_000`, a sane size, every
+/// mark finite and on the page, comments and notes bounded. The page's marks
+/// and stroke samples, for the caller's totals.
+pub fn check_page(n: u32, page_size: [f64; 2], page_marks: &[Mark]) -> Result<(usize, usize), MarkupError> {
+    let [width, height] = page_size;
+    if n == 0 || n > 100_000 || !finite(&page_size) || !(1.0..=20_000.0).contains(&width) || !(1.0..=20_000.0).contains(&height) {
+        return Err(MarkupError::Invalid);
+    }
+    let mut points = 0usize;
+    let mut text_chars = 0usize;
+    for mark in page_marks {
+        // A comment is the reader's one line about the mark: bounded,
+        // no control characters (`layer.ts` `cleanComment`).
+        let comment = match mark {
+            Mark::Ink { comment, .. } | Mark::Box { comment, .. } | Mark::Stamp { comment, .. } => comment.as_deref(),
+            Mark::Text { .. } => None,
+        };
+        if comment.is_some_and(|text| text.chars().count() > MAX_COMMENT || text.chars().any(char::is_control)) {
+            return Err(MarkupError::Invalid);
+        }
+        match mark {
+            Mark::Stamp { at: [x, y], size, .. } => {
+                if !finite(&[*x, *y, *size]) || !(2.0..=200.0).contains(size) || !inside(*x, *y, page_size) {
+                    return Err(MarkupError::Invalid);
+                }
+            }
+            Mark::Ink { width, points: samples, .. } => {
+                if samples.is_empty() || !width.is_finite() || !(0.1..=100.0).contains(width) {
+                    return Err(MarkupError::Invalid);
+                }
+                points += samples.len();
+                for [x, y, pressure] in samples {
+                    if !finite(&[*x, *y, *pressure]) || !inside(*x, *y, page_size) || !(0.0..=1.0).contains(pressure) {
+                        return Err(MarkupError::Invalid);
+                    }
+                }
+            }
+            Mark::Box { rect: [x, y, w, h], .. } => {
+                if !finite(&[*x, *y, *w, *h]) || *w <= 0.0 || *h <= 0.0 || !inside(*x, *y, page_size) || !inside(x + w, y + h, page_size) {
+                    return Err(MarkupError::Invalid);
+                }
+            }
+            Mark::Text { at: [x, y], size, text, .. } => {
+                text_chars += text.chars().count();
+                if !finite(&[*x, *y, *size])
+                    || !(4.0..=200.0).contains(size)
+                    || !inside(*x, *y, page_size)
+                    || text.trim().is_empty()
+                    || text.chars().any(|c| c.is_control() && c != '\n')
+                {
+                    return Err(MarkupError::Invalid);
+                }
+            }
+        }
+    }
+    if text_chars > MAX_PAGE_TEXT {
+        return Err(MarkupError::Invalid);
+    }
+    Ok((page_marks.len(), points))
 }
 
 /// The source as the sidecar resolved it: its project-relative path (what
@@ -623,6 +655,9 @@ pub struct Submitted {
     pub undo: Option<String>,
     /// Why a request for `apply` runs as `list`.
     pub no_undo: Option<NoUndo>,
+    /// The prompt's mark lines (`mark_lines`), kept on the markup object's
+    /// round for `markup_read`.
+    pub listing: String,
 }
 
 /// One submit, after `validate`: checks the layers, reads the source, bakes
@@ -765,7 +800,8 @@ fn bake_and_prompt(
         .as_deref()
         .or(custom)
         .or((mode == Mode::Apply).then_some(DEFAULT_APPLY_INSTRUCTION));
-    let prompt = prompt(&Prompt {
+    let parts = Prompt {
+        markup: request.handle.as_deref(),
         source: &source.rel(),
         picture: is_picture,
         marked: marked.as_deref(),
@@ -778,8 +814,10 @@ fn bake_and_prompt(
         round: request.round.as_deref(),
         list_round: mode == Mode::List,
         send_back,
-    });
-    Ok(Submitted { prompt, marked, mode, undo, no_undo })
+    };
+    let listing = listing(&parts);
+    let prompt = prompt(&parts);
+    Ok(Submitted { prompt, marked, mode, undo, no_undo, listing })
 }
 
 /// The round's effective mode (§2.1 of the direct-apply plan): `apply` only
@@ -927,7 +965,7 @@ pub fn submit_local(
     round: Option<String>,
 ) -> Result<Submitted, MarkupError> {
     let list = UndoRequest { mode: Mode::List, target: Err(NoUndo::Failed) };
-    submit_local_with_undo(root, path, pages, None, instruction, ask, round, list)
+    submit_local_with_undo(root, path, pages, None, instruction, ask, round, None, list)
 }
 
 /// What a desktop Submit asks of its undo: the mode its switch asked for and
@@ -954,6 +992,7 @@ pub fn submit_local_with_undo(
     instruction: Option<String>,
     ask: Option<u8>,
     round: Option<String>,
+    handle: Option<String>,
     undo: UndoRequest,
 ) -> Result<Submitted, MarkupError> {
     let source = resolve_local_source(root, path)?;
@@ -983,6 +1022,8 @@ pub fn submit_local_with_undo(
         mode: undo.mode,
         // The desktop viewer is never the agent's chat.
         origin: Origin::Viewer,
+        markup: None,
+        handle,
     };
     validate_body(&request)?;
     let mut total = 0usize;
@@ -1020,6 +1061,9 @@ pub fn submit_local_with_undo(
 
 /// What the prompt is built from.
 pub struct Prompt<'a> {
+    /// The markup object's handle (`services::markups`), named on the
+    /// prompt's second line so any agent tab can read the markup again.
+    pub markup: Option<&'a str>,
     pub source: &'a str,
     pub picture: bool,
     pub marked: Option<&'a str>,
@@ -1216,6 +1260,28 @@ fn mark_label(n: Option<u32>, run: Option<(usize, usize)>) -> String {
     if label.is_empty() { label } else { format!("{label}: ") }
 }
 
+/// One line per listed mark (or run of marks), `- <reference>: <what>`, in
+/// page order: the prompt's mark list.
+fn mark_lines(parts: &Prompt, pages: &[&MarkupPage]) -> Vec<String> {
+    pages
+        .iter()
+        .flat_map(|page| {
+            mark_runs(page, parts.round.is_some(), parts.sources).into_iter().map(move |(first, last, what)| {
+                let label = mark_label((!parts.picture).then_some(page.n), parts.round.map(|_| (first, last)));
+                format!("- {label}{what}")
+            })
+        })
+        .collect()
+}
+
+/// The prompt's whole mark list, uncapped, one line per mark: what a markup
+/// object's round keeps for `markup_read` (`services::markups::Round::listing`).
+pub fn listing(parts: &Prompt) -> String {
+    let mut pages: Vec<&MarkupPage> = parts.pages.iter().collect();
+    pages.sort_by_key(|page| page.n);
+    mark_lines(parts, &pages).join("\n")
+}
+
 /// The chat message: deterministic, English (it is read by the agent, not
 /// shown as interface text), naming files by `@` project-relative references.
 ///
@@ -1232,6 +1298,9 @@ pub fn prompt(parts: &Prompt) -> String {
     let some_composed = !parts.picture && pages.iter().any(|page| page.composed);
 
     let mut head = vec![format!("I marked these changes by hand on `{}`.", parts.source)];
+    if let Some(handle) = parts.markup {
+        head.push(handle_line(handle, parts.source, parts.round));
+    }
     let mut copy = Vec::new();
     match (parts.marked, parts.failure) {
         (Some(marked), _) if parts.picture => {
@@ -1265,15 +1334,7 @@ pub fn prompt(parts: &Prompt) -> String {
             _ => format!("Page {}: @{}", page.n, page.layer),
         })
         .collect();
-    let marks: Vec<String> = pages
-        .iter()
-        .flat_map(|page| {
-            mark_runs(page, parts.round.is_some(), parts.sources).into_iter().map(move |(first, last, what)| {
-                let label = mark_label((!parts.picture).then_some(page.n), parts.round.map(|_| (first, last)));
-                format!("- {label}{what}")
-            })
-        })
-        .collect();
+    let marks = mark_lines(parts, &pages);
     // With nothing read off the page, the list is the typed notes it always was.
     let notes_only = parts.sources.is_empty() && pages.iter().all(|page| page.anchors.is_empty());
     let marks_head = if notes_only {
@@ -1456,7 +1517,7 @@ mod tests {
     }
 
     fn request(source: MarkupSource, pages: Vec<MarkupPage>) -> MarkupRequest {
-        MarkupRequest { source, pages, picture: None, instruction: None, ask: None, round: None, mode: Mode::List, origin: Origin::Chat }
+        MarkupRequest { source, pages, picture: None, instruction: None, ask: None, round: None, mode: Mode::List, origin: Origin::Chat, markup: None, handle: None }
     }
 
     fn project() -> tempfile::TempDir {
@@ -1630,7 +1691,7 @@ mod tests {
     #[test]
     fn the_prompt_is_deterministic_and_ordered() {
         let pages = vec![page(7, concat!(".", crate::app_slug!(), "/inbox/b.png")), page(3, concat!(".", crate::app_slug!(), "/inbox/a.png"))];
-        let parts = Prompt { source: "docs/paper/draft.pdf", picture: false, marked: Some(concat!(".", crate::app_slug!(), "/inbox/m.pdf")), failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: None, origin: Origin::Chat, list_round: false, send_back: true };
+        let parts = Prompt { markup: None, source: "docs/paper/draft.pdf", picture: false, marked: Some(concat!(".", crate::app_slug!(), "/inbox/m.pdf")), failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: None, origin: Origin::Chat, list_round: false, send_back: true };
         let text = prompt(&parts);
         assert_eq!(text, prompt(&parts));
         assert_eq!(
@@ -1666,7 +1727,7 @@ mod tests {
             Mark::Text { color: Color::Black, at: [10.0, 600.0], size: 12.0, text: "hi".into() },
         ];
         let pages = vec![first];
-        let parts = Prompt { source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("r1"), origin: Origin::Chat, list_round: false, send_back: false };
+        let parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("r1"), origin: Origin::Chat, list_round: false, send_back: false };
         let text = prompt(&parts);
         // The key explains the styles only; colours carry no meaning.
         assert!(
@@ -1748,7 +1809,7 @@ mod tests {
             Anchor { mark: 6, how: How::On, words: "two words".into(), line: String::new() },
         ];
         let pages = vec![first];
-        let parts = Prompt { source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("r1"), origin: Origin::Chat, list_round: false, send_back: false };
+        let parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("r1"), origin: Origin::Chat, list_round: false, send_back: false };
         let text = prompt(&parts);
         assert!(
             text.contains(concat!(
@@ -1783,7 +1844,7 @@ mod tests {
         let mut seventh = page(7, concat!(".", crate::app_slug!(), "/inbox/b.png"));
         seventh.marks = vec![note("three")];
         let pages = vec![seventh, third];
-        let mut parts = Prompt { source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("abc123"), origin: Origin::Chat, list_round: false, send_back: false };
+        let mut parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("abc123"), origin: Origin::Chat, list_round: false, send_back: false };
         let text = prompt(&parts);
         // The unread stroke is listed by its place, pointing at the picture —
         // the views map `m<n>` to index n − 1 of the page's submitted marks.
@@ -1824,7 +1885,7 @@ mod tests {
             stroke(302.0, 300.0),
         ];
         let pages = vec![third];
-        let parts = Prompt { source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("abc123"), origin: Origin::Chat, list_round: false, send_back: false };
+        let parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, ask: None, round: Some("abc123"), origin: Origin::Chat, list_round: false, send_back: false };
         let text = prompt(&parts);
         assert!(
             text.contains(concat!(
@@ -1961,7 +2022,7 @@ mod tests {
     #[test]
     fn the_phone_instruction_replaces_the_default() {
         let pages = vec![page(1, concat!(".", crate::app_slug!(), "/inbox/a.png"))];
-        let mut parts = Prompt { source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: Some("  Fix only the typos.\nAsk me first.  "), ask: None, round: None, origin: Origin::Chat, list_round: false, send_back: false };
+        let mut parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: Some("  Fix only the typos.\nAsk me first.  "), ask: None, round: None, origin: Origin::Chat, list_round: false, send_back: false };
         let text = prompt(&parts);
         assert!(text.ends_with(&format!("Page 1: @.{}/inbox/a.png\nFix only the typos.\nAsk me first.\n{}", crate::app_slug!(), ASK_LINES[2])), "{text}");
         assert!(!text.contains(DEFAULT_INSTRUCTION));
@@ -1973,7 +2034,7 @@ mod tests {
     fn the_ask_dial_picks_its_line_after_the_instruction() {
         let pages = vec![page(1, concat!(".", crate::app_slug!(), "/inbox/a.png"))];
         for (stop, line) in ASK_LINES.iter().enumerate() {
-            let parts = Prompt { source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, round: None, ask: Some(stop as u8), origin: Origin::Chat, list_round: false, send_back: true };
+            let parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, round: None, ask: Some(stop as u8), origin: Origin::Chat, list_round: false, send_back: true };
             let text = prompt(&parts);
             assert!(text.contains(&format!("{DEFAULT_INSTRUCTION}\n{line}\n")), "{text}");
             assert_eq!(ASK_LINES.iter().filter(|other| text.contains(*other)).count(), 1, "one asking line per prompt");
@@ -1989,7 +2050,7 @@ mod tests {
     #[test]
     fn a_list_round_from_a_viewer_waits_for_the_button_not_a_reply() {
         let pages = vec![page(1, concat!(".", crate::app_slug!(), "/inbox/a.png"))];
-        let mut parts = Prompt { source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, round: None, ask: None, origin: Origin::Viewer, list_round: true, send_back: false };
+        let mut parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, round: None, ask: None, origin: Origin::Viewer, list_round: true, send_back: false };
         let viewer = prompt(&parts);
         assert!(viewer.ends_with(&format!("{}\n{LIST_GO_AHEAD}", ask_line(None, Origin::Viewer))), "{viewer}");
         // In the chat the reader sees a go-ahead asked there; an apply round asks for none.
@@ -2004,7 +2065,7 @@ mod tests {
     fn a_round_from_outside_the_chat_asks_only_through_markup_ask() {
         let pages = vec![page(1, concat!(".", crate::app_slug!(), "/inbox/a.png"))];
         for (stop, chat_line) in ASK_LINES.iter().enumerate() {
-            let mut parts = Prompt { source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, round: None, ask: Some(stop as u8), origin: Origin::Viewer, list_round: false, send_back: false };
+            let mut parts = Prompt { markup: None, source: "a.pdf", picture: false, marked: None, failure: None, pages: &pages, sources: &Default::default(), instruction: None, round: None, ask: Some(stop as u8), origin: Origin::Viewer, list_round: false, send_back: false };
             let viewer = prompt(&parts);
             parts.origin = Origin::Chat;
             let chat = prompt(&parts);

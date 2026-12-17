@@ -4,7 +4,7 @@ import { isUntested } from "../../../src/lib/untested";
 import {
   answersOf, arrivalGuard, MAX_OTHER, NO_PICK, toggleOption, toggleOther, type MarkupQuestion, type QuestionPick,
 } from "../../../src/lib/viewers/markupQuestionPicks";
-import { answerMarkupQuestions, ApiError, dismissMarkupQuestions, type PhoneMarkupAsk, type PhoneMarkupQuestion } from "../api";
+import { answerMarkupAsk, answerMarkupQuestions, ApiError, dismissMarkupAsk, dismissMarkupQuestions, type PhoneMarkupAsk, type PhoneMarkupQuestion } from "../api";
 import { AGENT_STATUS_GLYPH } from "./AgentStatusPill";
 import { QuestionRows, type QuestionRow } from "./QuestionRows";
 
@@ -47,8 +47,14 @@ export type QuestionFocus = { askId: string; index: number; nonce: number };
  * the tab — the phone sends only the picks — and a failed delivery leaves the
  * card open (the desktop reopened the ask).
  */
-export function MarkupQuestionsCard({ tabId, asks, online, focus, onShowPin, onAnswered, onClosed, onRefresh, onBusy }: {
+export function MarkupQuestionsCard({ tabId, markup, tabLabel, asks, online, focus, onShowPin, onAnswered, onClosed, onRefresh, onBusy }: {
   tabId: string;
+  /** The markup object the asks hang on (`docs/markup_objects_plan.md` §5):
+   * answers and dismissals go through its routes, whichever tab asked —
+   * `tabId` is then not used. */
+  markup?: { projectId: string; id: string };
+  /** The asking tab's name (an ask's `tab`), shown under its questions. */
+  tabLabel?: (tab: string) => string | undefined;
   asks: readonly PhoneMarkupAsk[];
   online: boolean;
   /** A pin tapped on the page: open the card at that question. */
@@ -122,7 +128,8 @@ export function MarkupQuestionsCard({ tabId, asks, online, focus, onShowPin, onA
     setBusy(ask.id);
     setNote(null);
     try {
-      await answerMarkupQuestions(tabId, ask.id, answers);
+      if (markup) await answerMarkupAsk(markup.projectId, markup.id, ask.id, answers);
+      else await answerMarkupQuestions(tabId, ask.id, answers);
     } catch (error) {
       setBusy(null);
       setNote(t("mobile.markup.questions.answerFailed", { reason: reason(error) }));
@@ -139,7 +146,8 @@ export function MarkupQuestionsCard({ tabId, asks, online, focus, onShowPin, onA
     setBusy(ask.id);
     setNote(null);
     try {
-      await dismissMarkupQuestions(tabId, ask.id);
+      if (markup) await dismissMarkupAsk(markup.projectId, markup.id, ask.id);
+      else await dismissMarkupQuestions(tabId, ask.id);
     } catch (error) {
       setBusy(null);
       setNote(t("mobile.markup.questions.dismissFailed", { reason: reason(error) }));
@@ -169,7 +177,9 @@ export function MarkupQuestionsCard({ tabId, asks, online, focus, onShowPin, onA
         const total = ask.questions.length;
         const at = Math.min(shown[ask.id] ?? 0, total - 1);
         const turn = (index: number) => setShown((was) => ({ ...was, [ask.id]: index }));
+        const asker = ask.tab ? tabLabel?.(ask.tab) : undefined;
         return <div key={ask.id} className="markup-questions-ask">
+          {asker && <small className="markup-questions-hint markup-questions-asker">{t("markupObjects.askedBy", { tab: asker })}</small>}
           {total > 1 && <div className="question-tabs stepped markup-questions-pager" role="toolbar" aria-label={t("terminal.reader.questionSteps")}>
             <button className="question-step" aria-label={t("mobile.markup.questions.previous")} disabled={at === 0} onClick={() => turn(at - 1)}>‹</button>
             <span aria-live="polite">{t("mobile.markup.questions.position", { index: at + 1, count: total })}</span>

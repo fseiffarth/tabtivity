@@ -731,3 +731,31 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* ── Pane layout button: the tab bar's focus/split menu (`PaneLayoutButton`),
+   just left of the file-viewer toggle (◫). Lantern leaves that toggle on its
+   base rule (projects-tabs.css), so this copies its footprint, surface and
+   ink to sit beside it as a pair; lit while a pane is focused or the menu is
+   open. No motion. ─────────────────────────────────────────────────── */
+:root[data-ui="lantern"] .app-shell .pane-layout-button {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  align-self: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  cursor: var(--cur-pointer, pointer);
+}
+:root[data-ui="lantern"] .app-shell .pane-layout-button:is(:hover, .active, [aria-expanded="true"]) {
+  background: var(--pill-hover-bg);
+  color: var(--accent);
+}
+:root[data-ui="lantern"] .app-shell .pane-layout-button:focus-visible {
+  outline: 2px solid var(--ln-accent);
+  outline-offset: 1px;
+}

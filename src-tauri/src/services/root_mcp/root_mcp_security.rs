@@ -351,7 +351,7 @@ pub struct ToolPolicy {
     /// other class: the help tools set it and nothing else.
     help: bool,
     /// Served to [`Caller::Marker`] (`services::markup_mcp`) — and then to
-    /// no other class: the three markup tools set it and nothing else.
+    /// no other class: the five markup tools set it and nothing else.
     marker: bool,
     /// Served to [`Caller::Web`] (`services::web_lane`) — and then to no
     /// other class: `web_fetch` and `web_search` set it and nothing else.
@@ -437,6 +437,9 @@ pub fn tool(name: &str) -> Option<ToolPolicy> {
         // print identity alone on `/mcp/print`.
         "print_request" | "print_status" | "print_cancel" => {
             return Some(ToolPolicy { family: "print", write: name != "print_status", destructive: false, root: false, reader: false, local: false, help: false, marker: false, web: false, cockpit: false, printer: true, tabs: false });
+        }
+        "markup_list" | "markup_read" => {
+            return Some(ToolPolicy { family: "markup", write: false, destructive: false, root: false, reader: false, local: false, help: false, marker: true, web: false, cockpit: false, printer: false, tabs: false });
         }
         "markup_ask" | "markup_withdraw" | "markup_done" => {
             return Some(ToolPolicy { family: "markup", write: true, destructive: false, root: false, reader: false, local: false, help: false, marker: true, web: false, cockpit: false, printer: false, tabs: false });
