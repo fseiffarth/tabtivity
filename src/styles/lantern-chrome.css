@@ -732,11 +732,11 @@
   text-overflow: ellipsis;
 }
 
-/* ── Pane layout button: the tab bar's focus/split menu (`PaneLayoutButton`),
+/* ── Pane focus button: the tab bar's Focus button (`PaneLayoutButton`),
    just left of the file-viewer toggle (◫). Lantern leaves that toggle on its
    base rule (projects-tabs.css), so this copies its footprint, surface and
-   ink to sit beside it as a pair; lit while a pane is focused or the menu is
-   open. No motion. ─────────────────────────────────────────────────── */
+   ink to sit beside it as a pair; lit on hover. While a pane is focused the
+   Restore chip stands in its place (classic-panes.css). No motion. ─────────────────────────────────────────────────── */
 :root[data-ui="lantern"] .app-shell .pane-layout-button {
   display: grid;
   flex-shrink: 0;

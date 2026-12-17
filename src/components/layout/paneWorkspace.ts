@@ -5,7 +5,7 @@ import { findGroup, useTabsStore } from "../../stores/tabs";
 type FocusTarget = { scope: string; groupId: string };
 type PaneLayout = { groupId: string | null; focus: (groupId: string | null) => void };
 
-// Pane focus and the split menu work in both styles. Only the main workspace
+// Pane focus works in both styles. Only the main workspace
 // owns the dock: a popout or the root overlay gets no provider, since it has
 // its own layout and must never offer a control that changes the main one.
 export const PaneWorkspace = createContext<PaneLayout | null>(null);

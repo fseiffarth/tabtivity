@@ -19,8 +19,7 @@ breathing halos and flights; reduced motion in your system settings does the
 same. On the phone it is **This device → Interface** (**Same as desktop**,
 **Classic** or **Lantern**, and full or calm motion).
 
-**Pane layout** on each tab bar (**Focus pane**, **Split with terminal**)
-works as in Classic; Focus keeps the Quay and the Tide in view (see
+**Focus pane** on each tab bar works as in Classic; Focus keeps the Quay and the Tide in view (see
 `tabs-and-panels`).
 
 ## Lamps

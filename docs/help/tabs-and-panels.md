@@ -27,14 +27,16 @@ Settings → Agents → Manage CLIs (see `agent-clis`).
 
 ## Arrange tabs
 
-In Classic and Lantern alike, open **Pane layout** beside the file viewer
-button on a main window tab bar. **Split with terminal** opens a shell beside
-the current pane, or below it in a very narrow window. In a box, the menu shows
-the launch target. **Focus pane** keeps that pane's tabs and the project header
-visible while hiding the other panes and the side panel; in Lantern the Quay
-row and the Tide strip stay too, as they belong to the window. Click **Restore
-pane layout** or press **Escape** outside an editor or dialog to return.
-Switching projects or moving to a different pane also ends Focus.
+In Classic and Lantern alike, the **Focus pane** button (four corners pointing
+out) beside the file viewer button on a main window tab bar lets that pane take
+the whole workspace: its tabs and the project header stay visible while the
+other panes and the side panel hide; in Lantern the Quay row and the Tide strip
+stay too, as they belong to the window. While a pane is focused its frame turns
+the accent colour and its tab bar shows how many panes are hidden and a
+**Restore · Esc** chip. Click the chip or press **Escape** outside an editor or
+dialog to get the same layout back. Switching projects or moving to a different
+pane also ends Focus. (To work in a shell beside a pane, open a shell tab and
+drag it onto the pane's edge.)
 
 - Drag a tab left/right in its bar to reorder it.
 - Drag a tab onto a pane's top/bottom/left/right edge to split; drop it in the

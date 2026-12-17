@@ -31,8 +31,7 @@ export type UntestedEntry = {
 
 /** Every tagged feature. One row per pill; `tested` retires it. */
 export const UNTESTED = {
-  "paneLayout.focus": { area: "shell", what: "Focus one pane and restore the previous layout" },
-  "paneLayout.split": { area: "shell", what: "Split the current pane with a new terminal" },
+  "paneLayout.focus": { area: "shell", what: "Tab bar · Focus button (four outward corners) lets the pane take the whole workspace; while focused, an accent frame, \"N hidden\" and a Restore · Esc chip; the chip or Esc brings the same layout back" },
   "navigation.internalLinks": { area: "shell", what: "CLI answer links open settings pages and exact controls, projects and existing tabs; settings search results copy their navigation link; phone explains desktop-only destinations" },
   "git.help": { area: "git", what: "Settings → Git Hosting host list: one profile URL and keyring token per host (Add host / Remove token / Remove host); an old plaintext token moves to the keyring at start and its host is listed; push, fetch, clone, publish, fork and agent git_push use each host's own token, a project's own token still wins" },
   "terminal.reader.selection": { area: "terminal", what: "Chat selected-text right-click menu: Copy, Add to draft and Quote in reply; earlier chats offer Copy only" },

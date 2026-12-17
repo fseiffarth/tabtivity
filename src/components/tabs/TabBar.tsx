@@ -919,20 +919,6 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
     setMenuPos({ x: r.left, y: r.bottom + 4 });
   }
 
-  async function splitTerminal() {
-    // Same launch target as the + menu, including a box's active member.
-    const spec = await worktreePicker.specFor(SHELL_ITEM);
-    const state = useTabsStore.getState();
-    if (!spec || state.scope !== scope) return;
-    const single = state.layout?.type === "group";
-    const created = state.splitWithNewTab(spec, groupId, window.innerWidth <= 640 ? "bottom" : "right");
-    const next = useTabsStore.getState();
-    // Only the first split owns both fractions. Never resize another pair.
-    if (created && single && next.layout?.type === "split" && next.layout.children.length === 2) {
-      next.resizeSplit(next.layout.id, 0, 0.58);
-    }
-  }
-
   function handleAdd(item: StaticMenuItem, location?: TabLocation) {
     // addTab/ensureTab insert into the focused group; focus this one first.
     focusGroup(groupId);
@@ -1932,11 +1918,7 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
         style={filesReserveWidth != null ? { width: filesReserveWidth } : undefined}
       >
         {groupId !== EMPTY_GROUP_ID && tabs.length > 0 && (
-          <PaneLayoutButton
-            groupId={groupId}
-            target={memberTable && boxTarget ? targetHeading(boxTarget.member, memberTable, t).text : undefined}
-            onSplit={() => void splitTerminal()}
-          />
+          <PaneLayoutButton groupId={groupId} />
         )}
         {groupId !== EMPTY_GROUP_ID && (
           <button
