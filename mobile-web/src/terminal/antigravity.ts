@@ -428,6 +428,14 @@ const FOOTER =/^(?:.*\S)? {4,}(\S.*)$/u;
  * the model, or no room for the model at all; a hint is a known string, so the
  * model after it is told by that and not by the width of the gap. */
 const FOOTER_HINT = /^\s*(?:\? for shortcuts|esc to cancel|Press up to edit queued messages)(?:\s{2,}(\S.*))?$/u;
+/** What 1.6.0 appends to the footer while a conversation waits on the user (a
+ * tool's approval): `⚑ 1 needs you · alt+[ agents`, after the model
+ * (`Gemini 3.1 Pro · low · ⚑ 1 needs you · alt+[ agents`) or, where the pane
+ * has no room for the model, alone after the hint (`esc to cancel   ⚑ 1 needs
+ * you · alt+[ agents`). Neither belongs to the model, so both are cut off the
+ * row before it is read. The key hint alone (`alt+[ agents`) is cut too. */
+const AGENT_VIEW_TAIL = /(?:\s+·)?\s+(?:⚑\s*\d+\s+needs you(?:\s+·\s+alt\+\S+\s+agents)?|alt\+\S+\s+agents)\s*$/u;
+const withoutAgentViewTail = (text: string): string => text.replace(AGENT_VIEW_TAIL, "");
 /** The effort levels `agy --effort` takes. `max` has its own gauge colour
  * since at least 1.2.14, 1.3 added `xhigh` and 1.5.27's `--help` added `none`
  * (a model without that stop clamps it to its lowest, so a footer says `low`);
@@ -453,7 +461,7 @@ function isNameLike(model: string): boolean {
  * what a pane too narrow for both draws (`Press up to edit queued messages`
  * alone). The session's model is then not on screen at all. */
 export function isAntigravityHintRow(text: string): boolean {
-  const match = FOOTER_HINT.exec(text.replace(/\s+$/u, ""));
+  const match = FOOTER_HINT.exec(withoutAgentViewTail(text.replace(/\s+$/u, "")));
   return !!match && match[1] === undefined;
 }
 
@@ -468,7 +476,7 @@ const MODE_WORD = /^[a-z][a-z-]{1,20}$/u;
  * right-hand column is `[mode · ]model[ · effort]`: `accept-edits · Gemini 3.1
  * Pro · low`. */
 export function antigravityFooter(text: string): { model: string; effort?: string; mode?: string } | null {
-  const row = text.replace(/\s+$/u, "");
+  const row = withoutAgentViewTail(text.replace(/\s+$/u, ""));
   const hinted = FOOTER_HINT.exec(row);
   const match = hinted?.[1] === undefined ? FOOTER.exec(row) : hinted;
   if (!match) return null;

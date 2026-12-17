@@ -581,6 +581,50 @@ describe(`${BRAND.display} Mobile — Antigravity 1.5.9, queued prompts`, () => 
   });
 });
 
+// Captured from 1.6.0 (Linux, a private home, the stub forcing a `run_command`
+// that waits on its approval) at 100, 60 and 44 columns. While a conversation
+// waits on the user the footer gains `⚑ 1 needs you · alt+[ agents` (the Agent
+// View's counter and key): after the model where it fits, in the model's place
+// where it does not. 1.5.32 drew `esc to cancel` and the model alone.
+describe(`${BRAND.display} Mobile — Antigravity 1.6.0, a waiting approval`, () => {
+  const wide = [
+    "Requesting permission for:",
+    "   echo approved > approved.out",
+    "Run this command?",
+    "> 1. Yes, run command",
+    "  2. Yes, and always allow in this conversation for commands that start with 'echo approved >",
+    "approved.out'",
+    "  3. Yes, and always allow for commands that start with 'echo approved > approved.out' (Persist to",
+    "settings.json)",
+    "  4. No, cancel",
+    "  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command",
+    "esc to cancel                                    Gemini 3.1 Pro · low · ⚑ 1 needs you · alt+[ agents",
+  ];
+  const sixty = [...wide.slice(0, -1), "esc to cancel            ⚑ 1 needs you · alt+[ agents"];
+  const narrow = [...wide.slice(0, -1), "esc to cancel   ⚑ 1 needs you · alt+[ agents"];
+
+  it("still reads the model past the counter, and the question beside it", () => {
+    const screen = capturedScreen(wide);
+    expect(sessionStatus(screen, LABEL)).toEqual({ model: "Gemini 3.1 Pro", effort: "low" });
+    expect(readLiveQuestion(screen, screen, LABEL)?.options[0]?.label).toBe("Yes, run command");
+  });
+
+  it("names no model, and not 'Gemini', where the pane keeps only the hint and the counter", () => {
+    expect(sessionStatus(capturedScreen(sixty), LABEL)).toEqual({});
+    expect(sessionStatus(capturedScreen(narrow), LABEL)).toEqual({});
+    expect(isAntigravityHintRow("esc to cancel   ⚑ 1 needs you · alt+[ agents")).toBe(true);
+    expect(antigravityFooter("esc to cancel   ⚑ 1 needs you · alt+[ agents")).toBeNull();
+  });
+
+  it("cuts the Agent View key hint and counter off any footer, and only those", () => {
+    const row = "? for shortcuts                       Gemini 4 Carbon · high · ⚑ 2 needs you · alt+[ agents";
+    expect(antigravityFooter(row)).toEqual({ model: "Gemini 4 Carbon", effort: "high" });
+    expect(antigravityFooter("? for shortcuts            Gemini 4 Carbon · high · alt+[ agents")).toEqual({ model: "Gemini 4 Carbon", effort: "high" });
+    // A fourth column that is neither is still no footer.
+    expect(antigravityFooter("? for shortcuts            Gemini 4 Carbon · high · extra · more")).toBeNull();
+  });
+});
+
 // Transcribed from a user's screenshot of 1.5.16 (not a pty capture): Enter
 // on a model the account's plan lacks leaves the dialog up, greys the row and
 // prints why under the list, with no effort slider.

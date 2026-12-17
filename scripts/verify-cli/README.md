@@ -240,6 +240,17 @@ gives its usage.
   reached the model; `tabs` two tabs in one folder, each back on its own
   conversation; `format` whether a release runs the hook and sets
   `ANTIGRAVITY_AGENT` for tool commands (run it on every baseline).
+  `hooks.py fast` (1.6.0) sends the Chat's paste the moment the footer shows, on
+  a `--conversation`, a `--continue` and a bare launch, for hook discovery that
+  no longer blocks startup.
+  `server.py <label> <bin> <port>` (1.6.0, uses `<port>` and `<port>+1`) runs
+  `agy server status|start|stop` and `--server` offline and lists the processes
+  and sockets a bare launch leaves behind (none: `Shared Server` is off by
+  default; `server start` needs a saved login, so it stays unprobed).
+  `agentview.py <label> <bin> <port> [cols] [rows]` opens Agent View (Alt+[,
+  Alt+]), `agy agentview` and `agentViewOnStart`, and holds an approval to
+  capture the footer's `⚑ 1 needs you · alt+[ agents` tail at any width
+  (run it at 100, 60 and 44).
   `stub_gemini.py` forces the tool calls (`STUB:CALL <tool> <json>`).
   `steps.py <label> <bin> <port> [cols]` forces an `update_steps` call and
   holds the turn, for the step checklist (1.5.16) above the input box, and

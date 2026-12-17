@@ -4591,6 +4591,47 @@ gone; saved media become artifacts; the rest Remote Control, `agy acp` and
 `--remote-agent`. Not reached: a Google sign-in, a real limit, the window, the
 phone.
 
+**1.6.0 (2026-12-17, Linux).** The updater manifest's tarball (sha512 checked,
+manifest shape unchanged) beside 1.5.32, read-only, hash unchanged after the
+runs. **One reader fix:** while a tool waits on its approval 1.6.0 appends the
+Agent View's counter to the footer (`esc to cancel   Gemini 3.1 Pro · low · ⚑ 1
+needs you · alt+[ agents`; at 60 and 44 columns the model gives way to it).
+`antigravityFooter` saw four columns, so the phone's model chip lost the model
+for the length of the approval (frame replay: `live.status` null on 3 of 109
+frames, question and decision lamp unchanged). The reader now cuts that tail
+(`AGENT_VIEW_TAIL`); the test in `MobileAntigravity.test.ts` holds the real
+rows. `--help` gains `--server`, `--no-server`, the `agentview` and `server`
+subcommands and `remote-control pair`; no other subcommand's help moved.
+`round.sh` on 1.6.0 (every probe exit 0) against 1.5.32's round, and the login,
+quota, headless, effort, usage and limit probes: the same output. `store.py`:
+schemas and stored model the same; `jetbox_summaries_proto.pb` is gone and a
+`media_cas/` folder is new (empty after text-only turns). **Open:**
+`agent_history`'s Antigravity roots do not include `media_cas/`, so if a
+conversation's images live there an export leaves them out; nobody has seen it
+filled yet. `statusline.py`: the 33 payload keys and the approval order the
+same. `hooks.py` events, turns, tabs, format: the same order, keys and
+`ANTIGRAVITY_AGENT=1`; new `hooks.py fast` (the Chat's paste the moment the
+footer shows, on `--conversation`, `--continue` and a bare launch, because hook
+discovery left the startup path): `PreInvocation`, `Stop`, the records and the
+hint mark as on 1.5.32. `remote.py`: presence lock, WAL salts and process
+environ as before. New `server.py`: the shared server is off by default; a bare
+launch leaves no process or socket, `--server -p` fails without starting one,
+`agy server status` prints `Status: inactive`; `agy server start` needs a saved
+login, so it is unverified. A user who sets `Shared Server` to `attach` or
+`auto-start` gets a server that outlives the tab and whose environment is not
+the tab's; Tabtivity never sets it, and it was not exercised. New
+`agentview.py`: Alt+[ / Alt+], `agy agentview` and `agentViewOnStart` all give
+the footer back under the input box (Tabtivity sends none of them). Strings
+still in the binary with equal counts: `AGY_CLI_DISABLE_AUTO_UPDATE`,
+`ANTIGRAVITY_AGENT`, `You have exhausted your quota`, `Switch Model`, `? for
+shortcuts`; `AGY_ENABLE_SHARED_SERVER` is gone. Changelog items near what
+Tabtivity reads, not exercised beyond the runs above: subagents and
+`run_workflow` workers run non-interactively; headless sessions are left out of
+Remote Control lists; credential files are blocked from the agent's tools. Not
+reached: a login (`server start`, a real quota, sign-in), the window, the
+phone. [Antigravity release
+notes](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.0)
+
 `--version` alone updated nothing, which the daily probe relies on: a writable
 1.4.5 stayed 1.4.5 for 90 s after one, in an empty home and a configured one
 (2026-10-30). Since at least 1.2.9 an underline row

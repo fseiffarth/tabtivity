@@ -4,6 +4,7 @@
     python3 scripts/verify-cli/antigravity/hooks.py turns  <label> <bin> <port>
     python3 scripts/verify-cli/antigravity/hooks.py tabs   <label> <bin> <port>
     python3 scripts/verify-cli/antigravity/hooks.py format <label> <bin> <port>
+    python3 scripts/verify-cli/antigravity/hooks.py fast   <label> <bin> <port>
     → tmp/verify-cli/antigravity/<label>/hooks-<mode>/ (frames, hook.log, live_sessions/)
 
 The app's hook script is rebuilt on every run from
@@ -358,6 +359,43 @@ def main_format(label, binp, port):
           "| marks", stub_marks(r))
 
 
+def paste_send(r, text):
+    """The Chat's send: Ctrl-A Ctrl-K, one bracketed paste, Enter 0.4 s later, no waiting for anything."""
+    r.keys("C-a", "C-k", pause=0.05)
+    r.type(f"\x1b[200~{text}\x1b[201~")
+    r.keys("Enter")
+
+
+def main_fast(label, binp, port):
+    """A send the moment the footer shows, on a launch whose hooks may still be loading."""
+    shutil.rmtree(common.out_dir("antigravity", label, "hooks-fast"), ignore_errors=True)
+    home = common.out_dir("antigravity", label, "hooks-fast", "h")
+    live, _ = prepare(home)
+    uid = UIDS[0]
+    r = TabAgy(label, "hooks-fast", port, binp, uid, home=home)
+    try:
+        r.first_run()
+        r.wait("? for shortcuts")
+        time.sleep(2)
+        print("turn", r.turn("seed turn"))
+    finally:
+        r.close()
+    first = record(live, uid)
+    pos = log_size(home)
+    for tag, args in (("--conversation <record>", ["--conversation", first or "none"]), ("--continue", ["--continue"]), ("bare", [])):
+        x = TabAgy(label, "hooks-fast-r", port + 1, binp, uid, args=args, home=home)
+        try:
+            up = x.wait("? for shortcuts", 40)
+            paste_send(x, f"fast send {tag}")
+            ok = x.wait("stub answer done", 30)
+            time.sleep(2)
+            print(f"fast {tag}: footer {up}, answered {ok}, marks so far {stub_marks(x)}")
+            pos, _ = step(home, live, uid, pos, f"fast {tag}")
+        finally:
+            x.close()
+        time.sleep(1)
+
+
 if __name__ == "__main__":
     mode, label, binp, port = sys.argv[1], sys.argv[2], common.binary(sys.argv[3]), int(sys.argv[4])
-    {"events": main_events, "turns": main_turns, "tabs": main_tabs, "format": main_format}[mode](label, binp, port)
+    {"events": main_events, "turns": main_turns, "tabs": main_tabs, "format": main_format, "fast": main_fast}[mode](label, binp, port)
