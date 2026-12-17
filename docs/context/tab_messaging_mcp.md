@@ -109,12 +109,26 @@ view of the lane.
 
 ## State
 
-In memory in the window process: members, messages and budgets die with it
-(24 h life, 20 unread per recipient, 200 per scope, 2,000 per process). A
-respawn or `--resume` of a saved tab keeps its handle and inbox; a closed tab
-stops being listed at its PTY exit. Acked messages stay, marked read, until
-they expire, so the user can still read them; they make room first when a
-cap is hit.
+Version 2 (`docs/tab_coordination_plan.md`, `docs/tab_coordination_handoff.md`)
+keeps messages and claims on disk: `<state>/sessions/<project>/tab_messages.json`
+(`{v, messages, claims}`), written only through `patch_private_json` with
+id-keyed ops, file first and memory second. An unreadable file makes the scope
+`unavailable` (the window's Clear removes it); it is never overwritten.
+Members, handles, budgets, wake notices and Stop stay in memory (handles are
+derived again after a restart; a restart wakes nothing). Life: a read direct
+message 24 h, an unread one and a board post 7 days; 20 unread per recipient
+(host events apart, at most 5), 200 per scope, 2,000 per process, 50 board
+posts per scope and class. A respawn or `--resume` of a saved tab keeps its
+handle, inbox and claim; a closed tab stops being listed at its PTY exit and
+its claim goes at the next sweep. Acked messages stay, marked read, so the
+user can still read them; they make room first when a cap is hit.
+
+Version 2 tools besides the three above: `tabs_claim {paths, note?}` and
+`tabs_files {}`; `tabs_list` rows add `state`, `activity` and `claims`
+(courtesy data, never a lock), `tabs_send` takes `to: "all"` (the board of the
+sender's class), and every message carries `kind` (`tab`, `user`, `host`) set
+by the entry point alone. A chain of tab messages stops after six hops
+(`depth`; a person's message resets it, Stop holds all automatic turns).
 
 ## Cross-OS
 

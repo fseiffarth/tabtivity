@@ -534,6 +534,25 @@ fn the_notice_fits_the_hooks_and_a_prompt() {
 }
 
 #[test]
+fn the_server_text_names_every_tool_kind_and_rule() {
+    let _serial = serial();
+    for tool in TOOLS {
+        assert!(INSTRUCTIONS.contains(tool), "{tool}");
+    }
+    for word in ["from.kind", "user", "host", "claim_conflict", "to=all", "end your turn", "six hops", "four hours", "restart"] {
+        assert!(INSTRUCTIONS.contains(word), "{word}");
+    }
+    // The budgets it states are the ones the lane enforces.
+    let budgets = [(SENDS_PER_HOUR, "thirty sends"), (BOARD_POSTS_PER_HOUR, "ten board posts"), (CLAIMS_PER_HOUR, "sixty claims"),
+        (FILES_PER_HOUR, "thirty file reads"), (READS_PER_HOUR, "120 list or inbox calls")];
+    assert_eq!(budgets.map(|(n, _)| n), [30, 10, 60, 30, 120]);
+    for (_, words) in budgets { assert!(INSTRUCTIONS.contains(words), "{words}"); }
+    assert_eq!(MAX_ROUNDS, 6);
+    assert_eq!(persist::CLAIM_LIFE, Duration::from_secs(4 * 3600));
+    assert!(crate::services::agent_hint::HOOK_HINT.contains("file claims"));
+}
+
+#[test]
 fn clean_label_drops_invisible_and_bounds_length() {
     let _serial = serial();
     assert_eq!(clean_label("  a\u{202e}b\nc\td  "), "ab c d");

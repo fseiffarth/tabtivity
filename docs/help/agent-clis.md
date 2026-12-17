@@ -78,9 +78,20 @@ Local agent tabs of one project can leave each other short messages through
 the tab messaging MCP (`tabtivity-mcp call tabs …` for CLIs that do not list it
 as their own tool). Ask an agent to list the other tabs (`tabs_list`), send
 one of them a message (`tabs_send`) or read its inbox (`tabs_inbox`). A
-message is plain text up to 4,000 characters for one tab; it stays unread
-until the recipient acknowledges it and disappears after 24 hours or when the
-app quits.
+message is plain text up to 4,000 characters for one tab, or for all tabs of
+the same kind at once (`to: all`, a post on the project's board). It stays
+unread until the recipient acknowledges it and is kept across an app restart:
+a read message goes after 24 hours, an unread one or a board post after 7
+days. Each message says who wrote it: another agent tab, you (typed in the
+app) or the app itself (an event such as a claim overlap). A chain of agent
+tabs answering each other stops after six hops unless you speak.
+
+To keep tabs out of each other's way, an agent can say which files or
+folders it works on (`tabs_claim`, four hours, ended when its tab closes) and
+see which files each tab has changed and not yet committed (`tabs_files`).
+`tabs_list` also shows each tab's turn state and its current activity line.
+A claim is a courtesy: nothing is locked, and an overlap only tells the
+earlier tab.
 
 A message reaches the other agent as written by another agent tab, never as
 your prompt. The other agent learns of it when it reads its inbox, and a
@@ -95,8 +106,8 @@ Only tabs of the same project on this computer reach each other. Tabs of
 another project, box tabs, the Root console, Tabby, and remote, worker, VM
 and container tabs do not. In a project set to **Local models only**, its
 local tabs reach only each other; elsewhere local-model tabs and cloud agent
-tabs never mix. An agent is limited to 30 sends and 120 list or inbox calls an
-hour.
+tabs never mix. An agent is limited to 30 sends (10 of them board posts), 60 claims,
+30 file reads and 120 list or inbox calls an hour.
 
 Manage CLIs → Tabtivity tools → **Let agent tabs of a project message each other
 (MCP)** is on by default; off, running tabs' calls are refused. Below it, each
