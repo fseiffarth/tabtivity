@@ -275,24 +275,6 @@ fn agent_remote_control_effective(
         .unwrap_or(global_default)
 }
 
-/// Append Claude's `--name=<name>` to a launch argv, unless there is no name
-/// or the argv already names the session. Returns whether the argv now does.
-///
-/// The `=` form, so a name that starts with `-` is still read as the value.
-/// Argv, never a shell line: this is only applied to a spawn that runs the
-/// host's own binary, after the ssh/docker wrap has had its turn.
-fn append_claude_name(args: &mut Vec<String>, name: Option<&str>) -> bool {
-    let named = |a: &String| a == "-n" || a == "--name" || a.starts_with("--name=");
-    if args.iter().any(named) {
-        return true;
-    }
-    let Some(name) = name.map(str::trim).filter(|n| !n.is_empty()) else {
-        return false;
-    };
-    args.push(format!("--name={name}"));
-    true
-}
-
 /// Whether `cwd` sits inside `allowed`, compared component-wise (`Path::starts_with`)
 /// so a sibling directory sharing a prefix (`…/proj2` vs `…/proj`) is never
 /// mistaken for nesting. O#149's hard gate: mirrors `services::sandbox::cwd_is_within`
@@ -684,8 +666,6 @@ fn local_tab_mirror(entry: &crate::schema::projects::ProjectEntry, state_dir: &s
 /// exists.
 pub struct PreparedLaunch {
     pub opts: PtyOptions,
-    /// The session name rode in on the launch argv (Claude's `--name`).
-    pub named: bool,
     /// The tab's previous process died mid-turn (`agent_turn::bind_tab`).
     pub interrupted: bool,
     /// The tab's previous process left its turn finished (`agent_turn::LeftTurn`).
@@ -1014,14 +994,12 @@ fn keep_remote_codex_in_process(opts: &mut crate::terminal::PtyOptions) {
     opts.args.extend(["-c".to_string(), CODEX_NO_DAEMON_OVERRIDE.to_string()]);
 }
 
-/// Assemble a tab's launch from its `PtyOptions`. `session_name` is Claude's
-/// `--name` (the window's `TerminalView` supplies it; the sidecar has none).
-/// `pool` is the window's remote pool, which a remote project's ssh wrap
-/// dials through; `None` refuses such a spawn — the headless path only ever
-/// starts local tabs. Async only for that dial.
+/// Assemble a tab's launch from its `PtyOptions`. `pool` is the window's
+/// remote pool, which a remote project's ssh wrap dials through; `None`
+/// refuses such a spawn — the headless path only ever starts local tabs.
+/// Async only for that dial.
 pub async fn prepare(
     mut opts: PtyOptions,
-    session_name: Option<String>,
     pool: Option<&crate::services::remote::RemotePoolState>,
 ) -> Result<PreparedLaunch, String> {
     // The AI switch: no agent starts while it is off — the window's tabs and
@@ -1797,19 +1775,6 @@ pub async fn prepare(
         ));
     }
 
-    // The tab's session name (the Remote Control title too), set at launch with
-    // Claude's `--name` rather than a `/rename` line typed a few seconds in —
-    // which is what anything the user typed meanwhile ran into. Only a spawn
-    // still running `claude` here reaches this, i.e. the host's own binary
-    // (fenced or not), the one whose version Tabtivity has read; a container or
-    // remote host has its own, and an older one exits on the unknown option.
-    // Those, and a host CLI that is too old or not read yet, keep the typed line.
-    let named = opts.cmd == "claude"
-        && session_name.is_some()
-        && !crate::services::agent_fence::runs_subcommand(&opts.args)
-        && crate::services::agent_registry::claude_takes_name_flag()
-        && append_claude_name(&mut opts.args, session_name.as_deref());
-
     // A compatible host Codex TUI stays in-process: its detached app-server
     // daemon would put a socket in this tab's private fence /tmp, which a
     // sibling tab cannot reach. Older releases do not accept this flag.
@@ -2101,7 +2066,6 @@ pub async fn prepare(
 
     Ok(PreparedLaunch {
         opts,
-        named,
         interrupted,
         resting,
         live_turn,
@@ -2595,7 +2559,7 @@ mod tests {
             mcp_mark: None,
         };
         PreparedLaunch {
-            opts, named: false, interrupted: false, resting: false, live_turn: None, checkpoint_key: None, drop_dir: None, ai: true, host_attach_only: false, mcp_stale: false, mcp_adopted: false, mcp_stamped: None, mcp_record: None, mcp_spawn_guard: None,
+            opts, interrupted: false, resting: false, live_turn: None, checkpoint_key: None, drop_dir: None, ai: true, host_attach_only: false, mcp_stale: false, mcp_adopted: false, mcp_stamped: None, mcp_record: None, mcp_spawn_guard: None,
             resume_claim: None, fenced_scope, fence_view: None, host_agent_tab: None, features: None, privacy_check: None, spawned_tab_id: tab.into(), generation,
             tunnel_claim: TunnelClaim::of(false, tab),
         }.commit();
@@ -3143,28 +3107,6 @@ mod tests {
         assert!(cwd_within(&s(alias.join("sub")), &alias));
     }
 
-    #[test]
-    fn claude_name_rides_the_argv_once() {
-        let mut args = vec!["--session-id".to_string(), "u".to_string()];
-        assert!(append_claude_name(&mut args, Some(" Proj (feature) ")));
-        assert_eq!(args.last().map(String::as_str), Some("--name=Proj (feature)"));
-        // A respawn with the name already there does not stack a second one.
-        assert!(append_claude_name(&mut args, Some("Other")));
-        assert_eq!(args.iter().filter(|a| a.starts_with("--name")).count(), 1);
-        // A leading dash stays the flag's value.
-        let mut dashed = Vec::new();
-        assert!(append_claude_name(&mut dashed, Some("-x")));
-        assert_eq!(dashed, vec!["--name=-x".to_string()]);
-    }
-
-    #[test]
-    fn no_name_no_flag() {
-        let mut args = Vec::new();
-        assert!(!append_claude_name(&mut args, None));
-        assert!(!append_claude_name(&mut args, Some("   ")));
-        assert!(args.is_empty());
-    }
-
     fn entry(id: &str, remote_control: Option<bool>) -> ProjectEntry {
         let mut extra = HashMap::new();
         if let Some(v) = remote_control {
@@ -3581,7 +3523,7 @@ mod tests {
         opts.assistant = None;
         opts.cmd = String::new();
         opts.cwd = "/tmp".into();
-        let err = prepare(opts, None, None).await.err().expect("refused");
+        let err = prepare(opts, None).await.err().expect("refused");
         assert!(err.contains("needs its launch"), "{err}");
     }
 

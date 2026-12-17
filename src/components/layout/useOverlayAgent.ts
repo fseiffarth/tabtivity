@@ -160,7 +160,7 @@ export function useOverlayAgent(app: SteeringApp, live: boolean): OverlayAgentHa
       store.reopen(app);
       return true;
     }
-    addTabToRoot(buildStaticTabSpec(row.item, rootDir, "", t), (opened) => {
+    addTabToRoot(buildStaticTabSpec(row.item, rootDir, t), (opened) => {
       useOverlayAgentStore.getState().dock(app, opened.key);
       dockedRows.set(opened.key, row.key);
       watchDockedExit(opened.key);

@@ -2712,8 +2712,8 @@ pub async fn model_catalog(agent: String) -> Option<crate::services::model_catal
 /// Whether Claude already trusts `cwd`, i.e. it will NOT open its "Is this a
 /// project you created or one you trust?" dialog there.
 ///
-/// The caller is the tab's auto-typed `/rename <project>` line, which is
-/// submitted with a bare Enter. On that dialog, Enter confirms the highlighted
+/// The caller is a tab's auto-typed launch line (a flow's opening prompt or
+/// slash command), which is submitted with a bare Enter. On that dialog, Enter confirms the highlighted
 /// default — `No, exit` — so an agent tab opened in an untrusted folder killed
 /// itself on launch. Answering the question is the user's alone; Tabtivity only
 /// asks whether the question is coming, and stays quiet when it is.

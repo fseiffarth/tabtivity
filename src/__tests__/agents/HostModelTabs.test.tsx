@@ -137,7 +137,6 @@ function openMenu(props: { hostPinned?: boolean } = {}) {
       <NewTabMenu
         scope="p1"
         projectCwd="/w/p1"
-        projectName="P"
         anchor={{ x: 0, y: 0 }}
         onPick={onPick}
         onClose={onClose}
@@ -307,7 +306,7 @@ describe("the runtime group (U19) and agents not installed (U20)", () => {
 
 describe("the host tab", () => {
   const spec = (hostId = "primary") =>
-    hostModelTabSpec({ hostId, driver: "opencode", driverLabel: "OpenCode", model: "qwen-big", runtimeId: RT, cwd: "/w/p1", projectName: "P" });
+    hostModelTabSpec({ hostId, driver: "opencode", driverLabel: "OpenCode", model: "qwen-big", runtimeId: RT, cwd: "/w/p1" });
 
   it("runs on the project's host, or a worker", () => {
     expect(spec().location).toBe("remote");

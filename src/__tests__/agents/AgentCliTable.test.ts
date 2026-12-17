@@ -60,7 +60,6 @@ describe("the generated agent CLI table", () => {
     expect(AGENT_ITEMS.slice(0, 5).map((i) => i.cmd)).toEqual(["claude", "codex", "agy", "gemini", "vibe"]);
     const claude = AGENT_ITEMS.find((i) => i.cmd === "claude")!;
     expect(claude.sessionIdArgs?.("u")).toEqual(["--session-id", "u"]);
-    expect(claude.sessionRename?.("proj")).toBe("/rename proj");
     expect(AGENT_ITEMS.find((i) => i.cmd === "gemini")!.sessionIdArgs?.("u")).toEqual(["--session-id", "u"]);
     expect(AGENT_ITEMS.find((i) => i.cmd === "codex")!.sessionIdArgs).toBeUndefined();
   });

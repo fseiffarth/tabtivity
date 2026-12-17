@@ -192,9 +192,8 @@ Claude's `/fast` — different thing.
 - Flags: `--session-id <uuid>`, `--resume <uuid>`, `--permission-mode <mode>`,
   `--dangerously-skip-permissions` (detected, never added),
   `--remote-control` (added by default, setting `agent_remote_control`),
-  `--name=<project>` (host binary only, gated on the probed version ≥
-  `CLAUDE_NAME_FLAG_SINCE` = 2.1.76; below that, or in a container/remote, the
-  tab types `/rename <project>` instead),
+  no `--name` and no typed `/rename` (removed 2026-12-17: the tab's own label
+  names it),
   `-p <prompt>`, `-p "/usage" --output-format json`.
 - Permission modes are exactly `default | plan | acceptEdits | auto | dontAsk |
   bypassPermissions` (`is_permission_mode`); anything else is dropped.
@@ -1752,7 +1751,7 @@ tab and resume/fork remain tagged for live verification.
   launch (fresh, `resume`, `--oss`; not `login`/`exec`/…) once the probed
   version is ≥ `CODEX_NO_DAEMON_SINCE` = 0.156.0, the release that brought
   both the daemon and the flag (0.155.x exits on it; unknown version → no
-  flag, as with Claude's `--name`). Containers, remote hosts and
+  flag). Containers, remote hosts and
   `ollama launch codex` run their own Codex and get no flag. A remote host's
   TUI instead gets `-c features.daemon_auto_start=false`
   (`launch_prep::keep_remote_codex_in_process`): its version is unknown, an

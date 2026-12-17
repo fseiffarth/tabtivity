@@ -632,10 +632,6 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
   );
   const launchCwd = boxTarget?.cwd || projectCwd;
 
-  // Active project's name, used to name an agent's own session on launch.
-  const projectName = useProjectsStore(
-    (s) => s.projects.find((p) => p.id === s.activeId)?.name ?? "",
-  );
   // "+ agent" starts in the worktree the git view has selected (#23).
   // Local projects only: a local agent on a remote project has its cwd pinned
   // to the mirror root at spawn, so a worktree there could not be honored.
@@ -643,7 +639,6 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
     projectCwd: launchCwd,
     // In a box the session is named after what it starts in, not after whichever
     // project happens to be the active one.
-    projectName: boxTarget ? (boxTarget.member?.name ?? memberTable?.box.name ?? projectName) : projectName,
     enabled: !isRemoteScope,
   });
 

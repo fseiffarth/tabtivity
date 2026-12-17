@@ -72,7 +72,7 @@ describe("the + menu's API rows", () => {
     result[0].onPick();
     expect(picked).toHaveLength(1);
     expect(picked[0]).toMatchObject({ cmd: "claude", apiKey: true, label: "newTabMenu.apiKeyEntry(Claude)" });
-    const spec = buildStaticTabSpec(picked[0], "/p", "p", t);
+    const spec = buildStaticTabSpec(picked[0], "/p", t);
     expect(spec).toMatchObject({ cmd: "claude", apiKey: true, label: "newTabMenu.apiKeyEntry(Claude)" });
   });
 
@@ -99,19 +99,19 @@ describe("the Agents group's plain rows", () => {
     entries.find((e) => e.key === "claude")!.onPick();
     entries.find((e) => e.key === "custom:c1")!.onPick();
     expect(picked.map((item) => item.apiKey)).toEqual([false, false]);
-    expect(buildStaticTabSpec(picked[0], "/p", "p", t).apiKey).toBe(false);
+    expect(buildStaticTabSpec(picked[0], "/p", t).apiKey).toBe(false);
   });
 
   it("leave a launch without a menu pick to the switch", () => {
     const claude = AGENT_ITEMS.find((item) => item.cmd === "claude")!;
     expect(claude.apiKey).toBeUndefined();
-    expect(buildStaticTabSpec(claude, "/p", "p", t)).not.toHaveProperty("apiKey");
+    expect(buildStaticTabSpec(claude, "/p", t)).not.toHaveProperty("apiKey");
   });
 });
 
 describe("the pick on the tab record", () => {
   const tab = (apiKey?: boolean) => ({
-    ...buildStaticTabSpec({ ...AGENT_ITEMS[0], apiKey }, "/p", "p", t),
+    ...buildStaticTabSpec({ ...AGENT_ITEMS[0], apiKey }, "/p", t),
     key: "k1",
   });
 

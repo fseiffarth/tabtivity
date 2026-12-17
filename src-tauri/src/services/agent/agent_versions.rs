@@ -297,8 +297,8 @@ pub fn parse_version(text: &str) -> Option<String> {
 /// Deliberately not a semver implementation — these strings come from other
 /// people's CLIs and are not promised to be semver. It words a drift
 /// ("newer"/"older"), where an exotic string it orders oddly costs an
-/// adjective, and picks a launch flag ([`claude_takes_name_flag`]), where it
-/// costs the typed fallback that flag replaces — never a launch.
+/// adjective, and picks a launch flag ([`codex_takes_no_daemon`]), where it
+/// costs that flag — never a launch.
 pub fn version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     let split = |v: &str| {
@@ -640,22 +640,6 @@ impl VersionReport {
     }
 }
 
-/// First Claude Code release with `-n/--name <name>` — "Added `-n` /
-/// `--name <name>` CLI flag to set a display name for the session at startup"
-/// (Claude Code changelog, 2.1.76). An older CLI exits on the unknown option.
-pub const CLAUDE_NAME_FLAG_SINCE: &str = "2.1.76";
-
-/// Whether the Claude a probe last read accepts `--name` at launch.
-///
-/// Only a known version says yes: no probe, a failed one, or an unparsed line
-/// all answer no, and the caller keeps typing `/rename` instead. A stale entry
-/// still counts — an installed CLI moves forward, and 2.1.76 is far behind
-/// anything a daily probe has seen since.
-pub fn claude_takes_name_flag(seen: Option<&Seen>) -> bool {
-    seen.and_then(|seen| seen.version.as_deref())
-        .is_some_and(|v| version_cmp(v, CLAUDE_NAME_FLAG_SINCE) != std::cmp::Ordering::Less)
-}
-
 /// First Codex release with `--no-daemon`, which is also the first whose TUI
 /// may hand its threads to a detached, shared `app-server --managed-daemon`
 /// (`daemon_auto_start`, on by default). 0.155.x has neither and exits on the
@@ -663,8 +647,10 @@ pub fn claude_takes_name_flag(seen: Option<&Seen>) -> bool {
 /// 0.156.0.
 pub const CODEX_NO_DAEMON_SINCE: &str = "0.156.0";
 
-/// Whether the Codex a probe last read accepts `--no-daemon` at launch — the
-/// same rule as [`claude_takes_name_flag`]: only a known version says yes.
+/// Whether the Codex a probe last read accepts `--no-daemon` at launch.
+///
+/// Only a known version says yes: no probe, a failed one, or an unparsed line
+/// all answer no. A stale entry still counts — an installed CLI moves forward.
 pub fn codex_takes_no_daemon(seen: Option<&Seen>) -> bool {
     seen.and_then(|seen| seen.version.as_deref())
         .is_some_and(|v| version_cmp(v, CODEX_NO_DAEMON_SINCE) != std::cmp::Ordering::Less)
@@ -677,7 +663,7 @@ pub fn codex_takes_no_daemon(seen: Option<&Seen>) -> bool {
 pub const ANTIGRAVITY_USAGE_JSON_SINCE: &str = "1.5.29";
 
 /// Whether the Antigravity a probe last read has the quota JSON worth reading:
-/// only a known version says yes, as for [`claude_takes_name_flag`].
+/// only a known version says yes, as for [`codex_takes_no_daemon`].
 pub fn antigravity_usage_json(seen: Option<&Seen>) -> bool {
     seen.and_then(|seen| seen.version.as_deref())
         .is_some_and(|v| version_cmp(v, ANTIGRAVITY_USAGE_JSON_SINCE) != std::cmp::Ordering::Less)
@@ -691,7 +677,7 @@ pub fn antigravity_usage_json(seen: Option<&Seen>) -> bool {
 pub const ANTIGRAVITY_STATUS_LINE_SINCE: &str = "1.5.29";
 
 /// Whether the Antigravity a probe last read sends that payload: only a known
-/// version says yes, as for [`claude_takes_name_flag`].
+/// version says yes, as for [`codex_takes_no_daemon`].
 pub fn antigravity_status_line_json(seen: Option<&Seen>) -> bool {
     seen.and_then(|seen| seen.version.as_deref())
         .is_some_and(|v| version_cmp(v, ANTIGRAVITY_STATUS_LINE_SINCE) != std::cmp::Ordering::Less)
@@ -704,7 +690,7 @@ pub fn antigravity_status_line_json(seen: Option<&Seen>) -> bool {
 pub const VIBE_SESSION_ID_SINCE: &str = "3.2.3";
 
 /// Whether the Vibe a probe last read takes `--session-id` — the same rule as
-/// [`claude_takes_name_flag`]: only a known version says yes.
+/// [`codex_takes_no_daemon`]: only a known version says yes.
 pub fn vibe_takes_session_id(seen: Option<&Seen>) -> bool {
     seen.and_then(|seen| seen.version.as_deref())
         .is_some_and(|v| version_cmp(v, VIBE_SESSION_ID_SINCE) != std::cmp::Ordering::Less)
@@ -717,7 +703,7 @@ pub fn vibe_takes_session_id(seen: Option<&Seen>) -> bool {
 pub const ANTIGRAVITY_LOGIN_SINCE: &str = "1.5.28";
 
 /// Whether the Antigravity a probe last read has `agy login`: only a known
-/// version says yes, as for [`claude_takes_name_flag`]. The one decision the
+/// version says yes, as for [`codex_takes_no_daemon`]. The one decision the
 /// sign-in tab, the phone and the signed-in check all read.
 pub fn antigravity_has_login(seen: Option<&Seen>) -> bool {
     seen.and_then(|seen| seen.version.as_deref())
@@ -811,22 +797,6 @@ mod tests {
         assert!(!codex_runs_tui(&args(&["exec", "--skip-git-repo-check", "hi"])));
     }
 
-    #[test]
-    fn claude_takes_name_from_2_1_76_on() {
-        let seen = |v: Option<&str>| Seen {
-            version: v.map(str::to_string),
-            ..Seen::default()
-        };
-        assert!(claude_takes_name_flag(Some(&seen(Some("2.1.76")))));
-        // Numeric, not lexical: 2.1.276 is newer than 2.1.76.
-        assert!(claude_takes_name_flag(Some(&seen(Some("2.1.276")))));
-        assert!(claude_takes_name_flag(Some(&seen(Some("3.0.0")))));
-        assert!(!claude_takes_name_flag(Some(&seen(Some("2.1.75")))));
-        assert!(!claude_takes_name_flag(Some(&seen(Some("1.0.128")))));
-        // Nothing read, nothing claimed.
-        assert!(!claude_takes_name_flag(Some(&seen(None))));
-        assert!(!claude_takes_name_flag(None));
-    }
 
     /// The shapes the recipes were verified against, and the one that must
     /// not be read as a version: `copilot`'s trailing commit hash (0.0.x), then

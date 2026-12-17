@@ -2061,9 +2061,6 @@ export function DetachedCenterPanel({
               projectCwd={cwd}
               target={detachedNewTabTarget(scope, remoteInfo, groupCwds)}
               boxSeed={remoteInfo?.box ? { box: remoteInfo.box, members: remoteInfo.boxMembers ?? [] } : undefined}
-              // The detached window is inert to the projects store, so there's no
-              // project name to auto-name an agent session with — skip it.
-              projectName=""
               anchor={{ x: addMenu.x, y: addMenu.y }}
               onPick={(tab) =>
                 onAddTab(tab, addMenu.groupId, undefined, addMenu.besideActive ? { besideActive: true } : undefined)

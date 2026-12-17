@@ -263,8 +263,8 @@ describe("'+ agent' starts in the git view's worktree", () => {
     expect(created[0].cwd).toBe(`/p/p1/${NAMES.worktreesDir}/feature`);
     expect(created[0].label).toBe("Claude · feature");
     expect(created[0].sessionId).toBeTruthy();
-    // The session is named after the branch too.
-    expect(created[0].initialInput).toBe("/rename p1 (feature)");
+    // Nothing is typed into it: the tab's label names it.
+    expect(created[0].initialInput).toBeUndefined();
   });
 
   it("starts at the root when the git view has nothing selected", async () => {

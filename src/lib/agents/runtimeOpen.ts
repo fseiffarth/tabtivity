@@ -183,7 +183,6 @@ export function openModelOnHost(opts: {
   cwd?: string;
   add?: (spec: Omit<TabEntry, "key">) => void;
 }): TabEntry | null {
-  const projectName = useProjectsStore.getState().projects.find((p) => p.id === opts.scope)?.name ?? "";
   const spec = hostModelTabSpec({
     hostId: opts.hostId,
     driver: opts.driver,
@@ -191,7 +190,6 @@ export function openModelOnHost(opts: {
     model: opts.model,
     runtimeId: opts.runtimeId,
     cwd: opts.cwd ?? scopeStartDir(opts.scope),
-    projectName,
   });
   if (opts.add) {
     opts.add(spec);

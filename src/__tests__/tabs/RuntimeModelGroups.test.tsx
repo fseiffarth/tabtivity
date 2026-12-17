@@ -92,7 +92,6 @@ function open(props: { hostPinned?: boolean; localModelsOnly?: boolean } = {}) {
     <NewTabMenu
       scope="p1"
       projectCwd="/w/p1"
-      projectName=""
       anchor={{ x: 0, y: 0 }}
       onPick={onPick}
       onClose={onClose}

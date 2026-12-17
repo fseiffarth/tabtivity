@@ -296,7 +296,6 @@ describe("the + menu", () => {
       <NewTabMenu
         scope="p1"
         projectCwd="/w/p1"
-        projectName=""
         anchor={{ x: 0, y: 0 }}
         onPick={vi.fn()}
         onClose={vi.fn()}

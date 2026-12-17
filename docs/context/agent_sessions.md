@@ -290,7 +290,7 @@ Signing in (2026-12-12, never live; `docs/cli_new_features_plan.md` F2). From
 `agy` 1.5.28 a sign-in tab runs `agy login --no-browser` and ends with the login;
 older ones keep the plain launch, which signs in as it starts. The version is
 read once, by the backend (`agent_versions::antigravity_has_login`, through the
-version store like `claude_takes_name_flag`): `agent_sign_in_ways` hands it to
+version store like `codex_takes_no_daemon`): `agent_sign_in_ways` hands it to
 the window's `signInLaunch(cmd, alternate, ways)` callers and `/api/v1/status`
 (`sign_in_ways`) to the phone, so both start and read the same tab; an absent
 field is the plain launch. `google_chat::resolve` leaves a `login` launch alone

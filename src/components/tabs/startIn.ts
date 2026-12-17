@@ -35,8 +35,7 @@ export const FILES_ITEM = SHELL_ITEMS.find((i) => i.kind === "files")!;
  * without one cannot be started in). The label is the plain kind's own ("Claude",
  * "Shell", "Files"): the tab strip's chip names the member, so no " — name"
  * suffix. A member's Files is the `projectfiles` tab (the viewer with the commit
- * bar); the whole box's is the plain `files` tab. Agents and shells get the
- * member's (or box's) name for their session rename, as a project's do.
+ * bar); the whole box's is the plain `files` tab.
  */
 export function startInSpec(
   kind: StartInKind,
@@ -47,12 +46,11 @@ export function startInSpec(
 ): Omit<TabEntry, "key"> | null {
   const dir = member ? member.dir : table.boxFolder;
   if (!dir) return null;
-  const name = member ? member.name : table.box.name;
   if (kind === "files") {
-    const base = buildStaticTabSpec(FILES_ITEM, dir, name, t);
+    const base = buildStaticTabSpec(FILES_ITEM, dir, t);
     return member ? { ...base, cmd: PROJECT_FILES_TAB_CMD, kind: "projectfiles" } : base;
   }
-  return item ? buildStaticTabSpec(item, dir, name, t) : null;
+  return item ? buildStaticTabSpec(item, dir, t) : null;
 }
 
 /**

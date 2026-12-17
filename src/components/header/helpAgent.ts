@@ -167,7 +167,7 @@ export async function openHelpAgent(
   const rootDir = useProjectsStore.getState().rootDir ?? "";
   let spec: Omit<TabEntry, "key">;
   if (choice.kind === "agent") {
-    spec = buildStaticTabSpec(choice.item, rootDir, "", t);
+    spec = buildStaticTabSpec(choice.item, rootDir, t);
   } else {
     try {
       spec = await vibeLocalTabSpec(ROOT_SCOPE, choice.model, rootDir);

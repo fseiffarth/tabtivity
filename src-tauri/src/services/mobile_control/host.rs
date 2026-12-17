@@ -230,7 +230,7 @@ impl Default for HeadlessSpawner {
         Self {
             launch: Arc::new(|opts: PtyOptions| {
                 Box::pin(async move {
-                    let prepared = crate::services::launch_prep::prepare(opts, None, None).await?;
+                    let prepared = crate::services::launch_prep::prepare(opts, None).await?;
                     let check = prepared.privacy_check();
                     let (tab, seq, session) =
                         (prepared.opts.id.clone(), prepared.spawn_seq(), prepared.opts.tmux_session.clone());

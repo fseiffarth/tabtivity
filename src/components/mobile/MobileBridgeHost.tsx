@@ -1025,7 +1025,7 @@ async function create(request: CreateRequest, t: ReturnType<typeof useT>): Promi
     if (request.agent_id || request.mode) {
       return { status: "error", code: "invalid_request", message: "Shell requests cannot name an agent or mode" };
     }
-    spec = buildStaticTabSpec(SHELL_ITEMS[0], cwd, scope.name, t);
+    spec = buildStaticTabSpec(SHELL_ITEMS[0], cwd, t);
   } else {
     const choices = await agentChoices();
     const choice = choices.find((entry) => entry.public.id === request.agent_id);
@@ -1060,10 +1060,10 @@ async function create(request: CreateRequest, t: ReturnType<typeof useT>): Promi
       const wt = (await worktreesOf(scope)).find((entry) => entry.id === request.worktree)?.worktree;
       if (!wt) return { status: "error", code: "worktree_not_found", message: "Worktree is unavailable" };
       spec = wt.is_main
-        ? buildStaticTabSpec(item, cwd, scope.name, t)
-        : worktreeAgentSpec(item, wt, scope.name, t);
+        ? buildStaticTabSpec(item, cwd, t)
+        : worktreeAgentSpec(item, wt, t);
     } else {
-      spec = buildStaticTabSpec(item, cwd, scope.name, t);
+      spec = buildStaticTabSpec(item, cwd, t);
     }
   }
   // A remote project's agent runs in the mirror (`cwd`), as the window runs
@@ -1153,7 +1153,7 @@ async function connectVpnInTerminal(
       cwd,
       localFile: scope.localFile,
       requestHash,
-      spec: { ...buildStaticTabSpec(SHELL_ITEMS[0], cwd, scope.name, t), label: "OpenVPN", initialInput: command },
+      spec: { ...buildStaticTabSpec(SHELL_ITEMS[0], cwd, t), label: "OpenVPN", initialInput: command },
     });
   } catch (error) {
     return { status: "error", code: "persist_failed", message: String(error) };
@@ -1200,7 +1200,7 @@ async function createOnHost(scope: MobileScope, request: CreateRequest, t: Retur
   if (request.mode && !choice.public.modes.includes(request.mode)) {
     return { status: "error", code: "unsupported_mode", message: "Agent mode is unavailable" };
   }
-  const spec: Omit<TabEntry, "key"> = { ...buildStaticTabSpec(choice.item, directory, scope.name, t), location };
+  const spec: Omit<TabEntry, "key"> = { ...buildStaticTabSpec(choice.item, directory, t), location };
   // The phone lists a host tab off its saved record, which keeps only a
   // resumable agent.
   if (!isResumableAgentTab(spec)) {

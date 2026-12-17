@@ -839,7 +839,7 @@ mod tests {
         note_login_pty_if("t-spawn:vpn", ssh(&host), 1, || true);
         let ctx = Ctx(core.with_caller(client()));
         let opts = hostile("t-spawn:vpn", serde_json::json!({ "kind": "vpn", "config": "/home/u/w.ovpn" }));
-        let err = crate::commands::terminal::pty_spawn(ctx, opts, None).await.unwrap_err();
+        let err = crate::commands::terminal::pty_spawn(ctx, opts).await.unwrap_err();
         assert!(err.contains("client"), "{err}");
         assert!(!paste_allowed("t-spawn:vpn", &account), "a respawn of the id drops its mark");
 
@@ -847,7 +847,7 @@ mod tests {
         let ctx = Ctx(core.with_caller(window()));
         let mut opts = hostile("t-spawn:proj", serde_json::json!({ "kind": "ssh", "host": host }));
         opts.project_id = Some("p".to_string());
-        assert!(crate::commands::terminal::pty_spawn(ctx, opts, None).await.is_err());
+        assert!(crate::commands::terminal::pty_spawn(ctx, opts).await.is_err());
         assert!(!paste_allowed("t-spawn:proj", &account));
         assert!(registry.lock_ok().input_sender("t-spawn:proj").is_none(), "nothing spawned");
     }
