@@ -41,7 +41,7 @@ import { isPermissionDialog, permissionSubject, permissionSubjectLabel, type Per
 import { CliHandoffDialog } from "../agents/CliHandoffDialog";
 import { canContinueInAnotherCli } from "../agents/CliHandoffMenuItem";
 import { continuableTurn, type CliHandoffFrom } from "../../lib/agents/cliHandoff";
-import { ArrowRightIcon, CheckIcon, CheckboxIcon, CopyIcon, DesktopIcon, PhoneIcon, SquareIcon } from "../common/icons/Icon";
+import { ArrowRightIcon, CheckIcon, CheckboxIcon, ChevronLeftIcon, CopyIcon, DesktopIcon, PhoneIcon, SquareIcon } from "../common/icons/Icon";
 import { promptOrigins, type PromptOrigin } from "../../lib/agents/prompt/origin";
 import { listen } from "@tauri-apps/api/event";
 import { subscribeTauri } from "../../hooks/useTauriListener";
@@ -67,6 +67,7 @@ import { SIGN_IN_CARD_CLASS } from "./TerminalSignInCard";
 import { ReaderSelectionMenu } from "./ReaderSelectionMenu";
 import { TerminalReaderFacts } from "./TerminalReaderFacts";
 import { ReaderDockStatus } from "./ReaderDockStatus";
+import { ReaderOverview, READER_OVERVIEW_MIN_WIDTH } from "./ReaderOverview";
 import { ReaderSubagentDock } from "./ReaderSubagentDock";
 import { FloatingBanners } from "../common/FloatingBanners";
 import type { DockAgent } from "../../lib/agents/subagentDock";
@@ -2068,6 +2069,23 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
    * moving the element moves the one chat, its state and scroll intact. */
   const sideChatOn = useSettingsStore((s) => s.settings?.reader_side_chat ?? false);
   const wantsSide = sideChatOffered && sideChatOn && visible && (panelShown || !shown);
+  /** The session overview beside a wide Chat (`ReaderOverview`): hidden by its
+   * own button (`reader_overview`), and never in Tabby's one chat. A hidden
+   * Reader measures nothing and keeps the width it last had. */
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const region = regionRef.current;
+    if (!region) return;
+    const observer = new ResizeObserver(() => {
+      if (region.offsetWidth > 0) setWide(region.offsetWidth >= READER_OVERVIEW_MIN_WIDTH);
+    });
+    observer.observe(region);
+    return () => observer.disconnect();
+  }, [host]);
+  const overviewOn = useSettingsStore((s) => s.settings?.reader_overview ?? true);
+  const overviewOffered = wide && shown && !panelShown && scope !== ASSISTANT_SCOPE;
+  const overviewShown = overviewOffered && overviewOn;
+  const setOverview = (on: boolean) => { void useSettingsStore.getState().updateSettings({ reader_overview: on }); };
   const sideLabel = tab?.label ?? "";
   const showChatRef = useRef(onShowChat);
   useLayoutEffect(() => { showChatRef.current = onShowChat; });
@@ -3714,7 +3732,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     />
     <div
       ref={regionRef}
-      className={`terminal-reader ${SIGN_IN_CARD_CLASS}${browsed ? " browsing" : ""}${actionSlot ? " has-topbar" : ""}${actionSlot || scope === ASSISTANT_SCOPE ? " card-composer" : ""}${changesOpen || filesOpen ? " panel-open" : ""}${dockOpen ? " dock-open" : ""}`}
+      className={`terminal-reader ${SIGN_IN_CARD_CLASS}${browsed ? " browsing" : ""}${actionSlot ? " has-topbar" : ""}${actionSlot || scope === ASSISTANT_SCOPE ? " card-composer" : ""}${changesOpen || filesOpen ? " panel-open" : ""}${dockOpen ? " dock-open" : ""}${overviewShown ? " has-overview" : ""}`}
       hidden={!shown}
       role="region"
       aria-label={t("terminal.reader.title")}
@@ -3757,6 +3775,22 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
           {subagentBarFacts && <small className="terminal-reader-subagent-facts">{subagentBarFacts}</small>}
         </nav>
       ) : null}
+      {overviewShown ? (
+        <ReaderOverview
+          listRef={listRef}
+          turns={turns}
+          pending={pending}
+          agents={dockAgents}
+          onAgent={(agent) => pickDocked(agent, false)}
+          files={readerFiles}
+          onFile={openInboxEntry}
+          onHide={() => setOverview(false)}
+        />
+      ) : overviewOffered && (
+        <button type="button" className="reader-overview-open" onClick={() => setOverview(true)} title={t("terminal.reader.overviewShow")}>
+          <ChevronLeftIcon />{t("mobile.chatOverview.title")}
+        </button>
+      )}
       {/* The stream's place; the stream itself is in `streamHost`, here or in
           the side panel (`sideSlot`). */}
       <div ref={attachAnchor} className="terminal-reader-stream-anchor" />

@@ -2637,6 +2637,7 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
   --reader-bubble: color-mix(in srgb, var(--accent) 12%, var(--reader-page));
   --reader-text: calc(var(--text-base) * 1.1);
   --reader-column: 896px;
+  --reader-overview: 300px;
   --reader-margin: max(0px, calc((100% - var(--reader-column) - 36px) / 2));
   position: absolute;
   inset: 0;
@@ -2649,6 +2650,128 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
   font-size: var(--text-md);
 }
 .terminal-reader.panel-open { --reader-margin: 0px; }
+.terminal-reader.has-overview { padding-right: var(--reader-overview); }
+/* The chat scrolls at the pane's edge, past the overview standing on it. */
+.terminal-reader.has-overview .terminal-reader-list {
+  margin-right: calc(-1 * var(--reader-overview));
+  padding-right: var(--reader-overview);
+}
+/* The session beside a wide chat (`ReaderOverview`): on the page itself, no
+   panel of its own, clear of the chat's scrollbar. */
+.reader-overview {
+  position: absolute;
+  inset: 0 14px 0 auto;
+  z-index: 2;
+  box-sizing: border-box;
+  width: calc(var(--reader-overview) - 14px);
+  overflow-y: auto;
+  padding: 24px 10px var(--space-4) 0;
+  font-size: var(--text-base);
+}
+.reader-overview-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 24px;
+  margin-bottom: var(--space-1);
+}
+.reader-overview-head > button { margin-left: auto; }
+.reader-overview :is(h2, h3) {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.reader-overview section { margin-top: 22px; }
+.reader-overview h3 { margin-bottom: var(--space-1); }
+.reader-overview-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 var(--space-2) 0 24px;
+  font: inherit;
+  text-align: left;
+  color: var(--text-secondary);
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: var(--cur-pointer, pointer);
+}
+.reader-overview-row > .reader-overview-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reader-overview-row > small {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-md);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+.reader-overview-row > .app-icon {
+  position: absolute;
+  left: 2px;
+  color: var(--text-muted);
+}
+.reader-overview-row:hover:not(:disabled) { color: var(--text-primary); background: var(--bg-hover); }
+.reader-overview-row:disabled { opacity: 0.7; cursor: var(--cur-default, default); }
+.reader-overview-row.more { color: var(--text-muted); }
+/* The prompts on one line through time; the one being read opens onto the
+   headings of its answer. */
+.reader-overview-line { position: relative; }
+.reader-overview-line::before {
+  content: "";
+  position: absolute;
+  left: 9px;
+  top: 15px;
+  bottom: 15px;
+  width: 1px;
+  background: var(--border-color);
+}
+.reader-overview-row.prompt::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--border-color);
+}
+.reader-overview-row.prompt.active { color: var(--text-primary); font-weight: 600; }
+.reader-overview-row.prompt.active::before {
+  background: var(--accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, var(--reader-page));
+}
+.reader-overview-row.heading { min-height: 27px; color: var(--text-muted); }
+.reader-overview-row.heading.active { color: var(--accent); font-weight: 500; }
+.reader-overview-open {
+  position: absolute;
+  top: 8px;
+  right: 14px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px var(--space-2);
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  background: var(--reader-page);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  cursor: var(--cur-pointer, pointer);
+}
+.reader-overview-open:hover { color: var(--text-primary); background: var(--bg-hover); }
 /* The list and the prompt pinned over its top. */
 .terminal-reader-stream {
   position: relative;

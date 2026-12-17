@@ -1184,6 +1184,9 @@ export interface Settings {
    *  (`stores/agents/readerSideChat`). Unset → off. Rides in the backend's
    *  `extra` catch-all. */
   reader_side_chat?: boolean;
+  /** The session overview beside a wide agent Chat (`ReaderOverview`). Unset →
+   *  on. Rides in the backend's `extra` catch-all. */
+  reader_overview?: boolean;
   /** @deprecated Read-only fallback for {@link Settings.side_panel_open}; nothing
    *  writes it any more (it rides in the backend's `extra` catch-all). */
   side_panel_pinned?: boolean;

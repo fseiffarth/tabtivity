@@ -134,6 +134,13 @@ your prompts as bubbles at the right, the message box under them and the model,
 limits and context left in the line below it. Under each answer, the first
 button copies it and **→** continues from it in a new chat.
 
+On a wide pane, **In this chat** stands at the right: your prompts in order,
+the one you are reading opened onto the headings of its answer, then the files
+the conversation names and its subagents. Click a prompt or a heading to scroll
+there, a file to open it in **Data**, a subagent to open its conversation. **›**
+hides it and the **Overview** button at the top right brings it back; the choice
+is remembered. On a narrower pane only the chat shows.
+
 ## The file panel
 
 - Click an icon on the edge bar (or press Ctrl+B / ⌘B; Alt+1 also works from a
