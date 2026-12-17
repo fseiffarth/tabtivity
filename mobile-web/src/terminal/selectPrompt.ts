@@ -19,6 +19,7 @@
  * Nothing here sends keystrokes: what a tapped row does is the caller's.
  */
 
+import { agentFamily } from "../../../shared/agentComposer";
 import { sessionRow } from "./agentBusy";
 import { isCursorTab, readCursorDialog } from "./cursorAgent";
 import { readOpenCodeQuestion } from "./openCodeQuestion";
@@ -1209,6 +1210,55 @@ export function readCodexHooksPage(lines: readonly SelectLineLike[], agentLabel?
     keys: row.keys,
   }));
   return { options, current: 0, title: lines[heading].text.trim(), start: table, question: heading, context: heading };
+}
+
+const AUTO_MODE_HEADING = /^\s*Auto mode can['’]t check actions\b/u;
+/** Its footer, wraps undone: `enter to stay in auto mode · shift+tab to leave
+ * for accept edits mode and stop · esc to cancel`. */
+const AUTO_MODE_FOOTER = /^enter to (stay in auto mode)\b.*·\s*esc to (cancel)$/iu;
+/** Rows that footer takes at phone width. */
+const AUTO_MODE_FOOTER_LINES = 6;
+
+/**
+ * Claude Code's screen for a tool call auto mode has no safety check for (a
+ * gateway or a local model answers instead of the server; captured on 2.1.351
+ * at 110, 60 and 42 columns, 2.1.348 draws the same):
+ *
+ *     ────────────────────────────
+ *       Auto mode can't check actions in this session
+ *
+ *       Auto mode's safety check runs on the server. …
+ *
+ *       enter to stay in auto mode · shift+tab to leave for accept edits mode and stop · esc to cancel
+ *
+ * It has no rows, so a reader showed nothing while the session waited. Read as
+ * a dialog of two of its footer's answers: Enter stays, and Claude then asks
+ * for each such action; Esc cancels this one. The third, Shift+Tab, is left to
+ * the terminal on purpose: by the screen's own words that mode runs commands
+ * with no safety check, not a choice to make with one tap.
+ */
+export function readClaudeAutoModePage(lines: readonly SelectLineLike[], agentLabel?: string): SelectPrompt | null {
+  if (agentFamily(agentLabel ?? "") !== "claude") return null;
+  let end = lines.length - 1;
+  while (end >= 0 && !lines[end].text.trim()) end -= 1;
+  let start = end;
+  while (start > 0 && end - start < AUTO_MODE_FOOTER_LINES && lines[start - 1].text.trim()) start -= 1;
+  if (start < 1) return null;
+  const footer = AUTO_MODE_FOOTER.exec(lines.slice(start, end + 1).map((line) => line.text.trim()).join(" "));
+  if (!footer) return null;
+  let heading = start - 1;
+  while (heading >= 0 && start - heading <= DIALOG_LINES && !AUTO_MODE_HEADING.test(lines[heading].text)) heading -= 1;
+  if (heading < 0 || start - heading > DIALOG_LINES) return null;
+  const options = [{ label: footer[1], keys: ["\r"] }, { label: footer[2], keys: ["\u001b"] }].map((row, index): SelectOption => ({
+    index,
+    number: index + 1,
+    label: row.label.charAt(0).toUpperCase() + row.label.slice(1),
+    keys: row.keys,
+  }));
+  return {
+    options, current: 0, title: lines[heading].text.trim(), start, question: heading, context: heading,
+    untested: "agents.claude.autoModeCheck",
+  };
 }
 
 /** What the list on screen *is*, as opposed to where its highlight sits: the

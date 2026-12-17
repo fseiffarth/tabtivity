@@ -4,7 +4,7 @@ import { isAntigravityTab, readAntigravityFirstRun } from "./antigravity";
 import { isCursorTab } from "./cursorAgent";
 import { isOpenCodeTab, readOpenCodeNotice } from "./openCodeMini";
 import type { ReadableLine } from "./readableScreen";
-import { draftHoldsDialog, pressHintShown, readCodexHooksPage, readReviewStep, readSelectPrompt, readStrayDialog, type SelectPrompt } from "./selectPrompt";
+import { draftHoldsDialog, pressHintShown, readClaudeAutoModePage, readCodexHooksPage, readReviewStep, readSelectPrompt, readStrayDialog, type SelectPrompt } from "./selectPrompt";
 import { inputFrameStart } from "./statusLine";
 
 /**
@@ -61,6 +61,7 @@ export function readLiveQuestion(
   if (boxHidesDialog(agentLabel, !noFrame, tail)) return null;
   // OpenCode's notice (`What's new`) takes every key until closed.
   return (isOpenCodeTab(agentLabel) ? readOpenCodeNotice(tail) : null)
+    ?? readClaudeAutoModePage(tail, agentLabel)
     ?? readSelectPrompt(tail, agentLabel, columns) ?? readReviewStep(tail, agentLabel)
     // No input box and no busy row: a first run's own screen (Claude
     // Code's theme picker, a `Press Enter to continue`).

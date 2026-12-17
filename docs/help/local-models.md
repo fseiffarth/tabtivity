@@ -326,6 +326,11 @@ through their own SSH login.
   safety check runs on the same local model and gets no usable answer. The tab
   shows a card while its last turn ended in auto mode; press **Shift+Tab** in
   the terminal to switch to another mode (Tabtivity never picks the mode).
+  Where Claude stops on **Auto mode can't check actions in this session**, the
+  Chat and the phone show it as a question: **Stay in auto mode** makes Claude
+  ask you for each such action, **Cancel** drops this one. Its third choice,
+  accept edits mode, runs commands with no safety check and is only in the
+  terminal (Shift+Tab).
 - **Integrated GPU ignored**: some Ollama versions need `OLLAMA_IGPU_ENABLE=1`
   in the server's environment; the Models & agents menu offers the fix.
 - **Server won't start**: run `ollama serve` in a terminal to see its error.

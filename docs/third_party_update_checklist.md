@@ -975,8 +975,10 @@ Claude's `/fast` — different thing.
   actions in this session" (`enter to stay in auto mode · shift+tab to leave for accept edits
   mode and stop · esc to cancel`, the dialog any other command gets on both builds), which
   fires `Notification` `agent_needs_input` and no `PermissionRequest` (`turn_hooks.py tui_auto`,
-  same on both), which the tab lamp reads; the screen readers do not read it as a decision on
-  either build. A local-model Claude tab in auto mode (whose check is the local model) now
+  same on both), which the tab lamp reads. The Chat and the phone read that screen since
+  2026-12-17 (`readClaudeAutoModePage`, `startup.py auto`/`auto_esc` at 110, 60 and 42 columns,
+  `ClaudeAutoModePage.test.ts`): Enter stays and Claude asks `❯ No / Yes` for the command, Esc
+  interrupts the turn; Shift+Tab (accept edits, no check) is left to the terminal. A local-model Claude tab in auto mode (whose check is the local model) now
   meets it for `git status` too. Also new, not reaching the app: a sandbox network prompt
   (`Ctrl+X O`/`Y`), the subagent limit 20 → 64, `PostToolUse` of a backgrounded `sleep` with
   little output, a pasted multi-line answer to a question (the app sends one line), the OTel

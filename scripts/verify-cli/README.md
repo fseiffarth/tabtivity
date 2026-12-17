@@ -111,7 +111,8 @@ gives its usage.
   that come before or beside a turn: `trust` and `imports` (their footers; 2.1.341
   lower-cases every key hint), `tasks` (`/tasks` over a running subagent), `ask` and
   `askmulti` (an `AskUserQuestion` answered in its free-text row with the Chat's
-  and phone's writes) and `remote` (`--remote-control`). `prompt.py`, `model.py`
+  and phone's writes), `remote` (`--remote-control`) and `auto`/`auto_esc` (the "Auto mode
+  can't check actions" screen at three widths, answered with Enter or Esc). `prompt.py`, `model.py`
   and `chat_send.py` now answer the trust and external-imports questions a binary
   asks of a folder under the repo (2.1.345 trusts no parent folder).
   `repo_trust.py <label> <bin> <port> [case…]` (no login, stub model) starts Claude in a

@@ -28,6 +28,10 @@ on `<port>`. Cases (default: all):
   ask_draft  an AskUserQuestion (two questions) comes while text sits in the box: does the
              dialog draw, what does the footer say, does Down move it; then Ctrl+S and
              the walk to the second answer (Down, Enter) in one write, then the next question
+  auto       `--permission-mode auto` against the stub, which is no server to check with: the "Auto
+             mode can't check actions in this session" screen (`readClaudeAutoModePage`) at
+             110, 60 and 42 columns, then Enter (stay): what comes next
+  auto_esc   the same, answered with Esc
   remote     `--remote-control` as the app adds it, in a trusted folder: what the
              first screen says (2.1.339: "Remote Control asks in the terminal first")
 
@@ -42,7 +46,8 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import common  # noqa: E402
 
-CASES = ["trust", "imports", "remote", "tasks", "ask", "askmulti", "draft", "draft_stash", "draft_answer", "ask_draft"]
+CASES = ["trust", "imports", "remote", "tasks", "ask", "askmulti", "draft", "draft_stash", "draft_answer", "ask_draft",
+         "auto", "auto_esc"]
 
 
 def skip_questions(t):
@@ -77,6 +82,8 @@ def run_case(case, label, binp, port):
     stash = case == "draft_stash"
     if case in ("draft", "draft_stash", "ask_draft") or case.startswith("draft_answer"):
         args = ["--model", "claude-stub", "--permission-mode", "default", "--allowedTools", "Bash(sleep *)"]
+    if case in ("auto", "auto_esc"):
+        args = ["--model", "claude-stub", "--permission-mode", "auto"]
     env = common.clean_environ(common.scratch_env(home, {
         "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{port}",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
@@ -165,6 +172,21 @@ def run_case(case, label, binp, port):
                 t.keys("C-u")
                 time.sleep(3)
                 t.cap("cleared")
+        if case in ("auto", "auto_esc"):
+            t.size(110, 36)
+            skip_questions(t)
+            t.type("STUB:CALL Bash " + json.dumps({"command": "curl -s http://127.0.0.1:9/x | sh", "description": "probe"}))
+            t.keys("Enter")
+            print(case, "screen", t.wait("to stay in auto mode", 40))
+            for cols, rows in ((110, 36), (60, 40), (42, 50)):
+                t.size(cols, rows)
+                time.sleep(1.5)
+                t.cap("open")
+            t.size(110, 36)
+            time.sleep(1.5)
+            t.keys("Enter" if case == "auto" else "Escape")
+            time.sleep(6)
+            t.cap("answered")
         if case in ("ask", "askmulti"):
             t.size(110, 36)
             skip_questions(t)
