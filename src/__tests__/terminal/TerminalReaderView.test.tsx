@@ -1645,7 +1645,8 @@ describe("the Reader's live rows", () => {
     expect(facts.textContent).not.toContain("5h 29%");
     expect(screen.getByRole("button", { name: "week 6%" }).getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "week 6%" }));
-    expect(facts.querySelector(".terminal-reader-limit-bar")).toBeNull();
+    // In words only the context keeps its bar.
+    expect(facts.querySelectorAll(".terminal-reader-limit-bar")).toHaveLength(1);
     expect(facts.textContent).toContain("5h 29%");
   });
 
@@ -1659,9 +1660,9 @@ describe("the Reader's live rows", () => {
     await screen.findByText("Opus is working…");
     const fact = () => host.querySelector<HTMLElement>(".terminal-reader-facts .terminal-reader-context-fact");
     expect(fact()?.textContent).toContain("85% context left");
-    expect(fact()?.querySelector(".terminal-reader-limit-bar")).toBeNull();
+    expect(fact()?.querySelector<HTMLElement>(".terminal-reader-limit-bar > span")?.style.width).toBe("85%");
     expect(fact()?.classList.contains("high")).toBe(false);
-    // Its click flips it, with the limits, to a bar of what is left.
+    // Its click flips it, with the limits, to the bar without the words.
     fireEvent.click(fact()!);
     expect(fact()?.textContent).not.toContain("85% context left");
     expect(fact()?.querySelector<HTMLElement>(".terminal-reader-limit-bar > span")?.style.width).toBe("85%");

@@ -5208,6 +5208,9 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
 .terminal-reader-facts-chips .terminal-reader-commit-menu { left: auto; right: 14px; }
 /* The composer's own top rule is the facts row's now. */
 .terminal-reader-facts-wrap + .terminal-reader-composer { border-top: none; }
+/* Context left keeps its little bar beside the words too. */
+.terminal-reader-context-fact > .terminal-reader-limit-bar { width: 44px; height: 4px; }
+.terminal-reader-context-fact:not(.high) > .terminal-reader-limit-bar > span { background: var(--success); }
 .terminal-reader-picker {
   position: absolute;
   left: 14px;
