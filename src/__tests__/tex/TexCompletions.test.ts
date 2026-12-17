@@ -19,10 +19,16 @@ import {
   type TexComplContext,
 } from "../../lib/viewers/tex/tex";
 
+/** `src` without its one `|`, and the caret position that marks. */
+function splitCaret(src: string): { text: string; caret: number } {
+  const caret = src.indexOf("|");
+  if (caret < 0) throw new Error("the source needs a | for the caret");
+  return { text: src.slice(0, caret) + src.slice(caret + 1), caret };
+}
+
 /** The context the editor would build with the caret at `|` in `src`. */
 function ctxAt(src: string): { text: string; ctx: TexComplContext | null } {
-  const caret = src.indexOf("|");
-  const text = src.replace("|", "");
+  const { text, caret } = splitCaret(src);
   return { text, ctx: findTexComplAt(text, caret) };
 }
 
@@ -545,7 +551,10 @@ describe("texDocumentUses", () => {
 });
 
 describe("texContextAt — where the caret is", () => {
-  const at = (src: string) => texContextAt(src.replace("|", ""), src.indexOf("|"));
+  const at = (src: string) => {
+    const { text, caret } = splitCaret(src);
+    return texContextAt(text, caret);
+  };
 
   it("names the innermost environment, starless, and math or text", () => {
     expect(at("\\begin{itemize}\\item a \\begin{enumerate} | ")).toEqual(["enumerate", "$text"]);

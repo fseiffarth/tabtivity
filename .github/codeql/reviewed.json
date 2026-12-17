@@ -9,18 +9,18 @@
   },
   {
     "path": "src-tauri/src/services/agent/codex_bind.rs",
-    "line": 630,
+    "line": 675,
     "source": "eprintln!(\"codex_bind: record session for {uid}: {e}\");",
     "rule": "rust/cleartext-logging",
-    "sha256": "7e73efe7144a961df4a0395fa3c8d244ec98179c18d181d6fc66e76c950ff7df",
+    "sha256": "6db777773809c072da88dc292c03d08cfea71080eb10e36e0f3c9ac57ae848a0",
     "reason": "Logs the tab uid (the opaque tab id that names the live-session file) and an io error; no credential is logged."
   },
   {
     "path": "src-tauri/src/services/agent/codex_bind.rs",
-    "line": 681,
+    "line": 782,
     "source": "eprintln!(\"codex_bind: withdraw guessed session for {uid}: {e}\");",
     "rule": "rust/cleartext-logging",
-    "sha256": "7e73efe7144a961df4a0395fa3c8d244ec98179c18d181d6fc66e76c950ff7df",
+    "sha256": "6db777773809c072da88dc292c03d08cfea71080eb10e36e0f3c9ac57ae848a0",
     "reason": "Logs the tab uid (the opaque tab id that names the live-session file) and an io error; no credential is logged."
   },
   {
@@ -201,10 +201,10 @@
   },
   {
     "path": "src-tauri/src/services/api/api_proxy.rs",
-    "line": 1912,
+    "line": 1915,
     "source": "\"[api-proxy] {}\",",
     "rule": "rust/cleartext-logging",
-    "sha256": "4e6a67c3661601133d08646889c39d6201975f51ddd0bca5e28e1586e16a6643",
+    "sha256": "b5e23712083e430d14a6e21eb8200d12a29288ab40b6852716d604a3489b8897",
     "reason": "Logs the refusal text for a loopback listener owned by another Unix user: a numeric uid and the upstream's host, neither a credential."
   },
   {
