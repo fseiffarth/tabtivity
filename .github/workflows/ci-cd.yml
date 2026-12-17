@@ -271,6 +271,10 @@ jobs:
   # or one the push's `CI-Only:` commit trailers leave out while it was green
   # on the commit before. Branch pushes other than main only. Anything this
   # job cannot work out, or its failure, leaves every OS to run.
+  # It also plans the package jobs: on a branch other than main each one
+  # skips when it already passed on the same packaging input (the script's
+  # header lists the paths); main always packages, since it is what
+  # release.yml releases.
   ci-plan:
     name: ci-plan
     if: github.event_name == 'push'
@@ -280,12 +284,17 @@ jobs:
     continue-on-error: true
     permissions:
       contents: read
-      actions: read   # looks up earlier runs' ci-passed-* artifacts
+      actions: read   # looks up earlier runs' ci-passed-* / package-passed-* artifacts
     outputs:
       key: ${{ steps.plan.outputs.key }}
       skip_linux: ${{ steps.plan.outputs.skip_linux }}
       skip_windows: ${{ steps.plan.outputs.skip_windows }}
       skip_macos: ${{ steps.plan.outputs.skip_macos }}
+      package_key: ${{ steps.plan.outputs.package_key }}
+      skip_package_linux: ${{ steps.plan.outputs.skip_package_linux }}
+      skip_package_server: ${{ steps.plan.outputs.skip_package_server }}
+      skip_package_windows: ${{ steps.plan.outputs.skip_package_windows }}
+      skip_package_macos: ${{ steps.plan.outputs.skip_package_macos }}
 
     steps:
       - name: Checkout
@@ -304,7 +313,7 @@ jobs:
           PUSH_BEFORE: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
           GITHUB_REPOSITORY_ID: ${{ github.repository_id }}
-        run: bash scripts/ci-skip.sh plan || echo "::warning::ci-skip.sh failed; every OS runs its tests"
+        run: bash scripts/ci-skip.sh plan || echo "::warning::ci-skip.sh failed; every OS runs its tests and every package job runs"
 
       # A carried verdict is recorded too, so a second fix on top of the first
       # still carries it.
@@ -781,8 +790,10 @@ jobs:
     name: package-windows
     runs-on: windows-2025
     timeout-minutes: 50
-    # A test job ci-plan skipped counts as passed (its verdict stands).
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.privacy.result == 'success' && needs.brand.result == 'success' && (needs.test-windows.result == 'success' || (needs.test-windows.result == 'skipped' && needs.ci-plan.outputs.skip_windows == 'true')) }}
+    # A test job ci-plan skipped counts as passed (its verdict stands). On a
+    # branch other than main, ci-plan skips this job when its packaging
+    # input already packaged green (scripts/ci-skip.sh); no plan runs it.
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.privacy.result == 'success' && needs.brand.result == 'success' && (needs.test-windows.result == 'success' || (needs.test-windows.result == 'skipped' && needs.ci-plan.outputs.skip_windows == 'true')) && needs.ci-plan.outputs.skip_package_windows != 'true' }}
     # `privacy` gates every package job: a build that leaks must never become a
     # downloadable artifact, let alone a release asset.
     needs: [ci-plan, test-windows, privacy, brand]
@@ -850,6 +861,23 @@ jobs:
           path: ${{ env.CARGO_TARGET_DIR }}/release/bundle/nsis/*.exe
           if-no-files-found: error
 
+      # This packaging input's green verdict, for a later branch push's
+      # ci-plan (scripts/ci-skip.sh). Reached only when every step above passed.
+      - name: Write the packaged verdict
+        if: needs.ci-plan.outputs.package_key != ''
+        shell: bash
+        run: mkdir -p .ci-packaged && printf 'packaged at %s\n' "$GITHUB_SHA" > .ci-packaged/verdict
+
+      - name: Record the packaged verdict
+        if: needs.ci-plan.outputs.package_key != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-passed-windows-${{ needs.ci-plan.outputs.package_key }}
+          path: .ci-packaged
+          include-hidden-files: true   # upload-artifact skips dot paths by default
+          retention-days: 30
+          if-no-files-found: error
+
   # Pinned to 24.04, not `ubuntu-latest`: the runner distro is an input to the
   # shipped artifact, so it should move when we say so, not when GitHub reflags
   # the alias mid-release.
@@ -864,8 +892,10 @@ jobs:
     name: package-linux
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    # A test job ci-plan skipped counts as passed (its verdict stands).
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.privacy.result == 'success' && needs.brand.result == 'success' && (needs.test-ubuntu.result == 'success' || (needs.test-ubuntu.result == 'skipped' && needs.ci-plan.outputs.skip_linux == 'true')) }}
+    # A test job ci-plan skipped counts as passed (its verdict stands). On a
+    # branch other than main, ci-plan skips this job when its packaging
+    # input already packaged green (scripts/ci-skip.sh); no plan runs it.
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.privacy.result == 'success' && needs.brand.result == 'success' && (needs.test-ubuntu.result == 'success' || (needs.test-ubuntu.result == 'skipped' && needs.ci-plan.outputs.skip_linux == 'true')) && needs.ci-plan.outputs.skip_package_linux != 'true' }}
     needs: [ci-plan, test-ubuntu, privacy, brand]
 
     steps:
@@ -943,6 +973,23 @@ jobs:
             src-tauri/target/release/bundle/deb/*.deb
             target/release/bundle/deb/*.deb
 
+      # This packaging input's green verdict, for a later branch push's
+      # ci-plan (scripts/ci-skip.sh). Reached only when every step above passed.
+      - name: Write the packaged verdict
+        if: needs.ci-plan.outputs.package_key != ''
+        shell: bash
+        run: mkdir -p .ci-packaged && printf 'packaged at %s\n' "$GITHUB_SHA" > .ci-packaged/verdict
+
+      - name: Record the packaged verdict
+        if: needs.ci-plan.outputs.package_key != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-passed-linux-${{ needs.ci-plan.outputs.package_key }}
+          path: .ci-packaged
+          include-hidden-files: true   # upload-artifact skips dot paths by default
+          retention-days: 30
+          if-no-files-found: error
+
   # The server's .deb (gateway, per-user daemon, admin helper, web bundles),
   # released next to the desktop bundles. Same runner as `package-linux` for the
   # same glibc reason; the package's Depends names the glibc it was built
@@ -951,8 +998,10 @@ jobs:
     name: package-server
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    # A test job ci-plan skipped counts as passed (its verdict stands).
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.privacy.result == 'success' && needs.brand.result == 'success' && (needs.test-ubuntu.result == 'success' || (needs.test-ubuntu.result == 'skipped' && needs.ci-plan.outputs.skip_linux == 'true')) }}
+    # A test job ci-plan skipped counts as passed (its verdict stands). On a
+    # branch other than main, ci-plan skips this job when its packaging
+    # input already packaged green (scripts/ci-skip.sh); no plan runs it.
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.privacy.result == 'success' && needs.brand.result == 'success' && (needs.test-ubuntu.result == 'success' || (needs.test-ubuntu.result == 'skipped' && needs.ci-plan.outputs.skip_linux == 'true')) && needs.ci-plan.outputs.skip_package_server != 'true' }}
     needs: [ci-plan, test-ubuntu, privacy, brand]
 
     steps:
@@ -989,6 +1038,23 @@ jobs:
           path: target/release/bundle/server/*.deb
           if-no-files-found: error
 
+      # This packaging input's green verdict, for a later branch push's
+      # ci-plan (scripts/ci-skip.sh). Reached only when every step above passed.
+      - name: Write the packaged verdict
+        if: needs.ci-plan.outputs.package_key != ''
+        shell: bash
+        run: mkdir -p .ci-packaged && printf 'packaged at %s\n' "$GITHUB_SHA" > .ci-packaged/verdict
+
+      - name: Record the packaged verdict
+        if: needs.ci-plan.outputs.package_key != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-passed-server-${{ needs.ci-plan.outputs.package_key }}
+          path: .ci-packaged
+          include-hidden-files: true   # upload-artifact skips dot paths by default
+          retention-days: 30
+          if-no-files-found: error
+
   package-macos:
     name: package-macos
     runs-on: macos-26
@@ -996,8 +1062,10 @@ jobs:
     # warm it took 67 minutes (2026-12-12), cold it ran past the old 90 on
     # both 2026-12-14 runs, and a cut-off job saved no cache for the next.
     timeout-minutes: 160
-    # A test job ci-plan skipped counts as passed (its verdict stands).
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.privacy.result == 'success' && needs.brand.result == 'success' && (needs.test-macos.result == 'success' || (needs.test-macos.result == 'skipped' && needs.ci-plan.outputs.skip_macos == 'true')) }}
+    # A test job ci-plan skipped counts as passed (its verdict stands). On a
+    # branch other than main, ci-plan skips this job when its packaging
+    # input already packaged green (scripts/ci-skip.sh); no plan runs it.
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.privacy.result == 'success' && needs.brand.result == 'success' && (needs.test-macos.result == 'success' || (needs.test-macos.result == 'skipped' && needs.ci-plan.outputs.skip_macos == 'true')) && needs.ci-plan.outputs.skip_package_macos != 'true' }}
     needs: [ci-plan, test-macos, privacy, brand]
 
     steps:
@@ -1064,3 +1132,20 @@ jobs:
           path: |
             src-tauri/target/universal-apple-darwin/release/bundle/dmg/*universal.dmg
             target/universal-apple-darwin/release/bundle/dmg/*universal.dmg
+
+      # This packaging input's green verdict, for a later branch push's
+      # ci-plan (scripts/ci-skip.sh). Reached only when every step above passed.
+      - name: Write the packaged verdict
+        if: needs.ci-plan.outputs.package_key != ''
+        shell: bash
+        run: mkdir -p .ci-packaged && printf 'packaged at %s\n' "$GITHUB_SHA" > .ci-packaged/verdict
+
+      - name: Record the packaged verdict
+        if: needs.ci-plan.outputs.package_key != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-passed-macos-${{ needs.ci-plan.outputs.package_key }}
+          path: .ci-packaged
+          include-hidden-files: true   # upload-artifact skips dot paths by default
+          retention-days: 30
+          if-no-files-found: error

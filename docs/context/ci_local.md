@@ -27,8 +27,19 @@ was green on the push's `before` commit. Why: a macOS-only fix used to re-run
 the hour-long Linux and Windows suites, and a docs-only push all three.
 Limits by design: a trailer is the author's word (a cfg-gated edit in a shared
 file still compiles everywhere), so main, which release.yml releases from,
-always runs every OS; a `workflow_dispatch` run is a full run too. The package
-jobs still build on every push and accept a test job ci-plan skipped.
+always runs every OS; a `workflow_dispatch` run is a full run too. Package
+jobs accept a test job ci-plan skipped.
+
+The same plan skips a package job on a branch push when that job already
+passed on the same *packaging key*: a hash of the packaging inputs only
+(bundler config, icons, manifests and lockfiles with the version bump
+blanked, the toolchain, the voice GPU code, the package scripts, ci-cd.yml).
+Verdicts are `package-passed-<job>-<key>` artifacts. Why: branch packaging
+is only an early warning, since release.yml releases main's own run and main
+always packages, and building every bundle on every develop push cost an
+hour-plus of runners for nothing a test job didn't already check. A
+cancelled run records no verdict, so the next push packages instead. Limits:
+a release-profile-only break in other code first shows up on main.
 
 ## A cargo step that rebuilds everything, or never ends
 
