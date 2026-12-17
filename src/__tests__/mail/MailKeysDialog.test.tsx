@@ -99,7 +99,7 @@ describe("importing an RSA private key", () => {
     serve([], { mail_pgp_import: [key({ algorithm: "RSA", notes: ["imported-rsa-secret"] })] });
     render(<MailKeysDialog account={account} onClose={() => {}} />);
     const box = await screen.findByPlaceholderText("-----BEGIN PGP PUBLIC KEY BLOCK-----");
-    fireEvent.change(box, { target: { value: "-----BEGIN PGP PRIVATE KEY BLOCK-----" } });
+    fireEvent.change(box, { target: { value: "an RSA private key" } });
     fireEvent.click(screen.getByRole("button", { name: "Add pasted key" }));
     expect(await screen.findByText(/known timing weakness/)).toBeTruthy();
   });
