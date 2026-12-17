@@ -2368,7 +2368,11 @@ select.file-viewer-run-args-input {
    body must not scroll — the textarea owns the scroll. Font metrics (size 12px,
    line-height 18px, 10px top padding) are shared so the numbers stay aligned. */
 .file-viewer-code-body {
+  /* Not a scroll container (ViewerOverflowClip.test.ts): the highlight layer
+     is as tall as the document, so a stray reveal used to scroll this box and
+     slide the textarea up out of reach of its own scroll. */
   overflow: hidden;
+  overflow: clip;
 }
 
 .file-viewer-code {
@@ -2385,7 +2389,9 @@ select.file-viewer-run-args-input {
 
 .file-viewer-gutter {
   flex-shrink: 0;
+  /* Not a scroll container: its lines follow the textarea by transform. */
   overflow: hidden;
+  overflow: clip;
   padding: 10px 8px 10px 10px;
   text-align: right;
   font-family: var(--font-mono, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
@@ -2573,7 +2579,11 @@ select.file-viewer-run-args-input {
   flex: 1;
   min-width: 0;
   height: 100%;
+  /* Not a scroll container (ViewerOverflowClip.test.ts): the highlight layer
+     is as tall as the document, so a stray reveal used to scroll this box and
+     slide the textarea up out of reach of its own scroll. */
   overflow: hidden;
+  overflow: clip;
   background: var(--bg-panel);
 }
 
@@ -2611,7 +2621,7 @@ select.file-viewer-run-args-input {
 .file-viewer-highlight {
   position: absolute;
   /* Sized to its own content (not inset to the box) and translated to follow the
-     textarea's scroll; the parent (.file-viewer-code-area, overflow:hidden) clips
+     textarea's scroll; the parent (.file-viewer-code-area, overflow:clip) clips
      it. A transform isn't clamped to a scroll range, so it tracks the textarea
      past where the overlay could scroll itself — see syncScroll. */
   top: 0;
