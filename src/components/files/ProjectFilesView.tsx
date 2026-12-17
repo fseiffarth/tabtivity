@@ -2289,7 +2289,7 @@ export function ProjectFilesView({
 
       {view === "git" && (
         <>
-        <div className="side-panel-scroll" style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+        <div className="side-panel-scroll" style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, overflowY: "auto" }}>
           {nestedRoot && (
             <div className="nested-repo-toggle" role="group" aria-label={t("projectFilesView.gitRepositoryAriaLabel")}>
               <button

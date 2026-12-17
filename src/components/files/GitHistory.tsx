@@ -409,6 +409,10 @@ const GRAPH_MODE_KEY = storageKey("gitHistoryGraph");
  */
 const COMMIT_PAGE = 20;
 
+/** The share of the bottom row that counts as "in view". Not 1: a row a pixel
+ *  wider than the panel, or rounded at a fractional scale, never reaches it. */
+const FULLY_SHOWN = 0.9;
+
 /** Most matches one commit search returns. */
 const SEARCH_LIMIT = 200;
 
@@ -672,6 +676,9 @@ function GitHistoryView({ projectDir, projectId, remote, hostPinned = false, sit
       });
       if (version !== contextVersion.current) return;
       const page = more ?? [];
+      // Nothing new in a full page would ask for the same page for ever.
+      const known = new Set(commitsRef.current.map((c) => c.hash));
+      if (page.every((c) => known.has(c.hash))) setAutoPage(false);
       // A commit landing between two pages shifts every later one down by a row,
       // which `--skip` would hand us twice; hashes settle it.
       setCommits((prev) => {
@@ -697,18 +704,20 @@ function GitHistoryView({ projectDir, projectId, remote, hostPinned = false, sit
 
   // Keep paging while the button fits, including when the panel first opens or
   // grows. Observing again after each page fills the panel before scrolling starts.
+  // `loadingMore` is a dependency so a page a concurrent refresh discarded (same
+  // commit count, nothing else changed) is asked for again instead of stalling.
   useEffect(() => {
     const el = sentinelRef.current;
-    if (!el || !hasMore || !autoPage || typeof IntersectionObserver === "undefined") return;
+    if (!el || !hasMore || !autoPage || loadingMore || typeof IntersectionObserver === "undefined") return;
     const io = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.intersectionRatio === 1)) loadMore();
+        if (entries.some((entry) => entry.intersectionRatio >= FULLY_SHOWN)) loadMore();
       },
-      { threshold: 1 },
+      { threshold: FULLY_SHOWN },
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [hasMore, autoPage, loadMore, commits.length, searchActive]);
+  }, [hasMore, autoPage, loadingMore, loadMore, commits.length, searchActive]);
 
   // Load git-lockstep status + subscribe to backend status pushes (#28n).
   useEffect(() => {
