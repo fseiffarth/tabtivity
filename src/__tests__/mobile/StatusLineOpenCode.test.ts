@@ -54,6 +54,12 @@ describe(`${BRAND.display} OpenCode status line: full TUI footer`, () => {
     expect(openCodeFullFooter(" C:\\work   ctrl+p commands")).toMatchObject({ path: "C:\\work" });
   });
 
+  it("reads 2.6's cache and subagent-spend groups beside the context", () => {
+    // Captured from 2.6.1 after a subagent turn (cache hits reported): both groups sit between the context and the key.
+    const row = " ~/work:develop                                             110 (0%) · $0.00 · 80% cache · $0.00 sub  ctrl+p commands";
+    expect(openCodeFullFooter(row)).toEqual({ busy: false, context: "100%", path: "~/work", branch: "develop" });
+  });
+
   it("reads a narrow footer the same, and no context where the window is unknown", () => {
     const screen = lines("", ...box(), " ~/work:develop        110  ctrl+p commands");
     expect(sessionStatus(screen, "OpenCode")).toEqual({ path: "~/work", branch: "develop", mode: "build", model: "stub" });

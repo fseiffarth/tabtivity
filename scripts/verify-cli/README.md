@@ -21,7 +21,7 @@ and the new version through the same probe, then compare the two labels.
 |------|---------------|
 | `flags.sh <cli> <label> <bin> [sub ...]` | `--version`, `--help`, each subcommand's `--help` → `flags/`; `diff -ru` two labels' `flags/` to see flags that moved. |
 | `tui.py <cli> <label> <name> [--step …] -- <bin> [args]` | Drives the TUI with steps (`sleep:`, `wait:TEXT[:SECS]`, `cap:`, `key:`, `type:`, `enter:`, `size:COLSxROWS`) and saves frames as `<name>/<frame>@<cols>x<rows>.esc`. `--home DIR` reuses a home (resume tests); `--env K=V`; `--stub openai\|gemini --port N` starts a stub. Default steps: one frame each at 120, 60 and 42 columns. |
-| `stub_openai.py <port> <log>` | OpenAI-compatible streaming model at `http://127.0.0.1:<port>/v1` (chat completions and `/v1/responses`) plus MCP at `/mcp/web` and `/mcp/help`. A prompt `STUB:CALL <tool> <json>` makes it call that tool, `STUB:SEQ a {…} ;; b {…}` several, `STUB:FAIL <status>` answers that HTTP status (400 is not retried, 500 is), `STUB:SLOW <secs>` sends nothing for that long first (a chat completion's first request of a turn: a stop before the first token); a Responses tool inside a namespace is `<namespace>.<tool>` (Codex's `multi_agent_v1.spawn_agent`; the GPT-6 family's `functions` namespace is plain names). It logs every request (offered tools, tool results; a chat completion also its `model` and every `STUBMARK-<WORD>` it carries), so you can force calls no real model would make. |
+| `stub_openai.py <port> <log>` | OpenAI-compatible streaming model at `http://127.0.0.1:<port>/v1` (chat completions and `/v1/responses`) plus MCP at `/mcp/web` and `/mcp/help`. A prompt `STUB:CALL <tool> <json>` makes it call that tool, `STUB:SEQ a {…} ;; b {…}` several, `STUB:FAIL <status>` answers that HTTP status (400 is not retried, 500 is), `STUB:SLOW <secs>` sends nothing for that long first (a chat completion's first request of a turn: a stop before the first token); a Responses tool inside a namespace is `<namespace>.<tool>` (Codex's `multi_agent_v1.spawn_agent`; the GPT-6 family's `functions` namespace is plain names). It logs every request (offered tools, tool results; a chat completion also its `model` and every `STUBMARK-<WORD>` it carries), so you can force calls no real model would make. `STUB_CACHED=<n>` (chat completions) reports n of its 100 prompt tokens as cached (OpenCode 2.6's cache-hit rate). |
 | `hookdump.py <log> <event>` | A hook command that appends its event, pid, environment names (and the tab, Copilot and hook-depth values) and stdin payload to a JSONL log. Register it for every event to see which fire, with what. |
 | `stub_anthropic.py <port> <log>` | Anthropic Messages API (`ANTHROPIC_BASE_URL=http://127.0.0.1:<port>`), streaming or not. `STUB:CALL`/`STUB:SEQ` as above (only in a request that offers tools), `STUB:ERR <status> <type>` answers that API error. Lets Claude run with no login and no paid turn. |
 | `stub_gemini.py <port> <log>` | Gemini streaming endpoint (`GOOGLE_GEMINI_BASE_URL`), answers `stub answer done`. A prompt `STUB:CALL <tool> <json>` anywhere in the current user turn (agy's `-p`
@@ -133,7 +133,7 @@ gives its usage.
   `sleep`, so the old `sleep 45` task now ran) and adds `done`, `/tasks` after it finished;
   `otel.py … err` is a refused turn's span.
 - **OpenCode** (`opencode/`): `round.sh <label> <bin> <port>` runs the whole
-  set below except `db.py` for one binary into `probe-<label>.log` (eight
+  set below except `db.py` for one binary into `probe-<label>.log` (eleven
   ports from `<port>`); run old and new at once, ports 100 apart, and diff the
   logs. `turns.py <label> <bin> <port> full|mini [ask|allow|deny]`
   forces tool calls through the stub in a tab-like home. The session plugin
@@ -188,7 +188,14 @@ gives its usage.
   `stopOpenCodeSubagent` over the pane (`parsers/subagentStop.probe.ts`).
   `scrollback.py <label> <bin> <port> [--standalone]` captures what `mini`
   writes into the terminal mid-turn and after a shell + read turn
-  (`VERBOSITY=`, `NO_PLUGIN=1` vary it). 2.3.2–2.5.0 print no tool lines at all.
+  (`VERBOSITY=`, `NO_PLUGIN=1` vary it). 2.3.2–2.5.0 print no tool lines at all. It must be
+  run with `--standalone`: without it `mini` starts a managed `serve --service` (and
+  its pty daemon) that outlives the run and makes the next binary's fail.
+  `nested.py <label> <bin> <port>` has a subagent spawn a subagent (2.6.0 raised the
+  default depth from 1 to 2) and prints the session tree, the offered `subagent` tool
+  per turn and the plugin's record and `<uid>.turn` word. `cache.py <label> <bin>
+  <port> full|mini [cached]` has the stub report cached tokens and captures the
+  status rows 2.6 extends (`80% cache`, `$0.00 sub`) at 120, 80, 60 and 40 columns.
   `takeback.py <label> <bin> <port> full|mini [case…]` holds an answer
   (`STUB:SLOW`), presses the Chat's Stop on it before the first token and
   reads what 2.4.2 hands back into the box, whether the session still stores
@@ -370,13 +377,6 @@ gives its usage.
   presses Enter at once, then Page Down and Enter on a second one: the clipped
   approval's hint (`pgdn/space to scroll`, or `to view before approving` over a
   shell command, which Enter does not answer yet) for the decision lamp.
-  Run a probe through its script: a bare `copilot` in your shell loads the
-  user's cached update from `~/.cache/copilot/pkg`, whatever binary it was.
-  Get a binary without installing it: `npm pack @github/copilot-linux-x64@<v>`,
-  unpack, `package/copilot`.
-
-- **Vibe** (`vibe/`): `turn_hooks.py <label> <bin> <port> [apierr]` gives
-  a scratch `VIBE_HOME` a provider at `stub_openai.py` and a dumping hook of
   `assisted.sh <label> <bin> [port]` types `/model` (under BYOK it opens the settings
   pane, not the picker, which needs a signed-in account), switches the session to
   Assisted Permissions through `/permissions` and forces a compound shell call
@@ -386,6 +386,13 @@ gives its usage.
   `environment`, `permissions`, `providers`, `logging`, `monitoring`, `hooks` (no
   model) for `diff -ru` between two labels: the settings and variables the app
   leans on are documented only there, not in `--help`.
+  Run a probe through its script: a bare `copilot` in your shell loads the
+  user's cached update from `~/.cache/copilot/pkg`, whatever binary it was.
+  Get a binary without installing it: `npm pack @github/copilot-linux-x64@<v>`,
+  unpack, `package/copilot`.
+
+- **Vibe** (`vibe/`): `turn_hooks.py <label> <bin> <port> [apierr]` gives
+  a scratch `VIBE_HOME` a provider at `stub_openai.py` and a dumping hook of
   each of Vibe's hook types (seven; 3.1.3 adds `pre_llm` and `post_llm`, registered
   only for a binary that names 3.1.3 or later), with the hook's `VIBE*` environment, then
   plays a prompt, an approval accepted and one declined, `/clear`, a `vibe -p`

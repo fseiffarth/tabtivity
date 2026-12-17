@@ -3760,6 +3760,74 @@ needs a provider); MCP Apps `ui://` resources are hidden from the model's
 resource list. Not exercised: the quota and content-filter errors, a real
 provider.
 [OpenCode release notes](https://github.com/anomalyco/opencode/releases/tag/v2.5.1)
+
+**2.6.1** (2026-12-17, Linux, local stub, npm `@opencode/cli-linux-x64` beside
+2.5.1, both run at once; the notes of 2.6.0 and 2.6.1 read, 2.6.0 being the
+minor jump and 2.6.1 desktop-only). No reader, plugin or pin code change was
+needed. `--help` and every subcommand's help are byte-identical; the
+`@opencode/plugin` types only add (`experimental.step` hook, an OAuth `notice`).
+`round.sh` gives the same PASS verdicts: the plugin's event and hook sequence is
+2.5.1's for a prompt, an approval allowed and rejected, a failing tool, a failed
+model call, a question and a subagent, the `<uid>.turn` word ends `done` after
+every case and a nested `opencode run` moves neither record; only the startup
+order moved (`models-dev.refreshed` and its `provider`/`model.updated` pair now
+last). `opencode models --standalone` lists the same 22 models once the home is
+warm (a cold home printed before the local Ollama's rows arrived, on both
+versions). The store: same `session_v2`/`session_message`/`session_part` columns
+and row counts (39 messages, 18 parts), `job` gains `timeout`, new tables
+`session_asset` (generated pictures and videos, `blob_id` into `blob_v2`) and
+`blob_ref_v2`; none holds a row after these turns. The store reader reads 18
+entries, the subagent and two changes on both, `remote_store.py` passes 12 of
+12 snapshots and the app's snapshot follower (`verify_cli_follows_a_live_store`)
+ended on 21 rows of 21. `chat_send.py`, `queue.py`, `takeback.py` (full and
+mini), `scrollback.py` (mini still prints no tool lines) and `picture.py` print
+the same on both; the frame replay reads 179 frames the same and 8 differ in
+`live.screen` alone (timings in the footers). Changes that touch the app:
+- **Two levels of subagents by default** (`nested.py`, new): a subagent is now
+  offered `subagent` itself and a grandchild runs (its own `parent_id` chain,
+  depth 2; the grandchild is offered none). The plugin records no prompt for
+  either and leaves the tab's record and word alone; the store reader lists the
+  grandchild as an `agent` entry of its parent's transcript (`descendants`
+  walks eight levels).
+- **The status row grew groups** (`cache.py`, new, the stub reports cached
+  tokens with `STUB_CACHED`): `mini` prints `· 80% cache` right after the
+  context (`Build · stub · 110 (0%) · 80% cache · Ollama (local) · $0.00 ·
+  ctrl+p menu`, still there at 40 columns), the full TUI's footer prints `110
+  (0%) · $0.00 · 80% cache · $0.00 sub  ctrl+p commands` (at 80 columns the
+  cache group is gone from it, at 60 the key too). `openCodeMiniRow` and
+  `openCodeFullFooter` read the context from the group before it, so both still
+  read it; two tests hold the captured rows. A row where the context group is
+  dropped but `cache` stays would not read (none seen).
+- **Tabby's pin** (`tabby.py` now also forces `execute` and `question`): the
+  unpinned model is offered the same 12 tools as on 2.5.1 (`execute`, Code
+  Mode, whose scripts can call every other tool and, default-on in local
+  sessions since 2.6.0, `tools.opencode.session.create|prompt`, is among them
+  and was already);
+  the pinned one is offered the lane's two web tools and the help tool only,
+  every forced call to `bash`, `shell`, `subagent`, `execute` and `question` is
+  refused, markers `[]`. Nothing new to add to `OPENCODE_TOOLS_OFF`: the `*`
+  deny covers `execute`.
+- The export's table list (`agent_history.rs`) keeps neither `blob_v2` (already
+  in 2.5.1), `blob_ref_v2`, `session_asset` nor `job`: a moved conversation
+  loses generated media and large stored outputs, text is carried. Open, a
+  design question (nothing wrote a row to compare).
+Changelog items checked and not reached by a tab: Code Mode's new default
+(`tools.shell()` without `shellID`/`pid`; the foreground `shell` tool's 10
+minute cap before it moves to the background); auto-compaction near 367k
+tokens for 1M Claude models and 500k for GPT-6.1+ (the context row is read as
+printed); Go limit notices on by default; `opencode run --session` no longer
+waits on unrelated child sessions (the warm-up passes none); the Desktop and
+Web UI rewrite (`opencode serve`, `plugin add`, Psychoscript GUI plugins) and
+2.6.1's WSL and Linux sidecar fallback, which concern the Desktop app Tabtivity
+neither installs nor starts; the installer's SSE4.2/POPCNT floor. Not
+exercised: a real provider, a Console sign-in, the quota notices, a cache hit
+reported by a real model, the update check with `OPENCODE_DISABLE_AUTOUPDATE`
+unset (set in every run; its string is still in the binary). A harness trap met
+again: `scrollback.py` without `--standalone` starts a managed `serve --service`
+(with its pty daemon) that outlives the run and blocks the next binary's.
+[OpenCode release notes](https://github.com/anomalyco/opencode/releases/tag/v2.6.0)
+and [2.6.1](https://github.com/anomalyco/opencode/releases/tag/v2.6.1)
+
 Pictures, 2026-12-12 (`picture.py`, new): a pasted or typed `@<picture>`
 reaches the model as those words only; a pasted path, relative too, is
 attached as `[Image N]`, and the composer now sends one per inbox picture. A

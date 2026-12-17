@@ -5,8 +5,8 @@
 #   → tmp/verify-cli/opencode/probe-<label>.log
 #
 # Runs turns.py (full, mini, full ask), tabby.py, resume.py, hooks.py
-# events and turn, and remote_store.py, each on its own port from <port> up
-# (eight ports). Run the old and the new binary at once on ports 100 apart,
+# events and turn, remote_store.py, nested.py and cache.py (full, mini), each on
+# its own port from <port> up (eleven ports). Run the old and the new binary at once on ports 100 apart,
 # then compare the two logs with ids, pids, ports and times masked:
 #
 #   sed -E 's/<old>|<new>/V/g; s/(ses|sh|msg)_[A-Za-z0-9]+/ID/g' …
@@ -44,4 +44,7 @@ step resume.py
 step hooks.py events
 step hooks.py turn
 step remote_store.py
+step nested.py
+step cache.py -- full
+step cache.py -- mini
 echo "$log"
