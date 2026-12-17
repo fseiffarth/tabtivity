@@ -155,9 +155,14 @@ export function useSessionTranscript({
    * that answers `unchanged` keeps what is shown; one that fails keeps it too
    * and the next read retries. An unavailable session (a shell, an agent
    * whose transcript is not read, no desktop) hands Focus to the screen. */
+  /** The limit the shown transcript was read at. A read at another limit
+   * ("Show earlier turns", or back to the first after a tab switch) asks
+   * without a version: the file has not moved, so `unchanged` would answer
+   * it and the turns further back would never come. */
+  const versionLimit = useRef(transcriptLimit);
   useEffect(() => {
     if (tab.kind !== "agent" || view !== "focus") return;
-    const poll = startVisiblePoll((signal) => getTranscript(tab.id, transcriptVersion.current, transcriptLimit, signal).then(
+    const poll = startVisiblePoll((signal) => getTranscript(tab.id, versionLimit.current === transcriptLimit ? transcriptVersion.current : undefined, transcriptLimit, signal).then(
       (next) => {
         if (signal.aborted) return;
         // A malformed answer is a failed read: keep what is shown.
@@ -169,6 +174,7 @@ export function useSessionTranscript({
         staleHold.current = null;
         // A forced full read (after an Undo) answers the same session: keep
         // what is shown, but ask by its version again from here on.
+        versionLimit.current = transcriptLimit;
         transcriptVersion.current = next.version;
         showTranscript(next);
       },
