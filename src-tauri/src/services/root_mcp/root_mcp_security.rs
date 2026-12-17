@@ -386,7 +386,7 @@ pub fn tool(name: &str) -> Option<ToolPolicy> {
     // The tab messages (`services::tabs_mcp`): served to the tabs identity
     // alone on `/mcp/tabs`, never to a root or reader tab through `/mcp`.
     if crate::services::tabs_mcp::is_tool(name) {
-        return Some(ToolPolicy { family: "tabs", write: name != crate::services::tabs_mcp::TOOL_LIST, destructive: false,
+        return Some(ToolPolicy { family: "tabs", write: !crate::services::tabs_mcp::is_read_only(name), destructive: false,
             root: false, reader: false, local: false, help: false, marker: false, web: false, cockpit: false, printer: false, tabs: true });
     }
     if crate::services::cockpit_mcp::is_tool(name) {

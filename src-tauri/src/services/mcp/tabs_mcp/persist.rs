@@ -23,6 +23,8 @@ pub(super) const VERSION: u64 = 1;
 pub(super) const READ_LIFE: Duration = Duration::from_secs(24 * 3600);
 /// An unread direct message and a board post live this long.
 pub(super) const UNREAD_LIFE: Duration = Duration::from_secs(7 * 24 * 3600);
+/// A claim lasts this long from its tab's last `tabs_claim`.
+pub(super) const CLAIM_LIFE: Duration = Duration::from_secs(4 * 3600);
 
 /// Who wrote a message, decided by the host from the entry point alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,8 +114,14 @@ pub(super) struct StoredClaim {
     pub class: String,
     /// Project-relative; a trailing `/` marks a folder.
     pub paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// Milliseconds since the Unix epoch, of the last `tabs_claim`.
     pub at: u64,
+}
+
+pub(super) fn claim_expired(at: u64, now_ms: u64) -> bool {
+    now_ms.saturating_sub(at) >= CLAIM_LIFE.as_millis() as u64
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -140,6 +148,8 @@ pub(super) enum Op {
     Remove(Vec<String>),
     /// Add `tab` to the readers of these ids.
     Read { ids: Vec<String>, tab: String },
+    /// Replace everything `tab` claims: its new claim, or none.
+    SetClaim { tab: String, claim: Option<StoredClaim> },
 }
 
 /// The file of `scope` under `state`. `None` for a reserved scope (root, the
@@ -194,6 +204,7 @@ pub(super) fn apply(state: &Path, scope: &str, ops: &[Op], now_ms: u64) -> Resul
     crate::storage::patch_private_json(&path, File::default(), |file| {
         unsupported(file)?;
         file.messages.retain(|m| !m.expired(now_ms));
+        file.claims.retain(|c| !claim_expired(c.at, now_ms));
         for op in ops {
             match op {
                 Op::Insert(message) => {
@@ -202,6 +213,10 @@ pub(super) fn apply(state: &Path, scope: &str, ops: &[Op], now_ms: u64) -> Resul
                     }
                 }
                 Op::Remove(ids) => file.messages.retain(|m| !ids.contains(&m.id)),
+                Op::SetClaim { tab, claim } => {
+                    file.claims.retain(|c| c.tab != *tab);
+                    file.claims.extend(claim.clone());
+                }
                 Op::Read { ids, tab } => {
                     for m in file.messages.iter_mut().filter(|m| ids.contains(&m.id)) {
                         if !m.read_by.contains(tab) {

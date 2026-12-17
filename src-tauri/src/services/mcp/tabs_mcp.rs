@@ -51,7 +51,13 @@ pub const CHANGED_EVENT: &str = "tabs-mcp-changed";
 pub const TOOL_LIST: &str = "tabs_list";
 pub const TOOL_SEND: &str = "tabs_send";
 pub const TOOL_INBOX: &str = "tabs_inbox";
-pub const TOOLS: &[&str] = &[TOOL_LIST, TOOL_SEND, TOOL_INBOX];
+pub const TOOL_CLAIM: &str = "tabs_claim";
+pub const TOOL_FILES: &str = "tabs_files";
+pub const TOOLS: &[&str] = &[TOOL_LIST, TOOL_SEND, TOOL_INBOX, TOOL_CLAIM, TOOL_FILES];
+
+/// Whether a tool of this lane only reads (security policy): the claim writes
+/// the project's coordination state; `tabs_files` reads git status.
+pub fn is_read_only(name: &str) -> bool { matches!(name, TOOL_LIST | TOOL_FILES) }
 
 /// Whether `name` is one of this lane's tools (security policy and audit).
 pub fn is_tool(name: &str) -> bool { TOOLS.contains(&name) }
@@ -99,6 +105,9 @@ pub const MAX_HOST_EVENTS: usize = 5;
 pub const BOARD_POSTS_PER_HOUR: usize = 10;
 /// `tabs_send`'s `to` for a post on the board.
 pub const TO_ALL: &str = "all";
+/// `tabs_claim` calls and `tabs_files` calls per tab per hour.
+pub const CLAIMS_PER_HOUR: usize = 60;
+pub const FILES_PER_HOUR: usize = 30;
 /// How many messages one `tabs_inbox` returns.
 const INBOX_PAGE: usize = 10;
 /// How many ids one `ack` may name.
@@ -107,6 +116,8 @@ const MAX_ACK: usize = 50;
 const LABEL_MAX_CHARS: usize = crate::services::mobile_control::protocol::MAX_TAB_LABEL;
 
 mod awareness;
+mod claims;
+mod files;
 mod identity;
 mod persist;
 mod store;
@@ -116,7 +127,7 @@ pub use persist::Kind;
 pub(crate) use identity::{binding_for_spawn, Binding};
 pub use store::{
     board_state_in, deliver_claim_in, host_claim_in, human_input, post_host_event, post_user, purge_scope, purge_scope_in, set_change_hook, set_hold, sweep,
-    traffic, traffic_in, wake_claims_in, BoardState, MessageView, Now, UserPost,
+    traffic, traffic_in, wake_claims_in, BoardState, ClaimView, MessageView, Now, UserPost,
 };
 pub(crate) use store::{enrol, rebind_pty};
 use identity::*;
@@ -125,6 +136,14 @@ use store::*;
 // ── Budgets ─────────────────────────────────────────────────────────────────
 
 fn send_budgets() -> &'static Mutex<RollingWindows> {
+    static RATES: OnceLock<Mutex<RollingWindows>> = OnceLock::new();
+    RATES.get_or_init(Default::default)
+}
+fn claim_budgets() -> &'static Mutex<RollingWindows> {
+    static RATES: OnceLock<Mutex<RollingWindows>> = OnceLock::new();
+    RATES.get_or_init(Default::default)
+}
+fn files_budgets() -> &'static Mutex<RollingWindows> {
     static RATES: OnceLock<Mutex<RollingWindows>> = OnceLock::new();
     RATES.get_or_init(Default::default)
 }
@@ -209,7 +228,18 @@ pub fn tools() -> Value {
          "inputSchema": object(json!({
             "ack": {"type":"array","maxItems":MAX_ACK,"items":{"type":"string","pattern":"^m_[0-9a-f]{16}$"},"description":"Ids of messages you handled."}
          }), json!([])),
-         "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}}
+         "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}},
+        {"name": TOOL_CLAIM,
+         "description": "Tell the other agent tabs which project files or folders you are working on, so a sibling about to edit one hears of it first. `paths` replaces your whole claim: up to 20 project-relative paths (no .., no absolute path, no wildcard; a trailing / claims a folder); an empty list releases it. A claim lasts four hours from your last call and ends when your tab closes. Nothing is locked and no edit is refused: it is a courtesy. The reply lists overlaps with siblings' claims and with the uncommitted files their conversations changed, and each earlier claimant is told in its inbox. Sixty calls per hour.",
+         "inputSchema": object(json!({
+            "paths": {"type":"array","maxItems":claims::MAX_CLAIM_PATHS,"items":{"type":"string","minLength":1,"maxLength":crate::services::cockpit_meta::RESULT_PATH_MAX_CHARS},"description":"Project-relative paths; a trailing / marks a folder."},
+            "note": {"type":"string","maxLength":claims::MAX_NOTE_CHARS,"description":"Optional: what you are doing there."}
+         }), json!(["paths"])),
+         "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}},
+        {"name": TOOL_FILES,
+         "description": "For you and each other agent tab you can reach: the uncommitted project files its conversation edited, and which files two or more tabs changed. A floor, not the whole tree: edits made through a shell are not attributed, and a CLI whose edits are not read has no `changed` list. Paths are project-relative. May be partial when the call ran out of time. Thirty calls per hour.",
+         "inputSchema": object(json!({}), json!([])),
+         "annotations": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}}
     ])
 }
 
@@ -262,6 +292,11 @@ pub(crate) struct Context<'a> {
     pub turn_state: &'a dyn Fn(&str) -> Option<&'static str>,
     /// A sibling's fresh activity line, its own spawn's only.
     pub activity: &'a dyn Fn(&Binding) -> Option<String>,
+    /// The project-relative files a tab's conversation changed that are still
+    /// uncommitted (`files::probe`); `None` without a reading.
+    pub changed: &'a dyn Fn(&Binding) -> Option<Vec<String>>,
+    /// How long one call may spend on `changed`.
+    pub files_budget: Duration,
     pub now: Now,
 }
 
@@ -293,7 +328,7 @@ pub fn handle_message(session: &Session, message: &Value) -> Option<Value> {
     handle_with(session, message, &Context {
         enabled, registry: &registry_at, label: &label, alive: &crate::services::root_mcp::session_alive, mark: &mark,
         unmark: &crate::services::agent_turn::clear_mail, turn_state: &awareness::turn_state, activity: &awareness::sibling_activity,
-        now: Now::real(),
+        changed: &files::probe, files_budget: files::CALL_BUDGET, now: Now::real(),
     })
 }
 
@@ -336,6 +371,8 @@ fn call(me: &Binding, name: &str, args: &Value, ctx: &Context) -> Value {
     match name {
         TOOL_LIST => list(me, args, ctx),
         TOOL_SEND => send(me, args, ctx),
+        TOOL_CLAIM => claim(me, args, ctx),
+        TOOL_FILES => files_call(me, args, ctx),
         _ => inbox(me, args, ctx),
     }
 }
@@ -364,14 +401,20 @@ fn list(me: &Binding, args: &Value, ctx: &Context) -> Value {
         return refused(INVALID, "tabs_list takes no arguments.");
     }
     if let Err(retry) = admit(read_budgets(), &me.handle, READS_PER_HOUR, ctx.now.at) { return budget(retry); }
+    let standing = scope_claims(me, ctx.now);
+    let claims_of = |tab: &str| standing.iter().find(|c| c.tab == tab).map(|c| c.paths.clone()).unwrap_or_default();
+    let note_of = |tab: &str| standing.iter().find(|c| c.tab == tab).and_then(|c| c.note.clone());
     let tabs: Vec<Value> = siblings(me, ctx).iter().map(|(b, _)| {
-        let mut row = json!({"handle": b.handle, "label": (ctx.label)(b), "cli": b.cli});
+        let mut row = json!({"handle": b.handle, "label": (ctx.label)(b), "cli": b.cli, "claims": claims_of(&b.seat.id)});
+        if let Some(note) = note_of(&b.seat.id) { row["claimNote"] = json!(note); }
         // Absent, never empty, when the host has no reading.
         if let Some(state) = b.launch.uid.as_deref().and_then(|uid| (ctx.turn_state)(uid)) { row["state"] = json!(state); }
         if let Some(activity) = (ctx.activity)(b) { row["activity"] = json!(activity); }
         row
     }).collect();
-    json!({"status": "ok", "self": {"handle": me.handle, "label": (ctx.label)(me)}, "tabs": tabs,
+    let mut myself = json!({"handle": me.handle, "label": (ctx.label)(me), "claims": claims_of(&me.seat.id)});
+    if let Some(note) = note_of(&me.seat.id) { myself["claimNote"] = json!(note); }
+    json!({"status": "ok", "self": myself, "tabs": tabs,
         "rounds": {"used": depth_of(me), "max": MAX_ROUNDS}})
 }
 
@@ -439,6 +482,83 @@ fn refusal_reply(refusal: Refusal) -> Value {
         Refusal::Unavailable => refused(UNAVAILABLE, UNAVAILABLE_MESSAGE),
         Refusal::InboxFull(message) => refused(INBOX_FULL, message),
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClaimArgs {
+    paths: Vec<String>,
+    note: Option<String>,
+}
+
+fn claim(me: &Binding, args: &Value, ctx: &Context) -> Value {
+    let Ok(args) = serde_json::from_value::<ClaimArgs>(args.clone()) else {
+        return refused(INVALID, "tabs_claim takes `paths` (a list of project-relative paths) and optionally `note`.");
+    };
+    let Some(paths) = claims::clean_paths(&args.paths) else {
+        return refused(INVALID, "`paths` holds at most 20 project-relative paths: no .., no absolute path, no wildcard or special character; a trailing / claims a folder.");
+    };
+    if let Some(note) = &args.note {
+        if note.chars().count() > claims::MAX_NOTE_CHARS { return refused(TOO_LARGE, "A claim note holds at most 200 characters."); }
+        if note.chars().any(|c| c != '\n' && c != '\t' && c.is_control()) || crate::services::root_mcp_mail::strip_invisible(note) != *note {
+            return refused(INVALID, "A claim note is plain text: no control or invisible characters.");
+        }
+    }
+    if let Err(retry) = admit(claim_budgets(), &me.handle, CLAIMS_PER_HOUR, ctx.now.at) { return budget(retry); }
+    let note = args.note.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+    if let Err(refusal) = set_claim(me, paths.clone(), note, ctx.now) { return refusal_reply(refusal); }
+    changed();
+    let mut conflicts: Vec<Value> = Vec::new();
+    if !paths.is_empty() {
+        let standing = scope_claims(me, ctx.now);
+        let clock = files::Clock::start();
+        for (sibling, _) in siblings(me, ctx) {
+            let label = (ctx.label)(&sibling);
+            let theirs = standing.iter().find(|c| c.tab == sibling.seat.id).map(|c| c.paths.clone()).unwrap_or_default();
+            let hit = claims::overlapping(&paths, &theirs);
+            if !hit.is_empty() {
+                conflicts.push(json!({"handle": sibling.handle, "label": label, "paths": hit, "why": "claimed"}));
+                // The earlier claimant hears of it: a marker only, no wake.
+                let mine = claims::overlapping(&theirs, &paths);
+                let event = json!({"event": "claim_conflict", "tab": me.seat.id, "paths": mine});
+                post_host_event(&me.seat.state, &me.seat.scope, &sibling.seat.id, event, ctx.now, ctx.alive, ctx.mark);
+            }
+            let edited = files::changed(ctx, &sibling, &clock).map(|files| claims::overlapping(&paths, &files)).unwrap_or_default();
+            if !edited.is_empty() {
+                conflicts.push(json!({"handle": sibling.handle, "label": label, "paths": edited, "why": "changed"}));
+            }
+        }
+    }
+    json!({"status": "ok", "claims": paths, "conflicts": conflicts})
+}
+
+fn files_call(me: &Binding, args: &Value, ctx: &Context) -> Value {
+    if !(args.is_null() || args.as_object().is_some_and(|o| o.is_empty())) {
+        return refused(INVALID, "tabs_files takes no arguments.");
+    }
+    if let Err(retry) = admit(files_budgets(), &me.handle, FILES_PER_HOUR, ctx.now.at) { return budget(retry); }
+    let clock = files::Clock::start();
+    let mine = files::changed(ctx, me, &clock);
+    let siblings = siblings(me, ctx);
+    let theirs: Vec<(&Binding, Option<Vec<String>>)> = siblings.iter().map(|(b, _)| (b, files::changed(ctx, b, &clock))).collect();
+    // Files two or more tabs changed, by path.
+    let mut by_path: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+    for (handle, list) in std::iter::once((&me.handle, &mine)).chain(theirs.iter().map(|(b, l)| (&b.handle, l))) {
+        for path in list.iter().flatten() { by_path.entry(path.clone()).or_default().push(handle.clone()); }
+    }
+    let overlaps: Vec<Value> = by_path.into_iter().filter(|(_, handles)| handles.len() > 1)
+        .map(|(path, handles)| json!({"path": path, "handles": handles})).collect();
+    let row = |changed: &Option<Vec<String>>| changed.as_ref().map(|files| json!(files));
+    let mut myself = json!({});
+    if let Some(files) = row(&mine) { myself["changed"] = files; }
+    let tabs: Vec<Value> = theirs.iter().map(|(b, changed)| {
+        let mut value = json!({"handle": b.handle});
+        if let Some(files) = row(changed) { value["changed"] = files; }
+        value
+    }).collect();
+    let mut reply = json!({"status": "ok", "self": myself, "tabs": tabs, "overlaps": overlaps});
+    if clock.overran.get() { reply["partial"] = json!(true); }
+    reply
 }
 
 #[derive(Deserialize, Default)]

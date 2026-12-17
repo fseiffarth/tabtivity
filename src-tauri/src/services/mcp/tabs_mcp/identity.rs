@@ -86,7 +86,6 @@ impl Sender {
 /// directory and the launch moment a transcript read starts from. Never in a
 /// reply.
 #[derive(Debug, Clone, Default)]
-#[allow(dead_code)] // `session`, `cwd` and `since` are read by the changed-files read (`files`)
 pub(crate) struct Launch {
     pub uid: Option<String>,
     /// The agent conversation's session id, from the saved tab.

@@ -47,10 +47,14 @@ struct World2 {
     /// Turn states by launch uid, and activity lines by saved tab id.
     states: RefCell<std::collections::HashMap<String, &'static str>>,
     activities: RefCell<std::collections::HashMap<String, String>>,
+    /// The changed files the probe reports, by saved tab id (absent: no reading).
+    changed_files: RefCell<std::collections::HashMap<String, Vec<String>>>,
+    probes: std::cell::Cell<usize>,
+    files_budget: Duration,
 }
 
 impl World2 {
-    fn new() -> Self { World2 { enabled: true, registry: Registry::Open, now: Now::real(), marks: RefCell::default(), unmarks: RefCell::default(), states: RefCell::default(), activities: RefCell::default() } }
+    fn new() -> Self { World2 { enabled: true, registry: Registry::Open, now: Now::real(), marks: RefCell::default(), unmarks: RefCell::default(), states: RefCell::default(), activities: RefCell::default(), changed_files: RefCell::default(), probes: std::cell::Cell::new(0), files_budget: files::CALL_BUDGET } }
 
     fn reply(&self, tab: &Tab, message: &Value) -> Value {
         let registry = |_: &Path, _: &str| self.registry;
@@ -59,12 +63,19 @@ impl World2 {
         let unmark = |pty: &str| self.unmarks.borrow_mut().push(pty.to_string());
         let turn_state = |uid: &str| self.states.borrow().get(uid).copied();
         let activity = |b: &Binding| self.activities.borrow().get(&b.seat.id).cloned();
+        let changed = |b: &Binding| {
+            self.probes.set(self.probes.get() + 1);
+            self.changed_files.borrow().get(&b.seat.id).cloned()
+        };
         let ctx = Context {
             enabled: self.enabled, registry: &registry, label: &label, alive: &session_alive, mark: &mark, unmark: &unmark,
-            turn_state: &turn_state, activity: &activity, now: self.now,
+            turn_state: &turn_state, activity: &activity, changed: &changed, files_budget: self.files_budget, now: self.now,
         };
         handle_with(&tab.session, message, &ctx).expect("a reply")
     }
+
+    /// This world, `d` later.
+    fn now_plus(&self, d: Duration) -> World2 { World2 { now: self.now.plus(d), ..World2::new() } }
 
     fn call(&self, tab: &Tab, tool: &str, args: Value) -> Value {
         let msg = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":tool,"arguments":args}});
@@ -133,7 +144,7 @@ fn send_inbox_and_ack() {
     let listed = w.call(&a, TOOL_LIST, json!({}));
     assert_eq!(listed["status"], "ok");
     assert_eq!(listed["self"]["handle"], a.binding.handle.as_str());
-    assert_eq!(listed["tabs"], json!([{"handle": b.binding.handle, "label": "Cloud tab", "cli": "claude"}]));
+    assert_eq!(listed["tabs"], json!([{"handle": b.binding.handle, "label": "Cloud tab", "cli": "claude", "claims": []}]));
     assert_eq!(listed["rounds"], json!({"used": 0, "max": MAX_ROUNDS}));
 
     let sent = w.send(&a, &b, "ping\nwith a second line\tand a tab");
@@ -345,7 +356,7 @@ fn a_regrant_keeps_inbox_and_handle_and_a_closed_tab_is_not_listed() {
     w.send(&a, &b, "kept");
     // b's PTY exits: its token is revoked, it is no longer listed or reachable.
     revoke_tab(&b.pty);
-    assert!(sweep_with(&session_alive, w.now));
+    assert!(sweep_with(&session_alive, &|_| true, w.now));
     assert_eq!(w.call(&a, TOOL_LIST, json!({}))["tabs"], json!([]));
     assert_eq!(w.send(&a, &b, "to nobody")["category"], NOT_FOUND);
     // b respawns (same saved tab, new token): same handle, its unread waits.
@@ -551,7 +562,7 @@ fn wake_claims_cover_listed_tabs_only() {
     w.send(&a, &c, "for c");
     // c closes: it is no longer listed, so it is not woken.
     revoke_tab(&c.pty);
-    sweep_with(&session_alive, w.now);
+    sweep_with(&session_alive, &|_| true, w.now);
     assert_eq!(w.wakes(state.path()), vec!["b".to_string()]);
     assert!(w.wakes(state.path()).is_empty(), "the batch is covered");
     assert!(wake_claims_in(state.path(), "q", w.now, &session_alive).is_empty(), "another scope");
@@ -1288,4 +1299,264 @@ fn a_stale_or_foreign_activity_line_is_absent() {
     assert_eq!(awareness::activity_of(&with("s1", now, "two\nlines"), "s1", now), None);
     assert_eq!(awareness::activity_of(&with("s1", now, &"x".repeat(meta::ACTIVITY_MAX_CHARS + 1)), "s1", now), None, "over the cap");
     assert_eq!(awareness::turn_state("no-hook-has-spoken-for-this-uid"), None);
+}
+
+// ── Claims and files ────────────────────────────────────────────────────────
+
+fn claim(w: &World2, tab: &Tab, paths: &[&str]) -> Value {
+    w.call(tab, TOOL_CLAIM, json!({"paths": paths}))
+}
+
+fn claims_in_list(w: &World2, from: &Tab, of: &Tab) -> Value {
+    listed_tab(w, from, of)["claims"].clone()
+}
+
+fn strings(values: &[&str]) -> Vec<String> {
+    values.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn claim_paths_are_cleaned_and_overlap_by_whole_components() {
+    let _serial = serial();
+    let clean = |paths: &[&str]| claims::clean_paths(&strings(paths));
+    assert_eq!(clean(&["src/a.ts", "docs/", "src/a.ts"]), Some(strings(&["src/a.ts", "docs/"])), "a folder keeps its slash; duplicates collapse");
+    assert_eq!(clean(&[]), Some(vec![]));
+    for bad in ["../x", "a/../b", "/etc/passwd", "C:x", "src/*.rs", "src/**", "a\\b", "a//b", "", "/", ".", "./a", "a?b", "a|b", "a<b", "x\u{202e}y"] {
+        assert_eq!(clean(&[bad]), None, "{bad:?}");
+    }
+    assert_eq!(clean(&vec!["a"; claims::MAX_CLAIM_PATHS + 1]), None, "at most 20");
+    assert!(claims::clean_paths(&(0..claims::MAX_CLAIM_PATHS).map(|i| format!("f{i}")).collect::<Vec<_>>()).is_some());
+    assert!(claims::overlap("src/", "src/a.ts") && claims::overlap("src/a.ts", "src/") && claims::overlap("a/b", "a/b"));
+    assert!(!claims::overlap("src", "srcx/a") && !claims::overlap("src/a", "src/b") && !claims::overlap("a/b/c", "a/x"));
+    assert_eq!(claims::overlapping(&strings(&["src/"]), &strings(&["src/a.ts", "lib/b.ts", "src/c/d.ts"])), strings(&["src/a.ts", "src/c/d.ts"]));
+}
+
+#[test]
+fn a_claim_replaces_the_whole_set_is_listed_and_refuses_bad_input() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let b = grant(state.path(), "p", "b", Class::Cloud);
+    let w = World2::new();
+    assert_eq!(claims_in_list(&w, &b, &a), json!([]));
+    let reply = w.call(&a, TOOL_CLAIM, json!({"paths": ["src/a.ts", "docs/"], "note": "refactoring"}));
+    assert_eq!(reply, json!({"status": "ok", "claims": ["src/a.ts", "docs/"], "conflicts": []}));
+    assert_eq!(claims_in_list(&w, &b, &a), json!(["src/a.ts", "docs/"]));
+    assert_eq!(listed_tab(&w, &b, &a)["claimNote"], "refactoring");
+    assert_eq!(w.call(&a, TOOL_LIST, json!({}))["self"]["claims"], json!(["src/a.ts", "docs/"]));
+    // Stored in the same file, by saved tab id.
+    let file = persist::load(state.path(), "p").unwrap();
+    assert_eq!((file.claims.len(), file.claims[0].tab.as_str(), file.claims[0].class.as_str()), (1, "a", "cloud"));
+    // A second call replaces, an empty list releases.
+    assert_eq!(claim(&w, &a, &["lib/"])["claims"], json!(["lib/"]));
+    assert_eq!(claims_in_list(&w, &b, &a), json!(["lib/"]));
+    assert_eq!(claim(&w, &a, &[])["claims"], json!([]));
+    assert_eq!(claims_in_list(&w, &b, &a), json!([]));
+    assert!(persist::load(state.path(), "p").unwrap().claims.is_empty());
+    for args in [json!({}), json!({"paths": "src"}), json!({"paths": ["../x"]}), json!({"paths": ["/abs"]}), json!({"paths": ["*.rs"]}),
+        json!({"paths": [], "scope": "p"}), json!({"paths": [], "tab": "b"}), json!({"paths": ["a"], "note": "x\u{202e}"})] {
+        assert_eq!(w.call(&a, TOOL_CLAIM, args.clone())["category"], INVALID, "{args}");
+    }
+    assert_eq!(w.call(&a, TOOL_CLAIM, json!({"paths": [], "note": "x".repeat(claims::MAX_NOTE_CHARS + 1)}))["category"], TOO_LARGE);
+    assert_eq!(w.call(&a, TOOL_FILES, json!({"all": true}))["category"], INVALID);
+}
+
+#[test]
+fn an_overlapping_claim_answers_the_conflict_and_tells_the_earlier_claimant_without_waking_it() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let b = grant(state.path(), "p", "b", Class::Cloud);
+    let other_class = grant(state.path(), "p", "c", Class::Local);
+    let w = World2::new();
+    claim(&w, &a, &["src/a.ts"]);
+    claim(&w, &other_class, &["src/a.ts"]);
+    w.changed_files.borrow_mut().insert("a".into(), strings(&["src/a.ts", "x.rs"]));
+    let reply = claim(&w, &b, &["src/"]);
+    assert_eq!(reply["conflicts"], json!([
+        {"handle": a.binding.handle, "label": "Cloud tab", "paths": ["src/a.ts"], "why": "claimed"},
+        {"handle": a.binding.handle, "label": "Cloud tab", "paths": ["src/a.ts"], "why": "changed"},
+    ]));
+    // Nothing is locked: the claim stands, the other class never shows up.
+    assert_eq!(claims_in_list(&w, &a, &b), json!(["src/"]));
+    // The earlier claimant finds an event in its inbox, and nothing woke it.
+    assert!(w.wakes(state.path()).is_empty(), "the conflict event wakes no one");
+    let row = &w.call(&a, TOOL_INBOX, json!({}))["messages"][0];
+    assert_eq!(row["from"], json!({"kind": "host"}));
+    assert_eq!(row["event"], "claim_conflict");
+    assert_eq!(row["tab"], b.binding.handle.as_str());
+    assert_eq!(row["paths"], json!(["src/"]));
+    // Claiming again does not pile up events.
+    claim(&w, &b, &["src/"]);
+    let events = traffic_of(state.path(), "p", Some("a")).into_iter().filter(|m| m.kind == Kind::Host).count();
+    assert_eq!(events, 1);
+    // No overlap, no conflict, no event.
+    let quiet = claim(&w, &b, &["docs/"]);
+    assert_eq!(quiet["conflicts"], json!([]));
+}
+
+#[test]
+fn a_claim_expires_after_four_hours_and_ends_with_a_closed_tab_but_not_a_respawn() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let b = grant(state.path(), "p", "b", Class::Cloud);
+    let w = World2::new();
+    claim(&w, &a, &["src/"]);
+    let hour = Duration::from_secs(3600);
+    let almost = World2 { now: w.now.plus(4 * hour - Duration::from_secs(1)), ..World2::new() };
+    assert_eq!(claims_in_list(&almost, &b, &a), json!(["src/"]));
+    let expired = World2 { now: w.now.plus(4 * hour), ..World2::new() };
+    assert_eq!(claims_in_list(&expired, &b, &a), json!([]), "four hours from the last tabs_claim");
+    // A new tabs_claim starts the four hours again.
+    claim(&expired, &a, &["src/"]);
+    assert_eq!(claims_in_list(&expired.now_plus(3 * hour), &b, &a), json!(["src/"]));
+    // The tab exits and respawns: the claim is kept (its saved tab is still there).
+    revoke_tab(&a.pty);
+    assert!(sweep_with(&session_alive, &|_| true, w.now));
+    let a2 = grant(state.path(), "p", "a", Class::Cloud);
+    assert_eq!(claims_in_list(&w, &b, &a2), json!(["src/"]));
+    // The tab is closed (gone from the layout): its claim goes, in memory and on disk.
+    revoke_tab(&a2.pty);
+    assert!(sweep_with(&session_alive, &|_| false, w.now));
+    assert!(persist::load(state.path(), "p").unwrap().claims.is_empty());
+    let a3 = grant(state.path(), "p", "a", Class::Cloud);
+    assert_eq!(claims_in_list(&w, &b, &a3), json!([]));
+}
+
+#[test]
+fn claims_survive_a_restart_for_the_tabs_that_come_back() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let w = World2::new();
+    claim(&w, &a, &["src/"]);
+    store::forget_state(state.path());
+    let a2 = grant(state.path(), "p", "a", Class::Cloud);
+    let b2 = grant(state.path(), "p", "b", Class::Cloud);
+    assert_eq!(claims_in_list(&w, &b2, &a2), json!(["src/"]));
+    let board = board_state_in(state.path(), "p", &session_alive);
+    assert_eq!(board.claims.len(), 1);
+    assert_eq!((board.claims[0].tab.as_str(), board.claims[0].paths.clone()), ("a", strings(&["src/"])));
+}
+
+#[test]
+fn tabs_files_lists_changed_files_overlaps_and_leaves_out_what_has_no_reading() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant_uid(state.path(), "p", "a", Class::Cloud, "uid-a");
+    let b = grant_uid(state.path(), "p", "b", Class::Cloud, "uid-b");
+    let blind = grant(state.path(), "p", "c", Class::Cloud);
+    let w = World2::new();
+    w.changed_files.borrow_mut().insert("a".into(), strings(&["x.rs", "y.rs"]));
+    w.changed_files.borrow_mut().insert("b".into(), strings(&["y.rs", "z.rs"]));
+    let files = w.call(&a, TOOL_FILES, json!({}));
+    assert_eq!(files["status"], "ok");
+    assert_eq!(files["self"], json!({"changed": ["x.rs", "y.rs"]}));
+    let of = |t: &Tab| files["tabs"].as_array().unwrap().iter().find(|r| r["handle"] == t.binding.handle.as_str()).cloned().unwrap();
+    assert_eq!(of(&b), json!({"handle": b.binding.handle, "changed": ["y.rs", "z.rs"]}));
+    assert_eq!(of(&blind), json!({"handle": blind.binding.handle}), "no reading: no `changed` key");
+    let mut handles = vec![a.binding.handle.clone(), b.binding.handle.clone()];
+    handles.sort();
+    let overlap = &files["overlaps"][0];
+    assert_eq!(overlap["path"], "y.rs");
+    let mut got: Vec<String> = overlap["handles"].as_array().unwrap().iter().map(|h| h.as_str().unwrap().to_string()).collect();
+    got.sort();
+    assert_eq!(got, handles);
+    assert_eq!(files["overlaps"].as_array().unwrap().len(), 1);
+    assert!(files.get("partial").is_none());
+    // The caller's own reading is absent too, when there is none.
+    assert_eq!(w.call(&blind, TOOL_FILES, json!({}))["self"], json!({}));
+}
+
+#[test]
+fn changed_files_are_capped_cached_per_tab_and_bounded_by_the_calls_budget() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant_uid(state.path(), "p", "a", Class::Cloud, "uid-a");
+    let b = grant_uid(state.path(), "p", "b", Class::Cloud, "uid-b");
+    let w = World2::new();
+    let many: Vec<String> = (0..80).map(|i| format!("f{i:02}.rs")).collect();
+    w.changed_files.borrow_mut().insert("b".into(), many);
+    let first = w.call(&a, TOOL_FILES, json!({}));
+    assert_eq!(first["tabs"][0]["changed"].as_array().unwrap().len(), files::MAX_FILES_PER_TAB, "capped at 50 per tab");
+    let probes = w.probes.get();
+    w.call(&a, TOOL_FILES, json!({}));
+    w.call(&b, TOOL_FILES, json!({}));
+    assert_eq!(w.probes.get(), probes, "cached: no new probe inside ten seconds");
+    let later = World2 { now: w.now.plus(files::CACHE_TTL), ..World2::new() };
+    later.changed_files.borrow_mut().insert("b".into(), strings(&["new.rs"]));
+    assert_eq!(later.call(&a, TOOL_FILES, json!({}))["tabs"][0]["changed"], json!(["new.rs"]), "read again once the cache is stale");
+    // A call that has no time left answers partial and reads nothing new.
+    let c = grant_uid(state.path(), "p", "c", Class::Cloud, "uid-c");
+    let slow = World2 { files_budget: Duration::ZERO, now: w.now.plus(Duration::from_secs(600)), ..World2::new() };
+    slow.changed_files.borrow_mut().insert("c".into(), strings(&["c.rs"]));
+    let partial = slow.call(&a, TOOL_FILES, json!({}));
+    assert_eq!(partial["partial"], true);
+    assert_eq!(slow.probes.get(), 0, "no budget, no probe");
+    assert!(partial["self"].get("changed").is_none());
+    assert!(partial["tabs"].as_array().unwrap().iter().all(|t| t.get("changed").is_none()), "{partial}");
+    let _ = c;
+}
+
+#[test]
+fn claim_and_files_have_their_own_hourly_budgets() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let w = World2::new();
+    for i in 0..CLAIMS_PER_HOUR {
+        assert_eq!(claim(&w, &a, &["f"])["status"], "ok", "{i}");
+    }
+    assert_eq!(claim(&w, &a, &["f"])["category"], BUDGET);
+    for i in 0..FILES_PER_HOUR {
+        assert_eq!(w.call(&a, TOOL_FILES, json!({}))["status"], "ok", "{i}");
+    }
+    assert_eq!(w.call(&a, TOOL_FILES, json!({}))["category"], BUDGET);
+    assert_eq!(w.call(&a, TOOL_LIST, json!({}))["status"], "ok", "the read budget is a different one");
+}
+
+#[test]
+fn claim_and_files_replies_name_no_scope_tab_id_pty_or_absolute_path() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let scope = "project-secret-id";
+    let a = grant_uid(state.path(), scope, "tab-id-alpha", Class::Cloud, "uid-alpha");
+    let b = grant_uid(state.path(), scope, "tab-id-bravo", Class::Cloud, "uid-bravo");
+    let w = World2::new();
+    w.changed_files.borrow_mut().insert("tab-id-alpha".into(), strings(&["src/a.ts"]));
+    w.changed_files.borrow_mut().insert("tab-id-bravo".into(), strings(&["src/a.ts"]));
+    let replies = vec![
+        w.call(&a, TOOL_CLAIM, json!({"paths": ["src/"], "note": "mine"})),
+        w.call(&b, TOOL_CLAIM, json!({"paths": ["src/a.ts"]})),
+        w.call(&b, TOOL_FILES, json!({})),
+        w.call(&a, TOOL_LIST, json!({})),
+        w.call(&a, TOOL_INBOX, json!({})),
+        w.call(&a, TOOL_CLAIM, json!({"paths": ["../x"]})),
+    ];
+    let state_text = state.path().to_string_lossy().to_string();
+    for reply in replies {
+        let text = reply.to_string();
+        for secret in [scope, "tab-id-alpha", "tab-id-bravo", "uid-alpha", "uid-bravo", a.pty.as_str(), b.pty.as_str(), state_text.as_str()] {
+            assert!(!text.contains(secret), "{secret} in {text}");
+        }
+    }
+}
+
+#[test]
+fn the_lane_has_five_strict_tools() {
+    let _serial = serial();
+    let listed = tools();
+    let names: Vec<&str> = listed.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, TOOLS);
+    assert_eq!(TOOLS, &["tabs_list", "tabs_send", "tabs_inbox", "tabs_claim", "tabs_files"]);
+    for tool in listed.as_array().unwrap() {
+        assert_eq!(tool["inputSchema"]["additionalProperties"], false, "{tool}");
+        let props = tool["inputSchema"]["properties"].as_object().unwrap();
+        for forbidden in ["scope", "project", "tab", "tabId", "kind", "from"] {
+            assert!(!props.contains_key(forbidden), "{} takes {forbidden}", tool["name"]);
+        }
+    }
+    assert!(is_read_only(TOOL_LIST) && is_read_only(TOOL_FILES));
+    assert!(!is_read_only(TOOL_SEND) && !is_read_only(TOOL_INBOX) && !is_read_only(TOOL_CLAIM));
 }

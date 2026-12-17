@@ -46,6 +46,18 @@ export interface TabMessage {
   readBy?: string[];
 }
 
+/** What one live tab claims it is working on (`tabs_claim`): a courtesy, never a lock. */
+export interface TabMessagesClaim {
+  /** The claiming saved tab id. */
+  tab: string;
+  class: string;
+  /** Project-relative; a trailing `/` marks a folder. */
+  paths: string[];
+  note?: string;
+  /** Milliseconds since the epoch, of the last `tabs_claim`. */
+  atMs: number;
+}
+
 /** The board's round counter and Stop (`tabs_mcp_board`). */
 export interface TabMessagesBoard {
   /** False when the mailbox file cannot be read: offer Clear. */
@@ -55,6 +67,8 @@ export interface TabMessagesBoard {
   /** The highest hop count among the scope's live tabs. */
   round: number;
   maxRounds: number;
+  /** Absent on an older backend. */
+  claims?: TabMessagesClaim[];
 }
 
 /** What the window queues after the user's post. */

@@ -14,7 +14,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::identity::{Binding, Class, Sender};
-use super::persist::{self, Dest, Kind, Op, StoredMessage};
+use super::persist::{self, Dest, Kind, Op, StoredClaim, StoredMessage};
 use super::{
     INBOX_PAGE, MAX_BOARD_POSTS, MAX_HOST_EVENTS, MAX_PER_PROCESS, MAX_PER_SCOPE, MAX_ROUNDS, MAX_UNREAD_PER_TAB, WAKES_PER_HOUR,
 };
@@ -149,6 +149,30 @@ impl Message {
     }
 }
 
+/// One tab's claim on project paths, in memory (`tabs_claim`).
+#[derive(Clone, Debug)]
+pub(super) struct ClaimRec {
+    pub(super) state: PathBuf,
+    pub(super) scope: String,
+    /// The claiming saved tab.
+    pub(super) tab: String,
+    pub(super) class: Class,
+    /// Project-relative; a trailing `/` marks a folder.
+    pub(super) paths: Vec<String>,
+    pub(super) note: Option<String>,
+    pub(super) at_ms: u64,
+}
+
+impl ClaimRec {
+    fn to_stored(&self) -> StoredClaim {
+        StoredClaim { tab: self.tab.clone(), class: self.class.to_stored(), paths: self.paths.clone(), note: self.note.clone(), at: self.at_ms }
+    }
+    fn from_stored(state: &Path, scope: &str, c: StoredClaim) -> Option<ClaimRec> {
+        Some(ClaimRec { state: state.to_path_buf(), scope: scope.to_string(), tab: c.tab, class: Class::from_stored(&c.class)?, paths: c.paths, note: c.note, at_ms: c.at })
+    }
+    fn in_scope(&self, state: &Path, scope: &str) -> bool { self.state == state && self.scope == scope }
+}
+
 /// A notice queued for a tab and not yet answered by an inbox read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Pending {
@@ -164,6 +188,8 @@ pub(super) enum Pending {
 pub(super) struct World {
     pub(super) members: Vec<Member>,
     pub(super) messages: Vec<Message>,
+    /// Who claims what ([`set_claim`]): at most one record per saved tab.
+    pub(super) claims: Vec<ClaimRec>,
     /// Saved tabs ([`seat_key`]) a notice is out for. While one is, no wake is
     /// claimed for that tab, however many messages arrive: one notice covers
     /// them all. Cleared when the tab next reads its inbox, when it is
@@ -202,6 +228,11 @@ pub(super) fn ensure_loaded(w: &mut World, state: &Path, scope: &str, now_ms: u6
             w.messages.push(message);
         }
     }
+    for stored in file.claims {
+        if let Some(claim) = ClaimRec::from_stored(state, scope, stored).filter(|c| !persist::claim_expired(c.at_ms, now_ms)) {
+            w.claims.push(claim);
+        }
+    }
     w.loaded.insert(key);
     Ok(())
 }
@@ -214,9 +245,10 @@ pub(super) fn scope_available(me: &Binding, now: Now) -> bool {
 
 /// Drop messages past their life at `now_ms`; whether any went.
 pub(super) fn prune_at(world: &mut World, now_ms: u64) -> bool {
-    let before = world.messages.len();
+    let before = world.messages.len() + world.claims.len();
     world.messages.retain(|m| !m.expired(now_ms));
-    world.messages.len() != before
+    world.claims.retain(|c| !persist::claim_expired(c.at_ms, now_ms));
+    world.messages.len() + world.claims.len() != before
 }
 
 /// Seat a granted spawn: replaces the member of the same saved tab (a respawn
@@ -255,13 +287,31 @@ pub(crate) fn rebind_pty(old: &str, new: &str) {
 /// tab stops being listed) and messages past their life. Called at a PTY's
 /// exit (`terminal`), and rings the window when anything went. A respawn of
 /// the same saved tab is enrolled again and finds its unread.
-pub fn sweep() -> bool { sweep_with(&crate::services::root_mcp::session_alive, Now::real()) }
+pub fn sweep() -> bool { sweep_with(&crate::services::root_mcp::session_alive, &tab_exists, Now::real()) }
 
-pub(super) fn sweep_with(alive: &dyn Fn(&str) -> bool, now: Now) -> bool {
+/// Whether the saved tab of `b` is still in its scope's layout: a respawn
+/// keeps it, a close does not. Anything but a plain "no such tab" counts as
+/// still there.
+fn tab_exists(b: &Binding) -> bool {
+    use crate::services::workspace::{read_tab_in, TAB_NOT_FOUND};
+    !matches!(read_tab_in(&b.seat.path(), &b.seat.id, || Ok(())), Err(e) if e == TAB_NOT_FOUND)
+}
+
+pub(super) fn sweep_with(alive: &dyn Fn(&str) -> bool, exists: &dyn Fn(&Binding) -> bool, now: Now) -> bool {
     let mut w = world().lock_ok();
     let before = w.members.len();
-    w.members.retain(|m| alive(&m.session));
+    let (kept, left): (Vec<Member>, Vec<Member>) = std::mem::take(&mut w.members).into_iter().partition(|m| alive(&m.session));
+    w.members = kept;
     let gone = w.members.len() != before;
+    // A claim ends when its tab is closed, not when it respawns: a left tab
+    // that is still in the layout keeps its claim (until it expires).
+    for member in left.iter().filter(|m| !exists(&m.binding)) {
+        let (state, scope, tab) = (&member.binding.seat.state, &member.binding.seat.scope, &member.binding.seat.id);
+        if w.claims.iter().any(|c| c.in_scope(state, scope) && c.tab == *tab) {
+            let _ = persist::apply(state, scope, &[Op::SetClaim { tab: tab.clone(), claim: None }], now.ms);
+            w.claims.retain(|c| !(c.in_scope(state, scope) && c.tab == *tab));
+        }
+    }
     let expired = prune_at(&mut w, now.ms);
     drop(w);
     if gone || expired { changed(); }
@@ -767,6 +817,34 @@ pub(super) fn read_inbox(me: &Binding, ack: &[String], now: Now) -> Result<Inbox
     Ok(Inbox { rows, total, pty, changed })
 }
 
+/// Replace everything `me` claims with `paths` (already cleaned; none releases
+/// the claim). The file is patched before memory; the claim lasts
+/// [`persist::CLAIM_LIFE`] from now.
+pub(super) fn set_claim(me: &Binding, paths: Vec<String>, note: Option<String>, now: Now) -> Result<(), Refusal> {
+    let (state, scope) = (&me.seat.state, &me.seat.scope);
+    let mut w = world().lock_ok();
+    ensure_loaded(&mut w, state, scope, now.ms).map_err(|()| Refusal::Unavailable)?;
+    prune_at(&mut w, now.ms);
+    let claim = (!paths.is_empty()).then(|| ClaimRec {
+        state: state.clone(), scope: scope.clone(), tab: me.seat.id.clone(), class: me.class.clone(), paths, note, at_ms: now.ms,
+    });
+    persist::apply(state, scope, &[Op::SetClaim { tab: me.seat.id.clone(), claim: claim.as_ref().map(ClaimRec::to_stored) }], now.ms)
+        .map_err(|_| Refusal::Unavailable)?;
+    w.claims.retain(|c| !(c.in_scope(state, scope) && c.tab == me.seat.id));
+    w.claims.extend(claim);
+    Ok(())
+}
+
+/// The claims standing in `me`'s scope under `me`'s class, its own and its
+/// siblings'.
+pub(super) fn scope_claims(me: &Binding, now: Now) -> Vec<ClaimRec> {
+    let (state, scope) = (&me.seat.state, &me.seat.scope);
+    let mut w = world().lock_ok();
+    if ensure_loaded(&mut w, state, scope, now.ms).is_err() { return Vec::new(); }
+    prune_at(&mut w, now.ms);
+    w.claims.iter().filter(|c| c.in_scope(state, scope) && c.class == me.class).cloned().collect()
+}
+
 /// How many hops `me`'s conversation has run (its depth).
 pub(super) fn depth_of(me: &Binding) -> u8 {
     world().lock_ok().members.iter().find(|m| m.binding.same_seat(me)).map_or(0, |m| m.depth)
@@ -783,6 +861,23 @@ pub struct BoardState {
     /// The highest depth among the scope's live tabs.
     pub round: u8,
     pub max_rounds: u8,
+    /// What live tabs of the scope claim (courtesy data, never a lock).
+    pub claims: Vec<ClaimView>,
+}
+
+/// One tab's claim for the window's Board.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ClaimView {
+    /// The claiming saved tab id.
+    pub tab: String,
+    pub class: String,
+    /// Project-relative; a trailing `/` marks a folder.
+    pub paths: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// Milliseconds since the epoch, of the last `tabs_claim`.
+    pub at_ms: u64,
 }
 
 pub fn board_state_in(state: &Path, scope: &str, alive: &dyn Fn(&str) -> bool) -> BoardState {
@@ -791,7 +886,12 @@ pub fn board_state_in(state: &Path, scope: &str, alive: &dyn Fn(&str) -> bool) -
     let round = w.members.iter()
         .filter(|m| m.binding.seat.state == state && m.binding.seat.scope == scope && alive(&m.session))
         .map(|m| m.depth).max().unwrap_or(0);
-    BoardState { available, held: w.held.contains(&(state.to_path_buf(), scope.to_string())), round, max_rounds: MAX_ROUNDS }
+    let claims = w.claims.iter()
+        .filter(|c| c.in_scope(state, scope))
+        .filter(|c| w.members.iter().any(|m| m.binding.seat.state == state && m.binding.seat.scope == scope && m.binding.seat.id == c.tab && alive(&m.session)))
+        .map(|c| ClaimView { tab: c.tab.clone(), class: c.class.to_stored(), paths: c.paths.clone(), note: c.note.clone(), at_ms: c.at_ms })
+        .collect();
+    BoardState { available, held: w.held.contains(&(state.to_path_buf(), scope.to_string())), round, max_rounds: MAX_ROUNDS, claims }
 }
 
 /// Stop (`true`) or Resume (`false`) the automatic turns of `scope`: while
@@ -811,6 +911,7 @@ pub(super) fn forget_state(state: &Path) {
     let mut w = world().lock_ok();
     w.members.retain(|m| m.binding.seat.state != state);
     w.messages.retain(|m| m.state != state);
+    w.claims.retain(|c| c.state != state);
     w.loaded.retain(|(s, _)| s != state);
     let prefix = format!("{}\0", state.display());
     w.pending.retain(|key, _| !key.starts_with(&prefix));
