@@ -101,7 +101,10 @@ their external app.
 
 - **Ctrl+S** saves, **Ctrl+Z** / **Ctrl+Shift+Z** undo and redo, **Ctrl+F**
   finds, **Ctrl+R** finds and replaces (with a case toggle), Tab / Shift+Tab
-  indent. Lines you have changed but not saved are marked in the gutter.
+  indent. In the find box, **Tab** / **Shift+Tab** step through the matches and
+  **Enter** closes the box with the cursor at the current match. Back in the
+  text, **F3** / **Shift+F3** jump to the next / previous match of the last
+  search. Lines you have changed but not saved are marked in the gutter.
 - If the file changes on disk (an agent edited it), a banner offers to reload
   it; nothing you typed is thrown away without asking.
 - In a `.py` file, **Ctrl+click** a name to go to its definition, also into

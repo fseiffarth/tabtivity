@@ -218,10 +218,13 @@ projects level and another inside a pane; the bar, the caps and the cheat sheet 
 
 ## In editors and viewers
 
-The editor's own keys — Ctrl+F find, Ctrl+R replace, Ctrl+Space
+The editor's own keys — Ctrl+F find, Ctrl+R replace, F3 / Shift+F3 next
+and previous match of the last search, Ctrl+Space
 autocomplete, Ctrl+Z / Ctrl+Y undo and redo, Ctrl+S save, Ctrl+Shift+C
 comment the lines — are defaults too, in the settings page's *Editor* list.
-Keys inside a suggestion, the find bar or a dialog stay as they are.
+Keys inside a suggestion, the find bar or a dialog stay as they are. In the
+find bar, Tab / Shift+Tab step through the matches and Enter closes it with the
+cursor at the current one.
 
 - **Ctrl+Space** asks the local model for an autocomplete suggestion (when
   autocomplete is on for that file type). Tab accepts it, Alt+→ takes one

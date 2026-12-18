@@ -994,11 +994,10 @@ export function CodeEditor({
   // the middle of the view. Focus stays in the find input so Enter keeps cycling;
   // the overlay's `current` highlight shows where we are. The line-based scroll
   // mirrors the SyncTeX `gotoLine` math (approximate under soft-wrap, exact else).
-  const revealMatch = useCallback(
-    (index: number) => {
+  const revealRange = useCallback(
+    (m: { start: number; end: number }) => {
       const el = textareaRef.current;
-      const m = matches[index];
-      if (!el || !m) return;
+      if (!el) return;
       el.selectionStart = m.start;
       el.selectionEnd = m.end;
       const line = indexedLine(starts, m.start); // 1-based
@@ -1011,7 +1010,14 @@ export function CodeEditor({
       el.scrollTop = Math.max(0, target);
       syncScroll();
     },
-    [matches, starts, syncScroll, lineTop, effectiveLineHeight],
+    [starts, syncScroll, lineTop, effectiveLineHeight],
+  );
+  const revealMatch = useCallback(
+    (index: number) => {
+      const m = matches[index];
+      if (m) revealRange(m);
+    },
+    [matches, revealRange],
   );
 
   const goToMatch = useCallback(
@@ -1204,11 +1210,13 @@ export function CodeEditor({
   // on every idle pause would be noise; markless is the steady signal.
   const spellReported = useRef(false);
   const [grammarStatus, setGrammarStatus] = useState<string | null>(null);
+  // Anchored to the mark's box, not the pointer: above the word (below it near
+  // the top edge), so the card never covers the word or its own line.
   const [grammarTip, setGrammarTip] = useState<
     { left: number; top: number; range: GrammarRange } | null
   >(null);
-  // Close the hover tooltip on a short delay, so the pointer can travel from the
-  // underlined mark up into the tooltip (to click Apply) without it vanishing.
+  // Close the hover tooltip on a short delay only while the pointer heads from
+  // the mark toward the card (to click Fix); any other move closes it at once.
   const grammarTipTimer = useRef<number | null>(null);
   const cancelGrammarTipClose = useCallback(() => {
     if (grammarTipTimer.current != null) {
@@ -1570,13 +1578,33 @@ export function CodeEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, caseSensitive, findOpen]);
 
+  // In the find field, Tab / Shift+Tab step to the next / previous match and
+  // Enter jumps into the text: the bar closes and the caret lands at the start
+  // of the current match, ready to type there. With no match, Tab stays an
+  // ordinary Tab (focus moves on through the bar) and Enter does nothing.
   const onFindKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      goToMatch(e.shiftKey ? -1 : 1);
-    } else if (e.key === "Escape") {
+    if (e.key === "Escape") {
       e.preventDefault();
       closeFind();
+      return;
+    }
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.key === "Tab") {
+      if (matches.length === 0) return;
+      e.preventDefault();
+      goToMatch(e.shiftKey ? -1 : 1);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const m = matches[current];
+      if (!m) return;
+      revealMatch(current);
+      closeFind();
+      const el = textareaRef.current;
+      if (el) {
+        el.selectionStart = m.start;
+        el.selectionEnd = m.start;
+        emitCaret();
+      }
     }
   };
 
@@ -1599,6 +1627,29 @@ export function CodeEditor({
   // the tab), not only when the textarea holds focus — it catches the key as
   // it bubbles up. Ctrl/Cmd+R is also always intercepted so it never falls
   // through to the webview's page reload, which would tear down the app.
+  // F3 / Shift+F3 (`editorFindNext` / `editorFindPrev`): with the bar open,
+  // step its current match like Tab / Shift+Tab. With it closed, walk the last
+  // search word from the caret, wrapping at the ends, and select the hit so it
+  // shows without the overlay. No search word yet opens the bar.
+  const findAgain = (dir: 1 | -1) => {
+    if (findOpen) {
+      goToMatch(dir);
+      return;
+    }
+    const el = textareaRef.current;
+    const hits = query ? findMatches(draft, query, caseSensitive) : [];
+    if (!el || hits.length === 0) {
+      if (!query) openFind();
+      return;
+    }
+    const m =
+      dir === 1
+        ? (hits.find((h) => h.start > el.selectionStart) ?? hits[0])
+        : ([...hits].reverse().find((h) => h.start < el.selectionStart) ?? hits[hits.length - 1]);
+    revealRange(m);
+    emitCaret();
+  };
+
   const onContainerKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const overrides = shortcutOverrides;
     const reload = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "r";
@@ -1609,6 +1660,12 @@ export function CodeEditor({
       e.preventDefault();
       if (replaceOpen) replaceInputRef.current?.focus();
       else openFind(true);
+    } else if (
+      actionMatches("editorFindNext", overrides, e) ||
+      actionMatches("editorFindPrev", overrides, e)
+    ) {
+      e.preventDefault();
+      findAgain(actionMatches("editorFindNext", overrides, e) ? 1 : -1);
     } else if (reload) {
       // The webview's reload, still kept off Ctrl+R when replace moved away.
       e.preventDefault();
@@ -3237,6 +3294,7 @@ export function CodeEditor({
               placeholder={t("pdfViewer.findLabel")}
               aria-label={t("pdfViewer.findLabel")}
               spellCheck={false}
+              title={t("fileViewer.findInputTitle")}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={onFindKeyDown}
             />
@@ -3256,7 +3314,7 @@ export function CodeEditor({
               className="file-viewer-find-btn"
               onClick={() => goToMatch(-1)}
               disabled={matches.length === 0}
-              title={t("pdfViewer.prevMatchTitle")}
+              title={t("fileViewer.findPrevTitle")}
               aria-label={t("pdfViewer.prevMatchLabel")}
             >
               ↑
@@ -3265,7 +3323,7 @@ export function CodeEditor({
               className="file-viewer-find-btn"
               onClick={() => goToMatch(1)}
               disabled={matches.length === 0}
-              title={t("pdfViewer.nextMatchTitle")}
+              title={t("fileViewer.findNextTitle")}
               aria-label={t("pdfViewer.nextMatchLabel")}
             >
               ↓
