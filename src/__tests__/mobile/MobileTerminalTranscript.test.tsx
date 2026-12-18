@@ -680,6 +680,43 @@ describe(`${BRAND.display} Mobile Focus reads the stored session`, () => {
     expect(scrollIntoView.mock.contexts[0]).toBe(prompts[prompts.length - 1]);
   });
 
+  it("takes the pinned prompt down while a question card sits under it", async () => {
+    localStorage.setItem(storageKey("mobile.view.claude-code"), "focus");
+    vi.stubGlobal("fetch", sidecarFetch(() => ({
+      ...STORED,
+      entries: [
+        { kind: "prompt", text: "ask me", at: "2026-09-27T10:00:00Z" },
+        { kind: "answer", text: "Which colour?\n→ Red", at: "2026-09-27T10:00:01Z", questions: [{ question: "Which colour?", answer: "Red", options: [{ label: "Red", chosen: true }, { label: "Blue" }] }] },
+      ],
+    })));
+    // The output's top edge sits at 100; the prompt bubble scrolled away above
+    // it, and the question card placed by `cardTop`, 200 tall.
+    let cardTop = 110;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("readable-output")) return new DOMRect(0, 100, 400, 600);
+      if (this.dataset.prompt !== undefined) return new DOMRect(0, 20, 300, 40);
+      if (this.classList.contains("transcript-screen")) return new DOMRect(0, cardTop, 300, 200);
+      return new DOMRect(0, 0, 300, 0);
+    });
+    const pinnedText = () => screen.queryByRole("button", { name: "Your prompt for this answer — show it" })?.querySelector(".readable-pinned-prompt-text")?.textContent ?? null;
+    render(<Terminal tab={TAB} back={() => {}} />);
+    await settle();
+    const output = document.querySelector(".readable-output") as HTMLElement;
+    // The card's question at the top of the view: no pin over it.
+    expect(pinnedText()).toBeNull();
+    // Below the strip the pin covers, the card leaves it be.
+    cardTop = 300;
+    fireEvent.scroll(output);
+    expect(pinnedText()).toBe("ask me");
+    // Scrolled past, the card is out of the strip too.
+    cardTop = -150;
+    fireEvent.scroll(output);
+    expect(pinnedText()).toBe("ask me");
+    cardTop = 120;
+    fireEvent.scroll(output);
+    expect(pinnedText()).toBeNull();
+  });
+
   it("keeps a chosen Chat on the stored session while none reads yet, never the screen", async () => {
     localStorage.setItem(storageKey("mobile.view.claude-code"), "focus");
     let stored: unknown = { available: false, reason: "no_session", entries: [], truncated: false };

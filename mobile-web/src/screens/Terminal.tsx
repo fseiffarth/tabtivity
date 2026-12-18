@@ -690,6 +690,11 @@ function QuestionList({ prompt, tabs, tabFocus, tabSubmit, question, sent, sendi
  * and a question turned down saying so. It is one record, so it is drawn once
  * and never changes.
  */
+/** The pinned prompt's gap below the top of the chat (px), and its height
+ * before it was first drawn: two lines of `.readable-pinned-prompt`. */
+const PINNED_PROMPT_GAP = 6;
+const PINNED_PROMPT_HEIGHT = 56;
+
 /** An agent chat's tips, in the order they come (`HintQueue`). */
 const CHAT_TIPS: readonly HintKey[] = ["statusModel", "composerAttach", "composerKeys", "composerPlanGoal", "composerClear", "composerCommit", "composerMic", "statusLamp", "statusMode", "statusWorktree", "sendHold", "chatMenu", "sentFiles", "fileHold", "markup", "pdfBlackOut", "codeCopy", "resumeChat", "handsFree", "voiceNavigate", "chatSwipe"];
 const TABBY_TIPS: readonly HintKey[] = ["sendHold", "chatMenu", "chatSwipe"];
@@ -1026,11 +1031,18 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
    * prompt the read left behind "Show earlier turns" rides on that button,
    * so the turn that opens on its answers pins it too. The subagent index sticks over the top of the chat:
    * a bubble behind it is out of sight too, and the pin sits under it
-   * (`pinnedTop`, px below the view's top) — drawn over it, it was hidden. */
+   * (`pinnedTop`, px below the view's top) — drawn over it, it was hidden.
+   * A question card (`.transcript-screen`: the live dialog, an asked or an
+   * unread one) in the strip the pin covers takes it down: drawn over the
+   * card, it hid the question being asked. */
   const [pinnedPrompt, setPinnedPrompt] = useState("");
   const [pinnedTime, setPinnedTime] = useState("");
   const [pinnedTop, setPinnedTop] = useState(0);
   const pinnedPromptEl = useRef<HTMLElement | null>(null);
+  /** The pin as drawn, and its last height (two lines until it was drawn):
+   * the strip a question card must stay out of. */
+  const pinnedButton = useRef<HTMLButtonElement | null>(null);
+  const pinnedHeight = useRef(PINNED_PROMPT_HEIGHT);
   const checkPinnedPrompt = useCallback(() => {
     const stream = readableHost.current;
     const prompts = stream?.querySelectorAll<HTMLElement>("[data-prompt]") ?? [];
@@ -1048,6 +1060,13 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       owner = box.bottom <= top ? prompts[i] : null;
       break;
     }
+    const drawn = pinnedButton.current?.offsetHeight;
+    if (drawn) pinnedHeight.current = drawn;
+    const strip = top + PINNED_PROMPT_GAP + pinnedHeight.current;
+    if (owner && [...(stream?.querySelectorAll<HTMLElement>(".transcript-screen") ?? [])].some((card) => {
+      const box = card.getBoundingClientRect();
+      return box.height > 0 && box.top < strip && box.bottom > top;
+    })) owner = null;
     pinnedPromptEl.current = owner;
     setPinnedPrompt((owner?.dataset.prompt ?? "").trim());
     setPinnedTime(owner?.dataset.promptTime ?? owner?.querySelector(":scope > .transcript-time")?.textContent ?? "");
@@ -2708,7 +2727,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     {cloudSession && openTab && <div className="readable-notice">{teleportError || t("mobile.focus.cloudTeleportNote")}</div>}
   </>;
   // New turns push the prompt up as surely as a scroll does.
-  useLayoutEffect(checkPinnedPrompt, [checkPinnedPrompt, view, sessionFocus, sessionEntries, openStep, openChatIndex]);
+  useLayoutEffect(checkPinnedPrompt, [checkPinnedPrompt, view, sessionFocus, sessionEntries, openStep, openChatIndex, liveQuestion, unreadQuestion]);
   const jumpToLatest = () => {
     const stream = readableHost.current;
     if (!stream) return;
@@ -2804,6 +2823,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     label: option.label,
     description: option.description ?? (option.unavailable ? t("terminal.reader.modelUnavailable") : undefined),
     current: option.number === shownAt,
+    disabled: option.unavailable,
   }));
   const pickerOptions = tab.kind === "agent" && isOpenCodeModelList(agentLabel, shownStep?.title)
     ? groupOpenCodeModels(pickerOptionsRaw).flatMap((group) => group.options.map((option) => ({
@@ -2823,7 +2843,6 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const effortNow = status?.effort ?? sessionWork?.effort ?? (effortPicked || undefined);
   const effortOffered = tab.kind === "agent" && !tab.local_model && !bare && agentKey === "claude";
   /** Antigravity prints its effort in the footer beside the model, and the
-    disabled: option.unavailable,
    * chip shows it the same way as Claude's: the model, then the level as a gauge. */
   const effortGauge = effortOffered || (antigravity && !tab.local_model && !bare);
   /** The model chip: the model, then the level as a gauge. The tag's own
@@ -3357,7 +3376,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
         </section>
         {indexLinkSheet}
         {artifactTarget && <ArtifactSheet tabId={tab.id} target={artifactTarget} onClose={() => setArtifactTarget(null)} />}
-        {!openStep && pinnedPrompt && <button className="readable-pinned-prompt" style={pinnedTop ? { top: pinnedTop + 6 } : undefined} aria-label={t("mobile.focus.lastPrompt")}
+        {!openStep && pinnedPrompt && <button ref={pinnedButton} className="readable-pinned-prompt" style={pinnedTop ? { top: pinnedTop + PINNED_PROMPT_GAP } : undefined} aria-label={t("mobile.focus.lastPrompt")}
           onClick={() => pinnedPromptEl.current?.scrollIntoView({ block: "start", behavior: "smooth" })}>
           <span className="readable-pinned-prompt-text">{pinnedPrompt}</span>
           {pinnedTime && <small className="transcript-time">{pinnedTime}</small>}
