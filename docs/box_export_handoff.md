@@ -269,8 +269,83 @@ Not run live.
 
 ## D — independent review
 
-_pending_
+Branch `box-export-review` (from `box-export` f3ccd2ef8). Read the whole range
+`921bd6700..box-export` without relying on the A/B/C notes. **No confirmed bug
+found, so no code was changed**; this commit is the handoff only.
+
+**Checked, found sound**
+- Entry allowlist: `box_window` takes only the entry the set manifest's `box`
+  record lists, only if it is exactly `box/box.<ext>`, stored, unencrypted and
+  inside the file; read in place; manifest read capped at 16 MiB; newer
+  `BOX_FORMAT` refused. All covered by `open_box` unit tests.
+- Folder unpack: `claim_new_box_folder` makes the folder with an exclusive
+  `create_dir` under `update_boxes`; `fresh_box_folder` re-checks real+empty;
+  `extract_section` (enclosed names, links last, no link under a link,
+  create-new files) is the project importer's own. The file's links manifest
+  (both names) is removed before `ensure_box_folder`. The agent docs are
+  written no-follow and a link/non-regular doc is skipped, so a planted
+  `CLAUDE.md -> elsewhere` link is never written through.
+- `folder` writers: only `ensure_box_folder` and `claim_new_box_folder`
+  (grep of `.folder =`); every boxes-file write goes through `update_boxes`,
+  `create_box` or `update_box` (all under the lock); the join-then-create race
+  is retried once.
+- Name, colour, relations from the manifest: name through `clean_box_name`
+  (an invalid one fails the call before anything is written), colour only
+  `#rrggbb`, relations rebuilt from source/target/kind/hint on landed ids,
+  clipped and capped. Manifest paths (`folder`, member `directory`/`mirror`,
+  agent homes) are only ever the "old" side of a re-pointing whose "new" side is
+  a local path; a hostile value can only re-point the file's own tabs.
+- Tabs: raw `terminals.json` -> `TerminalSession` -> `adopt_untrusted_session`
+  for `box:<id>` (same sanitizer and `open_apps` drop as a project); re-pointing
+  is one pass, so nothing is rewritten twice. Conversations go through
+  `import_agent_history` (allowlist, no links, no logins/config).
+- Export: folder walk never follows links (`walk_tree`), member links, the links
+  manifest and generated doc blocks are left out, docs keep only the user's text,
+  a set without `boxId` serializes as before (no `box` key), a box-part error is
+  an `ExportBoxOutcome.error` with the members already in the set.
+- Frontend: export dialog without `boxId` unchanged; box mode preticks members
+  in box order and sends `boxId`; the import dialog calls `import_box_from_set`
+  after the members with the ids they landed under. All seven note tokens the
+  Rust emits (`memberUnknown`, `boxStateNotApplied`, `folderNotRestored`,
+  `sessionNotRestored`, `sessionUnreadable`, `sessionSanitized`,
+  `agentHistoryNotRestored`) have `transfer.boxNote.*` keys in en/de/es/fr/it. `UntestedTag` ids
+  `transfer.exportBox`, `transfer.importBox` have register rows. No hardcoded
+  display text, no bare `listen()`, no new `any`. `scripts/brand-check.sh` and
+  `git diff --check` pass; filemap rows present.
+
+**Rejected**
+- "A link in an imported box folder can point anywhere": same as a project
+  bundle, and a fenced agent can already plant links in a box folder, so host
+  confinement must not follow links regardless. Nothing new.
+- "`.git`/`.claude/` in the imported folder": as trusted as an imported
+  project folder, not executed by this code (B's flag, agreed).
+
+**Gates** (`scripts/gates-job.sh start --all`, tree = `box-export` unchanged,
+~34 min on a loaded machine): brand, whitespace, lint-fe, clippy (workspace),
+clippy-dlib, clippy-dmn, build, vitest, `cargo test --workspace`, and the
+daemon-build test all PASS. Not run live.
+
+### Flagged for user (from D)
+- `import_box_from_set` maps members through the request's `projectId`s and only
+  checks that each is a registered project. It cannot know the set imported it,
+  so a client calling the command directly could put any registered project in
+  the new box. The dialog sends only the ids that landed. A stricter check would
+  need the import to record which ids it created.
+- B's gotcha says a planted top-level link named like a member leaves that member
+  unlinked; by `write_box_member_links` / `plan_member_links` the member instead
+  gets a `-1`-suffixed link name. Harmless either way.
+- Box tab entries that carry a project id in an extra key (if any do) are not
+  re-mapped, only paths are. Not verified against a live box; worth a click-through.
+- `preview_box_export` fails whole when the box's conversation tally errors (the
+  dialog then shows an error and no box section) rather than showing the part
+  that worked.
+- Existing-box row in the import dialog is a disabled, checked checkbox driven
+  by the other "Join the same boxes" switch; a user may expect to untick it.
+- `core_dispatch::USER_CONFINED` has `import_box_from_set` after
+  `import_external_file` (not alphabetical; no test requires it).
+- Empty-folder claim for tabs-only boxes departs from the plan text (B's flag).
 
 ## Flagged for user
 
-_none yet_
+Nothing needs a decision before merging. The reviewer's list is under D; the
+first item (member ids trusted from the request) is the one to weigh.
