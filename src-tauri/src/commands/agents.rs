@@ -1563,8 +1563,10 @@ pub async fn agent_tab_artifact(
 /// `available: false` with the reason, never an error. `remote_host` is the
 /// host (`primary` or a worker id) a remote project's tab runs on, whose
 /// conversation is on that host (`services::remote_transcript`); unset for a
-/// tab that runs here. `thinking` adds a local-model OpenCode tab's reasoning
-/// as `thinking` entries (the desktop and phone Chat's reads; nothing else asks).
+/// tab that runs here. `thinking` adds each turn's tool calls as `step`
+/// entries and the reasoning the CLI writes out as `thinking` ones — a
+/// local-model OpenCode tab's, Claude's and Codex's (the desktop and phone
+/// Chat's reads; nothing else asks).
 /// `host_model` marks a tab on its machine's own model server
 /// (`local_runtime::host_spawn`): its store is in that machine's
 /// `-agent-home-local` home (this, and the four reads above, take it).
@@ -1624,6 +1626,7 @@ pub async fn agent_tab_transcript(
                 subagent.as_deref(),
                 version.as_deref(),
                 limit.unwrap_or(DEFAULT_LIMIT),
+                thinking == Some(true),
             );
             read.watched = arm_stored_chat_watch(
                 watch.as_deref(),
@@ -1672,7 +1675,8 @@ pub async fn agent_tab_transcript(
                 thinking == Some(true),
             )
         } else {
-            agent_transcript::agent_session_transcript(
+            // The chats' read (`thinking`): every CLI's tool calls too.
+            agent_transcript::agent_session_transcript_with(
                 &agent,
                 project_id.as_deref(),
                 tab_dir.as_deref(),
@@ -1681,6 +1685,7 @@ pub async fn agent_tab_transcript(
                 subagent.as_deref(),
                 version.as_deref(),
                 limit.unwrap_or(DEFAULT_LIMIT),
+                thinking == Some(true),
             )
         };
         read.watched = arm_transcript_watch(

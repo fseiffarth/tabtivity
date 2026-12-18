@@ -2226,7 +2226,7 @@ Tabtivity:
   `MUSE_PROBE_HOME=<home> MUSE_PROBE_DIR=<folder> cargo test -p tabtivity --lib
   reads_a_real_muse_store -- --ignored --nocapture` on a store the new
   version wrote (`--provider echo`, a turn, then `resume --last` and another).
-  Tool calls are not read, so there are no Diffs.
+  Tool calls are read only for the Chat's work block (`assistant_tool_calls_committed` matched to the `tool_result*` records by call id, field names taken from the 1.5.1 binary, not yet checked against a real log: run the ignored `reads_a_real_muse_store` test on a store with tool calls); there are still no Diffs.
 - Its menus number rows with no stop: `⟩ 1  Trust and continue` / `  2  Quit`
   (1.3.0 drew `>`). Neither version lit the decision lamp. `prompt.ts`
   `hasMuseMenu` now reads the 1.4.15 shape, held by `agentPrompt.test.ts`.

@@ -319,9 +319,11 @@ pub fn transcript(
     transcript_with(project_id, tab, subagent, version, limit, false)
 }
 
-/// [`transcript`], with a local-model OpenCode tab's reasoning as `thinking`
-/// entries when `thinking` is set — the phone chat's read, as the window's
-/// bridge asks for it; a next-prompt suggestion reads without.
+/// [`transcript`], with each turn's tool calls as `step` entries and the
+/// reasoning the CLI writes out as `thinking` ones when `thinking` is set
+/// (`agent_transcript::agent_session_transcript_with`) — the phone chat's
+/// read, as the window's bridge asks for it; a next-prompt suggestion reads
+/// without.
 pub fn transcript_with(
     project_id: &str,
     tab: &ResolvedTab,
@@ -367,7 +369,7 @@ pub fn transcript_with(
     }
     let own_read = subagent.is_none() && !helpers.is_empty();
     let inner_version = if own_read { helpers.inner_version(version) } else { version.map(str::to_string) };
-    let read = agent_transcript::agent_session_transcript(
+    let read = agent_transcript::agent_session_transcript_with(
         &tab.cmd,
         Some(project_id),
         Some(&tab.cwd),
@@ -376,6 +378,7 @@ pub fn transcript_with(
         subagent,
         inner_version.as_deref(),
         limit,
+        thinking,
     );
     if own_read { helpers.apply(read) } else { read }
 }

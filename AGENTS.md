@@ -200,7 +200,7 @@ Security / data loss:
   the user's own CLI config.
 - `services::mobile_control`: raw project ids, paths, commands, tmux targets
   never cross the browser API. One exception: an agent's shell command lines
-  (running ones and the session's history) and a local-model turn's tool-call
+  (running ones and the session's history) and a chat turn's tool-call
   details (output tails, hits, errors: `mask_steps`) cross masked
   (`shell_mask`: project-relative, other paths cut to the leaf, secrets
   hidden) — never send one past it.

@@ -739,6 +739,9 @@ fn step_entry(part: &Value, created: i64, directory: &str) -> Option<TranscriptE
     let shell = matches!(tool, "bash" | "shell");
     let subject = if shell {
         input("description").map(str::to_string)
+    } else if tool == "skill" {
+        // The skill it loaded: OpenCode 2 names it `id`, 1.x `name`.
+        input("id").or_else(|| input("name")).map(str::to_string)
     } else {
         input("filePath").or_else(|| input("path")).or_else(|| input("file_path")).map(|path| step_path(path, directory))
             .or_else(|| input("pattern").map(str::to_string))
@@ -1138,6 +1141,8 @@ mod tests {
             {"type": "tool", "name": "bash", "state": {"status": "completed", "input": {"command": "rm -rf /secret/x", "description": "Clean the build"}}},
             {"type": "tool", "name": "read", "state": {"status": "error", "input": {"filePath": elsewhere}}},
             {"type": "tool", "name": "task", "state": {"status": "completed", "input": {"description": "Explore"}}},
+            {"type": "tool", "name": "skill", "state": {"status": "completed", "input": {"id": "pdf"}}},
+            {"type": "tool", "name": "skill", "state": {"status": "completed", "input": {"name": "docx"}}},
             {"type": "text", "text": "Reading done."},
         ], "time": {"completed": 40}}));
         // Still streaming: its tool calls show, its text does not yet.
@@ -1154,12 +1159,14 @@ mod tests {
             ("step", file(&Path::new("slides").join("a.tex")).as_str()),
             ("step", "Clean the build"),
             ("step", "notes.md"),
+            ("step", "pdf"),
+            ("step", "docx"),
             ("answer", "Reading done."),
             ("step", "TODO"),
             ("step", "comments.txt"),
         ]);
         let steps: Vec<_> = read.entries.iter().filter(|e| e.kind == "step").map(|e| (e.role.as_deref().unwrap(), e.running, e.error)).collect();
-        assert_eq!(steps, [("read", false, false), ("bash", false, false), ("read", false, true), ("grep", false, false), ("edit", true, false)]);
+        assert_eq!(steps, [("read", false, false), ("bash", false, false), ("read", false, true), ("skill", false, false), ("skill", false, false), ("grep", false, false), ("edit", true, false)]);
         assert!(!read.entries.iter().any(|e| e.text.contains("rm -rf")), "a shell command line never shows");
     }
 
