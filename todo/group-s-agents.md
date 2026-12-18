@@ -3696,9 +3696,10 @@ unchanged; the new agents are additive.
     - [ ] ❌ Doesn't work on macOS
 - [ ] 🖐️ Idle wake (`tabs.mcp.wake`) — Manage CLIs → Tools: turn on the
   project's wake switch under the tab messaging switch. Send a busy tab two
-  messages: the notice is typed once it finishes, once for both. Its reply
-  to the sender does not wake the sender; after you type into it, its next
-  message does. With the switch off nothing is typed by itself.
+  messages: the notice is typed once it finishes, once for both. A reply it
+  sends back wakes the sender in turn, up to six hops (the Board's row shows
+  "round n of 6"); a board post or your own post never wakes by itself. With
+  the switch off nothing is typed by itself.
     - [ ] ✅ Works on Linux (X11)
     - [ ] ❌ Doesn't work on Linux (X11)
     - [ ] ✅ Works on Linux (Wayland)
@@ -3707,6 +3708,210 @@ unchanged; the new agents are additive.
     - [ ] ❌ Doesn't work on Windows
     - [ ] ✅ Works on macOS
     - [ ] ❌ Doesn't work on macOS
+
+- [ ] 🖐️ Messages survive a restart (`tabs.mcp.lane`) — in a project with two agent tabs, send tab B a message and
+  leave it unread, and have tab A claim a path (`tabs_claim`). Quit the app
+  cleanly and start it again. Cockpit → Now → tab B → Messages still lists the
+  message as unread, and the Board still lists A's claim for as long as A's
+  tab is open. Tab B's next prompt carries the read-your-inbox hint (Claude,
+  Codex, Copilot) and `tabs_inbox` returns the message. Close tab A: its
+  claim leaves the Board. In
+  `<state>/sessions/<project>/` a `tab_messages.json` exists; replacing its
+  content by `not json` makes sends answer `unavailable` and the Board offer
+  Clear, which removes the file (restore it first if the messages matter).
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
+
+- [ ] 🖐️ Board and composer (`tabs.mcp.board`) — Cockpit → Projects: open the project's row arrow. Under it:
+  Claims, the one timeline (board posts, direct messages, your posts marked
+  You, app events, each with sender → recipient and read state) and the
+  composer. Have tab A send tab B a direct message and post to `all`: both
+  show, the post as "to all tabs", with who read it once they ack. Pick To:
+  All tabs, write `<b>x</b>` and press Post: it shows literally, every tab
+  of that kind finds it in `tabs_inbox` as `from: user`, and an idle tab with
+  the wake switch on gets the fixed notice (never your text) as a prompt.
+  Pick one tab: only that tab gets it. A helper is not in the To list.
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
+
+- [ ] 🖐️ A user post reaches a full inbox (`tabs.mcp.board`) — tell tab A "send tab B the text 'n' twenty-one times, one send
+  each": the 21st is refused `inbox_full`. Post to tab B from the Board: it
+  is accepted, the oldest unread message from A disappears from B's inbox
+  (`unread` stays 20) and your post is the newest, `from: user`. A
+  tab's board post never pushes out your post.
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
+
+- [ ] 🖐️ Claims, conflict event and `tabs_files` (`tabs.mcp.lane`) — tell tab A "claim `src/` with the note 'refactor'". Tab B's
+  `tabs_list` shows A's claim and note; the Board lists it. Tell tab B to claim
+  `src/main.rs`: its reply names A under conflicts (`claimed`) and A's inbox
+  holds a host event "claimed overlapping paths" naming B, with no wake and
+  no typed text. Have A edit a file without committing, then ask B to call
+  `tabs_files`: A's file is under A's `changed`, and a file both tabs edited
+  is under `overlaps`. In the Board, "Check changed files" refreshes the
+  warning where two tabs claimed or changed one path. A claim lapses when its
+  tab closes or after four hours.
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
+
+- [ ] 🖐️ Rounds, Stop and Resume (`tabs.mcp.wake`) — with the project's wake switch on, tell tab A to message tab B
+  asking it to reply and keep the exchange going. The Board row shows "round
+  n of 6" rising; after six hops nobody is woken (a message still arrives and
+  reads on the next prompt). Start another chain and press Stop on the row:
+  messages keep arriving, nothing is typed into a tab, the row shows
+  "stopped" and Resume. Typing into a tab, posting from the Board or pressing
+  Resume ends the stop; typing into a tab also starts its rounds over.
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
+
+- [ ] 🖐️ Mid-turn delivery per CLI (`tabs.mcp.lane`) — the hook delivers the read-your-inbox notice after a finished
+  tool, without waiting for the turn to end, on Claude, Codex and Copilot
+  only. Per CLI, start a turn that runs several tools (for example "run `sleep
+  20` three times"), and from another tab send it a message in the middle:
+  its next tool result carries the notice and it reads its inbox before the
+  turn ends. Antigravity, OpenCode and Muse tabs get the notice only when
+  idle (the wake switch, Deliver or a user post): check that none of them
+  is interrupted mid-turn. A Codex tab whose hooks are not trusted shows
+  no turn marks and no mid-turn notice (expected).
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
+
+- [ ] 🖐️ Helper request card and the per-project switch (`tabs.mcp.helpers`) — in a project with the helper switch off (the default), tell
+  an Opus tab "spawn two Codex helpers on a Sol model, with these tasks: …".
+  A card appears at the bottom of the window with one section for that tab:
+  each task as plain text, the CLI and model editable. **Later** hides it;
+  the next request brings it back. Press **Reject** on one: the asking tab
+  finds the outcome in its inbox. Press **Approve** on the other: no tab
+  appears in the tab bar or the cockpit. A fifth waiting request is refused
+  `limit`. Then switch "Start helpers without asking" on in Manage CLIs for
+  this project and ask again: the helper starts without a card, and over four
+  running it is refused.
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
+
+- [ ] 🖐️ Helpers in the asking tab's subagent dock (`tabs.mcp.helperDock`) — after approving two helpers, the Opus tab's Chat dock shows
+  two pills (running) and Subagents lists both under Running. Open one: its
+  own conversation reads through its CLI. Type "also cover X" and press Enter:
+  it lands in the helper's conversation, not the Opus tab's. **Terminal**
+  opens the helper's raw screen in a window (close it: the helper keeps
+  running). **Stop** stops the helper's turn and it stays listed. Let a helper
+  finish: the Opus tab gets a "done" event and goes on by itself, also with
+  the wake switch off, and the helper's reply is in its inbox. **End**
+  closes one (`ps` no longer shows its CLI); closing the Opus tab ends the
+  rest. After a restart none runs and the records read ended.
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
+
+- [ ] 🖐️ A helper waiting on a decision (`tabs.mcp.helperDecision`) — use a helper on Claude, Codex (hooks trusted), Copilot,
+  Antigravity or OpenCode whose permission mode asks before a command, and
+  give it a task that runs one. While it waits, its pill and its Subagents row
+  show the needs-you mark (hover: it waits for your answer), the Opus tab's
+  tab-bar entry shows the same mark even while you look at that tab (hover: a
+  helper of this tab waits), and the cockpit row and the header count the tab
+  as needing you. Answer in the helper's **Terminal**: every mark goes within
+  a moment. On a helper on Gemini, Qwen, Cursor or Muse no mark shows while
+  it waits (those CLIs report no decision).
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
+
+- [ ] 🖐️ Phone Board and helper rows (`mobile.project.board`) — on the phone, project screen → ☰ (or swipe right) → Board: the
+  same timeline, who read what, and the claims; there is no composer and no
+  Stop. A message from a tab the phone does not see shows no name. Paths and
+  commands in it are masked. Close the desktop window with the sidecar still
+  running: the Board still reads the saved messages. In the Opus tab's
+  Subagents the two helpers are listed and open read-only; typing with one
+  open shows "A helper takes messages on the desktop only." A helper waiting
+  on a decision shows the needs-you mark and the same hint, with no way to
+  answer. (`tabs.mcp.helperDock`, `tabs.mcp.helperDecision`)
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
+
+- [ ] 🖐️ Container tabs: the in-container route (never run in a container) (`tabs.mcp.lane`) — needs Linux, rootful Docker, a local project with the
+  container switched on (network not none), `curl` in its image, and a window
+  running this build when the container is created (an existing container
+  keeps its tabs out until recreated). In order:
+  (1) `docker inspect --format '{{range .Mounts}}{{.Source}} {{.Destination}} {{.RW}}{{"\n"}}{{end}}' tabtivity-<project key>`
+  lists `<state>/local-lane/tabs/<hash>` mounted at `/run/tabtivity-tabs` with RW false;
+  (2) in a shell tab of the project `ls -l /run/tabtivity-tabs/` shows `tabs.sock`
+  owned by you, and `curl -s --unix-socket /run/tabtivity-tabs/tabs.sock -X POST http://localhost/mcp/tabs -H 'Authorization: Bearer nope' -d '{}'`
+  answers 401 "This token does not open this socket."; the same to `/mcp/cockpit`
+  answers 403 whatever the token;
+  (3) with a real tab token (`$TABTIVITY_TABS_MCP_TOKEN` of an agent tab) the same
+  call answers a JSON-RPC result: connecting works through a read-only bind
+  mount (if not, the tab messages folder moves from the read-only mounts to the read-write ones in `sandbox.rs`);
+  (4) in a container agent tab `tabtivity-mcp call tabs tabs_list` lists the
+  project's other tabs, a handle of another project is `not_found`, and two
+  container tabs exchange a message; (5) with Podman: nothing is mounted and the
+  tabs stay out; (6) with Docker `userns-remap` expect `Permission denied` on
+  connect and the command to print the curl error; (7) a container that
+  existed before the window started has no mount: its tabs stay out until
+  recreated. Stopping the project's container removes the socket; quitting
+  the app does too. Claude and Codex container tabs are not told about the
+  command by their hook (the other CLIs' hint is).
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
 
 #### Follow-ups from the review (`docs/done/tab_messaging_mcp_handoff.md`, "Flagged for user")
 
