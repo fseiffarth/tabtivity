@@ -159,7 +159,14 @@ box line; dimming and `boxPartBytes`; plain dialog sends no `boxId`; import call
 unticked, existing-box wording and note, unreadable section disabled, failed box
 import named. `ProjectSetTransfer.test.tsx` passes untouched.
 
-**Gates**: GATE_RESULT
+**Gates**: one run after the last code edit (14 files vs `b06ec2533`): brand, whitespace,
+lint-fe (no new warnings), clippy (`-p tabtivity -p app-serverd --all-targets`),
+build and vitest (`--changed`; the new file's 8 tests plus the touched dialogs'
+suites) PASS. `clippy-dlib` died at 150 s with no diagnostic (rc 255, log ends
+mid-compile, machine loaded), which skipped clippy-dmn and the Rust tests; run
+alone afterwards it PASSES. No Rust file was touched by C, so clippy-dmn, `cargo
+test` and the daemon test were not re-run here (A's green run covers that code).
+`ProjectSetTransfer.test.tsx` also run directly, untouched and green. Not run live.
 
 **Flagged for user**: nothing needing a decision. The box row in the import
 dialog is the only place the box is created; there is no box-only export when
