@@ -231,7 +231,7 @@ pub fn lane_of(tab_id: &str) -> Option<FenceLane> {
 
 /// Close every lane (`RunEvent::Exit`): no socket outlives the quit.
 pub fn stop_for_exit() {
-    tabs_socket::stop_all();
+    tabs_socket::shutdown();
     let all: Vec<Lane> = lanes().lock_ok().drain().map(|(_, lane)| lane).collect();
     // Every lane told first, then each joined: one wait for all of them.
     all.iter().flat_map(|lane| &lane.servers).for_each(server::LaneServer::signal);

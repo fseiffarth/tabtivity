@@ -308,6 +308,13 @@ fn handle(mut conn: UnixStream, target: &Target, limits: &Limits, closed: &Atomi
     // A container socket judges the bearer before it reads a body or opens an
     // upstream connection, and answers every refusal the same way.
     if let Target::Tabs { admit, .. } = target {
+        // `admit` judges one header and the whole request goes on: a second
+        // `Authorization` (or `Host`) is a request the server and the check
+        // could read differently, so there is none to read.
+        let repeated = |name: &str| head.headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case(name)).count() > 1;
+        if repeated("authorization") || repeated("host") {
+            return refuse(limits, &mut conn, api, &Refusal::new(400, "A request names one Authorization and one Host header."));
+        }
         if !admit(head.header("authorization")) {
             return refuse(limits, &mut conn, api, &Refusal::new(401, UNAUTHORIZED));
         }

@@ -31,16 +31,15 @@ lane_env() {
 # A container tab reaches the tabs lane through the Unix socket its project's
 # folder holds inside the container (TABTIVITY_TABS_MCP_SOCKET, set only where
 # the route can work): the host serves /mcp/tabs on it and nothing else, and
-# the URL of the lane is not used.
+# the URL of the lane is not used. The variable only switches the mode on: the
+# token goes to the one fixed path the folder is mounted at, never to a path
+# the environment names (a project can plant an environment in a fenced host tab).
+tabs_socket=/run/tabtivity-tabs/tabs.sock
 post() {
     if [ "$1" = tabs ] && [ -n "${TABTIVITY_TABS_MCP_SOCKET:-}" ]; then
-        case "$TABTIVITY_TABS_MCP_SOCKET" in
-            *..*|[!/]*|*[!A-Za-z0-9._/_-]*) fail 3 'curl cannot use this socket; refusing to send the tabs token.' ;;
-            */tabs.sock) ;;
-            *) fail 3 'curl cannot use this socket; refusing to send the tabs token.' ;;
-        esac
+        [ "$TABTIVITY_TABS_MCP_SOCKET" = "$tabs_socket" ] || fail 3 'curl cannot use this socket; refusing to send the tabs token.'
         command -v curl >/dev/null 2>&1 || fail 3 'curl is not installed in this tab.'
-        curl -sS -m 120 -X POST --unix-socket "$TABTIVITY_TABS_MCP_SOCKET" http://localhost/mcp/tabs \
+        curl -sS -m 120 -X POST --unix-socket "$tabs_socket" http://localhost/mcp/tabs \
             -H 'Content-Type: application/json' -H 'Accept: application/json' \
             -H @/dev/fd/3 --data-binary @- 3<<EOF
 Authorization: Bearer $token

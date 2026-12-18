@@ -548,6 +548,7 @@ fn the_socket_is_private_and_goes_with_the_lane() {
 
 #[test]
 fn the_registry_opens_and_closes_a_lane_per_tab_and_removes_its_files() {
+    let _serial = tabs_socket::test_serial();
     let state = tempfile::tempdir().unwrap();
     let stub = Stub::start();
     let _ = &stub;
@@ -833,6 +834,31 @@ fn a_token_the_socket_does_not_vouch_for_gets_the_same_reply_whatever_the_reason
     assert!(answer.status == 401 || answer.status == 411, "{}", answer.status);
 }
 
+/// `admit` judges the first `Authorization` header while every one used to be
+/// forwarded: a request that names two, or two `Host`s, is refused before the
+/// check and before anything goes upstream.
+#[test]
+fn the_container_socket_refuses_a_request_with_a_repeated_authorization_or_host() {
+    let stub = Stub::start();
+    let (_server, sock, _dir) = tabs_rig(&stub, admit_good());
+    let body = "{}";
+    let post = |extra: &str| {
+        let request = format!("POST /mcp/tabs HTTP/1.1\r\nHost: localhost\r\n{extra}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+        unix_exchange(&sock, request.as_bytes()).0.status
+    };
+    for extra in [
+        format!("Authorization: {GOOD}\r\nAuthorization: Bearer other\r\n"),
+        format!("Authorization: Bearer other\r\nauthorization: {GOOD}\r\n"),
+        format!("Authorization: {GOOD}\r\nAuthorization: {GOOD}\r\n"),
+        format!("Authorization: {GOOD}\r\nHOST: elsewhere\r\n"),
+    ] {
+        assert_eq!(post(&extra), 400, "{extra:?}");
+    }
+    assert!(stub.requests().is_empty(), "a repeated header reached the server");
+    assert_eq!(post(&format!("Authorization: {GOOD}\r\n")), 200, "one of each still goes through");
+    assert_eq!(stub.requests().len(), 1);
+}
+
 #[test]
 fn the_cut_network_fences_gain_no_tabs_lane_and_the_container_socket_has_its_own_list() {
     assert_eq!(policy::tabs_route("POST", "/mcp/tabs").unwrap(), "/mcp/tabs");
@@ -852,6 +878,7 @@ fn the_cut_network_fences_gain_no_tabs_lane_and_the_container_socket_has_its_own
 
 #[test]
 fn a_projects_socket_folder_and_socket_have_the_lane_modes_and_go_with_the_project_and_the_quit() {
+    let _serial = tabs_socket::test_serial();
     let stub = Stub::start();
     let state = tempfile::tempdir().unwrap();
     let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
@@ -880,6 +907,28 @@ fn a_projects_socket_folder_and_socket_have_the_lane_modes_and_go_with_the_proje
     super::stop_for_exit();
 }
 
+/// A spawn racing the quit asks for a socket after the teardown began: it must
+/// not start a server nobody would end. (The teardown's own drain is global and
+/// is not run here: `stop_for_exit` calls `tabs_socket::shutdown`, which begins
+/// with the step this test takes.)
+#[test]
+fn no_container_socket_starts_after_the_quit_teardown_began() {
+    let _serial = tabs_socket::test_serial();
+    let stub = Stub::start();
+    let state = tempfile::tempdir().unwrap();
+    tabs_socket::begin_quit();
+    let sock = tabs_socket::host_socket(state.path(), "late");
+    assert!(tabs_socket::ensure(state.path(), "late", stub.addr.port(), admit_good()).is_err(), "a socket was started after the quit");
+    assert!(!tabs_socket::is_open("late") && !sock.exists());
+    tabs_socket::reopen_for_test();
+    assert!(tabs_socket::ensure(state.path(), "late", stub.addr.port(), admit_good()).is_ok(), "the flag is this thread's, for tests");
+    tabs_socket::close("late");
+    let lane = include_str!("mod.rs");
+    let exit = &lane[lane.find("pub fn stop_for_exit").unwrap()..];
+    assert!(exit[..exit.find("}\n").unwrap()].contains("tabs_socket::shutdown()"), "the quit goes through shutdown, which closes the door");
+    assert!(include_str!("tabs_socket.rs").contains("pub fn shutdown() {\n    begin_quit();"));
+}
+
 #[test]
 fn the_mount_is_the_projects_own_folder_at_the_fixed_path_and_nothing_else() {
     let slug = crate::app_slug!();
@@ -903,6 +952,7 @@ fn the_mount_is_the_projects_own_folder_at_the_fixed_path_and_nothing_else() {
 /// never gets the token.
 #[test]
 fn the_mcp_command_calls_the_tabs_lane_over_the_container_socket() {
+    let _serial = tabs_socket::test_serial();
     if std::process::Command::new("sh").args(["-c", "command -v curl >/dev/null"]).status().map(|s| !s.success()).unwrap_or(true) {
         eprintln!("curl is not installed here: the socket mode of the mcp command was not exercised");
         return;
@@ -910,10 +960,14 @@ fn the_mcp_command_calls_the_tabs_lane_over_the_container_socket() {
     let stub = Stub::start();
     let dir = tempfile::tempdir().unwrap();
     let script = dir.path().join("mcp.sh");
-    // brand-check: allow — an include path is a literal; the script file is renamed at the flip
-    std::fs::write(&script, include_str!("../../../../scripts/tabtivity-mcp.sh")).unwrap();
+    // The script accepts exactly the one path a container holds the socket at;
+    // the test points that path at the host-side socket it can reach.
     let state = dir.path().join("state");
     let sock = tabs_socket::ensure(&state, "script-project", stub.addr.port(), admit_good()).unwrap();
+    // brand-check: allow — an include path is a literal; the script file is renamed at the flip
+    let text = include_str!("../../../../scripts/tabtivity-mcp.sh");
+    assert!(text.contains(tabs_socket::FENCE_SOCKET), "the script names the fixed in-container socket path");
+    std::fs::write(&script, text.replace(tabs_socket::FENCE_SOCKET, sock.to_str().unwrap())).unwrap();
     let run = |token: &str, socket: &str| {
         let out = std::process::Command::new("sh")
             .args([script.to_str().unwrap(), "call", "tabs", "tabs_list"])
@@ -939,7 +993,8 @@ fn the_mcp_command_calls_the_tabs_lane_over_the_container_socket() {
     assert!(stdout.contains(super::server::UNAUTHORIZED), "{stdout}");
     assert_eq!(stub.requests().len(), 1);
     // A socket path that is not a project's tabs socket never gets the token.
-    for bad in ["/tmp/other.sock", "relative/tabs.sock", "/run/../tmp/tabs.sock", "/a b/tabs.sock"] {
+    let other = dir.path().join("other").join("tabs.sock");
+    for bad in ["/tmp/other.sock", "relative/tabs.sock", "/run/../tmp/tabs.sock", "/a b/tabs.sock", "/tmp/tabs.sock", other.to_str().unwrap(), tabs_socket::FENCE_SOCKET] {
         let (code, stdout, stderr) = run("good", bad);
         assert_eq!(code, Some(3), "{bad}: {stdout} {stderr}");
         assert!(stderr.contains("refusing to send the tabs token"), "{bad}: {stderr}");

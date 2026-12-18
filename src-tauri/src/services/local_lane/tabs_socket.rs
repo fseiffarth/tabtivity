@@ -37,6 +37,35 @@ pub const FENCE_DIR: &str = concat!("/run/", crate::app_slug!(), "-tabs");
 /// The socket as the container's tabs name it (`TABS_SOCKET_ENV`).
 pub const FENCE_SOCKET: &str = concat!("/run/", crate::app_slug!(), "-tabs/tabs.sock");
 
+/// Set by [`shutdown`] at the quit: no socket is served after it, so a spawn
+/// racing the teardown cannot start one nobody would end. (A thread-local in
+/// tests, which share one process and also call the teardown.)
+#[cfg(not(test))]
+static CLOSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(test)]
+thread_local! {
+    static CLOSING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn closing() -> bool {
+    #[cfg(not(test))]
+    return CLOSING.load(std::sync::atomic::Ordering::SeqCst);
+    #[cfg(test)]
+    return CLOSING.with(|c| c.get());
+}
+
+fn set_closing() {
+    #[cfg(not(test))]
+    CLOSING.store(true, std::sync::atomic::Ordering::SeqCst);
+    #[cfg(test)]
+    CLOSING.with(|c| c.set(true));
+}
+
+#[cfg(test)]
+pub(crate) fn reopen_for_test() {
+    CLOSING.with(|c| c.set(false));
+}
+
 /// The project's folder: a hash of the id names it, so an id never reaches a path.
 pub fn host_dir(state_dir: &Path, project_id: &str) -> PathBuf {
     state_dir.join(super::DIR_NAME).join(DIR_NAME).join(super::socket_stem(project_id))
@@ -93,6 +122,11 @@ pub fn ensure(state_dir: &Path, project_id: &str, port: u16, admit: Admit) -> Re
     });
     let path = host_socket(state_dir, project_id);
     let mut open = open_servers().lock_ok();
+    // Checked under the registry's lock, the one `shutdown` drains: a start
+    // either lands before the drain (and is ended by it) or is refused.
+    if closing() {
+        return Err("the app is quitting".into());
+    }
     if open.get(project_id).is_some_and(|o| o.port == port && o.server.path() == path) && path.exists() {
         return Ok(path);
     }
@@ -118,7 +152,29 @@ pub fn is_open(project_id: &str) -> bool {
     open_servers().lock_ok().contains_key(project_id)
 }
 
-/// End every container socket (`local_lane::stop_for_exit`): none outlives the quit.
+/// The quit (`local_lane::stop_for_exit`): [`begin_quit`], then [`stop_all`].
+pub fn shutdown() {
+    begin_quit();
+    stop_all();
+}
+
+/// From now on no socket is served. Under the registry's lock, the one
+/// `ensure` takes before it starts a server: a start either landed before and
+/// is ended by the drain that follows, or is refused.
+pub(crate) fn begin_quit() {
+    let _registry = open_servers().lock_ok();
+    set_closing();
+}
+
+/// Tests that start, drain or count the container sockets take turns: the
+/// registry is the process's.
+#[cfg(test)]
+pub(crate) fn test_serial() -> std::sync::MutexGuard<'static, ()> {
+    static GATE: Mutex<()> = Mutex::new(());
+    GATE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// End every container socket: none outlives the quit.
 pub fn stop_all() {
     let all: Vec<Open> = open_servers().lock_ok().drain().map(|(_, o)| o).collect();
     all.iter().for_each(|o| o.server.signal());
