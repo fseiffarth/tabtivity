@@ -1,9 +1,12 @@
 # Tab coordination — tab messaging, version 2
 
-> **Status: plan only (2026-12-17).** No code changed. Builds on the mailbox
-> lane that is in code but was never run live (`docs/context/tab_messaging_mcp.md`,
-> plan and handoff in `docs/done/tab_messaging_mcp_*.md`). File and line
-> references were read on 2026-12-17; verify them before relying on one.
+> **Status: built 2026-12-18, never run live.** All eleven steps are in code.
+> As built: `docs/context/tab_messaging_mcp.md`. Build notes, deviations and
+> what is still open or unverified (the container route never ran in a
+> container; Antigravity, OpenCode and Muse have no mid-turn hint):
+> `docs/tab_coordination_handoff.md`, "Final review". Live checks:
+> `todo/group-s-agents.md`, "Tab messaging MCP". Version 1's plan and handoff:
+> `docs/done/tab_messaging_mcp_*.md`.
 >
 > Reviewed against code 2026-12-17
 
