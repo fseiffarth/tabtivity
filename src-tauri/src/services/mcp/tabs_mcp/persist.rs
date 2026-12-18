@@ -231,10 +231,12 @@ pub(super) fn apply(state: &Path, scope: &str, ops: &[Op], now_ms: u64) -> Resul
 }
 
 /// Empty `scope`'s mailbox on disk (the user's Clear, and the
-/// Local-models-only flip): its messages go, claims stay. A file that cannot
-/// be patched (unparsable) is deleted outright: Clear is the one way out of it.
-/// How many messages the file held.
-pub(super) fn clear(state: &Path, scope: &str) -> usize {
+/// Local-models-only flip): its messages go, and its claims when `claims`.
+/// A file whose content cannot be used (unparsable, or of another version) is
+/// deleted outright: Clear is the one way out of it. A file that cannot be
+/// patched for any other reason (a transient read or write error) is left as
+/// it is. How many messages the file held.
+pub(super) fn clear(state: &Path, scope: &str, claims: bool) -> usize {
     let Some(path) = path_of(state, scope) else { return 0 };
     if !path.exists() {
         return 0;
@@ -243,12 +245,23 @@ pub(super) fn clear(state: &Path, scope: &str) -> usize {
         unsupported(file)?;
         let n = file.messages.len();
         file.messages.clear();
+        if claims { file.claims.clear(); }
         Ok(n)
     }) {
         Ok(n) => n,
         Err(_) => {
-            let _ = std::fs::remove_file(&path);
+            if content_unusable(&path) {
+                let _ = std::fs::remove_file(&path);
+            }
             0
         }
+    }
+}
+
+/// Whether `path` was read and its content is no mailbox this version can use.
+fn content_unusable(path: &Path) -> bool {
+    match std::fs::read_to_string(path) {
+        Ok(text) => !text.trim().is_empty() && !matches!(serde_json::from_str::<File>(&text), Ok(file) if file.v == VERSION),
+        Err(_) => false,
     }
 }

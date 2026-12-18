@@ -1787,6 +1787,47 @@ fn a_locked_launch_reads_as_a_local_model_one_and_a_conversation_must_be_known()
 }
 
 #[test]
+fn the_flip_purge_drops_claims_clear_keeps_them_and_a_read_error_deletes_no_file() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let b = grant(state.path(), "p", "b", Class::Cloud);
+    let w = World2::new();
+    w.send(&a, &b, "one");
+    claim(&w, &a, &["src/"]);
+    assert_eq!(purge_scope_in(state.path(), "p"), 1);
+    assert_eq!(board_state_in(state.path(), "p", &session_alive).claims.len(), 1, "Clear empties the mailbox, not the claims");
+    assert_eq!(persist::load(state.path(), "p").unwrap().claims.len(), 1);
+    w.send(&a, &b, "two");
+    assert_eq!(purge_scope_and_claims_in(state.path(), "p"), 1);
+    assert!(board_state_in(state.path(), "p", &session_alive).claims.is_empty(), "the flip takes the claims too");
+    let file = persist::load(state.path(), "p").unwrap();
+    assert!(file.claims.is_empty() && file.messages.is_empty());
+    assert!(scope_claims(&a.binding, w.now).is_empty());
+
+    // Clear's last resort deletes a file whose content is unusable, nothing else.
+    let path = mailbox_file(state.path(), "p");
+    std::fs::write(&path, "{ not json").unwrap();
+    purge_scope_in(state.path(), "p");
+    assert!(!path.exists(), "an unparsable file is the way out");
+    std::fs::write(&path, r#"{"v":2,"messages":[]}"#).unwrap();
+    purge_scope_in(state.path(), "p");
+    assert!(!path.exists(), "so is one of another version");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        w.send(&a, &b, "three");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read_to_string(&path).is_err() {
+            purge_scope_in(state.path(), "p");
+            assert!(path.exists(), "a file that could not be read, not one that is bad, stays");
+        }
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(persist::load(state.path(), "p").unwrap().messages.len(), 1, "and its messages with it");
+    }
+}
+
+#[test]
 fn a_slow_probe_never_holds_a_call_past_its_budget_or_a_second_caller_or_the_pool() {
     let _serial = serial();
     let state = tempfile::tempdir().unwrap();

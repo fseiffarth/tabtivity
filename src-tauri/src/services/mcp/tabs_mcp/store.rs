@@ -321,7 +321,14 @@ pub(super) fn sweep_with(alive: &dyn Fn(&str) -> bool, exists: &dyn Fn(&Binding)
 /// Empty `scope`'s mailbox, in every state dir this process serves: the
 /// Local-models-only switch moved (`commands::agent_privacy`), or the user
 /// cleared it in the window. Memory and file alike; how many messages went.
-pub fn purge_scope(scope: &str) -> usize {
+pub fn purge_scope(scope: &str) -> usize { purge_everywhere(scope, false) }
+
+/// [`purge_scope`] for the Local-models-only flip: the scope's claims go too
+/// (what the tabs of the old setting said about their work), not only the
+/// messages.
+pub fn purge_scope_and_claims(scope: &str) -> usize { purge_everywhere(scope, true) }
+
+fn purge_everywhere(scope: &str, claims: bool) -> usize {
     let mut states = vec![crate::storage::state_dir()];
     {
         let w = world().lock_ok();
@@ -331,21 +338,29 @@ pub fn purge_scope(scope: &str) -> usize {
             if !states.contains(state) { states.push(state.clone()); }
         }
     }
-    states.iter().map(|state| purge_scope_in(state, scope)).sum()
+    states.iter().map(|state| purge_in(state, scope, claims)).sum()
 }
 
 /// [`purge_scope`] for one state dir.
-pub fn purge_scope_in(state: &Path, scope: &str) -> usize {
+pub fn purge_scope_in(state: &Path, scope: &str) -> usize { purge_in(state, scope, false) }
+
+/// [`purge_scope_and_claims`] for one state dir.
+pub fn purge_scope_and_claims_in(state: &Path, scope: &str) -> usize { purge_in(state, scope, true) }
+
+fn purge_in(state: &Path, scope: &str, claims: bool) -> usize {
     let mut w = world().lock_ok();
     let before = w.messages.len();
     w.messages.retain(|m| !m.in_scope(state, scope));
     let prefix = format!("{}\0{scope}\0", state.display());
     w.pending.retain(|key, _| !key.starts_with(&prefix));
     let in_memory = before - w.messages.len();
-    let on_disk = persist::clear(state, scope);
+    let claims_before = w.claims.len();
+    if claims { w.claims.retain(|c| !c.in_scope(state, scope)); }
+    let claims_gone = claims_before != w.claims.len();
+    let on_disk = persist::clear(state, scope, claims);
     drop(w);
     let gone = in_memory.max(on_disk);
-    if gone > 0 { changed(); }
+    if gone > 0 || claims_gone { changed(); }
     gone
 }
 
