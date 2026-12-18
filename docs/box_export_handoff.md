@@ -98,9 +98,8 @@ machine (load 40): ~40 minutes. Not run live.
 
 ## B — import backend
 
-Branch `box-export-b` (from `box-export-a` b06ec2533). Code commit: see
-`git log box-export-b` (the commit titled `feat(transfer): import a whole box
-from a project set`), then one handoff-only commit. Worktree
+Branch `box-export-b` (from `box-export-a` b06ec2533). Code commit `ba93c2ead`, then one
+handoff-only commit. Worktree
 `.claude/worktrees/agent-a79b65ff9d0dbdb39`. Step B as planned; no wire type changed.
 
 **Where things are**
