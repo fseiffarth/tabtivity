@@ -155,6 +155,8 @@ export const dict: Dict = {
   "tabHelper.terminalTitle": "Sesión del ayudante ({name})",
   "tabHelper.end": "Terminar",
   "tabHelper.endHint": "Terminar este ayudante: su sesión y todo lo que inició se detienen",
+  "tabHelper.waiting": "Este ayudante espera tu respuesta. Respóndela en su terminal en el escritorio.",
+  "tabHelper.waitingTab": "Un ayudante de esta pestaña espera tu respuesta",
   "mobile.subagent.helperDesktop": "Un ayudante solo recibe mensajes en el escritorio.",
   "tabsMcp.helpersAuto": "Iniciar ayudantes sin preguntar, por proyecto",
   "tabsMcp.helpersAutoHelp": "Iniciar ayudantes sin preguntar, por proyecto (desactivado por defecto): cuando una pestaña de agente pide un subagente ayudante en otra CLI u otro modelo, arranca de inmediato si el proyecto está dentro de sus límites (cuatro en espera y cuatro en marcha por pestaña, seis en marcha en el proyecto); por encima se rechaza. Desactivado, cada solicitud espera tu aprobación en una tarjeta.",

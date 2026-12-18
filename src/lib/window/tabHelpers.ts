@@ -33,6 +33,16 @@ export interface TabHelper {
   requestedAt: number;
   state: TabHelperState;
   endedAt?: number;
+  /** A live helper whose own CLI's hook last said its turn waits on the
+   *  user's decision. Absent: not waiting, or its CLI reports no turn state
+   *  (never read as "fine"). */
+  waiting?: boolean;
+}
+
+/** Whether a live helper of the tab with saved id `tabId` in `scope` waits on
+ *  the user's decision. An absent reading is no, and no mark. */
+export function helperWaitsFor(helpers: readonly TabHelper[], scope: string, tabId: string | undefined): boolean {
+  return !!tabId && helpers.some((h) => h.state === "live" && h.waiting === true && h.scope === scope && h.parentTab === tabId);
 }
 
 /** Every helper of the scopes this window's backend has loaded, or of one

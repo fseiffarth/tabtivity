@@ -151,6 +151,14 @@ own screen in a window (for a sign-in or a permission question its CLI asks),
 and **End** closes it. The phone lists and reads a helper like any subagent but
 takes no words for it.
 
+When a helper's CLI asks a question that needs you (a permission or a choice),
+its pill and its Subagents row show the same needs-you mark as a tab, and the
+asking tab does too, in the tab bar and the cockpit: answer it in the helper's
+**Terminal**. The phone marks the helper's row and takes no answer. Only CLIs
+that report their turn to the app show it (Claude, Codex once its hooks are
+trusted, Copilot, Antigravity, OpenCode); a helper on another CLI waits
+unmarked.
+
 Only tabs of the same project on this computer reach each other. Tabs of
 another project, box tabs, the Root console, Tabby, and remote, worker and VM
 tabs do not. On Linux, the agent tabs of a project that runs in a container

@@ -185,6 +185,12 @@ pub struct TranscriptEntry {
     /// CLI's reader; nothing of the parent CLI's footer applies to it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub helper: bool,
+    /// On a `helper` entry: its turn waits on the user's decision (its CLI's
+    /// own hook said `decision`, `agent_turn`), so the row says so. Absent
+    /// when the helper is not live or its CLI reports no turn state: a missing
+    /// reading is never "fine" and never "waiting".
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub decision: bool,
     /// On an `answer` entry: the questions the agent asked the user (Claude's
     /// `AskUserQuestion`), each with the answer it got. Claude's entry is
     /// written where the call has its result; a call still waiting is the

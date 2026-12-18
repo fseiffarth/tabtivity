@@ -35,8 +35,8 @@ export function AgentStatusPill({ status }: { status: AgentStatus }) {
  *  no word beside it, so the word is its accessible name. The glyph sits in its
  *  own span because the badge's own `transform` pulses — the glyph's motion
  *  needs its own. */
-export function AgentStatusMark({ status }: { status: AgentStatus }) {
+export function AgentStatusMark({ status, label }: { status: AgentStatus; label?: string }) {
   const t = useT();
-  const word = t(AGENT_STATUS_WORD[status]);
+  const word = label ?? t(AGENT_STATUS_WORD[status]);
   return <span className={`agent-status tab-card-status ${status}`} role="img" aria-label={word} title={word}><span className="agent-status-glyph" aria-hidden="true">{AGENT_STATUS_GLYPH[status]}</span></span>;
 }

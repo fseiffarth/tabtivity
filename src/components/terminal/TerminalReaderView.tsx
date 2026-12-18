@@ -3452,6 +3452,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     atWork: subagentAtWork(entry, busy),
     ...(entry.workflow ? { workflow: true } : {}),
     ...(entry.helper ? { helper: true } : {}),
+    ...(entry.helper && entry.decision ? { waiting: true } : {}),
   }] : []);
   const dockAgents: DockAgent[] | null = !transcript?.available ? null
     : !openStep ? (browsed ? null : agentsOf(entries, sessionBusy))
@@ -3467,6 +3468,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
           selected: sibling.token === openStep.token,
           ...(sibling.workflow ? { workflow: true } : {}),
           ...(sibling.helper ? { helper: true } : {}),
+          ...(sibling.helper && sibling.decision ? { waiting: true } : {}),
         }));
   /** A workflow run's agents are labelled by phase: the run open, or one of
    * its agents. */

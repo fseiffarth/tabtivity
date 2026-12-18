@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { listen } from "@tauri-apps/api/event";
 import { subscribeTauri } from "../hooks/useTauriListener";
 import { TABS_MCP_CHANGED } from "../lib/window/tabsMcp";
-import { tabHelpers, type TabHelper } from "../lib/window/tabHelpers";
+import { helperWaitsFor, tabHelpers, type TabHelper } from "../lib/window/tabHelpers";
 
 /**
  * The helper requests of this window (`services::tab_helpers`), shared by the
@@ -24,6 +24,7 @@ interface TabHelpersState {
 
 let started = 0;
 let stop: (() => void) | null = null;
+let stopTurns: (() => void) | null = null;
 /** Bumped per refresh, so a slow answer never overwrites a newer one. */
 let generation = 0;
 
@@ -47,6 +48,13 @@ export const useTabHelpersStore = create<TabHelpersState>((set, get) => ({
     started += 1;
     if (started === 1) {
       stop = subscribeTauri(() => listen(TABS_MCP_CHANGED, () => void get().refresh()));
+      // A live helper's own hooks reporting a turn state (a question asked, an
+      // answer given) is the one change the lane does not ring for: read it
+      // again, and only for a helper's pane — no timer.
+      stopTurns = subscribeTauri(() => listen<{ id?: string }>("agent-turn", (ev) => {
+        const id = ev.payload?.id;
+        if (id && get().helpers.some((h) => h.state === "live" && helperPtyId(h) === id)) void get().refresh();
+      }));
       void get().refresh();
     }
     return () => {
@@ -54,6 +62,8 @@ export const useTabHelpersStore = create<TabHelpersState>((set, get) => ({
       if (started === 0) {
         stop?.();
         stop = null;
+        stopTurns?.();
+        stopTurns = null;
       }
     };
   },
@@ -86,3 +96,12 @@ export function groupByAsker(rows: readonly TabHelper[]): HelperGroup[] {
 /** Whether any helper runs: the user's typing must then be reported, so a
  *  helper chain's round counter can start over (`lib/window/tabsMcp`). */
 export const anyHelperLive = (s: Pick<TabHelpersState, "helpers">): boolean => s.helpers.some((h) => h.state === "live");
+
+/** The PTY id a live helper's session runs under (`services::tab_helpers::session::pty_id`). */
+export const helperPtyId = (h: Pick<TabHelper, "scope" | "id">): string => `${h.scope}:${h.id}`;
+
+/** The helper-waits reading of one tab, as a store selector: a boolean, so a
+ *  tab's item re-renders only when its own answer flips. */
+export function useHelperWaits(scope: string, tabId: string | undefined): boolean {
+  return useTabHelpersStore((s) => helperWaitsFor(s.helpers, scope, tabId));
+}

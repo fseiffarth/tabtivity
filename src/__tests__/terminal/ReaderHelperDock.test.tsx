@@ -108,6 +108,34 @@ describe("a helper in the asking tab's Reader", () => {
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("tabs_mcp_helper_end", { id: "h_aaaaaaaaaaaaaaaa" }));
   });
 
+  it("marks the pill of a helper waiting on a decision, and only that one, with the decision mark and its wording", async () => {
+    const asking = { ...session, entries: session.entries.map((entry) => entry.kind === "agent" ? { ...entry, decision: true } : entry) };
+    invoke.mockImplementation((command: string) => Promise.resolve(command === "agent_tab_transcript" ? asking : []));
+    render(<TerminalReaderView host={host} ptyId="p:agent-1" scope="p" tabKey="agent-1" cwd="/p" visible focused />);
+    const pill = await waitFor(() => {
+      const found = host.querySelector<HTMLElement>(".terminal-reader-agent-dock .terminal-reader-agent-pill.asking");
+      if (!found) throw new Error("no marked pill");
+      return found;
+    });
+    expect(pill.querySelector(".tab-status-mark.decision")).toBeTruthy();
+    expect(pill.querySelector(".terminal-reader-working-dots")).toBeNull();
+    expect(pill.getAttribute("title")).toContain("This helper waits for your answer");
+  });
+
+  it("marks nothing for a helper with no reading: the working dots stay", async () => {
+    await (async () => {
+      render(<TerminalReaderView host={host} ptyId="p:agent-1" scope="p" tabKey="agent-1" cwd="/p" visible focused />);
+      const pill = await waitFor(() => {
+        const found = host.querySelector<HTMLElement>(".terminal-reader-agent-dock .terminal-reader-agent-pill:not(.done)");
+        if (!found) throw new Error("no pill");
+        return found;
+      });
+      expect(pill.classList.contains("asking")).toBe(false);
+      expect(pill.querySelector(".tab-status-mark")).toBeNull();
+      expect(pill.querySelector(".terminal-reader-working-dots")).toBeTruthy();
+    })();
+  });
+
   it("types nothing once the helper has ended", async () => {
     await open();
     act(() => useTabHelpersStore.setState({ helpers: [{ ...live, state: "ended" }] }));

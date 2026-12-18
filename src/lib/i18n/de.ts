@@ -155,6 +155,8 @@ export const dict: Dict = {
   "tabHelper.terminalTitle": "Helfer-Sitzung ({name})",
   "tabHelper.end": "Beenden",
   "tabHelper.endHint": "Diesen Helfer beenden: seine Sitzung und alles, was er gestartet hat, wird gestoppt",
+  "tabHelper.waiting": "Dieser Helfer wartet auf deine Antwort. Beantworte sie in seinem Terminal am Desktop.",
+  "tabHelper.waitingTab": "Ein Helfer dieses Tabs wartet auf deine Antwort",
   "mobile.subagent.helperDesktop": "Ein Helfer nimmt Nachrichten nur am Desktop an.",
   "tabsMcp.helpersAuto": "Helfer ohne Nachfrage starten, pro Projekt",
   "tabsMcp.helpersAutoHelp": "Helfer ohne Nachfrage starten, pro Projekt (standardmäßig aus): Bittet ein Agent-Tab um einen Helfer-Subagenten auf einer anderen CLI oder mit einem anderen Modell, startet er sofort, wenn das Projekt innerhalb seiner Grenzen bleibt (vier wartende und vier laufende pro Tab, sechs laufende im Projekt); darüber wird er abgelehnt. Aus, wartet jede Anfrage auf deine Genehmigung auf einer Karte.",

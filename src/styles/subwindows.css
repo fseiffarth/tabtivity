@@ -3738,6 +3738,9 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
    card's tile, its pill or the done pill. */
 .terminal-reader-subagent .tab-status-mark,
 .terminal-reader-agent-pill .tab-status-mark { --tab-status-color: var(--status-done); }
+/* A helper waiting on the user's answer: the decision mark, in the decision colour. */
+.terminal-reader-agent-pill.asking .tab-status-mark,
+.terminal-reader-subagent-list button.asking .tab-status-mark { --tab-status-color: var(--status-decision); }
 .terminal-reader-subagent-chevron {
   flex: none;
   font-size: var(--text-lg, 1.1rem);

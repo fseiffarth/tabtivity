@@ -155,6 +155,8 @@ export const dict: Dict = {
   "tabHelper.terminalTitle": "Session de l'assistant ({name})",
   "tabHelper.end": "Terminer",
   "tabHelper.endHint": "Terminer cet assistant : sa session et tout ce qu'il a lancé s'arrêtent",
+  "tabHelper.waiting": "Cet assistant attend votre réponse. Répondez dans son terminal sur le bureau.",
+  "tabHelper.waitingTab": "Un assistant de cet onglet attend votre réponse",
   "mobile.subagent.helperDesktop": "Un assistant ne reçoit des messages que sur le bureau.",
   "tabsMcp.helpersAuto": "Démarrer les assistants sans demander, par projet",
   "tabsMcp.helpersAutoHelp": "Démarrer les assistants sans demander, par projet (désactivé par défaut) : quand un onglet d'agent demande un sous-agent assistant sur une autre CLI ou un autre modèle, il démarre aussitôt si le projet reste dans ses limites (quatre en attente et quatre en cours par onglet, six en cours dans le projet) ; au-delà il est refusé. Désactivé, chaque demande attend ton approbation sur une carte.",

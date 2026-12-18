@@ -5,6 +5,7 @@ import { useTabsStore } from "../../stores/tabs";
 import { useAgentSchedulesStore } from "../../stores/agents/agentSchedules";
 import { useRootOverlayStore } from "../../stores/rootOverlay";
 import { cockpitBadge } from "../../lib/cockpit/decisions";
+import { useTabHelpersStore } from "../../stores/tabHelpers";
 import { useT } from "../../lib/i18n";
 import { UntestedTag } from "../common/UntestedTag";
 import { useDomainReview } from "../layout/RootReviewStrip";
@@ -26,10 +27,11 @@ export function CockpitIndicator() {
   const busyByTab = useActivityStore((s) => s.busyByTab);
   const attentionByTab = useActivityStore((s) => s.attentionByTab);
   const schedulesByTarget = useAgentSchedulesStore((s) => s.byTarget);
+  const helpers = useTabHelpersStore((s) => s.helpers);
   const { waiting } = useDomainReview();
   const badge = useMemo(
-    () => cockpitBadge({ tabsByScope, busyByTab, attentionByTab, schedulesByTarget, approvals: waiting }),
-    [tabsByScope, busyByTab, attentionByTab, schedulesByTarget, waiting],
+    () => cockpitBadge({ tabsByScope, busyByTab, attentionByTab, schedulesByTarget, approvals: waiting, helpers }),
+    [tabsByScope, busyByTab, attentionByTab, schedulesByTarget, waiting, helpers],
   );
   const label = badge.total > 0
     ? t("cockpit.indicatorCount", { asking: badge.asking, agentAsks: badge.agentAsks, interrupted: badge.interrupted, proposals: badge.proposals, approvals: badge.approvals })

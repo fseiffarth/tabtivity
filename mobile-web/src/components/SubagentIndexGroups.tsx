@@ -34,11 +34,13 @@ export function SubagentIndexGroups({ agents, busy, onOpen, finishedCap }: {
     return <section key={group} className="subagent-index-group" aria-label={title}>
       <h3 className="subagent-index-head">{title}</h3>
       {shown.map((entry, index) => {
-        const status = group === "running" ? "working" : entry.finished ? "done" : null;
-        return <button type="button" key={`${entry.at ?? index}:${index}`} className={status ? "has-status" : undefined} disabled={!entry.subagent} aria-label={`${entry.role ?? t("mobile.subagent.region")} · ${entry.text}`} onClick={() => onOpen(entry)}>
+        // A helper waiting on the user's decision wears the decision mark, as a tab does.
+        const asks = group === "running" && entry.helper === true && entry.decision === true;
+        const status = asks ? "question" : group === "running" ? "working" : entry.finished ? "done" : null;
+        return <button type="button" key={`${entry.at ?? index}:${index}`} className={status ? "has-status" : undefined} disabled={!entry.subagent} aria-label={`${entry.role ?? t("mobile.subagent.region")} · ${entry.text}${asks ? ` · ${t("tabHelper.waiting")}` : ""}`} onClick={() => onOpen(entry)}>
           <small>{entry.role ?? t("mobile.subagent.region")}</small>
           <span>{entry.text}{entry.cut && "…"}</span>
-          {status && <AgentStatusMark status={status} />}
+          {status && <AgentStatusMark status={status} label={asks ? t("tabHelper.waiting") : undefined} />}
         </button>;
       })}
       {capped && <button type="button" className="chat-overview-more" onClick={() => setAll(true)}>{t("mobile.chatOverview.showAll", { count: rows.length })}</button>}

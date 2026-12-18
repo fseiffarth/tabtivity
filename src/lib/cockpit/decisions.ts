@@ -10,6 +10,7 @@ import { needsYou, sortMarkups } from "../../../mobile-web/src/markup/object";
 import type { GitPushProposal } from "../../types";
 import type { RosterRow } from "./roster";
 import { currentAttention } from "./agentNotes";
+import { helperWaitsFor, type TabHelper } from "../window/tabHelpers";
 
 /** What the header's cockpit badge counts, each part on its own. */
 export interface CockpitBadgeInput {
@@ -22,6 +23,9 @@ export interface CockpitBadgeInput {
   approvals: number;
   /** Pending push / release requests, where known. */
   pushRequests?: number;
+  /** The helpers the window runs: a live one waiting on the user makes its
+   *  asking tab count as asking. Absent: none known. */
+  helpers?: readonly TabHelper[];
   /** The clock the agents' 24-hour questions are judged against (default: now). */
   now?: number;
 }
@@ -62,6 +66,11 @@ export function cockpitBadge(input: CockpitBadgeInput): CockpitBadge {
       const pty = `${scope}:${tab.key}`;
       const detected = !input.busyByTab[pty] && input.attentionByTab[pty] === "decision";
       if (!detected && currentAttention(tab.cockpitMeta, now)) agentAsks += 1;
+      // A helper of the tab waiting on the user outranks the tab's own work.
+      if (input.attentionByTab[pty] !== "decision" && helperWaitsFor(input.helpers ?? [], scope, tab.id)) {
+        asking += 1;
+        continue;
+      }
       if (input.busyByTab[pty]) continue;
       const attention = input.attentionByTab[pty];
       if (attention === "decision") asking += 1;

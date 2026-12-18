@@ -8546,6 +8546,8 @@ export const enSource = {
   "tabHelper.terminalTitle": "Helper session ({name})",
   "tabHelper.end": "End",
   "tabHelper.endHint": "End this helper: its session and everything it started stop",
+  "tabHelper.waiting": "This helper waits for your answer. Answer it in its Terminal on the desktop.",
+  "tabHelper.waitingTab": "A helper of this tab waits for your answer",
   "mobile.subagent.helperDesktop": "A helper takes messages on the desktop only.",
   "tabsMcp.helpersAuto": "Start helpers without asking, per project",
   "tabsMcp.helpersAutoHelp": "Start helpers without asking, per project (off by default): when an agent tab asks for a helper subagent on another CLI or model, it starts at once if the project is within its limits (four waiting and four running per tab, six running in the project); over a limit it is refused. Off, every request waits for your approval on a card.",
