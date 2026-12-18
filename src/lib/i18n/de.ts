@@ -63,7 +63,7 @@ export const dict: Dict = {
   "printMcp.help": "Standardmäßig an. Lokale Claude-, Codex- und Vibe-Tabs (MCP) können anfragen, ein PDF ihres Projekts zu drucken. Gedruckt wird erst, wenn du in der Druckvorschau auf „Freigeben & drucken“ drückst und im Systemdialog den Drucker wählst. Nur lokale Tabs.",
   "tabsMcp.title": "Agent-Tabs eines Projekts einander Nachrichten schicken lassen (MCP)",
   "tabsMcp.help": "Standardmäßig an. Lokale Agent-Tabs eines Projekts können einander auflisten und kurze Nachrichten als reinen Text hinterlassen. Eine Nachricht erreicht den Empfänger als von einem anderen Agent-Tab geschrieben, nie als dein Prompt, und du kannst jede im Cockpit unter Nachrichten lesen. Tabs verschiedener Projekte, Tabs mit lokalem Modell und Cloud-Tabs sowie Box-, Remote- und Root-Konsolen-Tabs erreichen einander nie.",
-  "tabsMcp.wakeHelp": "Untätige Tabs bei neuen Nachrichten wecken, pro Projekt (standardmäßig aus): Ein Tab mit neuen ungelesenen Nachrichten bekommt einen festen Hinweis als nächsten Prompt, sobald er untätig ist, höchstens sechsmal pro Stunde. Der Hinweis bittet nur, den Posteingang zu lesen; Nachrichtentext wird nie zum Prompt.",
+  "tabsMcp.wakeHelp": "Untätige Tabs bei neuen Nachrichten wecken, pro Projekt (standardmäßig aus): Ein Tab mit neuen ungelesenen Nachrichten bekommt einen festen Hinweis als nächsten Prompt, sobald er untätig ist, höchstens zwölfmal pro Stunde. Der Hinweis bittet nur, den Posteingang zu lesen; Nachrichtentext wird nie zum Prompt.",
   "tabsMcp.fold": "Nachrichten ({count})",
   "tabsMcp.unreadCount": "{count} ungelesen",
   "tabsMcp.authored": "Von Agent-Tabs dieses Projekts geschrieben, nicht von dir.",

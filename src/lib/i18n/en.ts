@@ -8454,7 +8454,7 @@ export const enSource = {
   "printMcp.help": "On by default. Local Claude, Codex and Vibe (MCP) tabs can ask to print a PDF of their project. Nothing prints until you press Approve & print in the print preview, then pick the printer in the system dialog. Local tabs only.",
   "tabsMcp.title": "Let agent tabs of a project message each other (MCP)",
   "tabsMcp.help": "On by default. Local agent tabs of one project can list each other and leave short plain-text messages. A message reaches its recipient as written by another agent tab, never as your prompt, and you can read every one under Messages in the cockpit. Tabs of different projects, local-model and cloud tabs, and box, remote and root console tabs never reach each other.",
-  "tabsMcp.wakeHelp": "Wake idle tabs for new messages, per project (off by default): a tab with new unread messages gets a fixed notice as its next prompt once it is idle, at most six times an hour. The notice only asks it to read its inbox; message text never becomes a prompt.",
+  "tabsMcp.wakeHelp": "Wake idle tabs for new messages, per project (off by default): a tab with new unread messages gets a fixed notice as its next prompt once it is idle, at most twelve times an hour. The notice only asks it to read its inbox; message text never becomes a prompt.",
   "tabsMcp.fold": "Messages ({count})",
   "tabsMcp.unreadCount": "{count} unread",
   "tabsMcp.authored": "Written by agent tabs of this project, not by you.",
