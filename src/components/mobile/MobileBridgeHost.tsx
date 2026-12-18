@@ -3447,9 +3447,9 @@ async function agentTranscriptFor(
     limit: limit ?? null,
     // A local-model tab's agent runs in the scope's local-model home.
     localModel: readsLocalModel(tab),
-    // Its reasoning too, as the desktop Chat shows it: the model is the
-    // user's own machine talking (`opencode_store::session_transcript_with`).
-    thinking: readsLocalModel(tab),
+    // Its tool calls and written-out reasoning too, as the desktop Chat
+    // shows them: one work block per turn, whichever CLI.
+    thinking: true,
     // A tab on a remote project's host keeps its conversation there.
     remoteHost: hostTabId(tab, scope.project),
     // ...below its own home there when it runs on the host's model server.

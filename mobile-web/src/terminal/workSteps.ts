@@ -34,14 +34,19 @@ const FOLDS: ReadonlySet<StepKind> = new Set(["read", "search", "web"]);
 
 /** One row of the block. */
 export type WorkItem =
-  /** One call, or back-to-back calls of one folding kind (`steps.length > 1`). */
-  | { kind: "calls"; key: string; stepKind: StepKind; steps: readonly TurnStep[] }
-  /** The model's reasoning, folded. */
+  /** One call, or back-to-back calls of one folding kind (`steps.length > 1`).
+   * `thought`: the reasoning that came straight before it, opened from the
+   * row rather than drawn as a row of its own (a turn alternates the two). */
+  | { kind: "calls"; key: string; stepKind: StepKind; steps: readonly TurnStep[]; thought?: Thought }
+  /** The model's reasoning no call follows, folded. */
   | { kind: "thinking"; key: string; text: string; cut: boolean }
   /** Words the agent wrote between calls. */
   | { kind: "text"; key: string; text: string; cut: boolean }
   /** Earlier calls of a long run the read left out (`StepFacts.dropped`). */
   | { kind: "dropped"; key: string; count: number };
+
+/** Reasoning carried by the call row it led to. */
+export interface Thought { text: string; cut: boolean }
 
 /** The block's header. */
 export interface WorkSummary {
@@ -123,6 +128,34 @@ function callKey(turn: TranscriptTurn, step: TurnStep, index: number): string {
 }
 
 function workItems(span: readonly TranscriptTurn[]): WorkItem[] {
+  return attachThoughts(callItems(span));
+}
+
+/** Reasoning straight before a call row goes onto that row (`thought`);
+ * back-to-back reasoning joins first. Reasoning before words or at the end
+ * keeps its own row. */
+function attachThoughts(items: WorkItem[]): WorkItem[] {
+  const out: WorkItem[] = [];
+  let held: Extract<WorkItem, { kind: "thinking" }> | null = null;
+  for (const item of items) {
+    if (item.kind === "thinking") {
+      held = held ? { ...held, text: `${held.text}\n\n${item.text}`, cut: held.cut || item.cut } : item;
+      continue;
+    }
+    if (held && item.kind === "calls") {
+      out.push({ ...item, thought: { text: held.text, cut: held.cut } });
+      held = null;
+      continue;
+    }
+    if (held) out.push(held);
+    held = null;
+    out.push(item);
+  }
+  if (held) out.push(held);
+  return out;
+}
+
+function callItems(span: readonly TranscriptTurn[]): WorkItem[] {
   const items: WorkItem[] = [];
   const seen = new Map<string, number>();
   const unique = (key: string) => {
@@ -228,7 +261,7 @@ export function stepDuration(ms: number | undefined): string {
 }
 
 /** Whether a row has detail to open: an output, hits or an error, a
- * command, or a folded run's own calls. */
+ * command, a folded run's own calls, or the reasoning that led to it. */
 export function hasDetail(item: Extract<WorkItem, { kind: "calls" }>): boolean {
-  return item.steps.length > 1 || item.steps.some((step) => !!step.facts?.detail || !!step.facts?.command);
+  return item.steps.length > 1 || !!item.thought || item.steps.some((step) => !!step.facts?.detail || !!step.facts?.command);
 }

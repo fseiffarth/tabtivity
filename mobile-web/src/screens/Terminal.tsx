@@ -459,8 +459,8 @@ const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel,
 }) {
   // One bubble per record, keyed by its time (`transcriptTurns`).
   const turns = useMemo(() => transcriptTurns(entries), [entries]);
-  // A local-model turn's calls, reasoning and words between them: one card
-  // each (`workSteps`), the turns they cover drawn inside it.
+  // A turn's calls, reasoning and words between them, whichever CLI: one
+  // card each (`workSteps`), the turns they cover drawn inside it.
   const blockAt = useMemo(() => blockIndex(workBlocks(turns)), [turns]);
   // The agent's files by the turn they follow: one keyed at a call folded
   // into its run's first goes with that run.

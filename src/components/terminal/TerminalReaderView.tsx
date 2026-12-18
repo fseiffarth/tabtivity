@@ -2756,8 +2756,9 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
         setReadSinceShown(true);
         return false;
       }
-      // A local model's reasoning is shown in the chat (`thinking`), here and on the phone.
-      const next = await invoke<SessionTranscript>("agent_tab_transcript", { ...args, watch, thinking: args.localModel === true })
+      // Every CLI's tool calls and written-out reasoning are shown in the
+      // chat (`thinking`), here and on the phone, as one work block per turn.
+      const next = await invoke<SessionTranscript>("agent_tab_transcript", { ...args, watch, thinking: true })
         .catch((): SessionTranscript => ({ available: false, reason: "read_failed", entries: [], truncated: false }));
       await learnPaths(next.entries);
       if (cancelled) return next.watched === true;
@@ -2783,7 +2784,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       if (!current) return false;
       const args = readerRequest(scope, current, cwd, subVersion, subLimit, subToken, chatId, remoteHost);
       if (!args) return false;
-      const next = await invoke<SessionTranscript>("agent_tab_transcript", { ...args, watch, thinking: args.localModel === true })
+      const next = await invoke<SessionTranscript>("agent_tab_transcript", { ...args, watch, thinking: true })
         .catch((): SessionTranscript => ({ available: false, reason: "read_failed", entries: [], truncated: false }));
       await learnPaths(next.entries);
       if (cancelled) return next.watched === true;
@@ -2948,8 +2949,8 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   // The tab's own conversation only: a subagent's and an earlier chat are not
   // what the backend reads for the tab.
   const continueOffered = !openStep && !browsed && !!tab && canContinueInAnotherCli(scope, tab);
-  /** A local-model turn's calls, reasoning and words between them, one card
-   * each (`workSteps`); the turns they cover are drawn inside it. */
+  /** A turn's calls, reasoning and words between them, one card each
+   * (`workSteps`), whichever CLI; the turns they cover are drawn inside it. */
   const blocks = useMemo(() => workBlocks(turns), [turns]);
   const blockAt = useMemo(() => blockIndex(blocks), [blocks]);
   /** Bumped by the working chip: the live block opens on its running call. */

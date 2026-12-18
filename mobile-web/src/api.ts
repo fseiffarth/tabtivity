@@ -1209,11 +1209,13 @@ export interface StepFacts {
 
 export interface TranscriptEntry {
   /** `interrupted`: the user cut the turn off; `text` is the CLI's own words.
-   * `thinking`: the model's reasoning, only in the read of a local-model
-   * OpenCode tab (`agent_tab_transcript`'s `thinking`), drawn folded.
-   * `step`: one tool call of that same read — `role` the tool, `text` what it
-   * worked on (a project-relative path, a pattern, a shell call's own
-   * description, never its command), `running`/`error` its state. */
+   * `thinking`: the model's reasoning where the CLI writes it out (a
+   * local-model OpenCode tab, Claude, Codex's summaries), only in the chats'
+   * read (`agent_tab_transcript`'s `thinking`), drawn folded.
+   * `step`: one tool call of that same read — `role` the tool in OpenCode's
+   * vocabulary (`read`, `edit`, `bash`, …), `text` what it worked on (a
+   * project-relative path, a pattern, a shell call's description or first
+   * command line — masked on the phone), `running`/`error` its state. */
   kind: "prompt" | "answer" | "agent" | "interrupted" | "thinking" | "step";
   text: string;
   /** On a slash-command `prompt`: what it left set, as the CLI confirmed it

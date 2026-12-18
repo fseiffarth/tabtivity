@@ -9,8 +9,9 @@ import { callSubject, hasDetail, stepDuration, stepKind, type StepKind, type Wor
  * Reader and the phone's Chat: a header that sums it up (time, calls, files
  * edited with +/−, failures) and a timeline of its calls, reasoning and the
  * words between them. Open while the turn works, folded once it is done; a
- * fold the reader chose by hand stays. A row opens its detail (a shell's
- * command and output tail, a search's hits, an error, a folded run's calls).
+ * fold the reader chose by hand stays. A tap anywhere on a row opens its
+ * detail (the reasoning that led to the call, a shell's command and output
+ * tail, a search's hits, an error, a folded run's calls).
  * With `keys`, j/k (↑/↓) walk the rows, Enter opens one and Esc hands the
  * keyboard back (`onLeave`).
  */
@@ -151,7 +152,12 @@ export function WorkBlockCard({ block, live, now, renderText, renderSubject, onD
     const edited = item.stepKind === "edit" && !step.error && !step.running && subject.text;
     return (
       <li key={item.key} className={`work-block-item${step.error ? " error" : ""}${step.running ? " running" : ""}`} {...(step.running ? { "data-work-live": "" } : {})}>
-        <div className="work-block-row" data-work-row="" tabIndex={keys ? 0 : -1}
+        <div className={detail ? "work-block-row openable" : "work-block-row"} data-work-row="" tabIndex={keys ? 0 : -1}
+          onClick={detail ? (event) => {
+            // The whole row opens its detail; its own links and buttons act.
+            if ((event.target as HTMLElement).closest("button, a")) return;
+            toggle(item.key);
+          } : undefined}
           onKeyDown={keys && detail ? (event) => {
             if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
             event.preventDefault();
@@ -159,6 +165,11 @@ export function WorkBlockCard({ block, live, now, renderText, renderSubject, onD
           } : undefined}>
           <Icon kind={item.stepKind} running={step.running} error={step.error} />
           <span className="work-block-verb">{verb}</span>
+          {item.thought && (
+            <span className="work-block-thought-mark" title={t("terminal.reader.work.thought")} aria-label={t("terminal.reader.work.thought")}>
+              <svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true"><path d={ICONS.thinking} /></svg>
+            </span>
+          )}
           {subject.text && (
             <span className="work-block-subject">
               {many || !renderSubject ? subject.text : renderSubject(step, subject.text)}
@@ -176,7 +187,10 @@ export function WorkBlockCard({ block, live, now, renderText, renderSubject, onD
               onClick={() => toggle(item.key)}>{shown ? "▾" : "▸"}</button>
           )}
         </div>
-        {detail && shown && (
+        {detail && shown && item.thought && (
+          <p className="work-block-thinking">{item.thought.text}{item.thought.cut && "…"}</p>
+        )}
+        {detail && shown && (many || facts?.detail || facts?.command) && (
           many ? (
             <ol className="work-block-group">
               {item.steps.map((one, index) => (
@@ -234,7 +248,11 @@ export function WorkBlockCard({ block, live, now, renderText, renderSubject, onD
             const shown = details.has(item.key);
             return (
               <li key={item.key} className="work-block-item thinking">
-                <div className="work-block-row" data-work-row="" tabIndex={keys ? 0 : -1}
+                <div className="work-block-row openable" data-work-row="" tabIndex={keys ? 0 : -1}
+                  onClick={(event) => {
+                    if ((event.target as HTMLElement).closest("button, a")) return;
+                    toggle(item.key);
+                  }}
                   onKeyDown={keys ? (event) => {
                     if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
                     event.preventDefault();
