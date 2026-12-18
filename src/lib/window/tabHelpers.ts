@@ -54,3 +54,44 @@ export function decideTabHelper(id: string, approve: boolean, edits: { cli?: str
 export function endTabHelper(id: string): Promise<TabHelper> {
   return invoke<TabHelper>("tabs_mcp_helper_end", { id });
 }
+
+/** What the window spawns for a live helper (`tabs_mcp_helper_launch`), built
+ *  backend-side from the helper's own record. */
+export interface TabHelperLaunch {
+  ptyId: string;
+  cmd: string;
+  args: string[];
+  env: Record<string, string>;
+  cwd: string;
+  /** The key the pane registers its prompt input under (the helper id). */
+  targetId: string;
+}
+
+/** The launch of a live helper; rejects with `not_found` once it ended. */
+export function launchTabHelper(id: string): Promise<TabHelperLaunch> {
+  return invoke<TabHelperLaunch>("tabs_mcp_helper_launch", { id });
+}
+
+/** One notice to type: into a helper's own pane (`helper`, `targetId` its id) or
+ *  into its asker's tab (`targetId` the tab's schedule target). */
+export interface TabHelperNotice {
+  targetId: string;
+  helper: boolean;
+}
+
+export interface TabHelperTick {
+  /** The fixed host sentence: the only text ever typed for a helper. */
+  notice: string;
+  deliveries: TabHelperNotice[];
+}
+
+/** The host's pass over a scope's live helpers (their task, `done` / `failed`
+ *  events, the notices to type); empty on a backend without the command. */
+export async function tickTabHelpers(scope: string): Promise<TabHelperTick> {
+  try {
+    const tick = await invoke<TabHelperTick | null>("tabs_mcp_helper_tick", { scope });
+    return tick && Array.isArray(tick.deliveries) ? tick : { notice: "", deliveries: [] };
+  } catch {
+    return { notice: "", deliveries: [] };
+  }
+}

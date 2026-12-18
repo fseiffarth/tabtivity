@@ -27,15 +27,13 @@ import { persistScopeLayout, useAgentSchedulesStore } from "../../stores/agents/
 import { wakeAgentTab } from "../../stores/agents/agentTabStop";
 import { useTabsStore, type TabEntry } from "../../stores/tabs";
 import { holdsTimerLease } from "../../stores/timerLease";
+import { COMPLETION_STABLE_MS, idleForDelivery, settleBetweenSubmissions } from "../../lib/agents/idleDelivery";
 import { aiIsOff } from "../../lib/aiSwitch";
 import { terminalFor } from "../../lib/terminal/terminalRegistry";
 import { queuedPickerFooter } from "../../../mobile-web/src/screens/terminal/useAsyncAsk";
 import { readableScreen } from "../../../mobile-web/src/terminal/readableScreen";
 
 const TICK_MS = 15_000;
-const OUTPUT_SETTLE_MS = 1_200;
-/** A Stop must remain current before another prompt can be inserted. */
-const COMPLETION_STABLE_MS = 3_000;
 /**
  * For a tab whose agent fires no hooks (Gemini, Qwen, a custom command, an
  * untrusted Codex) there is no Stop to wait for, so completion is read off the
@@ -66,18 +64,6 @@ function completedTurn(ptyId: string, submittedAt: number, stableMs = COMPLETION
   return turn.state === "done" && (turn.startedAt ?? 0) >= submittedAt
     && turn.at >= submittedAt && Date.now() - turn.at >= stableMs && idle;
 }
-/**
- * Between the submissions of one delivery (a prefix command, then the next, then
- * the message) the tab is given time to act before the following line arrives.
- * The full idle gate is not reusable here: the occurrence is already claimed and
- * `/clear` legitimately leaves the tab busy for a moment, so this waits for the
- * PTY to go quiet and then gives up, rather than abandoning a half-sent
- * delivery.
- */
-const PREFACE_SETTLE_MS = 350;
-const PREFACE_SETTLE_MAX_MS = 6_000;
-const PREFACE_POLL_MS = 100;
-
 interface Binding {
   projectId: string;
   scheduleTargetId: string;
@@ -92,22 +78,6 @@ function bindings(): Binding[] {
         : [],
     ),
   );
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-/** Wait for a tab to stop producing output, capped so a chatty agent cannot
- *  hold a claimed delivery open indefinitely. */
-async function settleBetweenSubmissions(ptyId: string): Promise<void> {
-  const deadline = Date.now() + PREFACE_SETTLE_MAX_MS;
-  await sleep(PREFACE_SETTLE_MS);
-  while (Date.now() < deadline) {
-    const quietFor = Date.now() - (lastPtyOutputAt(ptyId) ?? 0);
-    if (quietFor >= PREFACE_SETTLE_MS) return;
-    await sleep(PREFACE_POLL_MS);
-  }
 }
 
 function bindingKey(binding: Pick<Binding, "projectId" | "scheduleTargetId">): string {
@@ -274,22 +244,6 @@ async function retireCollected(projectId: string, schedule: { id: string; messag
   const prompts = await store.load(projectId).catch(() => []);
   const prompt = promptOfSchedule(prompts, schedule);
   if (prompt) await store.remove(projectId, prompt.id).catch(() => {});
-}
-
-/** The tab may take a scheduled prompt now: the pane is up and settled, the
- * agent has stably finished its turn and is not asking anything, and nothing
- * the user typed waits unsent in its input box — a delivery starts with the
- * line reset, which would wipe it (`draftTyped`). */
-function idleForDelivery(input: ScheduledAgentInput): boolean {
-  if (!input.ready() || !agentDeliveryReady(input.ptyId, COMPLETION_STABLE_MS) || draftTyped(input.ptyId)) return false;
-  const activity = useActivityStore.getState();
-  // `?? 0`, not `?? Date.now()`: a PTY that has produced no output this
-  // session has nothing to settle after, and reading "no output" as "output
-  // just now" made the gate permanently false — a tab whose whole TUI arrived
-  // as a restored snapshot could never be delivered to at all.
-  return !activity.busyByTab[input.ptyId]
-    && activity.attentionByTab[input.ptyId] !== "decision"
-    && Date.now() - (lastPtyOutputAt(input.ptyId) ?? 0) >= OUTPUT_SETTLE_MS;
 }
 
 /** {@link confirmFreshSubmit} for a prompt typed through `input`, while the

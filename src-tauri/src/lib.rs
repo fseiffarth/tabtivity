@@ -2500,6 +2500,8 @@ pub fn run() {
             commands::tabs_mcp::tabs_mcp_helper_requests,
             commands::tabs_mcp::tabs_mcp_helper_decide,
             commands::tabs_mcp::tabs_mcp_helper_end,
+            commands::tabs_mcp::tabs_mcp_helper_launch,
+            commands::tabs_mcp::tabs_mcp_helper_tick,
             commands::tabs_mcp::set_project_tab_helpers_auto,
             commands::tabs_mcp::set_project_tab_messages_wake,
             // Disk usage analyzer (commands::disk_usage)

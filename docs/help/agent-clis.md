@@ -132,8 +132,15 @@ Nothing starts until you approve, and the asking tab finds the outcome in its
 inbox. A tab may have four requests waiting and four helpers running, a
 project six running, and a helper cannot ask for a helper. In Manage CLIs, a
 per-project switch (off by default) starts requests inside those limits
-without a card. This step only records requests and your decisions; starting
-the helper itself comes with a later update.
+without a card. An approved helper starts as an agent session of its own, in
+the same fence and with its CLI's own permission mode, but it is never a tab:
+it is not in the tab bar, the layout or any count. It reads its task as a
+message from the asking tab (the app types only the fixed "read your inbox"
+sentence for it), answers that tab by message, and the asking tab is told when
+the helper's turn ends and then goes on by itself, also with the wake switched
+off. Such a conversation obeys the same six-round bound and **Stop** as tab
+messages. Closing the asking tab ends its helpers; a helper does not come back
+after a restart.
 
 Only tabs of the same project on this computer reach each other. Tabs of
 another project, box tabs, the Root console, Tabby, and remote, worker, VM

@@ -92,7 +92,8 @@ impl Message {
             && self.class == me.class
             && match &self.to {
                 Dest::Tab(tab) => *tab == me.seat.id,
-                Dest::Board => self.sender_tab() != Some(me.seat.id.as_str()),
+                // A helper reads no board: it works for the tab that asked for it.
+                Dest::Board => me.helper_of.is_none() && self.sender_tab() != Some(me.seat.id.as_str()),
             }
     }
     pub(super) fn read_by_tab(&self, tab: &str) -> bool {
@@ -481,8 +482,10 @@ pub fn wake_claims_in(state: &Path, scope: &str, now: Now, alive: &dyn Fn(&str) 
     if ensure_loaded(&mut w, state, scope, now.ms).is_err() { return Vec::new(); }
     if w.held.contains(&(state.to_path_buf(), scope.to_string())) { return Vec::new(); }
     prune_at(&mut w, now.ms);
+    // A helper and its asker are served by the host's own claim (`helper::tick_in`),
+    // wake switched on or not: no idle wake for a helper, none for its messages.
     let live: Vec<Binding> = w.members.iter()
-        .filter(|m| m.binding.seat.state == state && m.binding.seat.scope == scope && alive(&m.session))
+        .filter(|m| m.binding.seat.state == state && m.binding.seat.scope == scope && alive(&m.session) && m.binding.helper_of.is_none())
         .map(|m| m.binding.clone())
         .collect();
     let mut claimed = Vec::new();
@@ -492,6 +495,7 @@ pub fn wake_claims_in(state: &Path, scope: &str, now: Now, alive: &dyn Fn(&str) 
         // Only a tab's direct message under the round bound can start a turn.
         let wakes = |m: &Message| {
             m.unread_for(&tab) && !m.woken && m.kind == Kind::Tab && matches!(m.to, Dest::Tab(_)) && m.depth < MAX_ROUNDS
+                && !m.sender_tab().is_some_and(crate::services::tab_helpers::is_helper_id)
         };
         if !w.messages.iter().any(wakes) { continue; }
         if !admit_keyed(&mut wake_budgets().lock_ok(), &key, WAKES_PER_HOUR, HOUR, now.at) { continue; }
@@ -804,6 +808,8 @@ pub fn post_user(
     ensure_loaded(&mut w, state, scope, now.ms).map_err(|()| "unavailable")?;
     let live: Vec<(Binding, String)> = w.members.iter()
         .filter(|m| m.binding.seat.state == state && m.binding.seat.scope == scope && alive(&m.session))
+        // The user's posts reach tabs, never a helper (it works for its asker).
+        .filter(|m| m.binding.helper_of.is_none())
         .filter(|m| to.is_none_or(|tab| m.binding.seat.id == tab))
         .map(|m| (m.binding.clone(), m.pty.clone()))
         .collect();
