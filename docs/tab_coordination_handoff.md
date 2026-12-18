@@ -497,3 +497,135 @@ Mobile host and a daemon never serve a socket.
   can read and send as that sibling (accepted in the plan); it cannot cross a project or a class.
 - A hosted server and rootless Podman never get the route (the window serves it).
 - Task 0 also ends the phone's uncommitted-files `git status` at quit.
+
+## Review of I5 (finder + verifier)
+
+Branch `tab-coord-i5-fix` (from `tab-coord-i5` at `479b5c717`), worktree
+`.claude/worktrees/agent-aa7c021a239ac15ca`. A finder read `c495e1237..479b5c717` (nothing run, no
+container runtime); this verifier checked each finding against the code. Never run live: no
+container runtime in these sessions, so none of the container route was exercised in a container.
+
+### Commits
+
+1. `e4c1f1157` fix(git-bounded): a registered status probe leaves the quit teardown when its child is reaped (4)
+2. `926855299` fix(local-lane): the container socket judges one Authorization, one Host and the one fixed path (5, 6, 7a)
+3. `c9089f9af` fix(tabs-mcp): a container tab is granted only after its spawn gates pass, by the real local-model test, over a probe that is bounded (1, 2, 3)
+4. docs (this section)
+
+### Per finding
+
+1. **Confirmed, both parts.** (a) `grant_lanes` runs in `launch_prep` before `wrap_pty_options_docker`,
+   and `container_tabs_ready` called `up()` (build + create). A Local-models-only project that does
+   not cut the network passes `tabs_reaches` and was refused only later by `container_refusal`: token,
+   socket and seat existed for a spawn that never ran (the seat is swept at the next PTY exit, but
+   `tabs_list` showed it meanwhile). Fix: the grant moved **into** the wrap
+   (`root_mcp::grant_container_route`, called after `containers_allowed`, `share::spawn_gate`,
+   `container_refusal`, `refuse_in_container` and after the spawn's own `up()`, before the env is read,
+   nothing after it can fail); `grant_lanes` grants no container route; `container_tabs_ready(name,
+   project)` takes the container the wrap brought up and never builds or starts one. A token minted
+   after the `SpawnTokenGuard` was taken is added to it (`SpawnTokenGuard::absorb`, called in
+   `launch_prep` right after the wrap), so a spawn that fails later still revokes it. (b) The class test
+   was `opts.local_model` only. `container_tabs_reaches` now also refuses `agent_api_keys::is_local_model`
+   (local runtime, host-bound uid, `LOCAL_MODEL`/`VIBE_ACTIVE_MODEL` env), `host_runtime`, and a
+   Local-models-only project; `binding_for_container_spawn` refuses `is_local_model` too, so such a
+   launch can never be seated as `Class::Cloud`. Tests: `container_tabs_grant_matrix` (new rows:
+   local runtime, host-bound uid, both env vars, binding refusal, Local-models-only without cut
+   network, model server of the machine, `grant_lanes` grants a container tab nothing),
+   `the_container_route_is_granted_after_the_wrap_refusals_and_the_containers_up` (order scan of the
+   wrap; the probe contains no `up(`), `a_token_minted_after_the_guard_is_rolled_back_with_the_spawn`.
+   Side effect, deliberate: the check now runs after `agent_defaults::apply`, which injects
+   `VIBE_ACTIVE_MODEL` for a Vibe tab with a default model; such a container tab is read as local (as
+   `refuse_in_container` already reads it) and stays out of the lane. See "Flagged for user".
+2. **Confirmed.** The lock and the unbounded `exec` were as described. Fix: `container_tabs_ready`
+   runs `docker inspect --type container` and the `exec` through `paths::output_within` with a 15 s
+   limit (group kill at the deadline, `die_with_parent` on Linux, the same helper the sidecar probes
+   use), outside the cache lock (`curl_cached`); only an exit code 0 or 1 is cached (`curl_verdict`;
+   a timeout, 126/127 or a signal is `false` for that call only). Not in a sync Tauri command: the
+   caller is `launch_prep::prepare` (async, the same thread that already ran `up()`'s docker build
+   there); the probes add at most 30 s to a wedged-container spawn instead of holding other
+   projects. Tests: `the_curl_probe_keeps_only_a_definite_answer_and_never_holds_the_cache_while_it_runs`.
+   Not joined to `down_all` beyond `die_with_parent`: a probe child lives at most 15 s.
+3. **Confirmed.** The probe now reads `.Destination`, `.Source`, `.RW` and requires the source to be
+   this state dir's folder for this project (as made or canonical) and the mount read-only
+   (`parse_lane_probe` with the accepted sources). Test:
+   `the_inspect_probe_names_the_container_and_whether_our_socket_folder_is_mounted_read_only` (other
+   state dir, other project's folder, a folder below it, read-write, a line with no mode).
+4. **Confirmed.** `Registered` outlived the reaped pid. Fix: `settle` learns the status
+   (`try_wait`, or `stop`'s wait) with the registry locked and drops the entry in the same section;
+   `kill_registered` signals under the same lock. Tests:
+   `a_run_leaves_the_registry_when_its_child_is_reaped_not_when_the_readers_are_done` (a session-
+   leader grandchild keeps the pipes for the 2 s reader grace; the test failed with the removal
+   disabled, then passed), `the_status_probe_registers_with_the_quit_teardown` (runs the real
+   `status_of`; fails if it stops using `output_reaped_at_exit`; the source scan is kept).
+5. **Confirmed.** `scripts/tabtivity-mcp.sh` accepts exactly `/run/tabtivity-tabs/tabs.sock` (the
+   brand-flip allowlisted script spells its names as before) and curls that constant, not the
+   variable; the variable only switches the mode on. The test replaces the constant by the host
+   socket in a copy, asserts the script names `tabs_socket::FENCE_SOCKET`, and now also refuses
+   `/tmp/tabs.sock` and another folder's `tabs.sock`, which the old suffix rule accepted. (Not
+   done: `TABS_MCP_SOCKET` is not in `launch_prep::CONTROL_ENV`; with the script fix a planted value
+   can only make the command refuse, never redirect the token. Adding it is a one-line change in a
+   file outside the range, for the owner of that list.)
+6. **Confirmed for `Authorization`** (all forwarded via `MCP_KEEP`, one judged); `Host` is never
+   forwarded (the request builder writes its own), so that half was already harmless, refused anyway.
+   Fix in `server.rs`: a `Target::Tabs` request with two `Authorization` or two `Host` headers gets a
+   400 before the check. Test `the_container_socket_refuses_a_request_with_a_repeated_authorization_or_host`.
+7. (a) **Confirmed, fixed:** `ensure` could start a server after `stop_all`. `tabs_socket::shutdown`
+   (called by `local_lane::stop_for_exit`) sets a closing flag under the registry lock, which `ensure`
+   checks under the same lock. Thread-local in tests (they share one process). `down_all` still calls
+   plain `stop_all` (no flag). Test `no_container_socket_starts_after_the_quit_teardown_began`.
+   While there: the tests that start or drain the container sockets now take turns
+   (`tabs_socket::test_serial`): `stop_all`/`stop_for_exit` in one test could end another test's
+   socket (seen once in this review as a `Connection reset`). (b) **Not a bug:** the per-project
+   folder must exist before the container does (the engine would create the mount source itself); it
+   is an empty 0700 folder named by a hash, one per project ever containerised. Removing it while a
+   container may still mount it is worse than leaving it. (c) **Recorded, not changed:** a second
+   window on the same state dir would sweep the first one's `tabs.sock`s at its first `ensure`
+   (`SWEPT`), exactly as the existing fence lane sockets do (`local_lane::open`); the app has no
+   second-window-on-one-state-dir support (token stores are per process, so the second window's
+   tokens would not open the first's sockets anyway). The Mobile host never serves tabs, so it
+   never sweeps.
+8. **Platform, recorded, not fixed.** SELinux enforcing with no `:z` on the mount: the container
+   process gets `Permission denied` connecting; Docker Desktop on Linux (the daemon in a VM cannot
+   bind or connect a host Unix socket): connection refused. In both the spec check passes, the
+   `inspect` probe (source, read-only, destination) and the `curl` probe pass, so the tab **is**
+   granted the token and the env; the user sees `<slug>-mcp call tabs tabs_list` fail with a curl
+   error (`(7)`/`(56)`/`(37)`) and the hint sentence still telling the agent to use it. Not a leak
+   (the token reaches no one); the probe does not keep such a tab out. A connect probe (an `exec`
+   of `curl --unix-socket … ` with a bad token, expecting the fixed 401) would, at the price of one
+   more exec; not built.
+
+### Edits in the two shared files (for the helper-session branch)
+
+`services/root_mcp.rs` (all inside the I5 block between `grant_tabs` and `cockpit_mcp`'s
+`cockpit_spawn_of`, plus two small spots): removed the 4-line container arm of `grant_lanes` (a
+comment states why); `container_tabs_reaches` gained two lines and is `#[cfg(target_os = "linux")]`;
+`grant_container_tabs` takes a `ready: &dyn Fn(&str) -> bool` and is called by the new
+`grant_container_route_in` / `grant_container_route` (Linux only, no non-Linux stub);
+`SpawnTokenGuard::absorb` (next to `keep`). `tabs_mcp/identity.rs`: one condition added to
+`binding_for_container_spawn` (`|| agent_api_keys::is_local_model(opts)`) and its doc comment. A
+helper-session arm in `grant_lanes` merges without touching these; `grant_lanes` itself lost only
+the container arm and its comment.
+Also touched outside the range: `launch_prep.rs` (4 lines after the wrap call: `absorb`) and the
+doc comment of `cockpit_mcp::binding_for_container_spawn`.
+
+### Gate status
+
+`scripts/gates-job.sh` on the final tree: brand, whitespace, clippy (`-p tabtivity -p app-serverd
+--all-targets`, `-p tabtivity --no-default-features --lib`, `-p app-serverd --all-targets`),
+`cargo test -p tabtivity -p app-serverd` (lib 7371 passed, 23 ignored), daemon-lib tests, all green.
+New tests: `git_bounded` +1, `chat_uncommitted` +1, `local_lane` +2, `sandbox` +2 (one replaced),
+`root_mcp` +1 (matrix extended). A first run failed on one of my own source scans (a slice end I had
+removed); fixed and rerun. No frontend change, so lint/build/vitest were not selected. `npm run
+backend:stale` not run (no restart by rule).
+
+### Flagged for user
+
+- **Nothing about the container route has run in a container** (unchanged). The six live checks in
+  the I5 section stand; add: after check 1, `docker inspect` of the container must list the mount
+  with source `<state>/local-lane/tabs/<hash>` and `RW false`, or the tab is kept out on purpose.
+- A container tab on Vibe with a configured default model is read as a local-model launch
+  (`VIBE_ACTIVE_MODEL` is set by `agent_defaults::apply` before the wrap), so it no longer gets the
+  route. Safe direction; if Vibe cloud tabs in containers matter, the eligibility must be decided in
+  `grant_lanes` (before defaults) and carried to the wrap.
+- Items 8 above (SELinux, Docker Desktop on Linux): a granted token that cannot connect.
+- `TABS_MCP_SOCKET` is not a control variable (`launch_prep::CONTROL_ENV`); harmless now, see 5.
