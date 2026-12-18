@@ -886,6 +886,10 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
     />}
     {lantern && bloom && (() => {
       const look = tabLook(bloom.tab);
+      const live = bloom.tab.kind === "agent" && bloom.tab.available;
+      // A tab that asks takes no held prompt until the question is answered:
+      // the card sends the reader to the chat's dock instead of a field.
+      const asking = live && bloom.tab.agent_status === "question";
       return <LanternBloom
         look={look}
         glyph={<TabRowGlyph tab={bloom.tab} />}
@@ -900,8 +904,9 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
         onAction={bloomAct}
         // Typed words go as Needs you's ▶ does: held, typed at the tab's next
         // idle point. Not while the AI switch is off, nor to a tab with no
-        // live session here.
-        onReply={bloom.tab.kind === "agent" && bloom.tab.available && !aiOff ? async (text) => { await holdPrompt(bloom.tab.id, text); } : undefined}
+        // live session here, nor while it asks.
+        onReply={live && !asking && !aiOff ? async (text) => { await holdPrompt(bloom.tab.id, text); } : undefined}
+        onAnswer={asking ? () => bloomAct("answer") : undefined}
         onClose={() => setBloom(null)}
       />;
     })()}

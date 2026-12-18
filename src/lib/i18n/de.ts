@@ -14573,6 +14573,8 @@ export const dict: Dict = {
   "lantern.phone.bloom.reply": "Nachricht an {name}",
   "lantern.phone.bloom.replySent": "Gesendet – kommt an, sobald der Agent pausiert.",
   "lantern.phone.bloom.replyFailed": "Konnte nicht gesendet werden: {reason}",
+  "lantern.phone.bloom.asking": "{name} stellt eine Frage. Beantworte sie im Chat.",
+  "lantern.phone.bloom.answerInChat": "Im Chat antworten",
   "lantern.phone.tide.region": "Gezeiten",
   "lantern.phone.tide.now": "Jetzt {time}",
   "lantern.phone.tide.next": "Als Nächstes {time} · {title}",

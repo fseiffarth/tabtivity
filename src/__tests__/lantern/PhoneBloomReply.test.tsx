@@ -62,6 +62,18 @@ describe("the bloom's reply field", () => {
     expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("gives way to Answer in chat while the tab asks", () => {
+    const onAnswer = vi.fn();
+    for (const calm of [false, true]) {
+      render(<LanternBloom look={LOOK} glyph={null} label="Claude" title="ch4 figures" tabId="tab-1" agent actions={["answer", "open"]} calm={calm} onAction={() => {}} onReply={async () => {}} onAnswer={onAnswer} onClose={() => {}} />);
+      expect(screen.queryByRole("textbox")).toBeNull();
+      expect(screen.getByText(/ch4 figures is asking a question/)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Answer in chat" }));
+      cleanup();
+    }
+    expect(onAnswer).toHaveBeenCalledTimes(2);
+  });
+
   it("has a ✕ that closes the bloom", () => {
     const onClose = vi.fn();
     bloom(undefined, false, onClose);
