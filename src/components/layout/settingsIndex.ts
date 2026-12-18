@@ -105,24 +105,24 @@ const apiKeyItem = (provider: string, aliases: TranslationKey): SearchItem => ({
 const SEARCH_INDEX: Record<NavEntry, SearchPage> = {
   general: {
     items: [
-      { key: "settings.theme", aliases: "settings.searchAlias.theme" },
-      { key: "settings.uiStyle", aliases: "settings.searchAlias.uiStyle" },
-      { key: "settings.lanternCalm" },
-      { key: "settings.themeVars" },
       { key: "settings.language", aliases: "settings.searchAlias.language" },
       { key: "settings.showUntestedTags" },
-      { key: "settings.privacyCurtain" },
       { key: "settings.runScriptsBg" },
       { key: "settings.persistLocal", aliases: "settings.searchAlias.persistLocal" },
     ],
   },
   layout: {
     items: [
+      { key: "settings.theme", aliases: "settings.searchAlias.theme" },
+      { key: "settings.uiStyle", aliases: "settings.searchAlias.uiStyle" },
+      { key: "settings.lanternCalm" },
+      { key: "settings.themeVars" },
       { key: "settings.windowZoom", aliases: "settings.searchAlias.zoom" },
       { key: "settings.sidePanelAutoHide" },
       { key: "settings.closeSubwindowOnLastTab" },
       { key: "settings.minSubWidth" },
       { key: "settings.minSubHeight" },
+      { key: "settings.privacyCurtain" },
     ],
   },
   clock: { aliases: "settings.searchAlias.clock", labels: ["settings.showClockSeconds", "settings.clock24"] },
@@ -291,8 +291,12 @@ export function settingsLinkTargets(t: ReturnType<typeof useT>) {
 
 export function settingsLinkTarget(page: string, setting: string | undefined, t: ReturnType<typeof useT>) {
   const targets = settingsLinkTargets(t);
+  const pageTarget = targets.find((target) => target.entry === page && target.id === undefined);
+  if (!pageTarget || setting === undefined) return pageTarget;
   return targets.find((target) => target.entry === page && target.id === setting)
-    ?? targets.find((target) => target.entry === page && target.id === undefined);
+    // A setting that moved to another page: a link saved before still finds it.
+    ?? targets.find((target) => target.id === setting)
+    ?? pageTarget;
 }
 
 /** The search: the pages and the settings that match every word typed, best

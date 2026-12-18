@@ -1996,7 +1996,7 @@ export const enSource = {
   "settings.headlessRemote": "Headless remote connections",
   "settings.persistLocal": "Persistent local sessions",
   "settings.windowsSessionHost": "Windows session host",
-  "settings.windowsSessionHostHelp": "Keeps agent tabs running in a background host, so they survive closing the window and a paired phone can attach to them. Needs \"Persistent local sessions\" on (Settings → Terminal). Shell tabs still run in the window.",
+  "settings.windowsSessionHostHelp": "Keeps agent tabs running in a background host, so they survive closing the window and a paired phone can attach to them. Needs \"Persistent local sessions\" on (Settings → General). Shell tabs still run in the window.",
   "settings.windowsSessionHostOffTitle": "Turn off the Windows session host?",
   "settings.windowsSessionHostOffBody": "Every agent tab running in the session host ends now. Reopen a tab to resume its conversation; new tabs run in the window.",
   "settings.windowsSessionHostOffConfirm": "End them and turn off",
@@ -2232,7 +2232,8 @@ export const enSource = {
   "settings.resetHints": "Reset hints",
 
   // Settings — layout.
-  "settings.layout": "Layout",
+  "settings.layout": "Appearance & layout",
+  "settings.layoutWindows": "Windows",
   "settings.zoomSameAsMain": "Same as main window",
   "settings.detachedWindowNumber": "Detached window {n}",
   "settings.windowZoom": "Window zoom",
@@ -2287,7 +2288,7 @@ export const enSource = {
   "mobile.gate.tmuxTitle": "tmux is not installed",
   "mobile.gate.tmuxBody": "The phone opens this computer's terminals and agent tabs through tmux, which is not installed here. Install it now in a new tab, then switch Mobile access on again.",
   "mobile.gate.persistTitle": "Turn on persistent local sessions?",
-  "mobile.gate.persistBody": "The phone opens this computer's terminals and agent tabs through persistent local sessions, which are off (Settings → Terminal). Turn them on and switch Mobile access on?",
+  "mobile.gate.persistBody": "The phone opens this computer's terminals and agent tabs through persistent local sessions, which are off (Settings → General). Turn them on and switch Mobile access on?",
   "mobile.guideIntro": "Before turning on {app} Mobile, install Tailscale and sign in here, then sign in to the same tailnet on your phone or tablet.",
   "mobile.guideStep1a": "In a terminal on this computer, inspect its existing publication with",
   "mobile.guideStep1b": ". {app} Mobile needs the HTTPS / (root) handler, so do not replace an existing root handler unless you mean to move that service.",
@@ -3485,7 +3486,7 @@ export const enSource = {
     "Ctrl+Shift+A searches the tabs of every project. Right-click a tab → Archive puts it away; + → Archived tabs… or the side panel's Archive view brings it back, an agent with its conversation. Mark as unread lights a read agent tab up again.",
   "help.workspaceLayout.item6.term": "Lantern interface",
   "help.workspaceLayout.item6.desc":
-    "Settings → General → Interface switches to Lantern: lamps show each agent's state, the Quay row under the header gathers what waits on you, the Tide strip along the bottom shows the hours around now, and Ctrl+K opens as the Beam. Calm motion stills its animations.",
+    "Settings → Appearance & layout → Interface switches to Lantern: lamps show each agent's state, the Quay row under the header gathers what waits on you, the Tide strip along the bottom shows the hours around now, and Ctrl+K opens as the Beam. Calm motion stills its animations.",
   "help.projects.title": "Projects",
   "help.projects.item1.term": "Add (+)",
   "help.projects.item1.desc":

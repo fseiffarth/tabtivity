@@ -2207,7 +2207,7 @@ export const dict: Dict = {
   "settings.headlessRemote": "Connexions distantes sans interface",
   "settings.persistLocal": "Sessions locales persistantes",
   "settings.windowsSessionHost": "Hôte de sessions Windows",
-  "settings.windowsSessionHostHelp": "Garde les onglets d'agents actifs dans un hôte en arrière-plan : ils survivent à la fermeture de la fenêtre et un téléphone associé peut s’y rattacher. Nécessite « Sessions locales persistantes » activé (Réglages → Terminal). Les onglets shell restent dans la fenêtre.",
+  "settings.windowsSessionHostHelp": "Garde les onglets d'agents actifs dans un hôte en arrière-plan : ils survivent à la fermeture de la fenêtre et un téléphone associé peut s’y rattacher. Nécessite « Sessions locales persistantes » activé (Réglages → Général). Les onglets shell restent dans la fenêtre.",
   "settings.windowsSessionHostOffTitle": "Désactiver l’hôte de sessions Windows ?",
   "settings.windowsSessionHostOffBody": "Tous les onglets d'agents qui tournent dans l’hôte de sessions s’arrêtent maintenant. Rouvrez un onglet pour reprendre sa conversation ; les nouveaux onglets tournent dans la fenêtre.",
   "settings.windowsSessionHostOffConfirm": "Les arrêter et désactiver",
@@ -2370,7 +2370,8 @@ export const dict: Dict = {
   "settings.advancedOptions": "Options avancées",
   "settings.resetHints": "Réinitialiser les astuces",
 
-  "settings.layout": "Disposition",
+  "settings.layout": "Apparence et disposition",
+  "settings.layoutWindows": "Fenêtres",
   "settings.zoomSameAsMain": "Comme la fenêtre principale",
   "settings.detachedWindowNumber": "Fenêtre détachée {n}",
   "settings.windowZoom": "Zoom de la fenêtre",
@@ -2419,7 +2420,7 @@ export const dict: Dict = {
   "mobile.gate.tmuxTitle": "tmux n'est pas installé",
   "mobile.gate.tmuxBody": "Le téléphone ouvre les terminaux et onglets d'agents de cet ordinateur via tmux, qui n'est pas installé ici. Installez-le maintenant dans un nouvel onglet, puis réactivez l'accès Mobile.",
   "mobile.gate.persistTitle": "Activer les sessions locales persistantes ?",
-  "mobile.gate.persistBody": "Le téléphone ouvre les terminaux et onglets d'agents de cet ordinateur via des sessions locales persistantes, qui sont désactivées (Réglages → Terminal). Les activer et activer l'accès Mobile ?",
+  "mobile.gate.persistBody": "Le téléphone ouvre les terminaux et onglets d'agents de cet ordinateur via des sessions locales persistantes, qui sont désactivées (Réglages → Général). Les activer et activer l'accès Mobile ?",
   "mobile.guideIntro": "Avant d'activer {app} Mobile, installez Tailscale et connectez-vous ici, puis connectez votre téléphone ou tablette au même tailnet.",
   "mobile.guideStep1a": "Dans un terminal de cet ordinateur, inspectez la publication existante avec",
   "mobile.guideStep1b": ". {app} Mobile a besoin du gestionnaire HTTPS / (racine) ; ne remplacez donc un gestionnaire racine existant que si vous voulez vraiment déplacer ce service.",
@@ -3521,7 +3522,7 @@ export const dict: Dict = {
     "Ctrl+Maj+A cherche parmi les onglets de tous les projets. Clic droit sur un onglet → Archiver le range ; + → Onglets archivés… ou la vue Archive du panneau latéral le ramène, un agent avec sa conversation. Marquer comme non lu rallume un onglet d'agent déjà lu.",
   "help.workspaceLayout.item6.term": "Interface Lantern",
   "help.workspaceLayout.item6.desc":
-    "Paramètres → Général → Interface passe à Lantern : des lampes montrent l'état de chaque agent, la rangée Quay sous l'en-tête rassemble ce qui t'attend, la bande Tide en bas montre les heures autour de maintenant, et Ctrl+K s'ouvre en Beam. Mouvement apaisé fige ses animations.",
+    "Paramètres → Apparence et disposition → Interface passe à Lantern : des lampes montrent l'état de chaque agent, la rangée Quay sous l'en-tête rassemble ce qui t'attend, la bande Tide en bas montre les heures autour de maintenant, et Ctrl+K s'ouvre en Beam. Mouvement apaisé fige ses animations.",
   "help.projects.title": "Projets",
   "help.projects.item1.term": "Ajouter (+)",
   "help.projects.item1.desc":

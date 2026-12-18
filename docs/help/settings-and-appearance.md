@@ -16,7 +16,7 @@ also after a restart; a link or a menu entry that names a page opens that one.
 
 | Group | Pages |
 |---|---|
-| General | General (theme, language), Layout, Clock, Hints & onboarding, Keyboard Shortcuts, Updates, Feature Guide |
+| General | General (language), Appearance & layout (theme, interface, zoom, windows), Clock, Hints & onboarding, Keyboard Shortcuts, Updates, Feature Guide |
 | Workspace & apps | Global Apps, File Type Apps, Downloads, Browser, Mail, Calendar, Usage stats, Archived Projects, Repair Project Scaffold |
 | Agents | Manage CLIs, Ollama Models, PDF markup, Root console and MCPs, Tabby (the chat assistant), Voice |
 | Remote & mobile | Remote features, Git Hosting, Remote Connections, VPN Auto-Connect, Virtual machines, Mobile |
@@ -24,14 +24,14 @@ also after a restart; a link or a menu entry that names a page opens that one.
 
 ## Theme and colours
 
-**Settings → General → Theme**: System (follow OS), Fancy Dark, Soft Dark,
+**Settings → Appearance & layout → Theme**: System (follow OS), Fancy Dark, Soft Dark,
 Plain Dark, Plain Light, Fancy Light or Light Lavender. **Theme colors →
 Customize…** opens the theme customizer in its own window: recolour any
 colour of the interface and the corner style; your changes apply on top of
 every theme until you **Reset all**. **Saved themes** keeps named looks (base
 theme, accent, colours and corners) to **Load** later.
 
-**Settings → General → Interface** switches between **Lantern** (the
+**Settings → Appearance & layout → Interface** switches between **Lantern** (the
 default: lamps for agents, a row of what waits on you and a timeline strip;
 see `lantern`) and **Classic**, the look from before Lantern.
 
@@ -39,7 +39,7 @@ see `lantern`) and **Classic**, the look from before Lantern.
 
 - **Language**: English, Deutsch, Español, Français or Italiano. Text not yet
   translated shows in English.
-- **Layout → Window zoom** scales the whole interface. Each detached window
+- **Appearance & layout → Window zoom** scales the whole interface. Each detached window
   is listed under it and follows the main window ("Same as main window")
   unless you give it a zoom of its own; Ctrl 0 in a detached window clears
   that. The minimum subwindow width and height decide when a split gets too
@@ -90,7 +90,7 @@ off on flicker or missing text; not on Windows, where it is always on) and
 flicker or crashes). On Windows, **Windows session host** keeps agent tabs
 running in a background host, so they survive closing the window and a paired
 phone can attach to them; it needs **Persistent local sessions** (Settings →
-Terminal) and, turned off, asks first and ends the agents running in it. **Debug mode** only adds developer actions to project
+General) and, turned off, asks first and ends the agents running in it. **Debug mode** only adds developer actions to project
 settings. The **Mail client** switch is on the **Mail** page.
 
 ## Updates

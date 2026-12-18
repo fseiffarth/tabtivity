@@ -93,7 +93,8 @@ drag it onto the pane's edge.)
   to go to it). Right-click again to open or unlink the card.
 
 Your layout is saved automatically per project. A popped-out window follows
-the main window's zoom unless you give it its own in Settings → Layout.
+the main window's zoom unless you give it its own in Settings →
+Appearance & layout.
 
 ## Find a tab
 

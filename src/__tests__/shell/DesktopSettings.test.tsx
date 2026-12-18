@@ -148,8 +148,9 @@ describe("settings category navigation", () => {
     expect(within(agents).getByRole("button", { name: "Root console and MCPs" })).toBeTruthy();
     const general = within(nav()).getByRole("group", { name: "General" });
     expect(within(general).getByRole("button", { name: "General" }).getAttribute("aria-current")).toBe("location");
-    // General's page holds the theme picker and nothing from other pages.
-    expect(screen.getByText("Theme")).toBeTruthy();
+    // General's page holds the language picker and nothing from other pages.
+    expect(screen.getByText("Language")).toBeTruthy();
+    expect(screen.queryByText("Theme")).toBeNull();
     expect(document.getElementById("settings-anchor-rootConsole")).toBeNull();
     expect(document.getElementById("settings-anchor-experimental")).toBeNull();
   });
@@ -204,7 +205,7 @@ describe("settings category navigation", () => {
     fireEvent.change(search, { target: { value: "zoom" } });
     const buttons = within(links()).getAllByRole("button");
     // Each result also offers its own "Copy link" button beside it.
-    expect(buttons.filter((b) => b.getAttribute("aria-label") !== "Copy link").map((b) => b.textContent)).toEqual(["Window zoomLayout"]);
+    expect(buttons.filter((b) => b.getAttribute("aria-label") !== "Copy link").map((b) => b.textContent)).toEqual(["Window zoomAppearance & layout"]);
     expect(buttons.filter((b) => b.getAttribute("aria-label") === "Copy link")).toHaveLength(1);
     // Enter opens the first match, at the setting itself.
     await act(async () => { fireEvent.keyDown(search, { key: "Enter" }); });

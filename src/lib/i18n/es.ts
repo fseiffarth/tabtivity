@@ -2206,7 +2206,7 @@ export const dict: Dict = {
   "settings.headlessRemote": "Conexiones remotas en segundo plano",
   "settings.persistLocal": "Sesiones locales persistentes",
   "settings.windowsSessionHost": "Host de sesiones de Windows",
-  "settings.windowsSessionHostHelp": "Mantiene las pestañas de agentes en ejecución en un host en segundo plano, para que sobrevivan al cierre de la ventana y un teléfono vinculado pueda conectarse a ellas. Requiere «Sesiones locales persistentes» activadas (Ajustes → Terminal). Las pestañas de shell siguen en la ventana.",
+  "settings.windowsSessionHostHelp": "Mantiene las pestañas de agentes en ejecución en un host en segundo plano, para que sobrevivan al cierre de la ventana y un teléfono vinculado pueda conectarse a ellas. Requiere «Sesiones locales persistentes» activadas (Ajustes → General). Las pestañas de shell siguen en la ventana.",
   "settings.windowsSessionHostOffTitle": "¿Desactivar el host de sesiones de Windows?",
   "settings.windowsSessionHostOffBody": "Todas las pestañas de agente que se ejecutan en el host de sesiones terminan ahora. Vuelve a abrir una pestaña para reanudar su conversación; las pestañas nuevas se ejecutan en la ventana.",
   "settings.windowsSessionHostOffConfirm": "Terminarlas y desactivar",
@@ -2369,7 +2369,8 @@ export const dict: Dict = {
   "settings.advancedOptions": "Opciones avanzadas",
   "settings.resetHints": "Restablecer sugerencias",
 
-  "settings.layout": "Diseño",
+  "settings.layout": "Apariencia y diseño",
+  "settings.layoutWindows": "Ventanas",
   "settings.zoomSameAsMain": "Igual que la ventana principal",
   "settings.detachedWindowNumber": "Ventana desprendida {n}",
   "settings.windowZoom": "Zoom de ventana",
@@ -2418,7 +2419,7 @@ export const dict: Dict = {
   "mobile.gate.tmuxTitle": "tmux no está instalado",
   "mobile.gate.tmuxBody": "El teléfono abre los terminales y pestañas de agentes de este equipo a través de tmux, que no está instalado aquí. Instálalo ahora en una pestaña nueva y vuelve a activar el acceso Móvil.",
   "mobile.gate.persistTitle": "¿Activar las sesiones locales persistentes?",
-  "mobile.gate.persistBody": "El teléfono abre los terminales y pestañas de agentes de este equipo a través de sesiones locales persistentes, que están desactivadas (Ajustes → Terminal). ¿Activarlas y activar el acceso Móvil?",
+  "mobile.gate.persistBody": "El teléfono abre los terminales y pestañas de agentes de este equipo a través de sesiones locales persistentes, que están desactivadas (Ajustes → General). ¿Activarlas y activar el acceso Móvil?",
   "mobile.guideIntro": "Antes de activar {app} Mobile, instala Tailscale e inicia sesión aquí; luego inicia sesión en la misma tailnet en tu teléfono o tableta.",
   "mobile.guideStep1a": "En un terminal de este ordenador, inspecciona su publicación existente con",
   "mobile.guideStep1b": ". {app} Mobile necesita el manejador HTTPS / (raíz), así que no sustituyas un manejador raíz existente salvo que quieras mover ese servicio.",
@@ -3519,7 +3520,7 @@ export const dict: Dict = {
     "Ctrl+Mayús+A busca entre las pestañas de todos los proyectos. Clic derecho en una pestaña → Archivar la guarda; + → Pestañas archivadas… o la vista Archivo del panel lateral la recupera, un agente con su conversación. Marcar como no leído vuelve a iluminar una pestaña de agente ya leída.",
   "help.workspaceLayout.item6.term": "Interfaz Lantern",
   "help.workspaceLayout.item6.desc":
-    "Configuración → General → Interfaz cambia a Lantern: unas lámparas muestran el estado de cada agente, la fila Quay bajo la cabecera reúne lo que te espera, la franja Tide en el borde inferior muestra las horas en torno a ahora y Ctrl+K se abre como el Beam. Movimiento tranquilo detiene sus animaciones.",
+    "Configuración → Apariencia y diseño → Interfaz cambia a Lantern: unas lámparas muestran el estado de cada agente, la fila Quay bajo la cabecera reúne lo que te espera, la franja Tide en el borde inferior muestra las horas en torno a ahora y Ctrl+K se abre como el Beam. Movimiento tranquilo detiene sus animaciones.",
   "help.projects.title": "Proyectos",
   "help.projects.item1.term": "Añadir (+)",
   "help.projects.item1.desc":

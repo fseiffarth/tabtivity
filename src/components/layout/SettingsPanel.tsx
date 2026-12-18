@@ -1489,6 +1489,39 @@ export function SettingsDialog({
             <SettingsSection title={t("settings.general")} anchor="settings-anchor-general" />
 
             <SettingRow
+              label={<>{t("settings.language")} <UntestedTag id="settings.language" /></>}
+              help={t("settings.language.help")}
+              control={
+                <Dropdown
+                  value={currentLang}
+                  onChange={(v) => void setLanguage(v as Language)}
+                  options={LANGUAGES.map((l) => ({ value: l.value, label: l.label }))}
+                />
+              }
+            />
+
+            <ToggleCard
+              label={<>{t("settings.showUntestedTags")} <UntestedTag id="settings.showUntestedTags" /></>}
+              help={t("settings.showUntestedTags.help")}
+              checked={settings?.show_untested_tags ?? false}
+              onChange={(e) => void updateSettings({ show_untested_tags: e.target.checked })}
+            />
+
+            <ToggleCard
+              label={t("settings.runScriptsBg")}
+              checked={settings?.run_scripts_in_background ?? true}
+              onChange={(e) => void updateSettings({ run_scripts_in_background: e.target.checked })}
+            />
+
+            {/* Shown wherever a local session backend exists: tmux, or on
+                Windows the experimental session host (`lib/terminal/localSessions`). */}
+            {localSessionBackendOn(settings) && <PersistLocalSessionsToggle />}
+            </>)}
+
+            {section === "layout" && (<>
+            <SettingsSection anchor="settings-anchor-layout" title={<>{t("settings.layout")} <UntestedTag id="settings.layout" /></>} />
+
+            <SettingRow
               label={t("settings.theme")}
               control={
                 <Dropdown
@@ -1556,46 +1589,8 @@ export function SettingsDialog({
               }
             />
 
-            <SettingRow
-              label={<>{t("settings.language")} <UntestedTag id="settings.language" /></>}
-              help={t("settings.language.help")}
-              control={
-                <Dropdown
-                  value={currentLang}
-                  onChange={(v) => void setLanguage(v as Language)}
-                  options={LANGUAGES.map((l) => ({ value: l.value, label: l.label }))}
-                />
-              }
-            />
-
-            <ToggleCard
-              label={<>{t("settings.showUntestedTags")} <UntestedTag id="settings.showUntestedTags" /></>}
-              help={t("settings.showUntestedTags.help")}
-              checked={settings?.show_untested_tags ?? false}
-              onChange={(e) => void updateSettings({ show_untested_tags: e.target.checked })}
-            />
-
-            <ToggleCard
-              label={<>{t("settings.privacyCurtain")} <UntestedTag id="settings.privacyCurtain" /></>}
-              help={t("settings.privacyCurtain.help")}
-              checked={settings?.privacy_curtain_on_present ?? true}
-              onChange={(e) => void updateSettings({ privacy_curtain_on_present: e.target.checked })}
-            />
-
-            <ToggleCard
-              label={t("settings.runScriptsBg")}
-              checked={settings?.run_scripts_in_background ?? true}
-              onChange={(e) => void updateSettings({ run_scripts_in_background: e.target.checked })}
-            />
-
-            {/* Shown wherever a local session backend exists: tmux, or on
-                Windows the experimental session host (`lib/terminal/localSessions`). */}
-            {localSessionBackendOn(settings) && <PersistLocalSessionsToggle />}
-            </>)}
-
-            {section === "layout" && (<>
             <SettingsSection
-              anchor="settings-anchor-layout" title={<>{t("settings.layout")} <UntestedTag id="settings.layout" /></>}
+              title={t("settings.layoutWindows")}
               help={
                 <>
                   {t("settings.zoomHelp1")} <strong>{t("settings.zoomHelpBold")}</strong>
@@ -1666,6 +1661,13 @@ export function SettingsDialog({
                 {t("settings.minSubwindowHelp", { px: DEFAULT_MIN_SUBWINDOW_PX })}
               </p>
             </SettingsCard>
+
+            <ToggleCard
+              label={<>{t("settings.privacyCurtain")} <UntestedTag id="settings.privacyCurtain" /></>}
+              help={t("settings.privacyCurtain.help")}
+              checked={settings?.privacy_curtain_on_present ?? true}
+              onChange={(e) => void updateSettings({ privacy_curtain_on_present: e.target.checked })}
+            />
             </>)}
 
             {section === "clock" && (<>
@@ -2431,7 +2433,7 @@ export function SettingsDialog({
                 made it drop PDF content is avoided on every webview regardless. */}
             {/* Windows only: agent tabs run in the native session host
                 (docs/windows_session_host_plan.md), which the backend reads per
-                call; it also needs Persistent local sessions (Terminal). Turning it
+                call; it also needs Persistent local sessions (General). Turning it
                 off asks, and ends the agents running in it. */}
             {IS_HOST_WINDOWS && <WindowsSessionHostToggle />}
 

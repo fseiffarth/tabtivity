@@ -14,21 +14,21 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | Page | Setting | Link |
 |---|---|---|
 | general | General | tabtivity://settings/general |
-| general | Theme | tabtivity://settings/general/settings.theme |
-| general | Interface | tabtivity://settings/general/settings.uiStyle |
-| general | Calm motion | tabtivity://settings/general/settings.lanternCalm |
-| general | Theme colors | tabtivity://settings/general/settings.themeVars |
 | general | Language | tabtivity://settings/general/settings.language |
 | general | Show untested tags | tabtivity://settings/general/settings.showUntestedTags |
-| general | Hide other windows while presenting | tabtivity://settings/general/settings.privacyCurtain |
 | general | Run scripts in background | tabtivity://settings/general/settings.runScriptsBg |
 | general | Persistent local sessions | tabtivity://settings/general/settings.persistLocal |
-| layout | Layout | tabtivity://settings/layout |
+| layout | Appearance & layout | tabtivity://settings/layout |
+| layout | Theme | tabtivity://settings/layout/settings.theme |
+| layout | Interface | tabtivity://settings/layout/settings.uiStyle |
+| layout | Calm motion | tabtivity://settings/layout/settings.lanternCalm |
+| layout | Theme colors | tabtivity://settings/layout/settings.themeVars |
 | layout | Window zoom | tabtivity://settings/layout/settings.windowZoom |
 | layout | Auto-hide the side panel | tabtivity://settings/layout/settings.sidePanelAutoHide |
 | layout | Close a subwindow with its last tab | tabtivity://settings/layout/settings.closeSubwindowOnLastTab |
 | layout | Min subwindow width (px) | tabtivity://settings/layout/settings.minSubWidth |
 | layout | Min subwindow height (px) | tabtivity://settings/layout/settings.minSubHeight |
+| layout | Hide other windows while presenting | tabtivity://settings/layout/settings.privacyCurtain |
 | clock | Clock | tabtivity://settings/clock |
 | clock | Show seconds in status bar clock | tabtivity://settings/clock/settings.showClockSeconds |
 | clock | 24-hour clock | tabtivity://settings/clock/settings.clock24 |

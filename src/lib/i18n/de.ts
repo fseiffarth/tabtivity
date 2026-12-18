@@ -2207,7 +2207,7 @@ export const dict: Dict = {
   "settings.headlessRemote": "Verbindungen im Hintergrund",
   "settings.persistLocal": "Persistente lokale Sitzungen",
   "settings.windowsSessionHost": "Windows-Sitzungshost",
-  "settings.windowsSessionHostHelp": "Lässt Agenten-Tabs in einem Host im Hintergrund weiterlaufen, sodass sie das Schließen des Fensters überstehen und sich ein gekoppeltes Telefon mit ihnen verbinden kann. Braucht eingeschaltete „Persistente lokale Sitzungen“ (Einstellungen → Terminal). Shell-Tabs laufen weiter im Fenster.",
+  "settings.windowsSessionHostHelp": "Lässt Agenten-Tabs in einem Host im Hintergrund weiterlaufen, sodass sie das Schließen des Fensters überstehen und sich ein gekoppeltes Telefon mit ihnen verbinden kann. Braucht eingeschaltete „Persistente lokale Sitzungen“ (Einstellungen → Allgemein). Shell-Tabs laufen weiter im Fenster.",
   "settings.windowsSessionHostOffTitle": "Windows-Sitzungshost ausschalten?",
   "settings.windowsSessionHostOffBody": "Jeder Agenten-Tab, der im Sitzungshost läuft, endet jetzt. Öffne einen Tab erneut, um seine Unterhaltung fortzusetzen; neue Tabs laufen im Fenster.",
   "settings.windowsSessionHostOffConfirm": "Beenden und ausschalten",
@@ -2371,7 +2371,8 @@ export const dict: Dict = {
   "settings.advancedOptions": "Erweiterte Optionen",
   "settings.resetHints": "Hinweise zurücksetzen",
 
-  "settings.layout": "Layout",
+  "settings.layout": "Darstellung & Layout",
+  "settings.layoutWindows": "Fenster",
   "settings.zoomSameAsMain": "Wie im Hauptfenster",
   "settings.detachedWindowNumber": "Ausgeklinktes Fenster {n}",
   "settings.windowZoom": "Fenster-Zoom",
@@ -2420,7 +2421,7 @@ export const dict: Dict = {
   "mobile.gate.tmuxTitle": "tmux ist nicht installiert",
   "mobile.gate.tmuxBody": "Das Telefon öffnet die Terminals und Agenten-Tabs dieses Computers über tmux, das hier nicht installiert ist. Installiere es jetzt in einem neuen Tab und schalte den Mobil-Zugriff dann erneut ein.",
   "mobile.gate.persistTitle": "Persistente lokale Sitzungen einschalten?",
-  "mobile.gate.persistBody": "Das Telefon öffnet die Terminals und Agenten-Tabs dieses Computers über persistente lokale Sitzungen, die ausgeschaltet sind (Einstellungen → Terminal). Einschalten und den Mobil-Zugriff aktivieren?",
+  "mobile.gate.persistBody": "Das Telefon öffnet die Terminals und Agenten-Tabs dieses Computers über persistente lokale Sitzungen, die ausgeschaltet sind (Einstellungen → Allgemein). Einschalten und den Mobil-Zugriff aktivieren?",
   "mobile.guideIntro": "Bevor du {app} Mobile einschaltest: Installiere Tailscale und melde dich hier an, dann melde dich auf deinem Telefon oder Tablet im selben Tailnet an.",
   "mobile.guideStep1a": "Prüfe in einem Terminal auf diesem Computer die bestehende Veröffentlichung mit",
   "mobile.guideStep1b": ". {app} Mobile braucht den HTTPS-/-Handler (Root); ersetze einen bestehenden Root-Handler also nur, wenn du diesen Dienst wirklich verschieben willst.",
@@ -3522,7 +3523,7 @@ export const dict: Dict = {
     "Strg+Umschalt+A durchsucht die Tabs aller Projekte. Rechtsklick auf einen Tab → Archivieren legt ihn weg; + → Archivierte Tabs… oder die Archiv-Ansicht des Seitenpanels holt ihn zurück, einen Agenten mit seiner Unterhaltung. Als ungelesen markieren lässt einen gelesenen Agenten-Tab wieder aufleuchten.",
   "help.workspaceLayout.item6.term": "Lantern-Oberfläche",
   "help.workspaceLayout.item6.desc":
-    "Einstellungen → Allgemein → Oberfläche schaltet auf Lantern um: Lampen zeigen den Zustand jedes Agenten, die Quay-Reihe unter dem Header sammelt, was auf dich wartet, der Tide-Streifen am unteren Rand zeigt die Stunden um jetzt, und Strg+K öffnet sich als Beam. Ruhige Bewegung stellt die Animationen still.",
+    "Einstellungen → Darstellung & Layout → Oberfläche schaltet auf Lantern um: Lampen zeigen den Zustand jedes Agenten, die Quay-Reihe unter dem Header sammelt, was auf dich wartet, der Tide-Streifen am unteren Rand zeigt die Stunden um jetzt, und Strg+K öffnet sich als Beam. Ruhige Bewegung stellt die Animationen still.",
   "help.projects.title": "Projekte",
   "help.projects.item1.term": "Hinzufügen (+)",
   "help.projects.item1.desc":

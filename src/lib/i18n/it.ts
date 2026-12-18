@@ -2206,7 +2206,7 @@ export const dict: Dict = {
   "settings.headlessRemote": "Connessioni remote headless",
   "settings.persistLocal": "Sessioni locali persistenti",
   "settings.windowsSessionHost": "Host di sessioni Windows",
-  "settings.windowsSessionHostHelp": "Mantiene in esecuzione le schede degli agenti in un host in background, così sopravvivono alla chiusura della finestra e un telefono associato può collegarsi. Richiede «Sessioni locali persistenti» attive (Impostazioni → Terminale). Le schede shell restano nella finestra.",
+  "settings.windowsSessionHostHelp": "Mantiene in esecuzione le schede degli agenti in un host in background, così sopravvivono alla chiusura della finestra e un telefono associato può collegarsi. Richiede «Sessioni locali persistenti» attive (Impostazioni → Generale). Le schede shell restano nella finestra.",
   "settings.windowsSessionHostOffTitle": "Disattivare l’host di sessioni Windows?",
   "settings.windowsSessionHostOffBody": "Ogni scheda agente in esecuzione nell’host di sessioni termina ora. Riapri una scheda per riprendere la sua conversazione; le nuove schede girano nella finestra.",
   "settings.windowsSessionHostOffConfirm": "Terminale e disattiva",
@@ -2369,7 +2369,8 @@ export const dict: Dict = {
   "settings.advancedOptions": "Opzioni avanzate",
   "settings.resetHints": "Reimposta suggerimenti",
 
-  "settings.layout": "Layout",
+  "settings.layout": "Aspetto e layout",
+  "settings.layoutWindows": "Finestre",
   "settings.zoomSameAsMain": "Come la finestra principale",
   "settings.detachedWindowNumber": "Finestra staccata {n}",
   "settings.windowZoom": "Zoom finestra",
@@ -2418,7 +2419,7 @@ export const dict: Dict = {
   "mobile.gate.tmuxTitle": "tmux non è installato",
   "mobile.gate.tmuxBody": "Il telefono apre i terminali e le schede degli agenti di questo computer tramite tmux, che qui non è installato. Installalo ora in una nuova scheda, poi riattiva l'accesso Mobile.",
   "mobile.gate.persistTitle": "Attivare le sessioni locali persistenti?",
-  "mobile.gate.persistBody": "Il telefono apre i terminali e le schede degli agenti di questo computer tramite sessioni locali persistenti, che sono disattivate (Impostazioni → Terminale). Attivarle e attivare l'accesso Mobile?",
+  "mobile.gate.persistBody": "Il telefono apre i terminali e le schede degli agenti di questo computer tramite sessioni locali persistenti, che sono disattivate (Impostazioni → Generale). Attivarle e attivare l'accesso Mobile?",
   "mobile.guideIntro": "Prima di attivare {app} Mobile, installa Tailscale e accedi qui, poi accedi alla stessa tailnet sul telefono o tablet.",
   "mobile.guideStep1a": "In un terminale di questo computer, ispeziona la pubblicazione esistente con",
   "mobile.guideStep1b": ". {app} Mobile ha bisogno del gestore HTTPS / (root), quindi non sostituire un gestore root esistente a meno che tu non voglia davvero spostare quel servizio.",
@@ -3519,7 +3520,7 @@ export const dict: Dict = {
     "Ctrl+Maiusc+A cerca tra le schede di tutti i progetti. Clic destro su una scheda → Archivia la mette da parte; + → Schede archiviate… o la vista Archivio del pannello laterale la riporta, un agente con la sua conversazione. Segna come non letto riaccende una scheda agente già letta.",
   "help.workspaceLayout.item6.term": "Interfaccia Lantern",
   "help.workspaceLayout.item6.desc":
-    "Impostazioni → Generale → Interfaccia passa a Lantern: le lampade mostrano lo stato di ogni agente, la fila Quay sotto l'intestazione raccoglie ciò che ti aspetta, la striscia Tide in basso mostra le ore intorno ad adesso e Ctrl+K si apre come Beam. Movimento calmo ferma le sue animazioni.",
+    "Impostazioni → Aspetto e layout → Interfaccia passa a Lantern: le lampade mostrano lo stato di ogni agente, la fila Quay sotto l'intestazione raccoglie ciò che ti aspetta, la striscia Tide in basso mostra le ore intorno ad adesso e Ctrl+K si apre come Beam. Movimento calmo ferma le sue animazioni.",
   "help.projects.title": "Progetti",
   "help.projects.item1.term": "Aggiungi (+)",
   "help.projects.item1.desc":
