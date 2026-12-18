@@ -317,6 +317,24 @@ fn a_helper_whose_asker_left_the_layout_after_it_exited_ends_at_the_next_pass() 
     cleanup(st.path(), &[&a, &h]);
 }
 
+/// A post to every tab leaves each reader the hook marker. A helper reads no
+/// board (it works for its asker), so a hint to read its inbox would only cost
+/// it a call: its asker's post marks the asker's siblings, never its helpers.
+#[test]
+fn a_board_post_leaves_no_hint_for_a_helper_that_cannot_read_it() {
+    let _s = serial();
+    let st = tempfile::tempdir().unwrap();
+    let (a, z) = (grant(st.path(), "p", "tab-a", Class::Cloud), grant(st.path(), "p", "tab-z", Class::Cloud));
+    let (id, _) = live_helper(st.path(), "tab-a", "codex");
+    let h = grant_helper(st.path(), &id, "tab-a", Class::Cloud);
+    let w = World2::new();
+    let sent = w.call(&a, TOOL_SEND, json!({"to": "all", "text": "heads up"}));
+    assert_eq!(sent["status"], "queued", "{sent}");
+    assert_eq!(*w.marks.borrow(), vec![z.pty.clone()], "the sibling is marked, its own helper is not");
+    assert!(inbox(&w, &h).is_empty());
+    cleanup(st.path(), &[&a, &z, &h]);
+}
+
 #[test]
 fn a_helper_whose_process_ended_ends_with_it() {
     let _s = serial();

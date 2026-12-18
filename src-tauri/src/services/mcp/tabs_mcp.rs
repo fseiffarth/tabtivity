@@ -526,7 +526,7 @@ fn send(me: &Binding, args: &Value, ctx: &Context) -> Value {
         return refused(SELF, "That is your own handle.");
     }
     let (to, ptys): (Option<Binding>, Vec<String>) = if board {
-        (None, siblings(me, ctx).into_iter().map(|(_, pty)| pty).collect())
+        (None, siblings(me, ctx).into_iter().filter(|(b, _)| b.helper_of.is_none()).map(|(_, pty)| pty).collect())
     } else {
         let Some((to, pty)) = siblings(me, ctx).into_iter().find(|(b, _)| b.handle == args.to) else {
             return refused(NOT_FOUND, NOT_FOUND_MESSAGE);
