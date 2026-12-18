@@ -77,8 +77,10 @@ fn event(helper: &str, status: &str) -> serde_json::Value {
 
 /// One pass over `scope`'s live helpers, run when the lane changed (the
 /// window's `TabHelperHost`): store each helper's task once it enrolled, tell
-/// its asker when its turn ended or its start failed, and claim a notice for
-/// each side of a helper pair that has a new message from the other.
+/// its asker when its turn ended or its start failed, end the helpers of an
+/// asker whose saved tab left the layout (`exists`: the tab id is still there),
+/// and claim a notice for each side of a helper pair that has a new message
+/// from the other.
 ///
 /// The notice is claimed as [`super::host_claim_in`] does, with the project's
 /// wake switched off too, and **no person asked for it**: depth is kept, so
@@ -87,6 +89,7 @@ fn event(helper: &str, status: &str) -> serde_json::Value {
 /// message); only the notice waits for Resume.
 pub fn tick_in(
     state: &Path, scope: &str, now: Now, alive: &dyn Fn(&str) -> bool, turn_state: &dyn Fn(&str) -> Option<&'static str>, mark: &dyn Fn(&str),
+    exists: &dyn Fn(&str) -> bool,
 ) -> Tick {
     let mut tick = Tick::default();
     for live in session::live_in(state, scope) {
@@ -96,7 +99,15 @@ pub fn tick_in(
                 .find(|m| m.binding.seat.state == state && m.binding.seat.scope == scope && m.binding.seat.id == id && alive(&m.session))
                 .map(|m| m.binding.clone())
         };
-        let (Some(me), asker) = (find(&h.id), find(&h.parent.tab)) else {
+        let asker_live = find(&h.parent.tab);
+        // The sweep at the asker's PTY exit ends its helpers when its tab was closed,
+        // but not when the CLI exited first and the tab was closed later: the pass
+        // sees that, from the layout.
+        if asker_live.is_none() && !exists(&h.parent.tab) {
+            tab_helpers::parent_closed(state, scope, &h.parent.tab, now.ms);
+            continue;
+        }
+        let (Some(me), asker) = (find(&h.id), asker_live) else {
             if flags.task_sent {
                 // It enrolled and is gone: its process ended (the CLI quit or was killed).
                 let _ = tab_helpers::end(state, &h.id, now.ms);

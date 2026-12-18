@@ -112,6 +112,7 @@ const ORDERED: &[&str] = &[
     "set_project_hpc",
     "set_project_git_hosting",
     "set_project_tab_messages_wake",
+    "set_project_tab_helpers_auto",
     "get_project_default_apps",
     "set_project_default_apps",
     "vm_set_spec",
@@ -209,6 +210,10 @@ mod tests {
             assert!(is_ordered(command), "{command}");
         }
         assert!(is_ordered("calendar_alarms_claim"));
+        // The two per-project tab messaging switches write the registry like every other setter.
+        for command in ["set_project_tab_messages_wake", "set_project_tab_helpers_auto"] {
+            assert!(is_ordered(command), "{command}");
+        }
         for command in WATCH_ORDERED {
             assert!(is_watch_ordered(command) && !is_ordered(command), "{command}");
         }

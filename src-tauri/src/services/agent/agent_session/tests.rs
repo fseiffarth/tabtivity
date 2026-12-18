@@ -1268,6 +1268,45 @@ fn phone_hint_only_reaches_a_scoped_claude_or_codex_session_start() {
     }
 }
 
+/// A container tab whose route to the tab messages lane works (the socket
+/// variable is set only then) is told how to use it at `SessionStart`, in Claude
+/// and Codex too: the fixed sentence of `agent_hint`, after the usual hint, and
+/// nowhere else (not without the variable, not outside a scoped tab, not on
+/// another event).
+#[cfg(unix)]
+#[test]
+fn the_container_sentence_rides_session_start_only_where_the_route_works() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("hook.sh");
+    std::fs::write(&script, posix_hook_script_body(&dir.path().join("live").to_string_lossy())).unwrap();
+    let container = crate::services::agent_hint::CONTAINER_TABS_HINT;
+    let send = concat!(crate::app_slug!(), "-send <file>");
+    assert!(!container.contains('\''), "it sits in a single-quoted literal");
+    for agent in ["claude", "codex"] {
+        for (socket, scoped, event, expect_send, expect_container) in [
+            (Some("/run/x-tabs/tabs.sock"), true, "SessionStart", true, true),
+            (None, true, "SessionStart", true, false),
+            (Some(""), true, "SessionStart", true, false),
+            (Some("/run/x-tabs/tabs.sock"), false, "SessionStart", false, false),
+            (Some("/run/x-tabs/tabs.sock"), true, "Stop", false, false),
+        ] {
+            let mut cmd = std::process::Command::new("sh");
+            cmd.arg(&script).env_clear().env("PATH", std::env::var_os("PATH").unwrap_or_default())
+                .env(crate::app_env!("TAB_UID"), "aaaa").env(crate::app_env!("TAB_AGENT"), agent)
+                .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped());
+            if scoped { cmd.env(crate::app_env!("PROJECT_DIR"), dir.path()); }
+            if let Some(socket) = socket { cmd.env(crate::app_env!("TABS_MCP_SOCKET"), socket); }
+            let mut child = cmd.spawn().unwrap();
+            write!(child.stdin.take().unwrap(), "{{\"session_id\":\"aaaa\",\"hook_event_name\":\"{event}\",\"source\":\"startup\"}}").unwrap();
+            let out = child.wait_with_output().unwrap();
+            assert!(out.status.success());
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert_eq!((text.contains(send), text.contains(container)), (expect_send, expect_container), "{agent} {socket:?} {scoped} {event}: {text}");
+        }
+    }
+}
+
 /// The first prompt of a new conversation (fresh start or `/clear`, never a
 /// resume) in a Claude tab holding the cockpit lane carries the reminder to
 /// name the tab, once; a session command typed first does not spend it.

@@ -49,6 +49,7 @@ import { listen } from "@tauri-apps/api/event";
 import { subscribeTauri } from "../../hooks/useTauriListener";
 import { useAgentPromptsStore, type SentAgentPrompt } from "../../stores/agents/agentPrompts";
 import { noteInputFrom } from "../../lib/agents/inputFrom";
+import { noteTabMessagesHumanInput } from "../../lib/window/tabsMcp";
 import { useUse24h } from "../../lib/timeFormat";
 import { registerQuestionField, registerQueueMoves, registerReaderComposer } from "../../lib/agents/readerSteering";
 import { agentTabLabel, useAgentModelsStore, useAgentTabModelTag } from "../../stores/agents/agentModels";
@@ -1454,6 +1455,9 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
           setSendError(t("tabHelper.sendEnded"));
           return;
         }
+        // A person's words into the helper: its own rounds start over (`noteInputFrom`
+        // above named the asker's PTY, not the helper's `scope:id` one).
+        noteTabMessagesHumanInput(`${scope}:${helperOpen.id}`);
         const sent = await submitScheduledAgentMessage(helperOpen.id, text, { whileBusy: true }).then(() => true, () => false);
         if (!sent) {
           setSendError(t("tabHelper.sendFailed"));

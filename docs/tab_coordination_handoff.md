@@ -1265,3 +1265,168 @@ as older than this tree (expected; nothing was restarted).
   the click-through. The container route has never run in a container.
 - The decision mark depends on each CLI's hook; list above.
 - The Board's round counter and Stop live in the window's memory only.
+
+## Final review
+
+Branch `tab-coord-final`, from `tab-coord-int` at `d67d67169` (the hand merge of
+I1 to I5 and the two reviews). One reviewer, no subagents, nothing run live. The
+merged tree was gated before any change (all ten gates green: brand,
+whitespace, lint, three clippy variants, build, vitest, both cargo test runs), so
+no merge broke a build or a test; the seams below were then read by hand.
+
+### Fixed (one commit each, every test failed before its fix)
+
+| Commit | What | Test |
+|---|---|---|
+| `dfaedfc5f` | `set_project_tab_helpers_auto` was a sync registry write on the main thread; it joins the persist lane beside `set_project_tab_messages_wake` | `persist_lane::only_the_state_file_commands_take_the_lane` |
+| `23389903d` | The open I5 merge task: the shared Claude/Codex hook script prints the fixed container sentence (`agent_hint::CONTAINER_TABS_HINT`, host-built, nothing agent-chosen) after the usual hint at SessionStart when `<UPPER>_TABS_MCP_SOCKET` is set. No PowerShell twin (Linux containers only) | `agent_session::the_container_sentence_rides_session_start_only_where_the_route_works` |
+| `9a7a556b4` | Closing the asker ended its helpers only through the sweep at the asker's PTY exit. An asker whose CLI exited with its tab kept (read as a respawn) and was closed later had no exit left: its helpers lived on, unbound. `tick_in` now takes `exists` and ends them (`parent_closed`) when the asker is no live member and its saved tab is gone from the layout (plan section 7, "Ending") | `helper_session::a_helper_whose_asker_left_the_layout_after_it_exited_ends_at_the_next_pass` |
+| `83103c86d` | A board post marked the hook of every sibling including the poster's own helpers, which read no board: a hint for an empty inbox | `helper_session::a_board_post_leaves_no_hint_for_a_helper_that_cannot_read_it` |
+| `db8ab326d` | The implementer's flag "typing into a helper's composer does not reset the round counter" is a bug against plan section 6 (a person's input into the tab starts its rounds over). The composer reported only the asker's PTY (`noteInputFrom` gets the parent's id), so the helper's own depth never reset (the asker's did, and with it a Stop). The Terminal window already reported (TerminalView's own path); the composer now reports `scope:helperId` too | vitest `ReaderHelperDock`: "reports the user's words to the helper as a person's input" |
+| `aadf89af7` | `ProjectBoard.tsx` added one `react-hooks/exhaustive-deps` warning (`board?.claims ?? []` fed a `useMemo`); memoised. Evidence: `eslint` on the file before and after (no behavioural test applies) | lint |
+
+### Part A: the helper sessions, checked and found sound
+
+- **Identity.** A helper's binding is decided at spawn from its own record
+  (`helper::binding_for_spawn`): the uid in the spawn's env, the PTY id
+  `scope:h_…` the host built, the project, the CLI stem and cloud class must all
+  match, and a sandbox, tmux-attach, local-model, stamped or non-agent spawn is
+  refused. No tool argument, renderer value or agent-controlled env var reaches
+  it: the uid is a fresh random v4 that `HelperView` never carries to the
+  renderer (only `tabs_mcp_helper_launch` returns it, to the window that spawns).
+  `helpers.json` lives in the state dir, not the project folder; records older
+  than the process are ended at load, so a stale `live` entry binds nothing.
+  `Binding.helper_of` is `None` at every other construction site (identity,
+  the container binding, `Sender::binding`); `may_exchange` lets a helper and its
+  asker see only each other, another tab's helper handle answers the unknown
+  handle's `not_found` byte for byte (tested).
+- **One redeem.** Pending to live happens once (`decide` needs `pending`); the
+  task is stored once (`task_sent`) and only after the session enrolled in the
+  asker's scope, state dir and cloud class, else the asker gets `failed`; the
+  first prompt is the fixed `NOTICE`. A second spawn with the same uid needs the
+  same PTY id and replaces the first.
+- **Conversation, changes and watch.** `tab_helpers::transcript` resolves a
+  handle only among the helpers whose `parent.uid` is the call's session id in
+  that project. An unknown handle and another tab's fall through to the same
+  parent read. The project and session id come from the renderer (the user) or,
+  for the phone, from the tab record the host resolved: no agent reaches these
+  commands. Pending requests are never listed.
+- **Spawn command line.** CLI: `valid_cli_name` (alnum first, `[A-Za-z0-9._-]`,
+  at most 32), `is_agent_bin`, installed; model: `agent_defaults::check` (flag-
+  capable CLI, at most 256, no leading `-`, no control character) and Codex's
+  catalog, again on the card's edits; passed as a separate argv element after the
+  CLI's own flag. The launch adds `--session-id <uid>` for Claude and Gemini,
+  `TAB_UID` in the env, and no mode flag (tested). It goes through `pty_spawn`
+  and `launch_prep::prepare`, so the fence, the scope's agent home and the
+  re-derived `sandbox`/`local_only` authority apply like any agent tab's.
+- **Rounds.** Every helper delivery (`claim_pair`) needs a `tab` message under
+  `MAX_ROUNDS` and no Stop; the task carries the asker's depth; `done`, `failed`
+  and `approved` are host events and claim nothing; the wake excludes helpers
+  and their messages. parent, helper, parent stops at six hops with the wake off
+  (tested). The reset on a person's input is now complete (fix above).
+- **Limits and the switch.** 4 pending and 4 live per parent, 6 live per project,
+  8 requests an hour per tab, a helper asking is refused, a local or locked asker
+  is refused; with the switch on an over-limit request is refused, not queued.
+  `auto_enabled` reads the registry's own entry for a JSON `true` only.
+- **Lifecycle and store.** Ended at load; closing the asker (fixed above) or End
+  ends the record, and the host unmounts the view, whose unmount runs `pty_kill`
+  (subtree reaped; the exit teardown kills every registry PTY). A helper is in no
+  tab layout, so the tab bar, counts, cockpit rows and phone tab list cannot
+  show it (no saved tab carries its id; tested). `helpers.json` is only written
+  through `patch_private_json` with id-keyed ops, file first and memory second; an
+  unparsable or other-version file is `unavailable` and left alone.
+  `stored_of_parent` reads with `unwrap_or_default` but never writes.
+- **Phone.** No raw project id, path, tab id, handle or helper uid crosses: the
+  Board maps saved tab ids to the phone's public ids and masks text; helper
+  entries are the same transcript rows as any subagent; the composer refuses
+  words with a helper open.
+- **Codex asker on the phone.** The match is by `session_id` equal to the asker's
+  launch uid. For Claude and Gemini that is the conversation id; for Codex the
+  tab's `session_id` may be the CLI's own id, so no match: **a display gap only**.
+  It cannot mis-attribute (a random v4 launch uid equals no other tab's session
+  id), but the same gap hits a Claude tab after `/clear` or `/resume` if the
+  store's `sessionId` follows the live id.
+- **No turn hooks.** A CLI whose hooks never report `working` never posts `done`
+  (the parent hears only the helper's own message). The helper's pill stays
+  "running" in the dock until it ends, so the user can see and End it; nothing
+  waits forever on the asker's side, which is told to end its turn.
+
+### Part B: seams, checked
+
+- `Context`, `Binding`, `NOTICE` (one const, embedded in the sh and PowerShell hook
+  scripts, the Copilot script and the JSON helpers; a test pins no `'` and no
+  newline), the changed-files probe (`overview_in` and `changed_with` share one
+  slot cache, thread and in-flight bound), `i18n` keys (100 new, in all five
+  dictionaries, the dynamic `tabsMcp.error.*` and `tabHelper.error.*` used), the
+  `UntestedTag` rows (one pill each, `mobile.project.board` through
+  `isUntested`), the settings search row for the helper switch, file-map rows,
+  command classes (the generated TS is current: gate passed), no new `any`,
+  `TODO`, `dbg!` or `console.log`, brand check, privacy check over the whole range
+  (13382 added lines), no bare `listen()`, no sync command doing blocking work.
+- The phone Board shows a helper's messages and the task as "unknown tab": a
+  helper is no tab of the phone, so its saved id has no public id. Flagged below.
+
+### Flagged for user
+
+Design points, each left alone:
+
+1. **A message sent inside the marker's one-minute gap leaves no hint.**
+   `note_mail` writes at most one marker a minute per PTY, counted from the last
+   *write*, not from the last unread. With the wake off (the default) a tab can
+   have an unread message, no hint and no wake until the next message after the
+   gap. It stays visible: the cockpit's unread count, the Messages fold and
+   Deliver. A fix needs a trailing marker (a timer or a pass that writes it), which
+   changes the plan's rule; it is not built.
+2. **Helpers in a container project.** The window re-derives `sandbox` from the
+   registry, so a helper of a container project is wrapped in the container, but
+   `binding_for_container_spawn` knows only saved tabs, so it never enrols: it
+   sits idle until the 120 s wait ends it and the asker hears `failed`. Not unsafe
+   (the isolation holds, no lane is granted). Either refuse `tabs_helper` from a
+   container project up front or give the container route a helper binding.
+3. **Container Claude and Codex tabs get no next-prompt or mid-turn hint.** The
+   hook script gates the hint on `<UPPER>_TABS_MCP_URL`, which a container tab
+   does not have (it has the socket); whether the live-sessions folder with the
+   marker is even visible inside the container is unverified. The session-start
+   sentence (fixed above) works; the hints are the unknown.
+4. **Dead code: `host_claim_in`** (store.rs) is exported and used only by the
+   I1 tests; helper deliveries use `helper::claim_pair`. Removing it takes three
+   tests with it.
+5. **No recovery path for an unparsable `helpers.json`.** `tab_messages.json` has
+   Clear; `helpers.json` fails closed (`unavailable` for the scope) and the file
+   must be deleted by hand.
+6. **The helper's first notice needs depth under six.** An asker whose depth is
+   already six or more has the task stored at that depth and the helper's
+   `NOTICE` is not claimed; the user's typing resets it, but the window reports
+   typing only while the wake is opted in or a helper is live, so typing the
+   request itself is not reported before the first helper exists.
+7. **Clock jump.** A leftover `live` record with `requestedAt` after this process's
+   start (a clock set back) would read as live. Not reachable without a clock
+   change; `boot_ms` is taken at the first use of the helper store.
+8. **Windows.** A model name is agent-chosen and passed as one argument. For an
+   npm shim the app runs the target directly (no shell); for a non-npm `.cmd`
+   or `.bat` CLI the launch is `cmd.exe /D /C`, which re-parses `&` and `|`. All
+   registry CLIs are npm shims or executables; unverified on Windows.
+9. **Phone Board labels** for a helper's messages ("unknown tab"); a label needs
+   the backend to name helper senders.
+
+Unverified (never run live, listed so nobody trusts them): all helper timing
+(`done` per CLI, the first-prompt order for Claude against Codex, the idle gate's
+10-minute wait, the Terminal window's sizing), the hook injection per CLI beyond
+the probes, hidden helper panes under the WebKit paint path, and the quit
+teardown of a running helper.
+
+### Check live first (in this order)
+
+1. Ask a Claude tab for two Codex helpers (card, Approve all): no new tab in the
+   bar, the dock pills, the helpers read their task, `done` reaches the asker,
+   the asker continues with the wake off.
+2. Type into an open helper from the Chat after a six-hop chain: the board's round
+   count drops and the helper takes the asker's next message again.
+3. Quit the app with a helper running (`ps` shows nothing left), restart (no
+   helper runs, the old pill reads ended).
+4. Exit the asker's CLI (`/exit`), close its tab, and see the helper end within
+   about five seconds.
+5. A container project: ask for a helper (expect `failed` after two minutes), and
+   a container Claude tab at session start (the container sentence).
+6. A second message inside a minute to an idle tab with the wake off (flag 1).
+7. Phone: the Board and a helper's subagent row on a Claude tab and a Codex tab.

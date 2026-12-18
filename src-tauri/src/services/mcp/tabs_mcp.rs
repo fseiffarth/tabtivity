@@ -526,7 +526,7 @@ fn send(me: &Binding, args: &Value, ctx: &Context) -> Value {
         return refused(SELF, "That is your own handle.");
     }
     let (to, ptys): (Option<Binding>, Vec<String>) = if board {
-        (None, siblings(me, ctx).into_iter().map(|(_, pty)| pty).collect())
+        (None, siblings(me, ctx).into_iter().filter(|(b, _)| b.helper_of.is_none()).map(|(_, pty)| pty).collect())
     } else {
         let Some((to, pty)) = siblings(me, ctx).into_iter().find(|(b, _)| b.handle == args.to) else {
             return refused(NOT_FOUND, NOT_FOUND_MESSAGE);
@@ -663,7 +663,7 @@ fn claim(me: &Binding, args: &Value, ctx: &Context) -> Value {
 /// and hook markers.
 pub fn helper_tick(state: &Path, scope: &str) -> HelperTick {
     let mark = |pty: &str| { let _ = crate::services::agent_turn::note_mail(pty); };
-    helper::tick_in(state, scope, Now::real(), &crate::services::root_mcp::session_alive, &awareness::turn_state, &mark)
+    helper::tick_in(state, scope, Now::real(), &crate::services::root_mcp::session_alive, &awareness::turn_state, &mark, &|tab| tab_in_layout(state, scope, tab))
 }
 
 /// The Board's changed-files read for `scope`: what each live tab's

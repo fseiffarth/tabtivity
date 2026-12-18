@@ -3250,6 +3250,7 @@ fn posix_hook_script_body(live_dir: &str) -> String {
 fn posix_hook_script_body_with(live_dir: &str, proc_root: &str) -> String {
     let hint = crate::services::agent_hint::HINT;
     let name_hint = crate::services::cockpit_mcp::NAME_HINT;
+    let container_hint = crate::services::agent_hint::CONTAINER_TABS_HINT;
     let notice = crate::services::tabs_mcp::NOTICE;
     let mid_turn = crate::services::agent_turn::mail_hook_json_post_tool();
     let mail_suffix = crate::services::agent_turn::MAIL_SUFFIX;
@@ -3388,8 +3389,12 @@ fn posix_hook_script_body_with(live_dir: &str, proc_root: &str) -> String {
          \x20   fi ;;\n\
          \x20 esac\n\
          fi\n\
-         case \"$event:${UPPER}_TAB_AGENT\" in SessionStart:claude|SessionStart:codex) [ -z \"${UPPER}_PROJECT_DIR\" ] ||\n\
-         \x20 printf '%s\\n' '{hint}' ;;\n\
+         # A container tab whose route to the tab messages lane works (the socket\n\
+         # variable is set only then) is told how to reach it: one fixed sentence.\n\
+         case \"$event:${UPPER}_TAB_AGENT\" in SessionStart:claude|SessionStart:codex) [ -z \"${UPPER}_PROJECT_DIR\" ] || {{\n\
+         \x20 printf '%s\\n' '{hint}'\n\
+         \x20 [ -z \"${UPPER}_TABS_MCP_SOCKET\" ] || printf '%s\\n' '{container_hint}'\n\
+         }} ;;\n\
          esac\n\
          # A new conversation (a fresh start or a /clear, not a resume) in a Claude\n\
          # tab holding the cockpit lane arms a reminder to name the tab; the first\n\
