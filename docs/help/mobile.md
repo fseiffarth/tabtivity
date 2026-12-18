@@ -172,6 +172,18 @@ only, starts active, and opens on the phone right away. Nothing is imported,
 and the phone cannot pick another folder; a name whose folder already exists
 is refused. Works with the desktop window closed.
 
+### How Settings → Mobile is laid out
+
+The page reads top to bottom: the on/off switch with the host's state, **Add
+device** and **Lock down now** (and the Tailscale Serve setup, until the host
+works); **Paired devices**; what phones may do, in three cards (**Mail on the
+phone**, **Files on the phone**, **Consoles and agents on the phone**); then
+**Project access** and **Box access**. **Advanced options** at the foot holds
+what is rarely touched once a phone is paired: the Tailscale Serve setup after
+it works, **This computer** (keep running when closed, the browser on this
+computer), **Linked desktops** and **Connect to a server**. Settings search
+opens that fold for you.
+
 ## Using it
 
 - At the top of the start page, three tiles count your agent tabs: **Waiting**
@@ -210,7 +222,7 @@ is refused. Works with the desktop window closed.
   the Mobile host up after you quit, so the phone, scheduled prompts and
   reminders go on with no window; open tabs still close on quit. Tabtivity
   asks once, at the first start with Mobile on; the switch is in the status bar's
-  phone menu and in Settings → Mobile.
+  phone menu and in Settings → Mobile → Advanced options.
 - Creating a new tab from the phone needs Tabtivity up, or the switch above
   on. With no window open, the phone's ＋ still starts a shell, a plain
   agent or a project's **Cloud sessions** (New / Open existing); a mode, a
@@ -863,7 +875,7 @@ mobile host**) does it by hand; either appears only while the server is behind.
 
 ## The desktop app in a browser on this computer
 
-**Settings → Mobile → Serve Tabtivity to a browser on this computer** has the
+**Settings → Mobile → Advanced options → Serve Tabtivity to a browser on this computer** has the
 Mobile host also serve the whole desktop app at `http://127.0.0.1:<port>/desktop/` — for a browser on
 this computer only, never through Tailscale. Open **Show sign-in link** once
 in the browser. The link carries this computer's sign-in token, which is the
@@ -875,7 +887,7 @@ is refused in the other until it is shut down there.
 
 ## Linking several computers
 
-**Settings → Mobile → Linked desktops** (under This computer) prepares one
+**Settings → Mobile → Advanced options → Linked desktops** prepares one
 installed phone app to show more than one computer. A link lets another
 computer's phone pages appear inside this computer's phone app, and the other
 way round. It shows this computer's own address with **Copy address**; to link,

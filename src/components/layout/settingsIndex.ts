@@ -88,6 +88,8 @@ interface SearchPage {
 }
 
 const ACCOUNTS: TranslationKey[] = ["agents.groupAccounts"];
+/** Settings → Mobile's foot fold: This computer, Linked desktops, Connect to server. */
+const MOBILE_ADVANCED: TranslationKey[] = ["settings.advancedOptions"];
 const apiKeyItem = (provider: string, aliases: TranslationKey): SearchItem => ({
   id: `settings.searchProviderKey.${provider.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
   key: "settings.searchProviderKey",
@@ -163,10 +165,10 @@ const SEARCH_INDEX: Record<NavEntry, SearchPage> = {
       { key: "mobile.noShells", aliases: "settings.searchAlias.mobileNoShells" },
       { key: "mobile.device.shells", aliases: "settings.searchAlias.mobileNoShells" },
       { key: "mobile.desktopImagesGate", aliases: "settings.searchAlias.mobileDesktopImages" },
-      { key: "mobile.stayAfterQuit", aliases: "settings.searchAlias.mobileStayAfterQuit" },
-      { key: "mobile.browserClient", aliases: "settings.searchAlias.mobileBrowserClient" },
-      { key: "mobile.linkedDesktops", aliases: "settings.searchAlias.linkedDesktops" },
-      { key: "connect.header", aliases: "settings.searchAlias.connectServer" },
+      { key: "mobile.stayAfterQuit", within: MOBILE_ADVANCED, aliases: "settings.searchAlias.mobileStayAfterQuit" },
+      { key: "mobile.browserClient", within: MOBILE_ADVANCED, aliases: "settings.searchAlias.mobileBrowserClient" },
+      { key: "mobile.linkedDesktops", within: MOBILE_ADVANCED, aliases: "settings.searchAlias.linkedDesktops" },
+      { key: "connect.header", within: MOBILE_ADVANCED, aliases: "settings.searchAlias.connectServer" },
     ],
   },
   performance: {

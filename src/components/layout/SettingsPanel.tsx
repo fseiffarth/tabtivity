@@ -2191,13 +2191,8 @@ export function SettingsDialog({
                 section is not platform-gated. */}
             <SettingsSection title={t("settings.mobile")} anchor={SETTINGS_ANCHORS.mobile} />
             <ServerSettings />
+            {/* Ends in its own Advanced options fold, so it stays last. */}
             <MobileSettings />
-            <ToggleCard
-              label={t("settings.mobileIndicator")}
-              checked={settings?.mobile_indicator ?? true}
-              onChange={(e) => void updateSettings({ mobile_indicator: e.target.checked })}
-              help={t("settings.mobileIndicatorHelp")}
-            />
             </>)}
 
             {section === "performance" && (<>
