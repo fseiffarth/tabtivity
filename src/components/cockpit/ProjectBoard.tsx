@@ -54,7 +54,7 @@ export function ProjectBoard({ scope, projectName }: { scope: string; projectNam
     || t("tabsMcp.closedTab");
   const target = agentTabs.some((tab) => tab.id === to) ? to : "";
   const rows = useMemo(() => timeline(messages), [messages]);
-  const claims = board?.claims ?? [];
+  const claims = useMemo(() => board?.claims ?? [], [board?.claims]);
   const warnings = useMemo(() => boardWarnings(claims, changed), [claims, changed]);
 
   // The newest row is the one to see: keep the timeline scrolled to its end.
