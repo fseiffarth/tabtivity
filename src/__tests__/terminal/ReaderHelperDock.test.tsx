@@ -34,6 +34,7 @@ import { useTabHelpersStore } from "../../stores/tabHelpers";
 import { useTabsStore, type TabEntry } from "../../stores/tabs";
 import { setReaderDraft } from "../../lib/agents/readerDrafts";
 import { clearSentPrompts } from "../../lib/agents/sentPrompts";
+import { setTabMessagesWakeActive } from "../../lib/window/tabsMcp";
 
 const TOKEN = "0123456789abcdef";
 const tab: TabEntry = { key: "agent-1", id: "tab-a", label: "Claude", cmd: "claude", cwd: "/p", kind: "agent", sessionId: "launch-1", launchedAt: 1000, scheduleTargetId: "st-1" };
@@ -68,7 +69,10 @@ describe("a helper in the asking tab's Reader", () => {
     host = document.createElement("div");
     document.body.appendChild(host);
   });
-  afterEach(() => host.remove());
+  afterEach(() => {
+    setTabMessagesWakeActive(false);
+    host.remove();
+  });
 
   const open = async () => {
     render(<TerminalReaderView host={host} ptyId="p:agent-1" scope="p" tabKey="agent-1" cwd="/p" visible focused />);
@@ -95,6 +99,17 @@ describe("a helper in the asking tab's Reader", () => {
     expect(submitMessage).toHaveBeenCalledWith("h_aaaaaaaaaaaaaaaa", "also cover the edge case", { whileBusy: true });
     expect(sendSteeringPrompt).not.toHaveBeenCalled();
     expect(written.filter((w) => w.id === "p:agent-1")).toEqual([]);
+  });
+
+  it("reports the user's words to the helper as a person's input into the helper, so its rounds start over", async () => {
+    setTabMessagesWakeActive(true);
+    await open();
+    const box = screen.getByRole("textbox");
+    fireEvent.change(box, { target: { value: "also cover the edge case" } });
+    await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
+    await waitFor(() => expect(submitMessage).toHaveBeenCalled());
+    // The helper's own PTY, not only its asker's (`noteInputFrom` names the asker's).
+    expect(invoke).toHaveBeenCalledWith("tabs_mcp_human_input", { id: "p:h_aaaaaaaaaaaaaaaa" });
   });
 
   it("stops the helper's turn in its own pane, ends it, and shows its raw terminal", async () => {
