@@ -883,11 +883,15 @@ static TABLE: &[(&str, CommandClass)] = &[
     // commands/tabs_mcp.rs — tab messaging is served by the window alone
     // (`Runtime::serves_tabs`); its state, the Deliver button and the idle
     // wake live where the window runs. Nothing crosses the phone.
+    ("set_project_tab_helpers_auto", Client),
     ("set_project_tab_messages_wake", Client),
     ("tabs_mcp_board", Client),
     ("tabs_mcp_changed", Client),
     ("tabs_mcp_clear", Client),
     ("tabs_mcp_deliver", Client),
+    ("tabs_mcp_helper_decide", Client),
+    ("tabs_mcp_helper_end", Client),
+    ("tabs_mcp_helper_requests", Client),
     ("tabs_mcp_hold", Client),
     ("tabs_mcp_human_input", Client),
     ("tabs_mcp_post", Client),
