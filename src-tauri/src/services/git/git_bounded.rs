@@ -25,6 +25,11 @@
 //!   threads (each capped: [`DEFAULT_STDOUT_CAP`], [`STDERR_CAP`]), and stop
 //!   at a deadline — the whole child subtree is killed and
 //!   the child reaped — answering a clear error, never a fake empty output.
+//! - [`Opts::reap_at_exit`] / [`output_reaped_at_exit`]: a read-only run
+//!   (`git status` with optional locks off) a clean quit may end: it is
+//!   registered while it lives and [`kill_all_for_exit`] (the lib's
+//!   `RunEvent::Exit` arm) ends its subtree, so none outlives the app. Writes
+//!   never join: a verb stopped half-way leaves its lock behind.
 //!
 //! Timeouts never cut legitimate work: [`READ_TIMEOUT`] (2 min) for reads and
 //! quick ref/metadata verbs, [`WRITE_TIMEOUT`] (10 min) for verbs that touch
@@ -344,6 +349,54 @@ pub(crate) struct Opts {
     /// instead of [`RunError::TimedOut`]: for a log shown to the user (a stuck
     /// TeX build's output says where it stuck).
     pub keep_on_timeout: bool,
+    /// Join the quit teardown ([`kill_all_for_exit`]): for a read that
+    /// takes no lock (a `status` probe), never for a verb that writes.
+    pub reap_at_exit: bool,
+}
+
+/// Children of runs that asked for [`Opts::reap_at_exit`], while they live.
+static LIVE: std::sync::Mutex<Vec<(u64, u32)>> = std::sync::Mutex::new(Vec::new());
+static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Set by [`kill_all_for_exit`]: no registered run starts after it.
+static CLOSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A registered child; leaving the run unregisters it, whichever way it ends.
+struct Registered(u64);
+
+impl Drop for Registered {
+    fn drop(&mut self) {
+        LIVE.lock_ok().retain(|(id, _)| *id != self.0);
+    }
+}
+
+/// End the subtree of every registered run (read-only git children) and let
+/// no more start. `RunEvent::Exit` calls it; the runs' own threads see the
+/// child gone and return.
+pub(crate) fn kill_all_for_exit() {
+    CLOSING.store(true, std::sync::atomic::Ordering::SeqCst);
+    kill_registered();
+}
+
+/// End and unregister every registered child; how many there were.
+fn kill_registered() -> usize {
+    let pids: Vec<u32> = std::mem::take(&mut *LIVE.lock_ok()).into_iter().map(|(_, pid)| pid).collect();
+    for &pid in &pids {
+        // The tree first (its children reparent when the leader dies), then
+        // the group the run started it in.
+        crate::terminal::reap_child_subtree(pid, crate::terminal::ReapMode::Immediate);
+        #[cfg(unix)]
+        // SAFETY: no pointers; the group is the child's own (`process_group(0)`)
+        // and a gone group returns ESRCH.
+        unsafe {
+            libc::kill(-(pid as i32), libc::SIGKILL);
+        }
+    }
+    pids.len()
+}
+
+/// [`output`] for a read-only run a clean quit ends ([`Opts::reap_at_exit`]).
+pub(crate) fn output_reaped_at_exit(mut cmd: Command) -> Result<Output, String> {
+    whole(run(&mut cmd, Opts { reap_at_exit: true, ..Opts::default() })?)
 }
 
 pub(crate) struct Ran {
@@ -516,7 +569,19 @@ pub(crate) fn run(cmd: &mut Command, opts: Opts) -> Result<Ran, RunError> {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
+    if opts.reap_at_exit && CLOSING.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err(RunError::Io(std::io::Error::other("the app is quitting")));
+    }
     let mut child = cmd.spawn().map_err(RunError::Io)?;
+    let registered = opts.reap_at_exit.then(|| {
+        let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        LIVE.lock_ok().push((id, child.id()));
+        Registered(id)
+    });
+    // A quit that ran between the spawn and the registration missed this one.
+    if registered.is_some() && CLOSING.load(std::sync::atomic::Ordering::SeqCst) {
+        kill_registered();
+    }
     #[cfg(test)]
     LAST_PID.with(|p| p.set(Some(child.id())));
     let feeder = match (opts.stdin, child.stdin.take()) {
@@ -712,6 +777,91 @@ mod tests {
         let unbounded = wrapped_timeout_message("push", 3600, false);
         assert!(unbounded.contains("may still be running on the host"), "{unbounded}");
         assert!(!unbounded.contains("was stopped"), "{unbounded}");
+    }
+
+    /// Registered runs share process-wide state: these tests take turns.
+    fn reaped_serial() -> std::sync::MutexGuard<'static, ()> {
+        static GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        GATE.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A read-only run that asked to join the quit teardown is registered while
+    /// it lives, ended with its whole subtree by `kill_registered` (what
+    /// `kill_all_for_exit` does at `RunEvent::Exit`) and unregistered at its end.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_run_that_joined_the_quit_teardown_is_killed_with_its_subtree_and_unregistered() {
+        let _serial = reaped_serial();
+        let mut pids: Vec<u32> = Vec::new();
+        let run_thread = std::thread::spawn(|| {
+            // The shell forks a child of its own: the subtree must go too.
+            let mut cmd = Command::new("sh");
+            cmd.args(["-c", "sleep 300 & wait"]);
+            run(&mut cmd, Opts { reap_at_exit: true, timeout: Some(Duration::from_secs(120)), ..Opts::default() })
+        });
+        let started = Instant::now();
+        let leader = loop {
+            if let Some(&(_, pid)) = LIVE.lock_ok().first() {
+                break pid;
+            }
+            assert!(started.elapsed() < NOT_A_HANG, "the run never registered");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        // Let the shell fork its sleep.
+        let sleeper = loop {
+            let found = std::fs::read_to_string(format!("/proc/{leader}/task/{leader}/children")).unwrap_or_default();
+            if let Some(child) = found.split_whitespace().next().and_then(|c| c.parse::<u32>().ok()) {
+                break child;
+            }
+            assert!(started.elapsed() < NOT_A_HANG, "the shell never forked");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        pids.extend([leader, sleeper]);
+        assert_eq!(kill_registered(), 1);
+        let ran = run_thread.join().unwrap().expect("the run answers instead of hanging");
+        assert!(!ran.output.status.success(), "a killed child is not a success");
+        assert!(started.elapsed() < NOT_A_HANG, "took {:?}", started.elapsed());
+        assert!(LIVE.lock_ok().is_empty(), "the run unregisters when it ends");
+        let until = Instant::now() + Duration::from_secs(10);
+        for pid in pids.iter() {
+            while !gone(*pid) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(gone(*pid), "process {pid} outlived the teardown");
+        }
+    }
+
+    /// A run that did not ask is not in the registry (a write is never ended
+    /// by the teardown), and one that did leaves it when it finishes.
+    #[cfg(unix)]
+    #[test]
+    fn only_a_run_that_asked_is_registered_and_it_leaves_the_registry_when_done() {
+        let _serial = reaped_serial();
+        let mut plain = Command::new("sh");
+        plain.args(["-c", "sleep 0.3"]);
+        let t = std::thread::spawn(move || run(&mut plain, Opts::default()));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(LIVE.lock_ok().is_empty(), "a plain run is never registered");
+        t.join().unwrap().unwrap();
+        let mut asked = Command::new("sh");
+        asked.args(["-c", "printf done"]);
+        let out = output_reaped_at_exit(asked).unwrap();
+        assert_eq!(out.stdout, b"done");
+        assert!(LIVE.lock_ok().is_empty());
+    }
+
+    /// The quit teardown calls it, and the changed-files probe's `git status`
+    /// runs through it: the probe of `tabs_files` outlives its call but not the app.
+    #[test]
+    fn the_exit_arm_ends_registered_runs_and_the_status_probe_registers() {
+        let lib = include_str!("../../lib.rs");
+        let arm = &lib[lib.find("if let tauri::RunEvent::Exit = event").expect("the Exit arm")..];
+        assert!(arm.contains("services::git_bounded::kill_all_for_exit()"), "Exit must end the registered git reads");
+        let probe = include_str!("../mobile_control/chat_uncommitted.rs");
+        assert!(
+            probe.contains("git_bounded::output_reaped_at_exit(crate::services::git_hardened::hardened_git_command_in(checkout, &args))"),
+            "the status probe joins the quit teardown"
+        );
     }
 
     #[test]

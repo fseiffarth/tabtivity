@@ -192,7 +192,9 @@ fn status_of(checkout: &Path, paths: &[String]) -> Option<Vec<(String, &'static 
         .map(str::to_string)
         .collect();
     args.extend(paths.iter().map(|path| format!(":(literal){path}")));
-    let out = crate::services::git_bounded::output(crate::services::git_hardened::hardened_git_command_in(checkout, &args)).ok()?;
+    // A read with optional locks off: a clean quit may end it (`tabs_files` runs
+    // this on a thread that can outlive its call).
+    let out = crate::services::git_bounded::output_reaped_at_exit(crate::services::git_hardened::hardened_git_command_in(checkout, &args)).ok()?;
     if !out.status.success() {
         return None;
     }

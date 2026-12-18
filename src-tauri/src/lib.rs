@@ -3092,6 +3092,9 @@ pub fn run() {
                 // bounded by its own wall clock, ended here so none outlives
                 // the quit.
                 services::sheet_reader::kill_all_for_exit();
+                // A read-only `git status` probe still running (the tabs lane's
+                // changed-files read outlives its call): ended with its subtree.
+                services::git_bounded::kill_all_for_exit();
                 // A checkpoint snapshot in flight finishes (bounded); no new one starts.
                 services::checkpoints::stop_for_exit();
                 // The fenced Copilot language servers (one per consented project).
