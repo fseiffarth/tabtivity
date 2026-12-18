@@ -234,7 +234,7 @@ fn glob(pattern: &str, name: &str) -> bool {
 }
 
 /// `rel` is `pattern` or lies under it.
-fn under(pattern: &str, rel: &str) -> bool {
+pub(crate) fn under(pattern: &str, rel: &str) -> bool {
     let pat: Vec<&str> = pattern.split('/').collect();
     let segs: Vec<&str> = rel.split('/').collect();
     segs.len() >= pat.len() && pat.iter().zip(&segs).all(|(p, s)| glob(p, s))
@@ -297,11 +297,23 @@ pub fn for_each_root(
     home: &Path,
     visit: &mut dyn FnMut(&str, Found) -> Result<(), String>,
 ) -> Result<(), String> {
+    let paths: Vec<&str> = ROOTS.iter().map(|root| root.path).collect();
+    for_each_path(home, &paths, visit)
+}
+
+/// [`for_each_root`] for any list of home-relative patterns in the same
+/// `*`-per-segment form (`services::agent_storage` adds the CLIs' session
+/// caches that never travel in a bundle).
+pub fn for_each_path(
+    home: &Path,
+    patterns: &[&str],
+    visit: &mut dyn FnMut(&str, Found) -> Result<(), String>,
+) -> Result<(), String> {
     let Some(top) = HomeDir::open_existing(home, "") else {
         return Ok(());
     };
-    for root in ROOTS {
-        let segs: Vec<&str> = root.path.split('/').collect();
+    for pattern in patterns {
+        let segs: Vec<&str> = pattern.split('/').collect();
         expand(&top, "", &segs, visit)?;
     }
     Ok(())

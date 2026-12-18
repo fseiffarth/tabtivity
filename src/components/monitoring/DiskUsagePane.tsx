@@ -29,10 +29,16 @@ import { useRemoteStatusStore } from "../../stores/remote/remoteStatus";
 import { OrbitSpinner } from "../common/OrbitSpinner";
 import { useT } from "../../lib/i18n";
 import { ErrorNote } from "../common/ErrorNote";
+import { UntestedTag } from "../common/UntestedTag";
 import { basename, dirname } from "../../lib/paths";
 import { openErrorText } from "../../lib/openExternal";
 import { ChevronLeftIcon, GridIcon } from "../common/icons/Icon";
 import { ProjectSizes } from "./ProjectSizes";
+import { AgentSessionSizes } from "./AgentSessionSizes";
+import { useSettingsStore } from "../../stores/settings";
+import { agentBinForId } from "../../lib/agents/agentClis";
+import { agentItemFor } from "../../lib/agents/prompt/newTab";
+import { buildStaticTabSpec } from "../../lib/tabs/newTabItems";
 
 interface Props {
   /** Owning project, or `null` in the root scope. */
@@ -111,6 +117,9 @@ export function DiskUsagePane({ projectId, projectCwd, tabKey, visible }: Props)
   const renameTab = useTabsStore((s) => s.renameTab);
 
   const isRemoteProject = !!project?.remote;
+  /** Inside a project the home shows that project only (its folder and its
+   *  agents' sessions); the root cockpit shows the drives and every project. */
+  const inProject = !!project;
   const hostConnected = isRemoteProject && sshState === "connected";
   /** A remote project's tree lives on the host; its local `directory` is state. */
   const projectScanRoot = isRemoteProject ? (project?.remote?.remote_path ?? "") : projectCwd;
@@ -118,11 +127,11 @@ export function DiskUsagePane({ projectId, projectCwd, tabKey, visible }: Props)
   // ── Devices + progress wiring ───────────────────────────────────────────────
 
   useEffect(() => {
-    if (!visible || devices.length) return;
+    if (!visible || devices.length || inProject) return;
     void invoke<DuDevice[]>("disk_usage_devices")
       .then(setDevices)
       .catch((e) => setError(String(e)));
-  }, [visible, devices.length]);
+  }, [visible, devices.length, inProject]);
 
   useTauriListener(
     () =>
@@ -260,6 +269,17 @@ export function DiskUsagePane({ projectId, projectCwd, tabKey, visible }: Props)
     });
   }
 
+  /** The default agent (the 🧠 menu's), as the + menu would open it, in the
+   *  folder — a file's own folder. */
+  const defaultAgent = useSettingsStore((s) =>
+    agentItemFor(agentBinForId(s.settings?.default_agent_cmd?.trim() || "claude"), s.settings?.custom_agents),
+  );
+
+  function openAgentHere(node: DuNode) {
+    setMenu(null);
+    addTab(buildStaticTabSpec(defaultAgent, node.is_dir ? node.path : parentDir(node.path), t));
+  }
+
   function copyPath(node: DuNode) {
     setMenu(null);
     navigator.clipboard?.writeText(node.path).catch(() => {});
@@ -296,7 +316,7 @@ export function DiskUsagePane({ projectId, projectCwd, tabKey, visible }: Props)
         {error && <ErrorNote className="du-error" error={error} />}
 
         <div className="du-targets">
-          {devices.map((dev) => (
+          {!inProject && devices.map((dev) => (
             <button
               key={dev.path}
               className="du-target"
@@ -357,9 +377,17 @@ export function DiskUsagePane({ projectId, projectCwd, tabKey, visible }: Props)
 
         <ProjectSizes
           currentProjectId={projectId}
+          onlyCurrent={inProject}
           visible={visible}
           onScan={(root, hostProjectId, label) => void startScan(root, hostProjectId, label)}
         />
+        {inProject && projectId && (
+          <AgentSessionSizes
+            projectId={projectId}
+            remoteHost={project?.remote?.host ?? null}
+            visible={visible}
+          />
+        )}
       </div>
     );
   }
@@ -466,6 +494,10 @@ export function DiskUsagePane({ projectId, projectCwd, tabKey, visible }: Props)
         <ContextMenuPortal x={menu.x} y={menu.y} onClose={() => setMenu(null)}>
           <button onClick={() => openExternally(menu.node)}>{t("fileBrowser.open")}</button>
           <button onClick={() => revealInFiles(menu.node)}>{t("diskUsage.menuReveal")}</button>
+          <button onClick={() => openAgentHere(menu.node)}>
+            {t("diskUsage.menuAgentHere", { agent: defaultAgent.label })}{" "}
+            <UntestedTag id="diskUsage.menuAgentHere" />
+          </button>
           <button onClick={() => copyPath(menu.node)}>{t("fileBrowser.copyPath")}</button>
         </ContextMenuPortal>
       )}

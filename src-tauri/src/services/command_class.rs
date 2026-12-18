@@ -469,7 +469,9 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("patch_default_apps", Core),
     ("save_default_apps", Off(OffReason::WholeDocumentSave)),
     // commands/disk_usage.rs
+    ("disk_usage_agent_sessions", Core),
     ("disk_usage_cancel", Core),
+    ("disk_usage_clear_agent_sessions", Core),
     ("disk_usage_devices", Core),
     ("disk_usage_scan", Core),
     // commands/exec_trust.rs

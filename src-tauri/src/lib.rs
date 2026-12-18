@@ -2510,6 +2510,8 @@ pub fn run() {
             commands::disk_usage::disk_usage_scan,
             commands::disk_usage::disk_usage_cancel,
             commands::disk_usage::disk_usage_devices,
+            commands::disk_usage::disk_usage_agent_sessions,
+            commands::disk_usage::disk_usage_clear_agent_sessions,
             // LaTeX view / compile (gated on a TeX engine being on PATH)
             commands::tex::tex_capability,
             commands::tex::compile_tex,

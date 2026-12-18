@@ -112,15 +112,22 @@ interface Row extends ProjectSizeItem {
 interface Props {
   /** The pane's own project, marked in the list. */
   currentProjectId: string | null;
+  /** List only `currentProjectId` (the pane inside a project); the root
+   *  cockpit lists every project. */
+  onlyCurrent?: boolean;
   visible: boolean;
   /** Open the pane's full scan of a project. `hostProjectId` is set for a scan
    *  that runs on a remote project's host. */
   onScan: (root: string, hostProjectId: string | null, label: string) => void;
 }
 
-export function ProjectSizes({ currentProjectId, visible, onScan }: Props) {
+export function ProjectSizes({ currentProjectId, onlyCurrent = false, visible, onScan }: Props) {
   const t = useT();
-  const projects = useProjectsStore((s) => s.projects);
+  const allProjects = useProjectsStore((s) => s.projects);
+  const projects = useMemo(
+    () => (onlyCurrent ? allProjects.filter((p) => p.id === currentProjectId) : allProjects),
+    [allProjects, onlyCurrent, currentProjectId],
+  );
   const sshByProject = useRemoteStatusStore((s) => s.byProject);
 
   const localDirs = useMemo(
@@ -175,10 +182,13 @@ export function ProjectSizes({ currentProjectId, visible, onScan }: Props) {
     <section className="du-projects" aria-labelledby="du-projects-title">
       <header className="du-projects-head">
         <h3 id="du-projects-title" className="du-projects-title">
-          {t("diskUsage.projectsTitle")} <UntestedTag id="diskUsage.projectsTitle" />
+          {onlyCurrent ? t("diskUsage.thisProject") : t("diskUsage.projectsTitle")}{" "}
+          <UntestedTag id="diskUsage.projectsTitle" />
         </h3>
         <span className="du-projects-summary">
-          {pending > 0
+          {onlyCurrent
+            ? ""
+            : pending > 0
             ? t("diskUsage.projectsMeasuring", {
                 done: (local.length - pending).toLocaleString(),
                 count: local.length.toLocaleString(),
@@ -192,12 +202,13 @@ export function ProjectSizes({ currentProjectId, visible, onScan }: Props) {
           className="du-btn"
           onClick={refresh}
           disabled={pending > 0}
-          title={t("diskUsage.projectsRefreshTitle")}
+          title={onlyCurrent ? t("diskUsage.projectRefreshTitle") : t("diskUsage.projectsRefreshTitle")}
         >
           {t("diskUsage.projectsRefresh")}
         </button>
       </header>
 
+      {!onlyCurrent && (
       <div
         className="du-stack"
         role="img"
@@ -220,6 +231,7 @@ export function ProjectSizes({ currentProjectId, visible, onScan }: Props) {
           );
         })}
       </div>
+      )}
 
       <ol className="du-project-list">
         {rows.map((row, rank) => {
@@ -242,7 +254,7 @@ export function ProjectSizes({ currentProjectId, visible, onScan }: Props) {
                 <span className="du-project-text">
                   <span className="du-project-name">
                     {row.name}
-                    {row.id === currentProjectId && (
+                    {row.id === currentProjectId && !onlyCurrent && (
                       <span className="du-project-chip">{t("diskUsage.thisProject")}</span>
                     )}
                   </span>

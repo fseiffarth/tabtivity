@@ -163,6 +163,25 @@ pub async fn disk_usage_devices() -> Result<Vec<DuDevice>, String> {
     Ok(duscan::devices())
 }
 
+/// What each agent CLI's sessions take up in a project's agent homes
+/// (`services::agent_storage`), largest first.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn disk_usage_agent_sessions(
+    project_id: String,
+) -> Result<Vec<crate::services::agent_storage::CliSessions>, String> {
+    app_core::rt::blocking("agent sessions", move || crate::services::agent_storage::measure(&project_id)).await?
+}
+
+/// Delete one agent CLI's sessions from a project's agent homes; returns the
+/// bytes freed. The pane refuses while a tab of that CLI is open there.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn disk_usage_clear_agent_sessions(project_id: String, cli: String) -> Result<u64, String> {
+    app_core::rt::blocking("clear agent sessions", move || {
+        crate::services::agent_storage::clear(&project_id, &cli)
+    })
+    .await?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
