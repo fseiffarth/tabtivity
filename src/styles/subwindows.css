@@ -5093,7 +5093,10 @@ button.terminal-reader-working-step:hover { color: var(--text-primary); text-dec
    the mark between says a click flips it. */
 .reader-view-tabs > .reader-view-flip { display: inline-flex; align-items: center; gap: 5px; }
 .reader-view-flip-mark { font-size: 0.85em; line-height: 1; color: var(--text-muted); }
-.reader-view-flip-word { color: var(--text-muted); font-weight: 400; }
+/* Each word holds the width of its bold self (the hidden copy), so neither
+   word nor the mark moves when the weight changes hands. */
+.reader-view-flip-word { display: inline-grid; justify-items: center; color: var(--text-muted); font-weight: 400; }
+.reader-view-flip-word::after { content: attr(data-word); height: 0; overflow: hidden; visibility: hidden; font-weight: 500; }
 .reader-view-flip-word.current { color: inherit; font-weight: 500; }
 .reader-view-flip[aria-selected="true"]:hover .reader-view-flip-word:not(.current),
 .reader-view-flip[aria-selected="true"]:focus-visible .reader-view-flip-word:not(.current) { color: var(--accent); }

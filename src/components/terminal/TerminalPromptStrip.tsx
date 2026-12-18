@@ -47,7 +47,7 @@ function clockTime(at: number, use24h: boolean): string {
 
 /**
  * The switch for the chat in the side panel (`reader_side_chat`, remembered),
- * beside the view tabs and drawn as one of them: pressed, Diffs, Data and
+ * before the view tabs and drawn as one of them: pressed, Diffs, Data and
  * Terminal put the tab's conversation in the side panel
  * (`components/layout/ReaderSideChat`); on Chat it stays where it is, so the
  * switch is left out there and returns once another view is picked.
@@ -407,6 +407,10 @@ export function TerminalPromptStrip({
           <span className="reader-topbar-actions" ref={actionSlot} />
         </>}
         {topBar && reader ? <>
+          {/* Before the view tabs: the row is flush right, so a switch that
+              comes and goes on their right would push Chat ⇄ Terminal along.
+              On Chat the chat stays where it is, so it has nothing to do. */}
+          {reader.sideChat && !(reader.open && !reader.changes?.open && !reader.files?.open) && <SideChatSwitch />}
           <div className="reader-view-tabs" role="tablist" aria-label={t("terminal.reader.views")}
             // Which of Chat or Terminal the pill stands on: the "Prefer a
             // chat?" hint points here only while it is Terminal.
@@ -438,9 +442,9 @@ export function TerminalPromptStrip({
                 }
                 reader.onToggle();
               }}>
-              <span className={reader.open ? "reader-view-flip-word current" : "reader-view-flip-word"} aria-hidden="true">{t("terminal.reader.showReader")}</span>
+              <span className={reader.open ? "reader-view-flip-word current" : "reader-view-flip-word"} aria-hidden="true" data-word={t("terminal.reader.showReader")}>{t("terminal.reader.showReader")}</span>
               <span className="reader-view-flip-mark" aria-hidden="true">⇄</span>
-              <span className={reader.open ? "reader-view-flip-word" : "reader-view-flip-word current"} aria-hidden="true">{t("terminal.reader.showTerminal")}</span>
+              <span className={reader.open ? "reader-view-flip-word" : "reader-view-flip-word current"} aria-hidden="true" data-word={t("terminal.reader.showTerminal")}>{t("terminal.reader.showTerminal")}</span>
             </button>
             {reader.files && <button type="button" role="tab" aria-selected={reader.files.open}
               tabIndex={reader.files.open ? 0 : -1}
@@ -467,8 +471,6 @@ export function TerminalPromptStrip({
             {reader.onHost === "copilot" && <UntestedTag id="terminal.reader.hostTab.copilot" />}
             {reader.onHost === "opencode" && <UntestedTag id="terminal.reader.hostTab.opencode" />}
           </div>
-          {/* On Chat the chat stays where it is, so the switch has nothing to do. */}
-          {reader.sideChat && !(reader.open && !reader.changes?.open && !reader.files?.open) && <SideChatSwitch />}
         </> : <>
         {reader?.changes && (
           <button
