@@ -100,6 +100,12 @@ macro_rules! container_tabs_hint {
 
 pub const HOOK_HINT_CONTAINER: &str = concat!(send_hint!(), " ", tools_hint!(), " ", container_tabs_hint!(), " ", links_hint!());
 
+/// The container sentence alone: what the shared Claude and Codex hook script
+/// (`agent_session`) prints after [`HINT`] on `SessionStart` where
+/// `<UPPER>_TABS_MCP_SOCKET` is set, those two CLIs' own `HINT` being the
+/// shorter one (they hold the other lanes natively).
+pub const CONTAINER_TABS_HINT: &str = container_tabs_hint!();
+
 /// The send skill's folder and `name`, which is also Claude's slash command.
 pub const SKILL_NAME: &str = concat!(crate::app_slug!(), "-send");
 
