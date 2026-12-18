@@ -203,6 +203,9 @@ pub struct Session {
     browser_sign_in: Arc<std::sync::atomic::AtomicBool>,
     process: Option<ManagedProcess>,
     events: tokio::task::JoinHandle<()>,
+    /// The project's log, for completion outcomes ([`Self::log_outcome`]).
+    log: Option<LogSink>,
+    last_outcome: Mutex<Option<String>>,
 }
 
 impl Session {
@@ -233,7 +236,7 @@ impl Session {
     {
         static NEXT_SESSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let session_id = NEXT_SESSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let (rpc, mut receive) = RpcClient::connect_logged(reader, writer, log);
+        let (rpc, mut receive) = RpcClient::connect_logged(reader, writer, log.clone());
         let rpc = Arc::new(rpc);
         let status = Arc::new(Mutex::new(Status::default()));
         let messages = Arc::new(Mutex::new(VecDeque::<MessageRequest>::new()));
@@ -310,6 +313,8 @@ impl Session {
             browser_sign_in,
             process,
             events,
+            log,
+            last_outcome: Mutex::default(),
         };
         let uri = url::Url::from_directory_path(root).map_err(|_| "copilot_invalid_project")?;
         let version = env!("CARGO_PKG_VERSION");
@@ -367,7 +372,32 @@ impl Session {
         self.complete_cancellable(request, signal).await
     }
 
-    pub async fn complete_cancellable(&self, request: CompletionRequest<'_>, mut signal: tokio::sync::watch::Receiver<bool>) -> Result<Vec<Value>, String> {
+    pub async fn complete_cancellable(&self, request: CompletionRequest<'_>, signal: tokio::sync::watch::Receiver<bool>) -> Result<Vec<Value>, String> {
+        let result = self.complete_inner(request, signal).await;
+        self.log_outcome(&result);
+        result
+    }
+
+    /// One log line when a completion's outcome differs from the last one
+    /// (a count or an error code, never candidate text), so the Details log
+    /// shows what the editor's requests get without a line per keystroke.
+    /// Cancelled and outdated requests are the editor moving on: not logged.
+    fn log_outcome(&self, result: &Result<Vec<Value>, String>) {
+        let Some(log) = &self.log else { return };
+        let outcome = match result {
+            Err(code) if code == "copilot_cancelled" || code == "copilot_stale_document" => return,
+            Err(code) => format!("completion: failed ({code})"),
+            Ok(items) if items.is_empty() => "completion: no suggestion".to_owned(),
+            Ok(_) => "completion: suggestions received".to_owned(),
+        };
+        let mut last = self.last_outcome.lock_ok();
+        if last.as_deref() != Some(outcome.as_str()) {
+            log(outcome.clone());
+            *last = Some(outcome);
+        }
+    }
+
+    async fn complete_inner(&self, request: CompletionRequest<'_>, mut signal: tokio::sync::watch::Receiver<bool>) -> Result<Vec<Value>, String> {
         if !position_in(request.text, request.position) {
             return Err("copilot_invalid_position".into());
         }
@@ -914,12 +944,16 @@ mod tests {
     }
 
     async fn connected() -> (Arc<Session>, Server) {
+        connected_logged(None).await
+    }
+
+    async fn connected_logged(log: Option<LogSink>) -> (Arc<Session>, Server) {
         let (client, server) = duplex(64 * 1024);
         let (read, write) = split(server);
         let mut server = Server { read: BufReader::new(read), write };
         let (read, write) = split(client);
         let root = std::env::temp_dir();
-        let start = tokio::spawn(async move { Session::start(read, write, None, &root).await });
+        let start = tokio::spawn(async move { Session::start_logged(read, write, None, &root, log).await });
         let initialize = server.expect("initialize").await;
         assert_eq!(initialize["params"]["processId"], Value::Null);
         assert!(initialize["params"]["workspaceFolders"][0]["uri"].as_str().unwrap().starts_with("file:///"));
@@ -943,6 +977,25 @@ mod tests {
         assert!(!at(0, 2), "inside the surrogate pair");
         assert!(!at(0, 4), "on the carriage return");
         assert!(!at(1, 3) && !at(2, 0));
+    }
+
+    /// The Details log names what completions get, once per change of
+    /// outcome, never the candidate text; the editor moving on is not logged.
+    #[tokio::test]
+    async fn completion_outcomes_reach_the_log_once_per_change() {
+        let ring = LogRing::default();
+        let log: LogSink = { let ring = ring.clone(); Arc::new(move |line: String| push_log(&ring, &line)) };
+        let (session, _server) = connected_logged(Some(log)).await;
+        let before = ring.lock_ok().len();
+        let item = || Ok(vec![json!({"id":"1:2:0", "insertText":"secret suggestion"})]);
+        for result in [Err("copilot_timeout".to_owned()), Err("copilot_timeout".to_owned()),
+            Err("copilot_cancelled".to_owned()), Err("copilot_stale_document".to_owned()),
+            Ok(vec![]), item(), item(), Err("copilot_timeout".to_owned())] {
+            session.log_outcome(&result);
+        }
+        let lines: Vec<String> = ring.lock_ok().iter().skip(before).cloned().collect();
+        assert_eq!(lines, ["completion: failed (copilot_timeout)", "completion: no suggestion",
+            "completion: suggestions received", "completion: failed (copilot_timeout)"]);
     }
 
     #[tokio::test]

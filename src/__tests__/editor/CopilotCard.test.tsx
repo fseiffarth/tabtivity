@@ -96,6 +96,18 @@ describe("Copilot card account and details", () => {
     lines = ["[info] started", "[warn] retry"];
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Refresh" })); });
     expect(screen.getByText(/\[warn\] retry/)).toBeTruthy();
+    expect(screen.getByText(/^Read at /)).toBeTruthy();
+  });
+
+  it("Copy puts the whole log on the clipboard", async () => {
+    backend({ running: true, account: { status: "OK", user: "octo" } }, (cmd) =>
+      cmd === "copilot_diagnostics" ? Promise.resolve({ lines: ["one", "two"] })
+        : cmd === "copy_text_to_clipboard" ? Promise.resolve(null) : undefined);
+    await renderCard();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Details/ })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Copy" })); });
+    expect(mockInvoke).toHaveBeenCalledWith("copy_text_to_clipboard", { text: "one\ntwo" });
+    expect(screen.getByRole("button", { name: "Copied" })).toBeTruthy();
   });
 
   it("stay signed in is off by default and writes the setting", async () => {

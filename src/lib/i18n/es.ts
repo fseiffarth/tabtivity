@@ -1870,6 +1870,8 @@ export const dict: Dict = {
   "settings.copilotDetailsEmpty": "Aún no hay líneas de registro del servidor para este proyecto.",
   "settings.copilotDetailsUnavailable": "Esta versión no puede mostrar el registro del servidor.",
   "settings.copilotDetailsRefresh": "Actualizar",
+  "settings.copilotDetailsCopied": "Copiado",
+  "settings.copilotDetailsReadAt": "Leído a las {time}",
   "projectRemarks.addTitle": "Añadir observación de archivo",
   "projectRemarks.addMenu": "Añadir observación de archivo…",
   "projectRemarks.placeholder": "¿Qué debe recordarse sobre este archivo?",

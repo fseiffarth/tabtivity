@@ -1870,6 +1870,8 @@ export const dict: Dict = {
   "settings.copilotDetailsEmpty": "Noch keine Server-Logzeilen für dieses Projekt.",
   "settings.copilotDetailsUnavailable": "Diese Version kann das Server-Log nicht anzeigen.",
   "settings.copilotDetailsRefresh": "Aktualisieren",
+  "settings.copilotDetailsCopied": "Kopiert",
+  "settings.copilotDetailsReadAt": "Gelesen um {time}",
   "projectRemarks.addTitle": "Dateianmerkung hinzufügen",
   "projectRemarks.addMenu": "Dateianmerkung hinzufügen…",
   "projectRemarks.placeholder": "Was soll zu dieser Datei festgehalten werden?",

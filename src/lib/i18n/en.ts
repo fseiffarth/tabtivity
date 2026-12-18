@@ -2112,6 +2112,8 @@ export const enSource = {
   "settings.copilotDetailsEmpty": "No server log lines for this project yet.",
   "settings.copilotDetailsUnavailable": "This build cannot show the server log.",
   "settings.copilotDetailsRefresh": "Refresh",
+  "settings.copilotDetailsCopied": "Copied",
+  "settings.copilotDetailsReadAt": "Read at {time}",
   "projectRemarks.addTitle": "Add file remark",
   "projectRemarks.addMenu": "Add file remark…",
   "projectRemarks.placeholder": "What should be remembered about this file?",

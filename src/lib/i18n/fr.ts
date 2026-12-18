@@ -1870,6 +1870,8 @@ export const dict: Dict = {
   "settings.copilotDetailsEmpty": "Pas encore de lignes de journal du serveur pour ce projet.",
   "settings.copilotDetailsUnavailable": "Cette version ne peut pas afficher le journal du serveur.",
   "settings.copilotDetailsRefresh": "Actualiser",
+  "settings.copilotDetailsCopied": "Copié",
+  "settings.copilotDetailsReadAt": "Lu à {time}",
   "projectRemarks.addTitle": "Ajouter une remarque de fichier",
   "projectRemarks.addMenu": "Ajouter une remarque de fichier…",
   "projectRemarks.placeholder": "Que faut-il retenir à propos de ce fichier ?",
