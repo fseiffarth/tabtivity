@@ -1171,3 +1171,97 @@ window predates the backend (and the phone bundle is stale), as expected.
 6. On the phone: the two helpers are listed in the tab's Subagents and open
    read-only; typing in the composer with one open shows "A helper takes messages
    on the desktop only."
+
+## Finish: helper decision mark and docs
+
+Branch `tab-coord-finish` (from `tab-coord-int` at `d67d67169`). Never run live;
+the app was not started.
+
+### Commits
+
+1. `357026815` feat: a helper waiting on a decision marks its pill, row and asking tab
+   (plan section 7), with the `docs/help/agent-clis.md` sentence, the five
+   dictionaries (`tabHelper.waiting`, `tabHelper.waitingTab`), the register row
+   `tabs.mcp.helperDecision` and its pill in `ReaderSubagentDock`.
+2. `411608a60` docs: `docs/context/tab_messaging_mcp.md` rewritten to the built state.
+3. `4e6bb61bc` docs: file map rows.
+4. `988a6ed35` docs: the live-check boxes in `todo/group-s-agents.md`
+   ("Tab messaging MCP"; the wake box corrected to the rounds model).
+5. this section.
+
+### What the mark is
+
+- **Backend.** `tab_helpers::waits_on_user(uid)` = `agent_turn::state_of(uid)` is
+  `decision`. `HelperView.waiting` (live helpers only) and
+  `TranscriptEntry.decision` (the asker's reading; absent unless live and
+  waiting) carry it; the transcript `version` digest includes the bit, so a
+  changed reading is never answered `unchanged`. A process without the window
+  marks nothing (`Source::Stored`).
+- **Dock pill, Subagents row, phone row.** Read from `entry.decision`
+  (`TerminalReaderView` → `DockAgent.waiting`; `subagentsIn` → phone
+  `SubagentRef.decision`). Same needs-you mark as a tab (`TabStatusMark`
+  `needs-decision`), text `tabHelper.waiting`. The phone answers nothing.
+- **Parent tab bar, cockpit roster, header badge.** `stores/tabHelpers`
+  refreshes on the `agent-turn` event of a live helper's PTY (no timer);
+  `helperWaitsFor` / `useHelperWaits` feed `TabBar.tabStateClassOf` (a
+  `helper-waits` class on the decision lamp; outranks working; the tab's own
+  decision wins), `useCockpitData.useRosterInputs` (roster state `question`,
+  cockpit only, never the phone bridge) and `cockpitBadge` (counted once).
+- **Why not `attentionByTab`.** Its `decision` is consumed by action paths
+  (`steeringAnswer` would type a digit into the parent's PTY, plus stop,
+  fresh-submit, idle delivery and the schedule host). The mark is a display
+  merge only.
+- **Tests.** Rust: `only_a_live_helper_whose_hook_said_decision_is_listed_waiting`,
+  `a_live_helper_waiting_on_the_user_says_so_on_its_entry_and_changes_the_version`,
+  `a_process_without_the_window_marks_no_helper_waiting`. Vitest:
+  `cockpit/HelperDecisionMark`, `terminal/ReaderSubagentDockDecision`,
+  `terminal/ReaderHelperDock` (+2), `mobile/MobileSubagentIndexDecision`,
+  `mobile/MobileTerminalSubagents` (+1). Mutation checks (disable TabBar merge,
+  the dock mapping, the phone logic, the cockpit override): each failed exactly
+  one test.
+
+### Which CLIs report a helper's decision state
+
+Those whose hook or plugin records `decision` into the turn record: Claude and
+Codex (shared hook; Codex only when its hooks are trusted), Copilot
+(`permission_prompt` / `elicitation_dialog`), Antigravity (the status line's
+`tool_confirmation_pending`), OpenCode (plugin: `permission.asked`,
+`form.created`). Not: Muse (only working / done / idle), Gemini, Qwen, Cursor,
+custom commands. Vibe reports it but is local-model only, and helpers are cloud
+class. For a CLI that reports nothing the helper waits unmarked.
+
+### Gaps left
+
+- Popout windows' tab strips, the root strips and the tab hover card do not show
+  the helper mark (the helpers store lives in the main window; root has no
+  helpers).
+- A Codex helper whose hooks are not trusted reports no decision.
+
+### Docs the code contradicted (fixed)
+
+- `docs/context/tab_messaging_mcp.md` said six wakes per tab per hour (code:
+  `WAKES_PER_HOUR` 12) and described a "no wake from a woken turn" rule; the
+  built rule is the six-hop round bound (`depth`), which a person's input
+  resets.
+- `docs/filemap_frontend.md` put the helper card bottom-left; the CSS puts it
+  bottom-centre.
+- The wake box in `todo/group-s-agents.md` said a reply never wakes the sender.
+- The I5 handoff says Claude and Codex container tabs get no sentence naming
+  `tabtivity-mcp call tabs`; still true (`agent_session.rs` has no container
+  hint, only `agent_hint`'s scripts do).
+
+### Gate status
+
+`scripts/gates.sh` (job run after the last code edit; the first run failed on
+a test file's type and the register check, both fixed): brand, whitespace,
+lint, `npm run build`, vitest (changed), both clippy variants and the daemon's,
+`cargo test -p tabtivity -p app-serverd` and the daemon-build test: all PASS.
+`npm run backend:stale` reports the running window and the embedded phone PWA
+as older than this tree (expected; nothing was restarted).
+
+### Flagged for user
+
+- Everything is still unverified live; the boxes in `todo/group-s-agents.md` are
+  the click-through. The container route has never run in a container.
+- The decision mark depends on each CLI's hook; list above.
+- The Board's round counter and Stop live in the window's memory only.

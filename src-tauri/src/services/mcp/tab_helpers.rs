@@ -132,6 +132,18 @@ pub struct HelperView {
     pub state: State,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<u64>,
+    /// A live helper whose own CLI's hook last said its turn waits on the
+    /// user's decision ([`waits_on_user`]). Absent otherwise: a CLI with no
+    /// turn hooks has no reading, which is no "waiting" and no "fine".
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub waiting: bool,
+}
+
+/// Whether the helper session with launch uid `uid` last reported, through its
+/// CLI's own turn hook, that its turn waits on the user (a permission prompt
+/// or a question). `false` for a session no hook has spoken for.
+pub fn waits_on_user(uid: &str) -> bool {
+    crate::services::agent_turn::state_of(uid) == Some(crate::services::agent_turn::TurnState::Decision)
 }
 
 // ── Pure rules ──────────────────────────────────────────────────────────────
@@ -367,6 +379,7 @@ fn view(rec: &Rec) -> HelperView {
         requested_at: h.requested_at,
         state: h.state,
         ended_at: h.ended_at,
+        waiting: false,
     }
 }
 
@@ -497,13 +510,19 @@ pub fn request(state: &Path, scope: &str, req: Request, auto: bool, now_ms: u64)
 /// what the cards, and the dock after them, show. `Err("unavailable")` when a
 /// file cannot be read.
 pub fn list(state: &Path, scope: Option<&str>, now_ms: u64) -> Result<Vec<HelperView>, &'static str> {
+    list_with(state, scope, now_ms, &waits_on_user)
+}
+
+/// [`list`] with the reading of a helper's turn passed in: a live helper whose
+/// `waits(uid)` holds is listed `waiting`.
+pub fn list_with(state: &Path, scope: Option<&str>, now_ms: u64, waits: &dyn Fn(&str) -> bool) -> Result<Vec<HelperView>, &'static str> {
     let mut w = world().lock_ok();
     if let Some(scope) = scope {
         ensure_loaded(&mut w, state, scope, now_ms).map_err(|()| "unavailable")?;
     }
     let mut views: Vec<HelperView> = w.records.iter()
         .filter(|r| r.state == state && scope.is_none_or(|s| r.scope == s))
-        .map(view)
+        .map(|r| HelperView { waiting: r.h.state == State::Live && waits(&r.h.uid), ..view(r) })
         .collect();
     // Stable: two requests in one millisecond keep the order they were stored in.
     views.sort_by_key(|v| v.requested_at);

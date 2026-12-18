@@ -155,3 +155,44 @@ fn a_helper_is_no_saved_tab_and_no_pending_request_is_listed() {
     assert!(!st.path().join("sessions").join("terminals.json").exists());
     tab_helpers::forget_state(st.path());
 }
+
+#[test]
+fn a_live_helper_waiting_on_the_user_says_so_on_its_entry_and_changes_the_version() {
+    let _s = serial();
+    let st = tempfile::tempdir().unwrap();
+    let t0 = now();
+    let waiting = ask(st.path(), "p", "tab-a", PARENT_UID, "codex", t0);
+    let quiet = ask(st.path(), "p", "tab-a", PARENT_UID, "gemini", t0 + 10);
+    let over = ask(st.path(), "p", "tab-a", PARENT_UID, "codex", t0 + 20);
+    tab_helpers::end(st.path(), &over, t0 + 30).unwrap();
+    // The reading belongs to the first helper's uid; the ended one is "waiting" by its uid too.
+    let uids: Vec<(String, String)> = tab_helpers::of_parent(st.path(), "p", PARENT_UID, t0 + 40).unwrap()
+        .into_iter().map(|(h, _)| (h.id, h.uid)).collect();
+    let uid = |id: &str| uids.iter().find(|(i, _)| i == id).unwrap().1.clone();
+    let (waiting_uid, over_uid) = (uid(&waiting), uid(&over));
+    let waits = |u: &str| u == waiting_uid || u == over_uid;
+    let known = known_with(st.path(), Some("p"), PARENT_UID, Source::Window, &waits);
+    let read = known.apply(parent_read(&[("prompt", t0 as i64 - 1000)]));
+    let entry = |id: &str| read.entries.iter().find(|e| e.subagent.as_deref() == Some(subagent_token(id).as_str())).unwrap();
+    assert!(entry(&waiting).decision, "it waits on the user");
+    assert!(!entry(&quiet).decision, "no reading, no mark");
+    assert!(!entry(&over).decision, "an ended helper waits for nothing");
+    assert!(serde_json::to_value(entry(&quiet)).unwrap().get("decision").is_none());
+    // A change of the reading is a different version: never answered `unchanged`.
+    let version = read.version.clone().unwrap();
+    let answered = known_with(st.path(), Some("p"), PARENT_UID, Source::Window, &|_: &str| false);
+    assert_eq!(known.inner_version(Some(&version)).as_deref(), Some("v1"));
+    assert_eq!(answered.inner_version(Some(&version)), None, "the helper was answered: a full read");
+    tab_helpers::forget_state(st.path());
+}
+
+#[test]
+fn a_process_without_the_window_marks_no_helper_waiting() {
+    let _s = serial();
+    let st = tempfile::tempdir().unwrap();
+    ask(st.path(), "p", "tab-a", PARENT_UID, "codex", now());
+    let stored = known_with(st.path(), Some("p"), PARENT_UID, Source::Stored, &|_: &str| true);
+    let read = stored.apply(parent_read(&[("prompt", 1)]));
+    assert!(read.entries.iter().filter(|e| e.helper).all(|e| !e.decision), "every helper is over there");
+    tab_helpers::forget_state(st.path());
+}

@@ -430,7 +430,7 @@ export function TabStatusMark({ stateClass, slots }: { stateClass: string; slots
     state === "working"
       ? "tabBar.statusWorking"
       : state === "decision"
-        ? "tabBar.statusDecision"
+        ? stateClass.includes("helper-waits") ? "tabHelper.waitingTab" : "tabBar.statusDecision"
         : state === "interrupted"
           ? "tabBar.statusInterrupted"
           : "tabBar.statusDone",

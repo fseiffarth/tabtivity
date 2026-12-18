@@ -1266,6 +1266,9 @@ export interface TranscriptEntry {
    * another CLI or model that is no tab, read through its own CLI. It takes
    * words on the desktop only. */
   helper?: boolean;
+  /** On a `helper`: its turn waits on the user's decision (its CLI's own hook
+   * said so). Absent when it does not or its CLI reports no turn state. */
+  decision?: boolean;
   /** On an `agent`: the linked worktree it works in (Claude's
    * `isolation: "worktree"`, or the one the session was in when it spawned
    * it); absent in the project folder's own checkout. */

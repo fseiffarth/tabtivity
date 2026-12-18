@@ -647,6 +647,22 @@ describe("a tab card's subagent pill opens a subagent directly", () => {
     expect(siblingPosition(step)).toEqual({ index: 0, count: 2 });
   });
 
+  it("marks a helper waiting on the user's decision with the decision mark, and no other row", async () => {
+    const HELPER = "00000000000000d4";
+    const main = { ...MAIN, entries: [...MAIN.entries.map((entry) => ({ ...entry, running: false })), { kind: "agent", text: "write the tests", role: "codex · gpt-sol", subagent: HELPER, at: "2026-09-24T10:00:05Z", running: true, background: true, helper: true, decision: true }, { kind: "agent", text: "check the docs", role: "gemini", subagent: "00000000000000d5", at: "2026-09-24T10:00:06Z", running: true, background: true, helper: true }] };
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(jsonResponse(200, { transcript: main }))));
+    render(<SubagentsSheet tab={{ ...TAB, agent_subagents: 2 }} onClose={() => {}} onOpen={() => {}} />);
+    await settle();
+    const dialog = screen.getByRole("dialog", { name: "Subagents of Claude" });
+    const waiting = within(dialog).getByRole("button", { name: /write the tests/ });
+    expect(waiting.textContent).toContain("This helper waits for your answer");
+    const other = within(dialog).getByRole("button", { name: /check the docs/ });
+    expect(other.textContent).toContain("at work");
+    expect(other.textContent).not.toContain("waits for your answer");
+    expect(subagentsIn(main.entries as TranscriptEntry[]).find((ref) => ref.token === HELPER)).toMatchObject({ helper: true, decision: true });
+    expect(subagentsIn(main.entries as TranscriptEntry[]).find((ref) => ref.token === "00000000000000d5")?.decision).toBeUndefined();
+  });
+
   it("opens the session in Focus on that subagent, and back lands on the main chat", async () => {
     // The reader's own choice is Terminal; the pick still reads in Focus and
     // leaves that choice alone.

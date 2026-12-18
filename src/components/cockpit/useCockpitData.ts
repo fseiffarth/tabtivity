@@ -12,7 +12,9 @@ import { ROOT_SCOPE, useTabsStore, type TabEntry } from "../../stores/tabs";
 import { subscribeTauri } from "../../hooks/useTauriListener";
 import { useStableList } from "../../hooks/useStableList";
 import { useProjectsMarkups } from "../../stores/viewers/markups";
-import { agentRosterFacts, isRosterAgentKind } from "../../lib/agents/agentRoster";
+import { agentRosterFacts, isRosterAgentKind, type AgentRosterFacts } from "../../lib/agents/agentRoster";
+import { useTabHelpersStore } from "../../stores/tabHelpers";
+import { helperWaitsFor } from "../../lib/window/tabHelpers";
 import { isAgentProposal, nextScheduleOccurrence } from "../../lib/agents/agentSchedule";
 import { ASSISTANT_SCOPE } from "../../lib/assistant";
 import { paneRemoteHost } from "../../lib/tabs/remoteHold";
@@ -100,6 +102,7 @@ export function useRosterInputs(
   const byProject = useRemoteStatusStore((s) => s.byProject);
   const byHost = useRemoteStatusStore((s) => s.byHost);
   const schedules = useAgentSchedulesStore((s) => s.byTarget);
+  const helpers = useTabHelpersStore((s) => s.helpers);
 
   useEffect(() => {
     // A caller that only needs the states (the Root rail) reads what the model
@@ -122,7 +125,12 @@ export function useRosterInputs(
     return scopes.flatMap(({ scope, tabs }) => {
       const project = projects.find((p) => p.id === scope.id);
       return tabs.map((tab): RosterInput => {
-        const facts = agentRosterFacts(scope.id, tab, now, { reread: false });
+        const read = agentRosterFacts(scope.id, tab, now, { reread: false });
+        // A helper of the tab waiting on the user makes the tab need them, as
+        // a question of its own would (the row says it is the helper's).
+        const facts: AgentRosterFacts = helperWaitsFor(helpers, scope.id, tab.id) && read.state !== "question"
+          ? { ...read, state: "question", helperWaits: true }
+          : read;
         const remote = project?.remote ? paneRemoteHost(tab, project, byProject[scope.id]?.ssh, byHost[scope.id]) : null;
         const rules = tab.scheduleTargetId ? schedules[scheduleCacheKey(scope.id, tab.scheduleTargetId)] ?? [] : [];
         const next = rules
@@ -141,7 +149,7 @@ export function useRosterInputs(
         };
       });
     });
-  }, [scopes, now, busy, attention, lastDone, lastWorking, screenByTab, byTab, modeByTab, goalByTab, promptByTab, projects, byProject, byHost, schedules]);
+  }, [scopes, now, busy, attention, lastDone, lastWorking, screenByTab, byTab, modeByTab, goalByTab, promptByTab, projects, byProject, byHost, schedules, helpers]);
 }
 
 /** What a Needs-you rail adds to the live stores' groups: the groups that need

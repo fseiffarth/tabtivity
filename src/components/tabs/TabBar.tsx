@@ -89,6 +89,8 @@ import { useProjectsStore } from "../../stores/projects";
 import { newTabTarget, useBoxesStore, type BoxMemberDir } from "../../stores/boxes";
 import { carriesAcrossHosts, switchTabLocation } from "../../stores/agents/agentLocationSwitch";
 import { useSettingsStore } from "../../stores/settings";
+import { useHelperWaits, useTabHelpersStore } from "../../stores/tabHelpers";
+import { helperWaitsFor, type TabHelper } from "../../lib/window/tabHelpers";
 import { useExperimental } from "../../lib/experimental";
 import { closeTabWithConfirm, closeTabsWithConfirm } from "../../lib/remote/closeRemoteTab";
 import { closedTabSlotHeld, noteTabClose, useClosedTabSlot } from "../../lib/tabs/closedTabSlot";
@@ -163,6 +165,7 @@ const NO_BOXES: ProjectBox[] = [];
 const NO_PROJECTS: ProjectEntry[] = [];
 const NO_BUSY_KIND: Record<string, BusyKind> = {};
 const NO_ATTENTION: Record<string, AttentionKind> = {};
+const NO_HELPERS: readonly TabHelper[] = [];
 
 // Whole-tab status ring (no dot, no width change, nothing animated —
 // see `--status-*` in themes.css):
@@ -189,9 +192,16 @@ function tabStateClassOf(
   busy: boolean,
   busyKind: BusyKind | undefined,
   rawAttention: AttentionKind | null,
+  helperWaits = false,
 ): string {
   const working = isPtyTabKind(tab.kind) && busy;
   const rawAttn = tab.kind === "agent" || tab.kind === "local_agent" ? rawAttention : null;
+  // A helper the tab asked for waits on the user: the tab's own decision lamp,
+  // marked so the strip can say whose question it is. Like a decision of its
+  // own it outranks working and shows on the viewed tab.
+  if (helperWaits && rawAttn !== "decision" && (tab.kind === "agent" || tab.kind === "local_agent")) {
+    return `${attentionStateClass("decision")} helper-waits`;
+  }
   const attn = !isActive || rawAttn === "decision" ? rawAttn : null;
   return working ? busyStateClass(busyKind, tab.kind) : attentionStateClass(attn);
 }
@@ -205,7 +215,8 @@ function useTabStateClass(scope: string, tab: TabEntry, isActive: boolean): stri
   const busy = useActivityStore((s) => !!s.busyByTab[ptyId]);
   const busyKind = useActivityStore((s) => s.busyKindByTab[ptyId]);
   const rawAttention = useActivityStore((s) => s.attentionByTab[ptyId] ?? null);
-  return tabStateClassOf(tab, isActive, busy, busyKind, rawAttention);
+  const helperWaits = useHelperWaits(scope, tab.id);
+  return tabStateClassOf(tab, isActive, busy, busyKind, rawAttention, helperWaits);
 }
 
 /** The bar's per-tab handlers, behind ONE object per bar that never changes
@@ -595,6 +606,8 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
   // is waiting on a decision, while not being looked at pulses until it's viewed.
   const attentionByTab = useActivityStore((s) => (hasStacks ? s.attentionByTab : NO_ATTENTION));
   const clearAttention = useActivityStore((s) => s.clearAttention);
+  // Folded members read the helpers' list whole, as they read the maps above.
+  const helpers = useTabHelpersStore((s) => (hasStacks ? s.helpers : NO_HELPERS));
   // All the "+"-menu data plumbing (agent registry probe, enabled/compact/
   // custom agents, local-model drivers, box-member rows) is the shared hook —
   // one implementation with the popout's NewTabMenu, so the two cannot drift.
@@ -1226,6 +1239,7 @@ export function TabBar({ groupId, projectCwd, showGroupClose, filesReserveWidth 
       !!busyByTab[ptyId],
       busyKindByTab[ptyId],
       attentionByTab[ptyId] ?? null,
+      helperWaitsFor(helpers, scope, tab.id),
     );
   }
 

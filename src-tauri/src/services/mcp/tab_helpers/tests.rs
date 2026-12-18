@@ -243,3 +243,31 @@ fn ended_records_are_capped_per_parent() {
     let all = list(st.path(), Some("p"), 5).unwrap();
     assert!(all.iter().filter(|h| h.state == State::Ended).count() < MAX_ENDED_PER_PARENT, "{}", all.len());
 }
+
+#[test]
+fn only_a_live_helper_whose_hook_said_decision_is_listed_waiting() {
+    let _s = serial();
+    let st = state();
+    let live = ask(st.path(), "tab-a", true).unwrap();
+    let quiet = ask(st.path(), "tab-a", true).unwrap();
+    let pending = ask(st.path(), "tab-b", false).unwrap();
+    let over = ask(st.path(), "tab-a", true).unwrap();
+    end(st.path(), &over.id, crate::clock::now_ms()).unwrap();
+    let file: File = serde_json::from_str(&file_text(st.path())).unwrap();
+    let uid = |id: &str| file.helpers.iter().find(|h| h.id == id).unwrap().uid.clone();
+    // Every uid "waits" except the quiet helper's, which has no reading: no mark.
+    let quiet_uid = uid(&quiet.id);
+    let waits = |u: &str| u != quiet_uid;
+    let views = list_with(st.path(), Some("p"), 1, &waits).unwrap();
+    let waiting = |id: &str| views.iter().find(|v| v.id == id).unwrap().waiting;
+    assert!(waiting(&live.id), "a live helper whose turn waits on the user");
+    assert!(!waiting(&quiet.id), "no reading is no mark");
+    assert!(!waiting(&pending.id) && !waiting(&over.id), "a request and an ended helper never wait");
+    // The wire shape: the field is absent unless it is true.
+    let json = |id: &str| serde_json::to_value(views.iter().find(|v| v.id == id).unwrap()).unwrap();
+    assert_eq!(json(&live.id)["waiting"], true);
+    assert!(json(&quiet.id).get("waiting").is_none());
+    // Nothing has spoken for a uid no hook reported: the real reading is absent.
+    assert!(!waits_on_user("no-hook-has-spoken-for-this-uid"));
+    forget_state(st.path());
+}

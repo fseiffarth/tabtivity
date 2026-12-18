@@ -65,7 +65,7 @@ export function SubagentsSheet({ tab, onClose, onOpen }: {
             return <section key={group} className="subagent-index-group" aria-label={title}>
               <h3 className="subagent-index-head">{title}</h3>
               {[...rows].reverse().map((ref, index) => <button type="button" key={`${ref.token}:${index}`} aria-label={`${ref.role ?? t("mobile.subagent.region")} · ${ref.task}`} onClick={() => onOpen(openSubagent([], ref, entries, -1)[0])}>
-                <small>{ref.role ?? t("mobile.subagent.region")}{group === "running" && <em> · {t("mobile.subagentSheet.atWork")}</em>}</small>
+                <small>{ref.role ?? t("mobile.subagent.region")}{group === "running" && <em> · {t(ref.helper && ref.decision ? "tabHelper.waiting" : "mobile.subagentSheet.atWork")}</em>}</small>
                 <span>{ref.task}</span>
                 {ref.worktree && <WorktreeChip worktree={ref.worktree} title={worktreeTitle(t, ref.worktree)} />}
               </button>)}
