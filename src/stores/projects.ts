@@ -1126,6 +1126,7 @@ interface ProjectsStore {
   setProjectRemoteControl: (id: string, remoteControl: boolean | null) => Promise<void>;
   setProjectScheduleMcp: (id: string, level: "off" | "propose" | "apply") => Promise<void>;
   setProjectTabMessagesWake: (id: string, on: boolean) => Promise<void>;
+  setProjectTabHelpersAuto: (id: string, on: boolean) => Promise<void>;
   /** Local models only / Cut network (`services::agent_privacy`). The backend
    *  refuses (rejects with a message naming the project) when the project
    *  cannot be covered, and ends the running agent tabs that are not a verified
@@ -2076,6 +2077,10 @@ export const useProjectsStore = create<ProjectsStore>((set, get) => ({
     patchProject(id, (project) => ({ ...project, schedule_mcp: level }));
   },
 
+  setProjectTabHelpersAuto: async (id, on) => {
+    await invoke("set_project_tab_helpers_auto", { projectId: id, on });
+    patchProject(id, (project) => ({ ...project, tab_helpers_auto: on || undefined }));
+  },
   setProjectTabMessagesWake: async (id, on) => {
     await invoke("set_project_tab_messages_wake", { projectId: id, on });
     patchProject(id, (project) => ({ ...project, tab_messages_wake: on || undefined }));

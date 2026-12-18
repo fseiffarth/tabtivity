@@ -1,0 +1,79 @@
+import { create } from "zustand";
+import { listen } from "@tauri-apps/api/event";
+import { subscribeTauri } from "../hooks/useTauriListener";
+import { TABS_MCP_CHANGED } from "../lib/window/tabsMcp";
+import { tabHelpers, type TabHelper } from "../lib/window/tabHelpers";
+
+/**
+ * The helper requests of this window (`services::tab_helpers`), shared by the
+ * shell's approval card and (next step) the helper host and dock. `start`
+ * subscribes once and refetches on every `tabs-mcp-changed`. Only what this
+ * process took is listed: a request never outlives the app.
+ */
+interface TabHelpersState {
+  helpers: TabHelper[];
+  /** Ids the user put off with Later: the card stays down until a new request comes. */
+  later: string[];
+  refresh: () => Promise<void>;
+  start: () => () => void;
+  putOff: (ids: string[]) => void;
+}
+
+let started = 0;
+let stop: (() => void) | null = null;
+/** Bumped per refresh, so a slow answer never overwrites a newer one. */
+let generation = 0;
+
+export const useTabHelpersStore = create<TabHelpersState>((set, get) => ({
+  helpers: [],
+  later: [],
+  refresh: async () => {
+    const run = ++generation;
+    const helpers = await tabHelpers();
+    if (run !== generation) return;
+    const waiting = new Set(helpers.filter((h) => h.state === "pending").map((h) => h.id));
+    set((s) => ({ helpers, later: s.later.filter((id) => waiting.has(id)) }));
+  },
+  start: () => {
+    started += 1;
+    if (started === 1) {
+      stop = subscribeTauri(() => listen(TABS_MCP_CHANGED, () => void get().refresh()));
+      void get().refresh();
+    }
+    return () => {
+      started -= 1;
+      if (started === 0) {
+        stop?.();
+        stop = null;
+      }
+    };
+  },
+  putOff: (ids) => set((s) => ({ later: [...new Set([...s.later, ...ids])] })),
+}));
+
+/** The requests the card shows: waiting, and not put off. */
+export function shownHelperRequests(s: Pick<TabHelpersState, "helpers" | "later">): TabHelper[] {
+  return s.helpers.filter((h) => h.state === "pending" && !s.later.includes(h.id));
+}
+
+/** One asking tab's waiting requests, in the order they were asked. */
+export interface HelperGroup {
+  scope: string;
+  parentTab: string;
+  helpers: TabHelper[];
+}
+
+/** The shown requests grouped by asking tab (one card section per tab). */
+export function groupByAsker(rows: readonly TabHelper[]): HelperGroup[] {
+  const groups: HelperGroup[] = [];
+  for (const h of [...rows].sort((a, b) => a.requestedAt - b.requestedAt)) {
+    const group = groups.find((g) => g.scope === h.scope && g.parentTab === h.parentTab);
+    if (group) group.helpers.push(h);
+    else groups.push({ scope: h.scope, parentTab: h.parentTab, helpers: [h] });
+  }
+  return groups;
+}
+
+/** Whether any helper runs: the user's typing must then be reported, so a
+ *  helper chain's round counter can start over (`lib/window/tabsMcp`). */
+export const anyHelperLive = (s: Pick<TabHelpersState, "helpers">): boolean => s.helpers.some((h) => h.state === "live");

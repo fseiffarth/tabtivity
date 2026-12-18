@@ -87,10 +87,12 @@ struct World2 {
     gate: Arc<Gate>,
     held: Shared<Vec<String>>,
     files_budget: Duration,
+    /// The registry CLIs `installed` reports (helpers may only name these).
+    installed: Vec<&'static str>,
 }
 
 impl World2 {
-    fn new() -> Self { World2 { enabled: true, registry: Registry::Open, now: Now::real(), marks: RefCell::default(), unmarks: RefCell::default(), states: RefCell::default(), activities: RefCell::default(), changed_files: Shared::default(), probes: Counter::default(), gate: Arc::new(Gate::default()), held: Shared::default(), files_budget: files::CALL_BUDGET } }
+    fn new() -> Self { World2 { enabled: true, registry: Registry::Open, now: Now::real(), marks: RefCell::default(), unmarks: RefCell::default(), states: RefCell::default(), activities: RefCell::default(), changed_files: Shared::default(), probes: Counter::default(), gate: Arc::new(Gate::default()), held: Shared::default(), files_budget: files::CALL_BUDGET, installed: vec!["claude", "codex"] } }
 
     fn reply(&self, tab: &Tab, message: &Value) -> Value {
         let registry = |_: &Path, _: &str| self.registry;
@@ -105,7 +107,10 @@ impl World2 {
             if held.borrow().contains(&b.seat.id) { gate.wait(); }
             files.borrow().get(&b.seat.id).cloned()
         });
+        let installed = |cli: &str| self.installed.contains(&cli);
+        let discovered = |_: &str| Vec::new();
         let ctx = Context {
+            installed: &installed, discovered: &discovered,
             enabled: self.enabled, registry: &registry, label: &label, alive: &session_alive, mark: &mark, unmark: &unmark,
             turn_state: &turn_state, activity: &activity, changed, files_budget: self.files_budget, now: self.now,
         };
@@ -1678,12 +1683,12 @@ fn claim_and_files_replies_name_no_scope_tab_id_pty_or_absolute_path() {
 }
 
 #[test]
-fn the_lane_has_five_strict_tools() {
+fn the_lane_has_six_strict_tools() {
     let _serial = serial();
     let listed = tools();
     let names: Vec<&str> = listed.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(names, TOOLS);
-    assert_eq!(TOOLS, &["tabs_list", "tabs_send", "tabs_inbox", "tabs_claim", "tabs_files"]);
+    assert_eq!(TOOLS, &["tabs_list", "tabs_send", "tabs_inbox", "tabs_claim", "tabs_files", "tabs_helper"]);
     for tool in listed.as_array().unwrap() {
         assert_eq!(tool["inputSchema"]["additionalProperties"], false, "{tool}");
         let props = tool["inputSchema"]["properties"].as_object().unwrap();
@@ -1955,4 +1960,151 @@ fn at_most_a_few_probes_are_alive_at_once() {
     let until = Instant::now() + Duration::from_secs(20);
     while files::in_flight() > 0 && Instant::now() < until { std::thread::sleep(Duration::from_millis(10)); }
     assert_eq!(files::in_flight(), 0, "nothing is left running");
+}
+
+#[test]
+fn the_boards_changed_read_lists_live_tabs_of_the_scope_with_a_reading_and_shares_the_cache() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant_uid(state.path(), "p", "a", Class::Cloud, "uid-a");
+    let _b = grant_uid(state.path(), "p", "b", Class::Cloud, "uid-b");
+    let _blind = grant(state.path(), "p", "c", Class::Cloud);
+    let _other = grant_uid(state.path(), "q", "z", Class::Cloud, "uid-z");
+    let w = World2::new();
+    w.changed_files.borrow_mut().insert("a".into(), strings(&["x.rs"]));
+    w.changed_files.borrow_mut().insert("b".into(), strings(&["x.rs", "y.rs"]));
+    w.changed_files.borrow_mut().insert("z".into(), strings(&["other.rs"]));
+    let (probes, files_read) = (w.probes.clone(), w.changed_files.clone());
+    let read: Arc<ChangedFn> = Arc::new(move |b: &Binding| { probes.0.fetch_add(1, Ordering::SeqCst); files_read.borrow().get(&b.seat.id).cloned() });
+    let view = files::overview_in(state.path(), "p", &session_alive, &read, w.now.at, files::CALL_BUDGET);
+    let tabs: Vec<(&str, Vec<String>)> = view.tabs.iter().map(|t| (t.tab.as_str(), t.files.clone())).collect();
+    assert_eq!(tabs, vec![("a", strings(&["x.rs"])), ("b", strings(&["x.rs", "y.rs"]))], "another scope and a tab without a reading are left out");
+    assert!(!view.partial);
+    // The tools' own cache serves the Board: no second probe inside ten seconds.
+    let probes = w.probes.get();
+    w.call(&a, TOOL_FILES, json!({}));
+    assert_eq!(w.probes.get(), probes);
+    // A call with no time left reads nothing new and says so.
+    let later = w.now.plus(Duration::from_secs(900));
+    let view = files::overview_in(state.path(), "p", &session_alive, &read, later.at, Duration::ZERO);
+    assert!(view.partial && view.tabs.is_empty(), "{view:?}");
+    // A closed session is not listed.
+    revoke_tab(&a.pty);
+    let view = files::overview_in(state.path(), "p", &session_alive, &read, w.now.at, files::CALL_BUDGET);
+    assert!(view.tabs.iter().all(|t| t.tab != "a"), "{view:?}");
+}
+
+// ── Helper requests (`tabs_helper`, plan step 7a) ───────────────────────────
+
+/// `p` is a local project whose folder is `state`'s own subfolder; `auto`
+/// switches helpers on without a card for it.
+fn helper_project(state: &Path, auto: bool) {
+    let dir = state.join("work");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut entry = json!({"id": "p", "name": "P", "status": "active", "position": 0, "local_file": "", "directory": dir.to_string_lossy()});
+    if auto { entry["tab_helpers_auto"] = json!(true); }
+    crate::storage::write_json(&state.join("projects.json"), &json!([entry])).unwrap();
+}
+
+fn helpers_of(state: &Path) -> Vec<crate::services::tab_helpers::HelperView> {
+    crate::services::tab_helpers::list(state, Some("p"), 0).unwrap()
+}
+
+#[test]
+fn tabs_helper_stages_a_pending_request_and_starts_nothing() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    helper_project(state.path(), false);
+    let a = grant_uid(state.path(), "p", "a", Class::Cloud, "uid-a");
+    let w = World2::new();
+    let reply = w.call(&a, TOOL_HELPER, json!({"task": "write the tests", "cli": "codex", "model": "gpt-sol", "label": "tests"}));
+    assert_eq!(reply["status"], "pending", "{reply}");
+    let id = reply["id"].as_str().unwrap();
+    assert!(crate::services::tab_helpers::is_helper_id(id));
+    let rows = helpers_of(state.path());
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].parent_tab.as_str(), rows[0].cli.as_str(), rows[0].model.as_deref(), rows[0].label.as_str()), ("a", "codex", Some("gpt-sol"), "tests"));
+    assert_eq!(rows[0].state, crate::services::tab_helpers::State::Pending, "only the card starts it");
+    // The default CLI is the asker's own, the default label names it.
+    let reply = w.call(&a, TOOL_HELPER, json!({"task": "review it"}));
+    assert_eq!(reply["status"], "pending");
+    let rows = helpers_of(state.path());
+    assert_eq!((rows[1].cli.as_str(), rows[1].label.as_str()), ("claude", "claude helper"));
+}
+
+#[test]
+fn tabs_helper_refuses_what_the_asker_or_the_arguments_may_not_do() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    helper_project(state.path(), false);
+    let a = grant_uid(state.path(), "p", "a", Class::Cloud, "uid-a");
+    let local = grant(state.path(), "p", "l", Class::Local);
+    let helper_seat = grant(state.path(), "p", "h_0123456789abcdef", Class::Cloud);
+    let w = World2::new();
+    let category = |tab: &Tab, args: Value| refusal_reason(&w.reply(tab, &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":TOOL_HELPER,"arguments":args}})));
+    assert_eq!(category(&local, json!({"task": "x"})), Some("unavailable"), "only cloud tabs may ask");
+    assert_eq!(category(&helper_seat, json!({"task": "x"})), Some("unavailable"), "a helper cannot ask for a helper");
+    assert_eq!(category(&a, json!({"task": ""})), Some("invalid"));
+    assert_eq!(category(&a, json!({"task": "bell \u{7}"})), Some("invalid"));
+    assert_eq!(category(&a, json!({"task": "x".repeat(MAX_TEXT_CHARS + 1)})), Some("too_large"));
+    assert_eq!(category(&a, json!({"task": "x", "extra": 1})), Some("invalid"));
+    assert_eq!(category(&a, json!({"task": "x", "cli": "rm"})), Some("invalid"), "not an agent CLI");
+    assert_eq!(category(&a, json!({"task": "x", "cli": "--help"})), Some("invalid"));
+    assert_eq!(category(&a, json!({"task": "x", "cli": "gemini"})), Some("invalid"), "not installed");
+    assert_eq!(category(&a, json!({"task": "x", "cli": "codex", "model": "--yolo"})), Some("invalid"), "a flag is not a model");
+    assert_eq!(category(&a, json!({"task": "x", "model": "m\nx"})), Some("invalid"));
+    assert!(helpers_of(state.path()).is_empty(), "nothing was stored");
+    // No project folder in the registry: no helpers.
+    std::fs::remove_file(state.path().join("projects.json")).unwrap();
+    assert_eq!(category(&a, json!({"task": "x"})), Some("unavailable"));
+}
+
+#[test]
+fn tabs_helper_limits_and_the_hourly_budget() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    helper_project(state.path(), false);
+    let a = grant_uid(state.path(), "p", "a", Class::Cloud, "uid-a");
+    let w = World2::new();
+    let category = |args: Value| refusal_reason(&w.reply(&a, &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":TOOL_HELPER,"arguments":args}})));
+    for _ in 0..4 { assert_eq!(w.call(&a, TOOL_HELPER, json!({"task": "x"}))["status"], "pending"); }
+    for _ in 0..4 { assert_eq!(category(json!({"task": "x"})), Some("limit"), "four waiting per tab"); }
+    assert_eq!(category(json!({"task": "x"})), Some("budget"), "eight requests an hour, refusals count");
+    assert_eq!(helpers_of(state.path()).len(), 4);
+    // An hour later the budget is back; the waiting four still fill the tab.
+    let later = w.now_plus(Duration::from_secs(3601));
+    let reply = later.call(&a, TOOL_HELPER, json!({"task": "x"}));
+    assert_eq!((reply["status"].as_str(), reply["category"].as_str()), (Some("refused"), Some("limit")), "{reply}");
+}
+
+#[test]
+fn tabs_helper_with_the_projects_switch_starts_inside_the_limits_and_tells_the_asker() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    helper_project(state.path(), true);
+    let a = grant_uid(state.path(), "p", "a", Class::Cloud, "uid-a");
+    let w = World2::new();
+    let reply = w.call(&a, TOOL_HELPER, json!({"task": "x"}));
+    assert_eq!(reply["status"], "pending", "the reply is the same either way");
+    let rows = helpers_of(state.path());
+    assert_eq!(rows[0].state, crate::services::tab_helpers::State::Live);
+    let inbox = w.call(&a, TOOL_INBOX, json!({}));
+    let events: Vec<&Value> = inbox["messages"].as_array().unwrap().iter().filter(|m| m["event"] == "helper").collect();
+    assert_eq!(events.len(), 1, "{inbox}");
+    assert_eq!((events[0]["status"].as_str(), events[0]["helper"].as_str()), (Some("approved"), Some(rows[0].id.as_str())));
+    // A second request is a second event: the dedupe keys on the helper too.
+    w.call(&a, TOOL_HELPER, json!({"task": "y"}));
+    let inbox = w.call(&a, TOOL_INBOX, json!({}));
+    assert_eq!(inbox["messages"].as_array().unwrap().iter().filter(|m| m["event"] == "helper").count(), 2, "{inbox}");
+    // Closing the tab ends its helpers.
+    revoke_tab(&a.pty);
+    sweep_with(&session_alive, &|_| false, w.now);
+    assert!(helpers_of(state.path()).iter().all(|h| h.state == crate::services::tab_helpers::State::Ended));
+}
+
+#[test]
+fn the_instructions_name_tabs_helper_and_its_limits() {
+    for word in ["tabs_helper", "four waiting and four running", "six running per project", "eight helper requests"] {
+        assert!(INSTRUCTIONS.contains(word), "{word}");
+    }
 }

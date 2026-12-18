@@ -215,6 +215,8 @@ static CHANGE_HOOK: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 /// Install the window's ring (`commands::tabs_mcp`), once per process.
 pub fn set_change_hook(hook: Box<dyn Fn() + Send + Sync>) { let _ = CHANGE_HOOK.set(hook); }
 pub(super) fn changed() { if let Some(hook) = CHANGE_HOOK.get() { hook(); } }
+/// Ring the window: something the lane shows changed (helper requests do it too).
+pub fn notify_changed() { changed(); }
 
 /// Read `scope`'s file into memory on its first use. `Err` when the file is
 /// unreadable or unparsable: nothing is loaded, nothing is overwritten, and the
@@ -305,6 +307,8 @@ pub(super) fn sweep_with(alive: &dyn Fn(&str) -> bool, exists: &dyn Fn(&Binding)
     let gone = w.members.len() != before;
     // A claim ends when its tab is closed, not when it respawns: a left tab
     // that is still in the layout keeps its claim (until it expires).
+    let closed: Vec<(PathBuf, String, String)> = left.iter().filter(|m| !exists(&m.binding))
+        .map(|m| (m.binding.seat.state.clone(), m.binding.seat.scope.clone(), m.binding.seat.id.clone())).collect();
     for member in left.iter().filter(|m| !exists(&m.binding)) {
         let (state, scope, tab) = (&member.binding.seat.state, &member.binding.seat.scope, &member.binding.seat.id);
         if w.claims.iter().any(|c| c.in_scope(state, scope) && c.tab == *tab) {
@@ -314,6 +318,8 @@ pub(super) fn sweep_with(alive: &dyn Fn(&str) -> bool, exists: &dyn Fn(&Binding)
     }
     let expired = prune_at(&mut w, now.ms);
     drop(w);
+    // Its helpers go with it (never while the lane's lock is held).
+    for (state, scope, tab) in &closed { crate::services::tab_helpers::parent_closed(state, scope, tab, now.ms); }
     if gone || expired { changed(); }
     gone || expired
 }
@@ -759,7 +765,7 @@ pub fn post_host_event(
     else { return false };
     if ensure_loaded(&mut w, state, scope, now.ms).is_err() { return false; }
     let same = |m: &Message| m.kind == Kind::Host && m.in_scope(state, scope) && matches!(&m.to, Dest::Tab(to) if to == tab) && m.class == class;
-    let about = |m: &Message| m.event.as_ref().map(|e| (e.get("event"), e.get("tab"))) == Some((event.get("event"), event.get("tab")));
+    let about = |m: &Message| m.event.as_ref().map(|e| (e.get("event"), e.get("tab"), e.get("helper"))) == Some((event.get("event"), event.get("tab"), event.get("helper")));
     let mut replaced: Vec<String> = w.messages.iter().filter(|m| same(m) && about(m)).map(|m| m.id.clone()).collect();
     let mut standing: Vec<&Message> = w.messages.iter().filter(|m| same(m) && !replaced.contains(&m.id)).collect();
     while standing.len() + 1 > MAX_HOST_EVENTS {

@@ -102,8 +102,38 @@ only when they read their inbox or you press Deliver. To prompt an idle tab to
 read its messages, open its row in the cockpit: **Messages** lists every
 message it sent or received, as written, and **Deliver** queues a fixed
 "read your inbox" notice that is typed once the tab is idle; the message text
-itself is never typed. **Clear** removes the project's messages. The tab's
+itself is never typed. The fold also lists the board posts that tab can read,
+your own posts to it (marked **You**) and the app's events about it, and
+**Open board** jumps to the project's Board (below). **Clear** removes the
+project's messages. The tab's
 hover card shows how many are unread.
+
+The whole project's traffic is on its **Board**: open the cockpit's **Projects**
+view and expand the project's row (the arrow before its name). The Board lists
+what each tab claims, with a warning where two tabs claim or changed the same
+path; then one timeline, oldest first, of board posts, your own posts (marked
+**You**), messages between tabs and the app's events, each with sender,
+recipient and whether it was read; then a box to write to all tabs or to one
+tab. What you post there is stored as yours: the tabs read it in their inbox
+and weigh it like a prompt from you, idle tabs are asked to read it with the
+same fixed notice as Deliver, and your text is never typed into a tab. While a
+chain of agent replies is running, or after you pressed **Stop**, the row
+shows **round n of 6** with **Stop** (no tab is woken by a message until you
+type into a tab, post, or press **Resume**; messages still arrive) and
+**Resume**.
+
+An agent tab can also ask for a **helper**: another agent CLI or model that
+works on one task in the project's folder. A card appears at the bottom of the
+window with the tab, the project and each request: the task exactly as the
+agent wrote it (it is the agent's text, not yours), the CLI and a model you may
+change, and **Approve** or **Reject** for each request or for all of that
+tab's at once; **Later** puts the card off until another request arrives.
+Nothing starts until you approve, and the asking tab finds the outcome in its
+inbox. A tab may have four requests waiting and four helpers running, a
+project six running, and a helper cannot ask for a helper. In Manage CLIs, a
+per-project switch (off by default) starts requests inside those limits
+without a card. This step only records requests and your decisions; starting
+the helper itself comes with a later update.
 
 Only tabs of the same project on this computer reach each other. Tabs of
 another project, box tabs, the Root console, Tabby, and remote, worker, VM
@@ -116,7 +146,7 @@ Manage CLIs → Tabtivity tools → **Let agent tabs of a project message each o
 (MCP)** is on by default; off, running tabs' calls are refused. Below it, each
 project has an off-by-default switch to wake idle tabs: with it on, a tab that
 gets new unread messages is sent the fixed notice by itself once idle, at
-most six times an hour.
+most twelve times an hour.
 
 ## Install an agent CLI
 

@@ -70,6 +70,7 @@ import { AgentContinueHost } from "./AgentContinueHost";
 import { AgentCronHost } from "./AgentCronHost";
 import { AgentScheduleHost } from "./AgentScheduleHost";
 import { AgentTabStopHost } from "./AgentTabStopHost";
+import { TabHelperRequestsHost } from "./TabHelperRequests";
 import { TabMessagesHost } from "./TabMessagesHost";
 import { TimerLeaseHost } from "./TimerLeaseHost";
 import { WorkspacePatchHost } from "./WorkspacePatchHost";
@@ -1558,6 +1559,7 @@ export function AppShell() {
       {/* Agent print requests (`services::print_mcp`): a popup wherever the
           user is, since nothing prints until they approve it. */}
       <PrintRequestsHost />
+      <TabHelperRequestsHost />
       {/* "A new version is out" (the daily release check's stored answer). */}
       <AppUpdateCard />
       {/* The agent warm-up cron (Manage CLIs → Scheduled warm-up). Renders

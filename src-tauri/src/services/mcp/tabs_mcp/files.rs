@@ -22,10 +22,11 @@ use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use app_core::sync::LockExt;
+use serde::Serialize;
 
 use super::identity::{Binding, Class};
-use super::store::seat_key;
-use super::Context;
+use super::store::{seat_key, world};
+use super::{ChangedFn, Context};
 
 /// How long one tab's reading is reused.
 pub const CACHE_TTL: Duration = Duration::from_secs(10);
@@ -142,14 +143,26 @@ fn take_in_flight() -> bool {
 /// a run for this tab is already alive, [`MAX_IN_FLIGHT`] runs are, or this
 /// one did not finish in time.
 pub(super) fn changed(ctx: &Context, b: &Binding, clock: &Clock) -> Option<Vec<String>> {
+    changed_with(ctx.now.at, ctx.files_budget, &ctx.changed, b, clock)
+}
+
+/// [`changed`] with its three inputs passed in (the clock, the budget and the
+/// reading), so the window's Board shares the cache with the tools.
+fn changed_with(
+    now: Instant,
+    budget: Duration,
+    read: &Arc<ChangedFn>,
+    b: &Binding,
+    clock: &Clock,
+) -> Option<Vec<String>> {
     let key = seat_key(&b.seat.state, &b.seat.scope, &b.seat.id);
     let slot = {
         let mut map = slots().lock_ok();
         if map.len() >= MAX_CACHED && !map.contains_key(&key) { map.clear(); }
         map.entry(key).or_default().clone()
     };
-    let at = ctx.now.at;
-    let remaining = ctx.files_budget.saturating_sub(clock.started.elapsed());
+    let at = now;
+    let remaining = budget.saturating_sub(clock.started.elapsed());
     {
         let mut state = slot.lock_ok();
         if let Some((stamp, value)) = state.cached.as_ref() {
@@ -162,7 +175,7 @@ pub(super) fn changed(ctx: &Context, b: &Binding, clock: &Clock) -> Option<Vec<S
         state.running = true;
     }
     let (tx, rx) = mpsc::channel();
-    let (probe, tab, run_slot) = (ctx.changed.clone(), b.clone(), slot.clone());
+    let (probe, tab, run_slot) = (read.clone(), b.clone(), slot.clone());
     let spawned = std::thread::Builder::new().name("tabs-files".into()).spawn(move || {
         let _end = RunEnd(run_slot.clone());
         let value = probe(&tab).map(clean_reading);
@@ -183,4 +196,45 @@ pub(super) fn changed(ctx: &Context, b: &Binding, clock: &Clock) -> Option<Vec<S
         }
         Err(mpsc::RecvTimeoutError::Disconnected) => None,
     }
+}
+
+/// What one live tab's conversation changed (project-relative), for the Board.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TabChanges {
+    /// The saved tab id (the window never sees handles).
+    pub tab: String,
+    pub files: Vec<String>,
+}
+
+/// The Board's changed-files read: per live tab of `scope` that has one, the
+/// uncommitted files its conversation edited. The same reading, cache and
+/// time budget as `tabs_files`; a tab without a reading is left out, never
+/// listed empty. `partial` when the budget ran out before every tab was read.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedView {
+    pub tabs: Vec<TabChanges>,
+    pub partial: bool,
+}
+
+/// [`ChangedView`] for the live tabs of `scope` under `state`.
+pub(super) fn overview_in(
+    state: &std::path::Path,
+    scope: &str,
+    alive: &dyn Fn(&str) -> bool,
+    read: &Arc<ChangedFn>,
+    now: Instant,
+    budget: Duration,
+) -> ChangedView {
+    let mut members: Vec<Binding> = world().lock_ok().members.iter()
+        .filter(|m| m.binding.seat.state == state && m.binding.seat.scope == scope && alive(&m.session))
+        .map(|m| m.binding.clone())
+        .collect();
+    members.sort_by(|a, b| a.seat.id.cmp(&b.seat.id));
+    let clock = Clock::start();
+    let tabs = members.iter()
+        .filter_map(|b| changed_with(now, budget, read, b, &clock).map(|files| TabChanges { tab: b.seat.id.clone(), files }))
+        .collect();
+    ChangedView { tabs, partial: clock.overran.get() }
 }

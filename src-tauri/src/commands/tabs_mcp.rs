@@ -16,11 +16,64 @@ use app_core::CoreCtx;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::services::tabs_mcp::{self, BoardState, MessageView};
+use crate::services::tab_helpers::{self, Decision, HelperView};
+use crate::services::tabs_mcp::{self, BoardState, ChangedView, MessageView};
 
 /// The `projects.json` key of the per-project idle wake (absent = off). Never
 /// copied into the project tree: authority stays in the registry.
 pub const WAKE_KEY: &str = "tab_messages_wake";
+
+/// The helper requests this window's backend holds, oldest first: with a
+/// scope, that project's (its file is read when it was not yet, so an ended
+/// helper is still listed after a restart); without, every scope loaded so
+/// far, for the approval card. The label and task are the asking agent's:
+/// plain text. Never carries what launches a helper.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn tabs_mcp_helper_requests(scope: Option<String>) -> Result<Vec<HelperView>, String> {
+    app_core::rt::spawn_blocking(move || tab_helpers::list(&crate::storage::state_dir(), scope.as_deref(), crate::clock::now_ms()))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(str::to_string)
+}
+
+/// The user's decision on pending helper `id`: Approve (with the card's
+/// changes to `cli` and `model`, checked as a request is) or Reject. The
+/// asking tab hears of it in its inbox. `not_found` when it is not waiting,
+/// `invalid` for a CLI that is not installed or a model that CLI cannot take,
+/// `limit` when too many helpers run, `unavailable` when its file refuses.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn tabs_mcp_helper_decide(id: String, approve: bool, cli: Option<String>, model: Option<String>) -> Result<HelperView, String> {
+    app_core::rt::spawn_blocking(move || {
+        let installed = |cli: &str| crate::services::agent_registry::binary_is_installed(cli);
+        let discovered = |cli: &str| crate::services::agent_defaults::discovered_models(cli);
+        let deps = tab_helpers::Deps { installed: &installed, discovered: &discovered };
+        let decision = Decision { approve, cli, model };
+        tab_helpers::decide(&crate::storage::state_dir(), &id, &decision, &deps, crate::clock::now_ms())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(str::to_string)
+}
+
+/// End a live helper (its row's End). `not_found` unless it is live.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn tabs_mcp_helper_end(id: String) -> Result<HelperView, String> {
+    app_core::rt::spawn_blocking(move || tab_helpers::end(&crate::storage::state_dir(), &id, crate::clock::now_ms()))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(str::to_string)
+}
+
+/// Store the per-project switch that lets helpers start without a card in
+/// `projects.json` (off removes the key: absent = off). Never mirrored into
+/// the project's own `project.json`.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub fn set_project_tab_helpers_auto(project_id: String, on: bool) -> Result<(), String> {
+    crate::services::project_registry::patch_project_entry(&project_id, |entry| {
+        if on { entry.extra.insert(tab_helpers::AUTO_KEY.into(), Value::Bool(true)); } else { entry.extra.remove(tab_helpers::AUTO_KEY); }
+        Ok(())
+    })
+}
 
 /// Called once from the window's listener start (`commands::root_mcp`).
 pub fn install_change_hook(ctx: &CoreCtx) {
@@ -125,6 +178,20 @@ fn post_in(state: &std::path::Path, scope: &str, to: Option<&str>, text: &str, a
 pub async fn tabs_mcp_board(scope: String) -> Result<BoardState, String> {
     app_core::rt::spawn_blocking(move || {
         tabs_mcp::board_state_in(&crate::storage::state_dir(), &scope, &crate::services::root_mcp::session_alive)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// What each live tab of `scope` changed and has not committed, for the
+/// Board's overlap warnings (the reading `tabs_files` uses: cached about ten
+/// seconds per tab, three seconds for the whole call). A tab without a
+/// reading is absent. Asked while the Board is on screen, never in the
+/// background.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn tabs_mcp_changed(scope: String) -> Result<ChangedView, String> {
+    app_core::rt::spawn_blocking(move || {
+        tabs_mcp::changed_overview(&crate::storage::state_dir(), &scope, &crate::services::root_mcp::session_alive)
     })
     .await
     .map_err(|e| e.to_string())

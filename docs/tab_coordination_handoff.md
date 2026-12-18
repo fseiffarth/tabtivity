@@ -424,3 +424,228 @@ was rerun alone.
   message; with the desktop closed it still reads; switch tab messages off in
   Manage CLIs and it says so. Run `npm run backend:stale`; the phone route is
   backend, so the running window needs the new build.
+
+## I2 window and helper requests (plan steps 6, 7a)
+
+Branch `tab-coord-i2` (based at `f0c19809f`, the end of I1), worktree
+`.claude/worktrees/agent-a36f8860d2ad125d7`. Never run live. I3 continues on
+this branch with 7b/7c (helper session, binding, spawn, transcript, dock).
+
+### Commits
+
+1. `86063c6da` feat(tab-coordination): a project Board under its row in the cockpit's Projects view
+2. `a0d228845` feat(tab-coordination): the Messages fold shows kinds, board posts and an Open board link
+3. `d56d713e9` feat(tab-coordination): helper requests, the store behind tabs_helper
+4. `3c05ba4de` feat(tab-coordination): the helper approval card and the per-project switch
+5. this handoff
+
+### What the window shows (as built)
+
+- **Board** (`cockpit/ProjectBoard.tsx`, rows reuse `cockpit-note-field`): a
+  project's row in `CockpitProjects.tsx` has a chevron before its name; it
+  expands into claims (tab label, paths, a warning where two tabs claim or
+  changed the same path, "Check changed files"), one timeline (oldest first,
+  your own posts marked **You**, host events as sentences), and the composer
+  (`To:` all tabs or one agent tab, Ctrl/Cmd+Enter posts). A post goes through
+  `postTabMessage`, then the fixed notice is queued for each
+  `scheduleTargetIds` through `queuePromptForTab`. The row carries
+  `round n of 6` and Stop / Resume only while `held || round > 0`.
+  Nothing is read until a row is expanded, and only while its pane is visible.
+- **Messages fold** (`CockpitMessages.tsx`): now the backend's per-tab view
+  (`tabs_mcp_traffic(scope, tabId)`), so it also lists board posts that tab
+  can read, your posts to it and host events; "Open board" does
+  `useCockpitStore.askBoard(scope)` + `openView("projects")`; the row for the
+  scope takes the request once and expands.
+- **Stores**: `stores/tabMessages.ts` has three topics (`messages`, `board`,
+  `changed`) with refcounted watchers and one `tabs-mcp-changed` listener.
+  `byScope` is keyed by `trafficKey(scope, tabId?)`.
+- **Helper approval card** (`layout/TabHelperRequests.tsx`, mounted in
+  `AppShell.tsx` beside `PrintRequestsHost`): copy of the print card on the
+  reminder popup's classes, placed bottom-centre (the corners are taken). One
+  section per asking tab; each task shown as plain React text; CLI (select
+  from `list_agents`, installed only) and model (text) editable; Approve /
+  Reject each, Approve all / Reject all per tab; Later puts the card off for
+  the ids on it. Only changes the user made are sent to the backend.
+
+### Helper store as built (the contract for I3)
+
+`services/mcp/tab_helpers.rs` (tests in `tab_helpers/tests.rs`). Registered as
+`pub mod tab_helpers` in `services/mcp/mod.rs`; re-exported at
+`crate::services::tab_helpers`.
+
+- File `<state>/sessions/<project>/helpers.json`: `{"v":1,"helpers":[Helper…]}`,
+  written only through `storage::patch_private_json` with id-keyed ops
+  (`Insert` / `Set` / `Remove`), file first, memory second. An unparsable or
+  newer-version file fails closed (`unavailable`) and is never overwritten.
+- `Helper` (camelCase): `{id:"h_<16hex>", parent:{tab, uid}, cli, model?,
+  label, task, args:[…], cwd, uid, requestedAt (ms), state:"pending"|"live"|
+  "ended", endedAt?}`. `args` is `["--model", model]` for a CLI with a model
+  flag (`agent_defaults::model_flag`, now `pub(crate)`), else `[]`; it is
+  derived by the host in `launch_args`, recomputed when the card changes cli
+  or model. `cwd` is the registry project root. `uid` is the `TAB_UID` the
+  helper session must run under (a v4 uuid). `parent.uid` is the asker's
+  launch uid.
+- `HelperView` (what crosses to the window; no args, cwd or uid): `{id, scope,
+  parentTab, cli, model?, label, task, requestedAt, state, endedAt?}`.
+- `request(state, scope, Request{parent_tab, parent_uid, cli, model?, label,
+  task, cwd}, auto, now_ms) -> Result<Taken{id, approved}, Refusal::{Unavailable,
+  Limit}>`. With `auto` the record is stored `live` at once and the asker gets
+  the `approved` host event; otherwise `pending`.
+- `list(state, scope: Option<&str>, now_ms) -> Result<Vec<HelperView>, &str>`
+  (oldest first; no scope = every scope loaded so far).
+- `decide(state, id, &Decision{approve, cli?, model?}, &Deps{installed,
+  discovered}, now_ms) -> Result<HelperView, &str>`; errors `not_found` (not
+  pending), `invalid` (cli not installed / not an agent bin, bad model),
+  `limit` (running limits at approval time), `unavailable` (file). Approve:
+  `pending -> live`; reject: `pending -> ended`. Both tell the asker with a host
+  event `{"event":"helper","status":"approved"|"rejected","helper":id}`.
+  **Nothing spawns**: I3's host must start the session when a record turns
+  `live`, and call `end`.
+- `end(state, id, now_ms)` (`live -> ended`, `not_found` otherwise);
+  `parent_closed(state, scope, tab, now_ms)` ends every pending and live helper
+  of a closed tab (called from `tabs_mcp` sweep after dropping the world lock).
+- At first load of a scope's file, records left `pending` or `live` by an
+  earlier process become `ended` and that is persisted (a helper does not come
+  back; `boot_ms` in the world decides).
+- Limits (constants): `MAX_PENDING_PER_PARENT` 4, `MAX_LIVE_PER_PARENT` 4,
+  `MAX_LIVE_PER_PROJECT` 6, `REQUESTS_PER_HOUR` 8 (the lane's budget, counted per
+  call including refusals), `MAX_ENDED_PER_PARENT` 20 (oldest ended go first).
+  A pending request counts toward the pending limit; with `auto` the running
+  limits are checked too.
+- `auto_enabled(state, scope)`: `projects.json` entry's `tab_helpers_auto`
+  being a JSON `true` only, read for every request; the in-folder
+  `project.json` is never read.
+- `tabs_helper` (`TOOL_HELPER`, a sixth tool): args `{task, cli?, model?,
+  label?}` strict; reply `{status:"pending", id}` in both modes. Refusals:
+  `unavailable` (not a cloud tab, a helper asker, no local project folder),
+  `invalid`, `too_large` (task over 4000 chars), `limit` (a new category;
+  `refusal_reason` maps it), `budget`. `root_mcp_security` derives its row
+  from `is_tool` (a write tool, `Caller::Tabs` only).
+- `Context` (tabs lane) gained `installed: &dyn Fn(&str)->bool` (production:
+  `agent_registry::binary_is_installed`) and `discovered: &dyn Fn(&str)->
+  Vec<String>` (`agent_defaults::discovered_models`); `World2::reply` in
+  `tabs_mcp/tests.rs` fills them.
+- Window commands (class `client`, `commands/tabs_mcp.rs`):
+  `tabs_mcp_helper_requests(scope?)` -> `HelperView[]`;
+  `tabs_mcp_helper_decide(id, approve, cli?, model?)` -> `HelperView`;
+  `tabs_mcp_helper_end(id)` -> `HelperView`; `set_project_tab_helpers_auto(
+  projectId, on)` (registry only, off removes the key). TS:
+  `lib/window/tabHelpers.ts`, `stores/tabHelpers.ts` (`useTabHelpersStore`,
+  `anyHelperLive`, `groupByAsker`).
+- Host events: `post_host_event`'s dedupe key now includes the event's
+  `helper` field so two requests do not collapse into one event. The inbox
+  row is flat: `{event:"helper", status, helper, from:{kind:"host"}, ...}`.
+  `tabs_mcp::notify_changed()` (pub) rings `tabs-mcp-changed`.
+- Human-input gate: `TabMessagesHost` reports the user's typing
+  (`setTabMessagesWakeActive`) when any project opts in to the wake OR any
+  helper is `live`, so a helper chain's rounds can start over. The helper
+  delivery path (7b) must go through `host_claim_in` / the same depth rule.
+
+### Deviations from the plan, with reasons
+
+- `tabs_mcp_changed(scope)` (new command, class `client`) feeds the Board's
+  "changed the same path" warning: the window had no changed-files source.
+  It shares `tabs_files`' reading, 10 s cache and 3 s budget
+  (`files::overview_in`).
+- Approving moves a record to `live` but starts nothing yet (the plan puts the
+  spawn in 7b); stale `live` records of an earlier process end at first load.
+- New refusal category `limit` (counts) next to `budget` (rate); the plan
+  named only budget.
+- The card sits bottom-centre, not bottom-left: print requests and the update
+  card already hold that corner.
+- The wake help text in `tabsMcp.wakeHelp` and the `tabs.mcp.wake` untested row
+  still say "six times an hour"; I1's `WAKES_PER_HOUR` is 12. I fixed only
+  `docs/help/agent-clis.md` to keep the merge with I4 (hooks and phone) small.
+- A tab's Messages fold now asks the backend for that tab's view instead of
+  filtering the scope's messages in the renderer, so the board posts shown
+  are exactly those the tab can read (`class` and `board`).
+
+### Gotchas
+
+- `tabs_helper` replies `pending` in both modes; do not rely on the reply to
+  learn that a request was approved: the asker reads the `helper` host event.
+- `request()` and `decide()` call `notify` after dropping the helper world's
+  lock, and `sweep_with` calls `parent_closed` after dropping the lane's lock:
+  keep that order (the lane's lock and the helper world's are never held
+  together).
+- The `ProjectBoard` composer's `To` list holds only agent tabs with a saved
+  id; helper rows will need `kind` filtering there when 7c adds them.
+- `Row` in `CockpitProjects.tsx` is now a listitem wrapper around the grid
+  (`cockpit-prow`); tests that query `.cockpit-prow` directly should go through
+  the listitem.
+- A new settings row must be added to `docs/help/settings-links.md`:
+  `UPDATE_SETTINGS_LINKS=1 npx vitest run src/__tests__/shell/SettingsLinkCatalog.test.ts`
+  (done for `tabsMcp.helpersAuto`; re-run it after merging I4's rows).
+- `tab_helpers::list` sorts by `requestedAt` only (stable): a tie on the
+  millisecond used to break on the random id and flaked a test.
+- A raw `cursor: default` in a stylesheet fails `CursorPacks.test.ts`: use
+  `var(--cur-default, default)`.
+- `npm run backend:stale` will say the running window predates this backend
+  (never restarted, by rule).
+
+### Gate status
+
+`scripts/gates-job.sh` all green at each of commits 1-4 (brand, whitespace,
+lint, clippy x3, `cargo test -p tabtivity -p app-serverd`, daemon-lib tests,
+`npm run build`, vitest `--changed`). New tests: vitest `tabBoard` (pure
+overlap/timeline), `ProjectBoard` (8), `CockpitProjectsView` (4 new),
+`CockpitMessages` (3 new), `TabHelperRequests` (10); Rust
+`tab_helpers::tests` (10) and 5 new lane tests in `tabs_mcp/tests.rs`
+(`tabs_helper` pending / refusals / limits and budget / auto and the host
+event and parent closed / instructions), plus the renamed
+`the_lane_has_six_strict_tools` and the new changed-overview test.
+
+### For the merge
+
+Shared files touched (all edits are additive, in one block each):
+
+- `src/lib/i18n/{en,de,es,fr,it}.ts`: one contiguous block directly after
+  `tabsMcp.error.not_found`: `tabsMcp.error.invalid|too_large|inbox_full|
+  unavailable`, `tabsMcp.board.*`, `tabsMcp.fromYou|boardFromYou|fromApp|
+  toAll|boardFrom|openBoard|openBoardTitle`, `tabHelper.*`,
+  `tabsMcp.helpersAuto`, `tabsMcp.helpersAutoHelp`.
+- `src/lib/untested.ts`: rows `tabs.mcp.board`, `tabs.mcp.helpers`,
+  `tabs.mcp.helpersAuto` after the `tabs.mcp.*` rows; the `tabs.mcp.traffic`
+  text was widened.
+- `docs/filemap_backend.md` (`commands/tabs_mcp.rs` row, `files.rs` row, new
+  `mcp/tab_helpers.rs` row), `docs/filemap_frontend.md` (Projects row,
+  tab messaging row, new `TabHelperRequests` row).
+- `src-tauri/src/services/command_class.rs`: rows `tabs_mcp_changed`,
+  `tabs_mcp_helper_requests|decide|end`, `set_project_tab_helpers_auto`;
+  `src/lib/transport/commandClasses.ts` regenerated (re-run the
+  `UPDATE_COMMAND_CLASSES=1 cargo test ... the_generated_command_classes_ts_is_current`
+  after merging).
+- `src/components/layout/settingsIndex.ts`: one row `tabsMcp.helpersAuto`;
+  `docs/help/settings-links.md` gains its generated line.
+- Also: `src-tauri/src/lib.rs` (handlers), `services/mod.rs`, `services/mcp/mod.rs`,
+  `tabs_mcp.rs` (tool, context fields, `notify_changed`), `tabs_mcp/store.rs`
+  (event dedupe key, `parent_closed` call), `agent_defaults.rs`
+  (`model_flag` `pub(crate)`), `docs/help/agent-clis.md`,
+  `docs/tab_coordination_plan.md` step 6, `src/styles/cockpit.css`,
+  `src/styles/calendar.css`, `src/types/index.ts`, `src/stores/projects.ts`,
+  `src/stores/cockpit.ts`, `TabMessagesHost.tsx`, `TabsMcpSettings.tsx`,
+  `AppShell.tsx` (one mount).
+
+### Flagged for user
+
+- Nothing ran live. Click through, in a project with two Claude tabs:
+  1. Cockpit, Projects view: click the arrow before the project name. The
+     Board opens under the row with claims, a timeline and a composer. Pick
+     `To: one tab`, type a line, press Post: it shows in the timeline marked
+     **You**, and the idle tab gets the fixed "read your inbox" notice only.
+  2. Have one tab send the other a message and a board post: the timeline
+     shows both; a chain that goes on shows `round n of 6` and Stop on the
+     project's row; Stop, then type into a tab or press Resume.
+  3. Cockpit, Now, a tab's Messages fold: board posts, your posts and events
+     appear; Open board jumps to the Board with the row expanded.
+  4. Ask a tab to call `tabs_helper` (task, `cli: "codex"`): a card appears at
+     the bottom centre. Change the model, Approve: the tab's inbox gets an
+     `approved` event; nothing starts (7b). Reject another. Try five requests
+     from one tab to see the limit.
+  5. Manage CLIs: the "Start helpers without asking" switch per project; with
+     it on a request is approved without the card.
+- Approving a helper starts nothing yet, by design; only the help text says so. A `live` record in `helpers.json` without a session is
+  expected until 7b.
+- `tabs_mcp_changed` re-reads `git status` on a cache miss for every live tab
+  when a Board is open and "Check changed files" is pressed or an event fires;
+  the cost with many tabs is unmeasured.
