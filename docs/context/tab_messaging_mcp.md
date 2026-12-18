@@ -42,7 +42,8 @@ is keeping it exactly that narrow.
 - **Out of the lane**: root console tabs and the Host session (cross-project
   authority, unfenced), Tabby (pinned tool set), box tabs (a box's view moves
   with its membership), cut-network tabs (the relay refuses `/mcp/tabs`),
-  remote, worker, VM and container tabs (another host or folder). The Mobile
+  remote, worker and VM tabs (another host or folder; a Linux container
+  tab joins through its project's own socket, below). The Mobile
   host and a server daemon grant nothing (`Runtime::serves_tabs` is the
   window), so every message is one the window can show.
 - **Local models only** is checked four times (`local_models_only.md`):
@@ -150,6 +151,54 @@ Version 2 tools besides the three above: `tabs_claim {paths, note?}` and
 sender's class), and every message carries `kind` (`tab`, `user`, `host`) set
 by the entry point alone. A chain of tab messages stops after six hops
 (`depth`; a person's message resets it, Stop holds all automatic turns).
+
+## Container tabs (Linux)
+
+An agent tab of a local project that runs in its session container
+(`docs/context/docker_containers.md`) is in the lane too, over a Unix socket
+instead of the loopback port its network does not have
+(`local_lane::tabs_socket`, plan step 10):
+
+- **Route.** One socket per project, `<state>/local-lane/tabs/<hash>/tabs.sock`
+  (folder 0700, socket 0600, served by the window), the folder bound **read-only**
+  into that project's container at `/run/<slug>-tabs` (a socket in a read-only
+  mount still takes connections; the container can neither unlink nor replace
+  it). The mount is kept out of the spec fingerprint, like the git-guard
+  mounts: an existing container is never recreated for it, and one created
+  without it (by the Mobile host, or before this window ran) keeps its tabs
+  out. Its `Target::Tabs` forwards `/mcp/tabs` and nothing else
+  (`policy::TABS_ONLY`, never the cut-network fences' `MCP_ALLOWED`, which
+  still refuse `/mcp/tabs`) after `root_mcp::container_socket_admits`: a live
+  Tabs session bound to this project and this state dir, cloud class, not
+  revived. A token that fails (unknown, ended, another project's, another
+  class's, another lane's) gets one fixed 401 and nothing goes upstream.
+- **Grant.** `grant_container_route`, called by `sandbox::wrap_pty_options_docker`
+  **after** its refusals (share gate, Local-models-only, API key) and after the
+  container is up for that very spawn, never from `grant_lanes` (which runs
+  before them): a refused spawn gets no token, socket or seat, and the grant
+  never builds or starts a container. Separate from `project_lanes` (which still
+  excludes `opts.sandbox`, so a container tab gets no print, markup, git,
+  schedule, help or cockpit lane): only a Linux sandbox spawn of a registered
+  local project whose own `projects.json` spec has the container enabled and
+  the network not `none`; not a VM, remote, worker, box, root, assistant,
+  Local-models-only or locked spawn, and not a local-model one by any mark
+  (`agent_api_keys::is_local_model`, a model server of the machine, the
+  renderer's flag). The container must carry **this window's** mount (source =
+  this state dir's folder for the project, read-only; `docker inspect --type
+  container`, bounded to 15 s) and `curl` (one bounded `exec`, kept per container
+  id only when definite); any miss grants nothing. The tab holds
+  `TABS_MCP_TOKEN`, the URL (unused inside) and `TABS_MCP_SOCKET`; there is no
+  native MCP wiring in a container, so it uses `<slug>-mcp call tabs …`
+  (`scripts/tabtivity-mcp.sh`, which sends the token to `curl --unix-socket`
+  only for the one fixed path `/run/<slug>-tabs/tabs.sock`). The hint scripts of
+  the CLIs in `agent_hint` add one sentence when that variable is set.
+- **Identity** inside a container is the token alone: tabs of one container
+  can read each other's environment, so one can pose as a sibling of the same
+  project and class, never another project or class.
+- **Life.** The socket goes with the project's container (`down_for_project`,
+  `down_all`) and the quit (`local_lane::stop_for_exit`, after which no socket is
+  started); stale ones of a crashed run are removed at the first `ensure`. A
+  request naming two `Authorization` or `Host` headers is refused.
 
 ## Cross-OS
 

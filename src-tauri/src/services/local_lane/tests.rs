@@ -152,7 +152,7 @@ fn stub_conn(mut conn: TcpStream, seen: Arc<Mutex<Vec<Seen>>>, hung_up: Arc<Atom
                 }
             }
         }
-        "/mcp/cockpit" | "/mcp/help" | "/mcp/markup" | "/mcp/web" | "/mcp/git" | "/mcp/schedule" | "/mcp" => {
+        "/mcp/cockpit" | "/mcp/help" | "/mcp/markup" | "/mcp/web" | "/mcp/git" | "/mcp/schedule" | "/mcp" | "/mcp/tabs" => {
             let _ = conn.write_all(json(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#).as_bytes());
         }
         _ => {
@@ -548,6 +548,7 @@ fn the_socket_is_private_and_goes_with_the_lane() {
 
 #[test]
 fn the_registry_opens_and_closes_a_lane_per_tab_and_removes_its_files() {
+    let _serial = tabs_socket::test_serial();
     let state = tempfile::tempdir().unwrap();
     let stub = Stub::start();
     let _ = &stub;
@@ -747,4 +748,257 @@ fn judging_does_not_depend_on_the_client_dropping_a_request_thread() {
     }
     assert_eq!(asked.load(Ordering::SeqCst), 8);
     assert!(rig.sock.exists() && rig.server.is_some());
+}
+
+// ── The container socket (`tabs_socket`) ────────────────────────────────────
+
+use super::server::Admit;
+use super::tabs_socket;
+use std::os::unix::net::UnixStream;
+
+/// A bearer the stand-in admits; any other (unknown, another project's, another
+/// class's: the real check in `root_mcp` does not say which) is refused.
+const GOOD: &str = "Bearer good";
+
+fn admit_good() -> Admit {
+    Arc::new(|header| header == Some(GOOD))
+}
+
+fn unix_exchange(sock: &std::path::Path, request: &[u8]) -> (Answer, Vec<u8>) {
+    let mut conn = UnixStream::connect(sock).unwrap();
+    conn.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    conn.write_all(request).unwrap();
+    let mut raw = Vec::new();
+    let _ = conn.read_to_end(&mut raw);
+    (split_answer(&raw), raw)
+}
+
+fn unix_post(sock: &std::path::Path, path: &str, bearer: Option<&str>, body: &str) -> (Answer, Vec<u8>) {
+    let auth = bearer.map(|b| format!("Authorization: {b}\r\n")).unwrap_or_default();
+    unix_exchange(
+        sock,
+        format!("POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n{auth}Content-Length: {}\r\n\r\n{body}", body.len()).as_bytes(),
+    )
+}
+
+fn tabs_rig(stub: &Stub, admit: Admit) -> (LaneServer, PathBuf, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let sock = dir.path().join("tabs").join("tabs.sock");
+    let target = Target::Tabs { connect: stub.connect(), host: stub.addr.to_string(), admit };
+    (LaneServer::start(&sock, target, Limits::default()).unwrap(), sock, dir)
+}
+
+#[test]
+fn the_container_socket_forwards_the_tabs_lane_and_nothing_else() {
+    let stub = Stub::start();
+    let (_server, sock, _dir) = tabs_rig(&stub, admit_good());
+    let (ok, _) = unix_post(&sock, "/mcp/tabs", Some(GOOD), r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#);
+    assert_eq!(ok.status, 200);
+    let seen = stub.requests();
+    assert_eq!(seen.len(), 1);
+    assert_eq!((seen[0].method.as_str(), seen[0].target.as_str()), ("POST", "/mcp/tabs"));
+    assert!(seen[0].headers.iter().any(|(k, v)| k.eq_ignore_ascii_case("authorization") && v == GOOD));
+    // Every other lane, the model routes and lookalike paths are refused before
+    // anything is sent upstream, with a valid token.
+    for path in [
+        "/mcp/cockpit", "/mcp/help", "/mcp/markup", "/mcp/web", "/mcp/git", "/mcp/schedule", "/mcp/print", "/mcp", "/mcp/",
+        "/mcp/tabs/", "/mcp/tabs/x", "/mcp/%74abs", "/mcp/tabs/../cockpit", "//mcp/tabs", "/api/chat", "/v1/messages",
+    ] {
+        let (answer, _) = unix_post(&sock, path, Some(GOOD), "{}");
+        assert!(matches!(answer.status, 400 | 403), "{path} answered {}", answer.status);
+    }
+    let (wrong_method, _) = unix_exchange(&sock, format!("GET /mcp/tabs HTTP/1.1\r\nHost: localhost\r\nAuthorization: {GOOD}\r\n\r\n").as_bytes());
+    assert_eq!(wrong_method.status, 405);
+    assert_eq!(stub.requests().len(), 1, "a refused request reached the server");
+}
+
+#[test]
+fn a_token_the_socket_does_not_vouch_for_gets_the_same_reply_whatever_the_reason() {
+    let stub = Stub::start();
+    let (_server, sock, _dir) = tabs_rig(&stub, admit_good());
+    // Unknown, another project's, another class's, ended, and no token or a
+    // malformed header: all the same bytes, and none reaches the server.
+    let replies: Vec<Vec<u8>> = [None, Some("Bearer unknown"), Some("Bearer other-project"), Some("Bearer other-class"), Some("Bearer ended"), Some("Basic good"), Some("good")]
+        .into_iter()
+        .map(|bearer| {
+            let (answer, raw) = unix_post(&sock, "/mcp/tabs", bearer, "{}");
+            assert_eq!(answer.status, 401, "{bearer:?}");
+            raw
+        })
+        .collect();
+    assert!(replies.windows(2).all(|w| w[0] == w[1]), "the refusals differ: {replies:?}");
+    assert!(String::from_utf8_lossy(&replies[0]).contains(super::server::UNAUTHORIZED));
+    assert!(stub.requests().is_empty(), "a refused token reached the server");
+    // The check sits before the body: a request with no length is judged first.
+    let (answer, _) = unix_exchange(&sock, b"POST /mcp/tabs HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer unknown\r\n\r\n");
+    assert!(answer.status == 401 || answer.status == 411, "{}", answer.status);
+}
+
+/// `admit` judges the first `Authorization` header while every one used to be
+/// forwarded: a request that names two, or two `Host`s, is refused before the
+/// check and before anything goes upstream.
+#[test]
+fn the_container_socket_refuses_a_request_with_a_repeated_authorization_or_host() {
+    let stub = Stub::start();
+    let (_server, sock, _dir) = tabs_rig(&stub, admit_good());
+    let body = "{}";
+    let post = |extra: &str| {
+        let request = format!("POST /mcp/tabs HTTP/1.1\r\nHost: localhost\r\n{extra}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+        unix_exchange(&sock, request.as_bytes()).0.status
+    };
+    for extra in [
+        format!("Authorization: {GOOD}\r\nAuthorization: Bearer other\r\n"),
+        format!("Authorization: Bearer other\r\nauthorization: {GOOD}\r\n"),
+        format!("Authorization: {GOOD}\r\nAuthorization: {GOOD}\r\n"),
+        format!("Authorization: {GOOD}\r\nHOST: elsewhere\r\n"),
+    ] {
+        assert_eq!(post(&extra), 400, "{extra:?}");
+    }
+    assert!(stub.requests().is_empty(), "a repeated header reached the server");
+    assert_eq!(post(&format!("Authorization: {GOOD}\r\n")), 200, "one of each still goes through");
+    assert_eq!(stub.requests().len(), 1);
+}
+
+#[test]
+fn the_cut_network_fences_gain_no_tabs_lane_and_the_container_socket_has_its_own_list() {
+    assert_eq!(policy::tabs_route("POST", "/mcp/tabs").unwrap(), "/mcp/tabs");
+    for path in ["/mcp/cockpit", "/mcp/help", "/mcp/markup", "/mcp/web", "/mcp/git", "/mcp/schedule", "/mcp", "/mcp/tabs/x"] {
+        assert_eq!(policy::tabs_route("POST", path).unwrap_err().status, 403, "{path}");
+    }
+    assert_eq!(policy::tabs_route("GET", "/mcp/tabs").unwrap_err().status, 405);
+    assert_eq!(policy::tabs_route("POST", "mcp/tabs").unwrap_err().status, 400);
+    // The two lists never share an entry: the cut fences' stays as it was.
+    assert!(!policy::MCP_ALLOWED.contains(&policy::TABS_ONLY));
+    assert_eq!(policy::MCP_ALLOWED, &["/mcp/cockpit", "/mcp/help", "/mcp/markup"]);
+    assert_eq!(policy::mcp_route("POST", "/mcp/tabs").unwrap_err().status, 403);
+    for path in policy::MCP_ALLOWED {
+        assert_eq!(policy::tabs_route("POST", path).unwrap_err().status, 403, "{path}");
+    }
+}
+
+#[test]
+fn a_projects_socket_folder_and_socket_have_the_lane_modes_and_go_with_the_project_and_the_quit() {
+    let _serial = tabs_socket::test_serial();
+    let stub = Stub::start();
+    let state = tempfile::tempdir().unwrap();
+    let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    let dir = tabs_socket::prepare_dir(state.path(), "proj-a").unwrap();
+    assert_eq!(dir, tabs_socket::host_dir(state.path(), "proj-a"));
+    assert_eq!(mode(&dir), 0o700);
+    // The id never reaches a path; two projects never share a folder.
+    assert!(!dir.to_string_lossy().contains("proj-a"));
+    assert_ne!(dir, tabs_socket::host_dir(state.path(), "proj-b"));
+    let sock = tabs_socket::ensure(state.path(), "proj-a", stub.addr.port(), admit_good()).unwrap();
+    assert_eq!(sock, tabs_socket::host_socket(state.path(), "proj-a"));
+    assert_eq!(mode(&sock), 0o600);
+    assert!(tabs_socket::is_open("proj-a"));
+    // Asked again on the same port: the same server, the same socket.
+    let again = tabs_socket::ensure(state.path(), "proj-a", stub.addr.port(), admit_good()).unwrap();
+    assert_eq!(again, sock);
+    assert_eq!(unix_post(&sock, "/mcp/tabs", Some(GOOD), "{}").0.status, 200);
+    // The container's end of the project's socket is its own project's folder.
+    let other = tabs_socket::ensure(state.path(), "proj-b", stub.addr.port(), admit_good()).unwrap();
+    assert_ne!(other, sock);
+    tabs_socket::close("proj-a");
+    assert!(!tabs_socket::is_open("proj-a") && !sock.exists() && other.exists());
+    // The quit removes every one that is left.
+    tabs_socket::stop_all();
+    assert!(!tabs_socket::is_open("proj-b") && !other.exists());
+    super::stop_for_exit();
+}
+
+/// A spawn racing the quit asks for a socket after the teardown began: it must
+/// not start a server nobody would end. (The teardown's own drain is global and
+/// is not run here: `stop_for_exit` calls `tabs_socket::shutdown`, which begins
+/// with the step this test takes.)
+#[test]
+fn no_container_socket_starts_after_the_quit_teardown_began() {
+    let _serial = tabs_socket::test_serial();
+    let stub = Stub::start();
+    let state = tempfile::tempdir().unwrap();
+    tabs_socket::begin_quit();
+    let sock = tabs_socket::host_socket(state.path(), "late");
+    assert!(tabs_socket::ensure(state.path(), "late", stub.addr.port(), admit_good()).is_err(), "a socket was started after the quit");
+    assert!(!tabs_socket::is_open("late") && !sock.exists());
+    tabs_socket::reopen_for_test();
+    assert!(tabs_socket::ensure(state.path(), "late", stub.addr.port(), admit_good()).is_ok(), "the flag is this thread's, for tests");
+    tabs_socket::close("late");
+    let lane = include_str!("mod.rs");
+    let exit = &lane[lane.find("pub fn stop_for_exit").unwrap()..];
+    assert!(exit[..exit.find("}\n").unwrap()].contains("tabs_socket::shutdown()"), "the quit goes through shutdown, which closes the door");
+    assert!(include_str!("tabs_socket.rs").contains("pub fn shutdown() {\n    begin_quit();"));
+}
+
+#[test]
+fn the_mount_is_the_projects_own_folder_at_the_fixed_path_and_nothing_else() {
+    let slug = crate::app_slug!();
+    assert_eq!(tabs_socket::FENCE_DIR, format!("/run/{slug}-tabs"));
+    assert_eq!(tabs_socket::FENCE_SOCKET, format!("/run/{slug}-tabs/tabs.sock"));
+    let dir = PathBuf::from("/state").join("local-lane").join("tabs").join("0123456789abcdef");
+    assert_eq!(tabs_socket::mount_pair(&dir), format!("{}:/run/{slug}-tabs", dir.to_string_lossy()));
+    // The folder is under the lane folder and named by a hash: the state tree
+    // itself, the other lanes' sockets and the other projects' folders are not in it.
+    let state = PathBuf::from("/state");
+    let host = tabs_socket::host_dir(&state, "p");
+    assert!(host.starts_with(state.join("local-lane").join("tabs")));
+    assert_eq!(host.file_name().unwrap().to_string_lossy().len(), 16);
+}
+
+/// The `<slug>-mcp` command's socket mode, the real script and the real curl
+/// against the real host-side server on a Unix socket of the host (the
+/// in-container half of this is the user's check): the token goes in a header
+/// to the socket, the call reaches `/mcp/tabs`, a token the server does not
+/// vouch for gets the one refusal, and a path that is not the project's socket
+/// never gets the token.
+#[test]
+fn the_mcp_command_calls_the_tabs_lane_over_the_container_socket() {
+    let _serial = tabs_socket::test_serial();
+    if std::process::Command::new("sh").args(["-c", "command -v curl >/dev/null"]).status().map(|s| !s.success()).unwrap_or(true) {
+        eprintln!("curl is not installed here: the socket mode of the mcp command was not exercised");
+        return;
+    }
+    let stub = Stub::start();
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("mcp.sh");
+    // The script accepts exactly the one path a container holds the socket at;
+    // the test points that path at the host-side socket it can reach.
+    let state = dir.path().join("state");
+    let sock = tabs_socket::ensure(&state, "script-project", stub.addr.port(), admit_good()).unwrap();
+    // brand-check: allow — an include path is a literal; the script file is renamed at the flip
+    let text = include_str!("../../../../scripts/tabtivity-mcp.sh");
+    assert!(text.contains(tabs_socket::FENCE_SOCKET), "the script names the fixed in-container socket path");
+    std::fs::write(&script, text.replace(tabs_socket::FENCE_SOCKET, sock.to_str().unwrap())).unwrap();
+    let run = |token: &str, socket: &str| {
+        let out = std::process::Command::new("sh")
+            .args([script.to_str().unwrap(), "call", "tabs", "tabs_list"])
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env(crate::app_env!("TABS_MCP_URL"), "http://127.0.0.1:1/mcp/tabs")
+            .env(crate::app_env!("TABS_MCP_TOKEN"), token)
+            .env(crate::app_env!("TABS_MCP_SOCKET"), socket)
+            .output()
+            .unwrap();
+        (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let (code, stdout, stderr) = run("good", sock.to_str().unwrap());
+    assert_eq!(code, Some(0), "{stdout} {stderr}");
+    assert!(stdout.contains(r#""result""#), "{stdout}");
+    let seen = stub.requests();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!((seen[0].method.as_str(), seen[0].target.as_str()), ("POST", "/mcp/tabs"));
+    assert!(seen[0].headers.iter().any(|(k, v)| k.eq_ignore_ascii_case("authorization") && v == GOOD));
+    assert!(String::from_utf8_lossy(&seen[0].body).contains(r#""name":"tabs_list""#), "{:?}", seen[0].body);
+    // A token the socket does not vouch for: its one refusal, nothing upstream.
+    let (_, stdout, _) = run("other-project", sock.to_str().unwrap());
+    assert!(stdout.contains(super::server::UNAUTHORIZED), "{stdout}");
+    assert_eq!(stub.requests().len(), 1);
+    // A socket path that is not a project's tabs socket never gets the token.
+    let other = dir.path().join("other").join("tabs.sock");
+    for bad in ["/tmp/other.sock", "relative/tabs.sock", "/run/../tmp/tabs.sock", "/a b/tabs.sock", "/tmp/tabs.sock", other.to_str().unwrap(), tabs_socket::FENCE_SOCKET] {
+        let (code, stdout, stderr) = run("good", bad);
+        assert_eq!(code, Some(3), "{bad}: {stdout} {stderr}");
+        assert!(stderr.contains("refusing to send the tabs token"), "{bad}: {stderr}");
+    }
+    assert_eq!(stub.requests().len(), 1);
+    tabs_socket::close("script-project");
 }

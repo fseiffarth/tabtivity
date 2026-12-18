@@ -93,6 +93,11 @@ pub const PRINT_URL_ENV: &str = crate::app_env!("PRINT_MCP_URL");
 /// project-agent tab the window spawns while the server is on.
 pub const TABS_TOKEN_ENV: &str = crate::app_env!("TABS_MCP_TOKEN");
 pub const TABS_URL_ENV: &str = crate::app_env!("TABS_MCP_URL");
+/// A container tab's route to the lane: the socket the project's folder holds
+/// inside its container (`local_lane::tabs_socket`), read by the `<slug>-mcp`
+/// command. Set beside [`TABS_URL_ENV`] for a container tab only, and only
+/// when the route can work.
+pub const TABS_SOCKET_ENV: &str = crate::app_env!("TABS_MCP_SOCKET");
 /// The web lane's pair (`services::web_lane`), set for a chat-assistant tab
 /// only (`PtyOptions.assistant`), and the only MCP token such a tab gets.
 /// `services::assistant::LaneGrant::from_env` reads them back.
@@ -1133,6 +1138,14 @@ impl SpawnTokenGuard {
         }
     }
     pub fn keep(&mut self) { self.armed = false; }
+    /// Take in the lane tokens `env` holds that this guard does not name yet:
+    /// a grant made after the guard was taken (a container tab's, inside the
+    /// container wrap) is rolled back with the rest when the spawn fails.
+    pub fn absorb(&mut self, env: &std::collections::HashMap<String, String>) {
+        for hash in LANE_TOKEN_ENVS.iter().filter_map(|var| env.get(*var)).map(|token| token_hash(token)) {
+            if !self.hashes.contains(&hash) { self.hashes.push(hash); }
+        }
+    }
     /// A revival moved fresh sessions to recorded hashes
     /// ([`root_mcp_reattach::revive`]): a failed spawn rolls those back
     /// instead (in memory; the record keeps its row).
@@ -1341,6 +1354,11 @@ pub fn grant_lanes(opts: &mut PtyOptions, agent_spawn: bool, runtime: Option<&Ru
         && tabs_reaches(opts, &trusted) {
         grant_tabs(opts, runtime, store, &trusted.state, &trusted.tool_models());
     }
+    // The container route (plan step 10) is not granted here: a container
+    // tab's lane is decided by `grant_container_route`, which
+    // `sandbox::wrap_pty_options_docker` calls once the spawn's own refusals
+    // have passed and its container is up. `project_lanes` stays false for a
+    // sandbox spawn, so no other lane is handed to it.
     if !root_agent {
         keep_vibe_tools(opts, &trusted.share);
     }
@@ -1794,6 +1812,108 @@ pub(crate) fn grant_tabs(opts: &mut PtyOptions, runtime: &Runtime, store: &Token
     let Some(token) = mint_token() else { return };
     apply_tabs_to_spawn_with(opts, runtime, &token, tool_models);
     if opts.env.get(TABS_TOKEN_ENV) != Some(&token) { return; }
+    store.register(token.clone(), Identity { tab: opts.id.clone(), caller: Caller::Tabs,
+        project: Some(binding.seat.scope.clone()), schedule_target: None, push: None, endpoint: None, model: None }, false);
+    let session = {
+        let mut map = store.map();
+        let Some(session) = map.get_mut(&token_hash(&token)) else { return };
+        session.tabs = Some(binding.clone());
+        session.id.clone()
+    };
+    super::tabs_mcp::enrol(binding, &opts.id, &session);
+}
+
+/// Whether a **container** spawn may hold the tab messages lane through its
+/// project's socket (Linux only; [`grant_container_route_in`] has checked the
+/// global and per-project switches). Every one must hold, read from the trusted
+/// `projects.json` entry and never from the project folder:
+///
+/// - the spawn is a sandbox spawn of an agent (a host tab, a `local_only`
+///   local-model tab and any other row keep the refusals of `tabs_reaches`);
+/// - its project is registered, a local one (no remote target for its host, no
+///   worker host, no VM) whose own spec has the container **enabled**, with the
+///   network not cut (`--network none` keeps it out, as cut tabs are);
+/// - not a box, and not a local-model spawn: neither the renderer's flag nor any
+///   of the marks the container path itself treats as one
+///   (`agent_api_keys::is_local_model`: a local runtime, a host-bound uid, the
+///   model variables), nor a model server of the tab's machine, nor a project
+///   that is Local-models-only (a container hides nothing from a cloud agent
+///   there, and the spawn is refused). Classes never mix: only the cloud class.
+#[cfg(target_os = "linux")]
+fn container_tabs_reaches(opts: &PtyOptions, trusted: &Trusted) -> bool {
+    if !opts.sandbox || opts.local_only || opts.local_model || opts.assistant.is_some() { return false; }
+    if opts.host_runtime.is_some() || super::agent_api_keys::is_local_model(opts) { return false; }
+    if opts.project_id.is_none() || opts.remote_host_id.is_some() || opts.env.contains_key(super::agent_privacy::STAMP_ENV) { return false; }
+    let Some(entry) = trusted.entry.as_ref() else { return false };
+    if super::agent_privacy::privacy_of(entry).local_models_only { return false; }
+    if super::remote::entry_is_remote_for_host(entry, super::remote::PRIMARY_HOST) || trusted.vm().is_some() { return false; }
+    let spec = entry.extra.get("sandbox").cloned().and_then(|v| serde_json::from_value::<crate::schema::project::SandboxSpec>(v).ok());
+    spec.is_some_and(|s| super::sandbox::tabs_route_allowed(&s)) && tabs_reaches(opts, trusted)
+}
+
+/// Whether the bearer `header` may use the container socket of `scope` in
+/// `state`'s store: a live (unrevoked, not revived) Tabs-lane session bound to
+/// this project of this state dir, cloud class. A token of another project, of
+/// another class, of another lane or an unknown one all answer the same
+/// `false`, and the socket gives all of them one reply.
+#[cfg(target_os = "linux")]
+pub(crate) fn container_socket_admits(store: &TokenStore, header: Option<&str>, state: &Path, scope: &str) -> bool {
+    let Some(session) = store.authenticate(header) else { return false };
+    session.identity.caller == Caller::Tabs
+        && session.identity.project.as_deref() == Some(scope)
+        && session.check().is_ok()
+        && session.revived.is_none()
+        && session.tabs.as_ref().is_some_and(|b| b.seat.state == state && b.seat.scope == scope && b.class == super::tabs_mcp::Class::Cloud)
+}
+
+/// The container route of the tab messages lane, called by
+/// `sandbox::wrap_pty_options_docker` **after** every refusal of the spawn (the
+/// share gate, the Local-models-only gate, the API-key gate) and after the
+/// project's container is up for this very spawn, and never before: a spawn
+/// that is refused gets no token, no socket and no seat, and the grant never
+/// builds or starts a container. `container` is the name of that container.
+/// Nothing here can fail the spawn: a miss only leaves the tab out of the lane.
+#[cfg(target_os = "linux")]
+pub(crate) fn grant_container_route(opts: &mut PtyOptions, container: &str) {
+    let Some(runtime) = runtime() else { return };
+    let agent_spawn = super::agent_fence::is_agent(opts);
+    grant_container_route_in(opts, agent_spawn, runtime, tokens(), &crate::storage::state_dir(), &|project| super::sandbox::container_tabs_ready(container, project));
+}
+
+/// [`grant_container_route`] over a listener, a token store, a state dir and
+/// the container's verdict (`ready`: the socket folder is mounted from this
+/// state dir, read-only, and `curl` is in it), so a test can stand each in.
+#[cfg(target_os = "linux")]
+fn grant_container_route_in(opts: &mut PtyOptions, agent_spawn: bool, runtime: &Runtime, store: &TokenStore, state: &Path, ready: &dyn Fn(&str) -> bool) {
+    if !agent_spawn || is_root_agent(opts, agent_spawn) || !runtime.serves_tabs() { return; }
+    let trusted = Trusted::read(state, opts.project_id.as_deref());
+    if !super::project_lanes::allows(trusted.entry.as_ref(), "tabs")
+        || !trusted.settings.as_ref().is_some_and(|s| s.tabs_mcp())
+        || !container_tabs_reaches(opts, &trusted) {
+        return;
+    }
+    grant_container_tabs(opts, runtime, store, &trusted.state, ready);
+}
+
+/// The grant of [`grant_container_route_in`] once its gates passed: the tab's
+/// saved record bound, the container carrying the route (`ready`), the
+/// project's socket served; any miss grants nothing and the tab stays out. The
+/// token and its URL reach the tab as for any tabs spawn, plus
+/// [`TABS_SOCKET_ENV`]; there is no native MCP wiring inside a container, so no
+/// argument or config of the CLI changes.
+#[cfg(target_os = "linux")]
+fn grant_container_tabs(opts: &mut PtyOptions, runtime: &Runtime, store: &TokenStore, state: &Path, ready: &dyn Fn(&str) -> bool) {
+    let Some(project) = opts.project_id.clone() else { return };
+    let Some(binding) = super::tabs_mcp::binding_for_container_spawn(state, opts) else { return };
+    if !ready(&project) { return; }
+    let served = state.to_path_buf();
+    let scope = project.clone();
+    let admit: super::local_lane::server::Admit = std::sync::Arc::new(move |header| container_socket_admits(tokens(), header, &served, &scope));
+    if super::local_lane::tabs_socket::ensure(state, &project, runtime.port, admit).is_err() { return; }
+    let Some(token) = mint_token() else { return };
+    opts.env.insert(TABS_TOKEN_ENV.into(), token.clone());
+    opts.env.insert(TABS_URL_ENV.into(), tabs_endpoint_url(runtime.port));
+    opts.env.insert(TABS_SOCKET_ENV.into(), super::local_lane::tabs_socket::FENCE_SOCKET.into());
     store.register(token.clone(), Identity { tab: opts.id.clone(), caller: Caller::Tabs,
         project: Some(binding.seat.scope.clone()), schedule_target: None, push: None, endpoint: None, model: None }, false);
     let session = {

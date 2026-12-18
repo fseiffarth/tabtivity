@@ -136,8 +136,16 @@ without a card. This step only records requests and your decisions; starting
 the helper itself comes with a later update.
 
 Only tabs of the same project on this computer reach each other. Tabs of
-another project, box tabs, the Root console, Tabby, and remote, worker, VM
-and container tabs do not. In a project set to **Local models only**, its
+another project, box tabs, the Root console, Tabby, and remote, worker and VM
+tabs do not. On Linux, the agent tabs of a project that runs in a container
+join too, through a socket the app mounts read-only into that project's own
+container (only for a container created while this window is running, and
+only if `curl` is in the image): they use it with `tabtivity-mcp call tabs …`,
+nothing else of the app is reachable that way, and a container whose network
+is set to none stays out. Inside one container the tabs identify
+themselves by their token alone, so a container tab could pose as another
+tab of the same container; it cannot reach another project or the other kind
+of tab. In a project set to **Local models only**, its
 local tabs reach only each other; elsewhere local-model tabs and cloud agent
 tabs never mix. An agent is limited to 30 sends (10 of them board posts), 60 claims,
 30 file reads and 120 list or inbox calls an hour.

@@ -22,6 +22,9 @@
 //!   every pin and MCP config keeps working, pumps connections to the sockets,
 //!   and execs the CLI.
 //!
+//! A fourth socket kind serves the project's **container tabs** ([`tabs_socket`]):
+//! one per project, `/mcp/tabs` only, behind a token check.
+//!
 //! Everything here is `AppHandle`-free and builds in the server daemon too (Unix
 //! only: the fence it serves is Linux's, and macOS joins in Phase 3).
 
@@ -29,6 +32,7 @@ pub mod http;
 pub mod policy;
 pub mod relay;
 pub mod server;
+pub mod tabs_socket;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -227,6 +231,7 @@ pub fn lane_of(tab_id: &str) -> Option<FenceLane> {
 
 /// Close every lane (`RunEvent::Exit`): no socket outlives the quit.
 pub fn stop_for_exit() {
+    tabs_socket::shutdown();
     let all: Vec<Lane> = lanes().lock_ok().drain().map(|(_, lane)| lane).collect();
     // Every lane told first, then each joined: one wait for all of them.
     all.iter().flat_map(|lane| &lane.servers).for_each(server::LaneServer::signal);

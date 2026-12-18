@@ -836,6 +836,12 @@ pub fn wrap_pty_options_docker(opts: &mut PtyOptions) -> Result<(), String> {
     let project_dir = project_dir_for(&project_id).unwrap_or_else(|| opts.cwd.clone());
     let name = up(&project_id, spec.as_ref(), &project_dir)?;
 
+    // The tab messages route of an agent tab (Linux): decided here, after every
+    // refusal above and with the container this spawn just brought up, and
+    // before the env below is read. It cannot fail the spawn.
+    #[cfg(target_os = "linux")]
+    crate::services::root_mcp::grant_container_route(opts, &name);
+
     // A shell tab spawns with an empty cmd (host default shell) — resolve the
     // *in-container* shell instead: bash when the image has it, else sh.
     let (cmd, cmd_args) = if opts.cmd.is_empty() {
@@ -868,6 +874,156 @@ pub fn wrap_pty_options_docker(opts: &mut PtyOptions) -> Result<(), String> {
     opts.env.clear();
     opts.env.extend(docker_exec_client_env(&env, &auth_env));
     Ok(())
+}
+
+// ── Tab messages for container tabs (Linux) ────────────────────────────────
+//
+// `docs/tab_coordination_plan.md`, fixed decision 8. A container has no route
+// to the host's loopback MCP port, so the window serves one Unix socket per
+// project (`local_lane::tabs_socket`) and binds that project's folder
+// read-only into its session container. Only a local project's own container
+// with the network not cut gets the mount; whether the container really
+// carries it, and holds `curl`, is looked at (`container_tabs_ready`) when
+// `wrap_pty_options_docker` grants the route, after the spawn's own refusals.
+
+/// Whether a project's spec may give its container the tab messages route:
+/// Linux (Docker Desktop's VM cannot bind a socket), the container enabled,
+/// the network not cut (`--network none` keeps the tabs out, as cut tabs are).
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn tabs_route_allowed(spec: &SandboxSpec) -> bool {
+    cfg!(target_os = "linux") && spec.enabled && spec.network.as_deref().map(str::trim) != Some("none")
+}
+
+/// The `src:dst` pair of the project's socket folder for its container's
+/// create argv (bound read-only: a socket in a read-only mount still takes
+/// connections, and the container can neither unlink nor replace it), when this process serves the lane (the window) and the spec
+/// allows it. The folder is created here (0700): it must exist before the
+/// engine does, or the engine would create the mount source itself.
+#[cfg(target_os = "linux")]
+fn tabs_lane_mount(project_id: &str, spec: Option<&SandboxSpec>) -> Option<String> {
+    if !crate::services::root_mcp::runtime().is_some_and(|r| r.serves_tabs()) || !spec.is_some_and(tabs_route_allowed) {
+        return None;
+    }
+    let dir = crate::services::local_lane::tabs_socket::prepare_dir(&storage::state_dir(), project_id).ok()?;
+    Some(crate::services::local_lane::tabs_socket::mount_pair(&dir))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn tabs_lane_mount(_project_id: &str, _spec: Option<&SandboxSpec>) -> Option<String> {
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn close_tabs_lane(project_id: &str) {
+    crate::services::local_lane::tabs_socket::close(project_id);
+}
+
+#[cfg(not(target_os = "linux"))]
+fn close_tabs_lane(_project_id: &str) {}
+
+#[cfg(target_os = "linux")]
+fn close_all_tabs_lanes() {
+    crate::services::local_lane::tabs_socket::stop_all();
+}
+
+#[cfg(not(target_os = "linux"))]
+fn close_all_tabs_lanes() {}
+
+/// The template of the one `docker inspect` the route's probe makes: the
+/// container's id (the cache key of the `curl` check: a recreated container is a
+/// new one), then one line per mount: destination, source, read-write.
+#[cfg(target_os = "linux")]
+const LANE_PROBE_FORMAT: &str = "{{.Id}}\n{{range .Mounts}}{{.Destination}}\t{{.Source}}\t{{.RW}}\n{{end}}";
+
+/// What [`LANE_PROBE_FORMAT`] said: the container's id and whether the socket
+/// folder is among its mounts **as this window made it**: at `fence_dir`, from
+/// one of `sources` (this state dir's folder for this project) and read-only. A
+/// container made by another instance or state dir, or whose source folder was
+/// recreated, carries a mount at the same destination that is not ours. Pure.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn parse_lane_probe(stdout: &str, fence_dir: &str, sources: &[String]) -> Option<(String, bool)> {
+    let mut lines = stdout.lines();
+    let id = lines.next()?.trim().to_string();
+    if id.is_empty() {
+        return None;
+    }
+    let mounted = lines.any(|line| {
+        let mut f = line.split('\t');
+        matches!((f.next(), f.next(), f.next(), f.next()), (Some(dest), Some(src), Some("false"), None) if dest == fence_dir && sources.iter().any(|s| s == src))
+    });
+    Some((id, mounted))
+}
+
+/// Every spelling of the project's socket folder a mount may carry as its
+/// source: as made, and canonical (a state dir behind a link).
+#[cfg(target_os = "linux")]
+fn lane_sources(dir: &Path) -> Vec<String> {
+    let mut all = vec![dir.to_string_lossy().into_owned()];
+    if let Ok(real) = std::fs::canonicalize(dir) {
+        all.push(real.to_string_lossy().into_owned());
+    }
+    all
+}
+
+/// The most one probe command of the route may take. A wedged container must
+/// not hold the spawn path: the answer is then "not ready", not cached.
+#[cfg(target_os = "linux")]
+const PROBE_LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// The `curl` verdict of a probe's exit code: only a definite 0 (found) or 1
+/// (not found) counts. A timeout, a missing `sh` (126/127) or a signal says
+/// nothing about the image. Pure.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn curl_verdict(code: Option<i32>) -> Option<bool> {
+    match code {
+        Some(0) => Some(true),
+        Some(1) => Some(false),
+        _ => None,
+    }
+}
+
+/// `probe`'s `curl` verdict for container `id`, remembered in `cache` once
+/// definite. The cache's lock is not held while `probe` runs (an exec into a
+/// container can take a while): other projects' grants never wait behind it. A
+/// verdict that is not definite is `false` for this call only.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn curl_cached(cache: &Mutex<HashMap<String, bool>>, id: &str, probe: impl FnOnce() -> Option<bool>) -> bool {
+    if let Some(known) = cache.lock_ok().get(id).copied() {
+        return known;
+    }
+    let Some(verdict) = probe() else { return false };
+    cache.lock_ok().insert(id.to_string(), verdict);
+    verdict
+}
+
+/// The engine, bounded: its output, or why there is none (including the limit).
+#[cfg(target_os = "linux")]
+fn docker_within(args: &[&str], limit: std::time::Duration) -> std::io::Result<std::process::Output> {
+    let engine = Engine::current();
+    let mut command = crate::paths::command_no_window(engine.program());
+    command.args(engine.global_args()).args(args);
+    crate::paths::output_within(command, limit)
+}
+
+/// Whether container `name` (the project's, up for this spawn) carries the
+/// route: this window's socket folder mounted read-only, and `curl` inside.
+/// Never brings the container up (the spawn did, or the spawn was refused
+/// before it asked). False on any miss or on a probe that does not answer in
+/// [`PROBE_LIMIT`]: the tab then stays out of the lane, and the hint is not printed.
+#[cfg(target_os = "linux")]
+pub(crate) fn container_tabs_ready(name: &str, project_id: &str) -> bool {
+    use crate::services::local_lane::tabs_socket::{host_dir, FENCE_DIR};
+    static CURL: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+    if !sandbox_spec_for(project_id).is_some_and(|s| tabs_route_allowed(&s)) {
+        return false;
+    }
+    let sources = lane_sources(&host_dir(&storage::state_dir(), project_id));
+    let Ok(out) = docker_within(&["inspect", "--type", "container", "--format", LANE_PROBE_FORMAT, name], PROBE_LIMIT) else { return false };
+    let Some((id, true)) = out.status.success().then(|| parse_lane_probe(&String::from_utf8_lossy(&out.stdout), FENCE_DIR, &sources)).flatten() else { return false };
+    curl_cached(CURL.get_or_init(Default::default), &id, || {
+        let out = docker_within(&["exec", name, "sh", "-c", "command -v curl >/dev/null 2>&1"], PROBE_LIMIT).ok()?;
+        curl_verdict(out.status.code())
+    })
 }
 
 // ── Host → container paths ────────────────────────────────────────────────
@@ -1046,6 +1202,11 @@ pub fn up(
     let ro_mounts: Vec<String> = ro_mounts
         .into_iter()
         .chain(guard.read_only.into_iter().map(identical))
+        // The project's tab messages socket folder (Linux, the window only),
+        // kept out of the fingerprint like the mounts above: an existing
+        // container is never recreated under its live tabs for it, and a
+        // container without it simply keeps its tabs out of the lane.
+        .chain(tabs_lane_mount(project_id, spec))
         .collect();
 
     match up_decision(&probe_container(&name), &fingerprint) {
@@ -1129,6 +1290,7 @@ pub fn up_for_project(project_id: &str) -> Result<Option<String>, String> {
 /// best-effort. Only spawns docker when this run actually created the container
 /// or the toggle is currently on — a never-containerized project costs nothing.
 pub fn down_for_project(project_id: &str) {
+    close_tabs_lane(project_id);
     let name = container_name_for(project_id);
     let created = created_set().lock_ok().contains(&name);
     if !created && !sandbox_spec_for(project_id).is_some_and(|s| s.enabled) {
@@ -1150,6 +1312,7 @@ pub fn down_for_project(project_id: &str) {
 /// when this run never created one (a crash's leftovers are `sweep_orphans`'s
 /// job next startup).
 pub fn down_all() {
+    close_all_tabs_lanes();
     if created_set().lock_ok().is_empty() {
         return;
     }
@@ -2946,5 +3109,120 @@ mod tests {
         assert!(a.ends_with(".pid"));
         // Cleanup so other tests never see this entry.
         exec_tabs().lock().unwrap().remove("tab/α:1");
+    }
+    /// The tab messages route of a container (plan step 10): who may be given
+    /// the mount at all. Linux only, the container enabled, the network not cut.
+    #[test]
+    fn the_tabs_route_is_for_an_enabled_container_with_its_network_not_cut_on_linux_only() {
+        let spec = |enabled: bool, network: Option<&str>| SandboxSpec {
+            enabled,
+            network: network.map(str::to_string),
+            ..serde_json::from_value(serde_json::json!({"enabled": true})).unwrap()
+        };
+        let linux = cfg!(target_os = "linux");
+        assert_eq!(tabs_route_allowed(&spec(true, None)), linux);
+        assert_eq!(tabs_route_allowed(&spec(true, Some("bridge"))), linux);
+        assert_eq!(tabs_route_allowed(&spec(true, Some("an-allowlist-net"))), linux);
+        assert!(!tabs_route_allowed(&spec(false, None)), "the toggle off");
+        assert!(!tabs_route_allowed(&spec(true, Some("none"))), "a cut network keeps the tabs out");
+        assert!(!tabs_route_allowed(&spec(true, Some(" none "))));
+    }
+
+    /// The mount as the create argv carries it: the project's own folder, read-only,
+    /// at the fixed path, one extra `-v` and nothing else changed.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_create_argv_binds_the_projects_socket_folder_read_only_and_changes_nothing_else() {
+        use crate::services::local_lane::tabs_socket;
+        let state = std::path::PathBuf::from("/state");
+        let dir = tabs_socket::host_dir(&state, "p1");
+        let pair = tabs_socket::mount_pair(&dir);
+        let args = |ro: &[String]| {
+            docker_create_args("c", "p1", "img", "/home/u", 1000, 1000, "/proj", &[], ro, &HardenOpts { pids_limit: 64, memory: None, cpus: None, network: None, readonly_rootfs: false }, None)
+        };
+        let plain = args(&[]);
+        let with = args(std::slice::from_ref(&pair));
+        let want = format!("{}:{}:ro", dir.to_string_lossy(), tabs_socket::FENCE_DIR);
+        let at = with.iter().position(|a| *a == want).unwrap_or_else(|| panic!("no {want} in {with:?}"));
+        assert_eq!(with[at - 1], "-v");
+        let mut without = with.clone();
+        without.drain(at - 1..=at);
+        assert_eq!(without, plain, "the mount is the only difference");
+        assert!(tabs_socket::FENCE_DIR.starts_with("/run/"));
+        // Neither the state dir nor another project's folder is mounted.
+        assert!(!with.iter().any(|a| a == &format!("{}:{}", state.to_string_lossy(), state.to_string_lossy())));
+        assert_eq!(with.iter().filter(|a| a.contains("local-lane")).count(), 1, "one lane folder, the project's own");
+    }
+
+    #[test]
+    fn the_inspect_probe_names_the_container_and_whether_our_socket_folder_is_mounted_read_only() {
+        let dir = "/run/x-tabs";
+        let ours = vec!["/state/local-lane/tabs/0123".to_string(), "/real/state/local-lane/tabs/0123".to_string()];
+        let probe = |mounts: &str| parse_lane_probe(&format!("abc123\n{mounts}"), dir, &ours);
+        let ok = Some(("abc123".to_string(), true));
+        let no = Some(("abc123".to_string(), false));
+        assert_eq!(probe("/proj\t/proj\ttrue\n/run/x-tabs\t/state/local-lane/tabs/0123\tfalse\n"), ok);
+        assert_eq!(probe("/run/x-tabs\t/real/state/local-lane/tabs/0123\tfalse\n"), ok, "the canonical spelling");
+        assert_eq!(probe("/proj\t/proj\ttrue\n"), no);
+        assert_eq!(probe(""), no, "no mounts at all");
+        assert_eq!(probe("/run/x-tabs-other\t/state/local-lane/tabs/0123\tfalse\n"), no, "the whole destination, not a prefix");
+        // At our destination but not ours: another instance's or state dir's
+        // folder, another project's, a recreated folder at another path.
+        assert_eq!(probe("/run/x-tabs\t/other-state/local-lane/tabs/0123\tfalse\n"), no, "another state dir");
+        assert_eq!(probe("/run/x-tabs\t/state/local-lane/tabs/4567\tfalse\n"), no, "another project's folder");
+        assert_eq!(probe("/run/x-tabs\t/state/local-lane/tabs/0123/sub\tfalse\n"), no, "a folder below ours");
+        assert_eq!(probe("/run/x-tabs\t/state/local-lane/tabs/0123\ttrue\n"), no, "read-write: the container could replace the socket");
+        assert_eq!(probe("/run/x-tabs\t/state/local-lane/tabs/0123\n"), no, "a line that names no mode");
+        assert_eq!(parse_lane_probe("", dir, &ours), None);
+        assert_eq!(parse_lane_probe("\n/run/x-tabs\t/state/local-lane/tabs/0123\tfalse\n", dir, &ours), None, "no id");
+    }
+
+    /// Only a definite answer of the `curl` probe is believed or kept.
+    #[test]
+    fn the_curl_probe_keeps_only_a_definite_answer_and_never_holds_the_cache_while_it_runs() {
+        assert_eq!((curl_verdict(Some(0)), curl_verdict(Some(1))), (Some(true), Some(false)));
+        for code in [None, Some(2), Some(126), Some(127), Some(-1)] {
+            assert_eq!(curl_verdict(code), None, "{code:?}");
+        }
+        let cache: Mutex<HashMap<String, bool>> = Mutex::new(HashMap::new());
+        // The lock is free while the probe (an exec into a container) runs.
+        assert!(curl_cached(&cache, "a", || {
+            assert!(cache.try_lock().is_ok(), "the cache is locked during the probe");
+            Some(true)
+        }));
+        // A definite answer is kept: a second ask runs no probe.
+        assert!(curl_cached(&cache, "a", || panic!("probed again")));
+        // A transient failure answers false once and is not remembered.
+        assert!(!curl_cached(&cache, "b", || None));
+        assert!(curl_cached(&cache, "b", || Some(true)), "the next ask probes again");
+        // A definite no is kept too.
+        assert!(!curl_cached(&cache, "c", || Some(false)));
+        assert!(!curl_cached(&cache, "c", || panic!("probed again")));
+    }
+
+    /// The route is granted inside the wrap, after its refusals and after the
+    /// container is up, and before the env is read: never earlier (a refused
+    /// spawn would have a token, a socket and a seat), and not by `grant_lanes`.
+    #[test]
+    fn the_container_route_is_granted_after_the_wrap_refusals_and_the_containers_up() {
+        let src = include_str!("sandbox.rs");
+        let wrap = &src[src.find("pub fn wrap_pty_options_docker").unwrap()..];
+        let wrap = &wrap[..wrap.find("// ── Tab messages for container tabs").unwrap()];
+        let at = |needle: &str| wrap.find(needle).unwrap_or_else(|| panic!("{needle} not in the wrap"));
+        let grant = at("root_mcp::grant_container_route(opts, &name)");
+        for refusal in ["containers_allowed()", "share::spawn_gate", "agent_privacy::container_refusal", "agent_api_keys::refuse_in_container"] {
+            assert!(at(refusal) < grant, "{refusal} must run before the grant");
+        }
+        assert!(at("let name = up(") < grant, "the container is up first");
+        assert!(grant < at("let env: BTreeMap<String, String> = opts.env.clone()"), "the env is read after the grant");
+        assert!(wrap[grant..].find('?').is_none() && !wrap[grant..].contains("return Err"), "nothing after the grant can fail the spawn");
+        let lanes = include_str!("root_mcp.rs");
+        let grant_lanes = &lanes[lanes.find("pub fn grant_lanes").unwrap()..];
+        let grant_lanes = &grant_lanes[..grant_lanes.find("fn keep_vibe_tools").unwrap()];
+        assert!(!grant_lanes.contains("grant_container_route(") && !grant_lanes.contains("grant_container_tabs("), "grant_lanes runs before the gates and grants no container route");
+        let ready = &src[src.find("pub(crate) fn container_tabs_ready(name").unwrap()..];
+        let ready = &ready[..ready.find("// ── Host → container paths").unwrap()];
+        assert!(!ready.contains("up(") && !ready.contains("ensure_image"), "the probe never builds or starts a container");
+        assert!(ready.contains("--type") && ready.contains("PROBE_LIMIT"), "a typed, bounded inspect");
     }
 }
