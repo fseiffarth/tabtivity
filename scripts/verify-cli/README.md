@@ -216,8 +216,12 @@ gives its usage.
   `VERIFY_OC_RESET=line` the line reset alone (the bug), and
   `VERIFY_OC_RESET_LINES` sizes the box reset. Keep its and `chat_send.py`'s
   `RESET` equal to what `agentInputWrites` writes.
+  `headless.py <label> <bin> <port>` is the tmux-free subset for Windows (run it with a real
+  `python.exe`, not the WindowsApps alias): two `opencode run` turns (one `write` call) against the stub, then
+  the store's tables, columns and row counts, part/message types, the plugin's record and `.turn`
+  word and the offered tools; diff two labels' output. It does not reach any TUI screen.
   Get a binary without installing it:
-  `npm pack @opencode/cli-linux-x64@<v>`, unpack, `package/bin/opencode`.
+  `npm pack @opencode/cli-linux-x64@<v>` (Windows: `@opencode/cli-windows-x64`, `opencode.exe`), unpack, `package/bin/opencode`.
   A bare `opencode models` starts a managed `serve --service` that outlives
   the call (and blocks the next version's with "port already in use"): run it
   as the app does, `models --standalone`, with a scratch HOME.
@@ -353,6 +357,11 @@ gives its usage.
   decision lamp relies on a blocked tab painting only `[ ! ]`/`[ . ] Action
   Required | <thread> | <dir>` repaints (`titles.txt`, plus how often the
   screen text changed meanwhile).
+  `headless.py <label> <bin> <port>` (no tmux: Windows) runs one `codex exec` turn with a
+  `STUB:CALL exec_command` and a dumping hook on every event (`--dangerously-bypass-hook-trust`
+  goes before `exec`), and writes `events.txt` (hook events with payload keys) and `rollout.txt`
+  (record and payload types with keys); diff two labels. Run it with `-X utf8`; `-I` ignores
+  `PYTHONUTF8`, so `tools_offered.py` needs `python -I -X utf8` on Windows too.
 
 - **Copilot** (`copilot/`): `round.sh <label> <bin> <port>` runs every probe
   below for one binary into `probe-<label>.log` (five ports from `<port>`);
@@ -428,6 +437,10 @@ gives its usage.
   `--session-id <uuid>` (recorded, stored, resumable, refused when the ID exists).
   `local_config.py <label> <bin> <port>` runs a local-model tab's config (tools on, and `__no_tools__`)
   against the stub and prints the tools each request carries.
+  `headless.py <label> <bin> <port>` is the tmux-free subset (runs on Windows, `vibe -p`
+  against the stub): the local-model config and the tools a request offers, `VIBE_ACTIVE_MODEL`,
+  `.vibe/AGENTS.md`, a dump hook of every type, `--session-id`/`--resume <id>`/the refusal and
+  the store's `CURRENT`. It cannot show a TUI screen or run the app's `sh` session hook.
 
 - **Muse** (`muse/`): `resume.py <label> <bin>` writes the app's session
   hook (through the ignored test `writes_the_hook_for_a_probe`) into a scratch

@@ -62,6 +62,10 @@ def scratch_env(home, extra=None):
     if os.name == "nt":
         # Windows CLIs take their home from USERPROFILE, not HOME.
         env["USERPROFILE"] = home
+        # Also the app-data dirs: Copilot's launcher runs the newest runtime
+        # cached in %LOCALAPPDATA%\copilot\pkg, whatever binary it was.
+        env["LOCALAPPDATA"] = f"{home}/AppData/Local"
+        env["APPDATA"] = f"{home}/AppData/Roaming"
     env.update(extra or {})
     return env
 
