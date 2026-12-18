@@ -134,6 +134,13 @@ pub struct CreateTabRequest {
     /// with it — and no other scope takes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assistant: Option<String>,
+    /// The phone a chat of the assistant scope is made for, by its paired
+    /// device id: Tabby is one chat per device, and the chat is listed to
+    /// that phone alone (`discovery::Catalog::for_device`). Set by the
+    /// sidecar alone, with `assistant`, from the authenticated phone; the
+    /// phone's create route refuses a body carrying it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assistant_device: Option<String>,
     /// The agent starts on the provider API key the desktop keeps
     /// (`agent_api_keys`, the desktop "+"'s "<agent> (API)" row): a flag
     /// only — no key or provider crosses. With `agent_id`, and a worktree at
@@ -199,6 +206,9 @@ impl CreateTabRequest {
             {
                 return false;
             }
+        }
+        if self.assistant_device.is_some() && self.assistant.is_none() {
+            return false;
         }
         if self.like_tab.is_some() && ((self.sign_in.is_none() && self.teleport.is_none()) || self.agent_id.is_some()) {
             return false;

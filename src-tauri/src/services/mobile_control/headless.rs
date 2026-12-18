@@ -827,7 +827,7 @@ async fn create_chat(
     let chosen = super::assistant::resolve(choices, handle).ok_or(CreateRefusal::UnknownAgent)?;
     let request_hash = key_id(host_key, "request", &[&request.idempotency_key]);
     let uid = crate::storage::uuid_v4();
-    let record = crate::services::assistant::new_chat_record(state_dir, &chosen, &uid, Some(&request_hash))
+    let record = crate::services::assistant::new_chat_record(state_dir, &chosen, &uid, Some(&request_hash), request.assistant_device.as_deref())
         .map_err(|refusal| CreateRefusal::Assistant(refusal.code()))?;
     let path = session_file(state_dir, &project.raw_id);
     let created = crate::services::workspace::create_tab_in(&path, &project.raw_id, record, Some(&request_hash))
@@ -2338,6 +2338,7 @@ mod tests {
             location: "local".into(),
             home: std::path::PathBuf::from(if cfg!(windows) { r"C:\nowhere" } else { "/nowhere" }),
             member: None,
+            assistant_device: None,
         }
     }
 
@@ -2478,7 +2479,7 @@ mod tests {
     const CHAT: &str = "0b9d8f3e-2c1a-4e7b-9a55-3f6d1c2b7a10";
 
     fn chat_record(state: &Path, launch: &crate::services::assistant::AssistantLaunch) -> TabEntry {
-        let mut record = crate::services::assistant::new_chat_record(state, launch, CHAT, Some("h")).expect("chat record");
+        let mut record = crate::services::assistant::new_chat_record(state, launch, CHAT, Some("h"), None).expect("chat record");
         record.extra.insert("tmuxSession".into(), serde_json::json!(format!("{}assistant--agent-1", crate::brand::TMUX_PREFIX)));
         record
     }

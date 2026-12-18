@@ -189,6 +189,11 @@ struct SavedTab {
     /// scope is resolved ([`assistant_chat`]).
     #[serde(default)]
     assistant: Option<Value>,
+    /// The paired phone a chat of the assistant scope belongs to
+    /// (`assistant::DEVICE_KEY`); absent on the desktop's chats. Loose, read
+    /// only in that scope ([`chat_device`]).
+    #[serde(default)]
+    assistant_device: Option<Value>,
     /// The label Tabtivity gave an agent tab and the name its first prompt
     /// gave it (`src/lib/agents/autoTabName.ts`): see [`public_label_of`].
     /// Loose, so an odd shape never drops the file.
@@ -201,6 +206,17 @@ struct SavedTab {
     /// Loose, so an odd shape never drops the file ([`saved_last_used_at`]).
     #[serde(default)]
     last_used_at: Option<Value>,
+}
+
+/// The phone a saved chat belongs to: a string in a paired device id's shape
+/// (`assistant::device_ok`), else `None`, the desktop's chat (the layout
+/// sanitiser drops anything else on the desktop's next save).
+fn chat_device(tab: &SavedTab) -> Option<String> {
+    tab.assistant_device
+        .as_ref()
+        .and_then(Value::as_str)
+        .filter(|id| crate::services::assistant::device_ok(id))
+        .map(str::to_string)
 }
 
 /// A saved last-use mark the phone may be shown: a positive whole number of
@@ -617,6 +633,11 @@ pub struct ResolvedTab {
     /// The index into [`ResolvedProject::members`] of the member whose root
     /// [`Self::home`] is, `None` for the box folder and every project scope.
     pub member: Option<usize>,
+    /// The phone a chat of the assistant scope belongs to, by its paired
+    /// device id; `None` for the desktop's chats and every other tab. Tabby
+    /// is one chat per device: [`Catalog::for_device`] lists a phone its own
+    /// chats only. Never crosses the browser API.
+    pub assistant_device: Option<String>,
 }
 
 /// One member of a box as the sidecar resolved it ([`ResolvedProject::members`]).
@@ -2186,15 +2207,18 @@ impl Catalog {
     /// filters its own copy.
     pub fn for_device(mut self, device_id: &str, shells: bool) -> Self {
         self.projects.retain(|project| project.reaches(device_id));
-        if !shells {
-            for project in &mut self.projects {
-                if project.tabs.iter().any(|tab| tab.public.kind == "shell") {
-                    project.tabs.retain(|tab| tab.public.kind != "shell");
-                    // The row's counts were the shells' too.
-                    project.public.live_sessions = project.tabs.iter().filter(|t| t.public.available).count();
-                    project.public.inactive_sessions = project.tabs.len() - project.public.live_sessions;
-                    project.public.last_activity = project.tabs.iter().filter_map(|t| t.public.last_activity).max();
-                }
+        for project in &mut self.projects {
+            // Tabby is one chat per device: the assistant scope lists this
+            // phone's own chats, never the desktop's or another phone's.
+            let assistant = project.public.kind == ScopeKind::Assistant;
+            let theirs = |tab: &ResolvedTab| assistant && tab.assistant_device.as_deref() != Some(device_id);
+            let shell = |tab: &ResolvedTab| !shells && tab.public.kind == "shell";
+            if project.tabs.iter().any(|tab| theirs(tab) || shell(tab)) {
+                project.tabs.retain(|tab| !theirs(tab) && !shell(tab));
+                // The row's counts were the dropped tabs' too.
+                project.public.live_sessions = project.tabs.iter().filter(|t| t.public.available).count();
+                project.public.inactive_sessions = project.tabs.len() - project.public.live_sessions;
+                project.public.last_activity = project.tabs.iter().filter_map(|t| t.public.last_activity).max();
             }
         }
         self
@@ -2294,6 +2318,7 @@ pub(super) fn fixture_scope(tab_id: &str, tmux_name: &str, devices: Option<Vec<S
             location: "local".into(),
             home: PathBuf::from("/"),
             member: None,
+            assistant_device: None,
         }],
         devices,
         host: ProjectHost::Local,
@@ -2583,6 +2608,7 @@ fn resolve_scope(
             location,
             home,
             member,
+            assistant_device: if assistant { chat_device(&tab) } else { None },
         });
     }
     let last_activity = tabs.iter().filter_map(|t| t.public.last_activity).max();

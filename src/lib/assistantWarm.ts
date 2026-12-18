@@ -29,7 +29,7 @@ import {
 import { experimentalEnabled } from "./experimental";
 import { onTerminalReady } from "./terminal/terminalBus";
 import { isServerClient } from "./transport/linkState";
-import { assistantTabs, ensureAssistantScopeHydrated, startAssistantChat } from "../stores/assistantScope";
+import { desktopAssistantTabs, ensureAssistantScopeHydrated, startAssistantChat } from "../stores/assistantScope";
 import { useAssistantViewStore } from "../stores/assistantView";
 import { isDetachedWindow } from "../stores/detachedContext";
 import { useOverlayAgentStore } from "../stores/overlayAgent";
@@ -104,7 +104,8 @@ export const defaultWarmDeps: WarmDeps = {
   },
   hydrate: ensureAssistantScopeHydrated,
   readOptions: assistantOptions,
-  chats: assistantTabs,
+  // The desktop's own chats: a phone's chat is started by that phone.
+  chats: desktopAssistantTabs,
   selectedKey: () => useAssistantViewStore.getState().selectedKey,
   isStarted: (key) => useOverlayAgentStore.getState().assistantStartedKeys.has(key),
   start: startAssistantChat,

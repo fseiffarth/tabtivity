@@ -2799,6 +2799,80 @@ async fn opening_an_ended_chat_with_no_window_starts_it_again() {
     assert_eq!(recorded.lock().unwrap().len(), 2);
 }
 
+/// Tabby is one chat per device: a phone's create stamps the chat with that
+/// phone's own device id (a body cannot name one), the scope lists each phone
+/// its own chats alone, and another phone's chat is no tab it can start.
+#[tokio::test]
+async fn each_phone_gets_a_tabby_chat_of_its_own() {
+    let recorded: Arc<Mutex<Vec<PtyOptions>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = recorded.clone();
+    let host = assistant_host(Arc::new(move |opts: PtyOptions| {
+        sink.lock().unwrap().push(opts);
+        Box::pin(async { Ok(()) })
+    }));
+    let (cookie_a, device_a) = host.pair_device(&signing_key(81)).await;
+    let (cookie_b, device_b) = host.pair_device(&signing_key(82)).await;
+
+    // A body naming a device is refused, whoever it names.
+    let (_, _, body) = host.send(get_as("/api/v1/projects", &cookie_a)).await;
+    let project_id = json(&body)["projects"][0]["id"].as_str().expect("scope").to_string();
+    let (_, _, body) = host.send(get_as(&format!("/api/v1/projects/{project_id}/launch-options"), &cookie_a)).await;
+    let claude = json(&body)["assistant"]["launches"].as_array().expect("launches").iter().find(|l| l["label"] == "Claude" && l["local"] == false).expect("claude")["id"]
+        .as_str()
+        .expect("id")
+        .to_string();
+    let forged = json!({ "project_id": project_id, "kind": "agent", "assistant": claude, "assistant_device": device_b, "idempotency_key": "tabby-forge-0123456789abcdef" });
+    let (status, _, body) = host.send(create_request(&project_id, &cookie_a, forged)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(recorded.lock().unwrap().is_empty());
+
+    let (_, tab_a) = start_assistant_chat(&host, &cookie_a, "tabby-phone-a-0123456789abcdef").await;
+    let session_path = host.state.config.state_dir.join("sessions").join("assistant").join("terminals.json");
+    let session: Value = serde_json::from_slice(&std::fs::read(&session_path).expect("session")).expect("json");
+    assert_eq!(session["tabLayout"][0]["assistantDevice"], json!(device_a));
+
+    let listed = |cookie: &str| {
+        let request = get_as(&format!("/api/v1/projects/{project_id}"), cookie);
+        let (host, device_a, device_b) = (&host, &device_a, &device_b);
+        async move {
+            let (status, _, body) = host.send(request).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert!(!body.contains(device_a.as_str()) && !body.contains(device_b.as_str()), "a device id crossed: {body}");
+            json(&body)["tabs"].as_array().expect("tabs").iter().map(|t| t["id"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(listed(&cookie_a).await, std::slice::from_ref(&tab_a));
+    assert!(listed(&cookie_b).await.is_empty(), "phone B does not see phone A's chat");
+
+    // Phone B cannot start (or reach) phone A's chat by its id.
+    let (status, _, body) = host.send(request_as("POST", &format!("/api/v1/projects/{project_id}/activate?tab={tab_a}"), &cookie_b, None)).await;
+    assert_ne!(status, StatusCode::OK, "answered: {body}");
+    assert_eq!(recorded.lock().unwrap().len(), 1, "nothing started for phone B");
+
+    // Phone B's own chat, listed to it alone.
+    let (_, tab_b) = start_assistant_chat(&host, &cookie_b, "tabby-phone-b-0123456789abcdef").await;
+    assert_ne!(tab_a, tab_b);
+    assert_eq!(listed(&cookie_a).await, [tab_a]);
+    assert_eq!(listed(&cookie_b).await, [tab_b]);
+
+    // A chat's turn notice goes to its own phone alone; a desktop chat's to none.
+    let session: Value = serde_json::from_slice(&std::fs::read(&session_path).expect("session")).expect("json");
+    let tmux_of = |device: &str| {
+        session["tabLayout"].as_array().unwrap().iter().find(|t| t["assistantDevice"] == json!(device)).expect("chat")["tmuxSession"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(agent_tab_ref(&host.state, &tmux_of(&device_a)).expect("tab").devices, Some(vec![device_a.clone()]));
+    assert_eq!(agent_tab_ref(&host.state, &tmux_of(&device_b)).expect("tab").devices, Some(vec![device_b.clone()]));
+    let mut layout = session.clone();
+    layout["tabLayout"][0].as_object_mut().unwrap().remove("assistantDevice");
+    std::fs::write(&session_path, layout.to_string()).expect("desktop chat");
+    host.state.catalog.lock().unwrap().invalidate();
+    let desktop_tmux = session["tabLayout"][0]["tmuxSession"].as_str().unwrap().to_string();
+    assert_eq!(agent_tab_ref(&host.state, &desktop_tmux).expect("tab").devices, Some(Vec::new()));
+}
+
 /// A launch id means nothing outside the assistant scope.
 #[tokio::test]
 async fn an_assistant_launch_is_refused_in_a_project() {

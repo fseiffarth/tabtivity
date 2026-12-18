@@ -164,6 +164,9 @@ interface CreateRequest {
   /** A chat of the assistant scope: the opaque launch id `launch_options`
    *  listed under `assistant.launches`, alone. */
   assistant?: string;
+  /** With `assistant`: the paired phone the chat is made for (Tabby is one
+   *  chat per device); only the sidecar sets it, from the authenticated phone. */
+  assistant_device?: string;
   /** Start the agent on the stored provider API key (`TabEntry.apiKey`), as
    *  the desktop "+"'s "<agent> (API)" row does. */
   api_key?: boolean;
@@ -1267,6 +1270,7 @@ async function createAssistantChat(scope: MobileScope, request: CreateRequest): 
     scope.id !== ASSISTANT_SCOPE || request.kind !== "agent" || !request.assistant
     || request.agent_id || request.mode || request.worktree || request.cloud || request.task
     || request.sign_in || request.like_tab || request.teleport || request.local
+    || (request.assistant_device !== undefined && typeof request.assistant_device !== "string")
   ) {
     return invalid("A chat names its launch and nothing else");
   }
@@ -1280,7 +1284,9 @@ async function createAssistantChat(scope: MobileScope, request: CreateRequest): 
   await ensureAssistantScopeHydrated();
   let chat;
   try {
-    chat = await assistantNewChat(launch.cli, launch.model);
+    // The phone's own chat: the backend stamps it with the device the
+    // sidecar named, and lists it to that phone alone.
+    chat = await assistantNewChat(launch.cli, launch.model, request.assistant_device ?? null);
   } catch (error) {
     return { status: "error", code: assistantErrorCode(error) || "launch_failed", message: "The chat could not be started" };
   }

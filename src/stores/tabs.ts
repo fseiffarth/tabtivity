@@ -381,6 +381,7 @@ export function toSavedTabEntry(t: TabEntry): SavedTabEntry {
     localRuntime: t.localRuntime,
     hostModel: t.hostModel,
     assistant: t.assistant,
+    assistantDevice: t.assistantDevice,
     signIn: t.signIn || undefined,
     cloud: t.cloud || undefined,
     lastUsedAt: t.lastUsedAt,

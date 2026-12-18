@@ -23,8 +23,9 @@ that need no project ("what does this error mean", "find me the paper on X",
    **Ctrl+Shift+Y** from anywhere, a focused terminal included (rebind it in
    **Settings → Shortcuts**); with the window already open, click its **Tabby**
    tab. The command palette (Ctrl+K) lists it as **Open / close Tabby**. Tabby
-   is one chat: it opens on your last chat (resumed where you left it), or
-   starts a new one on your default CLI straight away. Click the button or
+   is one chat per device: on the desktop it opens on your last desktop chat
+   (resumed where you left it), or starts a new one on your default CLI
+   straight away. Chats you started on a phone stay on that phone. Click the button or
    press the shortcut again, or close the window, to put it away; the chat
    keeps running.
 
@@ -114,9 +115,10 @@ the logins of your signed-in agent CLIs. **On Windows there is no sandbox**, so
 
 With the experimental switch on, **Settings → Mobile → Tabby from the phone**
 (on by default) puts a round Tabby button (the same icon) just above the
-phone's tab bar on Home; Tabby is not listed among the projects. Tap it for the
-same one chat as on the desktop: the last chat, started again if the desktop
-restarted, or a new one on the default CLI. In the chat, tap the CLI name at the
+phone's tab bar on Home; Tabby is not listed among the projects. Tap it for
+this phone's own chat: each phone has a Tabby chat of its own, apart from the
+desktop's and from every other phone's. It opens on the phone's last chat,
+started again if the desktop restarted, or a new one on the default CLI. In the chat, tap the CLI name at the
 top to pick another CLI (dimmed when not signed in on the desktop), the model
 name under it to switch the chat's model, or the ↻ button to relaunch a fresh
 session. The phone's chat has no

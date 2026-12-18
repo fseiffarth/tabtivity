@@ -243,7 +243,7 @@ pub const MAX_SCOPE_DEVICES: usize = 64;
 
 /// A device id as [`AuthStore::pair`] mints it: `random_id::<20>()`, 27
 /// characters of unpadded base64url.
-fn valid_device_id(id: &str) -> bool {
+pub fn valid_device_id(id: &str) -> bool {
     id.len() == 27 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 

@@ -1778,11 +1778,13 @@ async fn create_tab(
     };
     // `like_tab` names a tmux session, which only the sidecar may: the tab
     // routes below set it from an opaque tab id (and `teleport` rides only
-    // with it).
+    // with it). `assistant_device` is the sidecar's too, from the
+    // authenticated phone below.
     if request.project_id != project_id
         || request.idempotency_key.len() < 16
         || request.idempotency_key.len() > 128
         || request.like_tab.is_some()
+        || request.assistant_device.is_some()
         || !request.launch_shape_ok()
     {
         return api_error(StatusCode::BAD_REQUEST, "invalid_request");
@@ -1808,6 +1810,11 @@ async fn create_tab(
     // worktree. (`launch_shape_ok` already kept the other fields out.)
     if (project.public.kind == ScopeKind::Assistant) != request.assistant.is_some() {
         return api_error(StatusCode::BAD_REQUEST, "invalid_request");
+    }
+    // Tabby is one chat per device: the chat is this phone's, and the
+    // catalog lists it to this phone alone (`Catalog::for_device`).
+    if request.assistant.is_some() {
+        request.assistant_device = Some(phone.device_id().to_string());
     }
     if let Err(error) = creatable(project, &request.kind, request.host.is_some()) {
         return error;
@@ -3420,9 +3427,20 @@ fn agent_tab_ref(state: &HostState, tmux_session: &str) -> Option<AgentTabRef> {
                 tab_id: tab.public.id.clone(),
                 tab_label: tab.public.label.clone(),
                 attached: state.terminal_registry.is_watched(tmux_session),
-                devices: project.devices.clone(),
+                devices: notice_devices(project, tab),
             })
     })
+}
+
+/// The phones an agent notice for `tab` may go to: the scope's per-phone
+/// list, except in the assistant scope, where Tabby is one chat per device:
+/// a chat's notice goes to its own phone alone (while the scope still
+/// reaches it), and a desktop chat's to none.
+fn notice_devices(project: &ResolvedProject, tab: &ResolvedTab) -> Option<Vec<String>> {
+    if project.public.kind != ScopeKind::Assistant {
+        return project.devices.clone();
+    }
+    Some(tab.assistant_device.iter().filter(|device| project.reaches(device)).cloned().collect())
 }
 
 fn valid_calendar_month(value: &str) -> bool {
@@ -4760,6 +4778,7 @@ async fn sign_in_tab(
         local: None,
         local_runtime: None,
         assistant: None,
+        assistant_device: None,
         api_key: false,
         host: None,
         place: None,
@@ -4832,6 +4851,7 @@ async fn teleport_tab(
         local: None,
         local_runtime: None,
         assistant: None,
+        assistant_device: None,
         api_key: false,
         host: None,
         place: None,
