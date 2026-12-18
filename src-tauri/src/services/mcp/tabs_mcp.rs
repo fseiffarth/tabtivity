@@ -132,10 +132,12 @@ mod claims;
 mod files;
 mod identity;
 mod persist;
+mod snapshot;
 mod store;
 
 pub use identity::Class;
 pub use persist::Kind;
+pub use snapshot::{snapshot_in, Snapshot, SnapshotClaim, SnapshotMessage};
 pub(crate) use identity::{binding_for_spawn, Binding};
 pub use store::{
     board_state_in, deliver_claim_in, host_claim_in, human_input, post_host_event, post_user, purge_scope, purge_scope_in, set_change_hook, set_hold, sweep,

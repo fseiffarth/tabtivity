@@ -1131,6 +1131,78 @@ pub struct MobileMarkupQuestion {
     pub quote: Option<String>,
 }
 
+// ── The project Board (read-only, `host/board.rs`) ─────────────────────────
+
+/// What the phone's Board shows of a project's tab messages
+/// (`docs/tab_coordination_plan.md`, section 9): every tab by this phone's
+/// public tab id (null: a tab it does not see, e.g. a closed one), every text
+/// through `shell_mask`. Never a handle, a raw project id, a saved tab id or an
+/// absolute path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileBoard {
+    /// The tab messages switch is on (Manage CLIs). Off: nothing is listed.
+    pub on: bool,
+    /// The project's mailbox file could be read; `false` means the desktop
+    /// offers Clear.
+    pub available: bool,
+    /// The tabs the messages and claims name, with their labels.
+    pub tabs: Vec<MobileBoardTab>,
+    /// Oldest first.
+    pub messages: Vec<MobileBoardMessage>,
+    pub claims: Vec<MobileBoardClaim>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MobileBoardTab {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileBoardMessage {
+    /// The message's own id (`m_` and 16 hex digits).
+    pub id: String,
+    /// `tab` (an agent), `user` (typed in the app) or `host` (an app event).
+    pub kind: &'static str,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    /// A post to every tab of the project.
+    pub board: bool,
+    pub at_ms: u64,
+    pub reply_to: Option<String>,
+    /// Plain text, masked; empty for a host event.
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event: Option<MobileBoardEvent>,
+    /// The tabs that read it, as this phone knows them.
+    pub read_by: Vec<String>,
+    pub read: bool,
+}
+
+/// A host event's few known fields; nothing else of it crosses.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MobileBoardEvent {
+    pub event: String,
+    pub tab: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileBoardClaim {
+    pub tab: String,
+    /// Project-relative; a trailing `/` marks a folder.
+    pub paths: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub at_ms: u64,
+}
+
 /// An open ask of the markup questions MCP (`services::markup_mcp`). The
 /// phone is told the file's leaf name, which the sidecar strips to a bare
 /// leaf once more before it crosses, and — for the Focus banner — a sealed

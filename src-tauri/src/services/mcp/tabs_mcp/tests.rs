@@ -805,6 +805,61 @@ fn a_restart_keeps_unread_mail_derives_handles_again_wakes_nothing_and_leaves_th
     assert_eq!(inbox["messages"][0]["from"]["handle"], a2.binding.handle.as_str(), "the handle is derived again");
 }
 
+/// The phone's Mobile host is another process: it reads the file the window
+/// wrote and never the window's memory. A reading follows the file exactly
+/// (kinds, saved tab ids, read state, claims), leaves expired rows out, and
+/// neither writes nor prunes; an unparsable file is `unavailable`, untouched.
+#[test]
+fn a_snapshot_reads_the_file_alone_and_changes_nothing() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let b = grant(state.path(), "p", "b", Class::Cloud);
+    let w = World2::new();
+    assert_eq!(snapshot_in(state.path(), "p", w.now.ms), Ok(Snapshot::default()), "no file, an empty board");
+    w.send(&a, &b, "to b");
+    let read = w.send(&a, &b, "read by b")["id"].as_str().unwrap().to_string();
+    w.call(&b, TOOL_INBOX, json!({"ack": [read]}));
+    w.call(&a, TOOL_SEND, json!({"to": "all", "text": "to everyone"}));
+    w.call(&a, TOOL_CLAIM, json!({"paths": ["src/a.rs", "docs/"], "note": "refactor"}));
+    post_user(state.path(), "p", Some("b"), "from the user", w.now, &session_alive).unwrap();
+    let file = mailbox_file(state.path(), "p");
+    let before = std::fs::read(&file).unwrap();
+    // A restart: the window's memory is gone, the file is all there is.
+    store::forget_state(state.path());
+    let snap = snapshot_in(state.path(), "p", w.now.ms).unwrap();
+    type Row<'a> = (Kind, Option<&'a str>, Option<&'a str>, bool, bool, &'a str);
+    let rows: Vec<Row> =
+        snap.messages.iter().map(|m| (m.kind, m.from_tab.as_deref(), m.to_tab.as_deref(), m.board, m.read, m.text.as_str())).collect();
+    assert_eq!(
+        rows,
+        vec![
+            (Kind::Tab, Some("a"), Some("b"), false, false, "to b"),
+            (Kind::Tab, Some("a"), Some("b"), false, true, "read by b"),
+            (Kind::Tab, Some("a"), None, true, false, "to everyone"),
+            (Kind::User, None, Some("b"), false, false, "from the user"),
+        ]
+    );
+    assert_eq!(snap.messages[1].read_by, vec!["b".to_string()]);
+    assert_eq!(snap.claims.len(), 1);
+    assert_eq!((snap.claims[0].tab.as_str(), snap.claims[0].paths.clone(), snap.claims[0].note.as_deref()), ("a", vec!["src/a.rs".to_string(), "docs/".to_string()], Some("refactor")));
+    assert_eq!(std::fs::read(&file).unwrap(), before, "reading writes nothing");
+    // Expired rows are left out of the reading, not out of the file: a read
+    // direct message after a day, a board post after a week, a claim after four hours.
+    let day = snapshot_in(state.path(), "p", w.now.ms + LIFE.as_millis() as u64).unwrap();
+    assert!(day.messages.iter().all(|m| m.text != "read by b") && day.messages.len() == 3, "{:?}", day.messages);
+    let week = snapshot_in(state.path(), "p", w.now.ms + UNREAD_LIFE.as_millis() as u64).unwrap();
+    assert!(week.messages.is_empty() && week.claims.is_empty(), "{week:?}");
+    assert_eq!(std::fs::read(&file).unwrap(), before, "nothing pruned");
+    // Another scope has its own file.
+    assert_eq!(snapshot_in(state.path(), "q", w.now.ms), Ok(Snapshot::default()));
+    // Unparsable, or a reserved scope: unavailable, and the file is left as it is.
+    std::fs::write(&file, b"{not json").unwrap();
+    assert_eq!(snapshot_in(state.path(), "p", w.now.ms), Err("unavailable"));
+    assert_eq!(std::fs::read(&file).unwrap(), b"{not json");
+    assert_eq!(snapshot_in(state.path(), crate::storage::ASSISTANT_SCOPE, w.now.ms), Err("unavailable"));
+}
+
 #[test]
 fn an_unparsable_mailbox_fails_closed_and_is_never_overwritten() {
     let _serial = serial();

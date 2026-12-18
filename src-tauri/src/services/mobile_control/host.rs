@@ -10039,6 +10039,7 @@ fn router(state: HostState) -> Router {
         )
         // Markup objects (`host/markup_objects.rs`): a write carries a
         // layer's vectors, bounded as a Submit's are.
+        .route("/api/v1/projects/{project_id}/board", get(board::project_board))
         .route("/api/v1/projects/{project_id}/markups", get(markup_objects::project_markups))
         .route(
             "/api/v1/projects/{project_id}/markups/at",
@@ -10564,6 +10565,8 @@ fn adopt_activation_fd(fd: i32) -> Result<tokio::net::UnixListener, String> {
     tokio::net::UnixListener::from_std(std_listener).map_err(|e| format!("activation socket: {e}"))
 }
 
+/// The phone's Board route (`docs/tab_coordination_plan.md`, section 9).
+mod board;
 /// The phone's routes on markup objects (`docs/markup_objects_plan.md` §2.5).
 mod markup_objects;
 

@@ -121,6 +121,10 @@ struct SessionFile {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SavedTab {
+    /// The tab's id in the saved layout (`workspace`'s key): what the tab
+    /// messages file names a sender or recipient by.
+    #[serde(default)]
+    id: Option<String>,
     label: String,
     cmd: String,
     cwd: String,
@@ -581,6 +585,9 @@ pub struct ResolvedTab {
     /// The tab's `agent_tasks.json` binding, for answering its schedules with
     /// no window open (`headless`). Never crosses the browser API.
     pub schedule_target_id: Option<String>,
+    /// The tab's id in the saved layout, which the tab messages file
+    /// (`services::tabs_mcp`) names its tabs by. Never crosses the browser API.
+    pub saved_id: Option<String>,
     /// The command the tab runs (`claude`, `codex`, `bash`, …) and the folder
     /// it runs in — what reading its transcript with no window needs. The
     /// folder is a raw path and never crosses the browser API.
@@ -2278,6 +2285,7 @@ pub(super) fn fixture_scope(tab_id: &str, tmux_name: &str, devices: Option<Vec<S
             tmux_name: tmux_name.into(),
             session_id: None,
             schedule_target_id: None,
+            saved_id: None,
             cmd: "claude".into(),
             cwd: "/".into(),
             since: None,
@@ -2563,6 +2571,7 @@ fn resolve_scope(
             tmux_name: tmux.to_string(),
             session_id: tab.session_id.clone(),
             schedule_target_id: tab.schedule_target_id.clone(),
+            saved_id: tab.id.clone(),
             cmd: transcript_cmd_of(&tab).to_string(),
             cwd,
             since: fresh_since(&tab),
