@@ -566,18 +566,15 @@ impl World {
         }
     }
 
-    /// The id of the oldest fully read message `select` picks, other than
-    /// those already `chosen`: what makes room first.
-    fn oldest_read(&self, select: &dyn Fn(&Message) -> bool, chosen: &[String]) -> Option<String> {
-        self.messages.iter().find(|m| select(m) && !chosen.contains(&m.id) && self.fully_read(m)).map(|m| m.id.clone())
-    }
-
-    /// Unread direct mail of `tab` (host events have a cap of their own).
-    fn unread_mail(&self, state: &Path, scope: &str, class: &Class, tab: &str) -> usize {
-        self.messages.iter()
-            .filter(|m| m.in_scope(state, scope) && m.class == *class && m.kind != Kind::Host)
-            .filter(|m| matches!(&m.to, Dest::Tab(to) if to == tab) && !m.read_by_tab(tab))
-            .count()
+    /// The id of the message that makes room first among those `select` picks,
+    /// other than the `off_limits` ones: the oldest fully read one, else the
+    /// oldest unread one of the first of `droppable` kinds that has any. A
+    /// `user` or `host` message is only ever given up when its kind is named.
+    fn make_room(&self, select: &dyn Fn(&Message) -> bool, off_limits: &[String], droppable: &[Kind]) -> Option<String> {
+        let free = |m: &&Message| select(m) && !off_limits.contains(&m.id);
+        self.messages.iter().filter(free).find(|m| self.fully_read(m)).map(|m| m.id.clone()).or_else(|| {
+            droppable.iter().find_map(|kind| self.messages.iter().filter(free).find(|m| m.kind == *kind).map(|m| m.id.clone()))
+        })
     }
 }
 
@@ -593,66 +590,128 @@ struct Draft {
     depth: u8,
 }
 
-/// Store a new message in `state`'s `scope`: the caps are checked (read
-/// messages make room first, a board past its own cap drops its oldest post),
-/// then the file is patched, then memory changes. The new message's id.
-/// A board post, a host event and a user's message never claim a wake: they
-/// are born covered, and leave the hook marker or a notice out instead.
+/// Store a new message in `state`'s `scope` ([`commit_all`] for one).
 fn commit(w: &mut World, state: &Path, scope: &str, draft: Draft, now: Now) -> Result<String, Refusal> {
-    let Some(id) = super::identity::new_message_id() else { return Err(Refusal::Unavailable) };
+    commit_all(w, state, scope, vec![draft], now).map(|mut ids| ids.remove(0))
+}
+
+/// Store new messages in `state`'s `scope`, all or none: the caps are checked
+/// (read messages make room first), then the file is patched once for every
+/// insert and removal, then memory changes. The new messages' ids, in order.
+///
+/// The caps are for agents. A `tab` draft that meets a full cap gives up
+/// nothing but read messages (and, on a full board, the oldest unread `tab`
+/// post): a `user` message or a host event is never dropped to make room for a
+/// tab's, and a tab whose cap is full is refused. A `user` draft always gets
+/// through: it drops the oldest unread `tab` message of that recipient (or of
+/// the scope, or of the process), then its own oldest unread ones, never a host
+/// event. A board post, a host event and a user's message never claim a wake:
+/// they are born covered, and leave the hook marker or a notice out instead.
+fn commit_all(w: &mut World, state: &Path, scope: &str, drafts: Vec<Draft>, now: Now) -> Result<Vec<String>, Refusal> {
     ensure_loaded(w, state, scope, now.ms).map_err(|()| Refusal::Unavailable)?;
     prune_at(w, now.ms);
-    let in_scope = |m: &Message| m.in_scope(state, scope);
+    // The new messages are appended to memory while the caps are checked (they
+    // count), and cut off again when anything refuses or the file does.
+    let before = w.messages.len();
     let mut evict: Vec<String> = Vec::new();
-    match &draft.to {
-        Dest::Tab(tab) if draft.kind != Kind::Host => {
-            if w.unread_mail(state, scope, &draft.class, tab) >= MAX_UNREAD_PER_TAB {
-                return Err(Refusal::InboxFull("That tab has 20 unread messages. Wait until it has read them."));
-            }
-        }
-        Dest::Tab(_) => {}
-        Dest::Board => {
-            let board = |m: &Message| in_scope(m) && m.class == draft.class && matches!(m.to, Dest::Board);
-            if w.messages.iter().filter(|m| board(m)).count() >= MAX_BOARD_POSTS {
-                let victim = w.oldest_read(&board, &evict).or_else(|| w.messages.iter().find(|m| board(m)).map(|m| m.id.clone()));
-                evict.extend(victim);
-            }
-        }
-    }
-    // The scope's and the process's caps: the oldest read messages make room;
-    // a store full of unread ones refuses.
-    if w.messages.iter().filter(|m| in_scope(m) && !evict.contains(&m.id)).count() >= MAX_PER_SCOPE {
-        let Some(victim) = w.oldest_read(&in_scope, &evict) else {
-            return Err(Refusal::InboxFull("This project holds too many unread messages. Wait until they are read."));
-        };
-        evict.push(victim);
-    }
-    let mut elsewhere: Option<(PathBuf, String, String)> = None;
-    if w.messages.len() - evict.len() >= MAX_PER_PROCESS {
-        let Some(victim) = w.oldest_read(&|_| true, &evict) else {
-            return Err(Refusal::InboxFull("Too many unread messages are waiting. Wait until they are read."));
-        };
-        if let Some(m) = w.messages.iter().find(|m| m.id == victim) {
-            if in_scope(m) { evict.push(victim); } else { elsewhere = Some((m.state.clone(), m.scope.clone(), victim)); }
-        }
-    }
-    // Only a tab's direct message can start a turn by the wake.
-    let woken = draft.kind != Kind::Tab || matches!(draft.to, Dest::Board);
-    let message = Message {
-        state: state.to_path_buf(), scope: scope.to_string(), id: id.clone(), kind: draft.kind, from: draft.from, class: draft.class,
-        to: draft.to, sent_ms: now.ms, reply_to: draft.reply_to, text: draft.text, event: draft.event, depth: draft.depth,
-        read_by: Vec::new(), woken,
+    let mut elsewhere: Vec<(PathBuf, String, String)> = Vec::new();
+    let planned = plan_all(w, state, scope, drafts, now, &mut evict, &mut elsewhere);
+    let ids = match planned {
+        Ok(ids) => ids,
+        Err(refusal) => { w.messages.truncate(before); return Err(refusal); }
     };
-    persist::apply(state, scope, &[Op::Remove(evict.clone()), Op::Insert(Box::new(message.to_stored()))], now.ms)
-        .map_err(|_| Refusal::Unavailable)?;
-    if let Some((vstate, vscope, victim)) = elsewhere {
-        // Another project's read message made room: best effort on its file.
+    let mut ops = vec![Op::Remove(evict.clone())];
+    ops.extend(w.messages[before..].iter().map(|m| Op::Insert(Box::new(m.to_stored()))));
+    if persist::apply(state, scope, &ops, now.ms).is_err() {
+        w.messages.truncate(before);
+        return Err(Refusal::Unavailable);
+    }
+    for (vstate, vscope, victim) in elsewhere {
+        // Another project's message made room: best effort on its file.
         let _ = persist::apply(&vstate, &vscope, &[Op::Remove(vec![victim.clone()])], now.ms);
         w.messages.retain(|m| m.id != victim);
     }
     w.messages.retain(|m| !evict.contains(&m.id));
-    w.messages.push(message);
-    Ok(id)
+    Ok(ids)
+}
+
+/// Check the caps for each draft in turn and append its message to memory;
+/// `evict` and `elsewhere` collect what makes room.
+fn plan_all(
+    w: &mut World, state: &Path, scope: &str, drafts: Vec<Draft>, now: Now,
+    evict: &mut Vec<String>, elsewhere: &mut Vec<(PathBuf, String, String)>,
+) -> Result<Vec<String>, Refusal> {
+    let before = w.messages.len();
+    let mut ids = Vec::new();
+    for draft in drafts {
+        let Some(id) = super::identity::new_message_id() else { return Err(Refusal::Unavailable) };
+        let in_scope = |m: &Message| m.in_scope(state, scope);
+        // What a draft may give up when a cap is full and nothing read can go.
+        let person: &[Kind] = &[Kind::Tab, Kind::User];
+        let user = draft.kind == Kind::User;
+        // Never a victim: what already makes room, and the messages of this call.
+        let off_limits = |evict: &[String], w: &World| -> Vec<String> {
+            evict.iter().cloned().chain(w.messages[before..].iter().map(|m| m.id.clone())).collect()
+        };
+        match &draft.to {
+            Dest::Tab(tab) if draft.kind != Kind::Host => {
+                // Unread direct mail of the recipient (host events have a cap of their own).
+                let unread = |m: &Message| in_scope(m) && m.class == draft.class && m.kind != Kind::Host
+                    && matches!(&m.to, Dest::Tab(to) if to == tab) && !m.read_by_tab(tab);
+                if w.messages.iter().filter(|m| unread(m) && !evict.contains(&m.id)).count() >= MAX_UNREAD_PER_TAB {
+                    let off = off_limits(evict, w);
+                    let victim = if user { person.iter().find_map(|k| w.messages.iter().find(|m| unread(m) && m.kind == *k && !off.contains(&m.id))) } else { None };
+                    let Some(victim) = victim.map(|m| m.id.clone()) else {
+                        return Err(Refusal::InboxFull("That tab has 20 unread messages. Wait until it has read them."));
+                    };
+                    evict.push(victim);
+                }
+            }
+            Dest::Tab(_) => {}
+            Dest::Board => {
+                let board = |m: &Message| in_scope(m) && m.class == draft.class && matches!(m.to, Dest::Board);
+                if w.messages.iter().filter(|m| board(m) && !evict.contains(&m.id)).count() >= MAX_BOARD_POSTS {
+                    let droppable: &[Kind] = if user { person } else { &[Kind::Tab] };
+                    let Some(victim) = w.make_room(&board, &off_limits(evict, w), droppable) else {
+                        return Err(Refusal::InboxFull("The board holds 50 posts that cannot make room yet. Wait until they are read."));
+                    };
+                    evict.push(victim);
+                }
+            }
+        }
+        // The scope's and the process's caps: the oldest read messages make room.
+        if w.messages.iter().filter(|m| in_scope(m) && !evict.contains(&m.id)).count() >= MAX_PER_SCOPE {
+            let droppable: &[Kind] = if user { person } else { &[] };
+            let Some(victim) = w.make_room(&in_scope, &off_limits(evict, w), droppable) else {
+                return Err(Refusal::InboxFull("This project holds too many unread messages. Wait until they are read."));
+            };
+            evict.push(victim);
+        }
+        if w.messages.len() - evict.len() - elsewhere.len() >= MAX_PER_PROCESS {
+            let off: Vec<String> = off_limits(evict, w).into_iter().chain(elsewhere.iter().map(|(_, _, id)| id.clone())).collect();
+            let victim = w.make_room(&|_| true, &off, &[]).or_else(|| {
+                if !user { return None; }
+                w.make_room(&in_scope, &off, &[Kind::Tab]).or_else(|| w.make_room(&|_| true, &off, &[Kind::Tab]))
+            });
+            let Some(victim) = victim else {
+                return Err(Refusal::InboxFull("Too many unread messages are waiting. Wait until they are read."));
+            };
+            match w.messages.iter().find(|m| m.id == victim) {
+                Some(m) if in_scope(m) => evict.push(victim),
+                Some(m) => elsewhere.push((m.state.clone(), m.scope.clone(), victim)),
+                None => {}
+            }
+        }
+        // Only a tab's direct message can start a turn by the wake.
+        let woken = draft.kind != Kind::Tab || matches!(draft.to, Dest::Board);
+        ids.push(id.clone());
+        w.messages.push(Message {
+            state: state.to_path_buf(), scope: scope.to_string(), id, kind: draft.kind, from: draft.from, class: draft.class,
+            to: draft.to, sent_ms: now.ms, reply_to: draft.reply_to, text: draft.text, event: draft.event, depth: draft.depth,
+            read_by: Vec::new(), woken,
+        });
+    }
+    Ok(ids)
 }
 
 /// A tab leaves a sibling (or the board) a plain-text message. `from.kind` is
@@ -737,10 +796,13 @@ pub fn post_user(
         Some(tab) => Dest::Tab(tab.to_string()),
         None => Dest::Board,
     };
-    for class in &classes {
-        let draft = Draft { kind: Kind::User, from: None, class: class.clone(), to: dest.clone(), text: text.to_string(), reply_to: None, event: None, depth: 0 };
-        commit(&mut w, state, scope, draft, now).map_err(refuse)?;
-    }
+    // One class's message and another's are stored together or not at all: a
+    // post that reached some tabs and not others would leave a message with no
+    // notice.
+    let drafts: Vec<Draft> = classes.iter()
+        .map(|class| Draft { kind: Kind::User, from: None, class: class.clone(), to: dest.clone(), text: text.to_string(), reply_to: None, event: None, depth: 0 })
+        .collect();
+    commit_all(&mut w, state, scope, drafts, now).map_err(refuse)?;
     let mut tabs = Vec::new();
     for (binding, _) in &live {
         if let Some(member) = w.members.iter_mut().find(|m| m.binding.same_seat(binding)) { member.depth = 0; }
@@ -799,12 +861,15 @@ pub(super) fn read_inbox(me: &Binding, ack: &[String], now: Now) -> Result<Inbox
     for m in w.messages.iter_mut().filter(|m| m.unread_for(me)) { m.woken = true; }
     let unread: Vec<&Message> = w.messages.iter().filter(|m| m.unread_for(me)).collect();
     let total = unread.len();
-    let page: Vec<&Message> = unread.into_iter().take(INBOX_PAGE).collect();
-    let reached = if page.iter().any(|m| m.kind == Kind::User && matches!(m.to, Dest::Tab(_))) {
+    // Every unread message is covered by this read (marked above), not only the
+    // page that is returned: a tab that never acks cannot keep its depth low by
+    // having ten old, shallow messages in front of a deep one.
+    let reached = if unread.iter().any(|m| m.kind == Kind::User && matches!(m.to, Dest::Tab(_))) {
         Some(0)
     } else {
-        page.iter().filter(|m| m.kind == Kind::Tab).map(|m| m.depth.saturating_add(1)).max()
+        unread.iter().filter(|m| m.kind == Kind::Tab).map(|m| m.depth.saturating_add(1)).max()
     };
+    let page: Vec<&Message> = unread.into_iter().take(INBOX_PAGE).collect();
     let rows = page.into_iter().map(|m| InboxRow {
         id: m.id.clone(), kind: m.kind, from: m.from.clone(), sent_ms: m.sent_ms, reply_to: m.reply_to.clone(),
         text: m.text.clone(), event: m.event.clone(), board: matches!(m.to, Dest::Board),

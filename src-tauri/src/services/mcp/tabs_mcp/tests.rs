@@ -1018,9 +1018,11 @@ fn the_board_keeps_fifty_posts_per_class_and_read_ones_make_room_first() {
     let now = board();
     assert_eq!(now.len(), MAX_BOARD_POSTS);
     assert!(!now.contains(&"note 3".to_string()) && now.contains(&"note 0".to_string()) && now.contains(&"overflow".to_string()));
-    // With nothing fully read, the oldest post goes.
+    // With nothing fully read, a tab's post makes room only by dropping the
+    // oldest unread post of a tab: the user's posts stay.
     assert_eq!(all(&w, &a, "overflow again")["status"], "queued");
-    assert!(!board().contains(&"note 0".to_string()));
+    let now = board();
+    assert!(now.contains(&"note 0".to_string()) && !now.contains(&"overflow".to_string()) && now.contains(&"overflow again".to_string()));
     assert_eq!(board().len(), MAX_BOARD_POSTS);
     assert_eq!(persist::load(state.path(), "p").unwrap().messages.len(), MAX_BOARD_POSTS, "the file agrees");
 }
@@ -1578,4 +1580,109 @@ fn the_lane_has_five_strict_tools() {
     }
     assert!(is_read_only(TOOL_LIST) && is_read_only(TOOL_FILES));
     assert!(!is_read_only(TOOL_SEND) && !is_read_only(TOOL_INBOX) && !is_read_only(TOOL_CLAIM));
+}
+
+// ── Review of I1: caps, depth, notice, probes ───────────────────────────────
+
+fn board_texts(state: &Path) -> Vec<String> {
+    traffic_of(state, "p", None).into_iter().filter(|m| m.board).map(|m| m.text).collect()
+}
+
+#[test]
+fn a_full_board_never_drops_a_users_post_to_make_room_for_a_tabs() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let _b = grant(state.path(), "p", "b", Class::Cloud);
+    let w = World2::new();
+    for i in 0..MAX_BOARD_POSTS {
+        user_post(&w, state.path(), None, &format!("note {i}")).unwrap();
+    }
+    // Nothing read, nothing of a tab's to give up: the tab is told.
+    assert_eq!(all(&w, &a, "squeezing in")["category"], INBOX_FULL);
+    let texts = board_texts(state.path());
+    assert_eq!(texts.len(), MAX_BOARD_POSTS);
+    assert!(texts.contains(&"note 0".to_string()) && !texts.contains(&"squeezing in".to_string()));
+    // The user's next post still gets in: it drops the user's own oldest unread one.
+    user_post(&w, state.path(), None, "latest").unwrap();
+    let texts = board_texts(state.path());
+    assert!(texts.contains(&"latest".to_string()) && !texts.contains(&"note 0".to_string()), "{texts:?}");
+    assert_eq!(texts.len(), MAX_BOARD_POSTS);
+    assert_eq!(persist::load(state.path(), "p").unwrap().messages.len(), MAX_BOARD_POSTS, "the file agrees");
+
+    // A board of the user's posts and one tab post: the tab's goes, never the user's.
+    let state2 = tempfile::tempdir().unwrap();
+    let a2 = grant(state2.path(), "p", "a", Class::Cloud);
+    let _b2 = grant(state2.path(), "p", "b", Class::Cloud);
+    for i in 0..MAX_BOARD_POSTS - 1 {
+        user_post(&w, state2.path(), None, &format!("note {i}")).unwrap();
+    }
+    assert_eq!(all(&w, &a2, "t1")["status"], "queued");
+    assert_eq!(all(&w, &a2, "t2")["status"], "queued");
+    let texts = board_texts(state2.path());
+    assert!(!texts.contains(&"t1".to_string()) && texts.contains(&"t2".to_string()));
+    assert!((0..MAX_BOARD_POSTS - 1).all(|i| texts.contains(&format!("note {i}"))), "{texts:?}");
+}
+
+#[test]
+fn the_users_post_gets_through_full_caps_and_is_stored_for_every_class_or_for_none() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let sender = grant(state.path(), "p", "s", Class::Cloud);
+    let recipients: Vec<Tab> = (0..10).map(|i| grant(state.path(), "p", &format!("r{i}"), Class::Cloud)).collect();
+    let w = World2::new();
+    let to = |r: &Tab, text: &str| post_tab_message(&sender.binding, Target::Tab(&r.binding), text.to_string(), None, w.now);
+    // A peer fills a sibling's inbox: the user's message to it still lands,
+    // in place of the oldest unread message of a tab.
+    for i in 0..MAX_UNREAD_PER_TAB {
+        to(&recipients[0], &format!("t{i}")).unwrap();
+    }
+    assert!(to(&recipients[0], "one more").is_err(), "a tab is refused");
+    user_post(&w, state.path(), Some("r0"), "from the user").unwrap();
+    let texts: Vec<String> = traffic_of(state.path(), "p", Some("r0")).into_iter().map(|m| m.text).collect();
+    assert!(texts.contains(&"from the user".to_string()) && !texts.contains(&"t0".to_string()) && texts.contains(&"t1".to_string()), "{texts:?}");
+    assert_eq!(unread_count_in(state.path(), "p", "r0"), MAX_UNREAD_PER_TAB);
+
+    // The scope's cap: 199 unread, a local tab joins, and one post reaches both classes.
+    for r in &recipients[1..9] {
+        for i in 0..MAX_UNREAD_PER_TAB { to(r, &format!("{i}")).unwrap(); }
+    }
+    for i in 0..(MAX_PER_SCOPE - 1 - 9 * MAX_UNREAD_PER_TAB) { to(&recipients[9], &format!("{i}")).unwrap(); }
+    let _local = grant(state.path(), "p", "l", Class::Local);
+    let held = traffic_of(state.path(), "p", None).len();
+    assert_eq!(held, MAX_PER_SCOPE - 1, "{held}");
+    let reached = user_post(&w, state.path(), None, "all hands").unwrap().tabs;
+    assert_eq!(reached.len(), 12);
+    assert_eq!(board_texts(state.path()).iter().filter(|t| *t == "all hands").count(), 2, "both classes");
+    assert_eq!(traffic_of(state.path(), "p", None).len(), MAX_PER_SCOPE, "the scope cap held");
+
+    // A write that fails stores nothing for any class.
+    let before = traffic_of(state.path(), "p", None).len();
+    persist::fail_writes(true);
+    let refused = user_post(&w, state.path(), None, "will not land");
+    persist::fail_writes(false);
+    assert_eq!(refused, Err("unavailable"));
+    assert_eq!(traffic_of(state.path(), "p", None).len(), before);
+}
+
+#[test]
+fn depth_counts_every_unread_tab_message_not_only_the_page_returned() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let b = grant(state.path(), "p", "b", Class::Cloud);
+    let c = grant(state.path(), "p", "c", Class::Cloud);
+    let w = World2::new();
+    // Ten shallow messages that b never acks sit in front of one deep one.
+    for i in 0..INBOX_PAGE {
+        assert_eq!(w.send(&a, &b, &format!("old {i}"))["status"], "queued");
+    }
+    store::world().lock_ok().members.iter_mut().find(|m| m.binding.same_seat(&c.binding)).unwrap().depth = 4;
+    assert_eq!(w.send(&c, &b, "deep")["status"], "queued");
+    let page = w.call(&b, TOOL_INBOX, json!({}));
+    assert_eq!(page["messages"].as_array().unwrap().len(), INBOX_PAGE);
+    assert_eq!(page["unread"], INBOX_PAGE + 1);
+    assert_eq!(used(&w, &b), 5, "the read covered the deep message too");
+    // Nothing wakes for a message it already covered.
+    assert!(w.wakes(state.path()).is_empty());
 }
