@@ -92,13 +92,13 @@ export function PdfMarkupModel({ tab, ptyId, label, model, agent, disabled }: {
                   key={`${option.index}:${option.label}`}
                   type="button"
                   className={!session.remembered && picker && option.index === picker.current ? "terminal-reader-option current" : "terminal-reader-option"}
-                  disabled={busy}
+                  disabled={busy || option.unavailable}
                   onClick={() => choose(option.index)}
                 >
                   <span className="terminal-reader-option-number">{option.number}</span>
                   <span className="terminal-reader-option-label">
                     <span>{option.label}</span>
-                    {option.description && <small>{option.description}</small>}
+                    {(option.description || option.unavailable) && <small>{option.description ?? t("terminal.reader.modelUnavailable")}</small>}
                   </span>
                 </button>
                 ))}

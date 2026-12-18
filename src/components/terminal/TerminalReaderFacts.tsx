@@ -23,6 +23,7 @@ import { storageKey } from "../../lib/brand";
 import { formatTokens } from "../../lib/tokenStats";
 import { coldPromptCache, formatCacheWriteUsd, formatIdleTime, useAgentResumeCostStore } from "../../stores/agents/agentResumeCost";
 import { isOpenCodeTab } from "../../../mobile-web/src/terminal/openCodeMini";
+import { isAntigravityTab } from "../../../mobile-web/src/terminal/antigravity";
 import { isCopilotTab } from "../../../mobile-web/src/terminal/copilotStatus";
 import { groupOpenCodeModels, isOpenCodeModelList, openCodeModelGroupTitle } from "../../../mobile-web/src/terminal/openCodeModelGroups";
 import { filterModelOptions } from "../../../mobile-web/src/terminal/modelRows";
@@ -499,6 +500,7 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
             <strong>{shownStep?.title ?? t(permissionPicking ? "terminal.reader.modeTitle" : "terminal.reader.modelTitle")}</strong>
             {isOpenCodeTab(agentLabel) && <UntestedTag id="agents.opencode.modelList" />}
             {!isOpenCodeTab(agentLabel) && isCopilotTab(agentLabel) && <UntestedTag id="agents.copilot.modelList" />}
+            {isAntigravityTab(agentLabel) && shownStep?.options.some((option) => option.unavailable) && <UntestedTag id="agents.antigravity.planModels" />}
             {searchable && <UntestedTag id="agents.modelSearch" />}
             <button type="button" className="terminal-reader-picker-close" onClick={close} aria-label={t(permissionPicking ? "terminal.reader.modeClose" : "terminal.reader.modelClose")} title={t(permissionPicking ? "terminal.reader.modeClose" : "terminal.reader.modelClose")}><CloseIcon /></button>
           </div>
@@ -512,8 +514,8 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
               aria-label={t("terminal.reader.modelSearch")}
               onChange={(e) => setModelQuery(e.target.value)}
               onKeyDown={(e) => {
-                // Enter picks the first row found, as the list shows it.
-                const first = modelGroups[0]?.options[0];
+                // Enter picks the first row found that can be taken, as the list shows it.
+                const first = modelGroups.flatMap((group) => group.options).find((option) => !option.unavailable);
                 if (e.key !== "Enter" || !modelQuery.trim() || !first || busy) return;
                 e.preventDefault();
                 choose(first.index);
@@ -532,7 +534,7 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
                   key={`${option.index}:${option.label}`}
                   type="button"
                   className={!session.remembered && picker && option.index === picker.current ? "terminal-reader-option current" : "terminal-reader-option"}
-                  disabled={busy}
+                  disabled={busy || option.unavailable}
                   onClick={() => {
                     if (permissionPicking) {
                       setCodexPermission(undefined);
@@ -544,7 +546,7 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
                   <span className="terminal-reader-option-number">{option.number}</span>
                   <span className="terminal-reader-option-label">
                     <span>{option.label}</span>
-                    {option.description && <small>{option.description}</small>}
+                    {(option.description || option.unavailable) && <small>{option.description ?? t("terminal.reader.modelUnavailable")}</small>}
                   </span>
                 </button>
                 ))}

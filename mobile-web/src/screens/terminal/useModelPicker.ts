@@ -38,18 +38,20 @@ const SELECT_NEXT_WAIT = 700;
  * the session itself). Longer than a redraw, short enough not to linger. */
 const PICKER_GONE_GRACE = 1_200;
 
-/** `step` with the highlighted row's "unavailable" reason from `live` laid on
- * (Antigravity prints it only while the highlight is on that row). The merged
- * list keeps the row it already held, so the reason stays on it for the rest
- * of the opening. Returns `step` itself when there is nothing to add. */
-function withUnavailableRow(step: SelectStep, live: SelectPrompt): SelectStep {
-  const row = live.options[live.current];
-  if (!row?.unavailable) return step;
-  const at = step.options.findIndex((option) => option.number === row.number && option.label === row.label);
-  if (at < 0 || step.options[at].unavailable) return step;
-  const options = step.options.slice();
-  options[at] = { ...options[at], description: row.description, unavailable: true };
-  return { ...step, options };
+/** `step` with the rows `live` draws as unavailable marked so, and the
+ * highlighted one's reason laid on (Antigravity prints it only while the
+ * highlight is on that row). The merged list keeps the row it already held, so
+ * the reason stays on it for the rest of the opening. Returns `step` itself
+ * when there is nothing to add. */
+function withUnavailableRows(step: SelectStep, live: SelectPrompt): SelectStep {
+  let changed = false;
+  const options = step.options.map((option) => {
+    const drawn = live.options.find((row) => row.unavailable && row.number === option.number && row.label === option.label);
+    if (!drawn || (option.unavailable && (!drawn.description || drawn.description === option.description))) return option;
+    changed = true;
+    return { ...option, ...(drawn.description ? { description: drawn.description } : {}), unavailable: true as const };
+  });
+  return changed ? { ...step, options } : step;
 }
 
 /** The model sheet's reading of the picker on screen: OpenCode's walk, the rows
@@ -170,7 +172,7 @@ export function useModelPicker({
    * the whole list. */
   const walking = reveal !== null;
   const listedStep = useMemo<SelectStep | null>(
-    () => (!pickerStep ? null : walkedList ? pickerStep : withUnavailableRow(mergeSelectRows(knownStep, pickerStep, walking), pickerStep)),
+    () => (!pickerStep ? null : walkedList ? pickerStep : withUnavailableRows(mergeSelectRows(knownStep, pickerStep, walking), pickerStep)),
     [pickerStep, walkedList, knownStep, walking],
   );
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -409,7 +411,7 @@ export function useModelPickerAnswers({
     if (!pickerStep || !listedStep || reveal || effortFor) return;
     clearPending();
     const picked = listedStep.options.find((option) => option.number === Number(key));
-    if (!picked) return;
+    if (!picked || picked.unavailable) return;
     // Copilot's rows carry no number to walk by until its walk has listed
     // them all: a tap before then is held, by its label, for the whole list.
     if (copilot && copilotWalk.current?.walking()) {
@@ -448,7 +450,7 @@ export function useModelPickerAnswers({
       return;
     }
     const row = modelPreview.options.find((option) => option.number === Number(key));
-    if (row) setHeldPick(row.label);
+    if (row && !row.unavailable) setHeldPick(row.label);
   };
   const answerModelNow = useRef(answerModel);
   answerModelNow.current = answerModel;

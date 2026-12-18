@@ -2802,7 +2802,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const pickerOptionsRaw: SheetOption[] = (shownStep?.options ?? []).map((option) => ({
     key: String(option.number),
     label: option.label,
-    description: option.description,
+    description: option.description ?? (option.unavailable ? t("terminal.reader.modelUnavailable") : undefined),
     current: option.number === shownAt,
   }));
   const pickerOptions = tab.kind === "agent" && isOpenCodeModelList(agentLabel, shownStep?.title)
@@ -2823,6 +2823,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const effortNow = status?.effort ?? sessionWork?.effort ?? (effortPicked || undefined);
   const effortOffered = tab.kind === "agent" && !tab.local_model && !bare && agentKey === "claude";
   /** Antigravity prints its effort in the footer beside the model, and the
+    disabled: option.unavailable,
    * chip shows it the same way as Claude's: the model, then the level as a gauge. */
   const effortGauge = effortOffered || (antigravity && !tab.local_model && !bare);
   /** The model chip: the model, then the level as a gauge. The tag's own
@@ -3690,7 +3691,9 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
                 ...(picker?.hidden ? [t("terminal.reader.modelListing")] : []),
                 ...(isUntested("agents.copilot.modelList") ? [t("mobile.focus.untested")] : []),
               ].join(" · ") }
-              : undefined}
+              : antigravity && shownStep?.options.some((option) => option.unavailable) && isUntested("agents.antigravity.planModels")
+                ? { text: t("mobile.focus.untested") }
+                : undefined}
         options={pickerOptions}
         waiting={t(!connected
           ? "mobile.model.waitingConnection"

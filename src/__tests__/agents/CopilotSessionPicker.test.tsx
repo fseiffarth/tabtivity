@@ -108,7 +108,7 @@ describe("a Copilot tab's model list", () => {
     }
   });
 
-  it("presses no Enter on a model the plan does not include", async () => {
+  it("sends no key for a model the plan does not include", async () => {
     vi.useFakeTimers();
     try {
       const { result, entered, draw, at } = mount();
@@ -118,9 +118,10 @@ describe("a Copilot tab's model list", () => {
       await elapse(2_000);
       const target = LABELS.indexOf("claude-opus-5.5");
       expect(result.current.shownStep?.options[target].unavailable).toBe(true);
+      const before = at();
       act(() => result.current.choose(target));
       await elapse(1_000);
-      expect(at()).toBe(target);
+      expect(at()).toBe(before);
       expect(entered).toEqual([]);
     } finally {
       vi.useRealTimers();

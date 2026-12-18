@@ -7059,6 +7059,7 @@ export const dict: Dict = {
   "terminal.reader.modelRemembered": "Última lista de esta versión de la CLI. La elección se aplica en cuanto la sesión muestra la suya.",
   "terminal.reader.modelCatalog": "La lista que la CLI imprimió por sí misma. La elección se aplica en cuanto la sesión muestra su lista.",
   "terminal.reader.modelGroup.free": "Gratis",
+  "terminal.reader.modelUnavailable": "No disponible para esta cuenta",
   "terminal.reader.modelGroup.claude": "Claude",
   "terminal.reader.modelGroup.openai": "OpenAI",
   "terminal.reader.modelGroup.gemini": "Gemini",

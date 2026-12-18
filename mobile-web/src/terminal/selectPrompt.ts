@@ -61,8 +61,8 @@ export interface SelectOption {
    * value `description` shows and leave the dialog up. */
   toggle?: true;
   /** A row the dialog will not take (Antigravity's model outside the plan,
-   * `readAntigravityPicker`): its Enter is never pressed; `description`
-   * carries the dialog's own reason. */
+   * `readAntigravityPicker`): listed disabled, its Enter never pressed;
+   * `description` carries the dialog's own reason where it printed one. */
   unavailable?: true;
 }
 

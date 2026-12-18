@@ -7234,6 +7234,7 @@ export const enSource = {
   "terminal.reader.modelRemembered": "Last list from this CLI version. A pick goes in once the session shows its own.",
   "terminal.reader.modelCatalog": "The list the CLI printed on its own. A pick goes in once the session shows its list.",
   "terminal.reader.modelGroup.free": "Free",
+  "terminal.reader.modelUnavailable": "Not available to this account",
   "terminal.reader.modelGroup.claude": "Claude",
   "terminal.reader.modelGroup.openai": "OpenAI",
   "terminal.reader.modelGroup.gemini": "Gemini",

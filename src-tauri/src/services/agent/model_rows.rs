@@ -56,6 +56,9 @@ pub struct Row {
     /// The number the picker printed beside the row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub number: Option<u32>,
+    /// The picker would not take the row (a model outside the account's plan).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unavailable: bool,
 }
 
 /// A picker's rows and the heading it drew above them (OpenCode's sheet groups
@@ -116,6 +119,7 @@ fn bounded(rows: Rows) -> Rows {
         .take(MAX_ROWS)
         .map(|row| Row {
             number: row.number,
+            unavailable: row.unavailable,
             label: clip(&row.label, MAX_LABEL),
             description: row
                 .description
@@ -199,7 +203,7 @@ mod tests {
     use crate::services::agent_versions::version_source;
 
     fn row(label: &str) -> Row {
-        Row { label: label.to_string(), description: None, number: None }
+        Row { label: label.to_string(), description: None, number: None, unavailable: false }
     }
 
     fn list(labels: &[&str]) -> Rows {
@@ -229,6 +233,21 @@ mod tests {
     }
 
     #[test]
+    fn a_row_the_picker_would_not_take_stays_marked() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("model_rows.json");
+        let (build, _) = builds(dir.path());
+        let mut rows = list(&["Gemini 4 Hydrogen", "Gemini 4 Carbon"]);
+        rows.rows[1].unavailable = true;
+        remember_rows_in(&store, "antigravity", "p1", Some(&build), rows.clone()).unwrap();
+        assert_eq!(rows_in(&store, "antigravity", "p1", Some(&build)), Some(rows));
+        // A row kept by an older build carries no mark and reads as available.
+        let old: Row = serde_json::from_str(r#"{"label":"Opus"}"#).unwrap();
+        assert!(!old.unavailable);
+        assert_eq!(serde_json::to_string(&old).unwrap(), r#"{"label":"Opus"}"#);
+    }
+
+    #[test]
     fn a_new_build_replaces_the_rows_and_the_screens_together() {
         let dir = tempfile::tempdir().unwrap();
         let store = dir.path().join("model_rows.json");
@@ -251,7 +270,7 @@ mod tests {
         remember_rows_in(&store, "claude", "p1", Some(&old), list(&["  "])).unwrap();
         assert!(!store.exists());
         let many: Vec<Row> = (0..MAX_ROWS as u32 + 40)
-            .map(|n| Row { label: format!("{n}{}", "x".repeat(500)), description: Some(" ".to_string()), number: Some(n) })
+            .map(|n| Row { label: format!("{n}{}", "x".repeat(500)), description: Some(" ".to_string()), number: Some(n), unavailable: false })
             .collect();
         remember_rows_in(&store, "claude", "p1", Some(&old), Rows { title: Some(" ".to_string()), rows: many }).unwrap();
         let Rows { title, rows } = rows_in(&store, "claude", "p1", Some(&old)).unwrap();

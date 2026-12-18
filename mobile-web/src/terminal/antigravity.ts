@@ -56,7 +56,7 @@
 
 import type { SelectPrompt } from "./selectPrompt";
 
-interface AntigravityLineLike { text: string }
+interface AntigravityLineLike { text: string; spans?: readonly { text: string; className?: string }[] }
 
 /** The registry's label for the CLI is "Google Antigravity"; a tab renamed by
  * the reader still carries it (`agent_label`). */
@@ -108,6 +108,50 @@ const BELOW_REACH = 8;
  * stays up. The note names the model, so it is matched to the highlighted
  * row by its label. */
 const UNAVAILABLE = /^Unavailable\s+·\s+(\S.*)$/u;
+/** 1.6.0's wording of it, naming no model: `Paid plan · Available on paid
+ * plans. Not included with your current plan.` (a user's screenshot). */
+const PAID_PLAN = /^Paid plan\s+·\s.*\bnot included\b/iu;
+/** The dialog's key hint, the next row where a pane too narrow for the stop's
+ * description leaves that out. */
+const KEY_HINT = /^Keyboard:/u;
+
+/** The note under the list that says the highlighted model `label` is outside
+ * the account's plan, put back together where a narrow pane wrapped it. */
+function unavailableNote(lines: readonly AntigravityLineLike[], from: number, label: string): string | undefined {
+  for (let below = from, seen = 0; below < lines.length && seen < BELOW_REACH; below += 1) {
+    const text = lines[below].text.trim();
+    if (!text) continue;
+    seen += 1;
+    if (!/^(?:Unavailable|Paid plan)\s+·/u.test(text)) continue;
+    const parts = [text];
+    for (let next = below + 1; next < lines.length; next += 1) {
+      const more = lines[next].text.trim();
+      if (!more || KEY_HINT.test(more) || WINDOW_RANGE.test(more)) break;
+      parts.push(more);
+    }
+    const note = parts.join(" ");
+    return PAID_PLAN.test(note) || UNAVAILABLE.exec(note)?.[1].startsWith(`${label} `) ? note : undefined;
+  }
+  return undefined;
+}
+
+/** Whether a row's label is drawn dim, which is how the dialog greys a model
+ * the account's plan lacks, highlighted or not. A model it offers is drawn in
+ * the default colour (the highlighted one in blue); only the `(current)` note
+ * after the label is dim on those, so the label alone is asked. */
+function dimLabel(line: AntigravityLineLike, label: string): boolean {
+  // Past the two-column marker, which keeps its own colour.
+  let at = -2;
+  let seen = false;
+  for (const span of line.spans ?? []) {
+    const own = span.text.slice(Math.max(0, -at), Math.max(0, label.length - at));
+    at += span.text.length;
+    if (!own.trim()) continue;
+    if (!(span.className ?? "").split(" ").includes("d")) return false;
+    seen = true;
+  }
+  return seen;
+}
 
 export interface AntigravityPicker extends SelectPrompt {
   /** Index of the input line the dialog is drawn under. Antigravity puts the
@@ -177,31 +221,24 @@ export function readAntigravityPicker(lines: readonly AntigravityLineLike[]): An
   index = skipBlank(lines, index + 1);
 
   const start = index;
-  const rows: { label: string; current: boolean; marked: boolean }[] = [];
+  const rows: { label: string; current: boolean; marked: boolean; dim: boolean }[] = [];
   for (; index < lines.length && rows.length < MAX_ROWS; index += 1) {
     const match = ROW.exec(lines[index].text.replace(/\s+$/u, ""));
     if (!match) break;
     const [, marker, rest] = match;
     const label = rest.replace(CURRENT, "").trim();
     if (!label) break;
-    rows.push({ label: label.slice(0, MAX_LABEL), current: CURRENT.test(rest), marked: marker === "> " });
+    rows.push({ label: label.slice(0, MAX_LABEL), current: CURRENT.test(rest), marked: marker === "> ", dim: dimLabel(lines[index], label) });
   }
   // One highlight, always: a list drawn without one is a frame caught
   // mid-repaint, and walking from a highlight this cannot see is a guess.
   if (rows.length < 2 || rows.filter((row) => row.marked).length !== 1) return null;
 
   const marked = rows.find((row) => row.marked);
-  let unavailable: string | undefined;
-  for (let below = index, seen = 0; below < lines.length && seen < BELOW_REACH; below += 1) {
-    const text = lines[below].text.trim();
-    if (!text) continue;
-    seen += 1;
-    const note = UNAVAILABLE.exec(text);
-    if (note && marked && note[1].startsWith(`${marked.label} `)) {
-      unavailable = text;
-      break;
-    }
-  }
+  const unavailable = marked && unavailableNote(lines, index, marked.label);
+  // Dim tells rows apart only where some are not: a screen dimmed whole says
+  // nothing about the plan.
+  const greyed = rows.some((row) => !row.dim);
 
   let first = 1;
   let total = rows.length;
@@ -228,6 +265,7 @@ export function readAntigravityPicker(lines: readonly AntigravityLineLike[]): An
       number: first + at,
       label: row.label,
       ...(row.current ? { description: "(current)" } : {}),
+      ...(greyed && row.dim ? { unavailable: true as const } : {}),
       ...(row.marked && unavailable ? { description: unavailable, unavailable: true as const } : {}),
     })),
     current: rows.findIndex((row) => row.marked),
@@ -262,9 +300,6 @@ const EFFORT_ROW = /^\s{0,4}Effort\b/u;
 /** Its stops — `●` behind the handle, `◉` the handle, `○` ahead of it. */
 const EFFORT_STOPS = /[●◉○]/gu;
 const HANDLE = "◉";
-/** The dialog's key hint, the next row where a pane too narrow for the stop's
- * description leaves that out. */
-const KEY_HINT = /^Keyboard:/u;
 
 function nextNonBlank(lines: readonly AntigravityLineLike[], from: number): number {
   const index = skipBlank(lines, from + 1);
