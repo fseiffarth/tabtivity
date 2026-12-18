@@ -5,8 +5,9 @@ choices made, gotchas, gate results (with test counts), "Flagged for user".
 
 ## A — contract + export backend
 
-Branch `box-export-a` (from `develop` 921bd6700). Shas: see the end of this
-section (filled after the commit). Step A as planned; the whole pinned wire
+Branch `box-export-a` (from `develop` 921bd6700). Code commit `4cd77f925`, then
+one handoff-only commit on top. Worktree
+`.claude/worktrees/agent-a8e029249210a0f71`. Step A as planned; the whole pinned wire
 contract is in, B and C build on these names unchanged.
 
 **Where things are**
