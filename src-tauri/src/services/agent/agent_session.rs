@@ -3251,6 +3251,7 @@ fn posix_hook_script_body_with(live_dir: &str, proc_root: &str) -> String {
     let hint = crate::services::agent_hint::HINT;
     let name_hint = crate::services::cockpit_mcp::NAME_HINT;
     let notice = crate::services::tabs_mcp::NOTICE;
+    let mid_turn = crate::services::agent_turn::mail_hook_json_post_tool();
     let mail_suffix = crate::services::agent_turn::MAIL_SUFFIX;
     let ask_suffix = crate::services::agent_turn::ASK_SUFFIX;
     let async_word = crate::services::agent_turn::ASYNC_WORD;
@@ -3403,13 +3404,24 @@ fn posix_hook_script_body_with(live_dir: &str, proc_root: &str) -> String {
          \x20 esac\n\
          fi\n\
          # Another agent tab of the project left this one a message (the tab\n\
-         # messages lane): the next real prompt carries one fixed notice beside\n\
-         # itself and spends the marker. The marker is empty; nothing a sibling\n\
-         # wrote reaches the prompt.\n\
-         if [ \"$event\" = UserPromptSubmit ] && [ \"${UPPER}_TAB_AGENT\" = claude ] && [ -n \"${UPPER}_TABS_MCP_URL\" ]; then\n\
+         # messages lane): the next real prompt (Claude, Codex) or, mid-turn, the\n\
+         # next finished tool (PostToolUse, a JSON reply: a bare word is not taken\n\
+         # there) carries one fixed notice and spends the marker. The marker is\n\
+         # empty; nothing a sibling wrote reaches the model. A subagent's own\n\
+         # PostToolUse (its payload names an `agent_id`) leaves the marker for\n\
+         # the tab's agent. The host leaves a marker at most once a minute.\n\
+         if [ -n \"${UPPER}_TABS_MCP_URL\" ] && {{ [ \"${UPPER}_TAB_AGENT\" = claude ] || [ \"${UPPER}_TAB_AGENT\" = codex ]; }}; then\n\
          \x20 mail=\"$dir/${UPPER}_TAB_UID{mail_suffix}\"\n\
-         \x20 if [ -f \"$mail\" ] && ! printf '%s' \"$input\" | grep -Eq '\"prompt\"[[:space:]]*:[[:space:]]*\"[[:space:]]*/(clear|new|resume)'; then\n\
-         \x20   rm -f \"$mail\"; printf '%s\\n' '{notice}'\n\
+         \x20 if [ -f \"$mail\" ]; then\n\
+         \x20   case \"$event\" in\n\
+         \x20     UserPromptSubmit) if ! printf '%s' \"$input\" | grep -Eq '\"prompt\"[[:space:]]*:[[:space:]]*\"[[:space:]]*/(clear|new|resume)'; then\n\
+         \x20       rm -f \"$mail\"; printf '%s\\n' '{notice}'\n\
+         \x20     fi ;;\n\
+         \x20     PostToolUse) case \"${{input%%'\"hook_event_name\"'*}}\" in\n\
+         \x20       *'\"agent_id\"'*) ;;\n\
+         \x20       *) rm -f \"$mail\"; printf '%s\\n' '{mid_turn}' ;;\n\
+         \x20     esac ;;\n\
+         \x20   esac\n\
          \x20 fi\n\
          fi\n\
          # The turn state, from the events the agent fires as it works: a prompt\n\
@@ -3565,6 +3577,7 @@ fn powershell_hook_script_body(live_dir: &str, host_exe: &str) -> String {
     let hint = crate::services::agent_hint::HINT;
     let name_hint = crate::services::cockpit_mcp::NAME_HINT;
     let notice = crate::services::tabs_mcp::NOTICE;
+    let mid_turn = crate::services::agent_turn::mail_hook_json_post_tool();
     let mail_suffix = crate::services::agent_turn::MAIL_SUFFIX;
     let ask_suffix = crate::services::agent_turn::ASK_SUFFIX;
     let async_word = crate::services::agent_turn::ASYNC_WORD;
@@ -3706,11 +3719,21 @@ fn powershell_hook_script_body(live_dir: &str, host_exe: &str) -> String {
          \x20 }}\r\n\
          }}\r\n\
          # A message from another agent tab of the project (see the POSIX twin).\r\n\
-         if (($event -eq 'UserPromptSubmit') -and ($env:{UPPER}_TAB_AGENT -eq 'claude') -and $env:{UPPER}_TABS_MCP_URL) {{\r\n\
+         if ($env:{UPPER}_TABS_MCP_URL -and (($env:{UPPER}_TAB_AGENT -eq 'claude') -or ($env:{UPPER}_TAB_AGENT -eq 'codex'))) {{\r\n\
          \x20 $mail = $rec + '{mail_suffix}'\r\n\
-         \x20 if ((Test-Path -LiteralPath $mail) -and ($payload -notmatch '\"prompt\"\\s*:\\s*\"\\s*/(clear|new|resume)')) {{\r\n\
-         \x20   Remove-Item -LiteralPath $mail -Force -ErrorAction SilentlyContinue\r\n\
-         \x20   Write-Output '{notice}'\r\n\
+         \x20 if (Test-Path -LiteralPath $mail) {{\r\n\
+         \x20   if (($event -eq 'UserPromptSubmit') -and ($payload -notmatch '\"prompt\"\\s*:\\s*\"\\s*/(clear|new|resume)')) {{\r\n\
+         \x20     Remove-Item -LiteralPath $mail -Force -ErrorAction SilentlyContinue\r\n\
+         \x20     Write-Output '{notice}'\r\n\
+         \x20   }} elseif ($event -eq 'PostToolUse') {{\r\n\
+         \x20     $ci = $payload.IndexOf('\"hook_event_name\"')\r\n\
+         \x20     $chead = $payload\r\n\
+         \x20     if ($ci -ge 0) {{ $chead = $payload.Substring(0, $ci) }}\r\n\
+         \x20     if (-not $chead.Contains('\"agent_id\"')) {{\r\n\
+         \x20       Remove-Item -LiteralPath $mail -Force -ErrorAction SilentlyContinue\r\n\
+         \x20       Write-Output '{mid_turn}'\r\n\
+         \x20     }}\r\n\
+         \x20   }}\r\n\
          \x20 }}\r\n\
          }}\r\n\
          # The turn state, from the events the agent fires as it works (see the\r\n\

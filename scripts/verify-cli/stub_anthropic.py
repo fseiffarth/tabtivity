@@ -12,7 +12,8 @@
 #   STUB:ERR <status> <error-type>           answers that HTTP error instead (400 invalid_request_error,
 #                                            401 authentication_error, 429 rate_limit_error, ...).
 # STUB_MODELS=<n> makes GET /v1/models list n models (the /model picker's search box needs more than 25).
-# Every request is logged: offered tools, the directive's prompt, tool results.
+# Every request is logged: offered tools, the directive's prompt, tool results and every
+# `STUBMARK-<WORD>` the request carries (what a hook injected).
 import json,os,re,sys,time
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 port=int(sys.argv[1]); log=open(sys.argv[2],'a',buffering=1)
@@ -46,7 +47,8 @@ class H(BaseHTTPRequestHandler):
         prompt=' '.join(texts(msgs[at])) if at>=0 else ''
         done=[r for m in msgs[at+1:] for r in results(m)]
         rec={'path':self.path,'model':d.get('model'),'stream':d.get('stream'),'tools':tools,'prompt':prompt[-300:],
-             'tool_results':[str(r.get('content'))[:500]+(' [is_error]' if r.get('is_error') else '') for r in done]}
+             'tool_results':[str(r.get('content'))[:500]+(' [is_error]' if r.get('is_error') else '') for r in done],
+             'marks':sorted(set(re.findall(r'STUBMARK-[A-Z0-9-]+',body.decode('utf-8','replace'))))}
         log.write(json.dumps(rec)+'\n')
         m=re.search(r'STUB:(CALL|SEQ|ERR) ([^\n<]*)',prompt) if tools else None
         if m and m.group(1)=='ERR':

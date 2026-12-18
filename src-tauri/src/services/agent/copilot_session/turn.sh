@@ -3,7 +3,9 @@
 # done / idle), for the tab's marks. Copilot runs it on the events in
 # .copilot/hooks/@TURN_FILE@ in the tab's agent home, the event name as $1 and
 # the event as JSON on stdin. Managed by @DISPLAY@; do not edit. Prints
-# nothing, always exits 0.
+# nothing but, when another agent tab of the project left this one a message
+# (an empty `<uid>@MAIL_SUFFIX@` marker, tabs lane held), the one fixed notice as
+# `additionalContext` on a prompt or a finished tool; always exits 0.
 #
 # Only the tab's own conversation moves the record: @ENV@TAB_AGENT names
 # Copilot (set at the spawn, so one under another CLI's tab stays out);
@@ -30,6 +32,18 @@ own=
 if [ -f "$dir/$uid" ] && [ ! -h "$dir/$uid" ]; then own=$(head -c 64 "$dir/$uid" 2>/dev/null); fi
 case $own in $uuid) ;; *) own=$uid ;; esac
 [ "$sid" = "$own" ] || exit 0
+# The next prompt or finished tool carries the fixed notice (Copilot adds a
+# hook's `additionalContext` to the model's input, probed 1.0.128) and spends
+# the marker, which is empty: nothing a sibling wrote reaches the model. The
+# marker is a plain file only (the agent can write the slice).
+case $1 in
+  userPromptSubmitted|postToolUse)
+    mail="$dir/$uid@MAIL_SUFFIX@"
+    if [ -n "${@ENV@TABS_MCP_URL-}" ] && [ -f "$mail" ] && [ ! -h "$mail" ] &&
+      { [ "$1" != userPromptSubmitted ] || ! printf '%s' "$payload" | grep -Eq '"prompt"[[:space:]]*:[[:space:]]*"[[:space:]]*/(clear|new|resume)'; }; then
+      rm -f "$mail"; printf '%s\n' @MAIL_OUT@
+    fi ;;
+esac
 turn=
 case $1 in
   userPromptSubmitted|postToolUse|postToolUseFailure) turn=working ;;

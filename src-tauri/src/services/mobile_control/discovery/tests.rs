@@ -855,6 +855,7 @@ fn a_fresh_tab_reads_since_its_launch_unless_continued() {
 #[test]
 fn agent_label_names_the_cli_not_the_tab() {
     let tab = |label: &str, cmd: &str| SavedTab {
+        id: None,
         label: label.to_string(),
         cmd: cmd.to_string(),
         cwd: String::new(),

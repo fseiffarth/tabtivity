@@ -305,3 +305,122 @@ passed, 23 ignored) and the daemon-lib tests (7126 passed, 20 ignored).
   mailbox, so those messages can come back at a restart; the class filter
   keeps them from the other class.
 - Finding 10 needs the helper work: with the wake off nothing resets depth.
+
+## I4 delivery and phone (plan steps 8, 9)
+
+Branch `tab-coord-i4`, from `f0c19809f` (I1). Worktree
+`.claude/worktrees/agent-a203ac9e7eeed3a15`.
+
+### Commits
+
+1. `46a8abaaf` test(verify-cli): probe whether hook output reaches the model mid-turn
+2. `f6ff6044f` feat(tab-messages): mid-turn and next-prompt hints through each CLI's hook, behind its probe
+3. `23661f90f` feat(mobile): read-only Board route for the phone, from the saved messages file
+4. `41b492fe9` feat(mobile-web): Board sheet in the project drawer, read-only
+5. this handoff (docs only)
+
+### Probe table (stub harness, `scripts/verify-cli/<cli>/inject.py`)
+
+| CLI (version) | Event | Result | Switched on |
+|---|---|---|---|
+| Claude 2.1.352 | `PostToolUse`, JSON `hookSpecificOutput.additionalContext` | reaches the model after the tool result; a bare word does not | yes (JSON) |
+| Claude 2.1.352 | `UserPromptSubmit`, bare stdout | reaches the model beside the prompt | yes |
+| Codex 0.178.0 (`codex exec`, scratch `CODEX_HOME`) | `PostToolUse` JSON; `UserPromptSubmit` bare | same as Claude; bare `PostToolUse` fails | yes |
+| Copilot 1.0.128 (BYOK vs `stub_openai.py`) | `postToolUse`, `userPromptSubmitted`, flat `{"additionalContext":…}` | reaches the model; a bare word does not, on either | yes |
+| Antigravity | not run (needs a read-only copy of `agy`: copying an installed binary is forbidden) | `antigravity/inject.py` written, never run | no (idle delivery only) |
+| OpenCode 2.6.1 | not probed (the plugin API has no known way to add model context) | none written | no |
+| Muse | not probed (a bare run tried to write into the install; `--provider echo` shows no request) | none | no |
+
+Rows and run commands: `docs/third_party_update_checklist.md` section 1.7.
+
+### What was built
+
+- Hooks (step 8): the shared Claude/Codex session hook (sh + PowerShell twins,
+  same bytes out) and Copilot's `turn.sh`/`turn.ps1` print only
+  `tabs_mcp::NOTICE` (fixed sentence, no label/count/path/text), beside the
+  next prompt and after the next finished tool, and remove the marker they saw.
+  A subagent's tool call (header carries `"agent_id"`) leaves the marker for the
+  tab's agent. `/clear`, `/new`, `/resume` prompts get none. An inbox read
+  clears both marker copies; a spent hint never blocks a wake (tested).
+- Marker: `agent_turn::note_mail` rewrites at most once a minute per tab.
+- Phone (step 9): `GET /api/v1/projects/{id}/board` in `host/board.rs`, shape
+  `protocol::MobileBoard`; `tabs_mcp::snapshot_in` reads
+  `tab_messages.json` read-only (never the window's memory, nothing written or
+  pruned; expired rows left out). `SavedTab.id` / `ResolvedTab.saved_id` map
+  saved tab ids to public tab ids (never sent). Drawer entry **Board** opens
+  `BoardSheet` (`mobile-web/src/screens/BoardSheet.tsx`).
+
+### Deviations from the plan, with reasons
+
+- The Codex probe ran `codex exec`, not the TUI (the TUI needs a login). The
+  hook events are the same in both.
+- The once-a-minute throttle lives in `note_mail`, not in the hook (a hook
+  cannot count): a message inside the gap leaves no hint. The wake and the
+  inbox still work; the next prompt after the gap, or an idle wake, delivers.
+- The phone has no round counter or Stop: both exist only in the window's
+  memory and the sidecar must not read it. The sheet says so.
+- Phone claims are not filtered by live membership (window memory); they are
+  filtered to tabs the phone sees, and by the 4 h life.
+- The plan's `mobile-dist/` bundle is gitignored: `npm run mobile:bundle` leaves
+  nothing to commit; the dev build bakes it.
+- With no `settings.json` the Board says "off" (`tabs_mcp::enabled_in` reads an
+  unreadable file as off, as the lane itself does).
+
+### Gotchas
+
+- Vibe shares the hook script but is not hint-enabled (no probe).
+- `stub_openai` and `stub_anthropic` request logs now carry `marks`.
+- Never run `muse` or `agy` in place for a probe: they write into the user's
+  install dir.
+- The phone host test fixtures need a saved tab `id` in `terminals.json` for a
+  message to map to a public tab id; a tab without one is null on the phone.
+- A host event crosses as its name, the tab as a public id, masked paths and a
+  status word only; add a field to `board::event_view` deliberately.
+
+### Gate status
+
+`scripts/gates-job.sh` on the full tree before commit 2 and before commits 3/4:
+all green (brand, whitespace, lint-fe, build, vitest, clippy x3, `cargo test`,
+`test-dlib`). Library tests 7368 passed (23 ignored); vitest 1108 affected files
+passed. New tests: `a_snapshot_reads_the_file_alone_and_changes_nothing`,
+`the_board_route_reads_the_mailbox_file_masks_it_and_leaks_nothing` (+ the
+route added to the scoped-routes test), `a_spent_hint_never_blocks_a_wake_and_an_inbox_read_clears_the_marker`,
+`the_mail_marker_is_left_at_most_once_a_minute_per_tab`,
+`mail_notice_rides_the_next_prompt_or_tool_once_and_spends_the_marker`,
+`the_turn_hook_prints_the_fixed_mail_notice_once_and_spends_the_marker`,
+`MobileBoardSheet.test.tsx` (2) and a Board row in `MobileProjectFiles.test.tsx`.
+Commit 4's gate run covered the tree before a one-line fixture swap in the
+board test (a fake key the privacy check refused became `hunter2`); that test
+was rerun alone.
+
+### For the merge
+
+- `src/lib/i18n/{en,de,es,fr,it}.ts`: one block of 23 `mobile.board.*` keys
+  right after `mobile.gitSheet.missing` in each.
+- `src/lib/untested.ts`: one row `mobile.project.board`, after the last
+  `mobile.*` row.
+- `docs/filemap_backend.md`: two rows (`host/board.rs`, `tabs_mcp/snapshot.rs`);
+  `docs/filemap_frontend.md`: one row (`BoardSheet.tsx`).
+- No `command_class.rs` or `commandClasses.ts` change (no Tauri command).
+- Also: `docs/help/mobile.md` (section "The Board on the phone"),
+  `docs/help/agent-clis.md`, `docs/context/tab_messaging_mcp.md`,
+  `src-tauri/src/services/mobile_control/{protocol,discovery,headless,host}.rs`.
+  I did not touch `src/components/cockpit/`, `src/stores/tabMessages.ts` or
+  `src/lib/window/tabsMcp.ts`.
+
+### Flagged for user
+
+- Antigravity's hook delivery is unprobed: a person with the install runs
+  `python3 -I scripts/verify-cli/antigravity/inject.py <label> <read-only copy
+  of agy> <port>` (with `AGY_CLI_DISABLE_AUTO_UPDATE=1`), and on a pass the
+  Antigravity hook branch can be switched on. OpenCode (plugin API research) and
+  Muse (a signed-in run) are unprobed; both keep idle delivery only.
+- Nothing ran live. Mid-turn check: Messages on for a project, two Claude tabs;
+  make tab A run a long tool-using turn, send it a message from tab B, and see
+  the fixed notice appear after A's next tool (and beside its next prompt when
+  idle); then `tabs_inbox` in A and confirm no second notice.
+- Phone Board check: in the phone app open a project, drawer (☰), **Board**:
+  the timeline shows the messages, claims above it, tap Refresh after a new
+  message; with the desktop closed it still reads; switch tab messages off in
+  Manage CLIs and it says so. Run `npm run backend:stale`; the phone route is
+  backend, so the running window needs the new build.

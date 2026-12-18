@@ -1304,7 +1304,8 @@ body.terminal-open { min-height:0; overflow:hidden; }
 .file-name-cover .file-name { -webkit-line-clamp:5; padding:0; font-size:.78rem; }
 .file-name-chip { align-self:flex-start; padding:1px 5px; border-radius:4px; background:#2c3a55; color:#b9c4e0; font-size:.6rem; font-weight:700; letter-spacing:.06em; }
 .sent-index-more { padding:0 2px; color:#95a6c8; font-size:.68rem; }
-.git-sheet { max-height:92dvh; }
+.git-sheet, .board-sheet { max-height:92dvh; }
+.board-text { white-space:pre-wrap; }
 .git-body { display:grid; gap:6px; overflow:auto; }
 .git-head { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:0; padding:2px 6px; color:#9da3b6; font-size:.84rem; }
 .git-head strong { padding:3px 9px; background:#1c2336; color:#8fb6ff; font-size:.8rem; overflow-wrap:anywhere; }

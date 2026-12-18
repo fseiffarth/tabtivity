@@ -185,6 +185,8 @@ fn fill(template: &str, live_dir: &str, quote: fn(&str) -> String) -> String {
         .replace("@ENV@", concat!(crate::app_upper!(), "_"))
         .replace("@LIVE_DIR@", &quote(live_dir))
         .replace("@TURN_FILE@", TURN_HOOKS.rsplit('/').next().unwrap_or(TURN_HOOKS))
+        .replace("@MAIL_SUFFIX@", crate::services::agent_turn::MAIL_SUFFIX)
+        .replace("@MAIL_OUT@", &quote(&crate::services::agent_turn::mail_hook_json_flat()))
 }
 
 /// The POSIX turn script, recording under `live_dir`.
@@ -517,6 +519,13 @@ mod tests {
     /// Copilot does, under the tab variables `vars`.
     #[cfg(unix)]
     fn fire(script: &Path, event: &str, payload: &str, vars: &[(&str, &str)]) {
+        let out = fire_out(script, event, payload, vars);
+        assert!(out.is_empty(), "{event}: printed {out:?}");
+    }
+
+    /// [`fire`], returning the script's stdout.
+    #[cfg(unix)]
+    fn fire_out(script: &Path, event: &str, payload: &str, vars: &[(&str, &str)]) -> String {
         use std::io::Write;
         use std::process::Stdio;
         let mut cmd = std::process::Command::new("sh");
@@ -532,7 +541,8 @@ mod tests {
             _ => {}
         }
         let out = child.wait_with_output().unwrap();
-        assert!(out.status.success() && out.stdout.is_empty(), "{event}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success(), "{event}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
     #[cfg(unix)]
@@ -658,6 +668,55 @@ mod tests {
         assert_eq!(turn_word(&live, A).as_deref(), Some("working"));
     }
 
+    /// A sibling tab's message leaves an empty `.mail` marker: the next prompt
+    /// or finished tool of the tab's own conversation (tabs lane held) prints
+    /// the one fixed notice as `additionalContext` and spends the marker.
+    #[cfg(unix)]
+    #[test]
+    fn the_turn_hook_prints_the_fixed_mail_notice_once_and_spends_the_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = dir.path().join("live");
+        let script = dir.path().join("turn.sh");
+        std::fs::write(&script, posix_turn_in(&live.to_string_lossy())).unwrap();
+        let tab = [(crate::app_env!("TAB_UID"), A), (crate::app_env!("TAB_AGENT"), "copilot"),
+            (crate::services::root_mcp::TABS_URL_ENV, "http://127.0.0.1:1/mcp/tabs")];
+        let no_lane = [(crate::app_env!("TAB_UID"), A), (crate::app_env!("TAB_AGENT"), "copilot")];
+        let marker = live.join(format!("{A}{}", crate::services::agent_turn::MAIL_SUFFIX));
+        let want = format!("{}\n", crate::services::agent_turn::mail_hook_json_flat());
+        let notice = crate::services::tabs_mcp::NOTICE;
+        // No marker, no output.
+        for event in ["userPromptSubmitted", "postToolUse", "agentStop"] {
+            assert_eq!(fire_out(&script, event, &payload(event, A), &tab), "", "{event}");
+        }
+        std::fs::create_dir_all(&live).unwrap();
+        std::fs::write(&marker, b"").unwrap();
+        // Not an event that carries it, not the lane's absence, not another conversation.
+        assert_eq!(fire_out(&script, "agentStop", &payload("agentStop", A), &tab), "");
+        assert_eq!(fire_out(&script, "postToolUse", &payload("postToolUse", A), &no_lane), "");
+        assert_eq!(fire_out(&script, "postToolUse", &payload("postToolUse", B), &tab), "", "a subagent's tool");
+        let slash = payload("userPromptSubmitted", A).replace("}", r#", "prompt": "/new"}"#);
+        assert_eq!(fire_out(&script, "userPromptSubmitted", &slash, &tab), "", "a session command");
+        assert!(marker.exists());
+        // The mid-turn reply, byte for byte: only the notice, once.
+        assert_eq!(fire_out(&script, "postToolUse", &payload("postToolUse", A), &tab), want);
+        assert!(!marker.exists());
+        assert_eq!(fire_out(&script, "postToolUse", &payload("postToolUse", A), &tab), "");
+        std::fs::write(&marker, b"").unwrap();
+        assert_eq!(fire_out(&script, "userPromptSubmitted", &payload("userPromptSubmitted", A), &tab), want);
+        assert!(!marker.exists());
+        // The turn word is still written beside it.
+        assert_eq!(turn_word(&live, A).as_deref(), Some("working"));
+        let v: Value = serde_json::from_str(want.trim()).unwrap();
+        assert_eq!(v["additionalContext"], notice);
+        assert_eq!(v.as_object().unwrap().len(), 1);
+        // A link at the marker's name is never followed or spent.
+        let target = dir.path().join("users-file");
+        std::fs::write(&target, "keep").unwrap();
+        std::os::unix::fs::symlink(&target, &marker).unwrap();
+        assert_eq!(fire_out(&script, "postToolUse", &payload("postToolUse", A), &tab), "");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
+    }
+
     #[test]
     fn the_powershell_twin_maps_the_same_events() {
         let body = powershell_turn_in(r"C:\state\live_sessions");
@@ -669,6 +728,11 @@ mod tests {
         }
         assert!(!body.contains('@'), "an unfilled placeholder");
         assert!(!posix_turn_in("/state/live").contains('@'), "an unfilled placeholder");
+        // Both twins print the one fixed mail notice, from the same builder.
+        let out = crate::services::agent_turn::mail_hook_json_flat();
+        assert!(body.contains(&format!("Write-Output '{out}'")) && body.contains("_TABS_MCP_URL"), "{body}");
+        assert!(posix_turn_in("/state/live").contains(&format!("printf '%s\\n' '{out}'")));
+        assert!(!out.contains('\''), "it sits in a single-quoted literal");
     }
 
     #[test]

@@ -4940,6 +4940,45 @@ field reads as zero tokens, not as an error. If a field's meaning changes
 (e.g. Claude's `input_tokens` starts including cache), bump `CACHE_VERSION` in
 `token_stats.rs` so the cache rebuilds.
 
+### 1.7 Tab-message hint delivery (hook output reaches the model)
+
+The tab-messages lane may put only the fixed `tabs_mcp::NOTICE` into a model's
+input, through a hook's output (`docs/tab_coordination_plan.md`, section 5). A
+CLI's mid-turn (post-tool) or next-prompt branch is switched on **only** where
+its probe below passed; the rest keep idle delivery (wake, Deliver). A probe
+registers a hook that prints `STUBMARK-<WORD>`, runs a tool-calling turn against
+a stub model (`STUB:CALL`) and reads the stub's log for the word in the model's
+request: a word first seen in the request that holds the tool result was
+injected mid-turn. Re-run each on a new release; a row that fails turns that
+CLI's branch off (in `agent_session.rs`' shared script, `copilot_session/turn.sh`).
+
+| CLI | Event | Output shape | Result | Branch |
+|-----|-------|--------------|--------|--------|
+| Claude 2.1.352 | `PostToolUse` | `{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":…}}` | reaches the model after the tool result; a bare word does not | on |
+| Claude 2.1.352 | `UserPromptSubmit` | bare stdout | reaches the model beside the prompt (in code since v1) | on |
+| Codex 0.178.0 | `PostToolUse` | the same JSON | reaches the model after the tool output; a bare word does not | on |
+| Codex 0.178.0 | `UserPromptSubmit` | bare stdout (the JSON shape works too) | reaches the model beside the prompt | on |
+| Copilot 1.0.128 | `postToolUse` | `{"additionalContext":…}` | reaches the model after the tool result; a bare word does not | on |
+| Copilot 1.0.128 | `userPromptSubmitted` | `{"additionalContext":…}` | reaches the model beside the prompt; a bare word does not | on |
+| Antigravity | `PreInvocation` | `injectSteps` system message | `antigravity/inject.py` written, not run: it needs a read-only copy of the `agy` binary (it updates itself in place) and none may be made from the user's install | off |
+| OpenCode 2.6.1 | plugin | — | not probed: OpenCode 2's plugin API (`ctx.session.hook`, `ctx.tool.hook`) has no documented way to add model context, to be read from its SDK first | off |
+| Muse | hook | — | not run: a bare `muse` writes into its own install folder; `--provider echo` shows no request to read, so a probe needs a signed-in run | off |
+
+Run (each prints per request which markers it carried; outputs under
+`tmp/verify-cli/<cli>/<label>/inject/`; no login, tab variables unset):
+
+```
+python3 -I scripts/verify-cli/claude/inject.py  <label> <claude> <port>
+python3 -I scripts/verify-cli/codex/inject.py   <label> <codex> <port>
+python3 -I scripts/verify-cli/copilot/inject.py <label> <copilot> <port>
+```
+
+Codex runs `codex exec` with `--dangerously-bypass-hook-trust` in a scratch
+`CODEX_HOME` (probe only). The app registers no new Codex event for this, so its
+hook trust hashes do not change. `scripts/verify-cli/antigravity/hooks.py turns`
+already shows an injected `SessionStart` system message reaching the model;
+whether a `PreInvocation` one does needs its own run on a copy of the binary.
+
 ---
 
 ## 2. Ollama

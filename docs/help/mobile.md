@@ -725,6 +725,23 @@ closed too. Only the agent's own file edits are counted: a file it changed
 through a shell command (a script, `sed`, `git mv`) is not listed, and a
 remote project shows no number.
 
+## The Board on the phone
+
+Tap a project's name on the phone and choose **Board** to read what its agent
+tabs have said to each other. It is read-only: you write to the tabs from the
+desktop. It lists, in one timeline, every direct message, post to all tabs,
+note you typed on the desktop and app event (for example two tabs claiming
+the same file), with who sent it, who it went to and whether it is still
+unread or who has read it. Above the timeline are the files the tabs have
+claimed right now.
+
+It reads the project's saved messages, so it works with the desktop closed,
+refreshes when you come back to the app or tap **Refresh**, and covers
+projects only. Message texts have the same masking as the chat: paths are
+shown relative to the project and secrets are hidden. The round counter and
+**Stop** stay on the desktop's Board. When tab messages are switched off in
+Manage CLIs, the Board says so.
+
 ## Local models from the phone
 
 Home → **Local models** opens the Ollama models installed on the desktop

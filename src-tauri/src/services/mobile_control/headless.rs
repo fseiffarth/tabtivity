@@ -2315,6 +2315,7 @@ mod tests {
             tmux_name: concat!(crate::app_slug!(), "-x").into(),
             session_id: session_id.map(str::to_string),
             schedule_target_id: None,
+            saved_id: None,
             cmd: cmd.into(),
             // Absolute on each OS: OpenCode's reader takes no relative folder.
             cwd: if cfg!(windows) { r"C:\nowhere" } else { "/nowhere" }.into(),

@@ -136,6 +136,46 @@ export async function getGitOverview(projectId: string, signal?: AbortSignal): P
     throw reason;
   }
 }
+/** A project's tab messages and file claims, read-only (`protocol::MobileBoard`):
+ * tabs are this phone's public tab ids (null: a tab it does not see), texts
+ * are already masked by the host. The round counter and Stop are the
+ * desktop's. */
+export interface BoardTab { id: string; label: string }
+export interface BoardEvent { event: string; tab: string | null; paths?: string[]; status?: string }
+export interface BoardMessage {
+  id: string;
+  kind: "tab" | "user" | "host";
+  from: string | null;
+  to: string | null;
+  board: boolean;
+  atMs: number;
+  replyTo: string | null;
+  text: string;
+  event?: BoardEvent;
+  readBy: string[];
+  read: boolean;
+}
+export interface BoardClaim { tab: string; paths: string[]; note?: string; atMs: number }
+export interface MobileBoard {
+  on: boolean;
+  available: boolean;
+  tabs: BoardTab[];
+  messages: BoardMessage[];
+  claims: BoardClaim[];
+}
+
+/** The project's Board, read by the phone host from the project's mailbox file
+ * (window open or not). A host older than the route answers a bodiless 404 —
+ * `{ outdated: true }`. */
+export async function getBoard(projectId: string, signal?: AbortSignal): Promise<MobileBoard | { outdated: true }> {
+  try {
+    return await api<MobileBoard>(`/api/v1/projects/${encodeURIComponent(projectId)}/board`, { signal });
+  } catch (reason) {
+    if (reason instanceof ApiError && reason.status === 404 && reason.code === "request_failed") return { outdated: true };
+    throw reason;
+  }
+}
+
 /** One file of the Diverged list. `id` names it to the routes below; `path`
  * is display text. */
 export interface DivergedRow {
