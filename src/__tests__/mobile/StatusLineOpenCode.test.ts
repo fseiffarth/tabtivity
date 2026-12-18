@@ -70,6 +70,21 @@ describe(`${BRAND.display} OpenCode status line: full TUI footer`, () => {
     expect(sessionStatus(screen, "OpenCode")).toEqual({ mode: "build", model: "stub", context: "100%" });
   });
 
+  it("reads a footer too narrow for the palette key, and never takes it for mini's row", () => {
+    // A phone-width pane: the background shell's ` · ` once read as mini's
+    // groups, the spinner and the hint as the model, and the mode went unread.
+    const busy = " ⬝⬝⬝⬝⬝■■■ esc interrupt     ↓ 1 shell · 36.0K (28%)";
+    expect(sessionStatus(lines("", ...box(), busy), "OpenCode")).toEqual({ mode: "build", model: "stub", context: "72%" });
+    expect(openCodeFullFooter(busy)).toEqual({ busy: true, context: "72%" });
+    expect(openCodeFullFooter(" ⬝⬝⬝⬝⬝⬝⬝■ esc again to interrupt   ↓ 1 shell")).toEqual({ busy: true });
+    const idle = " ~/work:develop      36.0K (28%)";
+    expect(sessionStatus(lines("", ...box(), idle), "OpenCode"))
+      .toEqual({ path: "~/work", branch: "develop", mode: "build", model: "stub", context: "72%" });
+    // Without the composer over it, neither row is a frame.
+    expect(sessionStatus(lines("stub answer done", "", busy), "OpenCode")).toBeNull();
+    expect(sessionStatus(lines("stub answer done", "", idle), "OpenCode")).toBeNull();
+  });
+
   it("does not read a folder out of output above the frame", () => {
     const screen = lines(
       "The footer reads",

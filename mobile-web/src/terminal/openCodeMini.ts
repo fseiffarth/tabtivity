@@ -182,11 +182,15 @@ const MINI_COST = /^\$\d/u;
 /** The agent's name as OpenCode prints it (`Build`, `Plan`, `Default`). */
 const MINI_AGENT = /^[A-Z][\w-]*(?: [A-Z][\w-]*){0,2}$/u;
 const MINI_VARIANT = /^(.*?) \[([\w.-]+)\]$/u;
+const COLUMN_GAP = /\S\s{2,}\S/u;
 
 /** `mini`'s status row, or `null` when `text` is not one. */
 export function openCodeMiniRow(text: string): OpenCodeMiniRow | null {
   const row = text.trim();
-  if (!row || BANNER.test(row)) return null;
+  // Mini joins its groups with ` · ` alone; a two-space gap is the full TUI's
+  // footer, whose background-shell group carries a ` · ` too (`↓ 1 shell ·
+  // 36.0K (28%)`) and once read as the model.
+  if (!row || BANNER.test(row) || COLUMN_GAP.test(row)) return null;
   const busy = MINI_BUSY.exec(row);
   const rest = busy ? row.slice(busy[0].length) : row;
   if (busy && !rest) return { busy: true };
@@ -262,6 +266,11 @@ export function openCodeMiniRow(text: string): OpenCodeMiniRow | null {
  * is anchored to the row's end — a wide pane draws the session's sidebar to
  * the right of the composer. */
 const FULL_FOOTER = /\b(?:ctrl|alt|super|meta|shift)\+\S+\s+commands\b|\besc\s+exit shell mode\b/iu;
+/** The same row in a pane too narrow for the palette key (a phone's width):
+ * the spinner — a run of glyphs, where mini's is one — and the interrupt hint,
+ * or the folder column with the context after it. Loose on its own; the
+ * caller reads it only right under the composer. */
+const NARROW_FOOTER = /^\s*(?:[^\p{L}\p{N}\s]{2,}\s+esc (?:again to )?interrupt\b|(?:~|\/|[A-Za-z]:[\\/])\S*\s{2,}\d+(?:\.\d+)?[KM]?\s*\(\d{1,3}%\))/u;
 /** The composer's agent row: the agent in title case, `auto` in auto
  * permission mode, then ` · ` and the model phrase, and ` · ` and the variant.
  * Shell mode prints `Shell` alone. Only its first column is read: anything two
@@ -328,7 +337,7 @@ function footerFolder(text: string): { path?: string; branch?: string } {
 
 /** The row under the full TUI's composer, or `null` when the row is not it. */
 export function openCodeFullFooter(text: string): OpenCodeFooter | null {
-  if (!FULL_FOOTER.test(text)) return null;
+  if (!FULL_FOOTER.test(text) && !NARROW_FOOTER.test(text)) return null;
   const footer: OpenCodeFooter = { busy: /(?:^|\s)esc (?:again to )?interrupt\b/u.test(text) };
   const context = contextLeft(text);
   if (context) footer.context = context;
