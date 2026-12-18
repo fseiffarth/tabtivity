@@ -149,6 +149,8 @@ import { hasSignInTab, overviewSaysSignedIn, readCloudLink, readCloudSession, re
 import { resolveResetAt, type LimitMeters } from "../../../shared/usageReport";
 import { isUntested } from "../../../src/lib/untested";
 import { ChatChanges } from "../components/ChatChanges";
+import { TerminalMirror } from "../components/TerminalMirror";
+import { EMPTY_MIRROR, type MirrorView } from "../terminal/terminalMirror";
 import { AnswerAlbum, type AnswerFiles } from "../components/AnswerFiles";
 import { readSlashCommands, slashCli } from "../slashCommands";
 import {
@@ -168,6 +170,7 @@ import { useResumeSheet } from "./terminal/useResumeSheet";
 import { ResumeSheet } from "./ResumeSheet";
 import { resumeAgentOf } from "../terminal/resumeChats";
 import { useTerminalViewport, useTerminalSocket } from "./terminal/useTerminalSocket";
+import { fitStyle, type ViewportFit } from "../terminal/viewportFit";
 import { useReadableFollow, useEarlierOutput } from "./terminal/useReadableView";
 import {
   useSessionTranscript, useSessionEntries, useSubagentReader, useReadAloud, useLimitsPoll,
@@ -868,7 +871,8 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   /** The attached screen's rows, the viewport only: whether OpenCode has a
    * dialog up over its composer (`openCodeDialogCloseKeys`). */
   const viewportRows = useRef<() => string[]>(() => []);
-  const [viewportHeight, setViewportHeight] = useState<number>();
+  /** Where the screen is pinned while the keyboard comes and goes (`viewportFit`). */
+  const [viewportFit, setViewportFit] = useState<ViewportFit>();
   const [connected, setConnected] = useState(false);
   const [stoppedReason, setStoppedReason] = useState("");
   // The desktop's AI switch is off: the bridge acked what was typed but
@@ -885,6 +889,10 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     return () => window.clearTimeout(id);
   }, [aiOffAt]);
   const [altScreen, setAltScreen] = useState(false);
+  /** Terminal view's session at the phone's width (`terminalMirror.ts`), built
+   * only while `mirrorShown` says Terminal view is on screen. */
+  const [mirror, setMirror] = useState<MirrorView>(EMPTY_MIRROR);
+  const mirrorShown = useRef(false);
   /** The alternate screen's visible frame, on an agent tab. It is not session
    * output — it is repainted whole and has no scrollback behind it — so it
    * reaches neither the reading view nor the history; it is read for the two
@@ -1584,6 +1592,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     setStoppedReason("");
     setAltScreen(false);
     setAltFrame([]);
+    setMirror(EMPTY_MIRROR);
     setCtrl(false);
     setSendFailed(false);
     setModelSheet(false);
@@ -1636,7 +1645,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     return () => { live = false; };
   }, [bare, tab.id]);
 
-  useTerminalViewport({ setViewportHeight });
+  useTerminalViewport({ setViewportFit });
 
 
   useTerminalSocket({
@@ -1646,9 +1655,15 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     setAiOffAt, setAiOff, setAltScreen, setAltFrame, setSendFailed, setLines, setClipped,
     setSignInSheet, setCopiedLink, linkAsked, linkTimer, setLinkAsking, setLinkMissing, setEarlier,
     followReadable, atNewest, setListening, setPreparingVoice, setVoiceStatus, setVoiceFailure,
-    setPending, setScreenTick, paneColumns, setPasswordPrompt,
+    setPending, setScreenTick, paneColumns, setPasswordPrompt, mirrorShown, setMirror,
   });
   useReadableFollow({ readableHost, refreshReadable, altScreen, view, atBottomRef, transcript });
+  // The mirror is built only while Terminal view is shown; opening it reads
+  // the screen at once rather than at the next output.
+  useLayoutEffect(() => {
+    mirrorShown.current = view === "terminal";
+    if (view === "terminal") refreshReadable.current();
+  }, [view]);
   const {
     setComposerTyping, typingStopped, chatUnavailable, sessionFocus, transcriptCurrent,
     transcriptVersion, holdStaleTranscript, setCommitRefresh, uncommitted, uncommittedCount,
@@ -3083,7 +3098,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
     if (view !== choice) chooseView(choice);
   };
   const worktreeCaption = tab.kind !== "agent" && tab.worktree ? [t("terminal.reader.worktree", { name: tab.worktree.label })] : [];
-  return <main className={`terminal-screen ${tab.kind}-tab`} data-view={view} data-rail={railAt} data-overview={paneAt} style={viewportHeight ? { height: viewportHeight } : undefined}><header><button className="back" onClick={back} aria-label={t("common.back")} title={t("common.back")}><ChevronLeftIcon size="1em" /></button>{lantern && <LampButton className="ln-chat-lamp" look={headerLook} size={32} glyph={<TabRowGlyph tab={tab} />} label={headerLampLabel} onClick={() => setHeaderBloom(true)} />}
+  return <main className={`terminal-screen ${tab.kind}-tab`} data-view={view} data-rail={railAt} data-overview={paneAt} data-keyboard={viewportFit?.keyboard ? "" : undefined} style={fitStyle(viewportFit)}><header><button className="back" onClick={back} aria-label={t("common.back")} title={t("common.back")}><ChevronLeftIcon size="1em" /></button>{lantern && <LampButton className="ln-chat-lamp" look={headerLook} size={32} glyph={<TabRowGlyph tab={tab} />} label={headerLampLabel} onClick={() => setHeaderBloom(true)} />}
       {lantern && (isUntested("lantern.phone.chatHeader") || isUntested("lantern.phone.lampGlyph")) && <span className="untested ln-chat-untested">{t("mobile.newTab.untested")}</span>}
       {bare && projectOfTab
         // Tabby's one chat: its CLI is the title, a dropdown, with Relaunch.
@@ -3258,8 +3273,13 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       </div>
     </div>}
     <div className="terminal-body">
-      <div ref={host} className={`terminal${view === "focus" ? " focus-source" : ""}`} />
+      {/* Terminal view shows the session re-wrapped to the phone's width
+          (`TerminalMirror`) over the hidden emulator; a full-screen program
+          (the alternate buffer) is drawn for its own geometry and keeps the
+          panned emulator. */}
+      <div ref={host} className={`terminal${view === "focus" ? " focus-source" : altScreen ? "" : " mirror-source"}`} />
       <div ref={wideHint} className="terminal-wide-hint" aria-hidden="true" />
+      {view === "terminal" && !altScreen && <TerminalMirror mirror={mirror} />}
       {diffsShown && <ChatChanges tabId={tab.id} subagent={view === "focus" ? openStep?.token : undefined}
         subagentTitle={openStep?.task || openStep?.role} visible onOpenFile={project ? openAskedRow : undefined} onClose={() => setDiffsOpen(false)} />}
       {/* The stored session does not depend on the screen, so a full-screen

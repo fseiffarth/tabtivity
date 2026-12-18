@@ -249,6 +249,15 @@ opens that fold for you.
   tab has no conversation, so its pill offers **Reader** (the screen as text)
   and **Terminal**. The desktop offers the same chat on its agent tabs (help
   topic `agent-clis`).
+- **Terminal** on the phone shows the session at the phone's width: the lines
+  the desktop's wider window wrapped are joined and wrapped again to fit, so
+  nothing runs off to the side. Colours, indentation and frames stay as the
+  terminal drew them; a rule across the desktop window is cut to one row. Swipe
+  up and down to scroll; it follows new output while you are at the bottom and
+  stays where you are once you scroll up (**Jump to latest** brings you back).
+  Text can be selected and copied. **Show earlier output** at the top adds older
+  lines. A full-screen program (an editor, `htop`, an agent's full-screen view)
+  still shows the real terminal screen, which you pan with a finger.
 - A prompt sent while Claude Code, Codex or OpenCode's mini view is still busy
   waits in the agent's queue, and its bubble offers **Send now** and **Cancel
   and edit** (the keyboard's K and L). **Cancel and edit** takes the queued

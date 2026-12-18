@@ -635,6 +635,7 @@ export const dict: Dict = {
   "mobile.mode.failed": "Cette session n’est pas passée à {mode} ; elle est revenue au mode précédent.",
   "mobile.mode.none": "Cette session n’indique aucun mode.",
   "mobile.terminal.interrupted": "Connexion interrompue ; reconnexion…",
+  "mobile.terminal.mirrorDropped": "La sortie précédente n’est plus conservée sur ce téléphone.",
   "mobile.tabs.projects": "Projets",
   "mobile.tabs.todo": "Tâches",
   "mobile.tabs.calendar": "Calendrier",

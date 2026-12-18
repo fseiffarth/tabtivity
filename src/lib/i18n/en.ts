@@ -582,6 +582,7 @@ export const enSource = {
   "mobile.mode.failed": "This session did not switch to {mode}; it is back in the mode it was in.",
   "mobile.mode.none": "This session reports no mode.",
   "mobile.terminal.interrupted": "Connection interrupted; reconnecting…",
+  "mobile.terminal.mirrorDropped": "Earlier output is no longer kept on this phone.",
   "mobile.tabs.projects": "Projects",
   "mobile.tabs.todo": "To-do",
   "mobile.tabs.calendar": "Calendar",

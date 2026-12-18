@@ -234,13 +234,15 @@ describe(`${BRAND.display} Mobile terminal pipeline`, () => {
   });
 
   it("clamps a fitted size to what the desktop accepts before sending it", async () => {
-    // No `window` frame from the desktop yet: the fitted size is what goes
-    // out, and a landscape phone with its keyboard up fits fewer rows than the
-    // protocol's floor — which the desktop answers with a close that never
-    // retries.
+    // No `window` frame from the desktop: the fitted size is what goes out
+    // once the opening frames are over (`features` is the last), and a
+    // landscape phone with its keyboard up fits fewer rows than the protocol's
+    // floor — which the desktop answers with a close that never retries.
     terminalState.rows = 3;
     render(<Terminal tab={TAB} back={() => {}} />);
     await act(async () => {});
+    control({ type: "replay" });
+    control({ type: "features", visibility: true });
     expect(terminalState.resized).toEqual([[80, 5]]);
     const frames = sentText().map((frame) => JSON.parse(frame) as { type: string; cols?: number; rows?: number });
     expect(frames.find((frame) => frame.type === "resize")).toEqual({ type: "resize", cols: 80, rows: 5 });
@@ -248,5 +250,45 @@ describe(`${BRAND.display} Mobile terminal pipeline`, () => {
     // The desktop's window geometry, once it arrives, is adopted as it is.
     control({ type: "window", cols: 180, rows: 48 });
     expect(terminalState.resized[terminalState.resized.length - 1]).toEqual([180, 48]);
+  });
+
+  it("tells the desktop no size before the bridge said the window's", async () => {
+    // The bridge opens the phone's tmux client at the window's size. A size
+    // sent on open was the phone's own fit, and under `window-size latest` a
+    // resizing client is the one the window follows: every attach shrank the
+    // desktop's window to the phone and back, and the program redrew twice.
+    render(<Terminal tab={TAB} back={() => {}} />);
+    await act(async () => {});
+    const resizes = () => sentText()
+      .map((frame) => JSON.parse(frame) as { type: string; cols?: number; rows?: number })
+      .filter((frame) => frame.type === "resize");
+    expect(resizes()).toEqual([]);
+
+    control({ type: "replay" });
+    control({ type: "window", cols: 180, rows: 48 });
+    control({ type: "features", visibility: true });
+    expect(resizes()).toEqual([{ type: "resize", cols: 180, rows: 48 }]);
+
+    // A keyboard opening re-applies the same window: nothing new to say, and a
+    // repeat would make the phone the client tmux follows with a size the
+    // desktop may have moved on from.
+    act(() => { window.dispatchEvent(new Event("resize")); });
+    await settle(250);
+    expect(resizes()).toHaveLength(1);
+
+    // A window the desktop changed is said once.
+    control({ type: "window", cols: 200, rows: 50 });
+    expect(resizes()).toEqual([{ type: "resize", cols: 180, rows: 48 }, { type: "resize", cols: 200, rows: 50 }]);
+
+    // A new socket starts over: nothing until its own opening frames.
+    const first = socket();
+    act(() => first.onclose?.());
+    await settle(1_100);
+    expect(socket()).not.toBe(first);
+    expect(resizes()).toEqual([]);
+    control({ type: "replay" });
+    control({ type: "window", cols: 200, rows: 50 });
+    control({ type: "features", visibility: true });
+    expect(resizes()).toEqual([{ type: "resize", cols: 200, rows: 50 }]);
   });
 });
