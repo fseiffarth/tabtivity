@@ -961,9 +961,12 @@ fn the_mcp_command_calls_the_tabs_lane_over_the_container_socket() {
     let dir = tempfile::tempdir().unwrap();
     let script = dir.path().join("mcp.sh");
     // The script accepts exactly the one path a container holds the socket at;
-    // the test points that path at the host-side socket it can reach.
-    let state = dir.path().join("state");
-    let sock = tabs_socket::ensure(&state, "script-project", stub.addr.port(), admit_good()).unwrap();
+    // the test points that path at the host-side socket it can reach. The state
+    // dir is its own tempdir, not a subfolder: macOS's long temp root plus one
+    // more component pushes the socket path past SUN_LEN.
+    let state_dir = tempfile::tempdir().unwrap();
+    let state = state_dir.path();
+    let sock = tabs_socket::ensure(state, "script-project", stub.addr.port(), admit_good()).unwrap();
     // brand-check: allow — an include path is a literal; the script file is renamed at the flip
     let text = include_str!("../../../../scripts/tabtivity-mcp.sh");
     assert!(text.contains(tabs_socket::FENCE_SOCKET), "the script names the fixed in-container socket path");

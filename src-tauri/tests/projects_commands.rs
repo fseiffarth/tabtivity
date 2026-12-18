@@ -2565,7 +2565,9 @@ fn a_set_exported_from_a_box_carries_the_box_section() {
         assert_eq!(manifest.session.as_ref().unwrap()["tabLayout"][0]["key"], "t1");
         assert!(manifest.agent_home.is_some() && manifest.agent_local_home.is_some());
 
-        // Each switch the dialog has also governs the box.
+        // Each switch the dialog has also governs the box. The open archive
+        // goes first: Windows refuses to replace a file that is still open.
+        drop(outer);
         let mut off = request(Some(created.id.clone()), false);
         off.include_files = false;
         off.include_session = false;
@@ -2585,6 +2587,7 @@ fn a_set_exported_from_a_box_carries_the_box_section() {
         assert_eq!(inner.len(), 1, "only the manifest");
 
         // A box that does not exist costs the box, never the members.
+        drop(outer);
         let report = export_project_set_blocking(request(Some("no-such-box".to_string()), false), &mut |_, _, _, _| {})
             .expect("members still export");
         assert_eq!(report.members.iter().filter(|m| m.report.is_some()).count(), 2);
