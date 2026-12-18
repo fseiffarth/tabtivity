@@ -870,6 +870,104 @@ pub fn wrap_pty_options_docker(opts: &mut PtyOptions) -> Result<(), String> {
     Ok(())
 }
 
+// ── Tab messages for container tabs (Linux) ────────────────────────────────
+//
+// `docs/tab_coordination_plan.md`, fixed decision 8. A container has no route
+// to the host's loopback MCP port, so the window serves one Unix socket per
+// project (`local_lane::tabs_socket`) and binds that project's folder
+// read-only into its session container. Only a local project's own container
+// with the network not cut gets the mount; whether a running container really
+// carries it, and holds `curl`, is looked at (`container_tabs_ready`) before a
+// tab is granted anything.
+
+/// Whether a project's spec may give its container the tab messages route:
+/// Linux (Docker Desktop's VM cannot bind a socket), the container enabled,
+/// the network not cut (`--network none` keeps the tabs out, as cut tabs are).
+pub(crate) fn tabs_route_allowed(spec: &SandboxSpec) -> bool {
+    cfg!(target_os = "linux") && spec.enabled && spec.network.as_deref().map(str::trim) != Some("none")
+}
+
+/// The `src:dst` pair of the project's socket folder for its container's
+/// create argv (bound read-only: a socket in a read-only mount still takes
+/// connections, and the container can neither unlink nor replace it), when this process serves the lane (the window) and the spec
+/// allows it. The folder is created here (0700): it must exist before the
+/// engine does, or the engine would create the mount source itself.
+#[cfg(target_os = "linux")]
+fn tabs_lane_mount(project_id: &str, spec: Option<&SandboxSpec>) -> Option<String> {
+    if !crate::services::root_mcp::runtime().is_some_and(|r| r.serves_tabs()) || !spec.is_some_and(tabs_route_allowed) {
+        return None;
+    }
+    let dir = crate::services::local_lane::tabs_socket::prepare_dir(&storage::state_dir(), project_id).ok()?;
+    Some(crate::services::local_lane::tabs_socket::mount_pair(&dir))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn tabs_lane_mount(_project_id: &str, _spec: Option<&SandboxSpec>) -> Option<String> {
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn close_tabs_lane(project_id: &str) {
+    crate::services::local_lane::tabs_socket::close(project_id);
+}
+
+#[cfg(not(target_os = "linux"))]
+fn close_tabs_lane(_project_id: &str) {}
+
+#[cfg(target_os = "linux")]
+fn close_all_tabs_lanes() {
+    crate::services::local_lane::tabs_socket::stop_all();
+}
+
+#[cfg(not(target_os = "linux"))]
+fn close_all_tabs_lanes() {}
+
+/// What `docker inspect` said about a container, for the route: its id (the
+/// cache key of the `curl` check: a recreated container is a new one) and
+/// whether the socket folder is among its mounts. Pure.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn parse_lane_probe(stdout: &str, fence_dir: &str) -> Option<(String, bool)> {
+    let mut words = stdout.split_whitespace();
+    let id = words.next()?.to_string();
+    Some((id, words.any(|dest| dest == fence_dir)))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+thread_local! {
+    /// Test seam: what [`container_tabs_ready`] answers on this thread.
+    pub(crate) static TEST_TABS_READY: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether the project's session container is up with its socket folder
+/// mounted and `curl` inside it: the route can work. Brings the container up
+/// (idempotent, as a tab's own spawn does a moment later). False on any miss:
+/// the tab then stays out of the lane, and the hint is not printed.
+#[cfg(target_os = "linux")]
+pub(crate) fn container_tabs_ready(project_id: &str) -> bool {
+    #[cfg(all(test, target_os = "linux"))]
+    if let Some(answer) = TEST_TABS_READY.with(|t| t.get()) {
+        return answer;
+    }
+    use crate::services::local_lane::tabs_socket::FENCE_DIR;
+    static CURL: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+    let Some(spec) = sandbox_spec_for(project_id).filter(tabs_route_allowed) else { return false };
+    let Some(dir) = project_dir_for(project_id) else { return false };
+    let Ok(name) = up(project_id, Some(&spec), &dir) else { return false };
+    let Ok(out) = docker(&["inspect", "--format", "{{.Id}} {{range .Mounts}}{{.Destination}} {{end}}", &name]) else { return false };
+    let Some((id, mounted)) = out.status.success().then(|| parse_lane_probe(&String::from_utf8_lossy(&out.stdout), FENCE_DIR)).flatten() else { return false };
+    if !mounted { return false; }
+    let mut seen = CURL.get_or_init(Default::default).lock_ok();
+    if let Some(known) = seen.get(&id) { return *known; }
+    let has_curl = docker(&["exec", &name, "sh", "-c", "command -v curl >/dev/null 2>&1"]).is_ok_and(|o| o.status.success());
+    seen.insert(id, has_curl);
+    has_curl
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn container_tabs_ready(_project_id: &str) -> bool {
+    false
+}
+
 // ── Host → container paths ────────────────────────────────────────────────
 
 /// The container-side spelling of a host path.
@@ -1046,6 +1144,11 @@ pub fn up(
     let ro_mounts: Vec<String> = ro_mounts
         .into_iter()
         .chain(guard.read_only.into_iter().map(identical))
+        // The project's tab messages socket folder (Linux, the window only),
+        // kept out of the fingerprint like the mounts above: an existing
+        // container is never recreated under its live tabs for it, and a
+        // container without it simply keeps its tabs out of the lane.
+        .chain(tabs_lane_mount(project_id, spec))
         .collect();
 
     match up_decision(&probe_container(&name), &fingerprint) {
@@ -1129,6 +1232,7 @@ pub fn up_for_project(project_id: &str) -> Result<Option<String>, String> {
 /// best-effort. Only spawns docker when this run actually created the container
 /// or the toggle is currently on — a never-containerized project costs nothing.
 pub fn down_for_project(project_id: &str) {
+    close_tabs_lane(project_id);
     let name = container_name_for(project_id);
     let created = created_set().lock_ok().contains(&name);
     if !created && !sandbox_spec_for(project_id).is_some_and(|s| s.enabled) {
@@ -1150,6 +1254,7 @@ pub fn down_for_project(project_id: &str) {
 /// when this run never created one (a crash's leftovers are `sweep_orphans`'s
 /// job next startup).
 pub fn down_all() {
+    close_all_tabs_lanes();
     if created_set().lock_ok().is_empty() {
         return;
     }
@@ -2946,5 +3051,57 @@ mod tests {
         assert!(a.ends_with(".pid"));
         // Cleanup so other tests never see this entry.
         exec_tabs().lock().unwrap().remove("tab/α:1");
+    }
+    /// The tab messages route of a container (plan step 10): who may be given
+    /// the mount at all. Linux only, the container enabled, the network not cut.
+    #[test]
+    fn the_tabs_route_is_for_an_enabled_container_with_its_network_not_cut_on_linux_only() {
+        let spec = |enabled: bool, network: Option<&str>| SandboxSpec {
+            enabled,
+            network: network.map(str::to_string),
+            ..serde_json::from_value(serde_json::json!({"enabled": true})).unwrap()
+        };
+        let linux = cfg!(target_os = "linux");
+        assert_eq!(tabs_route_allowed(&spec(true, None)), linux);
+        assert_eq!(tabs_route_allowed(&spec(true, Some("bridge"))), linux);
+        assert_eq!(tabs_route_allowed(&spec(true, Some("an-allowlist-net"))), linux);
+        assert!(!tabs_route_allowed(&spec(false, None)), "the toggle off");
+        assert!(!tabs_route_allowed(&spec(true, Some("none"))), "a cut network keeps the tabs out");
+        assert!(!tabs_route_allowed(&spec(true, Some(" none "))));
+    }
+
+    /// The mount as the create argv carries it: the project's own folder, read-only,
+    /// at the fixed path, one extra `-v` and nothing else changed.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_create_argv_binds_the_projects_socket_folder_read_only_and_changes_nothing_else() {
+        use crate::services::local_lane::tabs_socket;
+        let state = std::path::PathBuf::from("/state");
+        let dir = tabs_socket::host_dir(&state, "p1");
+        let pair = tabs_socket::mount_pair(&dir);
+        let args = |ro: &[String]| {
+            docker_create_args("c", "p1", "img", "/home/u", 1000, 1000, "/proj", &[], ro, &HardenOpts { pids_limit: 64, memory: None, cpus: None, network: None, readonly_rootfs: false }, None)
+        };
+        let plain = args(&[]);
+        let with = args(std::slice::from_ref(&pair));
+        let want = format!("{}:{}:ro", dir.to_string_lossy(), tabs_socket::FENCE_DIR);
+        let at = with.iter().position(|a| *a == want).unwrap_or_else(|| panic!("no {want} in {with:?}"));
+        assert_eq!(with[at - 1], "-v");
+        let mut without = with.clone();
+        without.drain(at - 1..=at);
+        assert_eq!(without, plain, "the mount is the only difference");
+        assert!(tabs_socket::FENCE_DIR.starts_with("/run/"));
+        // Neither the state dir nor another project's folder is mounted.
+        assert!(!with.iter().any(|a| a == &format!("{}:{}", state.to_string_lossy(), state.to_string_lossy())));
+        assert_eq!(with.iter().filter(|a| a.contains("local-lane")).count(), 1, "one lane folder, the project's own");
+    }
+
+    #[test]
+    fn the_inspect_probe_names_the_container_and_whether_the_socket_folder_is_mounted() {
+        let dir = "/run/x-tabs";
+        assert_eq!(parse_lane_probe("abc123 /proj /home/u /run/x-tabs \n", dir), Some(("abc123".into(), true)));
+        assert_eq!(parse_lane_probe("abc123 /proj /home/u \n", dir), Some(("abc123".into(), false)));
+        assert_eq!(parse_lane_probe("abc123 /run/x-tabs-other", dir), Some(("abc123".into(), false)), "the whole destination, not a prefix");
+        assert_eq!(parse_lane_probe("", dir), None);
     }
 }

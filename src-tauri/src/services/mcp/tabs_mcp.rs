@@ -143,6 +143,8 @@ mod store;
 pub use identity::Class;
 pub use persist::Kind;
 pub(crate) use identity::{binding_for_spawn, Binding};
+#[cfg(target_os = "linux")]
+pub(crate) use identity::binding_for_container_spawn;
 pub use store::{
     board_state_in, deliver_claim_in, host_claim_in, human_input, post_host_event, post_user, purge_scope, purge_scope_and_claims, purge_scope_and_claims_in, purge_scope_in, set_change_hook, set_hold, sweep,
     traffic, traffic_in, wake_claims_in, BoardState, ClaimView, MessageView, Now, UserPost,

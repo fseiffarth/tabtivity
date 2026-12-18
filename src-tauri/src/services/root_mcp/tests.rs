@@ -4058,3 +4058,165 @@ fn a_runtime_vibe_tab_gets_no_root_lane_and_no_endpoint() {
         assert!(!o.env.contains_key(URL_ENV), "no lane, with_id={with_id}");
     }
 }
+
+/// The container route of the tab messages lane (plan step 10): who is granted
+/// it, over which socket, and that every other row of the grant matrix still
+/// gets nothing. The container itself (up, the mount, `curl`) is the sandbox's
+/// answer, stood in for by `TEST_TABS_READY`; the live check is the user's.
+#[test]
+fn container_tabs_grant_matrix() {
+    use crate::services::{local_lane::tabs_socket, sandbox, tabs_mcp, workspace};
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    let settings = |v: Value| std::fs::write(state.join("settings.json"), v.to_string()).unwrap();
+    let projects = |extra: Value| {
+        let mut entry = json!({"id":"p","name":"P","status":"active","position":0,"local_file":"","directory":state.to_string_lossy(),"sandbox":{"enabled":true}});
+        for (k, v) in extra.as_object().unwrap() { entry[k] = v.clone(); }
+        std::fs::write(state.join("projects.json"), json!([entry]).to_string()).unwrap();
+    };
+    settings(json!({}));
+    projects(json!({}));
+    let saved = |scope: &str, key: &str| {
+        let path = crate::services::mobile_control::headless::session_file(state, scope);
+        let tab = serde_json::from_value(json!({"key":key,"label":key,"cmd":"claude","cwd":state.to_string_lossy(),"kind":"agent"})).unwrap();
+        workspace::tmux_of(&workspace::create_tab_in(&path, scope, tab, None).unwrap().tab).map(str::to_string)
+    };
+    let tmux = saved("p", "mine");
+    let box_tmux = saved("box:b", "boxed");
+    let serving = Runtime { port: 4321, serves_root: true, serves_markup: true, serves_web: true, generation: "test-generation".into() };
+    let container = |cli: &str| {
+        let mut o = opts(cli, &[], Some("p"));
+        o.id = "p:container-tab".into();
+        o.sandbox = true;
+        o.tmux_session = tmux.clone();
+        o
+    };
+    // The token store the socket's check reads is the process's own.
+    let store = super::tokens();
+    let granted = |o: &mut PtyOptions, runtime: &Runtime| {
+        grant_lanes(o, true, Some(runtime), store, state);
+        o.env.get(TABS_TOKEN_ENV).map(|t| (t.clone(), store.authenticate(Some(&format!("Bearer {t}"))).expect("registered")))
+    };
+    let none = |mut o: PtyOptions, runtime: &Runtime, why: &str| {
+        assert!(granted(&mut o, runtime).is_none(), "{why}");
+        for env in [TABS_TOKEN_ENV, TABS_URL_ENV, TABS_SOCKET_ENV] {
+            assert!(!o.env.contains_key(env), "{why}: {env}");
+        }
+    };
+
+    // Not a Linux build: the route does not exist, whatever the container says.
+    #[cfg(not(target_os = "linux"))]
+    none(container("claude"), &serving, "not Linux");
+
+    #[cfg(target_os = "linux")]
+    {
+        sandbox::TEST_TABS_READY.with(|t| t.set(Some(true)));
+        // Granted: a container agent tab of a local project's own container.
+        for cli in ["claude", "codex", "gemini", "opencode"] {
+            let mut o = container(cli);
+            let before = o.args.clone();
+            let (token, session) = granted(&mut o, &serving).unwrap_or_else(|| panic!("{cli}"));
+            assert_eq!(session.identity.caller, Caller::Tabs);
+            assert_eq!(session.identity.project.as_deref(), Some("p"));
+            let binding = session.tabs.as_ref().expect("bound");
+            assert_eq!((binding.seat.scope.as_str(), binding.class.clone(), binding.cli.as_str()), ("p", tabs_mcp::Class::Cloud, cli));
+            assert_eq!(o.env[TABS_SOCKET_ENV], tabs_socket::FENCE_SOCKET);
+            assert_eq!(o.env[TABS_URL_ENV], "http://127.0.0.1:4321/mcp/tabs");
+            assert_eq!(o.args, before, "no native wiring inside a container");
+            assert!(wired(&o).is_empty(), "{cli}: {}", wired(&o));
+            assert_eq!(session.access, Access::initial(Caller::Tabs));
+            // No other lane: the other tokens are not in its env, and the
+            // helper lanes' refusals for a sandbox spawn stand.
+            for other in LANE_TOKEN_ENVS.iter().filter(|e| **e != TABS_TOKEN_ENV) {
+                assert!(!o.env.contains_key(*other), "{cli} got {other}");
+            }
+            // The project's socket is served, and its check admits this token only.
+            assert!(tabs_socket::is_open("p"));
+            let header = format!("Bearer {token}");
+            assert!(container_socket_admits(store, Some(&header), state, "p"), "{cli}");
+        }
+
+        // The socket's check: another project's, another class's, another lane's,
+        // an ended, a revived and an unknown token are all refused alike.
+        let mut mine = container("claude");
+        let (token, session) = granted(&mut mine, &serving).unwrap();
+        let header = format!("Bearer {token}");
+        let admits = |h: Option<&str>, scope: &str| container_socket_admits(store, h, state, scope);
+        assert!(admits(Some(&header), "p"));
+        assert!(!admits(Some(&header), "q"), "another project's socket");
+        assert!(!container_socket_admits(store, Some(&header), &state.join("elsewhere"), "p"), "another state dir");
+        assert!(!admits(None, "p") && !admits(Some("Bearer nope"), "p") && !admits(Some("nope"), "p") && !admits(Some(&token), "p"));
+        assert!(!admits(Some(&format!("Bearer {}", session.id)), "p"), "the stored hash is no credential");
+        let bound = |f: &dyn Fn(&mut Session)| {
+            let mut map = store.map();
+            f(map.get_mut(&session.id).expect("session"));
+        };
+        bound(&|s| s.tabs.as_mut().unwrap().class = tabs_mcp::Class::Local);
+        assert!(!admits(Some(&header), "p"), "another class");
+        bound(&|s| s.tabs.as_mut().unwrap().class = tabs_mcp::Class::Locked("p".into()));
+        assert!(!admits(Some(&header), "p"), "a locked class");
+        bound(&|s| s.tabs.as_mut().unwrap().class = tabs_mcp::Class::Cloud);
+        bound(&|s| s.tabs.as_mut().unwrap().seat.scope = "q".into());
+        assert!(!admits(Some(&header), "p") && !admits(Some(&header), "q"), "a binding that names another project");
+        bound(&|s| s.tabs.as_mut().unwrap().seat.scope = "p".into());
+        bound(&|s| s.identity.caller = Caller::Cockpit);
+        assert!(!admits(Some(&header), "p"), "another lane's session");
+        bound(&|s| s.identity.caller = Caller::Tabs);
+        bound(&|s| s.revived = Some("mux".into()));
+        assert!(!admits(Some(&header), "p"), "a revived session");
+        bound(&|s| s.revived = None);
+        assert!(admits(Some(&header), "p"));
+        store.revoke_for_test(&token);
+        assert!(!admits(Some(&header), "p"), "an ended session");
+        tabs_socket::close("p");
+
+        // Every row that gets nothing, with the container ready.
+        none(PtyOptions { sandbox: false, ..container("claude") }, &serving, "a host tab of a container project");
+        none(PtyOptions { local_only: true, ..container("claude") }, &serving, "local-only tab");
+        none(PtyOptions { local_model: true, ..container("claude") }, &serving, "a local-model tab");
+        let mut stamped = container("claude");
+        stamped.env.insert(super::super::agent_privacy::STAMP_ENV.into(), "p".into());
+        none(stamped, &serving, "a locked launch");
+        none(PtyOptions { project_id: None, ..container("claude") }, &serving, "root console");
+        none(PtyOptions { project_id: None, host_session: true, ..container("claude") }, &serving, "Host session");
+        none(PtyOptions { tmux_session: None, ..container("claude") }, &serving, "no saved tab");
+        none(PtyOptions { tmux_session: None, tmux_attach: tmux.clone(), ..container("claude") }, &serving, "attach-only");
+        none(PtyOptions { project_id: Some("box:b".into()), tmux_session: box_tmux.clone(), ..container("claude") }, &serving, "box tab");
+        none(container("claude"), &Runtime { serves_root: false, ..serving.clone() }, "the Mobile host");
+        none(container("claude"), &Runtime { serves_web: false, ..serving.clone() }, "a server daemon");
+        let mut chat = container("claude");
+        chat.assistant = Some(super::super::assistant::AssistantLaunch { cli: super::super::assistant::AssistantCli::Claude, model: None });
+        none(chat, &serving, "assistant");
+        none(PtyOptions { remote_host_id: Some("w1".into()), ..container("claude") }, &serving, "worker tab");
+        settings(json!({"tabs_mcp": false}));
+        none(container("claude"), &serving, "switched off");
+        std::fs::write(state.join("settings.json"), "{ nope").unwrap();
+        none(container("claude"), &serving, "unreadable settings");
+        settings(json!({}));
+        projects(json!({"mcp_off": ["tabs"]}));
+        none(container("claude"), &serving, "the project's own switch");
+        projects(json!({"sandbox": {"enabled": false}}));
+        none(container("claude"), &serving, "the container toggle off (renderer's flag alone)");
+        projects(json!({"sandbox": {"enabled": true, "network": "none"}}));
+        none(container("claude"), &serving, "a cut container network");
+        projects(json!({"agent_privacy": {"local_models_only": true, "cut_network": true}}));
+        none(container("claude"), &serving, "network cut by the project");
+        projects(json!({"vm": {"enabled": true}}));
+        none(container("claude"), &serving, "VM project");
+        projects(json!({"remote": {"host": "h.example", "remote_path": "/srv/p"}}));
+        none(container("claude"), &serving, "remote project");
+        projects(json!({"compute_hosts": [{"id": "w1", "host": "gpu.example", "remote_path": "/srv/p"}]}));
+        none(PtyOptions { remote_host_id: Some("w1".into()), ..container("claude") }, &serving, "worker host");
+        std::fs::write(state.join("projects.json"), "[]").unwrap();
+        none(container("claude"), &serving, "unregistered project");
+        projects(json!({}));
+        assert!(granted(&mut container("claude"), &serving).is_some(), "the fixture still grants");
+        tabs_socket::close("p");
+
+        // The container is not ready (down, no mount, no curl): nothing, and no socket.
+        sandbox::TEST_TABS_READY.with(|t| t.set(Some(false)));
+        none(container("claude"), &serving, "the container cannot carry the route");
+        assert!(!tabs_socket::is_open("p"));
+        sandbox::TEST_TABS_READY.with(|t| t.set(None));
+    }
+}
