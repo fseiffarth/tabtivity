@@ -98,7 +98,102 @@ machine (load 40): ~40 minutes. Not run live.
 
 ## B — import backend
 
-_pending_
+Branch `box-export-b` (from `box-export-a` b06ec2533). Code commit: see
+`git log box-export-b` (the commit titled `feat(transfer): import a whole box
+from a project set`), then one handoff-only commit. Worktree
+`.claude/worktrees/agent-a79b65ff9d0dbdb39`. Step B as planned; no wire type changed.
+
+**Where things are**
+- `set.rs`: `stored_window` (the in-place stored/unencrypted/in-bounds check,
+  now shared by `member_window`), `box_name_ok` (exactly `box/box.<ext>`),
+  `box_window` (only the entry the manifest's `box` record lists), and the
+  inspect fills `SetInfo.box_info` through `box_section::inspect_box_info`.
+- `box_section.rs`: `open_box` (inner zip in place, `box-export.json` read capped
+  at 16 MiB, newer `BOX_FORMAT` refused), `inspect_box_info`,
+  `import_box_from_set_blocking`, and small pure helpers (`path_rewrites`,
+  `rewrite_paths_once`, `box_named`, `join_named_box`).
+- `boxes.rs`: `claim_new_box_folder(box_id) -> (ProjectBox, PathBuf)`, the only
+  writer of `folder` besides `ensure_box_folder` (documented there, in
+  `box_store::box_folder_root` and in `project_boxes.md`). `join_boxes_by_name`'s
+  doc comment now says a box *set* may create a box, with consent.
+- Docs: `project_transfer.md` ("A whole box" section; the old "never creates a
+  box" line now says single-project import), `project_boxes.md` (two spots),
+  `filemap_backend.md` row.
+
+**Choices**
+- Notes tokens `import_box_from_set` can emit (for `transfer.boxNote.*`):
+  `boxStateNotApplied` (joined an existing box), `memberUnknown` (a requested
+  id is not a registered project; dropped), `folderNotRestored` (claim, unpack
+  or refresh of the folder failed), `sessionUnreadable` (tabs would not parse),
+  `sessionNotRestored` (storing them failed), `sessionSanitized` (the sanitizer
+  downgraded >= 1 tab; also `tabsDowngraded`), `agentHistoryNotRestored`.
+  Only a box section that cannot be read at all returns `Err`, before anything
+  is written (also: a name `clean_box_name` refuses).
+- Existing box by name: found and extended in one `update_boxes` call; if two
+  windows race and `create_box` loses on the name, the join is retried once.
+- **Claimed folder for tabs-only boxes (deviation from the plan's "no folder
+  section, no folder")**: when the folder files are not carried but tabs or
+  conversations are (and the manifest recorded a folder), an empty folder is
+  still claimed, so their paths have somewhere to be re-pointed to (answers A's
+  open question). A box with nothing path-bearing still gets no folder until
+  first open.
+- **`fresh_destination` is replaced by `fresh_box_folder`**: `claim_new_box_folder`
+  creates the folder (exclusive `create_dir`), so `fresh_destination` would
+  always refuse it; the check before unpacking is "a real folder, empty".
+- Any links manifest the file carried (current or legacy name) is deleted right
+  after unpacking; `ensure_box_folder` writes its own. Relations are rebuilt
+  with only source/target/kind/hint (labels clipped to 200 chars, at most 1000),
+  never the file's extra keys. A colour that is not `#rrggbb` is dropped, not an
+  error.
+- Re-pointing is one pass (`rewrite_paths_once`, via a placeholder), so a member
+  landing where another one used to be is not rewritten twice. Longest old
+  prefix first. The agent-history rewrites are the same list plus the two home
+  prefixes, as a project import does.
+- A set whose box section is unreadable still lists the box in the dialog
+  (`box.error`, name from the set's record, `existingBoxId` from that name).
+
+**Gotchas**
+- `import_box_from_set` maps members through the *set manifest's* member records
+  (informational, as the plan says). A lying manifest can only change which
+  imported project goes into the box.
+- A hostile top-level link in the box folder named like a member (`box-alpha`) is
+  an ordinary user link as far as `extract_section` is concerned;
+  `write_box_member_links` then leaves it alone (never clobbers a user file),
+  so that member simply gets no link. See "Flagged".
+- Run on a loaded machine: the full gate run took ~25 minutes; first run failed
+  clippy `cloned_ref_to_slice_refs` in a new test (fixed).
+
+**Gates** (`scripts/gates-job.sh`, one run after the last edit; no frontend
+change so lint-fe/build/vitest skipped): brand, whitespace, clippy
+(`-p tabtivity -p app-serverd --all-targets`), clippy-dlib, clippy-dmn, `cargo
+test -p tabtivity -p app-serverd`, the daemon-build test all PASS. Beforehand,
+targeted: `--lib project_transfer` 47 passed (incl. the 5 new unit tests),
+`--test projects_commands box` 9 passed (5 new). Not run live.
+
+**Tests added**
+- `box_section.rs`: path-rewrite helper (blanks, no-ops, longest first), the
+  rewrite-once case, `open_box` refusals (wrong listed names, listed vs stored
+  name, deflated, not a zip, no manifest, newer format), an unreadable section
+  inspects as `error` with the name kept.
+- `tests/projects_commands.rs`: `a_box_set_imports_as_a_new_box_with_its_state`
+  (full round trip through A's writer: remapped members and relations, colour,
+  new folder, files, user doc text plus fresh block, GEMINI.md remade, member
+  link and user link (unix), tabs re-pointed and the odd command downgraded,
+  conversation in the new home, then the same file again joins and applies
+  nothing), `a_box_set_joins_a_box_named_the_same_in_another_case_and_drops_unknown_ids`,
+  `a_hostile_box_section_stays_inside_the_new_folder` (`..` and backslash
+  names, absolute entry, file through a link, link under a link, planted links
+  manifests), `a_box_section_that_is_not_what_the_set_lists_makes_no_box`.
+
+**Flagged for user**
+- A box folder is an agent working directory that arrives from a file: files in
+  it (for example a `.claude/` settings file) are as trusted as those in an
+  imported project folder, no more. Nothing from it is executed or adopted as
+  intent by this code.
+- A hostile top-level link named like a member leaves that member unlinked
+  (see Gotchas). Harmless to the app (agents are fenced); a reviewer may want
+  the import to drop top-level links that shadow member names.
+- The empty-folder claim for tabs-only boxes (above) departs from the plan text.
 
 ## C — frontend
 
