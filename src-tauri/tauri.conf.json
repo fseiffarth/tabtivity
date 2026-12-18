@@ -1,6 +1,6 @@
 {
   "productName": "Tabtivity",
-  "version": "0.2.155",
+  "version": "0.2.156",
   "identifier": "io.github.fseiffarth.tabtivity",
   "build": {
     "frontendDist": "../dist",
