@@ -142,6 +142,9 @@ export function LinkOpenHint({
 // Dictionary spell check (the Hunspell `spell_check` command): idle time after
 // the last keystroke before the draft is re-checked. A lookup, not a model call.
 const SPELL_DEBOUNCE_MS = 800;
+// A spelling card for a mark nearer the viewport top than this opens below the
+// word instead of above it, so it is not cut off.
+const GRAMMAR_TIP_FLIP_PX = 140;
 
 /** Keys that, typed immediately after an accepted completion, replace the
  *  auto-inserted trailing space (closing punctuation reads better tight). */
@@ -782,6 +785,8 @@ export function CodeEditor({
     // current, and the writes then land against a clean tree.
     reportScrollSync();
     syncScroll();
+    // The card is fixed to the screen; once its word scrolls away it is wrong.
+    setGrammarTip(null);
     if (!onScrollPersist || !restoredScroll.current) return;
     const ta = textareaRef.current;
     if (!ta) return;
@@ -1213,7 +1218,7 @@ export function CodeEditor({
   // Anchored to the mark's box, not the pointer: above the word (below it near
   // the top edge), so the card never covers the word or its own line.
   const [grammarTip, setGrammarTip] = useState<
-    { left: number; top: number; range: GrammarRange } | null
+    { left: number; top: number; markTop: number; below: boolean; range: GrammarRange } | null
   >(null);
   // Close the hover tooltip on a short delay only while the pointer heads from
   // the mark toward the card (to click Fix); any other move closes it at once.
@@ -1226,7 +1231,11 @@ export function CodeEditor({
   }, []);
   const scheduleGrammarTipClose = useCallback(() => {
     cancelGrammarTipClose();
-    grammarTipTimer.current = window.setTimeout(() => setGrammarTip(null), 250);
+    grammarTipTimer.current = window.setTimeout(() => setGrammarTip(null), 200);
+  }, [cancelGrammarTipClose]);
+  const closeGrammarTip = useCallback(() => {
+    cancelGrammarTipClose();
+    setGrammarTip(null);
   }, [cancelGrammarTipClose]);
   useEffect(() => () => cancelGrammarTipClose(), [cancelGrammarTipClose]);
 
@@ -1364,14 +1373,14 @@ export function CodeEditor({
   // the link-layer hit-test: the layer is scroll-synced over the textarea text, so
   // its span rects are the on-screen marks.
   const grammarHitAt = useCallback(
-    (x: number, y: number): GrammarRange | null => {
+    (x: number, y: number): { range: GrammarRange; rect: DOMRect } | null => {
       const layer = grammarLayerRef.current;
       if (!layer) return null;
       for (const span of layer.querySelectorAll<HTMLElement>(".file-viewer-grammar-mark")) {
         const r = span.getBoundingClientRect();
         if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
-          const gi = Number(span.dataset.gi);
-          return grammarRanges[gi] ?? null;
+          const range = grammarRanges[Number(span.dataset.gi)];
+          return range ? { range, rect: r } : null;
         }
       }
       return null;
@@ -2400,6 +2409,8 @@ export function CodeEditor({
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     // Let the IME own composition keys; input events validate any type-through.
     if (e.nativeEvent.isComposing || e.key === "Process") return;
+    // Typing over a spelling card's word: the card goes, it no longer matches.
+    if (grammarTip) closeGrammarTip();
     if (onFollowLink && (e.ctrlKey || e.metaKey) && lastMouse.current) {
       updateLinkHover(lastMouse.current.x, lastMouse.current.y, true);
     }
@@ -2678,16 +2689,32 @@ export function CodeEditor({
     updateLinkHover(e.clientX, e.clientY, e.ctrlKey || e.metaKey);
     setUnclosedTip(unclosedBrackets.length ? unclosedTipAt(e.clientX, e.clientY) : null);
     updateSnippetHover(e.clientX, e.clientY);
-    // Grammar tooltip: open it over a hovered mark, else schedule a close so the
-    // pointer can still reach the open tooltip's Apply button.
+    // Grammar tooltip: open it on a hovered mark, pinned to the mark (it stays
+    // put while the pointer moves within the word). Off the mark it closes at
+    // once, unless the pointer is heading for the card's Fix button.
     if (grammarRanges.length) {
       const hit = grammarHitAt(e.clientX, e.clientY);
       if (hit) {
         cancelGrammarTipClose();
-        setGrammarTip({ left: e.clientX, top: e.clientY, range: hit });
+        if (grammarTip?.range !== hit.range) {
+          const below = hit.rect.top < GRAMMAR_TIP_FLIP_PX;
+          setGrammarTip({
+            left: hit.rect.left,
+            top: below ? hit.rect.bottom : hit.rect.top,
+            markTop: hit.rect.top,
+            below,
+            range: hit.range,
+          });
+        }
       } else if (grammarTip) {
-        scheduleGrammarTipClose();
+        const towardCard = grammarTip.below
+          ? e.clientY > grammarTip.top
+          : e.clientY < grammarTip.markTop;
+        if (towardCard) scheduleGrammarTipClose();
+        else closeGrammarTip();
       }
+    } else if (grammarTip) {
+      closeGrammarTip();
     }
   };
 
@@ -3017,9 +3044,9 @@ export function CodeEditor({
           onKeyUp={(e) => { if (!(e.ctrlKey || e.metaKey)) setLinkHover(false); emitCaret(); }}
           // Fires before the double-click that re-arms them, so a plain click
           // is what clears the occurrence marks.
-          onMouseDown={() => { if (cmdMark) setCmdMark(null); }}
+          onMouseDown={() => { if (cmdMark) setCmdMark(null); if (grammarTip) closeGrammarTip(); }}
           onDoubleClick={onDoubleClick}
-          onBlur={() => { setLinkHover(false); setLinkTip(null); setUnclosedTip(null); dismissSuggestion(); setCompl(null); closePreview(); }}
+          onBlur={() => { setLinkHover(false); setLinkTip(null); setUnclosedTip(null); closeGrammarTip(); dismissSuggestion(); setCompl(null); closePreview(); }}
           onMouseMove={onMouseMove}
           onMouseLeave={() => { setLinkHover(false); setLinkTip(null); setUnclosedTip(null); scheduleGrammarTipClose(); closePreview(); }}
           onClick={onClick}
@@ -3152,7 +3179,7 @@ export function CodeEditor({
       )}
       {grammarTip && (
         <div
-          className={`file-viewer-grammar-tip cat-${grammarTip.range.issue.category}`}
+          className={`file-viewer-grammar-tip cat-${grammarTip.range.issue.category}${grammarTip.below ? " below" : ""}`}
           style={{ left: grammarTip.left, top: grammarTip.top }}
           role="tooltip"
           onMouseEnter={cancelGrammarTipClose}
