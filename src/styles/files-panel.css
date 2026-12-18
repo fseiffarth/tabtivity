@@ -1245,6 +1245,45 @@
   flex-direction: column;
 }
 
+/* The Git view's fold heads (Not staged, Staged, Outgoing, Branches,
+   Worktrees) stack as one block: row height and inset of the list rows, no
+   gap between folded heads, counts in one column at the right edge. An open
+   section keeps a little air under its contents before the next head. */
+.git-change-groups {
+  display: flex;
+  flex-direction: column;
+  margin-top: var(--space-1);
+}
+
+.git-change-group > .sp-head,
+.git-worktree-section > .sp-head {
+  min-height: 26px;
+  margin-top: 0;
+  border-radius: 0;
+}
+
+.git-change-group > .sp-head:hover,
+.git-worktree-section > .sp-head:hover {
+  background-color: var(--pill-hover-bg);
+}
+
+.git-change-group > .sp-head .sp-head-meta,
+.git-worktree-section > .sp-head .sp-head-meta {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.git-change-group > .sp-head svg,
+.git-worktree-section > .sp-head svg {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.git-change-group:has(> .sp-head[aria-expanded="true"]),
+.git-worktree-section:has(> .sp-head[aria-expanded="true"]) {
+  padding-bottom: var(--space-2);
+}
+
 .git-change-error {
   color: var(--danger);
   overflow-wrap: anywhere;
