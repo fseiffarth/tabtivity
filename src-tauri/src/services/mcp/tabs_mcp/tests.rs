@@ -3,6 +3,7 @@ use crate::services::cockpit_mcp;
 use crate::services::cockpit_meta::{self as meta, Meta};
 use crate::services::root_mcp::{revoke_tab, session_alive, test_session_tabs};
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The store and the budgets are process-wide, and some tests move the clock
 /// a day or an hour on, which prunes every other test's messages and budget
@@ -38,6 +39,38 @@ fn grant(state: &Path, scope: &str, tab: &str, class: Class) -> Tab {
     Tab { binding, session, pty }
 }
 
+/// A value the changed-files probe (it runs on a thread of its own) shares with
+/// the test: `borrow_mut`/`borrow` as a `RefCell` has them.
+#[derive(Clone, Default)]
+struct Shared<T>(Arc<Mutex<T>>);
+
+impl<T> Shared<T> {
+    fn borrow_mut(&self) -> std::sync::MutexGuard<'_, T> { self.0.lock_ok() }
+    fn borrow(&self) -> std::sync::MutexGuard<'_, T> { self.0.lock_ok() }
+}
+
+/// How many probes ran.
+#[derive(Clone, Default)]
+struct Counter(Arc<AtomicUsize>);
+
+impl Counter {
+    fn get(&self) -> usize { self.0.load(Ordering::SeqCst) }
+}
+
+/// Holds the probes of the tabs it is set for until it is opened.
+#[derive(Default)]
+struct Gate {
+    open: std::sync::atomic::AtomicBool,
+}
+
+impl Gate {
+    fn open(&self) { self.open.store(true, Ordering::SeqCst); }
+    fn wait(&self) {
+        let until = Instant::now() + Duration::from_secs(20);
+        while !self.open.load(Ordering::SeqCst) && Instant::now() < until { std::thread::sleep(Duration::from_millis(5)); }
+    }
+}
+
 struct World2 {
     enabled: bool,
     registry: Registry,
@@ -48,13 +81,16 @@ struct World2 {
     states: RefCell<std::collections::HashMap<String, &'static str>>,
     activities: RefCell<std::collections::HashMap<String, String>>,
     /// The changed files the probe reports, by saved tab id (absent: no reading).
-    changed_files: RefCell<std::collections::HashMap<String, Vec<String>>>,
-    probes: std::cell::Cell<usize>,
+    changed_files: Shared<std::collections::HashMap<String, Vec<String>>>,
+    probes: Counter,
+    /// While shut, a probe of the tabs in `held` does not return.
+    gate: Arc<Gate>,
+    held: Shared<Vec<String>>,
     files_budget: Duration,
 }
 
 impl World2 {
-    fn new() -> Self { World2 { enabled: true, registry: Registry::Open, now: Now::real(), marks: RefCell::default(), unmarks: RefCell::default(), states: RefCell::default(), activities: RefCell::default(), changed_files: RefCell::default(), probes: std::cell::Cell::new(0), files_budget: files::CALL_BUDGET } }
+    fn new() -> Self { World2 { enabled: true, registry: Registry::Open, now: Now::real(), marks: RefCell::default(), unmarks: RefCell::default(), states: RefCell::default(), activities: RefCell::default(), changed_files: Shared::default(), probes: Counter::default(), gate: Arc::new(Gate::default()), held: Shared::default(), files_budget: files::CALL_BUDGET } }
 
     fn reply(&self, tab: &Tab, message: &Value) -> Value {
         let registry = |_: &Path, _: &str| self.registry;
@@ -63,13 +99,15 @@ impl World2 {
         let unmark = |pty: &str| self.unmarks.borrow_mut().push(pty.to_string());
         let turn_state = |uid: &str| self.states.borrow().get(uid).copied();
         let activity = |b: &Binding| self.activities.borrow().get(&b.seat.id).cloned();
-        let changed = |b: &Binding| {
-            self.probes.set(self.probes.get() + 1);
-            self.changed_files.borrow().get(&b.seat.id).cloned()
-        };
+        let (probes, files, gate, held) = (self.probes.clone(), self.changed_files.clone(), self.gate.clone(), self.held.clone());
+        let changed = Arc::new(move |b: &Binding| {
+            probes.0.fetch_add(1, Ordering::SeqCst);
+            if held.borrow().contains(&b.seat.id) { gate.wait(); }
+            files.borrow().get(&b.seat.id).cloned()
+        });
         let ctx = Context {
             enabled: self.enabled, registry: &registry, label: &label, alive: &session_alive, mark: &mark, unmark: &unmark,
-            turn_state: &turn_state, activity: &activity, changed: &changed, files_budget: self.files_budget, now: self.now,
+            turn_state: &turn_state, activity: &activity, changed, files_budget: self.files_budget, now: self.now,
         };
         handle_with(&tab.session, message, &ctx).expect("a reply")
     }
@@ -1666,6 +1704,25 @@ fn the_users_post_gets_through_full_caps_and_is_stored_for_every_class_or_for_no
 }
 
 #[test]
+fn a_changed_file_name_that_is_not_a_clean_project_path_never_reaches_a_sibling() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant_uid(state.path(), "p", "a", Class::Cloud, "uid-a");
+    let b = grant_uid(state.path(), "p", "b", Class::Cloud, "uid-b");
+    let w = World2::new();
+    let names = ["ok.rs", "src/ok too.rs", "line\nbreak.rs", "bidi\u{202e}gpj.rs", "zero\u{200b}width.rs", "../up.rs", "/abs.rs", "a:b.rs"];
+    w.changed_files.borrow_mut().insert("b".into(), strings(&names));
+    let files = w.call(&a, TOOL_FILES, json!({}));
+    assert_eq!(files["tabs"][0]["changed"], json!(["ok.rs", "src/ok too.rs"]), "{files}");
+    // And the conflict check of a claim sees the same cleaned list.
+    w.changed_files.borrow_mut().insert("b".into(), strings(&["ok.rs", "line\nbreak.rs"]));
+    let later = w.now_plus(files::CACHE_TTL);
+    later.changed_files.borrow_mut().insert("b".into(), strings(&["ok.rs", "line\nbreak.rs"]));
+    let conflicts = later.call(&a, TOOL_CLAIM, json!({"paths": ["ok.rs", "line"]}));
+    assert_eq!(conflicts["conflicts"], json!([{"handle": b.binding.handle, "label": "Cloud tab", "paths": ["ok.rs"], "why": "changed"}]));
+}
+
+#[test]
 fn depth_counts_every_unread_tab_message_not_only_the_page_returned() {
     let _serial = serial();
     let state = tempfile::tempdir().unwrap();
@@ -1685,4 +1742,74 @@ fn depth_counts_every_unread_tab_message_not_only_the_page_returned() {
     assert_eq!(used(&w, &b), 5, "the read covered the deep message too");
     // Nothing wakes for a message it already covered.
     assert!(w.wakes(state.path()).is_empty());
+}
+
+#[test]
+fn a_locked_launch_reads_as_a_local_model_one_and_a_conversation_must_be_known() {
+    let _serial = serial();
+    assert!(!files::local_model(&Class::Cloud));
+    assert!(files::local_model(&Class::Local));
+    assert!(files::local_model(&Class::Locked("p".into())), "a Local-models-only launch is a local-model one");
+    // Claude and Codex read by the saved session id: without one there is no reading.
+    assert!(files::needs_session("claude") && files::needs_session("codex"));
+    assert!(!files::needs_session("opencode") && !files::needs_session("copilot"));
+    let state = tempfile::tempdir().unwrap();
+    let mut no_session = seat(state.path(), "p", "a", Class::Cloud);
+    no_session.launch.session = None;
+    assert_eq!(files::probe(&no_session), None, "no project, no session: absent, never an empty list");
+}
+
+#[test]
+fn a_slow_probe_never_holds_a_call_past_its_budget_or_a_second_caller_or_the_pool() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant_uid(state.path(), "p", "a", Class::Cloud, "uid-a");
+    let _b = grant_uid(state.path(), "p", "b", Class::Cloud, "uid-b");
+    let w = World2 { files_budget: Duration::from_millis(200), ..World2::new() };
+    w.changed_files.borrow_mut().insert("b".into(), strings(&["b.rs"]));
+    w.held.borrow_mut().push("b".into());
+    let started = Instant::now();
+    let first = w.call(&a, TOOL_FILES, json!({}));
+    assert!(started.elapsed() < Duration::from_secs(10), "returned long before the probe's own time: {:?}", started.elapsed());
+    assert_eq!(first["partial"], true, "{first}");
+    assert!(first["tabs"][0].get("changed").is_none());
+    let probes = w.probes.get();
+    // A second caller does not queue behind the run that is alive, nor start another.
+    let again = w.call(&a, TOOL_FILES, json!({}));
+    assert_eq!(again["partial"], true);
+    assert_eq!(w.probes.get(), probes, "one run per tab at a time");
+    // The same for the conflict check of a claim.
+    let claimed = claim(&w, &a, &["b.rs"]);
+    assert_eq!(claimed["conflicts"], json!([]));
+    assert_eq!(w.probes.get(), probes);
+    // When the run ends it fills the cache.
+    w.gate.open();
+    let until = Instant::now() + Duration::from_secs(20);
+    while files::in_flight() > 0 && Instant::now() < until { std::thread::sleep(Duration::from_millis(10)); }
+    assert_eq!(files::in_flight(), 0);
+    let done = w.call(&a, TOOL_FILES, json!({}));
+    assert_eq!(done["tabs"][0]["changed"], json!(["b.rs"]), "{done}");
+    assert!(done.get("partial").is_none());
+    assert_eq!(w.probes.get(), probes, "answered from the cache the run filled");
+}
+
+#[test]
+fn at_most_a_few_probes_are_alive_at_once() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant_uid(state.path(), "p", "a", Class::Cloud, "uid-a");
+    let w = World2 { files_budget: Duration::from_millis(150), ..World2::new() };
+    for i in 0..files::MAX_IN_FLIGHT + 3 {
+        let id = format!("s{i}");
+        let _ = grant_uid(state.path(), "p", &id, Class::Cloud, &format!("uid-{id}"));
+        w.held.borrow_mut().push(id);
+    }
+    let reply = w.call(&a, TOOL_FILES, json!({}));
+    assert_eq!(reply["partial"], true);
+    assert!(files::in_flight() <= files::MAX_IN_FLIGHT, "{}", files::in_flight());
+    assert!(w.probes.get() <= files::MAX_IN_FLIGHT + 1, "{} probes started", w.probes.get());
+    w.gate.open();
+    let until = Instant::now() + Duration::from_secs(20);
+    while files::in_flight() > 0 && Instant::now() < until { std::thread::sleep(Duration::from_millis(10)); }
+    assert_eq!(files::in_flight(), 0, "nothing is left running");
 }

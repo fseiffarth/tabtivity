@@ -34,7 +34,7 @@
 //! through [`set_change_hook`].
 
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use app_core::sync::LockExt;
@@ -284,6 +284,9 @@ pub fn registry_at(state: &Path, scope: &str) -> Registry {
     }
 }
 
+/// A changed-files probe ([`Context::changed`]): owned and `Send`, so it can run on a thread of its own.
+pub(crate) type ChangedFn = dyn Fn(&Binding) -> Option<Vec<String>> + Send + Sync;
+
 /// What a tool call needs that is not in the message — the world, passed in
 /// so a test can set it.
 pub(crate) struct Context<'a> {
@@ -305,8 +308,10 @@ pub(crate) struct Context<'a> {
     /// A sibling's fresh activity line, its own spawn's only.
     pub activity: &'a dyn Fn(&Binding) -> Option<String>,
     /// The project-relative files a tab's conversation changed that are still
-    /// uncommitted (`files::probe`); `None` without a reading.
-    pub changed: &'a dyn Fn(&Binding) -> Option<Vec<String>>,
+    /// uncommitted (`files::probe`); `None` without a reading. Run on a thread
+    /// of its own and waited for only as long as the call's budget has left,
+    /// so it is owned and `Send`.
+    pub changed: Arc<ChangedFn>,
     /// How long one call may spend on `changed`.
     pub files_budget: Duration,
     pub now: Now,
@@ -340,7 +345,7 @@ pub fn handle_message(session: &Session, message: &Value) -> Option<Value> {
     handle_with(session, message, &Context {
         enabled, registry: &registry_at, label: &label, alive: &crate::services::root_mcp::session_alive, mark: &mark,
         unmark: &crate::services::agent_turn::clear_mail, turn_state: &awareness::turn_state, activity: &awareness::sibling_activity,
-        changed: &files::probe, files_budget: files::CALL_BUDGET, now: Now::real(),
+        changed: Arc::new(files::probe), files_budget: files::CALL_BUDGET, now: Now::real(),
     })
 }
 
