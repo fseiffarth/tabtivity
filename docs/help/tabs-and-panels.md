@@ -131,7 +131,9 @@ under the cards lists the project's archive.
 
 An agent tab's **Chat** stands in one centred column: answers as plain text,
 your prompts as bubbles at the right, the message box under them and the model,
-limits and context left in the line below it. Under each answer, the first
+limits and context left in the line below it. For Claude, context left is the
+share of the model's whole window; Claude may compact the conversation sooner,
+and a status line of your own can show that nearer mark. Under each answer, the first
 button copies it and **→** continues from it in a new chat.
 
 On a wide pane, **In this chat** stands at the right: your prompts in order,

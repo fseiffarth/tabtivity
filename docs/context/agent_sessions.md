@@ -215,7 +215,11 @@ conversation (after the nested-CLI guard, never from a payload naming an
 newest main answer's tokens with the size into `usage.context_left`, none when
 a compaction is newer than the answer, and the record's model fills the tab's
 model only before any answer (`agent_session_model`, `AgentTranscript.model`).
-It is cleared with the turn record (`agent_turn::clear_paths`).
+It is cleared with the turn record (`agent_turn::clear_paths`). The chats show
+this figure before the one on Claude's status line (`shownContextLeft`): the
+payload's `remaining_percentage` counts down to the auto-compact window while
+`context_window_size` names the model's (2.1.352, measured: 37,177 tokens of
+1,000,000 reported as 9% used).
 
 For Claude the key is its launch id (`--session-id`); Codex mints its own id so
 the key is a separate per-tab uuid and the backend injects

@@ -1661,10 +1661,11 @@ describe("the Reader's live rows", () => {
     expect(facts.textContent).toContain("5h 29%");
   });
 
-  it("shows the context left as the limits do, words or a bar on their toggle, from the screen's line or the stored record", async () => {
+  it("shows the context left as the limits do, words or a bar on their toggle, from the stored record or the screen's line", async () => {
+    let usage: object | undefined;
     invoke.mockImplementation((command: string) => Promise.resolve(
-      command === "agent_tab_transcript" ? { ...transcript, truncated: false, usage: { contextLeft: 91 } } : []));
-    // The screen's own line wins; with none on screen the record fills the gap.
+      command === "agent_tab_transcript" ? { ...transcript, truncated: false, usage } : []));
+    // With no record the screen's line fills the gap.
     term = fakeTerminal(["> fix it", "", "✻ Thinking… (9s · ↓ 1.2k tokens · esc to interrupt)", ">", "~/p (develop) · Opus 4.1 · 85% context left"]);
     registerTerminal("p:agent-1", term);
     const first = reader(host);
@@ -1679,8 +1680,8 @@ describe("the Reader's live rows", () => {
     expect(fact()?.querySelector<HTMLElement>(".terminal-reader-limit-bar > span")?.style.width).toBe("85%");
     fireEvent.click(fact()!);
     first.unmount();
-    term = fakeTerminal(["> fix it", "", "✻ Thinking… (9s · ↓ 1.2k tokens · esc to interrupt)", ">", "~/p (develop) · Opus 4.1"]);
-    registerTerminal("p:agent-1", term);
+    // Claude's line counts down to its auto-compact window: the record wins.
+    usage = { contextLeft: 91 };
     reader(host);
     await waitFor(() => expect(fact()?.textContent).toContain("91% context left"));
     fireEvent.click(fact()!);

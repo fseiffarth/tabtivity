@@ -33,7 +33,8 @@ import { currentMode, modeChoices, modeFixed, modeOffered, shiftTabKey } from ".
 import { readableScreen } from "../../../mobile-web/src/terminal/readableScreen";
 import { CODEX_BOX_RULE, codexComposerFrame, sessionStatus } from "../../../mobile-web/src/terminal/statusLine";
 import { sessionLimits } from "../../../mobile-web/src/terminal/sessionUsage";
-import { CONTEXT_LOW_PERCENT, contextMeterPercent } from "../../../mobile-web/src/terminal/contextMeter";
+import { CONTEXT_LOW_PERCENT, contextMeterPercent, shownContextLeft } from "../../../mobile-web/src/terminal/contextMeter";
+import { agentFamily } from "../../../shared/agentComposer";
 import { limitMeters, parseUsageReport, resolveResetAt, type LimitMeters } from "../../../shared/usageReport";
 import { STATUS_AGENTS, TerminalReaderStatus, type ReaderPanel } from "./TerminalReaderStatus";
 import { CONTEXT_AGENTS, TerminalReaderContext } from "./TerminalReaderContext";
@@ -421,7 +422,7 @@ export function TerminalReaderFacts({ tab, ptyId, agentLabel, live, modelTag, us
     });
   };
 
-  const contextLeft = status?.context ?? (usage?.contextLeft != null ? `${usage.contextLeft}%` : undefined);
+  const contextLeft = shownContextLeft(agentFamily(agentLabel), status?.context, usage?.contextLeft);
   const contextMeter = contextMeterPercent(contextLeft);
   // Claude's resume figures win (they carry its cost estimate); this covers
   // an open tab left idle past its cache's lifetime, and Codex. Gone while a

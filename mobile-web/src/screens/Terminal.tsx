@@ -94,7 +94,7 @@ import { readPromptSuggestion } from "../terminal/promptSuggestion";
 import { NEXT_PROMPT_CLAUDE_SETTLE_MS, NEXT_PROMPT_SETTLE_MS, useNextPrompt, usePageShown, usePromptCompletion, useWorkEndKey } from "../terminal/nextPrompt";
 import { readLiveQuestion } from "../terminal/liveDialog";
 import { transcriptModelTag } from "../../../src/lib/agents/agentModel";
-import { CONTEXT_LOW_PERCENT, contextMeterPercent } from "../terminal/contextMeter";
+import { CONTEXT_LOW_PERCENT, contextMeterPercent, shownContextLeft } from "../terminal/contextMeter";
 import { worktreeChoiceText, worktreeMoveNote } from "../../../src/lib/agents/agentWorktrees";
 import { sessionLimits } from "../terminal/sessionUsage";
 import { installFocusSwipe } from "../terminal/focusSwipe";
@@ -1796,7 +1796,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
   const cutPrompt = transcript?.truncated && !sinceClear ? transcript.cutPrompt : undefined;
   const cutPromptMoment = chatMoment(cutPrompt?.at);
   const cutPromptTime = cutPromptMoment ? chatTime(cutPromptMoment) : undefined;
-  const contextLeft = status?.context ?? (storedUsage?.contextLeft != null ? `${storedUsage.contextLeft}%` : undefined);
+  const contextLeft = shownContextLeft(agentKey, status?.context, storedUsage?.contextLeft);
   const contextMeter = contextMeterPercent(contextLeft);
   const limitTime = new Date(limitsNow);
   const fromPanel = !!(limits.session || limits.week);
@@ -3808,7 +3808,7 @@ export function Terminal({ tab, project: projectOfTab, back, pickModel = false, 
       onPick={chooseLocation}
       onClose={() => { if (!locationMoving) setLocationSheet(false); }}
     />}
-    {statusSheet && <StatusSheet tab={tab} live={status} onLimits={rememberLimits} onClose={() => setStatusSheet(false)} signIn={signInWay} />}
+    {statusSheet && <StatusSheet tab={tab} live={status && { ...status, context: contextLeft }} onLimits={rememberLimits} onClose={() => setStatusSheet(false)} signIn={signInWay} />}
     {signInSheet && <SignInSheet
       tabId={tab.id}
       agent={agentLabel}
