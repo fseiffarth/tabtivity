@@ -148,7 +148,7 @@ pub async fn tabs_mcp_clear(scope: String) -> Result<usize, String> {
 
 /// The per-project idle wake's claim (plan step 7), asked by the window's
 /// `TabMessagesHost` on every change: re-reads the opt-in and the switch,
-/// then claims one wake per unread batch per listed tab (6 per tab per hour).
+/// then claims one wake per unread batch per listed tab (12 per tab per hour).
 /// The window queues the notice for each target returned, and nothing else.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn tabs_mcp_wake_claim(scope: String) -> Result<Wake, String> {
@@ -181,10 +181,12 @@ fn wake_in(state: &std::path::Path, scope: &str, opted_in: bool, alive: &dyn Fn(
 /// The user typed into tab PTY `id` (desktop or phone; the window reports it
 /// only while some project opts in to the wake): its woken turn, if any, is
 /// over, so what it sends next may wake its recipient again.
+/// Async over a blocking body: it takes the store's lock, which another call
+/// may hold while it patches the mailbox file.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub fn tabs_mcp_human_input(ctx: crate::tauri_host::Ctx, id: String) {
+pub async fn tabs_mcp_human_input(ctx: crate::tauri_host::Ctx, id: String) {
     let id = crate::commands::terminal::pty_id_for(&ctx, ctx.get::<crate::terminal::RegistryState>(), id);
-    tabs_mcp::human_input(&id);
+    let _ = app_core::rt::spawn_blocking(move || tabs_mcp::human_input(&id)).await;
 }
 
 /// Store the per-project wake opt-in in `projects.json` (off removes the key:

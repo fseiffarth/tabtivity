@@ -121,7 +121,18 @@ message 24 h, an unread one and a board post 7 days; 20 unread per recipient
 posts per scope and class. A respawn or `--resume` of a saved tab keeps its
 handle, inbox and claim; a closed tab stops being listed at its PTY exit and
 its claim goes at the next sweep. Acked messages stay, marked read, so the
-user can still read them; they make room first when a cap is hit.
+user can still read them; they make room first when a cap is hit. The caps
+are for agents: with nothing read to drop, a tab's message is refused
+(`inbox_full`), except that a tab's board post may replace the oldest unread
+board post of a tab; a `user` message and a host event are never dropped for a
+tab's, and the user's own post always gets through (it drops the oldest unread
+`tab` message of that recipient, scope or process, then its own oldest). A post
+to several classes is stored for all of them or none. A read counts every
+unread `tab` message it covers (not only the ten returned) toward the tab's
+depth. `files::changed` runs a probe on a thread of its own, waits only for
+what is left of the call's 3 s, lets at most 4 run at once and answers absent
+plus `partial` while one is alive; `tabs_list`, `tabs_claim` and `tabs_files`
+replies carry a fixed `notice` saying their text is untrusted.
 
 Version 2 tools besides the three above: `tabs_claim {paths, note?}` and
 `tabs_files {}`; `tabs_list` rows add `state`, `activity` and `claims`
