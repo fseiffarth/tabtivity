@@ -305,3 +305,195 @@ passed, 23 ignored) and the daemon-lib tests (7126 passed, 20 ignored).
   mailbox, so those messages can come back at a restart; the class filter
   keeps them from the other class.
 - Finding 10 needs the helper work: with the wake off nothing resets depth.
+
+## I5 container tabs (plan step 10)
+
+Branch `tab-coord-i5` (from `tab-coord-i1-fix` at `c495e1237`), worktree
+`.claude/worktrees/agent-ad543153b1b03aabc`. Never run live. The commits were
+assembled in layers from one tree on which every gate ran green (the gates take
+about 25 minutes here), not built one by one: only the tree as a whole was built and tested.
+
+### Commits
+
+1. `31ae3c89c` fix(git-bounded): a read-only status probe joins the quit teardown (task 0)
+2. `982d75cf7` feat(local-lane): a project socket that carries the tab messages lane and nothing else
+3. `51bb0fa9e` feat(tabs-mcp): container tabs of a local project join its lane
+4. `133c94751` feat(mcp-cli): the mcp command calls the tabs lane over the container socket
+5. docs (this commit): help paragraph, context doc, filemap rows, `tabs.mcp.lane` register text, this section
+
+**Task 0.** The probe child of `tabs_files` (`git status`, spawned by `chat_uncommitted::status_of`
+through `git_bounded`) was in no teardown: `git_bounded::run` only kills at its own deadline. Now a
+run may ask `Opts::reap_at_exit` (`git_bounded::output_reaped_at_exit`; the status probe only: it
+runs with optional locks off, so killing it leaves no lock; writes never join, a verb stopped
+half-way leaves its lock): it is registered while it lives, `RunEvent::Exit` calls
+`git_bounded::kill_all_for_exit()` (beside `sheet_reader::kill_all_for_exit`, the model), which ends
+the subtree and the group and refuses later registered runs. Tests: a registered `sh` with a forked
+`sleep` is killed with its subtree by `kill_registered` and unregisters; an unregistered run never
+appears; a source scan that the Exit arm calls it and the probe uses it (the level at which
+`port_forward` tests its Exit arm). This also covers the phone's uncommitted route, same function.
+
+### The spike: what ran, what did not
+
+A container runtime cannot be run from an agent session here, so **the in-container
+route is not proven**. Exactly:
+
+Ran (commands and output kept):
+
+- `which docker podman runc bwrap curl` -> `/usr/bin/docker /usr/sbin/runc /usr/bin/bwrap /usr/bin/curl`; no `podman`.
+- `docker --version` -> `Docker version 29.1.3`; `docker info` -> client only, then
+  `failed to connect to the docker API at unix:///var/run/docker.sock ... no such file or directory`.
+  No daemon, no `/var/run/docker.sock`, no `DOCKER_HOST`; `sudo -n true` -> `The "no new privileges" flag is set`.
+- `bwrap --ro-bind /usr /usr ... --bind <dir> /run/lane --unshare-net -- ...` (a stand-in for a
+  mount namespace without a runtime) -> `bwrap: No permissions to create a new namespace, likely
+  because the kernel does not allow non-privileged user namespaces`: the agent fence forbids nesting.
+- The host half, with the real binaries and a real Unix socket (tests in
+  `local_lane/tests.rs`, all pass): the real `scripts/tabtivity-mcp.sh` and the real `curl
+  --unix-socket` reach the real `LaneServer` (`Target::Tabs`) on a socket under a temp state
+  dir (folder 0700, socket 0600), which forwards `POST /mcp/tabs` to a stub MCP server with the
+  bearer; `/mcp/cockpit`, `/mcp/help`, `/mcp/markup`, `/mcp/web` and lookalike paths are refused
+  with a valid token; an unknown, ended, other-project or other-class token gets the same 401
+  bytes and nothing goes upstream.
+- Mutation checks: with the path check, the token check, the class check or the network-none
+  check each removed, the named tests failed (4 distinct failing tests, then restored).
+
+Did not run, and therefore not claimed (**needs the user**, Linux, window running a build with
+this code, a project with the container toggle on, `curl` in its image):
+
+1. Rootful Docker, the mount: after opening the project (container created by the window),
+   `docker inspect --format '{{range .Mounts}}{{.Destination}} {{.Mode}}{{"\n"}}{{end}}' tabtivity-<project key>`
+   lists `/run/<slug>-tabs` with mode `ro`.
+2. From inside it (open a shell tab of the project): `ls -l /run/<slug>-tabs/` shows
+   `tabs.sock` (a socket owned by your uid); `curl -s --unix-socket /run/<slug>-tabs/tabs.sock
+   -X POST http://localhost/mcp/tabs -H 'Authorization: Bearer nope' -d '{}'` answers 401
+   "This token does not open this socket."; the same to `/mcp/cockpit` answers 403.
+3. The read-only mount: that same `curl` with a real token (an agent tab's
+   `$<UPPER>_TABS_MCP_TOKEN`) answers a JSON-RPC result, i.e. **connecting works through a
+   read-only bind mount**. If it does not, flip the one `ro_mounts` chain in `sandbox::up` to
+   `rw_mounts` (the plan's literal read-write); nothing else changes.
+4. Agent tab in the container: `<slug>-mcp call tabs tabs_list` lists the project's other
+   tabs; a tab of another project is `not_found`; two container tabs exchange a message.
+5. Rootless Podman (`--userns=keep-id`, a hosted server): the window does not run there
+   (`serves_tabs` is the window), so the container gets no mount and its tabs stay out. If the
+   route is wanted on a desktop with Podman, run 1 to 4 with `podman` for `docker`.
+6. Rootful Docker with a remapped user namespace (`userns-remap`): the socket is owned by your
+   uid, which the container's remapped uid may not map; expect `Permission denied` on connect.
+   The tab is then granted a token it cannot use; it stays out in effect, the hint tells it to
+   use the command, and the command prints the curl error.
+7. A container that already exists when the window starts keeps running without the mount (it is
+   not recreated for it); its tabs stay out until it is next created (project switch away and
+   back, or Recreate).
+
+### Grant matrix as built (`container_tabs_grant_matrix`, `root_mcp/tests.rs`)
+
+Granted: a Linux sandbox spawn of an agent tab, `agent_spawn`, not root, in a registered local
+project whose `projects.json` entry has `sandbox.enabled` and a network other than `none`, whose
+saved agent tab binds exactly, class cloud, the window (`serves_tabs`), global `tabs_mcp` on, the
+project's `tabs` lane not in `mcp_off`, and `sandbox::container_tabs_ready` (container up, the
+folder mounted, `curl` inside). It gets `TABS_MCP_TOKEN`, `TABS_MCP_URL`, `TABS_MCP_SOCKET`; no
+argument of the CLI changes; no other lane's token.
+
+Refused (each a row): a host tab of a container project (the old row), `local_only`, local-model,
+locked launch, root console, Host session, no saved tab, attach-only, box tab, Mobile host, server
+daemon, assistant, worker tab, `tabs_mcp` off, unreadable settings, the project's own switch,
+container toggle off while the renderer sends `sandbox: true`, `network: none`, project network
+cut, VM, remote, worker host, unregistered project, container not ready (no socket is opened).
+Non-Linux builds grant nothing. Every row of `tabs_lane_grant_matrix` is unchanged and passes;
+`project_lanes` still excludes `opts.sandbox`.
+
+The socket's check (`root_mcp::container_socket_admits`): a live `Caller::Tabs` session of this
+state dir and project, class cloud, not revived. Tested: another project, another state dir, a
+local class, a locked class, a binding that names another project, another lane's session, a
+revived session, an ended session, no header, a bare token, the stored hash.
+
+### Deviations from the plan, with reasons
+
+- **The mount is read-only** (plan: "a new read-write `-v`"). A socket in a read-only bind mount
+  still takes connections (same reason `docker.sock:ro` does not stop API writes), and a read-only
+  mount keeps the container from unlinking or replacing `tabs.sock` (a swapped socket would take
+  its siblings' tokens). Unverified here, hence check 3 above; the fallback is one line.
+- **The mount is not in the spec fingerprint**, like the git-guard mounts: otherwise every existing
+  container would be recreated, under its live tabs, for a mount. Consequence: a container that
+  exists without it (created by the Mobile host or by a build before this one; containers do not
+  survive an app restart, they are swept at start) keeps its tabs out; the probe reads the
+  container's real mounts (`docker inspect`), not a flag.
+- **The grant probes the container** (`sandbox::container_tabs_ready`: brings it up, `docker
+  inspect` its mounts, one `docker exec ... command -v curl` per container id, cached). That is the
+  plan's "no `curl` in the image: the tab stays out", decided at the grant, which runs just before
+  the spawn's own `up`. It blocks the spawn path for those two docker calls; `up` is the same
+  blocking call the wrap does next.
+- **Hint rule.** The container sentence is added by the `agent_hint` scripts
+  (Gemini, Qwen, Auggie, CodeBuddy, Droid, Cursor, Copilot) only when the socket variable is set,
+  i.e. only where the route works. **Claude and Codex are not covered**: their SessionStart
+  hint is in the shared hook script of `agent_session.rs` (I4's file), which I did not touch, and
+  Vibe/OpenCode read a static instructions file that cannot see the environment. Those tabs have
+  the route and the env but no sentence naming it (their existing hint, where they have one,
+  already says to run `<slug>-mcp`). See "For the merge".
+- **One socket per project, closed with the container**, not per tab: a tab's end revokes its
+  token (the socket then refuses it) and the socket stays for its siblings.
+- The container tab's `tabs_files` has no `changed` reading (I1 noted it); `tabs_list` shows no
+  `state`/`activity` unless its hooks wrote them.
+- The client script only accepts a socket path of plain characters ending in `/tabs.sock`; the
+  PowerShell and cmd twins are unchanged (no Windows route), so the twin-message test exempts the
+  new `curl …` messages as it does the others.
+
+### Gate status
+
+`scripts/gates-job.sh` on the final tree, every selected gate green: brand, whitespace, `npm run
+lint`, `npm run build`, vitest `--changed`, clippy (`-p tabtivity -p app-serverd --all-targets`,
+`-p tabtivity --no-default-features --lib`, `-p app-serverd`), `cargo test -p tabtivity -p
+app-serverd` (lib 7364 passed, 23 ignored; the review's tree had 7341) and the daemon-lib tests
+(7149 passed, 20 ignored). New tests: `local_lane` +6 (the real-curl script test needs `curl`; it
+prints a skip line and passes without it), `root_mcp` `container_tabs_grant_matrix` (Linux rows;
+non-Linux builds assert the refusal), `sandbox` +3, `agent_hint` +1, `git_bounded` +3. The tabs
+lane's other 77 tests and `tabs_lane_grant_matrix` are unchanged and pass. Mutation checks, each
+failing the named test: path check removed (`the_container_socket_forwards...`,
+`the_cut_network_fences_gain_no_tabs_lane...`), token check removed (`a_token_the_socket_does_not_vouch_for...`),
+class check removed (`container_tabs_grant_matrix`, "another class"), `network: none` check removed
+(`the_tabs_route_is_for_an_enabled_container...`). `npm run backend:stale` not run (no restart by rule).
+
+### For the merge
+
+- `services/root_mcp.rs` (I-helper will add an arm here too): new `TABS_SOCKET_ENV`; four lines in
+  `grant_lanes` just before `if !root_agent { keep_vibe_tools`; new `container_tabs_reaches`,
+  `container_socket_admits`, `grant_container_tabs` (+ a non-Linux stub) between `grant_tabs` and
+  `cockpit_spawn_of`. Nothing existing was reshaped.
+- `services/mcp/tabs_mcp/identity.rs` (the helper-session binding goes here): one new function
+  `binding_for_container_spawn` before `cli_name`; `tabs_mcp.rs` re-exports it (2 lines, Linux).
+- `services/mcp/cockpit_mcp.rs`: `binding_for_spawn_with` became a one-line call of a new private
+  `binding_with(.., container: bool)` (the sandbox guard `opts.sandbox` -> `opts.sandbox != container`);
+  new `binding_for_container_spawn`. Behaviour of the old path is unchanged.
+- `services/agent/agent_session.rs` (**I4's hook script**): to cover Claude and Codex, the SessionStart
+  branch that prints `agent_hint::HINT` should print `agent_hint::HOOK_HINT_CONTAINER`'s extra
+  sentence when `<UPPER>_TABS_MCP_SOCKET` is non-empty (sh; no PowerShell twin, Linux containers only).
+  `agent_hint.rs` already has the constant and the pattern.
+- `docs/filemap_backend.md`: rows `local_lane/`, `sandbox.rs`, `git/git_bounded.rs`.
+- `src/lib/untested.ts`: only the `tabs.mcp.lane` text (no new row, no new pill, as I1).
+- `docs/help/agent-clis.md` (one paragraph in the messaging section), `docs/context/tab_messaging_mcp.md`
+  (new section "Container tabs (Linux)").
+- No i18n, `command_class.rs`, `commandClasses.ts` or `lib.rs` change: the Exit arm gained one line in task 0
+  (`git_bounded::kill_all_for_exit`); `local_lane::stop_for_exit` already ran there and now also stops the
+  container sockets.
+
+### For the security review (grant matrix, socket policy)
+
+Read first: `local_lane/tabs_socket.rs` and `Target::Tabs` in `server.rs` (the order is route, then
+token, then body, then upstream); `policy::tabs_route`; `root_mcp::container_tabs_reaches` and
+`container_socket_admits`; `sandbox::tabs_lane_mount`, `container_tabs_ready`. Things to try to break:
+the folder is bound into the container, so a container process can fill it (disk) but, mounted
+read-only, cannot create files in it; the socket file inside is created by the host; a rogue
+process in the container cannot replace the socket; the token check uses the process's global store
+(`tokens()`), the registration uses the `store` passed to `grant_lanes`: they are the same object in
+production and differ only in tests; `serves_tabs()` gates both the mount and the grant, so the
+Mobile host and a daemon never serve a socket.
+
+### Flagged for user
+
+- **Nothing about the container route has run in a container.** The six checks above are the first
+  live test, in the order given; check 3 (connect through a read-only mount) is the one the design
+  rests on.
+- Claude and Codex container tabs get the route but no sentence telling them (see "For the merge");
+  until that is merged only the other CLIs' hint scripts name `<slug>-mcp call tabs`.
+- A container tab whose agent cannot be told apart from a sibling's (tokens in a shared environment)
+  can read and send as that sibling (accepted in the plan); it cannot cross a project or a class.
+- A hosted server and rootless Podman never get the route (the window serves it).
+- Task 0 also ends the phone's uncommitted-files `git status` at quit.
