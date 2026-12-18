@@ -1040,6 +1040,19 @@ fn the_powershell_hook_records_background_task_ids() {
     assert!(body[at..].contains("-Tail 15"));
 }
 
+/// The PowerShell twin holds the conversation's open dialog over a subagent's
+/// `working` like the POSIX one; its text checked on every OS.
+#[test]
+fn the_powershell_hook_holds_the_question_over_a_subagents_work() {
+    let body = powershell_hook_script_body(r"C:\live", "app.exe");
+    let flag = body.find("$sub = $head.Contains('\"agent_id\"')").expect("the subagent flag");
+    let at = body.find("$asking = $rec + '.asking'").expect("the asking block");
+    let turn_write = body.rfind("[IO.File]::WriteAllText(($rec + '.turn')").unwrap();
+    assert!(flag < at && at < turn_write, "read before, and decided before the turn record");
+    assert!(body[..at].rfind("switch ($event) {").is_some_and(|switch| switch < at), "after the turn word");
+    assert!(body[at..turn_write].contains("if (($turn -eq 'working') -and (Test-Path -LiteralPath $asking)) { $turn = '' }"));
+}
+
 #[cfg(windows)]
 #[test]
 fn the_powershell_hook_writes_the_bg_record() {
@@ -1824,6 +1837,26 @@ fn hook_script_records_the_turn_state_for_the_tabs_own_session_only() {
     run_hook(&script, &live, uid, claude, true, &ev(uid, "PermissionRequest", ask));
     assert_eq!(turn().as_deref(), Some("decision"));
     run_hook(&script, &live, uid, claude, true, &ev(uid, "PostToolUse", r#","tool_name":"AskUserQuestion""#));
+    assert_eq!(turn().as_deref(), Some("working"));
+    // A background subagent's tool calls fire the tab's hook too (its payload
+    // names its `agent_id` before the event): they must not write over the
+    // question the tab's own conversation has open, only its answer ends it.
+    let sub = |event: &str, extra: &str| {
+        format!(r#"{{"session_id":"{uid}","agent_id":"a615","agent_type":"general-purpose","hook_event_name":"{event}"{extra}}}"#)
+    };
+    let asking = live.join(format!("{uid}{}", crate::services::agent_turn::ASKING_SUFFIX));
+    run_hook(&script, &live, uid, claude, true, &ev(uid, "PermissionRequest", ask));
+    assert!(asking.exists());
+    run_hook(&script, &live, uid, claude, true, &sub("PostToolUse", r#","tool_name":"Bash""#));
+    assert_eq!(turn().as_deref(), Some("decision"), "a subagent's work leaves the question standing");
+    run_hook(&script, &live, uid, claude, true, &ev(uid, "PostToolUse", r#","tool_name":"AskUserQuestion""#));
+    assert_eq!(turn().as_deref(), Some("working"));
+    assert!(!asking.exists());
+    // A subagent's own approval is a decision too, and its answer is work again.
+    run_hook(&script, &live, uid, claude, true, &sub("PermissionRequest", r#","tool_name":"Bash""#));
+    assert_eq!(turn().as_deref(), Some("decision"));
+    assert!(!asking.exists());
+    run_hook(&script, &live, uid, claude, true, &sub("PostToolUse", r#","tool_name":"Bash""#));
     assert_eq!(turn().as_deref(), Some("working"));
     // Claude's other dialog notices that wait on the user.
     for ntype in ["elicitation_dialog", "elicitation_url_dialog", "agent_needs_input"] {

@@ -53,6 +53,11 @@ const BG_SUFFIX: &str = ".bg";
 /// call id per line, written and read by the hook alone: while one is open the
 /// hook records `decision` for `working`. Removed with the turn record.
 pub const ASK_SUFFIX: &str = ".ask";
+/// Marks a dialog the tab's own Claude conversation has open (a question, an
+/// approval), written and read by the hook alone: while it stands, a
+/// subagent's `working` does not write over the `decision`. Removed with the
+/// turn record.
+pub const ASKING_SUFFIX: &str = ".asking";
 
 /// The third word of a turn record (`decision <secs> async`) whose question is
 /// only Codex's async one: it waits in Codex's queue, not on the pane, so a
@@ -454,6 +459,7 @@ fn clear_paths(paths: &[PathBuf]) {
     for p in paths {
         let _ = std::fs::remove_file(p.with_extension(&BG_SUFFIX[1..]));
         let _ = std::fs::remove_file(p.with_extension(&ASK_SUFFIX[1..]));
+        let _ = std::fs::remove_file(p.with_extension(&ASKING_SUFFIX[1..]));
         let _ = std::fs::remove_file(p.with_extension(&LIVE_WINDOW_SUFFIX[1..]));
         let _ = std::fs::remove_file(p);
     }

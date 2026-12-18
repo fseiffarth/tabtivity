@@ -188,6 +188,18 @@ pages through its questions under one request with no hook between, and
 Claude's cell-diff repaints never put a whole dialog in the byte tail. Arrow,
 Tab and page keys never retire it.
 
+A background subagent's tool calls fire the tab's hook too (same
+`session_id`, an `agent_id` in the payload's header), and each `PostToolUse`
+wrote `working` over a question the main conversation had open: the phone's
+tab card and the rosters said working while only the Chat showed the question
+(2026-12-17, 25 subagent calls under one 12-minute ask). The hook now marks
+the main conversation's own dialog with `<uid>.asking` (`ASKING_SUFFIX`) and
+drops a subagent's `working` while it stands; the conversation's next turn
+word or start removes it. A subagent's own approval is not marked, so its
+answer still reads as work. Esc on the main dialog fires nothing, so the mark
+then waits for the next main event — the window's input rule retires the
+verdict meanwhile.
+
 Every record in the slice is written by the agent's hook, and a fenced agent
 can replace it with a FIFO, a link or a huge file. The host reads them all
 (`<key>`, `.turn`, `.src`, `.mode`, `.prev`, `.window`, on the watcher thread and at
