@@ -20,7 +20,7 @@ and repair what Tabtivity set up in it.
      caches, which the other computer rebuilds,
    - **Open tabs**, re-pointed to the new folder on import.
 
-   Always carried: name, description, categories, git and remote settings,
+   Always carried: name, description, tags, git and remote settings,
    container setup, interpreter and time history. **Never carried**: saved
    passwords and access tokens (they stay in this computer's keyring) and sync
    state tied to this machine.
@@ -36,8 +36,9 @@ them out into a plain project first.
 ## Carry several projects at once
 
 `+` in the project bar → **Export Projects…** writes one file holding several
-projects. Tick the projects (or **Select all**); each is measured as you tick
-it, and the dialog shows the total. The switches (project files, git history,
+projects. Tick the projects (or **Select all**, or a tag chip to tick every
+project with that tag); each is measured as you tick it, and the dialog shows
+the total. The switches (project files, git history,
 rebuildable folders, open tabs, agent conversations) apply to every ticked
 project. A remote project without a local copy brings its files from the host
 only while it is connected. To leave a single rebuildable folder in, or to pack

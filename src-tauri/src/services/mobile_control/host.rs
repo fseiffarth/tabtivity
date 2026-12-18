@@ -1171,6 +1171,24 @@ async fn status(State(state): State<HostState>, headers: HeaderMap) -> impl Into
     )
 }
 
+/// Whether a project answers the phone's search (`q` lower-cased): by its
+/// name or a tag, or — after a leading `#` — by a tag alone, the desktop
+/// search's rule (`shared/projectTags` `parseTagQuery`). A bare `#` lists
+/// every tagged project; an empty query lists nothing.
+fn search_matches(label: &str, tags: &[String], q: &str) -> bool {
+    let (text, tag_only) = match q.trim().strip_prefix('#') {
+        Some(rest) => (rest.trim(), true),
+        None => (q.trim(), false),
+    };
+    if tag_only && text.is_empty() {
+        return !tags.is_empty();
+    }
+    if text.is_empty() {
+        return false;
+    }
+    tags.iter().any(|tag| tag.to_lowercase().contains(text)) || (!tag_only && label.to_lowercase().contains(text))
+}
+
 async fn projects(
     State(state): State<HostState>,
     headers: HeaderMap,
@@ -1197,7 +1215,7 @@ async fn projects(
         .iter()
         .filter(|p| {
             if view == "search" {
-                !q.is_empty() && p.public.label.to_lowercase().contains(&q)
+                search_matches(&p.public.label, &p.public.tags, &q)
             } else {
                 p.public.live_sessions > 0
                     || p.public.status == "current"

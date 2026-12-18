@@ -162,6 +162,15 @@ a remote host only, a VM, a project set to Local models only, and a container
 local copy is a place. Files sent from the phone to a tab in a member go to
 that member's inbox, which is where the tab's agent looks.
 
+### Tags
+
+A project's tags (set on the desktop: right-click a pill → **Tags…**) show on
+Home as a coloured dot each after its name. When any listed project has a
+tag, a row of tag chips stands under **Projects**: tap one to list only the
+projects carrying it, tap it again for all of them. The filter is this
+phone's and lasts until you leave Home. Home's search finds a project by a
+tag as well as by its name; start the query with `#` to search tags only.
+
 ### A new project from the phone
 
 Tap **＋** beside **Projects** on the start page and give the project a name.

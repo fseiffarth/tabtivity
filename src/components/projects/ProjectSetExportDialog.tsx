@@ -23,6 +23,8 @@ import { isHostPinned } from "../../lib/projectTabHost";
 import { ErrorNote } from "../common/ErrorNote";
 import { NAMES } from "../../lib/brand";
 import { CloseIcon } from "../common/icons/Icon";
+import { categoryColor, projectCategories } from "../../lib/theme/categoryColor";
+import { hasTag, tagCounts } from "../../../shared/projectTags";
 
 /** The box section's measurement: pending, measured, or why it could not be. */
 type BoxMeasure = { preview?: BoxExportPreview; error?: string };
@@ -82,8 +84,22 @@ export function boxPartBytes(
  * the box's members preticked and a box section — its folder files, tabs and
  * agent conversations — that rides the same switches. The set then also
  * records the box, which an import can recreate (`set::SetBoxRecord`).
+ *
+ * With `tag` it is "Export projects tagged …" (the tag filter's pill, the tag
+ * manager): the projects carrying the tag preticked. Either way the tag chips
+ * above the list tick (or, all ticked, untick) every project with a tag. Tags
+ * themselves ride in each project's bundle (`categories`), so an import
+ * brings them back.
  */
-export function ProjectSetExportDialog({ onClose, boxId }: { onClose: () => void; boxId?: string }) {
+export function ProjectSetExportDialog({
+  onClose,
+  boxId,
+  tag,
+}: {
+  onClose: () => void;
+  boxId?: string;
+  tag?: string;
+}) {
   const t = useT();
   const modalRef = useModalFocus(onClose);
   const projects = useProjectsStore((s) => s.projects);
@@ -93,6 +109,7 @@ export function ProjectSetExportDialog({ onClose, boxId }: { onClose: () => void
 
   // A box's members in the box's own order, those still registered.
   const [picked, setPicked] = useState<string[]>(() => {
+    if (tag) return projects.filter((p) => hasTag(projectCategories(p), tag)).map((p) => p.id);
     if (!boxId) return [];
     const known = new Set(projects.map((p) => p.id));
     return (box?.member_ids ?? []).filter((id) => known.has(id));
@@ -117,6 +134,20 @@ export function ProjectSetExportDialog({ onClose, boxId }: { onClose: () => void
 
   const toggle = (id: string) =>
     setPicked((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+
+  // Tick by tag: every tag in use, with the projects carrying it.
+  const tagRows = useMemo(() => tagCounts(projects.map((p) => projectCategories(p))), [projects]);
+  const taggedIds = (name: string) => projects.filter((p) => hasTag(projectCategories(p), name)).map((p) => p.id);
+  const allTicked = (name: string) => {
+    const ids = taggedIds(name);
+    return ids.length > 0 && ids.every((id) => pickedSet.has(id));
+  };
+  const toggleTag = (name: string) => {
+    const ids = taggedIds(name);
+    setPicked((prev) =>
+      allTicked(name) ? prev.filter((id) => !ids.includes(id)) : [...prev, ...ids.filter((id) => !prev.includes(id))],
+    );
+  };
 
   // Measure the ticked projects one at a time: each preview walks a whole tree.
   const next = picked.find((id) => !measured[id]);
@@ -230,7 +261,11 @@ export function ProjectSetExportDialog({ onClose, boxId }: { onClose: () => void
   // The box is one more step, named `box:<id>` (never a project's id).
   const progressIsBox = !!progress && progress.projectId.startsWith("box:");
   const progressName = progress && !progressIsBox ? byId.get(progress.projectId)?.name ?? "" : "";
-  const title = boxId ? t("transfer.box.exportTitle", { name: boxName }) : t("transfer.set.exportTitle");
+  const title = boxId
+    ? t("transfer.box.exportTitle", { name: boxName })
+    : tag
+      ? t("transfer.tag.exportTitle", { tag })
+      : t("transfer.set.exportTitle");
 
   return createPortal(
     <div className="modal-backdrop" onMouseDown={() => { if (!busy) onClose(); }}>
@@ -258,6 +293,31 @@ export function ProjectSetExportDialog({ onClose, boxId }: { onClose: () => void
               <p className="settings-help">
                 {boxId ? t("transfer.box.exportIntro", { name: boxName }) : t("transfer.set.exportIntro")}
               </p>
+              {tagRows.length > 0 && (
+                <div className="category-chip-row" role="group" aria-label={t("transfer.tag.chipsLabel")}>
+                  <span className="settings-help">{t("transfer.tag.chipsLabel")}</span>
+                  {tagRows.map((row) => {
+                    const on = allTicked(row.tag);
+                    return (
+                      <button
+                        type="button"
+                        key={row.tag.toLowerCase()}
+                        className={`category-chip has-count${on ? " on" : ""}`}
+                        style={{ "--cat-color": categoryColor(row.tag) } as React.CSSProperties}
+                        disabled={busy}
+                        aria-pressed={on}
+                        title={t(on ? "transfer.tag.untickTitle" : "transfer.tag.tickTitle", { tag: row.tag })}
+                        onClick={() => toggleTag(row.tag)}
+                      >
+                        <span className="category-chip-dot" />
+                        {row.tag}
+                        <span className="tag-chip-count">{row.count}</span>
+                      </button>
+                    );
+                  })}
+                  <UntestedTag id="tags.export" />
+                </div>
+              )}
               <div className="project-dialog-actions dialog-actions-start">
                 <button type="button" disabled={busy} onClick={() => setPicked(projects.map((p) => p.id))}>
                   {t("transfer.set.selectAll")}

@@ -6,6 +6,7 @@ import { BoxSwatch } from "../common/icons/Icon";
 import { UntestedTag } from "../common/UntestedTag";
 import { memberNames, projectSearchRows, searchPaths, searchRowId, searchRowName, type SearchRow } from "../../lib/projects/projectSearchRows";
 import { boxColor } from "../../lib/theme/boxColor";
+import { categoryColor, projectCategories } from "../../lib/theme/categoryColor";
 import { useBoxSliceStore } from "../../stores/boxSlice";
 import { useTabsStore } from "../../stores/tabs";
 
@@ -96,6 +97,8 @@ export function ProjectSearch({
     setFocused(false);
     if (row.kind === "all") {
       void leaveBox();
+    } else if (row.kind === "tag") {
+      useBoxSliceStore.getState().setSliceTag(row.tag);
     } else if (row.kind === "box") {
       onOpenBox(row.box.id);
     } else if (row.project.status !== "current" || useTabsStore.getState().scope.startsWith("box:")) {
@@ -213,7 +216,29 @@ export function ProjectSearch({
                     </Fragment>
                   );
                 }
+                if (row.kind === "tag") {
+                  return (
+                    <button
+                      key={`tag:${row.tag.toLowerCase()}`}
+                      {...optionProps}
+                      className={`project-search-row is-tag${index === selected ? " is-selected" : ""}`}
+                      onClick={() => activateSearchResult(row)}
+                    >
+                      <span className="project-search-box-title">
+                        <span className="project-search-tag-dot" style={{ background: categoryColor(row.tag) }} />
+                        #{row.tag}
+                        <UntestedTag id="tags.search" />
+                      </span>
+                      <small>
+                        {t(row.count === 1 ? "projectSearch.tagCountOne" : "projectSearch.tagCountMany", {
+                          count: row.count,
+                        })}
+                      </small>
+                    </button>
+                  );
+                }
                 const memberOf = boxesOfProject.get(row.project.id) ?? [];
+                const tags = projectCategories(row.project);
                 return (
                   <button
                     key={row.project.id}
@@ -230,6 +255,16 @@ export function ProjectSearch({
                         <span className="project-search-boxes" title={memberOf.map((b) => b.name).join(", ")}>
                           {memberOf.map((b) => (
                             <BoxSwatch key={b.id} className="project-search-box-swatch" color={boxColor(b)} />
+                          ))}
+                        </span>
+                      )}
+                      {tags.length > 0 && (
+                        <span className="project-search-tags" title={t("pill.categoriesLabel", { list: tags.join(", ") })}>
+                          {tags.map((tag) => (
+                            <span key={tag.toLowerCase()} className="project-search-tag">
+                              <span className="project-search-tag-dot" style={{ background: categoryColor(tag) }} />
+                              {tag}
+                            </span>
                           ))}
                         </span>
                       )}

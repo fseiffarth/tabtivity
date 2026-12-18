@@ -1,7 +1,7 @@
 ---
 id: projects
 title: Projects
-keywords: [project, create, new, import, folder, clone, github, gitlab, fork, scaffold, pill, workspace, publish]
+keywords: [project, create, new, import, folder, clone, github, gitlab, fork, scaffold, pill, workspace, publish, tag, tags, label, filter, group, categories]
 related: [project-desktop, project-transfer, git, remote-projects, containers-boxes]
 ---
 
@@ -93,6 +93,38 @@ guided SLURM wizard. See `remote-projects`.
   everything back. A box's own row ignores hide mode.
 - Drop one pill on another (Alt-drag) to group them into a box. See
   `containers-boxes`.
+
+## Tags
+
+A tag is a free label on a project (`work`, `thesis`, `client x`); a project
+can carry several, and each tag has its own colour.
+
+- **Tag a project**: right-click its pill → **Tags…**, then click a tag that
+  other projects use or type a new one and press Enter. New project and
+  Import have the same **Tags** field. The pill shows a dot per tag; the
+  first tag also colours the project in the project cloud.
+- **Show only one tag's projects**: type the tag in the search box and pick
+  its **#tag** row (or **Show only** in **Manage tags…**). The project bar then
+  lists only the projects carrying it, closed ones too, tinted in the tag's
+  colour; the **#tag** pill beside the box pills clears it with its ✕. Inside
+  a box it narrows the box's projects. The filter is a view, not a place: it
+  switches nothing, and it is gone after a restart.
+- **Find by tag**: the search also matches tags and shows them beside each
+  project. Start the query with `#` to search tags only; a bare `#` lists
+  every tag.
+- **Rename, merge or delete a tag everywhere**: **Manage tags…** (the Tags
+  dialog, or the **#tag** pill's **⋯**). Renaming a tag to the name of another
+  merges the two. Deleting a tag takes it off every project and leaves the
+  projects alone.
+- **Export by tag**: **Export Projects…** has a row of tag chips: a click
+  ticks every project with that tag, a second click unticks them. The
+  **#tag** pill's **⋯** → **Export projects tagged …** opens the dialog with
+  them ticked. Tags travel inside the exported projects.
+- **On the phone**: Home shows the same dots and a row of tag chips under
+  **Projects**, and its search finds projects by tag (see `mobile`).
+
+Tags are stored in the project index (`projects.json`, the `categories`
+field), so they stay on this computer unless a project is exported.
 
 ## What is saved per project
 

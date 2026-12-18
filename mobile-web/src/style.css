@@ -2632,6 +2632,15 @@ ul.option-list:not(.files-list) > li:not(.option-list-group) { overflow:hidden; 
 .home-favorites-chip { position:relative; display:inline-flex; flex:0 0 auto; align-items:center; gap:5px; min-height:32px; padding:0 10px; border:1px solid #2b3040; border-radius:999px; background:transparent; color:#d7d3f5; font-size:var(--fs-foot); font-weight:600; }
 .home-favorites-chip > svg { color:#ffd36b; }
 .home-favorites-chip > .untested { position:absolute; top:-10px; right:-4px; margin:0; }
+/* Project tags on Home: a dot per tag on the card, and the tag filter's chips
+   under the Projects heading (the favourites chip's shape). */
+.home-tag-dots { display:inline-flex; gap:3px; margin-left:6px; vertical-align:middle; }
+.home-tag-dot { display:inline-block; width:7px; height:7px; border-radius:50%; flex:0 0 auto; }
+.home-tag-row { position:relative; display:flex; gap:6px; overflow-x:auto; padding:2px 2px 8px; scrollbar-width:none; }
+.home-tag-row::-webkit-scrollbar { display:none; }
+.home-tag-chip { display:inline-flex; flex:0 0 auto; align-items:center; gap:6px; min-height:30px; padding:0 10px; border:1px solid #2b3040; border-radius:999px; background:transparent; color:#d7d3f5; font-size:var(--fs-foot); font-weight:600; }
+.home-tag-chip .home-tag-dot { background:var(--tag-color); }
+.home-tag-chip.on { border-color:var(--tag-color); background:color-mix(in srgb, var(--tag-color) 22%, transparent); color:#fff; }
 /* A view other than Active: ‹ and its title in place of the start page. */
 .home-subview-head { display:flex; align-items:center; gap:var(--sp-1); margin:var(--sp-2) 0 var(--sp-2) -10px; }
 .home-subview-head h1 { flex:1 1 auto; margin:0; font-size:var(--fs-title); font-weight:700; }

@@ -70,6 +70,8 @@ import { translate, useI18nStore, translateNow } from "../lib/i18n";
 import { MOBILE_ACCESS_KEY, MOBILE_DEVICES_KEY } from "../lib/brand";
 import { isHostPinned } from "../lib/projectTabHost";
 import { askToShareNewProject } from "./phoneShare";
+import { projectCategories } from "../lib/theme/categoryColor";
+import { renameTagIn } from "../../shared/projectTags";
 
 function connectionsHeadless(): boolean {
   return useSettingsStore.getState().settings?.connections_headless ?? true;
@@ -1175,6 +1177,11 @@ interface ProjectsStore {
   /** Replace a project's category tags (color/group it in the cloud + pills).
    * Backend cleans + dedupes; mirrors the cleaned list into local state. */
   setProjectCategories: (id: string, categories: string[]) => Promise<void>;
+  /** Rename a tag on every project that carries it (`to` an existing tag merges
+   * the two; an empty `to` removes the tag everywhere). One write per project
+   * that changes, through `setProjectCategories`. Resolves to how many projects
+   * changed; a failed write rejects after the others were tried. */
+  renameTag: (from: string, to: string) => Promise<number>;
   /** Disable (delete .git → git_type "none") or re-enable (git init → "local")
    * git for an existing project. Destructive when disabling. */
   setProjectGitDisabled: (id: string, disabled: boolean) => Promise<void>;
@@ -2231,6 +2238,18 @@ export const useProjectsStore = create<ProjectsStore>((set, get) => ({
       ...project,
       categories: cleaned.length > 0 ? cleaned : undefined,
     }));
+  },
+
+  renameTag: async (from, to) => {
+    const changes = get()
+      .projects.map((project) => ({ id: project.id, next: renameTagIn(projectCategories(project), from, to) }))
+      .filter((change): change is { id: string; next: string[] } => change.next !== null);
+    const results = await Promise.allSettled(
+      changes.map((change) => get().setProjectCategories(change.id, change.next)),
+    );
+    const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+    if (failed) throw failed.reason;
+    return changes.length;
   },
 
   setProjectGitDisabled: async (id, disabled) => {

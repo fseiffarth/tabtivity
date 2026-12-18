@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState, useSyncExternalStore, type ComponentType } from "react";
+import { Fragment, useEffect, useMemo, useState, useSyncExternalStore, type ComponentType, type CSSProperties } from "react";
 import { api, type ActivityTab, type MarkupAttentionCounts, type MobileAlerts, type TabRow, type ProjectRow, type TabPlace, type AgentCounts as AgentCountsRow } from "../api";
 import { classifyUnavailable, describeUnavailable, type UnavailableReason } from "../connection";
 import { readFlag, readOrder, writeFlag, writeOrder } from "../prefs";
@@ -9,6 +9,7 @@ import { placeBeside } from "../tabReorder";
 import { Activity } from "./Activity";
 import { BUNDLE_VERSION } from "../buildInfo";
 import { isUntested } from "../../../src/lib/untested";
+import { hasTag, tagColor, tagCounts } from "../../../shared/projectTags";
 import { ListSkeleton } from "../components/ListSkeleton";
 import { useT, type TranslationKey } from "../../../src/lib/i18n";
 import { SpeechLangSheet, speechLangSummary } from "../components/SpeechLangPicker";
@@ -211,6 +212,15 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
   }, []);
   const [query, setQuery] = useState("");
   const [rows, setRows] = useState<ProjectRow[]>([]);
+  /** The tag filter over the active list (`null` = none): only the projects
+   *  carrying the tag. This phone's, for this visit; nothing is stored. */
+  const [tagFilter, setTagFilter] = useState<string | null>(null);
+  /** Every tag on a listed project, most used first: the filter's chips. */
+  const tagRows = useMemo(() => tagCounts(rows.map((project) => project.tags ?? [])), [rows]);
+  // A tag no listed project carries any more takes its filter with it.
+  useEffect(() => {
+    if (tagFilter && !tagRows.some((row) => hasTag([row.tag], tagFilter))) setTagFilter(null);
+  }, [tagFilter, tagRows]);
   /** The assistant scope's id, for the chat FAB. The active list always holds
    * it while the Mobile switch for it is on, so that list says whether it is
    * gone; a search result that misses it says nothing either way. */
@@ -342,7 +352,8 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
   /** The rows as they are drawn. The active list is the reader's own order with
    * the default agent order as the fallback; a search result is not arranged at all — it is
    * an answer to a query, and the best match belongs at the top of it. */
-  const listed = view === "search" ? rows : arrangeProjects(sortProjectsByAgents(rows, activityTabs), (project) => project.id, order);
+  const filtered = view === "active" && tagFilter ? rows.filter((project) => hasTag(project.tags ?? [], tagFilter)) : rows;
+  const listed = view === "search" ? rows : arrangeProjects(sortProjectsByAgents(filtered, activityTabs), (project) => project.id, order);
   const firstCounted = listed.find((project) => project.agents)?.id;
   /** The active list's hidden rows go to the Hidden fold in every layout; a
    *  search result shows everything it found. */
@@ -480,7 +491,7 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
     if (markupProjects.length === 1) openMarkupsOf(markupProjects[0].id);
     else if (markupProjects.length > 1) setMarkupPick(true);
   };
-  const projectCard = (project: ProjectRow, caption?: string, star = true) => <button className="card" data-steer-row={project.id} aria-current={project.id === selectedId ? "true" : undefined} {...press(() => open(project.id), () => holdProject(project))}><span className="home-tile" aria-hidden="true">{projectTile(project)}</span><span><strong>{star && isFavorite(sorting, project.id) && <span className="home-fav-mark" role="img" aria-label={t("mobile.home.favoriteMark")} title={t("mobile.home.favoriteMark")}><StarIcon size="0.85em" /></span>}{project.label}{markupCounts[project.id] && <span className="home-markup-mark" role="img" aria-label={t("mobile.markups.homeBadge")} title={t("mobile.markups.homeBadge")}> ✎</span>}</strong><small>{caption ?? scopeCaption(project)}</small></span><span className="card-trailing"><span className="home-agent-counts">{project.agents && <AgentCounts counts={project.agents} tagged={project.id === firstCounted} />}</span><TabCount project={project} open={countOpen === project.id} onToggle={() => setCountOpen((at) => (at === project.id ? null : project.id))} /></span></button>;
+  const projectCard = (project: ProjectRow, caption?: string, star = true) => <button className="card" data-steer-row={project.id} aria-current={project.id === selectedId ? "true" : undefined} {...press(() => open(project.id), () => holdProject(project))}><span className="home-tile" aria-hidden="true">{projectTile(project)}</span><span><strong>{star && isFavorite(sorting, project.id) && <span className="home-fav-mark" role="img" aria-label={t("mobile.home.favoriteMark")} title={t("mobile.home.favoriteMark")}><StarIcon size="0.85em" /></span>}{project.label}{markupCounts[project.id] && <span className="home-markup-mark" role="img" aria-label={t("mobile.markups.homeBadge")} title={t("mobile.markups.homeBadge")}> ✎</span>}{project.tags && project.tags.length > 0 && <span className="home-tag-dots" role="img" aria-label={t("mobile.home.tagsLabel", { list: project.tags.join(", ") })} title={project.tags.join(", ")}>{project.tags.map((tag) => <span key={tag.toLowerCase()} className="home-tag-dot" style={{ background: tagColor(tag) }} />)}</span>}</strong><small>{caption ?? scopeCaption(project)}</small></span><span className="card-trailing"><span className="home-agent-counts">{project.agents && <AgentCounts counts={project.agents} tagged={project.id === firstCounted} />}</span><TabCount project={project} open={countOpen === project.id} onToggle={() => setCountOpen((at) => (at === project.id ? null : project.id))} /></span></button>;
   /** One section's rows as an inset group: a row per project — its tile,
    *  name and caption, the agent counts and the open tabs — with the grip in
    *  its own column beside the opener (a press anywhere else opens the
@@ -628,6 +639,13 @@ export function Home({ open, openTab, tabby, todo, mail, calendar, selectedId, v
           aria-label={t("mobile.newProject.title")}
           title={t("mobile.newProject.title")}
         ><PlusIcon size="1em" />{tier === "tablet" && <span className="new-tab-label">{t("mobile.newProject.title")}</span>}</button>
+      </div>}
+      {view === "active" && tagRows.length > 0 && <div className="home-tag-row" role="group" aria-label={t("mobile.home.tagFilterLabel")}>
+        {tagRows.map(({ tag }) => {
+          const on = !!tagFilter && hasTag([tagFilter], tag);
+          return <button key={tag.toLowerCase()} className={`home-tag-chip${on ? " on" : ""}`} style={{ "--tag-color": tagColor(tag) } as CSSProperties} aria-pressed={on} onClick={() => setTagFilter(on ? null : tag)}><span className="home-tag-dot" aria-hidden="true" />{tag}</button>;
+        })}
+        {isUntested("mobile.home.tags") && <span className="untested">{t("mobile.newTab.untested")}</span>}
       </div>}
       {!loaded && !offline && <ListSkeleton label={t("mobile.home.loading")} />}
       {loaded && rows.length === 0 && <div className="home-empty">

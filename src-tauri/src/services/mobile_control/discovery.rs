@@ -52,6 +52,10 @@ struct ProjectRecord {
     /// (a malformed value counts as Local models only).
     #[serde(default)]
     agent_privacy: Option<Value>,
+    /// The project's tags, the entry's flattened `categories` key. Lenient: a
+    /// value that is not a list of strings is no tags, never a parse error.
+    #[serde(default, deserialize_with = "lenient_tags")]
+    categories: Vec<String>,
     // brand-check: allow — a serde key must be a literal; a test pins it to brand::MOBILE_ACCESS_KEY
     #[serde(default, rename = "tabtivity_mobile_access")]
     app_mobile_access: bool,
@@ -86,6 +90,30 @@ impl ProjectRecord {
 /// a string is kept, anything else is `None`.
 fn lenient_string<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
     Ok(Value::deserialize(deserializer)?.as_str().map(str::to_string))
+}
+
+/// How many tags a phone row carries, and how long each may be: tags are
+/// short labels, and a hand-edited file must not swell every list response.
+const MAX_PHONE_TAGS: usize = 12;
+const MAX_PHONE_TAG_CHARS: usize = 40;
+
+/// A project's tags (`categories`) as the phone gets them: the string entries
+/// of a list, whitespace collapsed, blanks and case-insensitive repeats
+/// dropped (the desktop's `cleanTags`), capped. Anything else reads as none.
+fn lenient_tags<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    let mut out: Vec<String> = Vec::new();
+    for raw in value.as_array().into_iter().flatten().filter_map(Value::as_str) {
+        let tag: String = raw.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_PHONE_TAG_CHARS).collect();
+        if tag.is_empty() || out.iter().any(|seen| seen.to_lowercase() == tag.to_lowercase()) {
+            continue;
+        }
+        out.push(tag);
+        if out.len() == MAX_PHONE_TAGS {
+            break;
+        }
+    }
+    Ok(out)
 }
 
 /// The slice of `boxes.json` the catalog reads (#31aa). A box is listed as a
@@ -356,6 +384,11 @@ pub struct PublicProject {
     /// a count, never a name. Detail response only; omitted at zero.
     #[serde(skip_serializing_if = "is_zero_usize")]
     pub places_hidden: usize,
+    /// A project's tags (its `categories`), for Home's tag dots and tag filter
+    /// and the search. User-written labels like the name; capped. Absent when
+    /// none, and for every scope that is not a project.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 fn is_zero_usize(value: &usize) -> bool {
@@ -812,6 +845,8 @@ struct ScopeSource {
     members_hidden: usize,
     /// The project's Local models only / Cut network setting; off for every other scope.
     privacy: crate::services::agent_privacy::Privacy,
+    /// The project's tags ([`PublicProject::tags`]); empty for every other scope.
+    tags: Vec<String>,
 }
 
 /// One member of a box before its root is resolved ([`ResolvedMember`]).
@@ -1962,6 +1997,7 @@ fn scope_sources(state_dir: &Path, root: &RootEnv) -> Result<Vec<ScopeSource>, S
             members: Vec::new(),
             members_hidden: 0,
             privacy: Default::default(),
+            tags: Vec::new(),
         });
     }
     if assistant_open(state_dir) {
@@ -1986,6 +2022,7 @@ fn scope_sources(state_dir: &Path, root: &RootEnv) -> Result<Vec<ScopeSource>, S
             members: Vec::new(),
             members_hidden: 0,
             privacy: Default::default(),
+            tags: Vec::new(),
         });
     }
     for project in &projects {
@@ -2027,6 +2064,7 @@ fn scope_sources(state_dir: &Path, root: &RootEnv) -> Result<Vec<ScopeSource>, S
             members: Vec::new(),
             members_hidden: 0,
             privacy: crate::services::agent_privacy::privacy_of_value(project.agent_privacy.as_ref()),
+            tags: project.categories.clone(),
         });
     }
     for b in &boxes {
@@ -2084,6 +2122,7 @@ fn scope_sources(state_dir: &Path, root: &RootEnv) -> Result<Vec<ScopeSource>, S
             members,
             members_hidden,
             privacy: Default::default(),
+            tags: Vec::new(),
         });
     }
     Ok(sources)
@@ -2300,6 +2339,7 @@ pub(super) fn fixture_scope(tab_id: &str, tmux_name: &str, devices: Option<Vec<S
             members: None,
             places: Vec::new(),
             places_hidden: 0,
+            tags: Vec::new(),
         },
         raw_id: "raw-p".into(),
         root: PathBuf::from("/"),
@@ -2636,6 +2676,7 @@ fn resolve_scope(
             .map(|member| PublicPlace { id: member.id.clone(), name: member.name.clone(), copy: member.copy })
             .collect(),
         places_hidden,
+        tags: source.tags,
     };
     Some(ResolvedProject {
         public,

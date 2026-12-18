@@ -1,6 +1,21 @@
 use crate::brand::SLUG;
 use super::*;
 
+/// The phone's search matches a project by name or tag; after a `#` by tag
+/// alone (a bare `#` lists every tagged project); nothing typed matches none.
+#[test]
+fn the_phone_search_matches_names_and_tags() {
+    let tags = vec!["Research".to_string(), "client x".to_string()];
+    assert!(search_matches("Thesis", &tags, "thes"));
+    assert!(search_matches("Thesis", &tags, "resea"));
+    assert!(search_matches("Thesis", &tags, "#client"));
+    assert!(!search_matches("Thesis", &tags, "#thes"), "a # query skips the name");
+    assert!(search_matches("Thesis", &tags, "#"));
+    assert!(!search_matches("Thesis", &[], "#"));
+    assert!(!search_matches("Thesis", &tags, ""));
+    assert!(!search_matches("Thesis", &tags, "  "));
+}
+
 /// The host accepts the names an older phone app or an older host used,
 /// counts them, and prefers the current ones.
 #[test]

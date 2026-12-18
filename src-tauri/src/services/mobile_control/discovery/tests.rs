@@ -2363,6 +2363,27 @@ fn the_mirror_key_is_read_leniently() {
     assert_eq!(mobile_root(state, &remote), Some(crate::services::remote_sync::default_mirror_dir_in(state, "p")));
 }
 
+/// The tags (`categories`) are read leniently and cleaned the desktop's way:
+/// string entries only, whitespace collapsed, case-insensitive repeats and
+/// blanks dropped, capped in count and length; an odd value is no tags and
+/// the record still parses.
+#[test]
+fn the_tags_are_read_leniently_and_capped() {
+    let project = |value: &str| -> ProjectRecord {
+        serde_json::from_str(&format!(r#"{{"id":"p","name":"P","status":"active","categories":{value}}}"#)).unwrap()
+    };
+    assert_eq!(project(r#"["work", " client   x ", "Work", "", 3, null]"#).categories, ["work", "client x"]);
+    for odd in ["7", "null", r#""work""#, r#"{"a":1}"#, "true"] {
+        assert!(project(odd).categories.is_empty(), "{odd}");
+    }
+    let absent: ProjectRecord = serde_json::from_str(r#"{"id":"p","name":"P","status":"active"}"#).unwrap();
+    assert!(absent.categories.is_empty());
+    let many: Vec<String> = (0..30).map(|i| format!("t{i}")).collect();
+    assert_eq!(project(&serde_json::to_string(&many).unwrap()).categories.len(), MAX_PHONE_TAGS);
+    let long = project(&serde_json::to_string(&["x".repeat(200)]).unwrap());
+    assert_eq!(long.categories[0].chars().count(), MAX_PHONE_TAG_CHARS);
+}
+
 /// The per-phone list, end to end through a load: absent reaches every
 /// phone, a list only its ids, an empty or malformed one none — and a
 /// malformed value costs that scope alone, never the rest of the file. A

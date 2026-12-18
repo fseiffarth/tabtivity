@@ -4,6 +4,8 @@ import { stopClosedProjectScope, useProjectsStore } from "./projects";
 import { translateNow } from "../lib/i18n";
 import { ROOT_SCOPE, useTabsStore } from "./tabs";
 import type { ProjectBox, ProjectEntry } from "../types";
+import { projectCategories } from "../lib/theme/categoryColor";
+import { hasTag, tagKey } from "../../shared/projectTags";
 
 /**
  * Which box's slice the project strip shows (`null` = every active project),
@@ -60,6 +62,17 @@ interface BoxSliceStore {
    *  scope, hands the scope back to where the unsliced strip last stood. A no-op
    *  for the scope when it is not a box's. */
   leaveBox: () => Promise<void>;
+  /** The tag filter (`null` = none): the strip shows only the projects
+   *  carrying this tag, closed ones too, plus the project in scope. A view
+   *  over whatever the strip shows (every project, or a box's slice), never a
+   *  scope: picking it switches nothing. Session-only, like the slice. */
+  sliceTag: string | null;
+  /** Set (or, `null`, clear) the tag filter. */
+  setSliceTag: (tag: string | null) => void;
+  /** A tag no project carries any more takes its filter with it, or the strip
+   *  would stay filtered by something no menu offers. (A rename carries the
+   *  filter itself: the tag manager sets the new name.) */
+  dropTagIfGone: (projects: readonly ProjectEntry[]) => void;
 }
 
 export const useBoxSliceStore = create<BoxSliceStore>((set, get) => ({
@@ -142,6 +155,20 @@ export const useBoxSliceStore = create<BoxSliceStore>((set, get) => ({
   },
 
   leaveBox: () => get().selectBox(null),
+
+  sliceTag: null,
+
+  setSliceTag: (tag) =>
+    set((s) => {
+      const next = tag && tagKey(tag) ? tag : null;
+      return s.sliceTag === next ? s : { sliceTag: next };
+    }),
+
+  dropTagIfGone: (projects) => {
+    const tag = get().sliceTag;
+    if (!tag) return;
+    if (!projects.some((p) => hasTag(projectCategories(p), tag))) set({ sliceTag: null });
+  },
 }));
 
 /**
@@ -197,7 +224,9 @@ export function stripProjects(
   projects: readonly ProjectEntry[],
   box: ProjectBox | null,
   scope: string,
+  tag: string | null = null,
 ): ProjectEntry[] {
+  if (tag) return tagStrip(stripProjects(projects, box, scope), box ? box.member_ids : null, projects, tag, scope);
   const byPosition = (a: ProjectEntry, b: ProjectEntry) => a.position - b.position;
   if (!box) return projects.filter((p) => p.status !== "inactive").sort(byPosition);
   const byId = new Map(projects.map((p) => [p.id, p]));
@@ -206,6 +235,31 @@ export function stripProjects(
     .filter((p): p is ProjectEntry => !!p);
   const guest = box.member_ids.includes(scope) ? undefined : byId.get(scope);
   return guest ? [...members, guest] : members;
+}
+
+/**
+ * The tag filter over a strip. Unsliced (`members` null) it is every project
+ * carrying `tag` — closed ones too: the filter is how a tagged project that is
+ * not open is found, and its pill opens it — by position. In a slice it is the
+ * slice's members carrying the tag, in the slice's order. Either way the
+ * project in scope stays, last, as the slice keeps its guest: a strip that
+ * hides the project you are working in has lost you.
+ */
+function tagStrip(
+  strip: readonly ProjectEntry[],
+  members: readonly string[] | null,
+  projects: readonly ProjectEntry[],
+  tag: string,
+  scope: string,
+): ProjectEntry[] {
+  const tagged = (p: ProjectEntry) => hasTag(projectCategories(p), tag);
+  const base = members
+    ? strip.filter((p) => members.includes(p.id))
+    : [...projects].sort((a, b) => a.position - b.position);
+  const shown = base.filter(tagged);
+  if (shown.some((p) => p.id === scope)) return shown;
+  const guest = strip.find((p) => p.id === scope) ?? projects.find((p) => p.id === scope);
+  return guest ? [...shown, guest] : shown;
 }
 
 /**
@@ -224,5 +278,5 @@ export async function dissolveBox(boxId: string): Promise<void> {
 
 /** Back to the start (a session's first state). For tests. */
 export function resetBoxSlice(): void {
-  useBoxSliceStore.setState({ sliceBoxId: null, lastUnslicedScope: ROOT_SCOPE, lastMemberByBox: {} });
+  useBoxSliceStore.setState({ sliceBoxId: null, lastUnslicedScope: ROOT_SCOPE, lastMemberByBox: {}, sliceTag: null });
 }
