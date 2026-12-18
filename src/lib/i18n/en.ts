@@ -5078,6 +5078,7 @@ export const enSource = {
   "transfer.boxNote.boxStateNotApplied": "The box already existed, so its folder, tabs and agent conversations from the file were not applied.",
   "transfer.boxNote.folderNotRestored": "The box's folder files could not be restored.",
   "transfer.boxNote.sessionUnreadable": "The box's tab layout in this file could not be read and was skipped.",
+  "transfer.boxNote.sessionNotRestored": "The box's tab layout could not be stored, so its tabs were not restored.",
   "transfer.boxNote.sessionSanitized": "Some box tabs named a command this {app} does not know and came back as plain shells.",
   "transfer.boxNote.agentHistoryNotRestored": "The box's agent conversations could not be restored.",
   "transfer.boxNote.memberUnknown": "A project of the box was not found here and was left out of it.",

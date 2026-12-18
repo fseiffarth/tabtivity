@@ -13384,6 +13384,7 @@ export const dict: Dict = {
   "transfer.boxNote.boxStateNotApplied": "Die Box gab es schon, daher wurden ihr Ordner, ihre Tabs und Agent-Gespräche aus der Datei nicht angewendet.",
   "transfer.boxNote.folderNotRestored": "Die Ordnerdateien der Box konnten nicht wiederhergestellt werden.",
   "transfer.boxNote.sessionUnreadable": "Das Tab-Layout der Box in dieser Datei konnte nicht gelesen werden und wurde übersprungen.",
+  "transfer.boxNote.sessionNotRestored": "Das Tab-Layout der Box konnte nicht gespeichert werden, daher wurden ihre Tabs nicht wiederhergestellt.",
   "transfer.boxNote.sessionSanitized": "Einige Box-Tabs nannten einen Befehl, den dieses {app} nicht kennt, und kamen als einfache Shells zurück.",
   "transfer.boxNote.agentHistoryNotRestored": "Die Agent-Gespräche der Box konnten nicht wiederhergestellt werden.",
   "transfer.boxNote.memberUnknown": "Ein Projekt der Box wurde hier nicht gefunden und blieb außen vor.",

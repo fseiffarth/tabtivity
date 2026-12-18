@@ -13378,6 +13378,7 @@ export const dict: Dict = {
   "transfer.boxNote.boxStateNotApplied": "Il box esisteva già: cartella, schede e conversazioni degli agenti del file non sono state applicate.",
   "transfer.boxNote.folderNotRestored": "I file della cartella del box non si sono potuti ripristinare.",
   "transfer.boxNote.sessionUnreadable": "Il layout delle schede del box in questo file non si è potuto leggere ed è stato saltato.",
+  "transfer.boxNote.sessionNotRestored": "Non si è potuto salvare il layout delle schede del box, quindi le sue schede non sono state ripristinate.",
   "transfer.boxNote.sessionSanitized": "Alcune schede del box indicavano un comando che questo {app} non conosce e sono tornate come semplici shell.",
   "transfer.boxNote.agentHistoryNotRestored": "Le conversazioni degli agenti del box non si sono potute ripristinare.",
   "transfer.boxNote.memberUnknown": "Un progetto del box non è stato trovato qui ed è stato escluso.",

@@ -13380,6 +13380,7 @@ export const dict: Dict = {
   "transfer.boxNote.boxStateNotApplied": "La boîte existait déjà : son dossier, ses onglets et ses conversations d'agents du fichier n'ont pas été appliqués.",
   "transfer.boxNote.folderNotRestored": "Les fichiers du dossier de la boîte n'ont pas pu être restaurés.",
   "transfer.boxNote.sessionUnreadable": "La disposition des onglets de la boîte dans ce fichier n'a pas pu être lue et a été ignorée.",
+  "transfer.boxNote.sessionNotRestored": "La disposition des onglets de la boîte n'a pas pu être enregistrée : ses onglets n'ont pas été restaurés.",
   "transfer.boxNote.sessionSanitized": "Certains onglets de la boîte nommaient une commande que ce {app} ne connaît pas et sont revenus en simples shells.",
   "transfer.boxNote.agentHistoryNotRestored": "Les conversations d'agents de la boîte n'ont pas pu être restaurées.",
   "transfer.boxNote.memberUnknown": "Un projet de la boîte est introuvable ici et a été laissé de côté.",

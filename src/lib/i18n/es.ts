@@ -13378,6 +13378,7 @@ export const dict: Dict = {
   "transfer.boxNote.boxStateNotApplied": "La caja ya existía, así que no se aplicaron su carpeta, pestañas ni conversaciones de agentes del archivo.",
   "transfer.boxNote.folderNotRestored": "No se pudieron restaurar los archivos de la carpeta de la caja.",
   "transfer.boxNote.sessionUnreadable": "El diseño de pestañas de la caja en este archivo no se pudo leer y se omitió.",
+  "transfer.boxNote.sessionNotRestored": "No se pudo guardar el diseño de pestañas de la caja, así que sus pestañas no se restauraron.",
   "transfer.boxNote.sessionSanitized": "Algunas pestañas de la caja nombraban un comando que este {app} no conoce y volvieron como shells simples.",
   "transfer.boxNote.agentHistoryNotRestored": "No se pudieron restaurar las conversaciones de agentes de la caja.",
   "transfer.boxNote.memberUnknown": "Un proyecto de la caja no se encontró aquí y quedó fuera de ella.",
