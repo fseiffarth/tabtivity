@@ -633,7 +633,7 @@ html[data-steer-region="header"] .app-header.is-autohide {
   /* A bare glyph with the launchers' 40px footprint, so the spacing matches. */
   box-sizing: content-box;
   padding-inline: 10px;
-  color: var(--text-primary);
+  color: var(--text-secondary);
   flex-shrink: 0;
 }
 
@@ -647,7 +647,7 @@ html[data-steer-region="header"] .app-header.is-autohide {
   /* A bare glyph with the launchers' 40px footprint, so the spacing matches. */
   box-sizing: content-box;
   padding-inline: 10px;
-  color: var(--text-primary);
+  color: var(--text-secondary);
   flex-shrink: 0;
 }
 

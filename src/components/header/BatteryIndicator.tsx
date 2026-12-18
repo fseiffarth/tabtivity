@@ -10,10 +10,10 @@ interface Props {
 
 /** Interior fill span of the body rect below, in SVG units. Fill grows upward
  *  from FILL_BOTTOM, so a vertical battery reads top-empty/bottom-full. */
-const FILL_X = 4.7;
-const FILL_WIDTH = 6.6;
-const FILL_BOTTOM = 13.8;
-const FILL_MAX_HEIGHT = 8.5;
+const FILL_X = 9;
+const FILL_WIDTH = 6;
+const FILL_BOTTOM = 19;
+const FILL_MAX_HEIGHT = 12;
 
 function batteryTone(percentage: number | null, plugged: boolean): "low" | "medium" | "plugged" | null {
   if (plugged) return "plugged";
@@ -32,34 +32,28 @@ export function BatteryIndicator({ percentage, plugged }: Props) {
       ? t("batteryIndicator.unknown")
       : `${pct}%${plugged ? t("batteryIndicator.pluggedSuffix") : ""}`;
   // A near-empty battery still shows a sliver so the icon reads as "a battery", not an empty box.
-  const fillHeight = pct == null ? FILL_MAX_HEIGHT : Math.max(0.6, (pct / 100) * FILL_MAX_HEIGHT);
+  const fillHeight = pct == null ? FILL_MAX_HEIGHT : Math.max(1, (pct / 100) * FILL_MAX_HEIGHT);
   const fillY = FILL_BOTTOM - fillHeight;
 
   return (
     <svg
       className={`battery-icon${tone ? ` ${tone}` : ""}`}
-      viewBox="0 0 16 16"
+      viewBox="0 0 24 24"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       aria-label={label}
     >
       <title>{label}</title>
-      {/* body */}
-      <rect x="4" y="3.2" width="8" height="11.3" rx="1.6" stroke="currentColor" strokeWidth="1.1" fill="none" />
-      {/* terminal nub */}
-      <rect x="6.6" y="1.5" width="2.8" height="1.9" rx="0.6" fill="currentColor" />
-      {/* charge level */}
-      <rect x={FILL_X} y={fillY} width={FILL_WIDTH} height={fillHeight} rx="0.8" fill="currentColor" />
-      {/* energy bolt: on whenever the machine is running off mains, not just while the battery is actively filling */}
-      {plugged && (
-        <path
-          d="M8.8 3.6 L5.8 9.6 L7.6 9.6 L6.8 14.4 L10.2 8.2 L8.2 8.2 Z"
-          fill="var(--bg)"
-          stroke="currentColor"
-          strokeWidth="0.4"
-          strokeLinejoin="round"
-        />
-      )}
+      {/* charge level: a tint, so the icon stays line art like its neighbours and the bolt reads on top */}
+      <rect x={FILL_X} y={fillY} width={FILL_WIDTH} height={fillHeight} rx="0.8" fill="currentColor" opacity="0.35" />
+      {/* the shared icon set's line (`common/icons/Icon`) */}
+      <g stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+        {/* body and terminal */}
+        <rect x="7" y="5" width="10" height="16" rx="1.8" />
+        <path d="M10.25 2.75h3.5" />
+        {/* energy bolt: on whenever the machine is running off mains, not just while the battery is actively filling */}
+        {plugged && <path d="M12.75 9.25l-2.5 3.9h3.5l-2.5 3.9" />}
+      </g>
     </svg>
   );
 }

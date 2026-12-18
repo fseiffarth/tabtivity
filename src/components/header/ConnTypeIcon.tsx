@@ -27,58 +27,40 @@ export function connLabel(
 export function ConnTypeIcon({ type, online, ssid }: Props) {
   const t = useT();
   const label = connLabel(type, online, ssid, t);
-  // When offline, draw a diagonal slash over the connection symbol.
-  const slash = !online && (
-    <>
-      <line x1="2.5" y1="2.5" x2="13.5" y2="13.5" stroke="var(--bg)" strokeWidth="2.3" strokeLinecap="round" />
-      <line x1="2.5" y1="2.5" x2="13.5" y2="13.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-    </>
-  );
-
-  if (type === "wlan") {
-    return (
-      <svg
-        className={`conn-type-icon${online ? "" : " conn-offline"}`}
-        viewBox="0 0 16 16"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-        aria-label={label}
-      >
-        <title>{label}</title>
-        {/* outer arc */}
-        <path d="M1.5 6.5 C3.5 4 6.5 2.5 8 2.5 C9.5 2.5 12.5 4 14.5 6.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" fill="none"/>
-        {/* middle arc */}
-        <path d="M3.5 8.5 C5 7 6.5 6 8 6 C9.5 6 11 7 12.5 8.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" fill="none"/>
-        {/* inner arc */}
-        <path d="M5.5 10.5 C6.5 9.5 7.2 9 8 9 C8.8 9 9.5 9.5 10.5 10.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" fill="none"/>
-        {/* dot */}
-        <circle cx="8" cy="13" r="1" fill="currentColor"/>
-        {slash}
-      </svg>
-    );
-  }
 
   return (
     <svg
       className={`conn-type-icon${online ? "" : " conn-offline"}`}
-      viewBox="0 0 16 16"
+      viewBox="0 0 24 24"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       aria-label={label}
     >
       <title>{label}</title>
-      {/* RJ45 clip (the retention tab on top of the plug) */}
-      <rect x="6.5" y="3.2" width="3" height="2.4" rx="0.5" fill="currentColor"/>
-      {/* plug housing */}
-      <rect x="3.5" y="5.2" width="9" height="6" rx="1" stroke="currentColor" strokeWidth="1.1" fill="none"/>
-      {/* contact pins, straight and parallel like a real RJ45 connector */}
-      <line x1="4.7" y1="11.2" x2="4.7" y2="12.8" stroke="currentColor" strokeWidth="1" strokeLinecap="round"/>
-      <line x1="6.1" y1="11.2" x2="6.1" y2="12.8" stroke="currentColor" strokeWidth="1" strokeLinecap="round"/>
-      <line x1="7.5" y1="11.2" x2="7.5" y2="12.8" stroke="currentColor" strokeWidth="1" strokeLinecap="round"/>
-      <line x1="8.9" y1="11.2" x2="8.9" y2="12.8" stroke="currentColor" strokeWidth="1" strokeLinecap="round"/>
-      <line x1="10.3" y1="11.2" x2="10.3" y2="12.8" stroke="currentColor" strokeWidth="1" strokeLinecap="round"/>
-      <line x1="11.3" y1="11.2" x2="11.3" y2="12.8" stroke="currentColor" strokeWidth="1" strokeLinecap="round"/>
-      {slash}
+      {/* the shared icon set's line (`common/icons/Icon`) */}
+      <g stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+        {type === "wlan" ? (
+          <>
+            <path d="M3 9.5a13 13 0 0118 0" />
+            <path d="M6 13a8.6 8.6 0 0112 0" />
+            <path d="M9 16.4a4.3 4.3 0 016 0" />
+            <path d="M12 19.5h.01" />
+          </>
+        ) : (
+          <>
+            {/* an RJ45 socket: the stepped opening and its contacts */}
+            <path d="M5 4.5h14A1.5 1.5 0 0120.5 6v9a1.5 1.5 0 01-1.5 1.5h-2.5v3h-9v-3H5A1.5 1.5 0 013.5 15V6A1.5 1.5 0 015 4.5z" />
+            <path d="M7.5 8v2.5M10.5 8v2.5M13.5 8v2.5M16.5 8v2.5" />
+          </>
+        )}
+        {/* offline: a slash, cut out of the bar's own surface */}
+        {!online && (
+          <>
+            <path d="M4 4l16 16" stroke="var(--bg-header-solid)" strokeWidth="4" />
+            <path d="M4 4l16 16" />
+          </>
+        )}
+      </g>
     </svg>
   );
 }
