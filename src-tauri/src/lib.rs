@@ -2110,6 +2110,8 @@ pub fn run() {
             commands::project_transfer::import_project_export,
             commands::project_transfer::export_project_set,
             commands::project_transfer::inspect_project_bundle,
+            commands::project_transfer::preview_box_export,
+            commands::project_transfer::import_box_from_set,
             // Project boxes (meta-project grouping)
             commands::boxes::get_boxes,
             commands::boxes::save_boxes,

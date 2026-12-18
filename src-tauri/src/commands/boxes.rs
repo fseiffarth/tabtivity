@@ -30,7 +30,7 @@ use crate::tauri_host::Ctx;
 
 /// Agent md files written into a box folder, paired with the member md file a
 /// box file should link to (CLAUDE.md → members' CLAUDE.md, etc.).
-const BOX_AGENT_DOCS: &[&str] = &["CLAUDE.md", "GEMINI.md", "AGENTS.md"];
+pub(crate) const BOX_AGENT_DOCS: &[&str] = &["CLAUDE.md", "GEMINI.md", "AGENTS.md"];
 
 /// Markers delimiting the Tabtivity-managed link block inside a box agent doc. Only
 /// the text between (and including) these lines is rewritten on regeneration, so
@@ -134,8 +134,7 @@ fn doc_name(name: &str) -> String {
 /// symlinks on disk) are ever removed on regeneration — a user file or folder
 /// that happens to share a member's name is never touched (the member's link
 /// gets a `-1`/`-2` suffixed name instead).
-#[cfg(test)]
-const BOX_LINKS_MANIFEST: &str = crate::brand::BOX_LINKS_MANIFEST;
+pub(crate) const BOX_LINKS_MANIFEST: &str = crate::brand::BOX_LINKS_MANIFEST;
 
 type BoxLinksManifest = std::collections::BTreeMap<String, String>;
 
@@ -363,23 +362,7 @@ fn merge_box_doc(agent_file: &str, existing: &str, block: &str) -> String {
 /// as a legacy hit) and replaced in place by `block`, which carries the
 /// current markers — never left beside a second block.
 fn merge_box_doc_for(pair: &crate::brand::Pair, agent_file: &str, existing: &str, block: &str) -> String {
-    use crate::brand::Name;
-    let current = (pair.cur(Name::BOX_LINKS_START), pair.cur(Name::BOX_LINKS_END));
-    let old = pair.legacy(Name::BOX_LINKS_START).zip(pair.legacy(Name::BOX_LINKS_END));
-    // The end marker is the first one AFTER the start: a stray earlier one (in
-    // the user's own text) must not hide the block, which then got a second
-    // block appended beside it on every refresh.
-    let found = |(start_marker, end_marker): &(String, String)| {
-        let start = existing.find(start_marker.as_str())?;
-        let end = start + existing[start..].find(end_marker.as_str())?;
-        Some((start, end + end_marker.len()))
-    };
-    let span = found(&current).or_else(|| {
-        let span = found(old.as_ref()?)?;
-        crate::brand::legacy_hit("box-links-marker");
-        Some(span)
-    });
-    if let Some((start, end)) = span {
+    if let Some((start, end)) = managed_block_span(pair, existing) {
         // Drop a trailing newline right after the old end marker so we don't
         // accumulate blank lines on each regeneration.
         let tail = existing[end..]
@@ -395,9 +378,122 @@ fn merge_box_doc_for(pair: &crate::brand::Pair, agent_file: &str, existing: &str
     format!("{}\n\n{block}", existing.trim_end())
 }
 
+/// Where the managed link block sits in `existing`: byte range from its start
+/// marker to just past its end marker. A block an older build wrote sits
+/// between markers that carry the app's old name: it is found there (counted
+/// as a legacy hit) just as the current one is.
+fn managed_block_span(pair: &crate::brand::Pair, existing: &str) -> Option<(usize, usize)> {
+    use crate::brand::Name;
+    let current = (pair.cur(Name::BOX_LINKS_START), pair.cur(Name::BOX_LINKS_END));
+    let old = pair.legacy(Name::BOX_LINKS_START).zip(pair.legacy(Name::BOX_LINKS_END));
+    // The end marker is the first one AFTER the start: a stray earlier one (in
+    // the user's own text) must not hide the block, which then got a second
+    // block appended beside it on every refresh.
+    let found = |(start_marker, end_marker): &(String, String)| {
+        let start = existing.find(start_marker.as_str())?;
+        let end = start + existing[start..].find(end_marker.as_str())?;
+        Some((start, end + end_marker.len()))
+    };
+    found(&current).or_else(|| {
+        let span = found(old.as_ref()?)?;
+        crate::brand::legacy_hit("box-links-marker");
+        Some(span)
+    })
+}
+
+/// The user's own text in a box agent doc: `text` without the managed link
+/// block (current or legacy markers) and without the bare title this module
+/// writes above it into a doc it creates. `None` when nothing of the user's is
+/// left, so a doc Tabtivity wrote alone is never carried. Text with neither a
+/// block nor a title comes back unchanged. What a box export carries of a doc;
+/// import merges a fresh block back in ([`merge_box_doc`]).
+pub(crate) fn strip_box_doc_block(text: &str) -> Option<String> {
+    strip_box_doc_block_for(&crate::brand::PAIR, text)
+}
+
+fn strip_box_doc_block_for(pair: &crate::brand::Pair, text: &str) -> Option<String> {
+    let span = managed_block_span(pair, text);
+    let (before, after) = match span {
+        Some((start, end)) => (&text[..start], text[end..].strip_prefix('\n').unwrap_or(&text[end..])),
+        None => (text, ""),
+    };
+    let before = strip_box_doc_title(before);
+    let mut out = before.trim_end().to_string();
+    let after = after.trim();
+    if !after.is_empty() {
+        if !out.is_empty() {
+            out.push_str("\n\n");
+        }
+        out.push_str(after);
+    }
+    if out.is_empty() {
+        return None;
+    }
+    // Nothing was taken out: the doc is the user's, byte for byte.
+    if span.is_none() && before.len() == text.len() {
+        return Some(text.to_string());
+    }
+    out.push('\n');
+    Some(out)
+}
+
+/// `text` without its first line when that is the title [`merge_box_doc_for`]
+/// gives a doc it creates: `# <CLAUDE|GEMINI|AGENTS> — <app> box context`.
+fn strip_box_doc_title(text: &str) -> &str {
+    let trimmed = text.trim_start();
+    let (first, rest) = trimmed.split_once('\n').unwrap_or((trimmed, ""));
+    let is_title = first
+        .trim_end()
+        .strip_prefix("# ")
+        .and_then(|line| {
+            let stem = BOX_AGENT_DOCS.iter().find_map(|doc| {
+                let stem = doc.strip_suffix(".md")?;
+                line.strip_prefix(stem)
+            })?;
+            stem.strip_prefix(" \u{2014} ")?.strip_suffix(" box context")
+        })
+        .is_some_and(|app| !app.is_empty() && !app.contains('\n'));
+    if is_title {
+        rest
+    } else {
+        text
+    }
+}
+
+/// The names in `folder` that a box refresh made as member links: those the
+/// links manifest owns and that are still links. What a box export leaves out
+/// (import makes them again) while a link the user made by hand travels.
+/// The manifest is read as untrusted ([`is_link_name`]); an unreadable one owns
+/// nothing here.
+pub(crate) fn box_link_names(folder: &Path) -> HashSet<String> {
+    use crate::brand::{Name, LEGACY};
+    let mut owned = HashSet::new();
+    for file in [BOX_LINKS_MANIFEST.to_string(), LEGACY.name(Name::BOX_LINKS_MANIFEST)] {
+        let Ok(Some(manifest)) = crate::storage::read_tree_json::<BoxLinksManifest>(&folder.join(file)) else {
+            continue;
+        };
+        for name in manifest.into_keys().filter(|name| is_link_name(name)) {
+            let is_link = folder
+                .join(&name)
+                .symlink_metadata()
+                .is_ok_and(|meta| meta.file_type().is_symlink());
+            if is_link {
+                owned.insert(name);
+            }
+        }
+    }
+    owned
+}
+
+/// The manifest file names a box folder may hold (current and the old build's),
+/// which a box export never carries.
+pub(crate) fn box_links_manifest_names() -> [String; 2] {
+    [BOX_LINKS_MANIFEST.to_string(), crate::brand::LEGACY.name(crate::brand::Name::BOX_LINKS_MANIFEST)]
+}
+
 /// The largest box agent doc the refresh reads back to merge into; a bigger one
 /// is left alone rather than truncated.
-const MAX_BOX_DOC_BYTES: u64 = 4 * 1024 * 1024;
+pub(crate) const MAX_BOX_DOC_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Write/refresh the box agent docs (CLAUDE/GEMINI/AGENTS) in `folder`, each with
 /// a managed link block pointing at the member project roots + their md files.
@@ -1058,6 +1154,97 @@ mod tests {
         assert!(fs::read_to_string(folder.join("GEMINI.md")).unwrap().contains(BOX_LINKS_START));
         let agents = fs::read_to_string(folder.join("AGENTS.md")).unwrap();
         assert!(agents.starts_with("# Mine") && agents.contains(BOX_LINKS_START), "{agents}");
+    }
+
+    // ── Box export helpers ──────────────────────────────────────────────────
+
+    fn managed(start: &str, end: &str) -> String {
+        format!("{start}\n- **p** — root: `/p`\n{end}\n")
+    }
+
+    /// The doc Tabtivity writes alone has nothing of the user's: not carried.
+    #[test]
+    fn a_doc_the_app_wrote_alone_strips_to_nothing() {
+        let block = box_links_block("CLAUDE.md", "Box", &[("p".to_string(), PathBuf::from("p"))]);
+        let doc = merge_box_doc("CLAUDE.md", "", &block);
+        assert!(doc.starts_with("# CLAUDE"), "{doc}");
+        assert_eq!(strip_box_doc_block(&doc), None);
+        assert_eq!(strip_box_doc_block(""), None);
+        assert_eq!(strip_box_doc_block("  \n\n"), None);
+    }
+
+    #[test]
+    fn the_users_text_around_a_current_block_stays() {
+        use crate::brand::Name;
+        let block = managed(&crate::brand::PAIR.cur(Name::BOX_LINKS_START), &crate::brand::PAIR.cur(Name::BOX_LINKS_END));
+        let before = strip_box_doc_block(&format!("my notes\n\n{block}")).unwrap();
+        assert_eq!(before, "my notes\n");
+        let both = strip_box_doc_block(&format!("above\n\n{block}\nbelow\n")).unwrap();
+        assert_eq!(both, "above\n\nbelow\n");
+        // The title is dropped and the text under the block kept.
+        let doc = format!("# AGENTS — {} box context\n\n{block}\n## Mine\nkeep\n", crate::brand::DISPLAY);
+        assert_eq!(strip_box_doc_block(&doc).unwrap(), "## Mine\nkeep\n");
+        assert!(!strip_box_doc_block(&doc).unwrap().contains("box-links"));
+    }
+
+    #[test]
+    fn a_block_under_the_old_markers_is_stripped_too() {
+        use crate::brand::{Name, LEGACY};
+        let block = managed(&LEGACY.name(Name::BOX_LINKS_START), &LEGACY.name(Name::BOX_LINKS_END));
+        let doc = format!("# CLAUDE — {} box context\n\n{block}\nmine\n", crate::brand::LEGACY_DISPLAY);
+        assert_eq!(strip_box_doc_block(&doc).unwrap(), "mine\n");
+        let alone = format!("# CLAUDE — {} box context\n\n{block}", crate::brand::LEGACY_DISPLAY);
+        assert_eq!(strip_box_doc_block(&alone), None);
+    }
+
+    /// A doc with neither a block nor the generated title is the user's own:
+    /// handed back byte for byte, and a title-like first line of a file that
+    /// is not a box agent doc stays.
+    #[test]
+    fn a_doc_without_a_block_is_left_as_it_is() {
+        let text = "# Notes\r\n\r\nline  \n\n\n";
+        assert_eq!(strip_box_doc_block(text).as_deref(), Some(text));
+        // Only the generated title goes; text under it is the user's.
+        assert_eq!(strip_box_doc_block("# CLAUDE — Some App box context\nbody\n").as_deref(), Some("body\n"));
+        assert_eq!(strip_box_doc_block("# CLAUDE — Some App box context\n"), None);
+        let other = "# README — x box context\nbody\n";
+        assert_eq!(strip_box_doc_block(other).as_deref(), Some(other));
+    }
+
+    /// A stray end marker in the user's text ahead of the block does not hide
+    /// the block (same rule as the merge).
+    #[test]
+    fn a_stray_end_marker_ahead_of_the_block_does_not_hide_it() {
+        use crate::brand::Name;
+        let (start, end) = (crate::brand::PAIR.cur(Name::BOX_LINKS_START), crate::brand::PAIR.cur(Name::BOX_LINKS_END));
+        let doc = format!("see {end} here\n\n{}", managed(&start, &end));
+        let stripped = strip_box_doc_block(&doc).unwrap();
+        assert!(!stripped.contains(&start) && stripped.starts_with("see "), "{stripped}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn box_link_names_lists_only_owned_links() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join("box");
+        let member = tmp.path().join("member");
+        fs::create_dir_all(&folder).unwrap();
+        fs::create_dir_all(&member).unwrap();
+        let members = vec![("member".to_string(), member.clone())];
+        write_box_member_links(&folder, &members).unwrap();
+        // A link the user made by hand, a file at an owned-looking name, and
+        // a hostile manifest key all stay out.
+        std::os::unix::fs::symlink(&member, folder.join("mine")).unwrap();
+        fs::write(folder.join("notes.txt"), "x").unwrap();
+        let mut manifest: BoxLinksManifest = crate::storage::read_json(&folder.join(BOX_LINKS_MANIFEST)).unwrap();
+        manifest.insert("notes.txt".into(), "/x".into());
+        manifest.insert("../escape".into(), "/x".into());
+        manifest.insert("gone".into(), "/x".into());
+        crate::storage::write_json(&folder.join(BOX_LINKS_MANIFEST), &manifest).unwrap();
+
+        let owned = box_link_names(&folder);
+        assert_eq!(owned, HashSet::from(["member".to_string()]));
+        assert!(box_link_names(&tmp.path().join("nowhere")).is_empty());
     }
 
     #[test]

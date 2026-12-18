@@ -2014,6 +2014,45 @@ export interface ExportSetReport {
   path: string;
   bytes: number;
   members: ExportSetMember[];
+  /** The box section's outcome; absent when no box was asked for. */
+  box?: ExportBoxOutcome;
+}
+
+/** How the box section of a set export went. A failure here leaves the
+ * members in the set. */
+export interface ExportBoxOutcome {
+  name: string;
+  /** Files carried: folder files and conversation files. */
+  files: number;
+  skippedCount: number;
+  /** What was left out, named. */
+  skipped: SkippedEntry[];
+  /** Why the box is not in the set. */
+  error: string | null;
+}
+
+/** `preview_box_export` — what a box export would carry, with every switch on. */
+export interface BoxExportPreview {
+  boxId: string;
+  name: string;
+  /** The box's members (registered projects), in box order. */
+  memberIds: string[];
+  hasFolder: boolean;
+  folderFiles: number;
+  folderBytes: number;
+  tabs: number;
+  agentHistoryFiles: number;
+  agentHistoryBytes: number;
+}
+
+/** What a box section carries, recorded at export. */
+export interface BoxContents {
+  folder: boolean;
+  session: boolean;
+  agentHistory: boolean;
+  files: number;
+  bytes: number;
+  skipped: number;
 }
 
 /** `project-export-set` progress event payload. */
@@ -2041,6 +2080,54 @@ export interface SetInfo {
   members: SetMemberInfo[];
   suggestedParent: string;
   suggestedMirrorParent: string;
+  /** The box the set was exported from. */
+  box?: SetBoxInfo;
+}
+
+/** The box section of a set, as the import dialog shows it. */
+export interface SetBoxInfo {
+  name: string;
+  /** `#rrggbb`. */
+  color: string | null;
+  /** Member entry names (`projects/…`) in box order. */
+  members: string[];
+  contents: BoxContents;
+  /** Saved tabs in the box's session. */
+  tabs: number;
+  /** A box here with that name: the projects join it and none of the box's
+   * own state is applied. */
+  existingBoxId: string | null;
+  /** The box section could not be read; the members still import. */
+  error: string | null;
+}
+
+/** `import_box_from_set`'s request: run after the set's projects landed. */
+export interface ImportBoxRequest {
+  bundlePath: string;
+  members: ImportedBoxMember[];
+  restoreSession?: boolean;
+  restoreAgentHistory?: boolean;
+}
+
+/** A set member as it landed: its entry name and the id it landed under. */
+export interface ImportedBoxMember {
+  member: string;
+  projectId: string;
+}
+
+/** `import_box_from_set`'s answer. */
+export interface ImportBoxResult {
+  box: ProjectBox;
+  /** The projects joined a box of that name already here; none of its own
+   * state was applied. */
+  joinedExisting: boolean;
+  folder: string | null;
+  files: number;
+  tabsRestored: number;
+  tabsDowngraded: number;
+  agentFiles: number;
+  /** Machine tokens, worded as `transfer.boxNote.*`. */
+  notes: string[];
 }
 
 /** `inspect_project_bundle` — a picked file is one project or a set. */

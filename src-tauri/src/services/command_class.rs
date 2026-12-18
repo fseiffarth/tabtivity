@@ -980,9 +980,11 @@ static TABLE: &[(&str, CommandClass)] = &[
     // commands/project_transfer.rs
     ("export_project", Core),
     ("export_project_set", Core),
+    ("import_box_from_set", Core),
     ("import_project_export", Core),
     ("inspect_project_bundle", Core),
     ("inspect_project_export", Core),
+    ("preview_box_export", Core),
     ("preview_host_export", Core),
     ("preview_project_export", Core),
     // commands/python.rs

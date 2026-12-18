@@ -1345,6 +1345,7 @@ fn a_project_set_carries_several_projects_and_each_imports_on_its_own() {
                 skip_rebuildable: true,
                 include_agent_history: false,
                 host_copy: Vec::new(),
+                box_id: None,
             },
             &mut |_, _, _, _| {},
         )
@@ -2402,5 +2403,231 @@ fn a_phone_creates_a_project_only_in_the_projects_folder() {
 
         assert_eq!(create_project_for_phone("my paper", &device), Err(PhoneProjectRefusal::Exists));
         assert_eq!(get_projects().expect("projects").len(), 1);
+    });
+}
+
+/// A project set exported from a box carries the box section: its folder
+/// files, the user's own text in the agent docs, its tabs and conversations,
+/// and the members as exported — and none of what a refresh makes again (the
+/// member links, their manifest, the generated block).
+#[test]
+fn a_set_exported_from_a_box_carries_the_box_section() {
+    use app_lib::commands::boxes::{create_box, ensure_box_folder, get_boxes, save_boxes};
+    use app_lib::commands::project_transfer::box_section::{
+        preview_box_export_blocking, BoxManifest, BOX_MANIFEST,
+    };
+    use app_lib::commands::project_transfer::set::{export_project_set_blocking, ExportSetRequest, SET_MANIFEST};
+    use app_lib::schema::boxes::BoxRelation;
+    use app_lib::services::agent_home;
+    use std::io::Read;
+
+    with_isolated_home("transfer-box-home", |_home| {
+        let first = tempdir_in_test_projects("transfer-box-a");
+        let second = tempdir_in_test_projects("transfer-box-b");
+        let third = tempdir_in_test_projects("transfer-box-c");
+        let a = new_local_project("box-alpha", first.path());
+        let b = new_local_project("box-beta", second.path());
+        let c = new_local_project("box-gamma", third.path());
+
+        let created = create_box(
+            "Trip".to_string(),
+            Some(vec![a.id.clone(), b.id.clone(), c.id.clone()]),
+            Some("#336699".to_string()),
+        )
+        .expect("create box");
+        let folder = PathBuf::from(ensure_box_folder(created.id.clone()).expect("folder").folder.expect("has folder"));
+        let scope = format!("box:{}", created.id);
+
+        // Relations: one between two exported members, one reaching the member
+        // that is left out of the export.
+        let mut boxes = get_boxes().unwrap();
+        boxes[0].relations = vec![
+            BoxRelation { source: a.id.clone(), target: b.id.clone(), kind: Some("dep".into()), ..Default::default() },
+            BoxRelation { source: b.id.clone(), target: c.id.clone(), ..Default::default() },
+        ];
+        save_boxes(boxes).expect("save relations");
+
+        // The user's own files, a doc with the user's text under the generated
+        // block (and its title), and docs that are only generated.
+        fs::write(folder.join("plan.txt"), "the plan\n").unwrap();
+        fs::create_dir_all(folder.join("sub")).unwrap();
+        fs::write(folder.join("sub").join("deep.txt"), "deep\n").unwrap();
+        let claude = fs::read_to_string(folder.join("CLAUDE.md")).expect("generated doc");
+        assert!(claude.contains("box-links"), "the doc starts with a generated block");
+        fs::write(folder.join("CLAUDE.md"), format!("{claude}\nmy own rules\n")).unwrap();
+        #[cfg(unix)]
+        {
+            let elsewhere = tempdir_in_test_projects("transfer-box-elsewhere");
+            std::os::unix::fs::symlink(elsewhere.path(), folder.join("mine")).unwrap();
+            let links: Vec<String> = fs::read_dir(&folder)
+                .unwrap()
+                .filter_map(Result::ok)
+                .filter(|e| e.path().symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()))
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .collect();
+            assert!(links.contains(&"box-alpha".to_string()), "member links exist: {links:?}");
+        }
+
+        // The box's tabs and one conversation.
+        let session_dir = app_lib::storage::project_session_dir(&scope);
+        fs::create_dir_all(&session_dir).unwrap();
+        fs::write(
+            session_dir.join("terminals.json"),
+            serde_json::json!({ "tabLayout": [{ "key": "t1", "label": "Shell", "cmd": "bash", "cwd": folder.to_string_lossy() }] }).to_string(),
+        )
+        .unwrap();
+        let history = agent_home::scope_home(Some(&scope)).join(".claude").join("projects").join("x");
+        fs::create_dir_all(&history).unwrap();
+        fs::write(history.join("s1.jsonl"), "{\"sessionId\":\"s1\"}\n").unwrap();
+
+        let preview = preview_box_export_blocking(created.id.clone()).expect("preview");
+        assert_eq!(preview.name, "Trip");
+        assert_eq!(preview.member_ids, [a.id.clone(), b.id.clone(), c.id.clone()]);
+        assert!(preview.has_folder);
+        // plan.txt, sub/deep.txt and the doc's own text; not the links.
+        assert_eq!(preview.folder_files, 3, "{preview:?}");
+        assert_eq!(preview.tabs, 1);
+        assert_eq!(preview.agent_history_files, 1);
+
+        let set_path = first.path().join(concat!("trip.", app_lib::app_slug!(), "proj"));
+        let request = |box_id: Option<String>, agents: bool| ExportSetRequest {
+            project_ids: vec![a.id.clone(), b.id.clone()],
+            dest_path: set_path.to_string_lossy().to_string(),
+            include_files: true,
+            include_git: true,
+            include_session: true,
+            include_mirror: true,
+            skip_rebuildable: true,
+            include_agent_history: agents,
+            host_copy: Vec::new(),
+            box_id,
+        };
+        let report = export_project_set_blocking(request(Some(created.id.clone()), true), &mut |_, _, _, _| {})
+            .expect("export set with a box");
+        let outcome = report.box_report.as_ref().expect("a box outcome");
+        assert_eq!(outcome.error, None);
+        assert_eq!(outcome.name, "Trip");
+        assert_eq!(outcome.files, 4, "three folder files and one conversation");
+
+        let mut outer = zip::ZipArchive::new(fs::File::open(&set_path).unwrap()).unwrap();
+        let set_manifest: serde_json::Value =
+            serde_json::from_reader(outer.by_name(SET_MANIFEST).unwrap()).unwrap();
+        let record = &set_manifest["box"];
+        assert_eq!(record["boxId"], created.id.as_str());
+        assert_eq!(record["name"], "Trip");
+        let file = record["file"].as_str().unwrap().to_string();
+        assert_eq!(file, format!("box/box.{}", app_lib::commands::project_transfer::BUNDLE_EXTENSION));
+        let mut inner_bytes = Vec::new();
+        {
+            let mut entry = outer.by_name(&file).unwrap();
+            assert_eq!(entry.compression(), zip::CompressionMethod::Stored);
+            entry.read_to_end(&mut inner_bytes).unwrap();
+        }
+        assert_eq!(record["bytes"].as_u64().unwrap(), inner_bytes.len() as u64);
+
+        let mut inner = zip::ZipArchive::new(std::io::Cursor::new(inner_bytes)).unwrap();
+        let names: Vec<String> = inner.file_names().map(|n| n.unwrap().to_string()).collect();
+        let has = |n: &str| names.iter().any(|x| x == n);
+        assert!(has("folder/plan.txt") && has("folder/sub/deep.txt") && has("folder/CLAUDE.md"), "{names:?}");
+        assert!(has("agents/home/.claude/projects/x/s1.jsonl"), "{names:?}");
+        for generated in ["box-alpha", "box-beta", "box-gamma"] {
+            assert!(!names.iter().any(|n| n.starts_with(&format!("folder/{generated}"))), "{generated} link: {names:?}");
+        }
+        assert!(
+            !names.iter().any(|n| n.contains("box-links.json")),
+            "the links manifest is made again on import: {names:?}"
+        );
+        // GEMINI.md and AGENTS.md hold only the generated block: not carried.
+        assert!(!has("folder/GEMINI.md") && !has("folder/AGENTS.md"), "{names:?}");
+        let mut doc = String::new();
+        inner.by_name("folder/CLAUDE.md").unwrap().read_to_string(&mut doc).unwrap();
+        assert_eq!(doc, "my own rules\n");
+        #[cfg(unix)]
+        {
+            assert!(inner.by_name("folder/mine").unwrap().is_symlink(), "a link of the user's travels as a link");
+        }
+
+        let manifest: BoxManifest = serde_json::from_reader(inner.by_name(BOX_MANIFEST).unwrap()).unwrap();
+        assert_eq!((manifest.format, manifest.name.as_str()), (1, "Trip"));
+        assert_eq!(manifest.color.as_deref(), Some("#336699"));
+        assert_eq!(
+            manifest.members.iter().map(|m| m.project_id.clone()).collect::<Vec<_>>(),
+            [a.id.clone(), b.id.clone()],
+            "only the exported members, in box order"
+        );
+        assert_eq!(manifest.members[0].name, "box-alpha");
+        assert_eq!(manifest.members[0].directory.as_deref(), Some(first.path().to_str().unwrap()));
+        assert_eq!(manifest.relations.len(), 1, "the relation reaching the left-out member is dropped");
+        assert_eq!((manifest.relations[0].source.as_str(), manifest.relations[0].target.as_str()), (a.id.as_str(), b.id.as_str()));
+        assert_eq!(manifest.folder.as_deref(), Some(folder.to_str().unwrap()));
+        assert!(manifest.contents.folder && manifest.contents.session && manifest.contents.agent_history);
+        assert_eq!(manifest.contents.files, 4);
+        assert_eq!(manifest.session.as_ref().unwrap()["tabLayout"][0]["key"], "t1");
+        assert!(manifest.agent_home.is_some() && manifest.agent_local_home.is_some());
+
+        // Each switch the dialog has also governs the box.
+        let mut off = request(Some(created.id.clone()), false);
+        off.include_files = false;
+        off.include_session = false;
+        export_project_set_blocking(off, &mut |_, _, _, _| {}).expect("export without state");
+        let mut outer = zip::ZipArchive::new(fs::File::open(&set_path).unwrap()).unwrap();
+        let mut bytes = Vec::new();
+        let file = {
+            let m: serde_json::Value = serde_json::from_reader(outer.by_name(SET_MANIFEST).unwrap()).unwrap();
+            m["box"]["file"].as_str().unwrap().to_string()
+        };
+        outer.by_name(&file).unwrap().read_to_end(&mut bytes).unwrap();
+        let mut inner = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let bare: BoxManifest = serde_json::from_reader(inner.by_name(BOX_MANIFEST).unwrap()).unwrap();
+        assert!(!bare.contents.folder && !bare.contents.session && !bare.contents.agent_history);
+        assert!(bare.session.is_none() && bare.agent_home.is_none());
+        assert_eq!(bare.contents.files, 0);
+        assert_eq!(inner.len(), 1, "only the manifest");
+
+        // A box that does not exist costs the box, never the members.
+        let report = export_project_set_blocking(request(Some("no-such-box".to_string()), false), &mut |_, _, _, _| {})
+            .expect("members still export");
+        assert_eq!(report.members.iter().filter(|m| m.report.is_some()).count(), 2);
+        assert!(report.box_report.as_ref().and_then(|o| o.error.clone()).is_some());
+        let mut outer = zip::ZipArchive::new(fs::File::open(&set_path).unwrap()).unwrap();
+        let m: serde_json::Value = serde_json::from_reader(outer.by_name(SET_MANIFEST).unwrap()).unwrap();
+        assert!(m.get("box").is_none());
+        assert!(!outer.file_names().any(|n| n.is_ok_and(|n| n.starts_with("box/"))));
+    });
+}
+
+/// A set exported without a box is what it was before boxes could travel: no
+/// `box` key in the manifest, no `box/` entry, no `box` in the report.
+#[test]
+fn a_set_without_a_box_has_no_box_key_or_entry() {
+    use app_lib::commands::project_transfer::set::{export_project_set_blocking, ExportSetRequest, SET_MANIFEST};
+    with_isolated_home("transfer-nobox-home", |_home| {
+        let dir = tempdir_in_test_projects("transfer-nobox-a");
+        let a = new_local_project("nobox-alpha", dir.path());
+        let set_path = dir.path().join(concat!("plain.", app_lib::app_slug!(), "proj"));
+        let report = export_project_set_blocking(
+            ExportSetRequest {
+                project_ids: vec![a.id.clone()],
+                dest_path: set_path.to_string_lossy().to_string(),
+                include_files: true,
+                include_git: true,
+                include_session: true,
+                include_mirror: true,
+                skip_rebuildable: true,
+                include_agent_history: false,
+                host_copy: Vec::new(),
+                box_id: None,
+            },
+            &mut |_, _, _, _| {},
+        )
+        .expect("export set");
+        assert!(report.box_report.is_none());
+        assert!(serde_json::to_value(&report).unwrap().get("box").is_none());
+        let mut outer = zip::ZipArchive::new(fs::File::open(&set_path).unwrap()).unwrap();
+        let names: Vec<String> = outer.file_names().map(|n| n.unwrap().to_string()).collect();
+        assert_eq!(names.len(), 2, "one member and the manifest: {names:?}");
+        assert!(!names.iter().any(|n| n.starts_with("box")));
+        let text = std::io::read_to_string(outer.by_name(SET_MANIFEST).unwrap()).unwrap();
+        assert!(!text.contains("\"box\""), "{text}");
     });
 }
