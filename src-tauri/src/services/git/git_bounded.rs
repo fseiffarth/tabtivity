@@ -803,6 +803,7 @@ mod tests {
     }
 
     /// Registered runs share process-wide state: these tests take turns.
+    #[cfg(unix)]
     fn reaped_serial() -> std::sync::MutexGuard<'static, ()> {
         static GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
         GATE.lock().unwrap_or_else(|e| e.into_inner())

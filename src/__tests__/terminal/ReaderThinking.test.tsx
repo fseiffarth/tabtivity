@@ -62,7 +62,9 @@ describe("the Chat's thinking of a local model", () => {
     // Done: folded to its header.
     expect(block?.classList.contains("open")).toBe(false);
     fireEvent.click(within(block as HTMLElement).getByRole("button", { name: /Worked/u }));
-    const thought = within(block as HTMLElement).getByText("Thought").closest("li");
+    // The reasoning rides on the call it led to, folded until that row opens.
+    const thought = within(block as HTMLElement).getByLabelText("Thought").closest("li");
+    expect(thought?.textContent).toContain("slides/a.tex");
     expect(thought?.textContent).not.toContain("The user asks why.");
     fireEvent.click(within(thought as HTMLElement).getByRole("button", { name: "Show detail" }));
     expect(thought?.textContent).toContain("The user asks why.");
@@ -92,7 +94,8 @@ describe("the Chat's thinking of a local model", () => {
     expect(head).toContain("1 failed");
     fireEvent.click(within(block).getByRole("button", { name: /Worked/u }));
     const rows = [...block.querySelectorAll(".work-block-item:not(.thinking) .work-block-row")].map((row) => row.textContent);
-    expect(rows).toEqual(["Readslides/a.tex", "Editedcomments.txtfailed"]);
+    // The read carries the reasoning, so it opens (▸).
+    expect(rows).toEqual(["Readslides/a.tex▸", "Editedcomments.txtfailed"]);
     expect(block.querySelector(".work-block-item.error")).not.toBeNull();
     // Expand all opens the reasoning too; Collapse all folds it again.
     fireEvent.click(within(block).getByRole("button", { name: "Expand all" }));
@@ -101,8 +104,8 @@ describe("the Chat's thinking of a local model", () => {
     expect(block.textContent).not.toContain("The user asks why.");
   });
 
-  it("does not ask a cloud tab's read for thinking", async () => {
+  it("asks a cloud tab's read for its steps too", async () => {
     mount(cloudTab);
-    await waitFor(() => expect(invoke).toHaveBeenCalledWith("agent_tab_transcript", expect.objectContaining({ localModel: false, thinking: false })));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("agent_tab_transcript", expect.objectContaining({ localModel: false, thinking: true })));
   });
 });

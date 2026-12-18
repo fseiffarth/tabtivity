@@ -136,7 +136,9 @@ function workItems(span: readonly TranscriptTurn[]): WorkItem[] {
  * keeps its own row. */
 function attachThoughts(items: WorkItem[]): WorkItem[] {
   const out: WorkItem[] = [];
-  let held: Extract<WorkItem, { kind: "thinking" }> | null = null;
+  // Cast, not an annotation: tsc 7 keeps the `= null` narrowing through the
+  // loop and reads `held` as `never` inside the spread.
+  let held = null as Extract<WorkItem, { kind: "thinking" }> | null;
   for (const item of items) {
     if (item.kind === "thinking") {
       held = held ? { ...held, text: `${held.text}\n\n${item.text}`, cut: held.cut || item.cut } : item;

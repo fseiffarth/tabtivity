@@ -770,8 +770,8 @@ fn agy_steps(conn: &Connection, read: &mut AgentTranscript) -> Option<()> {
                 read.entries.extend(transcript_entry("answer", step_text(15, payload).unwrap_or(""), at.clone()));
                 for call in proto_all(response, 7) {
                     let Some((id, entry)) = agy_call(call, at.clone()) else { continue };
-                    if !calls.contains_key(&id) {
-                        calls.insert(id, read.entries.len());
+                    if let std::collections::hash_map::Entry::Vacant(slot) = calls.entry(id) {
+                        slot.insert(read.entries.len());
                         read.entries.push(entry);
                     }
                 }
@@ -1121,7 +1121,7 @@ fn next_field<'a>(bytes: &mut &'a [u8]) -> Option<(u64, u64, &'a [u8])> {
     let key = varint(bytes)?;
     if key >> 3 == 0 { return None; }
     let (number, wire) = (key >> 3, key & 7);
-    let scalar: &'a [u8] = *bytes;
+    let scalar = *bytes;
     let length = match wire {
         0 => { varint(bytes)?; scalar.len() - bytes.len() },
         1 => 8,
@@ -1132,7 +1132,7 @@ fn next_field<'a>(bytes: &mut &'a [u8]) -> Option<(u64, u64, &'a [u8])> {
     if wire == 0 {
         return Some((number, wire, scalar.get(..length)?));
     }
-    let rest: &'a [u8] = *bytes;
+    let rest = *bytes;
     *bytes = rest.get(length..)?;
     Some((number, wire, rest.get(..length)?))
 }
