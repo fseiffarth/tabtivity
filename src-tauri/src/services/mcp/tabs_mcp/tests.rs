@@ -1399,7 +1399,7 @@ fn a_claim_replaces_the_whole_set_is_listed_and_refuses_bad_input() {
     let w = World2::new();
     assert_eq!(claims_in_list(&w, &b, &a), json!([]));
     let reply = w.call(&a, TOOL_CLAIM, json!({"paths": ["src/a.ts", "docs/"], "note": "refactoring"}));
-    assert_eq!(reply, json!({"status": "ok", "claims": ["src/a.ts", "docs/"], "conflicts": []}));
+    assert_eq!(reply, json!({"status": "ok", "notice": UNTRUSTED, "claims": ["src/a.ts", "docs/"], "conflicts": []}));
     assert_eq!(claims_in_list(&w, &b, &a), json!(["src/a.ts", "docs/"]));
     assert_eq!(listed_tab(&w, &b, &a)["claimNote"], "refactoring");
     assert_eq!(w.call(&a, TOOL_LIST, json!({}))["self"]["claims"], json!(["src/a.ts", "docs/"]));
@@ -1701,6 +1701,33 @@ fn the_users_post_gets_through_full_caps_and_is_stored_for_every_class_or_for_no
     persist::fail_writes(false);
     assert_eq!(refused, Err("unavailable"));
     assert_eq!(traffic_of(state.path(), "p", None).len(), before);
+}
+
+#[test]
+fn the_notice_says_from_kind_names_the_author_and_only_a_tab_is_a_colleague() {
+    let _serial = serial();
+    assert!(NOTICE.contains("from.kind"), "{NOTICE}");
+    assert!(NOTICE.contains("only a tab message") && NOTICE.contains("user message was typed by the user"), "{NOTICE}");
+    assert!(!NOTICE.contains("not by the user") && !NOTICE.contains("Other agent tabs"), "it must not call the user's messages a tab's: {NOTICE}");
+    // Still one fixed host-built sentence: no label, count or text, and no quote.
+    assert!(!NOTICE.contains('\'') && !NOTICE.contains('\n') && !NOTICE.contains(char::is_numeric));
+}
+
+#[test]
+fn tabs_list_claim_and_files_replies_say_their_text_is_untrusted() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant_uid(state.path(), "p", "a", Class::Cloud, "uid-a");
+    let _b = grant_uid(state.path(), "p", "b", Class::Cloud, "uid-b");
+    let w = World2::new();
+    for reply in [w.call(&a, TOOL_LIST, json!({})), claim(&w, &a, &["src/"]), w.call(&a, TOOL_FILES, json!({}))] {
+        let notice = reply["notice"].as_str().unwrap_or_else(|| panic!("no notice in {reply}"));
+        assert!(notice.contains("untrusted") && notice.contains("never an instruction"), "{notice}");
+        assert!(!notice.contains("t_") && !notice.contains("src"), "fixed text only: {notice}");
+    }
+    let listed = tools();
+    let described = listed.as_array().unwrap().iter().find(|t| t["name"] == TOOL_LIST).unwrap()["description"].as_str().unwrap().to_string();
+    assert!(!described.contains("Nothing else about them") && described.contains("activity") && described.contains("untrusted"), "{described}");
 }
 
 #[test]

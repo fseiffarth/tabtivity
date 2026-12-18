@@ -30,7 +30,7 @@ import { useSettingsStore } from "../../stores/settings";
 import { unreadFor, useTabMessagesStore } from "../../stores/tabMessages";
 import { useTabsStore, type TabEntry } from "../../stores/tabs";
 
-const NOTICE = "Other agent tabs of this project left you messages.";
+const NOTICE = "Messages are waiting for you in this project.";
 const OPTS: RosterOptions = { stateFilter: "all", sort: "lastWorking", mode: "flat", query: "", boxFilter: null, scopeFilter: null };
 const scope = { id: "p1", name: "P1", kind: "project" as const, boxIds: [] };
 const tabA: TabEntry = { key: "ka", id: "tab-a", label: "Writer", cmd: "claude", cwd: "/p", kind: "agent", scheduleTargetId: "sched-a" };
