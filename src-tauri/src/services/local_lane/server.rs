@@ -84,13 +84,25 @@ pub enum Target {
     Ollama { judge: Judge, connect: Connect, host: String },
     /// Tabtivity's own MCP server: the allowed tool lanes only.
     Mcp { connect: Connect, host: String },
+    /// A project's container socket (`tabs_socket`): `/mcp/tabs` and nothing
+    /// else, and only for a bearer `admit` vouches for. A bearer it refuses
+    /// gets one fixed answer whatever the reason (unknown, ended, another
+    /// project's, another class's), and nothing is sent upstream.
+    Tabs { connect: Connect, host: String, admit: Admit },
 }
+
+/// Whether the `Authorization` header value of a request (the raw value, or
+/// none) may use a container socket.
+pub type Admit = Arc<dyn Fn(Option<&str>) -> bool + Send + Sync>;
 
 /// Headers copied to Ollama. Nothing else of the client's is.
 const OLLAMA_KEEP: &[&str] = &["content-type", "accept", "user-agent"];
 /// Headers copied to the MCP server: the content type and accept pair, the
 /// bearer token, and the session headers of the streamable transport.
 const MCP_KEEP: &[&str] = &["content-type", "accept", "authorization", "mcp-session-id", "mcp-protocol-version", "last-event-id", "origin", "user-agent"];
+
+/// What a container socket answers a bearer it will not serve.
+pub const UNAUTHORIZED: &str = "This token does not open this socket.";
 
 /// A running lane socket.
 pub struct LaneServer {
@@ -293,6 +305,13 @@ fn handle(mut conn: UnixStream, target: &Target, limits: &Limits, closed: &Atomi
         Ok(plan) => plan,
         Err(why) => return refuse(limits, &mut conn, api, &why),
     };
+    // A container socket judges the bearer before it reads a body or opens an
+    // upstream connection, and answers every refusal the same way.
+    if let Target::Tabs { admit, .. } = target {
+        if !admit(head.header("authorization")) {
+            return refuse(limits, &mut conn, api, &Refusal::new(401, UNAUTHORIZED));
+        }
+    }
     // The body: exactly the declared length.
     let want = head.length.unwrap_or(0);
     if plan.needs_body && head.length.is_none() {
@@ -332,7 +351,7 @@ fn handle(mut conn: UnixStream, target: &Target, limits: &Limits, closed: &Atomi
     }
     let (connect, host, keep, judge) = match target {
         Target::Ollama { connect, host, judge } => (connect, host, OLLAMA_KEEP, Some(judge)),
-        Target::Mcp { connect, host } => (connect, host, MCP_KEEP, None),
+        Target::Mcp { connect, host } | Target::Tabs { connect, host, .. } => (connect, host, MCP_KEEP, None),
     };
     let mut up = match connect() {
         Ok(up) => up,
@@ -364,6 +383,10 @@ fn plan(target: &Target, head: &Head) -> Result<Plan, Refusal> {
         }
         Target::Mcp { .. } => {
             let path = policy::mcp_route(&head.method, &head.target)?;
+            Ok(Plan { path, needs_body: true, route: None })
+        }
+        Target::Tabs { .. } => {
+            let path = policy::tabs_route(&head.method, &head.target)?;
             Ok(Plan { path, needs_body: true, route: None })
         }
     }
