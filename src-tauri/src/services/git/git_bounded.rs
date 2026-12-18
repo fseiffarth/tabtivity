@@ -78,6 +78,8 @@ thread_local! {
     pub(crate) static TEST_TIMEOUT: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
     /// Test seam: the pid of this thread's last spawned child.
     pub(crate) static LAST_PID: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+    /// Test seam: the pid of this thread's last run that joined the quit teardown.
+    pub(crate) static LAST_REGISTERED: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
 
 /// Test bound for "answered instead of hanging": far under [`READ_TIMEOUT`],
@@ -369,6 +371,21 @@ impl Drop for Registered {
     }
 }
 
+/// Run `learn`, which may reap the child, and once `ended` says it did, leave
+/// the registry in the **same critical section**: [`kill_registered`] signals
+/// under that lock, so it never names a pid this run has already reaped (the
+/// number could be another process's by then). A run that is not registered
+/// just calls `learn`.
+fn settle<T>(registered: &Option<Registered>, ended: impl Fn(&T) -> bool, learn: impl FnOnce() -> T) -> T {
+    let Some(entry) = registered else { return learn() };
+    let mut live = LIVE.lock_ok();
+    let out = learn();
+    if ended(&out) {
+        live.retain(|(id, _)| *id != entry.0);
+    }
+    out
+}
+
 /// End the subtree of every registered run (read-only git children) and let
 /// no more start. `RunEvent::Exit` calls it; the runs' own threads see the
 /// child gone and return.
@@ -379,7 +396,9 @@ pub(crate) fn kill_all_for_exit() {
 
 /// End and unregister every registered child; how many there were.
 fn kill_registered() -> usize {
-    let pids: Vec<u32> = std::mem::take(&mut *LIVE.lock_ok()).into_iter().map(|(_, pid)| pid).collect();
+    // Signalled with the registry locked: see [`settle`].
+    let mut live = LIVE.lock_ok();
+    let pids: Vec<u32> = std::mem::take(&mut *live).into_iter().map(|(_, pid)| pid).collect();
     for &pid in &pids {
         // The tree first (its children reparent when the leader dies), then
         // the group the run started it in.
@@ -573,11 +592,15 @@ pub(crate) fn run(cmd: &mut Command, opts: Opts) -> Result<Ran, RunError> {
         return Err(RunError::Io(std::io::Error::other("the app is quitting")));
     }
     let mut child = cmd.spawn().map_err(RunError::Io)?;
-    let registered = opts.reap_at_exit.then(|| {
+    let registered: Option<Registered> = opts.reap_at_exit.then(|| {
         let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         LIVE.lock_ok().push((id, child.id()));
         Registered(id)
     });
+    #[cfg(test)]
+    if registered.is_some() {
+        LAST_REGISTERED.with(|p| p.set(Some(child.id())));
+    }
     // A quit that ran between the spawn and the registration missed this one.
     if registered.is_some() && CLOSING.load(std::sync::atomic::Ordering::SeqCst) {
         kill_registered();
@@ -640,7 +663,7 @@ pub(crate) fn run(cmd: &mut Command, opts: Opts) -> Result<Ran, RunError> {
     if !timed_out && !cut {
         let mut nap = Duration::from_millis(1);
         loop {
-            match child.try_wait() {
+            match settle(&registered, |r| matches!(r, Ok(Some(_))), || child.try_wait()) {
                 Ok(Some(s)) => {
                     status = Some(s);
                     break;
@@ -654,7 +677,7 @@ pub(crate) fn run(cmd: &mut Command, opts: Opts) -> Result<Ran, RunError> {
                     break;
                 }
                 Err(e) => {
-                    stop(&mut child);
+                    settle(&registered, |_| true, || stop(&mut child));
                     return Err(RunError::Io(e));
                 }
             }
@@ -662,7 +685,7 @@ pub(crate) fn run(cmd: &mut Command, opts: Opts) -> Result<Ran, RunError> {
     }
     let status = match status {
         Some(s) => s,
-        None => stop(&mut child),
+        None => settle(&registered, |_| true, || stop(&mut child)),
     };
     if let Some(feeder) = feeder {
         let _ = feeder.join();
@@ -829,6 +852,45 @@ mod tests {
             }
             assert!(gone(*pid), "process {pid} outlived the teardown");
         }
+    }
+
+    /// The registration ends where the child does: the pid is reaped when the
+    /// status is learned, and the run then still waits for the readers (a
+    /// process that left the group may hold the pipes for up to 2 s). A quit in
+    /// that wait must find nothing to signal: the number may be another
+    /// process's by then.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_run_leaves_the_registry_when_its_child_is_reaped_not_when_the_readers_are_done() {
+        let _serial = reaped_serial();
+        let started = Instant::now();
+        let run_thread = std::thread::spawn(|| {
+            // The shell stops at its ceiling; a process of its own session that
+            // the group kill misses keeps both pipes open for the readers' wait.
+            let mut cmd = Command::new("sh");
+            cmd.args(["-c", "(setsid sleep 4 &); sleep 300"]);
+            let ran = run(&mut cmd, Opts { reap_at_exit: true, timeout: Some(Duration::from_millis(300)), keep_on_timeout: true, ..Opts::default() });
+            (ran.is_ok(), Instant::now())
+        });
+        let mut registered_at = None;
+        let emptied_at = loop {
+            let live = !LIVE.lock_ok().is_empty();
+            if live && registered_at.is_none() {
+                registered_at = Some(Instant::now());
+            }
+            if !live && registered_at.is_some() {
+                break Instant::now();
+            }
+            assert!(started.elapsed() < NOT_A_HANG, "the run never registered or never left");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let (answered, ended_at) = run_thread.join().unwrap();
+        assert!(answered);
+        assert!(
+            ended_at.duration_since(emptied_at) >= Duration::from_millis(800),
+            "the entry outlived the reaped child: it left {:?} before the run's end",
+            ended_at.duration_since(emptied_at)
+        );
     }
 
     /// A run that did not ask is not in the registry (a write is never ended

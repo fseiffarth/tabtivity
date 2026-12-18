@@ -246,6 +246,20 @@ mod tests {
     use super::*;
     use crate::test_util::git;
 
+    /// The probe really joins the quit teardown (not only its source text): the
+    /// run it makes is registered while it lives.
+    #[test]
+    fn the_status_probe_registers_with_the_quit_teardown() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let d = tmp.path();
+        git(d, &["init", "-q"]);
+        std::fs::write(d.join("a.txt"), "a\n").expect("file");
+        crate::services::git_bounded::LAST_REGISTERED.with(|p| p.set(None));
+        let rows = status_of(d, &["a.txt".to_string()]).expect("status answered");
+        assert_eq!(rows, vec![("a.txt".to_string(), "added")]);
+        assert!(crate::services::git_bounded::LAST_REGISTERED.with(|p| p.get()).is_some(), "the probe's git run was never registered");
+    }
+
     #[test]
     fn status_rows_name_the_kind_of_change_and_skip_ignored_files() {
         let out = b" M src/a.ts\0?? new file.txt\0D  gone.rs\0 D lost.rs\0A  staged.rs\0MM both.rs\0!! ignored.log\0";
