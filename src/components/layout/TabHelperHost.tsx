@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { listen } from "@tauri-apps/api/event";
 import { subscribeTauri } from "../../hooks/useTauriListener";
 import { aiIsOff } from "../../lib/aiSwitch";
@@ -8,7 +9,10 @@ import { launchTabHelper, tickTabHelpers, endTabHelper, type TabHelperLaunch } f
 import { TABS_MCP_CHANGED } from "../../lib/window/tabsMcp";
 import { queuePromptForTab } from "../../stores/agents/agentPrompts";
 import { useTabHelpersStore } from "../../stores/tabHelpers";
+import { DialogShell } from "../common/PromptDialogs";
 import { TerminalView } from "../terminal/TerminalView";
+import { useT } from "../../lib/i18n";
+import { UntestedTag } from "../common/UntestedTag";
 
 /** How often a pass runs while a helper lives: its turn ending, or its start
  *  failing, changes nothing the lane rings for. */
@@ -56,6 +60,22 @@ export async function noticeHelperWhenIdle(targetId: string, notice: string, sho
  * into its asker's tab. No task or message text is ever typed.
  */
 export function TabHelperHost() {
+  const t = useT();
+  const viewing = useTabHelpersStore((s) => s.viewing);
+  /** One element per helper that its view is portaled into. The view stays in
+   *  it for good (a remount would kill the session); only the element moves:
+   *  into the hidden holder, or into the terminal window while it is shown. */
+  const holder = useRef<HTMLDivElement>(null);
+  const slots = useRef(new Map<string, HTMLDivElement>());
+  const slotOf = (id: string): HTMLDivElement => {
+    let slot = slots.current.get(id);
+    if (!slot) {
+      slot = document.createElement("div");
+      slot.className = "tab-helper-slot";
+      slots.current.set(id, slot);
+    }
+    return slot;
+  };
   const helpers = useTabHelpersStore((s) => s.helpers);
   const live = useMemo(() => helpers.filter((h) => h.state === "live"), [helpers]);
   const [launches, setLaunches] = useState<Record<string, TabHelperLaunch>>({});
@@ -126,14 +146,26 @@ export function TabHelperHost() {
     };
   }, [scopes]);
 
+  useLayoutEffect(() => {
+    const ids = new Set(live.map((h) => h.id));
+    for (const [id, slot] of slots.current) {
+      if (!ids.has(id)) {
+        slot.remove();
+        slots.current.delete(id);
+      } else if (!slot.parentElement && holder.current) holder.current.appendChild(slot);
+    }
+  });
+
+  const shown = viewing ? live.find((h) => h.id === viewing) : undefined;
   return (
     <>
+      <div ref={holder} className="tab-helper-holder" aria-hidden="true" />
       {live.flatMap((h) => {
         const launch = launches[h.id];
         if (!launch) return [];
-        return [(
+        const open = h.id === viewing;
+        return [createPortal(
           <TerminalView
-            key={h.id}
             id={launch.ptyId}
             cmd={launch.cmd}
             args={launch.args}
@@ -142,12 +174,47 @@ export function TabHelperHost() {
             projectId={h.scope}
             kind="agent"
             scheduleTargetId={launch.targetId}
-            visible={false}
-            focused={false}
+            visible={open}
+            focused={open}
             zoomable
-          />
+          />,
+          slotOf(h.id),
+          h.id,
         )];
       })}
+      {shown && (
+        <HelperTerminalWindow
+          title={t("tabHelper.terminalTitle", { name: `${shown.cli}${shown.model ? ` · ${shown.model}` : ""}` })}
+          slot={slotOf(shown.id)}
+          holder={holder}
+          onClose={() => useTabHelpersStore.getState().view(null)}
+        />
+      )}
     </>
+  );
+}
+
+/** The raw screen of one helper, for a sign-in or a permission dialog its CLI
+ *  asks: its view's own element is moved in while the window is up, and back
+ *  to the holder when it closes, so closing never touches the session. */
+function HelperTerminalWindow({ title, slot, holder, onClose }: {
+  title: string;
+  slot: HTMLDivElement;
+  holder: React.RefObject<HTMLDivElement | null>;
+  onClose: () => void;
+}) {
+  const body = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const host = body.current;
+    const home = holder.current;
+    host?.appendChild(slot);
+    return () => {
+      if (home) home.appendChild(slot);
+    };
+  }, [slot, holder]);
+  return (
+    <DialogShell frame="project-dialog" className="tab-helper-terminal" title={<>{title} <UntestedTag id="tabs.mcp.helperDock" /></>} onDismiss={onClose} onClose={onClose}>
+      <div ref={body} className="tab-helper-terminal-body" />
+    </DialogShell>
   );
 }

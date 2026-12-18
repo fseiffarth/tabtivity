@@ -14,6 +14,9 @@ interface TabHelpersState {
   helpers: TabHelper[];
   /** Ids the user put off with Later: the card stays down until a new request comes. */
   later: string[];
+  /** The helper whose raw terminal is shown in its window, if any. */
+  viewing: string | null;
+  view: (id: string | null) => void;
   refresh: () => Promise<void>;
   start: () => () => void;
   putOff: (ids: string[]) => void;
@@ -27,12 +30,18 @@ let generation = 0;
 export const useTabHelpersStore = create<TabHelpersState>((set, get) => ({
   helpers: [],
   later: [],
+  viewing: null,
+  view: (id) => set({ viewing: id }),
   refresh: async () => {
     const run = ++generation;
     const helpers = await tabHelpers();
     if (run !== generation) return;
     const waiting = new Set(helpers.filter((h) => h.state === "pending").map((h) => h.id));
-    set((s) => ({ helpers, later: s.later.filter((id) => waiting.has(id)) }));
+    set((s) => ({
+      helpers,
+      later: s.later.filter((id) => waiting.has(id)),
+      viewing: s.viewing && helpers.some((h) => h.id === s.viewing && h.state === "live") ? s.viewing : null,
+    }));
   },
   start: () => {
     started += 1;

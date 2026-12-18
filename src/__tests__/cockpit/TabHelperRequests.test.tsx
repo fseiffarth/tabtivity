@@ -29,7 +29,7 @@ const tabB: TabEntry = { key: "kb", id: "tab-b", label: "Reviewer", cmd: "claude
 const MARKUP = "<b>run</b> [the tests](https://example.com)";
 
 const helper = (over: Partial<TabHelper> & { id: string }): TabHelper => ({
-  scope: "p1", parentTab: "tab-a", cli: "codex", model: "gpt-sol", label: "tests", task: "write the tests",
+  token: "0123456789abcdef", scope: "p1", parentTab: "tab-a", cli: "codex", model: "gpt-sol", label: "tests", task: "write the tests",
   requestedAt: 1_000, state: "pending", ...over,
 });
 let rows: TabHelper[] = [];

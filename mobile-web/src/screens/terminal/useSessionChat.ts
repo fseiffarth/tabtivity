@@ -346,11 +346,11 @@ export function useSubagentReader({
   const levelEntries = openStep ? (subTranscript?.entries ?? []) : sessionEntries;
   const levelEntriesRef = useRef(levelEntries);
   levelEntriesRef.current = levelEntries;
-  const openSubagentTurn = useCallback((turn: Pick<TranscriptTurn, "subagent" | "text" | "role" | "workflow">, fromList = false) => {
+  const openSubagentTurn = useCallback((turn: Pick<TranscriptTurn, "subagent" | "text" | "role" | "workflow" | "helper">, fromList = false) => {
     const token = turn.subagent;
     if (!token) return;
     const top = readableHost.current?.scrollTop ?? 0;
-    setSubagentPath((path) => openSubagent(path, { token, task: turn.text, role: turn.role, ...(turn.workflow ? { workflow: true } : {}) }, levelEntriesRef.current, top));
+    setSubagentPath((path) => openSubagent(path, { token, task: turn.text, role: turn.role, ...(turn.workflow ? { workflow: true } : {}), ...(turn.helper ? { helper: true } : {}) }, levelEntriesRef.current, top));
     if (!fromList) closeChatIndex();
     // A conversation opens on its newest turn, as the session does.
     atBottomRef.current = true;
@@ -382,7 +382,7 @@ export function useSubagentReader({
     setFollowing(null);
     // A Workflow run is no subagent the agent list views; a description
     // shared by two leaves Focus where it was.
-    const found = sessionEntries.filter((entry) => entry.kind === "agent" && entry.subagent && !entry.workflow
+    const found = sessionEntries.filter((entry) => entry.kind === "agent" && entry.subagent && !entry.workflow && !entry.helper
       && isViewedSubagent(following, { task: entry.text, role: entry.role }));
     const token = found.length === 1 ? found[0].subagent : undefined;
     if (!token) return;

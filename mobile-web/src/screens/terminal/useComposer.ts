@@ -487,6 +487,12 @@ export function useComposerSend({
       if (fromComposer) clearSentDraft();
       return true;
     }
+    // A helper (`tabs_helper`) takes words on the desktop only: the session
+    // behind this tab is not its own, so nothing typed here goes there.
+    if (openStep?.helper && !slash) {
+      setSubagentNote("mobile.subagent.helperDesktop");
+      return false;
+    }
     // Words go to the open subagent; a command stays the session's.
     if (subagentTarget && !slash) {
       if (subagentSending) return false;

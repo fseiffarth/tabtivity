@@ -14,6 +14,8 @@ export interface SubagentRef {
   background?: boolean;
   /** A Claude `Workflow` run: opening it lists its agents (`workflow`). */
   workflow?: boolean;
+  /** A helper the tab asked for (`helper`): no tab, its own CLI, words only from the desktop. */
+  helper?: boolean;
   /** When it was spawned: its entry's own stamp (`at`). */
   at?: string;
   /** The linked worktree it works in (`worktree`). */
@@ -36,7 +38,7 @@ export interface SubagentStep extends SubagentRef {
  * stepped to. */
 export function subagentsIn(entries: readonly TranscriptEntry[]): SubagentRef[] {
   return entries.flatMap((entry) => entry.kind === "agent" && entry.subagent
-    ? [{ token: entry.subagent, task: entry.text, role: entry.role, ...(entry.running ? { running: true } : {}), ...(entry.background ? { background: true } : {}), ...(entry.workflow ? { workflow: true } : {}), ...(entry.at ? { at: entry.at } : {}), ...(entry.worktree ? { worktree: entry.worktree } : {}) }]
+    ? [{ token: entry.subagent, task: entry.text, role: entry.role, ...(entry.running ? { running: true } : {}), ...(entry.background ? { background: true } : {}), ...(entry.workflow ? { workflow: true } : {}), ...(entry.helper ? { helper: true } : {}), ...(entry.at ? { at: entry.at } : {}), ...(entry.worktree ? { worktree: entry.worktree } : {}) }]
     : []);
 }
 

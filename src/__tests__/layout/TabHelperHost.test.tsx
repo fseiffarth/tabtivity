@@ -9,10 +9,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})), emit: vi.fn() }));
+import { useEffect } from "react";
 const seen: Array<Record<string, unknown>> = [];
+const mounts = { up: 0, down: 0 };
 vi.mock("../../components/terminal/TerminalView", () => ({
   TerminalView: (props: Record<string, unknown>) => {
     seen.push(props);
+    useEffect(() => {
+      mounts.up += 1;
+      return () => { mounts.down += 1; };
+    }, []);
     return <div data-testid="pane" data-id={String(props.id)} />;
   },
 }));
@@ -37,7 +43,7 @@ import { useTabsStore } from "../../stores/tabs";
 
 const NOTICE = "Messages are waiting for you in this project.";
 const helper = (over: Partial<TabHelper> = {}): TabHelper => ({
-  id: "h_aaaaaaaaaaaaaaaa", scope: "p1", parentTab: "tab-a", cli: "codex", model: "gpt-sol", label: "tests",
+  id: "h_aaaaaaaaaaaaaaaa", token: "0123456789abcdef", scope: "p1", parentTab: "tab-a", cli: "codex", model: "gpt-sol", label: "tests",
   task: "write the tests", requestedAt: 1_000, state: "live", ...over,
 });
 let rows: TabHelper[] = [];
@@ -48,6 +54,8 @@ const flush = () => act(async () => {
 
 beforeEach(() => {
   seen.length = 0;
+  mounts.up = 0;
+  mounts.down = 0;
   rows = [helper(), helper({ id: "h_bbbbbbbbbbbbbbbb", state: "pending" }), helper({ id: "h_cccccccccccccccc", state: "ended" })];
   deliveries = [];
   vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
@@ -81,6 +89,23 @@ describe("TabHelperHost", () => {
     await act(async () => { await useTabHelpersStore.getState().refresh(); });
     await flush();
     expect(queryAllByTestId("pane")).toHaveLength(0);
+  });
+
+  it("shows a helper's raw terminal in a window without remounting its session, and puts it back on close", async () => {
+    const { getByTestId, getByRole, queryByRole } = render(<TabHelperHost />);
+    await flush();
+    const pane = getByTestId("pane");
+    expect(pane.closest(".tab-helper-holder")).not.toBeNull();
+    act(() => useTabHelpersStore.getState().view("h_aaaaaaaaaaaaaaaa"));
+    await flush();
+    expect(getByRole("dialog").contains(getByTestId("pane"))).toBe(true);
+    expect(seen[seen.length - 1]).toMatchObject({ visible: true, focused: true });
+    act(() => useTabHelpersStore.getState().view(null));
+    await flush();
+    expect(queryByRole("dialog")).toBeNull();
+    expect(getByTestId("pane").closest(".tab-helper-holder")).not.toBeNull();
+    // The one session was never torn down by showing or hiding it.
+    expect(mounts).toEqual({ up: 1, down: 0 });
   });
 
   it("types only the fixed notice, into the helper's pane or the asker's tab", async () => {

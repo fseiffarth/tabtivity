@@ -142,6 +142,15 @@ off. Such a conversation obeys the same six-round bound and **Stop** as tab
 messages. Closing the asking tab ends its helpers; a helper does not come back
 after a restart.
 
+A running helper shows in the asking tab's Chat where that CLI's own
+subagents show: a pill in the dock under the chat and a row in the Subagents
+list, on any CLI, also after the tab's own turn ended. Open it to read its
+conversation. With it open, the message box writes into the helper's own
+session (not the asking tab's), **Stop** stops its turn, **Terminal** shows its
+own screen in a window (for a sign-in or a permission question its CLI asks),
+and **End** closes it. The phone lists and reads a helper like any subagent but
+takes no words for it.
+
 Only tabs of the same project on this computer reach each other. Tabs of
 another project, box tabs, the Root console, Tabby, and remote, worker, VM
 and container tabs do not. In a project set to **Local models only**, its

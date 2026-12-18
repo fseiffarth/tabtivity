@@ -6,6 +6,7 @@ import { useT } from "../../lib/i18n";
 import { clearTabMessages, postTabMessage } from "../../lib/window/tabsMcp";
 import { queuePromptForTab } from "../../stores/agents/agentPrompts";
 import { useTabBoard, useTabChanged, useTabMessages, useTabMessagesStore } from "../../stores/tabMessages";
+import { useTabHelpersStore } from "../../stores/tabHelpers";
 import { useTabsStore } from "../../stores/tabs";
 import { useDialogs } from "../common/PromptDialogs";
 import { UntestedTag } from "../common/UntestedTag";
@@ -37,6 +38,7 @@ export function ProjectBoard({ scope, projectName }: { scope: string; projectNam
   const board = useTabBoard(scope);
   const changed = useTabChanged(scope);
   const tabs = useTabsStore((s) => s.tabsByScope[scope]);
+  const helpers = useTabHelpersStore((s) => s.helpers);
   const { confirmAction, dialogs } = useDialogs();
   const [to, setTo] = useState("");
   const [text, setText] = useState("");
@@ -45,7 +47,11 @@ export function ProjectBoard({ scope, projectName }: { scope: string; projectNam
   const listRef = useRef<HTMLDivElement>(null);
 
   const agentTabs = useMemo(() => (tabs ?? []).filter((tab) => isRosterAgentKind(tab.kind) && !!tab.id), [tabs]);
-  const labelOf = (id: string) => tabs?.find((tab) => tab.id === id)?.label || t("tabsMcp.closedTab");
+  // A helper's messages name its own record's label, never its raw id (it is
+  // no tab: the composer's list is the tabs store's and never holds one).
+  const labelOf = (id: string) => tabs?.find((tab) => tab.id === id)?.label
+    || helpers.find((h) => h.id === id)?.label
+    || t("tabsMcp.closedTab");
   const target = agentTabs.some((tab) => tab.id === to) ? to : "";
   const rows = useMemo(() => timeline(messages), [messages]);
   const claims = board?.claims ?? [];

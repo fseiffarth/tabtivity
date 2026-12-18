@@ -16,6 +16,9 @@ export type TabHelperState = "pending" | "live" | "ended";
 export interface TabHelper {
   /** `h_` + 16 hex. */
   id: string;
+  /** The handle the asking tab's transcript lists it under: how the Reader
+   *  matches the open conversation to this record. */
+  token: string;
   /** The project the asking tab belongs to. */
   scope: string;
   /** The asking tab's saved tab id. */

@@ -21,6 +21,7 @@ import { PaneVisibleContext } from "../../lib/files/fileAccess";
 import type { TabMessage, TabMessagesBoard, TabMessagesChanged } from "../../lib/window/tabsMcp";
 import { queuePromptForTab } from "../../stores/agents/agentPrompts";
 import { useTabMessagesStore } from "../../stores/tabMessages";
+import { useTabHelpersStore } from "../../stores/tabHelpers";
 import { useTabsStore, type TabEntry } from "../../stores/tabs";
 
 const NOTICE = "Other agent tabs of this project left you messages.";
@@ -120,6 +121,23 @@ describe("the Board", () => {
     expect(you).toHaveLength(1);
     expect(you[0].textContent).toContain("You →");
     expect(container.textContent).toContain("written by agent tabs, not by you");
+  });
+
+  it("names a helper by its label in the timeline, never its id, and never offers it as a recipient", async () => {
+    useTabHelpersStore.setState({ helpers: [{ id: "h_aaaaaaaaaaaaaaaa", token: "0123456789abcdef", scope: "p1", parentTab: "tab-a", cli: "codex", label: "Tests helper", task: "t", requestedAt: 1, state: "live" }] });
+    traffic = [
+      msg({ id: "m_1", kind: "tab", fromTab: "tab-a", toTab: "h_aaaaaaaaaaaaaaaa", text: "write the tests", sentAtMs: 1_000 }),
+      msg({ id: "m_2", kind: "tab", fromTab: "h_aaaaaaaaaaaaaaaa", toTab: "tab-a", text: "done", sentAtMs: 2_000 }),
+    ];
+    const { container } = render(<ProjectBoard scope="p1" projectName="P1" />);
+    await flush();
+    const rows = rowsText(container);
+    expect(rows[0]).toContain("Writer → Tests helper");
+    expect(rows[1]).toContain("Tests helper → Writer");
+    expect(container.textContent).not.toContain("h_aaaaaaaaaaaaaaaa");
+    const options = [...container.querySelectorAll(".cockpit-board-composer select option")].map((o) => o.textContent);
+    expect(options.join("|")).not.toContain("Tests helper");
+    useTabHelpersStore.setState({ helpers: [] });
   });
 
   it("renders agent text literally, never as markup or a link", async () => {
