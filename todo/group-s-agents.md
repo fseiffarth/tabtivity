@@ -391,6 +391,13 @@
 - [ ] OpenCode 2 structured model/form APIs: evaluate replacing picker scrolling
   and question screen scraping with authenticated, per-tab server data. Keep
   browser payloads opaque and preserve the CLI's own permission choices.
+- [ ] OpenCode 2.6.4 round on Linux (2026-12-18): the Windows round had no tmux, so
+  only the store, plugin record and help text were compared (checklist §1.5,
+  "2.6.4, partial"). Run `scripts/verify-cli/opencode/round.sh` on 2.6.1 and 2.6.4,
+  then bump the row. Look at: pipe-backed shell commands now get `TERM=dumb`/`NO_COLOR`
+  (the `shell_mask` tails), tool output cut from the middle with a marker, and the
+  new `Ctrl+Shift+P`/`Super+K` palette keys. No workaround became unnecessary and no
+  new tab-facing capability turned up in the 2.6.2 (never released) to 2.6.4 notes.
 - [ ] 🖐️ OpenCode 2 local tab/Reader QA (`agents.opencode.v2`): two tabs in one
   folder, `/new`, child agents, restore, local Ollama model launch, Reader
   text/Changes and project export/import. CLI flags and fixture tests do not
@@ -4313,3 +4320,25 @@ unchanged; the new agents are additive.
   - [ ] ❌ Doesn't work on Windows
   - [ ] ✅ Works on macOS
   - [ ] ❌ Doesn't work on macOS
+
+- [ ] Muse 1.5: generated images and videos land in the project (images in the project, videos in `generated_videos/`). Surface them in the Chat card and the phone as files to open. Waited: needs a signed-in real run to see the session records for a generated image; the offline echo provider makes none (round 2026-12-18, outside the app).
+- [ ] Muse 1.5.1: `--reasoning-effort` now yields to a tier saved in the CLI's own `settings.json`. Check live that the effort Tabtivity passes (`agent_defaults.rs`) still wins over a saved tier, or that the picker shows the saved one. Waited: needs a real tab.
+- [ ] Copilot 1.0.129: `/add-dir <dir> --save` keeps folder access per repository (`/list-dirs`, `/remove-dir`). Show the saved folders of a Copilot tab in its Chat card, and check that the fence's mounts (`agent_fence`) match what Copilot saved. Waited: the saved list's file is not known (the TUI probes need tmux, which the Windows round lacked); read it from a real 1.0.129 tab's `COPILOT_HOME` first.
+- [ ] Copilot 1.0.129: project `.copilot/skills/` and `.copilot/mcp-config.json` now load in trusted workspaces. They sit in the project folder, so they are attacker-controlled: check that the tab's trust dialog is the only gate and that the box-link/skills feature does not write there. Waited: needs a real tab.
+- [ ] Copilot 1.0.129: `copilot sessions list [--json]` and a resume command that carries the active permissions could replace the session picker's store scan (`CopilotSessionPicker`). Waited: output shape unseen (needs a run in a trusted folder; the Windows round had no tmux).
+- [ ] Copilot 1.0.129: `user.message` gains `actorLogin` and `tool.execution_complete` gains `sandboxEnforcement`. Not read yet; `actorLogin` could label who typed in a shared session on the Chat card. Waited: no user-visible need until shared sessions are supported.
+- [ ] Codex 0.179.0: a command retried outside the sandbox now asks for its own approval (the app-server keeps the `itemId` and gives the retry an `approvalId`). The decision lamp reads the title repaint and the numbered rows (`prompt.ts`, `activity.ts`) and the hook's `PermissionRequest`; neither reads an approval id, so there is nothing to change in the readers. Check live that a second dialog for the same command still lights the lamp and the Chat card again after the first was answered. Waited: no frame of the retry dialog (no tmux on the Windows round).
+  - [ ] 🖐️ Manual: force a sandboxed command to fail, accept its retry outside the sandbox, answer both dialogs.
+    - [ ] ✅ Works on Linux (X11)
+    - [ ] ❌ Doesn't work on Linux (X11)
+    - [ ] ✅ Works on Linux (Wayland)
+    - [ ] ❌ Doesn't work on Linux (Wayland)
+    - [ ] ✅ Works on Windows
+    - [ ] ❌ Doesn't work on Windows
+    - [ ] ✅ Works on macOS
+    - [ ] ❌ Doesn't work on macOS
+- [ ] Codex 0.179.0: `codex exec --subagents` / `--no-subagents` set the subagent tools for a new local thread (kept on resume and fork; `features.multi_agent_v2` outranks them). Tabby's pin still uses `features.multi_agent=false` (`assistant.rs`, verified unchanged on 0.179.0), so nothing is replaced. A per-tab "subagents on/off" switch in Manage CLIs could pass the flag. Waited: `exec`-only flag (the TUI's launch takes no such flag in `--help`), and Tabtivity injects no tool-set choice outside the assistant scope (AGENTS.md).
+- [ ] Codex 0.179.0: the TUI's `/model` slash-menu row now shows the selected model. The two-step `/model` sheet reader (`readModelPicker`) reads the sheet, not the menu, so it is untouched. The menu row could feed the Chat card's model chip without opening the sheet. Waited: no frame of the menu (no tmux on the Windows round); `screens.sh` on Linux first.
+- [ ] Vibe 3.2.7: a Vibe tab has no Chat-card transcript reader (`CHAT_AGENTS` lists `vibe`, `agent_transcript.rs`/`agentReader.ts` read nothing). The unified store (`logs/session/unified/<id>/journal/*.jsonl`, `meta.json`, `listing-summary.json`) is identical on 3.2.4 and 3.2.7 and `post_llm` hands `response_text`, `usage` and `finish_reason`, so a reader and a token-usage record are possible. Waited: the journal's event shapes are unprobed (the Windows round had no tmux for a tool-call turn), and `/usage` (3.2.5: plan usage, reset date) has no non-interactive form to read.
+- [ ] Vibe 3.2.6: queued prompts now run one turn each (before, merged). Tabtivity has no Vibe-specific queue workaround to remove (no code in `src/` or `src-tauri/` batches prompts for it), but the Chat card's "queued" and the phone's send assume the lamp goes busy once per send: check live that two quick phone sends give two `pre_agent`/`post_agent` pairs. 3.2.7: a prompt that starts with `/` or `!` opens command or shell mode and keeps the text, so a phone send of such text to a Vibe tab runs a command; verify it matches what the other CLIs do before sending slash text unescaped.
+- [ ] Vibe local-model tools-off: still no setting stops Vibe sending its own tools (3.2.7: `enabled_tools = ["__no_tools__"]`, `["nonexistent"]` and `disabled_tools = ["*"]` all still offer `search_tool_functions`, `run_typescript`, `wait`, `read_file`, `write_file`, `edit`, `bash`, `skill`; `--enabled-tools` is headless-only). So `prepare_local_agent_blocking` keeps refusing a model without Ollama's `tools` capability; `scripts/verify-cli/vibe/headless.py` (`VERIFY_VIBE_NOTOOLS`, `VERIFY_VIBE_ARGS`) tries another switch each round.

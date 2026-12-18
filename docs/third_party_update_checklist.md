@@ -1248,6 +1248,27 @@ tab and resume/fork remain tagged for live verification.
   with the highlight (PageUp/PageDown page it), drops the queue's heading and
   ends `enter submit ^] skip option N/M shift+→ main prompt` (wrapped on a
   narrow pane); rows are read by their printed number (`readQueuedPicker`).
+- **0.179.0 (2026-12-18, Windows), outside Tabtivity, beside 0.178.0** (npm
+  `@openai/codex@<v>-win32-x64`; no tmux there, so no screen was drawn and the four
+  `VERIFIED` rows stay at 0.178.0). Release notes read: sidebars hide with `Ctrl+X o`, Vim
+  motions in transcript select mode, grouped transcript entries expand per command, `/model`
+  in the slash menu shows the selected model, a command retried outside the sandbox needs
+  its own approval (app-server: the retry keeps the `itemId` and gets an `approvalId`),
+  Cloud tasks pinned in the agents overview, `--subagents`/`--no-subagents` on `exec`.
+  Run on both, identical: `--help` of the top level and ten subcommands (new: `exec
+  --subagents/--no-subagents`, `app-server --log-dir`), `config_keys.py` (every key `ok`,
+  the two unknown `rejected`, the same `error` rows), `tools_offered.py` (Tabby's pin holds:
+  `pinned` offers `web_search` and `message_user`/`request_user_input`, `tabby` nothing,
+  `tabby-nonlite` `web_search` and `tool_search`), `app-server generate-json-schema` (only
+  `WorkspaceAnnouncement` and `ConfigRequirements.workspaceAnnouncements` added, an
+  `approvalId` description), `codex debug models` (byte-identical), `account/rateLimits/read`
+  signed out (the same `-32600` refusal), `exec` signed out (the same `Not logged in` line),
+  and `codex/headless.py` (`codex exec` with a tool call: `SessionStart`, `UserPromptSubmit`,
+  `PreToolUse`, `Stop`, `SessionEnd` with the same keys, 18 rollout records of the same
+  shapes). Not exercised: every TUI surface (mode lines and Shift+Tab, title and approval
+  rows including the new retry approval, the `/model` sheet and its slash-menu row, the
+  writer lock, the queue, `turn_hooks.py`), the two `C2_PROBE_CODEX` probes (cargo stayed
+  locked by other builds), the signed-in model list and usage read, a live tab.
 - **0.178.0 (2026-12-16), outside Tabtivity, beside 0.177.4** (npm
   `@openai/codex@<v>-linux-x64`, the `vendor/x86_64-unknown-linux-musl/bin/codex`
   inside; npm's tarball is the same layout as the release asset); release notes
@@ -3864,6 +3885,21 @@ again: `scrollback.py` without `--standalone` starts a managed `serve --service`
 [OpenCode release notes](https://github.com/anomalyco/opencode/releases/tag/v2.6.0)
 and [2.6.1](https://github.com/anomalyco/opencode/releases/tag/v2.6.1)
 
+**2.6.4, partial (2026-12-18, Windows, no tmux: NOT bumped, the row stays 2.6.1).**
+2.6.2 was never released (npm and GitHub skip to 2.6.3). `--help` and the
+`run`/`serve`/`models`/`session`/`plugin` helps are byte-identical to 2.6.1; the
+plugin types of `@opencode/plugin` only add GUI-plugin declarations; the strings
+`OPENCODE_DISABLE_AUTOUPDATE`, `blob_ref_v2`, `session_asset` and `"blobs"` are
+still in the binary. `opencode/headless.py` (two `opencode run` turns on the
+stub, a `write` call) gives identical store tables, columns, part and message
+types, plugin record, `.turn` word `done` and offered tools on both. Not run
+(they need tmux): every TUI screen, status rows, the plugin's event sequence,
+Tabby's pin, `chat_send`, `queue`, `takeback`, the frame replay. Notes 2.6.3 and
+2.6.4 to re-check on Linux: pipe-backed shell commands now get `TERM=dumb`,
+`NO_COLOR=1` and pager defaults; long tool outputs are cut from the middle with a
+marker (the stored tool output and `shell_mask` tails); `Ctrl+Shift+P` and
+`Super+K` open the command palette.
+
 Pictures, 2026-12-12 (`picture.py`, new): a pasted or typed `@<picture>`
 reaches the model as those words only; a pasted path, relative too, is
 attached as `[Image N]`, and the composer now sends one per inbox picture. A
@@ -4890,6 +4926,20 @@ managed config/hooks read from `/etc/mistral-vibe` (macOS
 `~/.vibe/config.d/*.toml`, a multi-organization OIDC picker, `/model` listing
 plans the user lacks, tips that clear when the reply ends.
 [Vibe release notes](https://github.com/mistralai/mistral-vibe/releases/tag/v3.2.4)
+
+**Vibe 3.2.7 (2026-12-18, Windows, no tmux: partial, row left at 3.2.4).**
+Headless only (`scripts/verify-cli/vibe/headless.py`, `vibe -p` on the stub, 3.2.4
+beside 3.2.7 in two uv venvs; 3.2.5 and 3.2.6 read from the changelog). `--help` and
+every subcommand's help are byte-identical. Same on both: hook types and payload keys
+(`session_start`, `pre_agent`, `pre_llm`, `post_llm`, `post_agent`, `notification`,
+`session_end`; env `VIBE_HOME`/`VIBE_ENABLE_UPDATE_CHECKS`), `VIBE_ACTIVE_MODEL`, the user
+`.vibe/AGENTS.md`, `--session-id` writing `unified/<id>/CURRENT`, `--resume <id>` carrying
+the first prompt, and the refusal of a saved ID. The `__no_tools__` bug is unchanged; a
+tools-on request loses `attach_pull_request`/`detach_pull_request`. **Not run** (needs Linux/tmux):
+`resume.py`, `turn_hooks.py`, the Welcome and update dialogs, the approval prompt, `/clear`.
+Changelog items near what Tabtivity reads: queued prompts now go one turn each (3.2.6); `/` or `!`
+typed first opens command or shell mode keeping the text (3.2.7); Linux OIDC falls back to a 0600
+token file when Secret Service fails (3.2.6).
 
 Cursor's checks are in its own section above (2026.11.22: `--continue`,
 `--resume <id>`, the chat store, the hook). Aider 0.86.2 (latest) needs
