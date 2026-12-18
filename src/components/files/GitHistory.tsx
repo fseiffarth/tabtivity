@@ -28,7 +28,7 @@ import {
   type UntrackedBlock,
 } from "../../lib/gitLockstep";
 import { isHpcHost, targetOfSpec } from "../../lib/remote/hpc/hpcHost";
-import { NAMES, storageKey } from "../../lib/brand";
+import { NAMES } from "../../lib/brand";
 
 interface GitCommit {
   hash: string;
@@ -400,8 +400,6 @@ function CommitGraphCell({
   );
 }
 
-const GRAPH_MODE_KEY = storageKey("gitHistoryGraph");
-
 /**
  * How many commits one page of history is. The list used to ask for exactly this
  * many and stop there, which silently truncated any repo with a longer history;
@@ -508,25 +506,6 @@ function GitHistoryView({ projectDir, projectId, remote, hostPinned = false, sit
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<GitCommit[] | null>(null);
   const [searching, setSearching] = useState(false);
-  const [graphMode, setGraphMode] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(GRAPH_MODE_KEY) === "1";
-    } catch {
-      return false;
-    }
-  });
-
-  const toggleGraphMode = useCallback(() => {
-    setGraphMode((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem(GRAPH_MODE_KEY, next ? "1" : "0");
-      } catch {
-        /* ignore storage failures */
-      }
-      return next;
-    });
-  }, []);
 
   useEffect(() => {
     let live = true;
@@ -1183,9 +1162,8 @@ function GitHistoryView({ projectDir, projectId, remote, hostPinned = false, sit
     }
   }
 
-  // The graph layout is computed regardless of view mode so the per-lane colors
-  // can also tint the branch selector and the ref labels in list view; only the
-  // SVG cell itself is gated on graphMode below.
+  // The graph layout is computed even while a search shows its flat match list,
+  // so the per-lane colors still tint the branch selector and the ref labels.
   const graph = useMemo(() => computeGraph(commits), [commits]);
   const graphLanes = useMemo(
     () => graph.reduce((max, r) => Math.max(max, r.laneCount), 1),
@@ -1254,14 +1232,6 @@ function GitHistoryView({ projectDir, projectId, remote, hostPinned = false, sit
         <UntestedTag id="gitHistory.worktreeSelection" />
         {remote && !hostPinned && <UntestedTag id="gitHistory.followsSource" />}
         <span className="sp-toolbar-end">
-          <button
-            className={`toolbar-btn toolbar-btn--sm git-history-mode${graphMode ? " active" : ""}`}
-            onClick={toggleGraphMode}
-            aria-pressed={graphMode}
-            title={t(graphMode ? "gitHistory.switchToListView" : "gitHistory.switchToGraphView")}
-          >
-            {t(graphMode ? "gitHistory.graphModeGraph" : "gitHistory.graphModeList")}
-          </button>
           <button
             className="toolbar-btn toolbar-btn--sm git-history-mode"
             onClick={() => void fetchNow()}
@@ -1802,10 +1772,10 @@ function GitHistoryView({ projectDir, projectId, remote, hostPinned = false, sit
         <span>{t("gitHistory.history")}</span>
       </div>
       <div
-        className={`git-commit-list${graphMode && !searchActive ? " graph" : ""}`}
+        className={`git-commit-list${!searchActive ? " graph" : ""}`}
         // The row grid's first two columns hold the graph; past three lanes
         // the second one widens so every subject still starts on one line.
-        style={graphMode && !searchActive
+        style={!searchActive
           ? ({ "--sp-row-cols": `16px ${Math.max(20, graphLanes * LANE_W - 22)}px minmax(0, 1fr) auto` } as React.CSSProperties)
           : undefined}
       >
@@ -1820,7 +1790,7 @@ function GitHistoryView({ projectDir, projectId, remote, hostPinned = false, sit
               onClick={() => setSelected(c)}
               title={[c.subject, ...refs].join("\n")}
             >
-              {graphMode && !searchActive ? (
+              {!searchActive ? (
                 <span className="git-commit-graph">
                   <CommitGraphCell
                     row={graph[i]}

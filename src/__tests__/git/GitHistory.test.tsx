@@ -17,7 +17,6 @@ const { mockInvoke } = vi.hoisted(() => ({ mockInvoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mockInvoke }));
 
 import { GitHistory } from "../../components/files/GitHistory";
-import { storageKey } from "../../lib/brand";
 
 const COMMITS = [
   { hash: "aaa111", short: "aaa111", subject: "feat: add widget", author: "me", date: "2d ago", refs: "HEAD -> main", is_head: true, parents: ["bbb222"] },
@@ -254,7 +253,7 @@ describe("lazy commit history", () => {
   });
 });
 
-describe("graph view branch names on hover", () => {
+describe("graph branch names on hover", () => {
   // feature and main fork from base; main also merged an unnamed side line.
   const GRAPH = [
     { hash: "f2", short: "f2", subject: "feature work", author: "me", date: "1d", refs: "feature", is_head: false, parents: ["base"] },
@@ -267,7 +266,6 @@ describe("graph view branch names on hover", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
-    localStorage.setItem(storageKey("gitHistoryGraph"), "1");
     mockInvoke.mockImplementation((cmd: string) => {
       if (cmd === "git_log") return Promise.resolve(GRAPH);
       if (cmd === "git_branches") return Promise.resolve(BRANCHES);
