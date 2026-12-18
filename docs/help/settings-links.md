@@ -219,4 +219,5 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | experimental | Hands-free voice in the Chat | tabtivity://settings/experimental/settings.voiceHandsFree |
 | experimental | Per-turn checkpoints | tabtivity://settings/experimental/settings.turnCheckpoints |
 | experimental | Claude token counts from trace spans | tabtivity://settings/experimental/settings.claudeOtelTokens |
+| experimental | Other local runtimes | tabtivity://settings/experimental/settings.otherRuntimes |
 | experimental | Code autocomplete provider | tabtivity://settings/experimental/settings.copilotProvider |

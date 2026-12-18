@@ -30,6 +30,7 @@ import type { LocalDriverInfo } from "../../lib/agents/localDrivers";
 import { translate } from "../../lib/i18n";
 import { tabTerminalSpawn, terminalSpawnKey } from "../../lib/terminal/terminalSpawn";
 import { __resetLocalRuntimesForTests, useLocalRuntimesStore } from "../../stores/localRuntimes";
+import { useSettingsStore } from "../../stores/settings";
 import { useModelsOverlayStore } from "../../stores/modelsOverlay";
 import { useProjectsStore } from "../../stores/projects";
 import { useConnectDialogStore } from "../../stores/remote/connectDialog";
@@ -164,6 +165,7 @@ beforeEach(() => {
   mockInvoke.mockReset();
   __resetLocalRuntimesForTests();
   resetTunnelConfirmations();
+  useSettingsStore.setState({ settings: { other_runtimes: true }, loaded: true } as never);
   useRuntimeDialogsStore.setState({ find: null });
   useModelsOverlayStore.setState({ addRuntime: null });
   useProjectsStore.setState({ projects: [proj()] });

@@ -1,6 +1,7 @@
 import { Fragment } from "react";
 import { useT } from "../../../lib/i18n";
-import { LESSONS, type Lesson } from "../../../lib/lessons";
+import { LESSONS, lessonOffered, type Lesson } from "../../../lib/lessons";
+import { useSettingsStore } from "../../../stores/settings";
 import { UntestedTag } from "../../common/UntestedTag";
 import { INTRO_GOAL_DEFS, recommendedLessons, type IntroGoal } from "./introData";
 import { IntroActions, IntroStep, IntroSteps, startLessonById } from "./introUi";
@@ -14,12 +15,13 @@ import { IntroActions, IntroStep, IntroSteps, startLessonById } from "./introUi"
  */
 export function ForYouPage({ goals, onClose }: { goals: readonly IntroGoal[]; onClose: () => void }) {
   const t = useT();
+  const settings = useSettingsStore((s) => s.settings);
   let num = 0;
   const groups = recommendedLessons(goals).map(({ goal, lessonIds }) => ({
     goal,
     lessons: lessonIds
       .map((id) => LESSONS.find((l) => l.id === id))
-      .filter((l): l is Lesson => !!l)
+      .filter((l): l is Lesson => !!l && lessonOffered(l, settings))
       .map((lesson) => ({ lesson, num: ++num })),
   }));
 

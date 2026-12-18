@@ -184,7 +184,7 @@ const SEARCH_INDEX: Record<NavEntry, SearchPage> = {
   resourceMonitor: { labels: ["settings.showCpu", "settings.showRam", "settings.showGpu", "statusCluster.settingLabel"] },
   experimental: {
     items: [{ key: "settings.copilotProvider", aliases: "settings.searchAlias.copilotProvider" }],
-    labels: ["settings.debug", "settings.terminalWebgl", "settings.gpuCompositing", "settings.windowsSessionHost", "settings.mdGraph", "settings.projectRemarks", "settings.copilotCompletion", "settings.copilotStaySignedIn", "settings.webBrowser", "settings.pythonRunDebug", "settings.deckPresenter", "settings.voiceHandsFree", "settings.turnCheckpoints", "settings.claudeOtelTokens"],
+    labels: ["settings.debug", "settings.terminalWebgl", "settings.gpuCompositing", "settings.windowsSessionHost", "settings.mdGraph", "settings.projectRemarks", "settings.copilotCompletion", "settings.copilotStaySignedIn", "settings.webBrowser", "settings.pythonRunDebug", "settings.deckPresenter", "settings.voiceHandsFree", "settings.turnCheckpoints", "settings.claudeOtelTokens", "settings.otherRuntimes"],
   },
   git: { keywords: ["nav.git.blurb"], aliases: "settings.searchAlias.git", items: [{ id: "access-token", key: "git.accessToken" }] },
   vpn: { keywords: ["nav.vpn.blurb"], aliases: "settings.searchAlias.vpn" },

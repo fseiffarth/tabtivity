@@ -3513,9 +3513,9 @@ export const enSource = {
   "help.aiTerminals.item2.term": "Sessions that resume",
   "help.aiTerminals.item2.desc":
     "Claude, Codex, OpenCode, Copilot, Mistral, Antigravity and Muse tabs return to their own conversation after a restart; other agents continue the latest one where their CLI allows. Idle agent tabs can be stopped to free memory (Settings → Power & performance) and resume when you show them.",
-  "help.aiTerminals.item3.term": "Local models & runtimes",
+  "help.aiTerminals.item3.term": "Local models",
   "help.aiTerminals.item3.desc":
-    "The Models & agents view loads, unloads, pulls and speed-tests models on Ollama and on other local runtimes — a llama.cpp server, LM Studio, Lemonade or any OpenAI-compatible server. Open with … starts a coding agent on a model; the + menu's Local Model group does the same in a tab.",
+    "The Models & agents view loads, unloads, pulls and speed-tests models on Ollama. Open with … starts a coding agent on a model; the + menu's Local Model group does the same in a tab.",
   "help.aiTerminals.item4.term": "Agent Skills",
   "help.aiTerminals.item4.desc":
     "Browse catalogs of reusable agent skills and install one into a single project, or for every project on this machine. Copy to… puts an installed skill into other projects too.",
@@ -7234,8 +7234,8 @@ export const enSource = {
   "terminal.reader.modelWaiting": "Waiting for the session's model picker…",
   "terminal.reader.modelRemembered": "Last list from this CLI version. A pick goes in once the session shows its own.",
   "terminal.reader.modelCatalog": "The list the CLI printed on its own. A pick goes in once the session shows its list.",
-  "terminal.reader.modelGroup.free": "Free",
   "terminal.reader.modelUnavailable": "Not available to this account",
+  "terminal.reader.modelGroup.free": "Free",
   "terminal.reader.modelGroup.claude": "Claude",
   "terminal.reader.modelGroup.openai": "OpenAI",
   "terminal.reader.modelGroup.gemini": "Gemini",
@@ -12367,7 +12367,7 @@ export const enSource = {
     "{app} reads most files itself: PDFs (annotate, redact, reorder pages), LaTeX workspaces, notebooks, tables and CSV, YAML and JSON as editable cards, images, SQLite, Markdown with diagrams and formulas. Right-click a file to run or debug it — or to hand that file type to an external app instead.",
   "tour.localModelsTitle": "Models, agents, and CLIs",
   "tour.localModelsBody":
-    "The Models & agents menu hubs your installed agent CLIs and your on-device models: install an agent, load or unload a model, and read this machine's CPU, RAM, and GPU load at a glance. A click opens the Models view, where Ollama and every other runtime you add — llama.cpp, LM Studio, Lemonade — get a tab each.",
+    "The Models & agents menu hubs your installed agent CLIs and your on-device models: install an agent, load or unload a model, and read this machine's CPU, RAM, and GPU load at a glance. A click opens the Models view, where you set up Ollama and download models.",
   "tour.mailCalendarTitle": "Mail, calendar, and to-dos",
   "tour.mailCalendarBody":
     "{app} also carries a mail client, a calendar with reminders and CalDAV sync, and a to-do board over those same tasks. Each gets a header button once you switch it on in Settings, and opens as a tab or over the whole window.",
@@ -14430,6 +14430,8 @@ export const enSource = {
   "settings.turnCheckpointsHelp": "Saves the files of an agent tab's project as each turn begins and ends, in a store of its own that agents cannot reach, and lets you put them back from the Chat or the Diffs tab. Ignored files are left out, and so are files over 25 MiB. Local projects only; it needs the agent's hooks, so Claude and Codex.",
   "settings.claudeOtelTokens": "Claude token counts from trace spans",
   "settings.claudeOtelTokensHelp": "Claude tabs opened after this is on send a count of each request's tokens to {app} over this computer's loopback (127.0.0.1), and the recap shows them as a separate row beside Claude's transcript counts. Only the counts, the model and the session are kept, never prompts or answers. Local Claude tabs only, and not where you set your own OpenTelemetry variables.",
+  "settings.otherRuntimes": "Other local runtimes",
+  "settings.otherRuntimesHelp": "Offers local-model runtimes besides Ollama: llama.cpp, LM Studio, Lemonade, oMLX on a Mac, any OpenAI-compatible server, and vLLM on a connected machine. Only Ollama has been tested so far. Off hides them here and on the phone; saved runtimes are kept, and a tab already open on one keeps running.",
   "settings.checkpointsBackendOff": "Saving is off. Turn the switch off and on again.",
   "settings.checkpointsGitOld": "Checkpoints need git 2.40 or later; this computer has git {version}. Update git to turn them on.",
   "settings.checkpointsNoGit": "Checkpoints need git 2.40 or later, and no git was found. Install git to turn them on.",

@@ -121,6 +121,7 @@ beforeEach(() => {
   __resetLocalRuntimesForTests();
   __resetHostRuntimesForTests();
   resetTunnelConfirmations();
+  useSettingsStore.setState({ settings: { other_runtimes: true }, loaded: true } as never);
   useRuntimeDialogsStore.setState({ find: null });
   useModelsOverlayStore.setState({ addRuntime: null });
   useMachineConnectionsStore.setState({ ids: [], busy: {} });
@@ -509,7 +510,7 @@ describe("user_started", () => {
 
 describe("the unattended machine connection", () => {
   beforeEach(() => {
-    useSettingsStore.setState({ settings: { machines_enabled: true }, loaded: true } as never);
+    useSettingsStore.setState({ settings: { machines_enabled: true, other_runtimes: true }, loaded: true } as never);
     useGlobalMachinesStore.setState({ machines: [{ id: "m1", host: "lab.example", auto_connect: true }], loaded: true } as never);
     useLocalRuntimesStore.setState({ runtimes: [hostRuntime({ state: "host_disconnected" })], loaded: true });
   });
@@ -544,9 +545,16 @@ describe("the unattended machine connection", () => {
     expect(calls("machine_connection_open")).toEqual([]);
   });
 
+  it("does nothing while the other runtimes are switched off", async () => {
+    backend();
+    useSettingsStore.setState({ settings: { machines_enabled: true }, loaded: true } as never);
+    await sweepMachineConnections();
+    expect(calls("machine_connection_open")).toEqual([]);
+  });
+
   it("does nothing while the Machines feature is off", async () => {
     backend();
-    useSettingsStore.setState({ settings: { machines_enabled: false }, loaded: true } as never);
+    useSettingsStore.setState({ settings: { machines_enabled: false, other_runtimes: true }, loaded: true } as never);
     await sweepMachineConnections();
     expect(calls("machine_connection_open")).toEqual([]);
   });

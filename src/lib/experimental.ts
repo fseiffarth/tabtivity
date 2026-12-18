@@ -80,6 +80,7 @@ export const EXPERIMENTAL_FLAGS = [
   "windows_session_host",
   "turn_checkpoints",
   "claude_otel_tokens",
+  "other_runtimes",
 ] as const;
 
 export type ExperimentalFlag = (typeof EXPERIMENTAL_FLAGS)[number];

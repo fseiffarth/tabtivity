@@ -28,6 +28,7 @@ import { translate } from "../../lib/i18n";
 import { __resetLocalRuntimesForTests, useLocalRuntimesStore } from "../../stores/localRuntimes";
 import { useModelsOverlayStore } from "../../stores/modelsOverlay";
 import { useProjectsStore } from "../../stores/projects";
+import { useSettingsStore } from "../../stores/settings";
 import type { LocalRuntimeInfo, ProjectEntry, RuntimeModelList } from "../../types";
 
 const en = (key: Parameters<typeof translate>[1], vars?: Record<string, string | number>) => translate("en", key, vars);
@@ -111,6 +112,7 @@ beforeEach(() => {
   openMock.mockResolvedValue(null);
   __resetLocalRuntimesForTests();
   useProjectsStore.setState({ projects: [proj()] });
+  useSettingsStore.setState({ settings: { other_runtimes: true }, loaded: true } as never);
 });
 afterEach(cleanup);
 
@@ -194,6 +196,17 @@ describe("the + menu's runtime groups", () => {
     });
     open();
     expect(await screen.findByRole("button", { name: /kept$/ })).toBeTruthy();
+  });
+
+  it("offers no group while the other runtimes are switched off, and lists nothing", async () => {
+    backend();
+    useSettingsStore.setState({ settings: {}, loaded: true } as never);
+    useLocalRuntimesStore.setState({ runtimes: [runtime("lm", "My LM")] });
+    open();
+    await act(async () => {});
+    expect(screen.queryByText("My LM models")).toBeNull();
+    expect(listCalls("list_local_runtimes")).toEqual([]);
+    expect(listCalls("list_runtime_models")).toEqual([]);
   });
 
   it.each([

@@ -142,7 +142,12 @@ beside the model.
 
 ## Other runtimes (llama.cpp, LM Studio, Lemonade, oMLX)
 
-Ollama is not the only server. In the Models view, **Add runtime…** (after the
+Only Ollama has been tested so far, so the other runtimes are hidden until you
+turn on **Settings → System → Experimental → Other local runtimes**. Turning it
+off hides them again, on the phone too; saved runtimes are kept, and a tab
+already open on one keeps running.
+
+With it on, Ollama is not the only server. In the Models view, **Add runtime…** (after the
 Ollama tab) saves another server that runs models on this machine: a **llama.cpp
 server**, **LM Studio**, **Lemonade**, on a Mac **oMLX**, or any
 **OpenAI-compatible server**. Pick
@@ -201,7 +206,7 @@ page also offers **Install** cards for the three that Tabtivity can install.
 
 ## A model server on another machine (vLLM)
 
-A runtime can also be a server on a machine you reach over SSH: a remote
+This needs **Other local runtimes** (above) turned on. A runtime can also be a server on a machine you reach over SSH: a remote
 project's host or one of the status bar's **Machines** entries. It is made for a
 shared **vLLM**: one account runs the server and several people use it, each
 through their own SSH login.

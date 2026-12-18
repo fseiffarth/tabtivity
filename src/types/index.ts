@@ -975,6 +975,10 @@ export interface Settings {
   /** EXPERIMENTAL: Claude's trace spans as a second, separate token source in the
    *  recap (`services::claude_otel`, `docs/claude_otel_tokens_plan.md`). */
   claude_otel_tokens?: boolean;
+  /** EXPERIMENTAL: the local-model runtimes besides Ollama (llama.cpp, LM Studio,
+   *  Lemonade, oMLX, OpenAI-compatible, vLLM on a machine). Off hides every way in
+   *  (`lib/agents/otherRuntimes`); saved runtimes and tabs open on one stay. */
+  other_runtimes?: boolean;
   /** When true (the default), Claude agent tabs are spawned with `--remote-control`
    *  so the running session can be monitored/steered from the Claude app/web. Only
    *  Claude supports this flag; other agents ignore the setting. */

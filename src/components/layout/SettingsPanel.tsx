@@ -2488,6 +2488,14 @@ export function SettingsDialog({
               help={t("settings.claudeOtelTokensHelp")}
             />
 
+            {/* Every local-model runtime but Ollama, the only one tested so far. */}
+            <ToggleCard
+              label={<>{t("settings.otherRuntimes")} <UntestedTag id="settings.otherRuntimes" /></>}
+              checked={experimentalEnabled(settings, "other_runtimes")}
+              onChange={(e) => void updateSettings({ other_runtimes: e.target.checked })}
+              help={t("settings.otherRuntimesHelp")}
+            />
+
             <ToggleCard
               label={t("settings.webBrowser")}
               checked={experimentalEnabled(settings, "web_browser")}

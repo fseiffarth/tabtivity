@@ -1,7 +1,8 @@
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { Fragment } from "react";
-import { LESSONS, categoryLabel } from "../../lib/lessons";
+import { LESSONS, categoryLabel, lessonOffered } from "../../lib/lessons";
 import { UntestedTag } from "../common/UntestedTag";
+import { useSettingsStore } from "../../stores/settings";
 import { useTourStore } from "../../stores/tour";
 import { useT } from "../../lib/i18n";
 import { CloseIcon } from "../common/icons/Icon";
@@ -18,6 +19,8 @@ import { CloseIcon } from "../common/icons/Icon";
 export function LessonsMenu({ onClose }: { onClose: () => void }) {
   const t = useT();
   const startLesson = useTourStore((s) => s.startLesson);
+  const settings = useSettingsStore((s) => s.settings);
+  const lessons = LESSONS.filter((l) => lessonOffered(l, settings));
 
   const modalRef = useModalFocus(onClose);
 
@@ -51,10 +54,10 @@ export function LessonsMenu({ onClose }: { onClose: () => void }) {
         </p>
 
         <div className="lessons-list">
-          {LESSONS.map((lesson, i) => {
+          {lessons.map((lesson, i) => {
             // LESSONS is sorted by category (easy → hard), so a header is shown
             // whenever the tier changes from the previous lesson.
-            const newSection = i === 0 || LESSONS[i - 1].category !== lesson.category;
+            const newSection = i === 0 || lessons[i - 1].category !== lesson.category;
             return (
               <Fragment key={lesson.id}>
                 {newSection && (

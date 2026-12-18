@@ -186,7 +186,7 @@ beforeEach(() => {
   useModelsOverlayStore.setState({ agentsSection: "agents", modelsSection: "models" });
   useRootOverlayStore.setState({ open: false, view: "root" });
   useHeaderHoverMenuStore.setState({ openId: null });
-  useSettingsStore.setState({ settings: { ollama_model: "qwen:7b" } } as never);
+  useSettingsStore.setState({ settings: { ollama_model: "qwen:7b", other_runtimes: true } } as never);
 });
 
 afterEach(() => {
@@ -223,6 +223,22 @@ describe("the Models view's runtime tabs", () => {
     expect(labels).toEqual(["Local models", "Ollama", "LM Studio", "Lab box"]);
     const add = within(strip).getByRole("button", { name: /Add runtime…/ });
     expect(strip.lastElementChild).toBe(add);
+  });
+
+  it("shows Ollama alone while the other runtimes are switched off, and keeps the saved ones", async () => {
+    saved = [info()];
+    useSettingsStore.setState({ settings: { ollama_model: "qwen:7b" } } as never);
+    render(<RootOverlayHost />);
+    openModels("runtime:rt-aaaa11");
+    await waitFor(() => expect(section()).toBe("ollama"));
+    const strip = screen.getByRole("tablist", { name: "Models sections" });
+    expect(within(strip).getAllByRole("tab").map((el) => el.textContent)).toEqual(["Local models", "Ollama"]);
+    expect(screen.queryByRole("button", { name: /Add runtime…/ })).toBeNull();
+    expect(calls("list_runtime_models")).toEqual([]);
+    expect(calls("remove_local_runtime")).toEqual([]);
+    // Switched on again, the saved runtime is back.
+    act(() => useSettingsStore.setState({ settings: { ollama_model: "qwen:7b", other_runtimes: true } } as never));
+    expect(await screen.findByRole("tab", { name: "LM Studio" })).toBeTruthy();
   });
 
   it("falls back to the Ollama tab for a runtime id that no longer exists", async () => {

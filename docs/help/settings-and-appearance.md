@@ -84,7 +84,8 @@ stays off until you tick it: **Per-turn checkpoints**, **In-app browser**,
 **Deck presenter**, **Python Run/Debug in the code viewer**, **GitHub Copilot
 autocomplete**, **Hands-free voice in the Chat**, **Markdown link graph**,
 **Project file remarks**, **Claude token counts from trace spans** (see
-`claude-code`), **WebGL terminal renderer** (faster terminals; turn
+`claude-code`), **Other local runtimes** (llama.cpp, LM Studio and others beside
+Ollama, see `local-models`), **WebGL terminal renderer** (faster terminals; turn
 off on flicker or missing text; not on Windows, where it is always on) and
 **GPU compositing** (smoother scrolling after a restart; turn off on
 flicker or crashes). On Windows, **Windows session host** keeps agent tabs

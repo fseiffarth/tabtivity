@@ -3549,9 +3549,9 @@ export const dict: Dict = {
   "help.aiTerminals.item2.term": "Sessions qui reprennent",
   "help.aiTerminals.item2.desc":
     "Les onglets Claude, Codex, OpenCode, Copilot, Mistral, Antigravity et Muse retrouvent leur propre conversation après un redémarrage ; les autres agents reprennent la dernière là où leur CLI le permet. Les onglets d'agent inactifs peuvent être arrêtés pour libérer de la mémoire (Paramètres → Énergie et performances) et reprennent quand tu les affiches.",
-  "help.aiTerminals.item3.term": "Modèles locaux et moteurs",
+  "help.aiTerminals.item3.term": "Modèles locaux",
   "help.aiTerminals.item3.desc":
-    "La vue Modèles et agents charge, décharge, télécharge et mesure la vitesse des modèles sur Ollama et sur d'autres moteurs locaux — un serveur llama.cpp, LM Studio, Lemonade ou tout serveur compatible OpenAI. Ouvrir avec … lance un agent de code sur un modèle ; le groupe Modèle local du menu + fait de même dans un onglet.",
+    "La vue Modèles et agents charge, décharge, télécharge et mesure la vitesse des modèles sur Ollama. Ouvrir avec … lance un agent de code sur un modèle ; le groupe Modèle local du menu + fait de même dans un onglet.",
   "help.aiTerminals.item4.term": "Agent Skills",
   "help.aiTerminals.item4.desc":
     "Parcours des catalogues de skills d'agent réutilisables et installes-en un dans un seul projet, ou pour tous les projets de cette machine. Copier vers… place aussi un skill installé dans d'autres projets.",
@@ -7061,8 +7061,8 @@ export const dict: Dict = {
   "terminal.reader.modelWaiting": "En attente du sélecteur de modèle de la session…",
   "terminal.reader.modelRemembered": "Dernière liste de cette version de la CLI. Le choix s'applique dès que la session affiche la sienne.",
   "terminal.reader.modelCatalog": "La liste que la CLI a affichée d'elle-même. Le choix s'applique dès que la session affiche sa liste.",
-  "terminal.reader.modelGroup.free": "Gratuits",
   "terminal.reader.modelUnavailable": "Non disponible pour ce compte",
+  "terminal.reader.modelGroup.free": "Gratuits",
   "terminal.reader.modelGroup.claude": "Claude",
   "terminal.reader.modelGroup.openai": "OpenAI",
   "terminal.reader.modelGroup.gemini": "Gemini",
@@ -11943,7 +11943,7 @@ export const dict: Dict = {
     "{app} lit la plupart des fichiers lui-même : PDF (annoter, caviarder, réordonner les pages), espaces de travail LaTeX, notebooks, tableaux et CSV, YAML et JSON en fiches modifiables, images, SQLite, Markdown avec diagrammes et formules. Clic droit sur un fichier pour l'exécuter ou le déboguer — ou pour confier ce type de fichier à une application externe.",
   "tour.localModelsTitle": "Modèles, agents et CLI",
   "tour.localModelsBody":
-    "Le menu Modèles et agents réunit vos CLI d'agent installées et vos modèles sur l'appareil : installez un agent, chargez ou déchargez un modèle, et lisez d'un coup d'œil la charge CPU, RAM et GPU de cette machine. Un clic ouvre la vue Modèles, où Ollama et chaque autre runtime que vous ajoutez — llama.cpp, LM Studio, Lemonade — ont chacun un onglet.",
+    "Le menu Modèles et agents réunit vos CLI d'agent installées et vos modèles sur l'appareil : installez un agent, chargez ou déchargez un modèle, et lisez d'un coup d'œil la charge CPU, RAM et GPU de cette machine. Un clic ouvre la vue Modèles, où vous configurez Ollama et téléchargez des modèles.",
   "tour.mailCalendarTitle": "Courrier, agenda et tâches",
   "tour.mailCalendarBody":
     "{app} embarque aussi un client de messagerie, un agenda avec rappels et synchronisation CalDAV, et un tableau de tâches sur ces mêmes tâches. Chacun obtient un bouton dans l'en-tête dès que tu l'actives dans les Paramètres, et s'ouvre en onglet ou sur toute la fenêtre.",
@@ -14337,6 +14337,8 @@ export const dict: Dict = {
   "settings.turnCheckpointsHelp": "Enregistre les fichiers du projet d'un onglet d'agent au début et à la fin de chaque tour, dans un stockage à part auquel les agents n'ont pas accès, et permet de les remettre depuis le Chat ou l'onglet Modifications. Les fichiers ignorés et ceux de plus de 25 Mio sont laissés de côté. Projets locaux uniquement ; il faut les hooks de l'agent, donc Claude et Codex.",
   "settings.claudeOtelTokens": "Nombres de tokens de Claude depuis les trace spans",
   "settings.claudeOtelTokensHelp": "Les onglets Claude ouverts après l’activation envoient le nombre de tokens de chaque requête à {app} par la boucle locale de cette machine (127.0.0.1), et le récapitulatif les affiche sur une ligne à part à côté des nombres du transcript de Claude. Seuls les nombres, le modèle et la session sont conservés, jamais les prompts ni les réponses. Onglets Claude locaux uniquement, et pas là où vous avez défini vos propres variables OpenTelemetry.",
+  "settings.otherRuntimes": "Autres runtimes locaux",
+  "settings.otherRuntimesHelp": "Propose des runtimes de modèles locaux en plus d'Ollama : llama.cpp, LM Studio, Lemonade, oMLX sur un Mac, tout serveur compatible OpenAI et vLLM sur une machine connectée. Seul Ollama a été testé jusqu'ici. Désactivé, ils sont masqués ici et sur le téléphone ; les runtimes enregistrés sont conservés et un onglet déjà ouvert sur l'un d'eux continue.",
   "settings.checkpointsBackendOff": "L'enregistrement est désactivé. Éteignez puis rallumez l'interrupteur.",
   "settings.checkpointsGitOld": "Les points de contrôle nécessitent git 2.40 ou plus récent ; cet ordinateur a git {version}. Mettez git à jour pour les activer.",
   "settings.checkpointsNoGit": "Les points de contrôle nécessitent git 2.40 ou plus récent, et aucun git n'a été trouvé. Installez git pour les activer.",

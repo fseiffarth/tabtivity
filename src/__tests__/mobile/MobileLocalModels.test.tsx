@@ -93,7 +93,7 @@ const invokedSince = (mark: number) => log.slice(mark).filter((c) => c !== "mobi
 /** The host re-renders on a settings change, hence `act`. */
 const setHost = (host: Record<string, unknown> | undefined) => act(() => {
   useSettingsStore.setState({
-    settings: { ollama_roles: { tabs: "llama3" }, ...(host ? { [MOBILE_HOST_KEY]: host } : {}) } as Settings,
+    settings: { ollama_roles: { tabs: "llama3" }, other_runtimes: true, ...(host ? { [MOBILE_HOST_KEY]: host } : {}) } as Settings,
     loaded: true,
   });
 });
