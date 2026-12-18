@@ -235,9 +235,9 @@ html[data-steer-region="header"] .app-header.is-autohide {
 }
 
 /* ── Bottom status bar (layout/StatusBar.tsx) ─────────────────────────────
-   The window's foot: the active project's context on the left, then the global
-   apps and menus, the machine-state cluster and the clock (its right group keeps
-   `.header-right`, so those rules hold here). The same frame as the top bar —
+   The window's foot: the machine-state cluster and the active project's context
+   on the left; the global apps and menus and the clock on the right (both groups
+   keep `.header-right`, so those rules hold here). The same frame as the top bar —
    its fill and its ink — with the seam on its top edge. 32px: the controls drop
    to 26px squares to fit. Stays docked in fullscreen. */
 .app-statusbar {
@@ -298,14 +298,53 @@ html[data-steer-region="header"] .app-header.is-autohide {
   --text-secondary: var(--text-secondary-base);
   --text-muted: var(--text-muted-base);
 }
+/* Left end: the machine-state cluster, a hairline, the project's context. The
+   empty stretch after them is the bar's drag handle (no `.no-drag` here). */
 .statusbar-left {
   flex: 1;
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 12px;
+  gap: 6px;
   overflow: hidden;
+}
+.app-statusbar .statusbar-machine {
+  padding: 0 4px 0 6px;
+  align-self: stretch;
+}
+/* The cluster's menus open from their own left edge, into the window (the
+   `.header-right` rule anchors them to the right edge for the bar's far end). */
+.app-statusbar .statusbar-machine .global-apps-menu > :is(.tab-new-menu, .project-switcher-add-menu) {
+  left: 0;
+  right: auto;
+}
+/* The CPU/RAM card is no `.tab-new-menu`: it rises from the bar too. */
+.app-statusbar .project-pill-popup.app-resource-card {
+  top: auto;
+  bottom: 100%;
+}
+.app-statusbar .statusbar-machine .project-pill-popup.app-resource-card {
+  left: 0;
+  right: auto;
+}
+.statusbar-context-wrap {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+/* The hairline between groups: between the machine state and the project, and
+   between mail · calendar · to-do and the menus after them. */
+.statusbar-divider {
+  flex: none;
+  align-self: center;
+  width: 1px;
+  height: 16px;
+  margin-inline: 4px;
+  background: var(--top-frame-seam, var(--border-subtle));
+}
+/* No project open: no context, so no hairline before it either. */
+.statusbar-left:not(:has(.statusbar-context)) > .statusbar-divider {
+  display: none;
 }
 .statusbar-context {
   display: flex;
@@ -315,6 +354,14 @@ html[data-steer-region="header"] .app-header.is-autohide {
   font-size: var(--text-sm);
   color: var(--text-secondary);
   white-space: nowrap;
+}
+.statusbar-context-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-right: -4px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
 }
 .statusbar-context-name {
   font-weight: 600;
@@ -331,6 +378,11 @@ html[data-steer-region="header"] .app-header.is-autohide {
 .statusbar-context-sync {
   color: var(--text-secondary);
 }
+.statusbar-context-sync::before {
+  content: "·";
+  margin-inline-end: 6px;
+  color: var(--text-muted);
+}
 .statusbar-context-agents.is-working {
   color: var(--status-working, var(--success));
 }
@@ -340,6 +392,56 @@ html[data-steer-region="header"] .app-header.is-autohide {
 /* Narrow windows keep the project's name and drop the rest first. */
 .app-statusbar[data-width-tier="3"] :is(.statusbar-context-branch, .statusbar-context-agents) {
   display: none;
+}
+
+/* Words beside the glyphs, which only the status bar has room for: the VPN's
+   name, the CPU/RAM figures, the calendar's next event. They fold with the
+   badges (tier 1 on). */
+.header-status-word,
+.calendar-indicator-next {
+  display: none;
+}
+.app-statusbar[data-width-tier="0"] :is(.header-status-word, .calendar-indicator-next) {
+  display: inline;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.app-statusbar[data-width-tier="0"] .calendar-indicator-next {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.app-statusbar[data-width-tier="0"] .app-resource-display {
+  width: auto;
+  height: 26px;
+  gap: 6px;
+  padding-inline: 5px;
+  align-self: center;
+}
+.app-statusbar[data-width-tier="0"] :is(.vpn-indicator-btn, .calendar-indicator-btn) {
+  gap: 6px;
+  padding-inline: 5px;
+}
+/* The next event says more than the count: it takes the badge's place. */
+.app-statusbar[data-width-tier="0"] .calendar-indicator-btn:has(.calendar-indicator-next) .calendar-indicator-badge {
+  display: none;
+}
+/* Counts sit beside their icon, not on its corner: a 26px button leaves no
+   corner to put them on. */
+.app-statusbar
+  :is(.mail-indicator-btn, .calendar-indicator-btn, .todo-indicator-btn, .cockpit-indicator-btn, .inbox-indicator-btn):has(
+    > [class*="-indicator-badge"]
+  ) {
+  gap: 5px;
+  padding-inline: 5px;
+}
+.app-statusbar :is(.mail-indicator-badge, .calendar-indicator-badge, .todo-indicator-badge, .cockpit-indicator-badge, .inbox-indicator-badge) {
+  position: static;
+}
+.app-statusbar .header-clock {
+  color: var(--text-primary);
 }
 
 /* macOS draws native traffic-light buttons over the top-left of the window

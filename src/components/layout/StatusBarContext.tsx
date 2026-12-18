@@ -6,6 +6,7 @@ import { useGitDirtyStore } from "../../stores/gitDirty";
 import { saverInterval, useQuiesce } from "../../stores/power";
 import { resolveProjectDirectory } from "../../types";
 import { useT } from "../../lib/i18n";
+import { primaryCategoryColor, projectCategories } from "../../lib/theme/categoryColor";
 import { UntestedTag } from "../common/UntestedTag";
 
 /** What `git_branches` says about one branch (the fields read here). */
@@ -61,7 +62,7 @@ function useCurrentBranch(projectId: string | null, dir: string, local: boolean)
 }
 
 /**
- * The middle of the bottom status bar: the active project's name, its branch
+ * The middle of the bottom status bar: the active project's colour dot and name, its branch
  * (local projects) with how far it is ahead of or behind its upstream, and how
  * many of its agents are working or waiting. Display only: the project pill
  * and its tabs are where you act on it.
@@ -87,8 +88,12 @@ export function StatusBarContext() {
   if (!project) return null;
   const ahead = branch?.ahead ?? 0;
   const behind = branch?.behind ?? 0;
+  // The project's first category colour, the one its pill wears; the accent
+  // for a project without categories.
+  const dot = primaryCategoryColor(projectCategories(project));
   return (
     <div className="statusbar-context">
+      <span className="statusbar-context-dot" style={dot ? { background: dot } : undefined} aria-hidden="true" />
       <span className="statusbar-context-name" title={dir || undefined}>
         {project.name}
       </span>

@@ -14,13 +14,15 @@ is the shortest path from a fresh install to a working agent tab.
 - **Header** — the ✦ root button, one pill per open project, the `+` for new
   projects and the window controls. The project pills get the whole width.
 - **Status bar** — the thin bar at the bottom of the window. On the left, the
-  active project's name, its git branch (with how far it is ahead of or behind
-  its upstream, for a project on this machine) and how many of its agents are
-  working or waiting on you. On the right, mail, calendar, to-do board, Tabby,
-  the cockpit, inbox, agents, models, help, the settings gear, VPN, machines,
-  CPU/RAM/GPU and the clock. Their menus open upward. Right-click an icon to
-  pin it or fold it behind the ‹ chevron, or drag it sideways to reorder it. The
-  status bar stays put in fullscreen, where the header slides away.
+  machine state (VPN, machines, CPU/RAM/GPU, the phone link, ending in the ›
+  chevron that unfolds the rest), then the active project: its name, its git
+  branch (with how far it is ahead of or behind its upstream, for a project on
+  this machine) and how many of its agents are working or waiting on you. On the
+  right, mail, calendar (with your next event of the day beside it), to-do
+  board, then Tabby, the cockpit, inbox, agents, models, help, the settings gear
+  and the clock. Their menus open upward. Right-click an icon to pin it or fold
+  it behind the › chevron, or drag it sideways to reorder it. The status bar
+  stays put in fullscreen, where the header slides away.
 - **Center** — the active project's tabs: agents, shells, file viewers. Drag a
   tab onto a pane edge to split the view.
 - **File panel** — push the cursor to the right edge to reveal the project's

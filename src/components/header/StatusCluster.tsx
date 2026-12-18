@@ -226,10 +226,11 @@ export function StatusCluster({ narrow = false }: { narrow?: boolean } = {}) {
           }}
         >
           {collapsed && <ConnLamp status={summaryLamp(all)} label={t("statusCluster.label")} />}
-          {/* Points the way the cluster moves: ‹ opens it leftwards into the bar,
-              › folds it back towards the window controls beside it. */}
+          {/* Points the way the cluster moves. It sits at the status bar's left
+              end: › opens it rightwards into the bar, ‹ folds it back towards
+              the window's edge. */}
           <span className="status-cluster-chevron" aria-hidden>
-            {collapsed ? <ChevronLeftIcon /> : <ChevronRightIcon />}
+            {collapsed ? <ChevronRightIcon /> : <ChevronLeftIcon />}
           </span>
         </button>
       )}

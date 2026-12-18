@@ -3,7 +3,7 @@ import { useSettingsStore } from "../stores/settings";
 import type { Settings } from "../types";
 
 /**
- * Which top-bar items stay in the bar and which fold behind the ‹ chevron.
+ * Which top-bar items stay in the bar and which fold behind the › chevron.
  *
  * Every item a user may place has an id. By default the global apps and menus
  * (✉ 🗓 ☑ Tabby, the cockpit, 📥, Agents, 🧠 ? ⚙) and the VPN and Machines menus
@@ -102,7 +102,7 @@ export function toggleHeaderPin(
 }
 
 /** The two places an item may sit: `apps` is the bar's own run (always shown),
- *  `status` the cluster that ends in the ‹ chevron (pinned ones shown, the rest
+ *  `status` the cluster that ends in the › chevron (pinned ones shown, the rest
  *  folded). An item's built-in place is the group listed here; a drag across
  *  the boundary moves it to the other one. */
 export const HEADER_GROUPS = {

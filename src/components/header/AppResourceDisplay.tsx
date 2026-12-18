@@ -137,6 +137,12 @@ export function AppResourceDisplay({ folded = false, peek = 0 }: { folded?: bool
   return (
     <div className="app-resource-display" tabIndex={0} role="group" aria-label={summary}>
       <MeterIcon className={`header-status-glyph app-resource-meter ${worst}`} />
+      {/* The figures written out, shown only in the status bar (shell.css). */}
+      {summary && (
+        <span className="header-status-word app-resource-inline" aria-hidden="true">
+          {summary}
+        </span>
+      )}
       {/* Stays mounted: the card opens on `:hover`/`:focus-within`, so a pointer
           reaching the meter costs no render and the figures are already there. */}
       <div className="project-pill-popup app-resource-card">

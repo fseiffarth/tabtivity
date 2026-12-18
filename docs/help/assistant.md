@@ -128,7 +128,7 @@ off removes the button. There is no phone chat on Windows (it needs tmux).
 ## Troubleshooting
 
 - **No Tabby button or tab**: its switch (Settings → Agents → Tabby) was turned
-  off, or the button was folded behind the status bar's ‹ chevron. On a narrow window the tabs fold into the ▾ menu.
+  off, or the button was folded behind the status bar's › chevron. On a narrow window the tabs fold into the ▾ menu.
   Tabby is no longer in the side panel.
 - **A model says it cannot search**: local models need a search service set up.
 - **`not_public` on a page you can open in your browser**: the address is on
