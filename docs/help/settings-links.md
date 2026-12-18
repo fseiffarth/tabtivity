@@ -103,6 +103,7 @@ Search settings also offers Copy link beside each result. Prefer those links or 
 | agents | Let project agents ask about your PDF marks (MCP) | tabtivity://settings/agents/markupMcp.title |
 | agents | Let project agents ask to print PDFs (MCP) | tabtivity://settings/agents/printMcp.title |
 | agents | Let agent tabs of a project message each other (MCP) | tabtivity://settings/agents/tabsMcp.title |
+| agents | Start helpers without asking, per project | tabtivity://settings/agents/tabsMcp.helpersAuto |
 | agents | Root-console tools | tabtivity://settings/agents/agents.tools.root |
 | agents | Web tools for Tabby | tabtivity://settings/agents/agents.tools.web |
 | agents | Prompt composer | tabtivity://settings/agents/agents.composerHeading |

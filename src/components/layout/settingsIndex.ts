@@ -229,6 +229,7 @@ const SEARCH_INDEX: Record<NavEntry, SearchPage> = {
       { key: "markupMcp.title", within: ["agents.groupTools"] },
       { key: "printMcp.title", within: ["agents.groupTools"] },
       { key: "tabsMcp.title", within: ["agents.groupTools"] },
+      { key: "tabsMcp.helpersAuto", within: ["agents.groupTools"] },
       { key: "agents.tools.root", within: ["agents.groupTools"] },
       { key: "agents.tools.web", within: ["agents.groupTools"] },
       { key: "agents.composerHeading", open: true },

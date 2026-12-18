@@ -461,7 +461,8 @@ pub fn list(state: &Path, scope: Option<&str>, now_ms: u64) -> Result<Vec<Helper
         .filter(|r| r.state == state && scope.is_none_or(|s| r.scope == s))
         .map(view)
         .collect();
-    views.sort_by(|a, b| a.requested_at.cmp(&b.requested_at).then_with(|| a.id.cmp(&b.id)));
+    // Stable: two requests in one millisecond keep the order they were stored in.
+    views.sort_by_key(|v| v.requested_at);
     Ok(views)
 }
 

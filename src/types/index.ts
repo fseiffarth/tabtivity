@@ -1709,6 +1709,9 @@ export interface ProjectEntry {
   /** Tab messaging's idle wake (`commands::tabs_mcp`): a tab with new unread
    *  messages gets the host's fixed notice queued once it is idle. Absent = off. */
   tab_messages_wake?: boolean;
+  /** Helper subagents an agent tab asks for start without the approval card
+   *  (`commands::tabs_mcp`, `tab_helpers_auto`). Absent = off. */
+  tab_helpers_auto?: boolean;
   git_push_mcp?: GitPushMcpPolicy;
   /** The Tabtivity MCP lanes this project's agent tabs are not handed
    *  (`services::project_lanes`); absent or empty = every lane on. */

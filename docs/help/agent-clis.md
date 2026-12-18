@@ -119,6 +119,19 @@ shows **round n of 6** with **Stop** (no tab is woken by a message until you
 type into a tab, post, or press **Resume**; messages still arrive) and
 **Resume**.
 
+An agent tab can also ask for a **helper**: another agent CLI or model that
+works on one task in the project's folder. A card appears at the bottom of the
+window with the tab, the project and each request: the task exactly as the
+agent wrote it (it is the agent's text, not yours), the CLI and a model you may
+change, and **Approve** or **Reject** for each request or for all of that
+tab's at once; **Later** puts the card off until another request arrives.
+Nothing starts until you approve, and the asking tab finds the outcome in its
+inbox. A tab may have four requests waiting and four helpers running, a
+project six running, and a helper cannot ask for a helper. In Manage CLIs, a
+per-project switch (off by default) starts requests inside those limits
+without a card. This step only records requests and your decisions; starting
+the helper itself comes with a later update.
+
 Only tabs of the same project on this computer reach each other. Tabs of
 another project, box tabs, the Root console, Tabby, and remote, worker, VM
 and container tabs do not. In a project set to **Local models only**, its
