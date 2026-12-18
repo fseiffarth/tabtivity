@@ -118,7 +118,9 @@ export function answerLeaves(text: string, named: ReadonlyMap<string, OutboxFile
 }
 
 /** What the chat changed, newest first, and whether the record holds more
- * than that: a file the library would not list, or changes past the read. */
+ * than that: a file the library would not list, one that changed while a
+ * command ran that does not name it (another agent's edit, as a rule), or
+ * changes past the read. */
 export interface ChangedFiles {
   files: readonly OutboxFile[];
   more: boolean;
@@ -131,8 +133,8 @@ export function changedFiles(read: Pick<ChatChanges, "changes" | "truncated">): 
   const files = new Map<string, OutboxFile>();
   let more = read.truncated;
   for (let index = read.changes.length - 1; index >= 0; index -= 1) {
-    const row = read.changes[index].file;
-    if (!row) {
+    const { file: row, unnamed } = read.changes[index];
+    if (!row || unnamed) {
       more = true;
       continue;
     }

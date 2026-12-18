@@ -1357,7 +1357,7 @@ export const dict: Dict = {
   "mobile.sentIndex.outHint": "Envoyés depuis ce chat",
   "mobile.sentIndex.changedHint": "Fichiers du projet qu’il a écrits ou modifiés",
   "mobile.sentIndex.namedHint": "Fichiers du projet cités par ses réponses",
-  "mobile.sentIndex.moreInDiffs": "Les fichiers supprimés, les autres worktrees et les changements anciens sont dans Diffs.",
+  "mobile.sentIndex.moreInDiffs": "Les fichiers supprimés, les autres worktrees, les changements anciens et les fichiers modifiés par autre chose pendant une commande sont dans Diffs.",
   "mobile.subagent.earlier": "Chercher les sous-agents dans les messages précédents",
   "mobile.outbox.count": "{count} fichiers dans la boîte d’envoi du projet",
   "mobile.outbox.tabCount": "{count} fichiers envoyés depuis cet onglet",

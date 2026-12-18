@@ -1500,6 +1500,9 @@ export interface ChatChange {
   /** Recorded around a shell command, not by an editing tool: another
    * process's edit made meanwhile can be in it. */
   shell?: boolean;
+  /** The shell command does not name the file: most likely another process's
+   * edit. The Files list leaves it out; Diffs lists it. */
+  unnamed?: boolean;
   /** The file as the library rows it now, to open it by; absent for one the
    * library would not list: deleted since, in a worktree, a box's. */
   file?: PhoneMarkupFile;

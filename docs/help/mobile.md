@@ -278,7 +278,9 @@ is refused. Works with the desktop window closed.
   groups: **Sent by the agent**, **Changed by the agent** and **Mentioned in
   its answers** (with Project files on the phone on), then **Sent by you** —
   each with a line saying what it holds, newest first; tap one to open it.
-  Files from an earlier conversation of the same tab are not listed. It sits
+  Files from an earlier conversation of the same tab are not listed, nor are
+  files that changed while one of its commands ran that does not name them —
+  another agent's edits in the same folder, as a rule; those are in Diffs. It sits
   beside **Subagents (n)**; one list opens at a time.
 - A file the agent sends shows in the chat at the end of the turn it was sent
   in, after the agent's last answer, not between its steps.

@@ -1357,7 +1357,7 @@ export const dict: Dict = {
   "mobile.sentIndex.outHint": "Inviati a te da questa chat",
   "mobile.sentIndex.changedHint": "File del progetto che ha scritto o modificato",
   "mobile.sentIndex.namedHint": "File del progetto a cui rimandano le sue risposte",
-  "mobile.sentIndex.moreInDiffs": "I file eliminati, gli altri worktree e le modifiche più vecchie sono in Diffs.",
+  "mobile.sentIndex.moreInDiffs": "I file eliminati, gli altri worktree, le modifiche più vecchie e i file cambiati da altro durante un comando sono in Diffs.",
   "mobile.subagent.earlier": "Cerca subagenti nei messaggi precedenti",
   "mobile.outbox.count": "{count} file nella posta in uscita del progetto",
   "mobile.outbox.tabCount": "{count} file inviati da questa scheda",

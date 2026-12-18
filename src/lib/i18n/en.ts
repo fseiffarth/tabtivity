@@ -1296,7 +1296,7 @@ export const enSource = {
   "mobile.sentIndex.outHint": "Sent to you from this chat",
   "mobile.sentIndex.changedHint": "Project files it wrote or edited",
   "mobile.sentIndex.namedHint": "Project files its answers point to",
-  "mobile.sentIndex.moreInDiffs": "Deleted files, other worktrees and older changes are in Diffs.",
+  "mobile.sentIndex.moreInDiffs": "Deleted files, other worktrees, older changes and files something else changed while a command ran are in Diffs.",
   "mobile.subagent.earlier": "Find subagents in earlier turns",
   "mobile.outbox.count": "{count} files in the project's outbox",
   "mobile.outbox.tabCount": "{count} files this tab sent",

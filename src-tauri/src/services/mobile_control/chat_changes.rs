@@ -95,6 +95,10 @@ pub struct PhoneChange {
     /// Recorded around a shell command (`agent_changes::FileChange::shell`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub shell: bool,
+    /// The command does not name the file (`agent_changes::FileChange::unnamed`):
+    /// the phone's Files list leaves it out.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unnamed: bool,
     /// The file as the library rows it now, to open it by; absent for a file
     /// the library would not list (deleted since, in a worktree, a box's).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -184,6 +188,7 @@ pub fn for_phone(checkouts: &[(String, Option<TabWorktree>)], read: AgentChanges
             cut: change.cut,
             moved_to,
             shell: change.shell,
+            unnamed: change.unnamed,
             file: None,
             absolute,
         });
