@@ -117,6 +117,9 @@ impl Default for File {
 #[serde(rename_all = "camelCase")]
 pub struct HelperView {
     pub id: String,
+    /// The handle the parent's transcript lists it under (`subagent_token`):
+    /// how the window's Reader matches an open helper to its record.
+    pub token: String,
     pub scope: String,
     /// The asking tab's saved tab id.
     pub parent_tab: String,
@@ -292,6 +295,22 @@ struct Rec {
     state: PathBuf,
     scope: String,
     h: Helper,
+    /// What the host has done for this helper in this process (never stored: a
+    /// helper does not come back after a restart).
+    flags: Flags,
+}
+
+/// The host's bookkeeping for one live helper ([`session`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Flags {
+    /// The asker's task was stored for the helper as a message.
+    pub task_sent: bool,
+    /// The helper's turn was seen working since the task arrived.
+    pub saw_work: bool,
+    /// The `done` event of its current turn was posted to the asker.
+    pub done_posted: bool,
+    /// When it went live (milliseconds), for the wait on its enrolment.
+    pub live_since: u64,
 }
 
 struct World {
@@ -329,7 +348,7 @@ fn ensure_loaded(w: &mut World, state: &Path, scope: &str, now_ms: u64) -> Resul
         }
     }
     w.records.retain(|r| !(r.state == state && r.scope == scope));
-    w.records.extend(file.helpers.into_iter().map(|h| Rec { state: state.to_path_buf(), scope: scope.to_string(), h }));
+    w.records.extend(file.helpers.into_iter().map(|h| Rec { state: state.to_path_buf(), scope: scope.to_string(), h, flags: Flags::default() }));
     w.loaded.insert(key);
     Ok(())
 }
@@ -338,6 +357,7 @@ fn view(rec: &Rec) -> HelperView {
     let h = &rec.h;
     HelperView {
         id: h.id.clone(),
+        token: crate::services::agent_transcript::subagent_token(&h.id),
         scope: rec.scope.clone(),
         parent_tab: h.parent.tab.clone(),
         cli: h.cli.clone(),
@@ -364,6 +384,30 @@ fn over_limit(w: &World, state: &Path, scope: &str, parent: &str, running: bool)
         count(w, state, scope, Some(parent), State::Pending) >= MAX_PENDING_PER_PARENT
     }
 }
+
+/// The helpers whose asker's launch uid is `parent_uid`, pending ones left out
+/// (they are no session yet), with whether each still runs. Read through the
+/// working copy of this process (the window's): the file is read when the scope
+/// was not yet, as [`list`] does.
+pub fn of_parent(state: &Path, scope: &str, parent_uid: &str, now_ms: u64) -> Result<Vec<(Helper, bool)>, &'static str> {
+    let mut w = world().lock_ok();
+    ensure_loaded(&mut w, state, scope, now_ms).map_err(|()| "unavailable")?;
+    Ok(w.records.iter()
+        .filter(|r| r.state == state && r.scope == scope && r.h.parent.uid == parent_uid && r.h.state != State::Pending)
+        .map(|r| (r.h.clone(), r.h.state == State::Live))
+        .collect())
+}
+
+/// [`of_parent`] for a process that is not the window (the phone's host with no
+/// window open): the file alone, nothing loaded, nothing patched. Every helper
+/// reads as over: none outlives the window that ran it.
+pub fn stored_of_parent(state: &Path, scope: &str, parent_uid: &str) -> Vec<Helper> {
+    load(state, scope).map(|file| file.helpers).unwrap_or_default().into_iter()
+        .filter(|h| h.parent.uid == parent_uid && h.state != State::Pending)
+        .collect()
+}
+
+pub mod transcript;
 
 // ── Requests ────────────────────────────────────────────────────────────────
 
@@ -437,7 +481,7 @@ pub fn request(state: &Path, scope: &str, req: Request, auto: bool, now_ms: u64)
     apply(state, scope, &ops).map_err(|_| Refusal::Unavailable)?;
     w.records.retain(|r| !evict.contains(&r.h.id));
     let parent = helper.parent.tab.clone();
-    w.records.push(Rec { state: state.to_path_buf(), scope: scope.to_string(), h: helper });
+    w.records.push(Rec { state: state.to_path_buf(), scope: scope.to_string(), h: helper, flags: Flags { live_since: now_ms, ..Flags::default() } });
     drop(w);
     if auto {
         // The switch started it: the asker hears of it like after a card (never under the lock).
@@ -532,6 +576,7 @@ pub fn decide(state: &Path, id: &str, decision: &Decision, deps: &Deps, now_ms: 
     apply(state, &scope, &[Op::Set { id: id.to_string(), state: State::Live, ended_at: None, edit: edit.clone() }]).map_err(|_| "unavailable")?;
     let rec = &mut w.records[at];
     rec.h.state = State::Live;
+    rec.flags.live_since = now_ms;
     if edit.is_some() {
         rec.h.cli = cli;
         rec.h.model = model;
@@ -610,6 +655,8 @@ pub(crate) fn forget_state(state: &Path) {
 pub(crate) fn set_boot_ms(ms: u64) {
     world().lock_ok().boot_ms = ms;
 }
+
+pub mod session;
 
 #[cfg(test)]
 mod tests;

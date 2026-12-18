@@ -178,6 +178,13 @@ pub struct TranscriptEntry {
     /// typed to it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub workflow: bool,
+    /// On an `agent` entry: a helper subagent the tab asked for through
+    /// `tabs_helper` (`services::tab_helpers`): a real session on another CLI or
+    /// model that the app adds to the parent's reading, not one its own CLI
+    /// spawned. Its handle reads that helper's own conversation through its own
+    /// CLI's reader; nothing of the parent CLI's footer applies to it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub helper: bool,
     /// On an `answer` entry: the questions the agent asked the user (Claude's
     /// `AskUserQuestion`), each with the answer it got. Claude's entry is
     /// written where the call has its result; a call still waiting is the

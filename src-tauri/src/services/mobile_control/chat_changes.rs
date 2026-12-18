@@ -131,7 +131,13 @@ pub fn for_tab(
             let reason = if matches!(tab.cmd.as_str(), "claude" | "codex" | "copilot") { "no_session" } else { "unsupported" };
             return ChatChanges::unavailable(reason);
         };
-        agent_changes::agent_session_changes(&tab.cmd, Some(project_id), Some(&tab.cwd), tab.since, session, subagent, version, limit)
+        // A helper's own handle (`tabs_helper`; none runs with no window): its
+        // conversation's changes through its own CLI.
+        let helpers = crate::services::tab_helpers::transcript::known_here(Some(project_id), session, crate::services::tab_helpers::transcript::Source::Stored);
+        match subagent.and_then(|token| helpers.target(token)) {
+            Some(t) => agent_changes::agent_session_changes(&t.cmd, Some(project_id), Some(&t.dir), Some(t.since), &t.uid, None, version, limit),
+            None => agent_changes::agent_session_changes(&tab.cmd, Some(project_id), Some(&tab.cwd), tab.since, session, subagent, version, limit),
+        }
     };
     for_phone(&checkouts_of(roots), read)
 }

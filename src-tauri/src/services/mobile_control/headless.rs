@@ -355,16 +355,29 @@ pub fn transcript_with(
         let reason = if TRANSCRIPT_AGENTS.contains(&tab.cmd.as_str()) { "no_session" } else { "unsupported" };
         return AgentTranscript::unavailable(reason);
     };
-    agent_transcript::agent_session_transcript(
+    // Helpers the tab asked for (`tabs_helper`), read off their file: with no
+    // window every one of them is over (`tab_helpers::transcript`).
+    use crate::services::tab_helpers::transcript::{known_here, Source};
+    let helpers = known_here(Some(project_id), session_id, Source::Stored);
+    let limit = limit.unwrap_or(DEFAULT_LIMIT);
+    if let Some(token) = subagent {
+        if let Some(read) = helpers.read(Some(project_id), token, version, limit) {
+            return read;
+        }
+    }
+    let own_read = subagent.is_none() && !helpers.is_empty();
+    let inner_version = if own_read { helpers.inner_version(version) } else { version.map(str::to_string) };
+    let read = agent_transcript::agent_session_transcript(
         &tab.cmd,
         Some(project_id),
         Some(&tab.cwd),
         tab.since,
         session_id,
         subagent,
-        version,
-        limit.unwrap_or(DEFAULT_LIMIT),
-    )
+        inner_version.as_deref(),
+        limit,
+    );
+    if own_read { helpers.apply(read) } else { read }
 }
 
 // ── Catalog, activity, git dots and create (H1b) ────────────────────────────

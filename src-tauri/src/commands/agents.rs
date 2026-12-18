@@ -1637,6 +1637,28 @@ pub async fn agent_tab_transcript(
             );
             return read;
         }
+        // Helpers the tab asked for (`tabs_helper`): a helper's own handle reads
+        // its conversation through its own CLI, the tab's reading lists them.
+        use crate::services::tab_helpers::transcript::{known_here, Source};
+        let helpers = known_here(project_id.as_deref(), &session_id, Source::Window);
+        if let Some(target) = subagent.as_deref().and_then(|token| helpers.target(token)) {
+            let mut read = agent_transcript::agent_session_transcript(
+                &target.cmd,
+                project_id.as_deref(),
+                Some(&target.dir),
+                Some(target.since),
+                &target.uid,
+                None,
+                version.as_deref(),
+                limit.unwrap_or(DEFAULT_LIMIT),
+            );
+            read.watched = arm_transcript_watch(watch.as_deref(), read.unchanged, &target.cmd, project_id.as_deref(), Some(&target.dir), Some(target.since), &target.uid, None, false);
+            return read;
+        }
+        let own_read = subagent.is_none() && !helpers.is_empty();
+        let version = if own_read { helpers.inner_version(version.as_deref()) } else { version };
+        // A live helper is no file: the Reader's own clock rereads the tab.
+        let watch = if own_read && helpers.live() > 0 { None } else { watch };
         let local = local_model == Some(true) && agent == "opencode";
         let mut read = if local {
             agent_transcript::local_opencode_transcript(
@@ -1672,6 +1694,9 @@ pub async fn agent_tab_transcript(
             subagent.as_deref(),
             local,
         );
+        if own_read {
+            read = helpers.apply(read);
+        }
         read
     })
     .await
@@ -1879,6 +1904,22 @@ pub async fn agent_tab_changes(
                 version.as_deref(),
                 limit.unwrap_or(DEFAULT_LIMIT),
             );
+        }
+        // A helper's own handle: its conversation's changes, through its own CLI.
+        let helpers = crate::services::tab_helpers::transcript::known_here(project_id.as_deref(), &session_id, crate::services::tab_helpers::transcript::Source::Window);
+        if let Some(target) = subagent.as_deref().and_then(|token| helpers.target(token)) {
+            let mut read = agent_changes::agent_session_changes(
+                &target.cmd,
+                project_id.as_deref(),
+                Some(&target.dir),
+                Some(target.since),
+                &target.uid,
+                None,
+                version.as_deref(),
+                limit.unwrap_or(DEFAULT_LIMIT),
+            );
+            read.watched = arm_transcript_watch(watch.as_deref(), read.unchanged, &target.cmd, project_id.as_deref(), Some(&target.dir), Some(target.since), &target.uid, None, false);
+            return read;
         }
         let mut read = agent_changes::agent_session_changes(
             &agent,

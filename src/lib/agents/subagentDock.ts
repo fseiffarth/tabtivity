@@ -26,6 +26,8 @@ export interface DockAgent {
   selected?: boolean;
   /** A Claude `Workflow` run. */
   workflow?: boolean;
+  /** A helper the tab asked for: no tab, its own CLI. */
+  helper?: boolean;
 }
 
 export interface DockPill {

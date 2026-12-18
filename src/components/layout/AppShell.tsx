@@ -71,6 +71,7 @@ import { AgentCronHost } from "./AgentCronHost";
 import { AgentScheduleHost } from "./AgentScheduleHost";
 import { AgentTabStopHost } from "./AgentTabStopHost";
 import { TabHelperRequestsHost } from "./TabHelperRequests";
+import { TabHelperHost } from "./TabHelperHost";
 import { TabMessagesHost } from "./TabMessagesHost";
 import { TimerLeaseHost } from "./TimerLeaseHost";
 import { WorkspacePatchHost } from "./WorkspacePatchHost";
@@ -1560,6 +1561,7 @@ export function AppShell() {
           user is, since nothing prints until they approve it. */}
       <PrintRequestsHost />
       <TabHelperRequestsHost />
+      <TabHelperHost />
       {/* "A new version is out" (the daily release check's stored answer). */}
       <AppUpdateCard />
       {/* The agent warm-up cron (Manage CLIs → Scheduled warm-up). Renders

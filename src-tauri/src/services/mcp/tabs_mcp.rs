@@ -139,12 +139,14 @@ const LABEL_MAX_CHARS: usize = crate::services::mobile_control::protocol::MAX_TA
 mod awareness;
 mod claims;
 mod files;
+mod helper;
 mod identity;
 mod persist;
 mod snapshot;
 mod store;
 
 pub use files::{ChangedView, TabChanges};
+pub use helper::{Delivery as HelperDelivery, Tick as HelperTick};
 pub use store::notify_changed;
 pub use identity::Class;
 pub use persist::Kind;
@@ -360,6 +362,8 @@ pub(crate) fn clean_label(raw: &str) -> String {
 
 /// The saved label of a seat, read under the workspace's shared lock.
 fn saved_label(binding: &Binding) -> String {
+    // A helper is no saved tab: its label is the one it was asked for with.
+    if let Some(label) = helper::label_of(binding) { return clean_label(&label); }
     crate::services::workspace::read_tab_in(&binding.seat.path(), &binding.seat.id, || Ok(()))
         .map(|tab| clean_label(&tab.label)).unwrap_or_default()
 }
@@ -420,6 +424,11 @@ fn call(me: &Binding, name: &str, args: &Value, ctx: &Context) -> Value {
     // The scope's mailbox file, read on its first use: one that cannot be read
     // or parsed fails closed (the window offers Clear) and is never replaced.
     if !scope_available(me, ctx.now) { return refused(UNAVAILABLE, UNAVAILABLE_MESSAGE); }
+    // A helper works for the tab that asked for it: it messages that tab and
+    // reads its own inbox, and claims, reads file overlaps and asks for no helpers.
+    if me.helper_of.is_some() && matches!(name, TOOL_CLAIM | TOOL_FILES | TOOL_HELPER) {
+        return refused(UNAVAILABLE, "A helper only messages the tab that asked for it: use tabs_send to it and tabs_inbox.");
+    }
     match name {
         TOOL_LIST => list(me, args, ctx),
         TOOL_SEND => send(me, args, ctx),
@@ -460,6 +469,8 @@ fn list(me: &Binding, args: &Value, ctx: &Context) -> Value {
     let tabs: Vec<Value> = siblings(me, ctx).iter().map(|(b, _)| {
         let mut row = json!({"handle": b.handle, "label": (ctx.label)(b), "cli": b.cli, "claims": claims_of(&b.seat.id)});
         if let Some(note) = note_of(&b.seat.id) { row["claimNote"] = json!(note); }
+        // A helper of the asking tab says whose it is (the only helpers a tab sees).
+        if b.helper_of.is_some() { row["helperOf"] = json!(me.handle); }
         // Absent, never empty, when the host has no reading.
         if let Some(state) = b.launch.uid.as_deref().and_then(|uid| (ctx.turn_state)(uid)) { row["state"] = json!(state); }
         if let Some(activity) = (ctx.activity)(b) { row["activity"] = json!(activity); }
@@ -467,6 +478,8 @@ fn list(me: &Binding, args: &Value, ctx: &Context) -> Value {
     }).collect();
     let mut myself = json!({"handle": me.handle, "label": (ctx.label)(me), "claims": claims_of(&me.seat.id)});
     if let Some(note) = note_of(&me.seat.id) { myself["claimNote"] = json!(note); }
+    // A helper is told whose it is: its result goes to that tab.
+    if let Some(asker) = me.helper_of.as_deref().and_then(|tab| handle_of(&me.seat.state, &me.seat.scope, tab)) { myself["helperOf"] = json!(asker); }
     json!({"status": "ok", "notice": UNTRUSTED, "self": myself, "tabs": tabs,
         "rounds": {"used": depth_of(me), "max": MAX_ROUNDS}})
 }
@@ -504,6 +517,9 @@ fn send(me: &Binding, args: &Value, ctx: &Context) -> Value {
     }
     if let Err(retry) = admit(send_budgets(), &me.handle, SENDS_PER_HOUR, ctx.now.at) { return budget(retry); }
     let board = args.to == TO_ALL;
+    if board && me.helper_of.is_some() {
+        return refused(INVALID, "A helper has no board: send your result to the tab that asked for you (tabs_list shows its handle as helperOf).");
+    }
     if board {
         if let Err(retry) = admit(board_budgets(), &me.handle, BOARD_POSTS_PER_HOUR, ctx.now.at) { return budget(retry); }
     } else if args.to == me.handle {
@@ -554,7 +570,7 @@ fn helper(me: &Binding, args: &Value, ctx: &Context) -> Value {
     let Ok(args) = serde_json::from_value::<HelperArgs>(args.clone()) else {
         return refused(INVALID, "tabs_helper takes `task` and optionally `cli`, `model` and `label`.");
     };
-    if me.class != Class::Cloud || tab_helpers::is_helper_id(&me.seat.id) {
+    if me.class != Class::Cloud || me.helper_of.is_some() || tab_helpers::is_helper_id(&me.seat.id) {
         return refused(UNAVAILABLE, "Helpers can only be asked for by cloud agent tabs, and a helper cannot ask for a helper.");
     }
     match check_text(&args.task) {
@@ -639,6 +655,15 @@ fn claim(me: &Binding, args: &Value, ctx: &Context) -> Value {
         }
     }
     json!({"status": "ok", "notice": UNTRUSTED, "claims": paths, "conflicts": conflicts})
+}
+
+/// The host's pass over `scope`'s live helpers (the window's `TabHelperHost`
+/// asks after every change of the lane): their tasks, their `done` and
+/// `failed` events, and the notices to type, with the real clock, sessions
+/// and hook markers.
+pub fn helper_tick(state: &Path, scope: &str) -> HelperTick {
+    let mark = |pty: &str| { let _ = crate::services::agent_turn::note_mail(pty); };
+    helper::tick_in(state, scope, Now::real(), &crate::services::root_mcp::session_alive, &awareness::turn_state, &mark)
 }
 
 /// The Board's changed-files read for `scope`: what each live tab's

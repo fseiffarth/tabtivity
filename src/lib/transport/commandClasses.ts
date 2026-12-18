@@ -646,6 +646,8 @@ export const COMMAND_CLASS_ROWS: readonly (readonly [string, CommandClass])[] = 
   ["tabs_mcp_deliver", "client"],
   ["tabs_mcp_helper_decide", "client"],
   ["tabs_mcp_helper_end", "client"],
+  ["tabs_mcp_helper_launch", "client"],
+  ["tabs_mcp_helper_tick", "client"],
   ["tabs_mcp_helper_requests", "client"],
   ["tabs_mcp_hold", "client"],
   ["tabs_mcp_human_input", "client"],

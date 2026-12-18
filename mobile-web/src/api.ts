@@ -1262,6 +1262,10 @@ export interface TranscriptEntry {
   /** On an `agent`: a Claude `Workflow` run, not one subagent — its handle
    * opens the run's agents as entries, and nothing can be typed to it. */
   workflow?: boolean;
+  /** On an `agent`: a helper the tab asked for (`tabs_helper`): a session of
+   * another CLI or model that is no tab, read through its own CLI. It takes
+   * words on the desktop only. */
+  helper?: boolean;
   /** On an `agent`: the linked worktree it works in (Claude's
    * `isolation: "worktree"`, or the one the session was in when it spawned
    * it); absent in the project folder's own checkout. */

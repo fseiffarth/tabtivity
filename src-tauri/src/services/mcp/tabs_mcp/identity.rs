@@ -77,7 +77,7 @@ impl Sender {
     pub(super) fn binding(&self, state: &Path, scope: &str) -> Option<Binding> {
         let handle = handle_of(state, scope, &self.tab)?;
         let seat = cockpit_mcp::Binding { state: state.into(), scope: scope.into(), id: self.tab.clone(), spawn: String::new() };
-        Some(Binding { seat, class: self.class.clone(), handle, cli: self.cli.clone(), launch: Launch::default() })
+        Some(Binding { seat, class: self.class.clone(), handle, cli: self.cli.clone(), launch: Launch::default(), helper_of: None })
     }
 }
 
@@ -117,6 +117,10 @@ pub(crate) struct Binding {
     /// What the grant knew about the spawn (empty for a seat rebuilt from a
     /// stored sender).
     pub launch: Launch,
+    /// For a helper's seat (`seat.id` is the helper id, bound at spawn from
+    /// `helpers.json`): the saved tab id of the tab that asked for it. A
+    /// helper and its asker are each other's only reachable tab.
+    pub helper_of: Option<String>,
 }
 
 impl Binding {
@@ -132,10 +136,11 @@ impl Binding {
 /// binding (exactly one saved agent tab for the tmux session), the class and
 /// the handle. `None` (no grant) without a binding or without the handle key.
 pub(crate) fn binding_for_spawn(state: &Path, opts: &crate::terminal::PtyOptions) -> Option<Binding> {
-    let seat = cockpit_mcp::binding_for_spawn(state, opts)?;
+    // A helper's spawn is no saved tab: its own lookup, by the uid the host gave it.
+    let Some(seat) = cockpit_mcp::binding_for_spawn(state, opts) else { return super::helper::binding_for_spawn(state, opts) };
     let handle = handle_of(&seat.state, &seat.scope, &seat.id)?;
     let launch = Launch::of_spawn(&seat, opts);
-    Some(Binding { class: Class::of_spawn(opts), handle, cli: cli_name(&opts.cmd), launch, seat })
+    Some(Binding { class: Class::of_spawn(opts), handle, cli: cli_name(&opts.cmd), launch, seat, helper_of: None })
 }
 
 /// The binding of a **container** tab for the tab messages lane's container
@@ -152,7 +157,7 @@ pub(crate) fn binding_for_container_spawn(state: &Path, opts: &crate::terminal::
     let seat = cockpit_mcp::binding_for_container_spawn(state, opts)?;
     let handle = handle_of(&seat.state, &seat.scope, &seat.id)?;
     let launch = Launch::of_spawn(&seat, opts);
-    Some(Binding { class, handle, cli: cli_name(&opts.cmd), launch, seat })
+    Some(Binding { class, handle, cli: cli_name(&opts.cmd), launch, seat, helper_of: None })
 }
 
 /// The CLI's file stem when it is a plain short name, else `agent`.
@@ -205,7 +210,20 @@ pub(super) fn new_message_id() -> Option<String> {
 }
 
 /// The exchange rule, used by list, send and read: same state dir, same
-/// scope, same class. (Never the same tab: [`TOOL_SEND`] answers `self`.)
+/// scope, same class. (Never the same tab: [`TOOL_SEND`] answers `self`.) A
+/// helper reaches its asker and nobody else, and only its asker reaches it
+/// ([`helper_pair`]).
 pub(crate) fn may_exchange(a: &Binding, b: &Binding) -> bool {
-    a.seat.state == b.seat.state && a.seat.scope == b.seat.scope && a.class == b.class
+    a.seat.state == b.seat.state && a.seat.scope == b.seat.scope && a.class == b.class && helper_pair(a, b)
+}
+
+/// Two tabs of one scope and class where a helper is involved: only a helper
+/// and the tab that asked for it. Two ordinary tabs always pass.
+fn helper_pair(a: &Binding, b: &Binding) -> bool {
+    match (&a.helper_of, &b.helper_of) {
+        (None, None) => true,
+        (Some(asker), None) => *asker == b.seat.id,
+        (None, Some(asker)) => *asker == a.seat.id,
+        (Some(_), Some(_)) => false,
+    }
 }

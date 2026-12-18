@@ -64,6 +64,61 @@ pub async fn tabs_mcp_helper_end(id: String) -> Result<HelperView, String> {
         .map_err(str::to_string)
 }
 
+/// What the window spawns for live helper `id` (its pane runs it hidden, like
+/// a background tab, but it is no tab): the registry binary, the host's
+/// arguments, the launch uid and the project folder, built from the helper's
+/// own record. `not_found` unless it is live.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn tabs_mcp_helper_launch(id: String) -> Result<tab_helpers::session::Launch, String> {
+    app_core::rt::spawn_blocking(move || tab_helpers::session::launch(&crate::storage::state_dir(), &id))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(str::to_string)
+}
+
+/// A notice for one side of a helper pair: the saved tab of the asker's
+/// schedule target, or the helper's own pane.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HelperNotice {
+    /// The asker's schedule target, or the helper id when `helper` is set.
+    pub target_id: String,
+    pub helper: bool,
+}
+
+/// What the window does after a helper pass: the fixed notice and where to type it.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HelperTickView {
+    pub notice: &'static str,
+    pub deliveries: Vec<HelperNotice>,
+}
+
+/// The host's pass over `scope`'s live helpers, asked on every change of the
+/// lane: stores each enrolled helper's task, posts the `done` / `failed`
+/// events, and claims a notice for a helper or its asker with a new message
+/// from the other (the project's wake switched off too: the approval covers
+/// both ways). Depth is kept and Stop holds it; the window types only the
+/// notice, through each target's idle gate.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn tabs_mcp_helper_tick(scope: String) -> Result<HelperTickView, String> {
+    app_core::rt::spawn_blocking(move || helper_tick_in(&crate::storage::state_dir(), &scope))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn helper_tick_in(state: &std::path::Path, scope: &str) -> HelperTickView {
+    let mut view = HelperTickView { notice: tabs_mcp::NOTICE, deliveries: Vec::new() };
+    if !tabs_mcp::enabled_in(&state.join("settings.json")) { return view; }
+    view.deliveries = tabs_mcp::helper_tick(state, scope).deliveries.into_iter()
+        .filter_map(|d| {
+            let target_id = if d.helper { Some(d.tab) } else { schedule_target_in(state, scope, &d.tab) };
+            target_id.map(|target_id| HelperNotice { target_id, helper: d.helper })
+        })
+        .collect();
+    view
+}
+
 /// Store the per-project switch that lets helpers start without a card in
 /// `projects.json` (off removes the key: absent = off). Never mirrored into
 /// the project's own `project.json`.

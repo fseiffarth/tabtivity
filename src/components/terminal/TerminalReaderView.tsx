@@ -29,6 +29,8 @@ import { AgentDialogOpenError, SessionPickerOpenError, submitScheduledAgentMessa
 import type { LostReason } from "../../lib/agents/submitLanding";
 import { agentFamily, agentInputWrites, bracketsAgentMessage } from "../../../shared/agentComposer";
 import { writeAppInput } from "../../lib/terminal/terminalInput";
+import { endTabHelper } from "../../lib/window/tabHelpers";
+import { useTabHelpersStore } from "../../stores/tabHelpers";
 import { copyText } from "../../lib/terminal/copyText";
 import { isClaudeCommand } from "../../lib/terminal/terminalControl";
 import { terminalFor, watchTerminal } from "../../lib/terminal/terminalRegistry";
@@ -711,7 +713,7 @@ const NO_HISTORY: readonly SentAgentPrompt[] = [];
 const phoneNameOf = (origin: PromptOrigin | undefined): string | undefined => (origin?.from === "phone" ? origin.name : undefined);
 
 /** What a subagent's card or list row opens: its handle and what it says. */
-type SubagentPick = Pick<TranscriptTurn, "subagent" | "text" | "role" | "workflow">;
+type SubagentPick = Pick<TranscriptTurn, "subagent" | "text" | "role" | "workflow" | "helper">;
 
 /** Memoised: the Reader re-renders on every live-screen tick while an agent
  * streams, and a turn already drawn has nothing new to say then. */
@@ -937,7 +939,7 @@ function withoutTakenBack(entries: TranscriptEntry[], text: string | null): Tran
 /** The `/` menu's `/resume` row is the Resume menu's (`resumeFromComposer`). */
 const RESUME_ROW_FLAGS: readonly SlashRowFlag[] = [{ line: "/resume", untested: "terminal.reader.slashResume" }];
 
-function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, subagent, history, queued, focused, visible, docked, beside = false, resting, onBusy, steering, questionOpen, inputBlocked, suggestion, suggestionLocal = false, suggestionModel = "", onDraftEmpty, chipSlot, actionSlot, voiceLoop, onEscape, onStatus, onPulled, pullRef, takeBackRef }: {
+function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, subagent, helperOpen, history, queued, focused, visible, docked, beside = false, resting, onBusy, steering, questionOpen, inputBlocked, suggestion, suggestionLocal = false, suggestionModel = "", onDraftEmpty, chipSlot, actionSlot, voiceLoop, onEscape, onStatus, onPulled, pullRef, takeBackRef }: {
   scope: string;
   tabKey: string;
   tabRef: RefObject<TabEntry | undefined>;
@@ -951,6 +953,9 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
   ptyId: string;
   /** The open subagent to write to: its description and type. */
   subagent?: { task: string; role?: string };
+  /** A helper (`tabs_helper`) is open: its words go to the helper's own pane
+   * (`id`, while it lives), never to the session or Claude's agent list. */
+  helperOpen?: { id?: string };
   history: readonly string[];
   /** Prompts sent to the session while Claude works, still drawn as sending. */
   queued: readonly SentPrompt[];
@@ -1442,6 +1447,18 @@ function ReaderComposer({ scope, tabKey, tabRef, cwd, remoteHost, ptyId, cli, su
       if (isNewConversationCommand(command) && !(cli === "codex" && command === "/new")) {
         await backToSession();
         if (!(await startNewConversation(current))) return;
+      } else if (helperOpen && !/^\s*\//u.test(text)) {
+        // Words go to the open helper's own session, through the idle gate's
+        // input of its pane: no draft is ever put in a helper by the host.
+        if (!helperOpen.id) {
+          setSendError(t("tabHelper.sendEnded"));
+          return;
+        }
+        const sent = await submitScheduledAgentMessage(helperOpen.id, text, { whileBusy: true }).then(() => true, () => false);
+        if (!sent) {
+          setSendError(t("tabHelper.sendFailed"));
+          return;
+        }
       } else if (subagent && !/^\s*\//u.test(text)) {
         // Words go to the open subagent; a command stays the session's.
         const target = current.scheduleTargetId;
@@ -2022,6 +2039,14 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     };
   }, [toolbarMenuOpen, navigationSlot]);
   const openStep = subagentPath[subagentPath.length - 1];
+  /** The helper (`tabs_helper`) the open conversation is, while it lives:
+   * found by its handle among this tab's own helpers, never by a name. */
+  const openHelper = useTabHelpersStore((s) => openStep?.helper
+    ? s.helpers.find((h) => h.state === "live" && h.token === openStep.token && h.scope === scope && !!paneTab?.id && h.parentTab === paneTab.id)
+    : undefined);
+  const stopHelper = openHelper ? () => {
+    void writeAppInput(`${openHelper.scope}:${openHelper.id}`, ENCODER.encode(stopKey(agentFamily(openHelper.cli)))).catch(() => {});
+  } : undefined;
   const subToken = openStep?.token;
   /** The last read of a subagent's conversation, and whose it is — a read
    * that belongs to another subagent is never drawn under this one's bar. */
@@ -2875,7 +2900,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     setFollowing(null);
     // A Workflow run is no subagent the agent list views; a description
     // shared by two leaves the chat where it was.
-    const found = entries.filter((entry) => entry.kind === "agent" && entry.subagent && !entry.workflow
+    const found = entries.filter((entry) => entry.kind === "agent" && entry.subagent && !entry.workflow && !entry.helper
       && isViewedSubagent(following, { task: entry.text, role: entry.role }));
     const token = found.length === 1 ? found[0].subagent : undefined;
     if (!token) return;
@@ -2892,7 +2917,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
   // agent list, so the terminal shows what the chat did. Only for the pane
   // the switch was made in (visible while the chat showed): the choice is per
   // CLI, and a hidden pane's terminal is not touched behind its back.
-  const terminalTarget = claudeTab && openStep && !browsed && !inWorkflow(subagentPath)
+  const terminalTarget = claudeTab && openStep && !openStep.helper && !browsed && !inWorkflow(subagentPath)
     ? { task: openStep.task, role: openStep.role }
     : undefined;
   const terminalTargetRef = useRef(terminalTarget);
@@ -3334,7 +3359,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     const token = turn.subagent;
     if (!token) return;
     const top = listRef.current?.scrollTop ?? 0;
-    setSubagentPath((path) => openSubagent(path, { token, task: turn.text, role: turn.role, ...(turn.workflow ? { workflow: true } : {}) }, levelEntriesRef.current, top));
+    setSubagentPath((path) => openSubagent(path, { token, task: turn.text, role: turn.role, ...(turn.workflow ? { workflow: true } : {}), ...(turn.helper ? { helper: true } : {}) }, levelEntriesRef.current, top));
     if (!fromList) setSubagentListOpen(false);
     setSubLimit(READER_STEP);
     keepFromBottom.current = null;
@@ -3426,6 +3451,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     at: entry.at,
     atWork: subagentAtWork(entry, busy),
     ...(entry.workflow ? { workflow: true } : {}),
+    ...(entry.helper ? { helper: true } : {}),
   }] : []);
   const dockAgents: DockAgent[] | null = !transcript?.available ? null
     : !openStep ? (browsed ? null : agentsOf(entries, sessionBusy))
@@ -3440,6 +3466,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
           atWork: openSubagentRunning([...subagentPath.slice(0, -1), { ...sibling, siblings: openStep.siblings, scrollTop: openStep.scrollTop }], entries, sessionBusy),
           selected: sibling.token === openStep.token,
           ...(sibling.workflow ? { workflow: true } : {}),
+          ...(sibling.helper ? { helper: true } : {}),
         }));
   /** A workflow run's agents are labelled by phase: the run open, or one of
    * its agents. */
@@ -3500,7 +3527,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       if (!fromList) setSubagentListOpen(false);
       return;
     }
-    openAgent({ subagent: agent.token, text: agent.task, role: agent.role, workflow: agent.workflow }, fromList);
+    openAgent({ subagent: agent.token, text: agent.task, role: agent.role, workflow: agent.workflow, helper: agent.helper }, fromList);
   };
   /** The shells the shown conversation runs, beside its working row. One it
    * waits on shows only while that row does — a call the CLI never answered
@@ -3706,7 +3733,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
       kind="working"
       line={subagentModel ? t("terminal.reader.workingModel", { model: subagentModel }) : t("terminal.reader.working")}
       facts={subagentFacts}
-      onStop={stopOpenSubagent ?? (live.working ? stop : undefined)}
+      onStop={openStep.helper ? stopHelper : stopOpenSubagent ?? (live.working ? stop : undefined)}
     />
   ) : live.working ? (
     <ReaderDockStatus
@@ -4016,7 +4043,20 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
             {/* OpenCode stops the one subagent through its Subagents panel.
                 Elsewhere Esc stops the session's turn: nothing to stop while
                 only a background subagent works on. */}
-            {stopOpenSubagent ? (
+            {openHelper ? (
+              <>
+                <button type="button" className="terminal-reader-stop" onClick={stopHelper} title={t("tabHelper.stopHint")}>
+                  {t("terminal.reader.stop")}
+                </button>
+                <button type="button" className="terminal-reader-stop" onClick={() => useTabHelpersStore.getState().view(openHelper.id)} title={t("tabHelper.terminalHint")}>
+                  {t("tabHelper.terminal")}
+                </button>
+                <button type="button" className="terminal-reader-stop" onClick={() => void endTabHelper(openHelper.id).catch(() => {})} title={t("tabHelper.endHint")}>
+                  {t("tabHelper.end")}
+                </button>
+                <UntestedTag id="tabs.mcp.helperDock" />
+              </>
+            ) : openStep.helper ? null : stopOpenSubagent ? (
               <button type="button" className="terminal-reader-stop" onClick={stopOpenSubagent} disabled={subagentStopping} title={t("terminal.reader.subagentStopHint")}>
                 {subagentStopping ? t("terminal.reader.subagentStopping") : t("terminal.reader.stop")}
                 <UntestedTag id="terminal.reader.openCodeSubagentStop" />
@@ -4146,7 +4186,8 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
         remoteHost={remoteHost}
         ptyId={ptyId}
         cli={agentFamily(agentLabel)}
-        subagent={openStep && isClaudeCommand(tab?.cmd) && !inWorkflow(subagentPath) ? openStep : undefined}
+        subagent={openStep && !openStep.helper && isClaudeCommand(tab?.cmd) && !inWorkflow(subagentPath) ? openStep : undefined}
+        helperOpen={openStep?.helper ? { id: openHelper?.id } : undefined}
         history={history}
         queued={queuedPrompts}
         focused={focused}

@@ -891,6 +891,8 @@ static TABLE: &[(&str, CommandClass)] = &[
     ("tabs_mcp_deliver", Client),
     ("tabs_mcp_helper_decide", Client),
     ("tabs_mcp_helper_end", Client),
+    ("tabs_mcp_helper_launch", Client),
+    ("tabs_mcp_helper_tick", Client),
     ("tabs_mcp_helper_requests", Client),
     ("tabs_mcp_hold", Client),
     ("tabs_mcp_human_input", Client),

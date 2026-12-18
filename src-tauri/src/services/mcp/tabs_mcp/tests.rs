@@ -21,6 +21,7 @@ fn seat(state: &Path, scope: &str, tab: &str, class: Class) -> Binding {
         handle: handle_of(state, scope, tab).expect("a handle key"),
         cli: "claude".into(),
         launch: Launch::default(),
+        helper_of: None,
     }
 }
 
@@ -2108,3 +2109,5 @@ fn the_instructions_name_tabs_helper_and_its_limits() {
         assert!(INSTRUCTIONS.contains(word), "{word}");
     }
 }
+
+mod helper_session;

@@ -973,3 +973,201 @@ backend:stale` not run (no restart by rule).
   `grant_lanes` (before defaults) and carried to the wrap.
 - Items 8 above (SELinux, Docker Desktop on Linux): a granted token that cannot connect.
 - `TABS_MCP_SOCKET` is not a control variable (`launch_prep::CONTROL_ENV`); harmless now, see 5.
+
+## I3 helper sessions (plan steps 7b, 7c)
+
+Branch `tab-coord-i3` (from `tab-coord-int` at `8523801dd`, the merge of I1, I2 and
+I4). Never run live: the app was not started; everything below was read from the
+code and covered by unit tests with fakes.
+
+### Spike outcome (plan section 7, "Starting")
+
+Question: can the window start a helper from a record outside `useTabsStore`, and
+does the idle gate take a helper target?
+
+1. **A view mounted from a record outside the tabs store spawns.** Yes, by
+   reading: `TerminalView` takes every spawn input as a prop (`id`, `cmd`,
+   `args`, `env`, `cwd`, `projectId`, `kind`, `scheduleTargetId`) and its only
+   store lookup on the spawn path is the "was the tab closed" test on a
+   cancelled spawn (`tabsByScope[parts.scope]` by key): a helper's key `h_…` is in
+   no scope, so the view reads "closed" and its unmount, like a closed tab's,
+   runs `pty_kill` (the registry reaps the process subtree; `RunEvent::Exit`
+   kills every registry PTY, so a quit leaves nothing). It registers its input
+   under `scheduleTargetId` through `registerScheduledAgentInput`, which is a
+   plain map: a helper id works as a key. Mounted with `visible={false}` it opens
+   no xterm (a never-shown pane has none), as a background tab.
+2. **The idle-gated queue.** `queuePromptForTab` accepts any target string, but
+   its delivery is the scheduler's: a schedule row in `agent_tasks.json` that the
+   orphan sweep (`agent_schedules_cleanup_orphans`, which lists live bindings from
+   the tabs store) deletes and that writes a "Sent prompts" row per notice. A
+   helper has no tab, so that route is the wrong one. **The fallback used is
+   smaller than the plan's store tab**: the idle gate itself (`idleForDelivery`,
+   `settleBetweenSubmissions`) was moved from `AgentScheduleHost` into
+   `lib/agents/idleDelivery.ts` and `TabHelperHost` calls it with
+   `submitScheduledAgentMessage` on the helper's registered input. Same gate, no
+   schedule store, no history row. The asker's side still goes through
+   `queuePromptForTab` (an ordinary tab with a schedule target).
+3. **`agent_turn::state_of` and hooks for a uid with no saved tab.** Yes: state is
+   keyed by the launch uid (`TAB_UID`), which the helper's spawn env carries.
+4. **Nothing else looks the spawn's saved tab up** in the spawn path: `grep` of
+   `launch_prep.rs`, `agent_session.rs`, `terminal_service.rs` and
+   `commands/terminal.rs` for `tab_layout` / `read_tab_in` finds no lookup;
+   `cockpit_mcp::binding_for_spawn` is the one (it returns `None` for a helper,
+   tested), and `tabs_mcp::binding_for_spawn` now falls back to the helper record.
+
+The plan's fallback (a store tab marked `helperOf` and filtered everywhere) was
+**not needed and not built**.
+
+### Built in 7b
+
+- `tab_helpers/session.rs`: `launch(state, id)` (registry binary, `--session-id <uid>`
+  for Claude and Gemini like the tab menu, the host's `--model` args, env
+  `TAB_UID` only, cwd = the registry folder; no mode flag), `live_by_uid`,
+  `live_in`, host books (`Flags`: task sent, saw work, done posted, live since).
+- `tabs_mcp/helper.rs`: `binding_for_spawn` (a live helper by uid; the spawn's
+  project, PTY id `scope:h_…`, CLI stem, cloud class, no sandbox / local model /
+  tmux attach must all match the record, so a tab cannot take a helper's uid),
+  `tick_in` (the task stored once as a `tab` message from the asker for a helper
+  that enrolled in the asker's scope and class, else the helper ends and the asker
+  gets `{event:"helper", status:"failed"}`; `done` once per turn; a helper whose
+  session is gone ends; the notices both ways claimed as `Pending::Host`, depth
+  kept, Stop holds them, with the wake off).
+- `Binding.helper_of` (identity.rs): `may_exchange` lets a helper and its asker
+  reach only each other; a helper reads and posts no board, claims nothing,
+  reads no file overlaps, asks for no helpers; the user's posts and the idle wake
+  skip helpers.
+- Window: `tabs_mcp_helper_launch`, `tabs_mcp_helper_tick` (class `client`);
+  `layout/TabHelperHost.tsx` mounts the hidden pane for each live helper and types
+  the fixed notice through the idle gate.
+
+### Built in 7c
+
+- `tab_helpers/transcript.rs`: `known` / `known_here` (the helpers of the tab
+  whose launch uid is the call's `session_id`; the window reads its in-memory
+  world, a process with no window reads the file and sees every helper as over),
+  `apply` (one `agent` entry per helper: `helper`, `background`, `running` while
+  live / `finished`, `subagent = subagent_token(helper id)`, `at` = request time,
+  role "cli · model"; older than the first entry of a cut-off reading counted in
+  `agents_earlier`; `running_agents` plus live; `version` gets a `+h<digest>`
+  suffix, and a changed digest is never answered `unchanged`; no watch while one
+  lives), `target` (a handle resolved only among that tab's helpers).
+  `TranscriptEntry.helper` is new. Wired into `agent_tab_transcript`,
+  `agent_tab_changes` (helper handle only), `mobile_control/headless.rs`
+  `transcript_with` and `chat_changes.rs`. Pending requests are never listed.
+- Desktop: `TerminalReaderView` finds the open helper in `useTabHelpersStore`
+  by handle, scope and parent tab id; `terminalTarget` and the composer's Claude
+  `subagent` skip a `helper` step; `helperOpen` makes the composer write into
+  the helper's own pane through `submitScheduledAgentMessage(helperId, text,
+  {whileBusy: true})` (ended: "This helper has ended", nothing typed); the
+  working row has Stop (the CLI family's stop key into the helper's PTY),
+  Terminal (a `DialogShell` window the helper's view is *moved* into: it is
+  portaled into a per-helper element, so showing it never remounts the session)
+  and End (`tabs_mcp_helper_end`). The Board names a helper by its label.
+- Phone: `helper` carried through `TranscriptEntry`, `SubagentRef`, turns and
+  the open path; the list and index come for free (same data); words typed with a
+  helper open are refused with a note and nothing is sent to the parent.
+
+### Commits
+
+1. `f7023e121` wake text six to twelve (i18n + untested row).
+2. `141cac21c` 7b: binding, spawn host, delivery both ways, events, ending.
+3. `12e4b66f8` 7c backend wrappers (transcript, changes, watch, phone reads).
+4. `274d83d14` 7c desktop dock, Chat, Board label, phone.
+5. This handoff.
+
+### Deviations (with reasons)
+
+- **Idle gate called directly, no binding-list join.** The plan said the helper's
+  binding joins `AgentScheduleHost`'s list. `queuePromptForTab` writes a schedule
+  row and a Sent-prompts row and the orphan sweep deletes rows with no tab, so
+  `TabHelperHost` calls the same gate (`lib/agents/idleDelivery.ts`, moved out of
+  `AgentScheduleHost`) itself. The asker's notices still use `queuePromptForTab`.
+- **No `headless::options_for` use.** The launch is built in
+  `tab_helpers/session.rs::launch` from the record (registry binary, `--model`
+  from the checked model, `--session-id <uid>` for Claude/Gemini, `TAB_UID`
+  env, cwd of the request); no mode flag, never the renderer's idea.
+- **Parent matched by `session_id` as the launch uid.** For Codex the phone's
+  `tab.session_id` may be the CLI's own id, not the uid: the phone's no-window
+  reads then list no helpers of a Codex asker (the window path sends the uid).
+  Not reproduced live. Helpers are all over with no window anyway, so the
+  loss is only a finished row in the list.
+- **Not built:** a helper waiting on a decision marking its pill and its
+  parent tab's status (the plan's "marks its pill and its parent tab's
+  status"). It needs the helper's `agent_turn` state in the store; the user can
+  see it through Terminal. Left for a later step.
+- **No "Sent prompts" or schedule row for a helper notice** (see the first
+  deviation): the notice shows in the helper's own session only.
+
+### Gotchas
+
+- `tabKey` in the Reader is the pane key; the helper's `parentTab` is the saved
+  tab id (`paneTab.id`). Matching on `tabKey` finds nothing.
+- A helper's view lives in a detached-then-attached element
+  (`.tab-helper-slot`); the holder is `display: none`. Anything that reads
+  `document` for panes (e.g. a global terminal sweep) will see it only while
+  attached.
+- `Known::apply` is not applied to a `chat` (earlier conversation) read, nor a
+  local-model OpenCode read of another tab: helpers belong to the tab's own
+  conversation only.
+- The `done` event is posted when the helper's turn state returns to done after
+  working once: a helper that never shows `working` (hook missing) never posts
+  it; `failed` and ending with the parent still work.
+
+### Gates
+
+`scripts/gates.sh` for the 7c tree: brand, whitespace, lint, clippy x3, `npm run
+build`, vitest and both cargo test runs all passed. New tests: Rust
+`helper_session` 12, `tab_helpers::transcript` 7; vitest `TabHelperHost` 5,
+`ReaderHelperDock` 4, `ProjectBoard` +1, `MobileTerminalSubagents` +2. Not run
+live: the app was never started. `npm run backend:stale` reports the running
+window predates the backend (and the phone bundle is stale), as expected.
+
+### For the merge (shared files)
+
+- `src-tauri/src/services/mcp/tabs_mcp/identity.rs`: `Binding.helper_of`,
+  `binding_for_spawn` falls back to `helper::binding_for_spawn` when the cockpit
+  lookup finds no seat, `may_exchange` adds `helper_pair`. Container tabs
+  building a `Binding` need `helper_of: None`. `root_mcp.rs` untouched.
+- `src/lib/i18n/{en,de,es,fr,it}.ts`: one block of `tabHelper.sendFailed`,
+  `sendEnded`, `stopHint`, `terminal`, `terminalHint`, `terminalTitle`, `end`,
+  `endHint` and `mobile.subagent.helperDesktop` after `tabHelper.error.unavailable`
+  (and `tabsMcp.wakeHelp` six to twelve).
+- `src/lib/untested.ts`: `tabs.mcp.helpers` text updated, new `tabs.mcp.helperDock`.
+- `docs/filemap_backend.md` (tab_helpers row, new `tabs_mcp/helper.rs` row,
+  commands row), `docs/filemap_frontend.md` (`TabHelperHost` row).
+- `src-tauri/src/services/command_class.rs` and
+  `src/lib/transport/commandClasses.ts`: `tabs_mcp_helper_launch`,
+  `tabs_mcp_helper_tick` (both `client`); regenerate on merge.
+- `src/components/layout/AgentScheduleHost.tsx`: the idle gate moved to
+  `src/lib/agents/idleDelivery.ts` (pure move).
+
+### Flagged for the user
+
+- A helper has the same file access as any tab of the project, its CLI's own
+  permission mode and a fresh fence; nothing here widens that, but nothing
+  limits what two helpers do to one folder either (file claims are the tab
+  lane's, a helper makes none).
+- A user message typed into a helper from the Chat is the user's own input and
+  does not reset the round counter (only a tab's own input does).
+- Never live-tested: the notices, the done event timing on each CLI, the helper's
+  first-prompt sequence for Claude vs Codex, and the Terminal window's sizing.
+
+### Click-through to verify live (Linux and any other OS)
+
+1. In a project with an Opus (Claude) tab, set the project's helper switch off
+   (default) and tell that tab: "spawn two Codex helpers on a Sol model with
+   these tasks ...". A card appears: check both requests, press **Approve all**.
+2. Check no new tab appears in the tab bar or cockpit. In that tab's Chat the
+   dock under the chat shows two pills (running), and Subagents lists both
+   under Running.
+3. Open one: its own conversation reads. Type "also cover X" in the message box
+   and Enter: it appears in the helper's conversation, not the Opus tab's. Press
+   **Terminal**: its raw screen opens in a window; close it, the helper keeps
+   running.
+4. Let both finish: the Opus tab gets a "done" event and continues by itself
+   (also with the wake switch off); the helper's reply is in its inbox.
+5. Press **End** on one (or close the Opus tab): its session stops (check `ps`);
+   after a restart no helper is running and the stale record shows ended.
+6. On the phone: the two helpers are listed in the tab's Subagents and open
+   read-only; typing in the composer with one open shows "A helper takes messages
+   on the desktop only."
