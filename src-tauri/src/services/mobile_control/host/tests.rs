@@ -8018,6 +8018,72 @@ async fn an_open_ticket_reads_its_one_file_without_the_cookie() {
     }
 }
 
+/// An HTML file is inert text to the viewer; `?page=` opens it in the
+/// browser's tab as a page under its own sandbox, which the phone's policy
+/// does not overwrite. `net` allows https loads, and only for a ticket minted
+/// for it; nothing but a `.html`/`.htm` text becomes a page.
+#[tokio::test]
+async fn an_html_file_opens_as_a_sandboxed_page_only_when_asked() {
+    let host = Fixture::with_project();
+    let cookie = host.pair_device(&signing_key(37)).await.0;
+    let (_, _, body) = host
+        .send(get_as("/api/v1/projects?view=search&q=aurora", &cookie))
+        .await;
+    let project_id = json(&body)["projects"][0]["id"].as_str().unwrap().to_string();
+    let base = format!("/api/v1/projects/{project_id}/files");
+    std::fs::write(host.root.join("chart.html"), "<!doctype html><script>document.title = 1</script>").unwrap();
+    std::fs::write(host.root.join("notes.txt"), "<script>alert(1)</script>").unwrap();
+    std::fs::write(
+        host.state.config.state_dir.join("settings.json"),
+        serde_json::json!({ concat!(crate::app_slug!(), "_mobile_host"): { "enabled": true, "project_files": true } }).to_string(),
+    )
+    .unwrap();
+    let (_, _, body) = host.send(get_as(&base, &cookie)).await;
+    let token_of = |name: &str| {
+        json(&body)["entries"].as_array().unwrap().iter()
+            .find(|entry| entry["name"] == name).unwrap()["token"].as_str().unwrap().to_string()
+    };
+    let (chart, notes) = (token_of("chart.html"), token_of("notes.txt"));
+    let policy = |headers: &HeaderMap| headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap().to_string();
+
+    // Without `page`, the viewer's read: inert text under the phone's policy.
+    let (status, headers, _) = host.send(get_as(&format!("{base}/raw?f={chart}"), &cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "text/plain; charset=utf-8");
+    assert_eq!(policy(&headers), PHONE_CSP);
+
+    let (status, headers, _) = host.send(get_as(&format!("{base}/raw?f={chart}&page=1"), &cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "text/html; charset=utf-8");
+    assert_eq!(policy(&headers), PAGE_CSP);
+    assert!(PAGE_CSP.starts_with("sandbox ") && !PAGE_CSP.contains("allow-same-origin") && !PAGE_CSP.contains("https:"));
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+
+    let (_, headers, _) = host.send(get_as(&format!("{base}/raw?f={chart}&page=net"), &cookie)).await;
+    assert_eq!(policy(&headers), PAGE_CSP_NET);
+    assert!(PAGE_CSP_NET.starts_with("sandbox ") && !PAGE_CSP_NET.contains("allow-same-origin"));
+
+    // A download, a non-HTML name or an unknown mode stays what it was.
+    for uri in [format!("{base}/raw?f={chart}&page=1&download=1"), format!("{base}/raw?f={notes}&page=net"), format!("{base}/raw?f={chart}&page=yes")] {
+        let (_, headers, _) = host.send(get_as(&uri, &cookie)).await;
+        assert_ne!(headers[header::CONTENT_TYPE], "text/html; charset=utf-8", "{uri}");
+        assert!(!policy(&headers).starts_with("sandbox"), "{uri}");
+    }
+
+    // The browser tab opens it by ticket; the self-contained page's ticket
+    // does not open it with the network allowed.
+    let offline = format!("{base}/raw?f={chart}&page=1");
+    let (_, _, body) = host.send(request_as("POST", "/api/v1/open-ticket", &cookie, Some(json!({ "url": offline })))).await;
+    let opened = json(&body)["url"].as_str().unwrap().to_string();
+    let anonymous = |uri: &str| Request::builder().uri(uri).body(Body::empty()).unwrap();
+    let (status, headers, _) = host.send(anonymous(&opened)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(policy(&headers), PAGE_CSP);
+    let ticket = opened.rsplit("ticket=").next().unwrap();
+    let (status, _, _) = host.send(anonymous(&format!("{base}/raw?f={chart}&page=net&ticket={ticket}"))).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
 #[tokio::test]
 async fn a_phone_file_lands_in_the_project_inbox_and_only_a_relative_reference_returns() {
     let host = Fixture::with_project();

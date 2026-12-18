@@ -563,6 +563,16 @@ the group read-only.
 - Files up to 24 MiB open; a longer text file shows its first 24 MiB.
 - Switching it off closes the drawer within seconds, without restarting the host.
 
+**HTML pages.** An `.html` file (from the files, the chat or the agent's
+outbox) opens drawn as a page, with its scripts off and nothing loaded from
+outside; **Source** shows its text. **Open in browser** opens it in the phone
+browser's own tab, where its scripts run, walled off from your session. If the
+page loads things from the internet (a chart library from a CDN, web fonts,
+pictures), a message first lists those addresses: **Allow and open** lets them
+load; **Open without internet**, or closing the message, opens the page with
+nothing loaded from outside. The button is missing in the iPhone and iPad Home
+Screen app, which could not be got back to from a browser tab.
+
 **Remarks.** With **Phone may write remarks into PDFs** on (Settings → Mobile,
 off by default, needs **Project files on the phone**), a project PDF opened from
 the files offers **Remarks**: highlights and sticky-note remarks are written

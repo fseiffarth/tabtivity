@@ -895,6 +895,13 @@ async fn security_headers(State(header_state): State<Arc<HeaderState>>, request:
     // there falls back to everyone else's.
     let framed = frame && response.status() == StatusCode::OK;
     let headers = response.headers_mut();
+    // An HTML file opened as a page (`as_page`) keeps its own sandbox policy:
+    // the phone's would let it run as the app. Only a `sandbox` one is kept,
+    // so no other handler can loosen the phone's policy by setting its own.
+    let sandboxed_page = sensitive
+        && headers
+            .get(header::CONTENT_SECURITY_POLICY)
+            .is_some_and(|value| value.as_bytes().starts_with(b"sandbox "));
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
@@ -922,7 +929,7 @@ async fn security_headers(State(header_state): State<Arc<HeaderState>>, request:
         if let Ok(value) = HeaderValue::from_str(&csp) {
             headers.insert(header::CONTENT_SECURITY_POLICY, value);
         }
-    } else if !framed {
+    } else if !framed && !sandboxed_page {
         // `img-src blob:`: the files library's covers are drawn on the phone
         // and shown as object URLs (`mobile-web/src/thumbs.ts`).
         headers.insert(header::CONTENT_SECURITY_POLICY, phone_csp(&linked));
@@ -8064,6 +8071,60 @@ async fn outbox_bytes(root: PathBuf, name: String, query: &HashMap<String, Strin
     if kept_answer(response.status()) && !download && query.contains_key("v") {
         response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static(INBOX_FILE_CACHE));
     }
+    as_page(response, &filename, query)
+}
+
+/// What `?page=` asks of an HTML file: to be opened in the browser's own tab
+/// as a page rather than as its inert text (`as_page`). `Net` is the phone's
+/// reader having approved the outside addresses the page loads from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PageMode {
+    Offline,
+    Net,
+}
+
+fn page_mode(query: &HashMap<String, String>) -> Option<PageMode> {
+    match query.get("page").map(String::as_str) {
+        Some("1") => Some(PageMode::Offline),
+        Some("net") => Some(PageMode::Net),
+        _ => None,
+    }
+}
+
+/// The policy of an HTML file opened as a page. `sandbox` without
+/// `allow-same-origin` runs it in an opaque origin: the session cookie
+/// (`SameSite=Strict`) never rides its requests, no answer of this host is
+/// readable to it, and every mutating route refuses its `Origin: null`. Its
+/// scripts run; nothing loads from outside, and no form or `<base>`.
+const PAGE_CSP: &str = "sandbox allow-scripts allow-modals allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; style-src 'unsafe-inline' data: blob:; img-src data: blob:; font-src data:; media-src data: blob:; worker-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+/// [`PAGE_CSP`] once the reader allowed the page's outside loads (a chart
+/// library from a CDN, web fonts, pictures): `https:` for those, nothing more.
+const PAGE_CSP_NET: &str = "sandbox allow-scripts allow-modals allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob: https:; style-src 'unsafe-inline' data: blob: https:; img-src data: blob: https:; font-src data: https:; media-src data: blob: https:; worker-src blob:; connect-src https:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+/// A file answer turned into a page when `?page=` asks for one: only a whole
+/// answer for a `.html`/`.htm` leaf the sniff typed as UTF-8 text, never a
+/// download. Served as `text/html` under its own sandbox ([`PAGE_CSP`]), which
+/// `security_headers` keeps, and never kept by the browser. Anything else is
+/// answered unchanged, as its inert text.
+fn as_page(mut response: Response<Body>, leaf: &str, query: &HashMap<String, String>) -> Response<Body> {
+    let Some(mode) = page_mode(query) else { return response };
+    let lower = leaf.to_ascii_lowercase();
+    let html = lower.ends_with(".html") || lower.ends_with(".htm");
+    if !html || query.get("download").is_some_and(|v| v == "1") || response.status() != StatusCode::OK {
+        return response;
+    }
+    let headers = response.headers_mut();
+    if headers.get(header::CONTENT_TYPE).map(HeaderValue::as_bytes) != Some(b"text/plain; charset=utf-8") {
+        return response;
+    }
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
+    headers.insert(header::CONTENT_DISPOSITION, HeaderValue::from_static("inline"));
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    let policy = match mode {
+        PageMode::Offline => PAGE_CSP,
+        PageMode::Net => PAGE_CSP_NET,
+    };
+    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(policy));
     response
 }
 
@@ -8158,7 +8219,7 @@ async fn inbox_file(
     if kept_answer(response.status()) && !download {
         response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static(INBOX_FILE_CACHE));
     }
-    response
+    as_page(response, &filename, &query)
 }
 
 /// `DELETE /api/v1/tabs/{tab_id}/inbox/{name}` — drop one file the phone sent
@@ -9321,7 +9382,9 @@ async fn project_files_search(
 /// answers one `Range` (206), `If-None-Match` (304) and `If-Range` against a
 /// strong `ETag` (`serve`). `&on=host` reads a remote-side token's file from
 /// the host (`host_files`): a range there is read on its own, at most
-/// `MAX_OUTBOX_FILE` per answer; the whole file keeps that cap.
+/// `MAX_OUTBOX_FILE` per answer; the whole file keeps that cap. `&page=1` or
+/// `&page=net` opens an `.html` file as a sandboxed page (`as_page`), as on
+/// the outbox and inbox routes.
 async fn project_files_raw(
     State(state): State<HostState>,
     headers: HeaderMap,
@@ -9359,7 +9422,7 @@ async fn project_files_raw(
             Some(range) => state.host_files.read_range(&spec, known, rel, range).await,
             None => state.host_files.read(&spec, known, rel).await.map(|(bytes, kind)| host_files::HostRead::Whole(bytes, kind)),
         };
-        return match read {
+        let response = match read {
             Ok(host_files::HostRead::Whole(bytes, kind)) => {
                 serve::from_bytes(&headers, bytes, &serve::Head { kind, disposition: disposition(kind, &leaf), etag: None })
             }
@@ -9371,6 +9434,7 @@ async fn project_files_raw(
             }
             Err(error) => files_error(error).into_response(),
         };
+        return as_page(response, &leaf, &query);
     }
     let (root, raw_id) = match files_scope(&state, &phone, &project_id) {
         Ok(scope) => scope,
@@ -9388,7 +9452,7 @@ async fn project_files_raw(
         Ok(served) => {
             let etag = serve::etag(&served.meta);
             let head = serve::Head { kind: served.kind, disposition: disposition(served.kind, &leaf), etag: Some(&etag) };
-            serve::from_file(&headers, served.file, served.len, &head).await
+            as_page(serve::from_file(&headers, served.file, served.len, &head).await, &leaf, &query)
         }
         Err(error) => files_error(error).into_response(),
     }

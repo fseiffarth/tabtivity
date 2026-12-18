@@ -2485,6 +2485,13 @@ span.files-close { background:transparent; }
 .markup-ticks .markup-approve-all { margin-left:auto; min-height:32px; }
 .outbox-text-body { overflow:auto; padding:12px; }
 .outbox-text-body pre { margin:0 0 12px; white-space:pre-wrap; overflow-wrap:anywhere; font-size:.8rem; }
+/* An HTML file's preview (`OutboxViewer`): the page fills the stage on white,
+   as a browser would draw it. */
+.outbox-html-body { display:flex; flex-direction:column; min-height:0; }
+.outbox-html-body iframe { flex:1; width:100%; min-height:0; border:0; background:#fff; }
+.outbox-html-body .outbox-open { margin:8px 12px; }
+/* The outside hosts an HTML page would load from (`HtmlOpenSheet`). */
+.html-open-hosts { margin:0; padding:2px 4px 8px 22px; font-size:var(--fs-sub); overflow-wrap:anywhere; }
 .outbox-viewer:has(> [role=alert]) { grid-template-rows:auto auto minmax(0,1fr); }
 
 /* A prompt bubble the link lost (Terminal · `TranscriptTurns`): the bubble
