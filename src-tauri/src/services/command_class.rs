@@ -885,6 +885,7 @@ static TABLE: &[(&str, CommandClass)] = &[
     // wake live where the window runs. Nothing crosses the phone.
     ("set_project_tab_messages_wake", Client),
     ("tabs_mcp_board", Client),
+    ("tabs_mcp_changed", Client),
     ("tabs_mcp_clear", Client),
     ("tabs_mcp_deliver", Client),
     ("tabs_mcp_hold", Client),

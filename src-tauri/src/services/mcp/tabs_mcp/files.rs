@@ -13,9 +13,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use app_core::sync::LockExt;
+use serde::Serialize;
 
 use super::identity::{Binding, Class};
-use super::store::seat_key;
+use super::store::{seat_key, world};
 use super::Context;
 
 /// How long one tab's reading is reused.
@@ -66,6 +67,18 @@ impl Clock {
 /// `ctx.changed` unless the call's budget is spent (then absent and the clock
 /// notes it).
 pub(super) fn changed(ctx: &Context, b: &Binding, clock: &Clock) -> Option<Vec<String>> {
+    changed_with(ctx.now.at, ctx.files_budget, ctx.changed, b, clock)
+}
+
+/// [`changed`] with its three inputs passed in (the clock, the budget and the
+/// reading), so the window's Board shares the cache with the tools.
+fn changed_with(
+    now: Instant,
+    budget: Duration,
+    read: &dyn Fn(&Binding) -> Option<Vec<String>>,
+    b: &Binding,
+    clock: &Clock,
+) -> Option<Vec<String>> {
     let key = seat_key(&b.seat.state, &b.seat.scope, &b.seat.id);
     let slot = {
         let mut map = slots().lock_ok();
@@ -75,13 +88,54 @@ pub(super) fn changed(ctx: &Context, b: &Binding, clock: &Clock) -> Option<Vec<S
     // One run at a time per tab: a second caller waits and then finds it cached.
     let mut held = slot.lock_ok();
     if let Some((at, value)) = held.as_ref() {
-        if ctx.now.at.saturating_duration_since(*at) < CACHE_TTL { return value.clone(); }
+        if now.saturating_duration_since(*at) < CACHE_TTL { return value.clone(); }
     }
-    if clock.started.elapsed() >= ctx.files_budget {
+    if clock.started.elapsed() >= budget {
         clock.overran.set(true);
         return None;
     }
-    let value = (ctx.changed)(b).map(|mut files| { files.truncate(MAX_FILES_PER_TAB); files });
-    *held = Some((ctx.now.at, value.clone()));
+    let value = read(b).map(|mut files| { files.truncate(MAX_FILES_PER_TAB); files });
+    *held = Some((now, value.clone()));
     value
+}
+
+/// What one live tab's conversation changed (project-relative), for the Board.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TabChanges {
+    /// The saved tab id (the window never sees handles).
+    pub tab: String,
+    pub files: Vec<String>,
+}
+
+/// The Board's changed-files read: per live tab of `scope` that has one, the
+/// uncommitted files its conversation edited. The same reading, cache and
+/// time budget as `tabs_files`; a tab without a reading is left out, never
+/// listed empty. `partial` when the budget ran out before every tab was read.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedView {
+    pub tabs: Vec<TabChanges>,
+    pub partial: bool,
+}
+
+/// [`ChangedView`] for the live tabs of `scope` under `state`.
+pub(super) fn overview_in(
+    state: &std::path::Path,
+    scope: &str,
+    alive: &dyn Fn(&str) -> bool,
+    read: &dyn Fn(&Binding) -> Option<Vec<String>>,
+    now: Instant,
+    budget: Duration,
+) -> ChangedView {
+    let mut members: Vec<Binding> = world().lock_ok().members.iter()
+        .filter(|m| m.binding.seat.state == state && m.binding.seat.scope == scope && alive(&m.session))
+        .map(|m| m.binding.clone())
+        .collect();
+    members.sort_by(|a, b| a.seat.id.cmp(&b.seat.id));
+    let clock = Clock::start();
+    let tabs = members.iter()
+        .filter_map(|b| changed_with(now, budget, read, b, &clock).map(|files| TabChanges { tab: b.seat.id.clone(), files }))
+        .collect();
+    ChangedView { tabs, partial: clock.overran.get() }
 }

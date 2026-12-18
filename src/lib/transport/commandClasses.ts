@@ -640,6 +640,7 @@ export const COMMAND_CLASS_ROWS: readonly (readonly [string, CommandClass])[] = 
   ["print_mcp_requests", "client"],
   ["set_project_tab_messages_wake", "client"],
   ["tabs_mcp_board", "client"],
+  ["tabs_mcp_changed", "client"],
   ["tabs_mcp_clear", "client"],
   ["tabs_mcp_deliver", "client"],
   ["tabs_mcp_hold", "client"],

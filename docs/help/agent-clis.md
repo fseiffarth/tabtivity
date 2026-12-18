@@ -102,6 +102,20 @@ message it sent or received, as written, and **Deliver** queues a fixed
 itself is never typed. **Clear** removes the project's messages. The tab's
 hover card shows how many are unread.
 
+The whole project's traffic is on its **Board**: open the cockpit's **Projects**
+view and expand the project's row (the arrow before its name). The Board lists
+what each tab claims, with a warning where two tabs claim or changed the same
+path; then one timeline, oldest first, of board posts, your own posts (marked
+**You**), messages between tabs and the app's events, each with sender,
+recipient and whether it was read; then a box to write to all tabs or to one
+tab. What you post there is stored as yours: the tabs read it in their inbox
+and weigh it like a prompt from you, idle tabs are asked to read it with the
+same fixed notice as Deliver, and your text is never typed into a tab. While a
+chain of agent replies is running, or after you pressed **Stop**, the row
+shows **round n of 6** with **Stop** (no tab is woken by a message until you
+type into a tab, post, or press **Resume**; messages still arrive) and
+**Resume**.
+
 Only tabs of the same project on this computer reach each other. Tabs of
 another project, box tabs, the Root console, Tabby, and remote, worker, VM
 and container tabs do not. In a project set to **Local models only**, its
@@ -113,7 +127,7 @@ Manage CLIs → Tabtivity tools → **Let agent tabs of a project message each o
 (MCP)** is on by default; off, running tabs' calls are refused. Below it, each
 project has an off-by-default switch to wake idle tabs: with it on, a tab that
 gets new unread messages is sent the fixed notice by itself once idle, at
-most six times an hour.
+most twelve times an hour.
 
 ## Install an agent CLI
 

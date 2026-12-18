@@ -647,6 +647,81 @@
   text-align: left;
   cursor: var(--cur-pointer, pointer);
 }
+/* The row's disclosure for its project Board, and the round counter a running
+   chain adds under the row (Stop / Resume sit beside it). */
+.cockpit-prow-fold {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--text-muted);
+  cursor: var(--cur-pointer, pointer);
+}
+.cockpit-prow-fold:hover,
+.cockpit-prow-fold:focus-visible {
+  color: var(--text-primary);
+}
+.cockpit-prow-fold svg {
+  width: 1em;
+  height: 1em;
+}
+.cockpit-prow-round {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 4px 32px;
+  font-size: var(--text-sm);
+}
+/* The Board under an expanded row: the Messages fold's frame, one timeline. */
+.cockpit-board {
+  margin: 2px 8px 8px 32px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  cursor: var(--cur-default, default);
+}
+.cockpit-board-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 4px;
+}
+.cockpit-board-head .btn-quiet {
+  margin-left: auto;
+}
+.cockpit-board-timeline {
+  max-height: 320px;
+  overflow: auto;
+}
+.cockpit-board-warn {
+  margin: 2px 0 0;
+  color: var(--warning);
+  overflow-wrap: anywhere;
+}
+.cockpit-board-warn svg {
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.125em;
+}
+/* The user's own post: its tag is told apart from the agents' words. */
+.cockpit-note-tag.is-you {
+  color: var(--text-primary);
+  border-color: var(--border-strong, var(--border-subtle));
+  font-weight: 600;
+}
+.cockpit-board-composer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 8px;
+}
+.cockpit-board-composer textarea {
+  flex: 1 1 240px;
+  min-width: 0;
+  resize: vertical;
+}
 .cockpit-prow-open:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;

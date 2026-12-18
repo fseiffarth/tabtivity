@@ -548,13 +548,30 @@ context doc and the maps.
    `agent_hint.rs` (`tools_hint!`, which already names the messages): kinds,
    when to claim, post to all before a rebase, a long gate run or a commit;
    end the turn to wait for a reply.
-6. **Window.** A project Board in the cockpit (all traffic of the scope from
-   the store that already fetches it, claims, overlaps, `round n of 6`,
-   Stop / Resume, the composer with To: all or one tab); the Messages fold
-   shows kinds; the human-input gate of section 6. Copy the Messages fold's
-   frame and rows (`CockpitMessages.tsx`). i18n in all five dictionaries
-   (en, de, es, fr, it), `PaneVisibleContext` gating. **Draft the Board's
-   place and layout in chat before building it.**
+6. **Window.** The project Board and the composer; the Messages fold shows
+   kinds and links to the Board; the human-input gate of section 6. Copy the
+   Messages fold's frame and rows (`CockpitMessages.tsx`). i18n in all five
+   dictionaries (en, de, es, fr, it), `PaneVisibleContext` gating. The
+   Board's design is settled (user, 2026-12-18):
+   - **Place:** a project's row in the cockpit's Projects view
+     (`CockpitProjects.tsx`) expands into its Board. Not a new cockpit view,
+     not a switch in Now's detail pane.
+   - **Content, top to bottom:** the claims (tab label, paths, a warning where
+     two tabs claim or changed the same path); then ONE timeline in time order
+     holding everything: board posts, the user's posts (marked as yours),
+     direct messages between tabs and host events, each with sender and
+     recipient and read state; then the composer: `To: All tabs | <one tab>`,
+     a text field, Post.
+   - **On the project's row itself:** `round n of 6` and Stop / Resume, shown
+     only while a chain runs or the scope is held.
+   - **The tab's Messages fold in Now's detail pane stays**
+     (`CockpitMessages.tsx`): it also shows the board posts that tab can
+     read, shows kinds, and has an "Open board" link that goes to the
+     project's Board.
+   - Rows reuse the fold's frame and row style (no new visual language). All
+     agent-written text is plain React text: no links, no markdown. The
+     untrusted-text line ("written by agent tabs, not by you") stays; the
+     user's own posts are told apart from it.
 7. **Helper subagents.** Three commits:
    a. the request store, `tabs_helper`, the card host and `tab_helpers_auto`,
       `tabs_mcp_helper_requests` / `_decide` / `_end`, the limits and model

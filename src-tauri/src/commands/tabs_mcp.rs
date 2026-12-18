@@ -16,7 +16,7 @@ use app_core::CoreCtx;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::services::tabs_mcp::{self, BoardState, MessageView};
+use crate::services::tabs_mcp::{self, BoardState, ChangedView, MessageView};
 
 /// The `projects.json` key of the per-project idle wake (absent = off). Never
 /// copied into the project tree: authority stays in the registry.
@@ -125,6 +125,20 @@ fn post_in(state: &std::path::Path, scope: &str, to: Option<&str>, text: &str, a
 pub async fn tabs_mcp_board(scope: String) -> Result<BoardState, String> {
     app_core::rt::spawn_blocking(move || {
         tabs_mcp::board_state_in(&crate::storage::state_dir(), &scope, &crate::services::root_mcp::session_alive)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// What each live tab of `scope` changed and has not committed, for the
+/// Board's overlap warnings (the reading `tabs_files` uses: cached about ten
+/// seconds per tab, three seconds for the whole call). A tab without a
+/// reading is absent. Asked while the Board is on screen, never in the
+/// background.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn tabs_mcp_changed(scope: String) -> Result<ChangedView, String> {
+    app_core::rt::spawn_blocking(move || {
+        tabs_mcp::changed_overview(&crate::storage::state_dir(), &scope, &crate::services::root_mcp::session_alive)
     })
     .await
     .map_err(|e| e.to_string())

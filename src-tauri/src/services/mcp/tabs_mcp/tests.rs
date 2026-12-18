@@ -1579,3 +1579,34 @@ fn the_lane_has_five_strict_tools() {
     assert!(is_read_only(TOOL_LIST) && is_read_only(TOOL_FILES));
     assert!(!is_read_only(TOOL_SEND) && !is_read_only(TOOL_INBOX) && !is_read_only(TOOL_CLAIM));
 }
+
+#[test]
+fn the_boards_changed_read_lists_live_tabs_of_the_scope_with_a_reading_and_shares_the_cache() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant_uid(state.path(), "p", "a", Class::Cloud, "uid-a");
+    let _b = grant_uid(state.path(), "p", "b", Class::Cloud, "uid-b");
+    let _blind = grant(state.path(), "p", "c", Class::Cloud);
+    let _other = grant_uid(state.path(), "q", "z", Class::Cloud, "uid-z");
+    let w = World2::new();
+    w.changed_files.borrow_mut().insert("a".into(), strings(&["x.rs"]));
+    w.changed_files.borrow_mut().insert("b".into(), strings(&["x.rs", "y.rs"]));
+    w.changed_files.borrow_mut().insert("z".into(), strings(&["other.rs"]));
+    let read = |b: &Binding| { w.probes.set(w.probes.get() + 1); w.changed_files.borrow().get(&b.seat.id).cloned() };
+    let view = files::overview_in(state.path(), "p", &session_alive, &read, w.now.at, files::CALL_BUDGET);
+    let tabs: Vec<(&str, Vec<String>)> = view.tabs.iter().map(|t| (t.tab.as_str(), t.files.clone())).collect();
+    assert_eq!(tabs, vec![("a", strings(&["x.rs"])), ("b", strings(&["x.rs", "y.rs"]))], "another scope and a tab without a reading are left out");
+    assert!(!view.partial);
+    // The tools' own cache serves the Board: no second probe inside ten seconds.
+    let probes = w.probes.get();
+    w.call(&a, TOOL_FILES, json!({}));
+    assert_eq!(w.probes.get(), probes);
+    // A call with no time left reads nothing new and says so.
+    let later = w.now.plus(Duration::from_secs(900));
+    let view = files::overview_in(state.path(), "p", &session_alive, &read, later.at, Duration::ZERO);
+    assert!(view.partial && view.tabs.is_empty(), "{view:?}");
+    // A closed session is not listed.
+    revoke_tab(&a.pty);
+    let view = files::overview_in(state.path(), "p", &session_alive, &read, w.now.at, files::CALL_BUDGET);
+    assert!(view.tabs.iter().all(|t| t.tab != "a"), "{view:?}");
+}

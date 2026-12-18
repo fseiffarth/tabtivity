@@ -134,6 +134,7 @@ mod identity;
 mod persist;
 mod store;
 
+pub use files::{ChangedView, TabChanges};
 pub use identity::Class;
 pub use persist::Kind;
 pub(crate) use identity::{binding_for_spawn, Binding};
@@ -542,6 +543,13 @@ fn claim(me: &Binding, args: &Value, ctx: &Context) -> Value {
         }
     }
     json!({"status": "ok", "claims": paths, "conflicts": conflicts})
+}
+
+/// The Board's changed-files read for `scope`: what each live tab's
+/// conversation edited and has not committed (the reading `tabs_files` uses,
+/// with its cache and time budget). The window compares the lists itself.
+pub fn changed_overview(state: &Path, scope: &str, alive: &dyn Fn(&str) -> bool) -> ChangedView {
+    files::overview_in(state, scope, alive, &files::probe, Instant::now(), files::CALL_BUDGET)
 }
 
 fn files_call(me: &Binding, args: &Value, ctx: &Context) -> Value {

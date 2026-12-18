@@ -71,6 +71,15 @@ export interface TabMessagesBoard {
   claims?: TabMessagesClaim[];
 }
 
+/** What one live tab's conversation edited and has not committed
+ *  (`tabs_mcp_changed`): project-relative paths, a floor (shell edits are not
+ *  attributed). A tab without a reading is absent. */
+export interface TabMessagesChanged {
+  tabs: { tab: string; files: string[] }[];
+  /** The time budget ran out before every tab was read. */
+  partial: boolean;
+}
+
 /** What the window queues after the user's post. */
 export interface TabMessagesPost {
   notice: string;
@@ -110,7 +119,19 @@ export function postTabMessage(scope: string, text: string, toTabId?: string): P
 /** The board's round counter and Stop for `scope` (null on an older backend). */
 export async function tabMessagesBoard(scope: string): Promise<TabMessagesBoard | null> {
   try {
-    return await invoke<TabMessagesBoard>("tabs_mcp_board", { scope });
+    const board = await invoke<TabMessagesBoard | null>("tabs_mcp_board", { scope });
+    return board && typeof board === "object" ? board : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What each live tab of `scope` changed (null on an older backend). Asked
+ *  only while a Board is on screen. */
+export async function tabMessagesChanged(scope: string): Promise<TabMessagesChanged | null> {
+  try {
+    const view = await invoke<TabMessagesChanged | null>("tabs_mcp_changed", { scope });
+    return view && Array.isArray(view.tabs) ? view : null;
   } catch {
     return null;
   }
