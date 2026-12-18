@@ -117,6 +117,9 @@ impl Default for File {
 #[serde(rename_all = "camelCase")]
 pub struct HelperView {
     pub id: String,
+    /// The handle the parent's transcript lists it under (`subagent_token`):
+    /// how the window's Reader matches an open helper to its record.
+    pub token: String,
     pub scope: String,
     /// The asking tab's saved tab id.
     pub parent_tab: String,
@@ -354,6 +357,7 @@ fn view(rec: &Rec) -> HelperView {
     let h = &rec.h;
     HelperView {
         id: h.id.clone(),
+        token: crate::services::agent_transcript::subagent_token(&h.id),
         scope: rec.scope.clone(),
         parent_tab: h.parent.tab.clone(),
         cli: h.cli.clone(),
@@ -380,6 +384,30 @@ fn over_limit(w: &World, state: &Path, scope: &str, parent: &str, running: bool)
         count(w, state, scope, Some(parent), State::Pending) >= MAX_PENDING_PER_PARENT
     }
 }
+
+/// The helpers whose asker's launch uid is `parent_uid`, pending ones left out
+/// (they are no session yet), with whether each still runs. Read through the
+/// working copy of this process (the window's): the file is read when the scope
+/// was not yet, as [`list`] does.
+pub fn of_parent(state: &Path, scope: &str, parent_uid: &str, now_ms: u64) -> Result<Vec<(Helper, bool)>, &'static str> {
+    let mut w = world().lock_ok();
+    ensure_loaded(&mut w, state, scope, now_ms).map_err(|()| "unavailable")?;
+    Ok(w.records.iter()
+        .filter(|r| r.state == state && r.scope == scope && r.h.parent.uid == parent_uid && r.h.state != State::Pending)
+        .map(|r| (r.h.clone(), r.h.state == State::Live))
+        .collect())
+}
+
+/// [`of_parent`] for a process that is not the window (the phone's host with no
+/// window open): the file alone, nothing loaded, nothing patched. Every helper
+/// reads as over: none outlives the window that ran it.
+pub fn stored_of_parent(state: &Path, scope: &str, parent_uid: &str) -> Vec<Helper> {
+    load(state, scope).map(|file| file.helpers).unwrap_or_default().into_iter()
+        .filter(|h| h.parent.uid == parent_uid && h.state != State::Pending)
+        .collect()
+}
+
+pub mod transcript;
 
 // ── Requests ────────────────────────────────────────────────────────────────
 
