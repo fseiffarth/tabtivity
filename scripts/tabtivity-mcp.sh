@@ -28,7 +28,25 @@ lane_env() {
 }
 
 # One JSON-RPC request (stdin) to a lane; prints the response body.
+# A container tab reaches the tabs lane through the Unix socket its project's
+# folder holds inside the container (TABTIVITY_TABS_MCP_SOCKET, set only where
+# the route can work): the host serves /mcp/tabs on it and nothing else, and
+# the URL of the lane is not used.
 post() {
+    if [ "$1" = tabs ] && [ -n "${TABTIVITY_TABS_MCP_SOCKET:-}" ]; then
+        case "$TABTIVITY_TABS_MCP_SOCKET" in
+            *..*|[!/]*|*[!A-Za-z0-9._/_-]*) fail 3 'curl cannot use this socket; refusing to send the tabs token.' ;;
+            */tabs.sock) ;;
+            *) fail 3 'curl cannot use this socket; refusing to send the tabs token.' ;;
+        esac
+        command -v curl >/dev/null 2>&1 || fail 3 'curl is not installed in this tab.'
+        curl -sS -m 120 -X POST --unix-socket "$TABTIVITY_TABS_MCP_SOCKET" http://localhost/mcp/tabs \
+            -H 'Content-Type: application/json' -H 'Accept: application/json' \
+            -H @/dev/fd/3 --data-binary @- 3<<EOF
+Authorization: Bearer $token
+EOF
+        return
+    fi
     case "$url" in
         http://127.0.0.1:[0-9]*/mcp*) ;;
         *) fail 3 "The $1 server's address is not a local one; refusing to send its token." ;;

@@ -894,3 +894,56 @@ fn the_mount_is_the_projects_own_folder_at_the_fixed_path_and_nothing_else() {
     assert!(host.starts_with(state.join("local-lane").join("tabs")));
     assert_eq!(host.file_name().unwrap().to_string_lossy().len(), 16);
 }
+
+/// The `<slug>-mcp` command's socket mode, the real script and the real curl
+/// against the real host-side server on a Unix socket of the host (the
+/// in-container half of this is the user's check): the token goes in a header
+/// to the socket, the call reaches `/mcp/tabs`, a token the server does not
+/// vouch for gets the one refusal, and a path that is not the project's socket
+/// never gets the token.
+#[test]
+fn the_mcp_command_calls_the_tabs_lane_over_the_container_socket() {
+    if std::process::Command::new("sh").args(["-c", "command -v curl >/dev/null"]).status().map(|s| !s.success()).unwrap_or(true) {
+        eprintln!("curl is not installed here: the socket mode of the mcp command was not exercised");
+        return;
+    }
+    let stub = Stub::start();
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("mcp.sh");
+    // brand-check: allow — an include path is a literal; the script file is renamed at the flip
+    std::fs::write(&script, include_str!("../../../../scripts/tabtivity-mcp.sh")).unwrap();
+    let state = dir.path().join("state");
+    let sock = tabs_socket::ensure(&state, "script-project", stub.addr.port(), admit_good()).unwrap();
+    let run = |token: &str, socket: &str| {
+        let out = std::process::Command::new("sh")
+            .args([script.to_str().unwrap(), "call", "tabs", "tabs_list"])
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env(crate::app_env!("TABS_MCP_URL"), "http://127.0.0.1:1/mcp/tabs")
+            .env(crate::app_env!("TABS_MCP_TOKEN"), token)
+            .env(crate::app_env!("TABS_MCP_SOCKET"), socket)
+            .output()
+            .unwrap();
+        (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let (code, stdout, stderr) = run("good", sock.to_str().unwrap());
+    assert_eq!(code, Some(0), "{stdout} {stderr}");
+    assert!(stdout.contains(r#""result""#), "{stdout}");
+    let seen = stub.requests();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!((seen[0].method.as_str(), seen[0].target.as_str()), ("POST", "/mcp/tabs"));
+    assert!(seen[0].headers.iter().any(|(k, v)| k.eq_ignore_ascii_case("authorization") && v == GOOD));
+    assert!(String::from_utf8_lossy(&seen[0].body).contains(r#""name":"tabs_list""#), "{:?}", seen[0].body);
+    // A token the socket does not vouch for: its one refusal, nothing upstream.
+    let (_, stdout, _) = run("other-project", sock.to_str().unwrap());
+    assert!(stdout.contains(super::server::UNAUTHORIZED), "{stdout}");
+    assert_eq!(stub.requests().len(), 1);
+    // A socket path that is not a project's tabs socket never gets the token.
+    for bad in ["/tmp/other.sock", "relative/tabs.sock", "/run/../tmp/tabs.sock", "/a b/tabs.sock"] {
+        let (code, stdout, stderr) = run("good", bad);
+        assert_eq!(code, Some(3), "{bad}: {stdout} {stderr}");
+        assert!(stderr.contains("refusing to send the tabs token"), "{bad}: {stderr}");
+    }
+    assert_eq!(stub.requests().len(), 1);
+    tabs_socket::close("script-project");
+}
