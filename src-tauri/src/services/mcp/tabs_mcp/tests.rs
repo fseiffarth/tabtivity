@@ -524,6 +524,26 @@ fn a_wake_is_claimed_once_per_unread_batch_and_budgeted() {
     assert_eq!(claims, WAKES_PER_HOUR);
 }
 
+/// A hook spends the marker where the host cannot see it, so a printed hint
+/// must never be what keeps a tab from being woken: the wake claim reads the
+/// messages, never the marker, and an inbox read clears the marker it left.
+#[test]
+fn a_spent_hint_never_blocks_a_wake_and_an_inbox_read_clears_the_marker() {
+    let _serial = serial();
+    let state = tempfile::tempdir().unwrap();
+    let a = grant(state.path(), "p", "a", Class::Cloud);
+    let b = grant(state.path(), "p", "b", Class::Cloud);
+    let w = World2::new();
+    w.send(&a, &b, "mid-turn note");
+    assert_eq!(*w.marks.borrow(), vec![b.pty.clone()], "the send leaves the marker for the hook");
+    // The hook has printed its hint and removed the marker (nothing here can see that).
+    assert_eq!(w.wakes(state.path()), vec!["b".to_string()], "the wake is still claimed");
+    // Reading the inbox clears the marker the host left.
+    assert!(w.unmarks.borrow().is_empty());
+    w.call(&b, TOOL_INBOX, json!({}));
+    assert_eq!(*w.unmarks.borrow(), vec![b.pty.clone()]);
+}
+
 #[test]
 fn the_notice_fits_the_hooks_and_a_prompt() {
     let _serial = serial();

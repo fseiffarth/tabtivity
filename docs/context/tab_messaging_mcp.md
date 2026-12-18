@@ -60,11 +60,21 @@ anything else an agent chose into a prompt. What may reach a prompt is
 `tabs_mcp::NOTICE`, one fixed host-built sentence asking the tab to read its
 inbox:
 
-- **Hook hint** (Claude only until another CLI's hook output is verified):
-  `tabs_send` leaves an empty `<live_dir>/<uid>.mail` marker, in the root and
-  the project slice; the hook prints the notice beside the next
-  `UserPromptSubmit` and removes the copy it sees, and the host removes both
-  when the tab reads its inbox (`agent_turn::clear_mail`). A forged or
+- **Hook hint** (Claude, Codex and Copilot; each CLI only where its probe
+  passed, `docs/third_party_update_checklist.md` §1.7): `tabs_send` leaves an
+  empty `<live_dir>/<uid>.mail` marker, in the root and the project slice, at
+  most once a minute per tab (`agent_turn::note_mail`). The hook prints the
+  notice beside the next prompt (a bare word on Claude and Codex, Copilot's
+  `additionalContext`) and, mid-turn, after the next finished tool (a JSON
+  reply: `hookSpecificOutput.additionalContext` on Claude and Codex, a flat
+  `additionalContext` on Copilot; a bare word is not taken there); a
+  subagent's own tool leaves the marker for the tab's agent. It removes the
+  copy it sees, and the host removes both when the tab reads its inbox
+  (`agent_turn::clear_mail`). The shared script serves Claude and Codex
+  (`agent_session.rs`, sh and PowerShell twins print the same bytes), Copilot
+  has its own (`copilot_session/turn.sh`, `.ps1`). A printed hint never keeps a
+  tab from being woken (the wake reads messages, not the marker). Antigravity,
+  OpenCode, Muse and the rest are unprobed and keep idle delivery. A forged or
   deleted marker costs a spurious or missed hint, nothing more.
 - **Deliver** (the cockpit's Messages fold): the user's click asks
   `tabs_mcp_deliver` for the notice and the tab's schedule target, and the

@@ -94,8 +94,11 @@ A claim is a courtesy: nothing is locked, and an overlap only tells the
 earlier tab.
 
 A message reaches the other agent as written by another agent tab, never as
-your prompt. The other agent learns of it when it reads its inbox, and a
-Claude tab sees a short hint beside your next prompt. To prompt an idle tab to
+your prompt. The other agent learns of it when it reads its inbox. A Claude,
+Codex or Copilot tab also gets one short fixed hint ("read your inbox") beside
+your next prompt, and while it is working, after its next finished tool: at
+most one a minute, and never the message text. Other agents hear of a message
+only when they read their inbox or you press Deliver. To prompt an idle tab to
 read its messages, open its row in the cockpit: **Messages** lists every
 message it sent or received, as written, and **Deliver** queues a fixed
 "read your inbox" notice that is typed once the tab is idle; the message text

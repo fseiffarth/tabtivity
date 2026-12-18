@@ -3435,11 +3435,14 @@ fn the_probe_home_never_counts_in_the_codex_hook_state() {
 }
 
 /// A sibling tab's message (`tabs_mcp`) leaves an empty `.mail` marker; the
-/// next real prompt of a Claude tab holding the tabs lane carries the fixed
-/// notice and spends it. A session command does not; no lane, no notice.
+/// next real prompt of a Claude or Codex tab holding the tabs lane carries the
+/// fixed notice and spends it, and so does the next finished tool (PostToolUse,
+/// as a JSON reply: the bare word is not taken there). A session command does
+/// not; no lane, no notice; no marker, no output; a subagent's own tool leaves
+/// the marker for the tab's agent.
 #[cfg(unix)]
 #[test]
-fn mail_notice_rides_the_next_prompt_once_and_spends_the_marker() {
+fn mail_notice_rides_the_next_prompt_or_tool_once_and_spends_the_marker() {
     use std::io::Write;
     let dir = tempfile::tempdir().unwrap();
     let live = dir.path().join("live");
@@ -3449,7 +3452,9 @@ fn mail_notice_rides_the_next_prompt_once_and_spends_the_marker() {
     let uid = "22222222-2222-4222-8222-222222222222";
     let marker = live.join(format!("{uid}{}", crate::services::agent_turn::MAIL_SUFFIX));
     let notice = crate::services::tabs_mcp::NOTICE;
-    let run = |agent: &str, lane: bool, payload: String| -> bool {
+    let mid = crate::services::agent_turn::mail_hook_json_post_tool();
+    // The hook's whole stdout.
+    let run = |agent: &str, lane: bool, payload: String| -> String {
         let mut cmd = std::process::Command::new("sh");
         cmd.arg(&script).env_clear().env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env(crate::app_env!("TAB_UID"), uid).env(crate::app_env!("TAB_AGENT"), agent)
@@ -3459,21 +3464,53 @@ fn mail_notice_rides_the_next_prompt_once_and_spends_the_marker() {
         child.stdin.take().unwrap().write_all(payload.as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();
         assert!(out.status.success());
-        String::from_utf8_lossy(&out.stdout).contains(notice)
+        String::from_utf8_lossy(&out.stdout).into_owned()
     };
     let prompt = |text: &str| format!(r#"{{"session_id":"{uid}","hook_event_name":"UserPromptSubmit","prompt":"{text}"}}"#);
     let stop = format!(r#"{{"session_id":"{uid}","hook_event_name":"Stop"}}"#);
+    let tool = format!(r#"{{"session_id":"{uid}","hook_event_name":"PostToolUse","tool_name":"Bash"}}"#);
+    let sub_tool = format!(r#"{{"session_id":"{uid}","agent_id":"a1","agent_type":"x","hook_event_name":"PostToolUse","tool_name":"Bash"}}"#);
+    let sub_early = format!(r#"{{"session_id":"{uid}","hook_event_name":"PostToolUse","tool_name":"Task","tool_response":"\"agent_id\""}}"#);
+    let says = |out: &str| out.contains(notice);
 
-    assert!(!run("claude", true, prompt("no mail yet")));
+    // No marker, no output: for every event and CLI.
+    for agent in ["claude", "codex"] {
+        for payload in [prompt("no mail yet"), tool.clone(), stop.clone()] {
+            assert_eq!(run(agent, true, payload), "", "{agent}");
+        }
+    }
     std::fs::write(&marker, b"").unwrap();
-    assert!(!run("claude", true, stop.clone()), "only a prompt carries it");
-    assert!(!run("claude", true, prompt("/clear")), "a session command does not spend it");
-    assert!(!run("claude", false, prompt("no lane")), "no lane, no notice");
-    assert!(!run("codex", true, prompt("not claude")));
+    assert!(!says(&run("claude", true, stop.clone())), "only a prompt or a tool carries it");
+    assert!(!says(&run("claude", true, prompt("/clear"))), "a session command does not spend it");
+    assert!(!says(&run("claude", false, prompt("no lane"))), "no lane, no notice");
+    assert!(!says(&run("claude", false, tool.clone())), "no lane, no notice mid-turn");
+    assert!(!says(&run("vibe", true, prompt("not a hint CLI"))), "a CLI whose probe did not pass");
+    assert!(!says(&run("gemini", true, tool.clone())));
+    assert!(!says(&run("claude", true, sub_tool.clone())), "a subagent's tool");
     assert!(marker.exists());
-    assert!(run("claude", true, prompt("next task")));
+    // The next prompt (Claude), once per marker.
+    assert_eq!(run("claude", true, prompt("next task")), format!("{notice}\n"));
     assert!(!marker.exists(), "spent");
-    assert!(!run("claude", true, prompt("and again")), "once per marker");
+    assert_eq!(run("claude", true, prompt("and again")), "");
+    // The next finished tool: the JSON reply, byte for byte, once.
+    std::fs::write(&marker, b"").unwrap();
+    assert_eq!(run("claude", true, tool.clone()), format!("{mid}\n"));
+    assert!(!marker.exists());
+    assert_eq!(run("claude", true, tool.clone()), "");
+    // Codex takes both too.
+    std::fs::write(&marker, b"").unwrap();
+    assert_eq!(run("codex", true, tool.clone()), format!("{mid}\n"));
+    std::fs::write(&marker, b"").unwrap();
+    assert_eq!(run("codex", true, prompt("next task")), format!("{notice}\n"));
+    // `agent_id` anywhere but the header (here a tool's own text) is not a subagent.
+    std::fs::write(&marker, b"").unwrap();
+    assert_eq!(run("claude", true, sub_early), format!("{mid}\n"));
+    // The JSON is the one fixed sentence and nothing else.
+    let v: serde_json::Value = serde_json::from_str(&mid).unwrap();
+    assert_eq!(v["hookSpecificOutput"]["additionalContext"], notice);
+    assert_eq!(v["hookSpecificOutput"]["hookEventName"], "PostToolUse");
+    assert_eq!(v.as_object().unwrap().len(), 1);
+    assert_eq!(v["hookSpecificOutput"].as_object().unwrap().len(), 2);
 }
 
 #[test]
@@ -3487,9 +3524,21 @@ fn both_hook_twins_carry_the_mail_block() {
     for body in [posix, ps] {
         assert!(body.contains("tabs_mcp::NOTICE") && body.contains("agent_turn::MAIL_SUFFIX"), "{body}");
         assert!(body.contains("_TABS_MCP_URL") && body.contains("{mail_suffix}") && body.contains("'{notice}'"));
+        // The mid-turn reply, from the one builder both twins share, in both CLIs' branches.
+        assert!(body.contains("'{mid_turn}'") && body.contains("mail_hook_json_post_tool()"), "{body}");
+        assert!(body.contains("'PostToolUse'") || body.contains("PostToolUse)"), "{body}");
+        assert!(body.contains("claude") && body.contains("codex") && body.contains("agent_id"), "{body}");
     }
+    // The twins print the same two strings: both are single-quoted literals made from one builder.
     let notice = crate::services::tabs_mcp::NOTICE;
+    let mid = crate::services::agent_turn::mail_hook_json_post_tool();
     assert!(!notice.contains('\'') && !notice.contains('\n'));
+    assert!(!mid.contains('\'') && !mid.contains('\n'), "{mid}");
+    // The rendered PowerShell body holds both literals verbatim.
+    let rendered = powershell_hook_script_body(r"C:\state\live", "app.exe");
+    assert!(rendered.contains(&format!("Write-Output '{notice}'")) && rendered.contains(&format!("Write-Output '{mid}'")));
+    let rendered = posix_hook_script_body("/state/live");
+    assert!(rendered.contains(&format!("printf '%s\\n' '{notice}'")) && rendered.contains(&format!("printf '%s\\n' '{mid}'")));
 }
 
 /// Writes the app's hook script and Vibe's `hooks.toml` for an offline probe
