@@ -137,7 +137,7 @@ import { useAskedCard } from "./terminal/useAskedCard";
 import { isPermissionDialog, permissionSubject, permissionSubjectLabel } from "../terminal/permissionSubject";
 import { compactTokens, openSubagentRunning, siblingPosition, splitByWork, subagentAtWork, workingElapsed, workingModelName, type SubagentStep } from "../terminal/subagents";
 import { MAX_PENDING, pendingPrompt, withPending, type PendingPrompt } from "../terminal/pendingPrompts";
-import { type OutboxPost as ChatPost } from "../terminal/outboxPosts";
+import { type OutboxPost as ChatPost, postsByTurn } from "../terminal/outboxPosts";
 import { inboxInPlace, inboxLeaves, inboxSegments, markInboxGone, withoutInboxReferences } from "../terminal/inboxRefs";
 import { afterClear, type ClearMark } from "../terminal/clearedSession";
 import { readHeld } from "../terminal/heldPrompts";
@@ -462,6 +462,9 @@ const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel,
   // A local-model turn's calls, reasoning and words between them: one card
   // each (`workSteps`), the turns they cover drawn inside it.
   const blockAt = useMemo(() => blockIndex(workBlocks(turns)), [turns]);
+  // The agent's files by the turn they follow: one keyed at a call folded
+  // into its run's first goes with that run.
+  const turnPosts = useMemo(() => (posts ? postsByTurn(turns.map((turn) => turn.index), posts) : undefined), [turns, posts]);
   const { tap, menu } = useMessageMenu();
   const openPath = useCallback((path: string) => {
     const file = answerFiles?.links.get(path);
@@ -499,7 +502,7 @@ const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel,
             : text}
           untested={isUntested("mobile.transcript.workBlock") ? <em className="work-block-untested">{t("mobile.focus.untested")}</em> : undefined}
         />
-        {renderPost && turns.slice(block.first, block.last + 1).flatMap((covered) => posts?.get(covered.index) ?? []).map((post) => <Fragment key={post.key}>{renderPost(post)}</Fragment>)}
+        {renderPost && turns.slice(block.first, block.last + 1).flatMap((covered) => turnPosts?.get(covered.index) ?? []).map((post) => <Fragment key={post.key}>{renderPost(post)}</Fragment>)}
       </Fragment>;
     }
     return <Fragment key={turn.key}>
@@ -555,7 +558,7 @@ const TranscriptTurns = memo(function TranscriptTurns({ entries, part, cutLabel,
         </div>}
     {turn.kind === "answer" && !turn.queued && !turn.questions && answerFiles && <AnswerAlbum text={turn.text} files={answerFiles} />}
     {turn.queued && turn.kind === "prompt" && queuedActions}
-    {renderPost && posts?.get(turn.index)?.map((post) => <Fragment key={post.key}>{renderPost(post)}</Fragment>)}
+    {renderPost && turnPosts?.get(turn.index)?.map((post) => <Fragment key={post.key}>{renderPost(post)}</Fragment>)}
   </Fragment>;
   })}{menu}{linkSheet}</>;
 });
