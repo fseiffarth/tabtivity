@@ -48,6 +48,23 @@ projects to import, choose where local projects land (and, for remote ones,
 their working copies), and import. Each project is imported on its own; if one
 fails, the dialog names it and the others still arrive.
 
+## Carry a whole box
+
+Right-click a box pill (or its **⋯**) → **Export box…** opens the same dialog
+with the box's projects ticked and an extra section for the box itself: its
+folder's files, its open tabs and its agent conversations, each greyed while
+the switch that carries it (project files, open tabs, agent conversations) is
+off. Project links and the generated block in the box's agent docs are not
+carried; the import rebuilds them. Unticked projects are left out of the box.
+
+On the other computer, **Import Project File** shows a ticked row **Create box
+"X" with these projects**. The box is made after its projects landed, in the
+same order, with its colour, relations, folder files, tabs and (if switched on)
+conversations. Untick the row to import the projects only. If a box with that
+name already exists there, the projects join it and the file's folder, tabs and
+conversations are not applied to it. A file from an older version still
+imports its projects; it just cannot make the box.
+
 ## Import an existing folder instead
 
 To register a folder that is already on this computer (keep it in place, copy

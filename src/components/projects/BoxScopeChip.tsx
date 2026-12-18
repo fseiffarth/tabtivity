@@ -107,6 +107,9 @@ interface Props {
   /** "Dissolve box…" from a pill's menu: the caller asks the confirm question,
    *  leaves the box first when it is the one being looked at, and deletes. */
   onDissolve: (boxId: string) => void;
+  /** "Export box…" from a pill's menu: the caller opens the project-set export
+   *  dialog in box mode. The entry shows only when the caller offers it. */
+  onExport?: (boxId: string) => void;
   /** The selected box's scope is the current one — the `active` treatment on
    *  the box's own pill, driven off `scope` exactly as every project pill
    *  beside it is. */
@@ -161,6 +164,7 @@ export function BoxScopeChip({
   widthTier = 0,
   onRename,
   onDissolve,
+  onExport,
   active,
   rootActive,
   onSelectRoot,
@@ -873,6 +877,17 @@ export function BoxScopeChip({
           >
             {t("boxPill.editBoxEllipsis")}
           </button>
+          {onExport && (
+            <button
+              onClick={() => {
+                setContextMenu(null);
+                onExport(menuBox.id);
+              }}
+              title={t("boxPill.exportBoxTitle")}
+            >
+              {t("boxPill.exportBox")} <UntestedTag id="transfer.exportBox" />
+            </button>
+          )}
           <button
             className="danger"
             onClick={() => {

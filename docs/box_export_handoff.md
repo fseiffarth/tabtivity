@@ -102,7 +102,69 @@ _pending_
 
 ## C — frontend
 
-_pending_
+Branch `box-export-c` (from `box-export-a` tip `b06ec2533`). Worktree
+`.claude/worktrees/agent-a332282890c18fb64`. Code commit: see `git log` (one
+`feat(boxes)` commit, then this handoff). Step C as planned (C.1–C.5); no change
+to `src/types`, no Rust, no `docs/context/`.
+
+**Where things are**
+- `BoxScopeChip.tsx`: optional prop `onExport(boxId)`; the **Export box…** entry
+  (`UntestedTag transfer.exportBox`) sits above Dissolve in the pill menu and is
+  rendered only when the caller passes `onExport` (so other chip hosts and tests
+  are unchanged). `ProjectSwitcher.tsx` keeps `exportBoxId` state beside `dialog`
+  and mounts `ProjectSetExportDialog boxId=…` (lazy, like `exportSet`).
+- `ProjectSetExportDialog.tsx`: `boxId?`. Preticked = the box's members in the
+  boxes store's order that are still registered. `preview_box_export` runs once;
+  the section's three rows (`BoxPartRow`) are dimmed (opacity .5) while
+  `includeFiles` / `includeSession` / `includeAgentHistory` is off. Exported
+  `boxPartBytes` adds folder bytes (follows files) + conversation bytes to the
+  estimate. `boxId` is added to the request only in box mode. Progress events
+  whose `projectId` starts with `box:` use `transfer.box.progress`. The report
+  gets a box row from `report.box`.
+- `ProjectSetImportDialog.tsx`: row for `set.box`. Ticked by default; with
+  `existingBoxId` it is a disabled checked checkbox worded as "Add these projects
+  to the existing box" plus the not-applied help, driven by the dialog's existing
+  **Join the same boxes** switch; with `error` it is disabled and shows the error.
+  After the member loop it calls `import_box_from_set` with the members that
+  landed (not the failed ones), `restoreSession`, `restoreAgentHistory`, then
+  `useBoxesStore.getState().load()`. Outcome lines: created/joined, folder files,
+  tabs restored/downgraded, agent files, notes.
+- The restore-agent-conversations switch is now also shown when only the box
+  carries conversations.
+
+**Choices**
+- The set import dialog never showed a member's `boxesMissing`, so there was no
+  "box missing" note to suppress; nothing was added for it (a test pins that it
+  does not appear).
+- Existing-box case follows the **Join the same boxes** switch rather than always
+  calling `import_box_from_set`; with that switch off the box is left alone.
+- No call is made when no member landed.
+- Phone, `src/types`, command classes untouched.
+
+**Note tokens (reconcile at merge with B)**: worded under `transfer.boxNote.*`
+for `boxStateNotApplied`, `folderNotRestored`, `sessionUnreadable`,
+`sessionSanitized`, `agentHistoryNotRestored`, `memberUnknown`. Any other token is
+shown raw. If B defines other tokens, add keys (en + de/es/fr/it) for them.
+
+**i18n / untested / docs**: new keys `boxPill.exportBox`, `boxPill.exportBoxTitle`,
+`transfer.box.*` (25) and `transfer.boxNote.*` (6), in en, de, es, fr, it.
+Untested ids `transfer.exportBox`, `transfer.importBox`. Help: a "Carry a whole
+box" section in `docs/help/project-transfer.md`, one clause in
+`docs/help/containers-boxes.md`; two `docs/filemap_frontend.md` rows extended.
+
+**Tests**: `src/__tests__/projects/BoxExport.test.tsx` (8): menu entry above
+Dissolve opens box mode, members ticked in box order, `boxId` and ids sent, report
+box line; dimming and `boxPartBytes`; plain dialog sends no `boxId`; import calls
+`import_box_from_set` after the members with landed ids only, skips when
+unticked, existing-box wording and note, unreadable section disabled, failed box
+import named. `ProjectSetTransfer.test.tsx` passes untouched.
+
+**Gates**: GATE_RESULT
+
+**Flagged for user**: nothing needing a decision. The box row in the import
+dialog is the only place the box is created; there is no box-only export when
+no member is ticked (the export button needs at least one exportable project).
+Not run live.
 
 ## D — independent review
 

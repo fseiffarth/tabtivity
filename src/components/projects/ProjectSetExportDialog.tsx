@@ -10,17 +10,22 @@ import { UntestedTag } from "../common/UntestedTag";
 import { formatBytes } from "../../lib/formatBytes";
 import { useT, type TranslationKey } from "../../lib/i18n";
 import type {
+  BoxExportPreview,
   ExportPreview,
   ExportSetProgress,
   ExportSetReport,
   ProjectEntry,
 } from "../../types";
 import { useProjectsStore } from "../../stores/projects";
+import { useBoxesStore } from "../../stores/boxes";
 import { useRemoteStatusStore } from "../../stores/remote/remoteStatus";
 import { isHostPinned } from "../../lib/projectTabHost";
 import { ErrorNote } from "../common/ErrorNote";
 import { NAMES } from "../../lib/brand";
 import { CloseIcon } from "../common/icons/Icon";
+
+/** The box section's measurement: pending, measured, or why it could not be. */
+type BoxMeasure = { preview?: BoxExportPreview; error?: string };
 
 /** A row's measurement: pending, measured, or why it could not be. */
 type Measure = { preview?: ExportPreview; error?: string };
@@ -49,6 +54,19 @@ export function setRowBytes(
   );
 }
 
+/** Bytes the box's own state carries under the shared switches: its folder
+ *  follows Project files, its conversations the agent-conversations switch
+ *  (its tabs are small and not counted, as a project's are not). */
+export function boxPartBytes(
+  preview: BoxExportPreview,
+  opts: { includeFiles: boolean; includeAgentHistory: boolean },
+): number {
+  return (
+    (opts.includeFiles && preview.hasFolder ? preview.folderBytes : 0) +
+    (opts.includeAgentHistory ? preview.agentHistoryBytes : 0)
+  );
+}
+
 /**
  * "Export projects…" — several projects into one project-set file
  * (`commands::project_transfer::set`): one whole `.tabtivityproj` per project
@@ -59,15 +77,28 @@ export function setRowBytes(
  * (single rebuildable folders, a mirrored project's host copy) stays in the
  * single export. A ticked project is measured right away, one at a time, so
  * the estimate is a number before anything is written.
+ *
+ * With `boxId` it is "Export box…" (the box pill's menu): the same dialog with
+ * the box's members preticked and a box section — its folder files, tabs and
+ * agent conversations — that rides the same switches. The set then also
+ * records the box, which an import can recreate (`set::SetBoxRecord`).
  */
-export function ProjectSetExportDialog({ onClose }: { onClose: () => void }) {
+export function ProjectSetExportDialog({ onClose, boxId }: { onClose: () => void; boxId?: string }) {
   const t = useT();
   const modalRef = useModalFocus(onClose);
   const projects = useProjectsStore((s) => s.projects);
   const connected = useRemoteStatusStore((s) => s.byProject);
+  const box = useBoxesStore((s) => (boxId ? s.boxes.find((b) => b.id === boxId) : undefined));
+  const boxName = box?.name ?? "";
 
-  const [picked, setPicked] = useState<string[]>([]);
+  // A box's members in the box's own order, those still registered.
+  const [picked, setPicked] = useState<string[]>(() => {
+    if (!boxId) return [];
+    const known = new Set(projects.map((p) => p.id));
+    return (box?.member_ids ?? []).filter((id) => known.has(id));
+  });
   const [measured, setMeasured] = useState<Record<string, Measure>>({});
+  const [boxMeasure, setBoxMeasure] = useState<BoxMeasure>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [progress, setProgress] = useState<ExportSetProgress | null>(null);
@@ -100,6 +131,18 @@ export function ProjectSetExportDialog({ onClose }: { onClose: () => void }) {
     };
   }, [next]);
 
+  // The box's own parts are measured once; the switches only dim them.
+  useEffect(() => {
+    if (!boxId) return;
+    let alive = true;
+    invoke<BoxExportPreview>("preview_box_export", { boxId })
+      .then((preview) => alive && setBoxMeasure({ preview }))
+      .catch((e) => alive && setBoxMeasure({ error: String(e) }));
+    return () => {
+      alive = false;
+    };
+  }, [boxId]);
+
   useTauriListener(
     () =>
       listen<ExportSetProgress>("project-export-set", (event) => {
@@ -113,9 +156,12 @@ export function ProjectSetExportDialog({ onClose }: { onClose: () => void }) {
     const m = measured[id];
     return m?.preview && !m.preview.blocked;
   });
-  const measuring = picked.some((id) => !measured[id]);
+  const boxPending = !!boxId && !boxMeasure.preview && !boxMeasure.error;
+  const measuring = picked.some((id) => !measured[id]) || boxPending;
   const opts = { includeFiles, includeGit, skipRebuildable, includeAgentHistory };
-  const estimate = exportable.reduce((sum, id) => sum + setRowBytes(measured[id].preview!, opts), 0);
+  const boxBytes = boxMeasure.preview ? boxPartBytes(boxMeasure.preview, opts) : 0;
+  const estimate =
+    exportable.reduce((sum, id) => sum + setRowBytes(measured[id].preview!, opts), 0) + boxBytes;
   const agentFiles = exportable.reduce((sum, id) => sum + measured[id].preview!.agentHistoryFiles, 0);
   const tabs = exportable.reduce((sum, id) => sum + measured[id].preview!.tabs, 0);
 
@@ -151,6 +197,7 @@ export function ProjectSetExportDialog({ onClose }: { onClose: () => void }) {
       const result = await invoke<ExportSetReport>("export_project_set", {
         req: {
           projectIds: exportable,
+          ...(boxId ? { boxId } : {}),
           destPath: destination,
           includeFiles,
           includeGit,
@@ -180,7 +227,10 @@ export function ProjectSetExportDialog({ onClose }: { onClose: () => void }) {
     void invoke("open_in_file_manager", { path: report.path }).catch((e) => setError(String(e)));
   };
 
-  const progressName = progress ? byId.get(progress.projectId)?.name ?? "" : "";
+  // The box is one more step, named `box:<id>` (never a project's id).
+  const progressIsBox = !!progress && progress.projectId.startsWith("box:");
+  const progressName = progress && !progressIsBox ? byId.get(progress.projectId)?.name ?? "" : "";
+  const title = boxId ? t("transfer.box.exportTitle", { name: boxName }) : t("transfer.set.exportTitle");
 
   return createPortal(
     <div className="modal-backdrop" onMouseDown={() => { if (!busy) onClose(); }}>
@@ -189,13 +239,13 @@ export function ProjectSetExportDialog({ onClose }: { onClose: () => void }) {
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label={t("transfer.set.exportTitle")}
+        aria-label={title}
         className="project-dialog dialog-framed"
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="settings-title-row">
           <h2>
-            {t("transfer.set.exportTitle")} <UntestedTag id="transfer.exportSet" />
+            {title} <UntestedTag id="transfer.exportSet" />
           </h2>
           <button aria-label={t("common.close")} type="button" className="dialog-close-btn" onClick={onClose} disabled={busy}>
             <CloseIcon />
@@ -205,7 +255,9 @@ export function ProjectSetExportDialog({ onClose }: { onClose: () => void }) {
         <div className="dialog-scroll">
           {!report && (
             <>
-              <p className="settings-help">{t("transfer.set.exportIntro")}</p>
+              <p className="settings-help">
+                {boxId ? t("transfer.box.exportIntro", { name: boxName }) : t("transfer.set.exportIntro")}
+              </p>
               <div className="project-dialog-actions dialog-actions-start">
                 <button type="button" disabled={busy} onClick={() => setPicked(projects.map((p) => p.id))}>
                   {t("transfer.set.selectAll")}
@@ -239,6 +291,48 @@ export function ProjectSetExportDialog({ onClose }: { onClose: () => void }) {
                   );
                 })}
               </div>
+
+              {boxId && (
+                <div>
+                  <h3 className="project-form-heading">
+                    {t("transfer.box.sectionTitle", { name: boxName })} <UntestedTag id="transfer.exportBox" />
+                  </h3>
+                  {boxMeasure.error && (
+                    <p className="settings-help project-dialog-error">{boxMeasure.error}</p>
+                  )}
+                  {boxPending && <p className="settings-help">{t("transfer.set.measuring")}</p>}
+                  {boxMeasure.preview && (
+                    <div className="big-folder-list">
+                      <BoxPartRow
+                        on={includeFiles}
+                        label={t("transfer.box.partFolder")}
+                        value={
+                          boxMeasure.preview.hasFolder
+                            ? t("transfer.box.partFolderValue", {
+                                count: String(boxMeasure.preview.folderFiles),
+                                size: formatBytes(boxMeasure.preview.folderBytes),
+                              })
+                            : t("transfer.box.partFolderNone")
+                        }
+                      />
+                      <BoxPartRow
+                        on={includeSession}
+                        label={t("transfer.box.partTabs")}
+                        value={t("transfer.box.partTabsValue", { count: String(boxMeasure.preview.tabs) })}
+                      />
+                      <BoxPartRow
+                        on={includeAgentHistory}
+                        label={t("transfer.box.partAgents")}
+                        value={t("transfer.box.partAgentsValue", {
+                          count: String(boxMeasure.preview.agentHistoryFiles),
+                          size: formatBytes(boxMeasure.preview.agentHistoryBytes),
+                        })}
+                      />
+                    </div>
+                  )}
+                  <p className="settings-help">{t("transfer.box.sectionHelp")}</p>
+                </div>
+              )}
 
               <label className="container-settings-toggle">
                 <span>
@@ -311,7 +405,7 @@ export function ProjectSetExportDialog({ onClose }: { onClose: () => void }) {
               <p className="project-dialog-path">
                 {measuring
                   ? t("transfer.set.measuringAll")
-                  : t("transfer.set.estimate", {
+                  : t(boxId ? "transfer.box.estimate" : "transfer.set.estimate", {
                       count: String(exportable.length),
                       size: formatBytes(estimate),
                     })}
@@ -319,10 +413,10 @@ export function ProjectSetExportDialog({ onClose }: { onClose: () => void }) {
 
               {progress && (
                 <p className="settings-help">
-                  {t("transfer.set.progress", {
+                  {t(progressIsBox ? "transfer.box.progress" : "transfer.set.progress", {
                     index: String(progress.index + 1),
                     count: String(progress.count),
-                    name: progressName,
+                    name: progressIsBox ? boxName : progressName,
                     done: String(progress.done),
                     total: String(progress.total),
                   })}
@@ -362,6 +456,27 @@ export function ProjectSetExportDialog({ onClose }: { onClose: () => void }) {
                     </span>
                   </div>
                 ))}
+                {report.box && (
+                  <div className="big-folder-row transfer-rebuildable-row">
+                    <span>{report.box.error ? "✗" : "✓"}</span>
+                    <span className="big-folder-path" title={report.box.name}>
+                      {t("transfer.box.reportName", { name: report.box.name })}
+                    </span>
+                    <span
+                      className={report.box.error ? "big-folder-files project-dialog-error" : "big-folder-files"}
+                      title={report.box.error ?? undefined}
+                    >
+                      {report.box.error
+                        ? report.box.error
+                        : report.box.skippedCount > 0
+                          ? t("transfer.set.memberFilesSkipped", {
+                              count: String(report.box.files),
+                              skipped: String(report.box.skippedCount),
+                            })
+                          : t("transfer.set.memberFiles", { count: String(report.box.files) })}
+                    </span>
+                  </div>
+                )}
               </div>
               <p className="settings-help">{t("transfer.exportNextStep")}</p>
             </>
@@ -392,5 +507,15 @@ export function ProjectSetExportDialog({ onClose }: { onClose: () => void }) {
       </div>
     </div>,
     document.body,
+  );
+}
+
+/** One part of a box's own state; dimmed while the switch that carries it is off. */
+function BoxPartRow({ on, label, value }: { on: boolean; label: string; value: string }) {
+  return (
+    <div className="big-folder-row transfer-rebuildable-row" style={on ? undefined : { opacity: 0.5 }}>
+      <span className="big-folder-path">{label}</span>
+      <span className="big-folder-files">{value}</span>
+    </div>
   );
 }

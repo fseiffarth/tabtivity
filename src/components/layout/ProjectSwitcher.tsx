@@ -167,6 +167,8 @@ export function ProjectSwitcher({
   // "clone" is the import dialog opened straight onto its GitHub/GitLab source —
   // the same dialog, so the source can still be switched back inside it.
   const [dialog, setDialog] = useState<"new" | "import" | "clone" | "bundle" | "exportSet" | null>(null);
+  // "Export box…" from a box pill's menu: the same export dialog, in box mode.
+  const [exportBoxId, setExportBoxId] = useState<string | null>(null);
   const addMenu = useHeaderMenu(ADD_MENU_ID);
   const showAddMenu = addMenu.open;
   const closeHeaderMenu = useHeaderHoverMenuStore((s) => s.close);
@@ -669,6 +671,11 @@ export function ProjectSwitcher({
           <ProjectSetExportDialog onClose={() => setDialog(null)} />
         </Suspense>
       )}
+      {exportBoxId && (
+        <Suspense fallback={null}>
+          <ProjectSetExportDialog boxId={exportBoxId} onClose={() => setExportBoxId(null)} />
+        </Suspense>
+      )}
 
       <div
         className="project-switcher"
@@ -728,6 +735,7 @@ export function ProjectSwitcher({
                 }
               });
             }}
+            onExport={setExportBoxId}
             active={!!boxFilter && scope === `${BOX_SCOPE_PREFIX}${boxFilter}`}
             rootActive={scope === ROOT_SCOPE}
             onSelectRoot={selectRoot}
