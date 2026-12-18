@@ -294,9 +294,11 @@ exists only on the other machine. An absolute path *outside* the project folder
 survive the move; relative ones do.
 
 Box membership travels as **names**, not ids — an id means nothing elsewhere.
-Import joins boxes that already exist here and reports the names that matched
-nothing. It never creates a box: a box is a meta-project with its own folder and
-agent docs, and a file should not be able to add entries to the strip.
+A single project's import joins boxes that already exist here and reports the
+names that matched nothing. It never creates a box: a box is a meta-project with
+its own folder and agent docs, and a file should not be able to add entries to
+the strip. Only a project set exported *from a box* may create one, with the
+user's tick (next section but one: "A whole box").
 
 Time is merged, not added: a day is raised to the imported figure and a day this
 machine already recorded more on keeps its own number, so re-importing the same
@@ -337,6 +339,52 @@ guarantee above holds per member without being restated.
   copies in another; a failure is named and the rest still land.
 - The set manifest's member list is informational: what import trusts about a
   member comes from that member's own bundle manifest.
+
+## A whole box
+
+"Export box…" (box ⋯ menu) is a project set whose manifest also records the box
+(`box` key in `project-set.json`; the format number stays 1, an older build
+imports the members only). The box's own state is one more **stored** entry,
+`box/box.<ext>`, an inner zip with `box-export.json`, `folder/…` and
+`agents/home|local/…` (`project_transfer/box_section.rs`), read in place through
+a `FileWindow` like a member. Plan and decisions: `docs/box_export_plan.md`.
+
+- **What travels**, each part behind the set dialog's own switch: the box
+  folder's files (minus the member links, their manifest and the generated agent
+  doc block, which import rebuilds; a doc keeps only the user's text), the box's
+  tabs (the raw `terminals.json`, sanitized on import only) and its conversations
+  (same allowlist and re-pointing as a project's). Logins and config never do.
+- **Import is two calls**: the members first, one `import_project_export` each,
+  then `import_box_from_set` with the ids they landed under, so relations and
+  member order map onto fresh ids. The dialog's box row is ticked by default
+  and nothing box-shaped is made while it is not.
+- **A box of that name here** (case-insensitive, like `clean_box_name`) takes the
+  projects and nothing else: no folder, tabs or conversations are applied to a
+  box that already has its own (`joinedExisting`, note `boxStateNotApplied`).
+- **A new box** is created first (record, colour, members in order, relations on
+  the landed ids), so anything after it that fails leaves a usable box and is a
+  machine token in `notes`, never an error and never a deletion.
+- **The folder lands only in a folder the import made**: `claim_new_box_folder`
+  resolves a unique name, creates it exclusively and persists `folder` under the
+  boxes file's lock (with `ensure_box_folder`, the only writer of `folder`). It
+  is checked empty and not a link, unpacked through `extract_section` (zip-slip
+  confinement, links last, no link under a link), any links manifest the file
+  carried is deleted (the app's to write), and `ensure_box_folder` then merges
+  the generated block into the imported docs and remakes the member links. A
+  box that carries tabs or conversations but no folder files still gets an
+  empty claimed folder, so their paths have somewhere to point.
+- **Paths are re-pointed in one pass** (`rewrite_paths_once`): export folder to
+  the new one, each member's exported `directory`/`mirror` to the landed
+  entry's, and the old agent-home paths to the new box's, so a path that lands
+  where another used to be is not rewritten twice. Tabs then go through
+  `adopt_untrusted_session("box:<id>")`, the same sanitizer as a project's.
+- **Notes** the frontend words (`transfer.boxNote.*`): `boxStateNotApplied`,
+  `memberUnknown`, `folderNotRestored`, `sessionUnreadable`,
+  `sessionNotRestored`, `sessionSanitized`, `agentHistoryNotRestored`.
+- A box section that cannot be read (entry not exactly the stored
+  `box/box.<ext>` the manifest lists, no manifest, newer `BOX_FORMAT`) shows as
+  an error on the dialog's box row and fails `import_box_from_set` before
+  anything is written; the members still import.
 
 ## Known gaps
 

@@ -766,11 +766,13 @@ fn forget_box_state(scope: &str) -> bool {
 /// carries the box names its project belonged to, not box ids, because a box id
 /// is meaningless on another installation.
 ///
-/// Deliberately never *creates* a box. A box is a meta-project with its own
-/// folder and agent docs; conjuring one because an imported file named it would
-/// let a bundle add entries to the strip the user never asked for. Matching an
-/// existing name is the whole contract — the unmatched names are returned so the
-/// dialog can say so.
+/// Deliberately never *creates* a box: a single project's bundle carries only
+/// box names, and conjuring a box (a meta-project with its own folder and agent
+/// docs) because an imported file named it would let a bundle add entries to
+/// the strip the user never asked for. Matching an existing name is the whole
+/// contract here — the unmatched names are returned so the dialog can say so.
+/// A project *set* exported from a box may create it, only with the user's
+/// tick on the import dialog's box row (`box_section::import_box_from_set_blocking`).
 pub(crate) fn join_boxes_by_name(
     project_id: &str,
     names: &[String],
@@ -1075,6 +1077,38 @@ pub fn ensure_box_folder(box_id: String) -> Result<ProjectBox, String> {
         Err(e) => eprintln!("[boxes] box docs and links not refreshed: {e}"),
     }
     Ok(answered)
+}
+
+/// Give a box that has no folder yet a brand-new, empty one, for a box set's
+/// folder files to be unpacked into: what [`ensure_box_folder`]'s first-open
+/// branch does (resolve a unique folder, create it, persist `folder`, all under
+/// the boxes file's lock), except that the folder is made with an exclusive
+/// `create_dir`, so it is certainly this call's and never one that was there.
+/// Answers the box as the file now holds it and the folder.
+///
+/// This and [`ensure_box_folder`] are the only writers of a box's `folder`
+/// (`save_boxes` keeps what the file holds). A box that already has a folder is
+/// refused: an import never lands files in a place a box already uses.
+pub(crate) fn claim_new_box_folder(box_id: &str) -> Result<(ProjectBox, PathBuf), String> {
+    let missing = || format!("box '{box_id}' not found");
+    let (written, path) = update_boxes(|boxes| {
+        let target = boxes.iter().find(|b| b.id == box_id).ok_or_else(missing)?;
+        if target.folder.is_some() {
+            return Err(format!("box '{box_id}' already has a folder"));
+        }
+        let path = resolve_box_folder(boxes, box_id, &target.name);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        fs::create_dir(&path).map_err(|e| format!("create {}: {e}", path.display()))?;
+        let folder = path.to_string_lossy().to_string();
+        if let Some(t) = boxes.iter_mut().find(|b| b.id == box_id) {
+            t.folder = Some(folder);
+        }
+        Ok(path)
+    })?;
+    let answered = written.into_iter().find(|b| b.id == box_id).ok_or_else(missing)?;
+    Ok((answered, path))
 }
 
 /// Regenerate the box agent docs (CLAUDE/GEMINI/AGENTS link blocks) for a box

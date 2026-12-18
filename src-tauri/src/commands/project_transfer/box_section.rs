@@ -16,8 +16,12 @@
 //! text only ([`strip_box_doc_block`]). Tabs travel in the manifest as the raw
 //! `terminals.json`, sanitized on import only, like a project bundle's.
 //!
-//! This file holds the wire types, the writer and the size preview. The
-//! import side (`import_box_from_set_blocking`) is a separate step.
+//! This file holds the wire types, the writer, the size preview and the import
+//! (`inspect_box_info`, `import_box_from_set_blocking`). The inner zip is
+//! untrusted like a project bundle: it is read in place, only as the one stored
+//! `box/box.<ext>` entry the set's manifest lists, and the folder, tabs and
+//! conversations go through the same extractor, sanitizer and allowlist a
+//! project import uses.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -26,17 +30,22 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::set::ExportBoxOutcome;
+use super::set::{ExportBoxOutcome, SetBoxInfo, SetManifest};
 use super::{
-    agent_history_source, agent_homes, dir_options, entry_directory, entry_mirror, link_options,
-    tally_agent_history, walk_agent_history, walk_tree, zip_file, zip_stream, HistoryItem, Skip,
-    SkippedEntry, TreeItem, WalkFilter, AGENTS_HOME, AGENTS_LOCAL, SECTION_AGENTS, SKIP_LIST_CAP,
+    agent_history_source, agent_homes, dir_options, entry_directory, entry_mirror, extract_section,
+    import_agent_history, keep_stored_session, link_options, tally_agent_history, walk_agent_history,
+    walk_tree, zip_file, zip_stream, Bundle, HistoryItem, Skip, SkippedEntry, TreeItem, WalkFilter,
+    AGENTS_HOME, AGENTS_LOCAL, SECTION_AGENTS, SKIP_LIST_CAP,
 };
 use crate::commands::boxes::{
-    box_folder_root, box_link_names, box_links_manifest_names, member_projects, read_boxes,
-    strip_box_doc_block, BOX_AGENT_DOCS, BOX_SCOPE_PREFIX, MAX_BOX_DOC_BYTES,
+    box_folder_root, box_link_names, box_links_manifest_names, claim_new_box_folder, create_box,
+    ensure_box_folder, member_projects, read_boxes, strip_box_doc_block, update_box, update_boxes,
+    BOX_AGENT_DOCS, BOX_SCOPE_PREFIX, MAX_BOX_DOC_BYTES,
 };
+use crate::commands::projects::validate_project_id;
 use crate::schema::boxes::{BoxRelation, ProjectBox};
+use crate::schema::session::TerminalSession;
+use crate::services::terminal_service;
 use crate::storage;
 
 /// The box manifest inside `box/box.<ext>`. Not brand-named: new, no legacy.
@@ -644,10 +653,420 @@ pub fn preview_box_export_blocking(box_id: String) -> Result<BoxExportPreview, S
 
 // ── Import ────────────────────────────────────────────────────────────────
 
+/// The most `box-export.json` is read: the tabs are the only large part of
+/// it, and a hand-made one must not fill the memory.
+const MAX_BOX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
+
+/// The most relations a box takes from a file.
+const MAX_RELATIONS: usize = 1000;
+
+/// The longest relation label or hint kept.
+const MAX_RELATION_TEXT_CHARS: usize = 200;
+
+/// The box section of the set at `path`, opened in place: the inner zip and
+/// its manifest. Refuses anything that is not exactly the stored
+/// `box/box.<ext>` entry the set's manifest lists, an inner zip without a
+/// manifest and a manifest of a newer format.
+fn open_box(path: &str) -> Result<(Bundle, BoxManifest, SetManifest), String> {
+    use std::io::Read;
+    let (window, set_manifest) = super::set::box_window(path)?;
+    let mut zip = zip::ZipArchive::new(window).map_err(|e| format!("read the box section of {path}: {e}"))?;
+    let manifest: BoxManifest = {
+        let entry = zip
+            .by_name(BOX_MANIFEST)
+            .map_err(|_| format!("the box section has no {BOX_MANIFEST}"))?;
+        let mut text = Vec::new();
+        entry
+            .take(MAX_BOX_MANIFEST_BYTES + 1)
+            .read_to_end(&mut text)
+            .map_err(|e| format!("read {BOX_MANIFEST}: {e}"))?;
+        if text.len() as u64 > MAX_BOX_MANIFEST_BYTES {
+            return Err(format!("{BOX_MANIFEST} is too large"));
+        }
+        serde_json::from_slice(&text).map_err(|e| format!("read {BOX_MANIFEST}: {e}"))?
+    };
+    if manifest.format > BOX_FORMAT {
+        return Err(format!(
+            concat!(
+                "This box was written by a newer ",
+                crate::app_name!(),
+                " (box format {}, this build reads {}). Update ",
+                crate::app_name!(),
+                " and try again."
+            ),
+            manifest.format, BOX_FORMAT
+        ));
+    }
+    Ok((zip, manifest, set_manifest))
+}
+
+/// The set member entry (`projects/…`) a box member was exported as.
+fn member_file_of<'a>(set: &'a SetManifest, exported_id: &str) -> Option<&'a str> {
+    set.members
+        .iter()
+        .find(|m| m.project_id == exported_id)
+        .map(|m| m.file.as_str())
+}
+
+/// The id of a box here named `name`, compared the way `clean_box_name` does.
+fn box_named(boxes: &[ProjectBox], name: &str) -> Option<String> {
+    let folded = name.trim().to_lowercase();
+    boxes.iter().find(|b| b.name.trim().to_lowercase() == folded).map(|b| b.id.clone())
+}
+
+/// The box section of the set at `path` as the import dialog shows it. Never
+/// fails: a section that cannot be read says why in `error` (the name still
+/// from the set's own record), and the set's members import regardless.
+pub fn inspect_box_info(path: &str, set: &SetManifest) -> SetBoxInfo {
+    let record_name = set.box_entry.as_ref().map(|r| r.name.clone()).unwrap_or_default();
+    let existing = |name: &str| read_boxes().ok().and_then(|boxes| box_named(&boxes, name));
+    match open_box(path) {
+        Ok((_zip, manifest, set)) => {
+            let members = manifest
+                .members
+                .iter()
+                .filter_map(|m| member_file_of(&set, &m.project_id).map(str::to_string))
+                .collect();
+            let tabs = manifest
+                .session
+                .as_ref()
+                .and_then(|s| s.get("tabLayout"))
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            SetBoxInfo {
+                existing_box_id: existing(&manifest.name),
+                color: clean_color(manifest.color.as_deref().map(|c| Value::String(c.to_string())).as_ref()),
+                name: manifest.name,
+                members,
+                contents: manifest.contents,
+                tabs,
+                error: None,
+            }
+        }
+        Err(e) => SetBoxInfo {
+            existing_box_id: existing(&record_name),
+            name: record_name,
+            color: None,
+            members: Vec::new(),
+            contents: BoxContents::default(),
+            tabs: 0,
+            error: Some(e),
+        },
+    }
+}
+
+/// Add `ids` (in order, those not in it yet) to the box named `name`, when a
+/// box of that name is here, under the boxes file's lock. `None` when there is
+/// none: the caller creates one.
+fn join_named_box(name: &str, ids: &[String]) -> Result<Option<ProjectBox>, String> {
+    let (written, joined) = update_boxes(|boxes| {
+        let Some(id) = box_named(boxes, name) else {
+            return Ok(None);
+        };
+        if let Some(target) = boxes.iter_mut().find(|b| b.id == id) {
+            for member in ids {
+                if !storage::is_reserved_scope(member) && !target.member_ids.contains(member) {
+                    target.member_ids.push(member.clone());
+                }
+            }
+        }
+        Ok(Some(id))
+    })?;
+    Ok(joined.and_then(|id| written.into_iter().find(|b| b.id == id)))
+}
+
+/// `old -> new` for every path the box's tabs and conversations name, longest
+/// `old` first (a member's folder can sit under the box's, or the reverse).
+fn path_rewrites(pairs: impl IntoIterator<Item = (Option<String>, Option<String>)>) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = pairs
+        .into_iter()
+        .filter_map(|(old, new)| Some((old?, new?)))
+        .filter(|(old, new)| !old.is_empty() && old != new)
+        .collect();
+    out.sort_by_key(|(old, _)| std::cmp::Reverse(old.len()));
+    out.dedup_by(|a, b| a.0 == b.0);
+    out
+}
+
+/// [`storage::rewrite_path_prefix`] for each of `rewrites`, but every string is
+/// re-pointed at most once: a new path that is another rewrite's old one (a
+/// member that lands where another used to be) is not rewritten again.
+fn rewrite_paths_once(value: &mut Value, rewrites: &[(String, String)]) {
+    let token = |i: usize| format!("\u{1}rewrite-{i}");
+    for (i, (old, _)) in rewrites.iter().enumerate() {
+        storage::rewrite_path_prefix(value, old, &token(i));
+    }
+    for (i, (_, new)) in rewrites.iter().enumerate() {
+        storage::rewrite_path_prefix(value, &token(i), new);
+    }
+}
+
+fn clip(text: Option<String>) -> Option<String> {
+    text.map(|t| t.chars().take(MAX_RELATION_TEXT_CHARS).collect())
+}
+
 /// Create (or join) the box a set carries, once its members have landed.
-/// Not built yet: a later step fills this in.
-pub fn import_box_from_set_blocking(_req: ImportBoxRequest) -> Result<ImportBoxResult, String> {
-    Err("not implemented yet".to_string())
+///
+/// `req.members` are the set's members that landed, with the id each landed
+/// under. A box of that name already here (compared like `clean_box_name`)
+/// takes the projects and nothing else: its folder, tabs and conversations stay
+/// its own (`joinedExisting`). Otherwise the box is created, then its folder
+/// files, tabs and conversations are restored behind the request's switches.
+///
+/// The record goes first. Everything after it that fails is a machine token in
+/// `notes` (`folderNotRestored`, `sessionUnreadable`, `sessionNotRestored`,
+/// `sessionSanitized`, `agentHistoryNotRestored`, `memberUnknown`,
+/// `boxStateNotApplied`), never an error and never a deletion: the box stays
+/// usable. Only a box section that cannot be read at all fails the call, before
+/// anything is written.
+pub fn import_box_from_set_blocking(req: ImportBoxRequest) -> Result<ImportBoxResult, String> {
+    let (mut zip, manifest, set) = open_box(&req.bundle_path)?;
+    let mut notes: Vec<String> = Vec::new();
+
+    // ── The members that landed, in box order ──────────────────────────
+    let registered: HashSet<String> = crate::services::remote::projects()?.iter().map(|p| p.id.clone()).collect();
+    let mut requested: HashMap<&str, &str> = HashMap::new();
+    for m in &req.members {
+        requested.entry(m.member.as_str()).or_insert(m.project_id.as_str());
+    }
+    let mut unknown = false;
+    // (the record the box was exported with, the id it landed under)
+    let mut landed: Vec<(&BoxMemberRecord, String)> = Vec::new();
+    for record in &manifest.members {
+        let Some(file) = member_file_of(&set, &record.project_id) else {
+            continue;
+        };
+        let Some(id) = requested.get(file) else {
+            continue;
+        };
+        if validate_project_id(id).is_err() || !registered.contains(*id) {
+            unknown = true;
+            continue;
+        }
+        if !landed.iter().any(|(_, have)| have == id) {
+            landed.push((record, (*id).to_string()));
+        }
+    }
+    // A request that names a project the set's box has no use for is not an
+    // error; one that names an id no project has is dropped and said.
+    unknown |= req
+        .members
+        .iter()
+        .any(|m| validate_project_id(&m.project_id).is_err() || !registered.contains(&m.project_id));
+    if unknown {
+        notes.push("memberUnknown".to_string());
+    }
+    let landed_ids: Vec<String> = landed.iter().map(|(_, id)| id.clone()).collect();
+
+    // ── A box of that name is here: the projects join it, nothing more ──
+    let joined = |project_box: ProjectBox, mut notes: Vec<String>| {
+        notes.push("boxStateNotApplied".to_string());
+        ImportBoxResult {
+            project_box,
+            joined_existing: true,
+            folder: None,
+            files: 0,
+            tabs_restored: 0,
+            tabs_downgraded: 0,
+            agent_files: 0,
+            notes,
+        }
+    };
+    if let Some(existing) = join_named_box(&manifest.name, &landed_ids)? {
+        return Ok(joined(existing, notes));
+    }
+
+    // ── The record ─────────────────────────────────────────────────────
+    let color = clean_color(manifest.color.as_deref().map(|c| Value::String(c.to_string())).as_ref());
+    let mut project_box = match create_box(manifest.name.clone(), Some(landed_ids.clone()), color) {
+        Ok(created) => created,
+        // Another window made a box of that name since the check above.
+        Err(e) => match join_named_box(&manifest.name, &landed_ids) {
+            Ok(Some(existing)) => return Ok(joined(existing, notes)),
+            _ => return Err(e),
+        },
+    };
+    let box_id = project_box.id.clone();
+    let scope = scope_of(&box_id);
+
+    // Relations between the members that landed, on their new ids.
+    let landed_of = |exported: &str| landed.iter().find(|(r, _)| r.project_id == exported).map(|(_, id)| id.clone());
+    let mut relations: Vec<BoxRelation> = Vec::new();
+    for r in &manifest.relations {
+        let (Some(source), Some(target)) = (landed_of(&r.source), landed_of(&r.target)) else {
+            continue;
+        };
+        let relation = BoxRelation { source, target, kind: clip(r.kind.clone()), hint: clip(r.hint.clone()), extra: HashMap::new() };
+        if !relations.contains(&relation) && relations.len() < MAX_RELATIONS {
+            relations.push(relation);
+        }
+    }
+    if !relations.is_empty() {
+        match update_box(&box_id, |target| {
+            target.relations = relations;
+            Ok(())
+        }) {
+            Ok(updated) => project_box = updated,
+            Err(e) => eprintln!("project_transfer: box relations not restored: {e}"),
+        }
+    }
+
+    // ── The folder ─────────────────────────────────────────────────────
+    // Tabs and conversations name the old folder, so a box that carries them
+    // gets a folder to point them at even when its files stayed behind.
+    let wants_session = req.restore_session && manifest.session.is_some();
+    let wants_agents = req.restore_agent_history && manifest.contents.agent_history;
+    let mut folder: Option<PathBuf> = None;
+    let mut files: u64 = 0;
+    if manifest.contents.folder || (manifest.folder.is_some() && (wants_session || wants_agents)) {
+        match claim_new_box_folder(&box_id) {
+            Ok((claimed, path)) => {
+                project_box = claimed;
+                folder = Some(path);
+            }
+            Err(e) => {
+                eprintln!("project_transfer: box folder not claimed: {e}");
+                notes.push("folderNotRestored".to_string());
+            }
+        }
+    }
+    if let (Some(path), true) = (&folder, manifest.contents.folder) {
+        // The folder was made by this very call, so it is empty and nobody's
+        // link; that is checked again here before a byte is unpacked, because
+        // `extract_section` would write into whatever is there.
+        let unpacked = fresh_box_folder(path)
+            .and_then(|()| extract_section(&mut zip, SECTION_FOLDER, path, None));
+        match unpacked {
+            Ok(n) => files = n,
+            Err(e) => {
+                eprintln!("project_transfer: box folder files: {e}");
+                notes.push("folderNotRestored".to_string());
+            }
+        }
+        // What the app generates is never taken from a file: the links manifest
+        // decides which links a refresh may remove.
+        for name in box_links_manifest_names() {
+            let at = path.join(&name);
+            if fs::symlink_metadata(&at).is_ok() {
+                let _ = fs::remove_file(&at);
+            }
+        }
+    }
+    if folder.is_some() {
+        // The generated block into the imported docs, and the member links.
+        match ensure_box_folder(box_id.clone()) {
+            Ok(ensured) => project_box = ensured,
+            Err(e) => {
+                eprintln!("project_transfer: box folder not refreshed: {e}");
+                notes.push("folderNotRestored".to_string());
+            }
+        }
+    }
+    notes.dedup();
+
+    // ── Where the paths went ───────────────────────────────────────────
+    let entries = crate::services::remote::projects().unwrap_or_default();
+    let member_paths = landed.iter().flat_map(|(record, id)| {
+        let entry = entries.iter().find(|p| &p.id == id);
+        [
+            (record.directory.clone(), entry.and_then(entry_directory)),
+            (record.mirror.clone(), entry.and_then(entry_mirror)),
+        ]
+    });
+    let folder_text = folder.as_ref().map(|f| f.to_string_lossy().to_string());
+    let path_pairs: Vec<(Option<String>, Option<String>)> =
+        std::iter::once((manifest.folder.clone(), folder_text.clone())).chain(member_paths).collect();
+
+    // ── Tabs ───────────────────────────────────────────────────────────
+    let mut tabs_restored = 0usize;
+    let mut tabs_downgraded = 0usize;
+    if let (true, Some(value)) = (req.restore_session, manifest.session.clone()) {
+        let mut value = value;
+        rewrite_paths_once(&mut value, &path_rewrites(path_pairs.clone()));
+        match serde_json::from_value::<TerminalSession>(value) {
+            Ok(session) => {
+                // project-tree-read: ok — `TerminalSession`s, not project.json
+                // fields: the file's layout before sanitizing and what
+                // `adopt_untrusted_session` stored, compared only to count the
+                // tabs the sanitizer downgraded.
+                let before: Vec<String> = session.tab_layout.iter().map(|t| t.cmd.clone()).collect();
+                let stored = keep_stored_session(&scope)
+                    .and_then(|()| terminal_service::adopt_untrusted_session(&scope, session));
+                match stored {
+                    Ok(stored) => {
+                        // project-tree-read: ok — the stored (sanitized) state-dir session.
+                        tabs_restored = stored.tab_layout.len();
+                        tabs_downgraded = stored
+                            // project-tree-read: ok — same sanitized session.
+                            .tab_layout
+                            .iter()
+                            .zip(&before)
+                            .filter(|(tab, was)| tab.cmd.is_empty() && !was.is_empty())
+                            .count();
+                    }
+                    Err(e) => {
+                        eprintln!("project_transfer: box tabs not restored: {e}");
+                        notes.push("sessionNotRestored".to_string());
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("project_transfer: unreadable session in a box section: {e}");
+                notes.push("sessionUnreadable".to_string());
+            }
+        }
+    }
+    if tabs_downgraded > 0 {
+        notes.push("sessionSanitized".to_string());
+    }
+
+    // ── Conversations ──────────────────────────────────────────────────
+    let mut agent_files: u64 = 0;
+    if wants_agents {
+        let homes = agent_homes(&scope);
+        let home_of = |key: &str| {
+            homes
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, home)| home.to_string_lossy().to_string())
+        };
+        let rewrites = path_rewrites(path_pairs.into_iter().chain([
+            (manifest.agent_home.clone(), home_of(AGENTS_HOME)),
+            (manifest.agent_local_home.clone(), home_of(AGENTS_LOCAL)),
+        ]));
+        match import_agent_history(&mut zip, &scope, &rewrites) {
+            Ok(n) => agent_files = n,
+            Err(e) => {
+                eprintln!("project_transfer: box conversations: {e}");
+                notes.push("agentHistoryNotRestored".to_string());
+            }
+        }
+    }
+
+    Ok(ImportBoxResult {
+        project_box,
+        joined_existing: false,
+        folder: folder_text,
+        files,
+        tabs_restored,
+        tabs_downgraded,
+        agent_files,
+        notes,
+    })
+}
+
+/// `path` is a real, empty folder: what a box folder just claimed must still
+/// be when its files are unpacked (the claim made it a moment ago).
+fn fresh_box_folder(path: &Path) -> Result<(), String> {
+    let meta = fs::symlink_metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if !meta.is_dir() {
+        return Err(format!("{} is not a folder", path.display()));
+    }
+    let mut entries = fs::read_dir(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    match entries.next() {
+        None => Ok(()),
+        Some(_) => Err(format!("{} is not empty; nothing was unpacked into it", path.display())),
+    }
 }
 
 #[cfg(test)]
@@ -689,5 +1108,127 @@ mod tests {
             serde_json::from_str(r#"{"bundlePath":"/x","members":[{"member":"projects/a","projectId":"p"}]}"#).unwrap();
         assert!(req.restore_session && req.restore_agent_history);
         assert_eq!(req.members[0].project_id, "p");
+    }
+
+    // ── Import: what needs no state dir ────────────────────────────────
+
+    fn pair(old: &str, new: &str) -> (Option<String>, Option<String>) {
+        (Some(old.to_string()), Some(new.to_string()))
+    }
+
+    #[test]
+    fn path_rewrites_drop_blanks_and_no_ops_and_put_the_longest_first() {
+        let rewrites = path_rewrites([
+            pair("/a", "/x"),
+            pair("/a/b", "/y"),
+            pair("/same", "/same"),
+            pair("", "/z"),
+            (Some("/gone".into()), None),
+            pair("/a", "/dup"),
+        ]);
+        assert_eq!(
+            rewrites,
+            [("/a/b".to_string(), "/y".to_string()), ("/a".to_string(), "/x".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_path_is_repointed_once_even_when_its_new_place_is_anothers_old_one() {
+        // Member one moves from /old/a to /old/b, member two from /old/b to /new/c.
+        let rewrites = path_rewrites([pair("/old/a", "/old/b"), pair("/old/b", "/new/c")]);
+        let mut value = serde_json::json!({ "cwd": "/old/a/src", "other": "/old/b/x", "keep": "/else" });
+        rewrite_paths_once(&mut value, &rewrites);
+        assert_eq!(value["cwd"], "/old/b/src");
+        assert_eq!(value["other"], "/new/c/x");
+        assert_eq!(value["keep"], "/else");
+    }
+
+    /// A set holding only a box section: `entry` is the entry's name in the
+    /// zip, `listed` the name the set manifest gives it.
+    fn hand_set(dir: &Path, listed: &str, entry: &str, stored: bool, inner: &[u8]) -> String {
+        use std::io::Write;
+        let path = dir.join("hand-set.zip");
+        let mut file = fs::File::create(&path).unwrap();
+        let mut z = zip::ZipWriter::new(&mut file);
+        let method = if stored { zip::CompressionMethod::Stored } else { zip::CompressionMethod::Deflated };
+        z.start_file(entry, zip::write::FileOptions::<()>::default().compression_method(method)).unwrap();
+        z.write_all(inner).unwrap();
+        let manifest = serde_json::json!({
+            "format": 1, "appVersion": "t", "exportedAt": "now", "members": [],
+            "box": { "file": listed, "boxId": "b", "name": "Hand", "bytes": inner.len() },
+        });
+        z.start_file(super::super::set::SET_MANIFEST, zip::write::FileOptions::<()>::default()).unwrap();
+        z.write_all(manifest.to_string().as_bytes()).unwrap();
+        z.finish().unwrap();
+        path.to_string_lossy().to_string()
+    }
+
+    fn inner_zip(manifest: Option<serde_json::Value>) -> Vec<u8> {
+        use std::io::Write;
+        let mut buf = std::io::Cursor::new(Vec::new());
+        let mut z = zip::ZipWriter::new(&mut buf);
+        if let Some(manifest) = manifest {
+            z.start_file(BOX_MANIFEST, zip::write::FileOptions::<()>::default()).unwrap();
+            z.write_all(manifest.to_string().as_bytes()).unwrap();
+        }
+        z.finish().unwrap();
+        buf.into_inner()
+    }
+
+    fn good_manifest() -> serde_json::Value {
+        serde_json::json!({ "format": 1, "appVersion": "t", "exportedAt": "now", "boxId": "b", "name": "Hand",
+            "contents": {} })
+    }
+
+    fn box_entry() -> String {
+        format!("box/box.{}", super::super::BUNDLE_EXTENSION)
+    }
+
+    #[test]
+    fn only_the_one_stored_box_entry_the_set_lists_is_opened() {
+        let tmp = tempfile::tempdir().unwrap();
+        let inner = inner_zip(Some(good_manifest()));
+        let entry = box_entry();
+
+        let ok = hand_set(tmp.path(), &entry, &entry, true, &inner);
+        let (_zip, manifest, _set) = open_box(&ok).expect("a plain box section opens");
+        assert_eq!(manifest.name, "Hand");
+
+        // Listed under a name that is not `box/box.<ext>`.
+        for listed in ["box/other.zip", "box/../x.zip", "projects/01-a.zip", "box/sub/box.zip", "/box/box.zip"] {
+            let path = hand_set(tmp.path(), listed, listed, true, &inner);
+            assert!(open_box(&path).is_err(), "{listed} must be refused");
+        }
+        // The manifest lists one entry, the zip holds another.
+        let path = hand_set(tmp.path(), &entry, "box/else.zip", true, &inner);
+        assert!(open_box(&path).is_err());
+        // Deflated: cannot be read in place.
+        let path = hand_set(tmp.path(), &entry, &entry, false, &inner);
+        assert!(open_box(&path).unwrap_err().contains("not stored"));
+        // Not a zip at all, and a zip without the manifest.
+        let path = hand_set(tmp.path(), &entry, &entry, true, b"not a zip");
+        assert!(open_box(&path).is_err());
+        let path = hand_set(tmp.path(), &entry, &entry, true, &inner_zip(None));
+        assert!(open_box(&path).unwrap_err().contains(BOX_MANIFEST));
+        // Newer than this build.
+        let mut newer = good_manifest();
+        newer["format"] = serde_json::json!(BOX_FORMAT + 1);
+        let path = hand_set(tmp.path(), &entry, &entry, true, &inner_zip(Some(newer)));
+        assert!(open_box(&path).unwrap_err().contains("newer"));
+    }
+
+    #[test]
+    fn an_unreadable_box_section_is_reported_beside_the_set_not_instead_of_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let entry = box_entry();
+        let path = hand_set(tmp.path(), &entry, &entry, false, &inner_zip(Some(good_manifest())));
+        let set: SetManifest = {
+            let mut zip = zip::ZipArchive::new(fs::File::open(&path).unwrap()).unwrap();
+            serde_json::from_reader(zip.by_name(super::super::set::SET_MANIFEST).unwrap()).unwrap()
+        };
+        let info = inspect_box_info(&path, &set);
+        assert!(info.error.is_some());
+        assert_eq!(info.name, "Hand");
+        assert!(info.members.is_empty() && info.tabs == 0);
     }
 }

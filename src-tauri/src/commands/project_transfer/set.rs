@@ -212,7 +212,7 @@ pub struct SetInfo {
     /// Default landing folders: for local projects, and for remote mirrors.
     pub suggested_parent: String,
     pub suggested_mirror_parent: String,
-    /// The box the set was exported from; filled by the import backend.
+    /// The box the set was exported from.
     #[serde(rename = "box", skip_serializing_if = "Option::is_none")]
     pub box_info: Option<SetBoxInfo>,
 }
@@ -361,25 +361,51 @@ pub fn member_window(path: &str, member: &str) -> Result<FileWindow, String> {
     if !manifest.members.iter().any(|m| m.file == member) {
         return Err(format!("not a project in this set: {member}"));
     }
+    stored_window(path, &mut zip, member)
+}
+
+/// `entry` of the set, read in place: stored, unencrypted and wholly inside
+/// the file, or refused.
+fn stored_window(path: &str, zip: &mut zip::ZipArchive<fs::File>, entry: &str) -> Result<FileWindow, String> {
     let (start, len) = {
-        let entry = zip
-            .by_name(member)
-            .map_err(|e| format!("read {member}: {e}"))?;
+        let entry = zip.by_name(entry).map_err(|e| format!("read {entry}: {e}"))?;
         if entry.compression() != zip::CompressionMethod::Stored || entry.encrypted() {
-            return Err(format!("{member} is not stored plainly in this set"));
+            return Err(format!("{} is not stored plainly in this set", entry.name().unwrap_or_default()));
         }
         let start = entry
             .data_start()
-            .ok_or_else(|| format!("read {member}: no data offset"))?;
+            .ok_or_else(|| format!("read {}: no data offset", entry.name().unwrap_or_default()))?;
         (start, entry.compressed_size())
     };
-    drop(zip);
     let total = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     if start.checked_add(len).is_none_or(|end| end > total) {
-        return Err(format!("{member} runs past the end of the set"));
+        return Err(format!("{entry} runs past the end of the set"));
     }
     let file = fs::File::open(path).map_err(|e| format!("open {path}: {e}"))?;
-    FileWindow::range(file, start, len).map_err(|e| format!("read {member}: {e}"))
+    FileWindow::range(file, start, len).map_err(|e| format!("read {entry}: {e}"))
+}
+
+/// The one entry name a set's box section may have: `box/box.<ext>`.
+fn box_name_ok(file: &str) -> bool {
+    file.strip_prefix(BOX_DIR)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .is_some_and(|leaf| leaf == format!("box.{BUNDLE_EXTENSION}"))
+}
+
+/// The box section of the set at `path` as a file of its own (an inner zip),
+/// with the set's manifest. Allows exactly `box/box.<ext>` and only the entry
+/// the manifest's `box` record lists, stored and unencrypted: [`member_window`]'s
+/// rules for the one other thing a set stores.
+pub(super) fn box_window(path: &str) -> Result<(FileWindow, SetManifest), String> {
+    let (mut zip, manifest) = open_set(path)?;
+    let Some(record) = &manifest.box_entry else {
+        return Err("this project set carries no box".to_string());
+    };
+    if !box_name_ok(&record.file) {
+        return Err(format!("not a box section of this set: {}", record.file));
+    }
+    let window = stored_window(path, &mut zip, &record.file)?;
+    Ok((window, manifest))
 }
 
 // ── Export ────────────────────────────────────────────────────────────────
@@ -631,6 +657,12 @@ pub fn inspect_project_bundle_blocking(bundle_path: String) -> Result<InspectedB
             }
         })
         .collect();
+    // An unreadable box section is reported in the box's own `error`: the
+    // members above still import.
+    let box_info = manifest
+        .box_entry
+        .as_ref()
+        .map(|_| box_section::inspect_box_info(&bundle_path, &manifest));
     Ok(InspectedBundle::Set {
         set: Box::new(SetInfo {
             path: bundle_path,
@@ -639,7 +671,7 @@ pub fn inspect_project_bundle_blocking(bundle_path: String) -> Result<InspectedB
             members,
             suggested_parent: super::projects_root().to_string_lossy().to_string(),
             suggested_mirror_parent: crate::paths::projects_ssh_root().to_string_lossy().to_string(),
-            box_info: None,
+            box_info,
         }),
     })
 }
