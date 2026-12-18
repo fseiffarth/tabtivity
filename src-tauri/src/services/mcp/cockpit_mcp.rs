@@ -69,7 +69,7 @@ pub(crate) fn binding_for_spawn_with(
 }
 
 /// The binding of a **container** tab (`opts.sandbox`), for the tab messages
-/// lane's container route only (`root_mcp::grant_container_tabs`): the same
+/// lane's container route only (`root_mcp::grant_container_route`): the same
 /// lookup as [`binding_for_spawn`] for the same saved agent tab, which a
 /// container spawn is as much as a host one. Every other caller keeps
 /// [`binding_for_spawn`], which still answers `None` for a sandbox spawn.

@@ -162,25 +162,33 @@ instead of the loopback port its network does not have
   Tabs session bound to this project and this state dir, cloud class, not
   revived. A token that fails (unknown, ended, another project's, another
   class's, another lane's) gets one fixed 401 and nothing goes upstream.
-- **Grant.** `grant_container_tabs`, separate from `project_lanes` (which still
+- **Grant.** `grant_container_route`, called by `sandbox::wrap_pty_options_docker`
+  **after** its refusals (share gate, Local-models-only, API key) and after the
+  container is up for that very spawn, never from `grant_lanes` (which runs
+  before them): a refused spawn gets no token, socket or seat, and the grant
+  never builds or starts a container. Separate from `project_lanes` (which still
   excludes `opts.sandbox`, so a container tab gets no print, markup, git,
   schedule, help or cockpit lane): only a Linux sandbox spawn of a registered
   local project whose own `projects.json` spec has the container enabled and
   the network not `none`; not a VM, remote, worker, box, root, assistant,
-  local-model or locked spawn. The container must be up with the mount and
-  `curl` inside (`sandbox::container_tabs_ready`, probed once per container
-  id); any miss grants nothing. The tab holds `TABS_MCP_TOKEN`, the URL (unused
-  inside) and `TABS_MCP_SOCKET`; there is no native MCP wiring in a container,
-  so it uses `<slug>-mcp call tabs …` (`scripts/tabtivity-mcp.sh`, which
-  sends the token to `curl --unix-socket` only for a path ending in
-  `/tabs.sock`). The hint scripts of the CLIs in `agent_hint` add one sentence
-  when that variable is set.
+  Local-models-only or locked spawn, and not a local-model one by any mark
+  (`agent_api_keys::is_local_model`, a model server of the machine, the
+  renderer's flag). The container must carry **this window's** mount (source =
+  this state dir's folder for the project, read-only; `docker inspect --type
+  container`, bounded to 15 s) and `curl` (one bounded `exec`, kept per container
+  id only when definite); any miss grants nothing. The tab holds
+  `TABS_MCP_TOKEN`, the URL (unused inside) and `TABS_MCP_SOCKET`; there is no
+  native MCP wiring in a container, so it uses `<slug>-mcp call tabs …`
+  (`scripts/tabtivity-mcp.sh`, which sends the token to `curl --unix-socket`
+  only for the one fixed path `/run/<slug>-tabs/tabs.sock`). The hint scripts of
+  the CLIs in `agent_hint` add one sentence when that variable is set.
 - **Identity** inside a container is the token alone: tabs of one container
   can read each other's environment, so one can pose as a sibling of the same
   project and class, never another project or class.
 - **Life.** The socket goes with the project's container (`down_for_project`,
-  `down_all`) and the quit (`local_lane::stop_for_exit`); stale ones of a
-  crashed run are removed at the first `ensure`.
+  `down_all`) and the quit (`local_lane::stop_for_exit`, after which no socket is
+  started); stale ones of a crashed run are removed at the first `ensure`. A
+  request naming two `Authorization` or `Host` headers is refused.
 
 ## Cross-OS
 

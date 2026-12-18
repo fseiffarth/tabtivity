@@ -948,6 +948,34 @@ fn a_failed_spawn_revokes_every_lane_token() {
     assert!(!SpawnTokenGuard::new(&helper_only).holds_token());
 }
 
+/// A container tab's token is minted inside the container wrap, after the
+/// guard was taken: the guard takes it in afterwards, so a spawn that fails
+/// later revokes it too, and a token it already holds is not held twice.
+#[test]
+fn a_token_minted_after_the_guard_is_rolled_back_with_the_spawn() {
+    let mut options = opts("claude", &[], None);
+    let identity = |tab: &str| Identity { schedule_target: None, push: None, tab: tab.into(), caller: Caller::Agent, project: None, endpoint: None, model: None };
+    register_token("late-guard-help".into(), identity("root:late-guard-help"), false);
+    options.env.insert(HELP_TOKEN_ENV.into(), "late-guard-help".into());
+    let mut guard = SpawnTokenGuard::new(&options);
+    register_token("late-guard-tabs".into(), identity("root:late-guard-tabs"), false);
+    options.env.insert(TABS_TOKEN_ENV.into(), "late-guard-tabs".into());
+    guard.absorb(&options.env);
+    guard.absorb(&options.env);
+    drop(guard);
+    assert!(caller(Some("Bearer late-guard-tabs")).is_none(), "the late token outlived the failed spawn");
+    assert!(caller(Some("Bearer late-guard-help")).is_none());
+    // A kept guard rolls nothing back.
+    register_token("late-guard-kept".into(), identity("root:late-guard-kept"), false);
+    let mut kept = SpawnTokenGuard::new(&opts("claude", &[], None));
+    options.env.insert(TABS_TOKEN_ENV.into(), "late-guard-kept".into());
+    kept.absorb(&options.env);
+    kept.keep();
+    drop(kept);
+    assert!(caller(Some("Bearer late-guard-kept")).is_some());
+    revoke_token("late-guard-kept");
+}
+
 #[test]
 fn the_endpoint_tells_callers_apart_and_local_only_refuses_agents() {
     register_token("tok".into(), Identity { schedule_target: None, push: None, tab: "root:auth-agent".into(), caller: Caller::Agent, project: None, endpoint: None, model: None }, false);
@@ -4062,10 +4090,14 @@ fn a_runtime_vibe_tab_gets_no_root_lane_and_no_endpoint() {
 /// The container route of the tab messages lane (plan step 10): who is granted
 /// it, over which socket, and that every other row of the grant matrix still
 /// gets nothing. The container itself (up, the mount, `curl`) is the sandbox's
-/// answer, stood in for by `TEST_TABS_READY`; the live check is the user's.
+/// answer, stood in for by the `ready` verdict; the live check is the user's.
+/// The route is granted by `grant_container_route_in`, which the container wrap
+/// calls after its refusals; `grant_lanes` grants none (a row below).
+#[cfg(target_os = "linux")]
 #[test]
 fn container_tabs_grant_matrix() {
-    use crate::services::{local_lane::tabs_socket, sandbox, tabs_mcp, workspace};
+    let _serial = crate::services::local_lane::tabs_socket::test_serial();
+    use crate::services::{local_lane::tabs_socket, tabs_mcp, workspace};
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path();
     let settings = |v: Value| std::fs::write(state.join("settings.json"), v.to_string()).unwrap();
@@ -4093,8 +4125,9 @@ fn container_tabs_grant_matrix() {
     };
     // The token store the socket's check reads is the process's own.
     let store = super::tokens();
+    let ready = std::cell::Cell::new(true);
     let granted = |o: &mut PtyOptions, runtime: &Runtime| {
-        grant_lanes(o, true, Some(runtime), store, state);
+        grant_container_route_in(o, true, runtime, store, state, &|_| ready.get());
         o.env.get(TABS_TOKEN_ENV).map(|t| (t.clone(), store.authenticate(Some(&format!("Bearer {t}"))).expect("registered")))
     };
     let none = |mut o: PtyOptions, runtime: &Runtime, why: &str| {
@@ -4104,13 +4137,16 @@ fn container_tabs_grant_matrix() {
         }
     };
 
-    // Not a Linux build: the route does not exist, whatever the container says.
-    #[cfg(not(target_os = "linux"))]
-    none(container("claude"), &serving, "not Linux");
-
     #[cfg(target_os = "linux")]
     {
-        sandbox::TEST_TABS_READY.with(|t| t.set(Some(true)));
+        // The grant runs only inside the container wrap: `grant_lanes` hands a
+        // container tab nothing, whatever its container says.
+        let mut early = container("claude");
+        grant_lanes(&mut early, true, Some(&serving), store, state);
+        for env in [TABS_TOKEN_ENV, TABS_URL_ENV, TABS_SOCKET_ENV] {
+            assert!(!early.env.contains_key(env), "grant_lanes granted {env} to a container tab");
+        }
+        assert!(!tabs_socket::is_open("p"), "grant_lanes opened the project's socket");
         // Granted: a container agent tab of a local project's own container.
         for cli in ["claude", "codex", "gemini", "opencode"] {
             let mut o = container(cli);
@@ -4174,6 +4210,20 @@ fn container_tabs_grant_matrix() {
         none(PtyOptions { sandbox: false, ..container("claude") }, &serving, "a host tab of a container project");
         none(PtyOptions { local_only: true, ..container("claude") }, &serving, "local-only tab");
         none(PtyOptions { local_model: true, ..container("claude") }, &serving, "a local-model tab");
+        // A local-model launch is not a cloud tab whatever the renderer's flag says:
+        // the marks the container path itself reads (`agent_api_keys::is_local_model`).
+        none(PtyOptions { local_runtime: Some("rt-1".into()), ..container("claude") }, &serving, "a local runtime");
+        none(PtyOptions { host_bound_uid: Some("aaaa".into()), ..container("claude") }, &serving, "a host-bound uid");
+        for var in [crate::app_env!("LOCAL_MODEL"), "VIBE_ACTIVE_MODEL"] {
+            let mut marked = container("claude");
+            marked.env.insert(var.into(), "llama3".into());
+            none(marked, &serving, var);
+        }
+        // The binding itself refuses it too (the class never reaches `Cloud`).
+        let mut marked = container("claude");
+        marked.env.insert("VIBE_ACTIVE_MODEL".into(), "llama3".into());
+        assert!(tabs_mcp::binding_for_container_spawn(state, &marked).is_none(), "a marked launch has no cloud seat");
+        assert!(tabs_mcp::binding_for_container_spawn(state, &container("claude")).is_some());
         let mut stamped = container("claude");
         stamped.env.insert(super::super::agent_privacy::STAMP_ENV.into(), "p".into());
         none(stamped, &serving, "a locked launch");
@@ -4201,6 +4251,12 @@ fn container_tabs_grant_matrix() {
         none(container("claude"), &serving, "a cut container network");
         projects(json!({"agent_privacy": {"local_models_only": true, "cut_network": true}}));
         none(container("claude"), &serving, "network cut by the project");
+        // Local models only without a cut network: the container wrap refuses
+        // such a spawn (`container_refusal`), so the route is no more offered
+        // by the grant itself than by the order of the wrap.
+        projects(json!({"agent_privacy": {"local_models_only": true}}));
+        none(container("claude"), &serving, "a Local-models-only project that does not cut the network");
+        none(PtyOptions { host_runtime: Some(crate::services::local_runtime::host_spawn::HostRuntimeAsk { runtime_id: "rt-1".into(), driver: "claude".into(), model: "m".into() }), ..container("claude") }, &serving, "a model server of the tab's machine");
         projects(json!({"vm": {"enabled": true}}));
         none(container("claude"), &serving, "VM project");
         projects(json!({"remote": {"host": "h.example", "remote_path": "/srv/p"}}));
@@ -4214,9 +4270,9 @@ fn container_tabs_grant_matrix() {
         tabs_socket::close("p");
 
         // The container is not ready (down, no mount, no curl): nothing, and no socket.
-        sandbox::TEST_TABS_READY.with(|t| t.set(Some(false)));
+        ready.set(false);
         none(container("claude"), &serving, "the container cannot carry the route");
         assert!(!tabs_socket::is_open("p"));
-        sandbox::TEST_TABS_READY.with(|t| t.set(None));
+        ready.set(true);
     }
 }

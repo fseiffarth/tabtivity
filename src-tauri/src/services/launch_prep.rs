@@ -1685,6 +1685,11 @@ pub async fn prepare(
         // spelled for the container by `sandbox::container_path`, so a `C:\`
         // project lands at `/c/…` inside the Linux container.
         crate::services::sandbox::wrap_pty_options_docker(&mut opts)?;
+        // A container tab's tabs-lane token is minted inside the wrap, after the
+        // guard above was taken: roll it back with the rest if the spawn fails.
+        if let Some(guard) = mcp_spawn_guard.as_mut() {
+            guard.absorb(&opts.env);
+        }
         docker_wrapped = true;
     } else if !opts.local_only {
         // `wrap_pty_options` below spawns a bare `ssh` with no BatchMode and no

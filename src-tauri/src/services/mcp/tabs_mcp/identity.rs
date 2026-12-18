@@ -141,12 +141,14 @@ pub(crate) fn binding_for_spawn(state: &Path, opts: &crate::terminal::PtyOptions
 /// The binding of a **container** tab for the tab messages lane's container
 /// route: the cockpit binding of its saved agent tab
 /// (`cockpit_mcp::binding_for_container_spawn`), the class and the handle.
-/// Cloud class only: a container never runs a local-model tab, and a stamp or
-/// a local-model flag on a sandbox spawn is a spawn the route does not serve.
+/// Cloud class only: a container never runs a local-model tab, and a stamp, the
+/// renderer's local-model flag or any mark the container path itself reads as a
+/// local-model launch (`agent_api_keys::is_local_model`) is a spawn the route
+/// does not serve.
 #[cfg(target_os = "linux")]
 pub(crate) fn binding_for_container_spawn(state: &Path, opts: &crate::terminal::PtyOptions) -> Option<Binding> {
     let class = Class::of_spawn(opts);
-    if class != Class::Cloud { return None; }
+    if class != Class::Cloud || crate::services::agent_api_keys::is_local_model(opts) { return None; }
     let seat = cockpit_mcp::binding_for_container_spawn(state, opts)?;
     let handle = handle_of(&seat.state, &seat.scope, &seat.id)?;
     let launch = Launch::of_spawn(&seat, opts);
