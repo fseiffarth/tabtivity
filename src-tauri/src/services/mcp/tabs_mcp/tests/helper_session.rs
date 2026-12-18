@@ -40,7 +40,7 @@ fn grant_helper(state: &Path, helper: &str, parent: &str, class: Class) -> Tab {
 
 fn tick(state: &Path, now: Now, states: &HashMap<String, &'static str>) -> HelperTick {
     let mark = |_: &str| {};
-    helper::tick_in(state, "p", now, &session_alive, &|uid| states.get(uid).copied(), &mark)
+    helper::tick_in(state, "p", now, &session_alive, &|uid| states.get(uid).copied(), &mark, &|_| true)
 }
 
 fn inbox(w: &World2, tab: &Tab) -> Vec<Value> {
@@ -290,6 +290,31 @@ fn closing_the_asker_ends_its_helpers_and_their_launch_goes() {
     sweep_with(&session_alive, &|_| true, Now::real());
     assert!(session::launch(st.path(), &id2).is_ok());
     cleanup(st.path(), &[&a, &b, &h]);
+}
+
+/// The sweep that ends a closed asker's helpers runs at the asker's PTY exit and
+/// reads the layout then. An asker whose CLI exited while its tab stayed (read as
+/// a respawn) and was closed later has no exit left to run it: the host's pass
+/// ends its helpers when the saved tab is gone from the layout, and keeps them
+/// while it is still there.
+#[test]
+fn a_helper_whose_asker_left_the_layout_after_it_exited_ends_at_the_next_pass() {
+    let _s = serial();
+    let st = tempfile::tempdir().unwrap();
+    let a = grant(st.path(), "p", "tab-a", Class::Cloud);
+    let (id, uid) = live_helper(st.path(), "tab-a", "codex");
+    let h = grant_helper(st.path(), &id, "tab-a", Class::Cloud);
+    let w = World2::new();
+    revoke_tab(&a.pty);
+    sweep_with(&session_alive, &|_| true, w.now);
+    let mark = |_: &str| {};
+    let pass = |exists: &dyn Fn(&str) -> bool| helper::tick_in(st.path(), "p", w.now, &session_alive, &|_| None, &mark, exists);
+    pass(&|_| true);
+    assert!(session::live_by_uid(st.path(), &uid).is_some(), "the asker's tab is still in the layout: it may come back");
+    pass(&|tab| tab != "tab-a");
+    assert!(session::live_by_uid(st.path(), &uid).is_none(), "the asker's tab is gone: its helper ends");
+    assert!(session::live_in(st.path(), "p").is_empty(), "the window unmounts its pane");
+    cleanup(st.path(), &[&a, &h]);
 }
 
 #[test]

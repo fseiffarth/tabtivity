@@ -296,8 +296,14 @@ pub fn sweep() -> bool { sweep_with(&crate::services::root_mcp::session_alive, &
 /// keeps it, a close does not. Anything but a plain "no such tab" counts as
 /// still there.
 fn tab_exists(b: &Binding) -> bool {
+    tab_in_layout(&b.seat.state, &b.seat.scope, &b.seat.id)
+}
+
+/// [`tab_exists`] for a saved tab id of `scope` (the helpers' pass has no binding for an asker that left).
+pub(super) fn tab_in_layout(state: &Path, scope: &str, tab: &str) -> bool {
     use crate::services::workspace::{read_tab_in, TAB_NOT_FOUND};
-    !matches!(read_tab_in(&b.seat.path(), &b.seat.id, || Ok(())), Err(e) if e == TAB_NOT_FOUND)
+    let path = crate::services::mobile_control::headless::session_file(state, scope);
+    !matches!(read_tab_in(&path, tab, || Ok(())), Err(e) if e == TAB_NOT_FOUND)
 }
 
 pub(super) fn sweep_with(alive: &dyn Fn(&str) -> bool, exists: &dyn Fn(&Binding) -> bool, now: Now) -> bool {
