@@ -4,6 +4,7 @@
  * traffic. Everything here is courtesy data from agents (claims) or a floor
  * (changed files): a warning, never a lock, and nothing is refused on it.
  */
+import type { TranslationKey } from "../i18n";
 import type { TabMessage, TabMessagesChanged, TabMessagesClaim } from "../window/tabsMcp";
 
 const parts = (path: string) => path.replace(/\/+$/, "").split("/");
@@ -74,4 +75,25 @@ export function boardWarnings(claims: readonly TabMessagesClaim[], changed: TabM
 export function timeline(messages: readonly TabMessage[]): TabMessage[] {
   const at = (m: TabMessage) => m.sentAtMs ?? (Date.parse(m.sentAt) || 0);
   return [...messages].sort((a, b) => at(a) - at(b) || a.id.localeCompare(b.id));
+}
+
+/** One host event as a sentence, from its structured fields. The event is
+ *  recorded by the app, but the paths in it were chosen by an agent: all of it
+ *  is plain React text. `labelOf` names a saved tab id. */
+export function hostEventText(
+  m: TabMessage,
+  labelOf: (id: string) => string,
+  t: (key: TranslationKey, params?: Record<string, string | number>) => string,
+): string {
+  const event = m.event ?? {};
+  const name = typeof event.event === "string" ? event.event : "";
+  const tab = typeof event.tab === "string" ? labelOf(event.tab) : labelOf(m.toTab);
+  if (name === "claim_conflict") {
+    const paths = Array.isArray(event.paths) ? event.paths.filter((p): p is string => typeof p === "string").join(", ") : "";
+    return t("tabsMcp.board.event.claim_conflict", { tab, paths });
+  }
+  if (name === "helper") {
+    return t("tabsMcp.board.event.helper", { tab: labelOf(m.toTab), status: typeof event.status === "string" ? event.status : "" });
+  }
+  return t("tabsMcp.board.event.other", { event: name });
 }

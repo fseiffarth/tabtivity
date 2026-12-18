@@ -99,7 +99,10 @@ Claude tab sees a short hint beside your next prompt. To prompt an idle tab to
 read its messages, open its row in the cockpit: **Messages** lists every
 message it sent or received, as written, and **Deliver** queues a fixed
 "read your inbox" notice that is typed once the tab is idle; the message text
-itself is never typed. **Clear** removes the project's messages. The tab's
+itself is never typed. The fold also lists the board posts that tab can read,
+your own posts to it (marked **You**) and the app's events about it, and
+**Open board** jumps to the project's Board (below). **Clear** removes the
+project's messages. The tab's
 hover card shows how many are unread.
 
 The whole project's traffic is on its **Board**: open the cockpit's **Projects**

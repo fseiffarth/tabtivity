@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
 import { create } from "zustand";
 import { listen } from "@tauri-apps/api/event";
 import { subscribeTauri } from "../hooks/useTauriListener";
@@ -23,16 +23,17 @@ import {
  * nothing polls.
  */
 interface TabMessagesState {
+  /** Keyed by {@link trafficKey}: a scope's messages, or one tab's view of them. */
   byScope: Record<string, TabMessage[]>;
   /** The round counter, Stop and claims; null where the backend has no board. */
   boardByScope: Record<string, TabMessagesBoard | null>;
   /** What each live tab changed; null where the backend has no reading. */
   changedByScope: Record<string, TabMessagesChanged | null>;
-  refresh: (scope: string) => Promise<void>;
+  refresh: (scope: string, tabId?: string) => Promise<void>;
   refreshBoard: (scope: string) => Promise<void>;
   refreshChanged: (scope: string) => Promise<void>;
-  /** Keep `scope`'s messages current until the returned release. */
-  watch: (scope: string) => () => void;
+  /** Keep `scope`'s messages (or those one tab can read) current until the returned release. */
+  watch: (scope: string, tabId?: string) => () => void;
   /** Keep `scope`'s board state (rounds, Stop, claims) current. */
   watchBoard: (scope: string) => () => void;
   /** Keep `scope`'s changed files current (git runs: only for a Board on screen). */
@@ -44,6 +45,17 @@ const watchers: Record<Topic, Map<string, number>> = { messages: new Map(), boar
 let stop: (() => void) | null = null;
 /** Bumped per refresh of a scope and topic, so a slow answer never overwrites a newer one. */
 const generation = new Map<string, number>();
+
+/** The key of a scope's messages in `byScope`; with a tab, what that tab can
+ *  read (its direct messages, the user's and the app's to it, and the board
+ *  posts of its class: the backend's own filter). */
+export function trafficKey(scope: string, tabId?: string): string {
+  return tabId ? `${scope}\0${tabId}` : scope;
+}
+const splitKey = (key: string): [string, string | undefined] => {
+  const at = key.indexOf("\0");
+  return at < 0 ? [key, undefined] : [key.slice(0, at), key.slice(at + 1)];
+};
 
 function newRun(topic: Topic, scope: string): number {
   const key = `${topic}\0${scope}`;
@@ -72,7 +84,7 @@ function retain(topic: Topic, scope: string, refetch: (scope: string) => Promise
 
 export const useTabMessagesStore = create<TabMessagesState>((set, get) => {
   const refreshAll = () => {
-    for (const scope of watchers.messages.keys()) void get().refresh(scope);
+    for (const key of watchers.messages.keys()) void get().refresh(...splitKey(key));
     for (const scope of watchers.board.keys()) void get().refreshBoard(scope);
     for (const scope of watchers.changed.keys()) void get().refreshChanged(scope);
   };
@@ -80,11 +92,12 @@ export const useTabMessagesStore = create<TabMessagesState>((set, get) => {
     byScope: {},
     boardByScope: {},
     changedByScope: {},
-    refresh: async (scope) => {
-      const run = newRun("messages", scope);
-      const messages = await tabMessages(scope);
-      if (!isCurrent("messages", scope, run)) return;
-      set((s) => ({ byScope: { ...s.byScope, [scope]: messages } }));
+    refresh: async (scope, tabId) => {
+      const key = trafficKey(scope, tabId);
+      const run = newRun("messages", key);
+      const messages = await tabMessages(scope, tabId);
+      if (!isCurrent("messages", key, run)) return;
+      set((s) => ({ byScope: { ...s.byScope, [key]: messages } }));
     },
     refreshBoard: async (scope) => {
       const run = newRun("board", scope);
@@ -98,7 +111,7 @@ export const useTabMessagesStore = create<TabMessagesState>((set, get) => {
       if (!isCurrent("changed", scope, run)) return;
       set((s) => ({ changedByScope: { ...s.changedByScope, [scope]: changed } }));
     },
-    watch: (scope) => retain("messages", scope, get().refresh, refreshAll),
+    watch: (scope, tabId) => retain("messages", trafficKey(scope, tabId), () => get().refresh(scope, tabId), refreshAll),
     watchBoard: (scope) => retain("board", scope, get().refreshBoard, refreshAll),
     watchChanged: (scope) => retain("changed", scope, get().refreshChanged, refreshAll),
   };
@@ -106,21 +119,24 @@ export const useTabMessagesStore = create<TabMessagesState>((set, get) => {
 
 const NONE: readonly TabMessage[] = [];
 
-/** Watch `scope` for as long as the surrounding pane is visible and `enabled` holds. */
-function useWatch(scope: string | undefined, enabled: boolean, watch: (scope: string) => () => void) {
+/** Run `start` (a store watch; its return releases it) for as long as the
+ *  surrounding pane is visible and `enabled` holds. */
+function useWatch(scope: string | undefined, enabled: boolean, start: (scope: string) => () => void) {
   const visible = usePaneVisible();
   const active = !!scope && enabled && visible;
   useEffect(() => {
     if (!active || !scope) return;
-    return watch(scope);
-  }, [active, scope, watch]);
+    return start(scope);
+  }, [active, scope, start]);
 }
 
 /** `scope`'s messages, kept current while the surrounding pane is visible and
- *  `enabled` holds; `[]` until the first answer. */
-export function useTabMessages(scope: string | undefined, enabled = true): readonly TabMessage[] {
-  useWatch(scope, enabled, useTabMessagesStore.getState().watch);
-  return useTabMessagesStore((s) => (scope ? s.byScope[scope] : undefined)) ?? NONE;
+ *  `enabled` holds; `[]` until the first answer. With `tabId`, what that one
+ *  tab can read instead of everything. */
+export function useTabMessages(scope: string | undefined, enabled = true, tabId?: string): readonly TabMessage[] {
+  const start = useCallback((s: string) => useTabMessagesStore.getState().watch(s, tabId), [tabId]);
+  useWatch(scope, enabled, start);
+  return useTabMessagesStore((s) => (scope ? s.byScope[trafficKey(scope, tabId)] : undefined)) ?? NONE;
 }
 
 /** `scope`'s board state (round counter, Stop, claims), kept current like

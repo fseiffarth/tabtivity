@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { boardWarnings, timeline, type BoardWarning } from "../../lib/cockpit/tabBoard";
+import { boardWarnings, hostEventText, timeline, type BoardWarning } from "../../lib/cockpit/tabBoard";
 import { isRosterAgentKind } from "../../lib/agents/agentRoster";
 import { useT } from "../../lib/i18n";
-import { clearTabMessages, postTabMessage, type TabMessage } from "../../lib/window/tabsMcp";
+import { clearTabMessages, postTabMessage } from "../../lib/window/tabsMcp";
 import { queuePromptForTab } from "../../stores/agents/agentPrompts";
 import { useTabBoard, useTabChanged, useTabMessages, useTabMessagesStore } from "../../stores/tabMessages";
 import { useTabsStore } from "../../stores/tabs";
@@ -17,23 +17,6 @@ const POST_ERRORS = ["off", "invalid", "too_large", "not_found", "inbox_full", "
 
 /** The post box sends at most what `tabs_mcp::MAX_TEXT_CHARS` accepts. */
 const MAX_TEXT = 4000;
-
-/** One host event as a sentence, from its structured fields. The fields are
- *  recorded by the app, but the paths in them were chosen by an agent: all of
- *  it is plain React text. */
-function eventLine(m: TabMessage, labelOf: (id: string) => string, t: ReturnType<typeof useT>): string {
-  const event = m.event ?? {};
-  const name = typeof event.event === "string" ? event.event : "";
-  const tab = typeof event.tab === "string" ? labelOf(event.tab) : labelOf(m.toTab);
-  if (name === "claim_conflict") {
-    const paths = Array.isArray(event.paths) ? event.paths.filter((p): p is string => typeof p === "string").join(", ") : "";
-    return t("tabsMcp.board.event.claim_conflict", { tab, paths });
-  }
-  if (name === "helper") {
-    return t("tabsMcp.board.event.helper", { tab, status: typeof event.status === "string" ? event.status : "" });
-  }
-  return t("tabsMcp.board.event.other", { event: name });
-}
 
 /**
  * A project's Board (`docs/tab_coordination_plan.md`, step 6), the expansion
@@ -169,7 +152,7 @@ export function ProjectBoard({ scope, projectName }: { scope: string; projectNam
             <div key={m.id} className="cockpit-note-field cockpit-board-row" data-kind={kind}>
               <span className={`cockpit-note-tag${kind === "user" ? " is-you" : ""}`}>{t("tabsMcp.board.route", { from, to: recipient })}</span>{" "}
               <span className="cockpit-meta">{formatClock(m.sentAtMs ?? Date.parse(m.sentAt))} · {read}</span>
-              <p className="cockpit-note-text">{kind === "host" ? eventLine(m, labelOf, t) : m.text}</p>
+              <p className="cockpit-note-text">{kind === "host" ? hostEventText(m, labelOf, t) : m.text}</p>
             </div>
           );
         })}

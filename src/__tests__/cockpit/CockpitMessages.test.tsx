@@ -25,9 +25,11 @@ import { buildRoster, type RosterOptions, type RosterRow } from "../../lib/cockp
 import { PaneVisibleContext } from "../../lib/files/fileAccess";
 import type { TabMessage } from "../../lib/window/tabsMcp";
 import { queuePromptForTab } from "../../stores/agents/agentPrompts";
+import { useCockpitStore } from "../../stores/cockpit";
 import { useProjectsStore } from "../../stores/projects";
+import { useRootOverlayStore } from "../../stores/rootOverlay";
 import { useSettingsStore } from "../../stores/settings";
-import { unreadFor, useTabMessagesStore } from "../../stores/tabMessages";
+import { trafficKey, unreadFor, useTabMessagesStore } from "../../stores/tabMessages";
 import { useTabsStore, type TabEntry } from "../../stores/tabs";
 
 const NOTICE = "Other agent tabs of this project left you messages.";
@@ -115,7 +117,7 @@ describe("the Messages fold", () => {
       </PaneVisibleContext.Provider>,
     );
     await flush();
-    expect(invoke).toHaveBeenCalledWith("tabs_mcp_traffic", { scope: "p1", tabId: null });
+    expect(invoke).toHaveBeenCalledWith("tabs_mcp_traffic", { scope: "p1", tabId: "tab-b" });
     expect(screen.getByText(MARKUP)).toBeTruthy();
   });
 
@@ -135,7 +137,59 @@ describe("the Messages fold", () => {
     await act(async () => handler!({ event: "tabs-mcp-changed", id: 1, payload: null }));
     await flush();
     expect(screen.getByText("again")).toBeTruthy();
-    expect(unreadFor(useTabMessagesStore.getState().byScope.p1 ?? [], "tab-b")).toBe(2);
+    expect(unreadFor(useTabMessagesStore.getState().byScope[trafficKey("p1", "tab-b")] ?? [], "tab-b")).toBe(2);
+  });
+});
+
+describe("the Messages fold's kinds and the Board link", () => {
+  const board = (m: Partial<TabMessage> & { id: string }): TabMessage => ({
+    fromTab: "", toTab: "", sentAt: "2026-11-14T10:10:00Z", text: "", read: false, board: true, ...m,
+  });
+  beforeEach(() => {
+    traffic = [
+      ...traffic,
+      board({ id: "m_4", kind: "tab", fromTab: "tab-a", text: "rebasing now", readBy: ["tab-a"], read: true }),
+      board({ id: "m_5", kind: "user", text: "stop editing", readBy: [] }),
+      { id: "m_6", kind: "user", fromTab: "", toTab: "tab-b", sentAt: "2026-11-14T10:11:00Z", text: "only you", read: false },
+      { id: "m_7", kind: "host", fromTab: "", toTab: "tab-b", sentAt: "2026-11-14T10:12:00Z", text: "", read: false,
+        event: { event: "claim_conflict", tab: "tab-a", paths: ["src/a.ts"] } },
+      { id: "m_8", kind: "tab", fromTab: "tab-a", toTab: "tab-c", sentAt: "2026-11-14T10:13:00Z", text: "not for tab-b", read: false },
+    ];
+  });
+
+  it("shows the board posts the tab can read, your posts to it and the app's events, each marked", async () => {
+    const { container } = render(<CockpitMessages row={rowOf(tabB)} />);
+    await flush();
+    expect(screen.getByText("board post from Writer")).toBeTruthy();
+    expect(screen.getByText("rebasing now")).toBeTruthy();
+    expect(screen.getByText("board post from you")).toBeTruthy();
+    expect(screen.getByText("from you")).toBeTruthy();
+    expect(screen.getByText("only you")).toBeTruthy();
+    expect(screen.getByText("from the app")).toBeTruthy();
+    expect(screen.getByText("Writer claimed overlapping paths: src/a.ts")).toBeTruthy();
+    const yours = [...container.querySelectorAll(".cockpit-note-tag.is-you")].map((e) => e.textContent);
+    expect(yours.sort()).toEqual(["board post from you", "from you"]);
+    expect(screen.queryByText("not for tab-b")).toBeNull();
+    expect(container.textContent).toContain("not by you");
+    expect(container.textContent).toContain("Your own are marked You");
+  });
+
+  it("counts a board post the tab has not read as unread, and not one it already read", async () => {
+    const { container } = render(<CockpitMessages row={rowOf(tabA)} />);
+    await flush();
+    // m_4 is tab-a's own post; m_5 is the user's unread board post; m_6/m_7 are tab-b's.
+    expect(container.textContent).toContain("1 unread");
+    expect((screen.getByRole("button", { name: "Deliver" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("Open board asks the Projects view for this project's Board", async () => {
+    useCockpitStore.setState({ boardAsked: null });
+    useRootOverlayStore.setState({ open: false, view: "now" });
+    render(<CockpitMessages row={rowOf(tabB)} />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Open board" }));
+    expect(useCockpitStore.getState().boardAsked).toBe("p1");
+    expect(useRootOverlayStore.getState().view).toBe("projects");
   });
 });
 
