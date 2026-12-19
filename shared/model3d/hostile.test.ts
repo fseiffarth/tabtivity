@@ -268,6 +268,10 @@ describe("caps", () => {
     expect(isAsciiModel("stl", textBuffer("solid x\nendsolid x\n".repeat(10)))).toBe(true);
     expect(isAsciiModel("ply", ply(["format ascii 1.0"]))).toBe(true);
     expect(isAsciiModel("ply", ply(["format binary_little_endian 1.0"]))).toBe(false);
+    // The format line may sit far into the header, behind comments.
+    const comments = Array.from({ length: 40 }, (_, i) => `comment ${"x".repeat(60)} ${i}`);
+    expect(isAsciiModel("ply", ply([...comments, "format ascii 1.0"]))).toBe(true);
+    expect(isAsciiModel("ply", ply([...comments, "format binary_little_endian 1.0"]))).toBe(false);
   });
 
   it("parseModel refuses a file over its cap before reading it", async () => {

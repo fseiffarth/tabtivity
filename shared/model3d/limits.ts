@@ -40,10 +40,14 @@ export function isAsciiModel(format: ModelFormat, bytes: ArrayBuffer): boolean {
       return 84 + declared * 50 !== bytes.byteLength;
     }
     case "ply": {
-      const head = new Uint8Array(bytes, 0, Math.min(bytes.byteLength, 512));
+      // The whole header (`checkPly` allows 64 KiB of it, and comments may come
+      // before the format line): a short window would let a text file past the
+      // text cap by pushing its `format ascii` line out of sight.
+      const head = new Uint8Array(bytes, 0, Math.min(bytes.byteLength, 65536));
       let text = "";
       for (let i = 0; i < head.length; i++) text += String.fromCharCode(head[i]);
-      return /^format\s+ascii\b/m.test(text);
+      const end = text.search(/(^|\n)end_header\r?\n/);
+      return /^format\s+ascii\b/m.test(end < 0 ? text : text.slice(0, end));
     }
   }
 }
