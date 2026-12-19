@@ -96,6 +96,8 @@ export function ModelView({
   const settlingRef = useRef(false);
   const againRef = useRef(false);
   const staleRef = useRef(false);
+  // The reload in flight's own abort: its parse Worker stops with the file it follows.
+  const reloadAbortRef = useRef<AbortController | null>(null);
   // How long the last read + parse took and when it ended: the next automatic
   // reload waits ten times as long (a writer that saves in bursts must not keep
   // the one window's main thread parsing), and a slow parse is asked for.
@@ -129,6 +131,8 @@ export function ModelView({
     const canvas = canvasRef.current;
     const fmt = modelFormatOf(basename(path));
     let cancelled = false;
+    // Aborting stops this load's parse Worker (cancel, unmount, a newer path).
+    const controller = new AbortController();
     let stage: ModelStage | null = null;
     if (!canvas || !fmt) {
       setLoad({ kind: "model", error: new ModelError("parse_failed") });
@@ -146,7 +150,8 @@ export function ModelView({
         const began = Date.now();
         const bytes = await readFileBytes(path, scope);
         if (cancelled) return;
-        model = await parseModel(toArrayBuffer(bytes), fmt, { host: "desktop", lowPower });
+        // This load's own buffer moves into the Worker; the Worker stops with the load.
+        model = await parseModel(toArrayBuffer(bytes), fmt, { host: "desktop", lowPower, signal: controller.signal, transfer: true });
         costRef.current = { ms: Date.now() - began, at: Date.now() };
         if (cancelled) {
           model.dispose();
@@ -189,6 +194,8 @@ export function ModelView({
     return () => {
       cancelled = true;
       genBox.n++;
+      controller.abort();
+      reloadAbortRef.current?.abort();
       stage?.dispose();
       stageRef.current = null;
     };
@@ -287,6 +294,8 @@ export function ModelView({
         }
         setChanged(false);
         let model: ParsedModel | null = null;
+        const reload = new AbortController();
+        reloadAbortRef.current = reload;
         try {
           const began = Date.now();
           const cap = modelByteCap(fmt, "desktop");
@@ -294,7 +303,7 @@ export function ModelView({
           const bytes = await readFileBytes(p, s);
           if (gen !== genRef.current.n) return;
           const lowPower = document.documentElement.hasAttribute("data-software-paint");
-          model = await parseModel(toArrayBuffer(bytes), fmt, { host: "desktop", lowPower });
+          model = await parseModel(toArrayBuffer(bytes), fmt, { host: "desktop", lowPower, signal: reload.signal, transfer: true });
           costRef.current = { ms: Date.now() - began, at: Date.now() };
           if (gen !== genRef.current.n) {
             model.dispose();
@@ -307,6 +316,8 @@ export function ModelView({
         } catch {
           model?.dispose();
           if (gen === genRef.current.n) setReloadFailed(true);
+        } finally {
+          if (reloadAbortRef.current === reload) reloadAbortRef.current = null;
         }
       } while (againRef.current && gen === genRef.current.n);
     } finally {

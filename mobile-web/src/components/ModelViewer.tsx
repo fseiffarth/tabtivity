@@ -94,7 +94,9 @@ export default function ModelViewer({ url, format, bytes, onBytes, onReady, onFa
       if (cancelled) return;
       hostCalls.current.onBytes?.(data);
       try {
-        parsed = await parseModel(data, format, { host: "phone" });
+        // The Worker is stopped with the view; `data` is copied in, not moved,
+        // because the host keeps it (`onBytes` above hands it on for the offline save).
+        parsed = await parseModel(data, format, { host: "phone", signal: controller.signal });
         // Closed while it parsed: the cleanup ran before there was a model to free.
         if (cancelled) { parsed.dispose(); parsed = null; return; }
         const next = new ModelStage(element, {

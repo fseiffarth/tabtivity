@@ -6,6 +6,9 @@ import { NAMES } from "./src/lib/brand.ts";
 export default defineConfig(async () => ({
   plugins: [react()],
   clearScreen: false,
+  // The 3D model parse Worker (`shared/model3d/parseWorker.ts`) is a module
+  // worker: its own chunk, never part of an entry chunk.
+  worker: { format: "es" },
   build: {
     // Vite 6's default browser floor, kept on vite 8 (whose default rose to
     // Safari 16.4 / Chrome 111): macOS 10.15's WebKit and older phones.

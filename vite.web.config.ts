@@ -31,6 +31,9 @@ export default defineConfig({
   plugins: [react(), webEntry()],
   base: "/desktop/",
   clearScreen: false,
+  // The 3D model parse Worker (`shared/model3d/parseWorker.ts`) is a module
+  // worker: its own chunk, never part of an entry chunk.
+  worker: { format: "es" },
   resolve: {
     alias: [
       // Same reason as vite.config.ts: pdfjs-dist exposes only `main`.
