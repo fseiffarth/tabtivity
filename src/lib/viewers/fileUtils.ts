@@ -2,6 +2,7 @@ import type { TranslationKey } from "../i18n";
 import { relativePathWithin } from "../paths";
 import { LEGACY_BRAND } from "../brand";
 import { isEventFileName } from "./tensorboard";
+import { MODEL_EXTENSIONS } from "../../../shared/model3d/formats";
 
 export interface FileEntry {
   name: string;
@@ -75,6 +76,10 @@ export type InternalViewer =
   | "gitmerge"
   | "odt"
   | "media"
+  // A 3D model (`.stl` `.obj` `.ply` `.glb`) in the native orbit viewer (shared
+  // core `shared/model3d`). No fallback when opted out — the bytes are binary —
+  // so the file goes back to the external app.
+  | "model"
   | "gif"
   | "html"
   | "sqlite"
@@ -105,6 +110,10 @@ const MEDIA_EXTS = new Set([
   ".mp3", ".wav", ".ogg", ".oga", ".flac", ".m4a", ".aac", ".opus",
   ".mp4", ".webm", ".mov", ".mkv", ".m4v", ".ogv",
 ]);
+
+// 3D model formats the native model viewer draws (`shared/model3d`). Binary (or
+// not text worth editing), so deliberately NOT in TEXT_EXTS.
+const MODEL_EXTS: ReadonlySet<string> = new Set(MODEL_EXTENSIONS);
 
 // SQLite database files → the table-browser viewer (Dev C). These are binary, so
 // they are deliberately NOT in TEXT_EXTS; the viewer reads them via the backend.
@@ -290,6 +299,8 @@ function naturalViewerFor(entry: FileEntry): InternalViewer | null {
   if (ext === ".odt") return "odt";
   // Audio/video → the native media player (Dev D).
   if (MEDIA_EXTS.has(ext)) return "media";
+  // 3D models → the native orbit viewer.
+  if (MODEL_EXTS.has(ext)) return "model";
   // SQLite databases → the table-browser viewer (Dev C).
   if (SQLITE_EXTS.has(ext)) return "sqlite";
   // Spreadsheets → the CSV/TSV table viewer, which loads them via the backend
@@ -454,6 +465,12 @@ export const VIEWER_PREF_TYPES: ViewerTypeMeta[] = [
     id: "media",
     labelKey: "viewerType.media",
     extensions: [".mp3", ".mp4", ".webm", ".wav", "…"],
+    autocomplete: false,
+  },
+  {
+    id: "model",
+    labelKey: "viewerType.model",
+    extensions: [...MODEL_EXTENSIONS],
     autocomplete: false,
   },
   {

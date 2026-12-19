@@ -1,0 +1,493 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Mesh, MeshStandardMaterial, type Scene, type PerspectiveCamera } from "three";
+import { ModelError } from "./errors";
+import { parseModel } from "./parse";
+import { ModelStage, type StageRenderer, type StageOptions } from "./stage";
+import { asciiStl, cubeTriangles } from "./testModels";
+import type { MeasureEvent, StageColors } from "./types";
+
+const COLORS: StageColors = {
+  background: "#101010",
+  model: "#b0b0b0",
+  backFace: "#404040",
+  measure: "#ff8800",
+  grid: "#303030",
+};
+
+let frames: Array<{ id: number; cb: FrameRequestCallback }> = [];
+let nextFrame = 1;
+
+function last<T>(a: T[]): T | undefined {
+  return a[a.length - 1];
+}
+
+function flushFrames(): void {
+  const run = frames;
+  frames = [];
+  for (const f of run) f.cb(0);
+}
+
+beforeEach(() => {
+  frames = [];
+  nextFrame = 1;
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+    const id = nextFrame++;
+    frames.push({ id, cb });
+    return id;
+  });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+    frames = frames.filter((f) => f.id !== id);
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+interface Rig {
+  stage: ModelStage;
+  canvas: HTMLCanvasElement;
+  renderer: StageRenderer & { events: string[]; render: ReturnType<typeof vi.fn> };
+  measures: MeasureEvent[];
+}
+
+function rig(extra: Partial<StageOptions> = {}): Rig {
+  const canvas = document.createElement("canvas");
+  Object.defineProperty(canvas, "clientWidth", { value: 200, configurable: true });
+  Object.defineProperty(canvas, "clientHeight", { value: 200, configurable: true });
+  canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 200, right: 200, bottom: 200, x: 0, y: 0, toJSON() {} });
+  canvas.setPointerCapture = vi.fn();
+  canvas.releasePointerCapture = vi.fn();
+  canvas.hasPointerCapture = vi.fn(() => false);
+  const events: string[] = [];
+  const renderer = {
+    domElement: canvas,
+    localClippingEnabled: false,
+    events,
+    setPixelRatio: vi.fn(),
+    setSize: vi.fn(),
+    setClearColor: vi.fn(),
+    render: vi.fn((_s: Scene, _c: PerspectiveCamera) => { events.push("render"); }),
+    dispose: vi.fn(() => { events.push("renderer.dispose"); }),
+    forceContextLoss: vi.fn(() => { events.push("forceContextLoss"); }),
+  };
+  const measures: MeasureEvent[] = [];
+  const stage = new ModelStage(canvas, {
+    colors: COLORS,
+    maxTriangles: 1000,
+    onMeasure: (m) => measures.push(m),
+    createRenderer: () => renderer,
+    ...extra,
+  });
+  flushFrames();
+  renderer.render.mockClear();
+  events.length = 0;
+  return { stage, canvas, renderer, measures };
+}
+
+async function cube(size = 10) {
+  return parseModel(asciiStl(cubeTriangles(size)), "stl");
+}
+
+function pointer(canvas: HTMLCanvasElement, type: string, x: number, y: number, id = 1): void {
+  const e = new MouseEvent(type, { clientX: x, clientY: y, button: 0, bubbles: true });
+  Object.defineProperty(e, "pointerId", { value: id });
+  Object.defineProperty(e, "pointerType", { value: "mouse" });
+  canvas.dispatchEvent(e);
+}
+
+function click(canvas: HTMLCanvasElement, x: number, y: number): void {
+  pointer(canvas, "pointerdown", x, y);
+  pointer(canvas, "pointerup", x, y);
+}
+
+function meshOf(stage: ModelStage): Mesh {
+  const found: Mesh[] = [];
+  (stage as unknown as { meshes: Mesh[] }).meshes.forEach((m) => found.push(m));
+  return found[0];
+}
+
+describe("ModelStage construction", () => {
+  it("setup: the renderer is sized, cleared with the theme and clips locally", () => {
+    const { renderer } = rig();
+    expect(renderer.setSize).toHaveBeenCalledWith(200, 200, false);
+    expect(renderer.setClearColor).toHaveBeenCalledWith(COLORS.background);
+    expect(renderer.localClippingEnabled).toBe(true);
+  });
+
+  it("lowPower asks for no antialiasing and pixel ratio 1", () => {
+    const seen: Array<{ antialias: boolean }> = [];
+    const r = rig({
+      lowPower: true,
+      createRenderer: (_c, o) => {
+        seen.push(o);
+        return rig().renderer;
+      },
+    });
+    expect(seen).toEqual([{ antialias: false }]);
+    expect(r.stage).toBeTruthy();
+  });
+
+  it("a normal stage antialiases", () => {
+    const seen: Array<{ antialias: boolean }> = [];
+    rig({ createRenderer: (_c, o) => (seen.push(o), rig().renderer) });
+    expect(seen).toEqual([{ antialias: true }]);
+  });
+
+  it("reports no_webgl when the browser gives no context", () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const canvas = document.createElement("canvas");
+    try {
+      new ModelStage(canvas, { colors: COLORS, maxTriangles: 10 });
+      throw new Error("should have thrown");
+    } catch (e) {
+      expect(e).toBeInstanceOf(ModelError);
+      expect((e as ModelError).code).toBe("no_webgl");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe("ModelStage.show", () => {
+  it("returns the size and the counts of the model", async () => {
+    const { stage } = rig();
+    const stats = stage.show(await cube(10));
+    expect(stats.triangles).toBe(12);
+    expect(stats.vertices).toBe(36);
+    expect(stats.size.map((n) => Math.round(n))).toEqual([10, 10, 10]);
+  });
+
+  it("uses the format's up axis, and refuses to draw nothing", async () => {
+    const { stage } = rig();
+    expect(stage.defaultUpAxis("stl")).toBe("z");
+    expect(stage.defaultUpAxis("ply")).toBe("z");
+    expect(stage.defaultUpAxis("obj")).toBe("y");
+    expect(stage.defaultUpAxis("glb")).toBe("y");
+    stage.show(await cube());
+    expect(stage.upAxis).toBe("z");
+  });
+
+  it("refuses a model over the triangle limit and frees it", async () => {
+    const { stage } = rig({ maxTriangles: 5 });
+    const model = await cube();
+    const dispose = vi.spyOn(model, "dispose");
+    try {
+      stage.show(model);
+      throw new Error("should have thrown");
+    } catch (e) {
+      expect((e as ModelError).code).toBe("too_large");
+      expect((e as ModelError).triangles).toBe(12);
+      expect((e as ModelError).limit).toBe(5);
+    }
+    expect(dispose).toHaveBeenCalled();
+  });
+
+  it("refuses an empty model", () => {
+    const { stage } = rig();
+    const dispose = vi.fn();
+    expect(() =>
+      stage.show({ format: "stl", object: new Mesh(), triangles: 0, vertices: 0, dispose }),
+    ).toThrow(ModelError);
+    expect(dispose).toHaveBeenCalled();
+  });
+
+  it("recolours the neutral material with the theme", async () => {
+    const { stage } = rig();
+    stage.show(await cube());
+    const mat = meshOf(stage).material as MeshStandardMaterial;
+    expect(mat.color.getHexString()).toBe("b0b0b0");
+    stage.setColors({ ...COLORS, model: "#ff0000" });
+    expect(mat.color.getHexString()).toBe("ff0000");
+  });
+
+  it("frees the previous model when another is shown", async () => {
+    const { stage } = rig();
+    stage.show(await cube());
+    const first = meshOf(stage);
+    const geoDispose = vi.spyOn(first.geometry, "dispose");
+    stage.show(await cube(20));
+    expect(geoDispose).toHaveBeenCalled();
+  });
+
+  it("keepView keeps mode, up axis and cut across a reload; a new file resets them", async () => {
+    const { stage } = rig();
+    stage.show(await cube());
+    stage.setMode("wireframe");
+    stage.setUpAxis("y");
+    stage.setCut({ axis: "x", at: 0.5, flip: false });
+    stage.show(await cube(), true);
+    expect(stage.mode).toBe("wireframe");
+    expect(stage.upAxis).toBe("y");
+    expect((meshOf(stage).material as MeshStandardMaterial).clippingPlanes).toHaveLength(1);
+    stage.show(await cube(), false);
+    expect(stage.mode).toBe("smooth");
+    expect(stage.upAxis).toBe("z");
+    expect((meshOf(stage).material as MeshStandardMaterial).clippingPlanes).toBeNull();
+  });
+});
+
+describe("render modes", () => {
+  it("smooth, flat and wireframe set the material flags", async () => {
+    const { stage } = rig();
+    stage.show(await cube());
+    const mat = meshOf(stage).material as MeshStandardMaterial;
+    expect([mat.flatShading, mat.wireframe]).toEqual([false, false]);
+    stage.setMode("flat");
+    expect([mat.flatShading, mat.wireframe]).toEqual([true, false]);
+    stage.setMode("wireframe");
+    expect([mat.flatShading, mat.wireframe]).toEqual([false, true]);
+    stage.setMode("smooth");
+    expect([mat.flatShading, mat.wireframe]).toEqual([false, false]);
+  });
+});
+
+describe("drawing on demand", () => {
+  it("coalesces any number of changes into one draw per frame", async () => {
+    const { stage, renderer } = rig();
+    stage.show(await cube());
+    stage.setMode("flat");
+    stage.setMode("wireframe");
+    stage.setCut({ axis: "z", at: 0.3, flip: false });
+    stage.fit();
+    expect(renderer.render).not.toHaveBeenCalled();
+    flushFrames();
+    expect(renderer.render).toHaveBeenCalledTimes(1);
+    flushFrames();
+    expect(renderer.render).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws nothing without a change, and never schedules a loop", async () => {
+    const { stage, renderer } = rig();
+    stage.show(await cube());
+    flushFrames();
+    renderer.render.mockClear();
+    flushFrames();
+    flushFrames();
+    expect(renderer.render).not.toHaveBeenCalled();
+    expect(frames).toHaveLength(0);
+  });
+
+  it("a hidden stage draws nothing and catches up once on show", async () => {
+    const { stage, renderer } = rig();
+    stage.show(await cube());
+    flushFrames();
+    renderer.render.mockClear();
+    stage.setActive(false);
+    stage.setMode("flat");
+    stage.setCut({ axis: "x", at: 0.5, flip: false });
+    flushFrames();
+    expect(renderer.render).not.toHaveBeenCalled();
+    stage.setActive(true);
+    flushFrames();
+    expect(renderer.render).toHaveBeenCalledTimes(1);
+  });
+
+  it("a resize redraws", () => {
+    const { stage, canvas, renderer } = rig();
+    Object.defineProperty(canvas, "clientWidth", { value: 300, configurable: true });
+    stage.resize();
+    expect(renderer.setSize).toHaveBeenLastCalledWith(300, 200, false);
+    flushFrames();
+    expect(renderer.render).toHaveBeenCalledTimes(1);
+  });
+
+  it("the light follows the camera", async () => {
+    const { stage, renderer } = rig();
+    stage.show(await cube());
+    flushFrames();
+    const [scene, camera] = renderer.render.mock.calls[renderer.render.mock.calls.length - 1] as [Scene, PerspectiveCamera];
+    const light = scene.children.find((c) => (c as { isDirectionalLight?: boolean }).isDirectionalLight)!;
+    expect(light.position.toArray()).toEqual(camera.position.toArray());
+  });
+});
+
+describe("cut", () => {
+  it("clips the model with one plane and draws back faces darker while on", async () => {
+    const { stage } = rig();
+    stage.show(await cube(10));
+    const mesh = meshOf(stage);
+    const mat = mesh.material as MeshStandardMaterial;
+    expect(mat.clippingPlanes).toBeNull();
+    stage.setCut({ axis: "x", at: 0.5, flip: false });
+    expect(mat.clippingPlanes).toHaveLength(1);
+    const backs = mesh.children.filter((c) => c.userData.back) as Mesh[];
+    expect(backs).toHaveLength(1);
+    expect((backs[0].material as unknown as { color: { getHexString(): string } }).color.getHexString()).toBe("404040");
+    // Z-up STL: the model's X axis stays the world's X, and 0.5 is the middle.
+    const plane = mat.clippingPlanes![0];
+    expect(plane.distanceToPoint({ x: 1, y: 0, z: 0 } as never)).toBeCloseTo(1);
+    expect(plane.distanceToPoint({ x: -1, y: 0, z: 0 } as never)).toBeCloseTo(-1);
+    stage.setCut({ axis: "x", at: 0.5, flip: true });
+    expect(mat.clippingPlanes![0].distanceToPoint({ x: 1, y: 0, z: 0 } as never)).toBeCloseTo(-1);
+    stage.setCut(null);
+    expect(mat.clippingPlanes).toBeNull();
+    expect(mesh.children.filter((c) => c.userData.back)).toHaveLength(0);
+  });
+
+  it("the slider moves the plane without rebuilding the materials", async () => {
+    const { stage } = rig();
+    stage.show(await cube(10));
+    const mat = meshOf(stage).material as MeshStandardMaterial;
+    stage.setCut({ axis: "z", at: 0.25, flip: false });
+    const plane = mat.clippingPlanes![0];
+    const before = plane.constant;
+    stage.setCut({ axis: "z", at: 0.75, flip: false });
+    expect(mat.clippingPlanes![0]).toBe(plane);
+    expect(plane.constant).not.toBe(before);
+  });
+
+  it("follows the up axis: cutting Z of a Z-up model cuts along the world's Y", async () => {
+    const { stage } = rig();
+    stage.show(await cube(10));
+    const mat = meshOf(stage).material as MeshStandardMaterial;
+    stage.setCut({ axis: "z", at: 0.5, flip: false });
+    const n = mat.clippingPlanes![0].normal;
+    expect([Math.round(n.x), Math.round(n.y), Math.round(n.z)]).toEqual([0, 1, 0]);
+    stage.setUpAxis("y");
+    const n2 = mat.clippingPlanes![0].normal;
+    expect([Math.round(n2.x), Math.round(n2.y), Math.round(n2.z)]).toEqual([0, 0, 1]);
+  });
+});
+
+describe("measure", () => {
+  async function ready(extra: Partial<StageOptions> = {}) {
+    const r = rig(extra);
+    r.stage.show(await cube(10));
+    flushFrames();
+    r.measures.length = 0;
+    return r;
+  }
+
+  it("two picks give a distance, a third starts over", async () => {
+    const { stage, canvas, measures } = await ready();
+    stage.setMeasuring(true);
+    click(canvas, 100, 100);
+    expect(last(measures)).toEqual({ points: 1, distance: null });
+    click(canvas, 120, 100);
+    const two = last(measures)!;
+    expect(two.points).toBe(2);
+    expect(two.distance).toBeGreaterThan(0);
+    expect(two.distance).toBeLessThan(20);
+    click(canvas, 100, 110);
+    expect(last(measures)).toEqual({ points: 1, distance: null });
+  });
+
+  it("measures in model units, whatever the camera does", async () => {
+    const { stage, canvas, measures } = await ready();
+    stage.setMeasuring(true);
+    // Pick the same spot twice: the distance is zero (and not NaN or a pixel count).
+    click(canvas, 100, 100);
+    click(canvas, 100, 100);
+    expect(last(measures)!.distance).toBeCloseTo(0, 5);
+  });
+
+  it("a press that moved is an orbit, not a pick", async () => {
+    const { stage, canvas, measures } = await ready();
+    stage.setMeasuring(true);
+    pointer(canvas, "pointerdown", 100, 100);
+    pointer(canvas, "pointerup", 110, 100);
+    expect(measures).toHaveLength(0);
+    pointer(canvas, "pointerdown", 100, 100);
+    pointer(canvas, "pointerup", 103, 102);
+    expect(last(measures)!.points).toBe(1);
+  });
+
+  it("a second finger turns the gesture into a pinch", async () => {
+    const { stage, canvas, measures } = await ready();
+    stage.setMeasuring(true);
+    pointer(canvas, "pointerdown", 100, 100, 1);
+    pointer(canvas, "pointerdown", 120, 100, 2);
+    pointer(canvas, "pointerup", 100, 100, 1);
+    pointer(canvas, "pointerup", 120, 100, 2);
+    expect(measures).toHaveLength(0);
+  });
+
+  it("a miss picks nothing", async () => {
+    const { stage, canvas, measures } = await ready();
+    stage.setMeasuring(true);
+    click(canvas, 2, 2);
+    expect(measures).toHaveLength(0);
+  });
+
+  it("does nothing unless measuring is on", async () => {
+    const { canvas, measures } = await ready();
+    click(canvas, 100, 100);
+    expect(measures).toHaveLength(0);
+  });
+
+  it("clear and switching off remove the measurement", async () => {
+    const { stage, canvas, measures } = await ready();
+    stage.setMeasuring(true);
+    click(canvas, 100, 100);
+    click(canvas, 120, 100);
+    stage.clearMeasure();
+    expect(last(measures)).toEqual({ points: 0, distance: null });
+    click(canvas, 100, 100);
+    stage.setMeasuring(false);
+    expect(last(measures)).toEqual({ points: 0, distance: null });
+    click(canvas, 100, 100);
+    expect(last(measures)).toEqual({ points: 0, distance: null });
+  });
+
+  it("a point the cut removed cannot be picked", async () => {
+    const { stage, canvas, measures } = await ready();
+    stage.setMeasuring(true);
+    stage.setCut({ axis: "x", at: 1, flip: false }); // clips everything
+    click(canvas, 100, 100);
+    expect(measures).toHaveLength(0);
+  });
+
+  it("changing the up axis clears a measurement", async () => {
+    const { stage, canvas, measures } = await ready();
+    stage.setMeasuring(true);
+    click(canvas, 100, 100);
+    stage.setUpAxis("y");
+    expect(last(measures)).toEqual({ points: 0, distance: null });
+  });
+});
+
+describe("dispose", () => {
+  it("frees geometry and materials first, then the renderer, then the GL context", async () => {
+    const { stage, renderer } = rig();
+    stage.show(await cube());
+    stage.setCut({ axis: "x", at: 0.5, flip: false });
+    const mesh = meshOf(stage);
+    const order = renderer.events;
+    mesh.geometry.addEventListener("dispose", () => order.push("geometry.dispose"));
+    (mesh.material as MeshStandardMaterial).addEventListener("dispose", () => order.push("material.dispose"));
+    stage.dispose();
+    expect(order).toContain("geometry.dispose");
+    expect(order).toContain("material.dispose");
+    expect(order.indexOf("geometry.dispose")).toBeLessThan(order.indexOf("renderer.dispose"));
+    expect(order.indexOf("material.dispose")).toBeLessThan(order.indexOf("renderer.dispose"));
+    expect(order.indexOf("renderer.dispose")).toBeLessThan(order.indexOf("forceContextLoss"));
+  });
+
+  it("cancels the pending frame, stops listening, and ignores later calls", async () => {
+    const { stage, canvas, renderer, measures } = rig();
+    stage.show(await cube());
+    stage.setMeasuring(true);
+    measures.length = 0;
+    stage.dispose();
+    expect(frames).toHaveLength(0);
+    stage.setMode("flat");
+    stage.fit();
+    stage.setCut({ axis: "x", at: 0.5, flip: false });
+    click(canvas, 100, 100);
+    flushFrames();
+    expect(renderer.render).not.toHaveBeenCalled();
+    expect(measures).toHaveLength(0);
+    stage.dispose();
+    expect(renderer.forceContextLoss).toHaveBeenCalledTimes(1);
+  });
+
+  it("frees a model handed to a disposed stage", async () => {
+    const { stage } = rig();
+    stage.dispose();
+    const model = await cube();
+    const dispose = vi.spyOn(model, "dispose");
+    expect(() => stage.show(model)).toThrow(ModelError);
+    expect(dispose).toHaveBeenCalled();
+  });
+});

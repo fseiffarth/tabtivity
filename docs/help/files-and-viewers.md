@@ -93,6 +93,7 @@ image pan come back when you reopen the file or restart Tabtivity.
 | SQLite | `.db`, `.sqlite`, `.sqlite3` | Read-only table list and rows |
 | HTML / SVG | `.html`, `.htm`, `.svg` | Edit the source beside a preview that runs no scripts |
 | Audio / video | `.mp3`, `.mp4`, `.webm`, `.wav`, … | Built-in player |
+| 3D model | `.stl`, `.obj`, `.ply`, `.glb` | Orbit, zoom and pan; **Fit**; Smooth, Flat or Wireframe; an **Up: Z / Y** switch (STL and PLY start Z-up, OBJ and GLB Y-up); **Cut** along X, Y or Z with a slider and Flip; **Measure** two points on the surface; the size and triangle count. Reloads in place when the file changes on disk. Drawn on your graphics card; no unit is assumed (most STL files are millimetres). A GLB with Draco, meshopt or KTX2 compression, a model past 5 million triangles, or a machine without WebGL shows a message with **Open externally** |
 
 Word, PowerPoint and other office files (`.docx`, `.pptx`, `.ods`, …) open in
 their external app.

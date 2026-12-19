@@ -74,6 +74,7 @@ const VIEWER_LABEL_KEY: Record<InternalViewer, TranslationKey> = {
   gitmerge: "viewerLabel.gitmerge",
   odt: "viewerLabel.odt",
   media: "viewerLabel.media",
+  model: "viewerLabel.model",
   html: "viewerLabel.html",
   sqlite: "viewerLabel.sqlite",
   yaml: "viewerLabel.yaml",

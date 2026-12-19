@@ -1,0 +1,118 @@
+import { describe, expect, it } from "vitest";
+import { ModelError } from "./errors";
+import { parseModel } from "./parse";
+import { binaryStl, asciiStl, cubeTriangles, glb, objText, plyText, textBuffer } from "./testModels";
+import { Mesh, MeshStandardMaterial } from "three";
+
+function meshesOf(root: { traverse(cb: (o: unknown) => void): void }): Mesh[] {
+  const out: Mesh[] = [];
+  root.traverse((o) => { if ((o as Mesh).isMesh) out.push(o as Mesh); });
+  return out;
+}
+
+async function codeOf(p: Promise<unknown>): Promise<string> {
+  try {
+    await p;
+  } catch (e) {
+    return e instanceof ModelError ? e.code : `other:${String(e)}`;
+  }
+  return "none";
+}
+
+describe("parseModel", () => {
+  const cube = cubeTriangles(10);
+
+  it("reads an ASCII STL", async () => {
+    const m = await parseModel(asciiStl(cube), "stl");
+    expect(m.format).toBe("stl");
+    expect(m.triangles).toBe(12);
+    // Creased normals split the cube's corners, so vertices = 3 per triangle.
+    expect(m.vertices).toBe(36);
+    const [mesh] = meshesOf(m.object);
+    expect(mesh.geometry.getAttribute("normal")).toBeTruthy();
+    expect((mesh.material as MeshStandardMaterial).userData.neutral).toBe(true);
+  });
+
+  it("reads a binary STL", async () => {
+    const m = await parseModel(binaryStl(cube), "stl");
+    expect(m.triangles).toBe(12);
+  });
+
+  it("reads an OBJ without normals and gives it some", async () => {
+    const m = await parseModel(objText(cube), "obj");
+    expect(m.triangles).toBe(12);
+    const [mesh] = meshesOf(m.object);
+    expect(mesh.geometry.getAttribute("normal")).toBeTruthy();
+    expect((mesh.material as MeshStandardMaterial).userData.neutral).toBe(true);
+  });
+
+  it("keeps the vertex colours of an ASCII PLY", async () => {
+    const m = await parseModel(plyText(cube, true), "ply");
+    expect(m.triangles).toBe(12);
+    const [mesh] = meshesOf(m.object);
+    expect(mesh.geometry.getAttribute("color")).toBeTruthy();
+    expect((mesh.material as MeshStandardMaterial).vertexColors).toBe(true);
+    expect((mesh.material as MeshStandardMaterial).userData.neutral).toBeUndefined();
+  });
+
+  it("gives a colourless PLY the neutral material and normals", async () => {
+    const m = await parseModel(plyText(cube, false), "ply");
+    const [mesh] = meshesOf(m.object);
+    expect(mesh.geometry.getAttribute("normal")).toBeTruthy();
+    expect((mesh.material as MeshStandardMaterial).userData.neutral).toBe(true);
+  });
+
+  it("reads a GLB", async () => {
+    const m = await parseModel(glb(), "glb");
+    expect(m.format).toBe("glb");
+    expect(m.triangles).toBe(1);
+    expect(m.vertices).toBe(3);
+  });
+
+  it("refuses a GLB that needs a decoder", async () => {
+    for (const ext of ["KHR_draco_mesh_compression", "EXT_meshopt_compression", "KHR_texture_basisu"]) {
+      const bytes = glb({ extensionsUsed: [ext], extensionsRequired: [ext] });
+      try {
+        await parseModel(bytes, "glb");
+        throw new Error("should have thrown");
+      } catch (e) {
+        expect(e).toBeInstanceOf(ModelError);
+        expect((e as ModelError).code).toBe("compressed_glb");
+        expect((e as ModelError).detail).toBe(ext);
+      }
+    }
+  });
+
+  it("refuses a GLB that merely lists the extension as used", async () => {
+    expect(await codeOf(parseModel(glb({ extensionsUsed: ["KHR_draco_mesh_compression"] }), "glb"))).toBe(
+      "compressed_glb",
+    );
+  });
+
+  it("accepts a GLB with an extension it can read", async () => {
+    const m = await parseModel(glb({ extensionsUsed: ["KHR_materials_unlit"] }), "glb");
+    expect(m.triangles).toBe(1);
+  });
+
+  it("fails a GLB with a bad header as parse_failed", async () => {
+    expect(await codeOf(parseModel(new ArrayBuffer(64), "glb"))).toBe("parse_failed");
+    expect(await codeOf(parseModel(new ArrayBuffer(4), "glb"))).toBe("parse_failed");
+  });
+
+  it("calls a model without triangles empty", async () => {
+    expect(await codeOf(parseModel(binaryStl([]), "stl"))).toBe("empty");
+    expect(await codeOf(parseModel(textBuffer("# nothing\n"), "obj"))).toBe(
+      "empty",
+    );
+    // A PLY of points only (no faces) has nothing to shade.
+    const points = textBuffer(
+      "ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n",
+    );
+    expect(await codeOf(parseModel(points, "ply"))).toBe("empty");
+  });
+
+  it("turns a loader failure into parse_failed", async () => {
+    const junk = textBuffer("this is not a ply file");
+    expect(await codeOf(parseModel(junk, "ply"))).toBe("parse_failed");
+  });
+});

@@ -603,6 +603,14 @@ load; **Open without internet**, or closing the message, opens the page with
 nothing loaded from outside. The button is missing in the iPhone and iPad Home
 Screen app, which could not be got back to from a browser tab.
 
+**3D models.** An `.stl`, `.obj`, `.ply` or `.glb` (from the files, the chat or
+the agent's outbox) opens in a 3D viewer: one finger turns it, two fingers pinch
+to zoom and pan. The bar below has **Fit**, Smooth / Flat / Wireframe, **Up**
+(Z or Y), **Cut** (a slider across the model along X, Y or Z, with Flip) and
+**Measure** (tap two points on the surface for the distance). A model past 1.5
+million triangles, a compressed GLB or a browser without WebGL shows a message
+and **Save**.
+
 **Remarks.** With **Phone may write remarks into PDFs** on (Settings → Mobile,
 off by default, needs **Project files on the phone**), a project PDF opened from
 the files offers **Remarks**: highlights and sticky-note remarks are written

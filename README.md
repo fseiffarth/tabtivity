@@ -53,7 +53,8 @@ editors and vendor agent apps:
   the project, never to your own CLI config. A missing sandbox blocks the
   launch instead of running unfenced.
 - **The work around the code, in the same window.** Viewers and editors for
-  PDF, LaTeX (with SyncTeX), Markdown, notebooks, tables and more, plus
+  PDF, LaTeX (with SyncTeX), Markdown, notebooks, tables, 3D models (STL, OBJ,
+  PLY, GLB) and more, plus
   optional mail, calendar, to-do board and print manager. Dictation and
   read-aloud run on your computer.
 - **Yours.** Open source (MIT or Apache-2.0), no account, and it checks for

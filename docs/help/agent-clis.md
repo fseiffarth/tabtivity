@@ -590,7 +590,7 @@ only opens your browser once you confirm; Tabtivity never loads the page itself.
 Data also lists **Shell commands** the conversation ran, grouped by program and
 by kind (files opened, searches, scripts and tools run, files changed, git,
 other), with a search box; pick one to read it whole, copy it, or open a file
-it named. A file no viewer shows (an STL or `.blend`, say) offers **Open with its
+it named. A file no viewer shows (a `.blend` or a `.docx`, say) offers **Open with its
 app…** and **Show in folder**. The previous / next arrows above the viewer
 step through the list's files. Drag a file row or link onto a tab bar or pane
 to open it, or out of the window to copy it into another app. When you follow

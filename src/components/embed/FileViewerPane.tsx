@@ -37,7 +37,8 @@ import {
   OdtView,
   MediaView,
 } from "./fileViewer/lazyViewers";
-import { ViewerHeaderInfoContext, localMirrorRootFor, autoSyncRel } from "./fileViewer/ViewerHeader";
+import { UntestedTag } from "../common/UntestedTag";
+import { ViewerHeader, ViewerHeaderInfoContext, localMirrorRootFor, autoSyncRel } from "./fileViewer/ViewerHeader";
 import { TextView } from "./fileViewer/TextView";
 import { MarkdownView } from "./fileViewer/MarkdownView";
 import { TexView } from "./fileViewer/TexView";
@@ -358,6 +359,16 @@ export function FileViewerPane({ viewer, path, projectId, tabKey, visible = true
     view = <OdtView path={effectivePath} onOpenExternally={openExternally} tabKey={tabKey} />;
   } else if (viewer === "media") {
     view = <MediaView path={effectivePath} onOpenExternally={openExternally} tabKey={tabKey} />;
+  } else if (viewer === "model") {
+    // PLACEHOLDER until the 3D viewer (`ModelView`) is wired in: a header whose
+    // only control opens the file in its own app, never a text view of binary bytes.
+    view = (
+      <div className="file-viewer">
+        <ViewerHeader onOpenExternally={openExternally}>
+          <UntestedTag id="viewer.model" />
+        </ViewerHeader>
+      </div>
+    );
   } else if (viewer === "html") {
     // HTML is now the editable base editor with a sandboxed live preview, keyed
     // to its own per-type prefs.
