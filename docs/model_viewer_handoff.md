@@ -321,7 +321,123 @@ full run and passes alone when rerun. Treat as the known load flake. Also
 - The register rows for cut/measure/phone are added by B/C, not A (see above).
 
 ## Step B — desktop
-_pending_
+
+Worktree `.claude/worktrees/agent-a2db9e1b20ca9a28f`, branch
+`worktree-agent-a2db9e1b20ca9a28f`, on top of `3155d01da` (step A). Code commit
+`ae32fd89b` (ModelView, lazy dispatch, colours helper, CSS, i18n key, register
+rows, tests, help/filemap rows); the handoff commit follows it. Nothing under
+`mobile-web/` or `src-tauri/` was touched.
+
+### What was built
+
+- `src/components/embed/ModelView.tsx` (lazy in `fileViewer/lazyViewers.ts`;
+  `FileViewerPane`'s `viewer === "model"` branch now renders it, the step-A
+  placeholder and its now-unused imports are gone). Not in `TEXT_SOURCE_VIEWERS`.
+  Also exports `ModelErrorCard`.
+- `src/lib/viewers/modelColors.ts`: `readStageColors(host)` resolves the theme
+  variables (`--bg-main` background, `--accent` model, darker accent = back faces,
+  `--warning` measure, `--border-color` grid) through a probe element's computed
+  `rgb(...)`, with hex fallbacks; `sameColors`. Type-only import of the core, so
+  it adds nothing to the startup chunk. Only `ModelView` imports the core's index
+  (and it sits in the lazy chunk); `fileUtils` still imports `shared/model3d/formats`.
+- Load: `fileSize` check against `modelByteCap(format, "desktop")` first (a known
+  oversize file is never read), `readFileBytes`, `parseModel(.., {host:"desktop", lowPower})`,
+  then `new ModelStage` and `show`. `lowPower` is read once per stage from
+  `data-software-paint` (not followed at runtime).
+- Error card per code (`modelView.error.<code>`), `too_large` by `byteLimit !== undefined`
+  (bytes text, sizes through `formatBytes`) else by triangles (count/limit with
+  `toLocaleString`). `context_lost` arrives via the stage's `onError`, which
+  disposes the stage. Read failures (not a `ModelError`) show the usual
+  `describeFileErrorKey` line. `detail` is plain text in a `.file-viewer-error`
+  div, cut to 200, never in an attribute. The card's button reuses
+  `viewerCrash.openExternally`.
+- Toolbar (one `file-viewer-zoom` group in the header): Fit, `ModeToggle`
+  Smooth/Flat/Wireframe, "Up: Z/Y" toggle, Cut (toggle; when on: X/Y/Z segmented
+  with `modelView.cutAxis` titles, 0..1 slider step 0.005, Flip; the toggle's title
+  is `modelView.cutOff` while on), Measure (toggle; hint or `Distance …`, Clear once
+  a point exists; a window Escape listener only while measuring and visible,
+  skipped for `defaultPrevented`), then size and triangles (tooltip
+  `stlUnits` only for STL). Pills: `viewer.model` at the start, `viewer.model.cut`
+  and `viewer.model.measure` on their buttons. No pointer or mouse listener of
+  the host's own on the canvas: picking is the core's.
+- State pushed to the stage directly from handlers (no effects). After a new file
+  the host mirrors the stage (`stage.mode`, `stage.upAxis`) and resets cut/measure.
+- Reload: `useDiskReloadPoll(path, scope, settle, {enabled: ready})` only reports
+  an mtime change. `settle()` then samples (mtime, size), waits 1.5 s
+  (`DISK_RELOAD_POLL_MS`), samples again and loops until both held still, then
+  re-reads (the byte cap is re-checked on the new size) and `stage.show(model, true)`.
+  Skipped while hidden (sets a stale flag, `visible` effect resumes). A change that
+  lands during a settle sets `againRef` so none is lost. A failed re-parse keeps the
+  stage and shows a `file-viewer-status-line` notice (new key `modelView.reloadFailed`,
+  all five languages). A path change or unmount bumps a generation counter that
+  drops any in-flight settle (a model parsed late is disposed).
+- Theme: a `MutationObserver` on `<html>` (`data-theme`, `data-ui`, `data-calm`,
+  `class`, `style`) re-reads the colours and calls `setColors` only when they differ.
+- Canvas is always mounted (hidden under a card) and keyed by path, so a path
+  change always finds its element; `.model-view-*` CSS in `viewers.css`.
+- Reader's Data tab: needs no change: `TerminalReaderFiles` resolves through
+  `internalViewerFor`, which now returns `"model"`, so it renders `FileViewerPane`
+  and `ViewlessFile` no longer shows these four. A new test in
+  `TerminalReaderToolbar.test.tsx` covers a sent `.stl`. Stale comments naming an
+  STL as the viewless example now say `.blend`. No other test assumed an STL.
+- Docs: help row in `files-and-viewers.md` extended (Escape, reload keeps the view,
+  failed reload notice); filemap rows: new `embed/ModelView.tsx`, and the Reader row
+  no longer calls an STL viewless. Untested rows `viewer.model.cut`, `viewer.model.measure`
+  added.
+
+### Tests (all green)
+
+`src/__tests__/viewers/ModelView.test.tsx` (32, core mocked): dispatch per extension
+(format and `host: "desktop"` passed), size/triangles and the STL-only tooltip, pills,
+every error code card incl. both `too_large` shapes (byte shape never reads the
+bytes, OBJ capped at 64 MB), `context_lost` via `onError`, read failure, hostile
+`detail` as text only (no `<img>`, no `title`), 200-char cut, dispose on unmount and
+on path change, a model parsed after unmount is disposed, hidden pane to
+`setActive`, toolbar to stage calls, measure hint/distance/Clear/Escape, no host
+pointer listeners, reload: waits for a still file, keeps the previous model and
+shows the notice on a failed parse, refuses an oversize new file unread, skips while
+hidden and catches up, drops a pending reload on path change.
+`ModelViewPane.test.tsx` (4): `FileViewerPane viewer="model"` per extension reads bytes
+not text. `ModelViewPick.test.tsx` (1): the REAL core with a fake renderer: a move
+and a drag pick nothing, a click picks, two give a distance, Escape clears.
+`TerminalReaderToolbar.test.tsx` +1.
+
+### Gotchas
+
+- With a fake renderer the camera's `matrixWorld` is only brought up to date by the
+  fake `render`; the real `WebGLRenderer.render` does this, so a pick after an orbit
+  needs a draw first (true in the browser, as every orbit requests one). The pick test's
+  fake renderer does it.
+- jsdom resolves no custom property through `getComputedStyle`, so the colour helper
+  falls back to its hex defaults there; the theme-change test only checks that the
+  observer runs without error. The real colours are unchecked live.
+- ESLint `exhaustive-deps` flags `ref.current` read in a cleanup; the generation
+  counter is a `{n}` object grabbed in the effect body to keep the warning count
+  unchanged.
+- `ModelStage.show()` frees the model when it throws, so the host nulls its own
+  reference before calling it; a parse finished after unmount is freed by the host.
+
+### Gates (`scripts/gates-job.sh start --base 3155d01da` on `ae32fd89b`)
+
+All passed: brand, whitespace, lint-fe, clippy x3, `npm run build` (tsc and the
+desktop, mobile and web bundles), vitest `--changed 3155d01da`, `cargo test -p
+tabtivity -p app-serverd`, the daemon's test run (no pty_child flake this time).
+The job log prints no per-test totals; my own files: 37 new viewer tests plus 1
+Reader test, all passing alone. `scripts/privacy-check.sh` passed. The lazy-chunk
+claim (no `WebGLRenderer` in the entry chunks) was NOT grepped in the built
+output: only `ModelView` (lazy) imports the core's index; the reviewer should check.
+
+### Flagged for user
+
+- Colours are untuned: the model is the theme accent, back faces a darker accent,
+  the measure marks `--warning`, the background `--bg-main`; nothing was seen live.
+- `lowPower` is read when a file opens, not followed if the setting changes.
+- The theme observer watches `style`, which may fire often; it only re-reads when a
+  stage exists and does nothing when the five colours are unchanged.
+- Escape clears the measurement from a window listener while a model pane is visible
+  and measuring, so Escape in another visible pane also clears it.
+- A big file is parsed on the main thread (the core's caps are the only protection).
+
 
 ## Step C — phone
 
