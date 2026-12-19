@@ -617,3 +617,112 @@ draw while hidden; picks only on pointer-up.
 - STL smooth vs flat look identical on flat-faced parts; lighting, colours and
   grid are untuned (nothing was run live).
 - The Reload notice's 1 s threshold and the 10x backoff are guesses.
+
+## Step W — parse in a Worker (implementer)
+
+Plan: "Step W" in `docs/model_viewer_plan.md` (W1–W10, after safety pass 1).
+`parseModel(bytes, format, options)` keeps its API and now parses in a Worker.
+
+### What was built
+
+- `parse.ts` is the client. `ParseOptions` gains `signal` (abort terminates the
+  Worker and rejects with an `AbortError`) and `transfer` (default false: the
+  caller keeps its buffer). Byte cap on the main thread first; a pre-aborted
+  signal makes no Worker; one `settled` flag; the 60 s timeout starts after the
+  queue turn and covers the Worker and the texture decode; every exit calls
+  `terminate()`. A crash, a failed script load, a `messageerror`, a throwing
+  constructor and a malformed reply are `parse_failed` and never a retry on the
+  main thread. At most 2 parses at once on the desktop, 1 on the phone
+  (`PARSE_SLOTS`), behind an abort-aware queue.
+- No `Worker` (jsdom, an old webview): the same pipeline runs on the calling
+  thread (`parseHandler` imported lazily → handler → reply check → rebuild), so
+  every existing test and the hostile corpus exercise the real wire path.
+- `parseWorker.ts` (glue) → `parseHandler.ts` (`handleParse`, a plain function,
+  never throws) → `loaders.ts` (the old `parse.ts`: preflight, stock loaders,
+  normals, GLB flattening, `finish` re-count). `workerLockdown.ts` is imported
+  first and removes `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`,
+  `indexedDB`, `caches`, `BroadcastChannel`, `Worker`, `SharedWorker`,
+  `importScripts` and `navigator.sendBeacon`, only inside a dedicated worker.
+  `BlobGate` stays as a second layer.
+- `serialize.ts` turns the scene into plain data; `wire.ts` holds the shapes and
+  `readReply`, the main thread's check; `rebuild.ts` builds the scene and
+  decodes textures; `scene.ts` holds `ParsedModel` and the shared helpers
+  (`neutralMaterial`, `countGeometry`, `disposeObject`, `BlobGate`,
+  `BlobTextureLoader`). `index.ts` no longer exports `createGltfLoader` (it
+  would pull the loaders into the viewer chunk).
+- Hosts: both pass `signal`; the desktop passes `transfer: true` on the load and
+  the reload path (the reload has its own controller, aborted on unmount and on
+  a path change); the phone never transfers (it hands its buffer to `onBytes`).
+
+### Message shape
+
+Request: `{ kind: "parse", bytes: ArrayBuffer, format, host, maxTriangles }`.
+Reply, one of:
+
+- `{ kind: "error", code, detail?, triangles?, limit?, bytes?, byteLimit? }`
+  (`code` one of `too_large | parse_failed | compressed_glb | empty`).
+- `{ kind: "model", format, meshes, materials, textures, images }`:
+  - mesh: `{ matrix[16], attributes[{name: position|normal|uv|color, array,
+    itemSize, normalized}], index: Uint16Array|Uint32Array|null, material,
+    instances: Float32Array(16 x n)|null }`. No names, groups, userData, lines
+    or points. Position/normal/uv are Float32 (a quantized GLB's Int16 is
+    denormalized in the Worker), colour Float32 or normalized Uint8/Uint16.
+    Every array owns exactly its buffer (copied if it was a view, or aliased the
+    input); every buffer is in the transfer list once.
+  - material: `{ kind: neutral|standard|basic, color, emissive, ..., maps:
+    { map|normalMap|roughnessMap|metalnessMap|aoMap|emissiveMap|alphaMap: textureIndex } }`
+    (physical extensions are not carried).
+  - texture: `{ image, channel, offset, repeat, center, rotation, matrix,
+    matrixAutoUpdate, colorSpace, wrapS, wrapT, magFilter, minFilter,
+    generateMipmaps }`; image: `{ bytes }` (encoded; the type is read from the
+    magic bytes on the main thread, never from a field).
+
+### How textures cross
+
+The Worker never decodes: `createGltfLoader(gate, captured)` registers a plugin
+that overrides the parser's `loadImageSource`, reads the image's bufferView
+bytes, and returns an empty `Texture` tagged `userData.modelImage`. The stock
+code around it still sets sampler, wrap, KHR_texture_transform and colour space.
+The main thread re-sniffs each image's size, applies the host's pixel budget per
+(image, sampler) upload, then decodes each image once through the existing
+`BlobTextureLoader` (`<img>` under `img-src blob:`), revoking each blob URL as
+soon as it loaded or failed. A failed decode is `parse_failed`.
+
+### New caps
+
+Unique uploaded textures 256 (desktop) / 64 (phone) and 10 000 materials, in
+`checkGlbBounds` and in `readReply`; meshes 10 000 (the OBJ preflight already
+caps objects at 10 000); the main thread also bounds triangles (arrays and
+instances), vertices per mesh, total distinct buffer bytes, colours and numbers.
+
+### Tests
+
+`shared/model3d/worker.test.ts` (handler for every format, textured GLB, every
+error code, deep node chain, quantized positions; round trips through
+`structuredClone` with the transfer list; 57 reply-check refusals incl. an own
+`__proto__` slot; lockdown; fake `Worker` for abort, pre-abort, timeout,
+timeout during decode, crash, `messageerror`, constructor throw, malformed
+reply, late reply, `preventDefault`, buffer kept/detached, live workers 0 after
+every path; the queue and aborted waiters; the no-Worker path), cap tests in
+`hostile.test.ts`, host signal/transfer tests in `ModelView.test.tsx` and
+`MobileModelViewer.test.tsx`, and a service-worker test that the worker URL is
+cached like any `/assets/` chunk.
+
+### Flagged for user
+
+- W8: the phone's `sw.js` precache list holds only the entry script and
+  stylesheet; the worker chunk (like the viewer chunk and three) is cached the
+  first time it is fetched online. After an app update an offline reopen needs
+  one online open first (same as the viewer chunk today).
+- The Worker is a classic worker in builds (the phone targets safari14) and a
+  module worker under the dev server (`import.meta.env.DEV`), because Vite's dev
+  server serves worker files as ES modules. Verified in the build output (one
+  worker file per bundle, the dev branch removed); the dev-server path was not
+  run (no app or dev server was started).
+- Several OBJ objects are now several meshes sharing one material as before;
+  OBJ `l` lines and PLY points are no longer carried (meshes only), so an OBJ
+  with only lines is "empty".
+- Material extensions (clearcoat, transmission, ...) show as plain standard
+  materials. A GLB with a texture that will not decode now fails whole.
+- A Worker is a thread of the same web process: it bounds freezes, not an OS
+  out-of-memory.

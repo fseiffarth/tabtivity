@@ -46,6 +46,15 @@ function abortError(): DOMException {
   return new DOMException("The model load was cancelled", "AbortError");
 }
 
+/** The parse Worker. A build is a classic worker (the phone's safari14 target
+ *  has no module workers); the dev server serves the file as ES modules, which
+ *  only a module worker can load. Vite replaces `import.meta.env.DEV` before it
+ *  looks for the two `new Worker` sites, so a build keeps one worker file. */
+function makeWorker(): Worker {
+  if (import.meta.env.DEV) return new Worker(new URL("./parseWorker.ts", import.meta.url), { type: "module" });
+  return new Worker(new URL("./parseWorker.ts", import.meta.url));
+}
+
 /** One Worker, one request, one reply. The Worker is terminated on every exit:
  *  the reply, a crash, a failed load, a reply it could not clone, an abort, a
  *  constructor that throws. `settled` makes the first of them the only one, so a
@@ -72,8 +81,7 @@ function inWorker(request: WireRequest, signal: AbortSignal, why: () => unknown,
     const broke = (detail: string) => (): void => finish(() => reject(new ModelError("parse_failed", { detail })));
     signal.addEventListener("abort", onAbort);
     try {
-      // A classic worker: the phone's safari14 target has no module workers.
-      worker = new Worker(new URL("./parseWorker.ts", import.meta.url));
+      worker = makeWorker();
     } catch {
       broke("the parser could not start")();
       return;
