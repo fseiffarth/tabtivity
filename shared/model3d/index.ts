@@ -10,7 +10,7 @@ export type { CutState } from "./cut";
 export { cutPlane, cutPosition } from "./cut";
 export { Measurement, PICK_SLOP_PX, TAP_MAX_MS, distanceBetween, isPick } from "./measure";
 export type { MeasureReading, Vec3 } from "./measure";
-export { parseModel, type ParsedModel } from "./parse";
+export { DEFAULT_MAX_TRIANGLES, blobOnlyManager, parseModel, type ParsedModel } from "./parse";
 export {
   ModelStage,
   createWebGLRenderer,

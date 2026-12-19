@@ -5,6 +5,7 @@
 
 import {
   BufferGeometry,
+  LoadingManager,
   Group,
   Material,
   Mesh,
@@ -19,6 +20,14 @@ import { STLLoader } from "three/addons/loaders/STLLoader.js";
 import { toCreasedNormals } from "three/addons/utils/BufferGeometryUtils.js";
 import { ModelError } from "./errors";
 import type { ModelFormat } from "./formats";
+import {
+  checkGlbCounts,
+  checkGlbSelfContained,
+  checkPly,
+  checkStl,
+  glbExtensionNames,
+  readGlbJson,
+} from "./preflight";
 
 export interface ParsedModel {
   format: ModelFormat;
@@ -85,7 +94,7 @@ export function disposeMaterial(m: Material, seen: Set<unknown> = new Set()): vo
   m.dispose();
 }
 
-function finish(format: ModelFormat, object: Object3D): ParsedModel {
+function finish(format: ModelFormat, object: Object3D, maxTriangles: number): ParsedModel {
   let triangles = 0;
   let vertices = 0;
   object.traverse((o) => {
@@ -104,6 +113,12 @@ function finish(format: ModelFormat, object: Object3D): ParsedModel {
   if (triangles === 0) {
     model.dispose();
     throw new ModelError("empty");
+  }
+  // After the header checks: what they cannot see (OBJ and ASCII STL sizes, a
+  // GLB node that instances a mesh many times).
+  if (triangles > maxTriangles) {
+    model.dispose();
+    throw new ModelError("too_large", { triangles, limit: maxTriangles });
   }
   return model;
 }
@@ -124,7 +139,8 @@ function failed(e: unknown): ModelError {
   return new ModelError("parse_failed", { detail: e instanceof Error ? e.message : String(e) });
 }
 
-function parseStl(bytes: ArrayBuffer): Object3D {
+function parseStl(bytes: ArrayBuffer, maxTriangles: number): Object3D {
+  checkStl(bytes, maxTriangles);
   // STL carries per-face normals; smoothing them where the surface is gentle
   // keeps curved parts round while a cube's edges stay crisp.
   const geometry = new STLLoader().parse(bytes);
@@ -155,13 +171,10 @@ function parseObj(bytes: ArrayBuffer): Object3D {
   return group;
 }
 
-function parsePly(bytes: ArrayBuffer): Object3D {
-  // The loader returns an empty geometry for any text; "empty" would blame the
-  // model for what is a wrong file.
-  const magic = new Uint8Array(bytes, 0, Math.min(3, bytes.byteLength));
-  if (String.fromCharCode(...magic) !== "ply") {
-    throw new ModelError("parse_failed", { detail: "not a PLY file" });
-  }
+function parsePly(bytes: ArrayBuffer, maxTriangles: number): Object3D {
+  // Header counts first (and the "ply" magic: the loader returns an empty
+  // geometry for any text, and "empty" would blame the model for a wrong file).
+  checkPly(bytes, maxTriangles);
   const geometry = ensureNormals(new PLYLoader().parse(bytes));
   const colored = !!geometry.getAttribute("color");
   const material = colored
@@ -171,33 +184,26 @@ function parsePly(bytes: ArrayBuffer): Object3D {
   return new Group().add(new Mesh(geometry, material));
 }
 
-/** The extensions a GLB's JSON chunk declares, used or required. Throws
- *  `parse_failed` on a file that is not a GLB container. */
-export function glbExtensions(bytes: ArrayBuffer): string[] {
-  const view = new DataView(bytes);
-  if (bytes.byteLength < 20 || view.getUint32(0, true) !== 0x46546c67 /* "glTF" */) {
-    throw new ModelError("parse_failed", { detail: "not a GLB file" });
-  }
-  const chunkLength = view.getUint32(12, true);
-  const chunkType = view.getUint32(16, true);
-  if (chunkType !== 0x4e4f534a /* "JSON" */ || 20 + chunkLength > bytes.byteLength) {
-    throw new ModelError("parse_failed", { detail: "GLB has no JSON chunk" });
-  }
-  let json: { extensionsUsed?: unknown; extensionsRequired?: unknown };
-  try {
-    json = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 20, chunkLength)));
-  } catch (e) {
-    throw new ModelError("parse_failed", { detail: e instanceof Error ? e.message : String(e) });
-  }
-  const names = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
-  return [...new Set([...names(json.extensionsUsed), ...names(json.extensionsRequired)])];
+/** A loading manager that lets nothing but `blob:` URLs through. GLTFLoader
+ *  turns embedded images into blob URLs itself; a URL of any other kind is the
+ *  file asking us to fetch something, which a viewer must never do. */
+export function blobOnlyManager(): LoadingManager {
+  const manager = new LoadingManager();
+  manager.setURLModifier((url) => {
+    if (url.startsWith("blob:")) return url;
+    throw new ModelError("parse_failed", { detail: "the file asks for an external resource" });
+  });
+  return manager;
 }
 
-function parseGlb(bytes: ArrayBuffer): Promise<Object3D> {
-  const blocked = glbExtensions(bytes).find((e) => COMPRESSED_EXTENSIONS.includes(e));
+function parseGlb(bytes: ArrayBuffer, maxTriangles: number): Promise<Object3D> {
+  const json = readGlbJson(bytes);
+  const blocked = glbExtensionNames(json).find((e) => COMPRESSED_EXTENSIONS.includes(e));
   if (blocked) return Promise.reject(new ModelError("compressed_glb", { detail: blocked }));
+  checkGlbSelfContained(json);
+  checkGlbCounts(json, maxTriangles);
   return new Promise((resolve, reject) => {
-    new GLTFLoader().parse(
+    new GLTFLoader(blobOnlyManager()).parse(
       bytes,
       "",
       (gltf) => resolve(gltf.scene),
@@ -206,28 +212,41 @@ function parseGlb(bytes: ArrayBuffer): Promise<Object3D> {
   });
 }
 
+/** Most triangles `parseModel` accepts when the host passes no limit of its
+ *  own (the desktop's; the phone passes less). */
+export const DEFAULT_MAX_TRIANGLES = 5_000_000;
+
 /** Parse a model file. Throws `ModelError` (`parse_failed`, `compressed_glb`,
- *  `empty`); on success the caller owns the result and must either show it in
- *  a stage or call `dispose()`. */
-export async function parseModel(bytes: ArrayBuffer, format: ModelFormat): Promise<ParsedModel> {
+ *  `empty`, `too_large`); on success the caller owns the result and must either
+ *  show it in a stage or call `dispose()`. `maxTriangles` is checked against
+ *  the file's headers before any loader allocates (binary STL, PLY and GLB
+ *  declare their counts up front) and against the result.
+ *
+ *  A model file is untrusted input: nothing is fetched (a GLB with an external
+ *  `uri` is refused, and the loader's manager passes only `blob:` URLs). */
+export async function parseModel(
+  bytes: ArrayBuffer,
+  format: ModelFormat,
+  maxTriangles: number = DEFAULT_MAX_TRIANGLES,
+): Promise<ParsedModel> {
   let object: Object3D;
   try {
     switch (format) {
       case "stl":
-        object = parseStl(bytes);
+        object = parseStl(bytes, maxTriangles);
         break;
       case "obj":
         object = parseObj(bytes);
         break;
       case "ply":
-        object = parsePly(bytes);
+        object = parsePly(bytes, maxTriangles);
         break;
       case "glb":
-        object = await parseGlb(bytes);
+        object = await parseGlb(bytes, maxTriangles);
         break;
     }
   } catch (e) {
     throw failed(e);
   }
-  return finish(format, object);
+  return finish(format, object, maxTriangles);
 }
