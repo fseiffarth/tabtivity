@@ -52,19 +52,18 @@
   align-items: center;
   gap: 8px;
   flex: 0 0 auto;
-  min-height: 30px;
+  /* One fixed height, empty or full: the band sits above the whole window, so
+     a band that grew with its chips (or shrank to its quiet empty line) moved
+     everything under it each time something started or stopped waiting. */
+  height: 30px;
   padding: 2px 12px;
   background: var(--top-frame-bg);
   border-bottom: 1px solid var(--top-frame-seam);
   color: var(--ln-text-2);
   font-family: var(--ln-font-ui);
 }
-:root[data-ui="lantern"] .ln-quay[data-empty] {
-  min-height: 24px;
-  padding-block: 1px;
-}
 :root[data-ui="lantern"] .ln-quay[data-held] {
-  min-height: 0;
+  height: 0;
   padding: 0;
   border-bottom: 0;
 }
