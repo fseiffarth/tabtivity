@@ -324,7 +324,108 @@ full run and passes alone when rerun. Treat as the known load flake. Also
 _pending_
 
 ## Step C — phone
-_pending_
+
+Worktree `.claude/worktrees/agent-a78f113d2a032edbc`, branch
+`worktree-agent-a78f113d2a032edbc`, on top of `3155d01da` (step A). Commits:
+`de1bff724` (the viewer), then the docs-only handoff commit. Files:
+`mobile-web/src/components/ModelViewer.tsx` (new, the lazy chunk),
+`mobile-web/src/components/modelReason.ts` (new, three-free), `OutboxViewer.tsx`,
+`mobile-web/src/style.css`, `src/lib/untested.ts` (`mobile.outbox.model`),
+`docs/help/mobile.md`, `docs/filemap_frontend.md`,
+`src/__tests__/mobile/MobileModelViewer.test.tsx` (31 tests). No desktop file,
+no new i18n key (every string was in A's set), no backend change.
+
+### Choices
+
+- **Routing**: `OutboxViewer` imports only `shared/model3d/formats` and
+  `limits` and `./modelReason` (all three-free); `ModelViewer` is behind a
+  `React.lazy` (the scanner's pattern: a chunk that does not arrive becomes a
+  `chunk_failed` card with Retry, and is forgotten so the next open asks
+  again). `modelFormatOf(file.name)` decides, not `file.kind`, **and it also
+  outranks the `text/*` branch**: `isText` is now `kind text/* && !modelFormat`,
+  because the host's MIME guess can call an `.obj` text (it would have been
+  shown as source). The model branch sits after picture and media, before the
+  card.
+- **Byte cap before any fetch**: `file.size > modelByteCap(format, "phone")`
+  (48 MiB binary, 24 MiB OBJ; an STL/PLY not yet known to be ASCII gets 48,
+  `parseModel` repeats it with the real answer) goes straight to the card with
+  `too_large_bytes`. It is tighter than `viewLimits` (200 MiB local, 24 MiB
+  remote); `limits.show` is also required.
+- **Bytes**: one `fetch(url, { cache: "no-store" })` (S6) or `offline.bytes`.
+- **Keeping offline reads the file once**: the viewer hands the fetched bytes
+  up (`onBytes` -> `keepOpened`), and `useKeepOpened` is switched off for a
+  model that is drawn (`drawsModel`), so a 48 MiB file is not downloaded twice.
+  A model refused by the byte cap (card path) is kept by `useKeepOpened` like
+  any no-preview file. `settled` (which gates Share's prefetch) is true once the
+  model is drawn or failed.
+- **Failures** are plain data (`ModelFailure`, `modelReason.ts`): the core's
+  `ModelError` fields plus two host codes, `fetch_failed` and `chunk_failed`
+  (both read `mobile.outbox.error`, with Retry). `OutboxViewer` draws the
+  existing no-preview card with the translated reason and Save. Both
+  `too_large` shapes are mapped (by `byteLimit !== undefined`). `detail` is one
+  extra `<small>` of React text, cut to 200, never an attribute.
+- **Gestures**: the stage is `touch: true`; OrbitControls sets `touch-action:
+  none` on the canvas. I did **not** `stopPropagation` pointer events on the
+  stage: OrbitControls keeps its move/up listeners on the document, so a stop at
+  React's root would break dragging. The swipes were checked instead: the project
+  screen's focus swipe ignores `[role=dialog]` (the viewer has it), the project
+  wheel's two-finger turn ignores `.outbox-viewer`, `FilesLibrary`'s swipe-up
+  only counts a start in its left third (<= 160 px) and the paned viewer starts
+  at 40%, and the step arrows and the viewer's swipe exist only for pictures.
+  Only `wheel` is stopped on the stage. Escape (while measuring) clears, for an
+  iPad keyboard.
+- **Cut sheet**: a modeless sheet using the `.option-sheet` look, absolutely
+  placed at the foot of the stage (not `position: fixed`, so the iPad `paned`
+  layout keeps it in its pane and the model stays visible and live while the
+  slider moves); closes on its own Back layer. Axes are the model's own X/Y/Z.
+  Mode is one button that steps Smooth -> Flat -> Wireframe (its label is the
+  current mode). Measure shows `measureHintTouch`, then the distance and Clear
+  (a strip under the size line).
+- **`paned`** needs nothing in the component: the stage observes its own canvas.
+  `visibilitychange` -> `stage.setActive`. `dispose()` is the effect cleanup, so
+  it runs on close, on a new `url` (a step) and on unmount; a model parsed after
+  the cleanup is disposed in the effect itself.
+- Colours are fixed dark constants in `ModelViewer.tsx` (the phone's viewer is
+  always dark); lighting and grid are the core's.
+
+### Gotchas
+
+- `React.lazy` only caches the chunk in the service worker's `/assets/` cache
+  after it was fetched once, so a kept model reopened offline on a build whose
+  viewer chunk was never loaded shows the `chunk_failed` card with Save.
+- The test mocks `shared/model3d` (parse and `ModelStage`; the rest real) with
+  `vi.mock` + `importOriginal`; the real `ModelError` is used for the mapping.
+- `npm run build` runs `mobile:bundle` (into the git-ignored `mobile-dist/`);
+  the sidecar's "EMBEDDED MOBILE PWA IS STALE" notice after a commit is that
+  and is expected: the main agent's `mobile:bundle` at landing is the real one.
+
+### Chunk check (`npm run build`)
+
+Phone entry `mobile-dist/assets/index-DCKRQPMH.js` (3.32 MB, the same order as
+before): 0 hits for `WebGLRenderer`, `OrbitControls`, `GLTFLoader`, `STLLoader`,
+`PLYLoader`. The only file in `mobile-dist`, `web-dist` and `dist` that holds
+`WebGLRenderer` is the lazy `mobile-dist/assets/ModelViewer-4r27K0x3.js`
+(692,586 bytes, 173,007 gzipped; three plus the core). (Desktop's chunk is B's.)
+
+### Gates
+
+`scripts/gates-job.sh start --base 3155d01da`, run on `de1bff724`: all green and
+on the first run (brand, whitespace, lint 0 errors, clippy x3, `npm run build`,
+vitest `--changed`, `cargo test -p tabtivity -p app-serverd`, the daemon's
+`test-dlib`); no load-flake failure this time. The job's log does not print
+vitest counts: my own runs were the new file 31/31 and `src/__tests__/mobile` +
+the untested-register test 3612/3612. The only edit after the run is this
+handoff (the job noted "tree changed while they ran"). `scripts/privacy-check.sh`
+passed (also in the commit hook).
+
+### Flagged for user
+
+- Nothing was run live: the bar's look and size, the Cut sheet's height over a
+  small phone, the orbit feel against the page's other gestures (an iPad in
+  `paned` especially) and the pick tolerance on a real finger are untuned.
+- Smooth vs Flat is identical on flat-faced parts (A's creased normals).
+- The MIME `text/*` override (an `.obj`/`.ply` the host calls text now opens as
+  a model, not as source) is a behaviour change to the text branch.
 
 ## Review
 _pending_
