@@ -726,3 +726,13 @@ cached like any `/assets/` chunk.
   materials. A GLB with a texture that will not decode now fails whole.
 - A Worker is a thread of the same web process: it bounds freezes, not an OS
   out-of-memory.
+
+### Gates (step W)
+
+`scripts/gates-job.sh start --base a04d2da5b` on the code tip (before this docs
+line): brand PASS, whitespace PASS, lint-fe PASS, build PASS, vitest PASS (the
+changed-files run); clippy and cargo tests skipped (no Rust change). Built
+bundles: one `parseWorker-*.js` (288 kB, classic) and one `parseHandler-*.js`
+(77 kB, the no-Worker fallback) per bundle; `WebGLRenderer` and the GLTF loader
+are in no entry chunk (the former only in `ModelView-*`/`ModelViewer-*`, the
+latter only in the worker and fallback chunks).
