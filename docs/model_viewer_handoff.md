@@ -544,6 +544,76 @@ passed (also in the commit hook).
   a model, not as source) is a behaviour change to the text branch.
 
 ## Review
-_pending_
 
-## Flagged for user
+Final reviewer, worktree `.claude/worktrees/agent-a190fd10ae2d86840`, branch
+`worktree-agent-a190fd10ae2d86840`, on top of `a0b4dd6ad` (steps A, B, C).
+Every fix is a commit with a regression test that fails without it (checked by
+reverting the fix).
+
+### Bugs fixed
+
+| # | Bug | Fix commit | Test |
+|---|-----|-----------|------|
+| R1 | Desktop: a cancelled load (older path) that failed late set `stageRef` to null, killing the toolbar of the file now on screen | `3e36e8349` | `ModelView.test.tsx` "a cancelled load that fails late..." |
+| R2 | Desktop: the reload settle loop sampled mtime/size every 1.5 s for as long as a deleted file stayed gone | `4960f22f0` | "stops sampling when the file vanishes mid-settle" |
+| R3 | Phone: `OfflineFiles` passes a fresh `offline` object per render, so `OutboxViewer` minted a new blob URL and the viewer reloaded onto a canvas whose context the old stage had force-lost | `45db46d41` | `MobileModelViewer.test.tsx` "a re-render of the parent with a fresh offline object..." |
+| R4 | Desktop: a stage disposed (context force-lost) and a new one on the same canvas (scope change, same path) draws nothing; canvas now keyed by scope + path (also H2) | `331d2435a` | "a new scope for the same path gets a fresh canvas" |
+| R5 | S5: an ASCII PLY pushed `format ascii` past byte 512 behind comments and got the 256 MiB binary cap (also B8) | `c48264b71`, finished in `86b16bf3a` (format now from the validated header) | `hostile.test.ts` "caps" |
+| B1 | ASCII STL quadratic in STLLoader's regexes (80k `solid ` = 10 s) | `86b16bf3a` | "an ASCII STL of repeated keywords is read in linear time" (< 200 ms) |
+| B2 | GLB chunk differential: loader reads the last JSON chunk, preflight the first | `86b16bf3a` | "a GLB with a second JSON chunk..." |
+| B3 | PLY header lone-CR smuggling of an element | `86b16bf3a` | "a lone CR in a PLY header..." |
+| B4 | OBJ had no count preflight (fan faces, 100k groups) | `86b16bf3a` | "an OBJ is counted before the loader builds it" |
+| B5 | GLB amplification: overlapping bufferViews, accessor totals, morph targets, >8 attributes; loaded geometry now keeps only position/normal/uv/color/index | `86b16bf3a` | "bufferViews that overlap...", "morph targets are budgeted...", "a small morph target is read..." |
+| B6 | PLY other elements uncapped | `86b16bf3a` | "PLY elements the loader would walk..." |
+| B7 | STL `SOLID`: preflight lowercased, loader is case-sensitive; both use the loader's rule now | `86b16bf3a` | "an STL that says SOLID in capitals..." |
+| B9 | GLB texture uploads counted per (image, sampler); phone budget 16 Mpx (host threaded through `parseModel`) | `86b16bf3a` | "textures count once per image and sampler..." |
+| B10 | `KHR_meshopt_compression` added to the compressed extensions | `86b16bf3a` | "KHR_meshopt_compression is a compressed GLB" |
+| B11 | Node count no longer refuses big assemblies: only mesh nodes count to the 10 000 draw-call cap; 200 000 nodes / 400 000 visits | `86b16bf3a` | "a big assembly of empty nodes..." |
+| H1 | Desktop reload storm: next automatic reload waits 10x the last read+parse; a parse over 1 s shows "The file changed on disk. Reload" (new key `modelView.changed`, five languages) | `d47a69100` | "a slow parse turns the next change into a Reload button", "waits ten times..." |
+| H2 | Phone canvas keyed by source (desktop in R4) | `d47a69100` | "a different file in the same viewer gets a fresh canvas" |
+| H3 | Desktop Escape clears a measurement only when the event is inside the viewer (canvas has `tabIndex=-1` so a click focuses it) | `d47a69100`, `f16511e7c` | "shows the hint, then the distance..." |
+
+Notes: B8 is the same code as R5. A second JSON chunk placed *before* BIN was
+already refused by the old code; the working repro puts it after the BIN chunk.
+
+### Chunk check (`npm run build`, built at `a0b4dd6ad` plus the early fixes)
+
+`WebGLRenderer` appears only in lazy chunks: `dist/assets/ModelView-*.js`,
+`web-dist/assets/ModelView-*.js`, `mobile-dist/assets/ModelViewer-*.js`. Neither
+`dist/assets/index-*.js` (desktop entry) nor `mobile-dist/assets/index-*.js`
+holds it and no `modulepreload` names those chunks. The strings `DRACOLoader`,
+`KTX2Loader`, `MeshoptDecoder` appear inside the ModelView chunk only as
+three.js's own GLTFLoader option names (no module import, no `WebAssembly`);
+nothing imports `MTLLoader` or `three/examples/jsm/libs/*`.
+
+### Checked and fine
+
+i18n keys all exist in en and parity tests pass; register rows `viewer.model`,
+`viewer.model.cut`, `viewer.model.measure`, `mobile.outbox.model` exist and are
+used; filemap rows present; brand-check and privacy-check pass; no new `any`;
+no new lint warnings; no rAF loop (only the coalesced draw in `stage.ts`); no
+draw while hidden; picks only on pointer-up.
+
+### Gates
+
+GATES_PLACEHOLDER
+
+### Flagged for user
+
+- Parsing runs on the main thread of the one webview (a Worker would remove the
+  remaining freeze risk for a legitimate 256 MiB binary file). The caps, the
+  preflights and the reload backoff bound it; they do not remove it.
+- A phone model whose `file.size` is under the cap but whose real size is over
+  is fetched in full before `parseModel` refuses it (the cap is checked again
+  with the real byte count).
+- `OutboxViewer` keys the model's ready/failed state by `url`; a re-rendered
+  `offline` object mints a new URL, so a failure card can flip back to the
+  viewer for one remount (harmless: it fails the same way).
+- A remote file over the phone's `viewLimits.show` shows the generic "no
+  preview" text, not the model-specific size message.
+- GLB: skinned meshes are baked at the rest pose; tangents and morph targets
+  are dropped (normal maps use screen-space tangents). Untested on a real
+  skinned file.
+- STL smooth vs flat look identical on flat-faced parts; lighting, colours and
+  grid are untuned (nothing was run live).
+- The Reload notice's 1 s threshold and the 10x backoff are guesses.
