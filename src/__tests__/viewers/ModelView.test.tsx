@@ -146,6 +146,59 @@ describe("ModelView dispatch", () => {
   });
 });
 
+describe("ModelView parse Worker lifecycle", () => {
+  const signalOf = (call: number) => (h.parse.mock.calls[call][2] as { signal: AbortSignal }).signal;
+
+  it("passes an abort signal and moves its own buffer into the Worker", async () => {
+    await ready();
+    const options = h.parse.mock.calls[0][2] as { signal: AbortSignal; transfer: boolean };
+    expect(options.signal).toBeInstanceOf(AbortSignal);
+    expect(options.signal.aborted).toBe(false);
+    expect(options.transfer).toBe(true);
+  });
+
+  it("aborts the parse on unmount, and on a path change", async () => {
+    h.parse.mockImplementation(() => new Promise(() => {}));
+    const { rerender, unmount } = render(ui("/p/a.stl"));
+    await waitFor(() => expect(h.parse).toHaveBeenCalledTimes(1));
+    rerender(ui("/p/b.stl"));
+    expect(signalOf(0).aborted).toBe(true);
+    await waitFor(() => expect(h.parse).toHaveBeenCalledTimes(2));
+    expect(signalOf(1).aborted).toBe(false);
+    unmount();
+    expect(signalOf(1).aborted).toBe(true);
+  });
+
+  it("an aborted parse is not shown as an error", async () => {
+    let reject: (e: unknown) => void = () => {};
+    h.parse.mockImplementation(() => new Promise((_, r) => { reject = r; }));
+    const { unmount } = render(ui("/p/a.stl"));
+    await waitFor(() => expect(h.parse).toHaveBeenCalledTimes(1));
+    unmount();
+    reject(new DOMException("cancelled", "AbortError"));
+    await Promise.resolve();
+    expect(h.stages).toHaveLength(0);
+  });
+
+  it("the reload's parse gets its own signal, transfers, and stops with the view", async () => {
+    vi.useFakeTimers();
+    const view = render(ui());
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.getByText("Fit")).toBeTruthy();
+    mtime = 2;
+    h.parse.mockImplementation(() => new Promise(() => {}));
+    act(() => h.pollCb!(2));
+    await act(async () => { await vi.advanceTimersByTimeAsync(3200); });
+    expect(h.parse).toHaveBeenCalledTimes(2);
+    const options = h.parse.mock.calls[1][2] as { signal: AbortSignal; transfer: boolean };
+    expect(options.transfer).toBe(true);
+    expect(options.signal).not.toBe(signalOf(0));
+    expect(options.signal.aborted).toBe(false);
+    view.unmount();
+    expect(options.signal.aborted).toBe(true);
+  });
+});
+
 describe("ModelView error cards", () => {
   const code = (c: ConstructorParameters<typeof ModelError>[0], extra = {}) => new ModelError(c, extra);
 

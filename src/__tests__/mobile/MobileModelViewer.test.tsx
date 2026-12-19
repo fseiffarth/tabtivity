@@ -94,6 +94,19 @@ describe("which files open the model viewer", () => {
     expect(core.stages[0].opts).toMatchObject({ touch: true, maxTriangles: 1_500_000 });
   });
 
+  it("hands the Worker an abort signal, never a transfer (the bytes are kept for the offline save), and aborts it on close", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => response()));
+    core.parse = () => new Promise(() => {});
+    const { unmount } = render(<OutboxViewer scope={scope} file={file("part.stl")} onClose={() => {}} />);
+    await waitFor(() => expect(parseModel).toHaveBeenCalledTimes(1));
+    const options = parseModel.mock.calls[0][2] as { signal: AbortSignal; transfer?: boolean };
+    expect(options.signal).toBeInstanceOf(AbortSignal);
+    expect(options.transfer).not.toBe(true);
+    expect(options.signal.aborted).toBe(false);
+    unmount();
+    expect(options.signal.aborted).toBe(true);
+  });
+
   it("picks by the name, not the kind: an .obj the host called text still opens", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => response()));
     render(<OutboxViewer scope={scope} file={file("cube.obj", 4, "text/plain")} onClose={() => {}} />);

@@ -442,6 +442,22 @@ describe("linear-time and amplification checks", () => {
     expect(await codeOf(parseModel(glbWithImage(png, "image/png", material(2)), "glb", { host: "phone" }))).toBe("parse_failed");
   });
 
+  it("caps the textures a model uploads (256 on the desktop, 64 on the phone) and its materials (10 000)", async () => {
+    const png = pngHeader(8, 8);
+    const textured = (n: number) => ({
+      samplers: Array.from({ length: n }, () => ({})),
+      textures: Array.from({ length: n }, (_, i) => ({ source: 0, sampler: i })),
+      materials: Array.from({ length: n }, (_, i) => ({ pbrMetallicRoughness: { baseColorTexture: { index: i } } })),
+    });
+    expect(await codeOf(parseModel(glbWithImage(png, "image/png", textured(256)), "glb"))).toBe("none");
+    expect(await codeOf(parseModel(glbWithImage(png, "image/png", textured(257)), "glb"))).toBe("parse_failed");
+    expect(await codeOf(parseModel(glbWithImage(png, "image/png", textured(64)), "glb", { host: "phone" }))).toBe("none");
+    expect(await codeOf(parseModel(glbWithImage(png, "image/png", textured(65)), "glb", { host: "phone" }))).toBe("parse_failed");
+    const many = glb({ materials: Array.from({ length: 10_001 }, () => ({})) });
+    expect(await codeOf(parseModel(many, "glb"))).toBe("parse_failed");
+    expect(await codeOf(parseModel(glb({ materials: Array.from({ length: 10_000 }, () => ({})) }), "glb"))).toBe("none");
+  });
+
   it("KHR_meshopt_compression is a compressed GLB", async () => {
     const bytes = glb({ extensionsUsed: ["KHR_meshopt_compression"] });
     expect(await codeOf(parseModel(bytes, "glb"))).toBe("compressed_glb");

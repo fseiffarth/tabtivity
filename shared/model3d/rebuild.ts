@@ -59,6 +59,17 @@ function abortError(): DOMException {
   return new DOMException("The model load was cancelled", "AbortError");
 }
 
+/** `work`, or a rejection the moment `signal` aborts (an image that never
+ *  loads must not outlive the timeout). */
+function untilAborted<T>(signal: AbortSignal | undefined, work: Promise<T>): Promise<T> {
+  if (!signal) return work;
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(abortError());
+    signal.addEventListener("abort", onAbort);
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
 function configure(texture: Texture, t: WireTexture): Texture {
   texture.flipY = false;
   texture.channel = t.channel;
@@ -121,7 +132,9 @@ export async function rebuildModel(wire: WireModel, options: RebuildOptions = {}
   const decoded = new Map<number, Texture>();
   const materials: Material[] = [];
   let group: Group | null = null;
+  let abandoned = false;
   const cleanup = (): void => {
+    abandoned = true;
     if (group) disposeObject(group);
     for (const m of materials) disposeMaterial(m);
     for (const t of textures) t?.dispose();
@@ -131,10 +144,13 @@ export async function rebuildModel(wire: WireModel, options: RebuildOptions = {}
     if (signal?.aborted) throw abortError();
     // Decode each image once, then one texture per (image, sampler) entry.
     const used = new Set(wire.textures.map((t) => t.image));
-    await Promise.all([...used].map(async (i) => {
+    await untilAborted(signal, Promise.all([...used].map(async (i) => {
       // A texture that will not decode fails the model (the file is damaged).
-      decoded.set(i, await decode(wire.images[i], gate).catch(() => { throw failed(); }));
-    }));
+      const texture = await decode(wire.images[i], gate).catch(() => { throw failed(); });
+      // Late: the build was abandoned (abort, timeout) while this one decoded.
+      if (abandoned) texture.dispose();
+      else decoded.set(i, texture);
+    })));
     const taken = new Set<number>();
     for (const t of wire.textures) {
       const base = decoded.get(t.image);

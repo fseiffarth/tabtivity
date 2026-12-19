@@ -131,34 +131,6 @@ function textureOf(
   };
 }
 
-/** Meshes of the same material, attributes and matrix, with no index and no
- *  instances, as one mesh. An OBJ makes one mesh per object it names; a model
- *  with tens of thousands of them would otherwise be refused for its draw
- *  calls, and it draws the same merged. */
-function mergeFlat(meshes: WireMesh[]): WireMesh[] {
-  const buckets = new Map<string, WireMesh[]>();
-  const keep: WireMesh[] = [];
-  for (const m of meshes) {
-    if (m.index || m.instances) { keep.push(m); continue; }
-    const key = `${m.material}|${m.matrix.join(",")}|${m.attributes.map((a) => `${a.name}:${a.itemSize}:${tagOf(a.array)}:${a.normalized}`).join(";")}`;
-    const list = buckets.get(key);
-    if (list) list.push(m);
-    else buckets.set(key, [m]);
-  }
-  for (const list of buckets.values()) {
-    if (list.length === 1) { keep.push(list[0]); continue; }
-    const attributes: WireAttribute[] = list[0].attributes.map((a, k) => {
-      const total = list.reduce((n, m) => n + m.attributes[k].array.length, 0);
-      const array = new (a.array.constructor as new (n: number) => WireArray)(total);
-      let at = 0;
-      for (const m of list) { array.set(m.attributes[k].array as never, at); at += m.attributes[k].array.length; }
-      return { ...a, array };
-    });
-    keep.push({ ...list[0], attributes });
-  }
-  return keep;
-}
-
 /** What the scene is made of, as data. `transfer` lists every buffer once, for
  *  `postMessage`. `input` is the buffer the file came in (never part of the
  *  reply, so it is never posted back). */
@@ -175,7 +147,7 @@ export function serializeModel(
   const textureIndex = new Map<Texture, number>();
   const imageIndex = new Map<number, number>();
   const images: WireImage[] = [];
-  let meshes: WireMesh[] = [];
+  const meshes: WireMesh[] = [];
 
   const textureAt = (tex: Texture): number | null => {
     const known = textureIndex.get(tex);
@@ -281,7 +253,6 @@ export function serializeModel(
     }
     for (const c of o.children) stack.push({ o: c, parent: world });
   }
-  if (format !== "glb" && meshes.length > 1) meshes = mergeFlat(meshes);
 
   const buffers = new Set<ArrayBuffer>();
   for (const m of meshes) {
