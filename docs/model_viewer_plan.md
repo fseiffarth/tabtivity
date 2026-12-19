@@ -56,15 +56,20 @@ user wants to look at them in place, on the desktop and on the phone.
 8. **Up axis:** STL and PLY are Z-up (3D-print and scan convention), OBJ and
    GLB are Y-up. A toolbar toggle "Up: Z / Y" overrides the default for the open
    file (not persisted).
-9. **Materials:** GLB keeps its own materials and embedded textures (`img-src
-   blob:` is allowed in both CSPs). PLY keeps vertex colours. STL and OBJ get
+9. **Materials:** GLB keeps its own materials and embedded textures, decoded
+   by the core itself (safety S2: three's default `ImageBitmapLoader`
+   `fetch()`es a `blob:` URL, and neither CSP has `blob:` in `connect-src`).
+   PLY keeps vertex colours. STL and OBJ get
    one neutral `MeshStandardMaterial`. Lighting is a hemisphere light plus a
    directional light that follows the camera. The background follows the
    theme: the host passes the colours in, and the core never reads CSS.
-10. **Limits:** the desktop draws up to 5 M triangles and the phone up to
-    1.5 M. Above that the core refuses with `too_large` and the host shows the
-    count, the limit and Open externally (desktop) or Save (phone). Byte caps
-    stay as they are: desktop `readFileBytes`, phone `viewLimits`.
+10. **Limits:** the desktop draws up to 5 M triangles (1 M under software
+    paint), the phone up to 1.5 M. Above that the core refuses with
+    `too_large` and the host shows the count, the limit and Open externally
+    (desktop) or Save (phone). Per-format byte caps from the core, checked
+    before parse (safety S5): desktop OBJ / ASCII STL / ASCII PLY ≤ 64 MiB,
+    binary STL / PLY / GLB ≤ 256 MiB; phone ≤ 48 MiB, ASCII ≤ 24 MiB. These
+    tighten, never loosen, `readFileBytes` and `viewLimits`.
 11. **Failure is a card, never a blank:** `no_webgl`, `parse_failed`,
     `compressed_glb`, `empty`, `too_large`. Each is a code from the core with
     an i18n string in the host. The desktop card keeps Open externally.
@@ -84,6 +89,51 @@ user wants to look at them in place, on the desktop and on the phone.
     table row) and `docs/help/mobile.md` (one line). Filemap rows. The README's
     "Native viewers" list gets one line.
 
+## Safety requirements (fixed, from the safety review 2026-12-19)
+
+A model file is attacker-controlled input (project folders, agent output).
+The review found no network or code path for a hostile file once these
+hold, and reproduced the PLY hang.
+
+- **S1 PLY header:** preflight parses the whole header. It refuses an element
+  with zero properties (`element junk 300000000` with no properties spins
+  `PLYLoader` for seconds and never returns at 1e12). It refuses an element
+  whose count × minimum body bytes exceeds the body, an unknown `format`, and
+  bad `list` count types. After parse, every face index is below the vertex
+  count and the bounds are finite; anything else is `empty` or `parse_failed`.
+- **S2 GLB self-contained:** a GLB whose buffers or images carry a `uri` is
+  refused before parse. A relative `uri` would be fetched from the page's
+  origin, which on the phone is the authenticated phone server. The core
+  decodes embedded images itself, and the loader's URL modifier allows only
+  blob URLs the core created, throwing for anything else. No CSP is widened.
+- **S3 GLB bounds before the loader:** image sizes are sniffed from their
+  bytes (a side ≤ 8192, ≤ 16 Mpx each, ≤ 64 Mpx in total; an unknown type is
+  refused). Every accessor fits its bufferView and the BIN chunk, and an
+  accessor with neither a bufferView nor sparse is refused. Triangles are
+  counted with node multiplicity and GPU instancing, with at most 10 000 draw
+  calls, and counted again after parse.
+- **S4 GLB meshes only:** lights, cameras and animations are dropped and skins
+  baked to static meshes. Parse and show run in try/catch, with a test for a
+  deep node chain. Draco, meshopt and basisu are refused, and no decoder
+  module is ever imported (`DRACOLoader`, `KTX2Loader`, `MeshoptDecoder`,
+  `MTLLoader`, `three/examples/jsm/libs/*`).
+- **S5 Byte caps:** see decision 10. The parse runs on the main thread of
+  the one webview that hosts every tab, so these caps are what keeps a file
+  from freezing all terminals.
+- **S6 Phone fetch:** model bytes are fetched with `cache: "no-store"`, like
+  the other non-picture kinds (threat-model gap 70).
+- **S7 Teardown:** `dispose()` also disposes the controls (their listeners
+  sit on the document), disconnects the ResizeObserver, cancels the pending
+  frame, revokes blob URLs and closes ImageBitmaps. `webglcontextlost` is
+  `preventDefault`ed and shown as the `context_lost` card.
+- **S8 Text:** no file-derived text (names, generator, three's messages that
+  quote a `uri`) reaches the UI except a translated code, or `detail` as plain
+  React text cut to 200 characters. Never in `title=`, HTML or logs.
+- **S9 Reload (desktop):** re-parse only once mtime and size have held still
+  for about 1.5 s. Skip while hidden, and keep the previous model when the new
+  parse fails.
+- **S10 Measure:** pick only on click or tap, never on pointer move.
+
 ## Shared core API (contract for steps B and C)
 
 `shared/model3d/index.ts` exports:
@@ -93,7 +143,7 @@ export type ModelFormat = "stl" | "obj" | "ply" | "glb";
 export function modelFormatOf(name: string): ModelFormat | null;   // by extension, case-insensitive
 export const MODEL_EXTENSIONS: readonly string[];                 // [".stl", ".obj", ".ply", ".glb"]
 
-export type ModelErrorCode = "no_webgl" | "parse_failed" | "compressed_glb" | "empty" | "too_large";
+export type ModelErrorCode = "no_webgl" | "parse_failed" | "compressed_glb" | "empty" | "too_large" | "context_lost";
 export class ModelError extends Error { code: ModelErrorCode; detail?: string; triangles?: number; limit?: number }
 
 export interface ModelStats { triangles: number; vertices: number; size: [number, number, number]; }
@@ -142,7 +192,7 @@ B and C follow the handoff.
 `modelView.triangles` ("{count} triangles"), `modelView.stlUnits` ("STL files carry
 no unit; most are millimetres"), `modelView.error.no_webgl`,
 `modelView.error.parse_failed`, `modelView.error.compressed_glb`,
-`modelView.error.empty`, `modelView.error.too_large`
+`modelView.error.empty`, `modelView.error.context_lost`, `modelView.error.too_large`
 ("{count} triangles is more than the viewer draws ({limit})"). Other languages
 follow whatever the repo's i18n tests require.
 
