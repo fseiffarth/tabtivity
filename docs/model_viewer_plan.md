@@ -301,61 +301,127 @@ then the safety evaluator re-checks.**
 
 Fixed decisions:
 
-- W1 **Same-origin module worker file**, built by Vite from
-  `new Worker(new URL("./parseWorker.ts", import.meta.url), { type: "module" })`
-  in the shared core. No blob worker, no CSP change: the desktop and the web
-  page allow `worker-src 'self'`, and the phone's `script-src 'self'` covers a
-  worker file. Every bundle that ships the viewer (desktop, web, phone) gets the
-  worker as its own chunk, never in an entry chunk; set `worker.format: "es"` in
-  each Vite config if the build needs it.
+- W1 **Same-origin worker file**, built by Vite from
+  `new Worker(new URL("./parseWorker.ts", import.meta.url), …)` in the shared
+  core. No blob worker, no CSP change: the desktop and the web page allow
+  `worker-src 'self'`, and the phone's `script-src 'self'` covers a worker
+  file. Every bundle that ships the viewer (desktop, web, phone) gets the worker
+  as its own chunk, never in an entry chunk. Prefer Vite's default
+  `worker.format` (`iife`, runs on the phone's `safari14` target); use `es` only
+  if the build needs it. The main-thread `parse.ts` path no longer pulls the
+  loaders into the viewer chunk where it can avoid it (they belong to the
+  worker; the jsdom fallback may import them lazily).
 - W2 **The API stays `parseModel` → `ParsedModel`.** It parses in the worker when
   `Worker` exists, else on the main thread as now (tests, jsdom). It never falls
   back to the main thread after the worker *ran*: a `ModelError` comes back as
-  that error; a worker crash, a load failure of the worker script, or a
-  malformed reply all become `parse_failed`. A hostile file gets no second go on
-  the UI thread.
-- W3 **One worker per parse**, terminated once the reply is in or the parse is
-  cancelled. Add `signal?: AbortSignal` to `ParseOptions`: abort terminates the
-  worker and rejects. Hosts pass one and abort it on cancel/unmount/a new load
-  (no leaked `WebCore: Worker` threads; see the pdf.js Worker leak). A hard
-  timeout of 60 s terminates it too (`parse_failed`, detail "took too long").
+  that error; a worker crash, a constructor throw, a load failure of the worker
+  script, or a malformed reply all become `parse_failed`. A hostile file gets
+  no second go on the UI thread.
+- W3 **One worker per parse**, terminated on every exit path (success, error,
+  `messageerror`, constructor throw, abort, timeout); a pre-aborted signal
+  creates no worker. Add `signal?: AbortSignal` to `ParseOptions`: abort
+  terminates and rejects. One `settled` flag; a late reply never rebuilds or
+  resolves. A hard timeout of 60 s (`parse_failed`, detail "took too long")
+  covers the worker *and* the main-thread texture decode; abort during decode
+  disposes the half-built scene and revokes its URLs. Hosts pass a signal and
+  abort it on cancel, unmount, a path change and a new load, including the
+  desktop's reload `settle()` path (one AbortController per mount). The host
+  calls `preventDefault()` on the worker's `error` event and never logs its
+  message (S8). Tests count live fake workers: 0 after every path (the pdf.js
+  Worker leak).
 - W4 **The caller's buffer is not detached unless it says so.**
   `transfer?: boolean` in `ParseOptions`: true transfers the bytes into the
-  worker; false (default) posts a copy. The phone keeps its buffer (it hands it
-  to `onBytes` for offline save); the desktop's per-load buffer may transfer.
-  The byte cap is checked on the main thread before any copy or post.
+  worker; false (default) posts a copy. The phone never transfers (it hands its
+  buffer to `onBytes` and re-parses it on remount; test `byteLength` is
+  unchanged); the desktop transfers on both the load and the settle path. The
+  byte cap is checked on the main thread before any copy or post. A reply
+  array that aliases the transferred input buffer is copied before posting.
 - W5 **All of the parse moves:** byte cap, preflight, the loaders, normals,
-  the GLB flattening and the triangle/bounds re-count of `finish`. The reply is
-  plain data: per mesh its name, matrix, attributes (typed array, itemSize,
-  normalized; interleaved ones de-interleaved), index, groups and material
-  index; a whitelist of material properties; textures as **encoded image bytes
-  plus their sampler and mapping** (no `ImageBitmap`, no fetch, no `<img>` in
-  the worker). All buffers go in the transfer list, deduplicated. The main
-  thread rebuilds the scene and decodes the images through the existing
-  `BlobTextureLoader`/`BlobGate` path (`<img>` under `img-src blob:`), so
-  texture decoding stays where the CSP already allows it.
-- W6 **The main thread does not trust the reply's shape.** Before building it
-  checks types and structure without walking per element: known message kind,
-  typed-array kinds, itemSize 1–4, array length a multiple of itemSize, index
-  count a multiple of 3, groups within range, mesh/material/texture counts and
-  triangle total within the caps, texture mime `image/png`/`image/jpeg`/
-  `image/webp`, total pixels (if the reply carries dimensions) within the
-  existing budget. Anything else is `parse_failed`. (WebGL bounds-checks index
-  values itself.)
+  the GLB flattening and the triangle/bounds re-count of `finish`. The worker's
+  first lines, before three runs, remove `fetch`, `XMLHttpRequest`,
+  `WebSocket`, `EventSource`, `navigator.sendBeacon`, `indexedDB`, `caches`,
+  `BroadcastChannel`, `Worker`, `SharedWorker` and `importScripts` (the
+  desktop's worker script gets no CSP header at all; on the phone and web a
+  same-origin fetch would carry cookies); `BlobGate` stays as a second layer.
+  The worker catches everything and replies with an error. The reply is plain
+  data, **meshes only** (no lines or points):
+  - per mesh: matrix (16 numbers), attributes `position`/`normal`/`uv`/`color`
+    (typed array, itemSize, normalized; interleaved ones de-interleaved),
+    index, one material index, and for an instanced mesh its instance matrices
+    (16 × count). **No groups** (every mesh has one material), **no names, no
+    `userData`** (structured clone does not dedupe strings: a 1 MB name on
+    10 000 draw calls is ~10 GB).
+  - materials: a whitelist of known properties of a closed set of classes;
+    physical extensions (transmission, volume, clearcoat …) are dropped.
+  - `images[]` once each (deduped by source), encoded bytes only; textures point
+    at an image index and carry their sampler (wrap, filters), flipY,
+    colorSpace, channel and KHR_texture_transform offset/repeat/rotation.
+  - No `ImageBitmap`, no fetch, no `<img>` in the worker: capture the Blobs
+    GLTFParser makes (a parse-scoped `URL.createObjectURL` shim or a
+    `loadTexture` plugin), read their bytes, hand the parser a placeholder
+    texture tagged with its image index.
+  - All buffers go in the transfer list, deduplicated; the worker terminates
+    as soon as the reply is posted.
+  The main thread rebuilds the scene and decodes each image once through the
+  existing `<img>` path (`BlobTextureLoader`/`BlobGate`, `img-src blob:`),
+  revoking each blob URL right after its load or error. **A failed image
+  decode is `parse_failed`.**
+- W6 **The main thread does not trust the reply.** Before building, without a
+  per-element walk, it refuses (`parse_failed`) anything outside:
+  - message kind and the `ModelError` code set; `detail` cut to ~2000 chars
+    before `new ModelError`; numeric fields finite.
+  - per attribute: position 3, normal 3, uv 2, color 3/4; all the same count as
+    position; Float32 for position/normal/uv, Float32 or normalized
+    Uint8/Uint16 for color, Uint16/Uint32 index with count a multiple of 3; no
+    Float64 or BigInt arrays; a real, undetached `ArrayBuffer` (not shared)
+    with the view inside it. Realm-safe checks (`ArrayBuffer.isView`,
+    `Object.prototype.toString`), not `instanceof`.
+  - counts: vertices ≤ 3 × cap per mesh, meshes ≤ 10 000, triangles (computed
+    from the arrays and instance counts, never read from a reply field) within
+    the cap, the sum of distinct buffer sizes under a bound from the host caps.
+  - matrices: 16 finite numbers within a magnitude bound; material index in
+    range.
+  - materials: class from the closed set; known keys only, read one by one
+    (never `Object.assign`; structured clone keeps an own `__proto__`), each
+    type- and range-checked (colors, opacity and alphaTest 0–1, side 0–2).
+  - textures: wrap and filter values in three's constant sets, colorSpace in
+    `""`/`srgb`/`srgb-linear`, channel 0–3, transform numbers finite and
+    bounded.
+  - images: re-sniff each image's header for its size (`sniffImageSize`);
+    ≤ 8192 per side, ≤ 16 Mpx each, and the host's pixel budget counting each
+    (image, sampler) pair as `checkGlbBounds` does. The Blob's mime comes from
+    the sniffed magic (png/jpeg/webp), never from the reply or the file.
+  - **New caps, in `checkGlbBounds` and the validator:** unique uploaded
+    textures ≤ 256 on the desktop and ≤ 64 on the phone, materials ≤ 10 000.
+  (WebGL bounds-checks index values itself; the worker's `checkGeometry` has
+  already checked them.)
 - W7 **Hosts change little:** pass `signal` (and `transfer` on the desktop).
   The reload backoff and the "changed · Reload" notice stay as they are.
-- W8 **Phone offline:** the worker chunk is in the service worker's precache
-  list like every other asset (check `stamp-sw` lists it), so an offline
-  reopen parses in the worker too.
-- W9 Tests: the worker's message handler is a plain exported function, tested
-  directly (every format, a textured GLB, every `ModelError` code crossing back);
-  serialize → validate → rebuild round-trips; the validator refuses each
-  malformed shape in W6; abort and timeout terminate (fake `Worker`); hosts pass
+- W8 **Phone offline:** the service worker caches lazy chunks at runtime (the
+  `isAsset` branch of `sw.js`); `stamp-sw` precaches only the entry assets.
+  The worker chunk is cached the same way as `ModelViewer-*.js` on the first
+  online open, which a save needs anyway; test that its URL is under
+  `/assets/`. As for the viewer chunk today, an app update purges that cache,
+  so after an update an offline reopen needs one online open first.
+- W9 **At most two parses at once on the desktop, one on the phone**, behind an
+  abort-aware queue; the queue wait does not count against the 60 s timeout.
+  (One worker per parse would otherwise let N restoring tabs hold N × the caps.)
+- W10 Tests: the worker's message handler is a plain exported function, tested
+  directly (every format, a textured GLB, every `ModelError` code crossing
+  back, the globals of W5 gone, the deep-node-chain test inside the handler);
+  the hostile corpus run through handler → validate → rebuild, not only the
+  main-thread path; the validator refuses each malformed shape in W6; the
+  lifecycle cases of W3 and the queue of W9 with a fake `Worker`; hosts pass
   `signal`. Build check: grep the built bundles that the worker chunk exists
-  per bundle and that `WebGLRenderer` is still in no entry chunk.
+  per bundle (web `base` is `/desktop/`, phone `/`) and that `WebGLRenderer`
+  and the loaders are in no entry chunk.
 
 Not in scope: a long-lived worker pool, `OffscreenCanvas` rendering, any CSP
-change, changing the caps.
+change, raising a cap. A worker does not isolate memory: in WebKit it is a
+thread of the same web process, so an OS-level OOM still takes the window; the
+caps, transfers both ways and the W9 limit are what bound it.
+
+Safety pass 1 on this plan (2026-12-19) changed W1, W3–W6, W8 and added W9.
 
 ## Verification
 
