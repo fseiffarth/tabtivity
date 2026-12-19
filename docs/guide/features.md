@@ -345,6 +345,36 @@ current integration state.
 | **Custom agents** | Optional resume arguments supplied by the user. | Depends on the command. |
 | **Shell** | Respawns an ordinary shell or reattaches its tmux session where configured. | Core tab use confirmed. |
 
+#### What each CLI supports beyond a terminal
+
+Every built-in CLI runs in a terminal tab. These ones also support more:
+
+| CLI | Kept up to date | Comes back after a restart | Chat view (desktop) | Chat on the phone | Earlier chats (Resume menu) | Diffs |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Claude | ✓ | ✓ same chat | ✓ | ✓ | ✓ | ✓ |
+| Codex | ✓ | ✓ same chat | ✓ | ✓ | ✓ | ✓ |
+| Copilot | ✓ | ✓ same chat | ✓ | | ✓ | ✓ |
+| OpenCode | ✓ | ✓ same chat | ✓ | ✓ | ✓ | ✓ |
+| Antigravity | ✓ | ✓ same chat | ✓ | ✓ | ✓ | |
+| Meta Muse Code | ✓ | ✓ same chat | ✓ | ✓ | ✓ | |
+| Mistral Vibe | ✓ | ✓ same chat | | | | |
+| Gemini | | ✓ newest chat in the folder | | ✓ | | |
+| Qwen, Cursor, Grok, Droid | | ✓ newest chat in the folder | | | | |
+
+- **Kept up to date**: these seven CLIs are checked against each new release.
+  The other built-in CLIs still install and run, but support for their newest
+  version may lag behind.
+- **Same chat**: each tab returns to its own conversation. OpenCode, Vibe,
+  Antigravity and Muse learn which chat is the tab's from its first prompt;
+  before that (and always on a remote host, and for Muse on Windows) they
+  behave like *newest chat in the folder*.
+- **Newest chat in the folder**: the tab continues the most recent chat in
+  its folder, so two tabs of the same CLI in one folder both return to that
+  one chat. Picking a chat in the Resume menu fixes the tab to it.
+- Antigravity's and Muse's per-tab resume and Muse's chat view are new and
+  not yet tried in a real window. All other built-in CLIs start fresh after a
+  restart; a custom agent can bring its own resume option.
+
 The default agent command is set in Settings, and each new tab can select a
 built-in or custom CLI. The agent fence and project runtime tier determine
 filesystem access; project-local XDG paths alone are not an isolation boundary.
