@@ -445,9 +445,11 @@ export function ModelView({
         </div>
       )}
       <div className="model-view-body">
-        {/* Always mounted, so a path change finds its canvas: hidden under a card. */}
+        {/* Always mounted, so a path change finds its canvas: hidden under a card. A
+            new canvas per (scope, path): a stage force-loses its context on dispose,
+            and a canvas whose context is lost draws nothing for the next one. */}
         <canvas
-          key={path}
+          key={`${scope ?? ""}\u0000${path}`}
           ref={canvasRef}
           className="model-view-canvas"
           hidden={load.kind === "model" || load.kind === "read"}

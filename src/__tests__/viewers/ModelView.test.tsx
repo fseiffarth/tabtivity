@@ -282,6 +282,21 @@ describe("ModelView lifecycle", () => {
     expect(screen.getByText("Fit")).toBeTruthy(); // still b's viewer, not a's error
   });
 
+  it("a new scope for the same path gets a fresh canvas (a disposed stage loses its context)", async () => {
+    const withScope = (scope: string) => (
+      <FileScopeContext.Provider value={scope}>
+        <ModelView path="/p/a.stl" onOpenExternally={() => {}} />
+      </FileScopeContext.Provider>
+    );
+    const { rerender } = render(withScope("one"));
+    await waitFor(() => expect(h.stages).toHaveLength(1));
+    rerender(withScope("two"));
+    await waitFor(() => expect(h.stages).toHaveLength(2));
+    const canvases = h.stages.map((s) => (s as unknown as { canvas: HTMLCanvasElement }).canvas);
+    expect(canvases[0]).not.toBe(canvases[1]);
+    expect(canvases[1].isConnected).toBe(true);
+  });
+
   it("frees a model parsed after the viewer was gone, and builds no stage", async () => {
     let resolve!: (m: unknown) => void;
     const late = parsedModel();
