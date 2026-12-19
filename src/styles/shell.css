@@ -299,14 +299,16 @@ html[data-steer-region="header"] .app-header.is-autohide {
   --text-muted: var(--text-muted-base);
 }
 /* Left end: the machine-state cluster, a hairline, the project's context. The
-   empty stretch after them is the bar's drag handle (no `.no-drag` here). */
+   empty stretch after them is the bar's drag handle (no `.no-drag` here). No
+   `overflow` clip here: the cluster's menus rise above the 32px bar from inside
+   this box, and a clip on it cut them off whole. Only the context text clips
+   (`.statusbar-context-wrap`). */
 .statusbar-left {
   flex: 1;
   min-width: 0;
   display: flex;
   align-items: center;
   gap: 6px;
-  overflow: hidden;
 }
 .app-statusbar .statusbar-machine {
   padding: 0 4px 0 6px;
@@ -331,6 +333,7 @@ html[data-steer-region="header"] .app-header.is-autohide {
   min-width: 0;
   display: flex;
   align-items: center;
+  overflow: hidden;
 }
 /* The hairline between groups: between the machine state and the project, and
    between mail · calendar · to-do and the menus after them. */
