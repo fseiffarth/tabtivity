@@ -46,33 +46,41 @@ function abortError(): DOMException {
   return new DOMException("The model load was cancelled", "AbortError");
 }
 
-/** One Worker, one request, one reply. Terminates the Worker as soon as the
- *  reply is in, the signal aborts, or anything goes wrong. */
+/** One Worker, one request, one reply. The Worker is terminated on every exit:
+ *  the reply, a crash, a failed load, a reply it could not clone, an abort, a
+ *  constructor that throws. `settled` makes the first of them the only one, so a
+ *  late reply never resolves anything. The caller guarantees `signal` is not
+ *  aborted yet (a pre-aborted call creates no Worker). */
 function inWorker(request: WireRequest, signal: AbortSignal, why: () => unknown, transfer: boolean): Promise<unknown> {
   return new Promise((resolve, reject) => {
     let worker: Worker | null = null;
+    let settled = false;
     const finish = (settle: () => void): void => {
+      if (settled) return;
+      settled = true;
       signal.removeEventListener("abort", onAbort);
       if (worker) {
         worker.onmessage = null;
         worker.onerror = null;
         worker.onmessageerror = null;
         worker.terminate();
+        worker = null;
       }
       settle();
     };
     const onAbort = (): void => finish(() => reject(why()));
-    const broke = (detail: string) => (): void =>
-      finish(() => reject(new ModelError("parse_failed", { detail })));
+    const broke = (detail: string) => (): void => finish(() => reject(new ModelError("parse_failed", { detail })));
     signal.addEventListener("abort", onAbort);
     try {
-      worker = new Worker(new URL("./parseWorker.ts", import.meta.url), { type: "module" });
+      // A classic worker: the phone's safari14 target has no module workers.
+      worker = new Worker(new URL("./parseWorker.ts", import.meta.url));
     } catch {
       broke("the parser could not start")();
       return;
     }
     worker.onmessage = (event: MessageEvent): void => finish(() => resolve(event.data));
-    // A failed script load (offline, a refused origin) and a crash both land here.
+    // A failed script load (offline, a refused origin) and a crash both land
+    // here. Its message is never read, let alone logged (S8).
     worker.onerror = (event: ErrorEvent): void => {
       event.preventDefault?.();
       broke("the parser stopped")();
@@ -83,6 +91,46 @@ function inWorker(request: WireRequest, signal: AbortSignal, why: () => unknown,
     } catch {
       broke("the parser could not be given the file")();
     }
+  });
+}
+
+// -- At most N parses at once, behind an abort-aware queue ------------------------
+
+/** Parses running at once per host: a tab restore must not hold N times the
+ *  caps. */
+export const PARSE_SLOTS: Record<ModelHost, number> = { desktop: 2, phone: 1 };
+const running: Record<ModelHost, number> = { desktop: 0, phone: 0 };
+const waiting: Record<ModelHost, Array<() => void>> = { desktop: [], phone: [] };
+
+/** A slot for `host`, or a rejection when `signal` aborts while waiting. The
+ *  returned function gives it back (once). */
+function acquire(host: ModelHost, signal: AbortSignal | undefined): Promise<() => void> {
+  const release = (): (() => void) => {
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      running[host]--;
+      waiting[host].shift()?.();
+    };
+  };
+  if (running[host] < PARSE_SLOTS[host]) {
+    running[host]++;
+    return Promise.resolve(release());
+  }
+  return new Promise((resolve, reject) => {
+    const turn = (): void => {
+      signal?.removeEventListener("abort", onAbort);
+      running[host]++;
+      resolve(release());
+    };
+    const onAbort = (): void => {
+      const at = waiting[host].indexOf(turn);
+      if (at >= 0) waiting[host].splice(at, 1);
+      reject(abortError());
+    };
+    waiting[host].push(turn);
+    signal?.addEventListener("abort", onAbort);
   });
 }
 
@@ -120,11 +168,14 @@ export async function parseModel(
   }
   if (options.signal?.aborted) throw abortError();
 
-  // One signal for the whole call: the caller's abort and the timeout.
+  // Waiting for a slot is not parse time: the timeout starts once it is ours.
+  const release = await acquire(host, options.signal);
+  // One signal for the rest: the caller's abort and the timeout.
   const run = new AbortController();
   let reason: unknown = abortError();
   const onCallerAbort = (): void => { reason = abortError(); run.abort(); };
   options.signal?.addEventListener("abort", onCallerAbort);
+  if (options.signal?.aborted) onCallerAbort();
   const timer = setTimeout(() => {
     reason = new ModelError("parse_failed", { detail: "took too long" });
     run.abort();
@@ -133,6 +184,7 @@ export async function parseModel(
 
   try {
     const request: WireRequest = { kind: "parse", bytes, format, host, maxTriangles };
+    if (run.signal.aborted) throw why();
     const reply = typeof Worker === "undefined"
       ? await inline(request, run.signal, why)
       : await inWorker(request, run.signal, why, options.transfer === true);
@@ -151,5 +203,6 @@ export async function parseModel(
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", onCallerAbort);
+    release();
   }
 }

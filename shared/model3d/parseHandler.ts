@@ -35,7 +35,7 @@ export async function handleParse(request: WireRequest): Promise<HandlerResult> 
       maxTriangles: request.maxTriangles,
     });
     try {
-      const out = serializeModel(request.format, model.object, images);
+      const out = serializeModel(request.format, model.object, images, request.bytes);
       return { reply: out.model, transfer: out.transfer };
     } finally {
       // The scene was only the route to the plain data; nothing here is shown.

@@ -18,25 +18,37 @@ import {
 } from "three";
 import { ModelError } from "./errors";
 import { BlobGate, BlobTextureLoader, countGeometry, disposeMaterial, disposeObject, neutralMaterial, type ParsedModel } from "./scene";
+import { sniffImageMime } from "./preflight";
 import { MAP_SLOTS, type WireImage, type WireMaterial, type WireModel, type WireTexture } from "./wire";
 
-/** Decode one encoded image to a texture, or null when it will not decode.
- *  The default goes through the gate's blob loader (`<img>`); tests pass their own. */
-export type ImageDecoder = (image: WireImage, gate: BlobGate) => Promise<Texture | null>;
+/** Decode one encoded image to a texture. Rejects when it will not decode. The
+ *  default goes through the gate's blob loader (`<img>`); tests pass their own.
+ *  The blob's type is read from the bytes' magic, never from a field. */
+export type ImageDecoder = (image: WireImage, gate: BlobGate) => Promise<Texture>;
 
-export const decodeWithImg: ImageDecoder = (image, gate) => {
-  if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") return Promise.resolve(null);
-  return new Promise((resolve) => {
-    let url: string;
-    try {
-      url = URL.createObjectURL(new Blob([image.bytes as BlobPart], { type: image.mime }));
-    } catch {
-      resolve(null);
+const failed = (): ModelError => new ModelError("parse_failed", { detail: "a texture image could not be decoded" });
+
+export const decodeWithImg: ImageDecoder = (image, gate) =>
+  new Promise((resolve, reject) => {
+    const mime = sniffImageMime(image.bytes);
+    if (!mime || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
+      reject(failed());
       return;
     }
-    new BlobTextureLoader(gate).load(url, resolve, undefined, () => resolve(null));
+    let url: string;
+    try {
+      url = URL.createObjectURL(new Blob([image.bytes as BlobPart], { type: mime }));
+    } catch {
+      reject(failed());
+      return;
+    }
+    // The URL is revoked as soon as the image has loaded or failed.
+    const done = (settle: () => void): void => {
+      try { URL.revokeObjectURL(url); } catch { /* nothing to free */ }
+      settle();
+    };
+    new BlobTextureLoader(gate).load(url, (t) => done(() => resolve(t)), undefined, () => done(() => reject(failed())));
   });
-};
 
 export interface RebuildOptions {
   signal?: AbortSignal;
@@ -106,25 +118,27 @@ export async function rebuildModel(wire: WireModel, options: RebuildOptions = {}
   const decode = options.decode ?? decodeWithImg;
   const gate = new BlobGate();
   const textures: Array<Texture | null> = [];
+  const decoded = new Map<number, Texture>();
   const materials: Material[] = [];
   let group: Group | null = null;
   const cleanup = (): void => {
     if (group) disposeObject(group);
     for (const m of materials) disposeMaterial(m);
     for (const t of textures) t?.dispose();
+    for (const t of decoded.values()) t.dispose();
   };
   try {
     if (signal?.aborted) throw abortError();
     // Decode each image once, then one texture per (image, sampler) entry.
     const used = new Set(wire.textures.map((t) => t.image));
-    const decoded = new Map<number, Texture | null>();
     await Promise.all([...used].map(async (i) => {
-      decoded.set(i, await decode(wire.images[i], gate).catch(() => null));
+      // A texture that will not decode fails the model (the file is damaged).
+      decoded.set(i, await decode(wire.images[i], gate).catch(() => { throw failed(); }));
     }));
     const taken = new Set<number>();
     for (const t of wire.textures) {
-      const base = decoded.get(t.image) ?? null;
-      if (!base) { textures.push(null); continue; }
+      const base = decoded.get(t.image);
+      if (!base) throw failed();
       // The first user takes the decoded texture, later ones share its image.
       const own = taken.has(t.image) ? base.clone() : base;
       taken.add(t.image);
@@ -138,9 +152,7 @@ export async function rebuildModel(wire: WireModel, options: RebuildOptions = {}
       const geometry = new BufferGeometry();
       for (const a of w.attributes) geometry.setAttribute(a.name, new BufferAttribute(a.array, a.itemSize, a.normalized));
       if (w.index) geometry.setIndex(new BufferAttribute(w.index, 1));
-      for (const g of w.groups) geometry.addGroup(g.start, g.count, g.materialIndex);
-      const own = w.materials.map((i) => materials[i]);
-      const material = w.multi ? own : own[0];
+      const material = materials[w.material];
       let mesh: Mesh;
       if (w.instances) {
         const instanced = new InstancedMesh(geometry, material, w.instances.length / 16);
@@ -149,7 +161,6 @@ export async function rebuildModel(wire: WireModel, options: RebuildOptions = {}
       } else {
         mesh = new Mesh(geometry, material);
       }
-      mesh.name = w.name;
       mesh.matrix.fromArray(w.matrix);
       mesh.matrix.decompose(mesh.position, mesh.quaternion, mesh.scale);
       group.add(mesh);

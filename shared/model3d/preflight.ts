@@ -307,6 +307,15 @@ export const GLB_MAX_ATTRIBUTES = 8;
 const GLB_MAX_MORPH_BYTES = 128 * 1024 * 1024;
 export const GLB_MAX_DRAW_CALLS = 10_000;
 export const GLB_MAX_NODE_DEPTH = 256;
+/** Textures the viewer uploads (each image-and-sampler pair), per host, and
+ *  the materials a file may declare. The main thread checks the same numbers
+ *  on the Worker's reply (`wire.ts`). */
+export const GLB_MAX_TEXTURES = 256;
+export const GLB_MAX_TEXTURES_PHONE = 64;
+export const GLB_MAX_MATERIALS = 10_000;
+export function glbMaxTextures(host: ModelHost): number {
+  return host === "phone" ? GLB_MAX_TEXTURES_PHONE : GLB_MAX_TEXTURES;
+}
 /** Nodes the file declares, and node visits with every path counted. A node
  *  without a mesh costs next to nothing; the draw-call cap is what bounds work. */
 const GLB_MAX_NODES = 200_000;
@@ -480,6 +489,7 @@ export function checkGlbBounds(parts: GlbParts, maxTriangles: number, host: Mode
     const key = `${source}:${uint(t.sampler) ?? -1}`;
     if (used.has(key)) return;
     used.add(key);
+    if (used.size > glbMaxTextures(host)) throw fail("GLB has too many textures");
     uploaded += imagePixels[source];
     if (uploaded > budget) throw fail("GLB textures are too large together");
   };
@@ -491,6 +501,7 @@ export function checkGlbBounds(parts: GlbParts, maxTriangles: number, host: Mode
       else if (isObj(v)) walkMaterial(v, depth + 1);
     }
   };
+  if (asArray(json.materials).length > GLB_MAX_MATERIALS) throw fail("GLB has too many materials");
   for (const m of asArray(json.materials)) walkMaterial(m, 0);
 
   // Scene: triangles and draw calls with every node instance counted.

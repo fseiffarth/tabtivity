@@ -95,9 +95,6 @@ export default defineConfig({
   root: "mobile-web",
   plugins: [react(), themedManifests(), stampServiceWorker()],
   base: "/",
-  // The 3D model parse Worker (`shared/model3d/parseWorker.ts`) is a module
-  // worker: its own chunk, never part of an entry chunk.
-  worker: { format: "es" },
   // The phone's own sheets are written in one palette and rebuilt onto the
   // theme anchors in `themes.css` (`themeColors.ts`). Declaring PostCSS here
   // replaces the root `postcss.config.js` (autoprefixer alone), so autoprefixer
