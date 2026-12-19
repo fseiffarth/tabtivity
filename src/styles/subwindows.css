@@ -2627,18 +2627,16 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
    the pane's hint cards (z-index 5), so an Undo-clear or sign-in card still
    shows over it. App surface, explicit ink. */
 .terminal-reader {
-  /* One open page: the chat stands on it without boxes, in one centred
-     column with the message box and the facts under it. The margin is what a
-     wide pane leaves on each side of the box, none on a narrow one (a
-     percentage, so it is read where it is used: on the Reader's own rows);
-     the words are inset by the box's own padding while there is room. Under
-     Diffs or Data the composer keeps the pane's width. */
+  /* One open page: the chat stands on it without boxes, across the pane's
+     whole width (the user's call, 2026-12-18: no centred column), with the
+     message box and the facts under it. `--reader-margin` is the extra inset
+     the Reader's rows read (`var(--reader-margin, 0px)`); it stays 0 so the
+     chat, the composer and the facts use the full width. */
   --reader-page: var(--bg-panel);
   --reader-bubble: color-mix(in srgb, var(--accent) 12%, var(--reader-page));
   --reader-text: calc(var(--text-base) * 1.1);
-  --reader-column: 896px;
   --reader-overview: 300px;
-  --reader-margin: max(0px, calc((100% - var(--reader-column) - 36px) / 2));
+  --reader-margin: 0px;
   position: absolute;
   inset: 0;
   z-index: 4;
@@ -2649,7 +2647,6 @@ html[data-steer-region="card"] .subwindow.focused .terminal-sign-in .terminal-si
   font-family: var(--font-sans);
   font-size: var(--text-md);
 }
-.terminal-reader.panel-open { --reader-margin: 0px; }
 .terminal-reader.has-overview { padding-right: var(--reader-overview); }
 /* The chat scrolls at the pane's edge, past the overview standing on it. */
 .terminal-reader.has-overview .terminal-reader-list {

@@ -749,9 +749,14 @@
   order: 1;
   font-size: var(--text-lg);
 }
+/* The view's name and its actions make the first row; the project row takes
+   the whole second one on a single line (its tags shrink and clip), so it no
+   longer wraps in the narrow space beside the name. */
 :root[data-ui="lantern"] .app-shell .side-panel .side-panel-header {
   order: 2;
-  flex: 1 1 120px;
+  flex: 1 1 100%;
+  flex-wrap: nowrap;
+  gap: var(--space-1);
   min-width: 0;
   padding: 0;
   border: 0;
@@ -764,8 +769,18 @@
 :root[data-ui="lantern"] .app-shell .side-panel .side-dock-view > .untested-tag {
   order: 1;
 }
+:root[data-ui="lantern"] .app-shell .side-panel .side-panel-header .side-panel-type-tags {
+  flex-wrap: nowrap;
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  margin-left: var(--space-1);
+}
+:root[data-ui="lantern"] .app-shell .side-panel .side-panel-header .side-panel-type-tags > * {
+  flex-shrink: 0;
+}
 :root[data-ui="lantern"] .app-shell .side-panel .side-dock-view-actions {
-  order: 3;
+  order: 1;
 }
 :root[data-ui="lantern"] .app-shell .side-panel .side-dock-view-actions .toolbar-btn--icon {
   width: 26px;

@@ -130,7 +130,7 @@ under the cards lists the project's archive.
 
 ## The chat on a wide window
 
-An agent tab's **Chat** stands in one centred column: answers as plain text,
+An agent tab's **Chat** uses the pane's whole width: answers as plain text,
 your prompts as bubbles at the right, the message box under them and the model,
 limits and context left in the line below it. For Claude, context left is the
 share of the model's whole window; Claude may compact the conversation sooner,
