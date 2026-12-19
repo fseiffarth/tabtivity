@@ -247,6 +247,9 @@ export function ModelView({
           }
           const cur = await sample();
           if (gen !== genRef.current.n) return;
+          // Gone (or a dead session): stop asking. The poll reports the file
+          // again when it is back with a new mtime.
+          if (!cur) return;
           if (cur && prev && cur.mtime === prev.mtime && cur.size === prev.size) {
             size = cur.size;
             break;

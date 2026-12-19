@@ -467,6 +467,24 @@ describe("ModelView reload", () => {
     expect(s.show).toHaveBeenCalledTimes(2);
   });
 
+  it("stops sampling when the file vanishes mid-settle", async () => {
+    await readyFake();
+    const s = stage();
+    const stats = () => h.mockInvoke.mock.calls.filter((c) => c[0] === "file_mtime" || c[0] === "file_size").length;
+    h.mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "file_mtime" || cmd === "file_size") return Promise.reject(new Error("gone"));
+      return Promise.resolve([1, 2, 3]);
+    });
+    mtime = 2;
+    act(() => h.pollCb!(2));
+    await flush(3200);
+    const after = stats();
+    await flush(30_000);
+    expect(stats()).toBe(after);
+    expect(reads()).toBe(1);
+    expect(s.show).toHaveBeenCalledTimes(1);
+  });
+
   it("drops a pending reload when the path changes", async () => {
     const { rerender } = await readyFake("/p/a.stl");
     mtime = 2;
