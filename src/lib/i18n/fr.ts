@@ -14618,5 +14618,6 @@ export const dict: Dict = {
   "modelView.error.too_large": "{count} triangles dépassent ce que la visionneuse affiche ({limit})",
   "modelView.error.context_lost": "Le contexte graphique a été perdu (le GPU a été réinitialisé ou manque de mémoire). Rouvrez le fichier.",
   "modelView.error.too_large_bytes": "Ce fichier fait {size}, plus que ce que la visionneuse ouvre ({limit})",
+  "modelView.reloadFailed": "Le fichier a changé mais n'a pas pu être lu ; la version précédente reste affichée.",
   // modelView end
 };

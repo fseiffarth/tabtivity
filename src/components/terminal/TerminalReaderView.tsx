@@ -2581,7 +2581,7 @@ export function TerminalReaderView({ host, ptyId, scope, tabKey, cwd, localOnly 
     const next = new Map(pathLinksRef.current);
     for (const path of ask) {
       const entry = found.get(path);
-      // A file no in-app viewer shows (an STL, a .blend) is still a link
+      // A file no in-app viewer shows (a .blend, a .step) is still a link
       // while the Files tab is offered: a click shows it there, where it can be
       // opened outside the app on the user's word — `tabtivity-send` points the
       // desktop at any project file. Without that tab it stays plain text.

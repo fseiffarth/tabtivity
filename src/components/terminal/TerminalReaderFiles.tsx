@@ -637,7 +637,7 @@ function ShellCommand({ shell, use24h, projectDir, onShowFile, canShow }: {
   );
 }
 
-/** A file no in-app viewer shows (an STL the agent was asked to send): its
+/** A file no in-app viewer shows (a .blend the agent was asked to send): its
  *  name, folder and size, and the two ways out of the app the user picks —
  *  its own app (asked first, launchers refused: `openFile`) or the folder in
  *  the OS file manager. Never opened on the chat click alone. */

@@ -833,6 +833,51 @@ select.file-viewer-run-args-input {
   text-rendering: geometricPrecision;
 }
 
+/* 3D model viewer (ModelView): the canvas fills the body, the core sizes the
+   renderer from it (no width/height attributes). Touch gestures belong to
+   OrbitControls. */
+.model-view-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.model-view-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  outline: none;
+}
+
+.model-view-canvas[hidden] {
+  display: none;
+}
+
+.model-view-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.model-view-controls {
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+.model-view-range {
+  width: 90px;
+}
+
+.model-view-info {
+  flex-shrink: 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 /* Zoom controls in the image viewer header. */
 .file-viewer-zoom {
   display: inline-flex;

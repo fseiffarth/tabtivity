@@ -247,6 +247,26 @@ describe("desktop conversation toolbar", () => {
     expect(invoke).toHaveBeenCalledWith("open_in_file_manager", { path: "/project/blender" });
   });
 
+  it("opens a sent 3D model in the embedded viewer in the Data tab, not as a viewless file", async () => {
+    entries.push({ kind: "answer", text: "Sent to your desktop:\n\nparts/bracket.stl", at: "2026-10-25T09:01:00Z" });
+    invoke.mockImplementation((command: string, args?: { candidates?: string[]; path?: string }) => {
+      if (command === "agent_tab_transcript") return Promise.resolve({ available: true, entries, truncated: false, version: "1" });
+      if (command === "resolve_text_paths") return Promise.resolve(args?.candidates?.map((path) => path === "parts/bracket.stl"
+        ? { name: "bracket.stl", path: "/project/parts/bracket.stl", is_dir: false, size: 2048, extension: ".stl" } : null));
+      return Promise.resolve([]);
+    });
+    render(<Pane host={host} />);
+    const link = await waitFor(() => {
+      const found = host.querySelector<HTMLElement>('[data-path-link="parts/bracket.stl"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    fireEvent.click(link);
+    expect(screen.getByRole("tab", { name: /^Data/ }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByTestId("file-viewer").textContent).toBe("/project/parts/bracket.stl");
+    expect(screen.queryByText("No in-app viewer shows this file.")).toBeNull();
+  });
+
   it("over Chat leaves the top bar without the menus: the dock stands for them", async () => {
     entries.push(
       { kind: "agent", text: "Review parser", role: "reviewer", subagent: "child", at: "2026-10-25T09:01:00Z" },
