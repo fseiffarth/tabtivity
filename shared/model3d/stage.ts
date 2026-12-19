@@ -40,7 +40,7 @@ import { cutPlane, type CutState } from "./cut";
 import { ModelError } from "./errors";
 import type { ModelFormat } from "./formats";
 import { Measurement, TAP_MAX_MS, isPick, type Vec3 } from "./measure";
-import { countGeometry, disposeMaterial, disposeObject, type ParsedModel } from "./parse";
+import { countGeometry, disposeMaterial, disposeObject, type ParsedModel } from "./scene";
 import type { MeasureEvent, ModelStats, RenderMode, StageColors } from "./types";
 
 /** The slice of `THREE.WebGLRenderer` the stage uses. A test (or any host that

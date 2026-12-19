@@ -4,7 +4,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { ModelError, cleanDetail } from "./errors";
 import { isAsciiModel, modelByteCap, modelTriangleCap } from "./limits";
-import { BlobGate, BlobTextureLoader, createGltfLoader, parseModel } from "./parse";
+import { createGltfLoader } from "./loaders";
+import { parseModel } from "./parse";
+import { BlobGate, BlobTextureLoader } from "./scene";
 import { sniffImageSize } from "./preflight";
 import { asciiStl, binaryStl, cubeTriangles, glb, glbWithImage, objText, pngHeader, textBuffer } from "./testModels";
 
