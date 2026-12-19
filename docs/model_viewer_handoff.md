@@ -761,3 +761,7 @@ that fails without it):
    collapsed a mesh to a point).
 6. **One parse at a time on the desktop too** (`PARSE_SLOTS` 1/1; plan W9
    updated).
+
+Gates for pass 2 (`scripts/gates-job.sh start --base a04d2da5b`, on `c880a3aff`):
+brand, whitespace, lint-fe, build and vitest PASS; Rust gates skipped (no Rust
+change).
